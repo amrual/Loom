@@ -52,3 +52,32 @@ class BuildCDPATHTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertTrue(log.exists(), result.stderr)
                     self.assertEqual(Path(log.read_text().strip()), checkout / "Devkit" / expected)
+
+    def test_windows_tests_run_in_their_own_checkout(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            checkout, shadow = root / "checkout", root / "shadow"
+            for tree in (checkout, shadow):
+                (tree / "Devkit/desktop/windows").mkdir(parents=True)
+                (tree / "Devkit/gpui/target/release").mkdir(parents=True)
+                shutil.copy(DEVKIT / "desktop/windows/test.sh", tree / "Devkit/desktop/windows")
+            tools = root / "bin"
+            tools.mkdir()
+            log = root / "swift-directory"
+            swift = tools / "swift"
+            swift.write_text('#!/bin/sh\npwd -P > "$LOOM_TEST_LOG"\n', encoding="utf-8")
+            swift.chmod(0o755)
+            environment = {
+                **os.environ,
+                "CDPATH": str(shadow / "Devkit/desktop"),
+                "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+                "LOOM_TEST_LOG": str(log),
+                "BASH_FUNC_pwd%%": '() { [ "${1:-}" != -W ] || shift; builtin pwd "$@"; }',
+            }
+            environment.pop("LOOM_HOST_LIBRARY", None)
+            result = subprocess.run(
+                ["bash", "windows/test.sh"], cwd=checkout / "Devkit/desktop",
+                env=environment, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(Path(log.read_text().strip()), checkout / "Devkit/desktop")

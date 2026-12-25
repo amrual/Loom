@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/.."
 here=$(pwd -W)
 export LOOM_HOST_LIBRARY="${LOOM_HOST_LIBRARY:-$here/../gpui/target/release}"
