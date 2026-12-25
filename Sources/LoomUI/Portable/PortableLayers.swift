@@ -601,6 +601,7 @@ public final class LoomLayerHost {
     public var onIntrinsicSizeChange: ((CGSize) -> Void)?
     public private(set) var intrinsicSize = CGSize.zero
     public let foreground = LoomPlaneLayer.make()
+    weak var contentSlot: LoomLayerHostSlot?
     weak var foregroundSlot: LoomLayerHostSlot?
     private var arranging = false
 
