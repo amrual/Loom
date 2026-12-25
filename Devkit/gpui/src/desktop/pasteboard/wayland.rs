@@ -9,7 +9,7 @@ static OWN: LazyLock<String> = LazyLock::new(|| format!("application/x-loom-past
 macro_rules! data_control {
     ($name:ident, $protocol:path, $manager_file:ident::$manager:ident, $device_file:ident::$device:ident, $source_file:ident::$source:ident, $offer_file:ident::$offer:ident) => {
         mod $name {
-            use super::super::{Changes, Clipboard, Contents, FORMAT_LIMIT, locked, receive, send};
+            use super::super::{Changes, Clipboard, Contents, FORMAT_LIMIT, TRANSFER_TIME, locked, receive, send};
             use super::OWN;
             use std::{
                 mem,
@@ -159,7 +159,7 @@ macro_rules! data_control {
                     offer.receive(format.into(), writer.as_fd());
                     self.connection.flush().ok()?;
                     drop(writer);
-                    receive(reader, limit).filter(|_| offer.is_alive())
+                    receive(reader, limit, TRANSFER_TIME).filter(|_| offer.is_alive())
                 }
 
                 fn offer(&self, contents: Contents) -> bool {

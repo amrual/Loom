@@ -1,4 +1,4 @@
-use super::{Changes, Clipboard, Contents, FORMAT_LIMIT, PATIENCE, locked};
+use super::{Changes, Clipboard, Contents, FORMAT_LIMIT, PATIENCE, TRANSFER_TIME, locked};
 use crate::desktop::selection::{self, Answers, Owned};
 use std::{
     sync::{Arc, Mutex, mpsc},
@@ -50,8 +50,8 @@ impl Peer {
         Some(Self { connection, window, atoms })
     }
 
-    fn wait<T>(&self, wanted: impl Fn(Event) -> Option<T>) -> Option<T> {
-        let deadline = Instant::now() + PATIENCE;
+    fn wait<T>(&self, end: Instant, wanted: impl Fn(Event) -> Option<T>) -> Option<T> {
+        let deadline = end.min(Instant::now() + PATIENCE);
         while Instant::now() < deadline {
             match self.connection.poll_for_event().ok()? {
                 Some(event) => {
@@ -65,10 +65,11 @@ impl Peer {
         None
     }
 
-    fn fetch(&self, target: Atom, limit: usize) -> Option<Vec<u8>> {
+    fn fetch(&self, target: Atom, limit: usize, time: Duration) -> Option<Vec<u8>> {
+        let end = Instant::now() + time;
         let (connection, property) = (&self.connection, self.atoms.LOOM_PASTEBOARD);
         connection.convert_selection(self.window, self.atoms.CLIPBOARD, target, property, CURRENT_TIME).ok()?.check().ok()?;
-        let answered = self.wait(|event| match event {
+        let answered = self.wait(end, |event| match event {
             Event::SelectionNotify(e) if e.target == target => Some(e.property),
             _ => None,
         })?;
@@ -83,11 +84,14 @@ impl Peer {
         take()?;
         let mut received = Vec::new();
         loop {
-            self.wait(|event| match event {
+            self.wait(end, |event| match event {
                 Event::PropertyNotify(e) if e.atom == property && e.state == Property::NEW_VALUE => Some(()),
                 _ => None,
             })?;
             let chunk = take()?.value;
+            if Instant::now() >= end {
+                return None;
+            }
             if chunk.is_empty() {
                 return Some(received);
             }
@@ -99,7 +103,7 @@ impl Peer {
     }
 
     fn formats(&self) -> Option<Vec<String>> {
-        let targets = self.fetch(self.atoms.TARGETS, FORMAT_LIMIT * 4)?;
+        let targets = self.fetch(self.atoms.TARGETS, FORMAT_LIMIT * 4, TRANSFER_TIME)?;
         let atoms = targets.as_chunks::<4>().0.iter().map(|bytes| u32::from_ne_bytes(*bytes));
         let names: Vec<_> = atoms.map(|atom| self.connection.get_atom_name(atom)).collect::<Result<_, _>>().ok()?;
         Some(names.into_iter().filter_map(|name| String::from_utf8(name.reply().ok()?.name).ok()).collect())
@@ -184,7 +188,7 @@ impl Clipboard for Shared {
     fn read(&self, format: &str, limit: usize) -> Option<Vec<u8>> {
         let peer = Peer::connect()?;
         let target = peer.connection.intern_atom(true, format.as_bytes()).ok()?.reply().ok()?.atom;
-        if target == NONE { None } else { peer.fetch(target, limit) }
+        if target == NONE { None } else { peer.fetch(target, limit, TRANSFER_TIME) }
     }
 
     fn offer(&self, contents: Contents) -> bool {
@@ -213,4 +217,76 @@ pub fn connect(changes: Changes) -> Option<Box<dyn Clipboard>> {
     let follower = Arc::clone(&desktop);
     thread::Builder::new().name("loom-pasteboard".into()).spawn(move || follower.follow(answers, refresh)).ok()?;
     Some(Box::new(Shared(desktop)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Peer;
+    use std::{env, thread, time::Duration};
+    use x11rb::{
+        CURRENT_TIME,
+        connection::Connection as _,
+        protocol::{
+            Event,
+            xproto::{
+                Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, PropMode, Property, SELECTION_NOTIFY_EVENT,
+                SelectionNotifyEvent,
+            },
+        },
+        wrapper::ConnectionExt as _,
+    };
+
+    /// Owns the clipboard and sends `chunks` pieces of four bytes, 10 ms apart.
+    fn own(chunks: usize) -> Atom {
+        let owner = Peer::connect().unwrap();
+        let text = owner.connection.intern_atom(false, b"UTF8_STRING").unwrap().reply().unwrap().atom;
+        owner.connection.set_selection_owner(owner.window, owner.atoms.CLIPBOARD, CURRENT_TIME).unwrap().check().unwrap();
+        thread::spawn(move || {
+            let connection = &owner.connection;
+            let mut sent = 0;
+            while let Ok(event) = connection.wait_for_event() {
+                match event {
+                    Event::SelectionRequest(asked) => {
+                        let events = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+                        connection.change_window_attributes(asked.requestor, &events).unwrap();
+                        connection.change_property32(PropMode::REPLACE, asked.requestor, asked.property, owner.atoms.INCR, &[4]).unwrap();
+                        let answer = SelectionNotifyEvent {
+                            response_type: SELECTION_NOTIFY_EVENT,
+                            sequence: 0,
+                            time: asked.time,
+                            requestor: asked.requestor,
+                            selection: asked.selection,
+                            target: asked.target,
+                            property: asked.property,
+                        };
+                        connection.send_event(false, asked.requestor, EventMask::NO_EVENT, answer).unwrap();
+                    }
+                    Event::PropertyNotify(event) if event.state == Property::DELETE => {
+                        thread::sleep(Duration::from_millis(10));
+                        let piece: &[u8] = if sent < chunks { b"text" } else { b"" };
+                        sent += 1;
+                        let kind = u32::from(AtomEnum::STRING);
+                        if connection.change_property8(PropMode::REPLACE, event.window, event.atom, kind, piece).unwrap().check().is_err() {
+                            return;
+                        }
+                    }
+                    Event::SelectionClear(_) => return,
+                    _ => continue,
+                }
+                connection.flush().unwrap();
+            }
+        });
+        text
+    }
+
+    #[test]
+    #[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+    fn a_slow_transfer_arrives_and_an_endless_one_is_given_up() {
+        assert_eq!(env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), env::var("DISPLAY").unwrap());
+        let text = own(3);
+        let taken = Peer::connect().unwrap().fetch(text, 64, Duration::from_secs(20));
+        assert_eq!(taken.as_deref(), Some(&b"texttexttext"[..]));
+        let text = own(500);
+        assert_eq!(Peer::connect().unwrap().fetch(text, 1 << 20, Duration::from_millis(200)), None);
+    }
 }

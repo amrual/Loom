@@ -12,6 +12,7 @@ mod wayland;
 mod x11;
 
 const PATIENCE: Duration = Duration::from_secs(2);
+const TRANSFER_TIME: Duration = Duration::from_secs(30);
 const SEND_PATIENCE: Duration = Duration::from_secs(30);
 const FORMAT_LIMIT: usize = 256;
 
@@ -51,11 +52,16 @@ fn report(formats: &[String], found: extern "C" fn(char_p::Raw)) {
     }
 }
 
-fn receive(mut stream: UnixStream, limit: usize) -> Option<Vec<u8>> {
-    stream.set_read_timeout(Some(PATIENCE)).ok()?;
+fn receive(mut stream: UnixStream, limit: usize, time: Duration) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + time;
     let mut received = Vec::new();
     let mut chunk = vec![0; 1 << 16];
     loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        stream.set_read_timeout(Some(PATIENCE.min(left)).filter(|wait| !wait.is_zero())).ok()?;
+        if left.is_zero() {
+            return None;
+        }
         match stream.read(&mut chunk) {
             Ok(0) => return Some(received),
             Ok(count) if received.len() + count <= limit => received.extend_from_slice(&chunk[..count]),
@@ -154,7 +160,7 @@ mod tests {
     use super::{png, receive, send};
     use std::{
         fs::File,
-        io::Read,
+        io::{Read, Write},
         os::{fd::OwnedFd, unix::net::UnixStream},
         thread,
     };
@@ -166,7 +172,7 @@ mod tests {
             let (reader, writer) = UnixStream::pair().unwrap();
             let sent = data.clone();
             let sender = thread::spawn(move || send(File::from(OwnedFd::from(writer)), &sent));
-            assert_eq!(receive(reader, limit), expected);
+            assert_eq!(receive(reader, limit, super::TRANSFER_TIME), expected);
             sender.join().unwrap();
         }
     }
@@ -174,7 +180,20 @@ mod tests {
     #[test]
     fn a_silent_owner_is_given_up() {
         let (reader, _writer) = UnixStream::pair().unwrap();
-        assert_eq!(receive(reader, 1), None);
+        assert_eq!(receive(reader, 1, super::TRANSFER_TIME), None);
+    }
+
+    #[test]
+    fn an_owner_that_never_ends_is_given_up() {
+        let (reader, mut writer) = UnixStream::pair().unwrap();
+        let sender = thread::spawn(move || {
+            (0..500).any(|_| {
+                thread::sleep(std::time::Duration::from_millis(10));
+                writer.write_all(b"x").is_err()
+            })
+        });
+        assert_eq!(receive(reader, 1 << 20, std::time::Duration::from_millis(200)), None);
+        assert!(sender.join().unwrap());
     }
 
     #[test]
