@@ -1,5 +1,5 @@
 use super::{
-    super::{drag_out, field},
+    super::{drag_out, field, pasteboard},
     loom_host_paste, loom_host_run,
 };
 use std::{
@@ -30,6 +30,8 @@ static PASTED: AtomicBool = AtomicBool::new(false);
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
         CLIPBOARD,
+        CLIPBOARD_MANAGER,
+        MANAGER_COPY,
         TARGETS,
         UTF8_STRING,
         WM_DELETE_WINDOW,
@@ -110,6 +112,19 @@ impl Desktop {
         let window = self.connection.generate_id().unwrap();
         self.connection.create_window(0, window, self.root, 0, 0, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &CreateWindowAux::new()).unwrap().check().unwrap();
         self.connection.set_selection_owner(window, self.atoms.CLIPBOARD, CURRENT_TIME).unwrap().check().unwrap();
+    }
+
+    fn answer_saved(&self, request: SelectionRequestEvent) {
+        let notice = SelectionNotifyEvent {
+            response_type: SELECTION_NOTIFY_EVENT,
+            sequence: 0,
+            time: request.time,
+            requestor: request.requestor,
+            selection: request.selection,
+            target: request.target,
+            property: request.property,
+        };
+        self.connection.send_event(false, request.requestor, EventMask::NO_EVENT, notice).unwrap().check().unwrap();
     }
 
     fn answer(&self, request: SelectionRequestEvent) {
@@ -213,4 +228,58 @@ fn a_copied_cell_is_pasted_as_text_and_not_as_its_picture() {
     });
     assert_eq!(asked, [table.atoms.TARGETS, table.atoms.UTF8_STRING]);
     assert!(PASTED.load(Ordering::Relaxed));
+}
+
+fn quit_with_a_copy(manager: &Desktop, answers: bool) -> (Option<Vec<u8>>, Duration) {
+    extern "C" fn changed(_: safer_ffi::prelude::char_p::Raw) {}
+    let (connection, atoms) = (&manager.connection, &manager.atoms);
+    let own = connection.generate_id().unwrap();
+    connection.create_window(0, own, manager.root, 0, 0, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &CreateWindowAux::new()).unwrap().check().unwrap();
+    connection.set_selection_owner(own, atoms.CLIPBOARD_MANAGER, CURRENT_TIME).unwrap().check().unwrap();
+    assert!(pasteboard::loom_pasteboard_connect(changed));
+    thread::scope(|scope| {
+        let keeper = scope.spawn(|| {
+            let end = Instant::now() + PATIENCE;
+            let mut asked = None;
+            while let Some(event) = manager.event(end) {
+                match event {
+                    Event::SelectionRequest(request) if request.selection == atoms.CLIPBOARD_MANAGER => {
+                        if !answers {
+                            break;
+                        }
+                        connection.convert_selection(own, atoms.CLIPBOARD, atoms.UTF8_STRING, atoms.MANAGER_COPY, CURRENT_TIME).unwrap().check().unwrap();
+                        asked = Some(request);
+                    }
+                    Event::SelectionNotify(copy) if copy.selection == atoms.CLIPBOARD => {
+                        let copied = connection.get_property(true, own, atoms.MANAGER_COPY, AtomEnum::ANY, 0, 64).unwrap().reply().unwrap().value;
+                        manager.answer_saved(asked.take().unwrap());
+                        return Some(copied);
+                    }
+                    _ => {}
+                }
+            }
+            None
+        });
+        let closed = run("Keep", |_, _| {
+            pasteboard::loom_pasteboard_add(c"UTF8_STRING".into(), CELL.as_bytes().into());
+            assert!(pasteboard::loom_pasteboard_offer());
+            Instant::now()
+        });
+        let took = closed.elapsed();
+        connection.set_selection_owner(x11rb::NONE, atoms.CLIPBOARD_MANAGER, CURRENT_TIME).unwrap().check().unwrap();
+        (keeper.join().unwrap(), took)
+    })
+}
+
+#[test]
+#[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+fn what_was_copied_is_handed_to_the_clipboard_manager_at_quit() {
+    assert_eq!(quit_with_a_copy(&Desktop::connect(), true).0.as_deref(), Some(CELL.as_bytes()));
+}
+
+#[test]
+#[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+fn a_silent_clipboard_manager_does_not_hold_the_quit() {
+    let took = quit_with_a_copy(&Desktop::connect(), false).1;
+    assert!(took < Duration::from_secs(9), "{took:?}");
 }

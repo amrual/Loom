@@ -2249,10 +2249,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             painter.scrub = (e, fraction)
             scrub(e, .move, value)
             loom_host_redraw()
-        case let .knob(value):
+        case let .knob(value), let .step(value):
             change(e, .double(value))
-        case let .step(value):
-            step(e, to: value)
         }
     }
 

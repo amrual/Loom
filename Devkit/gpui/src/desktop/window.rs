@@ -1268,6 +1268,8 @@ pub fn loom_host_run(
             .detach_and_log_err(cx);
             cx.activate(true);
         });
+        #[cfg(target_os = "linux")]
+        super::pasteboard::keep();
     });
     ended.is_ok() && !REFUSED.get()
 }

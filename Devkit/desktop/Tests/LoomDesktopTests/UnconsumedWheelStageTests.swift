@@ -82,6 +82,17 @@ final class UnconsumedWheelStageTests: XCTestCase {
         XCTAssertEqual(places, [CGPoint(x: 100, y: 100)])
     }
 
+    func testAWheelNotchMovesAHostScrollViewByLinesAndATouchpadByPoints() {
+        let scrolled = ScrollView(frame: window.root.bounds)
+        scrolled.documentView = LoomHostView(frame: CGRect(x: 0, y: 0, width: 400, height: 2000))
+        window.root.addSubview(scrolled)
+        draw()
+        wheel(-40, precise: false)
+        XCTAssertEqual(scrolled.offset.y, 24)
+        wheel(-30, precise: true)
+        XCTAssertEqual(scrolled.offset.y, 54)
+    }
+
     func testAGestureAndItsGlideReachTheFallbackWithTheirPhases() throws {
         listen(try show(plain))
         wheel(-3, precise: true)

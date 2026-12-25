@@ -21,6 +21,14 @@ final class PortableScrollViewTests: XCTestCase {
         return window.router.pointer(event, blocksSwipe: { false })
     }
 
+    func testAWheelNotchMovesByLines() {
+        let notch = InputEventStub(dy: -1)
+        notch.hasPreciseScrollingDeltas = false
+        notch.locationInWindow = CGPoint(x: 40, y: 40)
+        XCTAssertTrue(window.router.pointer(notch, blocksSwipe: { false }))
+        XCTAssertEqual(scroll.offset.y, 24)
+    }
+
     func testTheOffsetStaysInsideTheDocument() {
         var changes = 0
         scroll.onScroll = { changes += 1 }

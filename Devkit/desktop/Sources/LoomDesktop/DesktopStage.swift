@@ -1605,6 +1605,14 @@ final class DesktopStage: LoomWindowSystem {
         return LoomPortableInput.shared.offer(event)
     }
 
+    func scrollsHostView(_ p: CGPoint, dx: Double, dy: Double) {
+        guard Desktop.screen === screen, Desktop.card == nil, !screen.showsMenu, let hit = window.root.hitTest(p),
+              let view = hit as? ScrollView ?? hit.enclosingScrollView else { return }
+        let event = wheel([], p, dx: dx / Screen.wheelLineHeight, dy: dy / Screen.wheelLineHeight)
+        event.hasPreciseScrollingDeltas = false
+        view.scrollWheel(with: event)
+    }
+
     func offersPinch(_ kind: LoomEventKind, _ p: CGPoint, by amount: Double, _ phase: Screen.Pinch) -> Bool {
         offersInput && LoomPortableInput.shared.offer(Self.pinch(kind, in: window, at: p, by: amount, phase) { _ in })
     }
@@ -1859,6 +1867,7 @@ final class DesktopStage {
     func forgetOfferedKey() {}
     func offersKeyUp(_: String) -> Bool { false }
     func offersWheel(_: CGPoint, dx _: Double, dy _: Double) -> Bool { false }
+    func scrollsHostView(_: CGPoint, dx _: Double, dy _: Double) {}
     func offersPinch(_: LoomEventKind, _: CGPoint, by _: Double, _: Screen.Pinch) -> Bool { false }
     func takesMouse(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32 = 1, modifiers _: UInt32 = 0) -> Bool { false }
     func handling(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32, _ body: () -> Void) { body() }

@@ -21,6 +21,7 @@ trait Clipboard: Send + Sync {
     fn formats(&self) -> Vec<String>;
     fn read(&self, format: &str, limit: usize) -> Option<Vec<u8>>;
     fn offer(&self, contents: Contents) -> bool;
+    fn keep(&self) {}
 }
 
 #[derive(Clone, Copy)]
@@ -104,6 +105,12 @@ fn answer(result: Option<Vec<u8>>) -> i64 {
     let size = result.len().try_into().unwrap_or(-1);
     locked(&EXCHANGE).result = result;
     size
+}
+
+pub(super) fn keep() {
+    if let Some(clipboard) = CLIPBOARD.get() {
+        clipboard.keep();
+    }
 }
 
 #[ffi_export]
