@@ -222,8 +222,8 @@ public extension LoomView {
     }
 
     func takesUnconsumedWheel(_ event: LoomInputEvent) -> Bool {
-        guard let onUnconsumedScrollWheel, shouldScroll?(event) != false, !holdsWheel(event) else { return false }
-        return onUnconsumedScrollWheel(event)
+        guard onUnconsumedScrollWheel != nil, shouldScroll?(event) != false, !holdsWheel(event) else { return false }
+        return passesWheel(event)
     }
 
     @_spi(LoomDesktop) func holdsWheel(_ event: LoomInputEvent) -> Bool {

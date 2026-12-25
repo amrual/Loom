@@ -12,16 +12,19 @@ use x11rb::{
     protocol::{
         Event,
         xfixes::{ConnectionExt as _, SelectionEventMask},
-        xproto::{Atom, AtomEnum, ConnectionExt as _, Property, Window},
+        xproto::{Atom, AtomEnum, ConnectionExt as _, PropMode, Property, Window},
     },
     rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
 };
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
         CLIPBOARD,
+        CLIPBOARD_MANAGER,
         INCR,
         LOOM_PASTEBOARD,
+        SAVE_TARGETS,
         TARGETS,
     }
 }
@@ -172,6 +175,18 @@ impl Desktop {
         }
         Ok(accepted)
     }
+
+    fn hand_over(&self) -> Option<()> {
+        let targets: Vec<Atom> = locked(&self.selection).own.as_ref()?.contents.iter().map(|(target, _)| *target).collect();
+        let peer = Peer::connect()?;
+        let (connection, window, atoms) = (&peer.connection, peer.window, &peer.atoms);
+        if connection.get_selection_owner(atoms.CLIPBOARD_MANAGER).ok()?.reply().ok()?.owner == NONE {
+            return None;
+        }
+        connection.change_property32(PropMode::REPLACE, window, atoms.LOOM_PASTEBOARD, AtomEnum::ATOM, &targets).ok()?.check().ok()?;
+        connection.convert_selection(window, atoms.CLIPBOARD_MANAGER, atoms.SAVE_TARGETS, atoms.LOOM_PASTEBOARD, CURRENT_TIME).ok()?.check().ok()?;
+        peer.wait(|event| matches!(event, Event::SelectionNotify(e) if e.selection == atoms.CLIPBOARD_MANAGER).then_some(()))
+    }
 }
 
 struct Shared(Arc<Desktop>);
@@ -189,6 +204,10 @@ impl Clipboard for Shared {
 
     fn offer(&self, contents: Contents) -> bool {
         self.0.take(contents).unwrap_or(false)
+    }
+
+    fn keep(&self) {
+        self.0.hand_over();
     }
 }
 

@@ -50,17 +50,19 @@ extension Desktop {
         set { window.backSwipe = newValue }
     }
 
-    static func wheel(_ p: CGPoint, dx: Double, dy: Double, precise: Bool, modifiers: UInt32) {
+    @discardableResult
+    static func wheel(_ p: CGPoint, dx: Double, dy: Double, precise: Bool, modifiers: UInt32) -> Bool {
         let time = screen?.clock.now ?? 0
         if backSwipe.isTracking, let page = layers.last?.page {
             if precise { backSwipe.track(on: page, dx: dx, at: time) }
-            return
+            return true
         }
         let page = precise && Screen.reportsLift ? layers.last?.page : nil
         let begins = page.map { !backSwipe.continues(at: time, within: $0.window.scrollRouter.gestureTimeout) } == true
         let taken = screen?.scroll(p, dx: dx, dy: dy, precise: precise, modifiers: modifiers)
-        guard begins, taken == false, let page, page.goesBack, (page.sections?.selected ?? 0) == 0, !isTurning, abs(dx) > abs(dy), !page.window.keepsSwipe(at: p) else { return }
+        guard begins, taken == false, let page, page.goesBack, (page.sections?.selected ?? 0) == 0, !isTurning, abs(dx) > abs(dy), !page.window.keepsSwipe(at: p) else { return taken == true }
         backSwipe.begin(on: page, dx: dx, at: time)
+        return true
     }
 
     static func liftScroll(cancelled: Bool = false) -> Bool {

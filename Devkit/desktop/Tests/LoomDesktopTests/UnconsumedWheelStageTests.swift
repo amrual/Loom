@@ -82,6 +82,44 @@ final class UnconsumedWheelStageTests: XCTestCase {
         XCTAssertEqual(places, [CGPoint(x: 100, y: 100)])
     }
 
+    func testAWheelNotchMovesAHostScrollViewByLinesAndATouchpadByPoints() {
+        let scrolled = ScrollView(frame: window.root.bounds)
+        scrolled.documentView = LoomHostView(frame: CGRect(x: 0, y: 0, width: 400, height: 2000))
+        window.root.addSubview(scrolled)
+        draw()
+        wheel(-40, precise: false)
+        XCTAssertEqual(scrolled.offset.y, 24)
+        wheel(-30, precise: true)
+        XCTAssertEqual(scrolled.offset.y, 54)
+    }
+
+    func testANotchAHostScrollViewCannotTakeAsksItsViewOnce() throws {
+        for height in [2000.0, 200.0] {
+            let view = try show(plain)
+            let outer = WheelCounter(frame: view.frame)
+            window.root.addSubview(outer)
+            view.frame.origin = .zero
+            outer.addSubview(view)
+            let scrolled = ScrollView(frame: view.bounds)
+            scrolled.documentView = LoomHostView(frame: CGRect(x: 0, y: 0, width: 400, height: height))
+            view.addSubview(scrolled)
+            scrolled.offset.y = height
+            draw()
+            let end = scrolled.offset.y
+            var turns = 0
+            view.onUnconsumedScrollWheel = { [weak scrolled] event in
+                turns += 1
+                if turns < 4 { scrolled?.scrollWheel(with: event) }
+                return false
+            }
+            wheel(-40, precise: false)
+            XCTAssertEqual(turns, 1, "\(height)")
+            XCTAssertEqual(outer.turns, 0, "\(height)")
+            XCTAssertEqual(scrolled.offset.y, end)
+            outer.removeFromSuperview()
+        }
+    }
+
     func testAGestureAndItsGlideReachTheFallbackWithTheirPhases() throws {
         listen(try show(plain))
         wheel(-3, precise: true)
@@ -230,3 +268,9 @@ final class UnconsumedWheelStageTests: XCTestCase {
     }
 }
 #endif
+
+private final class WheelCounter: LoomHostView {
+    var turns = 0
+
+    override func scrollWheel(with event: LoomInputEvent) { turns += 1 }
+}

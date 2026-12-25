@@ -172,7 +172,9 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
     Desktop.leavePopovers(at: p)
     if Desktop.stage?.scrollsPane(at: p, dx: Double(dx), dy: Double(dy), modifiers: loom_host_scroll_modifiers()) == true { return }
     if precise ? Desktop.stage?.takesScroll(p, dx: Double(dx), dy: Double(dy)) == true : Desktop.stage?.offersWheel(p, dx: Double(dx), dy: Double(dy)) == true { return }
-    Desktop.wheel(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: loom_host_scroll_modifiers())
+    if !Desktop.wheel(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: loom_host_scroll_modifiers()), !precise {
+        Desktop.stage?.scrollsHostView(p, dx: Double(dx), dy: Double(dy))
+    }
 }
 
 func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
