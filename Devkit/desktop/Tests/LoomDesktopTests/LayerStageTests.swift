@@ -3,7 +3,7 @@
 import LoomCompiler
 import CLoomHost
 import LoomCore
-import LoomNavigation
+@testable import LoomNavigation
 @testable import LoomUI
 import XCTest
 
@@ -181,21 +181,27 @@ final class LayerStageTests: XCTestCase {
     }
 
     private func playing(_ target: LoomHostView, _ frames: LoomKeyframes, _ check: (_ pass: (Double) -> Void) throws -> Void) throws {
+        try staged { back, pass in
+            back.addSubview(target)
+            target.applyKeyframes(frames, LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil)
+            try check(pass)
+            target.removeKeyframes()
+        }
+    }
+
+    private func staged(_ check: (_ back: LoomHostView, _ pass: @escaping (Double) -> Void) throws -> Void) throws {
         let drew = Desktop.drawsFrames, clock = LoomHostMotion.now
-        var now = LoomHostClock.now
+        var now = max(clock(), LoomHostMotion.latest)
         LoomHostMotion.now = { now }
         Desktop.drawsFrames = true
         defer { (Desktop.drawsFrames, LoomHostMotion.now) = (drew, clock) }
         let back = LoomHostView(frame: CGRect(origin: .zero, size: size))
         back.backgroundColor = .white
-        back.addSubview(target)
         try show(back)
-        target.applyKeyframes(frames, LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil)
-        try check { seconds in
+        try check(back) { seconds in
             now += seconds
-            draw()
+            self.draw()
         }
-        target.removeKeyframes()
     }
 
     private func still(_ values: [String: Double], inverted: Bool = false) -> LoomKeyframes {
@@ -262,6 +268,63 @@ final class LayerStageTests: XCTestCase {
             pass(0)
             XCTAssertEqual(try colors([(101, 51), (299, 209)]), ["blue", "red"])
             XCTAssertTrue(shown("members").allSatisfy { $0["members"] == nil })
+        }
+    }
+
+    func testAPopoverGrowsOrIsUncoveredFromItsSource() throws {
+        let points = [(50, 200), (72, 206), (84, 200), (110, 120), (290, 60)]
+        for (motion, start) in [(LoomPopoverSurface.Motion.classic, "clear"), (.reveal, "red")] {
+            try staged { back, pass in
+                let page = try page(), surface = LoomPopoverSurface(page, in: back, frame: page.frame, corner: 0, background: red)
+                surface.appear(motion, from: CGRect(x: 20, y: 180, width: 60, height: 40), of: back) { _ in }
+                pass(0)
+                XCTAssertEqual(try colors(points), [start, start, "clear", "clear", "clear"])
+                pass(0.08)
+                XCTAssertNotEqual(try colors([(75, 175)]), ["clear"], "between the source and the end")
+                pass(1)
+                XCTAssertEqual(Array(try colors(points).suffix(2)), ["blue", "red"])
+                XCTAssertEqual(try colors([(50, 200), (75, 175)]), ["clear", "clear"])
+                surface.remove()
+                pass(0)
+                XCTAssertEqual(try colors(points), Array(repeating: "clear", count: 5))
+            }
+        }
+    }
+
+    func testTheTranslucentGroundOfAPopoverIsDrawnOnce() throws {
+        try staged { back, pass in
+            let page = try page()
+            page.backgroundColor = .clear
+            let surface = LoomPopoverSurface(page, in: back, frame: page.frame, corner: 0, background: LoomColor(red: 1, green: 0, blue: 0, alpha: 0.5))
+            surface.appear(.reveal, from: page.bounds, of: page) { _ in }
+            pass(0.05)
+            let opening = try colors([(290, 60)])
+            pass(1)
+            XCTAssertEqual(try colors([(290, 60)]), opening)
+            surface.remove()
+        }
+    }
+
+    func testAPopoverIsDrawnWithItsShadowOverAViewAndADocument() throws {
+        for (source, empty) in [("", "clear"), ("Rect().fill(\"#00ff00\").fillWidth().fillHeight()", "green"), ("Media(\"film\").frame(width: 400, height: 300)", "green")] {
+            try staged { back, pass in
+                let film = Film()
+                film.layer.backgroundColor = LoomColor(red: 0, green: 1, blue: 0, alpha: 1)
+                if !source.isEmpty {
+                    let document = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: back.bounds, trust: .app)
+                    document.hostedLayers = { $0.kind == .media ? film : nil }
+                    back.addSubview(document)
+                }
+                let page = try page(), surface = LoomPopoverSurface(page, in: back.subviews.first ?? back, frame: page.frame, corner: 0, background: red)
+                surface.appear(.reveal, from: CGRect(x: 20, y: 180, width: 60, height: 40), of: back) { _ in }
+                pass(0)
+                XCTAssertEqual(try colors([(50, 200), (110, 120)]), ["red", empty])
+                pass(1)
+                let drawn = try colors([(110, 120), (290, 60), (60, 130), (98, 130), (301, 130), (200, 212)])
+                XCTAssertEqual(Array(drawn[..<3]), ["blue", "red", empty])
+                XCTAssertFalse(drawn[3...].contains(empty))
+                surface.remove()
+            }
         }
     }
 
