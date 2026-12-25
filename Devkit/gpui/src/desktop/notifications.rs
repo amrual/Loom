@@ -243,6 +243,21 @@ pub fn loom_notifications_close(id: u32) {
 mod tests {
     use super::*;
 
+    extern "C" fn ignored(_: u32, _: u32, _: u32, _: char_p::Raw) {}
+
+    #[test]
+    fn a_frozen_bus_does_not_hold_the_notifications() {
+        let (daemon, address) = bus::testing::daemon();
+        let client = bus::testing::client(&address);
+        daemon.signal("-STOP");
+        let (send, answer) = std::sync::mpsc::channel();
+        let asking = client.clone();
+        thread::spawn(move || send.send(connect(asking, ignored).is_err()));
+        assert_eq!(answer.recv_timeout(bus::PATIENCE * 2), Ok(true));
+        daemon.signal("-CONT");
+        connect(client, ignored).unwrap();
+    }
+
     fn message<B: serde::Serialize + zbus::zvariant::DynamicType>(member: &str, body: &B) -> Message {
         Message::signal(PATH, SERVICE, member).unwrap().build(body).unwrap()
     }

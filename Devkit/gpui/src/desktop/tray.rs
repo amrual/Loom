@@ -296,7 +296,8 @@ impl Menu {
 }
 
 fn has_tray(connection: &Connection) -> bool {
-    Proxy::new(connection, WATCHER, WATCHER_PATH, WATCHER).and_then(|watcher| watcher.get_property("IsStatusNotifierHostRegistered")).unwrap_or(false)
+    let registered = bus::property(connection, WATCHER, WATCHER_PATH, WATCHER, "IsStatusNotifierHostRegistered");
+    registered.ok().and_then(|value| bool::try_from(value).ok()).unwrap_or(false)
 }
 
 fn changes(message: &Message) -> &'static [u32] {
@@ -486,6 +487,105 @@ pub fn loom_tray_withdraw() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bus::testing::{self, Running};
+    use std::{
+        io::{BufRead, BufReader},
+        process::{Command, Stdio},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+        time::{Duration, Instant},
+    };
+    use zbus::blocking::connection::Builder;
+
+    const WATCHER_BUS: &str = "LOOM_TEST_WATCHER_BUS";
+    static ONE_TRAY: Mutex<()> = Mutex::new(());
+
+    struct Watcher(Arc<AtomicBool>);
+
+    #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
+    impl Watcher {
+        fn register_status_notifier_item(&self, _name: String) {}
+
+        #[zbus(property)]
+        async fn is_status_notifier_host_registered(&self) -> bool {
+            if !self.0.load(Ordering::SeqCst) {
+                std::future::pending::<()>().await
+            }
+            true
+        }
+    }
+
+    fn watcher(address: &str, answers: Arc<AtomicBool>) -> Connection {
+        Builder::address(address).unwrap().serve_at(WATCHER_PATH, Watcher(answers)).unwrap().name(WATCHER).unwrap().build().unwrap()
+    }
+
+    struct Connected<'a> {
+        daemon: Option<Running>,
+        _one: MutexGuard<'a, ()>,
+    }
+
+    impl Drop for Connected<'_> {
+        fn drop(&mut self) {
+            self.daemon.take();
+            let end = Instant::now() + bus::PATIENCE;
+            while lock().is_some() && Instant::now() < end {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    extern "C" fn ignored(_: u32, _: i32) {}
+
+    fn connected(daemon: Running, address: &str) -> Connected<'static> {
+        let one = ONE_TRAY.lock().unwrap_or_else(PoisonError::into_inner);
+        connect(testing::client(address), ignored).unwrap();
+        Connected { daemon: Some(daemon), _one: one }
+    }
+
+    fn registers() -> bool {
+        let (send, answer) = mpsc::channel();
+        thread::spawn(move || send.send(loom_tray_register()));
+        answer.recv_timeout(bus::PATIENCE * 2).expect("the tray still waits for the watcher")
+    }
+
+    #[test]
+    #[ignore = "the watcher process of a_frozen_watcher_does_not_hold_the_tray"]
+    fn serve_a_watcher() {
+        let Ok(address) = std::env::var(WATCHER_BUS) else { return };
+        let _watcher = watcher(&address, Arc::new(AtomicBool::new(true)));
+        println!("watching");
+        thread::sleep(bus::PATIENCE * 10);
+    }
+
+    #[test]
+    fn a_frozen_watcher_does_not_hold_the_tray() {
+        let (daemon, address) = testing::daemon();
+        let serve = format!("{}::serve_a_watcher", module_path!().split_once("::").unwrap().1);
+        let mut process = Command::new(std::env::current_exe().unwrap());
+        process.args([serve.as_str(), "--exact", "--ignored", "--nocapture"]).env(WATCHER_BUS, &address).stdout(Stdio::piped());
+        let mut process = Running(process.spawn().unwrap());
+        let mut lines = BufReader::new(process.0.stdout.take().unwrap()).lines();
+        assert!(lines.any(|line| line.unwrap().ends_with("watching")));
+        let _tray = connected(daemon, &address);
+        process.signal("-STOP");
+        assert!(!registers());
+        process.signal("-CONT");
+        assert!(registers());
+    }
+
+    #[test]
+    fn a_property_that_never_answers_does_not_hold_the_tray() {
+        let (daemon, address) = testing::daemon();
+        let answers = Arc::new(AtomicBool::new(false));
+        let _watcher = watcher(&address, answers.clone());
+        let _tray = connected(daemon, &address);
+        assert!(!registers());
+        answers.store(true, Ordering::SeqCst);
+        assert!(registers());
+    }
 
     fn row(id: i32, parent: i32, label: Option<&str>, checked: bool) -> Row {
         Row { id, parent, label: label.map(str::to_owned), checked, enabled: true }
