@@ -7,7 +7,7 @@ import LoomCore
 import XCTest
 
 final class PortableLayerOwnersTests: XCTestCase {
-    private final class Sticker: LoomLayerProvider {
+    private class Sticker: LoomLayerProvider {
         var content = SimpleLayer()
         var plays: [Bool] = [], hosts = 0
         var nativeContent: LoomHostLayer { content }
@@ -15,6 +15,12 @@ final class PortableLayerOwnersTests: XCTestCase {
         func attached(to host: LoomHost?) { hosts += host == nil ? -1 : 1 }
         func setPlayable(_ playable: Bool) { plays.append(playable) }
         func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
+    }
+
+    private final class MovingSticker: Sticker, LoomHostedMotionLayer {
+        var shown: [Bool] = []
+        func resize(to size: CGSize, curve: LoomCurve?) {}
+        func setShown(_ value: Bool) { shown.append(value) }
     }
 
     private static let grid = """
@@ -144,7 +150,7 @@ final class PortableLayerOwnersTests: XCTestCase {
         let first = try grid(), second = try grid(at: CGPoint(x: 40, y: 120))
         window.root.addSubview(first)
         window.root.addSubview(second)
-        let sticker = Sticker()
+        let sticker = MovingSticker()
         first.hostedLayers = { $0.style.image == "a" ? sticker : nil }
         sticker.content.removeFromSuperlayer()
         second.hostedLayers = { $0.style.image == "a" ? sticker : nil }
@@ -153,7 +159,22 @@ final class PortableLayerOwnersTests: XCTestCase {
         first.updateNow()
         XCTAssertTrue(sticker.content.owningHost === second)
         XCTAssertEqual(sticker.plays.last, plays)
+        XCTAssertEqual(sticker.shown.last, true, "the view that lost the layer doesn't hide it")
         XCTAssertEqual(first.subviews.count, 0)
+    }
+
+    func testAHiddenLayerDoesNotPlay() throws {
+        let view = try grid()
+        window.root.addSubview(view)
+        view.updateNow()
+        let sticker = try XCTUnwrap(made["a"])
+        XCTAssertEqual(sticker.plays.last, true)
+        sticker.content.isHidden = true
+        view.syncHostedPlayback()
+        XCTAssertEqual(sticker.plays.last, false)
+        sticker.content.isHidden = false
+        view.syncHostedPlayback()
+        XCTAssertEqual(sticker.plays.last, true)
     }
 }
 #endif
