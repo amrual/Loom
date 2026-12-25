@@ -176,7 +176,11 @@ public extension LoomView {
         return (id, entry.generation, entry.layout)
     }
 
-    func hideFromAccessibility() { isAccessibilityHidden = true }
+    func hideFromAccessibility() {
+        isAccessibilityHidden = true
+        hostAccessibilityIsElement = { false }
+        hostAccessibilityChildren = { _ in [] }
+    }
     var hidesElementsFromAccessibility: Bool { isAccessibilityHidden || usesAppKitAccessibility }
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {

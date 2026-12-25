@@ -193,6 +193,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     let themeListeners = LoomThemeListeners()
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
+    var hostedOwners = HostedOwners()
     var busySpeech = BusySpeech()
     private let loadMore = LoomLoadMoreTracker()
     private var unrevealed: Element?
@@ -4199,17 +4200,20 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private var openPanel: AnyObject? { top.menuScreen.flatMap { $0.painter.hostMenu ?? $0.painter.menu?.panel } }
 
-    func accessNodes(readsSensitive: Bool = loom_access_screen_reader(), in area: CGRect? = nil) -> [Access.Node] {
+    func accessNodes(readsSensitive: Bool = loom_access_screen_reader(), in area: CGRect? = nil, isEmbedded: Bool = false) -> [Access.Node] {
         if let screen = menuScreen, let nodes = screen.painter.hostMenu?.accessNodes(for: screen) ?? screen.painter.menu?.accessNodes(for: screen) { return nodes }
         let current = focused ?? painter.field?.element ?? painter.timeEntry?.element, shown = placement.bounds(CGRect(origin: .zero, size: size))
+        let mark = isEmbedded ? hostMark(in: area?.intersection(shown) ?? shown) : nil
+        if isAccessibilityHidden, let mark { return [mark] }
         var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, focus: current, texts: painter.texts, strings: environment.strings, readsSensitive: readsSensitive,
                            hidesText: sequence(first: self, next: \.parent).contains(where: \.isSecret), leavesOut: hostLeavesOut, place: { self.stableLayer($0).then(self.placement) },
-                           embedded: { $0.kind == .media ? self.nested[Painter.source($0)].flatMap { $0.isOutsideAccess || $0.isWithheld(readsSensitive) ? nil : $0 } : nil }).nodes(runtime.root, in: area?.intersection(shown) ?? shown)
+                           embedded: { $0.kind == .media ? self.nested[Painter.source($0)].flatMap { $0.isOutsideAccess && !$0.hidesHostedViews || $0.isWithheld(readsSensitive) ? nil : $0 } : nil }).nodes(runtime.root, in: area?.intersection(shown) ?? shown)
         for index in nodes.indices where nodes[index].screen === self && !nodes[index].frame.isEmpty && !takesAccess(CGPoint(x: nodes[index].frame.midX, y: nodes[index].frame.midY)) { nodes[index].frame = .zero }
-        if let viewRole {
-            nodes.insert(Access.Node(element: runtime.root, screen: self, role: Access.Role(viewRole), frame: area?.intersection(shown) ?? shown, label: viewLabel ?? "", panel: self), at: 0)
+        if let first = mark ?? hostNode(in: area?.intersection(shown) ?? shown) { nodes.insert(first, at: 0) }
+        if !nested.isEmpty {
+            if !isEmbedded { nodes = Self.placeHosts(nodes, readsSensitive: readsSensitive) }
+            Access.joinHosts(&nodes)
         }
-        if !nested.isEmpty { Access.joinHosts(&nodes) }
         if !nodes.contains(where: \.focused), let current {
             for e in sequence(first: current, next: \.parent) {
                 let own = nodes.indices.filter { nodes[$0].element === e && nodes[$0].link == nil }
@@ -4231,6 +4235,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func perform(_ node: Access.Node, _ action: Access.Action, value: Double, text: String) {
         guard node.panel === openPanel else { return }
+        if node.owner != nil { return performHosted(node, action, value: value) }
         if node.panel != nil {
             if node.enabled || action == .reveal { node.act?(action, value) }
             return loom_host_redraw()
