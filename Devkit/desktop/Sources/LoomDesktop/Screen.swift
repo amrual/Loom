@@ -833,7 +833,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         publish()
         var speaking: Double?
         if parent == nil {
-            loom_host_shield(showsGuarded)
+            Desktop.shield(showsGuarded)
             speaking = describe(at: time)
         }
         #if LOOM_PORTABLE

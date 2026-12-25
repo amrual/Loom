@@ -1242,7 +1242,14 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func setCaptureExclusion(_ rect: CGRect?, of _: LoomViewWindow) -> Bool {
-        if screen.isShielded != isExcluded { LoomHostMotion.requestFrame(in: window) }
+        if screen.isShielded != isExcluded {
+            if isExcluded {
+                screen.isShielded = true
+                host?.whenOpen { Desktop.shield(true) }
+                Desktop.signal()
+            }
+            LoomHostMotion.requestFrame(in: window)
+        }
         #if os(Windows)
         return true
         #else

@@ -142,6 +142,10 @@ pub mod tests {
         !SHIELD.replace(DOWN).raised
     }
 
+    pub fn is_wanted() -> bool {
+        SHIELD.replace(DOWN).wanted
+    }
+
     #[test]
     fn a_protected_view_raises_the_shield_once() {
         let mut shield = DOWN;

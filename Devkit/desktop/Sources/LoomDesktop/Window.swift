@@ -3,6 +3,8 @@ import Foundation
 
 enum Desktop {
     static var retitle: (String) -> Void = { loom_host_title($0) }
+    static var shield: (Bool) -> Void = { loom_host_shield($0) }
+    static var signal: () -> Void = { loom_host_signal() }
     static var running: (@escaping () -> Bool) -> Bool = { $0() }
     static var steps: [Options.Step] = []
     static var element: String?
