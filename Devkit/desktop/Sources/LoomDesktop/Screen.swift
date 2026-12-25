@@ -1701,6 +1701,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelGlass()
         pressedAt = p
         menuPoint = p
+        _ = hit(runtime.root, p) { e, _ in
+            if e.kind == .scroll { scrollActions.catchKeyed(e) }
+            return false
+        }
         if button == 0, pressBar(at: p, jumps: modifiers & 4 != 0) { return }
         swipePress = button == 0 && pressSwipe(p)
         if swipePress { return }
@@ -3929,7 +3933,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if name == "tab", painter.field?.element?.kind != .codeField { return tab(back: extending) }
         if operate(name) { return }
-        guard let field = painter.field, let e = field.element else { return page(name, back: extending) }
+        guard let field = painter.field, let e = field.element else { return page(name, back: extending, repeats: modifiers & 32 != 0) }
         if KeyEntry.holds(e) { return entryKey(name, e, modifiers: modifiers) }
         takeBoundText(field)
         let far = command && modifiers & 8 != 0
@@ -4222,15 +4226,19 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return painter.look(runtime.root).hidden ? nil : first(in: runtime.root)
     }
 
-    private func page(_ name: String, back: Bool) {
+    private func page(_ name: String, back: Bool, repeats: Bool) {
         guard let e = scrollForKeys() else { return }
         let page = e.pageDistance
         let steps: [String: CGFloat] = ["up": -40, "down": 40, "pageup": -page, "pagedown": page, "space": back ? -page : page, "home": -.greatestFiniteMagnitude, "end": .greatestFiniteMagnitude]
         guard let step = steps[name] else { return }
-        scrollActions.cancel(e)
-        e.scrollOffset.y = min(max(0, e.scrollOffset.y + step), e.maxScrollOffset)
-        e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
+        let end = min(max(0, (scrollActions.destination(of: e) ?? e.scrollOffset.y) + step), e.maxScrollOffset)
         painter.scrolled = (e, clock.now)
+        if !repeats, name != "up", name != "down" {
+            return scrollActions.glide(e, to: name == "home" ? .anchor("top", offset: 0) : name == "end" ? .anchor("bottom", offset: 0) : .offset(end))
+        }
+        scrollActions.cancel(e)
+        e.scrollOffset.y = end
+        e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
     }
 }
 
