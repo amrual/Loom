@@ -82,7 +82,7 @@ final class QuietPointerTests: XCTestCase {
         XCTAssertFalse(asks(screen, 25, 20))
         screen.frame(size, scale: 1, time: 1.5)
         XCTAssertNotNil(screen.tooltip)
-        XCTAssertTrue(asks(screen, 30, 20))
+        XCTAssertFalse(asks(screen, 30, 20))
         screen.frame(size, scale: 1, time: 1.6)
         XCTAssertTrue(asks(screen, 30, 150))
         XCTAssertNil(screen.tooltip)
