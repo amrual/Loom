@@ -2607,7 +2607,7 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(rich.map(\.string), ["today"])
         XCTAssertEqual((rich.first?.attribute(.font, at: 0, effectiveRange: nil) as? LoomFont)?.pointSize, 14)
         press(today, button: 1)
-        XCTAssertNotNil(screen.painter.menu)
+        XCTAssertNotNil(screen.openMenu)
         screen.choose(.copy)
         XCTAssertEqual(rich.map(\.string), ["today", "today"])
         XCTAssertEqual([visible, plain], [["today"], ["today"]])
@@ -2641,10 +2641,10 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(menus.last?.selectionRange, NSRange(location: 15, length: 5))
         XCTAssertEqual(menus.last?.selectionOnly, true)
         XCTAssertEqual(menus.last?.attributedText?.attribute(.underlineStyle, at: 0, effectiveRange: nil) as? Int, 1)
-        XCTAssertNil(screen.painter.menu)
+        XCTAssertNil(screen.openMenu)
         view.textMenu = nil
         press(today, button: 1)
-        XCTAssertNotNil(screen.painter.menu)
+        XCTAssertNotNil(screen.openMenu)
         XCTAssertEqual(menus.count, 3)
     }
 

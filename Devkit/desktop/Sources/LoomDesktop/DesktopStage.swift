@@ -671,6 +671,7 @@ final class DesktopStage: LoomWindowSystem {
     private var isActive = false
     private var cancelRest: () -> Void = {}
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
+    private var menuPresses: Set<UInt32> = []
     private weak var typedView: LoomHostView?
     private weak var editedView: LoomView?
     private var session: UInt32 = 0
@@ -1132,6 +1133,7 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func takesKey(_ name: String, modifiers: UInt32) -> Bool {
+        guard !screen.showsMenu else { return false }
         if name == "tab", modifiers & 14 == 0, !isTyping, entersPane(back: modifiers & 1 != 0) { return true }
         guard let code = LoomKeyNames.code(of: name) else { return false }
         let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
@@ -1239,9 +1241,18 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32 = 1, modifiers: UInt32 = 0) -> Bool {
+        let showsMenu = screen.showsMenu
+        switch kind {
+        case 1 where showsMenu:
+            menuPresses.insert(button)
+            return false
+        case 1: menuPresses.remove(button)
+        case 2 where menuPresses.remove(button) != nil: return false
+        default: break
+        }
         if kind == 1 || !window.isPressingText, paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
         if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
-        return window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers)) && kind < 3
+        return window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers)) && kind < 3 && !showsMenu
     }
 
     func handling(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32, _ body: () -> Void) {
@@ -1269,6 +1280,7 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func takesScroll(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
+        guard !screen.showsMenu else { return false }
         let began = !scrolling
         scrolling = true
         cancelRest()

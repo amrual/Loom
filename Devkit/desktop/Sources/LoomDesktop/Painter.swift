@@ -183,8 +183,6 @@ final class Painter {
     var poses: [String: CardMotion.Pose] = [:]
     var departures: [Card] = []
     var drift = CGPoint.zero
-    var holdsMenus = false
-    var heldMenus: [() -> Void] = []
     var hostMenu: HostPanel?
     var segmentStrips: [ObjectIdentifier: SegmentStrip] = [:]
     var scrolled: (element: Element, at: Double)?
@@ -349,7 +347,7 @@ final class Painter {
         if let next = overlays?(canvas) { again(next) }
         paintDepartures(on: canvas)
         flightsPaint?(canvas)
-        if !holdsMenus { paintMenus(on: canvas) }
+        editMenus(on: canvas)
         hostMenu?.paint(with: self, over: root, on: canvas)
     }
 
