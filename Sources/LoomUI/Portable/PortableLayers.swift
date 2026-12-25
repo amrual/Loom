@@ -375,6 +375,14 @@ open class SimpleLayer: LoomHostLayer {
         return keys.isEmpty ? nil : keys
     }
 
+    public func replaceSublayer(_ old: SimpleLayer, with new: SimpleLayer) {
+        guard old !== new, old.superlayer === self, !sequence(first: self, next: \.superlayer).contains(where: { $0 === new }) else { return }
+        new.removeFromSuperlayer()
+        guard let index = sublayers?.firstIndex(where: { $0 === old }) else { return }
+        insertSublayer(new, at: UInt32(index))
+        old.removeFromSuperlayer()
+    }
+
     public func removeFromSuperlayer() {
         guard let superlayer else { return }
         superlayer.sublayers?.removeAll { $0 === self }
