@@ -14,7 +14,16 @@ const RELATIVE: bool = cfg!(target_os = "macos");
 
 thread_local! {
     static HOOK: Cell<Option<Hook>> = const { Cell::new(None) };
+    static TURN: Cell<Option<Hook>> = const { Cell::new(None) };
     static SCALE: Cell<f32> = const { Cell::new(1.) };
+}
+
+#[cfg(target_os = "linux")]
+use super::activation::turned;
+
+#[cfg(not(target_os = "linux"))]
+fn turned(_: TouchPhase) -> Option<f32> {
+    None
 }
 
 pub struct Kept(f32);
@@ -37,6 +46,7 @@ fn magnification(delta: f32, scale: f32, relative: bool) -> (f32, f32) {
 pub fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &PinchEvent, phase, window, cx| {
         let Some(hook) = HOOK.get().filter(|_| phase.bubble()) else { return };
+        let turn = TURN.get().zip(turned(e.phase));
         panes::enter(window);
         let kind = match e.phase {
             TouchPhase::Started => BEGAN,
@@ -48,6 +58,9 @@ pub fn listen(window: &mut Window) {
         let (change, scale) = magnification(e.delta, from, RELATIVE);
         SCALE.set(if kind >= ENDED { 1. } else { scale });
         hook(kind, e.position.x.into(), e.position.y.into(), change);
+        if let Some((hook, degrees)) = turn {
+            hook(kind, e.position.x.into(), e.position.y.into(), degrees);
+        }
         settle(window, cx);
     });
 }
@@ -59,6 +72,11 @@ pub fn reset() {
 #[ffi_export]
 pub fn loom_host_on_pinch(change: extern "C" fn(u32, f32, f32, f32)) {
     HOOK.set(Some(change));
+}
+
+#[ffi_export]
+pub fn loom_host_on_turn(change: extern "C" fn(u32, f32, f32, f32)) {
+    TURN.set(Some(change));
 }
 
 #[cfg(test)]

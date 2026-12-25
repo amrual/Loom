@@ -1035,6 +1035,11 @@ final class DesktopStageTests: XCTestCase {
             heard.append(DesktopStageTests.text(event))
             if forwards { nextResponder?.magnify(with: event) } else if !takes { super.magnify(with: event) }
         }
+        var turns: [String] = []
+        override func rotate(with event: LoomInputEvent) {
+            turns.append("\(event.eventKind == .rotate) \(event.eventPhase.rawValue) \(event.rotation)")
+            if !takes { super.rotate(with: event) }
+        }
     }
 
     private static func text(_ event: LoomInputEvent) -> String {
@@ -1080,6 +1085,30 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(heard, ["inner host 1 0.0 at 20,70", "outer 0 false 20 70 false", "inner host 4 0.5 at 20,80", "outer 0.5 false 20 80 false", "inner host 8 0.0 at 20,80", "outer 0 true 20 80 false"])
         stage.screen.pinch(CGPoint(x: 20, y: 70), by: 0.5, .changed)
         XCTAssertEqual(heard.count, 6)
+    }
+
+    func testATurnReachesAHostedViewThenTheViewThatTurnsAroundIt() throws {
+        func view(_ source: String, _ frame: CGRect) throws -> LoomView {
+            LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: frame, trust: .app)
+        }
+        let outer = try view(#"Rect().frame(width: 200, height: 200).onRotate { emit("outer", degrees, ended, x, y, cancelled) }"#, CGRect(x: 0, y: 0, width: 200, height: 200))
+        let inner = try view(#"Rect().frame(width: 200, height: 100).onMagnify { emit("inner", magnification) }"#, CGRect(x: 0, y: 100, width: 200, height: 100))
+        let hosted = Zoom(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+        hosted.takes = false
+        try show(outer)
+        outer.addSubview(inner)
+        inner.addSubview(hosted)
+        draw()
+        var heard: [String] = []
+        for view in [outer, inner] { view.onEmit = { name, arguments in heard.append(([name] + arguments.map(\.text)).joined(separator: " ")) } }
+        stage.screen.twist(CGPoint(x: 20, y: 160), by: 0, .began)
+        stage.screen.twist(CGPoint(x: 30, y: 170), by: -12, .changed)
+        inner.removeFromSuperview()
+        draw()
+        stage.screen.twist(CGPoint(x: 30, y: 170), by: 3, .changed)
+        XCTAssertEqual(hosted.turns, ["true 1 0.0", "true 4 -12.0", "true 16 0.0"])
+        XCTAssertEqual(hosted.heard, [])
+        XCTAssertEqual(heard, ["outer 0 false 20 160 false", "outer -12 false 30 170 false", "outer 0 true 30 170 true"])
     }
 
     func testAPinchOfARemovedViewIsCancelledOnceForItAndTheViewAround() throws {

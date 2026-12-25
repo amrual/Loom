@@ -95,11 +95,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var pressStart = CGPoint.zero
     private(set) var pointerPress: LoomPointerPress?
     private var buttonPressCancelled = false
-    private weak var pinched: Element?
-    private var pinchedChild: Screen?
-    private var pinchPoint = CGPoint.zero
-    private var hostIsPinched = false
-    var hostPinch: ((CGPoint, Double, Pinch) -> Void)?
+    private var pinches: [LoomEventKind: PinchRoute] = [:]
+    var hostPinch: ((LoomEventKind, CGPoint, Double, Pinch) -> Void)?
     private(set) var pressedAt = CGPoint.zero
     private(set) var menuPoint = CGPoint.zero
     private(set) var menuButton: CGRect?
@@ -169,7 +166,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     #if LOOM_PORTABLE
     var selectionRules = LoomSurfaceTextRules()
     var hostMeasure: LoomNativeControlMeasure?
-    var pinchPath: [PinchedView] = []
+    var pinchPaths: [LoomEventKind: [PinchedView]] = [:]
     var swipeIcons: LoomRevealIconFactory?
     var claimedSwipe: ((LoomInputEvent) -> Void)?
     #endif
@@ -702,7 +699,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if movesUnderPointer || nested.values.contains(where: { $0.painter.rowPins?.moved == true }), let p = hoveredChild == nil ? pointer : childPointer { hoverAfterScroll(p) }
         movesUnderPointer = false
-        if let child = pinchedChild, !nested.values.contains(where: { $0 === child }) { cancelPinch() }
+        if pinches.values.contains(where: { route in route.child.map { child in !nested.values.contains { $0 === child } } == true }) { cancelPinch() }
         if hoveredChild == nil, let pointer {
             let drawsAgainSoon = swiping || scrolling || !slides.isEmpty || [wake, painter.paced].contains { $0.map { $0 <= 1.0 / 30 } == true }
             if cursorChecks.isDue(at: pointer, time: time, drawsAgainSoon: drawsAgainSoon) {
@@ -847,7 +844,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private var keptElements: [Element] {
-        [hostRow, pressedChild?.hostElement, segmenting, painter.field?.element, focused, painter.selection?.element, painter.timeEntry?.element, pinched, painter.pressed, pressing?.element, drag, gesture?.element, painter.reorder?.row, painter.bar.held, hoverHandler.element, scrubState.active?.element, scrubState.hover?.element].compactMap { $0 } + drops.elements + painter.swipes.elements + painter.stepThumbs.values.map(\.element) + scrollActions.keptTargets
+        [hostRow, pressedChild?.hostElement, segmenting, painter.field?.element, focused, painter.selection?.element, painter.timeEntry?.element, pinches[.magnify]?.target, pinches[.rotate]?.target, painter.pressed, pressing?.element, drag, gesture?.element, painter.reorder?.row, painter.bar.held, hoverHandler.element, scrubState.active?.element, scrubState.hover?.element].compactMap { $0 } + drops.elements + painter.swipes.elements + painter.stepThumbs.values.map(\.element) + scrollActions.keptTargets
     }
 
     func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree || hosting.map { $0.parent.isBusy($0.element) } == true }
@@ -2778,57 +2775,81 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var isLast: Bool { self == .ended || self == .cancelled }
     }
 
+    private struct PinchRoute {
+        weak var target: Element?
+        var child: Screen?
+        var reachesHost = false
+        var point = CGPoint.zero
+    }
+
     func cancelPinch() {
-        if let child = pinchedChild {
-            pinchedChild = nil
-            child.cancelPinch()
-        } else if pinched != nil || hostIsPinched {
-            pinch(pinchPoint, by: 0, .cancelled)
+        for kind in [LoomEventKind.magnify, .rotate] {
+            guard let route = pinches[kind] else { continue }
+            if let child = route.child {
+                pinches[kind]?.child = nil
+                child.cancelPinch()
+            } else if route.target != nil || route.reachesHost {
+                self.route(kind, route.point, by: 0, .cancelled)
+            }
         }
     }
 
-    func pinch(_ p: CGPoint, by magnification: Double, _ phase: Pinch) {
+    func pinch(_ p: CGPoint, by magnification: Double, _ phase: Pinch) { route(.magnify, p, by: magnification, phase) }
+
+    func twist(_ p: CGPoint, by degrees: Double, _ phase: Pinch) { route(.rotate, p, by: degrees, phase) }
+
+    private func route(_ kind: LoomEventKind, _ p: CGPoint, by amount: Double, _ phase: Pinch) {
+        var route = pinches[kind] ?? PinchRoute()
         if phase == .began {
-            pinchedChild = pointerMagnifier == nil ? child(p) : pressedChild
-            hostIsPinched = pinchedChild == nil && hostPinch != nil
+            route.child = pointerPinchTarget(kind) == nil ? child(p) : pressedChild
+            route.reachesHost = route.child == nil && hostPinch != nil
         }
-        let child = pinchedChild, reachesHost = hostIsPinched
-        if phase.isLast { (pinchedChild, hostIsPinched) = (nil, false) }
-        if let child { return child.pinch(child.local(p), by: magnification, phase) }
-        pinchPoint = p
+        let child = route.child, reachesHost = route.reachesHost
+        if phase.isLast { (route.child, route.reachesHost) = (nil, false) }
+        if child == nil { route.point = p }
+        pinches[kind] = route
+        if let child { return child.route(kind, child.local(p), by: amount, phase) }
         if let hostPinch {
-            if reachesHost { hostPinch(p, magnification, phase) }
+            if reachesHost { hostPinch(kind, p, amount, phase) }
         } else {
-            magnify(p, by: magnification, phase)
+            deliver(kind, p, by: amount, phase)
         }
     }
 
     @discardableResult
-    func magnify(_ p: CGPoint, by magnification: Double, _ phase: Pinch) -> Bool {
-        if phase == .began { pinched = (pressedChild == nil ? pointerMagnifier : nil) ?? (runtime.pinchHandlers ? magnified(at: p) : nil) }
-        let target = pinched
-        if phase.isLast { pinched = nil }
-        guard let e = target, let action = e.style.onMagnify, let local = window(e).inverse?.apply(p) else { return false }
+    func magnify(_ p: CGPoint, by magnification: Double, _ phase: Pinch) -> Bool { deliver(.magnify, p, by: magnification, phase) }
+
+    @discardableResult
+    func rotate(_ p: CGPoint, by degrees: Double, _ phase: Pinch) -> Bool { deliver(.rotate, p, by: degrees, phase) }
+
+    private func deliver(_ kind: LoomEventKind, _ p: CGPoint, by amount: Double, _ phase: Pinch) -> Bool {
+        if phase == .began {
+            pinches[kind, default: PinchRoute()].target = (pressedChild == nil ? pointerPinchTarget(kind) : nil) ?? (runtime.pinchHandlers ? pinchTarget(kind, at: p) : nil)
+        }
+        let target = pinches[kind]?.target
+        if phase.isLast { pinches[kind]?.target = nil }
+        guard let e = target, let action = LoomPinchRule.action(kind, on: e), let local = window(e).inverse?.apply(p) else { return false }
         painter.followsPointer = true
-        runtime.perform(action: action, on: e, arguments: [.double(magnification), .bool(phase.isLast), .double(logicalX(local.x, in: e)), .double(Double(local.y)), .bool(phase == .cancelled)])
+        runtime.perform(action: action, on: e, arguments: LoomPinchRule.arguments(amount, ended: phase.isLast, x: logicalX(local.x, in: e), y: Double(local.y), cancelled: phase == .cancelled))
         loom_host_redraw()
         return true
     }
 
-    private var pointerMagnifier: Element? {
+    private func pointerPinchTarget(_ kind: LoomEventKind) -> Element? {
         if let pressedChild {
             guard nested.values.contains(where: { $0 === pressedChild }) else { return nil }
-            return pressedChild.pointerMagnifier
+            return pressedChild.pointerPinchTarget(kind)
         }
         for var held in [gesture?.view, pressing].compactMap({ $0 }) {
-            if let e = held.follow(in: runtime), !e.style.disabled, !isBusy(e), e.style.onMagnify != nil { return e }
+            if let e = held.follow(in: runtime), !e.style.disabled, !isBusy(e), LoomPinchRule.action(kind, on: e) != nil { return e }
         }
         return nil
     }
 
-    func magnified(at p: CGPoint) -> Element? {
-        guard let e = hit(p, { $0.style.onMagnify != nil && !$0.style.disabled })?.element, !yields(e, at: p) else { return nil }
-        return e
+    func pinchTarget(_ kind: LoomEventKind, at p: CGPoint) -> Element? {
+        LoomPinchRule.target(active: nil, hit: { hit(p) { LoomPinchRule.action(kind, on: $0) != nil && !$0.style.disabled }?.element }) { e in
+            e.isBelowControl(scrollOnly: false, isInteractive: Self.interactive) { hit(p, $0)?.element }
+        }
     }
 
     private func layout(in viewport: CGSize) -> Element {

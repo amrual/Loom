@@ -39,6 +39,7 @@ public protocol LoomViewSurface: AnyObject {
     var nativeControls: Set<NodeKind> { get set }
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool
     func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool
+    func rotate(_ event: LoomInputEvent, at point: CGPoint) -> Bool
     func shownShaderFrames(of element: Element) -> Int
     func snapshot(scale: CGFloat) -> LoomPixelImage?
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage?
@@ -195,6 +196,7 @@ public extension LoomViewSurface {
     }
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
     func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
+    func rotate(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
     func shownShaderFrames(of element: Element) -> Int { 0 }
     func snapshot(scale: CGFloat) -> LoomPixelImage? { nil }
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage? { nil }
@@ -686,6 +688,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public override func magnify(with event: LoomInputEvent) {
         if !surface.magnify(event, at: convert(event.locationInWindow, from: nil)), onHostMagnify?(event) != true { super.magnify(with: event) }
+    }
+
+    public override func rotate(with event: LoomInputEvent) {
+        if !surface.rotate(event, at: convert(event.locationInWindow, from: nil)) { super.rotate(with: event) }
     }
 
     public func performPresentationUpdate(_ changes: () -> Void) {
@@ -1411,7 +1417,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public override func deliver(_ event: LoomInputEvent) {
-        if [.secondaryDown, .scroll, .magnify].contains(event.eventKind) || !takesHostEvent(event) { super.deliver(event) }
+        if [.secondaryDown, .scroll, .magnify, .rotate].contains(event.eventKind) || !takesHostEvent(event) { super.deliver(event) }
     }
 
     private weak var declinedEvent: LoomInputEvent?

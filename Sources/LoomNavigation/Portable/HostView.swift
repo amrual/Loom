@@ -218,6 +218,11 @@ open class LoomHostView: NSObject, LoomFocusHost {
         (event as? LoomTrackedEvent)?.reached(next)
         next.magnify(with: event)
     }
+    open func rotate(with event: LoomInputEvent) {
+        guard let next = nextResponder else { return }
+        (event as? LoomTrackedEvent)?.reached(next)
+        next.rotate(with: event)
+    }
 
     open var needsLayout = false { didSet { if needsLayout, !oldValue { LoomHostMotion.requestFrame() } } }
     private var laidOutSize: CGSize?
