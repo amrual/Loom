@@ -12,6 +12,19 @@ closure = tool["closure"]
 
 
 class SyncFixturesTests(unittest.TestCase):
+    def test_wrong_arguments_end_with_a_message(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for arguments in ([root / "no-checkout", root / "out"], [root, root / "out", "inbox"]):
+                with self.subTest(arguments=arguments):
+                    result = subprocess.run(
+                        [sys.executable, str(SCRIPT), *map(str, arguments)],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertFalse((root / "out").exists())
+
     def test_sync_preserves_sources_inside_generated_asset_folders(self):
         for asset in ("prelude", "theme", "icons", "media"):
             with self.subTest(asset=asset), tempfile.TemporaryDirectory() as folder:

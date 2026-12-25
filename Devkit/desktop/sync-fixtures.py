@@ -305,7 +305,7 @@ def localized_lines(lines, text):
 
 
 def main():
-    if len(sys.argv) < 2:
+    if len(sys.argv) < 2 or any("=" not in item for item in sys.argv[3:]):
         sys.exit("usage: sync-fixtures.py <telegram repository> [output folder [screen=folder ...]]")
     root = pathlib.Path(sys.argv[1]).resolve()
     output = pathlib.Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else HERE
@@ -315,7 +315,7 @@ def main():
     replacing = {folder.resolve() for folder in folders.values() if not folder.is_symlink()}
     try:
         screens = closure(root, custom or SCREENS, replacing)
-    except ValueError as error:
+    except (OSError, ValueError) as error:
         sys.exit(str(error))
     peer = "peer.info.page.mock.json"
     if not custom and peer in screens:
