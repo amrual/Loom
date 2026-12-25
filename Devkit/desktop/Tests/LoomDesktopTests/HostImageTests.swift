@@ -244,6 +244,47 @@ final class HostImageTests: XCTestCase {
         XCTAssertGreaterThan(source.changes, 0)
     }
 
+    private final class Shaping: LoomImageSource {
+        private let picture: LoomPixelImage
+        init(_ picture: LoomPixelImage) { self.picture = picture }
+        func handles(_ name: String) -> Bool { name == "portrait" }
+        func appliesTransforms(_ name: String) -> Bool { true }
+        func imageSize(_ name: String, scale: CGFloat) -> CGSize? { nil }
+        func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
+            loadImage(name, size: size, scale: scale, options: LoomImageOptions(), update: update)
+        }
+        func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
+            update(LoomImageTransform.apply(picture, size: size, scale: scale, options: options), false)
+            return nil
+        }
+    }
+
+    func testAPictureThatItsSourceShapesFollowsTheContentModeOfEachImage() throws {
+        let window = LoomViewWindow(size: size)
+        try DesktopStage(window, title: "Modes").show()
+        var theme = LoomTheme.light
+        theme.imageScale = 2
+        let source = """
+        ZStack(alignment: .topLeading) {
+            Image("portrait").contentMode("fit").frame(width: 48, height: 48)
+            Image("portrait").contentMode("fill").frame(width: 48, height: 48).margin(leading: 56)
+            Image("portrait").frame(width: 48, height: 48).margin(leading: 112)
+            Image("portrait").contentMode("center").frame(width: 48, height: 48).margin(leading: 168)
+        }.fillWidth().fillHeight()
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), theme: theme, frame: CGRect(origin: .zero, size: size),
+                            images: Shaping(try solid([20, 30, 220, 255])), trust: .app)
+        window.root.addSubview(view)
+        let picture = try capture()
+        XCTAssertTrue(picture.rgb(48, 48) == (220, 30, 20))
+        XCTAssertTrue(picture.rgb(48, 8) == (255, 255, 255))
+        XCTAssertTrue(picture.rgb(160, 8) == (220, 30, 20))
+        XCTAssertTrue(picture.rgb(272, 8) == (220, 30, 20))
+        XCTAssertTrue(picture.rgb(384, 48) == (220, 30, 20))
+        XCTAssertTrue(picture.rgb(340, 48) == (255, 255, 255))
+        XCTAssertTrue(picture.rgb(384, 8) == (255, 255, 255))
+    }
+
     func testAViewWithoutAnImageScaleFollowsTheWindow() throws {
         let window = LoomViewWindow(size: size)
         try DesktopStage(window, title: "Scale").show()

@@ -120,7 +120,7 @@ final class ShaderInstances {
             let seconds = Float(clock.seconds.truncatingRemainder(dividingBy: 3600))
             let host = asset?.asset.flatMap { painter.images.host?($0, bounds.size) }
             if let name = asset?.asset {
-                if let host { painter.recordPicture(host.id, hosted: (name, bounds.size)) }
+                if let host { painter.recordPicture(host.id, hosted: (name, bounds.size, "fill")) }
                 else { painter.spoil() }
             }
             if let next = host?.next { painter.pace(next) }

@@ -2404,14 +2404,14 @@ final class Painter {
 
     func hosted(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?, first: FirstPicture.Request? = nil) -> Bool {
         let asked = restingSize ?? rect.size, flying = flights?.picture(named: name) ?? swipes.picture(named: name).map { HostPicture(id: $0) }
-        let picture = flying ?? images.host?(name, asked), held = flying == nil ? first?.picture(picture, turn: turn) : nil
+        let picture = flying ?? images.hosted(name, asked, mode: mode), held = flying == nil ? first?.picture(picture, turn: turn) : nil
         guard let shown = held ?? picture else {
             let pending = images.hostHandles(name)
-            recording?.pictures.append(RowRecording.Picture(id: 0, stamp: 0, hosted: (name, asked), isPending: pending))
+            recording?.pictures.append(RowRecording.Picture(id: 0, stamp: 0, hosted: (name, asked, mode), isPending: pending))
             return pending
         }
         let id = shown.id
-        recordPicture(id, hosted: (name, asked), isHeld: held != nil)
+        recordPicture(id, hosted: (name, asked, mode), isHeld: held != nil)
         let size = shown.size
         if size.width > 0 { _ = c.image(id, rect, picture: (LoomImagePlacement(mode) ?? .fit).rect(of: size, in: rect), radii, time: time, tint: tint) }
         if let next = picture?.next { expect(next) }

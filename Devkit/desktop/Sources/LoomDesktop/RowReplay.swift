@@ -6,7 +6,7 @@ final class RowRecording {
     struct Picture {
         let id: UInt32
         let stamp: UInt32
-        let hosted: (name: String, size: CGSize)?
+        let hosted: (name: String, size: CGSize, mode: String)?
         var isHeld = false
         var isPending = false
     }
@@ -134,7 +134,7 @@ extension Painter {
         for picture in row.pictures {
             if let hosted = picture.hosted {
                 if picture.id == 0, picture.isPending != images.hostHandles(hosted.name) { return false }
-                let shown = images.host?(hosted.name, hosted.size)
+                let shown = images.hosted(hosted.name, hosted.size, mode: hosted.mode)
                 if let next = shown?.next { expect(next) }
                 guard picture.isHeld || shown?.id ?? 0 == picture.id else { return false }
             }
@@ -190,7 +190,7 @@ extension Painter {
 
     func cull() { if recording != nil { culls &+= 1 } }
 
-    func recordPicture(_ id: UInt32, hosted: (name: String, size: CGSize)? = nil, isHeld: Bool = false) {
+    func recordPicture(_ id: UInt32, hosted: (name: String, size: CGSize, mode: String)? = nil, isHeld: Bool = false) {
         guard let recording else { return }
         let stamp = loom_image_keep(id)
         if stamp == 0 { spoil() }

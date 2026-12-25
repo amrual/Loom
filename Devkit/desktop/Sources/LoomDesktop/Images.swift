@@ -397,11 +397,18 @@ final class Images {
     }
 
     var host: ((String, CGSize) -> HostPicture?)?
+    private(set) var hostMode = "fill"
     var hostHandles: (String) -> Bool = { _ in false }
     var isWatched: (String) -> Bool = { _ in false }
     var isDrawn: () -> Bool = { true }
     var asking: (_ name: String, _ isAsking: Bool) -> Void = { _, _ in }
     var hostSize: ((String) -> CGSize?)?
+
+    func hosted(_ name: String, _ size: CGSize, mode: String) -> HostPicture? {
+        hostMode = mode.isEmpty ? "fill" : mode
+        defer { hostMode = "fill" }
+        return host?(name, size)
+    }
 
     func picture(_ name: String) -> UInt32? { lookup(name).map(open) }
 
