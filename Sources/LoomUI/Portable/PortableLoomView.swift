@@ -1365,8 +1365,21 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private weak var declinedEvent: LoomInputEvent?
+    private weak var offeredEvent: LoomInputEvent?
+
+    @_spi(LoomDesktop) public func hostTakesWheel(_ event: LoomInputEvent) -> Bool { offeredEvent !== event && onHostScrollWheel?(event) == true }
+    @_spi(LoomDesktop) public func refusesWheel(_ event: LoomInputEvent) -> Bool { offeredEvent !== event && shouldScroll?(event) == false }
+
+    @_spi(LoomDesktop) public func endWheel(_ event: LoomInputEvent, hearsFallback: Bool) {
+        if !hostTakesWheel(event) { _ = refusesWheel(event) }
+        if hearsFallback { _ = onUnconsumedScrollWheel?(event) }
+    }
 
     func takesOffered(_ event: LoomInputEvent) -> Bool {
+        if event.eventKind == .scroll {
+            offeredEvent = event
+            (event as? LoomTrackedEvent)?.reached(self)
+        }
         let isTaken = takesPointer(event)
         declinedEvent = isTaken ? nil : event
         return isTaken

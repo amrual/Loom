@@ -484,6 +484,22 @@ extension Screen: LoomViewSurface {
             guard let self, let claimed = self.claimedSwipe, let view = self.hostingView else { return }
             DesktopStage.holding(view).map { claimed($0.event(wheel, in: view, at: point, modifiers: self.scrollModifiers)) }
         }
+        hostTakesWheel = { [weak self] point, wheel in
+            guard let self, let view = self.hostingView, let stage = DesktopStage.holding(view) else { return false }
+            return view.hostTakesWheel(stage.asked(wheel, of: view, at: point, modifiers: self.scrollModifiers))
+        }
+        refusesWheel = { [weak self] point, wheel in
+            guard let self, let view = self.hostingView, let stage = DesktopStage.holding(view) else { return false }
+            return view.refusesWheel(stage.asked(wheel, of: view, at: point, modifiers: self.scrollModifiers))
+        }
+        declinesWheel = { [weak self] point, wheel in
+            guard let self, let view = self.hostingView, let stage = DesktopStage.holding(view) else { return false }
+            return !view.holdsWheel(stage.event(wheel, in: view, at: point, modifiers: self.scrollModifiers))
+        }
+        holdingScreen = { [weak self] in
+            guard let self, let view = self.hostingView else { return nil }
+            return sequence(first: view as LoomHostView, next: \.superview).dropFirst().lazy.compactMap { ($0 as? LoomView)?.surface as? Screen }.first { $0.parent === self.parent }
+        }
         images.host = { [weak self] name, size in self?.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, of: $0) } }
         emitted = { [weak self, weak view] name, arguments in
             guard let self, let view else { return false }
@@ -519,6 +535,11 @@ private final class FlightDeck: LoomFlightHost {
 }
 
 final class DesktopStage: LoomWindowSystem {
+    private struct Offered {
+        weak var view: LoomView?
+        var hearsFallback = false
+    }
+
     private final class Input: LoomTrackedEvent {
         var eventKind: LoomEventKind
         weak var eventWindow: LoomHostWindow?
@@ -766,7 +787,9 @@ final class DesktopStage: LoomWindowSystem {
     private var shown: Value?
     private var scrolling = false
     private var gesture: LoomEventPhase = []
-    private weak var offered: LoomView?
+    private var step: Input?
+    private var isStepTaken = false
+    private var offered: [Offered] = []
     private var isActive = false
     private var cancelRest: () -> Void = {}
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
@@ -1436,13 +1459,29 @@ final class DesktopStage: LoomWindowSystem {
         cancelRest()
         if Screen.endsScrollAtRest { cancelRest = screen.clock.schedule(screen.scrollRouter.gestureTimeout) { [weak self] in _ = self?.endScroll(.ended) } }
         gesture = began ? .began : .changed
-        if began { offered = nil }
-        return window.send(wheel(gesture, p, dx: dx, dy: dy))
+        if began { offered = [] }
+        let step = wheel(gesture, p, dx: dx, dy: dy)
+        self.step = step
+        if !began, !window.router.isSwiping, screen.followsWheel(at: p) { return window.announce(step) }
+        step.onReach = { [weak self] in self?.note($0) }
+        isStepTaken = window.send(step)
+        return isStepTaken
     }
 
     fileprivate func offers(_ wheel: HostWheel, to view: LoomView, at p: CGPoint, modifiers: UInt32) -> Bool {
-        if wheel.touches { offered = view }
-        return view.takesUnconsumedWheel(event(wheel, in: view, at: p, modifiers: modifiers))
+        let event = event(wheel, in: view, at: p, modifiers: modifiers)
+        guard wheel.momentum.isEmpty || view.shouldScroll?(event) != false, !view.holdsWheel(event) else { return false }
+        if wheel.touches, let index = offered.firstIndex(where: { $0.view === view }) { offered[index].hearsFallback = true }
+        return view.onUnconsumedScrollWheel?(event) == true
+    }
+
+    private func note(_ view: LoomHostView) {
+        if let view = view as? LoomView, !offered.contains(where: { $0.view === view }) { offered.append(Offered(view: view)) }
+    }
+
+    fileprivate func asked(_ wheel: HostWheel, of view: LoomView, at p: CGPoint, modifiers: UInt32) -> LoomInputEvent {
+        if wheel.touches { note(view) }
+        return (wheel.touches ? step : nil) ?? event(wheel, in: view, at: p, modifiers: modifiers)
     }
 
     fileprivate func event(_ wheel: HostWheel, in view: LoomView, at p: CGPoint, modifiers: UInt32) -> LoomInputEvent {
@@ -1458,8 +1497,9 @@ final class DesktopStage: LoomWindowSystem {
         (scrolling, gesture) = (false, [])
         cancelRest()
         let swiping = window.router.isSwiping, event = wheel(phase, window.mouseLocationOutsideOfEventStream, dx: 0, dy: 0)
-        if !window.send(event) { _ = offered?.takesUnconsumedWheel(event) }
-        offered = nil
+        _ = offered.isEmpty || isStepTaken ? window.send(event) : window.announce(event)
+        for item in offered { item.view?.endWheel(event, hearsFallback: item.hearsFallback) }
+        (step, isStepTaken, offered) = (nil, false, [])
         return swiping
     }
 

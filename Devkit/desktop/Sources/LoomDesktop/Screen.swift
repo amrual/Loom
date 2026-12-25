@@ -127,7 +127,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var scrollRoute = LoomScrollRoute()
     var titleWheel = TitleWheel()
     var scrollPoint = CGPoint.zero
-    private(set) var scrollModifiers: UInt32 = 0
+    var scrollModifiers: UInt32 = 0
     var passesThroughNonInteractive = false
     var isReached: ((CGPoint) -> Bool)?
     var routesKeys = true
@@ -171,6 +171,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var glideStarted: (Element) -> Void = { _ in }
     var hostWheel: ((CGPoint, HostWheel) -> Bool)?
     var claimedWheel: ((CGPoint, HostWheel) -> Void)?
+    var hostTakesWheel: ((CGPoint, HostWheel) -> Bool)?
+    var refusesWheel: ((CGPoint, HostWheel) -> Bool)?
+    var declinesWheel: ((CGPoint, HostWheel) -> Bool)?
+    var holdingScreen: (() -> Screen?)?
+    var wheelPath = WheelPath()
+    var movesUnderPointer = false { didSet { if movesUnderPointer { asksForFrame() } } }
+    var asksForFrame: () -> Void = { loom_host_redraw() }
     var userScrolled: () -> Void = {}
     var pageSwipes: [ObjectIdentifier: PageSwipe] = [:]
     var slides: [ObjectIdentifier: Slide] = [:]
@@ -207,7 +214,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     weak var parent: Screen?
     private(set) weak var hostElement: Element?
     private var layoutOriginAtPaint = CGPoint.zero
-    private var hoveredChild: Screen?
+    private(set) var hoveredChild: Screen?
     private var childPointer = CGPoint.zero
     private weak var pressedChild: Screen?
     private weak var secondaryChild: Screen?
@@ -820,7 +827,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         } else if let pointer {
             if rowsChanged || hoverHandler.element.map(hoverUnavailable) == true { hoverAfterScroll(pointer) }
         }
-        if nested.values.contains(where: { $0.painter.rowPins?.moved == true }), let p = hoveredChild == nil ? pointer : childPointer { hoverAfterScroll(p) }
+        if movesUnderPointer || nested.values.contains(where: { $0.painter.rowPins?.moved == true }), let p = hoveredChild == nil ? pointer : childPointer { hoverAfterScroll(p) }
+        movesUnderPointer = false
         if let child = pinchedChild, !nested.values.contains(where: { $0 === child }) { cancelPinch() }
         if hoveredChild == nil, let pointer {
             let drawsAgainSoon = swiping || scrolling || !slides.isEmpty || [wake, painter.paced].contains { $0.map { $0 <= 1.0 / 30 } == true }
@@ -1750,21 +1758,23 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let child = hoveredChild else { return }
         hoveredChild = nil
         if let point, let host = child.hostElement, LoomLazyAnchor.isAttached(host, in: runtime) {
-            child.exit(at: child.local(point))
+            child.exit(at: child.local(point), whileScrolling: holdsWheel(child, at: point))
         } else {
             child.exit()
         }
     }
 
-    func exit(at point: CGPoint? = nil) {
+    func exit(at point: CGPoint? = nil, whileScrolling: Bool = false) {
         exitChild(at: point)
-        endScrollRoute(.cancelled)
-        scrollRouter.reset()
-        titleWheel = TitleWheel()
+        if !whileScrolling {
+            endScrollRoute(.cancelled)
+            scrollRouter.reset()
+            titleWheel = TitleWheel()
+            painter.swipes.lift(cancelled: true)
+        }
         painter.presses.track(inside: false, at: clock.now)
         painter.leftPress = painter.pressed
         painter.ripples.end(at: clock.now)
-        painter.swipes.lift(cancelled: true)
         hover(nil, leavingAt: point)
         if let menu = hostMenu {
             menu.leave()
@@ -2718,7 +2728,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         endGlide()
         if !precise { Self.touchedScroll = nil }
         scrollModifiers = modifiers
-        if precise { painter.swipes.noteWheel(within: scrollRouter.gestureTimeout) }
+        if precise {
+            painter.swipes.noteWheel(within: scrollRouter.gestureTimeout)
+            wheelPath.follow(p, clock.now, within: scrollRouter.gestureTimeout)
+        } else {
+            wheelPath = WheelPath()
+        }
         if let menu = painter.hostMenu {
             menu.scroll(p, dy: dy)
             loom_host_redraw()
@@ -2758,17 +2773,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let under = child(p)
         let pointerChanged = hoveredChild !== under || (under == nil ? pointer != p : childPointer != p)
+        latchWheel(over: under)
         if let child = under { enterChild(child, at: p) }
-        var passed: [Screen] = []
-        while let child = child(p, stoppingAt: { Self.interactive($0) || Self.draggable($0) || Self.scrollable($0) || $0 === handler?.element }, under: passed),
-              swallower == nil || child.hostElement.map({ painter.below(swallower, $0) }) == true {
-            if child.scroll(child.local(p), dx: dx, dy: dy, precise: precise, modifiers: modifiers) || child.passesToHost(child.local(p), HostWheel(dx: dx, dy: dy, precise: precise)) {
-                glideOwner = GlideOwner(screen: child)
-                return true
-            }
-            guard child.passesThroughNonInteractive else { break }
-            passed.append(child)
+        let isPassed = passWheel(HostWheel(dx: dx, dy: dy, precise: precise), at: p) { passed in
+            child(p, stoppingAt: { Self.interactive($0) || Self.draggable($0) || Self.scrollable($0) || $0 === handler?.element }, under: passed)
+                .flatMap { child in swallower == nil || child.hostElement.map { painter.below(swallower, $0) } == true ? child : nil }
         }
+        if isPassed { return true }
         if tokens == nil, swallower != nil {
             if pointerChanged { hoverAfterScroll(p) }
             return true
@@ -2796,6 +2807,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return true
         }
         #endif
+        if refusesWheel?(p, HostWheel(dx: dx, dy: dy, precise: precise)) == true { return true }
         if let row, offset != painter.swipes.offset(row) {
             container = nil
             input = nil
