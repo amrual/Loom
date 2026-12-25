@@ -532,6 +532,7 @@ extension Renderer {
         swap(&found, &matched)
         found.removeAll(keepingCapacity: true)
         func visit(_ e: Element, _ retiring: Bool) {
+            guard e.traits.contains(.matchedGeometry) else { return }
             if !e.style.matchedGeometry.isEmpty, let l = e.renderObject as? LoomLayer, l.superlayer != nil {
                 let p = l.presentation() ?? l
                 let frame = (p.superlayer ?? l.superlayer!).convert(p.frame, to: root)

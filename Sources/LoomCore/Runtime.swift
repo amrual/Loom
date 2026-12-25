@@ -632,7 +632,7 @@ public final class Element {
     public let node: Int32
     public let kind: NodeKind
     private var storedHitFlags: UInt8 = 0
-    private var storedPaintFlags: UInt8 = 0
+    private var storedPaintFlags = Element.needsLayoutBit
     private var cachedLayoutParentKind: NodeKind??
     private var styleValue = Style()
     var storedStyle: Style {
@@ -833,9 +833,11 @@ public final class Element {
     public var backgroundPaint: Bool { storedPaintKinds == Element.backgroundPaint }
     public var textPaint: Bool { storedPaintKinds == Element.textPaint }
     static let revisedBit: UInt8 = 0x80
+    static let needsLayoutBit: UInt8 = 0x40
+    static let paintKindsMask: UInt8 = 0x3F
     var storedPaintKinds: UInt8 {
-        get { storedPaintFlags & ~Element.revisedBit }
-        set { storedPaintFlags = storedPaintFlags & Element.revisedBit | newValue }
+        get { storedPaintFlags & Element.paintKindsMask }
+        set { storedPaintFlags = storedPaintFlags & ~Element.paintKindsMask | newValue & Element.paintKindsMask }
     }
     public private(set) var isRevised: Bool {
         get { storedPaintFlags & Element.revisedBit != 0 }
@@ -878,9 +880,10 @@ public final class Element {
         set { storedTextLayout = newValue }
     }
 
-    init(node: Int32, kind: NodeKind, scope: LocalScope) {
+    init(node: Int32, kind: NodeKind, traits: NodeTraits = .all, scope: LocalScope) {
         self.node = node
         self.kind = kind
+        self.traits = traits
         self.scope = scope
     }
 
@@ -951,7 +954,6 @@ public final class Element {
         textLayout = nil
         rendered = false
         walkStatic = false
-        mayPaint = false
         layoutHeld = false
         cullPlain = 0
         needsLayout = true
@@ -1081,12 +1083,12 @@ public final class Element {
     }
     var storedCullPlain: UInt16 = 0
     private static let flatKindsMask: UInt16 = 0xC000
-    private var storedNeedsLayout = true
-    private var storedSubtreeNeedsLayout = true
+    package let traits: NodeTraits
     var needsLayout: Bool {
-        get { storedNeedsLayout }
-        set { storedNeedsLayout = newValue }
+        get { storedPaintFlags & Element.needsLayoutBit != 0 }
+        set { storedPaintFlags = newValue ? storedPaintFlags | Element.needsLayoutBit : storedPaintFlags & ~Element.needsLayoutBit }
     }
+    private var storedSubtreeNeedsLayout = true
     var subtreeNeedsLayout: Bool {
         get { storedSubtreeNeedsLayout }
         set { storedSubtreeNeedsLayout = newValue }
@@ -1238,6 +1240,7 @@ public final class LoomRuntime {
     public private(set) var hasBeenBusy: Bool
     public let hasTabOptOuts: Bool
     public let hasAdjustables: Bool
+    private let nodeTraits: [NodeTraits]
     private var scrollTargetBranches = Set<Int32>()
     package private(set) var hierarchyGeneration = 0
     var storedScrollTargetGeneration = 0
@@ -2079,7 +2082,7 @@ public final class LoomRuntime {
         guard projection.exceeded == nil else { return nil }
         projection.hostEnvironment = nil
         projection.environment = environment
-        let projectedList = Element(node: list.node, kind: .group, scope: LocalScope.make(list.scope))
+        let projectedList = Element(node: list.node, kind: .group, traits: list.traits, scope: LocalScope.make(list.scope))
         projectedList.storedStyle.font = list.effectiveFont
         projectedList.storedStyle.fontSet = true
         projectedList.storedStyle.foreground = list.effectiveForeground
@@ -2228,7 +2231,7 @@ public final class LoomRuntime {
 
     private func prepareReboundLazyRow(_ e: Element) {
         e.resetSingleForReuse()
-        if !e.storedStyle.tooltip.isEmpty { realizedTooltipCount += 1 }
+        if e.traits.contains(.tooltip), !e.storedStyle.tooltip.isEmpty { realizedTooltipCount += 1 }
         let census = PointerCensus(of: e)
         if !census.isEmpty { countPointerCensus(from: [], to: census) }
         Element.withEach(e.children) { prepareReboundLazyRow($0) }
@@ -2255,6 +2258,9 @@ public final class LoomRuntime {
     }
 
     private func refreshReboundLazyRow(_ row: Element) {
+        let plansPaint = shaderTextureLayers != nil
+        var changed: [Element] = []
+        swap(&changed, &pending.changed)
         func visit(_ e: Element) {
             e.dirty.formUnion([.created, .paint, .layout])
             e.needsLayout = true
@@ -2266,7 +2272,7 @@ public final class LoomRuntime {
             e.textLayout = nil
             if e.kind == .scroll { registerScrollTarget(e) }
             if e.isLazy { registerLazyList(e) }
-            if e.style.geometryBinding != nil || e.style.scrollBinding != nil {
+            if hasGeometryBindings, e.style.geometryBinding != nil || e.style.scrollBinding != nil {
                 geometryTargets.append(LoomGeometryTarget(e))
             }
             if e.kind == .forEach, let binding = forEachBinding(e.node) {
@@ -2276,19 +2282,19 @@ public final class LoomRuntime {
                 var keys: [(slot: Int, key: Value)] = []
                 swap(&keys, &e.selectorKeys)
                 for k in keys { removeSelector(e, from: &selectors[k.slot, default: [:]][k.key]) }
-                swap(&keys, &e.selectorKeys)
             }
-            let plan = propPlan(Int(e.node))
-            if e !== row { e.mayPaint = plan.mayPaint }
-            if !plan.selectors.isEmpty {
+            if plansPaint || e.traits.contains(.selector) {
+                let plan = propPlan(Int(e.node))
+                if e !== row { e.mayPaint = plan.mayPaint }
                 for selector in plan.selectors {
                     register(e, slot: selector.slot, key: selector.key.value(slots, e.locals))
                 }
             }
-            if !isBuildingInitialTree { notePendingChanged(e) }
+            if !isBuildingInitialTree { changed.append(e) }
             Element.withEach(e.children) { visit($0) }
         }
         visit(row)
+        swap(&changed, &pending.changed)
     }
 
     private func dropGeometryTargets(in root: Element) {
@@ -2329,6 +2335,7 @@ public final class LoomRuntime {
     private func lazyRowStructure(_ row: Element) -> LazyRowStructure {
         var keys = LazyRowStructure.empty
         func walk(_ e: Element) {
+            guard e.traits.contains(.conditional) else { return }
             if e.kind == .conditional { keys.append(e.key == .bool(true)) }
             Element.withEach(e.children) { walk($0) }
         }
@@ -2356,7 +2363,7 @@ public final class LoomRuntime {
         var keys = LazyRowStructure.empty
         var unknown = false
         func walk(_ id: Int32, _ scope: LocalScope) {
-            guard !unknown else { return }
+            guard !unknown, !nodeTraits[Int(id)].isDisjoint(with: [.conditional, .ownLocals]) else { return }
             let child = nodes[Int(id)]
             switch child.kind {
             case .bind, .forEach:
@@ -2890,6 +2897,7 @@ public final class LoomRuntime {
         self.hasOpacity = scan.hasOpacity
         self.hasTabOptOuts = scan.hasTabOptOuts
         self.hasAdjustables = scan.hasAdjustables
+        self.nodeTraits = scan.nodeTraits
         self.environment = environment
         self.imageSizes = imageSizes
         self.spanTextLayout = spanTextLayout
@@ -5136,7 +5144,7 @@ public final class LoomRuntime {
 
     private func instantiate(_ index: Int32, scope: LocalScope, parent: Element?) -> Element {
         let node = nodes[Int(index)]
-        let e = Element(node: index, kind: node.kind, scope: node.kind == .bind ? LocalScope.make(capacity: Int(node.locals) + node.props.count) : scope)
+        let e = Element(node: index, kind: node.kind, traits: nodeTraits[Int(index)], scope: node.kind == .bind ? LocalScope.make(capacity: Int(node.locals) + node.props.count) : scope)
         e.parent = parent
         if e.kind == .scroll { registerScrollTarget(e) }
         e.dirty = [.created, .paint, .layout]
@@ -5584,7 +5592,7 @@ public final class LoomRuntime {
 
     private func makeRow(_ e: Element, node: Node, item: Value, index: Int, resources: LazyRowResources? = nil) -> Element {
         let scope = rowScope(e, node: node, item: item, index: index)
-        let row = Element(node: e.node, kind: .group, scope: scope)
+        let row = Element(node: e.node, kind: .group, traits: e.traits, scope: scope)
         row.parent = e
         row.key = rowKey(node, scope: scope, item: item)
         stats.elements += 1
@@ -6127,7 +6135,7 @@ public final class LoomRuntime {
     }
 
     private func unregisterSubtree(_ e: Element) -> Int {
-        if realizedTooltipCount > 0 && !e.storedStyle.tooltip.isEmpty { realizedTooltipCount -= 1 }
+        if realizedTooltipCount > 0, e.traits.contains(.tooltip), !e.storedStyle.tooltip.isEmpty { realizedTooltipCount -= 1 }
         countPointerCensus(from: PointerCensus(of: e), to: [])
         if !e.selectorKeys.isEmpty {
             var keys: [(slot: Int, key: Value)] = []

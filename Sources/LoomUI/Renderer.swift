@@ -945,6 +945,7 @@ final class Renderer {
     }
 
     private func transitionHost(_ e: Element) -> (LoomLayer, Element)? {
+        guard e.traits.contains(.containerTransitionInDocument) else { return nil }
         var top: CALayer?
         func find(_ x: Element) {
             if top != nil { return }
@@ -1004,6 +1005,7 @@ final class Renderer {
     }
 
     static func hasExit(_ e: Element) -> Bool {
+        guard e.traits.contains(.transition) else { return false }
         if e.hasExtendedStyle {
             let transition = e.style.transition
             if !transition.isEmpty, LoomTransition(transition).hasExit { return true }

@@ -14,6 +14,7 @@ struct LoomDocumentScan {
     let hasOpacity: Bool
     let hasTabOptOuts: Bool
     let hasAdjustables: Bool
+    let nodeTraits: [NodeTraits]
 
     init(_ document: Document) {
         var hasPagers = false
@@ -65,6 +66,7 @@ struct LoomDocumentScan {
         self.hasOpacity = hasOpacity
         self.hasTabOptOuts = hasTabOptOuts
         self.hasAdjustables = hasAdjustables
+        nodeTraits = NodeTraits.table(document.nodes, document.exprs)
     }
 }
 

@@ -126,6 +126,84 @@ final class MeasureCacheTests: XCTestCase {
         #endif
     }
 
+    func testPaintKindsRevisionAndLayoutNeedsNeverChangeEachOther() {
+        for kinds in UInt8(0)...15 {
+            for next in [0, Element.shaderPaint, Element.backgroundPaint, Element.otherPaint, Element.textPaint, 63] {
+                for needsLayout in [false, true] {
+                    for revised in [false, true] {
+                        let e = Element(node: 0, kind: .rect, scope: .empty)
+                        func check(_ kinds: UInt8, _ needsLayout: Bool, _ revised: Bool, line: UInt = #line) {
+                            XCTAssertEqual(e.storedPaintKinds, kinds, line: line)
+                            XCTAssertEqual([e.uniformPaint, e.backgroundPaint, e.textPaint], [Element.shaderPaint, Element.backgroundPaint, Element.textPaint].map { $0 == kinds }, line: line)
+                            XCTAssertEqual(e.needsLayout, needsLayout, line: line)
+                            XCTAssertEqual(e.isRevised, revised, line: line)
+                            XCTAssertTrue(e.subtreeNeedsLayout, line: line)
+                        }
+                        check(0, true, false)
+                        e.storedPaintKinds = kinds
+                        check(kinds, true, false)
+                        e.needsLayout = needsLayout
+                        check(kinds, needsLayout, false)
+                        if revised { e.revise() }
+                        check(kinds, needsLayout, revised)
+                        e.storedPaintKinds = next
+                        check(next, needsLayout, revised)
+                        e.needsLayout.toggle()
+                        check(next, !needsLayout, revised)
+                        e.acceptRevision()
+                        check(next, !needsLayout, false)
+                        e.uniformPaint = true
+                        check(Element.shaderPaint, !needsLayout, false)
+                        e.uniformPaint = false
+                        check(Element.otherPaint, !needsLayout, false)
+                    }
+                }
+            }
+        }
+    }
+
+    func testAReusedElementNeedsLayoutAndForgetsItsPaint() {
+        for kinds in UInt8(0)...15 {
+            for needsLayout in [false, true] {
+                let e = Element(node: 0, kind: .rect, scope: .empty)
+                e.storedPaintKinds = kinds
+                e.needsLayout = needsLayout
+                e.subtreeNeedsLayout = needsLayout
+                e.resetSingleForReuse()
+                XCTAssertEqual(e.storedPaintKinds, 0)
+                XCTAssertTrue(e.needsLayout)
+                XCTAssertTrue(e.subtreeNeedsLayout)
+            }
+        }
+    }
+
+    func testAPaintChangeKeepsALaidOutElementLaidOut() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        state on = false
+        VStack { Rect().background(on ? "#ff0000" : "#00ff00").frame(width: 20, height: 20) }
+        """))
+        let engine = LayoutEngine(measurer: WordMeasurer())
+        let size = CGSize(width: 100, height: 100)
+        engine.layout(runtime.root, in: size)
+        _ = runtime.flush()
+        var elements: [Element] = []
+        runtime.root.forEachDescendant { elements.append($0) }
+        for e in elements {
+            e.dirty = []
+            e.acceptRevision()
+        }
+        let rect = try XCTUnwrap(elements.first { $0.kind == .rect })
+        XCTAssertFalse(rect.needsLayout)
+        runtime.set("on", .bool(true))
+        _ = runtime.flush()
+        XCTAssertTrue(rect.backgroundPaint)
+        XCTAssertFalse(rect.needsLayout)
+        rect.needsLayout = true
+        XCTAssertTrue(rect.backgroundPaint)
+        engine.layout(runtime.root, in: CGSize(width: 90, height: 100))
+        XCTAssertTrue(rect.backgroundPaint)
+    }
+
     func testAMorphBetweenTwoSizesMeasuresNothingAfterTheFirstRoundTrip() throws {
         let document = try LoomCompiler.compile("""
         state open = false
