@@ -76,7 +76,11 @@ enum Desktop {
         } else {
             let title = screen.title
             main.start(at: options.place.flatMap(WindowPlace.init(contentsOf:)), minimumSize: options.minimumSize)
-            defer { keepPlace(in: options.place) }
+            drivesFrames = true
+            defer {
+                drivesFrames = false
+                keepPlace(in: options.place)
+            }
             return running {
                 #if os(Windows)
                 defer { loom_host_hold_main_queue(true) }
@@ -100,6 +104,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     if let draw = Desktop.draw { return draw(Double(scale)) }
     let now = Desktop.now(at: time)
     Desktop.drawsFrames = true
+    Desktop.stepFrames()
     PointerLock.frame(scale: Double(scale))
     Desktop.stage?.arrange(in: size, scale: Double(scale), time: now)
     Desktop.arrange(in: size, scale: Double(scale), time: now)

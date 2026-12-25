@@ -301,6 +301,7 @@ mod tests {
     thread_local! {
         static GOT: RefCell<Vec<Got>> = RefCell::default();
         static ASKS: Cell<Option<u32>> = const { Cell::new(None) };
+        static STEPS: Cell<bool> = const { Cell::new(false) };
     }
 
     fn got(value: Got) {
@@ -309,6 +310,10 @@ mod tests {
 
     extern "C" fn frame(width: f32, _: f32, _: f32, _: f64) {
         got(Got::Frame(current(), width));
+        if STEPS.get() {
+            window::loom_host_redraw();
+            window::loom_host_drawing();
+        }
     }
     extern "C" fn mouse(_: u32, x: f32, _: f32, _: u32, _: u32, _: u32) {
         got(Got::Move(current(), x));
@@ -602,6 +607,18 @@ mod tests {
                 cx.run_until_parked();
             }
             assert!(!loom_host_asks());
+        });
+    }
+
+    #[test]
+    fn a_change_before_the_drawing_reaches_the_other_window() {
+        two(|cx, first, second| {
+            STEPS.set(true);
+            draw(cx, second);
+            STEPS.set(false);
+            GOT.take();
+            cx.update_window(first, |_, window, cx| window.run_next_frame_callbacks(cx)).unwrap();
+            assert!(GOT.take().contains(&Got::Frame(0, 480.)));
         });
     }
 

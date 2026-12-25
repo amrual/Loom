@@ -897,6 +897,7 @@ final class DesktopStage: LoomWindowSystem {
         defer { arranged = true }
         window.backingScaleFactor = CGFloat(scale)
         host = RenderWindows.current
+        window.frameScreen = RenderWindows.current.frameScreen
         SimpleLayer.screenScale = CGFloat(scale)
         follow(size)
         let input = LoomPortableInput.shared

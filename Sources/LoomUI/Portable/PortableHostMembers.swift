@@ -87,14 +87,18 @@ private extension LoomHostView {
 }
 
 extension LoomView: LoomFrameHost {
-    public var frameScreenRate: Int? { nil }
+    public var frameScreenRate: Int? { window?.frameScreen?.frameRate }
     public func showsFrames(ignoringOcclusion: Bool) -> Bool { window?.isVisible == true && !isHiddenOrHasHiddenAncestor }
-    public func makeDisplayLink(_ step: @escaping (LoomFrameTick) -> Void) -> LoomDisplayLink? { nil }
+    public func makeDisplayLink(_ step: @escaping (LoomFrameTick) -> Void) -> LoomDisplayLink? { window?.frameScreen?.makeDisplayLink(step) }
 
     public func observeFrameWindow(_ window: LoomHostWindow, _ changed: @escaping () -> Void) -> () -> Void {
         let observations = LoomHostObservations()
-        for name in [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification] { observations.watch(name, of: window, changed) }
-        return { observations.stopAll() }
+        for name in [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification, LoomViewWindow.didChangeFrameScreenNotification] { observations.watch(name, of: window, changed) }
+        let stop = LoomPlatformScreens.observe(changed)
+        return {
+            observations.stopAll()
+            stop()
+        }
     }
 }
 
