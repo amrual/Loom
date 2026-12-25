@@ -8,6 +8,13 @@ import LoomNavigation
 import XCTest
 
 final class PresentedWindowsTests: XCTestCase {
+    private final class Pane: LoomHostView, PlacedPane {
+        var placed: () -> Void = {}
+        func place(_ frame: CGRect, clip: CGRect, in window: UInt32) { placed() }
+        func unplace() {}
+        func takeFocus(step: Int32) {}
+    }
+
     private final class Window: LoomPresentedWindow {
         var seen: [String] = []
         override func shownChanged(_ shown: Bool) { seen.append(shown ? "shown" : "hidden") }
@@ -17,7 +24,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     private let main = Window(size: CGSize(width: 300, height: 200))
     private var asked: [(UInt32, Bool?)] = []
-    private let turn = Desktop.turnFullScreen, retitle = Desktop.retitle, isWindowActive = Screen.isWindowActive
+    private let turn = Desktop.turnFullScreen, retitle = Desktop.retitle, shield = Desktop.shield, signal = Desktop.signal, isWindowActive = Screen.isWindowActive
     private let presenter = PresentedWindows.shared
 
     override func setUpWithError() throws {
@@ -38,7 +45,7 @@ final class PresentedWindowsTests: XCTestCase {
         for id in Desktop.windows.keys where id != 0 { Desktop.windows[id] = nil }
         Desktop.window = Desktop.main
         (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage, Desktop.main.place) = ([], nil, nil, nil, nil)
-        (Desktop.turnFullScreen, Desktop.retitle, Screen.isWindowActive, LoomPresentedWindow.presenter) = (turn, retitle, isWindowActive, nil)
+        (Desktop.turnFullScreen, Desktop.retitle, Desktop.shield, Desktop.signal, Screen.isWindowActive, LoomPresentedWindow.presenter) = (turn, retitle, shield, signal, isWindowActive, nil)
     }
 
     private func window(_ source: String = #"Button("Add") { emit("add") }.id("add").frame(width: 100, height: 40)"#, onAdd: @escaping () -> Void = {}) throws -> Window {
@@ -213,6 +220,61 @@ final class PresentedWindowsTests: XCTestCase {
         XCTAssertTrue(try isShielded(window))
         window.setCaptureExclusion(nil)
         XCTAssertFalse(try isShielded(window))
+    }
+
+    private func shields() -> () -> [String] {
+        var asked: [String] = []
+        Desktop.shield = { asked.append("\(Desktop.window.id) \($0)") }
+        return {
+            defer { asked = [] }
+            return asked
+        }
+    }
+
+    func testAProtectionIsAskedForWithoutWaitingForAFrame() {
+        let asked = shields()
+        var signals = 0
+        Desktop.signal = { signals += 1 }
+        main.setCaptureExclusion(CGRect(x: 0, y: 0, width: 10, height: 10))
+        XCTAssertEqual(asked(), ["0 true"])
+        XCTAssertEqual(signals, 1)
+    }
+
+    func testAWindowThatIsNotOpenYetIsProtectedByItsFirstFrameAndNoOtherWindowIs() throws {
+        let window = try window(), asked = shields()
+        window.makeKeyAndOrderFront(nil)
+        let host = try XCTUnwrap(presenter.host(of: window))
+        window.setCaptureExclusion(CGRect(x: 0, y: 0, width: 10, height: 10))
+        XCTAssertEqual(asked(), [])
+        draw(host)
+        XCTAssertEqual(asked(), ["\(host.id) true"])
+        draw(Desktop.main, 300, 200)
+        XCTAssertEqual(asked(), ["0 false"])
+    }
+
+    func testAProtectionIsLiftedOnlyByAFrameAndNotAfterALaterRequest() {
+        let area = CGRect(x: 0, y: 0, width: 10, height: 10), asked = shields()
+        for draws in [false, true] {
+            main.setCaptureExclusion(area)
+            XCTAssertEqual(asked(), ["0 true"])
+            if draws { draw(Desktop.main, 300, 200) }
+            main.setCaptureExclusion(nil)
+            main.setCaptureExclusion(area)
+            draw(Desktop.main, 300, 200)
+            XCTAssertFalse(asked().contains("0 false"))
+            main.setCaptureExclusion(nil)
+            XCTAssertEqual(asked(), [])
+            draw(Desktop.main, 300, 200)
+            XCTAssertEqual(asked(), ["0 false"])
+        }
+    }
+
+    func testAProtectionAskedForWhileAFrameIsDrawnHoldsAfterIt() {
+        let pane = Pane(frame: CGRect(x: 0, y: 0, width: 50, height: 50)), asked = shields()
+        pane.placed = { [main] in main.setCaptureExclusion(CGRect(x: 0, y: 0, width: 10, height: 10)) }
+        main.root.addSubview(pane)
+        draw(Desktop.main, 300, 200)
+        XCTAssertEqual(asked(), ["0 true", "0 true"])
     }
 
     func testAWindowProtectedBeforeTheProgramRunsOpensProtected() throws {

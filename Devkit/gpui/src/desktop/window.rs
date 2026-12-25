@@ -592,6 +592,9 @@ impl Render for Screen {
                     },
                     |_, scene, window, cx| {
                         panes::enter(window);
+                        if PENDING.with_borrow_mut(|p| p.shield.take_if(|wanted| *wanted)).is_some() {
+                            shield::settle(window, cx, panes::shield(true));
+                        }
                         scene.paint(window, cx);
                         listen(window);
                         drops::listen(window);
@@ -2520,5 +2523,49 @@ mod tests {
         cx.platform().window(any).unwrap().simulate_visibility_change(gpui::WindowVisibility::Visible);
         assert_eq!(SEEN.take(), [(true, true)]);
         PRESENCE.set(None);
+    }
+
+    #[test]
+    fn a_protection_is_there_before_the_frame_that_asks_for_it_is_shown() {
+        extern "C" fn protected(_: f32, _: f32, _: f32, _: f64) {
+            loom_host_shield(true);
+        }
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scroll, key);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.run_until_parked();
+        assert!(!shield::tests::is_wanted());
+        install_hooks(protected, mouse, scroll, key);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.refresh();
+            let drawn = window.draw(cx);
+            assert!(shield::tests::is_wanted());
+            drawn.clear(cx);
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_protection_asked_for_between_frames_wakes_the_host_and_needs_no_frame() {
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scroll, key);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.run_until_parked();
+        let mut woken = signals();
+        while woken.try_recv().is_ok() {}
+        attend();
+        loom_host_shield(true);
+        loom_host_signal();
+        assert!(woken.try_recv().is_ok());
+        cx.update_window(handle.into(), |_, window, cx| {
+            settle(window, cx);
+            assert!(shield::tests::is_wanted());
+        })
+        .unwrap();
+        if let Ok(mut signals) = SIGNALS.lock() {
+            signals.send = None;
+        }
     }
 }
