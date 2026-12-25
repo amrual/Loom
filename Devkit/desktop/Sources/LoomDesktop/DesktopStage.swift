@@ -413,6 +413,7 @@ extension Screen: LoomViewSurface {
         hostPinch = { [weak self] in self?.pinchHost(at: $0, by: $1, $2) }
         type.hostedText = { [weak self] in self?.hostedText($0) }
         isHeldFromCapture = { [weak self] in self?.hostingView.map { view in sequence(first: view as LoomHostView) { $0.superview }.contains(where: \.preventsCapture) } == true }
+        isWithheld = { [weak self] in self?.hostingView?.isWithheldFromAccessibility(readsSensitive: $0) == true }
         accessHost = { [weak self] in
             guard let view = self?.hostingView, let detached = sequence(first: view as LoomHostView, next: \.superview).first(where: { ($0 as? LoomView)?.hostAccessibilityParent != nil }) else { return (false, nil) }
             let host = detached.accessibilityParent()

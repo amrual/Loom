@@ -1102,6 +1102,180 @@ final class DesktopStageTests: XCTestCase {
 
     private func spoken() -> [String] { stage.screen.accessNodes().filter { !$0.label.isEmpty }.map(\.label) }
 
+    func testAViewInASlotFollowsTheAccessibilityRoleOfItsElement() throws {
+        func read(_ role: String, onSlot: Bool, holds content: (LoomView) -> LoomHostView = { $0 }) throws -> [[String]] {
+            let inner = LoomView(document: try LoomCompiler.compile("Text(\"amber leaf\")"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 40), trust: .app)
+            let slot = "Media(\"slot\").frame(width: 80, height: 40)", role = ".accessibility(role: \"\(role)\")", held = content(inner)
+            let source = "VStack { VStack { \(onSlot ? slot + role : slot) }\(onSlot ? "" : role); Text(\"own\") }"
+            try show(LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), media: { _, _ in LoomViewSlot(held) }, trust: .app))
+            return [false, true].map { readsSensitive in stage.screen.accessNodes(readsSensitive: readsSensitive).map(\.label).filter { !$0.isEmpty } }
+        }
+        func boxed(_ view: LoomView) -> LoomHostView {
+            let box = LoomHostView(frame: view.frame)
+            box.addSubview(view)
+            return box
+        }
+        for onSlot in [true, false] {
+            XCTAssertEqual(try read("groupWithChildren", onSlot: onSlot), [["own", "amber leaf"], ["own", "amber leaf"]])
+            XCTAssertEqual(try read("sensitive", onSlot: onSlot), [["own"], ["own", "amber leaf"]])
+            XCTAssertEqual(try read("sensitive", onSlot: onSlot, holds: boxed), [["own"], ["own", "amber leaf"]])
+            XCTAssertEqual(try read("none", onSlot: onSlot), [["own"], ["own"]])
+        }
+    }
+
+    private func read(sensitive: Bool = false) -> [String] { stage.screen.accessNodes(readsSensitive: sensitive).map(\.label).filter { !$0.isEmpty } }
+
+    private func document(_ source: String, _ slots: [String: LoomHostView] = [:], height: CGFloat = 40) throws -> LoomView {
+        LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: height),
+                 media: { element, _ in slots[element.style.image].map { LoomViewSlot($0) } }, trust: .app)
+    }
+
+    func testNestedSlotsFollowTheRolesOfEveryElementAroundThem() throws {
+        for (role, whileReading) in [("sensitive", ["top", "middle", "deep"]), ("none", ["top"])] {
+            let deep = LoomHostView(frame: CGRect(x: 0, y: 0, width: 80, height: 20))
+            deep.addSubview(try document("Text(\"deep\")"))
+            let middle = try document("VStack { Text(\"middle\"); Media(\"deep\").frame(width: 80, height: 20) }", ["deep": deep])
+            let top = try document("VStack { Text(\"top\"); VStack { Media(\"middle\").frame(width: 80, height: 40) }.accessibility(role: \"\(role)\") }", ["middle": middle], height: 100)
+            try show(top)
+            XCTAssertEqual(read(), ["top"])
+            XCTAssertEqual(read(sensitive: true), whileReading)
+        }
+        let deep = try document("Text(\"deep\")")
+        let middle = try document("VStack { Text(\"middle\"); Media(\"deep\").frame(width: 80, height: 20).accessibility(role: \"sensitive\") }", ["deep": deep])
+        try show(try document("Media(\"middle\").frame(width: 80, height: 40)", ["middle": middle], height: 100))
+        XCTAssertEqual(read(), ["middle"])
+    }
+
+    func testTheDocumentOfALayerFollowsTheRoleOfItsElement() throws {
+        for (role, quiet, reading) in [("group", ["amber leaf"], ["amber leaf"]), ("sensitive", [], ["amber leaf"]), ("none", [], [])] {
+            let host = LoomLayerHost(document: try LoomCompiler.compile("Text(\"amber leaf\")"), size: CGSize(width: 60, height: 40), trust: .app)
+            let view = LoomView(document: try LoomCompiler.compile("VStack { Media(\"layer\").frame(width: 60, height: 40) }.accessibility(role: \"\(role == "group" ? "groupWithChildren" : role)\")"),
+                                context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), layers: { _ in Video(host.layer) }, trust: .app)
+            try show(view)
+            XCTAssertEqual(read(), quiet, role)
+            XCTAssertEqual(read(sensitive: true), reading, role)
+        }
+    }
+
+    private func layerHost(_ source: String) throws -> LoomLayerHost { LoomLayerHost(document: try LoomCompiler.compile(source), size: CGSize(width: 60, height: 20), trust: .app) }
+
+    private func layerView(_ host: LoomLayerHost) -> LoomLayerView {
+        let layer = LoomDocumentLayer()
+        layer.anchorPoint = .zero
+        layer.frame = CGRect(x: 0, y: 0, width: 60, height: 20)
+        layer.host = host
+        return LoomLayerView(layer)
+    }
+
+    func testAReleasedViewKeepsTheRoleOfItsSlotUntilItLeaves() throws {
+        for (role, reading) in [("sensitive", ["own", "amber leaf"]), ("none", ["own"])] {
+            let inner = try document("Text(\"amber leaf\")"), root = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 200))
+            let outer = try document("state wide = false\nVStack { VStack { Media(\"slot\").frame(width: 80, height: 40).id(\"slot\") }.accessibility(role: \"\(role)\"); Text(\"own\").padding(wide ? 4 : 0) }", ["slot": inner], height: 100)
+            root.addSubview(outer)
+            try show(root)
+            XCTAssertIdentical(outer.releaseNative(for: try XCTUnwrap(outer.element(id: "slot"))), inner)
+            XCTAssertIdentical(inner.superview, outer)
+            XCTAssertEqual(read(), ["own"], role)
+            outer.runtime.set("wide", .bool(true))
+            settle()
+            XCTAssertEqual(read(), ["own"], role)
+            XCTAssertEqual(Set(read(sensitive: true)), Set(reading), role)
+            root.addSubview(inner)
+            settle()
+            XCTAssertEqual(Set(read()), ["own", "amber leaf"], role)
+        }
+    }
+
+    func testADocumentInALayerInsideAnotherOneFollowsTheRolesAroundBoth() throws {
+        for (role, quiet, reading) in [("groupWithChildren", ["middle", "deep"], ["middle", "deep"]), ("sensitive", [], ["middle", "deep"]), ("none", [], [])] as [(String, Set<String>, Set<String>)] {
+            let deep = LoomHostView(frame: CGRect(x: 0, y: 0, width: 60, height: 20)), middle = try layerHost("Text(\"middle\")")
+            let held = layerView(try layerHost("Text(\"deep\")"))
+            deep.layer?.addSublayer(held.hosted)
+            middle.view.addSubview(deep)
+            try show(try document("VStack { Media(\"slot\").frame(width: 80, height: 40).accessibility(role: \"\(role)\") }", ["slot": layerView(middle)]))
+            XCTAssertEqual(Set(read()), quiet, role)
+            XCTAssertEqual(Set(read(sensitive: true)), reading, role)
+        }
+    }
+
+    func testAViewAddedToASensitiveDocumentIsOnlyReadToAScreenReader() throws {
+        for (role, quiet) in [("sensitive", []), ("groupWithChildren", ["added", "page"])] as [(String, Set<String>)] {
+            let page = try document("VStack { Text(\"page\") }.accessibility(role: \"\(role)\")")
+            page.addSubview(try document("Text(\"added\")"))
+            try show(page)
+            XCTAssertEqual(Set(read()), quiet, role)
+            XCTAssertEqual(Set(read(sensitive: true)), ["added", "page"], role)
+        }
+    }
+
+    func testNothingInsideAViewHiddenFromAccessibilityIsRead() throws {
+        for isLayer in [false, true] {
+            let page = try document("Text(\"page\")"), inner = try document("Text(\"inner\")")
+            page.addSubview(isLayer ? layerView(try layerHost("Text(\"inner\")")) : inner)
+            try show(page)
+            XCTAssertEqual(Set(read()), ["page", "inner"])
+            page.hideFromAccessibility()
+            settle()
+            XCTAssertEqual(read(), [])
+            XCTAssertEqual(read(sensitive: true), [])
+        }
+        let page = try document("Text(\"page\")"), inner = try document("Text(\"inner\")"), root = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        root.addSubview(page)
+        page.addSubview(inner)
+        page.hideFromAccessibility()
+        inner.hostAccessibilityParent = { _ in root }
+        try show(root)
+        XCTAssertEqual(read(), ["inner"])
+    }
+
+    func testTheEndOfWorkInASensitiveSlotIsOnlyToldToAScreenReader() throws {
+        func words(_ role: String, readsSensitive: Bool) throws -> [String] {
+            let inner = try document("state busy = true\nVStack { Text(\"amber leaf\") }.busy(busy)")
+            try show(try document("VStack { Media(\"slot\").frame(width: 80, height: 40) }.accessibility(role: \"\(role)\")", ["slot": inner]))
+            return (0..<4).flatMap { step -> [String] in
+                if step == 2 { inner.runtime.set("busy", .bool(false)); settle() }
+                return stage.screen.busyNodes(at: 100 + Double(step), frame: UInt32(step + 1), readsSensitive: readsSensitive).nodes.map(\.label)
+            }
+        }
+        for (role, readsSensitive, isTold) in [("groupWithChildren", false, true), ("sensitive", true, true), ("sensitive", false, false), ("none", true, false)] {
+            XCTAssertEqual(try words(role, readsSensitive: readsSensitive).contains("Done"), isTold, role)
+        }
+    }
+
+    func testAViewThatMovesOutOfASensitiveSlotIsReadAgain() throws {
+        let inner = try document("Text(\"amber leaf\")"), root = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 200))
+        let outer = try document("VStack { Media(\"slot\").frame(width: 80, height: 40).accessibility(role: \"sensitive\") }", ["slot": inner])
+        root.addSubview(outer)
+        try show(root)
+        XCTAssertEqual(read(), [])
+        inner.removeFromSuperview()
+        root.addSubview(inner)
+        settle()
+        XCTAssertEqual(read(), ["amber leaf"])
+        inner.removeFromSuperview()
+        outer.media = { _, _ in LoomViewSlot(inner) }
+        settle()
+        XCTAssertEqual(read(), [])
+    }
+
+    func testMembersUnderACoverAreSilentUntilItGoes() throws {
+        let views = try Dictionary(uniqueKeysWithValues: ["history", "composer", "cover"].map { ($0, try document("Text(\"\($0)\")") as LoomHostView) })
+        let page = try document("""
+        state covered = false
+        ZStack(alignment: .topLeading) {
+            for id in ["history", "composer"] key id { Media(id).frame(width: 80, height: 40).accessibility(role: covered ? "none" : "").id(id) }
+            if covered { Media("cover").frame(width: 80, height: 40).id("cover") }
+        }
+        """, views, height: 100)
+        try show(page)
+        for (covered, heard) in [(false, ["history", "composer"]), (true, ["cover"]), (false, ["history", "composer"])] {
+            page.runtime.set("covered", .bool(covered))
+            settle()
+            XCTAssertEqual(read(), heard)
+            XCTAssertEqual(read(sensitive: true), heard)
+        }
+    }
+
     func testADocumentIsReadWithTheAccessibilityParentOfItsHost() throws {
         let views = try startSpokenViews(["page", "footer", "block", "rows"])
         XCTAssertEqual(spoken(), ["page", "footer", "block", "rows"])
