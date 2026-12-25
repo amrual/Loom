@@ -1,5 +1,6 @@
 import CLoomHost
 import Foundation
+import HostInput
 import PlatformLinux
 import PlatformServices
 
@@ -54,29 +55,21 @@ final class HostFiles {
 final class HostThumbnails {
     private static let lock = NSLock()
     private static var isConnected = false
-    private static var lastID: UInt32 = 0
-    private static var waiting: [UInt32: () -> Void] = [:]
+    private static let waiting = HostReplies<Void>()
 
     static func create(_ request: LinuxThumbnailRequest, finished: @escaping () -> Void) -> PlatformObservation {
         let id = lock.withLock { () -> UInt32? in
-            if !isConnected { isConnected = loom_thumbnails_connect { HostThumbnails.finish($0) } }
-            guard isConnected else { return nil }
-            lastID &+= 1
-            waiting[lastID] = finished
-            return lastID
+            if !isConnected { isConnected = loom_thumbnails_connect { HostThumbnails.waiting.answer($0, ()) } }
+            return isConnected ? waiting.add { finished() } : nil
         }
         guard let id else {
             finished()
             return PlatformBlockObservation {}
         }
-        if !loom_thumbnails_queue(id, request.uri, request.mimeType, request.flavor.rawValue) { finish(id) }
+        if !loom_thumbnails_queue(id, request.uri, request.mimeType, request.flavor.rawValue) { waiting.answer(id, ()) }
         return PlatformBlockObservation {
-            if lock.withLock({ waiting.removeValue(forKey: id) }) != nil { loom_thumbnails_cancel(id) }
+            if waiting.remove(id) != nil { loom_thumbnails_cancel(id) }
         }
-    }
-
-    private static func finish(_ id: UInt32) {
-        lock.withLock { waiting.removeValue(forKey: id) }?()
     }
 }
 

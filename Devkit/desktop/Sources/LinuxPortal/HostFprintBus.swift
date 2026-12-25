@@ -1,5 +1,6 @@
 import CLoomHost
 import Foundation
+import HostInput
 import PlatformLinux
 import PlatformServices
 
@@ -8,12 +9,11 @@ final class HostFprintBus: FprintBus {
     private static var connected: HostFprintBus?
 
     private let lock = NSLock()
-    private var lastID: UInt32 = 0
     private var texts: [UInt32: [String]] = [:]
-    private var replies: [UInt32: ([String]?) -> Void] = [:]
+    private let replies = HostReplies<[String]?>()
     private var lastSteps: [String: UInt32] = [:]
-    private var statuses: [UInt32: (device: String, handler: (String, Bool) -> Void)] = [:]
-    private var losses: [UInt32: () -> Void] = [:]
+    private let statuses = HostEventObservers<(devices: Set<String>, result: String, isDone: Bool)>()
+    private let losses = HostObservers()
 
     private init() {}
 
@@ -40,36 +40,17 @@ final class HostFprintBus: FprintBus {
     func release(device: String, reply: @escaping () -> Void) { call("Release", device) { _ in reply() } }
 
     func onStatus(device: String, _ handler: @escaping (String, Bool) -> Void) -> PlatformObservation {
-        let id = lock.withLock {
-            let id = nextID()
-            statuses[id] = (device, handler)
-            return id
-        }
-        return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?.statuses[id] = nil } }
+        statuses.add { if $0.devices.contains(device) { handler($0.result, $0.isDone) } }
     }
 
     func onServiceLoss(_ handler: @escaping () -> Void) -> PlatformObservation {
-        let id = lock.withLock {
-            let id = nextID()
-            losses[id] = handler
-            return id
-        }
-        return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?.losses[id] = nil } }
+        losses.add(handler)
     }
 
     private func call(_ member: String, _ device: String = "", reply: @escaping ([String]?) -> Void) {
-        let id = lock.withLock {
-            let id = nextID()
-            replies[id] = reply
-            if member != "ListEnrolledFingers" { lastSteps[device] = id }
-            return id
-        }
-        if !loom_fprint_call(id, member, device) { lock.withLock { replies.removeValue(forKey: id) }?(nil) }
-    }
-
-    private func nextID() -> UInt32 {
-        lastID &+= 1
-        return lastID
+        let id = replies.add(reply)
+        if member != "ListEnrolledFingers" { lock.withLock { lastSteps[device] = id } }
+        if !loom_fprint_call(id, member, device) { replies.answer(id, nil) }
     }
 
     private func receive(_ kind: UInt32, id: UInt32, code: UInt32, text: String) {
@@ -77,12 +58,12 @@ final class HostFprintBus: FprintBus {
         case 1:
             lock.withLock { texts[id, default: []].append(text) }
         case 2:
-            let (texts, reply) = lock.withLock { (self.texts.removeValue(forKey: id) ?? [], replies.removeValue(forKey: id)) }
-            reply?(code == 1 ? texts : nil)
+            let texts = lock.withLock { self.texts.removeValue(forKey: id) ?? [] }
+            replies.answer(id, code == 1 ? texts : nil)
         case 3:
-            lock.withLock { statuses.values.filter { lastSteps[$0.device] == id }.map(\.handler) }.forEach { $0(text, code == 1) }
+            statuses.notify((lock.withLock { Set(lastSteps.filter { $0.value == id }.keys) }, text, code == 1))
         default:
-            lock.withLock { Array(losses.values) }.forEach { $0() }
+            losses.notify()
         }
     }
 }

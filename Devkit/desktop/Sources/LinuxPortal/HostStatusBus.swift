@@ -1,5 +1,6 @@
 import CLoomHost
 import Foundation
+import HostInput
 import PlatformLinux
 import PlatformServices
 
@@ -9,8 +10,7 @@ public final class HostStatusBus: StatusNotifierBus {
 
     private let lock = NSLock()
     private let calls = DispatchQueue(label: "loom.tray")
-    private var lastObserver: UInt64 = 0
-    private var handlers: [UInt64: (StatusNotifierEvent) -> Void] = [:]
+    private let observers = HostEventObservers<StatusNotifierEvent>()
     private var numbers: [String: Int32] = [:]
     private var names: [Int32: String] = [:]
 
@@ -27,12 +27,7 @@ public final class HostStatusBus: StatusNotifierBus {
     }
 
     public func observe(_ handler: @escaping (StatusNotifierEvent) -> Void) -> PlatformObservation {
-        let id = lock.withLock {
-            lastObserver += 1
-            handlers[lastObserver] = handler
-            return lastObserver
-        }
-        return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?.handlers[id] = nil } }
+        observers.add(handler)
     }
 
     public func register(_ item: StatusNotifierItemDescriptor, reply: @escaping (Bool) -> Void) {
@@ -90,8 +85,6 @@ public final class HostStatusBus: StatusNotifierBus {
         default: lock.withLock { names[id] }.map { .menuItem($0) }
         }
         guard let event else { return }
-        HostMainQueue.async {
-            self.lock.withLock { Array(self.handlers.values) }.forEach { $0(event) }
-        }
+        HostMainQueue.async { self.observers.notify(event) }
     }
 }

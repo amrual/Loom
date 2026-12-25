@@ -15,6 +15,8 @@ public final class HostEventObservers<Event> {
         (self.start, self.stop) = (start, stop)
     }
 
+    public var count: Int { lock.withLock { handlers.count } }
+
     public func add(_ handler: @escaping (Event) -> Void) -> PlatformObservation {
         let id = lock.withLock { () -> Int in
             if handlers.isEmpty { start() }

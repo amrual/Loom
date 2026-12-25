@@ -1,5 +1,6 @@
 import CLoomHost
 import Foundation
+import HostInput
 import PlatformLinux
 import PlatformServices
 
@@ -9,11 +10,10 @@ public final class HostNotificationBus: DesktopNotificationBus {
 
     private let lock = NSLock()
     private let sending = NSLock()
-    private var lastID: UInt32 = 0
     private var names: [String] = []
-    private var questions: [UInt32: ([String]?) -> Void] = [:]
-    private var replies: [UInt32: (UInt32?) -> Void] = [:]
-    private var handlers: [UInt32: (DesktopNotificationSignal) -> Void] = [:]
+    private let questions = HostReplies<[String]?>()
+    private let replies = HostReplies<UInt32?>()
+    private let observers = HostEventObservers<DesktopNotificationSignal>()
 
     private init() {}
 
@@ -33,29 +33,16 @@ public final class HostNotificationBus: DesktopNotificationBus {
     }
 
     public func observe(_ handler: @escaping (DesktopNotificationSignal) -> Void) -> PlatformObservation {
-        let id = lock.withLock {
-            let id = nextID()
-            handlers[id] = handler
-            return id
-        }
-        return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?.handlers[id] = nil } }
+        observers.add(handler)
     }
 
     public func capabilities(_ reply: @escaping ([String]?) -> Void) {
-        let id = lock.withLock {
-            let id = nextID()
-            questions[id] = reply
-            return id
-        }
-        if !loom_notifications_capabilities(id) { lock.withLock { questions.removeValue(forKey: id) }?(nil) }
+        let id = questions.add(reply)
+        if !loom_notifications_capabilities(id) { questions.answer(id, nil) }
     }
 
     public func notify(_ call: DesktopNotificationCall, replaces: UInt32, reply: @escaping (UInt32?) -> Void) {
-        let id = lock.withLock {
-            let id = nextID()
-            replies[id] = reply
-            return id
-        }
+        let id = replies.add(reply)
         let sent = sending.withLock {
             for index in stride(from: 0, to: call.actions.count - 1, by: 2) { loom_notifications_action(call.actions[index], call.actions[index + 1]) }
             for (name, hint) in call.hints {
@@ -67,51 +54,36 @@ public final class HostNotificationBus: DesktopNotificationBus {
             loom_notifications_text("desktop-entry", HostLauncher.applicationID())
             return loom_notifications_send(id, replaces, call.summary, call.body)
         }
-        if !sent { lock.withLock { replies.removeValue(forKey: id) }?(nil) }
+        if !sent { replies.answer(id, nil) }
     }
 
     public func close(id: UInt32) { loom_notifications_close(id) }
-
-    private func nextID() -> UInt32 {
-        lastID &+= 1
-        return lastID
-    }
-
-    private func send(_ signal: DesktopNotificationSignal) {
-        lock.withLock { Array(handlers.values) }.forEach { $0(signal) }
-    }
 
     private func receive(_ kind: UInt32, id: UInt32, code: UInt32, text: String) {
         switch kind {
         case 1:
             lock.withLock { names.append(text) }
         case 2:
-            let (names, reply) = lock.withLock {
+            let names = lock.withLock {
                 defer { self.names = [] }
-                return (self.names, questions.removeValue(forKey: id))
+                return self.names
             }
-            reply?(code == 1 ? names : nil)
+            questions.answer(id, code == 1 ? names : nil)
         case 3:
-            lock.withLock { replies.removeValue(forKey: id) }?(code == 0 ? nil : code)
+            replies.answer(id, code == 0 ? nil : code)
         case 4:
-            send(.closed(id))
+            observers.notify(.closed(id))
         case 5:
-            send(.invoked(id, action: text))
+            observers.notify(.invoked(id, action: text))
         case 6:
-            send(.replied(id, text: text))
+            observers.notify(.replied(id, text: text))
         case 7:
-            send(.serverChanged)
+            observers.notify(.serverChanged)
         default:
-            let (questions, replies) = lock.withLock {
-                defer {
-                    self.questions = [:]
-                    self.replies = [:]
-                }
-                return (Array(self.questions.values), Array(self.replies.values))
-            }
+            let (questions, replies) = (questions.removeAll(), replies.removeAll())
             questions.forEach { $0(nil) }
             replies.forEach { $0(nil) }
-            send(.serverChanged)
+            observers.notify(.serverChanged)
         }
     }
 }

@@ -1,5 +1,6 @@
 #if LOOM_PLATFORM_SERVICES
 import Foundation
+import HostInput
 import PlatformServices
 import PlatformWindows
 
@@ -34,8 +35,7 @@ final class WindowsTray: WindowsTrayTransport {
 
     private let owner: TrayOwner
     private let lock = NSLock()
-    private var handlers: [Int: (WindowsTrayEvent) -> Void] = [:]
-    private var lastHandler = 0
+    private let observers = HostEventObservers<WindowsTrayEvent>()
     private var owned = Set<UInt32>()
     private var listening: PlatformObservation?
 
@@ -69,12 +69,7 @@ final class WindowsTray: WindowsTrayTransport {
     }
 
     func observe(_ handler: @escaping (WindowsTrayEvent) -> Void) -> PlatformObservation {
-        let id = lock.withLock {
-            lastHandler += 1
-            handlers[lastHandler] = handler
-            return lastHandler
-        }
-        return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?.handlers[id] = nil } }
+        observers.add(handler)
     }
 
     static func entries(_ menu: [PlatformStatusMenuItem], commands: [WindowsTrayMenuCommand]) -> [TrayEntry] {
@@ -119,7 +114,7 @@ final class WindowsTray: WindowsTrayTransport {
         case .shellLost:
             event = .shellLost
         }
-        for handler in lock.withLock({ Array(handlers.values) }) { handler(event) }
+        observers.notify(event)
     }
 }
 

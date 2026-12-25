@@ -1,5 +1,6 @@
 import CLoomHost
 import Foundation
+import HostInput
 import PlatformLinux
 import PlatformServices
 
@@ -9,9 +10,7 @@ public final class HostClipboardBus: DesktopClipboardBus {
     private static var connected: HostClipboardBus?
     private static var found: [String] = []
 
-    private let lock = NSLock()
-    private var lastObserver: UInt64 = 0
-    private var handlers: [UInt64: ([String]) -> Void] = [:]
+    private let observers = HostEventObservers<[String]>()
 
     private init() {}
 
@@ -19,7 +18,7 @@ public final class HostClipboardBus: DesktopClipboardBus {
         lock.withLock {
             if let connected { return connected }
             signal(SIGPIPE, SIG_IGN)
-            guard loom_pasteboard_connect({ formats in HostClipboardBus.current?.taken(HostClipboardBus.list(String(cString: formats))) }) else { return nil }
+            guard loom_pasteboard_connect({ formats in HostClipboardBus.current?.observers.notify(HostClipboardBus.list(String(cString: formats))) }) else { return nil }
             connected = HostClipboardBus()
             return connected
         }
@@ -39,12 +38,7 @@ public final class HostClipboardBus: DesktopClipboardBus {
     }
 
     public func observeOtherOwners(_ handler: @escaping ([String]) -> Void) -> PlatformObservation {
-        let id = lock.withLock {
-            lastObserver += 1
-            handlers[lastObserver] = handler
-            return lastObserver
-        }
-        return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?.handlers[id] = nil } }
+        observers.add(handler)
     }
 
     public func read(_ format: String, limit: Int) -> Data? {
@@ -70,9 +64,5 @@ public final class HostClipboardBus: DesktopClipboardBus {
         guard let size = Int(exactly: size), size >= 0 else { return nil }
         var bytes = [UInt8](repeating: 0, count: size)
         return loom_pasteboard_take(&bytes, size) ? Data(bytes) : nil
-    }
-
-    private func taken(_ formats: [String]) {
-        for handler in lock.withLock({ Array(handlers.values) }) { handler(formats) }
     }
 }

@@ -18,6 +18,13 @@ package final class HostReplies<Value> {
     @discardableResult
     package func remove(_ id: UInt32) -> ((Value) -> Void)? { lock.withLock { waiting.removeValue(forKey: id) } }
 
+    package func removeAll() -> [(Value) -> Void] {
+        lock.withLock {
+            defer { waiting = [:] }
+            return Array(waiting.values)
+        }
+    }
+
     package func answer(_ id: UInt32, _ value: Value) { remove(id)?(value) }
     package func send(_ id: UInt32, _ value: Value) { lock.withLock { waiting[id] }?(value) }
 }
