@@ -15,9 +15,10 @@ public final class LoomViewLayer: SimpleLayer {
             guard let self, self.runs != nil || self.keyframes != nil || self.press != nil || self.isConcealed || !self.placedTransform.isIdentity else { return nil }
             let transforms = self.runs?.pose.shows("transform") == true
             let own = self.frame, moved = self.transformedFrame(around: transforms ? self.anchorPoint : .zero), played = self.keyframes?.pose, pressed = self.press?.pose ?? LoomLayerKeyframes.Pose()
-            let scale = transforms ? self.shownScale : played?.scale ?? CGSize(width: 1, height: 1)
-            return (self.isConcealed ? 0 : self.playedOpacity, CGPoint(x: moved.midX - own.midX + (played?.offset.x ?? 0) + pressed.offset.x, y: moved.midY - own.midY + (played?.offset.y ?? 0) + pressed.offset.y),
-                    CGSize(width: scale.width * pressed.scale.width, height: scale.height * pressed.scale.height))
+            let scale = transforms ? self.shownScale : played?.scale ?? CGSize(width: 1, height: 1), content = self.shownContent
+            let offset = CGPoint(x: moved.midX - own.midX + (played?.offset.x ?? 0) + pressed.offset.x, y: moved.midY - own.midY + (played?.offset.y ?? 0) + pressed.offset.y)
+            return LoomHostViewPose(opacity: self.isConcealed ? 0 : self.playedOpacity, offset: offset, scale: CGSize(width: scale.width * pressed.scale.width, height: scale.height * pressed.scale.height),
+                                    size: content == nil ? nil : self.runFrame.size, content: content)
         }
         view.windowChanged = { [weak self] in self?.syncHost() }
         syncHost()

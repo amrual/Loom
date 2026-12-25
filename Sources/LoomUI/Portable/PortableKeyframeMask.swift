@@ -67,10 +67,16 @@ public extension SimpleLayer {
         let frame = CGRect(x: outer.midX - size.width / 2, y: outer.midY - size.height / 2, width: size.width, height: size.height)
         return LoomShownMask(frame: frame, radius: max(0, mask.cornerRadius - ring), isInverted: mask.backgroundColor == nil)
     }
+
+    var shownCut: LoomShownMask? {
+        guard masksToBounds, shownContent != nil, shownCornerRadius > 0, maskedCorners == .all else { return nil }
+        return LoomShownMask(frame: CGRect(origin: .zero, size: runFrame.size), radius: shownCornerRadius, isInverted: false)
+    }
 }
 
 public extension LoomHostView {
     var shownMask: LoomShownMask? { (backing as? LoomViewLayer)?.shownMask }
+    var shownCut: LoomShownMask? { (backing as? LoomViewLayer)?.shownCut }
     var shownCornerRadius: CGFloat { (backing as? LoomViewLayer)?.shownCornerRadius ?? cornerRadius }
 }
 #endif

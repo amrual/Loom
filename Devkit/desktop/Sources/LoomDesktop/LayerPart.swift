@@ -13,11 +13,18 @@ struct LayerPart {
     var opacity = 1.0
     var turn = 0.0
     var blend: Blend?
+    var cuts: [(rect: CGRect, radii: Radii)] = []
 
     func draw(on canvas: Canvas, at origin: CGPoint, time: Double) {
         var c = canvas
         c.alpha *= opacity
         c.t = Affine.translation(Double(origin.x), Double(origin.y)).then(c.t)
+        draw(on: c, inside: cuts[...], time: time)
+    }
+
+    private func draw(on canvas: Canvas, inside cuts: ArraySlice<(rect: CGRect, radii: Radii)>, time: Double) {
+        if let cut = cuts.first { return canvas.clipping(cut.rect, cut.radii, mixes: blend != nil) { draw(on: $0, inside: cuts.dropFirst(), time: time) } }
+        var c = canvas
         if turn != 0 {
             let x = Double(shape.midX), y = Double(shape.midY)
             c.t = Affine.translation(-x, -y).then(.rotation(turn * .pi / 180)).then(.translation(x, y)).then(c.t)

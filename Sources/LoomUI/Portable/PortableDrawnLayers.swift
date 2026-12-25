@@ -98,13 +98,15 @@ public final class LoomShapeLayer: SimpleLayer {
 
     var roundedCut: LoomShapePath.Rounded? {
         guard strokeColor == nil, sublayers?.isEmpty != false, mask == nil, shownOpacity == 1, placedTransform.isIdentity, let look, look.fill?.alpha == 1 else { return nil }
-        return look.path.rounded.map { LoomShapePath.Rounded(rect: $0.rect.offsetBy(dx: runFrame.minX, dy: runFrame.minY), corners: $0.corners) }
+        let scrolled = playedScroll ?? .zero
+        return look.path.rounded.map { LoomShapePath.Rounded(rect: $0.rect.offsetBy(dx: runFrame.minX + scrolled.x, dy: runFrame.minY + scrolled.y), corners: $0.corners) }
     }
 
     override var drawnContent: (image: LoomPixelImage, frame: CGRect)? {
         guard let look else { return nil }
         if drawn?.look != look { drawn = (look, LoomLayerRaster.shape(look)) }
-        return drawn?.content
+        guard let scrolled = playedScroll, let content = drawn?.content else { return drawn?.content }
+        return (content.image, content.frame.offsetBy(dx: scrolled.x, dy: scrolled.y))
     }
 
     override func modelValue(of property: String) -> LoomRunValue? {

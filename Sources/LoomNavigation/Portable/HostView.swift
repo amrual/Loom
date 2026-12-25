@@ -39,6 +39,18 @@ public enum LoomHostMotion {
     public static func requestFrame() { onNeedsFrame?() }
 }
 
+package struct LoomHostViewPose {
+    package let opacity: Double?
+    package let offset: CGPoint
+    package let scale: CGSize
+    package let size: CGSize?
+    package let content: CGRect?
+
+    package init(opacity: Double?, offset: CGPoint, scale: CGSize, size: CGSize? = nil, content: CGRect? = nil) {
+        (self.opacity, self.offset, self.scale, self.size, self.content) = (opacity, offset, scale, size, content)
+    }
+}
+
 public protocol LoomTrackedEvent: LoomInputEvent {
     func reached(_ view: LoomHostView)
 }
@@ -177,17 +189,20 @@ open class LoomHostView: NSObject, LoomFocusHost {
     package var backing: AnyObject?
     package var contextProvider: (() -> AnyObject?)?
     package var windowChanged: (() -> Void)?
-    package var pose: (() -> (opacity: Double?, offset: CGPoint, scale: CGSize)?)?
+    package var pose: (() -> LoomHostViewPose?)?
 
     public var shownScale: CGSize { pose?()?.scale ?? CGSize(width: 1, height: 1) }
 
     public var shownFrame: CGRect {
         let resting = frame.offsetBy(dx: CGFloat(motion.presentation.positionX), dy: CGFloat(motion.presentation.positionY))
-        let offset = pose?()?.offset ?? .zero, scale = shownScale
-        guard offset != .zero || scale != CGSize(width: 1, height: 1) else { return resting }
-        let size = CGSize(width: resting.width * scale.width, height: resting.height * scale.height)
+        guard let pose = pose?() else { return resting }
+        let offset = pose.offset, scale = pose.scale, whole = pose.size ?? resting.size
+        guard offset != .zero || scale != CGSize(width: 1, height: 1) || whole != resting.size else { return resting }
+        let size = CGSize(width: whole.width * scale.width, height: whole.height * scale.height)
         return CGRect(x: resting.midX - size.width / 2 + offset.x, y: resting.midY - size.height / 2 + offset.y, width: size.width, height: size.height)
     }
+
+    public var shownContent: CGRect? { pose?()?.content }
 
     public var shownOpacity: Double { pose?()?.opacity ?? (isFading ? motion.presentation.opacity : Double(alphaValue)) }
 

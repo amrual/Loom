@@ -162,6 +162,7 @@ open class SimpleLayer: LoomHostLayer {
         shown.affineTransform = .identity
         shown.opacity = Float(shownOpacity)
         shown.frame = shownFrame
+        shown.bounds.origin = playedBounds?.origin ?? bounds.origin
         shown.cornerRadius = shownCornerRadius
         shown.backgroundColor = shownBackground
         return shown
@@ -275,13 +276,29 @@ open class SimpleLayer: LoomHostLayer {
         return CGRect(x: own.minX, y: parent.playedFrame.height - own.maxY, width: own.width, height: own.height)
     }
 
-    var runFrame: CGRect { mirrored(playedFrame) }
+    var runFrame: CGRect {
+        let own = mirrored(playedFrame)
+        guard let scrolled = (superlayer ?? masked)?.playedScroll else { return own }
+        return own.offsetBy(dx: scrolled.x, dy: scrolled.y)
+    }
+
+    private var playedBounds: CGRect? {
+        guard case let .rect(played)? = runs?.pose.plain("bounds", over: .rect(bounds)) else { return nil }
+        return CGRect(origin: played.origin, size: CGSize(width: max(0, played.size.width), height: max(0, played.size.height)))
+    }
+
+    var playedScroll: CGPoint? {
+        guard let played = playedBounds, played.origin != bounds.origin else { return nil }
+        return CGPoint(x: bounds.minX - played.minX, y: (bounds.minY - played.minY) * (hasFlippedSublayers ? -1 : 1))
+    }
+
+    public var shownContent: CGRect? { playedBounds.map { _ in CGRect(origin: playedScroll ?? .zero, size: bounds.size) } }
 
     private var playedFrame: CGRect {
         guard let pose = runs?.pose else { return frame }
-        var (at, size) = (position, bounds.size)
+        var at = position
+        let size = playedBounds?.size ?? bounds.size
         if case let .point(played)? = pose.plain("position", over: .point(position)) { at = played }
-        if case let .rect(played)? = pose.plain("bounds", over: .rect(bounds)) { size = CGSize(width: max(0, played.size.width), height: max(0, played.size.height)) }
         return CGRect(x: at.x - anchorPoint.x * size.width, y: at.y - anchorPoint.y * size.height, width: size.width, height: size.height)
     }
     private var transformScale: CGSize { CGSize(width: hypot(placedTransform.a, placedTransform.b), height: hypot(placedTransform.c, placedTransform.d)) }
