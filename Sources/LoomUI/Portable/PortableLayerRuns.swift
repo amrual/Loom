@@ -197,6 +197,8 @@ final class LoomLayerRuns: LoomHostMotionPlayer {
         gone.forEach { $0() }
     }
 
+    var movesIn: LoomHostWindow? { layer?.movesIn }
+
     func advance(to time: TimeInterval) -> Bool {
         guard let layer else {
             take { _ in true }.forEach { $0() }

@@ -22,6 +22,7 @@ final class HostWindow {
     var size = CGSize.zero
     var place: WindowPlace?
     var placeChanged: ((WindowPlace) -> Void)?
+    var wasClosed: (() -> Void)?
 
     init(id: UInt32) { self.id = id }
 
@@ -36,6 +37,11 @@ final class HostWindow {
             Desktop.window = current
         }
         return try work()
+    }
+
+    func open(_ title: String, size: CGSize, at place: WindowPlace?, minimumSize: CGSize?) {
+        start(at: place, minimumSize: minimumSize)
+        loom_host_open_window(id, title, Float(size.width), Float(size.height))
     }
 
     func close() {
@@ -84,13 +90,16 @@ extension Desktop {
 
     @discardableResult
     static func openWindow(_ document: Screen, at place: WindowPlace? = nil, minimumSize: CGSize? = nil) throws -> HostWindow {
+        let made = try makeWindow { $0.screen = try start(with: document) }
+        made.open(document.title, size: made.screen?.initialSize ?? document.initialSize, at: place, minimumSize: minimumSize)
+        return made
+    }
+
+    static func makeWindow(_ fill: (HostWindow) throws -> Void) rethrows -> HostWindow {
         lastWindow += 1
         let made = HostWindow(id: lastWindow)
-        try made.perform { made.screen = try start(with: document) }
+        try made.perform { try fill(made) }
         windows[made.id] = made
-        let size = made.screen?.initialSize ?? document.initialSize
-        made.start(at: place, minimumSize: minimumSize)
-        loom_host_open_window(made.id, document.title, Float(size.width), Float(size.height))
         return made
     }
 
@@ -101,6 +110,7 @@ extension Desktop {
         }, { id in
             guard let closed = Desktop.windows[id] else { return }
             closed.ended()
+            closed.wasClosed?()
             if id != 0 { Desktop.windows[id] = nil }
             Desktop.stopLeftTimers()
         })

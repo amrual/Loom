@@ -38,7 +38,7 @@ public struct LoomLayerAutoresizingMask: OptionSet, Sendable {
     public static let layerMaxYMargin = LoomLayerAutoresizingMask(rawValue: 32)
 }
 
-open class SimpleLayer: LoomHostLayer {
+open class SimpleLayer: LoomHostLayer, LoomMoving {
     public struct EdgeMask: OptionSet, Sendable {
         public let rawValue: Int
         public init(rawValue: Int) { self.rawValue = rawValue }
@@ -335,11 +335,12 @@ open class SimpleLayer: LoomHostLayer {
         LoomHostMotion.timeline.commit(at: LoomHostMotion.now()) { transaction in
             for (property, value) in still { transaction.set(motion, property, to: value) }
         }
-        LoomHostMotion.requestFrame()
+        LoomHostMotion.requestFrame(in: movesIn)
     }
 
     private func move(_ changes: [(LoomAnimationProperty, Double, Double)], _ duration: Double, _ curve: LoomStageCurve, completion: @escaping (Bool) -> Void) {
         moves = true
+        LoomHostMotion.follow(self)
         let now = LoomHostMotion.now(), motion = motion
         LoomHostMotion.timeline.commit(at: now) { transaction in
             for (property, start, _) in changes { transaction.set(motion, property, to: start) }
@@ -350,7 +351,7 @@ open class SimpleLayer: LoomHostLayer {
                 transaction.set(motion, property, to: end, timing: LoomAnimationTiming(kind: curve.kind, duration: duration, delay: 0), completion: index == longest ? completion : nil)
             }
         }
-        LoomHostMotion.requestFrame()
+        LoomHostMotion.requestFrame(in: movesIn)
     }
 
     public func setNeedsDisplay() { changed() }
@@ -452,6 +453,20 @@ open class SimpleLayer: LoomHostLayer {
 
     private static let longestChain = 64
 
+    var ownWindow: LoomViewWindow? { shownIn?.window }
+
+    package var hasMotion: Bool { hasStageMotion }
+
+    package var movesIn: LoomHostWindow? {
+        var next: SimpleLayer? = self
+        for _ in 0 ..< Self.longestChain {
+            guard let layer = next else { break }
+            if let window = layer.ownWindow { return window }
+            next = layer.superlayer ?? layer.masked
+        }
+        return nil
+    }
+
     var isAttached: Bool {
         var next: SimpleLayer? = self
         for _ in 0 ..< Self.longestChain {
@@ -477,7 +492,7 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     func redraw() {
-        if isInHierarchy { LoomHostMotion.requestFrame() } else { masked?.redraw() }
+        if isInHierarchy { LoomHostMotion.requestFrame(in: movesIn) } else { masked?.redraw() }
     }
 
     private func playRuns(depth: Int = 0) {

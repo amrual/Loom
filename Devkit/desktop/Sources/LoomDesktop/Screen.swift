@@ -564,11 +564,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {
         needsFlush?()
-        loom_host_redraw()
+        redraw()
     }
 
     func loomFrames(maxFps: Double, _ tick: @escaping (Double) -> Void) -> () -> Void {
-        loom_host_redraw()
+        redraw()
         let id = clock.frames.add(maxFps: maxFps, initialTimestamp: drawing ? clock.advanced : nil, tick: tick)
         return { [weak clock] in clock?.frames.remove(id) }
     }
@@ -979,6 +979,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     #if LOOM_PORTABLE
+    private func redraw() {
+        if let window = hostingView?.window { Desktop.redraw(window) } else { loom_host_redraw() }
+    }
     private var hostRow: Element? { hostingView?.accessibilityRow }
     private var hostLeavesOut: (Element) -> Bool { hostingView?.leavesOutAccessibilityRow() ?? { _ in false } }
     private func hostShows(_ e: Element) -> Bool { hostingView?.prepareAccessibilityRowAction(e) != false }
@@ -991,6 +994,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         hostingView.flatMap { $0.windowPointerHit(e, in: $0.window, at: $0.convert(p, to: nil))?.local }
     }
     #else
+    private func redraw() { loom_host_redraw() }
     private var hostRow: Element? { nil }
     private var hostLeavesOut: (Element) -> Bool { { _ in false } }
     private func hostShows(_ e: Element) -> Bool { true }

@@ -35,6 +35,7 @@ public final class LoomViewLayer: SimpleLayer {
         set { view.setFrameOrigin(CGPoint(x: newValue.x - anchorPoint.x * view.frame.width, y: newValue.y - anchorPoint.y * view.frame.height)) }
     }
 
+    override var ownWindow: LoomViewWindow? { view.window }
     override var slid: CGPoint? { view.slid }
     override var faded: Double? { view.isFading ? view.shownOpacity : nil }
 
@@ -53,7 +54,7 @@ public final class LoomViewLayer: SimpleLayer {
         if key == "position" { view.stopSliding() } else if key == "opacity" { view.stopFading() } else { super.removeAnimation(forKey: key) }
     }
 
-    override func redraw() { if view.window != nil { LoomHostMotion.requestFrame() } }
+    override func redraw() { if view.window != nil { LoomHostMotion.requestFrame(in: view.window) } }
 }
 
 public extension LoomHostView {

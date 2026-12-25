@@ -49,6 +49,9 @@ extension HostWindow {
     func moved(to place: WindowPlace) {
         guard place != self.place else { return }
         self.place = place
+        #if LOOM_PORTABLE
+        stage?.moved(to: place)
+        #endif
         placeChanged?(place)
     }
 }

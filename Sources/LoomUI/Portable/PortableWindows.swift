@@ -6,9 +6,14 @@ import LoomNavigation
 public protocol LoomWindowPresenter: AnyObject {
     func present(_ window: LoomPresentedWindow)
     func withdraw(_ window: LoomPresentedWindow)
+    func activate(_ window: LoomPresentedWindow)
     func place(_ window: LoomPresentedWindow, _ frame: CGRect)
     func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool)
     func setTitle(_ window: LoomPresentedWindow, _ title: String)
+}
+
+public extension LoomWindowPresenter {
+    func activate(_ window: LoomPresentedWindow) {}
 }
 
 open class LoomPresentedWindow: LoomViewWindow {
@@ -17,11 +22,12 @@ open class LoomPresentedWindow: LoomViewWindow {
     public var name = "Window"
     open override var title: String { didSet { Self.presenter?.setTitle(self, title) } }
     public var minSize = CGSize.zero
-    public var ignoresMouseEvents = false
+    public var ignoresMouseEvents = false { didSet { if ignoresMouseEvents != oldValue { LoomHostMotion.requestFrame(in: self) } } }
     public var closeInterceptor: (() -> Bool)?
     public var onToggleFullScreen: ((Bool) -> Void)?
     public var _canBecomeKey = true
     public private(set) var isShownFullScreen = false
+    @_spi(LoomDesktop) public private(set) var isBecomingKey = false
 
     open func shownChanged(_ shown: Bool) {}
     open func fullScreenChanged(_ full: Bool) {}
@@ -34,8 +40,12 @@ open class LoomPresentedWindow: LoomViewWindow {
     }
 
     open override func makeKeyAndOrderFront(_ sender: Any?) {
+        isBecomingKey = canBecomeKey
         show(true)
-        if canBecomeKey { super.makeKeyAndOrderFront(sender) }
+        isBecomingKey = false
+        guard canBecomeKey else { return }
+        super.makeKeyAndOrderFront(sender)
+        Self.presenter?.activate(self)
     }
 
     open override var isFullScreen: Bool? { super.isFullScreen ?? isShownFullScreen }
@@ -51,10 +61,22 @@ open class LoomPresentedWindow: LoomViewWindow {
     }
 
     public func toggleFullScreen(_ sender: Any?) {
-        isShownFullScreen.toggle()
-        onToggleFullScreen?(isShownFullScreen)
-        fullScreenChanged(isShownFullScreen)
+        turned(fullScreen: !isShownFullScreen)
         Self.presenter?.setFullScreen(self, isShownFullScreen)
+    }
+
+    @_spi(LoomDesktop) public func turned(fullScreen: Bool) {
+        guard fullScreen != isShownFullScreen else { return }
+        isShownFullScreen = fullScreen
+        onToggleFullScreen?(fullScreen)
+        fullScreenChanged(fullScreen)
+    }
+
+    @_spi(LoomDesktop) public func closedBySystem() {
+        guard isVisible else { return }
+        willClose()
+        isVisible = false
+        shownChanged(false)
     }
 
     public func setFrame(_ frame: CGRect, display: Bool, animate: Bool = false) {

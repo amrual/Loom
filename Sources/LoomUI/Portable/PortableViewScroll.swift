@@ -99,7 +99,7 @@ public extension LoomView {
         scrolling.moves.append(LoomViewScrolling.Move(scroll: element, from: from, to: target, shown: from, start: LoomHostMotion.now(), duration: duration,
                                                       progress: { time in curve?.value(at: time / duration) ?? spring.progress(at: time) }, completions: completion.map { [$0] } ?? []))
         replaced?.finish(false)
-        LoomHostMotion.requestFrame()
+        LoomHostMotion.requestFrame(in: window)
     }
 
     @discardableResult
@@ -207,7 +207,7 @@ public extension LoomView {
         element.scrollOffset.y = y
         element.sticksToBottom = y >= element.maxScrollOffset - 0.5
         needsLayout = true
-        LoomHostMotion.requestFrame()
+        LoomHostMotion.requestFrame(in: window)
     }
 
     private func advanceMoves() {
@@ -231,7 +231,7 @@ public extension LoomView {
                 scrolling.moves.append(move)
             }
         }
-        if !scrolling.moves.isEmpty { LoomHostMotion.requestFrame() }
+        if !scrolling.moves.isEmpty { LoomHostMotion.requestFrame(in: window) }
         for (move, finished) in ended { move.finish(finished) }
     }
 

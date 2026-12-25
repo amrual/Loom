@@ -14,6 +14,8 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
         var cornerRadius: Double?
     }
 
+    fileprivate(set) weak var layer: SimpleLayer?
+    var movesIn: LoomHostWindow? { layer?.movesIn }
     private(set) var pose = Pose()
     private(set) var moves: Bool
     private let sample: () -> (pose: Pose, ended: Bool)
@@ -102,6 +104,7 @@ extension SimpleLayer: LoomKeyframeTarget {
             self?.keyframes = nil
             self?.setNeedsDisplay()
         })
+        player.layer = self
         keyframes = player
         LoomHostMotion.play(player)
     }

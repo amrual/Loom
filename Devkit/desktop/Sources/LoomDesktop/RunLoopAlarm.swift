@@ -26,6 +26,9 @@ enum RunLoopAlarm {
 
     static func attend(_ work: () -> Void) {
         work()
+        #if LOOM_PORTABLE
+        PresentedWindows.shared.settle()
+        #endif
         source?.cancel()
         (source, due) = (nil, nil)
         schedule(next)

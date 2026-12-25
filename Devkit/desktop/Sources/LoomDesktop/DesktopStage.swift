@@ -172,7 +172,7 @@ extension Screen: LoomViewSurface {
 
     fileprivate static func refresh(_ names: Set<String>) {
         for screen in screens(asking: names) where screen.images.invalidate(names) {
-            screen.drawingWindows.forEach { $0.perform { LoomHostMotion.requestFrame() } }
+            screen.drawingWindows.forEach { host in host.perform { LoomHostMotion.requestFrame(in: host.stage?.window) } }
         }
     }
 
@@ -776,7 +776,9 @@ final class DesktopStage: LoomWindowSystem {
         if LoomPictureBackends.current == nil { LoomPictureBackends.current = PicturePixels() }
         if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
         LoomHostMotion.now = { LoomHostClock.now + Desktop.ahead }
-        LoomHostMotion.onNeedsFrame = { loom_host_redraw() }
+        LoomHostMotion.onNeedsFrame = { Desktop.redrawWindows() }
+        LoomHostMotion.onNeedsWindowFrame = { Desktop.redraw($0) }
+        LoomPresentedWindow.presenter = PresentedWindows.shared
         LoomFlights.host = { FlightDeck(holding($0)?.screen) }
         LoomView.releasePointerLocks = { PointerLock.end() }
         LoomModalMorph.beep = { Screen.beep() }
@@ -790,7 +792,7 @@ final class DesktopStage: LoomWindowSystem {
 
     private static var embedded = LoomWeakSet<DesktopStage>()
     fileprivate static func holding(_ view: LoomView) -> DesktopStage? { holding(view.window) }
-    private static func holding(_ window: LoomHostWindow?) -> DesktopStage? { embedded.live.first { $0.window === window } ?? Desktop.stage }
+    private static func holding(_ window: LoomHostWindow?) -> DesktopStage? { embedded.live.first { $0.window === window } ?? Desktop.windows.values.lazy.compactMap(\.stage).first { $0.window === window } ?? Desktop.stage }
 
     func embed() -> Screen {
         Self.embedded.insert(self)
@@ -876,10 +878,12 @@ final class DesktopStage: LoomWindowSystem {
         defer { arranged = true }
         window.backingScaleFactor = CGFloat(scale)
         host = Desktop.window
+        if !arranged { opened() }
+        followPresses()
         SimpleLayer.screenScale = CGFloat(scale)
         follow(size)
         let input = LoomPortableInput.shared
-        (input.isActive, input.reducesMotion, input.reducesTransparency) = (Screen.isWindowActive(), LoomStandardLibrary.reduceMotion, GlassSetting.reducesTransparency)
+        (input.isActive, input.reducesMotion, input.reducesTransparency) = (Desktop.isActive, LoomStandardLibrary.reduceMotion, GlassSetting.reducesTransparency)
         LoomHostMotion.advance(to: LoomHostMotion.now())
         for view in order { view.advanceScrolling() }
         followText()
@@ -978,7 +982,7 @@ final class DesktopStage: LoomWindowSystem {
             shown = next
             screen.show(["views": next])
         }
-        if LoomHostMotion.isRunning { loom_host_redraw() }
+        if LoomHostMotion.isRunning(in: window) { loom_host_redraw() }
     }
 
     private func place(_ next: [(pane: PlacedPane, frame: CGRect, clip: CGRect)], scale: CGFloat) {
@@ -992,6 +996,7 @@ final class DesktopStage: LoomWindowSystem {
 
     func follow(active: Bool) {
         defer { isActive = active }
+        if active, !isActive || !PresentedWindows.shared.hasKeyWindow { PresentedWindows.shared.becameKey(window) }
         if active, !isActive { (window.focusTarget as? PlacedPane)?.takeFocus(step: 0) }
     }
 
@@ -1123,9 +1128,40 @@ final class DesktopStage: LoomWindowSystem {
 
     private static let keptTurns = 120
     private static let resizePause = 0.25
+    private static let turningPause = 1.0
     private var arranged = false
     private weak var host: HostWindow?
-    private var isExcluded = false
+    private var ignoresMouse = false
+    private var turning: (full: Bool, until: Double)?
+
+    private func opened() {
+        guard let window = window as? LoomPresentedWindow else { return }
+        if window.isShownFullScreen { turn(fullScreen: true) } else if host?.place?.state == .fullScreen { window.turned(fullScreen: true) }
+        if let host, host !== Desktop.main { host.perform { Desktop.retitle(window.title) } }
+    }
+
+    private func followPresses() {
+        guard let window = window as? LoomPresentedWindow, window.ignoresMouseEvents != ignoresMouse else { return }
+        ignoresMouse = window.ignoresMouseEvents
+        loom_host_takes_mouse(!ignoresMouse)
+    }
+
+    func turn(fullScreen: Bool) {
+        guard let host else { return }
+        turning = (fullScreen, LoomHostClock.now + Self.turningPause)
+        host.setFullScreen(fullScreen)
+    }
+
+    func moved(to place: WindowPlace) {
+        if place.state == .normal { window.origin = place.frame.origin }
+        guard arranged else { return }
+        let full = place.state == .fullScreen
+        if let turning, turning.full != full, LoomHostClock.now < turning.until { return }
+        turning = nil
+        (window as? LoomPresentedWindow)?.turned(fullScreen: full)
+    }
+
+    private var isExcluded: Bool { window.captureExclusion != nil }
     private var resizeEnd: DispatchWorkItem?
 
     func picture(_ name: String, _ size: CGSize, of view: LoomView) -> HostPicture? {
@@ -1206,10 +1242,7 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func setCaptureExclusion(_ rect: CGRect?, of _: LoomViewWindow) -> Bool {
-        if isExcluded != (rect != nil) {
-            isExcluded.toggle()
-            LoomHostMotion.requestFrame()
-        }
+        if screen.isShielded != isExcluded { LoomHostMotion.requestFrame(in: window) }
         #if os(Windows)
         return true
         #else
@@ -1364,6 +1397,7 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32 = 1, modifiers: UInt32 = 0) -> Bool {
+        if kind == 1 { PresentedWindows.shared.becameKey(window) }
         let showsMenu = screen.showsMenu
         switch kind {
         case 1 where showsMenu:

@@ -1,5 +1,10 @@
 use super::{panes, window};
-use gpui::{App, Bounds, DisplayId, Pixels, Point, Size, TitlebarOptions, Window, WindowBounds, point, px, size};
+use gpui::{
+    AnyWindowHandle, App, Bounds, DisplayId, Pixels, Point, Size, TitlebarOptions, Window, WindowBounds, WindowKind,
+    point,
+    popup::{PopupAnchor, PopupConstraintAdjustment, PopupGravity, PopupOptions},
+    px, size,
+};
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -28,6 +33,7 @@ struct Start {
     place: Option<LoomWindowPlace>,
     minimum: Option<Size<Pixels>>,
     buttons: Option<Point<Pixels>>,
+    floats: bool,
 }
 
 #[derive(Default)]
@@ -39,6 +45,7 @@ pub struct Kept {
 thread_local! {
     static CHANGED: Cell<Option<extern "C" fn(LoomWindowPlace)>> = const { Cell::new(None) };
     static STARTS: RefCell<HashMap<u32, Start>> = RefCell::default();
+    static MOVES: RefCell<HashMap<u32, LoomWindowPlace>> = RefCell::default();
     static LAST: Cell<Option<LoomWindowPlace>> = const { Cell::new(None) };
     static TURNING: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
 }
@@ -62,7 +69,7 @@ impl LoomWindowPlace {
     fn frame(self) -> Option<Bounds<Pixels>> {
         let numbers = [self.x, self.y, self.width, self.height];
         (numbers.into_iter().all(f32::is_finite) && self.width > 0. && self.height > 0.)
-            .then(|| Bounds::new(point(px(self.x), px(self.y)), extent(self.width, self.height)))
+            .then(|| Bounds::new(point(px(self.x), px(self.y)), size(px(self.width.min(MOST)), px(self.height.min(MOST)))))
     }
 }
 
@@ -98,6 +105,40 @@ pub fn title_bar(id: u32, title: String) -> TitlebarOptions {
     TitlebarOptions { title: Some(title.into()), appears_transparent: buttons.is_some(), traffic_light_position: buttons }
 }
 
+fn anchored(frame: Bounds<Pixels>, parent: AnyWindowHandle, origin: Point<Pixels>) -> WindowKind {
+    WindowKind::AnchoredPopup(PopupOptions {
+        parent,
+        anchor_rect: Bounds::new(frame.origin - origin, size(px(1.), px(1.))),
+        anchor: PopupAnchor::TopLeft,
+        gravity: PopupGravity::BottomRight,
+        constraint_adjustment: PopupConstraintAdjustment::empty(),
+        offset: point(px(0.), px(0.)),
+        grab: false,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn is_wayland(window: &Window) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    HasWindowHandle::window_handle(window).is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_wayland(_: &Window) -> bool {
+    false
+}
+
+pub fn floating(id: u32, cx: &mut App) -> Option<(Bounds<Pixels>, WindowKind)> {
+    let start = STARTS.with_borrow_mut(|starts| if starts.get(&id)?.floats { starts.remove(&id) } else { None })?;
+    let place = start.place.unwrap_or_default();
+    let frame = LoomWindowPlace { width: place.width.max(1.), height: place.height.max(1.), ..place }.frame()?;
+    let parent = panes::front(cx, |window| (window.window_handle(), window.bounds().origin, is_wayland(window)));
+    Some(match parent {
+        Some((parent, origin, true)) => (frame, anchored(frame, parent, origin)),
+        _ => (frame, WindowKind::PopUp),
+    })
+}
+
 pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App) -> (WindowBounds, Option<Size<Pixels>>, Option<DisplayId>) {
     let start = STARTS.with_borrow_mut(|starts| starts.remove(&id)).unwrap_or_default();
     let least = start.minimum.unwrap_or_default();
@@ -105,7 +146,7 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
     let Some((state, mut frame)) = saved else {
         return (WindowBounds::Windowed(Bounds::centered(near, extent.max(&least), cx)), start.minimum, near);
     };
-    frame.size = frame.size.max(&least);
+    frame.size = frame.size.max(&least).max(&size(px(LEAST), px(LEAST)));
     let screens: Vec<_> = cx.primary_display().into_iter().chain(cx.displays()).map(|display| (display.id(), display.bounds())).collect();
     let frame = settled(frame, &screens.iter().map(|(_, screen)| *screen).collect::<Vec<_>>());
     let display = if cfg!(target_os = "windows") { holder(frame, &screens) } else { None };
@@ -115,6 +156,19 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
         _ => WindowBounds::Windowed(frame),
     };
     (bounds, start.minimum, display)
+}
+
+pub fn move_asked(cx: &mut App) {
+    let moves = MOVES.take();
+    if moves.is_empty() {
+        return;
+    }
+    panes::each_open(cx, |id, window| {
+        let Some(place) = moves.get(&id) else { return };
+        let Some(mut frame) = place.frame() else { return };
+        frame.size = frame.size + window.bounds().size - window.viewport_size();
+        window.set_bounds(frame, None);
+    });
 }
 
 pub fn report(window: &Window) {
@@ -147,6 +201,23 @@ pub fn loom_host_on_place(changed: extern "C" fn(LoomWindowPlace)) {
 pub fn loom_host_place_window(id: u32, place: LoomWindowPlace) {
     if !panes::is_open(id) {
         STARTS.with_borrow_mut(|starts| starts.entry(id).or_default().place = Some(place));
+    }
+}
+
+#[ffi_export]
+pub fn loom_host_float_window(id: u32) {
+    if !panes::is_open(id) {
+        STARTS.with_borrow_mut(|starts| starts.entry(id).or_default().floats = true);
+    }
+}
+
+#[ffi_export]
+pub fn loom_host_reframe_window(id: u32, place: LoomWindowPlace) {
+    if panes::is_open(id) {
+        MOVES.with_borrow_mut(|moves| moves.insert(id, place));
+        window::loom_host_signal();
+    } else {
+        loom_host_place_window(id, place);
     }
 }
 
@@ -235,6 +306,37 @@ mod tests {
             loom_host_place_window(90, LoomWindowPlace { state: 0, x: f32::NAN, y: 0., width: 300., height: 200. });
             assert_eq!(opening(90, extent(500., 400.), None, cx).0, second);
         });
+    }
+
+    #[test]
+    fn a_floating_window_keeps_its_small_frame_and_never_takes_the_focus() {
+        TestAppContext::single().update(|cx| {
+            loom_host_place_window(91, LoomWindowPlace { state: 0, x: -5., y: 20., width: 60., height: 24. });
+            assert!(floating(91, cx).is_none());
+            loom_host_float_window(91);
+            assert_eq!(floating(91, cx), Some((bounds(-5., 20., 60., 24.), WindowKind::PopUp)));
+            assert!(floating(91, cx).is_none());
+        });
+    }
+
+    #[test]
+    fn a_floating_window_without_a_size_still_floats() {
+        TestAppContext::single().update(|cx| {
+            for (id, width) in [(92, 0.), (93, f32::NAN)] {
+                loom_host_place_window(id, LoomWindowPlace { state: 0, x: 30., y: 20., width, height: 0. });
+                loom_host_float_window(id);
+                assert_eq!(floating(id, cx), Some((bounds(30., 20., 1., 1.), WindowKind::PopUp)));
+            }
+        });
+    }
+
+    #[test]
+    fn a_floating_window_is_anchored_to_its_parent() {
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|_, _| gpui::Empty);
+        let WindowKind::AnchoredPopup(options) = anchored(bounds(130., 70., 60., 24.), window.into(), point(px(100.), px(50.))) else { panic!("not anchored") };
+        assert_eq!(options.anchor_rect.origin, point(px(30.), px(20.)));
+        assert!(!options.grab);
     }
 
     #[test]
