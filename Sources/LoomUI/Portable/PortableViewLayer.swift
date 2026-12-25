@@ -12,9 +12,10 @@ public final class LoomViewLayer: SimpleLayer {
         super.init()
         keeper = view
         view.pose = { [weak self] in
-            guard let self, self.keyframes != nil || self.isConcealed || !self.placedTransform.isIdentity else { return nil }
-            let own = self.frame, moved = self.transformedFrame(around: .zero), played = self.keyframes?.pose
-            return (self.isConcealed ? 0 : played?.opacity, CGPoint(x: moved.midX - own.midX + (played?.offset.x ?? 0), y: moved.midY - own.midY + (played?.offset.y ?? 0)), played?.scale ?? CGSize(width: 1, height: 1))
+            guard let self, self.runs != nil || self.keyframes != nil || self.isConcealed || !self.placedTransform.isIdentity else { return nil }
+            let transforms = self.runs?.pose.shows("transform") == true
+            let own = self.frame, moved = self.transformedFrame(around: transforms ? self.anchorPoint : .zero), played = self.keyframes?.pose
+            return (self.isConcealed ? 0 : self.playedOpacity, CGPoint(x: moved.midX - own.midX + (played?.offset.x ?? 0), y: moved.midY - own.midY + (played?.offset.y ?? 0)), transforms ? self.shownScale : played?.scale ?? CGSize(width: 1, height: 1))
         }
         view.windowChanged = { [weak self] in self?.syncHost() }
         syncHost()
@@ -39,6 +40,7 @@ public final class LoomViewLayer: SimpleLayer {
     override var faded: Double? { view.isFading ? view.shownOpacity : nil }
 
     public override func animateAlpha(from: CGFloat, to: CGFloat, duration: Double, timingFunction: LoomStageCurve = .easeOut, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        runs?.remove("opacity")
         view.showFade(from: Double(from), to: Double(to), LoomAnimationTiming(kind: timingFunction.kind, duration: duration, delay: 0)) { [weak self] finished in
             if finished, !removeOnCompletion { self?.opacity = Float(to) }
             completion?(finished)
@@ -46,11 +48,12 @@ public final class LoomViewLayer: SimpleLayer {
     }
 
     public override func animatePosition(from: CGPoint, to: CGPoint, duration: Double, timingFunction: LoomStageCurve = .easeOut, completion: ((Bool) -> Void)? = nil) {
+        runs?.remove("position")
         view.slide(from: CGPoint(x: from.x - to.x, y: from.y - to.y), LoomAnimationTiming(kind: timingFunction.kind, duration: duration, delay: 0), completion: completion)
     }
 
-    public override func removeAnimation(forKey key: String) {
-        if key == "position" { view.stopSliding() } else if key == "opacity" { view.stopFading() } else { super.removeAnimation(forKey: key) }
+    override func stopOwnMotion(forKey key: String) {
+        if key == "position" { view.stopSliding() } else if key == "opacity" { view.stopFading() }
     }
 
     override func redraw() { if view.window != nil { LoomHostMotion.requestFrame() } }

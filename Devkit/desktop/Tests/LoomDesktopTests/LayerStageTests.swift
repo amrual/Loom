@@ -218,6 +218,23 @@ final class LayerStageTests: XCTestCase {
         func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
     }
 
+    func testAnAnimationEndsOnTimeInItsWindowWithoutFrames() throws {
+        let own = Desktop.window, layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 20)), start = LoomHostClock.now
+        try hosted(layer)
+        var ended: (window: HostWindow, finished: Bool, after: Double)?
+        let done = expectation(description: "ended")
+        layer.apply(.named("linear", 0.1), keyPath: "opacity", from: 0, to: 1) {
+            ended = (Desktop.window, $0, LoomHostClock.now - start)
+            done.fulfill()
+        }
+        Desktop.window = HostWindow(id: 7)
+        defer { Desktop.window = own }
+        wait(for: [done], timeout: 10)
+        XCTAssertTrue(ended?.window === own)
+        XCTAssertEqual(ended?.finished, true)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(ended).after, 0.099)
+    }
+
     func testAHostedLayerLiesAtThePlaceOfItsElement() throws {
         let source = """
         state shift = 0

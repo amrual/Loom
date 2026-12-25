@@ -1170,6 +1170,7 @@ final class DesktopStage: LoomWindowSystem {
     func holder(of id: String) -> Screen? { embeddedScreens.last { $0.hasElement(id) } }
 
     func isOccluded(_: LoomViewWindow) -> Bool? { host.flatMap { loom_window_hidden($0.id) ? true : nil } }
+    func perform(in _: LoomViewWindow, _ work: () -> Void) { if let host { host.perform(work) } else { work() } }
     func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { nil }
     func isFullScreen(_: LoomViewWindow) -> Bool? { host?.place.map { $0.state == .fullScreen } }
 
