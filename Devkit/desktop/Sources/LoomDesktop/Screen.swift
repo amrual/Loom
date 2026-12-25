@@ -83,7 +83,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var pointer: CGPoint?
     private let hoverHandler = LoomHoverHandler(keepsElement: true)
     private var cursorChecks = CursorChecks()
-    private var shownCursor: UInt32?
+    var shownCursor: UInt32??
     private var drawnPointer: PointerLook?
     private var drawnDue: Double?
     var awaitsFrame = false
@@ -101,7 +101,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var hostIsPinched = false
     var hostPinch: ((CGPoint, Double, Pinch) -> Void)?
     private(set) var pressedAt = CGPoint.zero
-    private(set) var menuPoint = CGPoint.zero
+    var menuPoint = CGPoint.zero
     private(set) var menuButton: CGRect?
     static var isWindowActive: () -> Bool = { RenderWindows.current.isActive }
     #if LOOM_PORTABLE
@@ -185,7 +185,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var declinesWheel: ((CGPoint, HostWheel) -> Bool)?
     var holdingScreen: (() -> Screen?)?
     var wheelPath = WheelPath()
-    var movesUnderPointer = false { didSet { if movesUnderPointer { asksForFrame() } } }
+    var movesUnderPointer = false { didSet { if movesUnderPointer, !drawing { asksForFrame() } } }
     var asksForFrame: () -> Void = { loom_host_redraw() }
     var userScrolled: () -> Void = {}
     var pageSwipes: [ObjectIdentifier: PageSwipe] = [:]
@@ -224,9 +224,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     weak var parent: Screen?
     private(set) weak var hostElement: Element?
     private var layoutOriginAtPaint = CGPoint.zero
-    private(set) var hoveredChild: Screen?
-    private var childPointer = CGPoint.zero
-    private weak var pressedChild: Screen?
+    var hoveredChild: Screen?
+    var hoveredHolders: [Screen] = []
+    var childPointer = CGPoint.zero
+    weak var pressedChild: Screen?
     private weak var secondaryChild: Screen?
     weak var draggedChild: Screen?
     private(set) var placement = Affine()
@@ -695,23 +696,25 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let rowsChanged = hoveredRows != session.rowGeneration || landed
         hoveredRows = session.rowGeneration
         landed = false
-        if let child = hoveredChild, !nested.values.contains(where: { $0 === child }) {
-            exitChild(at: nil)
+        let gone = underPointer.filter { !isNested($0) }
+        if !gone.isEmpty {
+            forget(gone)
+            gone.forEach { $0.exit() }
             hoverAfterScroll(childPointer)
         } else if let pointer {
             if rowsChanged || hoverHandler.element.map(hoverUnavailable) == true { hoverAfterScroll(pointer) }
         }
-        if movesUnderPointer || nested.values.contains(where: { $0.painter.rowPins?.moved == true }), let p = hoveredChild == nil ? pointer : childPointer { hoverAfterScroll(p) }
-        movesUnderPointer = false
+        let looksAgain = movesUnderPointer && pressedChild == nil
+        if looksAgain { movesUnderPointer = false }
+        if looksAgain || nested.values.contains(where: { $0.painter.rowPins?.moved == true }), let p = hoveredChild == nil ? pointer : childPointer { hoverAfterScroll(p) }
         if let child = pinchedChild, !nested.values.contains(where: { $0 === child }) { cancelPinch() }
         if hoveredChild == nil, let pointer {
             let drawsAgainSoon = swiping || scrolling || !slides.isEmpty || [wake, painter.paced].contains { $0.map { $0 <= 1.0 / 30 } == true }
             if cursorChecks.isDue(at: pointer, time: time, drawsAgainSoon: drawsAgainSoon) {
-                let kind = cursor(at: pointer)
-                shownCursor = kind
-                RenderWindows.current.show(cursor: kind)
+                shownCursor = .some(cursor(at: pointer))
             }
         }
+        if parent == nil, pointer != nil || hoveredChild != nil { RenderWindows.current.show(cursor: pointerCursorKind) }
         publish()
         var speaking: Double?
         if parent == nil {
@@ -1032,7 +1035,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let opened { opened(link) } else { RenderWindows.current.open(link: link) }
     }
 
-    private func cursor(at p: CGPoint) -> UInt32 {
+    private func cursor(at p: CGPoint) -> UInt32? {
         if painter.menu != nil || painter.bar.shown != nil || top.painter.hostMenu != nil { return 0 }
         if let drag = painter.textDrag, drag.isActive { return drag.cursor }
         var firstText: (Element, CGPoint)?
@@ -1051,10 +1054,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let (e, local) = firstTextOrInteractive, !isBusy(e), e.kind == .text,
            type.marks(e, at: local).contains(where: { $0.spoiler && $0.shown == 0 }) { return 1 }
         if let cursor = textActionHit(at: p)?.action.cursor { return CursorName.kind(cursor) }
-        if let pointerCursor { return CursorName.kind(pointerCursor(p) ?? "") }
+        if let pointerCursor { return pointerCursor(p).map(CursorName.kind) }
         if let (e, local) = firstText, link(e, at: local) != nil { return 1 }
         if let (e, local) = firstText, name.isEmpty, e.style.selectable, type.selectable(e).covers(local) { return 2 }
-        return CursorName.kind(name)
+        return name.isEmpty ? nil : CursorName.kind(name)
     }
 
     private func hoverUnavailable(_ target: Element) -> Bool {
@@ -1072,10 +1075,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private var pointerChangesPicture: Bool {
         guard pointerLook == drawnPointer, (clock.next ?? .infinity) >= (drawnDue ?? .infinity), let pointer else { return true }
-        return cursor(at: pointer) != shownCursor
+        return shownCursor != .some(cursor(at: pointer))
     }
 
-    private func hover(_ point: CGPoint?, leavingAt: CGPoint? = nil, cause: LoomHoverHandler.Cause = .content, redraws: Bool = true) {
+    func hover(_ point: CGPoint?, leavingAt: CGPoint? = nil, cause: LoomHoverHandler.Cause = .content, redraws: Bool = true) {
         if point == nil { shownCursor = nil }
         var acted = redraws
         pointer = point
@@ -1084,7 +1087,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var tooltipHit: (element: Element, local: CGPoint)?
         var topHit: (element: Element, local: CGPoint)?
         var hoverHit: (element: Element, local: CGPoint)?
-        let showsTooltip = painter.pressed == nil && gesture?.active != true && painter.reorder?.drag.isActive != true && painter.textDrag?.isActive != true
+        let showsTooltip = !isTooltipTaken && painter.pressed == nil && gesture?.active != true && painter.reorder?.drag.isActive != true && painter.textDrag?.isActive != true
         if let point, !painter.bar.isPressed {
             _ = hit(runtime.root, point) { e, local in
                 let hasBar = !seeksBar || barHits.found(e, local)
@@ -1173,8 +1176,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return e.style.declinesFocus || (e.kind == .media && childKeepsFocus && nested[Painter.source(e)] === target)
     }
 
-    private func blur(keepingFocus: Bool = false) {
-        painter.selection = nil
+    private func blur(keepingFocus: Bool = false, keepingSelection: Bool = false) {
+        if !keepingSelection { painter.selection = nil }
         openMenu = nil
         if !keepingFocus { focus(nil) }
         for child in nested.values { child.blur(keepingFocus: keepingFocus) }
@@ -1281,9 +1284,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if let child = held ? pressedChild : child(p) {
             enterChild(child, at: p)
-            return child.move(child.local(p), held: held, modifiers: modifiers)
+            child.move(child.local(p), held: held, modifiers: modifiers)
+            return held ? () : hoverAround(p)
         }
-        exitChild(at: p)
+        exitChildren(at: p)
         if held, swipePress {
             if let e = painter.swipes.open?.element, let local = swipePoint(e, p) { painter.swipes.aim(local) }
             return
@@ -1590,54 +1594,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         e.style.yieldsToControls && e.isBelowControl(scrollOnly: scrollOnly, isInteractive: Self.interactive) { hit(p, $0)?.element }
     }
 
-    var tooltip: (text: String, at: CGPoint)? {
-        if let drag = painter.textDrag, drag.isActive { return (drag.label, placement.apply(drag.pointer)) }
-        if let tip = tooltips.current(in: runtime.root) { return (tip.text, placement.apply(tip.at)) }
-        return nested.values.lazy.compactMap(\.tooltip).first
-    }
-
-    func hideTooltips() {
-        tooltips.dismiss()
-        for child in nested.values { child.hideTooltips() }
-    }
-
-    private func enterChild(_ child: Screen, at p: CGPoint) {
-        if hoveredChild !== child {
-            exitChild(at: p)
-            hover(nil, leavingAt: p)
-            hoveredChild = child
-        }
-        childPointer = p
-    }
-
-    private func exitChild(at point: CGPoint?) {
-        guard let child = hoveredChild else { return }
-        hoveredChild = nil
-        if let point, let host = child.hostElement, LoomLazyAnchor.isAttached(host, in: runtime) {
-            child.exit(at: child.local(point), whileScrolling: holdsWheel(child, at: point))
-        } else {
-            child.exit()
-        }
-    }
-
-    func exit(at point: CGPoint? = nil, whileScrolling: Bool = false) {
-        exitChild(at: point)
-        if !whileScrolling {
-            endScrollRoute(.cancelled)
-            scrollRouter.reset()
-            titleWheel = TitleWheel()
-            painter.swipes.lift(cancelled: true)
-        }
-        painter.presses.track(inside: false, at: clock.now)
-        painter.leftPress = painter.pressed
-        painter.ripples.end(at: clock.now)
-        hover(nil, leavingAt: point)
-        if let menu = hostMenu {
-            menu.leave()
-            loom_host_redraw()
-        }
-    }
-
     var heldElement: Element? { gesture?.element ?? (pointerPress?.isHeld == true ? nil : painter.pressed) }
 
     func settlePress(endsScrub: Bool = true) {
@@ -1683,7 +1639,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func down(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32, keepingFocus: Bool? = nil) {
         cancelTextDrag()
         if button == 0 { pressedLink = nil }
-        tooltips.dismiss()
+        dismissTooltips()
         if let menu = painter.hostMenu {
             loom_host_redraw()
             buttonPressCancelled = true
@@ -1716,20 +1672,22 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if button == 0 { _ = closeSwipes(except: pressedChild) }
         let target = button == 0 ? pressedChild : secondaryChild
-        for other in nested.values where other !== target { other.blur(keepingFocus: keep) }
+        let around = button == 1 ? target.map(holders) ?? [] : []
+        for other in nested.values where other !== target { other.blur(keepingFocus: keep, keepingSelection: around.contains { $0 === other }) }
         if let target {
             resign()
             painter.selection = nil
             enterChild(target, at: p)
+            hoverAround(p)
             return target.down(target.local(p), button: button, clicks: clicks, modifiers: modifiers, keepingFocus: keep)
         }
-        exitChild(at: p)
+        exitChildren(at: p)
         hover(p)
-        if button == 1 { return menu(p) }
+        if button == 1 { return pressSecondary(at: p) }
         if button == 2 { return pasteSelection(at: p) }
         guard button == 0 else { return }
         #if os(macOS)
-        if modifiers & 2 != 0 { return menu(p) }
+        if modifiers & 2 != 0 { return pressSecondary(at: p) }
         #endif
         if startsLook(at: p, modifiers: modifiers) { return resign() }
         #if !os(Android)
@@ -1947,7 +1905,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let child = button == 0 ? pressedChild : secondaryChild {
             if button == 0 { pressedChild = nil } else { secondaryChild = nil }
             child.up(child.local(p), button: button, clicks: clicks, modifiers: modifiers)
-            if self.child(p) !== child { hoverAfterScroll(p) }
+            if self.child(p) !== child { hoverAfterScroll(p) } else { hoverAround(p) }
             return
         }
         cancelLongPress()
@@ -2404,7 +2362,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func hold(_ p: CGPoint) {
         if let child = child(p) { return child.hold(child.local(p)) }
         menuPoint = p
-        guard !onLink(p), let e = hit(p, Self.interactive)?.element, let action = e.style.onLongPress, !e.style.disabled else { return menu(p) }
+        guard !onLink(p), let e = hit(p, Self.interactive)?.element, let action = e.style.onLongPress, !e.style.disabled else { return _ = menu(p) }
         runtime.perform(action: action, on: e, directInput: true)
         loom_host_redraw()
     }
@@ -2414,11 +2372,15 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return type.marks(e, at: local, slop: 1).contains { $0.link != nil }
     }
 
-    private func menu(_ p: CGPoint) {
+    func menu(_ p: CGPoint) -> Bool {
         if let hit = textActionHit(at: p) {
             if let e = hit.element, let selection = painter.selection, selection.element === e, let local = window(e).inverse?.apply(p),
-               type.selectable(e).selectionRects(selection.range).contains(where: { $0.contains(local) }), textHost?.opensTextMenu(e, at: local, anywhere: copiesAnywhere(e)) == true { return hideTooltips() }
-            return perform("menu", hit)
+               type.selectable(e).selectionRects(selection.range).contains(where: { $0.contains(local) }), textHost?.opensTextMenu(e, at: local, anywhere: copiesAnywhere(e)) == true {
+                hideTooltips()
+                return true
+            }
+            perform("menu", hit)
+            return true
         }
         let occluder = document.meta["textInteractionOccluder"]?.asString ?? ""
         var covered = false
@@ -2426,14 +2388,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             covered = covered || !e.style.id.isEmpty && e.style.id == occluder
             return Self.opensMenu(e) || Field.takes(e) && !KeyEntry.holds(e) && !e.style.disabled || !covered && offersCopy(e)
         }
-        guard var (e, local) = found, !yields(e, at: p) else { return }
+        guard var (e, local) = found, !yields(e, at: p) else { return false }
         if e.kind == .text, !Self.opensMenu(e) {
-            if openCopyMenu(e, local, p) { return }
-            guard let owner = Self.chain(e).first(where: Self.opensMenu) else { return }
+            if openCopyMenu(e, local, p) { return true }
+            guard let owner = Self.chain(e).first(where: Self.opensMenu) else { return false }
             (e, local) = (owner, window(owner).inverse?.apply(p) ?? .zero)
         }
-        guard let action = e.style.onMenu else { return editMenu(e, p) }
-        showMenu(e, action, local, p)
+        if let action = e.style.onMenu { showMenu(e, action, local, p) } else { editMenu(e, p) }
+        return true
     }
 
     func openFocusedMenu() {
@@ -2554,7 +2516,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     @discardableResult
     func scroll(_ p: CGPoint, dx: Double, dy: Double, precise: Bool, isHeldBack: Bool = false, modifiers: UInt32 = 0) -> Bool {
         if !isHeldBack { announce(.wheel(dx: dx, dy: dy, precise: precise, momentum: false), at: p) }
-        tooltips.dismiss()
+        dismissTooltips()
         endGlide()
         if !precise { Self.touchedScroll = nil }
         scrollModifiers = modifiers
@@ -2604,7 +2566,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let under = child(p)
         let pointerChanged = hoveredChild !== under || (under == nil ? pointer != p : childPointer != p)
         latchWheel(over: under)
-        if let child = under { enterChild(child, at: p) }
+        if let child = under {
+            enterChild(child, at: p)
+            if pressedChild == nil { hoverAround(p) }
+        }
         let isPassed = passWheel(HostWheel(dx: dx, dy: dy, precise: precise), at: p) { passed in
             child(p, stoppingAt: { Self.interactive($0) || Self.draggable($0) || Self.scrollable($0) || $0 === handler?.element }, under: passed)
                 .flatMap { child in swallower == nil || child.hostElement.map { painter.below(swallower, $0) } == true ? child : nil }
@@ -2717,17 +2682,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return turnsTitles || !result.steps.isEmpty
     }
 
-    func hoverAfterScroll(_ p: CGPoint) {
-        guard parent == nil || parent?.hoveredChild === self else { return }
-        if let child = child(p) {
-            enterChild(child, at: p)
-            child.hoverAfterScroll(child.local(p))
-        } else {
-            exitChild(at: p)
-            hover(p)
-        }
-    }
-
     func apply(_ step: ScrollStep, to e: Element, fromAction: Bool = false) {
         if !fromAction { scrollActions.cancel(e) }
         slides[ObjectIdentifier(e)] = nil
@@ -2760,7 +2714,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         _ = closeSwipes()
         cancelLongPress()
         (pressedChild, painter.pressed, drag, swipePress, selecting, selectingText) = (nil, nil, nil, false, false, false)
-        exitChild(at: p)
+        exitChildren(at: p)
         _ = painter.bar.show(e)
         hover(p)
         if offset != e.scrollOffset.y { moveBar(e, to: offset) }

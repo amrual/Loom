@@ -161,7 +161,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public var childHosts: [LoomHost] { subviews }
     public var frameWindow: LoomHostWindow? { window }
     public weak var chosenResponder: LoomHostView?
-    public var nextResponder: LoomHostView? { get { chosenResponder ?? superview } set { chosenResponder = newValue === superview ? nil : newValue } }
+    open var nextResponder: LoomHostView? { get { chosenResponder ?? superview } set { chosenResponder = newValue === superview ? nil : newValue } }
 
     public var isHiddenOrHasHiddenAncestor: Bool {
         sequence(first: self) { $0.superview }.contains { $0.isHidden }
@@ -212,8 +212,12 @@ open class LoomHostView: NSObject, LoomFocusHost {
     open func scrollWheel(with event: LoomInputEvent) { superview?.scrollWheel(with: event) }
     open func mouseDragged(with event: LoomInputEvent) { nextResponder?.mouseDragged(with: event) }
     open func mouseUp(with event: LoomInputEvent) { nextResponder?.mouseUp(with: event) }
+    private var isPassingPinch = false
+
     open func magnify(with event: LoomInputEvent) {
-        guard let next = nextResponder else { return }
+        guard !isPassingPinch, let next = nextResponder else { return }
+        isPassingPinch = true
+        defer { isPassingPinch = false }
         (event as? LoomTrackedEvent)?.reached(next)
         next.magnify(with: event)
     }
@@ -233,7 +237,20 @@ open class LoomHostView: NSObject, LoomFocusHost {
         for view in subviews { view.layoutSubtreeIfNeeded() }
     }
 
-    open func rightMouseDown(with event: LoomInputEvent) { nextResponder?.rightMouseDown(with: event) }
+    public private(set) var isPassingRightClick = false
+
+    open func rightMouseDown(with event: LoomInputEvent) {
+        guard !isPassingRightClick else { return }
+        isPassingRightClick = true
+        defer { isPassingRightClick = false }
+        nextResponder?.rightMouseDown(with: event)
+    }
+
+    public var responderChain: [LoomHostView] {
+        var chain = [self]
+        while let next = chain.last?.nextResponder, !chain.contains(where: { $0 === next }) { chain.append(next) }
+        return chain
+    }
 
     private var subrole: LoomAccessibilitySubrole?
     open func accessibilitySubrole() -> LoomAccessibilitySubrole? { subrole }

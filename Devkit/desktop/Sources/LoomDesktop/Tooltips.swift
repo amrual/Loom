@@ -13,6 +13,7 @@ final class Tooltips {
     private var point: CGPoint?
     private var cancel: (() -> Void)?
     private(set) var shown = false
+    var isAimed: Bool { target != nil }
 
     init(_ clock: Clock) { self.clock = clock }
 

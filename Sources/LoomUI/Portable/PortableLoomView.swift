@@ -48,6 +48,7 @@ public protocol LoomViewSurface: AnyObject {
     func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage?
     func wantShake(_ id: String, silent: Bool)
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool
+    func opensMenu(at point: CGPoint) -> Bool?
     func bindSecretField(_ name: String, _ field: LoomSecretField)
     func search(in element: Element) -> LoomSurfaceSearch?
     func setSearchText(_ text: String, in element: Element)
@@ -160,6 +161,7 @@ public struct LoomSurfaceTextRules {
 
 public extension LoomViewSurface {
     var measuresText: Bool { true }
+    func opensMenu(at point: CGPoint) -> Bool? { nil }
     func focusInput(_ element: Element) -> Bool { false }
     func showInputCaptureHint() {}
     func releasePointerLock() {}
@@ -398,6 +400,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var claimsHitBeforeSubviews: ((CGPoint) -> Bool)?
     public var claimsUnhandledHit: ((CGPoint) -> Bool)?
     public var passesThroughNonInteractive = false
+    public var bypassesLoomParentResponder = false
     public var onUpdate: ((LoomMetrics) -> Void)?
     public private(set) var metrics = LoomMetrics()
     public var onGlidePath: ((Element) -> Void)?
@@ -1398,8 +1401,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         onWindowChange?(.attachment(window))
     }
 
+    public override var nextResponder: LoomHostView? {
+        get { bypassesLoomParentResponder ? (superview as? LoomView)?.superview ?? super.nextResponder : super.nextResponder }
+        set { super.nextResponder = newValue }
+    }
+
     public override func rightMouseDown(with event: LoomInputEvent) {
-        if !takesSecondaryPress(event) { super.rightMouseDown(with: event) }
+        if isPassingRightClick || !takesSecondaryPress(event) { super.rightMouseDown(with: event) }
     }
 
     public override func deliver(_ event: LoomInputEvent) {

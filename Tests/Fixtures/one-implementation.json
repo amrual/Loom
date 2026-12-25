@@ -150,6 +150,7 @@
     "Glide.swift",
     "HeldKeys.swift",
     "HeldView.swift",
+    "HostedPointer.swift",
     "HostMenu.swift",
     "KeyboardFocus.swift",
     "KeyEntry.swift",

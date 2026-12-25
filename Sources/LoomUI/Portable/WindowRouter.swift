@@ -80,6 +80,7 @@ extension LoomViewWindow: LoomRoutedWindow {
             if event.eventKind == .primaryUp { dragTarget = nil }
             return held.takesPointer(event)
         }
+        if event.eventKind == .secondaryDown { return receiver?.responderChain.lazy.compactMap { $0 as? LoomView }.first?.takesOffered(event) == true }
         let hit = sequence(first: receiver, next: { $0?.chosenResponder.map(Optional.some) }).prefix(Self.longestChain).first { ($0 as? LoomView)?.takesOffered(event) == true }
         if event.eventKind == .primaryDown { LoomPortableInput.shared.pressedText = (hit as? LoomView).flatMap { $0.documentTextInput == nil ? nil : $0 } }
         if hit != nil { return true }

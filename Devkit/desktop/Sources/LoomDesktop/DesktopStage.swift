@@ -433,7 +433,7 @@ extension Screen: LoomViewSurface {
         let event = DesktopStage.pinch(in: view.window, at: location, by: magnification, phase) { [weak self] in
             if phase == .began { self?.pinchPath.append(PinchedView(view: $0)) }
         }
-        let connected = Array(sequence(first: first, next: \.nextResponder))
+        let connected = first.responderChain
         first.magnify(with: event)
         path.first { view in !connected.contains { $0 === view } }?.magnify(with: event)
     }
