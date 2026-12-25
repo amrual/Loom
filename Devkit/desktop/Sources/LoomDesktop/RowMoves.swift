@@ -34,14 +34,16 @@ final class RowMoves {
         let until: Double
     }
 
-    private var moves: [ObjectIdentifier: Move] = [:]
-    private var ghosts: [AnyHashable: Ghost] = [:]
-    private var lifts: [ObjectIdentifier: Lift] = [:]
-    private var queued: [(Double) -> Void] = []
+    private var moves: [ObjectIdentifier: Move] = [:] { didSet { settle() } }
+    private var ghosts: [AnyHashable: Ghost] = [:] { didSet { settle() } }
+    private var lifts: [ObjectIdentifier: Lift] = [:] { didSet { settle() } }
+    private var queued: [(Double) -> Void] = [] { didSet { settle() } }
+    private(set) var isEmpty = true
     var pictures: [ObjectIdentifier: FlightPicture] = [:]
     fileprivate static let fade = LoomTimingCurve(.named("easeOut"))
 
-    var isEmpty: Bool { moves.isEmpty && ghosts.isEmpty && lifts.isEmpty && queued.isEmpty }
+    private func settle() { isEmpty = moves.isEmpty && ghosts.isEmpty && lifts.isEmpty && queued.isEmpty }
+
     var hasLifts: Bool { !lifts.isEmpty }
     func isLifted(_ e: Element) -> Bool { !lifts.isEmpty && lifts[ObjectIdentifier(e)]?.link.element === e }
     func isFading(under host: Element) -> Bool { ghosts.values.contains { $0.host?.element === host } }
