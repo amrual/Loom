@@ -49,6 +49,14 @@ public extension LoomHostView {
 }
 
 @_spi(LoomDesktop) extension LoomView {
+    public func raises(_ element: Element) -> Bool {
+        switch LoomRaisedSpace(of: element, raisesInLists: aboveNativesInScrolls && liftsContentOverMedia && mediaFollowsScroll) {
+        case .root?: return true
+        case .scroll?: return aboveNativesInScrolls
+        case nil: return false
+        }
+    }
+
     public var accessibilityRow: Element? {
         guard trust == .app, let policy = accessibilityRowProxyPolicy?(), policy.includes, policy.model != nil, !policy.id.isEmpty else { return nil }
         return element(id: policy.id) ?? runtime.realizeRow(withId: policy.id)

@@ -35,7 +35,16 @@ extension Desktop {
                              observe: { Platform.current.accessibility.observeDisplayOptions($0).cancel })
     }
 
+    static func dragBoard(named name: String) -> (name: String, write: ([String]) -> Void) {
+        #if os(macOS)
+        return (name, { _ in })
+        #else
+        return (name, { Platform.current.pasteboard(named: name).writeFileURLs($0.map { URL(fileURLWithPath: $0) }) })
+        #endif
+    }
+
     static func installPlatform(followsSystem: Bool) {
+        Screen.dragBoard = dragBoard(named: "Apple CFPasteboard drag")
         #if os(Linux)
         HostWebViews.makePane = { WebPane() }
         LinuxPlatform.install()

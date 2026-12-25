@@ -45,6 +45,7 @@ final class HostWindow {
 
     func ended() {
         PointerLock.end(in: self)
+        screen?.letGoOfFiles()
         flights?.end()
         for layer in layers.reversed() {
             layer.screen.makeWay()

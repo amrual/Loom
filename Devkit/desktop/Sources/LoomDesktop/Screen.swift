@@ -78,8 +78,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var dropTargets: [Element] { drops.elements }
     var files: [String] {
         get { drops.contents.files }
-        set { drops.contents = LoomDropContents(kinds: DropKinds.files, files: newValue) }
+        set { drops.contents = LoomDropContents(kinds: DropKinds.files, files: newValue, board: Self.dragBoard?.name ?? "") }
     }
+    static var dragBoard: (name: String, write: ([String]) -> Void)?
+    private static weak var boardOwner: Screen?
+    private static var boardFiles: [String] = []
     private var pressStart = CGPoint.zero
     private(set) var travel: LoomPressTravel?
     private var pressChecksWindow = false
@@ -979,6 +982,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     #if LOOM_PORTABLE
     private var hostRow: Element? { hostingView?.accessibilityRow }
+    private func hostRaises(_ e: Element) -> Bool { hostingView?.raises(e) != false }
     private var hostLeavesOut: (Element) -> Bool { hostingView?.leavesOutAccessibilityRow() ?? { _ in false } }
     private func hostShows(_ e: Element) -> Bool { hostingView?.prepareAccessibilityRowAction(e) != false }
     private func hostKeepsFocus(at p: CGPoint) -> Bool { hostingView?.preservesPointerFocus?(p) == true }
@@ -991,6 +995,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
     #else
     private var hostRow: Element? { nil }
+    private func hostRaises(_ e: Element) -> Bool { true }
     private var hostLeavesOut: (Element) -> Bool { { _ in false } }
     private func hostShows(_ e: Element) -> Bool { true }
     private func hostKeepsFocus(at p: CGPoint) -> Bool { false }
@@ -1256,7 +1261,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func child(_ p: CGPoint, stoppingAt blocks: (Element) -> Bool = { Screen.interactive($0) || Screen.draggable($0) }, under passed: [Screen] = []) -> Screen? {
-        guard !nested.isEmpty, !files.isEmpty || painter.bar.target(at: p, in: self) == nil else { return nil }
+        guard !nested.isEmpty, painter.bar.target(at: p, in: self) == nil else { return nil }
         return hit(p) { blocks($0) || self.screen(in: $0, takes: p, under: passed) }.flatMap { nested[Painter.source($0.element)] ?? raised[Painter.source($0.element)]?.screen ?? lifted[Painter.source($0.element)] }
     }
 
@@ -2409,8 +2414,51 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         loom_host_redraw()
     }
 
+    private func shieldsDrops(at p: CGPoint) -> Bool {
+        guard runtime.dropTargets, document.uses(.aboveNatives) else { return false }
+        var targets: [Element] = []
+        func gather(_ e: Element) {
+            if painter.look(e).hidden { return }
+            if e.style.aboveNatives, e.style.onDrop != nil || e.style.onDropHover != nil, !e.style.disabled, hostRaises(e) { targets.append(e) }
+            for child in e.children where e.hostsChosenAlternative(child) { gather(child) }
+        }
+        gather(runtime.root)
+        return targets.contains(where: drops.accepts) && targets.reduce(CGRect.null) { $0.union(window($1).bounds(CGRect(origin: .zero, size: $1.frame.size))) }.contains(p)
+    }
+
+    private func takesDrops(at p: CGPoint) -> Bool {
+        (passesThroughNonInteractive ? hit(p, drops.accepts) != nil : runtime.dropTargets) || dropChild(at: p) != nil
+    }
+
+    private func dropChild(at p: CGPoint) -> Screen? {
+        guard !nested.isEmpty, !shieldsDrops(at: p) else { return nil }
+        var found: Screen?
+        _ = hit(p) { e in
+            guard e.kind == .media else { return false }
+            let id = Painter.source(e)
+            found = raised[id].flatMap { $0.presented == nil && $0.screen.shieldsDrops(at: $0.screen.local(p)) ? $0.screen : nil } ?? nested[id].flatMap { $0.takesDrops(at: $0.local(p)) ? $0 : nil }
+            return found != nil
+        }
+        return found
+    }
+
+    private func fillBoard() {
+        guard parent == nil, Self.boardOwner !== self || Self.boardFiles != files else { return }
+        (Self.boardOwner, Self.boardFiles) = (self, files)
+        Self.dragBoard?.write(files)
+    }
+
+    func letGoOfFiles() {
+        files = []
+        guard Self.boardOwner === self else { return }
+        Self.boardFiles = []
+        Self.dragBoard?.write([])
+        Self.boardOwner = nil
+    }
+
     func dragFiles(to p: CGPoint?) {
-        let under = p.flatMap { point in child(point) { Self.interactive($0) || drops.accepts($0) } }
+        if p != nil { fillBoard() }
+        let under = p.flatMap(dropChild)
         if draggedChild !== under { draggedChild?.dragFiles(to: nil) }
         draggedChild = under
         if let under, let p {
@@ -2418,7 +2466,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             under.dragFiles(to: under.local(p))
         }
         drops.move(over: p.flatMap { hit($0, drops.accepts)?.element }, in: runtime)
-        if p == nil { files = [] }
+        if p == nil { letGoOfFiles() }
         loom_host_redraw()
     }
 

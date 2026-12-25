@@ -7,6 +7,9 @@ import LoomCore
 import LoomNavigation
 @testable import LoomTools
 @_spi(LoomTools) @testable import LoomUI
+#if LOOM_PLATFORM_SERVICES
+import PlatformServices
+#endif
 import XCTest
 
 final class DesktopStageTests: XCTestCase {
@@ -1425,6 +1428,199 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(heard.contains("drag"))
         XCTAssertEqual([heard.first, heard.last], ["content", "content"])
     }
+
+    private func showDrops(_ source: String, over hosted: String, _ inner: String = "Rect()") throws -> (view: LoomView, drag: (CGFloat, CGFloat) -> [String], drop: (CGFloat, CGFloat) -> [String], leave: () -> [String]) {
+        var heard: [String] = []
+        func load(_ name: String, _ source: String, _ media: LoomView?) throws -> LoomView {
+            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+            view.onEmit = { heard.append(([name, $0] + $1.map(\.text)).joined(separator: " ")) }
+            view.media = { _, _ in media.map { LoomViewSlot($0) } }
+            return view
+        }
+        let view = try load("page", source, try load("hosted", hosted, try load("inner", inner, nil)))
+        try show(view)
+        settle()
+        let screen = stage.screen
+        func hear(_ body: () -> Void) -> [String] {
+            heard = []
+            body()
+            settle()
+            return heard
+        }
+        func at(_ x: CGFloat, _ y: CGFloat, _ body: (CGPoint) -> Void) -> [String] {
+            hear {
+                if screen.files.isEmpty { screen.files = ["/tmp/a", "/tmp/b"] }
+                body(CGPoint(x: x, y: y))
+            }
+        }
+        return (view, { at($0, $1) { screen.dragFiles(to: $0) } }, { at($0, $1) { screen.dropFiles(at: $0) } }, { hear { screen.dragFiles(to: nil) } })
+    }
+
+    private static let dropTarget = ".fillWidth().fillHeight().onDropHover { emit(\"over\", hovering) }.onDrop { emit(\"drop\", files) }"
+
+    func testARaisedDropTargetTakesFilesBeforeAHostedView() throws {
+        let page = """
+        state cards = false
+        ZStack {
+            Media("list").fillWidth().fillHeight()
+            ZStack { if cards { Rect().frame(width: 40, height: 20).onDropHover { emit("card", hovering) }.onDrop { emit("drop", files) } } }
+                .fillWidth().fillHeight().hitThrough().aboveNatives().onDropHover { emit("zone", hovering, count(files)); cards = hovering }
+        }.fillWidth().fillHeight()
+        """
+        for hosted in ["Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }", "Rect()" + Self.dropTarget, "Media(\"inner\").fillWidth().fillHeight()"] {
+            let drops = try showDrops(page, over: hosted, "Rect().aboveNatives()" + Self.dropTarget)
+            XCTAssertEqual(drops.drag(10, 10), ["page zone true 2"])
+            XCTAssertEqual(drops.drag(40, 40), ["page card true"])
+            XCTAssertEqual(drops.drag(10, 10), ["page card false"])
+            XCTAssertEqual(drops.leave(), ["page zone false 2"])
+            XCTAssertEqual(drops.drag(40, 40), ["page zone true 2"])
+            XCTAssertEqual(drops.drop(40, 40), ["page card true", "page drop [/tmp/a, /tmp/b]", "page card false", "page zone false 2"])
+            XCTAssertEqual(drops.leave(), [])
+            if hosted.contains("onTap") {
+                mouse(1, 40, 40, 0, 1, 0)
+                mouse(2, 40, 40, 0, 1, 0)
+                XCTAssertEqual(drops.leave(), [])
+            }
+        }
+    }
+
+    func testARaisedDropTargetCoversOnlyItsFrameAndOnlyWhileItTakesFiles() throws {
+        let page = """
+        state shown = true
+        state off = false
+        state kinds = "files"
+        ZStack(alignment: .topLeading) {
+            Media("field").fillWidth().fillHeight()
+            if shown { Rect().frame(width: 80, height: 40).aboveNatives().dropKinds(kinds).disabled(off).onDropHover { emit("over", hovering) }.onDrop { emit("drop", files) } }
+        }.fillWidth().fillHeight()
+        """
+        for hosted in ["Rect()" + Self.dropTarget, "Media(\"inner\").fillWidth().fillHeight()"] {
+            let drops = try showDrops(page, over: hosted, "Rect()" + Self.dropTarget), field = hosted.hasPrefix("Media") ? "inner" : "hosted"
+            XCTAssertEqual(drops.drag(40, 20), ["page over true"])
+            XCTAssertEqual(drops.drag(40, 60), ["page over false", "\(field) over true"])
+            XCTAssertEqual(drops.drag(40, 20), ["\(field) over false", "page over true"])
+            XCTAssertEqual(drops.drop(40, 60), ["page over false", "\(field) over true", "\(field) drop [/tmp/a, /tmp/b]", "\(field) over false"])
+            for (slot, value) in [("off", Value.bool(true)), ("kinds", .string("image,text")), ("shown", .bool(false))] {
+                XCTAssertEqual(drops.drag(40, 20), ["page over true"], slot)
+                let before = drops.view.runtime.value(of: slot)!
+                drops.view.runtime.set(slot, value)
+                settle()
+                XCTAssertEqual(drops.drag(40, 20).filter { $0.hasPrefix(field) }, ["\(field) over true"], slot)
+                XCTAssertEqual(drops.drop(40, 20), ["\(field) drop [/tmp/a, /tmp/b]", "\(field) over false"], slot)
+                drops.view.runtime.set(slot, before)
+                settle()
+            }
+        }
+    }
+
+    func testOnlyRaisedDropTargetsThatAreShownShieldAHostedView() throws {
+        func page(_ parts: String) -> String { "ZStack(alignment: .topLeading) { Media(\"field\").fillWidth().fillHeight(); \(parts) }.fillWidth().fillHeight()" }
+        func target(_ width: Int, _ height: Int, _ rest: String = "") -> String { "Rect().frame(width: \(width), height: \(height)).onDropHover { emit(\"over\", hovering) }.aboveNatives()\(rest)" }
+        func takes(_ parts: String, _ x: CGFloat, _ y: CGFloat, _ prepare: (LoomView) -> Void = { _ in }) throws -> [String] {
+            let drops = try showDrops(page(parts), over: "Rect()" + Self.dropTarget)
+            prepare(drops.view)
+            defer { _ = drops.leave() }
+            return drops.drag(x, y)
+        }
+        XCTAssertEqual(try takes("ZStack { \(target(40, 40)) }.aboveNatives()", 20, 20), ["page over true"])
+        XCTAssertEqual(try takes("ViewThatFits { ZStack(alignment: .topLeading) { \(target(40, 40)) }.frame(width: 120, height: 40); Rect().frame(width: 20, height: 20) }", 5, 5), ["hosted over true"])
+        XCTAssertEqual(try takes("ViewThatFits { \(target(60, 40)); Rect().frame(width: 20, height: 20) }", 40, 20), ["page over true"])
+        XCTAssertEqual(try takes(target(40, 40, ".hidden()"), 20, 20), ["hosted over true"])
+        XCTAssertEqual(try takes("ZStack { \(target(40, 40)) }.hidden()", 20, 20), ["hosted over true"])
+        let corners = target(10, 10) + "; " + target(10, 10, ".margin(leading: 50, top: 50)")
+        XCTAssertEqual(try takes(corners, 55, 55), ["page over true"])
+        XCTAssertEqual(try takes(corners, 30, 30), [])
+        XCTAssertEqual(try takes(corners, 70, 70), ["hosted over true"])
+        XCTAssertEqual(try takes(target(40, 10, ".rotation(90)"), 20, 20), ["page over true"])
+        XCTAssertEqual(try takes(target(40, 10, ".rotation(90)"), 5, 5), ["hosted over true"])
+        for list in ["ScrollView { List { \(target(80, 40)) } }", "ScrollView { \(target(80, 40)) }"] {
+            XCTAssertEqual(try takes(list + ".fillWidth().fillHeight()", 20, 20), ["hosted over true"])
+            XCTAssertEqual(try takes(list + ".fillWidth().fillHeight()", 20, 20) { ($0.aboveNativesInScrolls, $0.liftsContentOverMedia, $0.mediaFollowsScroll) = (true, true, true) }, ["page over true"])
+        }
+    }
+
+    func testARaisedDropTargetTakesFilesBeforeAFieldUnderIt() throws {
+        let field = "SearchField(\"Find\").fillWidth().onDrop { emit(\"field\") }", raised = "Rect()" + Self.dropTarget + ".aboveNatives()"
+        for under in [field, "Media(\"list\").fillWidth().fillHeight()"] {
+            let drops = try showDrops("ZStack { \(under); \(raised) }.fillWidth().fillHeight()", over: "ZStack { \(field) }.fillWidth().fillHeight()")
+            XCTAssertEqual(drops.drop(40, 40), ["page over true", "page drop [/tmp/a, /tmp/b]", "page over false"])
+        }
+        let bare = try showDrops("ZStack { Media(\"list\").fillWidth().fillHeight() }.fillWidth().fillHeight()", over: "ZStack { \(field) }.fillWidth().fillHeight()")
+        XCTAssertEqual(bare.drop(40, 40), ["hosted field"])
+    }
+
+    func testADropTargetThatIsNotRaisedGetsWhatTheHostedViewDoesNotTake() throws {
+        let page = "ZStack { Media(\"canvas\").fillWidth().fillHeight() }" + Self.dropTarget
+        let plain = try showDrops(page, over: "Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }")
+        XCTAssertEqual(plain.drop(40, 40), ["page over true", "page drop [/tmp/a, /tmp/b]", "page over false"])
+        let taking = try showDrops(page, over: "Rect()" + Self.dropTarget)
+        XCTAssertEqual(taking.drop(40, 40), ["hosted over true", "hosted drop [/tmp/a, /tmp/b]", "hosted over false"])
+        let refusing = try showDrops(page, over: "ZStack(alignment: .topLeading) { Rect().frame(width: 20, height: 20).onDrop { emit(\"drop\") } }.fillWidth().fillHeight()")
+        XCTAssertEqual(refusing.drop(60, 60), [])
+        stage.screen.files = ["/tmp/a"]
+        XCTAssertFalse(stage.screen.dropFiles(at: CGPoint(x: 60, y: 60)))
+        XCTAssertTrue(stage.screen.files.isEmpty)
+    }
+
+    func testAViewThatDeclinesThePointerStillTakesFilesAsOnTheMac() throws {
+        var heard: [String] = []
+        let holder = LoomHostView(frame: CGRect(origin: .zero, size: size))
+        for name in ["below", "cover"] {
+            let view = LoomView(document: try LoomCompiler.compile("Rect()" + Self.dropTarget), context: context(.standard), frame: holder.bounds, trust: .app)
+            view.onEmit = { event, _ in heard.append("\(name) \(event)") }
+            if name == "cover" { view.hostHitTest = { _, _ in nil } }
+            holder.addSubview(view)
+        }
+        try show(holder)
+        let screen = stage.screen
+        screen.files = ["/tmp/a"]
+        XCTAssertTrue(screen.dropFiles(at: CGPoint(x: 40, y: 40)))
+        settle()
+        XCTAssertEqual(heard, ["cover over", "cover drop", "cover over"])
+    }
+
+    func testADropHandsOverTheBoardThatHoldsItsFilesUntilTheDragIsOver() throws {
+        let board = Screen.dragBoard
+        defer { Screen.dragBoard = board }
+        var written: [[String]] = []
+        Screen.dragBoard = ("drag", { written.append($0) })
+        let page = "ZStack { Media(\"list\").fillWidth().fillHeight(); ZStack {}.fillWidth().fillHeight().aboveNatives().onDrop { emit(\"drop\", pasteboard) } }.fillWidth().fillHeight()"
+        let drops = try showDrops(page, over: "Rect()" + Self.dropTarget)
+        _ = drops.drag(10, 10)
+        _ = drops.drag(20, 10)
+        XCTAssertEqual(written, [["/tmp/a", "/tmp/b"]])
+        _ = drops.leave()
+        XCTAssertEqual(written, [["/tmp/a", "/tmp/b"], []])
+        XCTAssertEqual(drops.drop(10, 10), ["page drop drag"])
+        XCTAssertEqual(written, [["/tmp/a", "/tmp/b"], [], ["/tmp/a", "/tmp/b"], []])
+        _ = drops.drag(10, 10)
+        let other = try Screen(document: LoomCompiler.compile("Rect()"), title: "", size: size, state: [:])
+        other.files = ["/tmp/c"]
+        other.dragFiles(to: CGPoint(x: 10, y: 10))
+        _ = drops.leave()
+        XCTAssertEqual(written.last, ["/tmp/c"])
+        let window = HostWindow(id: 77)
+        window.screen = other
+        window.ended()
+        XCTAssertEqual(written.last, [])
+    }
+
+    #if LOOM_PLATFORM_SERVICES
+    func testTheDragBoardOfThePlatformHoldsTheFiles() {
+        let board = Desktop.dragBoard(named: "drop.test"), files = ["/tmp/a b", "/tmp/c\nd.png"]
+        #if os(macOS)
+        Platform.current.pasteboard(named: board.name).writeFileURLs(files.map { URL(fileURLWithPath: $0) })
+        board.write([])
+        XCTAssertEqual(Platform.current.pasteboard(named: board.name).filePaths, files)
+        #else
+        board.write(files)
+        XCTAssertEqual(Platform.current.pasteboard(named: board.name).filePaths, files)
+        XCTAssertEqual(Platform.current.pasteboard(named: board.name).string(forType: .fileURL), "file:///tmp/a%20b")
+        board.write([])
+        XCTAssertNil(Platform.current.pasteboard(named: board.name).filePaths)
+        #endif
+    }
+    #endif
 
     func testRaisedPartsAreDrawnOverAHostedViewThatHasTheCornersOfItsPlace() throws {
         let drew = Desktop.drawsFrames
