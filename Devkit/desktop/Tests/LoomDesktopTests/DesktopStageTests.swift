@@ -3928,7 +3928,7 @@ final class DesktopStageTests: XCTestCase {
         view.scroll(scroll, toOffset: 1000, animated: true, duration: 1, timing: .named("linear")) { ended.append($0) }
         time += 0.5
         arrange()
-        XCTAssertEqual(scroll.scrollOffset.y, 205, accuracy: 0.01)
+        XCTAssertEqual(scroll.scrollOffset.y, 340, accuracy: 0.01)
         scroll.scrollOffset.y = 100
         arrange()
         XCTAssertEqual(ended, [true, false])
@@ -3942,6 +3942,72 @@ final class DesktopStageTests: XCTestCase {
         view.scroll(scroll, by: -10)
         arrange()
         XCTAssertEqual(offsets.count, heard)
+    }
+
+    func testTheWheelKeysTheScrollBarAndHidingEndAFlightOfTheHost() throws {
+        let source = "ScrollView { List(spacing: 0) { for row in range(2000) key row { Rect().fillWidth().frame(height: 20) } } }.fillWidth().fillHeight().id(\"list\")"
+        let now = LoomHostMotion.now, later = LoomHostMotion.later
+        var time = now(), alarms: [() -> Void] = []
+        LoomHostMotion.now = { time }
+        LoomHostMotion.later = { alarms.append($1) }
+        defer { (LoomHostMotion.now, LoomHostMotion.later) = (now, later) }
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
+        try show(view)
+        let scroll = try XCTUnwrap(view.firstScroll()), middle = CGPoint(x: size.width / 2, y: size.height / 2), edge = CGPoint(x: size.width - 4, y: size.height - 4)
+        func arrange(after interval: Double = 0) {
+            time += interval
+            stage.arrange(in: size, scale: 1, time: time)
+            stage.screen.frame(size, scale: 1, time: time)
+        }
+        let stops: [(name: String, stop: () -> Void)] = [
+            ("trackpad", { self.stage.screen.scroll(middle, dx: 0, dy: -30, precise: true) }),
+            ("wheel", { self.stage.screen.scroll(middle, dx: 0, dy: 1, precise: false) }),
+            ("key", { self.stage.screen.key("pagedown", modifiers: 0) }),
+            ("scroll bar", { self.stage.screen.down(edge, button: 0, clicks: 1, modifiers: 0); self.stage.screen.up(edge, button: 0, clicks: 1, modifiers: 0) })
+        ]
+        for (name, stop) in stops {
+            var answers: [Bool] = []
+            view.scroll(scroll, toOffset: 30_000, animated: false)
+            arrange()
+            view.scroll(scroll, toOffset: 0, animated: true, duration: 1, timing: .named("linear")) { answers.append($0) }
+            arrange(after: 0.5)
+            XCTAssertEqual(scroll.scrollOffset.y, size.height / 2, accuracy: 0.5, name)
+            XCTAssertEqual(answers, [], name)
+            stop()
+            let stopped = scroll.scrollOffset.y
+            XCTAssertNotEqual(stopped, size.height / 2, name)
+            arrange(after: 0.1)
+            XCTAssertEqual(answers, [false], name)
+            arrange(after: 1)
+            XCTAssertEqual(scroll.scrollOffset.y, stopped, name)
+            XCTAssertEqual(answers, [false], name)
+        }
+        view.scroll(scroll, toOffset: 30_000, animated: false)
+        arrange()
+        var glided: [Bool] = []
+        stage.screen.scroll(middle, dx: 0, dy: -30, precise: true)
+        _ = stage.screen.lift()
+        XCTAssertTrue(stage.screen.glide(middle, dx: 0, dy: -20))
+        XCTAssertTrue(view.isGliding(scroll))
+        view.scroll(scroll, toOffset: 0, animated: true, duration: 1, timing: .named("linear")) { glided.append($0) }
+        XCTAssertFalse(view.isGliding(scroll))
+        XCTAssertFalse(stage.screen.glide(middle, dx: 0, dy: -20))
+        arrange(after: 0.5)
+        XCTAssertEqual(scroll.scrollOffset.y, size.height / 2, accuracy: 0.5)
+        arrange(after: 0.6)
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
+        XCTAssertEqual(glided, [true])
+        view.scroll(scroll, toOffset: 30_000, animated: false)
+        arrange()
+        var answers: [Bool] = []
+        alarms = []
+        view.scroll(scroll, toOffset: 0, animated: true) { answers.append($0) }
+        view.isHidden = true
+        arrange(after: 0.1)
+        time += 1
+        for ring in alarms { ring() }
+        XCTAssertEqual(answers, [true])
+        XCTAssertEqual(scroll.scrollOffset.y, 0)
     }
 
     func testAPartFilledByTheHostHasNoGreyStandInBehindIt() throws {
