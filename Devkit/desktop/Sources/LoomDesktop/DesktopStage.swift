@@ -820,7 +820,7 @@ final class DesktopStage: LoomWindowSystem {
         guard !view.isHidden, opacity > 0 else { return }
         if !(view is LoomView) { view.layoutIfNeeded() }
         let corners = view.cornerRadius > 0 ? view.maskedCorners : corners
-        let radius = view.cornerRadius > 0 ? view.cornerRadius : radius
+        let radius = view.cornerRadius > 0 ? view.cornerRadius * min(scale.width, scale.height) : radius
         let own = frame.intersection(clip)
         var raisedDocument: Placed?, liftedDocument: Placed?
         defer { raisedDocument.map { placed.append($0) } }
@@ -945,7 +945,7 @@ final class DesktopStage: LoomWindowSystem {
         guard !layer.isHidden, opacity > 0 else { return }
         let scale = CGSize(width: outer.width * layer.shownScale.width, height: outer.height * layer.shownScale.height), picture = layer.paintedPicture.map { (image: $0.image, frame: Self.scaled($0.frame, scale), tint: $0.tint) }
         let corners = layer.shownCornerRadius > 0 ? layer.maskedCorners : corners
-        let radius = layer.shownCornerRadius > 0 ? layer.shownCornerRadius : radius, own = frame.intersection(clip)
+        let radius = layer.shownCornerRadius > 0 ? layer.shownCornerRadius * min(scale.width, scale.height) : radius, own = frame.intersection(clip)
         let shown = layer.masksToBounds || picture.map { CGRect(origin: .zero, size: frame.size).insetBy(dx: -0.01, dy: -0.01).contains($0.frame) } != false ? own : clip
         if !shown.isNull, shown.width > 0, shown.height > 0, picture != nil || (layer.paintedFill?.alpha ?? 0) > 0 {
             placed.append(Placed(id: Self.id(layer), fill: layer.paintedFill ?? .clear, document: nil, picture: picture, fade: layer.contentsFade, frame: frame, clip: shown, radius: shown == frame ? radius : 0, corners: corners, opacity: opacity,
