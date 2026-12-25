@@ -156,7 +156,7 @@ final class LayerStageTests: XCTestCase {
         for next in [0.03, 0.1, 0.2, 0.4] {
             time = next
             draw()
-            let shape = LoomMenuBubble.frame(at: time, restingRadius: 9, size: panel.bounds.size), scale = Double(shape?.scale ?? 1), radius = Double(shape?.radius ?? 9)
+            let shape = LoomMenuBubble.frame(at: start + time - start, restingRadius: 9, size: panel.bounds.size), scale = Double(shape?.scale ?? 1), radius = Double(shape?.radius ?? 9)
             let top = 160 - 100 * scale, pictures = shown("picture")
             let expected: [[String: Double]] = [["x": 60, "y": top, "clipWidth": 200 * scale, "clipHeight": 100 * scale, "scaleX": scale, "scaleY": scale, "radius": radius * scale, "opacity": panel.shownOpacity],
                                                 ["x": 60 - 0.5 * scale, "y": top - 0.5 * scale, "pictureWidth": 201 * scale, "pictureHeight": 101 * scale],
