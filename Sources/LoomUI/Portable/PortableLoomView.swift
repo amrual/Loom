@@ -621,8 +621,15 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if visibleRects.update(rect) { onVisibleRectChange(rect) }
     }
 
-    public override func viewDidHide() { onHostHide?() }
-    public override func viewDidUnhide() { onHostUnhide?() }
+    public override func viewDidHide() {
+        onHostHide?()
+        syncHostedPlayback()
+    }
+
+    public override func viewDidUnhide() {
+        onHostUnhide?()
+        syncHostedPlayback()
+    }
 
     private static func surface(environment: LoomEnvironment, for document: Document, context: LoomUIContext, state: [String: Value], trust: LoomTrust,
                                 gradientSpaces: LoomSurfaceGradientSpaces) -> LoomViewSurface {
@@ -1053,16 +1060,24 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     func syncNativePlayback() {
-        lazy var viewport = visibleRect
+        guard slots != nil else { return }
+        let viewport = visibleRect
+        var starts = hostedPace.starts(in: viewport, at: LoomHostMotion.now())
+        if syncNativePlayback(in: viewport, &starts) { retryHostedStarts() }
+    }
+
+    func syncNativePlayback(in viewport: CGRect, _ starts: inout LoomHostedStarts) -> Bool {
         slots?.syncPlayback { element, host, player in
             guard playbackActive, !host.isHidden else { return false }
             if let view = host.hostView, showsPresented(view) { return player.playsInBackgroundWindow || !isInactiveForPause(element) }
-            guard window?.isVisible == true, host.hostView?.superview === self,
+            guard showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible), host.hostView?.superview === self,
                   player.playsInBackgroundWindow || !isInactiveForPause(element),
                   !viewport.isEmpty, !host.frame.isEmpty else { return false }
             guard player.clipsToScrollViewport else { return host.frame.intersects(viewport) }
             return LoomImageVisibility.isVisible(host.frame, of: element, in: viewport) { rect(of: $0) }
-        }
+        } admits: { host, since in
+            admits(host.frame, since: &since, &starts, in: viewport)
+        } ?? false
     }
 
     private func childDocumentsChanged(from old: [String: LoomChildDocument]) {

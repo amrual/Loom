@@ -146,9 +146,9 @@ extension LoomView {
     }
 
     func syncHostedPlayback() {
-        syncNativePlayback()
         let viewport = visibleRect
-        var starts = hostedPace.starts(in: viewport, at: LoomHostMotion.now()), waits = false
+        var starts = hostedPace.starts(in: viewport, at: LoomHostMotion.now())
+        var waits = syncNativePlayback(in: viewport, &starts)
         for mounted in mountedLayers where mounted.isCurrent {
             mounted.setShown(documentLayer != nil ? playsHostedLayers : isShown)
             if mounted.isCurrent, mounted.hosted.playsMedia {
@@ -180,7 +180,7 @@ extension LoomView {
         let element = mounted.element
         guard !mounted.view.isHidden, !mounted.view.hosted.isHidden, mounted.layer?.isHidden == false else { return false }
         if showsPresented(mounted.view) { return mounted.hosted.playsInBackgroundWindow || !isInactiveForPause(element) }
-        guard window?.isVisible == true, !viewport.isEmpty, mounted.view.superview === self else { return false }
+        guard showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible), !viewport.isEmpty, mounted.view.superview === self else { return false }
         if let id = mounted.hosted.playbackVisibleAncestorID {
             var anchor = element.parent
             while let parent = anchor, parent.style.id != id { anchor = parent.parent }

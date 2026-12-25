@@ -8,6 +8,8 @@ public final class LoomNativeSlotRegistry {
         var host: LoomHost?
         var frame = CGRect.zero
         private var playing: Bool? = false
+        var visibleSince = 0.0
+        var isPlaying: Bool { playing == true }
 
         init(_ element: Element) { self.element = element }
 
@@ -130,12 +132,21 @@ public final class LoomNativeSlotRegistry {
         return slots[id] === slot && slot.host === control.mountHost
     }
 
-    func syncPlayback(_ playable: (Element, LoomHost, LoomNativePlaybackControl) -> Bool) {
+    func syncPlayback(_ playable: (Element, LoomHost, LoomNativePlaybackControl) -> Bool,
+                      admits: (LoomHost, inout Double) -> Bool) -> Bool {
+        var waits = false
         for slot in owners.values {
             guard let player = slot.control as? LoomNativePlaybackControl,
                   let host = slot.host, player.mountHost === host else { continue }
-            slot.setPlaying(playable(slot.element, host, player))
+            let plays = playable(slot.element, host, player)
+            if !plays { slot.visibleSince = 0 }
+            if plays, !slot.isPlaying, !admits(host, &slot.visibleSince) {
+                waits = true
+                continue
+            }
+            slot.setPlaying(plays)
         }
+        return waits
     }
 
     func clipsToScrollViewport(_ element: Element) -> Bool { slots[ObjectIdentifier(element)]?.control?.clipsToScrollViewport == true }
