@@ -1,4 +1,4 @@
-use super::{activation, stay};
+use super::{activation, bus, stay};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -396,7 +396,7 @@ fn export(connection: &Connection, name: &str) -> zbus::Result<()> {
 
 #[ffi_export]
 pub fn loom_tray_connect(event: extern "C" fn(u32, i32)) -> bool {
-    lock().is_none() && Connection::session().and_then(|connection| connect(connection, event)).is_ok()
+    lock().is_none() && bus::session().and_then(|connection| connect(connection, event)).is_ok()
 }
 
 #[ffi_export]

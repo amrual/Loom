@@ -1,3 +1,4 @@
+use super::bus;
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -138,7 +139,7 @@ fn send(connection: &Connection, member: &str, flags: Option<Flags>, body: &(imp
 
 #[ffi_export]
 pub fn loom_thumbnails_connect(finished: Finished) -> bool {
-    lock().is_none() && Connection::session().and_then(|connection| connect(connection, finished)).is_ok()
+    lock().is_none() && bus::session().and_then(|connection| connect(connection, finished)).is_ok()
 }
 
 #[ffi_export]

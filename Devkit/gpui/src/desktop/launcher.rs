@@ -1,3 +1,4 @@
+use super::bus;
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -52,7 +53,7 @@ fn connect(connection: Connection, restarted: extern "C" fn()) -> zbus::Result<(
 
 #[ffi_export]
 pub fn loom_launcher_connect(restarted: extern "C" fn()) -> bool {
-    lock().is_none() && Connection::session().and_then(|connection| connect(connection, restarted)).is_ok()
+    lock().is_none() && bus::session().and_then(|connection| connect(connection, restarted)).is_ok()
 }
 
 #[ffi_export]

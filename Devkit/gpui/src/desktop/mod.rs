@@ -29,6 +29,8 @@ mod drops;
 #[cfg(any(target_os = "windows", test))]
 mod badge;
 mod blur;
+#[cfg(target_os = "linux")]
+mod bus;
 mod field;
 mod frame;
 #[cfg(any(target_os = "windows", test))]

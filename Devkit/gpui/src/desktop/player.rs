@@ -1,3 +1,4 @@
+use super::bus;
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -408,7 +409,7 @@ fn name() -> String {
 
 #[ffi_export]
 pub fn loom_player_connect(position: extern "C" fn() -> i64, event: extern "C" fn(u32, i64, char_p::Raw)) -> bool {
-    lock().is_none() && Connection::session().and_then(|connection| connect(connection, position, event)).is_ok()
+    lock().is_none() && bus::session().and_then(|connection| connect(connection, position, event)).is_ok()
 }
 
 #[ffi_export]
