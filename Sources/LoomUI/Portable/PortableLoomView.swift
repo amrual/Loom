@@ -757,6 +757,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if runtime.hasPendingChanges { enqueue() }
     }
 
+    func layOutScrolled() {
+        guard !isUpdating, !changesPresentation, surface.measuresText else { return }
+        layOut()
+    }
+
     private func layOut() {
         _ = surface.session.layout(in: frame.size)
         if placeHeldRows() { _ = surface.session.layout(in: frame.size) }

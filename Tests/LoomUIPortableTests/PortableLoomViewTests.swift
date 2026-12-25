@@ -525,7 +525,7 @@ final class PortableLoomViewTests: XCTestCase {
         var first: [Bool] = [], second: [Bool] = []
         view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { first.append($0) }
         advanceScroll(by: 0.5)
-        XCTAssertEqual(scroll.scrollOffset.y, 200, accuracy: 0.01)
+        XCTAssertEqual(scroll.scrollOffset.y, 370, accuracy: 0.01)
         XCTAssertEqual(view.animatedScrollOffset(of: scroll), scroll.scrollOffset.y)
         view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { second.append($0) }
         XCTAssertTrue(first.isEmpty && second.isEmpty)
@@ -545,7 +545,7 @@ final class PortableLoomViewTests: XCTestCase {
         view.scroll(scroll, toOffset: 900, animated: true, duration: 2) { results.append($0) }
         let flight = try XCTUnwrap(view.scrollFlight(of: scroll))
         XCTAssertEqual(flight.remaining, 0.5)
-        XCTAssertEqual(flight.from, 250, accuracy: 0.01)
+        XCTAssertEqual(flight.from, 470, accuracy: 0.01)
         XCTAssertEqual(view.visualScrollOffset(of: scroll).y, flight.from)
         view.scrollByUser(scroll, by: 0)
         XCTAssertNil(view.scrollFlight(of: scroll))
@@ -565,7 +565,7 @@ final class PortableLoomViewTests: XCTestCase {
         view.scroll(scroll, toOffset: 100, animated: true) { results.append($0) }
         XCTAssertEqual(results, [false, false, false])
         advanceScroll(by: 1)
-        XCTAssertEqual(scroll.scrollOffset.y, 0)
+        XCTAssertEqual(scroll.scrollOffset.y, 160)
     }
 
     func testJoinedScrollFailsIfTheTargetIsNoLongerReachable() throws {
@@ -588,7 +588,7 @@ final class PortableLoomViewTests: XCTestCase {
         view.scroll(scroll, toOffset: 400, animated: true, duration: 1, timing: .named("linear")) { results.append($0) }
         XCTAssertEqual(results, [false])
         advanceScroll(by: 0.5)
-        XCTAssertEqual(scroll.scrollOffset.y, 250, accuracy: 0.01)
+        XCTAssertEqual(scroll.scrollOffset.y, 370, accuracy: 0.01)
         view.scroll(scroll, toOffset: 400, animated: false) { results.append($0) }
         XCTAssertEqual(results, [false, false, true])
         XCTAssertEqual(scroll.scrollOffset.y, 400)
@@ -603,22 +603,22 @@ final class PortableLoomViewTests: XCTestCase {
         """)
         view.publish("rows", .list((0 ..< 30).map { .int($0) }))
         view.updateNow()
-        let scroll = try XCTUnwrap(view.firstScroll()), goal = scroll.maxScrollOffset
+        let scroll = try XCTUnwrap(view.firstScroll()), goal = scroll.maxScrollOffset, viewport = scroll.frame.height
         var results: [Bool] = [], heard: [CGFloat] = []
         view.scroll(scroll, toOffset: goal, animated: true, duration: 1, timing: .named("linear")) { results.append($0) }
         XCTAssertEqual(view.restingScrollOffset(of: scroll), goal)
         view.addScrollObserver { [weak view] in heard.append(view?.restingScrollOffset(of: $0) ?? -1) }
         advanceScroll(by: 0.5)
-        XCTAssertEqual(scroll.scrollOffset.y, goal / 2, accuracy: 0.01)
+        XCTAssertEqual(scroll.scrollOffset.y, goal - viewport / 2, accuracy: 0.01)
         view.setScrollPosition(.init(key: .int(29), offset: 2900 - goal), updateImmediately: false)
         view.publish("rows", .list(((0 ..< 29) + [40, 29]).map { .int($0) }))
         view.updateNow()
         view.setScrollPosition(nil)
         XCTAssertEqual(view.restingScrollOffset(of: scroll), goal + 100)
-        XCTAssertEqual(scroll.scrollOffset.y, goal / 2 + 100, accuracy: 0.01)
+        XCTAssertEqual(scroll.scrollOffset.y, goal - viewport / 2 + 100, accuracy: 0.01)
         XCTAssertEqual(try XCTUnwrap(view.scrollFlight(of: scroll)).remaining, 0.5, accuracy: 0.001)
         advanceScroll(by: 0.25)
-        XCTAssertEqual(scroll.scrollOffset.y, goal * 0.75 + 100, accuracy: 0.01)
+        XCTAssertEqual(scroll.scrollOffset.y, goal - viewport / 4 + 100, accuracy: 0.01)
         XCTAssertEqual(results, [])
         advanceScroll(by: 0.25)
         XCTAssertEqual(scroll.scrollOffset.y, scroll.maxScrollOffset)

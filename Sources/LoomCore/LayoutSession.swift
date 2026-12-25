@@ -31,6 +31,7 @@ public final class LoomLayoutSession {
     public var willMoveRows: (([Element]) -> Void)?
     private var listMoves = LoomNotedListMoves()
     public weak var freeScroll: Element?
+    public var pausesScrolling: (() -> (() -> Void)?)?
     public var followsLists = false
     public var listsChanged = false
     private let visibleRowsOnly: Bool
@@ -101,6 +102,8 @@ public final class LoomLayoutSession {
     }
 
     public func layout(in viewport: CGSize) -> Element {
+        let resumesScrolling = pausesScrolling?()
+        defer { resumesScrolling?() }
         prepareLayout()
         (asked, nextCurve) = (nextCurve, nil)
         listMoves = LoomNotedListMoves()
