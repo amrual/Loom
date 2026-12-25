@@ -413,6 +413,15 @@ final class HostedPointerTests: XCTestCase {
         XCTAssertLessThanOrEqual(heard.count, 8)
     }
 
+    func testViewsThatNameEachOtherEndTheTurn() throws {
+        try show("Media(\"kid\").frame(width: 100, height: 100)", ["kid": Self.plain])
+        let kid = try XCTUnwrap(views["kid"]), page = try XCTUnwrap(views["page"])
+        kid.nextResponder = page
+        page.nextResponder = kid
+        let point = kid.convert(CGPoint(x: 50, y: 50), to: nil)
+        for phase in [Screen.Pinch.began, .changed, .ended] { stage.screen.twist(point, by: 1, phase) }
+    }
+
     func testViewsThatNameEachOtherEndTheRightClick() throws {
         try show("Media(\"kid\").frame(width: 100, height: 100)", ["kid": Self.plain])
         let kid = try XCTUnwrap(views["kid"]), page = try XCTUnwrap(views["page"])

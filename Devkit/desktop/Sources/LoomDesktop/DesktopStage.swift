@@ -125,13 +125,15 @@ extension Screen: LoomViewSurface {
     func capturesGesture(_ kind: LoomEventKind, at p: CGPoint) -> Bool {
         LoomPointerLockPolicy.gestureCaptureAction(
             kind: kind, containsPoint: true, hasScrollHandlers: runtime.scrollHandlers, hasScrollHandlerAtPoint: scrollHandler(at: p) != nil,
-            hasSwipeAtPoint: swipeHandler(at: p) != nil, hasPinchHandlers: runtime.pinchHandlers, hasMagnifyAtPoint: magnified(at: p) != nil, hasRotateAtPoint: false
+            hasSwipeAtPoint: swipeHandler(at: p) != nil, hasPinchHandlers: runtime.pinchHandlers, hasMagnifyAtPoint: pinchTarget(.magnify, at: p) != nil,
+            hasRotateAtPoint: pinchTarget(.rotate, at: p) != nil
         ) != .none
     }
 
     func deliverGesture(_ event: LoomInputEvent, at p: CGPoint) {
         guard event.eventKind == .scroll else {
             if event.eventKind == .magnify { _ = magnify(event, at: p) }
+            if event.eventKind == .rotate { _ = rotate(event, at: p) }
             return
         }
         guard event.eventPhase.isDisjoint(with: [.ended, .cancelled]) else {
@@ -406,36 +408,44 @@ extension Screen: LoomViewSurface {
     }
 
     func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
-        let phase: Pinch = switch event.eventPhase {
+        magnify(point, by: Double(event.magnification), phase(reachedBy: event))
+    }
+
+    func rotate(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
+        rotate(point, by: Double(event.rotation), phase(reachedBy: event))
+    }
+
+    private func phase(reachedBy event: LoomInputEvent) -> Pinch {
+        if let hostingView { (event as? LoomTrackedEvent)?.reached(hostingView) }
+        return switch event.eventPhase {
         case .began: .began
         case .ended: .ended
         case .cancelled: .cancelled
         default: .changed
         }
-        if let hostingView { (event as? LoomTrackedEvent)?.reached(hostingView) }
-        return magnify(point, by: Double(event.magnification), phase)
     }
 
-    private func pinchHost(at p: CGPoint, by magnification: Double, _ phase: Pinch) {
+    private func pinchHost(_ kind: LoomEventKind, at p: CGPoint, by amount: Double, _ phase: Pinch) {
         guard let view = hostingView else {
-            magnify(p, by: magnification, phase)
+            if kind == .rotate { rotate(p, by: amount, phase) } else { magnify(p, by: amount, phase) }
             return
         }
         let location = view.convert(p, to: nil)
         if phase == .began {
             let hit = view.window?.root.hitTest(location)
             let first = hit.flatMap { $0.isDescendant(of: view) ? $0 : nil } ?? view
-            pinchPath = [PinchedView(view: first)]
+            pinchPaths[kind] = [PinchedView(view: first)]
         }
-        let path = pinchPath.compactMap(\.view)
-        if phase.isLast { pinchPath = [] }
+        let path = pinchPaths[kind]?.compactMap(\.view) ?? []
+        if phase.isLast { pinchPaths[kind] = nil }
         guard let first = path.first else { return }
-        let event = DesktopStage.pinch(in: view.window, at: location, by: magnification, phase) { [weak self] in
-            if phase == .began { self?.pinchPath.append(PinchedView(view: $0)) }
+        let event = DesktopStage.pinch(kind, in: view.window, at: location, by: amount, phase) { [weak self] in
+            if phase == .began { self?.pinchPaths[kind]?.append(PinchedView(view: $0)) }
         }
         let connected = first.responderChain
-        first.magnify(with: event)
-        path.first { view in !connected.contains { $0 === view } }?.magnify(with: event)
+        let send = { (view: LoomHostView) in kind == .rotate ? view.rotate(with: event) : view.magnify(with: event) }
+        send(first)
+        if let left = path.first(where: { view in !connected.contains { $0 === view } }) { send(left) }
     }
 
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
@@ -471,7 +481,7 @@ extension Screen: LoomViewSurface {
         }
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
         hostActivation = { [weak self] in self?.hostingView?.elementActivated($0) }
-        hostPinch = { [weak self] in self?.pinchHost(at: $0, by: $1, $2) }
+        hostPinch = { [weak self] in self?.pinchHost($0, at: $1, by: $2, $3) }
         type.hostedText = { [weak self] in self?.hostedText($0) }
         isHeldFromCapture = { [weak self] in self?.hostingView.map { view in sequence(first: view as LoomHostView) { $0.superview }.contains(where: \.preventsCapture) } == true }
         isWithheld = { [weak self] in self?.hostingView?.isWithheldFromAccessibility(readsSensitive: $0) == true }
@@ -569,7 +579,7 @@ final class DesktopStage: LoomWindowSystem {
         var hasPreciseScrollingDeltas = true
         let isDirectionInvertedFromDevice = true
         var magnification: CGFloat = 0
-        let rotation: Float = 0
+        var rotation: Float = 0
         var keyCode: UInt16 = 0
         var isARepeat = false
         var characters: String?
@@ -1330,8 +1340,8 @@ final class DesktopStage: LoomWindowSystem {
         return LoomPortableInput.shared.offer(event)
     }
 
-    func offersPinch(_ p: CGPoint, by magnification: Double, _ phase: Screen.Pinch) -> Bool {
-        offersInput && LoomPortableInput.shared.offer(Self.pinch(in: window, at: p, by: magnification, phase) { _ in })
+    func offersPinch(_ kind: LoomEventKind, _ p: CGPoint, by amount: Double, _ phase: Screen.Pinch) -> Bool {
+        offersInput && LoomPortableInput.shared.offer(Self.pinch(kind, in: window, at: p, by: amount, phase) { _ in })
     }
 
     private func pane(at p: CGPoint) -> PaintedPane? {
@@ -1539,8 +1549,8 @@ final class DesktopStage: LoomWindowSystem {
         return event
     }
 
-    fileprivate static func pinch(in window: LoomViewWindow?, at p: CGPoint, by magnification: Double, _ phase: Screen.Pinch, reached: @escaping (LoomHostView) -> Void) -> LoomInputEvent {
-        let event = Input(.magnify, in: window, at: p)
+    fileprivate static func pinch(_ kind: LoomEventKind, in window: LoomViewWindow?, at p: CGPoint, by amount: Double, _ phase: Screen.Pinch, reached: @escaping (LoomHostView) -> Void) -> LoomInputEvent {
+        let event = Input(kind, in: window, at: p)
         event.onReach = reached
         event.eventPhase = switch phase {
         case .began: .began
@@ -1548,7 +1558,7 @@ final class DesktopStage: LoomWindowSystem {
         case .ended: .ended
         case .cancelled: .cancelled
         }
-        event.magnification = CGFloat(magnification)
+        if kind == .rotate { event.rotation = Float(amount) } else { event.magnification = CGFloat(amount) }
         return event
     }
 }
@@ -1563,7 +1573,7 @@ final class DesktopStage {
     func forgetOfferedKey() {}
     func offersKeyUp(_: String) -> Bool { false }
     func offersWheel(_: CGPoint, dx _: Double, dy _: Double) -> Bool { false }
-    func offersPinch(_: CGPoint, by _: Double, _: Screen.Pinch) -> Bool { false }
+    func offersPinch(_: LoomEventKind, _: CGPoint, by _: Double, _: Screen.Pinch) -> Bool { false }
     func takesMouse(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32 = 1, modifiers _: UInt32 = 0) -> Bool { false }
     func handling(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32, _ body: () -> Void) { body() }
     func publishText(on _: Screen) -> Bool { false }
