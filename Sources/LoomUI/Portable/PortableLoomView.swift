@@ -1414,6 +1414,29 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { enqueue() }
 }
 
+extension LoomHostView {
+    @_spi(LoomDesktop) public func reachedHit(at point: CGPoint) -> LoomHostView? {
+        guard let hit = hitTest(superview?.convert(point, from: nil) ?? point) else { return nil }
+        let isOwner = (self as? LoomPresentationHost)?.presented?.view === hit
+        var child = self
+        while let holder = child.superview {
+            guard holder.userInteractionEnabled else { return nil }
+            if let view = holder as? LoomView, !view.leaves(hit, to: child, at: point, isOwner: isOwner) { return nil }
+            if let view = (holder as? LoomPresentationHost)?.presented?.view, !view.acceptsNativeHit(child, hit, in: holder) { return nil }
+            child = holder
+        }
+        return hit
+    }
+}
+
+private extension LoomView {
+    func leaves(_ hit: LoomHostView, to child: LoomHostView, at point: CGPoint, isOwner: Bool) -> Bool {
+        let local = convert(point, from: nil)
+        let routed = { [self] in routeHit(at: local, overflowing: { nil }, native: { (isOwner || acceptsNativeHit(child, hit, in: self)) && !liesUnderAnElement(hit, at: local) ? hit : nil }) }
+        return (hostHitTest.map { $0(superview?.convert(point, from: nil) ?? point, routed) } ?? routed()) === hit
+    }
+}
+
 final class LoomStillPoses: LoomPaintedHitHost {
     static func inHitShape(_ e: Element, _ p: CGPoint) -> Bool { !e.style.roundHit || inHitCircle(e.frame.size, p) }
 
