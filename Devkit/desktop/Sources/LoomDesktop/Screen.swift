@@ -3733,6 +3733,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         focus(nil)
     }
 
+    func blurInputs() {
+        unfocus()
+        nested.values.forEach { $0.blurInputs() }
+    }
+
     var editing: Bool { painter.field?.element != nil || painter.timeEntry?.element != nil || nested.values.contains(where: \.editing) }
 
     func show(_ values: [String: Value]) {

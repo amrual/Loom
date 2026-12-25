@@ -11,8 +11,12 @@ public final class LoomViewInput: LoomFocusObserver {
     init(_ element: Element, in view: LoomView) { (self.element, self.view) = (element, view) }
 
     public func focusChanged(_ focused: Bool) {
-        guard focused, let view, let element else { return }
-        _ = view.surface.focusInput(element)
+        guard let view else { return }
+        if !focused {
+            view.leaveFields()
+        } else if let element {
+            _ = view.surface.focusInput(element)
+        }
     }
 }
 
@@ -33,8 +37,15 @@ extension LoomView: LoomFocusObserver {
             clearTextSelection()
             if pointerLocked { releasePointerLock() }
             hideInputCaptureHint()
+            leaveFields()
         }
         onKeyboardFocus?(focused)
+    }
+
+    fileprivate func leaveFields() {
+        let next = window?.focusTarget
+        guard next !== self, (next as? LoomViewInput)?.view !== self else { return }
+        surface.blurInputs()
     }
 }
 
