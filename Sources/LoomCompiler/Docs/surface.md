@@ -239,7 +239,7 @@ ZStack {
     ZStack {
         MetalView("magnify", 40).frame(width: 60, height: 60)
     }.frame(width: 60, height: 60).backdrop(material: "displacement", displacement: 40)
-}.padding(20).background("windowBackground")
+}.padding(20).background("background")
 ```
 
 ### glass
