@@ -35,7 +35,7 @@ final class PortableMenuTests: XCTestCase {
     state scrolls = false
     VStack(spacing: 0) { for item, i in items { Rect().frame(width: 160, height: 28).onTap { emit("menuPick", i) }.id("menu.\\(i)") } }.frame(width: 160)
     """
-    private let window = LoomViewWindow(size: CGSize(width: 600, height: 400))
+    private var window = LoomViewWindow(size: CGSize(width: 600, height: 400))
     private let owner = LoomHostView(frame: CGRect(x: 20, y: 20, width: 100, height: 40))
     private var picked: [[Int]] = [], closed = 0, held: [LoomMenuPresenter] = [], now = 0.0
 
@@ -60,8 +60,8 @@ final class PortableMenuTests: XCTestCase {
     }
 
     private func open(_ entries: [LoomMenuEntry], at point: CGPoint = CGPoint(x: 40, y: 50), _ backdrop: LoomMenuPanel.Backdrop = .veil, by mode: LoomMenuPresenter.AppearMode = .click,
-                      under top: LoomHostView? = nil) throws -> LoomMenuPresenter {
-        let document = try LoomCompiler.compile(Self.source)
+                      under top: LoomHostView? = nil, width: Int = 160) throws -> LoomMenuPresenter {
+        let document = try LoomCompiler.compile(Self.source.replacingOccurrences(of: "160", with: "\(width)"))
         let menu = LoomMenuPresenter(entries: entries, style: .init(backdrop: backdrop, dark: false, fill: .white), appearMode: mode) { items in
             LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["items": items], trust: .app, rendersInitially: false)
         }
@@ -131,6 +131,38 @@ final class PortableMenuTests: XCTestCase {
         menu.activate(menu.levels[1], row: 2, byMouse: true)
         XCTAssertEqual(picked, [[0, 2]])
         XCTAssertTrue(menu.isClosed)
+    }
+
+    private func use(windowOf size: CGSize) {
+        window = LoomViewWindow(size: size)
+        window.root.addSubview(owner)
+    }
+
+    func testAMenuStaysInsideANarrowWindow() throws {
+        use(windowOf: CGSize(width: 380, height: 500))
+        for x in stride(from: CGFloat(5), through: 375, by: 10) {
+            let menu = try open(three, at: CGPoint(x: x, y: 100), width: 240)
+            XCTAssertTrue(window.root.bounds.contains(shown(menu)), "a press at \(x): \(shown(menu))")
+            menu.close()
+        }
+    }
+
+    func testASubmenuStaysInsideANarrowWindow() throws {
+        use(windowOf: CGSize(width: 380, height: 500))
+        for x in stride(from: CGFloat(5), through: 375, by: 10) {
+            let menu = try open([LoomMenuEntry(title: "Mute", submenu: three), LoomMenuEntry(title: "Pin")], at: CGPoint(x: x, y: 100))
+            menu.presentSubmenu(from: menu.levels[0], row: 0)
+            XCTAssertEqual(menu.levels.count, 2)
+            XCTAssertTrue(window.root.bounds.contains(shown(menu, 1)), "a press at \(x): \(shown(menu, 1))")
+            menu.close()
+        }
+    }
+
+    func testAResizedWindowClosesTheMenu() throws {
+        let menu = try open(three, at: CGPoint(x: 500, y: 300))
+        window.root.frame = CGRect(x: 0, y: 0, width: 380, height: 500)
+        XCTAssertTrue(menu.isClosed)
+        XCTAssertEqual(closed, 1)
     }
 
     private func check(_ view: LoomHostView, grewTo scale: CGFloat, from point: CGPoint, line: UInt = #line) {

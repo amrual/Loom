@@ -289,6 +289,7 @@ package final class LoomMenuMonitor: LoomEventMonitor {
         monitors = [input.monitor([.keyDown, .primaryDown, .primaryUp, .secondaryDown, .secondaryUp, .otherDown, .moved, .scroll]) { handle($0) == nil },
                     input.onDeactivation(closeAll)]
         if let parent { monitors.append(input.onKeyLoss(of: parent, closeAll)) }
+        if let window = parent as? LoomViewWindow { monitors.append(input.onResize(of: window, closeAll)) }
     }
 
     package func cancel() {

@@ -722,7 +722,9 @@ public final class LoomMenuPresenter {
         guard let owner = parentWindow, let screen = owner.menuScreen else { return rect }
         let fullScreen = owner.fillsScreen
         let visible = (parent != nil || !betterInside) && !fullScreen ? screen.visibleFrame : owner.menuFrame
-        return LoomMenuPlacement.adjusted(rect, visible: visible, fullScreen: fullScreen, parent: parent?.frame, rtl: LoomView.interfaceRightToLeft)
+        let placed = LoomMenuPlacement.adjusted(rect, visible: visible, fullScreen: fullScreen, parent: parent?.frame, rtl: LoomView.interfaceRightToLeft)
+        let reach = visible.insetBy(dx: -LoomMenuPlacement.inset, dy: -LoomMenuPlacement.inset)
+        return fullScreen ? placed : LoomMenuPlacement.constrained(placed, to: reach, topPanel: false)
     }
 
     private func checkHover() {

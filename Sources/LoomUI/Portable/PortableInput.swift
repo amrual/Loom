@@ -49,6 +49,10 @@ public final class LoomPortableInput: LoomInputHost {
     public func onAccessibilityChange(_ action: @escaping () -> Void) -> LoomEventMonitor { observe(Self.accessibilityDidChange, action) }
     public func onDeactivation(_ action: @escaping () -> Void) -> LoomEventMonitor { observe(Self.didDeactivate, action) }
     public func onKeyLoss(of window: LoomHostWindow, _ action: @escaping () -> Void) -> LoomEventMonitor { observe(LoomViewWindow.didResignKeyNotification, of: window, action) }
+    package func onResize(of window: LoomViewWindow, _ action: @escaping () -> Void) -> LoomEventMonitor {
+        let size = window.root.frame.size
+        return observe(LoomHostView.frameDidChangeNotification, of: window.root) { [weak window] in if window?.root.frame.size != size { action() } }
+    }
     public func hasModal(over window: LoomHostWindow) -> Bool { LoomDocumentModal.presented.contains { $0.presentingWindow === window } || (window as? LoomViewWindow).map(LoomModalView.hasModals) == true }
     public func capturePointer(in window: LoomHostWindow, lost: @escaping () -> Void) -> LoomEventMonitor { onKeyLoss(of: window, lost) }
 
