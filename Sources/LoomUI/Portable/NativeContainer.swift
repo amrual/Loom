@@ -4,7 +4,7 @@ import LoomCore
 import LoomNavigation
 
 public final class LoomNativeContainerView: LoomHostView {
-    public internal(set) var mirror = CGPoint(x: 1, y: 1) { didSet { if mirror != oldValue { LoomHostMotion.requestFrame() } } }
+    public internal(set) var mirror = CGPoint(x: 1, y: 1) { didSet { if mirror != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     private let content: LoomHostView?
     private let takesHits: Bool
 

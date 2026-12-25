@@ -462,6 +462,18 @@ open class SimpleLayer: LoomHostLayer {
 
     private static let longestChain = 64
 
+    var ownWindow: LoomViewWindow? { shownIn?.window }
+
+    var movesIn: LoomHostWindow? {
+        var next: SimpleLayer? = self
+        for _ in 0 ..< Self.longestChain {
+            guard let layer = next else { break }
+            if let window = layer.ownWindow { return window }
+            next = layer.superlayer ?? layer.masked
+        }
+        return nil
+    }
+
     var isAttached: Bool {
         var next: SimpleLayer? = self
         for _ in 0 ..< Self.longestChain {
@@ -487,7 +499,7 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     func redraw() {
-        if isInHierarchy { LoomHostMotion.requestFrame() } else { masked?.redraw() }
+        if isInHierarchy { LoomHostMotion.requestFrame(in: movesIn) } else { masked?.redraw() }
     }
 
     private func playRuns(depth: Int = 0) {

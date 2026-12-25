@@ -164,6 +164,8 @@ final class LoomLayerRuns: LoomHostMotionPlayer {
         settle([], at: LoomHostMotion.now())
     }
 
+    var movesIn: LoomHostWindow? { layer?.movesIn }
+
     func advance(to time: TimeInterval) -> Bool {
         let now = LoomHostMotion.now(), inside = layer?.isAttached == true
         let lost = layer == nil || (attached && !inside)

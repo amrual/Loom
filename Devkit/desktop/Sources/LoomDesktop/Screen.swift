@@ -445,11 +445,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {
         needsFlush?()
-        loom_host_redraw()
+        redraw()
     }
 
     func loomFrames(maxFps: Double, _ tick: @escaping (Double) -> Void) -> () -> Void {
-        loom_host_redraw()
+        redraw()
         let id = clock.frames.add(maxFps: maxFps, initialTimestamp: drawing ? clock.advanced : nil, tick: tick)
         return { [weak clock] in clock?.frames.remove(id) }
     }

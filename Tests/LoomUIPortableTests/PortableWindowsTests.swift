@@ -3,7 +3,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 @testable import LoomNavigation
-@testable import LoomUI
+@_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
 final class PortableWindowsTests: XCTestCase {
@@ -11,6 +11,7 @@ final class PortableWindowsTests: XCTestCase {
         var log: [String] = []
         func present(_ window: LoomPresentedWindow) { log.append("present \(window.name)") }
         func withdraw(_ window: LoomPresentedWindow) { log.append("withdraw \(window.name)") }
+        func activate(_ window: LoomPresentedWindow) { log.append("activate \(window.name)") }
         func place(_ window: LoomPresentedWindow, _ frame: CGRect) { log.append("place \(Int(frame.minX)) \(Int(frame.width))") }
         func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool) { log.append("full \(full)") }
         func setTitle(_ window: LoomPresentedWindow, _ title: String) { log.append("title \(title)") }
@@ -43,7 +44,7 @@ final class PortableWindowsTests: XCTestCase {
         window.slide(by: CGSize(width: 10, height: 0))
         window.toggleFullScreen(nil)
         window.orderOut(nil)
-        XCTAssertEqual(presenter.log, ["present Sample", "present Sample", "title Title", "place 5 200", "place 15 200", "full true", "withdraw Sample"])
+        XCTAssertEqual(presenter.log, ["present Sample", "present Sample", "activate Sample", "title Title", "place 5 200", "place 15 200", "full true", "withdraw Sample"])
         XCTAssertEqual(window.seen, ["shown", "shown", "full true", "hidden"])
         XCTAssertFalse(window.isVisible)
     }
@@ -55,6 +56,17 @@ final class PortableWindowsTests: XCTestCase {
         window.closeInterceptor = nil
         window.close()
         XCTAssertEqual(window.seen, ["closing", "hidden"])
+    }
+
+    func testTheSystemClosesAndTurnsAWindowWithoutBeingAskedBack() {
+        window.closeInterceptor = { true }
+        window.turned(fullScreen: true)
+        window.turned(fullScreen: true)
+        window.closedBySystem()
+        window.closedBySystem()
+        XCTAssertEqual(presenter.log, [])
+        XCTAssertEqual(window.seen, ["full true", "closing", "hidden"])
+        XCTAssertFalse(window.isVisible)
     }
 
     func testContentFillsTheWindowAndFollowsItsSize() {

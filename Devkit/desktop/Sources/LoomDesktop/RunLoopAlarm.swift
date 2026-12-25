@@ -33,6 +33,13 @@ enum RunLoopAlarm {
     }
     #endif
 
+    private static func finish(_ work: () -> Void) {
+        work()
+        #if LOOM_PORTABLE
+        PresentedWindows.shared.settle()
+        #endif
+    }
+
     static func attend(_ work: () -> Void) {
         #if os(Windows)
         loom_host_hold_main_queue(true)
@@ -41,10 +48,10 @@ enum RunLoopAlarm {
             if let quit { PostQuitMessage(quit) }
             loom_host_hold_main_queue(false)
         }
-        work()
+        finish(work)
         quit = takeQuit() ?? quit
         #else
-        work()
+        finish(work)
         #endif
         source?.cancel()
         (source, due) = (nil, nil)

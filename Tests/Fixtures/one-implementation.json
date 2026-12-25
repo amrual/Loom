@@ -25,6 +25,7 @@
     "Mock.swift": "reads --mock",
     "Options.swift": "start options",
     "Prelude.swift": "reads --prelude, strings and contracts",
+    "PresentedWindows.swift": "opens the other windows of an app in windows of the system",
     "Program/Program.swift": "the command line program",
     "ReducedMotion.swift": "accessibility settings of the system",
     "RunLoopAlarm.swift": "main queue of the host",
