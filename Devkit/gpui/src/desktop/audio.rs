@@ -177,22 +177,26 @@ fn open(output: &Arc<Output>) -> Option<(cpal::Device, Stream)> {
 }
 
 #[cfg(target_os = "linux")]
+fn room(output: &Output) -> bool {
+    let mut queue = lock(&output.queue);
+    while !queue.failed && (queue.consumed.is_none() || queue.is_full()) {
+        let (next, wait) = output.changed.wait_timeout(queue, LOST).unwrap_or_else(PoisonError::into_inner);
+        queue = next;
+        queue.failed |= wait.timed_out() && queue.consumed.is_none_or(|at| at.elapsed() >= LOST);
+    }
+    !queue.failed
+}
+
+#[cfg(target_os = "linux")]
 pub(super) fn play_until_done(mut fill: impl FnMut(&mut [f32]) -> bool) -> bool {
     let output = Output::running();
     let Some((_, stream)) = open(&output) else { return false };
     let mut block = [0.; BLOCK * 2];
     let mut left = TAIL;
     while left > 0 {
-        let mut queue = lock(&output.queue);
-        while !queue.failed && (queue.consumed.is_none() || queue.is_full()) {
-            let (next, wait) = output.changed.wait_timeout(queue, LOST).unwrap_or_else(PoisonError::into_inner);
-            queue = next;
-            queue.failed |= wait.timed_out();
-        }
-        if queue.failed {
+        if !room(&output) {
             return false;
         }
-        drop(queue);
         block.fill(0.);
         left = if fill(&mut block) { TAIL } else { left.saturating_sub(BLOCK) };
         output.change(|queue| queue.samples.extend(block));
@@ -209,7 +213,7 @@ fn feed(output: &Output, stream: &impl StreamTrait, fill: Fill, moved: impl Fn()
             let patience = if queue.running { LOST } else { Duration::MAX };
             let (next, wait) = output.changed.wait_timeout(queue, patience).unwrap_or_else(PoisonError::into_inner);
             queue = next;
-            queue.failed |= wait.timed_out() && queue.consumed.is_some();
+            queue.failed |= wait.timed_out() && queue.consumed.is_some_and(|at| at.elapsed() >= LOST);
         }
         let (failed, running, full) = (queue.failed, queue.running, queue.is_full());
         drop(queue);
@@ -403,6 +407,42 @@ mod tests {
         });
         feed(&output, &Speaker, silence, || false);
         assert!(lock(&output.queue).failed);
+    }
+
+    fn asked_slowly(output: &Arc<Output>, times: u32) -> thread::JoinHandle<()> {
+        output.change(|queue| {
+            queue.samples.extend(vec![0.; QUEUED * 100]);
+            queue.consumed = Some(Instant::now());
+        });
+        let device = output.clone();
+        thread::spawn(move || {
+            for _ in 0..times {
+                thread::sleep(LOST - Duration::from_millis(500));
+                device.change_if_needed(|queue| queue.write(&mut [0f32; 8], 2, 1.));
+            }
+        })
+    }
+
+    #[test]
+    fn a_device_that_asks_while_the_queue_stays_full_is_kept() {
+        let output = Output::running();
+        let device = asked_slowly(&output, 2);
+        feed(&output, &Speaker, silence, || device.is_finished());
+        assert!(!lock(&output.queue).failed);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_short_sound_is_not_given_up_while_the_device_still_asks() {
+        let output = Output::running();
+        let device = asked_slowly(&output, 2);
+        let watched = output.clone();
+        let stop = thread::spawn(move || {
+            device.join().unwrap();
+            watched.change(|queue| queue.samples.clear());
+        });
+        assert!(room(&output));
+        stop.join().unwrap();
     }
 
     #[cfg(target_os = "windows")]

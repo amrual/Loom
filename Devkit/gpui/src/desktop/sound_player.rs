@@ -8,9 +8,11 @@ use std::{
         atomic::{AtomicU32, Ordering},
     },
     thread,
+    time::Duration,
 };
 
 const MAX_VOICES: usize = 32;
+const AGAIN: Duration = Duration::from_secs(1);
 const MAX_KEPT_BYTES: usize = SOUND_RATE as usize * 10 * size_of::<[f32; 2]>();
 const _: () = assert!(RATE == SOUND_RATE);
 
@@ -135,7 +137,7 @@ impl Mixer {
 
     fn finish(&mut self, played: bool) -> bool {
         if !played {
-            self.voices.retain(|voice| voice.samples.is_none());
+            self.voices.retain(|voice| voice.samples.is_none() || voice.repeats < 0);
         }
         self.playing = self.sounding();
         !self.playing
@@ -146,11 +148,17 @@ fn level(volume: f32) -> f32 {
     if volume.is_finite() { volume.clamp(0., 1.) } else { 0. }
 }
 
-fn run() {
+fn run(mixer: &Mutex<Mixer>, mut play: impl FnMut(&Mutex<Mixer>) -> bool) {
     loop {
-        let played = audio::play_until_done(|block| lock(&MIXER).mix(block));
-        if lock(&MIXER).finish(played) {
+        let played = play(mixer);
+        if lock(mixer).finish(played) {
             return;
+        }
+        if !played {
+            thread::sleep(AGAIN);
+            if lock(mixer).finish(true) {
+                return;
+            }
         }
     }
 }
@@ -172,7 +180,7 @@ pub fn loom_sound_start(id: u32, bytes: c_slice::Ref<'_, u8>, repeats: i32) {
     let started = thread::Builder::new().name("loom-sound".into()).spawn(move || {
         let samples = decoded(bytes, &KEPT);
         if lock(&MIXER).start(id, samples, repeats) {
-            run();
+            run(&MIXER, |mixer| audio::play_until_done(|block| lock(mixer).mix(block)));
         }
     });
     if started.is_err() {
@@ -336,6 +344,44 @@ mod tests {
             mixer.stop(1);
             assert!(!mixer.mix(&mut [0.; 3]));
         }
+    }
+
+    #[test]
+    fn a_sound_that_goes_on_until_stopped_is_heard_again_after_the_output_failed() {
+        let mut ringing = mixer(&[(1, 1., &[0.5; 2])]);
+        assert!(ringing.add(2, 1.));
+        ringing.start(2, Some(vec![0.25, 0.25].into()), -1);
+        let (ringing, mut attempts, mut heard) = (Mutex::new(ringing), 0, [0.; 4]);
+        run(&ringing, |mixer| {
+            attempts += 1;
+            if attempts < 3 {
+                return false;
+            }
+            lock(mixer).mix(&mut heard);
+            lock(mixer).stop(2);
+            true
+        });
+        assert_eq!((attempts, heard), (3, [0.25; 4]));
+        assert!(!lock(&ringing).playing);
+    }
+
+    #[test]
+    fn a_sound_stopped_while_the_output_is_away_is_not_tried_again() {
+        let mut ringing = mixer(&[]);
+        assert!(ringing.add(1, 1.));
+        ringing.start(1, Some(vec![0.5; 2].into()), -1);
+        let (ringing, mut attempts) = (Mutex::new(ringing), 0);
+        thread::scope(|scope| {
+            run(&ringing, |_| {
+                attempts += 1;
+                scope.spawn(|| {
+                    thread::sleep(AGAIN / 4);
+                    lock(&ringing).stop(1);
+                });
+                false
+            });
+        });
+        assert_eq!(attempts, 1);
     }
 
     #[test]
