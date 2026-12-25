@@ -9,7 +9,7 @@ final class FlightPicture {
     let id: UInt32
     private let session = loom_image_session()
 
-    private init(_ id: UInt32) { self.id = id }
+    init(_ id: UInt32) { self.id = id }
 
     #if LOOM_PORTABLE
     init?(_ image: LoomPixelImage) {

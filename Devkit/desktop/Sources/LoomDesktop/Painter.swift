@@ -60,7 +60,7 @@ final class Painter {
     private var active = false
     private var dustClock = PausableTime()
     private var turnedSparks = TurnedSparks()
-    private var concealed: [Concealed] = []
+    private var concealed: [Concealed] = [] { didSet { settle() } }
 
     private struct Concealed { weak var element: Element? }
 
@@ -103,7 +103,7 @@ final class Painter {
     var hovered: Element?
     var focusRing: (() -> (frame: CGRect, radius: CGFloat)?)?
     var overlays: ((Canvas) -> Double?)?
-    var flights: Flights?
+    var flights: Flights? { didSet { settle() } }
     var flightsPaint: ((Canvas) -> Void)?
     var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
@@ -114,7 +114,7 @@ final class Painter {
     }
     var presses = PressScales()
     var ripples = Ripples()
-    var shakes = Shakes()
+    var shakes = Shakes() { didSet { settle() } }
     var pulses = Pulses()
     let rowMoves = RowMoves()
     private weak var followed: LoomLayoutSession?
@@ -135,7 +135,7 @@ final class Painter {
     private var front: (root: Element, canvas: Canvas)?
     private var heldClips: [Held.Clip] = []
     var presentedElements: (() -> [Element])?
-    private var presented: Set<ObjectIdentifier> = []
+    private var presented: Set<ObjectIdentifier> = [] { didSet { settle() } }
     private var isPresenting = false
     private var awaitsRaised = false
     private var beganAhead = false
@@ -152,11 +152,14 @@ final class Painter {
     }
     private var hidesDividers = false
     private var isCalm = false
+    private var isSettled = true
     private var skipsContainers = false
     private var replays = false
     var reusesRows = true
     var reusesChildren = true
+    var restsDirectly = true
     private(set) var listed = 0
+    private(set) var rested = 0
     var rows: [ObjectIdentifier: RowRecording] = [:]
     var recording: RowRecording?
     var spoils = 0
@@ -231,8 +234,8 @@ final class Painter {
     private(set) var contentSteps = 0
     let glass = GlassRenderer()
     let glassLabels = GlassLabels()
-    var swells: [ObjectIdentifier: PressGlass] = [:]
-    var externalGlassPresses: [ObjectIdentifier: ExternalGlassPress] = [:]
+    var swells: [ObjectIdentifier: PressGlass] = [:] { didSet { settle() } }
+    var externalGlassPresses: [ObjectIdentifier: ExternalGlassPress] = [:] { didSet { settle() } }
     var externalGlassPressTime = 0.0
     var segmented: [ObjectIdentifier: SegmentedGlass] = [:]
     var lenses: [ObjectIdentifier: LensGlass] = [:]
@@ -846,7 +849,38 @@ final class Painter {
         record(row, setting, at: origin, on: canvas, visible) { drawAfresh(e, look, canvas, visible) }
     }
 
+    private func settle() {
+        isSettled = concealed.isEmpty && presented.isEmpty && flights == nil && shakes.isEmpty && swells.isEmpty && externalGlassPresses.isEmpty
+    }
+
+    private func isAtRest(_ e: Element, _ look: Look, _ canvas: Canvas) -> Bool {
+        isCalm && look.isPlain && !canvas.isShifted && look.children == nil && !isGuarded && !e.rightToLeft && canvas.t.isEven && animations.leaves(e)
+    }
+
+    private func drawAtRest(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
+        let frame = e.layerFrame, leaf = !e.hasChildren, place = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
+        let bounds = CGRect(origin: .zero, size: frame.size)
+        if look.isFrameOnly {
+            if leaf { return }
+        } else if (look.clips || leaf) && !place.area(bounds).touches(visible, within: 60) {
+            return cull()
+        }
+        var c = canvas
+        c.t = place
+        if look.isFrameOnly { return drawChildren(e, c, visible) }
+        paint(e, look, nil, c, bounds, look.radii(e, frame.size), resting: c.place, visible)
+    }
+
     private func drawAfresh(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
+        let isUndisturbed = restsDirectly && isSettled && rowMoves.isEmpty && !holdsContent && (!holdsRaised || raised || !e.style.aboveNatives)
+        if isUndisturbed, isAtRest(e, look, canvas) {
+            rested &+= 1
+            return drawAtRest(e, look, canvas, visible)
+        }
+        drawMoving(e, look, canvas, visible, raised: raised, mayRest: !isUndisturbed)
+    }
+
+    private func drawMoving(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool, mayRest: Bool) {
         if look.holdsBody, isUnseen(e) { return }
         if !raised, !isPresenting, !presented.isEmpty, isPresented(e) { return }
         if holdsRaised, !raised, e.style.aboveNatives, !drawsGone {
@@ -867,14 +901,7 @@ final class Painter {
         if !concealed.isEmpty, concealed.contains(where: { $0.element === e }) { return }
         if !rowMoves.isEmpty, carried(e, canvas, { drawAfresh(e, look, $0, visible, raised: raised) }) { return }
         var canvas = look.isFractional && !canvas.isShifted ? shaken(e, canvas).anchored(above: e) : shaken(e, canvas), c = canvas
-        if isCalm, look.isPlain, !canvas.isShifted, look.children == nil, !isGuarded, swells.isEmpty, externalGlassPresses.isEmpty, !e.rightToLeft, canvas.t.isEven, animations.leaves(e) {
-            let frame = e.layerFrame, leaf = !e.hasChildren
-            c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
-            if look.isFrameOnly { return leaf ? () : drawChildren(e, c, visible) }
-            let bounds = CGRect(origin: .zero, size: frame.size)
-            if (look.clips || leaf) && !c.t.area(bounds).touches(visible, within: 60) { return cull() }
-            return paint(e, look, nil, c, bounds, look.radii(e, frame.size), resting: c.place, visible)
-        }
+        if mayRest, swells.isEmpty, externalGlassPresses.isEmpty, isAtRest(e, look, canvas) { return drawAtRest(e, look, canvas, visible) }
         if !raised, let tabs, tabs.pickup === e { return }
         arrive(e, in: canvas.place)
         let moving = transitions.pose(e)
@@ -1171,20 +1198,23 @@ final class Painter {
         var finishSurface: (() -> Void)?
         var blurred = false
         var plainBorder: (width: Double, ink: Ink)?
-        var surface = c
-        surface.blend = c.mixing !== e ? look.blend : nil
+        func surface() -> Canvas {
+            var surface = c
+            surface.blend = c.mixing !== e ? look.blend : nil
+            return surface
+        }
         switch look.surface {
-        case _ where shown != nil || look.hasStateColor && (pressLook === e || hoverColored === e): finishSurface = box(e, look, surface, bounds, radii, shown, resting: resting, in: visible, blurred: &blurred)
+        case _ where shown != nil || look.hasStateColor && (pressLook === e || hoverColored === e): finishSurface = box(e, look, surface(), bounds, radii, shown, resting: resting, in: visible, blurred: &blurred)
         case .none: break
         case let .plain(ink, border, line):
-            surface.fill(bounds, radii, ink)
+            surface().fill(bounds, radii, ink)
             if border > 0 { plainBorder = (border, line) }
-        case let .custom(box?): finishSurface = box.paint(surface, bounds, radii, palette)
-        case .custom: finishSurface = box(e, look, surface, bounds, radii, resting: resting, in: visible, blurred: &blurred)
+        case let .custom(box?): finishSurface = box.paint(surface(), bounds, radii, palette)
+        case .custom: finishSurface = box(e, look, surface(), bounds, radii, resting: resting, in: visible, blurred: &blurred)
         }
         if look.draws {
-            let area = shown != nil ? contentBounds(e, bounds) : e.kind == .text ? CGRect(origin: .zero, size: e.layerFrame.size) : bounds
-            inside(c, visible, bounds, clip: Self.contentClip(e, look, radii)) { content(e, look, $0, area, look.padding, radii, $1, shown, blurred: blurred) }
+            let area = shown != nil ? contentBounds(e, bounds) : e.kind == .text ? CGRect(origin: .zero, size: e.layerFrame.size) : bounds, isBlurred = blurred
+            inside(c, visible, bounds, clip: Self.contentClip(e, look, radii)) { content(e, look, $0, area, look.padding, radii, $1, shown, blurred: isBlurred) }
         }
         if look.hasParticleOverlay {
             if look.bounded {
