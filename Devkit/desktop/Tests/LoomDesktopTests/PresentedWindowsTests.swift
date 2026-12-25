@@ -164,8 +164,7 @@ final class PresentedWindowsTests: XCTestCase {
         let window = try window()
         window.makeKeyAndOrderFront(nil)
         let host = try XCTUnwrap(presenter.host(of: window))
-        host.ended()
-        host.wasClosed?()
+        closeBySystem(host)
         host.wasClosed?()
         XCTAssertEqual(window.seen, ["shown", "closing", "hidden"])
         XCTAssertFalse(window.isVisible)
@@ -360,7 +359,14 @@ final class PresentedWindowsTests: XCTestCase {
         return popUp
     }
 
+    private func hideMainWithoutAskingTheHost() {
+        Desktop.windows[0] = nil
+        main.orderOut(nil)
+        Desktop.windows[0] = Desktop.main
+    }
+
     private func closeBySystem(_ host: HostWindow) {
+        if host !== Desktop.main { loom_host_close_window(host.id) }
         host.ended()
         host.wasClosed?()
     }
@@ -392,7 +398,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testAPopUpLeavesWithTheMainWindowThatCameBack() throws {
         let popUp = try popUp()
-        main.orderOut(nil)
+        hideMainWithoutAskingTheHost()
         main.makeKeyAndOrderFront(nil)
         presenter.settle()
         closeBySystem(Desktop.main)
@@ -421,7 +427,7 @@ final class PresentedWindowsTests: XCTestCase {
     }
 
     func testAPopUpDoesNotOpenAloneInTheTurnTheLastWindowLeaves() throws {
-        main.orderOut(nil)
+        hideMainWithoutAskingTheHost()
         let popUp = try popUp()
         XCTAssertNil(presenter.host(of: popUp))
         XCTAssertFalse(popUp.isVisible)
