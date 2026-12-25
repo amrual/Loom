@@ -84,7 +84,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var pointer: CGPoint?
     private let hoverHandler = LoomHoverHandler(keepsElement: true)
     private var cursorChecks = CursorChecks()
-    private var shownCursor: UInt32?
+    private(set) var shownCursor: UInt32?
+    private var heldCursor: UInt32?
     private var drawnPointer: PointerLook?
     private var drawnDue: Double?
     var awaitsFrame = false
@@ -1029,7 +1030,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func cursor(at p: CGPoint) -> UInt32 {
-        if painter.menu != nil || painter.bar.shown != nil || top.painter.hostMenu != nil { return 0 }
+        if painter.menu != nil || top.painter.hostMenu != nil { return 0 }
+        if let heldCursor, painter.textDrag?.isActive != true { return heldCursor }
+        if painter.bar.shown != nil { return 0 }
         if let drag = painter.textDrag, drag.isActive { return drag.cursor }
         var firstText: (Element, CGPoint)?
         var firstTextOrInteractive: (Element, CGPoint)?
@@ -1254,6 +1257,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         releaseEdge(movedTo: p)
         if !held {
+            heldCursor = nil
             cancelReorder()
             cancelTextDrag()
             releaseBar()
@@ -1635,7 +1639,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     var heldElement: Element? { gesture?.element ?? (pointerPress?.isHeld == true ? nil : painter.pressed) }
 
+    func releaseCursor() { heldCursor = nil }
+
     func settlePress(endsScrub: Bool = true) {
+        releaseCursor()
         #if !os(Android)
         scenes?.cancelPress()
         #endif
@@ -1699,6 +1706,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if button != 0, painter.reorder?.drag.phase == .dragging || painter.bar.isPressed || painter.tabs?.isHeld == true { return }
         finishReorder()
         cancelGlass()
+        if button == 0 {
+            heldCursor = nil
+            heldCursor = cursor(at: p)
+        }
         pressedAt = p
         menuPoint = p
         if button == 0, pressBar(at: p, jumps: modifiers & 4 != 0) { return }
@@ -1911,7 +1922,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func up(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
         let actionOnPress = pressedTextAction
-        if button == 0 { pressedTextAction = nil }
+        if button == 0 { (pressedTextAction, heldCursor) = (nil, nil) }
         let linkOnPress = pressedLink, ended = pointerPress, dragged = ended?.isDrag == true
         if button == 0, ended?.isHeld == true { painter.pressed = nil }
         if button == 0 { (pressedLink, pointerPress) = (nil, nil) }
