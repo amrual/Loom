@@ -14,7 +14,7 @@ Without arguments it opens a list of screens. Escape returns to the list unless 
 
 On Windows messages go to the terminal it is started from. A start from Explorer opens no console on Windows 11 24H2 or later, older versions still show an empty one.
 
-Video and HEIC or AVIF photos need `ffmpeg` beside the program or on PATH, with libvpx for WebM and the decoders named in [loom_media](../media/README.md) for HEVC and AV1. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
+Video and HEIC or AVIF photos need `ffmpeg` beside the program or on PATH, with libvpx for WebM and the decoders named in [loom_media](../media/README.md) for HEVC and AV1. The Windows package has it when `FFMPEG_BIN` was set for [the build](#build). Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
 
 On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device: the built-in sounds and the document's own. On Windows they move along when another device becomes the default. A device that stops is opened again, and the sounds go on where they were. A sound on a body of a `Physics` container or on a node of the first `Scene3D` is heard from its place, in 3D by the camera, and a paused world or scene pauses the sound. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` and `--bench` make no sound. On macOS LoomDesktop has no sound yet.
 
@@ -373,7 +373,7 @@ Inside a view that is drawn into a picture first (a blur, a layer effect, a flig
 ./package.sh
 ```
 
-The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux. It needs Rust, Swift 6.2, Python 3 and, on macOS, Xcode's Metal toolchain. `LOOM_HOST_CAPTURE=0` leaves out `--shot`. In a build with `--shot`, the environment variable `LOOM_HOST_EFFECTS=0` turns the effects of the renderer off when a program runs, so the software path can be tested on every system: `LOOM_HOST_EFFECTS=0 swift test`.
+The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux. On Windows `package.sh` copies `ffmpeg.exe` and its DLLs into the package only if `FFMPEG_BIN` names the `bin` folder of a shared FFmpeg build that has `LICENSE` in the folder above. The build needs Rust, Swift 6.2, Python 3 and, on macOS, Xcode's Metal toolchain. `LOOM_HOST_CAPTURE=0` leaves out `--shot`. In a build with `--shot`, the environment variable `LOOM_HOST_EFFECTS=0` turns the effects of the renderer off when a program runs, so the software path can be tested on every system: `LOOM_HOST_EFFECTS=0 swift test`.
 
 On macOS LoomDesktop draws with the LoomUI of Linux and Windows. `package.sh` chooses it. Set `LOOM_PORTABLE=1` for `swift build`, `swift run` and `swift test` in this folder and use a scratch folder of its own for them, because the package at the root builds LoomUI for Core Animation without it.
 
