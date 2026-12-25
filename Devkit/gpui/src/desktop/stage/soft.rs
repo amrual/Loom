@@ -398,6 +398,13 @@ impl Ink {
         Some(Paint { shader, anti_alias: true, ..Paint::default() })
     }
 
+    fn is_level(&self) -> bool {
+        match self {
+            Ink::Solid(_) => true,
+            Ink::Gradient(angle, _) => angle.to_radians().cos().abs() < 1e-7,
+        }
+    }
+
     fn sign(&self, key: &mut Vec<u32>) {
         match self {
             Ink::Solid(color) => key.extend([0, u32::from(Rgba::from(*color))]),
@@ -677,15 +684,65 @@ impl Group {
         self.draw_within(&[], size, resolution, drawn, sources, glyphs, detailed)
     }
 
+    fn view(&self, size: [u32; 2], resolution: f32) -> Transform {
+        let [left, top, right, bottom] = edges(&self.bounds);
+        let [sx, sy] = if self.fit_pixels { [size[0] as f32 / (right - left), size[1] as f32 / (bottom - top)] } else { [resolution; 2] };
+        let [x, y] = self.start.unwrap_or_default();
+        Transform::from_row(sx, 0., 0., sy, -left * sx - x as f32, -top * sy - y as f32)
+    }
+
+    fn level_rows(&self, size: [u32; 2], resolution: f32) -> Option<[u32; 2]> {
+        let (view, height) = (self.view(size, resolution), size[1] as f32);
+        let is_sharp = self.is_sharp && resolution > 0.;
+        let mut rows = None;
+        for (clip, part) in &self.parts {
+            let Part::Quad(bounds, radii, ink, border, _) = part else { return None };
+            let bounds = if is_sharp { as_painted(*bounds, resolution) } else { *bounds };
+            let clip = if is_sharp { layer::whole_pixels(*clip, resolution) } else { *clip };
+            if *border != 0. || *radii != Corners::default() || !ink.is_level() {
+                return None;
+            }
+            for seen in [bounds, bounds.intersect(&clip).intersect(&self.bounds)] {
+                let [_, top, _, bottom] = edges(&seen).map(|edge| (edge * view.sy + view.ty).clamp(0., height));
+                if [top, bottom].iter().any(|edge| (edge - edge.round()).abs() > 1e-3) {
+                    return None;
+                }
+                let own = [top, bottom].map(|edge| edge.round() as u32);
+                if own[0] >= own[1] || rows.replace(own).is_some_and(|rows| rows != own) {
+                    return None;
+                }
+            }
+        }
+        rows
+    }
+
     fn draw_within(&self, cells: &[[i32; 4]], size: [u32; 2], resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
+        if cells.is_empty() && let Some([first, end]) = self.level_rows(size, resolution).filter(|[first, end]| end - first > 2) {
+            let view = self.view(size, resolution);
+            let row = |y: u32| [y, y + 1].map(|edge| (edge as f32 - view.ty) / view.sy);
+            let mut map = self.draw_band(Some(row(first)), cells, size, resolution, drawn, sources, glyphs, detailed)?;
+            let last = self.draw_band(Some(row(end - 1)), cells, size, resolution, drawn, sources, glyphs, detailed)?;
+            let width = map.width() as usize * 4;
+            let [from, to] = [first, end - 1].map(|y| y as usize * width);
+            if map.data()[from..from + width] == last.data()[to..to + width] {
+                for y in first + 1..end {
+                    map.data_mut().copy_within(from..from + width, y as usize * width);
+                }
+                return Some(map);
+            }
+        }
+        self.draw_band(None, cells, size, resolution, drawn, sources, glyphs, detailed)
+    }
+
+    fn draw_band(&self, band: Option<[f32; 2]>, cells: &[[i32; 4]], size: [u32; 2], resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
         if self.mixed_area(resolution) > MIXED_AREA {
             return None;
         }
-        let [left, top, right, bottom] = edges(&self.bounds);
+        let [left, top, ..] = edges(&self.bounds);
         let mut map = Pixmap::new(size[0], size[1])?;
-        let [sx, sy] = if self.fit_pixels { [size[0] as f32 / (right - left), size[1] as f32 / (bottom - top)] } else { [resolution; 2] };
+        let view = self.view(size, resolution);
+        let [sx, sy] = [view.sx, view.sy];
         let [x, y] = self.start.unwrap_or_default();
-        let view = Transform::from_row(sx, 0., 0., sy, -left * sx - x as f32, -top * sy - y as f32);
         let near = self.start.map(|_| rect(left + (x - 1) as f32 / sx, top + (y - 1) as f32 / sy, (size[0] + 2) as f32 / sx, (size[1] + 2) as f32 / sy));
         let areas: Vec<_> = cells.iter().map(|[l, t, r, b]| rect(left + (l - EDGE_CELLS) as f32 / sx, top + (t - EDGE_CELLS) as f32 / sy, (r - l + 2 * EDGE_CELLS) as f32 / sx, (b - t + 2 * EDGE_CELLS) as f32 / sy)).collect();
         let is_far = |area: &Bounds<Pixels>| near.is_some_and(|near| !near.intersects(area)) || !cells.is_empty() && !areas.iter().any(|near| near.intersects(area));
@@ -732,6 +789,7 @@ impl Group {
                     let bounds = &place(bounds);
                     let border = &if is_sharp && *border > 0. { ((border * resolution - 0.5).ceil().max(1.)) / resolution } else { *border };
                     let (area, radii) = (edges(bounds), sides(radii));
+                    let area = band.map_or(area, |[up, down]| [area[0], area[1].max(up), area[2], area[3].min(down)]);
                     if *border == 0. && radii == [0.; 4] && mask.is_none() && !self.fit_pixels
                         && let Ink::Solid(fill) = ink && fill.a >= 1.
                         && fill_opaque_rect(&mut map, area, *fill, view, cells)
@@ -4307,5 +4365,64 @@ mod mixing {
         }));
         let max_diff = a.data().iter().zip(b.data()).map(|(x, y)| x.abs_diff(*y)).max().unwrap();
         assert!(max_diff <= 1, "max_diff={max_diff}");
+    }
+}
+
+#[cfg(test)]
+mod level {
+    use super::*;
+
+    type Quad = (Bounds<Pixels>, Bounds<Pixels>, Corners<Pixels>, Ink, f32);
+
+    fn group(bounds: Bounds<Pixels>, quads: &[&Quad]) -> Group {
+        let mut group = Group { fit_pixels: false, is_sharp: true, lacks_steps: false, is_partial: false, start: None, parts: Vec::new(), areas: Vec::new(), bounds: Bounds::default() };
+        for (clip, quad, radii, ink, border) in quads.iter().copied() {
+            group.add(*clip, *quad, Part::Quad(*quad, *radii, ink.clone(), *border, rgba(0xff0000ff).into()));
+        }
+        group.bounds = bounds;
+        group
+    }
+
+    fn shine(angle: f32) -> Ink {
+        let color: Hsla = rgba(0x748391ff).into();
+        Ink::Gradient(angle, vec![(0., color.opacity(0.)), (0.5, color.opacity(0.35)), (1., color.opacity(0.))])
+    }
+
+    fn drawn_both_ways(group: &Group, scale: f32) -> (Option<[u32; 2]>, bool) {
+        let size = group.size(scale);
+        let draw = |cells: &[[i32; 4]]| group.draw_within(cells, size, scale, &[], &mut Sources::default(), &mut Glyphs::default(), true).unwrap();
+        (group.level_rows(size, scale), draw(&[]).data() == draw(&[[0, 0, size[0] as i32, size[1] as i32]]).data())
+    }
+
+    #[test]
+    fn a_group_that_is_the_same_in_every_row_is_drawn_from_one_row() {
+        let square = rect(20., 90., 190., 190.);
+        let around = rect(19., 89., 192., 192.);
+        let none = Corners::default();
+        let base = (square, square, none, Ink::Solid(rgba(0x74839133).into()), 0.);
+        let lit = (rect(61., 90., 120., 190.), square, none, shine(90.), 0.);
+        for scale in [1., 1.25, 1.5, 2.] {
+            let (rows, same) = drawn_both_ways(&group(around, &[&base, &lit]), scale);
+            assert_eq!(rows.is_some(), scale == 1. || scale == 2.);
+            assert!(same, "at scale {scale}");
+        }
+        let rounded = (square, square, Corners::all(px(8.)), Ink::Solid(rgba(0xff0000ff).into()), 0.);
+        let bordered = (square, square, none, Ink::Solid(rgba(0xff0000ff).into()), 1.);
+        let slanted = (square, square, none, shine(89.99), 0.);
+        let cut = (rect(20., 90., 190., 100.), square, none, Ink::Solid(rgba(0xff0000ff).into()), 0.);
+        for other in [rounded, bordered, slanted, cut] {
+            let (rows, same) = drawn_both_ways(&group(around, &[&base, &other]), 1.);
+            assert_eq!(rows, None);
+            assert!(same);
+        }
+        let past_the_bounds = (around, around, none, shine(90.), 0.);
+        let (rows, same) = drawn_both_ways(&group(rect(19., 89., 192., 190.), &[&past_the_bounds]), 1.);
+        assert_eq!(rows, Some([0, 190]));
+        assert!(same);
+        let mut offset = group(rect(19., 89., 192., 190.), &[&past_the_bounds]);
+        offset.start = Some([2, 2]);
+        let (rows, same) = drawn_both_ways(&offset, 1.);
+        assert_eq!(rows, None);
+        assert!(same);
     }
 }
