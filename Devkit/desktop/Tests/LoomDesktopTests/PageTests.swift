@@ -245,7 +245,7 @@ final class PageTests: DocumentsCase {
         state runs = 0
         on done() { runs = runs + 1 }
         on set(value) { save = value }
-        VStack { TextField("Name", text: $name).id("field").frame(width: 200, height: 30) }
+        VStack { TextField("Name", text: $name).id("field").onTap { runs = runs + 10 }.frame(width: 200, height: 30) }
         """)
         func set(_ state: [String: Value]) {
             page.screen.send("set", [.record(LoomRecord(pairs: state.map { ($0.key, $0.value) }))])
@@ -269,11 +269,11 @@ final class PageTests: DocumentsCase {
         set(["hidden": .bool(true)])
         XCTAssertTrue(page.actions.isEmpty)
         try press("enter")
-        XCTAssertEqual(value("runs"), .int(3))
+        XCTAssertEqual(value("runs"), .int(13))
         set([:])
         XCTAssertEqual(page.actions.map { [$0["title"], $0["enabled"]] }, [[.string("Done"), .bool(true)]])
         try press("enter")
-        XCTAssertEqual(value("runs"), .int(4))
+        XCTAssertEqual(value("runs"), .int(14))
     }
 
     func testDoneEnabledIsASlot() throws {
