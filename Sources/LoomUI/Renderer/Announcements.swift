@@ -20,8 +20,6 @@ public struct Announcements {
         lines = lines.suffix(Self.limit - 1) + [Line(part: .max - last, text: text)]
     }
 
-    mutating func clear() { lines = [] }
-
     mutating func nodes(at time: Double, on screen: Screen) -> (nodes: [Access.Node], next: Double?) {
         lines.removeAll { $0.ends.map { time >= $0 } ?? false }
         for i in lines.indices { lines[i].ends = min(lines[i].ends ?? .infinity, time + BusySpeech.staysDone) }

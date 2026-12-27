@@ -1099,6 +1099,7 @@ public final class DesktopStage: LoomWindowSystem {
     private var isStepTaken = false
     private var offered: [Offered] = []
     private var isActive = false
+    weak var toldDialog: LoomDocumentModal?
     private var wasOccluded = false
     private var cancelRest: () -> Void = {}
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
@@ -1458,7 +1459,17 @@ public final class DesktopStage: LoomWindowSystem {
             screen.updates["views"] = next
         }
         resumeHandOver()
+        tellDialog()
         if window.isOccluded != true, LoomHostMotion.isRunning(in: window) { loom_host_redraw() }
+    }
+
+    func tellDialog() {
+        guard let dialog = LoomDocumentModal.presented.last, dialog !== toldDialog, let roots = LoomDocumentModal.accessibilityChildren(of: window.root) else { return }
+        let texts = order.filter { view in roots.contains { view.isDescendant(of: $0) } }.flatMap { ($0.surface as? Screen)?.accessNodes() ?? [] }.filter { [.text, .search, .field].contains($0.role) && !$0.label.isEmpty }
+        guard !texts.isEmpty else { return }
+        toldDialog = dialog
+        RenderWindows.current.announcements.add(texts.prefix(3).map(\.label).joined(separator: ". "))
+        RenderWindows.current.redraw()
     }
 
     private func place(_ next: [(pane: PlacedPane, frame: CGRect, clip: CGRect)], scale: CGFloat) {

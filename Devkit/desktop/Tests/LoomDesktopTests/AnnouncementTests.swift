@@ -34,15 +34,13 @@ final class AnnouncementTests: ScreenTestCase {
         var announcements = Announcements()
         for i in 0..<20 { announcements.add("\(i)") }
         XCTAssertEqual(announcements.nodes(at: 0, on: screen).nodes.map(\.label), (12..<20).map { "\($0)" })
-        announcements.clear()
-        XCTAssertEqual(announcements.nodes(at: 0, on: screen).nodes.count, 0)
     }
 
     func testAnAnnouncementGoesToTheActiveWindow() throws {
         let windows = Desktop.windows, known = Screen.isWindowActive
         defer {
             (Desktop.windows, Screen.isWindowActive) = (windows, known)
-            Desktop.main.announcements.clear()
+            Desktop.main.announcements = Announcements()
         }
         let screen = try screen(), other = HostWindow(id: 77)
         Desktop.windows[77] = other

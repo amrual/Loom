@@ -825,6 +825,14 @@ final class DesktopStageTests: LayerWindowTestCase {
     }.frame(width: bw, height: bh)
     """
 
+    func testAPresentedWindowTellsItsTextsOnceAndAFrameWithoutATreeUpdateKeepsThem() throws {
+        let (modal, host) = (LoomDocumentModal(content: Card(LoomView(document: try LoomCompiler.compile("VStack { Text(\"Delete Message?\") Text(\"It can't be undone.\") SearchField(\"Find\") }"), context: try startList().document.context, trust: .app), try LoomCompiler.compile(Self.chrome)), window: window), TestRenderWindow())
+        modal.show(); settle(); stage.toldDialog = nil
+        host.perform { for _ in 0..<2 { stage.tellDialog() }; XCTAssertNil(stage.screen.describe(at: 0)) }
+        XCTAssertEqual(host.announcements.nodes(at: 0, on: stage.screen).nodes.map(\.label), ["Delete Message?. It can't be undone.. Find"])
+        XCTAssertEqual(host.redraws, 1)
+    }
+
     func testAModalCoversThePageTakesClicksAndClosesWithEscape() throws {
         let root = try startList()
         var picked = 0
