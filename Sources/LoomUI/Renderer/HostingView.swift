@@ -13,7 +13,7 @@ extension Screen {
     func hostRaises(_ e: Element) -> Bool { hostingView?.raises(e) != false }
     func hostTakesRaised(_ p: CGPoint, over scroll: ObjectIdentifier) -> Bool { hostingView?.takesRaisedPress(at: p, over: scroll) == true }
     var hostLeavesOut: (Element) -> Bool { hostingView?.leavesOutAccessibilityRow() ?? { _ in false } }
-    func hostFocuses(_ e: Element) { hostingView?.focusHostedControl(e) }
+    func hostFocuses(_ e: Element) { _ = hostingView.map { $0.focusHostedControl(e) || $0.window?.makeFirstResponder($0) == true } }
     func hostShows(_ e: Element) -> Bool { hostingView?.prepareAccessibilityRowAction(e) != false }
     func hostKeepsFocus(at p: CGPoint) -> Bool { hostingView?.preservesPointerFocus?(p) == true }
     var hostTakesFocus: Bool { hostingView?.acceptsFocus != false }

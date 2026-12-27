@@ -108,9 +108,12 @@ final class NativeControlStageTests: OpenStageTestCase {
 
     func testFocusGoesToTheControlAndNotToAHiddenField() throws {
         let input = Input()
-        let (view, screen) = try show(source, context(hosted: input))
+        let (view, screen) = try show(source.replacingOccurrences(of: "\n}", with: "\nButton(\"Attach\") { }.id(\"attach\")\n}"), context(hosted: input))
         XCTAssertTrue(screen.focus(on: "city"))
         XCTAssertEqual(view.focusedFieldId, "city")
+        XCTAssertTrue(screen.focus(on: "name"))
+        screen.focus(on: try XCTUnwrap(view.element(id: "attach")))
+        XCTAssertTrue(view.window?.focusTarget === view)
         XCTAssertTrue(screen.focus(on: "name"))
         XCTAssertTrue(view.window?.focusTarget === input.field)
         XCTAssertNil(screen.painter.field)

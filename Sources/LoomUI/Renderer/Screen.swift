@@ -3236,11 +3236,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return focus(e, selectAll: selectAll)
     }
 
-    func blurAll() {
-        var top = self
-        while let next = top.parent { top = next }
-        top.blur()
-    }
+    func blurAll() { top.blur() }
 
     func focus(_ e: Element, selectAll: Bool) -> Bool {
         if painter.field?.element !== e {
@@ -3970,6 +3966,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             focus(next)
         } else {
             focus(nil)
+            hostFocuses(next)
             focused = next
             loom_host_redraw()
         }
