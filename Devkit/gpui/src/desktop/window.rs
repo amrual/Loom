@@ -760,10 +760,15 @@ fn letter_shortcut(modifiers: Modifiers) -> bool {
     secondary(modifiers) && (cfg!(target_os = "macos") || !modifiers.alt)
 }
 
+fn alt_shortcut(key: &str, modifiers: Modifiers) -> bool {
+    cfg!(not(target_os = "macos")) && modifiers.alt && !modifiers.control && !modifiers.platform && matches!(key.as_bytes(), [b'a'..=b'z' | b'0'..=b'9'])
+}
+
 fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
     let at = NAMED.iter().position(|n| *n == key)?;
     let sent = match at {
         0 | 2..13 => true,
+        _ if alt_shortcut(key, modifiers) => true,
         1 => !alt_gr(modifiers),
         13..17 => letter_shortcut(modifiers),
         17 => !modifiers.alt && !field::active(),
@@ -2109,6 +2114,12 @@ mod tests {
     #[test]
     fn control_bracket_and_alt_left_reach_the_screen() {
         assert_eq!(received(&["ctrl-[", "alt-left"]), [vec![Received::Key("[", 18)], vec![Received::Key("left", 4)]]);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn alt_with_a_letter_or_a_digit_reaches_the_screen() {
+        assert_eq!(received(&["alt-u", "alt-shift-a", "alt-1"]), [vec![Received::Key("u", 4)], vec![Received::Key("a", 5)], vec![Received::Key("1", 4)]]);
     }
 
     fn received(strokes: &[&'static str]) -> Vec<Vec<Received>> {
