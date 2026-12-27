@@ -97,7 +97,7 @@ final class DocumentPage: OpenedDocument {
     }
 
     override func takesReturn() -> Bool {
-        guard let done = bar.done(of: screen) else { return super.takesReturn() }
+        guard let done = bar.done(of: screen), !done.button.hidden else { return super.takesReturn() }
         if done.runs { screen.send(done.event) }
         return true
     }
