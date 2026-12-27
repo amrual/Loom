@@ -3720,9 +3720,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(stage.takesText(0, session: 0, text: "g"))
         XCTAssertTrue(stage.takesText(9, session: 0, text: "G"))
         XCTAssertFalse(stage.takesText(0, session: 0, text: "h"))
-        for text in ["@", "🙂"] { XCTAssertTrue(stage.takesText(0, session: 0, text: text)) }
+        for text in ["@", "🙂", "+", "_"] { XCTAssertTrue(stage.takesText(0, session: 0, text: text)) }
         XCTAssertFalse(stage.takesText(1, session: 0, text: "g"))
-        XCTAssertEqual(heard, ["5 g false false", "5 G true true", "4 h false false"] + ["@", "🙂"].map { "\(LoomKeyNames.otherLetter) \($0) false false" })
+        XCTAssertEqual(heard, ["5 g false false", "5 G true true", "4 h false false"] + ["@", "🙂"].map { "\(LoomKeyNames.otherLetter) \($0) false false" } + ["24 + false false", "27 _ false false"])
         monitor.cancel()
     }
 
