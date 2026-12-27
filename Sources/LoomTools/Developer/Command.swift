@@ -114,6 +114,7 @@ public struct LoomDeveloperCommand {
         switch command {
         case "test":
             try require(1...1)
+            for name in ["LOOM_LOCALE", "LOOM_CLOCK_LOCALE"] { setenv(name, "en_US", 0) }
             let report = try tools.test(screen(positionals[0]), filter: values["--filter"], scenario: scenario)
             return result(report.summary, try object(report), ok: report.failed == 0)
         case "shot":

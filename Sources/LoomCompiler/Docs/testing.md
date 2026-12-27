@@ -53,6 +53,8 @@ test "send disables when empty" {
 }
 ```
 
+`loom test` writes numbers and clocks as `en_US` does, whatever the region of the Mac. A document that needs another locale passes it to the `format` function it calls; `LOOM_LOCALE` and `LOOM_CLOCK_LOCALE` choose another one for a whole run.
+
 ## Commands
 
 | Command | What it does |

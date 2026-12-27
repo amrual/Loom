@@ -6,17 +6,12 @@ import LoomUI
 import XCTest
 
 final class DeveloperCommandDiagnosticsTests: XCTestCase {
-    private func workspace() throws -> URL {
-        let url = try temporaryFolder()
-        return url
-    }
-
     private func write(_ name: String, _ source: String, to folder: URL) throws {
         try source.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
     }
 
     private func brokenScreen() throws -> URL {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try write("a.screen.loom", "state status = 1\n\nVStack {\n    Progress(Double(status) / 3.0)\n}\n", to: folder)
         try write("a.screen.mock.json", "{\"scenarios\": {\"dark\": {\"theme\": \"dark\"}}}\n", to: folder)
         try write("a.screen.test.loom", "test \"t\" { expect(true) }\n", to: folder)
@@ -24,7 +19,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testNonNumericOptionValuesAreRejected() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try write("a.loom", "Text(\"Ready\")", to: folder)
         let cli = LoomDeveloperCommand(currentDirectory: folder)
         for args in [["validate", "a.loom", "--width", "wide"], ["validate", "a.loom", "--inset", "8pt"],
@@ -37,7 +32,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testCheckRejectsRepositoryWithoutScreens() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         let cli = LoomDeveloperCommand(currentDirectory: folder)
         let args = ["check", "--repo", "."]
         let empty = cli.run(args)
@@ -71,8 +66,8 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testCheckReportsUnknownCommandsAndMisplacedFixtureSelection() throws {
-        let folder = try workspace()
-        try write("screen.loom", "Text(\"Ready\")", to: folder)
+        let folder = try temporaryFolder()
+        try write("screen.loom", "import format\nText(format.number(1234567)).id(\"n\")\nText(format.time(0)).id(\"t\")", to: folder)
         try write("screen.test.loom", """
         test "typo" {
             exepct(true)
@@ -94,7 +89,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         XCTAssertEqual(issues.last?["message"] as? String, "fixture must be the first step of a test")
 
         try write("screen.test.loom", """
-        test "alias" { fixture("default"); expect(true) }
+        test "alias" { fixture("default"); expect(element("n").text == "1,234,567"); expect(element("t").text.contains("M")) }
         test "canonical" { scenario("default"); expect(true) }
         """, to: folder)
         XCTAssertTrue(cli.run(["check", "screen.loom"]).ok)
@@ -102,7 +97,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testCheckReportsOnlyLiteralLocalizationReferencesInSourceOrder() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try write("values.plist", "<plist version=\"1.0\"><dict><key>Known</key><string>Known value</string></dict></plist>", to: folder)
         try write("localized.loom", #"""
         state suffix = "Value"
@@ -143,7 +138,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testGraphRejectsMalformedPaginationInsteadOfUsingDefaults() throws {
-        let cli = LoomDeveloperCommand(currentDirectory: try workspace())
+        let cli = LoomDeveloperCommand(currentDirectory: try temporaryFolder())
         let args = ["graph", "component", "--repo", "."]
         XCTAssertTrue(cli.run(args).ok)
         XCTAssertTrue(cli.run(args + ["--offset", "0", "--limit", "1"]).ok)
@@ -157,7 +152,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testDeveloperCommandsAcceptSeveralExplicitLibraryManifests() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try write("host.json", """
         {"name": "host", "summary": "Host actions", "functions": [
           {"name": "host.send", "parameters": [], "optional": 0, "kind": "action", "access": "public", "summary": "Send"}
@@ -194,7 +189,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testDocsPreludeWithoutAHostProfileExplainsAndSucceeds() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         let result = LoomDeveloperCommand(currentDirectory: folder).run(["docs", "prelude", "--json"])
         XCTAssertTrue(result.ok)
         XCTAssertEqual(result.payload["text"] as? String, LoomAgentTools.noPreludeText)
@@ -202,7 +197,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testRecordRejectsInvalidAnonymizationBeforeReturningData() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try write("sample.loom", "Text(\"Sample\")", to: folder)
         let cli = LoomDeveloperCommand(currentDirectory: folder)
         let args = ["record", "sample.loom", "--anonymize"]
@@ -218,7 +213,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testRecordReplaysTheScenarioStrings() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try write("sample.loom", "Text(l10n(\"demo.title\")).id(\"title\")", to: folder)
         try write("sample.mock.json", "{\"strings\": {\"demo.title\": \"Hello there\"}}", to: folder)
         let report = LoomDeveloperCommand(currentDirectory: folder).run(["record", "sample.loom"])
@@ -229,7 +224,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testShotNamesTheScenarioAndTheTheme() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try write("s.loom", "VStack { Text(\"x\") }.frame(width: 100, height: 60)\n", to: folder)
         try write("s.mock.json", "{\"width\": 100, \"height\": 60, \"scenarios\": {\"dark\": {\"theme\": \"dark\"}}}\n", to: folder)
         let cli = LoomDeveloperCommand(currentDirectory: folder)
@@ -239,7 +234,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testShotRightToLeftMirrorsTheLayout() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try write("s.loom", "HStack(spacing: 0) {\n Rect().fill(\"#ff0000\").frame(width: 20, height: 60)\n Spacer()\n}.frame(width: 100, height: 60)\n", to: folder)
         try write("s.mock.json", "{\"width\": 100, \"height\": 60}\n", to: folder)
         let cli = LoomDeveloperCommand(currentDirectory: folder)
@@ -269,7 +264,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testShotDrawsTheTextOfNativeFields() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try write("typed.loom", "state t = \"WWWWWWWW\"\nVStack { TextField(\"\", text: $t).frame(width: 180, height: 30) }.padding(10)\n", to: folder)
         try write("typed.mock.json", "{\"width\": 200, \"height\": 50}\n", to: folder)
         try write("blank.loom", "state t = \"\"\nVStack { TextField(\"\", text: $t).frame(width: 180, height: 30) }.padding(10)\n", to: folder)
@@ -282,7 +277,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testSwipeRunsTheRowsRevealAction() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try write("rows.loom", """
         state items = [["id": 1, "title": "One"], ["id": 2, "title": "Two"], ["id": 3, "title": "Three"]]
         state archived = []
@@ -313,7 +308,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testTapTypeAndFocusSayWhyTheyCannotAct() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try write("far.loom", """
         state name = ""
         state on = false
@@ -363,7 +358,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testDiffRejectsInvalidTolerancesAndKeepsFractionalPoints() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try write("before.json", #"[{"frame":[0,0,10,10]}]"#, to: folder)
         try write("after.json", #"[{"frame":[0.5,0,10,10]}]"#, to: folder)
         let cli = LoomDeveloperCommand(currentDirectory: folder)
@@ -383,7 +378,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testNewWritesIntoTheFolderOfItsPath() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("screens"), withIntermediateDirectories: true)
         let cli = LoomDeveloperCommand(currentDirectory: folder)
         let created = cli.run(["new", "screen", "screens/orders.list"])
@@ -398,7 +393,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
     }
 
     func testDeveloperCommandSharesPreludeContractsAndProfileDocsWithPortableCLI() throws {
-        let folder = try workspace()
+        let folder = try temporaryFolder()
         try write("prelude.loom", "component Chip(title) { Text(title).id(\"chip\") }\n", to: folder)
         try write("card.loom", "VStack { Chip(title: \"Ready\").id(\"card\") }\n", to: folder)
         let cli = LoomDeveloperCommand(currentDirectory: folder)
