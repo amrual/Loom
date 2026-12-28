@@ -1420,7 +1420,7 @@ public final class DesktopStage: LoomWindowSystem {
             if surface.isReached == nil { surface.isReached = { [weak view] point in view?.isReached(at: point) != false } }
             surface.routesKeys = view.routesKeys
             surface.routesShortcutKeys = view.routesShortcutKeys
-            surface.isAccessibilityHidden = view.hidesElementsFromAccessibility || reachable.map { roots in !roots.contains { view.isDescendant(of: $0) } } == true
+            surface.isAccessibilityHidden = view.hidesElementsFromAccessibility || LoomMenuWindow.isLeaving(view) || reachable.map { roots in !roots.contains { view.isDescendant(of: $0) } } == true
             if surface.viewSpeech == nil { surface.viewSpeech = { [weak view] in (view?.accessibilityRole(), view?.accessibilityLabel()) } }
             surface.isSecret = view.isInSecureTextField
             surface.slid = Self.slid(view)

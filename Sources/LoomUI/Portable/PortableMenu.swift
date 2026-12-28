@@ -184,6 +184,7 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
 
     package func show(asMain: Bool) { parent?.root.addSubview(overlay) }
     package static func holds(_ view: LoomHostView) -> Bool { sequence(first: view, next: \.superview).contains { $0 is Overlay } }
+    package static func isLeaving(_ view: LoomHostView) -> Bool { holds(view) && sequence(first: view, next: \.superview).contains { !$0.userInteractionEnabled } }
     package static func accessibilityChildren(of root: LoomHostView) -> [LoomHostView]? { root.subviews.last { $0 is Overlay && $0.userInteractionEnabled }.map { [$0] } }
     package func add(_ surface: LoomMenuSurface) { overlay.addSubview(surface.view) }
     package func fit() {}

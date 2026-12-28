@@ -195,9 +195,7 @@ public final class LoomMenuPresenter {
             level.frame = adjust(frame, parent: index == 0 ? nil : levels[index - 1])
             level.content.postLayoutChange()
         }
-        if let topPanel, let frame = levels.first?.frame {
-            layoutTopPanel(topPanel, menu: frame)
-        }
+        if let topPanel, let frame = levels.first?.frame { layoutTopPanel(topPanel, menu: frame) }
         fitHost()
     }
     #endif
@@ -215,9 +213,7 @@ public final class LoomMenuPresenter {
         }
     }
 
-    private func consumeKeepOpen() -> Bool {
-        LoomMenuPresenter.keepOpen.consume(for: self)
-    }
+    private func consumeKeepOpen() -> Bool { LoomMenuPresenter.keepOpen.consume(for: self) }
 
     public static func topPanelFrame(menu rect: CGRect, size: CGSize, extra: CGFloat, alignsToOuterFrame: Bool = false) -> CGRect {
         LoomMenuPlacement.topPanelFrame(menu: rect, size: size, extra: extra, alignsToOuterFrame: alignsToOuterFrame)
@@ -790,21 +786,13 @@ public final class LoomMenuPresenter {
         topPanelShown = false
         onClose?()
         if let owner = morphOwner {
-            DispatchQueue.main.async { [weak owner] in
-                if let owner { LoomModalMorphContext.clearOwner(owner) }
-            }
+            DispatchQueue.main.async { [weak owner] in if let owner { LoomModalMorphContext.clearOwner(owner) } }
         }
     }
 
     private func teardown() {
-        openingPress = nil
         monitor?.cancel()
-        monitor = nil
-        tick?.invalidate()
-        tick = nil
-        queryTimer?.invalidate()
-        queryTimer = nil
-        hoverCloseTimer?.invalidate()
-        hoverCloseTimer = nil
+        for timer in [tick, queryTimer, hoverCloseTimer] { timer?.invalidate() }
+        (openingPress, monitor, tick, queryTimer, hoverCloseTimer) = (nil, nil, nil, nil, nil)
     }
 }
