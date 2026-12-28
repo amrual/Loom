@@ -35,13 +35,15 @@ final class PortableLayerTests: HeldMotionTestCase {
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private var made: [Sticker] = []
 
+    private func sticker() -> Sticker {
+        let sticker = Sticker()
+        made.append(sticker)
+        return sticker
+    }
+
     private func view(_ source: String) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 30, height: 20), trust: .app)
-        view.hostedLayers = { [weak self] _ in
-            let sticker = Sticker()
-            self?.made.append(sticker)
-            return sticker
-        }
+        view.hostedLayers = { [weak self] _ in self?.sticker() }
         return view
     }
 
@@ -74,22 +76,13 @@ final class PortableLayerTests: HeldMotionTestCase {
         let hosted = LoomHostView(frame: .zero)
         made = []
         view.media = { element, _ in element.style.image == "view" ? LoomHostedControl(hosted) : nil }
-        view.hostedLayers = { [weak self] element in
-            guard element.style.image == "layer" else { return nil }
-            let sticker = Sticker()
-            self?.made.append(sticker)
-            return sticker
-        }
+        view.hostedLayers = { [weak self] element in element.style.image == "layer" ? self?.sticker() : nil }
         window.root.addSubview(view)
         view.updateNow()
         XCTAssertEqual(made.count, 1)
         XCTAssertTrue(hosted.superview === view)
         XCTAssertEqual(hosted.frame, CGRect(x: 10, y: 0, width: 20, height: 20))
-        view.hostedLayers = { [weak self] _ in
-            let sticker = Sticker()
-            self?.made.append(sticker)
-            return sticker
-        }
+        view.hostedLayers = { [weak self] _ in self?.sticker() }
         XCTAssertNil(hosted.superview)
         XCTAssertEqual(made.count, 3)
         view.hostedLayers = nil
@@ -261,11 +254,7 @@ final class PortableLayerTests: HeldMotionTestCase {
         let host = LoomLayerHost(document: try LoomCompiler.compile(Self.row), theme: .light, trust: .app, rendersInitially: false)
         var sizes: [CGSize] = []
         host.onIntrinsicSizeChange = { sizes.append($0) }
-        host.hostedLayers = { [weak self] _ in
-            let sticker = Sticker()
-            self?.made.append(sticker)
-            return sticker
-        }
+        host.hostedLayers = { [weak self] _ in self?.sticker() }
         host.sizesToFit = true
         host.updateNow()
         XCTAssertFalse(host.playsMedia)
