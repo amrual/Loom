@@ -1746,10 +1746,15 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     @_spi(LoomDesktop) public func isReached(at local: CGPoint) -> Bool {
-        guard let hit = reachedHit(at: convert(local, to: nil)) else { return false }
+        guard !opensOutsideThePointer, let hit = reachedHit(at: convert(local, to: nil)) else { return false }
         let hosts = { [self] (e: Element) in nativeView(for: e).map(hit.isDescendant) == true }
         return contentLayer.zPosition <= 0 || sequence(first: hit, next: \.superview).first { $0 is LoomView } === self
             || deepestElement(at: local) { hosts($0) || $0.stopsClick(interactive: isInteractive) }.map(hosts) == false
+    }
+
+    private var opensOutsideThePointer: Bool {
+        guard let pointer = window?.mouseLocationOutsideOfEventStream else { return false }
+        return sequence(first: self as LoomHostView, next: \.superview).contains { $0.layer?.animationKeys()?.contains("popoverScale") == true && !$0.bounds.contains($0.convert(pointer, from: nil)) }
     }
 
     private func isRaisedOverAll(_ e: Element) -> Bool {
