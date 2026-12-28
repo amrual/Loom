@@ -269,6 +269,17 @@ final class OpeningPressStageTests: OpenStageTestCase {
         XCTAssertEqual(events, [])
     }
 
+    func testTheRowsOfAClosingMenuLeaveTheAccessibilityTreeAtOnce() throws {
+        submenus = ["Reply": [LoomMenuEntry(title: "Now")]]
+        _ = try openMenuAboveAField(throughWindow: false)
+        for (names, focused, chosen) in [(["down", "enter", "left"], Access.Role.button, [[Int]]()), (["enter", "enter"], Access.Role.area, [[0, 0]])] {
+            for name in names { try press(name) }
+            draw()
+            XCTAssertEqual(stage.screen.accessNodes().filter(\.focused).map(\.role), [focused])
+            XCTAssertEqual(picked, chosen)
+        }
+    }
+
     func testAViewThatComesOrFadesIsDrawnInOneFrame() throws {
         try open()
         let host = TestRenderWindow(), caret = LoomHostView(frame: CGRect(x: 40, y: 10, width: 2, height: 16))
