@@ -35,7 +35,7 @@ public extension LoomView {
         updateIfPending()
         state.hold(in: self, updateImmediately: true)
         state.restore(in: self)
-        if let field, focusField(id: field) { surface.fieldSelection = selection }
+        if let field, focusField(id: field, reveals: false) { surface.fieldSelection = selection }
     }
 
     static func keyModifiers(_ flags: LoomModifierFlags) -> Value { flags.names }

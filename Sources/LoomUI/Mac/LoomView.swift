@@ -737,7 +737,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         update(context: context, document: document, bindLazyRowResources: bindLazyRowResources)
         updateNow()
         state.restore(in: self)
-        if let field, focusField(id: field), let selection, let editor = window?.firstResponder as? NSText,
+        if let field, focusInput(id: field), let selection, let editor = window?.firstResponder as? NSText,
            NSMaxRange(selection) <= editor.string.utf16.count { editor.selectedRange = selection }
     }
 
@@ -2160,6 +2160,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     @discardableResult
     public func focusField(id: String, selectAll: Bool = false) -> Bool {
+        guard focusInput(id: id) else { return false }
+        if let e = element(id: id).flatMap(LoomInputLookup.input) { scrollIntoView(e) }
+        if selectAll { _ = window?.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil) }
+        return true
+    }
+
+    private func focusInput(id: String) -> Bool {
         guard !isPassivePreview else { return false }
         flushForTextInputLookup()
         if bounds.isEmpty, window != nil, rustPage?.isLive == false { rustPage?.sync(.input) }
@@ -2173,7 +2180,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
             }
         }
-        if selectAll { _ = window?.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil) }
         return true
     }
 

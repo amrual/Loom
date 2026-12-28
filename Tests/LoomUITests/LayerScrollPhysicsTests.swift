@@ -37,6 +37,13 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         return (view, window, scroll, layer)
     }
 
+    private func placed(rows: Int = 300, at offset: CGFloat = 2000, flicked speed: CGFloat? = nil) throws -> (LoomView, Element, ScrollLayer, LoomLayerScrollMotion) {
+        let (view, _, scroll, layer) = try make(rows: rows)
+        view.scroll(scroll, toOffset: offset, animated: false)
+        if let speed { try flick(view, speed: speed) }
+        return (view, scroll, layer, view.layerScrollMotion)
+    }
+
     private func send(_ view: LoomView, _ dy: CGFloat, dx: CGFloat = 0, phase: Int64 = 0, momentum: Int64 = 0, scrollCount: Int64 = 0) throws {
         let e = try event(dy, dx: dx, phase: phase, momentum: momentum, scrollCount: scrollCount, at: clock)
         XCTAssertEqual(e.momentumPhase.rawValue, UInt(momentum == 3 ? 8 : momentum == 2 ? 4 : momentum == 1 ? 1 : 0))
@@ -232,10 +239,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testTheKeyframesHoldEachFramesPointUntilTheNextFrame() throws {
-        let (view, _, scroll, layer) = try make()
-        view.scroll(scroll, toOffset: 2000, animated: false)
-        try flick(view, speed: 3000)
-        let motion = view.layerScrollMotion
+        let (_, _, layer, motion) = try placed(flicked: 3000)
         let plan = try XCTUnwrap(motion.glide.plan)
         let track = try XCTUnwrap(layer.glideTrack)
         let animation = try XCTUnwrap(layer.content.animation(forKey: LoomLayerScrolling.glideKey) as? CAKeyframeAnimation)
@@ -252,10 +256,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testAFlickGlidesOnTheRenderServerWithAppKitsMomentum() throws {
-        let (view, _, scroll, layer) = try make()
-        view.scroll(scroll, toOffset: 2000, animated: false)
-        let motion = view.layerScrollMotion
-        try flick(view, speed: 3000)
+        let (view, scroll, layer, motion) = try placed(flicked: 3000)
         XCTAssertTrue(motion.glide.owned, "the release starts Loom's own deceleration")
         XCTAssertNotNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey), "the deceleration is one Core Animation animation")
         let plan = try XCTUnwrap(motion.glide.plan)
@@ -322,10 +323,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testSystemMomentumDeltasNeverMoveTheContent() throws {
-        let (view, _, scroll) = try makeSurface()
-        view.scroll(scroll, toOffset: 2000, animated: false)
-        let motion = view.layerScrollMotion
-        try flick(view, speed: 3000)
+        let (view, scroll, _, motion) = try placed(flicked: 3000)
         let plan = try XCTUnwrap(motion.glide.plan)
         try send(view, 0, momentum: 1)
         for _ in 0..<20 {
@@ -337,10 +335,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testTheSystemMomentumEndFreezesTheGlideWhereItIsShown() throws {
-        let (view, _, scroll, layer) = try make()
-        view.scroll(scroll, toOffset: 2000, animated: false)
-        let motion = view.layerScrollMotion
-        try flick(view, speed: 3000)
+        let (view, scroll, layer, motion) = try placed(flicked: 3000)
         let plan = try XCTUnwrap(motion.glide.plan)
         try send(view, 0, momentum: 1)
         advance(view, frames: 20)
@@ -357,9 +352,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testTheSystemMomentumEndOfAnAcceleratedScrollNeedsSeventyPointsPerSecond() throws {
-        let (view, _, scroll) = try makeSurface()
-        view.scroll(scroll, toOffset: 2000, animated: false)
-        let motion = view.layerScrollMotion
+        let (view, scroll, _, motion) = try placed()
         try flick(view, speed: 3000, scrollCount: 3)
         XCTAssertTrue(motion.glide.owned)
         try send(view, 0, momentum: 1)
@@ -370,9 +363,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testTheSystemMomentumEndAveragesTheMomentumDeltasOfTheGlide() throws {
-        let (view, _, scroll) = try makeSurface()
-        view.scroll(scroll, toOffset: 2000, animated: false)
-        let motion = view.layerScrollMotion
+        let (view, scroll, _, motion) = try placed()
         try flick(view, speed: 3000, scrollCount: 3)
         XCTAssertTrue(motion.glide.owned)
         try send(view, -20, momentum: 1)
@@ -438,10 +429,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testATouchCatchesTheGlideWhereItIsShown() throws {
-        let (view, _, scroll, layer) = try make()
-        view.scroll(scroll, toOffset: 2000, animated: false)
-        let motion = view.layerScrollMotion
-        try flick(view, speed: 3600)
+        let (view, scroll, layer, motion) = try placed(flicked: 3600)
         advance(view, frames: 30)
         XCTAssertTrue(motion.glide.owned)
         XCTAssertNotNil(layer.glideTrack)
@@ -457,10 +445,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testATouchThatLiftsWithoutScrollingLeavesTheCaughtGlideStill() throws {
-        let (view, _, scroll, layer) = try make()
-        view.scroll(scroll, toOffset: 2000, animated: false)
-        let motion = view.layerScrollMotion
-        try flick(view, speed: 3600)
+        let (view, scroll, layer, motion) = try placed(flicked: 3600)
         try send(view, -30, momentum: 1)
         for _ in 0..<20 {
             advance(view)
@@ -480,8 +465,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testRestingBeforeTheLiftReleasesWithoutAGlide() throws {
-        let (view, _, scroll, _) = try make()
-        view.scroll(scroll, toOffset: 2000, animated: false)
+        let (view, scroll, _, _) = try placed()
         try flick(view, speed: 3000, restBeforeLift: 0.25)
         let lifted = scroll.scrollOffset.y
         XCTAssertFalse(view.layerScrollMotion.glide.owned, "an ended event 0.2 s after the last delta releases at zero velocity")
@@ -490,8 +474,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testAShortRestBeforeTheLiftStillFlings() throws {
-        let (view, _, scroll, _) = try make()
-        view.scroll(scroll, toOffset: 2000, animated: false)
+        let (view, _, _, _) = try placed()
         try flick(view, speed: 3000, restBeforeLift: 0.1)
         XCTAssertTrue(view.layerScrollMotion.glide.owned, "AppKit has no resting timeout shorter than 0.2 s")
     }
@@ -549,9 +532,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testFlicksInARowTravelTheSameDistance() throws {
-        let (view, _, scroll, _) = try make(rows: 3000)
-        view.scroll(scroll, toOffset: 1000, animated: false)
-        let motion = view.layerScrollMotion
+        let (view, _, _, motion) = try placed(rows: 3000, at: 1000)
         var distances: [CGFloat] = []
         for _ in 0..<4 {
             try flick(view, speed: 3000, events: 12)
@@ -563,10 +544,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testAProgrammaticScrollOrAWheelStopsTheGlide() throws {
-        let (view, _, scroll, layer) = try make()
-        view.scroll(scroll, toOffset: 2000, animated: false)
-        let motion = view.layerScrollMotion
-        try flick(view, speed: 3000)
+        let (view, scroll, layer, motion) = try placed(flicked: 3000)
         advance(view, frames: 10)
         view.scroll(scroll, toOffset: 500, animated: false)
         XCTAssertFalse(motion.glide.owned)
@@ -581,9 +559,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testAGlideFrozenByTheHostEndsTheLiveScroll() throws {
-        let (view, _, scroll, layer) = try make()
-        view.scroll(scroll, toOffset: 2000, animated: false)
-        let motion = view.layerScrollMotion
+        let (view, scroll, layer, motion) = try placed()
         var live: [Bool] = []
         view.addLiveScrollObserver { _, started in live.append(started) }
         try flick(view, speed: 3000)
@@ -615,10 +591,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testContentShiftedUnderTheGlideCarriesItsDestination() throws {
-        let (view, _, scroll, layer) = try make(rows: 600)
-        view.scroll(scroll, toOffset: 2000, animated: false)
-        let motion = view.layerScrollMotion
-        try flick(view, speed: 3000)
+        let (view, scroll, layer, motion) = try placed(rows: 600, flicked: 3000)
         advance(view, frames: 10)
         let before = try XCTUnwrap(motion.glide.plan).rest
         scroll.scrollOffset.y += 400
@@ -767,9 +740,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testALiftWithoutItsTouchDoesNotReplayTheSystemMomentumOfTheGlide() throws {
-        let (view, _, scroll, layer) = try make(rows: 600)
-        view.scroll(scroll, toOffset: 2000, animated: false)
-        let motion = view.layerScrollMotion
+        let (view, scroll, layer, motion) = try placed(rows: 600)
         try glideWithSystemMomentum(view, frames: 30)
         clock += 0.002
         try send(view, 0, momentum: 3)
@@ -1399,12 +1370,13 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
     """
 
-    private func makePhotoGrid(_ images: FakeImageSource, _ source: String = photoGrid) throws -> (LoomView, NSWindow, Element) {
+    private func makePhotoGrid(_ images: FakeImageSource, _ source: String = photoGrid, flicked speed: CGFloat? = nil) throws -> (LoomView, NSWindow, Element) {
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
         let view = try loomView(source, width: 400, height: 400, images: images)
         window.contentView = view
         view.updateNow()
         view.layerScrollMotion.glide.now = { [unowned self] in self.clock }
+        if let speed { try flick(view, speed: speed) }
         return (view, window, try XCTUnwrap(view.firstScroll()))
     }
 
@@ -1424,8 +1396,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
 
     func testAFastFlingAsksOnlyForThePhotosThatStayInTheWindow() throws {
         let images = FakeImageSource()
-        let (view, window, scroll) = try makePhotoGrid(images)
-        try flick(view, speed: 14_000)
+        let (view, window, scroll) = try makePhotoGrid(images, flicked: 14_000)
         let plan = try XCTUnwrap(view.layerScrollMotion.glide.plan)
         rest(view)
         let end = Int(scroll.scrollOffset.y / 100), asked = photoRows(images)
@@ -1451,8 +1422,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     func testAFastFlingShowsEveryPhotoThatIsReady() throws {
         let images = FakeImageSource()
         images.ready = true
-        let (view, window, scroll) = try makePhotoGrid(images)
-        try flick(view, speed: 14_000)
+        let (view, window, scroll) = try makePhotoGrid(images, flicked: 14_000)
         while view.layerScrollMotion.glide.owned {
             advance(view)
             try assertNoEmptyPhoto(view, scroll)
@@ -1487,8 +1457,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
 
     func testASlowFlingAsksForEveryPhoto() throws {
         let images = FakeImageSource()
-        let (view, window, scroll) = try makePhotoGrid(images)
-        try flick(view, speed: 3000)
+        let (view, window, scroll) = try makePhotoGrid(images, flicked: 3000)
         rest(view)
         XCTAssertGreaterThan(scroll.scrollOffset.y, 700)
         XCTAssertTrue(photoRows(images).isSuperset(of: 0...(shownRows(scroll).last ?? 0)))
@@ -1506,8 +1475,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
 
     func testATouchThatStopsAFastFlingAsksForThePhotosInTheWindow() throws {
         let images = FakeImageSource()
-        let (view, window, scroll) = try makePhotoGrid(images)
-        try flick(view, speed: 14_000)
+        let (view, window, scroll) = try makePhotoGrid(images, flicked: 14_000)
         advance(view, frames: 10)
         XCTAssertFalse(photoRows(images).isSuperset(of: shownRows(scroll)))
         try send(view, 0, phase: 128)
@@ -1533,8 +1501,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
 
     func testAFastFlingThatTurnsBackHasEveryPhotoWhereItStops() throws {
         let images = FakeImageSource()
-        let (view, window, scroll) = try makePhotoGrid(images)
-        try flick(view, speed: 14_000)
+        let (view, window, scroll) = try makePhotoGrid(images, flicked: 14_000)
         advance(view, frames: 40)
         let turn = scroll.scrollOffset.y
         try flick(view, speed: -8000)
@@ -1547,8 +1514,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
 
     func testAJumpInAFastFlingAsksForThePhotosWhereItLands() throws {
         let images = FakeImageSource()
-        let (view, window, scroll) = try makePhotoGrid(images)
-        try flick(view, speed: 14_000)
+        let (view, window, scroll) = try makePhotoGrid(images, flicked: 14_000)
         advance(view, frames: 10)
         view.scroll(scroll, by: 40_000)
         XCTAssertGreaterThan(scroll.scrollOffset.y, 40_000)
@@ -1559,8 +1525,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
 
     func testAGridThatChangesInAFastFlingHasEveryPhotoInTheFrameWhereItStops() throws {
         let images = FakeImageSource()
-        let (view, window, scroll) = try makePhotoGrid(images)
-        try flick(view, speed: 14_000)
+        let (view, window, scroll) = try makePhotoGrid(images, flicked: 14_000)
         advance(view, frames: 10)
         set(view, "columns", .int(2))
         while view.layerScrollMotion.glide.owned { advance(view) }

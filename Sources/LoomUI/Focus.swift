@@ -54,10 +54,7 @@ extension LoomView {
 
     func revealFocused() {
         guard let e = focused else { return }
-        LoomFocusTraversal.reveal(e) { ancestor, delta in
-            if ancestor.kind == .hscroll { scroll(ancestor, byX: delta) }
-            else { scroll(ancestor, by: delta) }
-        }
+        scrollIntoView(e)
         placeFocusRing(show: true)
     }
 

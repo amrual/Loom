@@ -174,6 +174,30 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         }
     }
 
+    func testAFieldFocusedUnderTheCoveredStripScrollsIntoView() throws {
+        let view = try shown("""
+        state name = ""
+        ScrollView { VStack(spacing: 0) {
+            TextField("Top", text: $name).frame(height: 20).id("top")
+            Rect().frame(height: 20)
+            TextField("Low", text: $name).frame(height: 20).id("low")
+            Rect().frame(height: 100)
+        } }.id("list")
+        """, frame: window.root.bounds)
+        view.setScrollInsets(top: 0, bottom: 160)
+        view.updateNow()
+        let list = try XCTUnwrap(view.element(id: "list")), low = try XCTUnwrap(view.element(id: "low"))
+        XCTAssertTrue(view.focusField(id: "top"))
+        XCTAssertEqual(list.scrollOffset.y, 0)
+        XCTAssertTrue(view.focusField(id: "low"))
+        view.updateNow()
+        XCTAssertLessThanOrEqual(view.rect(of: low).maxY, 40)
+        XCTAssertGreaterThanOrEqual(view.rect(of: low).minY, 0)
+        let shownAt = list.scrollOffset.y
+        XCTAssertTrue(view.focusField(id: "low"))
+        XCTAssertEqual(list.scrollOffset.y, shownAt)
+    }
+
     func testElementsAreFoundWhereTheyAreDrawn() throws {
         let button = try XCTUnwrap(view.element(id: "button")), field = try XCTUnwrap(view.element(id: "field"))
         XCTAssertEqual(view.absoluteFrame(field), CGRect(x: 0, y: 20, width: 100, height: 20))

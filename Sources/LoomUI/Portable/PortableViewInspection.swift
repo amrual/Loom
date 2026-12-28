@@ -273,11 +273,12 @@ public extension LoomView {
     func releasePointerLock() { surface.releasePointerLock() }
 
     @discardableResult
-    func focusField(id: String, selectAll: Bool = false) -> Bool {
+    func focusField(id: String, selectAll: Bool = false, reveals: Bool = true) -> Bool {
         updateIfPending()
         guard let window, let input = element(id: id).flatMap(LoomInputLookup.input), !input.style.disabled else { return false }
         let target = inputTarget(of: input)
         guard window.makeFirstResponder(target) else { return false }
+        if reveals { scrollIntoView(input) }
         if selectAll { selectText(of: target) }
         return true
     }

@@ -228,6 +228,13 @@ public extension LoomView {
 }
 
 extension LoomView {
+    func scrollIntoView(_ e: Element) {
+        LoomFocusTraversal.reveal(e) { ancestor, delta in
+            if ancestor.kind == .hscroll { scroll(ancestor, byX: delta) }
+            else { scroll(ancestor, by: delta) }
+        }
+    }
+
     static let focusedFieldSlot = FocusPlan.focusedFieldSlot
     @_spi(LoomTools) public static var appIsActive: () -> Bool = { LoomView.input.isActive }
 
