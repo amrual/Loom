@@ -261,7 +261,10 @@ final class TabGroupTests: LoomUITestCase {
     func testThePreviewedTabGrowsWithoutTheLensAndNotUnderReduceMotion() throws {
         let view = try makeView()
         view.mouseDown(with: event(view, .leftMouseDown, item(1), at: 0))
-        show(view, after: 0.2)
+        XCTAssertEqual(tabs(view).item("tabs.item.b")?.scale, 1)
+        show(view, after: 0.1)
+        XCTAssertGreaterThan(tabs(view).item("tabs.item.b")?.scale ?? 0, 1.05)
+        show(view, after: 1)
         XCTAssertEqual(tabs(view).item("tabs.item.b")?.scale ?? 0, 1.15, accuracy: 0.001)
         XCTAssertEqual(tabs(view).item("tabs.item.c")?.scale, 1)
         view.mouseUp(with: event(view, .leftMouseUp, item(1), at: 0))
@@ -270,7 +273,9 @@ final class TabGroupTests: LoomUITestCase {
         LoomTabGroup.reduceMotion = { true }
         show(view)
         view.mouseDown(with: event(view, .leftMouseDown, item(2), at: 0))
-        show(view, after: 0.2)
+        show(view, after: 0.1)
+        XCTAssertEqual(tabs(view).item("tabs.item.c")?.scale, 1)
+        show(view, after: 1)
         XCTAssertEqual(tabs(view).item("tabs.item.c")?.scale, 1)
         view.mouseUp(with: event(view, .leftMouseUp, item(2), at: 0))
     }
