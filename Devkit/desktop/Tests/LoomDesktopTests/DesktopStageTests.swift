@@ -157,10 +157,8 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testTheHostHearsOfAChangeMadeInAFrame() throws {
-        let wasOn = RustHostedPage.isOn
-        defer { RustHostedPage.isOn = wasOn }
         for inRust in [false, true] {
-            RustHostedPage.isOn = inRust
+            hold(RustHostedPage.isOn, inRust) { RustHostedPage.isOn = $0 }
             let (stage, view, slot) = try slotted("import time\nstate late = false\nstate told = false\nstate drawn = 0 from time.frame()\non run { after(1) { late = true } }\nMedia(late ? \"after\" : \"before\").frame(width: 20, height: 10)")
             var heard: [Value?] = [], shown: [String] = []
             slot.onUpdate = { shown.append($0.style.image) }
@@ -936,6 +934,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         button.onEmit = { name, _ in if name == "ok" { picked += 1 } }
         let card = Card(button, try LoomCompiler.compile(Self.chrome))
         let modal = LoomDocumentModal(content: card, window: window)
+        root.document.hostAccessibilityIsElement = { true }
         func isDrawn(after seconds: Double) -> Bool {
             draw(after: seconds)
             let isDrawn = stage.screen.nestedScreens.contains { $0 === button.surface }
@@ -948,6 +947,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         settle()
         XCTAssertTrue(isDrawn(after: 0))
         XCTAssertFalse(pane.coverage.isReachable)
+        XCTAssertEqual(stage.screen.accessNodes().map(\.role), [.dialog, .button, .button])
         func checkBlocked() throws {
             for active in [false, true] { stage.follow(active: active) }
             try press("tab")
@@ -1032,6 +1032,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(content.frame, window.root.bounds)
         XCTAssertGreaterThan(content.rect(of: try XCTUnwrap(content.element(id: "scan"))).height, 0)
         XCTAssertEqual(modal.size, window.root.bounds.size)
+        XCTAssertEqual(stage.screen.accessNodes().first?.role, .dialog)
         modal.dismiss(.noneDelayed(duration: 0))
     }
 

@@ -283,9 +283,8 @@ final class OpeningPressStageTests: LayerWindowTestCase {
 
     func testAReleaseBesideTheMenuKeepsItOpenAndEndsThePressedLook() throws {
         try open("ZStack(alignment: .topLeading) { Rect().frame(width: 60, height: 40).pressScale(0.9).tapOnPress().onTap { emit(\"open\") }.id(\"opener\") }.fillWidth().fillHeight()")
-        let host = TestRenderWindow(), shown = RenderWindows.current
-        RenderWindows.current = host
-        defer { RenderWindows.current = shown }
+        let host = TestRenderWindow()
+        hold(RenderWindows.current, host) { RenderWindows.current = $0 }
         _ = try pressOpener()
         hold(beside)
         XCTAssertNotNil(try painter().presses.target)

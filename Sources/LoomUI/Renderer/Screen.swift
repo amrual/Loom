@@ -4397,7 +4397,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }.first { !$0.isEmpty }
             if let index = held?.first(where: { nodes[$0].on == true }) ?? held?.first { nodes[index].focused = true }
         }
-        return nodes
+        return RenderWindows.current.stage.map { $0.screen === self && LoomDocumentModal.accessibilityChildren(of: $0.window.root) != nil } == true ? [Access.Node(element: runtime.root, screen: self, part: Access.scrollPart, role: .dialog, frame: shown, owner: LoomDocumentModal.presented.last)] + nodes : nodes
     }
 
     public func release(except screen: Screen) {
