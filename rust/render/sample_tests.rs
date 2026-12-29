@@ -166,6 +166,26 @@ fn discarded_samples_close_on_the_next_frame_or_cache_release() {
 }
 
 #[test]
+fn a_pending_nearest_eviction_closes_when_the_cache_is_released() {
+    let _guard = exclusive();
+    let source = solid(8);
+    let id = source.handle().unwrap();
+    let mut samples = Samples::default();
+    samples.begin_frame();
+    let first = nearest(&mut samples, id, 11);
+    let second = nearest(&mut samples, id, 13);
+    samples.begin_frame();
+    let third = nearest(&mut samples, id, 15);
+    assert_eq!(samples.entries[&id].nearest.len(), 2);
+    assert_eq!(loom_image_width(first), 11);
+    assert_eq!(loom_image_width(second), 13);
+    assert_eq!(loom_image_width(third), 15);
+    drop(samples);
+    assert_eq!(loom_image_width(first), 0);
+    assert_eq!(loom_image_width(id), 8);
+}
+
+#[test]
 fn closed_sample_does_not_close_the_next_registration_in_that_slot() {
     let _guard = exclusive();
     let json = br#"{"v":"5.7.4","fr":24,"ip":0,"op":1,"w":8,"h":8,"layers":[]}"#;
