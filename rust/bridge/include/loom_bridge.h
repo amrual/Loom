@@ -40,5 +40,10 @@ void loom_reel_opened(const uint8_t *_Nonnull key, size_t length, uint32_t width
 bool loom_reel_delivered(uint64_t request, size_t row_bytes, const uint8_t *_Nonnull bytes, size_t length, uint64_t *_Nonnull numbers, size_t count);
 void loom_reel_failed(uint64_t request);
 size_t loom_reel_released(uint64_t *_Nonnull numbers, size_t count);
+bool loom_effect_draws(const uint8_t *_Nonnull name, size_t length);
+uint64_t loom_effect_begin(const uint8_t *_Nonnull name, size_t length, bool flies);
+bool loom_effect_note(uint64_t effect, uint32_t flags);
+bool loom_effect_end(uint64_t effect);
+size_t loom_effect_count(void);
 
 #endif

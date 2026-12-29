@@ -7557,6 +7557,31 @@ extern "C" fn loom_glass_program(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_effect_draws(name: *const u8, length: usize) -> bool {
+    guard(false, || lend(name, length, |name| matches!(name.map(std::str::from_utf8), Some(Ok(name)) if reels::draws(name))))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_effect_begin(name: *const u8, length: usize, flies: bool) -> u64 {
+    guard(0, || lend(name, length, |name| name.and_then(|name| std::str::from_utf8(name).ok()).map_or(0, |name| reels::effect_begin(name, flies))))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_effect_note(effect: u64, flags: u32) -> bool {
+    guard(true, || reels::effect_note(effect, flags))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_effect_end(effect: u64) -> bool {
+    guard(false, || reels::effect_end(effect))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_effect_count() -> usize {
+    guard(0, reels::effect_count)
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_reel_show(element: u64, name: *const u8, length: usize, width: u32, height: u32, is_shown: bool, is_reduced: bool, numbers: *mut u64, count: usize) -> LoomReel {
     guard(LoomReel::default(), || {
         if count == 0 || overlaps(name, length, numbers, count) {
