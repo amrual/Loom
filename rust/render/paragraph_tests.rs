@@ -29,16 +29,14 @@ impl Probe {
     fn read(&mut self, source: &str, remember: bool, count: usize) -> Rc<[Cluster]> {
         self.cache.lookup(source, face(), 0., remember, || {
             self.calls += 1;
-            vec![
-                Cluster {
-                    start: 0,
+            (0..count)
+                .map(|index| Cluster {
+                    start: index as u32,
                     length: 1,
                     advance: 10.,
-                    color: false
-                };
-                count
-            ]
-            .into()
+                    color: false,
+                })
+                .collect()
         })
     }
 }
@@ -61,7 +59,12 @@ fn utf8_and_every_cluster_are_charged() {
     let budget = "яa".len() + 2 * SWIFT_CLUSTER_STRIDE;
     for (limit, calls) in [(budget, 1), (budget - 1, 2)] {
         let mut p = Probe::new(limit);
-        assert_eq!(p.read("яa", true, 2), p.read("яa", true, 2));
+        let first = p.read("яa", true, 2);
+        assert_eq!(first.as_ref(), &[
+            Cluster { start: 0, length: 1, advance: 10., color: false },
+            Cluster { start: 1, length: 1, advance: 10., color: false },
+        ]);
+        assert_eq!(p.read("яa", true, 2), first);
         assert_eq!(p.calls, calls);
     }
 }
@@ -212,4 +215,38 @@ fn split_lines_keep_utf16_offsets_and_crlf_pairs() {
             );
         }
     }
+}
+
+#[test]
+fn the_host_reuses_only_a_successfully_read_paragraph() {
+    fn shape(cache: &mut Opaque<HostParagraphs>, remember: bool) -> LoomParagraphResult {
+        loom_paragraphs_shape(
+            cache,
+            c"hello".into(),
+            c".SystemUIFont".into(),
+            14.,
+            400.,
+            0,
+            0.,
+            c"".into(),
+            remember,
+        )
+    }
+
+    let mut cache = loom_paragraphs_open();
+    let first = shape(&mut cache, true);
+    assert!(first.count > 0 && first.retained && !first.reused);
+    assert!(!shape(&mut cache, true).reused);
+    assert!(!loom_paragraphs_read(&mut cache, [].as_mut_slice().into()));
+    assert!(!shape(&mut cache, true).reused);
+    let mut output = vec![Cluster::default(); first.count];
+    assert!(loom_paragraphs_read(&mut cache, output.as_mut_slice().into()));
+    assert!(shape(&mut cache, true).reused);
+    let private = shape(&mut cache, false);
+    assert!(!private.retained && !private.reused);
+    let mut other = vec![Cluster::default(); private.count];
+    assert!(loom_paragraphs_read(&mut cache, other.as_mut_slice().into()));
+    assert_eq!(output, other);
+    assert!(!shape(&mut cache, true).reused);
+    loom_paragraphs_close(cache);
 }
