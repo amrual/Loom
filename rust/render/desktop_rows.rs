@@ -558,12 +558,9 @@ pub(super) fn rows(
         let is_cut = rows.len() + 1 == limit && end < cs.len() && cut != Cut::Clip;
         let shows_rest = is_cut && matches!(cut, Cut::Middle | Cut::Start) && held(&resolved(&cs, start)[start..]) < width;
         let shown = if shows_rest { cs.len() } else { end };
-        let mut last = byte(shown);
-        if text.as_bytes().get(last as usize - 1) == Some(&b'\n') {
-            last -= 1;
-        }
+        let last = loom_render::text::line_end(text, byte(start) as usize, byte(shown) as usize);
         let mut row = Row {
-            bytes: range(byte(start), last),
+            bytes: range(byte(start), last as u32),
             cut: None,
         };
         if is_cut && !shows_rest {

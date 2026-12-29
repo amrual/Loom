@@ -137,70 +137,18 @@ final class TextLayout {
         }
         size.width = breaker.size(size.width, width: width, keeping: wider)
         let string = text.string
-        let utf8View = string.utf8
-        let utf8Count = utf8View.count
-        let isHardEnd = string.last?.isNewline == true
-        let utf16Count = string.utf16.count
-        let isASCII = utf8Count == utf16Count
-        var utf8Cursor = utf8View.startIndex
-        var utf8Pos = 0
-        var utf16Pos = 0
-        func byte(_ offset: Int) -> Int {
-            if isASCII { return min(offset, utf8Count) }
-            let target = min(offset, utf16Count)
-            if target < utf16Pos {
-                utf8Cursor = utf8View.startIndex
-                utf8Pos = 0
-                utf16Pos = 0
-            }
-            while utf16Pos < target, utf8Cursor < utf8View.endIndex {
-                let lead = utf8View[utf8Cursor]
-                let step: Int
-                let units: Int
-                if lead < 0x80 {
-                    step = 1
-                    units = 1
-                } else if lead < 0xE0 {
-                    step = 2
-                    units = 1
-                } else if lead < 0xF0 {
-                    step = 3
-                    units = 1
-                } else {
-                    step = 4
-                    units = 2
-                }
-                if utf16Pos + units > target { break }
-                utf8Cursor = utf8View.index(utf8Cursor, offsetBy: step)
-                utf8Pos += step
-                utf16Pos += units
-            }
-            return utf8Pos
-        }
-        func end(_ line: LoomClusterBreaker.Measurer.Line) -> Int {
-            let end = byte(NSMaxRange(line.characterRange))
-            guard end > 0, line.characterRange.length > 0 else { return end }
-            if isASCII {
-                return utf8View[utf8View.index(utf8View.startIndex, offsetBy: end - 1)] == 0x0A ? end - 1 : end
-            }
-            return utf8View[utf8View.index(before: utf8Cursor)] == 0x0A ? end - 1 : end
-        }
         ellipsisAt = flowed.last.flatMap { last in
             guard last.cut != nil else { return nil }
             return min(text.length - 1, breaker.clusterEnd(at: last.characterRange.location, width: lastRoom))
         }
-        var bounds: [Range<Int>] = []
-        var cuts: [Range<Int>?] = []
-        bounds.reserveCapacity(flowed.count)
-        cuts.reserveCapacity(flowed.count)
-        for line in flowed {
-            let lo = byte(line.characterRange.location)
-            let cut = line.cut.map { byte($0.lowerBound)..<byte($0.upperBound) }
-            let hi = end(line)
-            bounds.append(lo..<hi)
-            cuts.append(cut)
+        var lines = flowed.map { line in
+            LoomParagraphLine(start: line.characterRange.location, end: NSMaxRange(line.characterRange),
+                              cut_start: line.cut?.lowerBound ?? 0, cut_end: line.cut?.upperBound ?? 0, has_cut: line.cut != nil)
         }
-        if key.editing, isHardEnd, !truncated, bounds.count < limit {
+        if !lines.isEmpty { loom_paragraphs_project_lines(HostTextShaper.plain(string), &lines, lines.count) }
+        var bounds = lines.map { $0.start..<$0.end }
+        var cuts = lines.map { $0.has_cut ? $0.cut_start..<$0.cut_end : nil }
+        if key.editing, string.last?.isNewline == true, !truncated, bounds.count < limit {
             let last = string.utf8.count
             bounds.append(last..<last)
             cuts.append(nil)
