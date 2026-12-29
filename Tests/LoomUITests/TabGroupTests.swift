@@ -318,6 +318,36 @@ final class TabGroupTests: LoomUITestCase {
         XCTAssertEqual(selected(view), 2)
         XCTAssertEqual(tabs(view).marker, CGRect(x: 200, y: 4, width: 98, height: 40))
     }
+
+    private func assertCancelled(_ view: LoomView, by cause: String, _ cancel: () throws -> Void) throws {
+        view.mouseDown(with: event(view, .leftMouseDown, item(0), at: 0))
+        view.mouseDragged(with: event(view, .leftMouseDragged, item(2), at: 0))
+        XCTAssertTrue(tabs(view).isHeld, cause)
+        try cancel()
+        XCTAssertFalse(tabs(view).isHeld, cause)
+        view.mouseUp(with: event(view, .leftMouseUp, item(2), at: 0))
+        XCTAssertFalse(log(view).contains("s"), cause)
+        XCTAssertTrue(log(view).hasSuffix("p-1;"), cause)
+        XCTAssertEqual(selected(view), 0, cause)
+    }
+
+    func testEscapeCancelsAHeldTab() throws {
+        let view = try makeView()
+        let window = try XCTUnwrap(view.window)
+        try assertCancelled(view, by: "escape") {
+            NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                           characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53)))
+        }
+    }
+
+    func testResigningKeyOrActiveCancelsAHeldTab() throws {
+        for name in [NSWindow.didResignKeyNotification, NSApplication.didResignActiveNotification] {
+            let view = try makeView()
+            try assertCancelled(view, by: name.rawValue) {
+                NotificationCenter.default.post(name: name, object: name == NSWindow.didResignKeyNotification ? view.window : nil)
+            }
+        }
+    }
 }
 
 struct MountedTabs {
