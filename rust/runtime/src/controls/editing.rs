@@ -5,6 +5,7 @@ use super::{
     field::{EditKind, FieldError, TextEdit},
 };
 use crate::model::{ActionId, Frame};
+use std::ffi::CStr;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -54,21 +55,17 @@ enum Unit {
     Paragraph,
 }
 
-pub fn key_name(selector: &str) -> Option<&'static str> {
-    field_key_name(selector)?.to_str().ok()
-}
-
-pub fn field_key_name(selector: &str) -> Option<&'static std::ffi::CStr> {
-    Some(match selector {
-        "moveUp:" => c"up",
-        "moveDown:" => c"down",
-        "insertTab:" | "insertBacktab:" => c"tab",
-        "scrollPageUp:" | "pageUp:" => c"pageUp",
-        "scrollPageDown:" | "pageDown:" => c"pageDown",
-        "cancelOperation:" => c"escape",
-        _ => return None,
-    })
-}
+pub const FIELD_KEYS: &[(&CStr, &CStr)] = &[
+    (c"moveUp:", c"up"),
+    (c"moveDown:", c"down"),
+    (c"insertTab:", c"tab"),
+    (c"insertBacktab:", c"tab"),
+    (c"scrollPageUp:", c"pageUp"),
+    (c"pageUp:", c"pageUp"),
+    (c"scrollPageDown:", c"pageDown"),
+    (c"pageDown:", c"pageDown"),
+    (c"cancelOperation:", c"escape"),
+];
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Caret {

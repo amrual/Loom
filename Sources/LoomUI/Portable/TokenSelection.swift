@@ -17,8 +17,7 @@ public struct LoomInputToken: Equatable {
 }
 
 struct LoomTokenChange: Equatable {
-    let added: [LoomInputToken]
-    let removed: [LoomInputToken]
+    let added, removed: [LoomInputToken]
     let rearranged: Bool
 
     init(from old: [LoomInputToken], to list: [LoomInputToken]) {
@@ -45,9 +44,10 @@ struct LoomTokenFieldState {
     }
 
     mutating func removed(leaving list: [LoomInputToken]) -> [LoomInputToken] {
-        let gone = LoomTokenChange(from: tokens, to: list).removed
-        tokens = list
-        return gone
+        var indices = [Int64](repeating: 0, count: tokens.count)
+        let count = loom_token_removed(tokens.map(\.id), tokens.count, list.map(\.id), list.count, &indices, tokens.count)
+        defer { tokens = list }
+        return indices.prefix(count).map { tokens[Int($0)] }
     }
 
     mutating func update(tokens value: Value) -> [LoomInputToken]? {

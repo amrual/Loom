@@ -12,6 +12,7 @@ LoomTokenAction loom_token_step(uint8_t key, bool enabled, size_t start, size_t 
 LoomTokenAction loom_token_after_removing(size_t index, size_t count);
 LoomTokenPosition loom_token_advance(double x, double y, double item, double next, bool more, double width);
 LoomTokenChanges loom_token_changes(const int64_t *old, size_t before, const int64_t *list, size_t after, bool same_prefix, int64_t *output, size_t capacity);
+size_t loom_token_removed(const int64_t *old, size_t before, const int64_t *list, size_t after, int64_t *output, size_t capacity);
 uint8_t loom_token_text(bool changed, bool matches);
 
 bool loom_token_forward(intptr_t previous, size_t start);

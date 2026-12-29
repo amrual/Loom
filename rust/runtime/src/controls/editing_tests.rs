@@ -2,6 +2,18 @@ use super::*;
 use crate::controls::{characters::AsciiCharacters, field::tests::FixtureCharacters};
 use std::cell::Cell;
 
+#[test]
+fn field_keys_have_unique_selectors_and_known_key_names() {
+    let mut selectors = std::collections::BTreeSet::new();
+    assert_eq!(FIELD_KEYS.len(), 9);
+    for &(selector, key) in FIELD_KEYS {
+        let name = selector.to_str().unwrap();
+        assert!(name.ends_with(':') && selectors.insert(name));
+        let key = key.to_str().unwrap().to_ascii_lowercase();
+        assert!(crate::controls::input_keys::code(&key).is_some());
+    }
+}
+
 struct Lines;
 
 impl TextGeometry for Lines {

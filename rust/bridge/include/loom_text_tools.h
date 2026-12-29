@@ -4,7 +4,9 @@
 #include "loom_bridge.h"
 
 const char *_Nullable loom_editor_command(bool mac, bool windows, uint16_t code, uint8_t letter, uint32_t flags);
-const char *_Nullable loom_field_key_name(const char *_Nonnull selector, size_t length);
+size_t loom_field_key_count(void);
+const char *_Nonnull loom_field_key_selector(size_t index);
+const char *_Nonnull loom_field_key_value(size_t index);
 
 intptr_t loom_text_glyph_count(const uint8_t *_Nonnull text, size_t length);
 uint32_t loom_text_links(const uint16_t *_Nonnull text, size_t length, uint32_t *_Nonnull answer, size_t count);

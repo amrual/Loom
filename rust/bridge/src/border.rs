@@ -7355,8 +7355,11 @@ control_calls! {
         input_keys::editor_selector(system, code, std::str::from_utf8(&byte).ok(), flags)
             .map_or(std::ptr::null(), CStr::as_ptr)
     };
-    fn loom_field_key_name(selector:*const c_char, length:usize) -> *const c_char = std::ptr::null(),
-        shown_string(selector.cast(), length, editing::field_key_name).map_or(std::ptr::null(), CStr::as_ptr);
+    fn loom_field_key_count() -> usize = 0, editing::FIELD_KEYS.len();
+    fn loom_field_key_selector(index:usize) -> *const c_char = c"".as_ptr(),
+        editing::FIELD_KEYS.get(index).map_or(c"", |entry| entry.0).as_ptr();
+    fn loom_field_key_value(index:usize) -> *const c_char = c"".as_ptr(),
+        editing::FIELD_KEYS.get(index).map_or(c"", |entry| entry.1).as_ptr();
 }
 
 control_calls! {
@@ -7934,6 +7937,22 @@ mod token_input {
                 Changes { added, removed, rearranged: diff.rearranged }
             })
         };
+        fn loom_token_removed(old:*const i64,before:usize,list:*const i64,after:usize,output:*mut i64,capacity:usize) -> usize = 0, {
+            let removed = lend_optional(old, before, |old| lend_optional(list, after, |list| {
+                Some(Difference::removed_ids(old?, list?))
+            }));
+            let Some(indices) = removed else { return 0 };
+            if indices.len() > capacity || indices.is_empty() {
+                return 0;
+            }
+            lend_written(output, indices.len(), |out| {
+                let Some(out) = out else { return 0 };
+                for (dst, &index) in out.iter_mut().zip(&indices) {
+                    *dst = index as i64;
+                }
+                indices.len()
+            })
+        };
         fn loom_token_text(changed:bool,matches:bool) -> u8 = 0, Field::text_change(changed, matches) as u8;
         fn loom_token_forward(previous:isize,start:usize) -> bool = false, {
             let mut caret = Caret::default();
@@ -7983,6 +8002,13 @@ mod token_input {
         let changes = convert(&mut output);
         assert_eq!((changes.added, changes.removed), (1, 2));
         assert_eq!(output, [1, 0, 1]);
+        let remove = |out: &mut [i64]| loom_token_removed(
+            old.as_ptr(), old.len(), new.as_ptr(), new.len(), out.as_mut_ptr(), out.len(),
+        );
+        assert_eq!(remove(&mut output[..1]), 0);
+        assert_eq!(output, [1, 0, 1]);
+        assert_eq!(remove(&mut output), 2);
+        assert_eq!(output, [0, 1, 1]);
     }
 
 }

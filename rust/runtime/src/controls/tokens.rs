@@ -161,6 +161,51 @@ pub fn read(
     }))
 }
 
+const SMALL_LIST: usize = 64;
+
+enum IdIndex<'a> {
+    Sorted(&'a [i64]),
+    Set(&'a HashSet<i64>),
+}
+
+impl<'a> IdIndex<'a> {
+    fn new(
+        ids: impl ExactSizeIterator<Item = i64>,
+        buffer: &'a mut [i64; SMALL_LIST],
+        set: &'a mut HashSet<i64>,
+    ) -> Self {
+        if let Some(keys) = buffer.get_mut(..ids.len()) {
+            for (key, id) in keys.iter_mut().zip(ids) {
+                *key = id;
+            }
+            keys.sort_unstable();
+            Self::Sorted(keys)
+        } else {
+            set.clear();
+            set.extend(ids);
+            Self::Set(set)
+        }
+    }
+
+    fn contains(&self, id: i64) -> bool {
+        match self {
+            Self::Sorted(keys) => keys.binary_search(&id).is_ok(),
+            Self::Set(keys) => keys.contains(&id),
+        }
+    }
+
+    fn missing(&self, ids: impl Iterator<Item = i64>, out: &mut Vec<usize>) {
+        out.extend(ids.enumerate().filter_map(|(i, id)| (!self.contains(id)).then_some(i)));
+    }
+
+    fn unique(&self, count: usize) -> bool {
+        match self {
+            Self::Sorted(keys) => keys.windows(2).all(|pair| pair[0] != pair[1]),
+            Self::Set(keys) => keys.len() == count,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Difference {
     old: HashSet<i64>,
@@ -185,24 +230,28 @@ impl Difference {
         if same_prefix && old.len() == new.len() {
             return;
         }
-        self.old.clear();
-        self.old.extend(old.iter().map(id));
-        self.new.clear();
-        self.new.extend(new.iter().map(id));
-        self.added.extend(
-            new.iter()
-                .enumerate()
-                .filter_map(|(i, t)| (!self.old.contains(&id(t))).then_some(i)),
-        );
-        self.removed.extend(
-            old.iter()
-                .enumerate()
-                .filter_map(|(i, t)| (!self.new.contains(&id(t))).then_some(i)),
-        );
+        let mut before = [0; SMALL_LIST];
+        let mut after = [0; SMALL_LIST];
+        let known = IdIndex::new(old.iter().map(id), &mut before, &mut self.old);
+        let kept = IdIndex::new(new.iter().map(id), &mut after, &mut self.new);
+        known.missing(new.iter().map(id), &mut self.added);
+        kept.missing(old.iter().map(id), &mut self.removed);
         self.rearranged = !same_prefix
-            && self.old.len() == old.len()
-            && self.new.len() == new.len()
-            && old.len() + self.added.len() == new.len();
+            && old.len() + self.added.len() == new.len()
+            && known.unique(old.len())
+            && kept.unique(new.len());
+    }
+
+    pub fn removed_ids(old: &[i64], new: &[i64]) -> Vec<usize> {
+        if new.starts_with(old) {
+            return Vec::new();
+        }
+        let mut buffer = [0; SMALL_LIST];
+        let mut set = HashSet::new();
+        let kept = IdIndex::new(new.iter().copied(), &mut buffer, &mut set);
+        let mut removed = Vec::new();
+        kept.missing(old.iter().copied(), &mut removed);
+        removed
     }
 }
 
