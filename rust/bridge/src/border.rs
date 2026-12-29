@@ -7183,6 +7183,49 @@ macro_rules! control_calls {
     };
 }
 
+use loom_runtime::display::glass_wave::{Arc as GlassWaveArc, WaveArea};
+
+numbers!(GlassWaveArc);
+
+#[repr(C)]
+struct GlassWaveArea {
+    width: f64,
+    center_x: f64,
+    center_y: f64,
+    rest: f64,
+    amplitude: f64,
+    disc: bool,
+}
+
+#[derive(Default)]
+#[repr(C)]
+struct GlassWaveInk {
+    low: f64,
+    high: f64,
+    opacity: f64,
+}
+
+control_calls! {
+    fn loom_glass_wave_crest(values: *const f32, count: usize, index: usize, area: GlassWaveArea,
+                             arcs: *mut GlassWaveArc, length: usize) -> GlassWaveInk = GlassWaveInk::default(), {
+        let area = if area.disc {
+            WaveArea::Disc { center: [area.center_x, area.center_y] }
+        } else {
+            WaveArea::Bar { width: area.width, rest: area.rest, amplitude: area.amplitude }
+        };
+        if length != area.arc_count() || count != area.parameter_count() {
+            return GlassWaveInk::default();
+        }
+        let mut ink = GlassWaveInk::default();
+        let state = fill(values, count, arcs, length, |values, arcs| {
+            let Some(([low, high], opacity)) = area.crest(values, index, arcs) else { return false };
+            ink = GlassWaveInk { low, high, opacity };
+            true
+        });
+        if state == DONE { ink } else { GlassWaveInk::default() }
+    };
+}
+
 control_calls! {
     fn loom_trackpad_new(edges:ScrollEdges, origin:f64, scale:f64, event:WheelSample) -> LoomBridgeAnswer = FAILED_ANSWER, scroll::trackpad(edges,origin,scale,event);
     fn loom_trackpad_origin(id:u64) -> f64 = 0., scroll::observe(id, |g| g.origin());
