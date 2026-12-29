@@ -401,23 +401,6 @@ crate::border! {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_markdown_marks(
-    text: *const u16,
-    length: usize,
-    code: *const usize,
-    count: usize,
-    output: *mut u8,
-    capacity: usize,
-) -> u32 {
-    fill_from_two(
-        (text, length),
-        (code, count),
-        (output, capacity),
-        crate::markdown::links,
-    )
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn loom_markdown_plain_runs(
     id: u64,
     text: *const u8,

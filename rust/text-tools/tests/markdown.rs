@@ -1,6 +1,6 @@
 #![allow(clippy::single_range_in_vec_init)]
 
-use loom_text_tools::{Mark, Template, each_run, marks, needs_parsing, parse};
+use loom_text_tools::{Mark, Template, each_mark_with_edges, each_run, marks, needs_parsing, parse};
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -248,4 +248,19 @@ fn a_single_value_respects_the_space_left_in_the_run() {
     let marker = template.insert("👍");
     let text = format!("{}**{marker}**", "x".repeat(399_999));
     assert_eq!(template.plain_runs(&text, false)[1], ("\u{FFFD}".to_owned(), true));
+}
+
+#[test]
+fn link_marks_with_edges_leave_out_code() {
+    let text = b"[]()[]()".map(u16::from);
+    let mut all = Vec::new();
+    each_mark_with_edges(&text, &[], |mark| all.push(mark));
+    assert_eq!(
+        all,
+        [Mark { open: 0, close: 1, target: 3..3, end: 3 }, Mark { open: 4, close: 5, target: 7..7, end: 7 }]
+    );
+
+    let mut outside = Vec::new();
+    each_mark_with_edges(&text, &[[0, 4]], |mark| outside.push(mark));
+    assert_eq!(outside, [Mark { open: 4, close: 5, target: 7..7, end: 7 }]);
 }
