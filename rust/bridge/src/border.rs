@@ -7298,6 +7298,42 @@ extern "C" fn loom_scroll_anchor(name: *const u8, length: usize) -> u32 {
     })
 }
 
+use crate::glass::lens as glass_lens;
+
+numbers!(glass_lens::Pill);
+
+fn lens_list<T: Number, R>(ptr: *const T, count: usize, work: impl FnOnce(&[T]) -> R) -> Option<R> {
+    if count == 0 {
+        return Some(work(&[]));
+    }
+    lend(ptr, count, |list| list.map(work))
+}
+
+control_calls! {
+    fn loom_glass_lens_new(layout:glass_lens::Layout, pills:*const glass_lens::Pill, count:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
+        lens_list(pills, count, |values| layout.open(values)).unwrap_or(REFUSED_ANSWER);
+    fn loom_glass_lens_layout(id:u64, layout:glass_lens::Layout, pills:*const glass_lens::Pill, count:usize) -> () = (),
+        lens_list(pills, count, |values| layout.update(id, values)).unwrap_or_default();
+    fn loom_glass_lens_grid(id:u64, grid:glass_lens::Grid, known:*const f64, count:usize, links:*const f64, length:usize) -> () = (), {
+        let _ = lens_list(known, count, |targets| lens_list(links, length, |times| grid.update(id, targets, times)));
+    };
+    fn loom_glass_lens_clear_grid(id:u64) -> () = (), glass_lens::with(id, |lens| lens.set_frame_grid(None));
+    fn loom_glass_lens_configure(id:u64, options:glass_lens::Options) -> () = (), options.update(id);
+    fn loom_glass_lens_latency(id:u64, latency:loom_glass::lens::Latency) -> () = (), glass_lens::with(id, |lens| lens.latency = latency);
+    fn loom_glass_lens_status(id:u64) -> glass_lens::Status = Default::default(), glass_lens::status(id);
+    fn loom_glass_lens_advance(id:u64, time:f64, resume:bool) -> isize = -1, glass_lens::advance(id, time, resume);
+    fn loom_glass_lens_release_time(id:u64) -> f64 = f64::NAN, glass_lens::with(id, |lens| lens.release_time()).unwrap_or(f64::NAN);
+    fn loom_glass_lens_move(id:u64, x:f64, time:loom_glass::lens::InputTime) -> bool = false, glass_lens::with(id, |lens| lens.pointer_moved(x, time));
+    fn loom_glass_lens_exit(id:u64, time:loom_glass::lens::InputTime) -> bool = false, glass_lens::with(id, |lens| lens.pointer_exited(time));
+    fn loom_glass_lens_down(id:u64, x:f64, y:f64, time:loom_glass::lens::InputTime) -> () = (), glass_lens::with(id, |lens| lens.mouse_down(x, y, time));
+    fn loom_glass_lens_drag(id:u64, x:f64, y:f64, time:loom_glass::lens::InputTime) -> () = (), glass_lens::with(id, |lens| lens.mouse_dragged(x, y, time));
+    fn loom_glass_lens_up(id:u64, x:f64, y:f64, time:loom_glass::lens::InputTime) -> () = (), glass_lens::with(id, |lens| lens.mouse_up(x, y, time));
+    fn loom_glass_lens_cancel(id:u64, time:loom_glass::lens::InputTime) -> () = (), glass_lens::with(id, |lens| lens.cancel(time));
+    fn loom_glass_lens_select(id:u64, index:isize, animated:bool, time:loom_glass::lens::InputTime, frames:i64, has_frames:bool) -> () = (),
+        glass_lens::with(id, |lens| lens.set_selected(index as usize, animated, time, has_frames.then_some(frames)));
+    fn loom_glass_lens_state(id:u64, time:loom_glass::lens::InputTime) -> glass_lens::State = Default::default(), glass_lens::with(id, |lens| lens.state(time).into());
+}
+
 use crate::menu;
 use loom_runtime::controls::{menu as keyboard_menu, menu_events};
 

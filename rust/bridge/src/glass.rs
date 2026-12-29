@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub(crate) mod lens;
+
 use crate::{LoomBridgeAnswer, bytes};
 use loom_glass::{
     CaptureFormat, Element, Foreground, Inputs, Number, Options, Point, Rect, Rgba, Rim, Scene,
