@@ -3,6 +3,9 @@
 
 #include "loom_bridge.h"
 
+typedef struct { intptr_t start, length, base, font, kern, ink, strike, underline; } LoomSpanFields;
+size_t loom_span_plan(intptr_t length, const LoomSpanFields *_Nonnull marks, size_t count, LoomSpanFields *_Nonnull output, size_t capacity);
+
 intptr_t loom_text_glyph_count(const uint8_t *_Nonnull text, size_t length);
 uint32_t loom_text_links(const uint16_t *_Nonnull text, size_t length, uint32_t *_Nonnull answer, size_t count);
 size_t loom_text_link_batch(const uint16_t *_Nonnull text, size_t length, size_t start, void *_Nonnull answer, size_t count);

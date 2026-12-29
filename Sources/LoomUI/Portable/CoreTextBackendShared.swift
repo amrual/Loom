@@ -434,16 +434,7 @@ public final class LoomCoreTextBackend {
         }
 
         func hidingGlyphs(in ranges: [NSRange]) -> Self {
-            guard !ranges.isEmpty else { return self }
-            #if LOOM_PORTABLE && !canImport(CoreText)
-            var copy = source
-            for range in ranges { copy.addAttribute(.foregroundColor, value: LoomColor.clear, range: range) }
-            return Self(input: copy)
-            #else
-            let text = NSMutableAttributedString(attributedString: storage)
-            for range in ranges { text.applyForeground(.clear, in: range) }
-            return Self(storage: text)
-            #endif
+            ranges.isEmpty || length == 0 ? self : Self(source: LoomSpanShaper.hiding(ranges, in: source))
         }
 
         public func layout(width: CGFloat, lineLimit: Int? = nil, alignment: LoomTextAlignment = .leading, truncation: LoomLineTruncation = LoomCoreTextBackend.truncation(.end)) -> LoomHostTextLayout? {
