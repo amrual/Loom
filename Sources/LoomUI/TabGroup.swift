@@ -18,6 +18,13 @@ extension LoomView {
         rustPress && runtime.document.meta["tabGroup"] != nil && rustPage?.holdsTab == true
     }
 
+    func glowTabs() {
+        guard let page = rustPage, let id = runtime.document.meta["tabGroup"]?.asString, var reply = page.observe([.string("tabGlow")]),
+              let pressed = reply.byte(), let x = reply.double(), let y = reply.double(),
+              let bar = page.pane(id), pressed != 0 || bar.surface?.metalGlass?.glowsOnly == true else { return }
+        renderer.metalPress(bar, local: CGPoint(x: x, y: y), tracking: pressed != 0, glow: LoomGlassTouchPlan.barGlow(height: Double(bar.bounds.height)))
+    }
+
     func tabGroupChildren(of group: Element, parent: LoomAccessibilityElement) -> [Any] {
         var out: [Any] = []
         var live: [ObjectIdentifier: LoomAccessibilityElement] = [:]

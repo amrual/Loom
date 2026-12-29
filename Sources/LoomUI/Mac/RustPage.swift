@@ -1896,7 +1896,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         isWorking = true
         defer {
             isWorking = false
-            if isLive, !view.renderer.metalGlass.isEmpty { view.renderer.scheduleMetalGlass() }
+            if isLive, !view.renderer.metalGlass.isEmpty { view.renderer.scheduleMetalGlass(); view.glowTabs() }
             if isLive, let root = display.liftRoot {
                 let host = liftHost ?? view.raisedLayerHost(forLift: true)
                 if host !== liftHost { liftHost = host; view.addSubview(host) }
