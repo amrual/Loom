@@ -8368,9 +8368,31 @@ extern "C" fn loom_shown_matches(text: *const u8, count: usize, query: *const u8
     })))
 }
 
-use loom_render::text::stack as label_stack;
+use loom_render::text::{line_metrics, stack as label_stack};
 
 control_calls! {
+    fn loom_label_tabs(clusters:*mut line_fit::Shaped, count:usize, rtl:bool) -> () = (),
+        lend_written(clusters, count, |cs| {
+            if let Some(cs) = cs {
+                line_fit::resolve_tabs(cs, rtl);
+            }
+        });
+    fn loom_label_settle(clusters:*const line_fit::Shaped, count:usize, start:usize, rtl:bool,
+                         levels:*mut isize, length:usize) -> bool = false, {
+        change((clusters, count), (no_input(), 0), (no_input(), 0), (levels, length), |cs, _, _, levels| {
+            cs.get(start..).and_then(|line| line.get(..length)).is_some_and(|line| line_metrics::settle(line, rtl, levels))
+        }) == DONE
+    };
+    fn loom_label_measure(clusters:*const line_fit::Shaped, count:usize, start:usize, length:usize, rtl:bool,
+                          levels:*const isize, directions:usize, order:*mut usize) -> line_metrics::Metrics = Default::default(), {
+        let mut metrics = None;
+        change((clusters, count), (levels, directions), (no_input(), 0), (order, directions), |cs, levels, _, order| {
+            metrics = cs.get(start..).and_then(|line| line.get(..length))
+                .and_then(|line| line_metrics::measure(line, rtl, levels, order));
+            metrics.is_some()
+        });
+        metrics.unwrap_or_default()
+    };
     fn loom_label_step(stack:label_stack::Stack, line:isize, remaining:isize, count:isize) -> u32 = label_stack::STOP,
         stack.step(line, remaining, count);
     fn loom_label_placement(stack:label_stack::Stack, lines:usize, alignment:u8,
@@ -8385,6 +8407,21 @@ control_calls! {
         lend(clusters, count, |cs| lend(levels, length, |levels| {
             cs.zip(levels).map(|(cs, levels)| label_stack::clip(cs, levels, room, truncation, rtl)).unwrap_or_default()
         }));
+}
+
+#[cfg(test)]
+#[test]
+fn loom_label_measure_uses_only_the_requested_slice() {
+    let cs = [5., 7., 8., 20.].map(|advance| line_fit::Shaped { advance, ..Default::default() });
+    let mut order = [0; 2];
+    let levels = [1, 1];
+    let measure = |start, order: &mut [usize; 2]| {
+        loom_label_measure(cs.as_ptr(), cs.len(), start, 2, false, levels.as_ptr(), 2, order.as_mut_ptr())
+    };
+    assert_eq!(measure(1, &mut order).width, 15.);
+    assert_eq!(order, [1, 0]);
+    assert_eq!(measure(3, &mut order), line_metrics::Metrics::default());
+    assert_eq!(measure(usize::MAX, &mut order), line_metrics::Metrics::default());
 }
 
 use crate::access;

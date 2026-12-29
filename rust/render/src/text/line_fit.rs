@@ -133,6 +133,26 @@ fn stop(x: f64) -> f64 {
     x.max(((x / 28.).floor() + 1.).min(12.) * 28.)
 }
 
+pub fn tab_space(x: f64, word: f64, rtl: bool) -> f64 {
+    let space = stop(x) - x;
+    if rtl && word <= space { space - word } else { space }
+}
+
+pub fn resolve_tabs(clusters: &mut [Shaped], rtl: bool) {
+    let mut x = 0.;
+    for i in 0..clusters.len() {
+        if clusters[i].tab() {
+            let word = if rtl {
+                clusters[i + 1..].iter().take_while(|c| !c.tab()).fold(0., |total, c| total + c.advance)
+            } else {
+                0.
+            };
+            clusters[i].advance += tab_space(x, word, rtl);
+        }
+        x += clusters[i].advance;
+    }
+}
+
 #[inline]
 pub fn advance<C: Cluster>(x: f64, cluster: &C) -> f64 {
     (if cluster.tab() { stop(x) } else { x }) + cluster.width()

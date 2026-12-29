@@ -60,6 +60,14 @@ bool loom_text_masks_touch(const uint8_t *_Nonnull first, size_t count, size_t w
 typedef struct { intptr_t x, y; double fraction, rise; uint32_t key; } LoomGlyphPosition;
 LoomGlyphPosition loom_text_position(uint16_t glyph, double x, double y, double height, uint32_t steps, double color_offset);
 
+typedef struct { double width, trailing, start; bool containsRTL, startsRTL; } LoomLabelMetrics;
+void loom_label_tabs(LoomShapedCluster *_Nonnull clusters, size_t count, bool rtl);
+bool loom_label_settle(const LoomShapedCluster *_Nonnull clusters, size_t count, size_t start, bool rtl,
+                       intptr_t *_Nonnull levels, size_t length);
+LoomLabelMetrics loom_label_measure(const LoomShapedCluster *_Nonnull clusters, size_t count,
+                                    size_t start, size_t length, bool rtl, const intptr_t *_Nonnull levels,
+                                    size_t directions, size_t *_Nonnull order);
+
 typedef struct { intptr_t limit; uint8_t mode; bool wraps; } LoomLabelStack;
 typedef struct {
     double advance, height, first, ltr, rtl;
