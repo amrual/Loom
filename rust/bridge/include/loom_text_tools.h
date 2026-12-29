@@ -60,6 +60,30 @@ bool loom_text_masks_touch(const uint8_t *_Nonnull first, size_t count, size_t w
 typedef struct { intptr_t x, y; double fraction, rise; uint32_t key; } LoomGlyphPosition;
 LoomGlyphPosition loom_text_position(uint16_t glyph, double x, double y, double height, uint32_t steps, double color_offset);
 
+typedef struct { intptr_t limit; uint8_t mode; bool wraps; } LoomLabelStack;
+typedef struct {
+    double advance, height, first, ltr, rtl;
+    intptr_t containsAt;
+    bool skipLeading;
+} LoomLabelPlacement;
+typedef struct { size_t head, tail; intptr_t level; } LoomLabelClip;
+
+#define LOOM_LABEL_STOP 0u
+#define LOOM_LABEL_WHOLE 1u
+#define LOOM_LABEL_LAST 2u
+#define LOOM_LABEL_MEASURE 3u
+#define LOOM_LABEL_COMPOSED 4u
+#define LOOM_LABEL_FIT 5u
+#define LOOM_LABEL_WRAP 6u
+
+uint32_t loom_label_step(LoomLabelStack stack, intptr_t line, intptr_t remaining, intptr_t count);
+LoomLabelPlacement loom_label_placement(LoomLabelStack stack, size_t lines, uint8_t alignment,
+                                         double height, double spacing, double lift);
+double loom_label_lift(double height, double spacing, double cap, double referenceHeight, double referenceCap);
+double loom_label_cut_width(double width, double limit, double measured, size_t attempt);
+LoomLabelClip loom_label_clip(const LoomShapedCluster *_Nonnull clusters, size_t count, const intptr_t *_Nonnull levels,
+                              size_t length, double room, uint8_t truncation, bool rtl);
+
 #define LOOM_TEXT_SAVE 1u
 #define LOOM_TEXT_CONFIGURE 2u
 #define LOOM_TEXT_SELECT 3u

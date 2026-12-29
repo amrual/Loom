@@ -8368,6 +8368,25 @@ extern "C" fn loom_shown_matches(text: *const u8, count: usize, query: *const u8
     })))
 }
 
+use loom_render::text::stack as label_stack;
+
+control_calls! {
+    fn loom_label_step(stack:label_stack::Stack, line:isize, remaining:isize, count:isize) -> u32 = label_stack::STOP,
+        stack.step(line, remaining, count);
+    fn loom_label_placement(stack:label_stack::Stack, lines:usize, alignment:u8,
+                            height:f64, spacing:f64, lift:f64) -> label_stack::Placement = Default::default(),
+        stack.placement(lines, alignment, height, spacing, lift);
+    fn loom_label_lift(height:f64, spacing:f64, cap:f64, reference_height:f64, reference_cap:f64) -> f64 = 0.,
+        label_stack::lift(height, spacing, cap, reference_height, reference_cap);
+    fn loom_label_cut_width(width:f64, limit:f64, measured:f64, attempt:usize) -> f64 = 0.,
+        label_stack::cut_width(width, limit, measured, attempt);
+    fn loom_label_clip(clusters:*const line_fit::Shaped, count:usize, levels:*const isize, length:usize,
+                       room:f64, truncation:u8, rtl:bool) -> label_stack::Clip = Default::default(),
+        lend(clusters, count, |cs| lend(levels, length, |levels| {
+            cs.zip(levels).map(|(cs, levels)| label_stack::clip(cs, levels, room, truncation, rtl)).unwrap_or_default()
+        }));
+}
+
 use crate::access;
 use loom_runtime::access::Role;
 

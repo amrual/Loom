@@ -300,39 +300,19 @@ public final class LoomClusterLine: LoomLineGeometry {
             cluster.style += styles.count
             return cluster
         }
-        let room = width - mark.metrics.width
-        let share = truncation == .middle ? room / 2 : room
-        var head = clusters.prefix(truncation == .start ? 0 : Self.count(clusters, fitting: share))
-        if truncation != .start { head = head.dropLast(head.reversed().prefix { $0.isWhitespace }.count) }
-        let tail = clusters.dropFirst(head.count).suffix(truncation == .end ? 0 : Self.count(clusters.reversed(), fitting: share)).drop { $0.isWhitespace }
+        let clip = loom_label_clip(clusters, clusters.count, levels, levels.count, Double(width - mark.metrics.width),
+                                   truncation.rawValue, readsRightToLeft)
+        let head = clusters[..<clip.head], tail = clusters[clip.tail...]
         let start = head.last.map { NSMaxRange($0.range) } ?? characterRange.location
         let end = max(start, tail.first?.range.location ?? NSMaxRange(characterRange))
         var placed: [Int] = []
-        if !clusters.isEmpty, readsRightToLeft || !levels.isEmpty {
-            let whole = levels.isEmpty ? [Int](repeating: 1, count: clusters.count) : levels
-            let hidden = clusters[head.count..<tail.startIndex]
-            var beside = (tail.isEmpty ? hidden.firstIndex { !$0.isWhitespace } : hidden.lastIndex { !$0.isWhitespace }) ?? max(0, head.count - 1)
-            if !tail.isEmpty, !head.isEmpty {
-                if whole[tail.startIndex] % 2 == 0 {
-                    beside = tail.startIndex
-                } else if readsRightToLeft, whole[head.count - 1] == 2 {
-                    beside = head.count - 1
-                }
-            }
-            placed = Array(whole[..<head.count])
-            placed.append(contentsOf: repeatElement(whole[beside], count: token.count))
-            placed.append(contentsOf: whole[tail.indices])
+        if !levels.isEmpty {
+            placed = Array(levels[head.indices])
+            placed.append(contentsOf: repeatElement(clip.level, count: token.count))
+            placed.append(contentsOf: levels[tail.indices])
         }
         return LoomClusterLine(head + token + tail, styles: styles + mark.styles, range: characterRange, isRightToLeft: readsRightToLeft, cut: start..<end,
                                measuring: measuring, levels: placed)
-    }
-
-    private static func count(_ clusters: [Cluster], fitting width: CGFloat) -> Int {
-        var left = width
-        return clusters.prefix { cluster in
-            left -= cluster.advance
-            return left >= 0
-        }.count
     }
 
     fileprivate static func resolvingTabs(_ clusters: [Cluster], isRightToLeft: Bool) -> [Cluster] {

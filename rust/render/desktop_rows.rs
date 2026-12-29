@@ -547,29 +547,14 @@ pub(super) fn rows(
                     token_color = span.face.color;
                 }
                 let stop = paragraph.unwrap_or(cs.len());
-                let room = (width - token) / if cut == Cut::Middle { 2. } else { 1. };
-                let mut head = start;
-                let mut tail = stop;
-                let mut left = room;
-                if cut != Cut::Start {
-                    while head < stop && cs[head].advance <= left {
-                        left -= cs[head].advance;
-                        head += 1;
-                    }
-                    while head > start && cs[head - 1].whitespace() {
-                        head -= 1;
-                    }
-                }
-                if matches!(cut, Cut::Middle | Cut::Start) {
-                    left = room;
-                    while tail > head && cs[tail - 1].advance <= left {
-                        tail -= 1;
-                        left -= cs[tail].advance;
-                    }
-                    while tail < stop && cs[tail].whitespace() {
-                        tail += 1;
-                    }
-                }
+                use loom_render::text::stack;
+                let side = match cut {
+                    Cut::Start => stack::Cut::Start,
+                    Cut::Middle => stack::Cut::Middle,
+                    _ => stack::Cut::End,
+                };
+                let (head, tail) = stack::edges(&cs[start..stop], width - token, side);
+                let (head, tail) = (start + head, start + tail);
                 let shown = cs[tail..stop].iter().rposition(|c| !c.blank()).map_or(tail, |i| tail + i + 1);
                 row = Row {
                     bytes: range(byte(start), byte(stop)),

@@ -52,13 +52,9 @@ extension TextSystem {
     }
 
     public static func shapeAttributedText(_ text: NSAttributedString, maxWidth: CGFloat, alignment: AttributedTextAlignment, lineLimit: Int? = nil, truncation: CTLineTruncationType = .end, mode: LoomTextLineMode = .standard, vouchedKeys: Set<String> = []) -> LoomHostTextLayout? {
-        let shaped = mode == .textView
-            ? (text.length > 0 && maxWidth.isFinite && maxWidth > 0 && LoomFont.attribute(text.attribute(.font, at: 0, effectiveRange: nil)) != nil
-                ? LoomCoreTextBackend.shapeTextView(LoomCoreTextBackend.Label(storage: text), width: maxWidth, lineLimit: lineLimit, alignment: alignment, truncation: truncation) : nil)
-            : LoomCoreTextBackend.stacked(text, width: maxWidth, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode)
-        guard let shaped else { return nil }
-        return LoomHostTextLayout(lines: shaped.lines, origins: shaped.origins, size: shaped.size, lineHeight: shaped.lineHeight,
-                                  string: text, paletteIdentity: 0, supported: true, vouchedKeys: vouchedKeys)
+        let label = LoomCoreTextBackend.Label(storage: text)
+        guard mode != .textView || (maxWidth.isFinite && maxWidth > 0 && label.firstFont != nil) else { return nil }
+        return label.host(label.stacked(width: maxWidth, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode), vouchedKeys: vouchedKeys)
     }
 }
 
