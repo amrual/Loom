@@ -346,6 +346,27 @@ struct MountedTabs {
         return (CGFloat(x), CGFloat(scale))
     }
 
+    private func floats(_ command: [Value], skipping bytes: Int = 0) -> [Double]? {
+        var reply = ask(command)
+        for _ in 0 ..< bytes where reply?.byte() == nil { return nil }
+        var found: [Double] = []
+        while let next = reply?.double() { found.append(next) }
+        return found.isEmpty ? nil : found
+    }
+
+    var stretch: [Double]? { floats([.string("tabStretch")]) }
+    var stretchTarget: [Double]? { floats([.string("tabInteraction")], skipping: 1) }
+    var spring: [Double]? { floats([.string("tabSpring")]).map { Array($0.prefix(3)) } }
+    var isPicked: Bool {
+        var reply = ask([.string("tabInteraction")])
+        return (reply?.byte() ?? 0) & 4 != 0
+    }
+
+    func lens(at time: TimeInterval) -> CGRect? {
+        guard let pose = floats([.string("tabLens"), .double(time)]), pose.count >= 4 else { return nil }
+        return CGRect(x: pose[0], y: pose[1], width: pose[2], height: pose[3])
+    }
+
     var selected: Int? {
         guard let marker else { return nil }
         let gaps = ids.map { item($0).map { abs($0.x - marker.minX) } ?? .infinity }
