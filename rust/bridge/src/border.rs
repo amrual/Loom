@@ -7557,27 +7557,27 @@ extern "C" fn loom_glass_program(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_effect_draws(name: *const u8, length: usize) -> bool {
+extern "C" fn loom_frames_effect_draws(name: *const u8, length: usize) -> bool {
     guard(false, || lend(name, length, |name| matches!(name.map(std::str::from_utf8), Some(Ok(name)) if reels::draws(name))))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_effect_begin(name: *const u8, length: usize, flies: bool) -> u64 {
+extern "C" fn loom_frames_effect_begin(name: *const u8, length: usize, flies: bool) -> u64 {
     guard(0, || lend(name, length, |name| name.and_then(|name| std::str::from_utf8(name).ok()).map_or(0, |name| reels::effect_begin(name, flies))))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_effect_note(effect: u64, flags: u32) -> bool {
+extern "C" fn loom_frames_effect_note(effect: u64, flags: u32) -> bool {
     guard(true, || reels::effect_note(effect, flags))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_effect_end(effect: u64) -> bool {
+extern "C" fn loom_frames_effect_end(effect: u64) -> bool {
     guard(false, || reels::effect_end(effect))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_effect_count() -> usize {
+extern "C" fn loom_frames_effect_count() -> usize {
     guard(0, reels::effect_count)
 }
 
