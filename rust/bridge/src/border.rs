@@ -7319,6 +7319,147 @@ extern "C" fn loom_menu_size(width: f64, height: f64, min: f64, max: f64, screen
     })
 }
 
+mod token_input {
+    use super::{ControlRect, guard, lend_optional, lend_written};
+    use loom_runtime::controls::{Point, tokens::{self, Action, Caret, Click, Difference, Field, Hit, Ink, Key, Press, Scroll}};
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct TokenAction {
+        index: isize,
+        tag: u8,
+        handled: bool,
+    }
+
+    fn action((value, handled): (Action, bool)) -> TokenAction {
+        let (tag, index) = match value {
+            Action::Keep => (0, -1),
+            Action::Select(index) => (1, index.map_or(-1, |i| i as isize)),
+            Action::Edit => (2, -1),
+            Action::Remove(i) => (3, i as isize),
+            Action::RemoveAtStart => (4, -1),
+        };
+        TokenAction { index, tag, handled }
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Position { x: f64, y: f64, height: f64 }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Changes { added: usize, removed: usize, rearranged: bool }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Character { location: usize, length: usize }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Viewport { offset: f64, content: f64, width: f64, height: f64 }
+
+    impl Viewport {
+        fn scroll(self) -> Scroll {
+            Scroll {
+                offset: self.offset,
+                content: self.content,
+                size: Point { x: self.width, y: self.height },
+            }
+        }
+    }
+
+    control_calls! {
+        fn loom_token_step(key:u8,enabled:bool,start:usize,length:usize,selected:isize,count:usize,removes:bool) -> TokenAction = TokenAction::default(), {
+            let key = match key {
+                1 => Some(Key::Left),
+                2 => Some(Key::Right),
+                3 => Some(Key::Backspace),
+                4 => Some(Key::Newline),
+                _ => None,
+            };
+            action(tokens::step(key, enabled, start..start.saturating_add(length), selected.try_into().ok(), count, removes))
+        };
+        fn loom_token_after_removing(index:usize,count:usize) -> TokenAction = TokenAction::default(), action((tokens::after_removing(index, count), true));
+        fn loom_token_advance(x:f64,y:f64,item:f64,next:f64,more:bool,width:f64) -> Position = Position::default(), {
+            let end = tokens::advance(Point { x, y }, item, more.then_some(next), width);
+            Position { x: end.x, y: end.y, height: tokens::content_height(end) }
+        };
+        fn loom_token_changes(old:*const i64,before:usize,list:*const i64,after:usize,same_prefix:bool,output:*mut i64,capacity:usize) -> Changes = Changes::default(), {
+            let mut diff = Difference::default();
+            lend_optional(old, before, |old| lend_optional(list, after, |list| {
+                if let (Some(old), Some(list)) = (old, list) {
+                    diff.update_ids(old, list, same_prefix);
+                }
+            }));
+            let added = diff.added.len();
+            let removed = diff.removed.len();
+            if added + removed > capacity {
+                return Changes::default();
+            }
+            if added + removed == 0 {
+                return Changes { added, removed, rearranged: diff.rearranged };
+            }
+            lend_written(output, added + removed, |out| {
+                let Some(out) = out else { return Changes::default() };
+                for (dst, &index) in out.iter_mut().zip(diff.added.iter().chain(&diff.removed)) {
+                    *dst = index as i64;
+                }
+                Changes { added, removed, rearranged: diff.rearranged }
+            })
+        };
+        fn loom_token_text(changed:bool,matches:bool) -> u8 = 0, Field::text_change(changed, matches) as u8;
+        fn loom_token_forward(previous:isize,start:usize) -> bool = false, {
+            let mut caret = Caret::default();
+            caret.moved(usize::try_from(previous).ok().map(|p| p..p), start..start);
+            caret.forward
+        };
+        fn loom_token_character(forward:bool,start:usize,length:usize,focused:bool,count:usize) -> Character = Character::default(), {
+            let range = Caret { forward }.character(start..start.saturating_add(length), focused, count);
+            Character { location: range.start, length: range.len() }
+        };
+        fn loom_token_line(text:f64,width:f64,padding:f64) -> f64 = width, Caret::line_width(text, width, padding);
+        fn loom_token_offset(character:ControlRect,padding:f64,from:f64,width:f64,line:f64) -> f64 = from, Caret::offset(character.into(), padding, from, width, line);
+        fn loom_token_ink(selected:bool,failed:bool) -> u8 = 0, Ink::new(selected, failed) as u8;
+        fn loom_token_lighter(component:f64) -> f64 = component, Ink::lighter(component);
+        fn loom_token_focuses(hit:bool,enabled:bool,placeholder:bool) -> bool = false, Press::focuses(hit, enabled, placeholder);
+        fn loom_token_click(same:bool,down:bool,up:bool) -> u8 = 0, {
+            match Press::click(Hit { token: 0, clear: down }, Hit { token: u64::from(!same), clear: up }) {
+                None => 0,
+                Some(Click::Select(_)) => 1,
+                Some(Click::Remove(_)) => 2,
+            }
+        };
+        fn loom_token_limit(view:Viewport) -> f64 = 0., view.scroll().limit();
+        fn loom_token_overflows(view:Viewport) -> bool = false, view.scroll().overflows();
+        fn loom_token_bounds(view:Viewport) -> ControlRect = ControlRect::default(), view.scroll().bounds().into();
+        fn loom_token_knob(view:Viewport) -> ControlRect = ControlRect::default(), view.scroll().knob().map(Into::into).unwrap_or_default();
+        fn loom_token_move(view:Viewport,y:f64) -> f64 = view.offset, {
+            let mut scroll = view.scroll();
+            scroll.move_to(y);
+            scroll.offset
+        };
+        fn loom_token_wheel(view:Viewport,delta:f64,precise:bool) -> f64 = view.offset, view.scroll().wheel_target(delta, precise);
+        fn loom_token_host(view:Viewport,rect:ControlRect,frame:ControlRect) -> ControlRect = ControlRect::default(), view.scroll().host_rect(rect.into(), frame.into()).into();
+        fn loom_token_visible(view:Viewport,rect:ControlRect,frame:ControlRect) -> ControlRect = ControlRect::default(), view.scroll().visible_rect(rect.into(), frame.into()).map(Into::into).unwrap_or_default();
+    }
+    #[test]
+    fn token_changes_require_capacity_for_both_lists() {
+        let old = [i64::MIN, 5, 6];
+        let new = [6, i64::MAX];
+        let mut output = [-1; 3];
+        let convert = |out: &mut [i64]| loom_token_changes(
+            old.as_ptr(), old.len(), new.as_ptr(), new.len(), false, out.as_mut_ptr(), out.len(),
+        );
+        let short = convert(&mut output[..2]);
+        assert_eq!((short.added, short.removed), (0, 0));
+        assert_eq!(output, [-1; 3]);
+        let changes = convert(&mut output);
+        assert_eq!((changes.added, changes.removed), (1, 2));
+        assert_eq!(output, [1, 0, 1]);
+    }
+
+}
+
 use loom_runtime::controls::shown_text;
 
 #[repr(C)]
