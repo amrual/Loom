@@ -491,6 +491,54 @@ mod tests {
         assert_eq!([drawn[5], drawn[15]], [[255, 0, 0, 255], [0, 0, 128, 128]]);
         reset();
     }
+    fn fins(x: f64, y: f64, width: f64, height: f64, time: f64) -> Vec<LoomPanelFin> {
+        let mut fins = [LoomPanelFin { x: 0., y: 0., u: 0., v: 0., width: 0., alpha: 0. }; 12];
+        let count = loom_panel_segments(x, y, width, height, time, fins.as_mut_slice().into());
+        fins[..count].to_vec()
+    }
+
+    fn near(value: f64, expected: f64) {
+        assert!((value - expected).abs() <= 0.0001, "{value} is not {expected}");
+    }
+
+    #[test]
+    fn a_spinner_has_the_shared_twelve_fin_geometry() {
+        let segments = fins(10., 20., 32., 20., 0.);
+        assert_eq!(segments.len(), 12);
+        let first = segments[0];
+        near(first.x, 26.);
+        near(first.y, 34.6875);
+        near(first.u, 26.);
+        near(first.v, 38.4375);
+        near(first.width, 1.71875);
+        assert_eq!(first.alpha, 1.);
+        assert!(segments[1].x < first.x);
+        near(segments[1].alpha, 0.85f64.powf(11.));
+    }
+
+    #[test]
+    fn a_spinner_advances_one_fin_every_forty_milliseconds() {
+        assert_eq!(loom_panel_phase(0.), 0);
+        assert_eq!(loom_panel_phase(0.0399), 0);
+        assert_eq!(loom_panel_phase(0.04), 1);
+        assert_eq!(loom_panel_phase(0.47), 11);
+        assert_eq!(loom_panel_phase(0.48), 0);
+        near(loom_panel_wake(0.), 0.04);
+        near(loom_panel_wake(0.025), 0.015);
+        near(loom_panel_wake(0.04), 0.04);
+    }
+
+    #[test]
+    fn every_fin_takes_the_colors_of_the_shared_drawing_in_turn() {
+        for phase in 0..12 {
+            let segments = fins(0., 0., 20., 20., (f64::from(phase) + 0.5) * 0.04);
+            assert_eq!(segments.len(), 12);
+            for (fin, segment) in segments.iter().enumerate() {
+                let shared = 0.85f64.powf(f64::from((12 - fin as i32 + phase) % 12));
+                assert_eq!(segment.alpha, shared.max(0.15), "fin {fin} at phase {phase}");
+            }
+        }
+    }
 }
 
 use loom_render::{
