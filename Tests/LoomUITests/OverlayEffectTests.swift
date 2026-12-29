@@ -14,7 +14,28 @@ private final class TestOverlayEffect: LoomOverlayEffect {
     }
 }
 
+private final class EffectFrames: LoomFrameSource {
+    var opened: [String] = [], asked = 0
+
+    func open(_ key: String, reply: @escaping @Sendable (LoomFrameInfo?) -> Void) {
+        opened.append(key)
+        reply(key == "gone" ? nil : LoomFrameInfo(width: 8, height: 8, frames: 4, rate: 30))
+    }
+
+    func frames(_ key: String, first: Int, count: Int, step: Int, width: Int, height: Int, reply: @escaping @Sendable (LoomFrameBytes?) -> Void) {
+        asked += 1
+        reply(LoomFrameBytes(rowBytes: width * 4, data: [UInt8](repeating: 255, count: width * height * 4 * count)))
+    }
+
+    func close(_ key: String) {}
+}
+
 final class OverlayEffectTests: XCTestCase {
+    private func pictures(under layer: CALayer?) -> Int {
+        guard let layer else { return 0 }
+        return (layer.contents == nil ? 0 : 1) + (layer.sublayers ?? []).reduce(0) { $0 + pictures(under: $1) }
+    }
+
     private func drain() {
         for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
@@ -88,6 +109,73 @@ final class OverlayEffectTests: XCTestCase {
     }
 
     #if DEBUG || LOOM_TEST_CLOCK
+    @MainActor func testAFramesNameIsDrawnByTheEngineAndOtherNamesStillGoToTheHost() throws {
+        let source = EffectFrames()
+        LoomFrames.source = source
+        defer { LoomFrames.source = nil }
+        let document = try LoomCompiler.compile("""
+        import effects
+        state done = 0
+        on play() { effects.play("frames:a:once", "row", ["size": 80, "then": "finished"]) }
+        on host() { effects.play("effect:9", "row", ["then": "finished"]) }
+        on gone() { effects.play("frames:gone:once", "row", ["duration": 0.1, "then": "finished"]) }
+        on fly() { effects.fly("frames:a:loop", [0, 0, 20, 20], "row", ["then": "finished"]) }
+        on finished() { done += 1 }
+        ZStack(alignment: .topLeading) {
+            Rect().fill("blue").frame(width: 200, height: 30).offset(x: 10, y: 100).id("row")
+        }.frame(width: 300, height: 300)
+        """, trust: .app)
+        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app, rendersInitially: false)
+        var hostNames: [String] = []
+        view.overlayEffects = { name, _ in
+            hostNames.append(name)
+            return nil
+        }
+        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
+        func wait(until done: () -> Bool) {
+            let limit = Date().addingTimeInterval(3)
+            while !done(), Date() < limit {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                clock.advance()
+            }
+        }
+        func done() -> Int { view.runtime.value(of: "done")?.asInt ?? -1 }
+        let before = pictures(under: view.layer)
+
+        view.runtime.handle("play", [])
+        XCTAssertEqual(view.overlayEffectCount, 1)
+        XCTAssertEqual(LoomFramesEffect.count, 1)
+        wait { pictures(under: view.layer) > before }
+        XCTAssertEqual(source.opened, ["a"])
+        XCTAssertGreaterThan(pictures(under: view.layer), before, "the engine shows the frames itself")
+        wait { done() == 1 }
+        XCTAssertEqual(done(), 1, "the effect ends with its last frame")
+        wait { view.overlayEffectCount == 0 }
+        XCTAssertEqual(view.overlayEffectCount, 0)
+        XCTAssertEqual(LoomFramesEffect.count, 0, "the registration is freed")
+        XCTAssertEqual(hostNames, [], "the host is not asked for a frames name")
+
+        view.runtime.handle("host", [])
+        XCTAssertEqual(hostNames, ["effect:9"])
+        wait { done() == 2 }
+        XCTAssertEqual(done(), 2)
+
+        view.runtime.handle("gone", [])
+        XCTAssertEqual(view.overlayEffectCount, 1)
+        wait { done() == 3 }
+        XCTAssertEqual(done(), 3, "an unknown key draws nothing and still finishes")
+        XCTAssertEqual(pictures(under: view.layer), before)
+        XCTAssertEqual(LoomFramesEffect.count, 0)
+
+        view.runtime.handle("fly", [])
+        XCTAssertEqual(view.overlayEffectCount, 1)
+        wait { done() == 4 }
+        XCTAssertEqual(done(), 4)
+        XCTAssertEqual(view.overlayEffectCount, 0)
+        XCTAssertEqual(LoomFramesEffect.count, 0)
+        XCTAssertEqual(hostNames, ["effect:9"])
+    }
+
     @MainActor func testFlightFollowsTheParabolaAndCallsThenOnLanding() throws {
         LoomStandardLibrary.reduceMotionOverride = false
         defer { LoomStandardLibrary.reduceMotionOverride = nil }

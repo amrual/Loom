@@ -35,6 +35,8 @@ extension LoomView {
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
 
+    func framesEffect(_ name: String, _ plan: OverlayEffectPlan) -> LoomOverlayEffect? { nil }
+
 }
 
 public extension LoomView {

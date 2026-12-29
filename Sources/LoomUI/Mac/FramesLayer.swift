@@ -1,4 +1,5 @@
 import AppKit
+import CLoomBridge
 import LoomCore
 import LoomCoreAnimationCA
 
@@ -34,12 +35,17 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
     }
 
     func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {
-        if name != element.style.image, !element.style.image.split(separator: ":").contains("keep") {
+        let source = element.style.image
+        set(source, color: source.split(separator: ":").contains("tint") ? theme.color(element.style.foreground, default: "accent") : nil, size: size, scale: scale)
+    }
+
+    func set(_ source: String, color tint: CGColor?, size: CGSize, scale: CGFloat) {
+        if name != source, !source.split(separator: ":").contains("keep") {
             stop()
             layer.contents = nil
         }
-        name = element.style.image
-        color = name.split(separator: ":").contains("tint") ? theme.color(element.style.foreground, default: "accent") : nil
+        name = source
+        color = tint
         func side(_ points: CGFloat) -> Int {
             let rounded = (points * scale).rounded()
             guard rounded.isFinite else { return Int(UInt32.max) }
@@ -189,5 +195,45 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
         context.setFillColor(color)
         context.fill(bounds)
         return context.makeImage()
+    }
+}
+
+final class LoomFramesEffect: LoomOverlayEffect {
+    static var count: Int { Int(loom_frames_effect_count()) }
+
+    let layer = CALayer()
+    private let frames = LoomFramesLayer()
+    private let number: UInt64
+
+    init?(_ name: String, size: CGSize, scale: CGFloat, flies: Bool) {
+        let bytes = Array(name.utf8)
+        number = loom_frames_effect_begin(bytes, bytes.count, flies)
+        guard number != 0 else { return nil }
+        frames.set(name, color: nil, size: size, scale: scale)
+        layer.addSublayer(frames.layer)
+    }
+
+    deinit {
+        let number = number
+        if Thread.isMainThread {
+            _ = loom_frames_effect_end(number)
+        } else {
+            DispatchQueue.main.async { _ = loom_frames_effect_end(number) }
+        }
+    }
+
+    func play(finished: @escaping () -> Void) {
+        frames.onPlaybackEvent = { [number] event in
+            guard case let .record(fields) = event else { return }
+            let kind = fields["event"]?.asString
+            if loom_frames_effect_note(number, kind == "failed" ? 8 : kind == "end" ? 4 : 0) { finished() }
+        }
+        frames.setPlayable(true)
+    }
+}
+
+extension LoomView {
+    func framesEffect(_ name: String, _ plan: OverlayEffectPlan) -> LoomOverlayEffect? {
+        LoomFramesEffect(name, size: plan.frame.size, scale: window?.backingScaleFactor ?? 2, flies: plan.flight != nil)
     }
 }

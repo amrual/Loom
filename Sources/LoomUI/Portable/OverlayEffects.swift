@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 @_exported import enum LoomCore.LoomParabola
@@ -83,7 +84,9 @@ extension LoomView {
     }
 
     private func runOverlayEffect(_ name: String, _ plan: OverlayEffectPlan, then: @escaping () -> Void) -> Bool {
-        guard let host = layer, let overlay = overlayLayer, overlay.count < OverlayEffectPlan.limit(for: trust), let effect = overlayEffects?(name, plan.frame.size) else { return false }
+        let bytes = Array(name.utf8)
+        guard let host = layer, let overlay = overlayLayer, overlay.count < OverlayEffectPlan.limit(for: trust),
+              let effect = loom_frames_effect_draws(bytes, bytes.count) ? framesEffect(name, plan) : overlayEffects?(name, plan.frame.size) else { return false }
         let key = overlay.add(effect, plan, in: host.bounds, finish: then)
         effect.play { [weak overlay] in
             if plan.flight == nil { DispatchQueue.main.async { overlay?.remove(key) } }
