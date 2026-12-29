@@ -18,6 +18,8 @@ use loom_glass::{
     warmup,
 };
 
+pub(crate) mod uniforms;
+
 const GLASS: u64 = 0;
 const VIBRANT: u64 = 1;
 const LIGHT: u64 = 2;

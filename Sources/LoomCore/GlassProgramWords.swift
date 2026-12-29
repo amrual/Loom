@@ -52,8 +52,38 @@ struct GlassProgramWords {
         if let value { write(&self, value) }
     }
 
+    private var packingUniforms = false
+
+    init(uniformCapacity: Int) {
+        packingUniforms = true
+        words.reserveCapacity(uniformCapacity)
+    }
+
+    func uniforms(_ kind: UInt32, count: Int) -> [Float] {
+        var values = [Float](repeating: 0, count: count)
+        guard loom_glass_uniforms(kind, words, words.count, &values, count) == LOOM_BRIDGE_DONE else {
+            return [Float](repeating: 0, count: count)
+        }
+        return values
+    }
+
+    mutating func components(_ values: [Double], _ count: Int, repeatLast: Bool = false) {
+        if !packingUniforms || values.count == count {
+            numbers(values)
+        } else {
+            let pad = repeatLast ? (values.last ?? 0) : 0
+            for k in 0..<count { number(k < values.count ? values[k] : pad) }
+        }
+    }
+
+    private mutating func vector(_ values: [Double]?, _ count: Int) {
+        guard let values, !packingUniforms || values.count >= count else { return flag(false) }
+        flag(true)
+        components(values, count)
+    }
+
     mutating func element(_ e: MetalGlassElement) {
-        numbers(e.frame)
+        components(e.frame, 4)
         number(e.cornerRadius)
         flag(e.continuous)
         number(e.gradientOvalization)
@@ -69,29 +99,29 @@ struct GlassProgramWords {
             words[at + n.rawValue / 64] |= 1 << UInt64(n.rawValue % 64)
             number(v)
         }
-        optional(i.colors["ShadowColorMatrixFillColor"]) { $0.numbers($1) }
-        optional(i.colors["FaceColorMatrixFillColor"]) { $0.numbers($1) }
-        optional(i.colors["BleedColorMatrixFillColor"]) { $0.numbers($1) }
-        optional(i.shadowOffset) { $0.numbers($1) }
+        vector(i.colors["ShadowColorMatrixFillColor"], 4)
+        vector(i.colors["FaceColorMatrixFillColor"], 4)
+        vector(i.colors["BleedColorMatrixFillColor"], 4)
+        vector(i.shadowOffset, 2)
     }
 
     mutating func rim(_ r: MetalGlassRim) {
         numbers([r.keyAngle, r.fillAngle, r.keySpread, r.fillSpread, r.keyHeight, r.fillHeight, r.keyAmount, r.fillAmount, r.curvature,
                  r.diffuseAmountScale, r.diffuseHeightScale, r.diffuseSpreadScale])
-        numbers(r.keyColor)
-        numbers(r.fillColor)
+        components(r.keyColor, 4)
+        components(r.fillColor, 4)
         number(r.opacity)
-        numbers(r.matrix)
+        components(r.matrix, 20)
         number(r.clamp)
     }
 
     mutating func tint(_ t: MetalGlassTint) {
-        numbers(t.matrix)
+        components(t.matrix, 20)
         number(t.clamp)
-        numbers(t.distances)
-        numbers(t.alphas)
+        components(t.distances, 3, repeatLast: true)
+        components(t.alphas, 3, repeatLast: true)
         number(t.fillOffset)
-        numbers(t.bezier)
+        components(t.bezier, 4)
     }
 
     mutating func foreground(_ f: MetalGlassForeground) {
@@ -219,7 +249,7 @@ struct GlassProgramWords {
     }
 
     mutating func vibrant(_ v: MetalGlassVibrant) {
-        numbers(Array(v.matrix.prefix(20)))
+        for value in v.matrix.prefix(20) { number(value) }
         number(v.clamp)
         number(v.opacity)
         optional(v.shape) { $0.rect($1.0); $0.number($1.1) }

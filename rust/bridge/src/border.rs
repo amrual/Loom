@@ -7549,6 +7549,27 @@ control_calls! {
 }
 
 control_calls! {
+    fn loom_glass_uniforms(kind:u32,words:*const u64,count:usize,values:*mut f32,length:usize) -> u32 = FAILED, {
+        if count > glass::uniforms::MAX_WORDS || length > loom_glass::layout::COUNT {
+            REFUSED
+        } else {
+            fill(words, count, values, length, |input, out| glass::uniforms::pack(kind, input, out))
+        }
+    };
+    fn loom_glass_composite(input:*const f64,count:usize,rows:*mut f64,length:usize) -> u32 = FAILED, {
+        if !matches!(count, 3 | 7) || length != 24 {
+            REFUSED
+        } else {
+            fill(input, count, rows, length, glass::uniforms::composite)
+        }
+    };
+    fn loom_glass_blur_fill(lighten:f64,darken:f64,normal:f64) -> glass::uniforms::Fill = glass::uniforms::Fill::default(),
+        glass::uniforms::blur_fill(lighten, darken, normal);
+    fn loom_glass_shadow_vibrancy(opacity:f64,contribution:f64) -> f64 = 0., loom_glass::shadow_vibrancy(opacity, contribution);
+    fn loom_glass_hdr_scale(maximum:f64,headroom:f64) -> f64 = 1., loom_glass::hdr_scale(maximum, headroom);
+}
+
+control_calls! {
     fn loom_find_scan(total:isize,processed:isize,rows:isize,glyphs:isize,results:isize,omitted:bool) -> find_text::Scan = find_text::Scan::default(), find_text::scan(total,processed,rows,glyphs,results,omitted);
     fn loom_find_supports(code:u8,pager:bool,width:f64,height:f64) -> bool = false, find_text::supports(code,pager,width,height);
     fn loom_find_measure(width:f64,height:f64) -> bool = false, width.is_finite() && height.is_finite() && height>0. && height<=32768.;
