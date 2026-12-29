@@ -199,15 +199,29 @@ pub(super) fn control(session: &mut Session<'_>, op: &str, input: Input<'_>) -> 
         current.push_str(text);
         updated = current;
         changed = [Input::Text(&updated)];
+        let on_change = activates(36);
+        let change = |instance| Event::ActivateWith {
+            instance,
+            property: 36,
+            arguments: &changed,
+        };
         if let Some(slot) = binding {
-            events.push(Event::Set(slot, changed[0]));
+            let field = session.instances()[index as usize];
+            let write = Event::Set(slot, changed[0]);
+            if on_change && field.kind == Element::TextField as u8
+                && !loom_runtime::controls::field_capture::protected_ancestor(session, index as usize)
+            {
+                let error = |e| format!("type #{id}: {e:?}");
+                session.step(&[write]).map_err(error)?;
+                let target = session.instances().iter()
+                    .position(|node| node.identity == field.identity)
+                    .ok_or_else(|| format!("missing element #{id} after typing"))?;
+                return session.project(|s| s.step(&[change(target as u32)])).map_err(error);
+            }
+            events.push(write);
         }
-        if activates(36) {
-            events.push(Event::ActivateWith {
-                instance: index,
-                property: 36,
-                arguments: &changed,
-            });
+        if on_change {
+            events.push(change(index));
         }
     } else {
         if op == "select" {
