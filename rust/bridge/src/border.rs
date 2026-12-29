@@ -7277,6 +7277,121 @@ extern "C" fn loom_glide_read(id: u64, times: *mut f64, offsets: *mut f64, count
     })
 }
 
+use loom_glass::{
+    Point as GlassPoint, Rect as GlassRect, Size as GlassSize,
+    press::{Press as GlassPress, PressDisplay, PressMotion, PressState, PressTiming},
+    segments::{SegmentPill, SegmentSize, SegmentedLayout},
+    spring::{Spring as GlassSpring, SpringValue as GlassSpringValue},
+};
+
+control_calls! {
+    fn loom_glass_spring_value(s:GlassSpringValue, t:f64, stepped:bool, steps:i64) -> f64 = 0.0, s.value_at_step(t, stepped.then_some(steps));
+    fn loom_glass_spring_raw(s:GlassSpringValue, t:f64, stepped:bool, steps:i64) -> f64 = 0.0, s.raw_value_at_step(t, stepped.then_some(steps));
+    fn loom_glass_spring_ended(s:GlassSpringValue, t:f64, stepped:bool, steps:i64) -> bool = false, s.ended_at_step(t, stepped.then_some(steps));
+    fn loom_glass_spring_velocity(s:GlassSpringValue, t:f64) -> f64 = 0.0, s.velocity(t);
+    fn loom_glass_spring_retarget(s:GlassSpringValue, target:f64, spring:GlassSpring, t:f64, quantum:f64) -> GlassSpringValue = s, {
+        let mut next = s;
+        next.retarget(target, spring, t, quantum);
+        next
+    };
+    fn loom_glass_spring_set(s:GlassSpringValue, x:f64, velocity:f64, t:f64) -> GlassSpringValue = s, {
+        let mut next = s;
+        next.set(x, velocity, t);
+        next
+    };
+    fn loom_glass_spring_displacement(s:GlassSpringValue, age:f64) -> f64 = 0.0, s.displacement(age);
+    fn loom_glass_spring_settled(s:GlassSpringValue, t:f64, eps:f64) -> bool = false, s.is_settled(t, eps);
+}
+
+control_calls! {
+    fn loom_glass_press_initial() -> PressMotion = PressMotion::default(), PressMotion::default();
+    fn loom_glass_press_begin(m:PressMotion, p:GlassPoint, t:f64, timing:PressTiming, lead:f64, instant:bool) -> PressMotion = m, {
+        let mut next = m;
+        next.press(p, t, timing, lead, instant);
+        next
+    };
+    fn loom_glass_press_drag(m:PressMotion, p:GlassPoint, t:f64, distance:f64) -> PressMotion = m, {
+        let mut next = m;
+        next.drag(p, t, distance);
+        next
+    };
+    fn loom_glass_press_end(m:PressMotion, p:GlassPoint, t:f64, timing:PressTiming, cutoff:f64) -> PressMotion = m, {
+        let mut next = m;
+        next.release(p, t, timing, (!cutoff.is_nan()).then_some(cutoff));
+        next
+    };
+    fn loom_glass_press_state(m:PressMotion, t:f64, d:PressDisplay) -> PressState = PressState::REST, m.state(t, d);
+    fn loom_glass_press_cutoff(w:f64) -> f64 = f64::NAN, GlassPress::release_cutoff_for(w).unwrap_or(f64::NAN);
+    fn loom_glass_press_side(w:f64, h:f64) -> f64 = 0.0, GlassPress::glow_side(w, h);
+    fn loom_glass_press_scale(w:f64, h:f64) -> f64 = 1.0, GlassPress::pressed_scale_for(w, h);
+    fn loom_glass_press_levels(w:f64) -> GlassPoint = GlassPoint::default(), {
+        let (little, big) = GlassPress::glow_levels(w);
+        GlassPoint::new(little, big)
+    };
+    fn loom_glass_press_shadow(side:f64) -> GlassPoint = GlassPoint::default(), {
+        let (sigma, amplitude) = GlassPress::little_glow_shadow(side);
+        GlassPoint::new(sigma, amplitude)
+    };
+    fn loom_glass_lens_source(r:GlassRect, scale:f64) -> GlassSize = GlassSize::default(), GlassPress::lens_source_size(r, scale);
+    fn loom_glass_tab_source(r:GlassRect, stretch:GlassSize, canvas:GlassSize, scale:f64) -> GlassSize = GlassSize::default(),
+        GlassPress::tab_lens_source_size(r, Some(stretch), canvas, scale);
+}
+
+#[derive(Default)]
+#[repr(C)]
+struct SegmentMetrics {
+    height: f64,
+    inset: f64,
+    padding: f64,
+    gap: f64,
+    pill_height: f64,
+    lift_x: f64,
+    lift_y: f64,
+    displacement: f64,
+}
+
+fn segment_size(kind: u8) -> SegmentSize {
+    match kind {
+        1 => SegmentSize::ExtraLarge,
+        2 => SegmentSize::Large,
+        _ => SegmentSize::Regular,
+    }
+}
+
+control_calls! {
+    fn loom_glass_segment_name(bytes:*const u8, count:usize) -> u8 = 0, lend(bytes, count, |text| {
+        match text.and_then(|b| std::str::from_utf8(b).ok()).and_then(SegmentSize::from_name) {
+            Some(SegmentSize::ExtraLarge) => 1,
+            Some(SegmentSize::Large) => 2,
+            Some(SegmentSize::Regular) => 3,
+            None => 0,
+        }
+    });
+    fn loom_glass_segment_metrics(kind:u8) -> SegmentMetrics = SegmentMetrics::default(), {
+        let size = segment_size(kind);
+        SegmentMetrics {
+            height: size.height(),
+            inset: size.pill_inset(),
+            padding: size.label_padding(),
+            gap: size.pill_gap(),
+            pill_height: size.pill_height(),
+            lift_x: size.lift_outset_x(),
+            lift_y: size.lift_outset_y(),
+            displacement: size.displacement_height(),
+        }
+    };
+    fn loom_glass_segment_pill(kind:u8, x:f64, advance:f64) -> SegmentPill = SegmentPill::default(), segment_size(kind).pill(x, advance);
+    fn loom_glass_segment_width(kind:u8, next:f64, empty:bool) -> f64 = 0.0, segment_size(kind).control_width(next, empty);
+    fn loom_glass_segment_pressed(kind:u8, r:GlassRect, i:isize, selected:isize, count:usize) -> GlassRect = r,
+        segment_size(kind).pressed_frame(r, i, selected, count);
+    fn loom_glass_segment_lifted(kind:u8, r:GlassRect) -> GlassRect = r, segment_size(kind).lifted(r);
+    fn loom_glass_segment_distance(r:GlassRect, x:f64) -> f64 = f64::INFINITY, SegmentedLayout::distance(r, x);
+    fn loom_glass_segment_anchor(kind:u8, slot:GlassRect) -> GlassPoint = GlassPoint::default(), segment_size(kind).clone_anchor(slot);
+    fn loom_glass_segment_slot(kind:u8, first:bool, prior:GlassRect, last:bool, frame:GlassRect, width:f64) -> GlassRect = GlassRect::default(),
+        segment_size(kind).slot_frame((!first).then_some(prior), (!last).then_some(frame), width);
+    fn loom_glass_segment_text(kind:u8, r:GlassRect, width:f64) -> GlassRect = r, segment_size(kind).label_text_box(r, width);
+}
+
 use crate::scroll::{ControlRect, JumpPlan};
 use loom_motion::NavigationPlan;
 
