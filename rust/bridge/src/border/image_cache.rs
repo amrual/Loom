@@ -39,6 +39,15 @@ mod tests {
     }
 
     #[test]
+    fn an_armed_timer_stays_unless_the_new_deadline_is_clearly_earlier() {
+        assert!(!loom_image_keeps_timer(false, 0., 10.));
+        assert!(loom_image_keeps_timer(true, 10., 10.));
+        assert!(loom_image_keeps_timer(true, 5., 10.));
+        assert!(loom_image_keeps_timer(true, 10.04, 10.));
+        assert!(!loom_image_keeps_timer(true, 10.06, 10.));
+    }
+
+    #[test]
     fn regions_write_only_the_provided_slice() {
         let mut data = [4, 7, 3, 1, 97];
         let n = loom_image_regions(data.as_mut_ptr(), 4, 10);

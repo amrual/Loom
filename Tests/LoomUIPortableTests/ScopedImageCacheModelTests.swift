@@ -73,15 +73,6 @@ final class ScopedImageCacheModelTests: XCTestCase {
         XCTAssertEqual(policy(idle: .infinity).earliestDue(.infinity, lastUsed: 0, orphanedAt: nil, isPurged: false, parks: false, now: 1), .infinity)
     }
 
-    func testAnArmedTimerStaysUnlessTheNewDeadlineIsClearlyEarlier() {
-        let lifetimes = policy()
-        XCTAssertFalse(lifetimes.keepsTimer(scheduledAt: nil, target: 10))
-        XCTAssertTrue(lifetimes.keepsTimer(scheduledAt: 10, target: 10))
-        XCTAssertTrue(lifetimes.keepsTimer(scheduledAt: 5, target: 10))
-        XCTAssertTrue(lifetimes.keepsTimer(scheduledAt: 10.04, target: 10))
-        XCTAssertFalse(lifetimes.keepsTimer(scheduledAt: 10.06, target: 10))
-    }
-
     func testAnEntryLeavesOnlyWithItsLastScope() {
         XCTAssertEqual(policy().exit(remainingScopes: 2), .stays)
         XCTAssertEqual(policy(grace: 0).exit(remainingScopes: 1), .stays)

@@ -285,6 +285,9 @@ impl State {
 mod state_tests;
 
 #[cfg(test)]
+mod geometry_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
