@@ -1813,11 +1813,21 @@ extern "C" fn loom_text_window(
     spaces: bool,
 ) -> text_tools::LoomTextWindow {
     guard(text_tools::LoomTextWindow::default(), || {
-        lend(old, old_count, |old| {
-            lend(new, new_count, |new| match (old, new) {
-                (Some(a), Some(b)) => text_tools::window(a, b, spaces),
-                _ => text_tools::LoomTextWindow::default(),
-            })
+        compare_text(old, old_count, new, new_count, |a, b| loom_text_tools::window(a, b, spaces))
+    })
+}
+
+fn compare_text(
+    old: *const u16,
+    old_count: usize,
+    new: *const u16,
+    new_count: usize,
+    compare: impl FnOnce(&[u16], &[u16]) -> loom_text_tools::Window,
+) -> text_tools::LoomTextWindow {
+    lend(old, old_count, |old| {
+        lend(new, new_count, |new| match (old, new) {
+            (Some(a), Some(b)) => compare(a, b).into(),
+            _ => text_tools::LoomTextWindow::default(),
         })
     })
 }
@@ -7183,6 +7193,31 @@ macro_rules! control_calls {
     };
 }
 
+use loom_runtime::controls::{editing, input_keys};
+use std::ffi::{CStr, c_char};
+
+control_calls! {
+    fn loom_editor_command(mac:bool, windows:bool, code:u16, letter:u8, flags:u32) -> *const c_char = std::ptr::null(), {
+        let system = if mac { input_keys::System::Mac } else if windows { input_keys::System::Windows } else { input_keys::System::Linux };
+        let byte = [letter];
+        input_keys::editor_selector(system, code, std::str::from_utf8(&byte).ok(), flags)
+            .map_or(std::ptr::null(), CStr::as_ptr)
+    };
+    fn loom_field_key_name(selector:*const c_char, length:usize) -> *const c_char = std::ptr::null(),
+        shown_string(selector.cast(), length, editing::field_key_name).map_or(std::ptr::null(), CStr::as_ptr);
+}
+
+control_calls! {
+    fn loom_text_commit_window(old: *const u16, old_count: usize, new: *const u16, new_count: usize, start: usize, length: usize)
+        -> text_tools::LoomTextWindow = text_tools::LoomTextWindow::default(), {
+            let mark = (start != isize::MAX as usize).then_some(start..start.saturating_add(length));
+            compare_text(old, old_count, new, new_count, |a, b| loom_text_tools::unit_window(a, b, mark))
+        };
+    fn loom_text_mark_ranges(total: usize, start: isize, length: isize, fallback: usize, count: usize, inserted: usize, clause: isize, span: isize)
+        -> text_tools::LoomTextWindow = text_tools::LoomTextWindow::default(),
+        text_tools::mark_ranges(total, (start, length), (fallback, count), inserted, (clause, span));
+}
+
 control_calls! {
     fn loom_trackpad_new(edges:ScrollEdges, origin:f64, scale:f64, event:WheelSample) -> LoomBridgeAnswer = FAILED_ANSWER, scroll::trackpad(edges,origin,scale,event);
     fn loom_trackpad_origin(id:u64) -> f64 = 0., scroll::observe(id, |g| g.origin());
@@ -7396,6 +7431,27 @@ extern "C" fn loom_access_named(name: *const u8, length: usize) -> u8 {
 
 use crate::navigation::{self as nav, DragInput};
 use loom_motion::pages::{PageMetrics, StageGeometry, SwipeTracker};
+
+use loom_runtime::controls::text_drop::{self, Transfer};
+
+control_calls! {
+    fn loom_drop_local(flags:u32) -> text_drop::Offer = Default::default(), text_drop::Offer::local(flags);
+    fn loom_drag_offer(within:bool,editable:bool) -> text_drop::DragOffer = Default::default(), text_drop::offer(within,editable);
+    fn loom_drop_action(copy:bool,movable:bool,generic:bool,same:bool) -> u8 = 0, text_drop::Offer{copy,movable,generic}.action(same) as u8;
+    fn loom_drop_inside(index:usize,start:isize,count:usize) -> bool = false, text_drop::inside(index,text_tools::dragged(start,count).as_ref());
+    fn loom_drop_target(index:usize,start:isize,count:usize,same:bool) -> isize = -1,
+        text_drop::target(index,text_tools::dragged(start,count).as_ref(),same).map_or(-1, |i| i as isize);
+    fn loom_drop_removed(start:isize,count:usize,moved:bool,length:usize) -> bool = false,
+        text_drop::removed(text_tools::dragged(start,count),moved,length).is_some();
+    fn loom_drop_after(index:usize,start:usize,count:usize) -> usize = index, text_drop::after_removal(index,&(start..start.saturating_add(count)));
+    fn loom_drop_follow(start:usize,count:usize,location:usize,length:usize,delta:isize) -> isize = -1,
+        text_tools::follow_drag(start,count,location,length,delta).unwrap_or(-1);
+    fn loom_drop_begin(index:usize,start:isize,count:usize,moving:bool,length:usize) -> Transfer = Transfer{finished:true,..Default::default()},
+        Transfer::new(index,text_drop::removed(text_tools::dragged(start,count),moving,length));
+    fn loom_drop_reply(step:Transfer,accepted:bool) -> Transfer = Transfer{finished:true,..Default::default()}, step.reply(accepted);
+    fn loom_text_service(sends:bool,send_ok:bool,returns:bool,return_ok:bool,selected:bool,editable:bool) -> bool = false,
+        text_drop::service(sends.then_some(send_ok),returns.then_some(return_ok),selected,editable);
+}
 
 control_calls! {
     fn loom_route_kept(keep:f64,width:f64) -> f64 = 0., PageMetrics{keep_left:keep,..PageMetrics::default()}.kept_left(width);
@@ -7919,6 +7975,22 @@ control_calls! {
     fn loom_glide_course(owned:bool,now:f64,finish:f64,tracking:bool,ended:bool,last:f64,delay:f64) -> u8 = 0, if owned {u8::from(now<finish)} else if tracking && !ended && now-last<delay {2} else {0};
     fn loom_glide_period(rate:f64) -> f64 = 1./60., 1./rate.max(1.);
     fn loom_glide_shift(current:f64,previous:f64) -> f64 = 0., current-previous;
+}
+
+use crate::editor_history::{self, State as HistoryState};
+
+control_calls! {
+    fn loom_history_limit() -> usize = 0, loom_runtime::controls::history::LIMIT;
+    fn loom_history_owner() -> u64 = 0, editor_history::owner();
+    fn loom_history_new() -> u64 = 0, editor_history::new();
+    fn loom_history_continues(kind:u8,prior:u8,end:isize,start:usize,length:usize,empty:bool) -> bool = false,
+        editor_history::continues(kind,prior,end,start,length,empty);
+    fn loom_history_group(id:u64,begin:bool) -> HistoryState = HistoryState::default(), editor_history::update(id, |s| s.group(begin));
+    fn loom_history_add(id:u64,owner:u64,action:u64) -> HistoryState = HistoryState::default(), editor_history::update(id, |s| s.add(owner,action));
+    fn loom_history_remove(id:u64,owner:u64) -> HistoryState = HistoryState::default(), editor_history::update(id, |s| s.remove(owner));
+    fn loom_history_start(id:u64,undo:bool) -> HistoryState = HistoryState::default(), editor_history::update(id, |s| s.start(undo));
+    fn loom_history_next(id:u64) -> HistoryState = HistoryState::default(), editor_history::update(id, editor_history::Stack::next);
+    fn loom_history_discarded(id:u64) -> u64 = 0, editor_history::update(id, |_| 0).discarded;
 }
 
 control_calls! {
