@@ -92,6 +92,72 @@ final class FramesByKeyTests: DesktopStageTestCase {
         XCTAssertEqual(source.log.filter { $0 == "open a" }.count, 1)
     }
 
+    func testAnEffectNamedByFramesIsPaintedFromItsSourceAndOtherNamesStillGoToTheHost() throws {
+        source.count = 4
+        let view = LoomView(document: try LoomCompiler.compile("""
+        import effects
+        state done = 0
+        on play() { effects.play("frames:fx:loop", "spot", ["size": 20, "duration": 0.5, "then": "finished"]) }
+        on once() { effects.play("frames:fx:once", "spot", ["size": 20, "duration": 600, "then": "finished"]) }
+        on gone() { effects.play("frames:gone:once", "spot", ["size": 20, "duration": 600, "then": "finished"]) }
+        on fly() { effects.fly("frames:fx:loop", [0, 0, 20, 20], "spot", ["duration": 0.2, "then": "finished"]) }
+        on host() { effects.play("effect:9", "spot", ["then": "finished"]) }
+        on finished() { done += 1 }
+        ZStack { Rect().fill("#000000").frame(width: 20, height: 20).id("spot") }.fillWidth().fillHeight().background("#000000")
+        """, trust: .app), frame: CGRect(origin: .zero, size: Self.size), trust: .app)
+        view.backgroundToken = "clear"
+        var hostNames: [String] = []
+        view.overlayEffects = { name, _ in
+            hostNames.append(name)
+            return nil
+        }
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        func done() -> Int { view.runtime.value(of: "done")?.asInt ?? -1 }
+        func settle(_ count: Int) {
+            let limit = Date(timeIntervalSinceNow: 3)
+            while done() != count, Date() < limit { draw(screen) }
+        }
+        draw(screen)
+        XCTAssertTrue(screen.drawsRustPage, screen.fallbackReason ?? "")
+        XCTAssertEqual(middle(try pixels(screen)), [0, 0, 0, 255])
+
+        XCTAssertTrue(view.runtime.handle("play", []))
+        draw(screen)
+        XCTAssertEqual(screen.overlayEffects.count, 1)
+        XCTAssertEqual(source.log.first, "open fx")
+        XCTAssertTrue(source.log.contains { $0.hasSuffix(" 20x20") }, "\(source.log)")
+        XCTAssertEqual(middle(try pixels(screen)), [0, 0, 255, 255], "the page paints the frames itself")
+        XCTAssertEqual(done(), 0)
+        time += 1
+        settle(1)
+        XCTAssertEqual(done(), 1, "a loop ends by its duration")
+        XCTAssertEqual(screen.overlayEffects.count, 0)
+        XCTAssertEqual(middle(try pixels(screen)), [0, 0, 0, 255])
+
+        XCTAssertTrue(view.runtime.handle("once", []))
+        settle(2)
+        XCTAssertEqual(done(), 2, "a played effect ends with its last frame")
+        XCTAssertEqual(screen.overlayEffects.count, 0)
+
+        XCTAssertTrue(view.runtime.handle("gone", []))
+        settle(3)
+        XCTAssertEqual(done(), 3, "an unknown key draws nothing and still finishes")
+        XCTAssertEqual(screen.overlayEffects.count, 0)
+
+        XCTAssertTrue(view.runtime.handle("fly", []))
+        draw(screen)
+        XCTAssertEqual(screen.overlayEffects.count, 1)
+        time += 1
+        settle(4)
+        XCTAssertEqual(done(), 4)
+        XCTAssertEqual(hostNames, [], "the host is not asked for a frames name")
+
+        XCTAssertTrue(view.runtime.handle("host", []))
+        settle(5)
+        XCTAssertEqual(hostNames, ["effect:9"])
+        XCTAssertEqual(done(), 5)
+    }
+
     func testAPictureMovesInAWindowThatNeverBecomesKey() throws {
         source.count = 60
         func asked(_ key: String, takesKey: Bool) throws -> String? {

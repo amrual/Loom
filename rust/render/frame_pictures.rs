@@ -1,5 +1,5 @@
 use super::{named_pictures::HostPicture, still};
-use loom_render::motion::{FrameAsk, FrameInfo, FrameShown, FrameStore, MAX_KEY_BYTES, frame_key};
+use loom_render::motion::{FrameAsk, FrameInfo, FrameShown, FrameStore, MAX_KEY_BYTES, MediaEvent, frame_key};
 use safer_ffi::prelude::*;
 use std::{
     borrow::Cow,
@@ -185,4 +185,42 @@ pub fn loom_frames_deliver(request: u64, row_bytes: u32, bytes: c_slice::Ref<'_,
 pub fn loom_frames_failed(request: u64) {
     STORE.with_borrow_mut(|store| store.frames_failed(request));
     answered();
+}
+
+const EFFECT: u64 = 1 << 63;
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LoomFramesEffectPicture {
+    pub image: u32,
+    pub flags: u32,
+    pub moves: bool,
+}
+
+#[ffi_export]
+pub fn loom_frames_effect_picture(effect: u64, name: c_slice::Ref<'_, u8>, width: u32, height: u32) -> LoomFramesEffectPicture {
+    if effect & EFFECT == 0 {
+        return LoomFramesEffectPicture::default();
+    }
+    begin(effect, true);
+    let (image, shown) = show(effect, 0, text(&name), width, height);
+    end(effect);
+    let flags = shown.events.iter().fold(0, |flags, event| {
+        flags
+            | match event {
+                MediaEvent::Loaded { .. } => 2,
+                MediaEvent::Ended { .. } => 4,
+                MediaEvent::Failed => 8,
+                MediaEvent::Looped { .. } | MediaEvent::Reached { .. } => 0,
+            }
+    });
+    LoomFramesEffectPicture { image: image.id, flags, moves: shown.moves }
+}
+
+#[ffi_export]
+pub fn loom_frames_effect_close(effect: u64) {
+    if effect & EFFECT != 0 {
+        close(effect);
+    }
 }

@@ -1241,6 +1241,16 @@ void loom_frames_open_failed(LoomPixels key);
 bool loom_frames_deliver(uint64_t request, uint32_t row_bytes, LoomPixels bytes);
 void loom_frames_failed(uint64_t request);
 void loom_frames_never_key(uint64_t page, bool never_key);
+typedef struct {
+    uint32_t image;
+    uint32_t flags;
+    bool moves;
+} LoomFramesEffectPicture;
+LoomFramesEffectPicture loom_frames_effect_picture(uint64_t effect, LoomPixels name, uint32_t width, uint32_t height);
+void loom_frames_effect_close(uint64_t effect);
+static inline LoomFramesEffectPicture loom_frames_effect_show(uint64_t effect, const uint8_t *_Nonnull name, size_t length, uint32_t width, uint32_t height) {
+    return loom_frames_effect_picture(effect, (LoomPixels){name, length}, width, height);
+}
 static inline LoomFrameAsk loom_frames_ask_into(uint8_t *_Nonnull data, size_t length) {
     return loom_frames_take_ask((LoomFrameKeyBuffer){data, length});
 }

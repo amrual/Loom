@@ -1,3 +1,7 @@
+#if LOOM_PORTABLE && !os(Android)
+import CLoomBridge
+import LoomUI
+#endif
 import CLoomHost
 import Foundation
 import LoomCore
@@ -15,8 +19,12 @@ final class OverlayEffects {
         let then: () -> Void
     }
 
+    struct Shown {
+        let name: String, reel: UInt64
+    }
+
     private struct Running {
-        let name: String, plan: OverlayEffectPlan, then: () -> Void
+        let shown: Shown, plan: OverlayEffectPlan, then: () -> Void
         var start: Double?
     }
 
@@ -26,6 +34,10 @@ final class OverlayEffects {
     var count: Int { running.count }
     var isIdle: Bool { requests.isEmpty && running.isEmpty }
 
+    deinit {
+        for effect in running { Self.close(effect.shown.reel) }
+    }
+
     func install(in libraries: LoomLibraries, for document: Document) -> LoomLibraries {
         let names = ["effects.play", "effects.fly"].filter(document.functions.contains)
         guard !names.isEmpty else { return libraries }
@@ -33,7 +45,7 @@ final class OverlayEffects {
         for name in names {
             let flies = name == "effects.fly"
             result.implementAction(name) { [weak self] args, call in
-                guard let self, host?(name, args, call) != true, args.count >= (flies ? 3 : 2), let target = args[flies ? 2 : 1].asString else { return }
+                guard let self, Self.draws(args.first?.asString ?? "") || host?(name, args, call) != true, args.count >= (flies ? 3 : 2), let target = args[flies ? 2 : 1].asString else { return }
                 let options = LoomOverlayOptions(args.count > (flies ? 3 : 2) ? args[flies ? 3 : 2] : .null), send = call.send
                 requests.append(Request(name: args[0].asString ?? "", from: flies ? args[1] : nil, target: target, options: options,
                                         then: options.then.map { name in { send(name, []) } } ?? {}))
@@ -50,7 +62,7 @@ final class OverlayEffects {
                 finished.append(request.then)
                 continue
             }
-            running.append(Running(name: request.name, plan: plan, then: request.then))
+            running.append(Running(shown: Shown(name: request.name, reel: Self.reel(request.name, flies: plan.flight != nil)), plan: plan, then: request.then))
         }
         requests = []
     }
@@ -63,12 +75,12 @@ final class OverlayEffects {
         return .fly(from: start, to: target, request.options)
     }
 
-    func draw(at time: Double, _ picture: (_ name: String, _ frame: CGRect, _ elapsed: Double) -> Picture) -> Double? {
+    func draw(at time: Double, _ picture: (_ shown: Shown, _ frame: CGRect, _ elapsed: Double) -> Picture) -> Double? {
         var wake: Double?
         var kept: [Running] = []
         for var effect in running {
             let elapsed = max(0, time - (effect.start ?? time)), duration = effect.plan.duration, flies = effect.plan.flight != nil
-            let shown = effect.start == nil || elapsed < duration ? picture(effect.name, effect.plan.frame(at: elapsed), elapsed) : .missing
+            let shown = effect.start == nil || elapsed < duration ? picture(effect.shown, effect.plan.frame(at: elapsed), elapsed) : .missing
             switch shown {
             case .loading: kept.append(effect)
             case let .drawn(length) where flies || length.map({ elapsed < $0 }) ?? true:
@@ -76,7 +88,9 @@ final class OverlayEffects {
                 wake = min(wake ?? left, left)
                 effect.start = effect.start ?? time
                 kept.append(effect)
-            default: finished.append(effect.then)
+            default:
+                Self.close(effect.shown.reel)
+                finished.append(effect.then)
             }
         }
         running = kept
@@ -89,8 +103,50 @@ final class OverlayEffects {
     }
 }
 
+extension OverlayEffects {
+    #if LOOM_PORTABLE && !os(Android)
+    static func draws(_ name: String) -> Bool {
+        let bytes = Array(name.utf8)
+        return loom_frames_effect_draws(bytes, bytes.count)
+    }
+
+    static func reel(_ name: String, flies: Bool) -> UInt64 {
+        let bytes = Array(name.utf8)
+        return loom_frames_effect_begin(bytes, bytes.count, flies)
+    }
+
+    static func close(_ reel: UInt64) {
+        guard reel != 0 else { return }
+        _ = loom_frames_effect_end(reel)
+        loom_frames_effect_close(reel)
+    }
+
+    static func frames(_ shown: Shown, _ c: Canvas, _ rect: CGRect, scale: CGFloat) -> Picture {
+        func side(_ points: CGFloat) -> UInt32 {
+            let pixels = (points * scale).rounded()
+            return pixels.isFinite ? UInt32(min(max(pixels, 1), 16384)) : 1
+        }
+        let bytes = Array(shown.name.utf8)
+        let picture = loom_frames_effect_show(shown.reel, bytes, bytes.count, side(rect.width), side(rect.height))
+        LoomFrames.pump()
+        if loom_frames_effect_note(shown.reel, picture.flags) { return .missing }
+        guard picture.image != 0 else { return .loading }
+        _ = c.image(picture.image, rect, picture: rect, Radii(), time: 0, tint: nil)
+        return .drawn(length: picture.moves ? .infinity : nil)
+    }
+    #else
+    static func draws(_ name: String) -> Bool { false }
+    static func reel(_ name: String, flies: Bool) -> UInt64 { 0 }
+    static func close(_ reel: UInt64) {}
+    #endif
+}
+
 extension Painter {
-    func overlay(_ name: String, _ c: Canvas, _ rect: CGRect, _ elapsed: Double) -> OverlayEffects.Picture {
+    func overlay(_ shown: OverlayEffects.Shown, _ c: Canvas, _ rect: CGRect, _ elapsed: Double) -> OverlayEffects.Picture {
+        #if LOOM_PORTABLE && !os(Android)
+        if shown.reel != 0 { return OverlayEffects.frames(shown, c, rect, scale: scale) }
+        #endif
+        let name = shown.name
         if art?(name, c, rect) == true { return .drawn(length: nil) }
         guard !name.isEmpty, let art = images.art(name) else { return .missing }
         guard case let .bitmap(id, _) = art else {

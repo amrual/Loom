@@ -6497,6 +6497,38 @@ fn a_frames_source_is_closed_after_the_page_that_showed_it_is_gone() {
 }
 
 #[test]
+fn an_effect_takes_its_picture_from_the_frame_store_and_frees_it_at_its_close() {
+    use media::frame_pictures::{age, loom_frames_deliver, loom_frames_effect_close, loom_frames_effect_picture, loom_frames_open_failed, loom_frames_opened};
+    let _guard = media::tests::exclusive();
+    let effect = 1 << 63 | 5;
+    let show = |effect: u64, name: &str| loom_frames_effect_picture(effect, name.as_bytes().into(), 2, 2);
+    assert_eq!((show(5, "frames:fx:once").image, taken_ask().0), (0, 0));
+    assert_eq!((show(effect, "frames:fx:once").image, taken_ask()), (0, (1, 0, b"fx".to_vec())));
+    loom_frames_opened(b"fx".as_slice().into(), 2, 2, 1, 30, false);
+    let mut flags = show(effect, "frames:fx:once").flags;
+    let (kind, request, _) = taken_ask();
+    assert_eq!(kind, 2);
+    assert!(loom_frames_deliver(request, 8, [255u8; 16].as_slice().into()));
+    let shown = show(effect, "frames:fx:once");
+    flags |= shown.flags;
+    assert!(shown.image != 0 && flags & 2 != 0 && flags & 8 == 0, "{flags}");
+    let gone = 1 << 63 | 6;
+    show(gone, "frames:gone:once");
+    assert_eq!(taken_ask().0, 1);
+    loom_frames_open_failed(b"gone".as_slice().into());
+    let failed = show(gone, "frames:gone:once");
+    assert_eq!((failed.image, failed.flags & 8), (0, 8));
+    loom_frames_effect_close(gone);
+    loom_frames_effect_close(effect);
+    loom_frames_effect_close(5);
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    age();
+    let mut closed = vec![taken_ask(), taken_ask()].into_iter().filter(|ask| ask.0 == 3).map(|ask| ask.2).collect::<Vec<_>>();
+    closed.sort();
+    assert!(closed.contains(&b"fx".to_vec()), "{closed:?}");
+}
+
+#[test]
 fn a_frames_picture_takes_a_tint_only_when_its_source_says_so() {
     use media::frame_pictures::{loom_frames_deliver, loom_frames_opened};
     let _guard = media::tests::exclusive();
