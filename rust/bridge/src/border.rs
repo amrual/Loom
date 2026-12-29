@@ -7423,6 +7423,54 @@ extern "C" fn loom_access_named(name: *const u8, length: usize) -> u8 {
     })
 }
 
+use crate::tab_lens as tab;
+
+numbers!(tab::Pixels);
+
+fn tab_times<T: Default>(values: *const f64, count: usize, work: impl FnOnce(&[f64]) -> T) -> T {
+    if count == 0 {
+        return work(&[]);
+    }
+    lend(values, count, |list| list.map(work).unwrap_or_default())
+}
+
+control_calls! {
+    fn loom_tab_motion_new(tabs:bool) -> LoomBridgeAnswer = FAILED_ANSWER, tab::new(tabs);
+    fn loom_tab_motion_copy(id:u64) -> LoomBridgeAnswer = FAILED_ANSWER, tab::copy(id);
+    fn loom_tab_motion_follows(id:u64, tabs:bool) -> () = (), tab::with(id, |s| s.follows_tabs = tabs);
+    fn loom_tab_motion_place(id:u64, target:ControlRect, progress:f64) -> () = (), tab::place(id, target, progress);
+    fn loom_tab_motion_move(id:u64, target:ControlRect, progress:f64, receipt:f64) -> () = (), tab::move_to(id, target, progress, receipt);
+    fn loom_tab_motion_remove(id:u64) -> () = (), tab::with(id, |s| s.remove());
+    fn loom_tab_motion_until(id:u64, time:f64) -> bool = false, tab::with(id, |s| { s.start(time); s.has_queued() });
+    fn loom_tab_motion_settled(id:u64, time:f64) -> bool = false, tab::with(id, |s| s.is_settled(time));
+    fn loom_tab_motion_start(id:u64, start:tab::Start, clock:tab::Clock, known:*const f64, count:usize) -> tab::Queue = Default::default(),
+        tab_times(known, count, |targets| tab::start(id, start, clock, targets));
+    fn loom_tab_motion_spring(delta:f64, from:f64, to:f64) -> tab::Spring = Default::default(), tab::spring(delta, from, to);
+    fn loom_tab_motion_hold() -> f64 = 0., loom_glass::lens_motion::TAB_HOLD;
+    fn loom_tab_motion_sample(id:u64, mode:u32, time:f64, input:ControlRect, clock:tab::Clock,
+                              known:*const f64, count:usize, links:*const f64, length:usize) -> tab::Sample = Default::default(),
+        tab_times(known, count, |targets| tab_times(links, length, |times| tab::sample(id, mode, time, input, clock, targets, times)));
+    fn loom_tab_motion_follow(id:u64, center:f64, start:f64, width:f64, height:f64, lifted:bool, time:f64, period:f64) -> () = (),
+        tab::with(id, |s| s.flex().follow(center, start, loom_glass::Size::new(width, height), lifted, time, period));
+    fn loom_tab_motion_centers(id:u64, center:f64, start:f64, progress:f64, time:f64, period:f64, has_period:bool) -> () = (),
+        tab::with(id, |s| s.follow_centers(center, start, progress, time, has_period.then_some(period)));
+    fn loom_tab_motion_apply(id:u64, input:ControlRect, time:f64) -> ControlRect = input, tab::apply(id, input, time);
+    fn loom_tab_motion_soft(value:f64, lower:f64, upper:f64) -> f64 = value, loom_glass::lens_motion::soft(value, (lower, upper));
+    fn loom_tab_flex_settled(id:u64, time:f64) -> bool = false, tab::with(id, |s| s.flex().is_settled(time));
+    fn loom_tab_lift() -> f64 = 0., loom_glass::tab_lens::TabLens::LIFT;
+    fn loom_tab_appearance(height:f64, optics:f64, progress:f64) -> tab::Appearance = Default::default(), tab::appearance(height, optics, progress);
+    fn loom_tab_pixels(input:ControlRect, scale:f64) -> tab::Pixels = Default::default(), tab::pixels(input, scale);
+    fn loom_tab_edges(input:ControlRect, scale:f64, area:tab::Pixels, out:*mut tab::Pixels, capacity:usize) -> usize = 0, {
+        if capacity != 4 { return 0; }
+        lend_written(out, capacity, |edges| edges.map_or(0, |slots| tab::edges(input, scale, area, slots)))
+    };
+    fn loom_tab_ink_blur() -> f64 = 0., loom_glass::tab_ink::HIGHLIGHT_BLUR;
+    fn loom_tab_ink_matrix(mode:u32, dark:bool, color:*const f64, count:usize, source:*const f64, length:usize,
+                           amount:f64, out:*mut f64, capacity:usize) -> bool = false,
+        capacity == 20 && fill_from_two((color,count), (source,length), (out,capacity),
+            |rgb, matrix, output| tab::ink(mode, dark, rgb, matrix, amount, output)) == DONE;
+}
+
 use crate::navigation::{self as nav, DragInput};
 use loom_motion::pages::{PageMetrics, StageGeometry, SwipeTracker};
 

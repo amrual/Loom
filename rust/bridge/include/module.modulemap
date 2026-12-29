@@ -31,6 +31,7 @@ module CLoomBridge {
     header "loom_tiled.h"
     header "loom_clock.h"
     header "loom_scroll.h"
+    header "loom_tab_lens.h"
     header "loom_menu.h"
     header "loom_navigation.h"
     header "loom_access.h"
