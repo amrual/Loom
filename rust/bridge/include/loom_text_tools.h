@@ -95,6 +95,12 @@ typedef struct {
 typedef struct { uint32_t mode; intptr_t index; bool save; } LoomLinePaint;
 LoomLinePaint loom_text_line_paint(LoomPaintLine line, const LoomPaintRange *_Nonnull colors, size_t count);
 typedef struct { double x, y, width, height; } LoomPaintBounds;
+LoomPaintBounds loom_letter_frame(double x, double y, double lead, double baseline, double left, double right, double ascent, double descent);
+typedef struct { double x, y, a, b, c, d, tx, ty; } LoomLetterTurn;
+LoomLetterTurn loom_letter_turn(LoomPaintBounds frame, double dx, double dy, double cosine, double sine);
+LoomPaintBounds loom_inline_band(double left, double right, double ascent, double descent, double x, double y, bool emoji, double height, bool fixed, double font_height);
+LoomPaintBounds loom_inline_picture(LoomPaintBounds frame, double width, double height);
+LoomPaintBounds loom_inline_pixels(LoomPaintBounds frame, double scale);
 LoomPaintBounds loom_text_image_place(LoomPaintBounds frame, size_t width, size_t height, double image_scale, double scale, bool shown, bool only, bool spoiler);
 
 typedef struct { LoomPaintBounds shape, clip; } LoomPaintMask;

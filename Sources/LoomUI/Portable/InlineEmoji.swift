@@ -1,5 +1,10 @@
+import CLoomBridge
 import Foundation
 import LoomCore
+
+private extension LoomControlRect {
+    var inlineFrame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
 
 final class LoomInlineEmoji {
     private struct Key: Equatable {
@@ -23,7 +28,7 @@ final class LoomInlineEmoji {
     private(set) weak var parent: LoomPlatformLayer?
     private var slots: [Slot] = []
     var covers: [LoomDustLayer] = []
-    private var bounds = CGRect.null
+    private var bounds = LoomControlRect(.null)
 
     var isEmpty: Bool { slots.isEmpty }
     var hasMedia: Bool { slots.contains { $0.media != nil } }
@@ -31,8 +36,7 @@ final class LoomInlineEmoji {
     var layers: [(layer: LoomPlatformLayer, isKnown: Bool)] { slots.map { ($0.layer, $0.isKnown) } }
 
     static func isConcealed(_ rect: CGRect, by spoilers: [CGRect]) -> Bool {
-        let center = CGRect(x: rect.midX, y: rect.midY, width: 1, height: 1)
-        return spoilers.contains { $0.intersects(center) }
+        spoilers.contains { loom_inline_concealed(.init(rect), .init($0)) }
     }
 
     func update(_ items: [(rect: CGRect, id: String, spoiler: Bool)], at origin: CGPoint, in parent: LoomPlatformLayer, revealed: Bool, tint: LoomColor,
@@ -43,12 +47,12 @@ final class LoomInlineEmoji {
         defer { LoomLayerTransaction.commit() }
         while slots.count > items.count { remove(slots.removeLast()) }
         var needsPlaybackCheck = false
-        bounds = .null
+        bounds = .init(.null)
         for (i, item) in items.enumerated() {
-            let frame = item.rect.offsetBy(dx: origin.x, dy: origin.y)
-            bounds = bounds.union(frame)
+            let placed = loom_inline_place(.init(item.rect), origin.x, origin.y, bounds, i == 0, item.spoiler, revealed)
+            let frame = placed.frame.inlineFrame, concealed = placed.concealed
+            bounds = placed.bounds
             defer {
-                let concealed = item.spoiler && !revealed
                 if slots[i].concealed != concealed {
                     slots[i].concealed = concealed
                     slots[i].layer.opacity = concealed ? 0 : 1
@@ -62,9 +66,12 @@ final class LoomInlineEmoji {
             }
             let old = i < slots.count ? slots[i] : nil
             func key(hosted: Bool) -> Key { Key(id: item.id, size: frame.size, scale: hosted ? nil : scale, tint: hosted ? tint : nil) }
+            func position(_ layer: LoomPlatformLayer) {
+                if layer.frame != frame { layer.frame = frame }
+                if layer.contentsScale != scale { layer.contentsScale = scale }
+            }
             if let old, old.key == key(hosted: old.media != nil) {
-                if old.layer.frame != frame { old.layer.frame = frame }
-                if old.layer.contentsScale != scale { old.layer.contentsScale = scale }
+                position(old.layer)
                 continue
             }
             let generation = (old?.generation ?? 0) &+ 1
@@ -78,8 +85,7 @@ final class LoomInlineEmoji {
             let layer = media?.inlineLayer
             let target = layer ?? (old?.media == nil ? old?.layer : nil) ?? LoomPlatformLayer()
             if layer == nil { target.contentsGravity = .resize }
-            if target.frame != frame { target.frame = frame }
-            if target.contentsScale != scale { target.contentsScale = scale }
+            position(target)
             let next = Slot(layer: target, key: key(hosted: layer != nil), media: layer == nil ? nil : media, isKnown: layer != nil,
                             concealed: target === old?.layer && old?.concealed == true, generation: generation)
             if let old {
@@ -101,20 +107,20 @@ final class LoomInlineEmoji {
             }
             let name = "emoji:" + item.id
             slots[i].isKnown = images?.handles(name) == true
-            if let images, slots[i].isKnown {
-                if old?.key?.id != item.id { target.contents = nil }
-                var loading = true
-                let request = images.loadImage(name, size: frame.size, scale: scale) { [weak self, weak target] image, _ in
-                    let show: () -> Void = { self?.show(image, on: target, at: i, generation: generation) }
-                    guard Thread.isMainThread else { return DispatchQueue.main.async(execute: show) }
-                    guard !loading, LoomFrameCommit.queuesHostWork || LoomFrameCommit.waitsForFrame() else { return show() }
-                    LoomFrameCommit.perform(show)
-                }
-                loading = false
-                slots[i].request = request
-            } else {
+            guard let images, slots[i].isKnown else {
                 target.contents = nil
+                continue
             }
+            if old?.key?.id != item.id { target.contents = nil }
+            var loading = true
+            let request = images.loadImage(name, size: frame.size, scale: scale) { [weak self, weak target] image, _ in
+                let show: () -> Void = { self?.show(image, on: target, at: i, generation: generation) }
+                guard Thread.isMainThread else { return DispatchQueue.main.async(execute: show) }
+                guard !loading, LoomFrameCommit.queuesHostWork || LoomFrameCommit.waitsForFrame() else { return show() }
+                LoomFrameCommit.perform(show)
+            }
+            loading = false
+            slots[i].request = request
         }
         return needsPlaybackCheck
     }
@@ -125,22 +131,16 @@ final class LoomInlineEmoji {
     }
 
     func updatePlayback(visible: CGRect?, place: (CGRect) -> CGRect) {
-        let shared = sharedVisibility(visible, place)
+        let viewport = LoomControlRect(visible ?? .null)
+        let shared = visible.map { _ in loom_inline_visibility(.init(place(bounds.inlineFrame)), viewport) } ?? LoomInlineVisibility()
         for i in slots.indices {
-            if let shared, shared == slots[i].playable { continue }
+            if !shared.partial, shared.all == slots[i].playable { continue }
             guard let media = slots[i].media, !slots[i].concealed else { continue }
-            let playable = shared ?? visible.map { place(slots[i].layer.frame).intersects($0) } ?? false
+            let playable = shared.all || (shared.partial && loom_inline_intersects(.init(place(slots[i].layer.frame)), viewport))
             guard playable != slots[i].playable else { continue }
             slots[i].playable = playable
             media.setPlayable(playable)
         }
-    }
-
-    private func sharedVisibility(_ visible: CGRect?, _ place: (CGRect) -> CGRect) -> Bool? {
-        guard let visible else { return false }
-        let rect = place(bounds).insetBy(dx: -0.01, dy: -0.01)
-        if visible.contains(rect) { return true }
-        return rect.intersects(visible) ? nil : false
     }
 
     func reveal(_ show: (LoomPlatformLayer) -> Void) -> Bool {

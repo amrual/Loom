@@ -7556,6 +7556,25 @@ macro_rules! control_calls {
     };
 }
 
+mod inline_media;
+use loom_render::text::letters;
+
+control_calls! {
+    fn loom_letter_frame(x:f64,y:f64,lead:f64,baseline:f64,left:f64,right:f64,ascent:f64,descent:f64)
+        -> paint::Bounds = paint::Bounds::default(), letters::frame(x,y,lead,baseline,left,right,ascent,descent);
+    fn loom_letter_turn(frame:paint::Bounds,dx:f64,dy:f64,cos:f64,sin:f64)
+        -> letters::Turn = letters::Turn::default(), letters::turn(frame,dx,dy,cos,sin);
+    fn loom_inline_band(left:f64,right:f64,ascent:f64,descent:f64,x:f64,y:f64,emoji:bool,height:f64,fixed:bool,font_height:f64)
+        -> paint::Bounds = paint::Bounds::default(), {
+            use loom_render::inline::Band;
+            Band { origin: [x, y], ascent, descent }.placement(left, right, emoji, fixed.then_some(height), font_height)
+        };
+    fn loom_inline_picture(frame:paint::Bounds,width:f64,height:f64)
+        -> paint::Bounds = paint::Bounds::default(), frame.inline_picture(width, height);
+    fn loom_inline_pixels(frame:paint::Bounds,scale:f64)
+        -> paint::Bounds = paint::Bounds::default(), frame.on_pixels(scale);
+}
+
 use loom_runtime::controls::{editing, input_keys};
 use std::ffi::{CStr, c_char};
 

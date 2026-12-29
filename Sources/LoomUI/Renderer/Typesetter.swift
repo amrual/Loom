@@ -1,3 +1,4 @@
+import CLoomBridge
 import CLoomHost
 import Foundation
 import LoomCore
@@ -373,11 +374,10 @@ public final class TextBlock {
         Mark.imageFragments(marks, concealed: concealed, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, _, mark in
             if let cut = layout.cuts[line], cut.lowerBound <= bytes.lowerBound, bytes.upperBound <= cut.upperBound { return }
             let extent = extent(line, bytes), at = origin(line)
-            let metrics = lineMetrics[line], width = CGFloat(extent.right - extent.left)
-            let frame = LoomInlineMediaFrame.rect(from: floor(CGFloat(extent.left)), to: CGFloat(extent.right), ascent: metrics.ascent, descent: metrics.descent)
-                .offsetBy(dx: floor(at.x), dy: at.y + CGFloat(baselines[line]))
-            if mark.isEmoji { return draw(name, frame, mark) }
-            draw(name, LoomInlineMediaFrame.picture(CGSize(width: width, height: mark.height ?? min(width, (ascent + descent) * 1.25)), in: frame), mark)
+            let metrics = lineMetrics[line]
+            let frame = loom_inline_band(extent.left, extent.right, metrics.ascent, metrics.descent, at.x, at.y + baselines[line],
+                                         mark.isEmoji, mark.height ?? 0, mark.height != nil, ascent + descent)
+            draw(name, frame.cgFrame, mark)
         }
     }
 
