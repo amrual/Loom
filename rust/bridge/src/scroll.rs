@@ -3116,6 +3116,91 @@ fn right_edge_swipe_places_the_strip_and_buttons_on_the_motion_grid() {
     assert!(crate::free(layout) && crate::free(motion));
 }
 
+#[test]
+fn a_refused_layout_places_no_buttons_and_plays_no_icons() {
+    let label = SwipeLabel {
+        title_w: 30.,
+        title_h: 13.,
+        icon_w: 64.,
+        icon_h: 32.,
+        offset: 0.,
+        icon: 1,
+        fits: 1,
+    };
+    let fitted = ButtonLabel {
+        title: SwipeSize {
+            width: 30.,
+            height: 13.,
+        },
+        icon: Some(SwipeIcon {
+            size: SwipeSize {
+                width: 64.,
+                height: 32.,
+            },
+            offset: 0.,
+            fits: true,
+        }),
+    };
+    let m = SwipeMetrics::fitting(70., &[fitted; 2], false, 14.);
+    let placed = |pixels: f64| {
+        swipe_layout(
+            SwipePlacement {
+                scale: m.scale,
+                shape_w: m.shape.width,
+                shape_h: m.shape.height,
+                slot: m.slot_width,
+                title: m.title_width,
+                icon: m.icon_side,
+                radius: m.corner_radius,
+                expansion: m.expanded_icon_inset,
+                spacing: m.spacing,
+                edge: m.edge_inset,
+                direction: -1.,
+                width: 400.,
+                height: 70.,
+                pixels,
+            },
+            &[label; 2],
+        )
+        .id
+    };
+    let motion = swipe_open(0).id;
+    assert!(swipe_configure(
+        motion,
+        SwipeConfig {
+            width: 400.,
+            button_width: m.shape.width,
+            spacing: m.spacing,
+            edge: m.edge_inset,
+            side: 0.,
+            count: 2,
+            destructive: false,
+            scale: 2.
+        }
+    ));
+    assert!(swipe_command(motion, 0, 0., 0., 0., false, false));
+    assert!(swipe_command(motion, 1, 104., 0., f64::MAX, false, false));
+    let valid = placed(2.);
+    assert_eq!(swipe_header(valid, motion).unwrap().strip.width, 104.);
+    for pixels in [0., -1., f64::NAN, f64::INFINITY] {
+        let refused = placed(pixels);
+        let h = swipe_header(refused, motion).unwrap_or_default();
+        assert_eq!(
+            (h.offset, h.strip.x, h.strip.y, h.strip.width, h.strip.height),
+            (0., 0., 0., 0., 0.)
+        );
+        for index in 0..2 {
+            let b = swipe_button(refused, motion, index, h.distance).unwrap_or_default();
+            assert_eq!(
+                (b.slot.x, b.slot.y, b.slot.width, b.slot.height, b.opacity),
+                (0., 0., 0., 0., 0.)
+            );
+        }
+        assert!(!swipe_icon(refused, motion, 0, true).unwrap_or(false));
+    }
+    assert!(crate::free(valid) && crate::free(motion));
+}
+
 pub fn autoscroll(rendered: bool, limit: f64, y: f64, top: f64, height: f64) -> f64 {
     if !rendered || !(limit > 0.) || !y.is_finite() {
         return 0.;
