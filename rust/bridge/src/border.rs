@@ -4610,6 +4610,65 @@ mod tests {
     }
 
     #[test]
+    fn glass_fit_preserves_the_original_transform_for_an_animation_frame() {
+        let n = f64::to_bits;
+        let mut input = vec![n(10.), n(20.), n(8.), n(4.), 2, 0, 0, 0, 1, n(2.), n(2.)];
+        let source = &input[4..];
+        let mut bounds = [0.; 4];
+        assert_eq!(loom_glass_bounds(source.as_ptr(), source.len(), bounds.as_mut_ptr(), 4), DONE);
+        assert_eq!(bounds, [0., 0., 2., 2.]);
+        input.extend([1, 2, 0, n(1.), 0, 1, n(2.), n(1.)]);
+        let mut values = [0.; 11];
+        let fit = |words: &[u64], out: &mut [f64]| {
+            loom_glass_fit(words.as_ptr(), words.len(), out.as_mut_ptr(), out.len())
+        };
+        assert_eq!(fit(&input, &mut values[..10]), DONE);
+        assert_eq!(&values[..10], &[14., 20., 2., 2., 0., 14., 20., 1., 16., 22.]);
+        assert_eq!(fit(&input, &mut values[..9]), REFUSED);
+        assert_eq!(fit(&input, &mut values), REFUSED);
+        assert_eq!(fit(&input[1..], &mut values[..10]), REFUSED);
+        input.push(0);
+        assert_eq!(fit(&input, &mut values[..10]), REFUSED);
+        input.pop();
+        input[5] = 5;
+        assert_eq!(fit(&input, &mut values[..10]), REFUSED);
+    }
+
+    #[test]
+    fn glass_masks_keep_original_coordinates_and_expire_with_the_outline() {
+        let n = f64::to_bits;
+        let input = [
+            n(1.), n(1.), n(2.), n(2.), 0, 0, n(4.), n(4.), n(1.), n(1.), n(1.),
+            5, 0, n(1.), n(1.), 1, n(3.), n(1.), 1, n(3.), n(3.), 1, n(1.), n(3.), 4,
+        ];
+        let mut values = [0.; 21];
+        let make = |count, out: &mut [f64]| {
+            loom_glass_outline(input.as_ptr(), count, out.as_mut_ptr(), out.len())
+        };
+        assert_eq!(make(input.len() - 1, &mut values).state, REFUSED);
+        assert_eq!(make(input.len(), &mut values[..20]).state, REFUSED);
+        let shape = make(input.len(), &mut values);
+        assert_eq!(shape.state, DONE);
+        assert_eq!(&values[..8], &[0., 0., 2., 2., -1., -1., 4., 4.]);
+        assert_eq!(&values[8..], &[0., 0., 0., 1., 2., 0., 1., 2., 2., 1., 0., 2., 4.]);
+        let ring = [0, 0, n(4.), n(4.), n(1.), 4, n(1.), n(1.), n(3.), n(1.), n(3.), n(3.), n(1.), n(3.)];
+        for mask in [
+            loom_glass_outline_mask(shape.id, 4, 4),
+            loom_glass_ring_mask(ring.as_ptr(), ring.len(), 4, 4),
+        ] {
+            assert_eq!(mask.state, DONE);
+            let mut out = [0; 16];
+            assert!(loom_bridge_read(mask.id, out.as_mut_ptr(), out.len()));
+            assert_eq!(out, [0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0]);
+            assert!(loom_bridge_free(mask.id));
+        }
+        assert_eq!(loom_glass_ring_mask(ring.as_ptr(), ring.len() - 1, 4, 4).state, REFUSED);
+        assert_eq!(loom_glass_outline_mask(shape.id, 4097, 1).state, REFUSED);
+        assert!(loom_bridge_free(shape.id));
+        assert_eq!(loom_glass_outline_mask(shape.id, 4, 4).state, REFUSED);
+    }
+
+    #[test]
     fn an_input_and_an_output_that_overlap_are_refused() {
         let mut shared = [1u32, 2, 3, 4];
         let start = shared.as_mut_ptr();
@@ -7181,6 +7240,23 @@ macro_rules! control_calls {
             guard($fallback, || $work)
         })*
     };
+}
+
+control_calls! {
+    fn loom_glass_bounds(words:*const u64, count:usize, output:*mut f64, length:usize) -> u32 = FAILED, fill(words, count, output, length, glass::geometry::bounds);
+    fn loom_glass_fit(words:*const u64, count:usize, output:*mut f64, length:usize) -> u32 = FAILED, fill(words, count, output, length, |data, dst| glass::geometry::fit(data, dst).is_some());
+    fn loom_glass_outline(words:*const u64, count:usize, output:*mut f64, length:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        let mut shape = None;
+        let status = fill(words, count, output, length, |data, dst| {
+            shape = glass::geometry::make(data, dst);
+            shape.is_some()
+        });
+        if status == FAILED { FAILED_ANSWER } else { crate::keep(|_| 0, || shape) }
+    };
+    fn loom_glass_outline_mask(id:u64, width:usize, height:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
+        crate::bytes(|| find::<loom_glass::outline::Outline>(id)?.coverage(width, height));
+    fn loom_glass_ring_mask(words:*const u64, count:usize, width:usize, height:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
+        lend(words, count, |data| crate::bytes(|| glass::geometry::rings(data?, width, height)));
 }
 
 control_calls! {
