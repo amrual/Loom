@@ -58,6 +58,9 @@ double loom_glass_edge_highlight(double scale);
 uint32_t loom_glass_composite(const double *_Nonnull input, size_t count, double *_Nonnull rows, size_t length);
 LoomGlassFill loom_glass_blur_fill(double lighten, double darken, double normal);
 double loom_glass_shadow_vibrancy(double opacity, double contribution);
+float loom_glass_half(float x);
+size_t loom_glass_variant(bool c, bool r, bool e, uint8_t *_Nonnull out, size_t length);
+LoomBridgeAnswer loom_glass_layout(void);
 double loom_glass_hdr_scale(double maximum, double headroom);
 
 #endif

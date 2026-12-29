@@ -209,7 +209,8 @@ final class ParagraphTests: XCTestCase {
             return result.line.glyphs.map { $0.isToken ? -1 : $0.range.location }
         }
         XCTAssertEqual(shown(.end, width: 81), [0, 1, 2, 3, 4, 5, 6, 7])
-        XCTAssertEqual(shown(.end, width: 80), [0, 1, 2, 3, 4, 5, 6, -1])
+        XCTAssertEqual(shown(.end, width: 80), [0, 1, 2, 3, 4, 5, 6, 7])
+        XCTAssertEqual(shown(.end, width: 79), [0, 1, 2, 3, 4, 5, -1])
         XCTAssertEqual(shown(.end, width: 50, reserve: 20), [0, 1, -1])
         XCTAssertEqual(shown(.start, width: 50), [-1, 4, 5, 6, 7])
         XCTAssertEqual(shown(.middle, width: 50), [0, 1, -1, 6, 7])
@@ -654,5 +655,33 @@ final class ParagraphTests: XCTestCase {
             previousWidths = flow.widths
         }
         XCTAssertGreaterThan(reusedSteps, 15)
+    }
+
+    func testEveryPathAgreesOnCuttingTheLastLine() {
+        func paths(_ text: String, box: CGFloat) -> [String] {
+            let breaker = content(text).breaker(), line = breaker.rest(at: 0), mark = content("\u{2026}").breaker().rest(at: 0)
+            func shown(_ result: LoomClusterLine?, _ truncated: Bool = false) -> String {
+                let marks = result?.glyphs.filter(\.isToken).count
+                return (marks == nil ? "none" : result === mark || marks == result?.glyphs.count ? "mark" : marks == 0 ? "whole" : "cut") + (truncated ? "+" : "")
+            }
+            let reserved = line.truncated(maxWidth: box, reserve: 0, truncation: .end) { mark }
+            let last = breaker.lastLine(at: 0, count: breaker.length, width: box, truncation: .end) { mark }.line
+            #if canImport(AppKit) && canImport(CoreText)
+            let menlo = CTFontCreateWithName("Menlo" as CFString, 13, nil), original = LoomTypesetter.line(text, font: menlo), token = LoomTypesetter.line("\u{2026}", font: menlo)
+            let room = LoomTypesetter.lineWidth(original) * (box / line.metrics.inkWidth), fitted = LoomTypesetter.truncate(original, maxWidth: room, truncation: .end, token: { token })
+            let drawn = [fitted.line, LoomTypesetter.truncated(original, width: room, truncation: .end, token: token)].map { result -> String in
+                let count = result.map(CTLineGetGlyphCount)
+                return count == nil ? "none" : count == CTLineGetGlyphCount(original) ? "whole" : count == CTLineGetGlyphCount(token) ? "mark" : "cut"
+            }
+            #else
+            let fitted = LoomTypesetter.truncate(line, maxWidth: box, truncation: .end, token: { mark })
+            let drawn = [shown(fitted.line), shown(LoomTypesetter.truncated(line, width: box, truncation: .end, token: mark))]
+            #endif
+            return [shown(reserved.line, reserved.truncated), shown(line.truncated(to: box, token: mark)), shown(last), drawn[0] + (fitted.truncated ? "+" : ""), drawn[1]]
+        }
+        XCTAssertEqual(paths("abcdefgh", box: 80), ["whole", "whole", "whole", "whole", "whole"])
+        XCTAssertEqual(paths("abcdefgh", box: 79.75), ["cut+", "cut", "cut", "cut+", "cut"])
+        XCTAssertEqual(paths("abcdefgh", box: 5), ["mark+", "none", "whole", "mark+", "none"])
+        XCTAssertEqual(paths("abcdef  ", box: 70), ["whole", "whole", "whole", "whole", "whole"])
     }
 }

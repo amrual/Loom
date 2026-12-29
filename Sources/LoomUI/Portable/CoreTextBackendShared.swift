@@ -451,10 +451,11 @@ public final class LoomCoreTextBackend {
 
         public func fitting(width: CGFloat) -> (label: Self, truncated: Bool) {
             guard length > 0, width > 0 else { return (self, length > 0) }
-            guard line.metrics.width > width else { return (self, false) }
+            let ink = Double(line.metrics.inkWidth)
+            guard loom_label_last(ink, Double(width), Double(width), 0) != LOOM_LABEL_FITS else { return (self, false) }
             let tail = NSAttributedString(string: "\u{2026}", attributes: storage.attributes(at: length - 1, effectiveRange: nil))
-            let remaining = width - LoomTypesetter.line(tail).metrics.width
-            guard remaining > 0 else { return (Self(storage: tail), true) }
+            let mark = LoomTypesetter.line(tail).metrics.width, remaining = width - mark
+            guard loom_label_last(ink, Double(width), Double(width), Double(mark)) != LOOM_LABEL_MARK_ONLY else { return (Self(storage: tail), true) }
             let last = min(breaker.clusterEnd(at: 0, width: remaining), length - 1)
             let count = NSMaxRange((string as NSString).rangeOfComposedCharacterSequence(at: last))
             let result = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: NSRange(location: 0, length: count)))

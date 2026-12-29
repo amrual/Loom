@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 #if canImport(AppKit)
@@ -341,13 +342,13 @@ extension LoomTypesetter {
 
     public static func truncate(_ original: CTLine, maxWidth: CGFloat, reserve: CGFloat = 0, truncation: CTLineTruncationType,
                                 token: () -> CTLine, unfitted: ((CTLine) -> CTLine)? = nil) -> (line: CTLine, truncated: Bool) {
-        guard lineWidth(original) >= maxWidth else { return (original, false) }
+        guard loom_label_last(Double(lineWidth(original)), Double(maxWidth), Double(maxWidth - reserve), 0) != LOOM_LABEL_FITS else { return (original, false) }
         let ellipsis = token()
         return (CTLineCreateTruncatedLine(original, Double(maxWidth - reserve), truncation, ellipsis) ?? unfitted?(ellipsis) ?? ellipsis, true)
     }
 
     package static func truncated(_ line: CTLine, width: CGFloat, truncation: CTLineTruncationType, token: CTLine) -> CTLine? {
-        CTLineCreateTruncatedLine(line, Double(width), truncation, token)
+        loom_label_last(Double(lineWidth(line)), Double(width), Double(width), 0) == LOOM_LABEL_FITS ? line : CTLineCreateTruncatedLine(line, Double(width), truncation, token)
     }
 
     public static func lineWidth(_ line: CTLine) -> CGFloat {

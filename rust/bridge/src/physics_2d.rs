@@ -17,6 +17,9 @@ const STATUS: usize = 11;
 
 type Kept = Mutex<World>;
 
+pub(crate) mod controller;
+pub(crate) mod pixels;
+
 mod command {
     pub const CONFIGURE: u32 = 0;
     pub const CREATE_BODY: u32 = 1;
