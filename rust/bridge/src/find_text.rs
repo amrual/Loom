@@ -1233,3 +1233,11 @@ fn a_glyph_stands_on_the_baseline_and_ends_at_the_next_cluster() {
     let picture = |start, end| find("a\u{fffc}b", &[], &[start], end, 0., 10., 8.).len();
     assert_eq!([picture(1, 2), picture(0, 2), picture(2, 3)], [0, 0, 1]);
 }
+
+#[test]
+fn a_strip_centers_the_first_line_within_its_content() {
+    assert_eq!(center(220., 100., 500., 50.), 120.);
+    assert_eq!(center(220., 100., 230., 0.), 130.);
+    assert_eq!(center(20., 100., 500., 30.), -30.);
+    assert_eq!(center(220., 100., 80., 0.), 0.);
+}

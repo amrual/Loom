@@ -550,3 +550,12 @@ fn scroll_actions_default_optional_distances_and_reject_invalid_required_ones() 
     assert_eq!(read("scroll.reveal", &[row, infinity, Bool(false)]), request("row", Aim::Reveal(0.), false));
     assert_eq!(read("scroll.reveal", &[row, Double(16.)]), request("row", Aim::Reveal(16.), true));
 }
+
+#[test]
+fn a_centred_row_needs_content_taller_than_the_viewport_and_stays_inside_it() {
+    assert!(center(400., 20., 20., 350., 2., 100., 40.).is_nan());
+    assert_eq!(center(200., 10., 10., 1000., 2., 20., 30.), 10.);
+    assert_eq!(center(200., 10., 10., 1000., 2., 500., 40.), 425.);
+    assert_eq!(center(200., 10., 10., 1000., 2., 950., 30.), 800.);
+    assert_eq!(center(200., 10., 10., 1000., 2., 300., 300.), 300.);
+}

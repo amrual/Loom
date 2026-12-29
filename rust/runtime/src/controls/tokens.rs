@@ -709,3 +709,93 @@ fn flow_reserves_an_editor_and_wraps_at_the_next_chip() {
     assert_eq!(flow(&[100.; 10], 150., true).height, 108.);
     assert_eq!(title("\nA\r\nB\u{2028}"), "A B");
 }
+
+#[cfg(test)]
+fn laid(widths: &[f64], width: f64) -> (Vec<Point>, Point, f64) {
+    let mut slots: Vec<Slot> = widths.iter().map(|&width| Slot { width, x: 0., y: 0. }).collect();
+    let end = place(&mut slots, width);
+    let origins = slots.iter().map(|slot| Point { x: slot.x, y: slot.y }).collect();
+    (origins, end, content_height(end))
+}
+
+#[test]
+fn an_empty_field_keeps_one_row_for_the_editor_and_its_placeholder() {
+    let (origins, end, height) = laid(&[], 340.);
+    assert!(origins.is_empty());
+    assert_eq!(end, Point { x: 5., y: 4. });
+    assert_eq!(height, 30.);
+    let (frame, placeholder) = editor(end, 340.);
+    assert_eq!(frame, Frame { x: 5., y: 7., width: 330., height: 16. });
+    assert_eq!(placeholder, Point { x: 11., y: 7. });
+}
+
+#[test]
+fn tokens_wrap_when_the_next_token_or_the_editor_does_not_fit() {
+    let (origins, end, height) = laid(&[60., 90., 120., 200.], 340.);
+    assert_eq!(
+        origins,
+        [Point { x: 5., y: 4. }, Point { x: 70., y: 4. }, Point { x: 165., y: 4. }, Point { x: 5., y: 30. }]
+    );
+    assert_eq!(end, Point { x: 210., y: 30. });
+    assert_eq!(height, 56.);
+    assert_eq!(laid(&[60., 90., 120.], 340.).1, Point { x: 5., y: 30. });
+}
+
+#[test]
+fn the_editor_needs_a_third_of_a_narrow_field_and_eighty_points_of_a_wide_one() {
+    for (token, width) in [(100., 180.), (300., 400.)] {
+        assert_eq!(laid(&[token], width).2, 30.);
+        assert_eq!(laid(&[token], width - 1.).2, 56.);
+    }
+}
+
+#[test]
+fn the_title_and_the_clear_button_are_centered_in_the_token() {
+    let title = Point { x: 40., y: 18. };
+    let clear = Point { x: 13., y: 13. };
+    let token = chip(title, clear, true);
+    assert_eq!(token.size, Point { x: 74., y: 22. });
+    assert_eq!(token.title, Frame { x: 9., y: 1., width: 40., height: 18. });
+    assert_eq!(token.clear, Frame { x: 53., y: 5., width: 13., height: 13. });
+    let desktop = chip(title, clear, false);
+    assert_eq!(desktop.size, token.size);
+    assert_eq!(desktop.title, Frame { x: 9., y: 2., width: 40., height: 18. });
+    assert_eq!(desktop.clear, Frame { x: 53., y: 4.5, width: 13., height: 13. });
+}
+
+#[test]
+fn the_scroll_knob_reaches_both_ends() {
+    let size = Point { x: 340., y: 108. };
+    assert_eq!(Scroll { offset: 0., content: 108., size }.knob(), None);
+    assert_eq!(
+        Scroll { offset: 0., content: 216., size }.knob(),
+        Some(Frame { x: 331., y: 3., width: 6., height: 51. })
+    );
+    assert_eq!(
+        Scroll { offset: 108., content: 216., size }.knob(),
+        Some(Frame { x: 331., y: 162., width: 6., height: 51. })
+    );
+}
+
+#[test]
+fn a_new_token_appears_in_place_and_the_others_move_aside() {
+    assert_eq!(Motion::new(true, true, false), Motion { movement: 0, fades: true, pops: true });
+    assert_eq!(Motion::new(false, true, false), Motion { movement: 2, fades: false, pops: false });
+}
+
+#[test]
+fn reduced_motion_slides_and_fades_without_spring_or_pop() {
+    assert_eq!(Motion::new(false, true, true).movement, 1);
+    let fresh = Motion::new(true, true, true);
+    assert!(fresh.fades);
+    assert!(!fresh.pops);
+}
+
+#[test]
+fn a_change_without_animation_only_places_the_tokens() {
+    for fresh in [true, false] {
+        for reduced in [true, false] {
+            assert_eq!(Motion::new(fresh, false, reduced), Motion { movement: 0, fades: false, pops: false });
+        }
+    }
+}

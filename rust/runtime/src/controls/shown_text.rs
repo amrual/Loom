@@ -285,4 +285,17 @@ mod tests {
             assert_eq!(word(text, at, false), Some(utf8), "{text}");
         }
     }
+
+    #[test]
+    fn find_counts_utf16_units_inside_one_segment_and_never_overlaps() {
+        for (text, query, wanted) in [
+            ("😀AaA", "", vec![]),
+            ("😀AaA", "aa", vec![2..4]),
+            ("aaAA", "aa", vec![0..2, 2..4]),
+        ] {
+            let mut found = Vec::new();
+            matches(text, query, |range| found.push(range));
+            assert_eq!(found, wanted, "{text} / {query}");
+        }
+    }
 }

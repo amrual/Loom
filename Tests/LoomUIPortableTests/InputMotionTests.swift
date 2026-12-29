@@ -21,32 +21,6 @@ final class InputMotionTests: XCTestCase {
         assertEqual(apply(t, CGPoint(x: 40, y: 20)), CGPoint(x: 30, y: 15))
     }
 
-    func testANewTokenAppearsInPlaceAndTheOthersMoveAside() {
-        let new = LoomTokenMotion(isNew: true, animated: true, reducesMotion: false)
-        XCTAssertEqual(new.move, .jump)
-        XCTAssertTrue(new.fadesIn && new.pops)
-        let old = LoomTokenMotion(isNew: false, animated: true, reducesMotion: false)
-        XCTAssertEqual(old.move, .spring)
-        XCTAssertFalse(old.fadesIn || old.pops)
-    }
-
-    func testReducedMotionSlidesAndFadesWithoutSpringOrPop() {
-        XCTAssertEqual(LoomTokenMotion(isNew: false, animated: true, reducesMotion: true).move, .slide)
-        let new = LoomTokenMotion(isNew: true, animated: true, reducesMotion: true)
-        XCTAssertTrue(new.fadesIn)
-        XCTAssertFalse(new.pops)
-    }
-
-    func testAChangeWithoutAnimationOnlyPlacesTheTokens() {
-        for isNew in [true, false] {
-            for reduces in [true, false] {
-                let motion = LoomTokenMotion(isNew: isNew, animated: false, reducesMotion: reduces)
-                XCTAssertEqual(motion.move, .jump)
-                XCTAssertFalse(motion.fadesIn || motion.pops)
-            }
-        }
-    }
-
     func testATokenPopsFromItsMiddle() {
         let popped = LoomTokenMotion.popped(CGSize(width: 80, height: 22))
         assertEqual(apply(popped, CGPoint(x: 40, y: 11)), CGPoint(x: 40, y: 11))
