@@ -410,6 +410,56 @@ mod tests {
         assert_eq!(piece(&glyphs, 0..3, true, false, 100., &mut spans[..2]), 0);
     }
 
+    const EDGE: f64 = 100_000.;
+
+    fn run(glyphs: &[(i64, f64, f64)]) -> Vec<LoomPieceGlyph> {
+        glyphs
+            .iter()
+            .map(|&(index, x, advance)| LoomPieceGlyph { index, x, advance })
+            .collect()
+    }
+
+    fn parts(glyphs: &[LoomPieceGlyph], range: std::ops::Range<i64>, token: bool) -> Vec<(usize, usize)> {
+        let mut spans = vec![LoomPieceSpan::default(); glyphs.len()];
+        let count = piece(glyphs, range, false, token, EDGE, &mut spans);
+        spans[..count].iter().map(|s| (s.start, s.end)).collect()
+    }
+
+    fn slabs(glyphs: &[LoomPieceGlyph], range: std::ops::Range<i64>) -> Vec<(f64, f64)> {
+        let mut spans = vec![LoomPieceSpan::default(); glyphs.len()];
+        let count = piece(glyphs, range, true, false, EDGE, &mut spans);
+        spans[..count].iter().map(|s| (s.left, s.right)).collect()
+    }
+
+    const WORD: [(i64, f64, f64); 5] = [(0, 0., 8.), (1, 8., 8.), (1, 12., 0.), (3, 16., 8.), (4, 24., 8.)];
+
+    #[test]
+    fn a_piece_takes_neighbouring_glyphs_together() {
+        let word = run(&WORD);
+        assert_eq!(parts(&word, 1..4, false), [(1, 4)]);
+        assert_eq!(parts(&word, 2..3, false), []);
+        let reordered = run(&[(0, 0., 8.), (5, 8., 8.), (1, 16., 8.), (2, 24., 8.)]);
+        assert_eq!(parts(&reordered, 0..3, false), [(0, 1), (2, 4)]);
+        assert_eq!(parts(&[], 0..9, false), []);
+    }
+
+    #[test]
+    fn a_token_belongs_to_the_piece_before_the_text() {
+        let token = run(&WORD);
+        assert_eq!(parts(&token, -1..0, true), [(0, 5)]);
+        assert_eq!(parts(&token, 0..9, true), []);
+    }
+
+    #[test]
+    fn slabs_meet_at_glyph_edges_and_the_outer_ones_stay_open() {
+        let arabic = run(&[(3, 0., 10.), (2, 10., 10.), (2, 14., 0.), (1, 20., 10.), (0, 30., 10.)]);
+        assert_eq!(slabs(&arabic, 0..1), [(30., EDGE)]);
+        assert_eq!(slabs(&arabic, 2..3), [(10., 20.)]);
+        assert_eq!(slabs(&arabic, 1..3), [(10., 30.)]);
+        assert_eq!(slabs(&arabic, 0..4), [(-EDGE, EDGE)]);
+        assert_eq!(slabs(&arabic, 7..9), []);
+    }
+
     #[test]
     fn piece_snaps_in_device_space_without_closing_the_outer_slab() {
         let clip = piece_clip(-100., 2.25, 100., 1., 2., 0., 0.5, true, 15., 1.);

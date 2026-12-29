@@ -52,6 +52,9 @@ impl From<WheelSample> for ScrollEvent {
     }
 }
 
+#[cfg(test)]
+mod trackpad_tests;
+
 #[repr(C)]
 pub struct WheelStep {
     pub origin: f64,

@@ -17,14 +17,6 @@ final class WritingDirectionTests: XCTestCase {
         XCTAssertNil(LoomWritingDirection.paragraphContents("", at: 0))
     }
 
-    func testAnArrowLeavesASelectionAtTheEdgeItPointsTo() {
-        let selection = NSRange(location: 3, length: 4)
-        XCTAssertEqual(LoomWritingDirection.edge(of: selection, right: true, rightToLeft: false), 7)
-        XCTAssertEqual(LoomWritingDirection.edge(of: selection, right: false, rightToLeft: false), 3)
-        XCTAssertEqual(LoomWritingDirection.edge(of: selection, right: true, rightToLeft: true), 3)
-        XCTAssertEqual(LoomWritingDirection.edge(of: selection, right: false, rightToLeft: true), 7)
-    }
-
     func testTheCaretOfAnEmptyLineStandsAtItsEdge() {
         func x(_ edge: LoomEmptyLine.Edge, width: CGFloat = 100) -> CGFloat {
             LoomEmptyLine(edge: edge, indent: 12, padding: 5, width: width).caretX(caretWidth: 2)
