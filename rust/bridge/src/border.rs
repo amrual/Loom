@@ -4579,6 +4579,25 @@ mod tests {
     }
 
     #[test]
+    fn each_wave_writes_only_its_whole_parameter_buffer() {
+        let bar = loom_wave_bar(3, -1, true);
+        let disc = loom_wave_disc(-1, true);
+        for (model, count) in [(bar, 82), (disc, 104)] {
+            let mut out = [5.; 105];
+            let write = |id, out: &mut [f32]| {
+                loom_wave_parameters(id, 100., wave::Settings::default().normalized(), false, out.as_mut_ptr(), out.len())
+            };
+            assert!(!write(model.id, &mut out[..count - 1]));
+            assert!(!write(model.id, &mut out[..count + 1]));
+            assert_eq!(out, [5.; 105]);
+            assert!(write(model.id, &mut out[..count]));
+            assert_eq!(out[count], 5.);
+            assert!(loom_bridge_free(model.id));
+            assert!(!write(model.id, &mut out[..count]));
+        }
+    }
+
+    #[test]
     fn a_call_writes_straight_into_a_buffer() {
         let double = |input: &[u16], output: &mut [f32]| {
             assert!(input != [0], "a panic on purpose");
@@ -4607,6 +4626,65 @@ mod tests {
             DONE
         );
         assert_eq!(output, [2.0, 4.0, 6.0]);
+    }
+
+    #[test]
+    fn glass_fit_preserves_the_original_transform_for_an_animation_frame() {
+        let n = f64::to_bits;
+        let mut input = vec![n(10.), n(20.), n(8.), n(4.), 2, 0, 0, 0, 1, n(2.), n(2.)];
+        let source = &input[4..];
+        let mut bounds = [0.; 4];
+        assert_eq!(loom_glass_bounds(source.as_ptr(), source.len(), bounds.as_mut_ptr(), 4), DONE);
+        assert_eq!(bounds, [0., 0., 2., 2.]);
+        input.extend([1, 2, 0, n(1.), 0, 1, n(2.), n(1.)]);
+        let mut values = [0.; 11];
+        let fit = |words: &[u64], out: &mut [f64]| {
+            loom_glass_fit(words.as_ptr(), words.len(), out.as_mut_ptr(), out.len())
+        };
+        assert_eq!(fit(&input, &mut values[..10]), DONE);
+        assert_eq!(&values[..10], &[14., 20., 2., 2., 0., 14., 20., 1., 16., 22.]);
+        assert_eq!(fit(&input, &mut values[..9]), REFUSED);
+        assert_eq!(fit(&input, &mut values), REFUSED);
+        assert_eq!(fit(&input[1..], &mut values[..10]), REFUSED);
+        input.push(0);
+        assert_eq!(fit(&input, &mut values[..10]), REFUSED);
+        input.pop();
+        input[5] = 5;
+        assert_eq!(fit(&input, &mut values[..10]), REFUSED);
+    }
+
+    #[test]
+    fn glass_masks_keep_original_coordinates_and_expire_with_the_outline() {
+        let n = f64::to_bits;
+        let input = [
+            n(1.), n(1.), n(2.), n(2.), 0, 0, n(4.), n(4.), n(1.), n(1.), n(1.),
+            5, 0, n(1.), n(1.), 1, n(3.), n(1.), 1, n(3.), n(3.), 1, n(1.), n(3.), 4,
+        ];
+        let mut values = [0.; 21];
+        let make = |count, out: &mut [f64]| {
+            loom_glass_outline(input.as_ptr(), count, out.as_mut_ptr(), out.len())
+        };
+        assert_eq!(make(input.len() - 1, &mut values).state, REFUSED);
+        assert_eq!(make(input.len(), &mut values[..20]).state, REFUSED);
+        let shape = make(input.len(), &mut values);
+        assert_eq!(shape.state, DONE);
+        assert_eq!(&values[..8], &[0., 0., 2., 2., -1., -1., 4., 4.]);
+        assert_eq!(&values[8..], &[0., 0., 0., 1., 2., 0., 1., 2., 2., 1., 0., 2., 4.]);
+        let ring = [0, 0, n(4.), n(4.), n(1.), 4, n(1.), n(1.), n(3.), n(1.), n(3.), n(3.), n(1.), n(3.)];
+        for mask in [
+            loom_glass_outline_mask(shape.id, 4, 4),
+            loom_glass_ring_mask(ring.as_ptr(), ring.len(), 4, 4),
+        ] {
+            assert_eq!(mask.state, DONE);
+            let mut out = [0; 16];
+            assert!(loom_bridge_read(mask.id, out.as_mut_ptr(), out.len()));
+            assert_eq!(out, [0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0]);
+            assert!(loom_bridge_free(mask.id));
+        }
+        assert_eq!(loom_glass_ring_mask(ring.as_ptr(), ring.len() - 1, 4, 4).state, REFUSED);
+        assert_eq!(loom_glass_outline_mask(shape.id, 4097, 1).state, REFUSED);
+        assert!(loom_bridge_free(shape.id));
+        assert_eq!(loom_glass_outline_mask(shape.id, 4, 4).state, REFUSED);
     }
 
     #[test]
@@ -7183,6 +7261,66 @@ macro_rules! control_calls {
     };
 }
 
+use loom_runtime::display::glass_wave::{Arc as GlassWaveArc, WaveArea};
+
+numbers!(GlassWaveArc);
+
+#[repr(C)]
+struct GlassWaveArea {
+    width: f64,
+    center_x: f64,
+    center_y: f64,
+    rest: f64,
+    amplitude: f64,
+    disc: bool,
+}
+
+#[derive(Default)]
+#[repr(C)]
+struct GlassWaveInk {
+    low: f64,
+    high: f64,
+    opacity: f64,
+}
+
+control_calls! {
+    fn loom_glass_wave_crest(values: *const f32, count: usize, index: usize, area: GlassWaveArea,
+                             arcs: *mut GlassWaveArc, length: usize) -> GlassWaveInk = GlassWaveInk::default(), {
+        let area = if area.disc {
+            WaveArea::Disc { center: [area.center_x, area.center_y] }
+        } else {
+            WaveArea::Bar { width: area.width, rest: area.rest, amplitude: area.amplitude }
+        };
+        if length != area.arc_count() || count != area.parameter_count() {
+            return GlassWaveInk::default();
+        }
+        let mut ink = GlassWaveInk::default();
+        let state = fill(values, count, arcs, length, |values, arcs| {
+            let Some(([low, high], opacity)) = area.crest(values, index, arcs) else { return false };
+            ink = GlassWaveInk { low, high, opacity };
+            true
+        });
+        if state == DONE { ink } else { GlassWaveInk::default() }
+    };
+}
+
+control_calls! {
+    fn loom_glass_bounds(words:*const u64, count:usize, output:*mut f64, length:usize) -> u32 = FAILED, fill(words, count, output, length, glass::geometry::bounds);
+    fn loom_glass_fit(words:*const u64, count:usize, output:*mut f64, length:usize) -> u32 = FAILED, fill(words, count, output, length, |data, dst| glass::geometry::fit(data, dst).is_some());
+    fn loom_glass_outline(words:*const u64, count:usize, output:*mut f64, length:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        let mut shape = None;
+        let status = fill(words, count, output, length, |data, dst| {
+            shape = glass::geometry::make(data, dst);
+            shape.is_some()
+        });
+        if status == FAILED { FAILED_ANSWER } else { crate::keep(|_| 0, || shape) }
+    };
+    fn loom_glass_outline_mask(id:u64, width:usize, height:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
+        crate::bytes(|| find::<loom_glass::outline::Outline>(id)?.coverage(width, height));
+    fn loom_glass_ring_mask(words:*const u64, count:usize, width:usize, height:usize) -> LoomBridgeAnswer = FAILED_ANSWER,
+        lend(words, count, |data| crate::bytes(|| glass::geometry::rings(data?, width, height)));
+}
+
 control_calls! {
     fn loom_trackpad_new(edges:ScrollEdges, origin:f64, scale:f64, event:WheelSample) -> LoomBridgeAnswer = FAILED_ANSWER, scroll::trackpad(edges,origin,scale,event);
     fn loom_trackpad_origin(id:u64) -> f64 = 0., scroll::observe(id, |g| g.origin());
@@ -8191,6 +8329,35 @@ control_calls! {
 control_calls! {
     fn loom_reveal_probe(event:scroll::RevealInput) -> scroll::RevealDecision = Default::default(), scroll::probe_reveal(event);
     fn loom_reveal_turn(event:scroll::RevealInput,present:bool,rtl:bool,same:bool,active:bool,open:bool) -> scroll::RevealDecision = Default::default(), scroll::reveal_turn(event,present,rtl,same,active,open);
+}
+
+use crate::glass::wave;
+use loom_glass::wave::WaveRandom;
+
+control_calls! {
+    fn loom_wave_settings(settings: wave::Settings) -> wave::Settings = Default::default(), settings.normalized();
+    fn loom_wave_overflow(settings: wave::Settings) -> f64 = 0., settings.spec(false).overflow();
+    fn loom_wave_edge_inset(settings: wave::Settings, width:f64) -> f64 = 0., settings.spec(false).edge_inset(width);
+    fn loom_wave_disc_side(disc:f64) -> f64 = 0., loom_glass::wave::DiscModel::side(disc);
+    fn loom_wave_ease(progress:f64) -> f64 = 0., loom_glass::wave::WaveModel::ease(progress);
+    fn loom_wave_random(seed:i64, seeded:bool) -> WaveRandom = WaveRandom::new(Some(0)), WaveRandom::new(seeded.then_some(seed));
+    fn loom_wave_bar(crests:usize, seed:i64, seeded:bool) -> LoomBridgeAnswer = FAILED_ANSWER, wave::bar(crests, seeded.then_some(seed));
+    fn loom_wave_disc(seed:i64, seeded:bool) -> LoomBridgeAnswer = FAILED_ANSWER, wave::disc(seeded.then_some(seed));
+    fn loom_wave_copy(id:u64) -> LoomBridgeAnswer = FAILED_ANSWER, wave::copy(id);
+    fn loom_wave_next(state:WaveRandom) -> wave::Draw = wave::Draw { state, value: 0. }, wave::next(state);
+    fn loom_wave_state(id:u64) -> wave::State = Default::default(), wave::state(id);
+    fn loom_wave_set_level(id:u64, level:f64) -> bool = false, wave::level(id, level);
+    fn loom_wave_set_active(id:u64, active:bool) -> bool = false, wave::active(id, active);
+    fn loom_wave_advance(id:u64, seconds:f64) -> bool = false, wave::advance(id, seconds);
+    fn loom_wave_parameters(id:u64, width:f64, settings:wave::Settings, flat:bool, output:*mut f32, count:usize) -> bool = false, {
+        let Some(values) = wave::parameters(id, width, settings, flat).filter(|v| v.len() == count) else {
+            return false;
+        };
+        lend_mut(output, count, |out| out.is_some_and(|out| {
+            out.copy_from_slice(&values);
+            true
+        }))
+    };
 }
 
 control_calls! {
