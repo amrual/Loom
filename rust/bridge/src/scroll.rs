@@ -877,29 +877,6 @@ pub struct Viewport {
     horizontal: bool,
 }
 
-pub use loom_runtime::controls::scroll::WheelRoll;
-
-#[repr(C)]
-#[derive(Default)]
-pub struct RollStep {
-    roll: WheelRoll,
-    offset: f64,
-    continues: bool,
-}
-
-impl RollStep {
-    pub fn add(roll: WheelRoll, distance: f64, now: f64) -> Self {
-        let joined = roll.joined(distance);
-        Self { roll: joined.unwrap_or_else(|| WheelRoll::started(distance, now)), continues: joined.is_some(), offset: 0. }
-    }
-
-    pub fn advance(roll: WheelRoll, view: Viewport, now: f64, scale: f64) -> Self {
-        let mut position = view.position();
-        let next = roll.advance(&mut position, now, scale);
-        Self { roll: next.unwrap_or_default(), continues: next.is_some(), offset: position.value }
-    }
-}
-
 impl Viewport {
     pub fn position(self) -> ScrollPosition {
         ScrollPosition {
