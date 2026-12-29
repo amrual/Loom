@@ -1,5 +1,19 @@
 #![forbid(unsafe_code)]
 
+use loom_runtime::controls::text_drop;
+
+pub fn dragged(start: isize, count: usize) -> Option<std::ops::Range<usize>> {
+    let start = usize::try_from(start).ok()?;
+    Some(start..start.checked_add(count)?)
+}
+
+pub fn follow_drag(start: usize, count: usize, location: usize, length: usize, delta: isize) -> Option<isize> {
+    let old = length.checked_add_signed(delta.checked_neg()?)?;
+    let edited = location..location.checked_add(old)?;
+    let next = text_drop::follow(start..start.checked_add(count)?, &edited, length)?;
+    isize::try_from(next.start).ok()
+}
+
 pub(crate) fn links(text: &[u16], answer: &mut [u32]) -> bool {
     let Some((count, ends)) = answer.split_first_mut() else {
         return false;
@@ -323,6 +337,15 @@ pub(crate) fn write_field_runs(output: &mut Vec<u8>, runs: &loom_text_tools::Fie
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drag_follows_the_old_range_of_an_edit() {
+        assert_eq!(follow_drag(4, 3, 0, 2, 2), Some(6));
+        assert_eq!(follow_drag(4, 3, 1, 0, -2), Some(2));
+        assert_eq!(follow_drag(4, 3, 3, 1, -1), None);
+        assert_eq!(follow_drag(4, 3, 0, 1, 2), None);
+        assert_eq!(follow_drag(4, 3, 0, 0, isize::MIN), None);
+    }
 
     #[test]
     fn piece_keeps_disjoint_glyphs_tokens_and_joined_edges() {

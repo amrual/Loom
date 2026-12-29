@@ -8,6 +8,24 @@ uint32_t loom_text_links(const uint16_t *_Nonnull text, size_t length, uint32_t 
 size_t loom_text_link_batch(const uint16_t *_Nonnull text, size_t length, size_t start, void *_Nonnull answer, size_t count);
 bool loom_text_has_complete_link_tail(const uint16_t *_Nonnull text, size_t length, size_t start, size_t end);
 
+typedef struct { bool copy, move, generic; } LoomDropOffer;
+typedef struct { bool copy, move, remove; } LoomDragOffer;
+typedef struct {
+    size_t destination, source, start, length;
+    bool grouped, erase, restore, finished, accepted;
+} LoomDropTransfer;
+LoomDropOffer loom_drop_local(uint32_t flags);
+LoomDragOffer loom_drag_offer(bool within, bool editable);
+uint8_t loom_drop_action(bool copy, bool move, bool generic, bool same);
+bool loom_drop_inside(size_t index, intptr_t start, size_t count);
+intptr_t loom_drop_target(size_t index, intptr_t start, size_t count, bool same);
+bool loom_drop_removed(intptr_t start, size_t count, bool moved, size_t length);
+size_t loom_drop_after(size_t index, size_t start, size_t count);
+intptr_t loom_drop_follow(size_t start, size_t count, size_t location, size_t length, intptr_t delta);
+LoomDropTransfer loom_drop_begin(size_t index, intptr_t start, size_t count, bool moving, size_t length);
+LoomDropTransfer loom_drop_reply(LoomDropTransfer step, bool accepted);
+bool loom_text_service(bool sends, bool send_ok, bool returns, bool return_ok, bool selected, bool editable);
+
 typedef struct { size_t left, top, width, height, bytes; } LoomTextMask;
 LoomTextMask loom_text_mask(uint8_t *_Nonnull data, size_t length, size_t width, size_t height, size_t stride, bool colored);
 bool loom_text_masks_touch(const uint8_t *_Nonnull first, size_t count, size_t width, size_t height,
