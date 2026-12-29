@@ -712,5 +712,7 @@ pub(crate) fn build(words: Option<&[u64]>, pixels: Option<&[u8]>) -> LoomBridgeA
     bytes(|| program(words?, pixels?))
 }
 
+pub(crate) mod geometry;
+
 #[cfg(test)]
 mod tests;
