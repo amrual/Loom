@@ -200,7 +200,7 @@ final class HostTextShaper: LoomTextShaper {
         }
     }
 
-    private func withFonts<T>(for face: Face, _ body: () -> T) -> T {
+    func withFonts<T>(for face: Face, _ body: () -> T) -> T {
         let borrows = loom_ink_begin()
         defer { if borrows { loom_ink_end() } }
         if let tags = LoomFontFeatures.tags(of: face.features) { loom_text_features(UInt32(face.features), tags) }

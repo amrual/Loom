@@ -43,6 +43,7 @@ use loom_render::{Frame, clip::RoundedRect, geometry::Edges,
 
 #[path = "desktop_scenes.rs"]
 mod desktop_scenes;
+pub(crate) use desktop_scenes::plan_atlas;
 #[path = "desktop_tokens.rs"]
 mod desktop_tokens;
 #[path = "desktop_steps.rs"]

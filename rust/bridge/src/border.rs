@@ -4024,6 +4024,32 @@ fn sampler(
     }
 }
 
+use crate::shader::{LoomGlyphCell, LoomGlyphGrid, LoomGlyphMeasure};
+
+numbers!(LoomGlyphMeasure LoomGlyphCell);
+
+#[unsafe(no_mangle)]
+pub(super) extern "C" fn loom_shader_glyph_plan(
+    input: *const LoomGlyphMeasure,
+    count: usize,
+    outlines: bool,
+    scale: f64,
+    output: *mut LoomGlyphCell,
+    capacity: usize,
+) -> LoomGlyphGrid {
+    guard(LoomGlyphGrid::default(), || {
+        if count > 256 || capacity != count {
+            return LoomGlyphGrid::default();
+        }
+        let mut grid = None;
+        fill(input, count, output, capacity, |input, output| {
+            grid = shader::glyph_plan(input, outlines, scale, output);
+            grid.is_some()
+        });
+        grid.unwrap_or_default()
+    })
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_shader_program(words: *const u64, count: usize, mode: u8) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
