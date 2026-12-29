@@ -54,6 +54,27 @@ LoomTextInk loom_text_ink(uint32_t id, uint32_t line);
 typedef struct {
     float left, right, gap;
 } LoomTextExtent;
+typedef struct LoomParagraphs LoomParagraphs;
+typedef struct { LoomTextCluster *_Nonnull data; size_t length; } LoomClusterBuffer;
+LoomParagraphs *_Nonnull loom_paragraphs_open(void);
+void loom_paragraphs_close(LoomParagraphs *_Nonnull cache);
+typedef struct { size_t count; bool reused, retained; } LoomParagraphResult;
+LoomParagraphResult loom_paragraphs_shape(LoomParagraphs *_Nonnull cache, const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float kern, const char *_Nonnull tags, bool remember);
+bool loom_paragraphs_read(LoomParagraphs *_Nonnull cache, LoomClusterBuffer output);
+static inline bool loom_paragraphs_copy(LoomParagraphs *_Nonnull cache, LoomTextCluster *_Nonnull data, size_t length) {
+    return loom_paragraphs_read(cache, (LoomClusterBuffer){data, length});
+}
+typedef struct { size_t start, end, cut_start, cut_end; bool has_cut; } LoomParagraphLine;
+typedef struct { LoomParagraphLine *_Nonnull data; size_t length; } LoomParagraphLines;
+void loom_paragraphs_project(const char *_Nonnull source, LoomParagraphLines lines);
+static inline void loom_paragraphs_project_lines(const char *_Nonnull source, LoomParagraphLine *_Nonnull data, size_t length) {
+    loom_paragraphs_project(source, (LoomParagraphLines){data, length});
+}
+#ifndef __ANDROID__
+bool loom_paragraphs_contains(const LoomParagraphs *_Nonnull cache, const char *_Nonnull text, bool previous);
+size_t loom_paragraphs_capacity(void);
+size_t loom_paragraphs_count(const LoomParagraphs *_Nonnull cache);
+#endif
 uint32_t loom_text_shape(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float kern);
 uint32_t loom_text_private_shape(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float kern);
 LoomTextCluster loom_text_cluster(uint32_t index);

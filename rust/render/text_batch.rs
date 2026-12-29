@@ -254,6 +254,22 @@ fn hash_joined_clusters(source: &str, spans: &[Span<'_>]) -> u64 {
     hasher.finish()
 }
 
+pub(in crate::desktop) fn owned_clusters(
+    source: &str,
+    face: Face<'_>,
+    kern: f32,
+    private: bool,
+) -> std::rc::Rc<[super::LoomTextCluster]> {
+    let count = super::shape_layout(source, face.family, face.size, face.weight, face.flags, kern, private);
+    super::STATE.with_borrow_mut(|state| {
+        let clusters = std::rc::Rc::from(&state.clusters[..count as usize]);
+        if private {
+            state.clusters.clear();
+        }
+        clusters
+    })
+}
+
 pub(in crate::desktop) fn shape(
     source: &str,
     face: Face<'_>,
@@ -298,10 +314,8 @@ pub(in crate::desktop) fn shape(
         None
     };
     let borrowed = super::loom_ink_begin();
-    let count = super::shape_paragraph(source, family, face.size, face.weight, face.flags, kern);
-    let shaped = super::STATE.with_borrow_mut(|s| {
-        let shaped: std::rc::Rc<[super::LoomTextCluster]> =
-            std::rc::Rc::from(&s.clusters[..count as usize]);
+    let shaped = owned_clusters(source, Face { family, ..face }, kern, false);
+    super::STATE.with_borrow_mut(|s| {
         if !borrowed
             && let Some(h) = hash
             && s.system.is_some()
@@ -330,7 +344,6 @@ pub(in crate::desktop) fn shape(
                 },
             );
         }
-        shaped
     });
     if borrowed {
         super::loom_ink_end();
