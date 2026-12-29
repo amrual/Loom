@@ -194,3 +194,11 @@ fn sparks_leave_the_head_and_fade() {
     }
     assert_near(spark_diameter(2.0), 1.15, 1e-12);
 }
+
+#[test]
+fn a_spark_fades_by_the_square_of_the_life_it_has_left() {
+    let spark = FireTimerSpark { position: Point::default(), velocity: Point::default(), birth: 0.0, lifetime: 2.0 };
+    assert_near(spark.opacity(0.0), 1.0, 0.0001);
+    assert_near(spark.opacity(1.0), 0.25, 0.0001);
+    assert_near(spark.opacity(3.0), 0.0, 0.0001);
+}
