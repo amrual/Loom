@@ -59,7 +59,7 @@ pub fn time_key(code: u16, shift: bool, busy: bool, enabled: bool) -> TimeKey {
 pub struct TimePicker {
     pub time: TimeValue,
     pub focused: Option<usize>,
-    replaces: bool,
+    pub replaces: bool,
 }
 
 impl TimePicker {

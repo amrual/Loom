@@ -5,6 +5,7 @@ mod aseprite;
 mod asset_values;
 mod audio;
 mod border;
+mod time_picker;
 mod charts;
 mod compiler;
 mod grid_path;

@@ -8277,3 +8277,27 @@ extern "C" fn loom_menu_reveal_valid(values:*const f64,count:usize,band:f64)->bo
 extern "C" fn loom_menu_typed(text:*const u8,count:usize)->menu::Span {
     guard(menu::Span::default(), || if count > 1_048_576 { menu::Span::default() } else { shown_string(text, count, |s| Some(menu::typed_span(s))).unwrap_or_default() })
 }
+
+use crate::time_picker::{self, ClockFields, PickerEdit};
+use loom_runtime::controls::pickers;
+
+control_calls! {
+    fn loom_time_limit(field:isize) -> isize = 0, pickers::TimeValue::limit(field as usize) as isize;
+    fn loom_time_key(code:u16,shift:bool,busy:bool,enabled:bool) -> i8 = -4, time_picker::key(pickers::time_key(code,shift,busy,enabled));
+    fn loom_time_key_name(name:*const u8,count:usize,shift:bool,busy:bool,enabled:bool) -> i8 = -4,
+        shown_string(name,count,|s| Some(time_picker::key(pickers::time_key_name(s,shift,busy,enabled)))).unwrap_or(-4);
+    fn loom_time_begin(state:PickerEdit,field:isize,enabled:bool) -> PickerEdit = state.rejected(),
+        state.update(|p| if let Ok(i) = field.try_into() { p.begin(Some(i)); true } else { p.begin_focus(enabled) });
+    fn loom_time_end(state:PickerEdit) -> PickerEdit = state.rejected(), state.update(|p| { p.end(); true });
+    fn loom_time_select(state:PickerEdit,field:isize) -> PickerEdit = state.rejected(), state.update(|p| p.select(field as usize));
+    fn loom_time_show(state:PickerEdit,time:ClockFields) -> PickerEdit = state.rejected(), state.update(|p| p.show(time.into()));
+    fn loom_time_apply(state:PickerEdit,time:ClockFields) -> PickerEdit = state.rejected(), state.update(|p| { p.apply(time.into()); true });
+    fn loom_time_neighbor(state:PickerEdit,right:bool) -> isize = 0, state.picker().neighbor(right) as isize;
+    fn loom_time_tabs_out(state:PickerEdit,forward:bool) -> bool = false, state.picker().tabs_out(forward);
+    fn loom_time_digit(state:PickerEdit,digit:u8,busy:bool,enabled:bool,commit:bool) -> PickerEdit = state.rejected(),
+        state.edit(|p| if commit { p.type_digit(digit,busy,enabled).map(|t| (t,false)) } else { p.digit(digit,busy,enabled) });
+    fn loom_time_adjust(state:PickerEdit,field:isize,up:bool,busy:bool,enabled:bool,commit:bool) -> PickerEdit = state.rejected(),
+        state.edit(|p| if commit { p.step(field as usize,up,busy,enabled) } else { p.adjust(field as usize,up,busy,enabled) }.map(|t| (t,false)));
+    fn loom_time_enter(state:PickerEdit,field:isize,value:f64,busy:bool,enabled:bool,commit:bool) -> PickerEdit = state.rejected(),
+        state.edit(|p| if commit { p.set_field(field as usize,value,busy,enabled) } else { p.enter(field as usize,value,busy,enabled) }.map(|t| (t,false)));
+}

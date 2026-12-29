@@ -30,6 +30,7 @@ module CLoomBridge {
     header "loom_svg.h"
     header "loom_tiled.h"
     header "loom_clock.h"
+    header "loom_time_picker.h"
     header "loom_scroll.h"
     header "loom_menu.h"
     header "loom_navigation.h"
