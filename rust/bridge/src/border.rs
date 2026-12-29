@@ -1813,11 +1813,21 @@ extern "C" fn loom_text_window(
     spaces: bool,
 ) -> text_tools::LoomTextWindow {
     guard(text_tools::LoomTextWindow::default(), || {
-        lend(old, old_count, |old| {
-            lend(new, new_count, |new| match (old, new) {
-                (Some(a), Some(b)) => text_tools::window(a, b, spaces),
-                _ => text_tools::LoomTextWindow::default(),
-            })
+        compare_text(old, old_count, new, new_count, |a, b| loom_text_tools::window(a, b, spaces))
+    })
+}
+
+fn compare_text(
+    old: *const u16,
+    old_count: usize,
+    new: *const u16,
+    new_count: usize,
+    compare: impl FnOnce(&[u16], &[u16]) -> loom_text_tools::Window,
+) -> text_tools::LoomTextWindow {
+    lend(old, old_count, |old| {
+        lend(new, new_count, |new| match (old, new) {
+            (Some(a), Some(b)) => compare(a, b).into(),
+            _ => text_tools::LoomTextWindow::default(),
         })
     })
 }
@@ -7181,6 +7191,17 @@ macro_rules! control_calls {
             guard($fallback, || $work)
         })*
     };
+}
+
+control_calls! {
+    fn loom_text_commit_window(old: *const u16, old_count: usize, new: *const u16, new_count: usize, start: usize, length: usize)
+        -> text_tools::LoomTextWindow = text_tools::LoomTextWindow::default(), {
+            let mark = (start != isize::MAX as usize).then_some(start..start.saturating_add(length));
+            compare_text(old, old_count, new, new_count, |a, b| loom_text_tools::unit_window(a, b, mark))
+        };
+    fn loom_text_mark_ranges(total: usize, start: isize, length: isize, fallback: usize, count: usize, inserted: usize, clause: isize, span: isize)
+        -> text_tools::LoomTextWindow = text_tools::LoomTextWindow::default(),
+        text_tools::mark_ranges(total, (start, length), (fallback, count), inserted, (clause, span));
 }
 
 control_calls! {

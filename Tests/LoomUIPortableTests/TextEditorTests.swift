@@ -253,6 +253,17 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.string, "ab\u{4EEE}\u{540D}")
     }
 
+    func testPasteCommitsAComposedMarkBeforeThePasteStep() {
+        let editor = GridEditor("ab")
+        editor.mark("e\u{301}", selecting: .none, replacing: NSRange(1))
+        XCTAssertTrue(editor.insertPasted(NSAttributedString(string: "!")))
+        XCTAssertEqual(editor.string, "ae\u{301}!b")
+        editor.send("undo:")
+        XCTAssertEqual(editor.string, "ae\u{301}b")
+        editor.send("undo:")
+        XCTAssertEqual(editor.string, "ab")
+    }
+
     func testAnEmptyMarkCancelsAndARefusedCommitRestoresTheText() {
         let editor = GridEditor("hello")
         editor.select(NSRange(1, 3))

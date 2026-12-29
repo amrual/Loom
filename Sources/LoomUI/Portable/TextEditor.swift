@@ -268,9 +268,9 @@ public class LoomTextEditor: NSObject {
     func performInsert(_ text: String, replacing replacementRange: NSRange) {
         let typed = NSAttributedString(string: text, attributes: composition?.attributes ?? typingAttributes)
         if composition != nil {
-            let range = replacementRange.location == NSNotFound ? markedRange : clamp(replacementRange)
+            let (range, caret) = markRanges(replacementRange, inserting: typed.length, selecting: NSRange(location: typed.length, length: 0))
             mutateText { lines.replace(range, with: typed) }
-            setSelection(NSRange(location: range.location + typed.length, length: 0), user: false)
+            setSelection(caret, user: false)
             _ = finishComposition(committed: range == markedRange ? NSRange(location: range.location, length: typed.length) : nil)
             return
         }
