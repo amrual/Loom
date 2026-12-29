@@ -7183,6 +7183,20 @@ macro_rules! control_calls {
     };
 }
 
+use loom_runtime::controls::{editing, input_keys};
+use std::ffi::{CStr, c_char};
+
+control_calls! {
+    fn loom_editor_command(mac:bool, windows:bool, code:u16, letter:u8, flags:u32) -> *const c_char = std::ptr::null(), {
+        let system = if mac { input_keys::System::Mac } else if windows { input_keys::System::Windows } else { input_keys::System::Linux };
+        let byte = [letter];
+        input_keys::editor_selector(system, code, std::str::from_utf8(&byte).ok(), flags)
+            .map_or(std::ptr::null(), CStr::as_ptr)
+    };
+    fn loom_field_key_name(selector:*const c_char, length:usize) -> *const c_char = std::ptr::null(),
+        shown_string(selector.cast(), length, editing::field_key_name).map_or(std::ptr::null(), CStr::as_ptr);
+}
+
 control_calls! {
     fn loom_trackpad_new(edges:ScrollEdges, origin:f64, scale:f64, event:WheelSample) -> LoomBridgeAnswer = FAILED_ANSWER, scroll::trackpad(edges,origin,scale,event);
     fn loom_trackpad_origin(id:u64) -> f64 = 0., scroll::observe(id, |g| g.origin());
