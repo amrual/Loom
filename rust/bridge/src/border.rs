@@ -7270,6 +7270,119 @@ extern "C" fn loom_scroll_anchor(name: *const u8, length: usize) -> u32 {
 }
 
 use crate::menu;
+mod search_field {
+    use super::{ControlRect, guard, lend_optional};
+    use loom_runtime::controls::{
+        Point,
+        search::{self, Binding, CaretMove, Layout, Replacement, Search},
+    };
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Visibility { empty: bool, text: bool, spinner: bool, clear: bool, clears: bool }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Validation { at_start: bool, blank: bool, newline: bool, accepted: bool }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Changes { replaces: bool, closes: bool }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Span { start: usize, length: usize }
+
+    #[repr(C)]
+    struct Movement { location: usize, length: usize, head: usize, anchor: isize, moving: isize }
+
+    #[repr(C)]
+    struct Metrics {
+        width: f64, height: f64, prompt_width: f64, prompt_height: f64,
+        icon_width: f64, icon_height: f64, clear_width: f64, clear_height: f64,
+        tokens: f64, leading: f64, trailing: f64, left: bool, bare: bool,
+    }
+
+    impl Metrics {
+        fn layout(self) -> Layout {
+            Layout {
+                size: Point { x: self.width, y: self.height },
+                placeholder_size: Point { x: self.prompt_width, y: self.prompt_height },
+                image_size: Point { x: self.icon_width, y: self.icon_height },
+                clear_size: Point { x: self.clear_width, y: self.clear_height },
+                tokens_width: self.tokens,
+                left: self.left,
+                bare_insets: self.bare.then_some((self.leading, self.trailing)),
+            }
+        }
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Frames {
+        holder: ControlRect, icon: ControlRect, prompt: ControlRect,
+        input: ControlRect, spinner: ControlRect, inset: f64,
+    }
+
+    fn string<T: Default>(text: *const u8, count: usize, work: impl FnOnce(&str) -> T) -> T {
+        lend_optional(text, count, |bytes| {
+            bytes.and_then(|b| std::str::from_utf8(b).ok()).map(work).unwrap_or_default()
+        })
+    }
+
+    control_calls! {
+        fn loom_search_trim(text:*const u8,count:usize,single:bool,focused:bool) -> Span = Span::default(), string(text, count, |s| {
+            let query = if single {
+                search::single_line(s)
+            } else {
+                Search { focused, ..Search::default() }.reported(s, false).query
+            };
+            let start = if query.is_empty() { 0 } else { query.as_ptr().addr() - s.as_ptr().addr() };
+            Span { start, length: query.len() }
+        });
+        fn loom_search_replacement(text:*const u8,count:usize,present:bool,start:usize,length:usize,empty:bool) -> Validation = Validation::default(), string(text, count, |s| {
+            let r = Replacement::new(present.then_some(s), start..start.saturating_add(length), empty);
+            Validation { at_start: r.at_start, blank: r.blank, newline: r.newline, accepted: r.accepted() }
+        });
+        fn loom_search_changes(matches:bool,empty:bool,focused:bool,responder:bool) -> Changes = Changes::default(), {
+            let (replaces, closes) = Binding::changes(matches, empty, focused, responder);
+            Changes { replaces, closes }
+        };
+        fn loom_search_step(text:*const u8,count:usize) -> u8 = 0, string(text, count, |s| {
+            CaretMove::step(s).map_or(0, |(right, extending)| 1 + u8::from(right) + 2 * u8::from(extending))
+        });
+        fn loom_search_move(start:usize,length:usize,anchor:isize,forward:bool,extending:bool,neighbor:isize) -> Movement = Movement { location: start, length, head: start, anchor, moving: -1 }, {
+            let mut moving = -1;
+            let step = CaretMove::new(start..start.saturating_add(length), anchor.try_into().ok(), forward, extending, |index| {
+                moving = index as isize;
+                neighbor.try_into().ok()
+            });
+            Movement {
+                location: step.selection.start, length: step.selection.len(), head: step.head,
+                anchor: step.anchor.map_or(-1, |a| a as isize), moving,
+            }
+        };
+        fn loom_search_visibility(flags:Search) -> Visibility = Visibility::default(), Visibility {
+            empty: flags.empty(), text: flags.shows_text(), spinner: flags.spinner(), clear: flags.clear(),
+            clears: flags.cancellation() == search::Cancellation::Clear,
+        };
+        fn loom_search_action(flags:Search,event:*const u8,count:usize,responder:bool) -> u8 = 0, string(event, count, |s| flags.editor_action(s, responder) as u8);
+        fn loom_search_press(flags:Search,x:f64,y:f64,metrics:Metrics,scale:f64) -> bool = false, flags.presses_clear(Point { x, y }, metrics.layout(), scale);
+        fn loom_search_release(flags:Search,x:f64,y:f64,pressed:bool,responder:bool,metrics:Metrics,scale:f64) -> u8 = 0, flags.release(Point { x, y }, pressed, responder, metrics.layout(), scale) as u8;
+        fn loom_search_frames(metrics:Metrics) -> Frames = Frames::default(), {
+            let layout = metrics.layout();
+            Frames {
+                holder: layout.holder().into(), icon: layout.icon().into(), prompt: layout.placeholder().into(),
+                input: layout.input().into(), spinner: layout.spinner().into(), inset: layout.inset(),
+            }
+        };
+        fn loom_search_clear(metrics:Metrics,scale:f64,zone:bool) -> ControlRect = ControlRect::default(), {
+            let layout = metrics.layout();
+            if zone { layout.clear_zone(scale).into() } else { layout.clear(scale).into() }
+        };
+    }
+}
+
 use loom_runtime::controls::{menu as keyboard_menu, menu_events};
 
 control_calls! {

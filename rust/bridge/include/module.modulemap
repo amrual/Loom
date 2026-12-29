@@ -17,6 +17,7 @@ module CLoomBridge {
     header "loom_pixels.h"
     header "loom_pose.h"
     header "loom_radial.h"
+    header "loom_search_field.h"
     header "loom_regex.h"
     header "loom_signatures.h"
     header "loom_spelling.h"
