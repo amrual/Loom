@@ -288,6 +288,16 @@ mod tests {
     }
 
     #[test]
+    fn an_effect_name_without_loop_once_or_still_is_refused_and_is_over() {
+        let number = effect_begin("frames:a", false);
+        assert_ne!(number, 0);
+        let (mut numbers, mut key) = ([0; 16], [0; 64]);
+        let reel = show(number, "frames:a", 8, 8, true, false, &mut numbers);
+        assert_eq!((reel.count, reel.flags & FAILED, take_ask(&mut key).kind), (0, FAILED, 0));
+        assert!(effect_note(number, reel.flags) && effect_end(number));
+    }
+
+    #[test]
     fn a_flight_lasts_past_the_end_of_its_frames_and_frees_its_registration() {
         let (flight, played) = (effect_begin("frames:a:loop", true), effect_begin("frames:a:once", false));
         assert_ne!(flight, played);
