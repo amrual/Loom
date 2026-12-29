@@ -197,7 +197,7 @@ public struct LoomStackedLines {
         alignment: LoomTextAlignment, mode: LoomTextLineMode, lineLimit: Int?, wraps: Bool, alignsToSystemBaseline: Bool
     ) -> (CGSize, [CGPoint]) {
         let stack = LoomLabelStack(limit: lineLimit ?? 0, mode: mode.rawValue, wraps: wraps)
-        let lift = alignsToSystemBaseline ? LoomTextBaseline.lift(font, lineHeight: height, spacing: spacing) : 0
+        let lift = mode != .compact && alignsToSystemBaseline ? LoomTextBaseline.lift(font, lineHeight: height, spacing: spacing) : 0
         let grid = loom_label_placement(stack, lines.count, alignment.rawValue, Double(height), Double(spacing), Double(lift))
         let origins = lines.enumerated().map { index, line in
             let rtl = grid.ltr != grid.rtl && (index + 1 == grid.containsAt ? line.containsRightToLeft : line.startsRightToLeft)
