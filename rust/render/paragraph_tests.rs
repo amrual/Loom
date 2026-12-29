@@ -278,6 +278,34 @@ fn private_paragraphs_skip_both_generations_and_clear_cluster_scratch() {
 }
 
 #[test]
+fn private_lines_stay_out_of_both_generations() {
+    fn shape(cache: &mut Opaque<HostParagraphs>, source: &std::ffi::CStr, remember: bool) -> Vec<Cluster> {
+        let result = loom_paragraphs_shape(
+            cache, source.into(), c".SystemUIFont".into(), 14., 400., 0, 0., c"".into(), remember,
+        );
+        let mut output = vec![Cluster::default(); result.count];
+        assert!(loom_paragraphs_read(cache, output.as_mut_slice().into()));
+        output
+    }
+
+    let lines = [c"e\u{301}", c"سري", c"🙂", c"你好"];
+    let text = c"e\u{301}\nسري\n🙂\n你好";
+    let mut cache = loom_paragraphs_open();
+    let private = shape(&mut cache, text, false);
+    assert!(!private.is_empty());
+    assert_eq!(loom_paragraphs_count(&cache), 0);
+    for line in lines.into_iter().chain([c" ", text]) {
+        assert!(!loom_paragraphs_contains(&cache, line.into(), false));
+        assert!(!loom_paragraphs_contains(&cache, line.into(), true));
+    }
+    assert_eq!(shape(&mut cache, text, true), private);
+    for line in lines.into_iter().chain([c" "]) {
+        assert!(loom_paragraphs_contains(&cache, line.into(), false));
+    }
+    loom_paragraphs_close(cache);
+}
+
+#[test]
 fn projected_lines_and_cuts_count_utf8_and_drop_only_the_final_lf() {
     let line = |start, end| LoomParagraphLine { start, end, ..Default::default() };
     let cut = |start, end, cut_start, cut_end| LoomParagraphLine {
