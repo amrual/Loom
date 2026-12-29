@@ -112,3 +112,99 @@ pub fn upstream(point: Point, caret: Point, other_x: f64, soft: bool) -> bool {
         (point.x - other_x).abs() < (point.x - caret.x).abs()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {
+        Frame { x, y, width, height }
+    }
+
+    fn band(scale: f64, continues: bool, rtl: bool) -> Band {
+        Band {
+            line: frame(10. * scale, 20. * scale, 80. * scale, 18. * scale),
+            origin: Point { x: 4. * scale, y: -7. * scale },
+            continues,
+            rtl,
+        }
+    }
+
+    #[test]
+    fn one_run_and_final_line_follow_the_line_height_at_three_scales() {
+        for s in [1., 1.5, 2.] {
+            let bounds = frame(25. * s, 22. * s, 12. * s, 16. * s);
+            for (continues, rtl, x, width) in [
+                (false, false, 29., 12.),
+                (false, true, 29., 12.),
+                (true, false, 29., 65.),
+                (true, true, 14., 27.),
+            ] {
+                let b = band(s, continues, rtl);
+                let expected = frame(x * s, 13. * s, width * s, 18. * s);
+                assert_eq!(b.single(bounds), (expected, None));
+                let mut parts = [bounds, bounds];
+                assert_eq!(b.parts(&mut parts[..1 + usize::from(continues)]), 1);
+                assert_eq!(parts[0], expected);
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_runs_sort_and_extend_toward_the_paragraph_edge() {
+        for s in [1., 1.5, 2.] {
+            let cell = |x: f64, width: f64| frame(x * s, 22. * s, width * s, 16. * s);
+            let mark = |x: f64, width: f64| frame(x * s, 13. * s, width * s, 18. * s);
+            let mut ltr = [cell(70., 25.), cell(15., 12.), cell(38., 14.), cell(15., 63.)];
+            assert_eq!(band(s, true, false).parts(&mut ltr), 3);
+            assert_eq!(ltr[..3], [mark(19., 12.), mark(42., 14.), mark(74., 20.)]);
+            let mut rtl = [cell(80., 20.), cell(15., 12.), cell(45., 20.), cell(15., 70.)];
+            assert_eq!(band(s, true, true).parts(&mut rtl), 3);
+            assert_eq!(rtl[..3], [mark(14., 17.), mark(49., 20.), mark(84., 20.)]);
+            assert_eq!(band(s, false, true).parts::<Frame>(&mut []), 0);
+            let mut empty = [cell(90., 0.)];
+            assert_eq!(band(s, true, false).parts(&mut empty), 1);
+            assert_eq!(empty[0], mark(94., 0.));
+        }
+    }
+
+    #[test]
+    fn joining_uses_an_inclusive_half_point_and_keeps_real_gaps() {
+        for s in [1., 1.5, 2.] {
+            let mut parts = [
+                frame(29. * s + 0.75, 4., 2. * s, 5.),
+                frame(26. * s + 0.5, 7., 3. * s - 0.5, 8.),
+                frame(22. * s, 5., 4. * s, 6.),
+            ];
+            assert_eq!(band(s, false, false).parts(&mut parts), 2);
+            assert_eq!(parts[0], frame(26. * s, 13. * s, 7. * s, 18. * s));
+            assert_eq!(parts[1], frame(33. * s + 0.75, 13. * s, 2. * s, 18. * s));
+        }
+    }
+
+    #[test]
+    fn caret_positions_and_affinity_use_the_visual_line() {
+        for s in [1., 1.5, 2.] {
+            let line = band(s, false, false).line;
+            let caret = |x: f64| frame(x * s, 20. * s, 2. * s, 18. * s);
+            assert_eq!(Caret::Wrap(95. * s).frame(line, 2. * s), caret(88.));
+            assert_eq!(Caret::Wrap(51. * s).frame(line, 2. * s), caret(51.));
+            assert_eq!(Caret::Glyph(12. * s).frame(line, 2. * s), caret(22.));
+            assert_eq!(Caret::Trailing(95. * s).frame(line, 2. * s), caret(95.));
+            for (upstream, x) in [(false, 31.), (true, 62.)] {
+                let bidi = Caret::Bidi { primary: 31. * s, secondary: 62. * s, upstream };
+                assert_eq!(bidi.frame(line, 2. * s), caret(x));
+            }
+            let at = |x: f64, y: f64| Point { x: x * s, y: y * s };
+            assert!(upstream(at(10., 19.), at(10., 20.), 30. * s, true));
+            assert!(!upstream(at(30., 20.), at(10., 20.), 30. * s, true));
+            assert!(!upstream(at(20., 19.), at(10., 20.), 30. * s, false));
+            assert!(upstream(at(21., 21.), at(10., 20.), 30. * s, false));
+            assert!(past_end(20. * s, 38. * s, line));
+            assert!(!past_end(20. * s, 38. * s, Frame::default()));
+            assert!(past_end(38. * s, 38. * s, Frame::default()));
+        }
+        assert_eq!(snap(3, 5, 0.5), 3);
+        assert_eq!(snap(3, 5, 0.5001), 8);
+    }
+}

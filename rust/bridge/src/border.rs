@@ -7841,6 +7841,22 @@ mod selection_geometry {
         fn loom_editor_upstream(x:f64,y:f64,caret_x:f64,caret_y:f64,other_x:f64,soft:bool) -> bool = false,
             geometry::upstream(Point { x, y }, Point { x: caret_x, y: caret_y }, other_x, soft);
     }
+    #[test]
+    fn mixed_boxes_reuse_the_input_buffer_and_preserve_the_tail() {
+        let line = ControlRect { x: 0., y: 8., width: 100., height: 20. };
+        let band = EditorBand { line, dx: 4., dy: -2., continues: true, rtl: false };
+        let mut parts = [
+            ControlRect { x: 55., width: 10., ..line },
+            ControlRect { x: 10., width: 20., ..line },
+            ControlRect { x: 10., width: 55., ..line },
+            ControlRect { x: 999., ..line },
+        ];
+        assert_eq!(loom_editor_parts(band, parts.as_mut_ptr(), 3), 2);
+        assert_eq!((parts[0].x, parts[0].y, parts[0].width, parts[0].height), (14., 6., 20., 20.));
+        assert_eq!((parts[1].x, parts[1].width), (59., 45.));
+        assert_eq!(parts[3].x, 999.);
+    }
+
 }
 
 mod search_field {
