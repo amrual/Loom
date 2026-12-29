@@ -1064,6 +1064,24 @@ pub struct RevealEdge {
     possible: bool,
 }
 
+pub fn minimal(
+    row: f64,
+    height: f64,
+    viewport: f64,
+    offset: f64,
+    content: f64,
+    top: f64,
+    bottom: f64,
+    limit: f64,
+    start: bool,
+    previous: f64,
+) -> RevealEdge {
+    let (value, possible) = loom_runtime::layout::request::minimal(
+        row, height, viewport, offset, content, top, bottom, limit, start, previous,
+    );
+    RevealEdge { value, possible }
+}
+
 pub fn launch(shown: f64, target: f64, viewport: f64, limit: f64) -> RevealEdge {
     let near = (shown - target).abs() <= viewport;
     let start = if shown < target {
