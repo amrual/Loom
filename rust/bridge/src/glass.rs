@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub(crate) mod fields;
 pub(crate) mod geometry;
 pub(crate) mod lens;
 pub(crate) mod wave;

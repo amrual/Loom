@@ -199,14 +199,21 @@ struct GlassProgramWords {
         integer(plan.height)
     }
 
+    private mutating func vertex(_ p: [Double]) {
+        guard p.count >= 2 else { number(.nan); number(.nan); return }
+        number(p[0])
+        number(p[1])
+    }
+
     mutating func path(_ steps: [MetalGlassPathSDF.Step]) {
+        words.reserveCapacity(words.count + 1 + steps.count * 3)
         integer(steps.count)
         for step in steps {
             switch step {
-            case let .move(a): word(0); numbers(a)
-            case let .line(a): word(1); numbers(a)
-            case let .quad(a, b): word(2); numbers(a); numbers(b)
-            case let .cubic(a, b, c): word(3); numbers(a); numbers(b); numbers(c)
+            case let .move(a): word(0); vertex(a)
+            case let .line(a): word(1); vertex(a)
+            case let .quad(a, b): word(2); vertex(a); vertex(b)
+            case let .cubic(a, b, c): word(3); vertex(a); vertex(b); vertex(c)
             case .close: word(4)
             }
         }
@@ -216,7 +223,7 @@ struct GlassProgramWords {
         path(o.steps)
         numbers(four(o.box))
         numbers(four(o.rect))
-        guard let size, MetalGlassFieldPasses(steps: o.localSteps, width: size.width, height: size.height).floods,
+        guard let size, MetalGlassPathSDF.needsFlood(o.localSteps, width: size.width, height: size.height),
               let coverage = o.coverage?(size.width, size.height), coverage.count == size.width * size.height else { return flag(false) }
         flag(true)
         integer(size.width)
