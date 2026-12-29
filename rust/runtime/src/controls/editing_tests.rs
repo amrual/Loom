@@ -68,6 +68,15 @@ fn movement_collapses_to_the_requested_edge_or_extends_from_the_head() {
 }
 
 #[test]
+fn an_arrow_leaves_a_selection_at_the_edge_it_points_to() {
+    let edge = |positive, rtl| direction(3, 7, positive, rtl, false).origin;
+    assert_eq!(edge(true, false), 7);
+    assert_eq!(edge(false, false), 3);
+    assert_eq!(edge(true, true), 3);
+    assert_eq!(edge(false, true), 7);
+}
+
+#[test]
 fn page_motion_keeps_a_goal_in_the_row_and_clamps_to_the_used_height() {
     let caret = Frame { x: 7., y: 20., width: 1., height: 10. };
     let goal = Some(Point { x: 15., y: 22. });
