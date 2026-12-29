@@ -61,21 +61,24 @@ struct LoomLayerCanvas {
     let height: Int
     private(set) var layer: LoomBridgeObject
 
-    static func scale(_ scale: CGFloat, fitting size: CGSize) -> CGFloat? {
-        let value = loom_picture_host_scale(scale, size.width, size.height)
-        return value > 0 ? value : nil
+    init?(fitting area: CGRect, scale: inout CGFloat) {
+        let fit = loom_picture_layer_fit(LoomPictureRect(area), scale)
+        self.init(fit.layer, fit.frame.rect)
+        scale = fit.scale
     }
 
     init?(covering device: CGRect) {
         let box = device.integral
-        guard let opened = try? LoomBridgeObject(loom_picture_layer_open(LoomPictureRect(box))) else { return nil }
+        self.init(loom_picture_layer_open(LoomPictureRect(box)), box)
+    }
+
+    private init?(_ answer: LoomBridgeAnswer, _ box: CGRect) {
+        guard let opened = try? LoomBridgeObject(answer) else { return nil }
         (left, top, width, height) = (Int(box.minX), Int(box.minY), Int(box.width), Int(box.height))
         layer = opened
     }
 
     var frame: CGRect { CGRect(x: left, y: top, width: width, height: height) }
-
-    func empty() -> LoomLayerCanvas { LoomLayerCanvas(covering: frame)! }
 
     func covered(_ device: CGRect) -> (columns: Range<Int>, rows: Range<Int>) {
         let shared = device.intersection(frame)
@@ -84,23 +87,12 @@ struct LoomLayerCanvas {
         return (Int(box.minX) ..< min(left + width, Int(box.maxX)), Int(box.minY) ..< min(top + height, Int(box.maxY)))
     }
 
-    var isClear: Bool { layer.use(loom_picture_layer_clear) }
-
     mutating func edit(_ body: (UInt64) -> Bool) {
         if !isKnownUniquelyReferenced(&layer) {
             guard let copy = try? LoomBridgeObject(layer.use(loom_picture_layer_copy)) else { return }
             layer = copy
         }
         _ = layer.use(body)
-    }
-
-    var pixels: [SIMD4<UInt8>] {
-        guard let bytes = bytes() else { return [] }
-        return stride(from: 0, to: bytes.count, by: 4).map { bytes[pixel: $0] }
-    }
-
-    mutating func composite(_ other: LoomLayerCanvas, opacity: Float) {
-        edit { id in other.layer.use { loom_picture_layer_combine(id, $0, UInt32(LOOM_PICTURE_OVER), opacity, LoomPictureRect()) } }
     }
 
     mutating func draw(_ picture: LoomPixelImage, _ body: (UInt64, LoomPictureRows, [UInt8]) -> Bool) {
@@ -135,10 +127,6 @@ final class LoomLayerRaster {
         guard let color else { return .zero }
         let parts = channels(color), alpha = Float(parts.alpha)
         return Pixel(Float(parts.blue) * alpha, Float(parts.green) * alpha, Float(parts.red) * alpha, alpha)
-    }
-
-    static func box(_ rect: CGRect, _ transform: LoomTransform) -> CGRect {
-        rect.isNull ? .null : LoomRect(rect).applying(transform).cgRect
     }
 
     private static let lock = NSLock()
@@ -260,19 +248,19 @@ final class LoomLayerRaster {
         return result.isEmpty ? .null : result
     }
 
-    private func render(_ layer: SimpleLayer, _ transform: LoomTransform, opacity: Float = 1, snapshot: Bool = false) {
+    @discardableResult
+    private func render(_ layer: SimpleLayer, _ transform: LoomTransform, opacity: Float = 1, snapshot: Bool = false) -> Bool {
         let id = canvas.layer.id
-        use(layer) { _ = loom_picture_host_draw($0, Self.read, Self.paint, id, LoomPictureTransform(transform), opacity, capture, snapshot) }
+        return use(layer) { loom_picture_host_draw($0, Self.read, Self.paint, id, LoomPictureTransform(transform), opacity, capture, snapshot) }
     }
 
     static func flattened(_ layer: SimpleLayer, area: CGRect, scale: CGFloat, forCapture: Bool = false, snapshot: Bool = false) -> (image: LoomPixelImage, frame: CGRect)? {
-        guard !area.isNull, let used = LoomLayerCanvas.scale(scale, fitting: area.size) else { return nil }
-        let raster = LoomLayerRaster(), device = LoomTransform(scaleX: used, y: used)
-        raster.canvas = LoomLayerCanvas(covering: box(area, device))
-        guard raster.canvas != nil else { return nil }
+        guard !area.isNull else { return nil }
+        let raster = LoomLayerRaster()
+        var used = scale
+        raster.canvas = LoomLayerCanvas(fitting: area, scale: &used)
         raster.capture = forCapture
-        raster.render(layer, device, snapshot: snapshot)
-        if forCapture, raster.canvas.isClear { return nil }
+        guard raster.canvas != nil, raster.render(layer, LoomTransform(scaleX: used, y: used), snapshot: snapshot) else { return nil }
         return picture(raster.canvas, scale: used)
     }
 
@@ -324,19 +312,19 @@ final class LoomLayerRaster {
     }
 
     static func gradient(_ look: LoomGradientLayer.Look) -> LoomPixelImage? {
-        guard let scale = LoomLayerCanvas.scale(look.scale, fitting: look.size) else { return nil }
-        let device = LoomTransform(scaleX: scale, y: scale), bounds = CGRect(origin: .zero, size: look.size)
-        guard var canvas = LoomLayerCanvas(covering: box(bounds, device)) else { return nil }
+        let bounds = CGRect(origin: .zero, size: look.size)
+        var scale = look.scale
+        guard var canvas = LoomLayerCanvas(fitting: bounds, scale: &scale) else { return nil }
+        let device = LoomTransform(scaleX: scale, y: scale)
         draw(look, round: LoomPictureCorners(frame: LoomPictureRect(bounds), radius: look.radius, bits: UInt32(look.corners.rawValue & 15)), into: &canvas, device)
         return canvas.image()
     }
 
     static func shape(_ look: LoomShapeLayer.Look) -> (image: LoomPixelImage, frame: CGRect)? {
         let area = area(look)
-        guard !area.isNull, let scale = LoomLayerCanvas.scale(look.scale, fitting: area.size) else { return nil }
-        let device = LoomTransform(scaleX: scale, y: scale)
-        guard var canvas = LoomLayerCanvas(covering: box(area, device)) else { return nil }
-        draw(look, into: &canvas, device)
+        var scale = look.scale
+        guard !area.isNull, var canvas = LoomLayerCanvas(fitting: area, scale: &scale) else { return nil }
+        draw(look, into: &canvas, LoomTransform(scaleX: scale, y: scale))
         return picture(canvas, scale: scale)
     }
 
@@ -349,19 +337,20 @@ final class LoomLayerRaster {
     }
 
     static func border(_ look: LoomBorderLook) -> LoomPixelImage? {
-        guard let scale = LoomLayerCanvas.scale(look.scale, fitting: look.size) else { return nil }
-        let device = LoomTransform(scaleX: scale, y: scale), bounds = CGRect(origin: .zero, size: look.size)
-        guard var canvas = LoomLayerCanvas(covering: box(bounds, device)) else { return nil }
+        let bounds = CGRect(origin: .zero, size: look.size)
+        var scale = look.scale
+        guard var canvas = LoomLayerCanvas(fitting: bounds, scale: &scale) else { return nil }
+        let device = LoomTransform(scaleX: scale, y: scale)
         let outer = LoomPictureCorners(frame: LoomPictureRect(bounds), radius: look.radius, bits: UInt32(look.corners.rawValue & 15))
         canvas.edit { loom_picture_layer_border($0, LoomPictureTransform(device), outer, look.width, LoomPicturePixel(premultiplied(look.color))) }
         return canvas.image()
     }
 
     static func magnified(_ picture: LoomPixelImage, size: CGSize, scale: CGFloat) -> LoomPixelImage? {
-        guard size.width * scale != CGFloat(picture.width), let used = LoomLayerCanvas.scale(scale, fitting: size) else { return nil }
-        let device = LoomTransform(scaleX: used, y: used), bounds = CGRect(origin: .zero, size: size)
-        guard var canvas = LoomLayerCanvas(covering: box(bounds, device)) else { return nil }
-        draw(picture, in: bounds, into: &canvas, device, nearest: true, tint: nil, clip: nil)
+        let bounds = CGRect(origin: .zero, size: size)
+        var used = scale
+        guard size.width * scale != CGFloat(picture.width), var canvas = LoomLayerCanvas(fitting: bounds, scale: &used) else { return nil }
+        draw(picture, in: bounds, into: &canvas, LoomTransform(scaleX: used, y: used), nearest: true, tint: nil, clip: nil)
         return canvas.image()
     }
 }

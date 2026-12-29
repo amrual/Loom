@@ -702,47 +702,6 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         }
     }
 
-    func testPicturesAreBlendedToTheNearestLevel() throws {
-        let area = CGRect(x: 0, y: 0, width: 256, height: 4)
-        func levels(_ value: (Int) -> [Int]) throws -> LoomLayerCanvas {
-            let bytes = (0 ..< 1024).flatMap { value($0 % 256).map { UInt8($0) } }
-            let image = try XCTUnwrap(LoomBitmap.image(bytes, width: 256, height: 4, bytesPerRow: 1024, space: LoomRasterSpace.sRGB))
-            var canvas = try XCTUnwrap(LoomLayerCanvas(covering: area))
-            LoomLayerRaster.draw(image, in: area, into: &canvas, .identity, nearest: true, tint: nil, clip: nil)
-            XCTAssertEqual(try XCTUnwrap(LoomPixelGrid(try XCTUnwrap(canvas.image()))).pixels, bytes)
-            return canvas
-        }
-        let below = try levels { [255 - $0, $0 / 2, 0, 255] }, above = try levels { [$0, $0 / 3, 0, $0] }
-        for opacity in [Float(1), 0.5, 0.2] {
-            var canvas = below
-            canvas.composite(above, opacity: opacity)
-            for index in canvas.pixels.indices {
-                let under = below.pixels[index], over = above.pixels[index], rest = 1 - Float(over.w) / 255 * opacity
-                for lane in 0 ..< 4 {
-                    let expected = Float(over[lane]) * opacity + Float(under[lane]) * rest
-                    XCTAssertEqual(Float(canvas.pixels[index][lane]), expected, accuracy: 0.501)
-                }
-            }
-        }
-        var masked = above, empty = above.empty()
-        var runs: [Double] = []
-        for row in 0 ..< 4 {
-            for column in 0 ..< 256 {
-                runs += [Double(row), Double(column), Double(column + 1), Double(column) / 255]
-            }
-        }
-        masked.edit { layer in
-            let applied = loom_picture_layer_mask(layer, runs, runs.count)
-            XCTAssertTrue(applied)
-            return applied
-        }
-        XCTAssertEqual(masked.pixels[255], above.pixels[255])
-        XCTAssertEqual(masked.pixels[128].w, 64)
-        XCTAssertEqual(masked.pixels[0], .zero)
-        empty.composite(above, opacity: 1)
-        XCTAssertEqual(empty.pixels, above.pixels)
-    }
-
     func testALayerWhoseGeometryIsFlippedLaysItsSublayersFromTheBottom() throws {
         let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 20)), child = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 4)), inner = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 4, height: 1))
         child.backgroundColor = red

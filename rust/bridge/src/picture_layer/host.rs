@@ -259,5 +259,5 @@ pub(crate) fn draw(
         draw: Some(draw),
     };
     host::draw(&host, t.into(), alpha, capture, snapshot);
-    true
+    !(capture && super::clear(canvas))
 }

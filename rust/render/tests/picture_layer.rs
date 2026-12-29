@@ -160,3 +160,60 @@ fn border_holes_and_crossfades_share_the_absolute_layer_origin() {
     layer.cross(&old, 0.).unwrap();
     assert_eq!(layer.bgra(), old.bgra());
 }
+
+#[test]
+fn pictures_are_blended_to_the_nearest_level() {
+    let area = frame(0., 0., 256., 4.);
+    let levels = |value: &dyn Fn(usize) -> [usize; 4]| {
+        let bytes: Vec<u8> = (0..1024)
+            .flat_map(|index| value(index % 256).map(|level| level as u8))
+            .collect();
+        let image = loom_pixels::Image::new(&bytes, 256, 4, 1024).unwrap();
+        let mut layer = PictureLayer::covering(area).unwrap();
+        layer
+            .draw_pixels(image, area, Affine::IDENTITY, true, None, None)
+            .unwrap();
+        assert_eq!(layer.bgra(), bytes);
+        layer
+    };
+    let below = levels(&|level| [255 - level, level / 2, 0, 255]);
+    let mut above = levels(&|level| [level, level / 3, 0, level]);
+    for opacity in [1_f32, 0.5, 0.2] {
+        let mut layer = below.clone();
+        layer
+            .ink()
+            .canvas_mut()
+            .composite(above.ink().canvas(), opacity);
+        for ((mixed, under), over) in layer
+            .bgra()
+            .chunks_exact(4)
+            .zip(below.bgra().chunks_exact(4))
+            .zip(above.bgra().chunks_exact(4))
+        {
+            let rest = 1. - f32::from(over[3]) / 255. * opacity;
+            for lane in 0..4 {
+                let expected = f32::from(over[lane]) * opacity + f32::from(under[lane]) * rest;
+                assert!((f32::from(mixed[lane]) - expected).abs() <= 0.501);
+            }
+        }
+    }
+    let mut masked = above.clone();
+    let mut runs = loom_pixels::Runs::default();
+    for _ in 0..4 {
+        for column in 0..256_i64 {
+            runs.runs.push(loom_pixels::Run {
+                start: column,
+                end: column + 1,
+                value: column as f32 / 255.,
+            });
+        }
+        runs.ends.push(runs.runs.len());
+    }
+    masked.ink().canvas_mut().keep(&runs);
+    assert_eq!(masked.bgra()[1020..1024], above.bgra()[1020..1024]);
+    assert_eq!(masked.bgra()[515], 64);
+    assert_eq!(masked.bgra()[..4], [0; 4]);
+    let mut empty = above.empty();
+    empty.ink().canvas_mut().composite(above.ink().canvas(), 1.);
+    assert_eq!(empty.bgra(), above.bgra());
+}

@@ -4,7 +4,7 @@ pub(crate) mod host;
 pub(crate) mod tiles;
 pub(crate) mod context;
 
-use crate::{LoomBridgeAnswer, find, keep};
+use crate::{FAILED_ANSWER, LoomBridgeAnswer, find, keep};
 use loom_render::{
     Frame,
     geometry::Affine,
@@ -82,6 +82,55 @@ pub(crate) fn open(frame: Rect) -> LoomBridgeAnswer {
             ])))
         },
     )
+}
+
+#[repr(C)]
+pub(crate) struct Fit {
+    layer: LoomBridgeAnswer,
+    frame: Rect,
+    scale: f64,
+}
+
+impl Fit {
+    pub(crate) const NONE: Self = Self {
+        layer: FAILED_ANSWER,
+        frame: Rect {
+            x: 0.,
+            y: 0.,
+            width: 0.,
+            height: 0.,
+        },
+        scale: 0.,
+    };
+}
+
+fn span(start: f64, length: f64, scale: f64) -> (f64, f64) {
+    if scale == 1. {
+        return (start.floor(), (start + length).ceil() - start.floor());
+    }
+    let (near, far) = (start * scale, (start + length) * scale);
+    let low = near.min(far);
+    (low.floor(), (low + (near.max(far) - low)).ceil() - low.floor())
+}
+
+pub(crate) fn fit(area: Rect, asked: f64) -> Fit {
+    let Some(scale) = loom_render::picture_layer::host::scale(asked, area.width, area.height)
+    else {
+        return Fit::NONE;
+    };
+    let (x, width) = span(area.x, area.width, scale);
+    let (y, height) = span(area.y, area.height, scale);
+    let frame = Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    Fit {
+        layer: open(frame),
+        frame,
+        scale,
+    }
 }
 
 fn change(id: u64, work: impl FnOnce(&mut Vec<PictureLayer>) -> Option<()>) -> bool {
@@ -381,37 +430,6 @@ pub(crate) fn copy(id: u64) -> LoomBridgeAnswer {
     )
 }
 
-pub(crate) fn mask(id: u64, data: &[f64]) -> bool {
-    change(id, |stack| {
-        let canvas = stack.last_mut()?.ink().canvas_mut();
-        let mut mask = loom_pixels::Runs {
-            top: canvas.whole().rows.start,
-            ..Default::default()
-        };
-        let (values, rest) = data.as_chunks::<4>();
-        if !rest.is_empty() {
-            return None;
-        }
-        let mut values = values.iter().peekable();
-        for row in canvas.whole().rows.clone() {
-            while let Some(&[_, left, right, value]) = values.next_if(|item| item[0] == row as f64)
-            {
-                mask.runs.push(loom_pixels::Run {
-                    start: left as i64,
-                    end: right as i64,
-                    value: value as f32,
-                });
-            }
-            mask.ends.push(mask.runs.len());
-        }
-        if values.next().is_some() {
-            return None;
-        }
-        canvas.keep(&mask);
-        Some(())
-    })
-}
-
 pub(crate) fn keep_round(id: u64, inverse: Transform, unit: f64, clip: Corners) -> bool {
     change(id, |stack| {
         let canvas = stack.last_mut()?.ink().canvas_mut();
@@ -436,42 +454,6 @@ pub(crate) fn read(id: u64, out: &mut [u8]) -> bool {
 pub(crate) fn clear(id: u64) -> bool {
     change(id, |stack| {
         stack.last_mut()?.ink().canvas().is_clear().then_some(())
-    })
-}
-
-pub(crate) fn combine(id: u64, other: u64, operation: u32, opacity: f32, rect: Rect) -> bool {
-    if id == other {
-        return false;
-    }
-    change(id.min(other), |first| {
-        let handle = find::<Layers>(id.max(other))?;
-        let mut second = handle.0.lock().ok()?;
-        let (first, second) = (first.last_mut()?, second.last_mut()?);
-        let (target, source) = if id < other {
-            (first, second)
-        } else {
-            (second, first)
-        };
-        match operation {
-            1 if target.area() == source.area() => target
-                .ink()
-                .canvas_mut()
-                .composite(source.ink().canvas(), opacity),
-            2 => target.keep_alpha(source).ok()?,
-            3 => target.cross(source, opacity).ok()?,
-            4 => {
-                let area = loom_pixels::Area {
-                    columns: rect.x as i64..(rect.x + rect.width) as i64,
-                    rows: rect.y as i64..(rect.y + rect.height) as i64,
-                };
-                target
-                    .ink()
-                    .canvas_mut()
-                    .replace(&area, source.ink().canvas());
-            }
-            _ => return None,
-        }
-        Some(())
     })
 }
 
@@ -531,6 +513,69 @@ pub(crate) fn coverage(rect: Rect, even_odd: bool, mut points: &[f64], out: &mut
 mod tests {
     use super::*;
     use crate::{DONE, REFUSED, free, picture};
+
+    #[test]
+    fn a_fitted_layer_covers_the_scaled_area_in_whole_pixels() {
+        let fit = super::fit(
+            Rect {
+                x: -1.25,
+                y: 0.5,
+                width: 10.,
+                height: 3.,
+            },
+            2.,
+        );
+        assert_eq!(fit.layer.state, DONE);
+        assert_eq!(fit.scale, 2.);
+        assert_eq!(
+            [fit.frame.x, fit.frame.y, fit.frame.width, fit.frame.height],
+            [-3., 1., 21., 6.]
+        );
+        let mut bytes = vec![1; 21 * 6 * 4];
+        assert!(read(fit.layer.id, &mut bytes));
+        assert!(clear(fit.layer.id));
+        free(fit.layer.id);
+        let whole = super::fit(
+            Rect {
+                x: 0.25,
+                y: -0.5,
+                width: 2.,
+                height: 2.,
+            },
+            1.,
+        );
+        assert_eq!(
+            [whole.frame.x, whole.frame.y, whole.frame.width, whole.frame.height],
+            [0., -1., 3., 3.]
+        );
+        free(whole.layer.id);
+        let wide = super::fit(
+            Rect {
+                x: 0.,
+                y: 0.,
+                width: 16380.,
+                height: 10.,
+            },
+            2.,
+        );
+        assert_eq!(wide.layer.state, DONE);
+        assert_eq!(wide.scale, 0.5);
+        assert_eq!([wide.frame.width, wide.frame.height], [8190., 5.]);
+        free(wide.layer.id);
+        for (width, height, asked) in [(0., 0., 2.), (10., 10., 0.), (70000., 1., 1.), (f64::NAN, 1., 1.)] {
+            let none = super::fit(
+                Rect {
+                    x: 0.,
+                    y: 0.,
+                    width,
+                    height,
+                },
+                asked,
+            );
+            assert_ne!(none.layer.state, DONE);
+            assert_eq!(none.scale, 0.);
+        }
+    }
 
     #[test]
     fn groups_publish_a_bitmap_only_after_the_stencil_closes() {
