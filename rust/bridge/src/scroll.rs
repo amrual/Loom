@@ -3186,7 +3186,13 @@ fn a_refused_layout_places_no_buttons_and_plays_no_icons() {
         let refused = placed(pixels);
         let h = swipe_header(refused, motion).unwrap_or_default();
         assert_eq!(
-            (h.offset, h.strip.x, h.strip.y, h.strip.width, h.strip.height),
+            (
+                h.offset,
+                h.strip.x,
+                h.strip.y,
+                h.strip.width,
+                h.strip.height
+            ),
             (0., 0., 0., 0., 0.)
         );
         for index in 0..2 {
