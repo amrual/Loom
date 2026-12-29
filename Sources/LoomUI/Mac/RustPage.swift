@@ -828,7 +828,8 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     private func currentSurface() -> Surface {
         Surface(size: view.bounds.size, scale: view.themeScale, flags: (view.appliedTheme.isDark ? 1 : 0) | (view.isRightToLeftLayout ? 2 : 0)
                 | (reducesMotion ? 4 : 0) | 16 | LoomView.buttonFeedbackFlags | (view.renderer.dustFrozen ? 64 : 0) | (LoomMetalGlass.usable ? 1024 : 0)
-                | (LoomControlLens.enabled() && LoomLensLayers.available ? 1048576 : 0),
+                | (LoomControlLens.enabled() && LoomLensLayers.available ? 1048576 : 0)
+                | (view.runtime.document.meta["tabGroup"] == nil ? 0 : (LoomTabGroup.lensEnabled() ? 0 : 2048) | (LoomTabGroup.reduceMotion() == reducesMotion ? 0 : 131072)),
                 resources: (resources &+ view.appliedTheme.identity &+ view.layoutEngine.mediaGeneration) & Int.max, top: view.scrollInsets?.top ?? 0, bottom: (view.scrollInsets?.bottom ?? 0) + view.footerInset, hasInsets: view.scrollInsets != nil || view.footerInset > 0)
     }
 

@@ -9,7 +9,15 @@ final class TabGroupTests: LoomUITestCase {
 
     override func setUp() {
         LoomTabGroup.install()
+        LoomTabGroup.reduceMotion = { false }
+        LoomTabGroup.lensEnabled = { false }
         clock = 100
+    }
+
+    override func tearDown() {
+        LoomTabGroup.reduceMotion = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+        LoomTabGroup.lensEnabled = { !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+        super.tearDown()
     }
 
     func makeView(reorder: Bool = true, hidden: Bool = false, locked: Bool = false, meta: Bool = true) throws -> LoomView {
@@ -259,7 +267,7 @@ final class TabGroupTests: LoomUITestCase {
         view.mouseUp(with: event(view, .leftMouseUp, item(1), at: 0))
         show(view, after: 2)
         XCTAssertEqual(tabs(view).item("tabs.item.b")?.scale, 1)
-        view.rustPage?.reducesMotion = true
+        LoomTabGroup.reduceMotion = { true }
         show(view)
         view.mouseDown(with: event(view, .leftMouseDown, item(2), at: 0))
         show(view, after: 0.2)
