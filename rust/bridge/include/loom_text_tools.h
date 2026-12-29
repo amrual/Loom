@@ -29,6 +29,25 @@ LoomDropTransfer loom_drop_begin(size_t index, intptr_t start, size_t count, boo
 LoomDropTransfer loom_drop_reply(LoomDropTransfer step, bool accepted);
 bool loom_text_service(bool sends, bool send_ok, bool returns, bool return_ok, bool selected, bool editable);
 
+typedef struct {
+    intptr_t location, length, style;
+    double distance;
+    bool isWhitespace, isTab, isToken, hasColor, isHardBreak, blank, allowed;
+} LoomShapedCluster;
+typedef struct { uint32_t value; bool opens, closes; } LoomBreakScalar;
+typedef struct { size_t unchanged; bool tabs; } LoomClusterBreaks;
+typedef struct { size_t end; bool checkTabs; } LoomClusterFit;
+typedef struct { double lower, upper; } LoomClusterWidths;
+LoomClusterBreaks loom_cluster_prepare(LoomShapedCluster *_Nonnull clusters, size_t count, size_t kept,
+                                       const uint16_t *_Nonnull units, size_t length, intptr_t offset,
+                                       const intptr_t *_Nonnull breaks, size_t total,
+                                       const LoomBreakScalar *_Nonnull fallback, size_t scalars);
+LoomClusterFit loom_cluster_fit(const LoomShapedCluster *_Nonnull clusters, size_t count, size_t start,
+                                double width, bool rtl, bool wrap);
+size_t loom_cluster_retreat(const LoomShapedCluster *_Nonnull clusters, size_t count, size_t start, size_t end);
+LoomClusterWidths loom_cluster_widths(const LoomShapedCluster *_Nonnull clusters, size_t count, size_t start,
+                                      const intptr_t *_Nonnull ends, size_t lines, double width);
+
 typedef struct { size_t left, top, width, height, bytes; } LoomTextMask;
 LoomTextMask loom_text_mask(uint8_t *_Nonnull data, size_t length, size_t width, size_t height, size_t stride, bool colored);
 bool loom_text_masks_touch(const uint8_t *_Nonnull first, size_t count, size_t width, size_t height,

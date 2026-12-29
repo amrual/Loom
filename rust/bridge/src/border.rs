@@ -7563,6 +7563,62 @@ control_calls! {
     fn loom_reorder_scroll(drag:DragInput,x:f64,y:f64,frame:ControlRect) -> f64 = 0., drag.scroll(x,y,frame);
 }
 
+use loom_render::text::line_fit;
+
+numbers!(isize line_fit::Shaped line_fit::Scalar);
+
+control_calls! {
+    fn loom_cluster_prepare(clusters:*mut line_fit::Shaped, count:usize, kept:usize,
+                            units:*const u16, length:usize, offset:isize, breaks:*const isize,
+                            total:usize, fallback:*const line_fit::Scalar, scalars:usize) -> line_fit::Breaks = Default::default(), {
+        let mut plan = None;
+        change((units, length), (breaks, total), (fallback, scalars), (clusters, count), |units, breaks, fallback, cs| {
+            plan = line_fit::prepare(cs, kept, units, offset, breaks, fallback);
+            plan.is_some()
+        });
+        plan.unwrap_or_default()
+    };
+    fn loom_cluster_fit(clusters:*const line_fit::Shaped, count:usize, start:usize, width:f64,
+                        rtl:bool, wrap:bool) -> line_fit::Fit = Default::default(),
+        lend(clusters, count, |cs| cs.map(|cs| line_fit::fit(cs, start, width, rtl, wrap)).unwrap_or_default());
+    fn loom_cluster_retreat(clusters:*const line_fit::Shaped, count:usize, start:usize, end:usize) -> usize = start,
+        lend(clusters, count, |cs| cs.map_or(start, |cs| line_fit::retreat(cs, start, end)));
+    fn loom_cluster_widths(clusters:*const line_fit::Shaped, count:usize, start:usize,
+                           ends:*const isize, lines:usize, width:f64) -> line_fit::Widths = Default::default(),
+        lend(clusters, count, |cs| lend(ends, lines, |ends| {
+            cs.zip(ends).and_then(|(cs, ends)| line_fit::widths(cs, start, ends, width)).unwrap_or_default()
+        }));
+}
+
+#[cfg(test)]
+mod cluster_tests {
+    use super::*;
+
+    #[test]
+    fn loom_cluster_prepare_rejects_missing_or_overlapping_storage() {
+        let mut cs = [line_fit::Shaped { length: 1, tab: 1, ..Default::default() }];
+        let ptr = cs.as_mut_ptr();
+        let fallback = [line_fit::Scalar::default()];
+        let prepare = |input| loom_cluster_prepare(ptr, 1, 0, input, 1, 0, [1].as_ptr(), 1, fallback.as_ptr(), 0);
+        assert!(!prepare(null()).tabs);
+        assert!(!prepare(ptr.cast()).tabs);
+        assert_eq!(cs[0].allowed, 0);
+        assert!(prepare([9].as_ptr()).tabs);
+        assert_eq!(cs[0].allowed, 1);
+    }
+
+    #[test]
+    fn loom_cluster_fit_and_reuse_require_readable_clusters() {
+        let cs = [line_fit::Shaped { length: 1, advance: 7., ..Default::default() }];
+        let ends = [1];
+        assert_eq!(loom_cluster_fit(null(), 1, 0, 7., false, true).end, 0);
+        assert_eq!(loom_cluster_fit(cs.as_ptr(), 1, 0, 7., false, true).end, 1);
+        assert_eq!(loom_cluster_widths(cs.as_ptr(), 1, 0, null(), 1, 7.).upper, 0.);
+        assert_eq!(loom_cluster_widths(cs.as_ptr(), 1, 0, ends.as_ptr(), 1, 7.).lower, 7.);
+        assert_eq!(loom_cluster_retreat(cs.as_ptr(), 1, 0, usize::MAX), 0);
+    }
+}
+
 use crate::find_text;
 
 numbers!(find_text::Glyph);

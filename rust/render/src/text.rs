@@ -1,5 +1,6 @@
 pub mod figure;
 pub mod glyph_mask;
+pub mod line_fit;
 pub mod paint;
 
 use crate::{
