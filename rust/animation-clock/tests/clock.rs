@@ -144,6 +144,16 @@ fn near(left: f64, right: f64, accuracy: f64) -> bool {
 }
 
 #[test]
+fn far_reveal_curve_overshoots_and_clamps_its_ends() {
+    let far = |x| bezier(0.5, 1.0 + 0.4 / 3.0, 1.0, 1.0, x);
+    assert_eq!(far(-0.2), 0.0);
+    assert_eq!(far(0.0), 0.0);
+    assert!(far(0.5) > 0.7);
+    assert_eq!(far(1.0), 1.0);
+    assert_eq!(far(1.5), 1.0);
+}
+
+#[test]
 fn bezier_holds_its_ends_and_the_linear_diagonal() {
     assert_eq!(bezier(0.42, 0.0, 0.58, 1.0, -1.0), 0.0);
     assert_eq!(bezier(0.42, 0.0, 0.58, 1.0, 2.0), 1.0);

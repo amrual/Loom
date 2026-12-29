@@ -12895,9 +12895,7 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_reveal_shows(row:f64,height:f64,offset:f64,top:f64,bottom:f64,viewport:f64) -> bool = false, loom_runtime::layout::request::shows(row,height,offset,top,bottom,viewport);
     fn loom_reveal_launch(shown:f64,target:f64,viewport:f64,limit:f64) -> nav::RevealEdge = nav::RevealEdge::default(), nav::launch(shown,target,viewport,limit);
-    fn loom_reveal_minimal(row:f64,height:f64,viewport:f64,offset:f64,content:f64,top:f64,bottom:f64,limit:f64,start:bool,previous:f64) -> nav::RevealEdge = nav::RevealEdge::default(), nav::minimal(row,height,viewport,offset,content,top,bottom,limit,start,previous);
 }
 
 #[unsafe(no_mangle)]
