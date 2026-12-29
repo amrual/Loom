@@ -7921,6 +7921,22 @@ control_calls! {
     fn loom_glide_shift(current:f64,previous:f64) -> f64 = 0., current-previous;
 }
 
+use crate::editor_history::{self, State as HistoryState};
+
+control_calls! {
+    fn loom_history_limit() -> usize = 0, loom_runtime::controls::history::LIMIT;
+    fn loom_history_owner() -> u64 = 0, editor_history::owner();
+    fn loom_history_new() -> u64 = 0, editor_history::new();
+    fn loom_history_continues(kind:u8,prior:u8,end:isize,start:usize,length:usize,empty:bool) -> bool = false,
+        editor_history::continues(kind,prior,end,start,length,empty);
+    fn loom_history_group(id:u64,begin:bool) -> HistoryState = HistoryState::default(), editor_history::update(id, |s| s.group(begin));
+    fn loom_history_add(id:u64,owner:u64,action:u64) -> HistoryState = HistoryState::default(), editor_history::update(id, |s| s.add(owner,action));
+    fn loom_history_remove(id:u64,owner:u64) -> HistoryState = HistoryState::default(), editor_history::update(id, |s| s.remove(owner));
+    fn loom_history_start(id:u64,undo:bool) -> HistoryState = HistoryState::default(), editor_history::update(id, |s| s.start(undo));
+    fn loom_history_next(id:u64) -> HistoryState = HistoryState::default(), editor_history::update(id, editor_history::Stack::next);
+    fn loom_history_discarded(id:u64) -> u64 = 0, editor_history::update(id, |_| 0).discarded;
+}
+
 control_calls! {
     fn loom_selection_context(permission:i8,key:i8,hosted:bool,selected:bool) -> find_text::SelectionContext = find_text::SelectionContext::default(), find_text::selection_context(permission,key,hosted,selected);
     fn loom_selection_set(element:bool,permitted:bool,start:isize,length:isize,limit:isize) -> u8 = 0, find_text::set_selection(element,permitted,start,length,limit);

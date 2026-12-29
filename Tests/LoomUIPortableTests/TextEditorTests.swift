@@ -51,6 +51,23 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.string, "aaaaa")
     }
 
+    func testRemovingAnEditorReleasesOnlyItsUndoActions() {
+        let stack = TextEditorUndoStack(), editor = GridEditor()
+        var owner: NSObject? = NSObject()
+        weak var held = owner
+        var performed = false
+        stack.beginUndoGrouping()
+        stack.register(for: editor) { [owner] _ in XCTFail(String(describing: owner)) }
+        stack.register { performed = true }
+        stack.endUndoGrouping()
+        owner = nil
+        XCTAssertNotNil(held)
+        stack.removeActions(of: editor)
+        XCTAssertNil(held)
+        stack.undo()
+        XCTAssertTrue(performed)
+    }
+
     func testHistoryCanBeLockedAndReportsAppliedSteps() {
         let editor = GridEditor()
         editor.type("one")

@@ -1,9 +1,10 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGeometry
 
 public class LoomTextEditor: NSObject {
-    enum EditKind { case typing, deleting, other }
+    enum EditKind: UInt8 { case typing = 1, deleting, other }
 
     enum Granularity { case character, word, paragraph }
 
@@ -75,6 +76,7 @@ public class LoomTextEditor: NSObject {
     public internal(set) var markedRange = NSRange(location: NSNotFound, length: 0)
 
     let lines: TextEditorLayout
+    let historyOwner = loom_history_owner()
     let history: TextEditorHistory
     var anchor = 0
     var head = 0
@@ -384,13 +386,7 @@ public class LoomTextEditor: NSObject {
     func edit(_ kind: EditKind, replacing range: NSRange, with text: NSAttributedString, checks: Bool) -> Bool {
         guard isEditable else { return false }
         if checks, let shouldChangeText, !shouldChangeText(range, text) { return false }
-        let continues: Bool
-        switch kind {
-        case .typing: continues = openGroup == .typing && range.length == 0 && lastEditLocation == range.location
-        case .deleting: continues = openGroup == .deleting && text.length == 0 && (lastEditLocation == range.location || lastEditLocation == NSMaxRange(range))
-        case .other: continues = false
-        }
-        if !continues, !groupsEdits {
+        if !groupsEdits, !loom_history_continues(kind.rawValue, openGroup?.rawValue ?? 0, lastEditLocation ?? -1, range.location, range.length, text.length == 0) {
             closeUndoGroup()
             history.beginUndoGrouping()
             openGroup = kind
