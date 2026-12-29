@@ -5,12 +5,18 @@ import LoomCoreAnimationCA
 extension LoomTabGroup {
     static let restingBlurRadius: CGFloat = 16
     private static var installed = false
+    private static var displayMonitor: LoomEventMonitor?
+    private static let views = NSHashTable<LoomView>.weakObjects()
 
     public static func install() {
         guard !installed else { return }
         installed = true
+        displayMonitor = LoomView.input.onAccessibilityChange {
+            for view in views.allObjects where view.holdsTab { view.cancelPressForReorder() }
+        }
         LoomPlugins.register { view, document in
-            document.meta["tabGroup"] == nil || view.rustOnly ? nil : LoomTabGroupPlugin(view: view, document: document)
+            if document.meta["tabGroup"] != nil { views.add(view) }
+            return document.meta["tabGroup"] == nil || view.rustOnly ? nil : LoomTabGroupPlugin(view: view, document: document)
         }
     }
 }
@@ -349,6 +355,11 @@ final class LoomTabGroupPlugin: LoomTabGroupSession, LoomViewPlugin {
 }
 
 extension LoomView {
+    var holdsTab: Bool {
+        guard rustPress, runtime.document.meta["tabGroup"] != nil, var reply = rustPage?.observe([.string("tabState")]) else { return false }
+        return (reply.byte() ?? 0) & 1 != 0
+    }
+
     func tabGroupChildren(of group: Element, parent: LoomAccessibilityElement) -> [Any] {
         var out: [Any] = []
         var live: [ObjectIdentifier: LoomAccessibilityElement] = [:]
