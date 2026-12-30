@@ -12,11 +12,6 @@ extension Canvas {
         return canvas
     }
 
-    func reaches(_ visible: Area, _ bounds: CGRect, _ bend: Homography?) -> Bool {
-        guard let bend else { return false }
-        return Homography(t).then(bend).seen(Area(bounds), in: visible) != nil
-    }
-
     func tilted(_ visible: Area, _ bounds: CGRect, _ bend: Homography, _ body: (Canvas, Area) -> Bool) -> Bool {
         let whole = Homography(t).then(bend), box = Area(bounds), far = 1e5 + max(box.width, box.height)
         guard whole.isFinite else { return false }
@@ -72,64 +67,13 @@ extension Canvas {
         let size = exp2((log2(t.magnitude) * 2 - 0.1).rounded(.up) / 2)
         return Affine.scale(1 / size, 1 / size).then(t).finite.map { (size, $0) }
     }
-
-    func softened(_ blur: Double, _ bounds: CGRect, _ visible: Area, _ body: (Canvas, Area) -> Void) -> Bool? {
-        guard let (size, move) = steady, let back = t.inverse?.then(.scale(size, size)).finite else { return nil }
-        let sigma = Float(blur * size)
-        guard loom_still_begin(sigma, Float(Double(bounds.width) * size), Float(Double(bounds.height) * size), Float(move.a), Float(move.tx), Float(move.ty)) else { return nil }
-        var canvas = self
-        (canvas.alpha, canvas.fade) = (1, fade * alpha)
-        (canvas.t, canvas.frame) = (.scale(size, size), frame.map { move.then($0) } ?? move)
-        body(canvas, back.area(visible.rect).widened(to: 64))
-        return loom_still_end(sigma, Float(move.a), Float(move.tx), Float(move.ty), Float(alpha))
-    }
 }
 
 extension Canvas {
-    func isOnGrid(_ rect: CGRect) -> Bool {
-        let area = t.area(rect)
-        return [area.left, area.top, area.right, area.bottom].allSatisfy { abs($0 * scale - ($0 * scale).rounded()) < 0.01 }
-    }
-
     func snapped(_ point: CGPoint) -> CGPoint {
         guard t.isStraight, let back = t.inverse else { return point }
         let spot = t.apply(Double(point.x), Double(point.y)), (x, y) = back.apply((spot.x * scale).rounded() / scale, (spot.y * scale).rounded() / scale)
         return CGPoint(x: x, y: y)
-    }
-
-    var descended: Canvas {
-        guard isBetween else { return self }
-        var canvas = self
-        (canvas.isBetween, canvas.isShifted) = (false, !isOnGrid(.zero))
-        return canvas
-    }
-
-    func anchored(above e: Element) -> Canvas {
-        guard t.isEven else { return self }
-        let lead = e.leadInLayer, base = t.moved(-Double(lead.x), -Double(lead.y))
-        let place = points(pixels(Area(left: base.tx, top: base.ty, right: base.tx, bottom: base.ty)))
-        var canvas = self
-        (canvas.t.tx, canvas.t.ty) = (t.tx + place.left - base.tx, t.ty + place.top - base.ty)
-        return canvas
-    }
-
-    func snapped(_ e: Element) -> CGRect {
-        guard e.needsLayer else { return e.layerFrame }
-        let lead = e.leadInLayer, area = Area(e.layerFrame.offsetBy(dx: lead.x, dy: lead.y))
-        func snap(_ edge: Double) -> Double { (edge * scale).rounded() / scale }
-        return Area(left: snap(area.left), top: snap(area.top), right: snap(area.right), bottom: snap(area.bottom)).rect.offsetBy(dx: -lead.x, dy: -lead.y)
-    }
-}
-
-extension Element {
-    var leadInLayer: CGPoint {
-        var lead = CGPoint.zero, above = layoutParent
-        while let parent = above, !parent.needsLayer {
-            lead.x += parent.frame.minX
-            lead.y += parent.frame.minY
-            above = parent.layoutParent
-        }
-        return lead
     }
 }
 

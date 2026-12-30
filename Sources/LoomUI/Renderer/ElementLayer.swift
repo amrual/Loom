@@ -15,11 +15,6 @@ extension Element {
 
     var clickTurnFrame: CGRect { style.flipsForRightToLeft ? frame : layerFrame }
 
-    var frameInLayer: Affine {
-        let layer = layerFrame
-        return .translation(Double(frame.minX - layer.minX), Double(frame.minY - layer.minY))
-    }
-
     public func layerFrame(in frame: CGRect) -> CGRect {
         guard insetsLayer else { return frame }
         let padding = style.padding
