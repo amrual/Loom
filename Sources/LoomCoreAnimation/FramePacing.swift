@@ -10,8 +10,6 @@ public struct LoomFramePacer {
         case probe
     }
 
-    public static let lowest = 5
-
     @usableFromInline var state = loom_pacer_new()
 
     public init() {}
