@@ -843,10 +843,10 @@ pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x:
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
-pub fn loom_host_page_public_picture(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32) -> bool {
+pub fn loom_host_page_element_picture(handle: u64, element: u64, width: f32, height: f32, scale: f32, x: f32, y: f32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: false };
     let placement = stage::runtime_render::Placing { x, y, zoom: 1., opacity: 1., is_flat: true, background: 0 };
-    RUST_PAGE.with_borrow(|pages| pages.public_picture(handle, surface, placement).unwrap_or(false))
+    RUST_PAGE.with_borrow(|pages| pages.public_picture(handle, element, surface, placement).unwrap_or(false))
 }
 
 #[ffi_export]

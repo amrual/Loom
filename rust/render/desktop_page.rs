@@ -1378,9 +1378,9 @@ impl DesktopPages {
         shown
     }
 
-    pub(crate) fn public_picture(&self, handle: u64, surface: Surface, placing: Placing) -> Result<bool, Error> {
+    pub(crate) fn public_picture(&self, handle: u64, element: u64, surface: Surface, placing: Placing) -> Result<bool, Error> {
         surface.validate()?;
-        if !super::stage(|stage| stage.layers.is_in_panel()) { return Err(Error::Resource); }
+        if !super::stage(|stage| stage.layers.takes_picture(element != 0)) { return Err(Error::Resource); }
         let (source, root, top) = self.pages.iter().find_map(|(id, _, page)| {
             if *id == handle { return Some((page, &page.root, true)); }
             page.children[..page.used].iter().enumerate().find_map(|(i, (_, id, native))| {
@@ -1397,8 +1397,9 @@ impl DesktopPages {
         let leaving = confirmed(handle, root).ok_or(Error::Resource)?;
         let mut picture = DesktopPage::default();
         picture.root.redacting = true;
+        picture.root.presentation = (element != 0).then_some(Presentation { root: element, origin: [0.; 2] });
         picture.root.scenes.frames.models.clone_from(&root.scenes.frames.models);
-        if leaving && top && !source.protected_history
+        if element == 0 && leaving && top && !source.protected_history
             && source.children.is_empty() && !source.presenter.reads_below && source.presenter.hides == 0
             && source.last.is_some_and(|(size, _)| size.width == surface.width && size.height == surface.height && size.scale == surface.scale)
             && let Some(scene) = &source.presenter.scene
@@ -1651,6 +1652,14 @@ impl DesktopPage {
             loom_bridge::page_shown(page, crate::desktop::window::staged_at());
         }
         loom_bridge::with_painted_page(handle, |snapshot| {
+            let display;
+            let snapshot = match self.root.presentation {
+                Some(part) => {
+                    display = part.display(&snapshot).ok_or(Error::Resource)?;
+                    Snapshot { display: &display, ..snapshot }
+                }
+                None => snapshot,
+            };
             let stamp = (surface, Revision::from(&snapshot));
             let hides = self.presenter.hides;
             if hides >> planes::BELOW & 1 == 0 && self.root.asks_at(stamp.1) {
@@ -1848,7 +1857,7 @@ impl DesktopPage {
         if !placing.is_valid() {
             return Err(Error::Geometry);
         }
-        if !super::stage(|stage| stage.is_painting || self.root.redacting && stage.layers.is_in_panel()) {
+        if !super::stage(|stage| stage.is_painting || self.root.redacting && stage.layers.takes_picture(self.root.presentation.is_some())) {
             return self.draw(handle, surface).map(|()| true);
         }
         let is_whole = placing.zoom == 1. && clips.is_empty();
@@ -1935,7 +1944,7 @@ impl DesktopPage {
         let background = super::faded(background, opacity);
         let by = gpui::point(gpui::px(x), gpui::px(y));
         let (zooms, is_seen, wait) = super::stage(|stage| {
-            if !(stage.is_painting || self.root.redacting && stage.layers.is_in_panel()) || stage.blend.is_some() {
+            if !(stage.is_painting || self.root.redacting && stage.layers.takes_picture(self.root.presentation.is_some())) || stage.blend.is_some() {
                 return Err(Error::Effect);
             }
             let outer = *stage.clips.last().ok_or(Error::Geometry)?;

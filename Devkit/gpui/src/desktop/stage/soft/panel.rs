@@ -491,6 +491,90 @@ mod tests {
         assert_eq!([drawn[5], drawn[15]], [[255, 0, 0, 255], [0, 0, 128, 128]]);
         reset();
     }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn the_picture_of_one_element_of_a_page_comes_alone_on_clear_and_the_page_comes_whole() {
+        const PAGE: &str = r##"ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { Rect().fill("#0000ff").frame(width: 2, height: 2) }.frame(width: 4, height: 2).id("art") }.frame(width: 10, height: 6).background("#ff0000").offset(x: 3, y: 2) }.frame(width: 80, height: 80)"##;
+        const CLEAR: [u8; 4] = [0; 4];
+        const BLUE: [u8; 4] = [0, 0, 255, 255];
+        const RED: [u8; 4] = [255, 0, 0, 255];
+        thread_local! {
+            static SHOWN: Cell<u64> = const { Cell::new(0) };
+            static TAKEN: RefCell<Vec<Vec<[u8; 4]>>> = const { RefCell::new(Vec::new()) };
+        }
+        use crate::desktop::window::{loom_host_capture, loom_host_page_begin, loom_host_page_element_picture, loom_host_page_place, tests::open_page};
+        use crate::desktop::stage::soft::{loom_snapshot_begin, loom_snapshot_end};
+        use std::cell::{Cell, RefCell};
+        fn taken(size: [f32; 2], draw: impl FnOnce() -> bool) -> Vec<[u8; 4]> {
+            loom_panel_begin(size[0], size[1]);
+            assert!(draw());
+            let panel = loom_panel_end(4184, 1.);
+            let mut bytes = vec![0; (panel.width * panel.height * 4) as usize];
+            assert!(loom_panel_read(4184, bytes.as_mut_slice().into()));
+            loom_panel_close(4184);
+            bytes.as_chunks::<4>().0.to_vec()
+        }
+        extern "C" fn placed(_: f32, _: f32, scale: f32, _: f64) {
+            let page = SHOWN.get();
+            let tick = [b"LPI0".as_slice(), &11_f64.to_le_bytes()].concat();
+            assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
+            loom_host_page_begin();
+            assert!(loom_host_page_place(page, 80., 80., scale, 0., 0., 1., 1., false, 0));
+            let art = loom_bridge::with_page_snapshot(page, |s| s.layout.identity(s.layout.texture_source(u32::MAX, "art").unwrap()).0).unwrap();
+            assert!(!loom_host_page_element_picture(page, art, 4., 2., scale, 0., 0.));
+            let alone = taken([4., 2.], || loom_host_page_element_picture(page, art, 4., 2., scale, 0., 0.));
+            let moved = taken([6., 4.], || loom_host_page_element_picture(page, art, 4., 2., scale, 1., 1.));
+            let whole = taken([80., 80.], || loom_host_page_element_picture(page, 0, 80., 80., scale, 0., 0.));
+            let image = crate::desktop::media::loom_image_create();
+            loom_snapshot_begin();
+            assert!(loom_host_page_element_picture(page, art, 4., 2., scale, 0., 0.));
+            assert!(!loom_host_page_element_picture(page, art ^ 1 << 40, 4., 2., scale, 0., 0.));
+            assert!(!loom_host_page_element_picture(page, 0, 80., 80., scale, 0., 0.));
+            assert!(loom_snapshot_end(image, 0., 0., 4., 2.));
+            assert_eq!([crate::desktop::media::loom_image_width(image), crate::desktop::media::loom_image_height(image)], [4, 2]);
+            let mut bgra = vec![0; 32];
+            assert!(crate::desktop::media::loom_image_read(image, bgra.as_mut_slice().into()));
+            crate::desktop::media::loom_image_close(image);
+            let snapshot = bgra.as_chunks::<4>().0.iter().map(|&[b, g, r, a]| [r, g, b, a]).collect();
+            TAKEN.set(vec![alone, moved, whole, snapshot]);
+        }
+        extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
+        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+        extern "C" fn key(_: u32, _: u32, _: u32) {}
+        extern "C" fn stop(_: u32) -> bool { false }
+        let _guard = exclusive();
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let document = loom_compiler::compile(PAGE, &options).unwrap().document.encoded().unwrap();
+        let page = open_page(&document.iter().map(|byte| format!("{byte:02x}")).collect::<String>(), 1., false, false);
+        SHOWN.set(page);
+        let file = std::env::temp_dir().join(format!("loom-element-picture-{}.png", std::process::id()));
+        let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+        assert!(loom_host_capture(path.as_c_str().into(), 80., 80., 1., placed, mouse, scroll, key, stop));
+        assert!(loom_bridge::loom_bridge_free(page));
+        let window = image::open(&file).unwrap().to_rgba8();
+        crate::desktop::glass::reset();
+        std::fs::remove_file(file).unwrap();
+        let [alone, moved, whole, snapshot] = TAKEN.take().try_into().unwrap();
+        let art = vec![BLUE, BLUE, CLEAR, CLEAR, BLUE, BLUE, CLEAR, CLEAR];
+        assert_eq!(alone, art);
+        assert_eq!(snapshot, art);
+        let mut shifted = vec![CLEAR; 24];
+        for at in [7, 8, 13, 14] { shifted[at] = BLUE; }
+        assert_eq!(moved, shifted);
+        for (x, y, pixel) in window.enumerate_pixels() {
+            let shown = match (x, y) {
+                (3..5, 2..4) => BLUE,
+                (3..13, 2..8) => RED,
+                _ => CLEAR,
+            };
+            assert_eq!(whole[(y * 80 + x) as usize], shown, "{x} {y}");
+            if shown != CLEAR { assert_eq!(pixel.0, shown, "{x} {y}"); }
+        }
+    }
 }
 
 use loom_render::{
