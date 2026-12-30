@@ -26,7 +26,3 @@ final class SwitchSlide {
         isMoving = growth.running || pull.running
     }
 }
-
-extension Ink {
-    var switchTrack: Ink { LoomToggleDrag.clampsLightTrack(red: r, green: g, blue: b) ? Ink(rgb: LoomToggleDrag.trackFallbackRGB, a) : self }
-}

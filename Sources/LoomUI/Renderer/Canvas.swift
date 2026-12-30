@@ -83,19 +83,12 @@ public struct Canvas {
     private(set) var isInlineImage = false
     private(set) var inlineRGBA: UInt32 = 0
 
-    var inlineInk: Ink? { isInlineImage ? Ink(rgba: inlineRGBA) : nil }
-
     func forInlineImage(_ mark: Mark) -> Canvas {
         var canvas = self
         canvas.isInlineImage = true
         canvas.inlineRGBA = mark.imageRGBA
         canvas.alpha *= mark.shown
         return canvas
-    }
-
-    func scrolled(_ offset: CGPoint, slid: CGPoint) -> Affine {
-        func snapped(_ length: Double, _ scale: Double) -> Double { scale > 0 && t.isStraight ? (length * scale).rounded() / scale : length }
-        return t.moved(-snapped(offset.x.native, t.a * scale) - slid.x.native, -snapped(offset.y.native, t.d * scale) - slid.y.native)
     }
 
     func moved(_ place: Affine) -> Canvas {
@@ -155,14 +148,6 @@ public struct Canvas {
     }
 
     private static let arc = 0.5522847498
-
-    func surround(_ rect: CGRect, _ radii: Radii, _ ink: Ink) {
-        guard rect.width > 0, rect.height > 0, alpha > 0, ink.a > 0 else { return }
-        loom_path_begin()
-        contour(rect, Radii())
-        contour(rect, radii)
-        loom_path_fill(ink.faded(alpha).packed, true)
-    }
 
     func outline(_ r: CGRect, _ radii: Radii) {
         loom_path_begin()
@@ -518,13 +503,6 @@ public struct Canvas {
             }
         }
         loom_clip_pop()
-    }
-
-    func rim(_ rect: CGRect, _ radii: Radii, _ g: Gradient, width: Double) {
-        guard Double(rect.width) > width, Double(rect.height) > width, alpha > 0 else { return }
-        outline(rect.insetBy(dx: CGFloat(width / 2), dy: CGFloat(width / 2)), radii.map { max(0, $0 - width / 2) })
-        gradient(g)
-        loom_path_stroke(0, Float(width * t.magnitude), 0, 0)
     }
 
     func shadow(_ rect: CGRect, radius: Double, dx: Double, dy: Double, blur: Double, _ ink: Ink) {
