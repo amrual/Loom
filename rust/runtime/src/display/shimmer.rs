@@ -362,14 +362,18 @@ fn shimmer_tracks_one_band_across_two_blocks() {
         radii: [0.; 4],
         smooth: false,
     };
-    let stops = |shimmer: Shimmer, time| {
+    let draw = |shimmer: Shimmer, time| {
         let mut scene = Scene::default();
         shimmer.draw(&theme, shell, Some(time), true, &mut scene.pen(0, 0));
-        scene.stops
+        scene
     };
-    assert!(stops(sweep, 1.).is_empty());
-    let left = stops(sweep, 1.75);
-    let right = stops(Shimmer { origin: [180., 20.], ..sweep }, 1.75);
+    assert!(draw(sweep, 1.).stops.is_empty());
+    let left = draw(sweep, 1.75).stops;
+    let shifted = draw(Shimmer { origin: [180., 20.], ..sweep }, 1.75);
+    assert!(shifted.commands.iter().any(|command| matches!(command.step,
+        Step::Group { effect: Effect::Clip(clip), .. } if clip.frame.height == 80.
+    )));
+    let right = shifted.stops;
     assert_eq!(left.len(), 3);
     assert_eq!(right.len(), 3);
     assert!(((left[2].0 - left[0].0) * 300. - 50.).abs() < 1e-9);
