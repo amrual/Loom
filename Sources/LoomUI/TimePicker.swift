@@ -37,11 +37,6 @@ extension LoomView {
         return true
     }
 
-    func keyFieldEdited(_ field: LoomLayer, _ e: Element, _ value: Value) {
-        if !editedKeyFields.contains(where: { $0 === field }) { editedKeyFields.append(field) }
-        nativeChanged(e, value)
-    }
-
     func resyncEditedKeyFields() {
         let edited = editedKeyFields
         editedKeyFields.removeAll()
