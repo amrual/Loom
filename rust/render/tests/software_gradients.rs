@@ -260,6 +260,29 @@ fn the_shimmer_band_keeps_its_color_as_it_leaves_the_box() {
 }
 
 #[test]
+fn shimmer_moves_across_a_shared_area_and_covers_rounded_corners() {
+    let screen = surface(100., 40., 1.);
+    let shot = |colors: &str, options: &str, corners: &str, time: f64| {
+        let source = format!(
+            r##"Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000"{colors}], band: 40{options}).frame(width: 100, height: 40){corners}"##
+        );
+        page(&source, screen, time)
+    };
+    let bare = shot("", "", "", 1.);
+    let middle = shot("", "", "", 1.5);
+    assert_ne!(bare.bgra(), middle.bgra());
+    assert_eq!(middle.bgra(), shot("", "", "", 3.).bgra());
+    assert_eq!(bare.bgra(), shot("", ", static: true", "", 2.).bgra());
+    assert_ne!(middle.bgra(), shot(r##", "#0000ff""##, "", "", 1.5).bgra());
+    assert_ne!(middle.bgra(), shot("", ", vertical: true", "", 1.5).bgra());
+    assert_ne!(middle.bgra(), shot("", ", within: [100, 20]", "", 1.5).bgra());
+    let rounded = ".cornerRadius(12)";
+    assert_ne!(middle.bgra(), shot("", "", rounded, 1.5).bgra());
+    assert_ne!(middle.bgra(), shot("", r##", outside: "#ffffff""##, rounded, 1.5).bgra());
+    assert_eq!(middle.bgra(), shot("", r#", outside: "clear""#, rounded, 1.5).bgra());
+}
+
+#[test]
 fn gradients_and_solid_boxes_cover_the_same_corners() {
     for scale in [1., 2.] {
         for (radii, smooth) in [

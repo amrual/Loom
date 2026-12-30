@@ -1,6 +1,6 @@
 use crate::border::{guard, lend};
 use crate::vectors::LoomVectorPoint as Point;
-use loom_runtime::display::{SceneShader, Shape};
+use loom_runtime::display::Shape;
 
 #[repr(C)]
 struct Gradient {
@@ -42,8 +42,4 @@ control_calls! {
     fn loom_gradient_turn(angle:f64) -> f64 = 0., Shape::turn(angle);
     fn loom_gradient_stretch(x:f64,y:f64,u:f64,v:f64,w:f64,h:f64) -> Point = point([u, v]),
         point(Shape::stretched([x, y], [u, v], [w, h]));
-    fn loom_shade_shimmer(duration:f64,fixed:bool,travel:f64,time:f64) -> Point = point([0.; 2]), {
-        let (x, y) = SceneShader::shimmer(duration, fixed, travel, time);
-        Point { x, y }
-    };
 }

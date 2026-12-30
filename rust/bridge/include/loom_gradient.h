@@ -7,5 +7,4 @@ LoomGradientShape loom_gradient_shape(const char *_Nonnull kind, size_t length, 
                                       LoomVectorPoint center, double angle, bool turned, double turn);
 double loom_gradient_turn(double angle);
 LoomVectorPoint loom_gradient_stretch(double x, double y, double u, double v, double width, double height);
-LoomVectorPoint loom_shade_shimmer(double duration, bool fixed, double travel, double time);
 #endif
