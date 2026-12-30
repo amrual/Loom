@@ -38,6 +38,11 @@ fn the_blob_below_the_window_needs_no_frames() {
 }
 
 #[test]
+fn the_blob_partly_inside_the_window_still_needs_frames() {
+    check(&format!("ScrollView {{ Rect().frame(width: 100, height: 50); {BLOB} }}.frame(width: 100, height: 100)"), &[0., 1.], true);
+}
+
+#[test]
 fn a_hidden_blob_needs_no_frames() {
     check(&format!("{BLOB}.hidden(true)"), &[0., 1.], false);
 }
