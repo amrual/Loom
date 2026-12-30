@@ -178,6 +178,8 @@ public enum LoomAlphaFilter {
     public static func clamp() -> NSObject? { CIFilter(name: "CIColorClamp") }
 }
 
+public typealias LoomLayerPlaybackTarget = LoomKeyframePlaybackTarget<CALayer>
+
 public extension CALayer {
     var shownCornerRadius: CGFloat { (presentation() ?? self).cornerRadius }
 
