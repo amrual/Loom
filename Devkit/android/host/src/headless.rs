@@ -7,15 +7,6 @@ pub fn loom_cursor_visible(_visible: bool) {}
 pub fn loom_host_on_tick(_tick: extern "C" fn() -> f64) {}
 
 #[ffi_export]
-pub fn loom_host_on_stage(_enter: extern "C" fn(u32)) {}
-
-#[ffi_export]
-pub fn loom_host_stage(_stage: u32) {}
-
-#[ffi_export]
-pub fn loom_host_stage_end() {}
-
-#[ffi_export]
 pub fn loom_host_cut(_x: u32, _y: u32, _width: u32, _height: u32) {}
 
 #[ffi_export]
@@ -45,9 +36,6 @@ pub fn loom_host_send_key(_text: char_p::Ref<'_>, _typed: bool, _held: bool) -> 
 pub fn loom_host_send_key_up(_text: char_p::Ref<'_>) -> bool {
     false
 }
-
-#[ffi_export]
-pub fn loom_host_graphics(_report: extern "C" fn(char_p::Raw, char_p::Raw, char_p::Raw, char_p::Raw, bool)) {}
 
 #[ffi_export]
 pub fn loom_host_capture(

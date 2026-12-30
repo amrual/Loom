@@ -151,7 +151,7 @@ final class GlyphAtlasTests: XCTestCase {
         let small = try spec("0123456789"), large = try spec("ABCDEFGHIJ")
         func pixels(_ spec: LoomGlyphAtlasSpec) throws -> Int {
             let atlas = try XCTUnwrap(GlyphAtlases().atlas(spec, face: palette.face(spec.font), scale: 2, shaper: shaper, turn: 1))
-            return atlas.texture.width * atlas.texture.height
+            return atlas.pixels
         }
         let room = try max(pixels(small), pixels(large))
         let atlases = GlyphAtlases(mostPixels: room)

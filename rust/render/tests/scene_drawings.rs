@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use loom_compiler::{Options, libraries::Libraries};
-use loom_render::scene_pictures::{PanelTexture, ScenePictures};
+use loom_render::scene_pictures::{FillPicture, PanelTexture, ScenePictures, ShownTexture};
 use loom_runtime::{
     access::AccessHost,
     layout::{
@@ -1001,4 +1001,140 @@ fn a_ground_takes_letters_as_its_material() {
             .iter()
             .all(|pixel| pixel[0] > 120)
     );
+}
+
+fn textured(nodes: &str, paused: bool) -> Stage {
+    Stage::new(&format!(
+        r#"state shown = false
+shader channels """
+LOOM_MATERIAL(channels) {{ return half4(inputs.sample0(float2(0.5)).rgb, 1); }}
+"""
+Scene3D({VIEW}, shadows: false, paused: {paused}) {{ {nodes} }}.frame(width: 100, height: 100)"#
+    ))
+}
+
+fn pictured(stage: &mut Stage, picture: Option<&FillPicture>) -> (bool, usize) {
+    let mut asked = 0;
+    let changed = stage
+        .scenes
+        .prepare_with_sprites(
+            &stage.page.snapshot().unwrap(),
+            1.,
+            stage.scenes.pipelines.is_none(),
+            |_, _| Ok(None),
+            |_| None,
+            |_| {
+                asked += 1;
+                Ok(Some(ShownTexture {
+                    picture: picture.cloned(),
+                    is_awaited: picture.is_none(),
+                    ..ShownTexture::default()
+                }))
+            },
+        )
+        .unwrap();
+    (changed, asked)
+}
+
+#[test]
+fn a_moving_scene_draws_alone_only_without_pictures_in_its_materials() {
+    let red = FillPicture::new(1, 1, &RED, false).unwrap();
+    let noise = r#"["noise": 7, "width": 4, "height": 2]"#;
+    let asset = r#"["asset": "a"]"#;
+    for (texture, hidden, is_alone) in [
+        (noise, noise, true),
+        (r#"["values": [1], "width": 1, "height": 1]"#, noise, true),
+        (noise, asset, true),
+        (asset, noise, false),
+        (r#"["element": "a"]"#, noise, false),
+    ] {
+        let mesh = |options: &str, texture: &str| {
+            format!(r#"Mesh(.box){options}.material(.shader("channels", textures: [{texture}]))"#)
+        };
+        let nodes = mesh(".spin([0, 90, 0])", texture) + "\n" + &mesh(".visible(false)", hidden);
+        let mut stage = textured(&nodes, false);
+        let (_, requests) = pictured(&mut stage, Some(&red));
+        assert_eq!(requests, usize::from(!is_alone));
+        let snapshot = stage.page.snapshot().unwrap();
+        let alone = stage.scenes.independent(&snapshot, 0);
+        assert_eq!(alone.is_some(), is_alone, "{texture} {hidden}");
+    }
+}
+
+#[test]
+fn a_hidden_mesh_asks_for_no_picture_and_keeps_none() {
+    let red = FillPicture::new(1, 1, &RED, false).unwrap();
+    let mesh = |kind: &str, options: &str| {
+        format!(r#"Mesh(.box){options}.material(.shader("channels", textures: [["{kind}": "a"]]))"#)
+    };
+    for nodes in [
+        mesh("asset", ".visible(shown)"),
+        mesh("element", ".visible(shown)"),
+        format!("Group {{ {} }}.visible(shown)", mesh("asset", "")),
+    ] {
+        for listed in [false, true] {
+            let mut stage = textured(&nodes, true);
+            if listed {
+                stage.scenes.pipelines = Some(std::sync::Arc::new(|_| true));
+            }
+            for (is_shown, answer, seen) in [
+                (false, None, BLUE),
+                (true, Some(&red), RED),
+                (false, Some(&red), BLUE),
+                (true, None, BLACK),
+                (false, None, BLUE),
+            ] {
+                let event = Event::Set(SlotId(0), Input::Bool(is_shown));
+                stage
+                    .page
+                    .step(&[event], &[], stage.surface, &mut Host)
+                    .unwrap();
+                for turn in 0..2 {
+                    let (is_new, asked) = pictured(&mut stage, answer);
+                    let waits = is_shown && answer.is_none();
+                    assert_eq!(asked, usize::from(is_shown && (turn == 0 || waits)));
+                    assert_eq!(stage.scenes.awaits(), waits);
+                    assert_eq!(is_new, turn == 0 || waits);
+                    if listed {
+                        assert_eq!(stage.scenes.lists().len(), 1);
+                    } else {
+                        assert_eq!(stage.at(50, 50), seen, "{nodes} {is_shown} {turn}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sample_without_a_level_reads_the_full_picture() {
+    let side = 64;
+    let pixels: Vec<_> = (0..side * side)
+        .map(|i| {
+            if (i % side / 2 + i / side / 2) % 2 == 0 {
+                RED
+            } else {
+                GREEN
+            }
+        })
+        .collect();
+    let checks = FillPicture::new(side, side, pixels.as_flattened(), true).unwrap();
+    let [free, full, reduced] = ["", ", 0", ", 4"].map(|level| {
+        let page = format!(
+            r#"shader placed """
+LOOM_MATERIAL(placed) {{ return half4(inputs.sample0(surface.local.xy + 0.5{level}).rgb, 1); }}
+"""
+Scene3D({VIEW}, shadows: false, paused: true) {{ Mesh(.box).scale([3.2, 3.2, 1]).rotation([0, 40, 0]).material(.shader("placed", textures: [["asset": "a", "filter": "trilinear"]])) }}.frame(width: 100, height: 100)"#
+        );
+        let mut stage = Stage::new(&page);
+        assert_eq!(pictured(&mut stage, Some(&checks)), (true, 1));
+        stage.pixels()
+    });
+    assert!(full != reduced);
+    let other = free
+        .chunks(4)
+        .zip(full.chunks(4))
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(other, 0);
 }

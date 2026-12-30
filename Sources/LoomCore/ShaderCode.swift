@@ -36,7 +36,6 @@ public struct LoomShaderInfo: Equatable {
 
 public enum LoomShaderCode {
     public static let curated: Set<String> = ["identity", "grayscale", "tint", "shimmer", "wave", "pixellate", "mosaic", "ripple", "aurora", "meshGradient", "blob", "glow", "noise", "gradient", "atlas", "quad", "scatter"]
-    public static let instanced: Set<String> = ["atlas", "quad"]
     public static let scattered: Set<String> = ["scatter"]
     public static let maxUntrustedArgument: Float = 64
     public static let maxInstances = 512

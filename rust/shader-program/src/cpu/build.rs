@@ -2,6 +2,7 @@ use super::*;
 use std::collections::HashMap;
 
 const TOO_BIG: &str = "shader program does not fit the CPU evaluator";
+const MATERIAL_SAMPLE: f64 = 200.;
 
 pub(super) fn compile<const N: usize>(p: &Program, prices: &[u64]) -> Result<Machine<N>> {
     let reserved = 32 + Input::ALL.iter().filter(|i| i.available(p.kind)).map(|i| i.ty().components()).sum::<usize>();
@@ -724,6 +725,9 @@ impl Builder<'_> {
                 let at = self.expr(uv, d)?;
                 let lod = lod.as_deref().map(|e| self.expr(e, d)).transpose()?;
                 let dst = self.alloc(4)?;
+                if self.p.kind == Kind::Material {
+                    self.cost += MATERIAL_SAMPLE;
+                }
                 self.code.push(Op::Sample(*tex, dst, at, lod));
                 Ok(dst)
             }

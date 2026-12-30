@@ -104,39 +104,6 @@ final class ViewResizeTests: XCTestCase {
         XCTAssertEqual(LoomLiveResize.margin(createMargin: 32_768), 32_818)
     }
 
-    func testRowsWaitOnlyWhileNoVerticalScrollViewAroundAListMoves() throws {
-        let rows = "for i in range(3) key i { Rect().frame(width: 20, height: 20) }"
-        let runtime = try page("""
-        VStack {
-            ScrollView { List { \(rows) } }.id("chats")
-            ScrollView {
-                VStack {
-                    ScrollView(.horizontal) { HList { \(rows) } }.id("strip")
-                    List { \(rows) }
-                }
-            }.id("page")
-            List { \(rows) }
-        }
-        """).runtime
-        XCTAssertEqual(runtime.lazyForEaches.count, 4)
-        var asked: [String] = []
-        func mayWait(moving: String) -> Bool {
-            asked = []
-            return LoomLiveResize.rowsMayWait(in: runtime.lazyForEaches) { scroll in
-                asked.append(scroll.style.id)
-                return scroll.style.id == moving
-            }
-        }
-        XCTAssertTrue(mayWait(moving: "nothing"))
-        XCTAssertEqual(asked, ["chats", "page", "page"])
-        XCTAssertTrue(mayWait(moving: "strip"))
-        XCTAssertFalse(mayWait(moving: "page"))
-        XCTAssertEqual(asked, ["chats", "page"])
-        XCTAssertFalse(mayWait(moving: "chats"))
-        XCTAssertEqual(asked, ["chats"])
-        XCTAssertTrue(LoomLiveResize.rowsMayWait(in: []) { _ in true })
-    }
-
     func testANewSizeForcesTheUpdateUnlessADrawnViewKeepsItsLayout() {
         for (keepsLayout, committed, forces) in [(false, true, true), (false, false, true), (true, false, true), (true, true, false)] {
             XCTAssertEqual(LoomSizeChange(keepsLayout: keepsLayout, committed: committed, passes: 0).forcesUpdate, forces, "\(keepsLayout) \(committed)")

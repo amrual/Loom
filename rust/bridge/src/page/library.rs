@@ -1,4 +1,5 @@
 use super::{
+    formats::Standing,
     frame::Writer,
     host::{Asker, BUILTIN, FUNCTION},
     input::{integer, list, packet, text},
@@ -63,6 +64,7 @@ pub(super) struct Library {
     asker: Option<Asker>,
     lookup: bool,
     row: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    facts: loom_runtime::environment::SystemFacts,
 }
 
 pub(super) fn input(w: &mut Writer, v: Input<'_>) -> Option<()> {
@@ -168,6 +170,10 @@ impl Library {
             lookup,
             ..Default::default()
         }
+    }
+
+    pub(super) fn forget_system(&self) {
+        self.facts.forget();
     }
 
     fn ask(
@@ -363,7 +369,9 @@ impl LibraryHost for Library {
 
     fn standard(&self, name: &str, args: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()> {
         match self.asker {
-            Some(asker) if self.lookup => loom_runtime::environment::system_library(&asker, name, args, call),
+            Some(asker) if self.lookup => {
+                loom_runtime::environment::system_library(&Standing(asker, &self.facts), name, args, call)
+            }
             _ => Ok(()),
         }
     }
@@ -402,8 +410,9 @@ impl FactHost for Library {
     fn formats(&self, values: Values<'_>, queries: &[Query<'_>]) -> Result<Option<FormatBatch>> {
         if self.lookup && let Some(asker) = self.asker {
             let mut batch = FormatBatch::default();
+            let host = Standing(asker, &self.facts);
             for query in queries {
-                loom_runtime::environment::system_fields(&asker, values, query, &mut batch)?;
+                loom_runtime::environment::system_fields(&host, values, query, &mut batch)?;
             }
             return Ok(Some(batch));
         }

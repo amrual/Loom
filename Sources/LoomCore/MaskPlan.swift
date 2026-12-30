@@ -15,24 +15,3 @@ public struct LoomPathOutlineSpec: Equatable {
         join = LoomStrokeJoin(named: record["join"]?.asString ?? "")
     }
 }
-
-public extension Value {
-    var asPictureScale: CGFloat? {
-        switch self {
-        case .int, .double: return asFiniteDouble.flatMap { $0 > 0 ? CGFloat($0) : nil }
-        default: return nil
-        }
-    }
-}
-
-public struct LoomShapeMaskGeometry: Equatable {
-    public let frame: CGRect
-    public let radius: CGFloat
-
-    public init(circle: Bool, bounds: CGRect) {
-        frame = circle ? bounds.insetBy(dx: max(0, (bounds.width - bounds.height) / 2), dy: max(0, (bounds.height - bounds.width) / 2)) : bounds
-        radius = min(frame.width, frame.height) / 2
-    }
-
-    public init(circle: Bool, in size: CGSize) { self.init(circle: circle, bounds: CGRect(origin: .zero, size: size)) }
-}

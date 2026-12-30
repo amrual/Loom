@@ -431,8 +431,7 @@ public final class Element {
     static let textPaint: UInt8 = 8
     public var touched: Bool { get { bit(Element.touchedBit) } set { setBit(Element.touchedBit, newValue) } }
     public var rendered: Bool { get { bit(Element.renderedBit) } set { setBit(Element.renderedBit, newValue) } }
-    public var cullPlain: UInt16 { get { storedCullPlain & ~Element.flatKindsMask } set { storedCullPlain = newValue == 0 ? 0 : storedCullPlain & Element.flatKindsMask | newValue } }
-    package var flatKinds: UInt8 { get { UInt8(storedCullPlain >> 14) } set { storedCullPlain = storedCullPlain & ~Element.flatKindsMask | UInt16(newValue & 3) << 14 } }
+    public var cullPlain: UInt16 { get { storedCullPlain } set { storedCullPlain = newValue } }
     public var renderObject: AnyObject? { get { storedRenderObject } set { storedRenderObject = newValue } }
     public var textLayout: AnyObject? { get { storedTextLayout } set { storedTextLayout = newValue } }
 
@@ -624,7 +623,6 @@ public final class Element {
     private var storedTextMeasureWidth: Float = .nan
     var textMeasureWidth: Float { get { storedTextMeasureWidth } set { storedTextMeasureWidth = newValue } }
     var storedCullPlain: UInt16 = 0
-    private static let flatKindsMask: UInt16 = 0xC000
     @usableFromInline let traits: UInt16
     var needsLayout: Bool { get { bit(Element.layoutBit) } set { setBit(Element.layoutBit, newValue) } }
     var subtreeNeedsLayout: Bool { get { bit(Element.subtreeBit) } set { setBit(Element.subtreeBit, newValue) } }

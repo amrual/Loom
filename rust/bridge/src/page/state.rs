@@ -844,6 +844,10 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         _ => (input, None),
                     };
                     let input = match list(input)? {
+                        [Input::Int(10)] => {
+                            live.library.forget_system();
+                            input
+                        }
                         [Input::Int(0), slot, Input::Record(_), Input::Bool(true)] => {
                             record = Some((SlotId(integer(*slot)?), Vec::new()));
                             Input::List(&list(input)?[..3])

@@ -7191,6 +7191,8 @@ mod step_slider {
             assert_ne!(accent, gray);
             if !tint.is_empty() {
                 assert_eq!((accent, gray), (0x112233ff, 0x445566ff));
+            } else {
+                assert!(list.text.iter().all(|title| title.tint == Some(gray)));
             }
             assert_eq!(q[0].shape.frame, Frame { x: 30., y: 46., width: 113., height: 2. });
             assert_eq!(q[1].shape.frame, Frame { x: 143., y: 46., width: 226., height: 2. });

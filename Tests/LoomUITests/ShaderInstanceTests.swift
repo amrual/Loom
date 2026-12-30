@@ -110,15 +110,6 @@ final class ShaderInstanceTests: XCTestCase {
         """#, trust: .untrusted), "a placement samples no textures")
     }
 
-    func testPlacementRunsOnTheCPU() throws {
-        let document = try LoomCompiler.compile(Self.placed, trust: .untrusted)
-        let info = try XCTUnwrap(LoomShaderCode.shaders(in: document.meta).first { $0.name == "dotsPlace" })
-        let machine = try LoomShaderMachine(XCTUnwrap(LoomShaderCode.program(info)))
-        machine.set(.instanceIndex, SIMD4(1, 0, 0, 0))
-        machine.setArgument(0, SIMD4(2, 0, 0, 0))
-        XCTAssertEqual(machine.run(), SIMD4(14, 4, 4, 0))
-    }
-
     @MainActor func testPlacedInstancesAreComputedOnTheGPUFromTheirIndex() throws {
         guard LoomShaders.isAvailable, LoomShaders.shared.instancePipeline("quad") != nil else { throw XCTSkip("Metal device and LoomUI shader library required") }
         let document = try LoomCompiler.compile(Self.placed, trust: .untrusted)

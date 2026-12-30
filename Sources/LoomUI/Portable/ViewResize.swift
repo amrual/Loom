@@ -17,10 +17,6 @@ struct LoomLiveResize {
         max(250, createMargin + 50)
     }
 
-    static func rowsMayWait(in lists: [Element], isMoving: (Element) -> Bool) -> Bool {
-        !lists.contains { LoomRevealFlashGeometry.scrollAncestor($0).map(isMoving) ?? false }
-    }
-
     mutating func begin() {
         isRunning = true
         hasNewWidth = false

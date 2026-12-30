@@ -1,7 +1,7 @@
 use super::*;
 use loom_raster_3d::{MaterialPoint, MaterialShader, metal};
-use loom_runtime::display::ShaderTexture;
-use loom_shader_program::{Image, Input, Kind, Machine};
+use loom_runtime::display::{ShaderTexture, TextureSource};
+use loom_shader_program::{Detail, Image, Input, Kind, Machine};
 use shaders::pictures::{self, FillPictures, sample};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -46,6 +46,7 @@ impl<const N: usize> Machines<N> {
 pub(crate) struct Inputs {
     pub textures: [Option<ShaderTexture>; 2],
     pub pictures: Option<FillPictures>,
+    pub reads_pictures: bool,
     numbers: [Option<metal::Numbers>; 2],
 }
 
@@ -61,7 +62,18 @@ impl MaterialProgram {
         let shaders = programs.shaders(r.values, &[(name, Kind::Material)])?;
         let inputs = r.get("textures").and_then(|list| {
             let (textures, numbers) = programs.textures(r.values, list, trust);
-            textures.iter().any(Option::is_some).then(|| Box::new(Inputs { textures, pictures: None, numbers }))
+            textures.iter().any(Option::is_some).then(|| {
+                let reads_pictures = textures
+                    .iter()
+                    .flatten()
+                    .any(|texture| !matches!(texture.source, TextureSource::Numbers { .. }));
+                Box::new(Inputs {
+                    textures,
+                    pictures: None,
+                    reads_pictures,
+                    numbers,
+                })
+            })
         });
         Some(Self {
             inputs,
@@ -142,7 +154,12 @@ impl MaterialProgram {
         numbers[8..12].copy_from_slice(&[w, h, (time % 3600.) as f32, scale]);
         numbers[12..].copy_from_slice(self.args.as_flattened());
         let inputs = std::array::from_fn(|slot| {
-            let Inputs { textures, pictures: shown, numbers } = &**self.inputs.as_ref()?;
+            let Inputs {
+                textures,
+                pictures: shown,
+                numbers,
+                ..
+            } = &**self.inputs.as_ref()?;
             let picture = shown.as_ref().and_then(|pictures| pictures.shown[slot].as_ref());
             pictures::bound(textures[slot].as_ref()?, numbers[slot].as_ref(), picture)
         });
@@ -227,6 +244,10 @@ impl BoundMaterial {
                 Image::Input0 => 0,
                 Image::Input1 => 1,
                 _ => return [0.; 4],
+            };
+            let detail = match detail {
+                Detail::Step { .. } => Detail::Level(0.),
+                level => level,
             };
             let picture = inputs.pictures.as_ref().and_then(|pictures| pictures.shown[index].as_ref());
             sample(inputs.textures[index].as_ref(), picture, uv, detail)

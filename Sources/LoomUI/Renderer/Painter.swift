@@ -151,7 +151,6 @@ public final class Painter {
     var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart])] = [:]
     var dusts: [String: LayerPart] = [:]
     var artworks: [String: UInt32] = [:]
-    var stepThumbs: [ObjectIdentifier: StepThumb] = [:]
     var toggleDrag: LoomToggleDrag.Session?
     var toggleChoices: [ObjectIdentifier: LoomToggleChoice] = [:]
     let texts = FieldTexts()

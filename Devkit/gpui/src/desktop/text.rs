@@ -1,4 +1,3 @@
-use super::stages;
 use gpui::{
     App, Bounds, DecorationRun, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, RenderGlyphParams, ShapedGlyph, ShapedGlyphs, ShapedLine, ShapedRun, SharedString,
     SUBPIXEL_VARIANTS_X, TextAlign, TextRun, TextSystem, Window, WindowTextSystem, fill, font, point, px, rgba, size,
@@ -2765,7 +2764,6 @@ fn private_layout(system: &WindowTextSystem) -> WindowTextSystem {
 
 #[ffi_export]
 pub fn loom_text_private_end() -> u32 {
-    let _stage = stages::enter(stages::Stage::Shaping);
     STATE.with_borrow_mut(|s| {
         let text = std::mem::take(&mut s.text);
         let spans = std::mem::take(&mut s.spans);
@@ -2780,7 +2778,6 @@ pub fn loom_text_private_end() -> u32 {
 
 #[ffi_export]
 pub fn loom_text_end() -> u32 {
-    let _stage = stages::enter(stages::Stage::Shaping);
     STATE.with_borrow_mut(|s| {
         let Some(system) = s.system.clone() else { return 0 };
         let Some(base) = s.base.take().or_else(|| s.spans.first().map(|span| span.style.clone())) else { return 0 };
@@ -2892,7 +2889,6 @@ fn shape_paragraph(text: &str, family: &str, size: f32, weight: f32, flags: u32,
 }
 
 fn shape_layout(text: &str, family: &str, size: f32, weight: f32, flags: u32, kern: f32, private: bool) -> u32 {
-    let _stage = stages::enter(stages::Stage::Shaping);
     let Some(system) = system() else { return 0 };
     if text.is_empty() || text.len() > MAX_TEXT {
         return 0;
@@ -2922,7 +2918,6 @@ pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
 }
 
 fn measure_breaks(text: &str) -> u32 {
-    let _stage = stages::enter(stages::Stage::Shaping);
     STATE.with_borrow_mut(|s| {
         let blocks = text.as_bytes().chunks_exact(64).zip(s.broken.as_bytes().chunks_exact(64)).take_while(|(a, b)| a == b).count() * 64;
         let same = blocks + text.bytes().skip(blocks).zip(s.broken.bytes().skip(blocks)).take_while(|(a, b)| a == b).count();
@@ -2961,7 +2956,6 @@ pub fn loom_text_levels(text: char_p::Ref<'_>) -> u32 {
 }
 
 fn measure_levels(text: &str) -> u32 {
-    let _stage = stages::enter(stages::Stage::Shaping);
     let parts = ReadingOrder::of(text).map_or_else(Vec::new, |order| order.parts(text));
     STATE.with_borrow_mut(|s| {
         s.parts = parts;
@@ -4770,6 +4764,38 @@ pub mod tests {
         }
         STATE.with_borrow_mut(|s| (s.base, s.rows) = (Some(base.clone()), rows.to_vec()));
         loom_text_end()
+    }
+
+    #[test]
+    fn a_returning_row_reuses_its_text_after_the_last_display_reader_leaves() {
+        reset();
+        install(system());
+        let base = style(400., 0.);
+        let rows = [Row { range: 0..11, cut: None }];
+        let mut first = batch::Retained::default();
+        let mut second = batch::Retained::default();
+        let id = laid_out(&[("see you now", base.clone())], &base, &rows);
+        let original = Rc::downgrade(&block(id).unwrap());
+        first.replace([id].into_iter());
+        second.replace([id].into_iter());
+        batch::release(id);
+        drop(first);
+        assert!(block(id).is_some());
+        drop(second);
+        assert!(block(id).is_none());
+
+        let mut reused = 0;
+        for text in ["see you now", "see you too", "see you now"] {
+            let id = laid_out(&[(text, base.clone())], &base, &rows);
+            let current = block(id).unwrap();
+            assert_eq!(current.source.as_ref().unwrap().text, text);
+            let same = original.ptr_eq(&Rc::downgrade(&current));
+            assert_eq!(same, text == "see you now");
+            reused += usize::from(same);
+            batch::release(id);
+        }
+        assert_eq!(reused, 2);
+        reset();
     }
 
     #[test]

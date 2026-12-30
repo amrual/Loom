@@ -3,7 +3,7 @@
 use loom_compiler::{Options, libraries::Libraries, shader::compile};
 use loom_render::{
     runtime::{AccessHost, Grid, Page, PageSurface, Size},
-    scene_pictures::ScenePictures,
+    scene_pictures::{FillPicture, ScenePictures, ShownTexture},
     text::{TextAnswer, TextHost, TextItem},
 };
 use loom_runtime::model::Trust;
@@ -463,6 +463,38 @@ VStack(spacing: 0) {{\n{}\n}}",
     for images in frames(&page, Trust::App, [400., 1250.], 2., 3) {
         assert_eq!(images.len(), 5);
         assert!(images.iter().all(|(_, pixels)| pixels.contains(&255)));
+        assert!(images[1..].iter().all(|(sides, _)| sides[0] < images[0].0[0]), "moving lists share the work of a frame");
+    }
+}
+
+#[test]
+fn lists_with_a_changing_asset_are_drawn_again_in_every_frame() {
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let view = r#"MetalView("atlas", instances: [["x": 8, "y": 8, "width": 16, "height": 16]], textures: [["asset": "pair"]]).frame(width: 16, height: 16)"#;
+    let source = format!("state turn = 0\nVStack(spacing: 0) {{\nRect().frame(width: 1, height: 1).opacity(turn == 1 ? 0.5 : 1)\n{}\n}}", [view; 5].join("\n"));
+    let options = Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &Libraries::standard(),
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let bytes = loom_compiler::compile(&source, &options).unwrap().document.encoded().unwrap();
+    let surface = Surface { viewport: loom_render::runtime::Size { width: 16., height: 81. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let mut scenes = ScenePictures::default();
+    for (turn, color) in [[255, 0, 0, 255], [0, 0, 255, 255], [0, 255, 0, 255]].into_iter().enumerate() {
+        let picture = FillPicture::new(1, 1, &color, false).unwrap();
+        let shot = page.step(&[Event::Set(SlotId(0), Input::Int(turn as i64))], &[], surface, &mut Room).unwrap();
+        scenes
+            .prepare_with_sprites(&shot, 1., true, |_, _| Ok(None), |_| None, |_| {
+                Ok(Some(ShownTexture { picture: Some(picture.clone()), ..Default::default() }))
+            })
+            .unwrap();
+        assert_eq!(scenes.images().len(), 5);
+        assert!(scenes.images().iter().all(|image| image.pixels.as_chunks::<4>().0.iter().all(|&pixel| pixel == color)), "{turn}");
     }
 }
 

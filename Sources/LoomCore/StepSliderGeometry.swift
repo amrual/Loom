@@ -20,19 +20,6 @@ public struct LoomStepOption: Equatable {
     }
 }
 
-public struct LoomStepSliderPalette<Color: Equatable>: Equatable {
-    public let accent, gray, text, secondary, card, border: Color
-
-    public init(_ style: ElementStyle, resolve: (ColorRef?, String) -> Color) {
-        accent = resolve(style.tint, "accent")
-        gray = resolve(style.offTint, "secondary")
-        text = resolve(.token("text"), "text")
-        secondary = resolve(.token("secondary"), "secondary")
-        card = resolve(.token("card"), "card")
-        border = resolve(.token("separator"), "separator")
-    }
-}
-
 public struct LoomStepSliderGeometry {
     public let count: Int
     let track: LoomStepTrack

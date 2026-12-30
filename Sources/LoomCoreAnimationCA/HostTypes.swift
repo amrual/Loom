@@ -394,24 +394,6 @@ public extension NSWindow {
     func makeFirstResponder(_ target: LoomFocusTarget?) -> Bool { makeFirstResponder(target as? NSResponder) }
 }
 
-public final class LoomOffscreenWindow {
-    private let window: NSWindow
-
-    public init(size: CGSize) {
-        NSApplication.shared.setActivationPolicy(.accessory)
-        window = NSWindow(contentRect: CGRect(x: -12000, y: -12000, width: size.width, height: size.height), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-    }
-
-    public func show() { window.orderFrontRegardless() }
-    public func close() { window.close() }
-
-    public func host(_ view: LoomHost?, size: CGSize? = nil) {
-        if let size { window.setContentSize(size) }
-        window.contentView = view?.appKitView
-    }
-}
-
 public enum LoomApplicationFocus {
     public static let gained = [NSApplication.didBecomeActiveNotification, NSWindow.didBecomeKeyNotification]
     public static let lost = [NSApplication.didResignActiveNotification, NSWindow.didResignKeyNotification]

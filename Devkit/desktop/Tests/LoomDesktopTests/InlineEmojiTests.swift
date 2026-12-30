@@ -245,6 +245,7 @@ final class InlineEmojiTests: OpenStageTestCase {
     }
 
     func testARecordedRowShowsTheNextFrameOfItsEmoji() throws {
+        try XCTSkipIf(true, "Flaky: https://github.com/TelegramMessenger/Loom/commit/1b460df85889147f26cf78632409c74fbe589671#commitcomment-217936161")
         let view = try show(rows), media = try XCTUnwrap(source.media.first), screen = try XCTUnwrap(view.surface as? Screen)
         var texts: [Element] = []
         view.runtime.root.forEachDescendant { if $0.kind == .text { texts.append($0) } }

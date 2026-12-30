@@ -69,6 +69,59 @@ fn register_and_depth_limits_are_independent_of_packing() {
 }
 
 #[test]
+fn a_material_pays_for_every_sample_it_takes() {
+    let place = || Box::new(Expr::Construct(Type::FLOAT2, vec![Expr::Float(0.5)]));
+    let sample = |level: Option<f32>| {
+        Expr::Sample(
+            Image::Input0,
+            place(),
+            level.map(|v| Box::new(Expr::Float(v))),
+        )
+    };
+    let turns = |count, value| {
+        let body = vec![Stmt::Assign(1, vec![], value)];
+        vec![
+            Stmt::Loop {
+                slot: 0,
+                start: 0,
+                count,
+                step: 1,
+                body,
+            },
+            Stmt::Result(Some(Expr::Local(1))),
+        ]
+    };
+    let cost = |kind, body| {
+        let p = Program {
+            kind,
+            ..program(vec![Type::INT, Type::FLOAT4], body)
+        };
+        Machine::<8>::new(&p).unwrap().cost()
+    };
+    let bodies = [
+        (vec![Stmt::Result(Some(sample(None)))], 1.),
+        (vec![Stmt::Result(Some(sample(Some(1.))))], 1.),
+        (
+            vec![Stmt::Result(Some(op(
+                Binary::Multiply,
+                sample(None),
+                sample(None),
+            )))],
+            2.,
+        ),
+        (turns(16, sample(None)), 16.),
+        (
+            turns(16, Expr::Construct(Type::FLOAT4, vec![Expr::Float(0.5)])),
+            0.,
+        ),
+    ];
+    for (body, samples) in bodies {
+        let more = cost(Kind::Material, body.clone()) - cost(Kind::Fill, body);
+        assert!((more - samples * 200.).abs() < 1., "{samples} {more}");
+    }
+}
+
+#[test]
 fn branch_masks_and_texture_reads() {
     let cond = op(Binary::Less, x(), Expr::Float(3.));
     let p = program(

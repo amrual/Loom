@@ -1078,7 +1078,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         gestures.press?.follow(in: runtime)
         session.keptElements = [hostRow, pressedChild?.hostElement, painter.field?.element, focused, painter.selection?.element, gestures.magnifyTarget, gestures.rotateTarget, painter.pressed, gestures.press?.element, gestures.drag?.element, painter.reorder?.row, painter.bar.held, hoverHandler.element].compactMap { $0 }
             + drops.elements + painter.swipes.elements
-            + painter.stepThumbs.values.map(\.element)
     }
 
     private func hosts(_ child: Screen) -> Bool {
@@ -3630,13 +3629,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func step(_ e: Element, by direction: Int) {
         #if LOOM_PORTABLE
-        if e.kind == .stepSlider, drawsRustPage {
+        if e.kind == .stepSlider {
             guard let page = hostedPage, let id = page.handles([e]).first?.id,
                   var answer = page.observe([.string("adjustStep"), .int(id), .int(direction)]), let index = answer.count() else { return }
             return change(e, .int(index))
         }
         #endif
-        if e.kind == .stepSlider { return chooseStep(Double(shownStep(e) + direction), in: e) }
         if e.kind == .slider, let next = LoomSliderStep.value(from: currentValue(e.style), by: direction, style: e.style) { change(e, .double(next)) }
     }
 

@@ -81,12 +81,7 @@ public extension LoomView {
             let view = LoomView(document: document, context: base.applying(environment), initialState: values, frame: frame,
                                 images: mediaVersion.map { PageImages(page, $0) }, trust: trust, startsSources: false, rendersInitially: false)
             try page.attach(view.runtime) { next in view.apply(next, context: base.applying(next)) }
-            view.onEmit = { [weak page] name, args in
-                if name == "needRows", args.count == 3, let list = args[0].asString, let limit = args[2].asInt,
-                   args[1].isNull || args[1].asString != nil {
-                    page?.needRows(list, after: args[1].asString, limit: limit)
-                } else { page?.emit(name, args) }
-            }
+            view.onEmit = { [weak page] in page?.emit($0, $1) }
             view.apply(environment, context: nil)
             mount(view)
             view.startSources()
@@ -107,62 +102,60 @@ public extension LoomView {
 }
 
 public final class LoomApplicationPage: PageEvents {
-    private var mounted: LoomView!
-    public var view: LoomView { mounted }
-    private var active: Page!
-    public var page: Page { active }
+    public let view: LoomView
+    public private(set) var page: Page?
     private var base: LoomUIContext
-    public var onEvent: ((String, [LoomCore.Value]) -> Void)?
+    public var onEvent: ((String, [LoomApp.Value]) -> Void)?
     public var onFailure: ((PageFailure) -> Void)?
     private let id: String
 
-    public init(id: String?, document: Document, context: LoomUIContext, initialState: [String: LoomCore.Value], frame: CGRect,
-                images: LoomImageSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil,
-                trust: LoomTrust, hostTextRegistry: LoomHostText? = nil) throws {
+    public convenience init(id: String?, document: Document, context: LoomUIContext, initialState: [String: LoomApp.Value], frame: CGRect,
+                            images: LoomImageSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust, hostTextRegistry: LoomHostText? = nil) {
+        self.init(id: id, view: LoomView(document: document, context: context, initialState: initialState, frame: frame, images: images,
+                                        media: media, layers: layers, trust: trust, startsSources: false, rendersInitially: false, hostTextRegistry: hostTextRegistry), context: context)
+    }
+
+    public init(id: String?, view: LoomView, context: LoomUIContext) {
         self.id = id ?? "embedded"
         base = context
-        try connect(initialState) { fields in
-            LoomView(document: document, context: context, initialState: fields, frame: frame, images: images,
-                     media: media, layers: layers, trust: trust, startsSources: false, rendersInitially: false, hostTextRegistry: hostTextRegistry)
+        self.view = view
+        onEvent = view.onEmit
+        view.onEmit = { [weak self] name, args in
+            if let page = self?.page, !page.closed { page.emit(name, args) }
+            else { self?.onEvent?(name, args) }
         }
+        connect()
     }
 
-    private func connect(_ state: [String: LoomCore.Value], _ make: @escaping ([String: LoomCore.Value]) -> LoomView) throws {
-        let destination = Destination { [self] page, _, values, _ in
-            let view = make(values)
-            try page.attach(view.runtime) { [weak self] environment in
+    private func connect() {
+        let destination = Destination { [self] page, _, _, _ in
+            try page.attach(view.runtime, reportsPresentation: false) { [weak self] environment in
                 guard let self else { return }
-                view.apply(environment, context: self.base.applying(environment))
+                view.apply(environment, context: base.applying(environment))
             }
-            mounted = view
-            view.onEmit = { [weak page] in page?.emit($0, $1) }
         }
-        active = try Page(id, destination, state, .init(), self)
+        perform { page = try Page(id, destination, [:], .init(), self) }
     }
 
-    deinit { active?.close() }
+    deinit { page?.close() }
 
     public func update(context: LoomUIContext, themeOnly: Bool = false) {
-        perform {
-            try page.updateHost {
-                if themeOnly {
-                    base.theme = context.theme
-                    view.update(theme: context)
-                } else {
-                    base = context
-                    view.update(context: context)
-                    view.runtime.restoreDeferredFlush()
-                }
-            }
+        let apply = { [self] in
+            if themeOnly { base.theme = context.theme; view.update(theme: context) }
+            else { base = context; view.update(context: context); view.runtime.restoreDeferredFlush() }
         }
+        if let page, !page.closed { perform { try page.updateHost(apply) } }
+        else { apply() }
     }
 
-    public func reload(context: LoomUIContext, document: Document, bindLazyRowResources: ((LoomView) -> Void)? = nil) {
+    public func reload(context: LoomUIContext, document: Document, preservingInteraction: Bool = true, bindLazyRowResources: ((LoomView) -> Void)? = nil) {
         let old = view.runtime
-        view.reload(context: context, document: document, bindLazyRowResources: bindLazyRowResources)
-        if view.runtime !== old || page.closed {
+        if preservingInteraction { view.reload(context: context, document: document, bindLazyRowResources: bindLazyRowResources) }
+        else { view.update(context: context, document: document, bindLazyRowResources: bindLazyRowResources) }
+        if view.runtime !== old {
             base = context
-            perform { try connect([:]) { [view] _ in view } }
+            page = nil
+            connect()
         }
     }
 
@@ -172,13 +165,14 @@ public final class LoomApplicationPage: PageEvents {
         catch { onFailure?(PageFailure(.transport, .open)) }
     }
 
-    public func set(_ values: [String: LoomCore.Value]) {
-        perform { try page.setFields(values) }
+    public func set(_ values: [String: LoomApp.Value]) {
+        if let page, !page.closed, !view.runtime.answering { perform { try page.setFields(values, ignoringMissing: true) } }
+        else { for (name, value) in values { view.set(name, value) } }
     }
 
     public func action(_ page: Page, name: String, arguments: [LoomApp.Value]) { onEvent?(name, arguments) }
     public func ready(_ page: Page) {}
-    public func needRows(_ page: Page, list: String, after: RowID?, limit: Int) {}
+    public func needRows(_ page: Page, list: String, after: RowID?, limit: Int) { onEvent?("needRows", [.string(list), after.map(LoomApp.Value.string) ?? .null, .int(limit)]) }
     public func call(_ page: Page, request: Request, library: String, function: String, arguments: [LoomApp.Value]) {}
     public func cancel(_ page: Page, request: Request) {}
     public func mediaNeeded(_ page: Page, ticket: Ticket, source: String, request: MediaRequest) {}

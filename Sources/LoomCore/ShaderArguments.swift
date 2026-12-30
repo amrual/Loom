@@ -95,17 +95,4 @@ public enum LoomShaderArguments {
         guard scalars.count >= 4 else { return [] }
         return stride(from: 0, to: scalars.count - 3, by: 4).map { SIMD4(scalars[$0], scalars[$0 + 1], scalars[$0 + 2], scalars[$0 + 3]) }
     }
-
-    @discardableResult
-    public static func inject(_ argument: SIMD4<Float>, at index: Int, into packed: inout [Float]) -> Bool {
-        let offset = index * 4
-        guard index >= 0, offset + 3 < packed.count else { return false }
-        let values = [argument.x, argument.y, argument.z, argument.w]
-        var changed = false
-        for i in 0..<4 where packed[offset + i] != values[i] {
-            packed[offset + i] = values[i]
-            changed = true
-        }
-        return changed
-    }
 }

@@ -52,10 +52,6 @@ public struct LoomDrawerMotionPlan: Equatable, Sendable {
         entering ? (enter, scrimEnter) : (exit, scrimExit)
     }
 
-    public func effectiveDuration(reducesMotion: Bool) -> TimeInterval {
-        reducesMotion ? 0 : duration
-    }
-
     public enum KeyDisposition: Equatable, Sendable {
         case passThrough
         case dismiss

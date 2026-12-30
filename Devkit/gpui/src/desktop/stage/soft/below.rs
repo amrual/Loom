@@ -172,6 +172,8 @@ pub(super) struct Slid {
     origin: Point<Pixels>,
     covered: Bounds<Pixels>,
     pub(super) strips: Vec<(Bounds<Pixels>, Arc<RenderImage>)>,
+    is_exact: bool,
+    last: Point<Pixels>,
     pub(super) painted: bool,
 }
 
@@ -211,10 +213,12 @@ fn draw_slid(s: &mut Stage, look: &impl Look, (key, cover): &(Vec<u32>, Option<P
     let Some(slid) = s.layers.slid.iter_mut().find(|slid| slid.key == *key) else { return false };
     let mut shown = look.bounds().intersect(&s.clips[0]);
     shown.origin -= origin;
-    if slid.origin == origin || slid.strips.is_empty() || !reaches(slid.covered, shown) {
+    let rests = std::mem::replace(&mut slid.last, origin) == origin || is_on_grid(&look.bounds(), scale);
+    if slid.origin == origin || rests && !slid.is_exact || !reaches(slid.covered, shown) {
         return false;
     }
     slid.painted = true;
+    s.layers.is_moving |= !slid.is_exact;
     let by = |now: Pixels, then: Pixels| px((f32::from(now - then) * scale).round() / scale);
     let by = gpui::point(by(origin.x, slid.origin.x), by(origin.y, slid.origin.y));
     let strips = slid.strips.clone();
@@ -241,14 +245,13 @@ fn keep_slid(s: &mut Stage, look: &impl Look, key: Vec<u32>, strips: Vec<(Bounds
     let origin = look.bounds().origin;
     let mut covered = look.bounds().intersect(&s.clips[0]);
     covered.origin -= origin;
-    let on_grid = is_on_grid(&look.bounds(), s.scale);
+    let is_exact = is_on_grid(&look.bounds(), s.scale) && [origin.x, origin.y].iter().all(|at| (f32::from(*at) * s.scale).fract() == 0.);
     let kept = s.layers.slid.iter().position(|slid| slid.key == key);
     let is_still = kept.is_some_and(|at| s.layers.slid[at].origin == origin);
-    let strips = if on_grid || is_still { strips } else { Vec::new() };
-    let slid = Slid { key, origin, covered, strips, painted: true };
+    let slid = Slid { key, origin, covered, strips, is_exact, last: origin, painted: true };
     match kept {
         None => s.layers.slid.push(slid),
-        Some(at) if is_still || s.layers.slid[at].strips.is_empty() || !reaches(s.layers.slid[at].covered, covered) => s.layers.slid[at] = slid,
+        Some(at) if is_still || !s.layers.slid[at].is_exact || !reaches(s.layers.slid[at].covered, covered) => s.layers.slid[at] = slid,
         Some(at) => s.layers.slid[at].painted = true,
     }
 }
@@ -705,6 +708,42 @@ mod tests {
         for (name, x, width, scale, gradient) in [("size", 20., 110., 1., &gradient), ("scale", 20., 120., 2., &gradient), ("colors", 20., 120., 1., &other)] {
             let draws = page(x, width, scale, gradient);
             assert!(!Arc::ptr_eq(&draws[0].data, &first), "{name}");
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_page_sliding_back_from_between_two_pixels_prepares_its_wallpaper_once() {
+        let _guard = exclusive();
+        let mut random = Random(5);
+        let gradients = [random.picture(9, 11), random.picture(9, 11)];
+        let asks = || STAGE.with_borrow_mut(|s| s.layers.asks_again());
+        for (scale, rest) in [(1., 0.), (1., 20.), (1.25, 8.), (1.25, 10.3), (2., 0.5)] {
+            let anew = gradients.each_ref().map(|gradient| {
+                start();
+                seen(&page(rest, 120., scale, gradient))
+            });
+            assert!(anew[0] != anew[1]);
+            for from in [70.7, 71.001].map(|at| at / scale) {
+                start();
+                for (shown, comes_to_rest) in [(0, false), (1, true), (0, true)] {
+                    let gradient = &gradients[shown];
+                    let first = page(from, 120., scale, gradient).remove(0).data;
+                    assert!(Arc::ptr_eq(&page(from, 120., scale, gradient)[0].data, &first));
+                    asks();
+                    for x in [57.3, 40.7, 51.1, 12.9, 3.3] {
+                        assert!(Arc::ptr_eq(&page(x, 120., scale, gradient)[0].data, &first), "from {from} to {x}, scale {scale}");
+                        assert!(asks(), "from {from} to {x}, scale {scale}");
+                    }
+                    if comes_to_rest {
+                        let mut draws = page(rest, 120., scale, gradient);
+                        if asks() {
+                            draws = page(rest, 120., scale, gradient);
+                        }
+                        assert!(seen(&draws) == anew[shown] && !asks(), "from {from} to rest at {rest}, scale {scale}");
+                    }
+                }
+            }
         }
         reset();
     }

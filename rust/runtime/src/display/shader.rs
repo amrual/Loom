@@ -2270,7 +2270,8 @@ mod tests {
         shader.set_argument(1, [1.0, 2.0, 3.0, 4.0]);
         assert!(!shader.needs_argument(1, [1.0, 2.0, 3.0, 4.0]));
         assert_eq!(shader.arguments[1], [1.0, 2.0, 3.0, 4.0]);
+        let before = shader.arguments;
         shader.set_argument(8, [9.0, 9.0, 9.0, 9.0]);
-        assert_eq!(shader.arguments[1], [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(shader.arguments, before);
     }
 }

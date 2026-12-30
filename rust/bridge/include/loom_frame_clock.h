@@ -43,7 +43,6 @@ typedef struct { LoomRateChoice choice; double timer; int64_t divisor; float nat
 LoomClockSchedule loom_clock_schedule(float screen, float cap, float threshold, bool automatic, double rate, bool capped, int64_t divisor, bool fast, const double *_Nonnull intervals, size_t count, bool low_power, bool scroll);
 double loom_clock_clamp_period(double delta);
 double loom_clock_requested_fps(double rate, bool untrusted);
-int64_t loom_clock_bench_rate(int64_t requested);
 
 typedef struct { double duration, delay, stiffness, damping; } LoomSpringResponse;
 LoomSpringResponse loom_clock_spring(double response, double bounce, double delay);

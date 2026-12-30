@@ -1,4 +1,3 @@
-import CLoomBridge
 import CLoomHost
 import Foundation
 import LoomCore
@@ -6,15 +5,15 @@ import LoomCore
 
 final class GlyphAtlas: Equatable {
     let cells = LoomShaderAtlas()
-    let texture: InstanceTexture
+    let pixels: Int
 
     init?(_ image: LoomGlyphImage, glyphs: [String], cache: OpaquePointer) {
         guard image.count > 0 else { return nil }
         var entries = [LoomHostGlyphCell](repeating: .init(), count: image.count)
         var bgra = [UInt8](repeating: 0, count: image.width * image.height * 4)
         guard loom_atlases_copy(cache, &entries, entries.count, &bgra, bgra.count),
-              let texture = InstanceTexture(width: image.width, height: image.height, bgra: bgra) else { return nil }
-        self.texture = texture
+              LoomShaderTextureSpec.valid(image.width, image.height) else { return nil }
+        pixels = image.width * image.height
         for item in entries {
             let cell = LoomAtlasCell(uv: [item.x, item.y, item.w, item.h], size: (item.width, item.height), offset: (item.dx, item.dy))
             cells.glyphCells[glyphs[item.index]] = cell
@@ -68,8 +67,6 @@ final class GlyphAtlases {
 final class PortableFills {
     static let movingSide = 1024.0
     static let stillSide = 1024.0
-    private static let placedMovingSide = 128.0
-    private static let placedStillSide = 384.0
     private static let movingWork = 2e6
     private static let stillWork = 2e7
     private static let leastWork = movingWork / 32
@@ -87,15 +84,9 @@ final class PortableFills {
         let size: CGSize
         let arguments: [SIMD4<Float>]
         let time: Float
-        var place = ""
-        var count = 0
         var name = ""
         var inputs: [BoundInput] = []
         var passes: [LoomShaderPass] = []
-        var records: UInt32?
-        var shader = ""
-        var image: InstanceImage?
-        var atlas: GlyphAtlas?
     }
 
     private final class Shown {
@@ -103,26 +94,13 @@ final class PortableFills {
         var bgra: [UInt8] = []
         var width = 0
         var chain: ShaderChain?
-        var passWork: (pixel: Double, fit: Double)?
         var changed = -Double.infinity
         var sharpens = 0.0
         var isKept: Bool { key?.passes.isEmpty == false }
-        var rows = 1
         var turn = 0
-        var order = 0
-        var moves = false
-        var cost = 0.0
-        var drawn = 0
-        var drawRank = 0
-        var mayDraw = true
-        var wanted: InstanceImage?
-        var loaded = 0
-        var loadRank = 0
-        var mayLoad = true
     }
 
-    private let programs: [String: LoomShaderProgram]
-    private var machines: [String: LoomShaderMachine] = [:]
+    private let fills: Set<String>
     private var shown: [ObjectIdentifier: Shown] = [:]
     private var spent = 0.0
     private var movers = 0
@@ -132,35 +110,13 @@ final class PortableFills {
     private(set) var computed = 0
     let shaders: DocumentShaders
     let textures = ShaderTextures()
-    let atlases = GlyphAtlases()
-    private var recorded = 0.0
-    private var movingLists = 0
-    private var painted = 0
-    private static let recordSide = 512.0
-    private static let glyphSide = 1024.0
-    private static let recordBudget = 4e6
-    private static let movingBudget = 3e6
-    private static let texturePixels = 4 * 1_048_576
-    private var remainingPixels = texturePixels
-    private var instancePixels: [InstanceImage: (pixels: InstancePixels, turn: Int)] = [:]
 
     init(_ document: Document) {
         shaders = DocumentShaders(document)
-        programs = shaders.infos.compactMapValues { LoomShaderCode.program($0).flatMap { [.fill, .instance, .place].contains($0.kind) ? $0 : nil } }
+        fills = Set(shaders.infos.compactMap { LoomShaderCode.program($0.value)?.kind == .fill ? $0.key : nil })
     }
 
-    func draws(_ name: String) -> Bool { programs[name]?.kind == .fill }
-
-    func instances(_ name: String) -> Bool { programs[name]?.kind == .instance }
-
-    func places(_ name: String, with place: String) -> Bool { programs[name]?.kind == .instance && programs[place]?.kind == .place }
-
-    private func machine(_ name: String) -> LoomShaderMachine? {
-        if let known = machines[name] { return known }
-        guard let program = programs[name], let made = try? LoomShaderMachine(program), made.cost.isFinite else { return nil }
-        machines[name] = made
-        return made
-    }
+    func draws(_ name: String) -> Bool { fills.contains(name) }
 
     private func hold(_ e: Element, turn: Int) -> Shown {
         let id = ObjectIdentifier(e), held = shown[id] ?? Shown()
@@ -185,9 +141,9 @@ final class PortableFills {
         return (made.bgra, width)
     }
 
-    private static func sides(_ size: CGSize, _ magnitude: Double, _ moving: Bool, cost: Double = 0, work: Double = .infinity, limit: Double? = nil) -> (Int, Int) {
+    private static func sides(_ size: CGSize, _ magnitude: Double, _ moving: Bool, cost: Double = 0, work: Double = .infinity) -> (Int, Int) {
         let wanted = max(Double(size.width), Double(size.height)) * magnitude, area = Double(size.width) * Double(size.height) * magnitude * magnitude
-        let cap = limit ?? (moving ? movingSide : stillSide)
+        let cap = moving ? movingSide : stillSide
         let fit = min(1, cap / max(1, wanted), (work / max(1, cost * area)).squareRoot())
         func side(_ length: CGFloat) -> Int { max(1, Int((Double(length) * magnitude * fit).rounded())) }
         return (side(size.width), side(size.height))
@@ -230,112 +186,6 @@ final class PortableFills {
         return (held.bgra, held.width, held.chain == nil ? nil : max(1.0 / 60, held.sharpens - now))
     }
 
-    func placed(_ name: String, place: String, count: Int, for e: Element, size: CGSize, magnitude: Double, arguments: ShaderArguments, time: Float, moving: Bool, turn: Int) -> (bgra: [UInt8], width: Int)? {
-        guard let fragment = machine(name), let placer = machine(place), fragment.cost + placer.cost <= DocumentShader.mostWork, size.width > 0, size.height > 0 else { return nil }
-        let (width, height) = Self.sides(size, magnitude, moving, limit: moving ? Self.placedMovingSide : Self.placedStillSide)
-        let held = hold(e, turn: turn)
-        let key = Key(width: width, height: height, size: size, arguments: arguments.values, time: time, place: place, count: count)
-        if held.key == key { return (held.bgra, width) }
-        var bgra = [UInt8](repeating: 0, count: width * height * 4)
-        guard LoomPlacedSprites.draw([(fragment, placer, count, arguments.values)], size: SIMD2(Float(size.width), Float(size.height)),
-                                     width: width, height: height, time: time, front: true, bgra: true, into: &bgra) else { return nil }
-        held.key = key
-        held.bgra = bgra
-        computed += 1
-        return (bgra, width)
-    }
-
-    private func pixels(_ image: InstanceImage, for held: Shown, turn: Int) -> (pixels: InstancePixels?, waits: Bool) {
-        if let known = instancePixels[image] {
-            instancePixels[image]?.turn = turn
-            return (known.pixels, false)
-        }
-        guard let area = image.area else { return (nil, false) }
-        held.wanted = image
-        guard held.mayLoad, area <= remainingPixels else { return (nil, true) }
-        remainingPixels -= area
-        held.loaded = turn
-        let made = image.pixels()
-        if let made, image.stamp > 0 { instancePixels[image] = (made, turn) }
-        return (made, false)
-    }
-
-    func records(_ name: String, targets: [LoomShaderInstanceSpec], positions: [[Float]], asset: LoomShaderTextureSpec?, image: InstanceImage?, atlas: GlyphAtlas? = nil, inputs: [BoundInput] = [], passes: [LoomShaderPass] = [],
-                 for e: Element, size: CGSize, magnitude: Double, arguments: ShaderArguments, time: Float, moving: Bool, turn: Int) -> (picture: (bgra: [UInt8], width: Int)?, waits: Bool) {
-        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
-              magnitude.isFinite, magnitude > 0, targets.count == positions.count else { return (nil, false) }
-        let fit = min(magnitude, (atlas == nil ? Self.recordSide : Self.glyphSide) / max(Double(size.width), Double(size.height)))
-        func side(_ length: CGFloat) -> Int { max(1, Int((Double(length) * fit).rounded())) }
-        let width = side(size.width), height = side(size.height)
-        let held = hold(e, turn: turn)
-        var key = Key(width: width, height: height, size: size, arguments: arguments.values, time: time, records: e.styleStamp, shader: name, image: image, atlas: atlas)
-        (key.inputs, key.passes) = (inputs, passes)
-        if !moving, held.key == key { return (held.bgra.isEmpty ? nil : (held.bgra, held.bgra.count / 4 / held.rows), false) }
-        let holds = !held.bgra.isEmpty && held.key?.shader == name
-        painted += 1
-        held.order = painted
-        held.moves = moving
-        let last = holds ? (held.bgra, held.bgra.count / 4 / held.rows) : nil
-        if moving, holds, !held.mayDraw { return (last, true) }
-        let fragment = instances(name) ? machine(name) : nil
-        var texture = atlas?.texture
-        if let asset, let image, fragment != nil || name == "atlas" {
-            let found = pixels(image, for: held, turn: turn)
-            if found.waits { return (last, true) }
-            texture = found.pixels.flatMap { InstanceTexture($0, columns: asset.columns, rows: asset.rows, linear: asset.linear) }
-        }
-        if !holds || held.key?.passes.map(\.name) != passes.map(\.name) { held.passWork = nil }
-        held.key = nil
-        guard fragment != nil || texture != nil else { return (nil, false) }
-        let keeps = !moving && (asset == nil || texture != nil && image?.stamp != 0)
-        let share = Self.movingBudget / Double(max(1, movingLists)), left = max(Self.movingBudget - recorded, Self.movingBudget / 16)
-        let limit = keeps ? Self.recordBudget : holds ? share : min(share, left)
-        let steps = passes.map { ShaderStep($0, shaders) }, chain = steps.reduce(0) { $0 + $1.cost }
-        let cells = atlas?.cells ?? texture.map { LoomShaderAtlas($0.grid) }
-        var packed = LoomShaderInstanceSpec.pack(targets, shown: positions, atlas: cells)
-        var missing = 0
-        if atlas != nil {
-            for at in targets.indices where cells?.cell(index: targets[at].cell, glyph: targets[at].glyph) == nil {
-                packed[at * LoomShaderInstanceSpec.floatsPerInstance + 4] = 0
-                missing += 1
-            }
-        }
-        var bounds = LoomShaderRecordBounds(view_width: Double(size.width), view_height: Double(size.height), fit: fit, limit: limit, most: Self.recordBudget,
-                                            chain: chain, floor: chain * Self.recordBudget / Self.mostChainWork, pass_work: 0, pass_fit: 0,
-                                            missing: missing, drawn_width: 0, drawn_height: 0)
-        var fitted = LoomShaderRecordFit(), bgra: [UInt8] = []
-        func paint(unless drawn: (Int, Int) = (0, 0)) {
-            (bounds.pass_work, bounds.pass_fit) = held.passWork ?? (0, 0)
-            (bounds.drawn_width, bounds.drawn_height) = drawn
-            let made = InstanceRaster.draw(packed, bounds: bounds, fragment: fragment, texture: texture,
-                                           inputs: inputs, arguments: arguments.values, time: time, covers: steps.isEmpty)
-            fitted = made.fit
-            if (fitted.width, fitted.height) == drawn { return }
-            bgra = made.bgra
-            guard !bgra.isEmpty, !steps.isEmpty else { return }
-            var work = Double.infinity
-            let run = ShaderChain(steps: steps, width: fitted.width, height: fitted.height, size: size, time: time, inputs: inputs,
-                                  over: ShaderPicture(bgra: bgra, width: fitted.width))
-            let chained = run.advance(&work)
-            held.passWork = (run.workDone / Double(fitted.width * fitted.height), fitted.fit)
-            bgra = chained?.bgra ?? []
-        }
-        let probes = !steps.isEmpty && held.passWork == nil
-        paint()
-        if fitted.spending <= Self.recordBudget {
-            if probes, !bgra.isEmpty { paint(unless: (fitted.width, fitted.height)) }
-            computed += 1
-            if !keeps { recorded += fitted.spending }
-        }
-        held.key = key
-        held.bgra = bgra
-        held.rows = fitted.height
-        held.cost = fitted.spending <= Self.recordBudget ? fitted.spending : 0
-        held.drawn = turn
-        if !keeps { held.key?.records = nil }
-        return (bgra.isEmpty ? nil : (bgra, fitted.width), false)
-    }
-
     private func forget(before turn: Int) {
         shown = shown.filter { $0.value.turn >= turn || $0.value.isKept && turn - $0.value.turn <= Self.keptTurns }
         var bytes = 0
@@ -351,30 +201,6 @@ final class PortableFills {
         (movers, lastMovers) = (0, movers)
         sharpened = Self.sharpeningWork
         if shown.values.contains(where: { $0.turn < turn }) { forget(before: turn) }
-        recorded = 0
-        painted = 0
-        remainingPixels = Self.texturePixels
-        instancePixels = instancePixels.filter { $0.value.turn >= turn }
-        let moving = shown.values.filter { $0.moves && $0.order > 0 }.sorted { ($0.drawn, $0.drawRank, $0.order) < ($1.drawn, $1.drawRank, $1.order) }
-        movingLists = moving.count
-        var planned = 0.0
-        for (rank, list) in moving.enumerated() {
-            list.drawRank = rank
-            list.mayDraw = planned == 0 || planned + list.cost <= Self.movingBudget
-            if list.mayDraw { planned += list.cost }
-        }
-        var images = Set<InstanceImage>(), area = 0
-        let loading = shown.values.filter { $0.wanted != nil }.sorted { ($0.loaded, $0.loadRank, $0.order) < ($1.loaded, $1.loadRank, $1.order) }
-        for (rank, list) in loading.enumerated() {
-            list.loadRank = rank
-            if let image = list.wanted, images.insert(image).inserted { area += image.area ?? 0 }
-            list.mayLoad = area <= Self.texturePixels
-        }
-        for held in shown.values {
-            if held.wanted == nil { held.mayLoad = true }
-            held.wanted = nil
-            held.order = 0
-        }
         return textures.finish(turn: turn)
     }
 }

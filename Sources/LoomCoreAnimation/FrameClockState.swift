@@ -42,10 +42,6 @@ public enum LoomFrameClockPolicy {
     public static func clampedRequestedFps(_ maxFps: Double, untrusted: Bool) -> Double {
         loom_clock_requested_fps(maxFps, untrusted)
     }
-
-    public static func clampedBenchRate(_ rate: Int) -> Int {
-        Int(loom_clock_bench_rate(Int64(rate)))
-    }
 }
 
 public final class LoomFrameClockRegistry {

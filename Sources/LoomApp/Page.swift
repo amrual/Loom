@@ -106,14 +106,14 @@ public final class Page {
         }
     }
 
-    package func attach(_ session: LoomRustSession, update: ((Environment) -> Void)? = nil) throws {
+    package func attach(_ session: LoomRustSession, reportsPresentation: Bool = true, update: ((Environment) -> Void)? = nil) throws {
         guard session.pageSession != nil else { throw PageFailure(session.failure, operation: .open) }
         guard !mounted else { throw PageFailure(.ambiguous, .open) }
         mounted = true
         self.session = session
         apply = update
         session.onPageRetired = { [weak self] in self?.close() }
-        session.onPagePresentation = { [weak self] success in
+        session.onPagePresentation = reportsPresentation ? { [weak self] success in
             guard let self, self.session != nil else { return }
             if success {
                 guard !self.presented else { return }
@@ -122,7 +122,7 @@ public final class Page {
             } else {
                 self.events?.failed(self, failure: PageFailure(.unavailable, .present))
             }
-        }
+        } : nil
     }
 
     private func checkReady() {
@@ -162,19 +162,18 @@ public final class Page {
         try setFields(values)
     }
 
-    package func setFields(_ values: [String: Value]) throws {
+    package func setFields(_ values: [String: Value], ignoringMissing: Bool = false) throws {
         let active = try current(.set)
-        if values.isEmpty { return }
-        func change(_ name: String, _ value: Value) throws -> [Value] {
-            guard let slot = active.document.slot(named: name) else { throw PageFailure(.missing, .set) }
-            return [.int(0), .int(slot), value]
+        func change(_ name: String, _ value: Value) throws -> [Value]? {
+            if let slot = active.document.slot(named: name) { return [.int(0), .int(slot), value] }
+            if ignoringMissing { return nil }
+            throw PageFailure(.missing, .set)
         }
         let event: [Value]
-        if values.count == 1, let (name, value) = values.first { event = try change(name, value) }
-        else { event = try values.map { .list(try change($0, $1)) } }
-        guard active.deliver(event) != nil else {
-            throw PageFailure(active.failure, operation: .set)
-        }
+        if values.count == 1, let (name, value) = values.first { event = try change(name, value) ?? [] }
+        else { event = try values.compactMap { try change($0, $1).map(Value.list) } }
+        if event.isEmpty { return }
+        guard active.deliver(event) != nil else { throw PageFailure(active.failure, operation: .set) }
         for key in values.keys { slices[key] = nil }
     }
 
@@ -248,7 +247,10 @@ public final class Page {
 
     package func emit(_ name: String, _ args: [Value]) {
         guard session != nil else { return }
-        events?.action(self, name: name, arguments: args)
+        if name == "needRows", args.count == 3, let list = args[0].asString, let limit = args[2].asInt,
+           args[1].isNull || args[1].asString != nil {
+            needRows(list, after: args[1].asString, limit: limit)
+        } else { events?.action(self, name: name, arguments: args) }
     }
 
     package func needRows(_ list: String, after: RowID?, limit: Int) {

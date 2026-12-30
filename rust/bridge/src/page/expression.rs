@@ -309,10 +309,13 @@ mod tests {
     #[test]
     fn standalone_amounts_use_the_same_locale_fields_as_pages() {
         extern "C" fn separators(_: u64, kind: u32, request: u64, _: usize) {
-            if kind == host::LOCALE_FIELDS
-                && host::with_fast_request(request, |bytes| bytes == [7, 1, 0, 0, 0, 0]) == Some(true)
-            {
-                host::answer(request, Some(&input(&[Text("."), Text(","), Text(" ")])));
+            let asked = |bytes: &[u8]| (bytes == [7, 1, 0, 0, 0, 0], bytes == [16, 0, 0, 0, 0]);
+            if kind == host::LOCALE_FIELDS {
+                match host::with_fast_request(request, asked) {
+                    Some((true, _)) => host::answer(request, Some(&input(&[Text("."), Text(","), Text(" ")]))),
+                    Some((_, true)) => host::answer(request, Some(&input(&[Int(1); 6]))),
+                    _ => false,
+                };
             }
         }
         let source = program("state n = 0\nText(text: formatUnits(n, 2))");

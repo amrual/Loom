@@ -316,22 +316,6 @@ struct HostRequest {
 }
 
 impl HostRequest {
-    fn answered(name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, slot: bool, frame: u64, checked: Option<CheckedPicture>) -> Option<Self> {
-        let name = char_p::Box::try_from(name.to_string()).ok()?;
-        let mode = char_p::Box::try_from(mode.to_string()).ok()?;
-        let mut request = Self { name, mode, size, scale, current, slot, answer: HostPicture::default(), checked: Cell::new(None), registration: Cell::new(None), stamp: 0, used: Cell::new(frame) };
-        let checked = checked.and_then(|mut seen| {
-            if let Some(version) = seen.registration {
-                seen.registration = Some(version.current(request.name.as_ref())?);
-            } else if seen.epoch != ASSET_EPOCH.get() { return None; }
-            Some(seen)
-        }).unwrap_or_else(|| request.query());
-        request.answer = checked.image;
-        request.registration.set(checked.registration);
-        request.stamp = super::loom_image_stamp(request.answer.id);
-        Some(request)
-    }
-
     fn holds(&self, answer: HostPicture) -> bool {
         answer == self.answer && (answer.id == 0 || super::loom_image_stamp(answer.id) == self.stamp)
     }
@@ -520,23 +504,36 @@ impl NamedPictures {
     fn request(&mut self, name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, slot: bool) -> Option<Rc<HostRequest>> {
         self.checked_at = None;
         let key = Asked { name: name.to_owned(), mode: mode.to_owned(), size: size.map(f64::to_bits), scale: scale.to_bits(), current, slot };
-        if let Some(known) = self.asked.get(&key) && known.answer.ticket == 0
-            && (slot || self.is_asked && known.checked.get() == Some(ASSET_EPOCH.get()))
-        {
-            known.used.set(self.frame);
-            return Some(known.clone());
-        }
-        let checked = self.checked_answers.remove(&key).or_else(|| self.asked.get(&key)?.registered());
-        let request = HostRequest::answered(name, mode, size, scale, current, slot, self.frame, checked)?;
+        let checked = if let Some(known) = self.asked.get(&key) {
+            if known.answer.ticket == 0 && (slot || self.is_asked && known.checked.get() == Some(ASSET_EPOCH.get())) {
+                known.used.set(self.frame);
+                return Some(known.clone());
+            }
+            let checked = known.poll();
+            if self.proof_appearance.is_none() && known.holds(checked.image) {
+                known.used.set(self.frame);
+                known.registration.set(checked.registration);
+                return Some(known.clone());
+            }
+            Some(checked)
+        } else { None };
+        let name = char_p::Box::try_from(name.to_string()).ok()?;
+        let mode = char_p::Box::try_from(mode.to_string()).ok()?;
+        let mut request = HostRequest { name, mode, size, scale, current, slot, answer: HostPicture::default(), checked: Cell::new(None), registration: Cell::new(None), stamp: 0, used: Cell::new(self.frame) };
+        let checked = checked.or_else(|| {
+            let mut seen = self.checked_answers.remove(&key)?;
+            if let Some(version) = seen.registration {
+                seen.registration = Some(version.current(request.name.as_ref())?);
+            } else if seen.epoch != ASSET_EPOCH.get() { return None; }
+            Some(seen)
+        }).unwrap_or_else(|| request.query());
+        request.answer = checked.image;
+        request.registration.set(checked.registration);
+        request.stamp = super::loom_image_stamp(request.answer.id);
         if self.proof_appearance.is_some() {
             return Some(Rc::new(request));
         }
         self.asked_slots |= slot;
-        if let Some(known) = self.asked.get(&key) && known.holds(request.answer) {
-            known.used.set(self.frame);
-            known.registration.set(request.registration.get());
-            return Some(known.clone());
-        }
         let request = Rc::new(request);
         self.asked.insert(key, request.clone());
         Some(request)
@@ -1598,6 +1595,39 @@ mod tests {
         assert_eq!(answer(2.).leaving, 0);
         loom_image_close(id);
         assert_eq!(answer(2.).state(), PictureState::Failed);
+    }
+
+    #[test]
+    fn a_returning_avatar_reuses_its_request_only_while_the_pixels_match() {
+        use crate::desktop::media::hosted::{loom_image_close, loom_image_create, loom_image_push};
+        let _guard = super::super::tests::exclusive();
+        let old_resolver = RESOLVE.replace(Some(shown));
+        let id = loom_image_create();
+        assert!(loom_image_push(id, 4, 2, Some([55u8; 32].as_slice().into())));
+        let previous = SHOWN.replace(HostPicture { id, width: 4., height: 2., ..Default::default() });
+        let mut page = NamedPictures::default();
+        let avatar = |page: &mut NamedPictures| page.request("avatar", "fit", [4., 2.], 1., 0, false).unwrap();
+        let mut last = avatar(&mut page);
+        let mut reused = 0;
+        for frame in 1..=10 {
+            page.frame = frame;
+            if frame == 4 {
+                assert!(loom_image_push(id, 4, 2, Some([99u8; 32].as_slice().into())));
+            } else if frame == 7 {
+                SHOWN.set(HostPicture::default());
+            }
+            let current = avatar(&mut page);
+            assert_eq!(current.used.get(), frame);
+            assert_eq!(current.answer.id, if frame < 7 { id } else { 0 });
+            let same = Rc::ptr_eq(&last, &current);
+            assert_eq!(same, !matches!(frame, 4 | 7));
+            reused += usize::from(same);
+            last = current;
+        }
+        SHOWN.set(previous);
+        RESOLVE.set(old_resolver);
+        loom_image_close(id);
+        assert_eq!(reused, 8);
     }
 
     #[test]

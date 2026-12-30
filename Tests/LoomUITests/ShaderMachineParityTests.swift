@@ -28,9 +28,10 @@ final class ShaderMachineParityTests: XCTestCase {
         """, [.list([.double(0.2), .double(0.4), .double(0.9), .double(1)]), .list([.double(1), .double(0.3), .double(0.1), .double(0.8)]), .int(30)]),
     ]
 
-    func testCPUEvaluatorMatchesMetal() throws {
+    func testMetalDrawsThePicturesTheRustMachineIsHeldTo() throws {
         try XCTSkipUnless(LoomShaders.isAvailable, "no Metal device")
-        for (source, args) in Self.sources {
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../rust/compiler/tests/fixtures")
+        for ((source, args), file) in zip(Self.sources, ["metal_waves", "metal_gradient"]) {
             let name = String(source[source.range(of: "LOOM_FILL(")!.upperBound...].prefix { $0 != ")" })
             let doc = try LoomCompiler.compile("shader \(name) \"\"\"\n\(source)\n\"\"\"\nMetalView(\"\(name)\").frame(width: 32, height: 24)")
             let shaders = LoomShaderCode.shaders(in: doc.meta)
@@ -40,22 +41,9 @@ final class ShaderMachineParityTests: XCTestCase {
             while LoomShaders.shared.pipeline(name, library: key) == nil, !ready, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
             let image = try XCTUnwrap(LoomShaders.renderImage(name, content: nil, size: CGSize(width: 32, height: 24), scale: 1, args: args, library: key))
             let gpu = pixels(image)
-            let machine = try LoomShaderMachine(try LoomShaderProgram(value: try XCTUnwrap(shaders.first?.program)))
-            machine.set(.size, SIMD4(32, 24, 0, 0))
-            machine.set(.scale, SIMD4(1, 0, 0, 0))
-            let packed = LoomShaderState.pack(args, theme: .light)
-            for i in 0 ..< 8 where i * 4 + 3 < packed.count { machine.setArgument(i, SIMD4(packed[i * 4], packed[i * 4 + 1], packed[i * 4 + 2], packed[i * 4 + 3])) }
-            var worst = 0
-            for y in 0 ..< 24 {
-                for x in 0 ..< 32 {
-                    machine.set(.position, SIMD4(Float(x) + 0.5, Float(y) + 0.5, 0, 0))
-                    let v = machine.run()
-                    for c in 0 ..< 4 {
-                        let cpu = Int((min(max(v[c], 0), 1) * 255).rounded())
-                        worst = max(worst, abs(cpu - Int(gpu[(y * 32 + x) * 4 + c])))
-                    }
-                }
-            }
+            let held = [UInt8](try Data(contentsOf: fixtures.appendingPathComponent("\(file).rgba")))
+            XCTAssertEqual(gpu.count, held.count, name)
+            let worst = zip(gpu, held).map { abs(Int($0) - Int($1)) }.max() ?? .max
             XCTAssertLessThanOrEqual(worst, 3, name)
         }
     }

@@ -1387,6 +1387,7 @@ public final class LoomRustSession {
             }
             answer = LoomRustPacket(.list(colors)).bytes
         case 16:
+            if let session, !session.formats { (session.formats, _) = (true, systemListeners) }
             answer = LoomFormatters.answer(&reader, environment)
         case 15 where session == nil: answer = reader.text().map { [LoomSymbolAvailability.isAvailable($0, host: environment) ? 1 : 0] }
         case 15: answer = reader.text().map { [(environment?.drawsSymbol($0) ?? LoomSymbolAvailability.isAvailable($0)) ? 1 : 0] }
@@ -1568,6 +1569,13 @@ public final class LoomRustSession {
         _ = accept([.string("drop"), .string(phase), .double(point.x), .double(point.y), .int(Int(contents.kinds)),
                     .list(contents.files.map(Value.string)), .string(contents.text), .string(contents.board)], reply: { taken = $0.byte() == 1 })
         return taken
+    }
+
+    private(set) var formats = false
+    private static let systemListeners = LoomFormatters.changes.map {
+        NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { _ in
+            for session in lock.withLock({ hosts.values.compactMap(\.session) }) where session.formats { session.runtime?.refreshEnvironment() }
+        }
     }
 
     package func accept(_ command: [Value], opening: ((inout LoomRustReader, () -> [Int]?) -> [Int]?)? = nil, reply: ((inout LoomRustReader) -> Void)? = nil) -> [Int]? {

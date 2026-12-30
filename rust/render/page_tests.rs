@@ -7697,6 +7697,72 @@ fn a_released_page_moves_the_rows_and_the_indicator_under_both_glass_bars() {
 }
 
 #[test]
+fn a_returning_row_shows_the_edit_new_avatar_and_current_loop_frame() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+    use crate::desktop::window::set_test_time;
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let bytes = scroll_document(r##"
+        state title = "before"
+        state items = range(60)
+        ScrollView {
+            List(spacing: 0) {
+                for i in items key i {
+                    ZStack(alignment: .topLeading) {
+                        Rect().fill("#abcdef").frame(width: 200, height: 40)
+                        if i == 0 { Image("avatar").frame(width: 16, height: 16) }
+                        Text(i == 0 ? title : "row \(i)").font(size: 14).color("#222222").offset(x: 25)
+                        Media("frames:return:loop").frame(width: 16, height: 16).offset(x: 160)
+                    }.frame(width: 200, height: 40)
+                }.rowHeight(40)
+            }
+        }.frame(width: 200, height: 120)
+    "##);
+    let mut rows = KeptRows::open(&bytes, 0);
+    rows.surface.viewport = Size { width: 200., height: 120. };
+    rows.surface.renders_frames = true;
+    let instance = {
+        let s = rows.page.snapshot().unwrap();
+        (0..s.session.instances().len()).find(|&i| s.layout.element(i).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll)).unwrap() as u32
+    };
+    let mut capture = Capture::open(200., 120., 1.).unwrap();
+    HOST_IMAGES.with_borrow_mut(|host| host.shared = shared_image(70));
+    let mut seen = Vec::new();
+    for tick in 0..=12 {
+        let distance = match tick { 4 => 720., 8 => -720., _ => 0. };
+        if tick == 5 {
+            HOST_IMAGES.with_borrow_mut(|host| host.shared = shared_image(190));
+            media::named_pictures::loom_host_page_registered_image_changed();
+        }
+        let edits = [PageEvent::Set(SlotId(0), StateInput::Text(if tick == 5 { "edited" } else { "before" }))];
+        let events = if matches!(tick, 5 | 12) { &edits[..] } else { &[] };
+        rows.surface.now = 1. + tick as f64 * 0.024;
+        set_test_time(Some(rows.surface.now));
+        let s = rows.page.step(events, &[Scroll { instance, distance }], rows.surface, &mut rows.host).unwrap();
+        let first = s.session.instances().iter().find(|i| i.row_index == Some(0)).map(|i| i.identity);
+        let scene = rows.native.proof_scene(&s).unwrap();
+        capture.render(scene.revision(), scene.frame()).unwrap();
+        let pixels = capture.expose().unwrap();
+        if matches!(tick, 3 | 8 | 12) {
+            let label = image::imageops::crop_imm(&pixels, 24, 0, 128, 38).to_image();
+            seen.push((first.unwrap(), pixels[(5, 5)].0, label, pixels[(164, 4)].0));
+        } else if tick == 5 {
+            assert!(first.is_none());
+        }
+        answer_two_frames();
+    }
+    set_test_time(None);
+    media::named_pictures::loom_host_page_image_source(None);
+    let [before, back, restored] = seen.as_slice() else { unreachable!() };
+    assert_ne!(before.0, back.0);
+    assert_eq!((before.1[2], back.1[2], restored.1[2]), (70, 190, 190));
+    assert!(before.2 != back.2 && before.2 == restored.2);
+    assert_eq!(before.3, [0, 255, 0, 255]);
+    assert_eq!(back.3, [0, 0, 255, 255]);
+    assert_eq!(restored.3, before.3);
+}
+
+#[test]
 fn one_fling_crosses_prepared_rows_in_a_chat_and_the_chat_list() {
     use loom_render::{motion::Edges, presentation::{Motion, FlingCurve}};
     let _guard = media::tests::exclusive();

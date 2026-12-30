@@ -74,7 +74,6 @@ pub(in crate::desktop) fn prepare(
     spans: &[Span<'_>],
     rows: &[RenderRow],
 ) -> u32 {
-    let _stage = crate::desktop::stages::enter(crate::desktop::stages::Stage::Shaping);
     super::STATE.with_borrow_mut(|s| {
         let Some(system) = s.system.clone() else {
             return 0;
@@ -571,6 +570,9 @@ impl Retained {
                     state.retained.remove(&handle);
                     if released && let Some(block) = state.blocks.remove(&handle) {
                         super::remove_source(&mut state, handle, &block);
+                        if std::rc::Rc::strong_count(&block) == 1 {
+                            remember_recent(&mut state, block);
+                        }
                     }
                 }
             }

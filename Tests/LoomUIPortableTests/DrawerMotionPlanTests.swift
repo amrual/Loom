@@ -40,11 +40,7 @@ final class DrawerMotionPlanTests: XCTestCase {
         XCTAssertEqual(points(.easeInCirc), [0.55, 0, 1, 0.45])
     }
 
-    func testReduceMotionAndKeyDisposition() {
-        let motion = LoomDrawerMotionPlan.named("easeOut", milliseconds: 200)
-        XCTAssertEqual(motion.effectiveDuration(reducesMotion: false), 0.2, accuracy: 1e-9)
-        XCTAssertEqual(motion.effectiveDuration(reducesMotion: true), 0)
-
+    func testKeyDisposition() {
         XCTAssertEqual(LoomDrawerMotionPlan.keyDisposition(isClosing: true, sameWindow: true, keyCode: 53, hasCommand: false), .passThrough)
         XCTAssertEqual(LoomDrawerMotionPlan.keyDisposition(isClosing: false, sameWindow: false, keyCode: 53, hasCommand: false), .passThrough)
         XCTAssertEqual(LoomDrawerMotionPlan.keyDisposition(isClosing: false, sameWindow: true, keyCode: 53, hasCommand: false), .dismiss)

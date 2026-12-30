@@ -227,21 +227,26 @@ final class PageTests: XCTestCase, PageEvents {
             state key = 1
             state live = 0 from api.observe(key)
             on show() { emit("value", live) }
+            on load() { emit("needRows", "live", nil, 8) }
             Text("test")
             """, libraries: bindings, trust: .app)
         var context = LoomUIContext(theme: .light, localize: { _ in "a" })
         context.libraries = bindings
-        let host = try LoomApplicationPage(id: "test", document: doc, context: context, initialState: ["key": .int(3)], frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
-        var seen: [LoomCore.Value] = []
-        host.onEvent = { _, args in seen += args }
+        let host = LoomApplicationPage(id: "test", document: doc, context: context, initialState: ["key": .int(3)], frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        var seen: [LoomApp.Value] = [], demands: [[LoomApp.Value]] = []
+        host.onEvent = { name, args in if name == "needRows" { demands.append(args) } else { seen += args } }
         host.view.startSources()
         host.view.updateNow()
         host.view.handle("show")
-        try host.page.set(["key": .int(4)])
+        let page = try XCTUnwrap(host.page)
+        try page.set(["key": .int(4)])
         host.view.handle("show")
         XCTAssertEqual(seen, [.int(3), .int(4)])
-        host.page.close()
-        host.page.close()
+        host.view.handle("load")
+        host.view.handle("load")
+        XCTAssertEqual(demands, [[.string("live"), .null, .int(8)]])
+        page.close()
+        page.close()
         XCTAssertEqual(stopped, 2)
     }
 

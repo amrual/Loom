@@ -64,6 +64,8 @@ fn overshoot_ends_on_step() {
     let peak = p.iter().copied().fold(0., f64::max);
     assert!(peak > 3.002 && peak < 3.02);
     assert_eq!(curve.position(9.), 1.);
+    assert_eq!(curve.position(10.), 1.);
+    assert!((curve.position(10.35) - 3.).abs() < 1e-9);
     assert!((curve.position(10. + 0.35 / 2.) - p[30]).abs() < 1e-6);
     assert_eq!(curve.position(11.), 3.);
 }
@@ -97,6 +99,7 @@ fn press_moves_to_pointer_and_release_to_nearest_step() {
         None
     );
     assert!(!s.tracking());
+    assert_eq!(s.current, 0);
     assert_eq!(press(&mut s, 2, false, 10.), Some(0.));
     assert!(s.lifted());
     assert_eq!(s.settle(10.), Some(settle(0., 2., 10.)));
@@ -121,7 +124,9 @@ fn press_moves_to_pointer_and_release_to_nearest_step() {
 fn press_during_settle_starts_at_visible_place() {
     let mut s = shown(0.);
     press(&mut s, 3, false, 10.);
+    let visible = s.position(10.1);
     let from = press(&mut s, 1, false, 10.1).unwrap();
+    assert_eq!(from, visible);
     assert!(from > 0.1 && from < 2.9);
     assert_eq!(s.settle(10.1), Some(settle(from, 1., 10.1)));
 }
@@ -149,6 +154,7 @@ fn lens_skips_idle_checks() {
         Lens::Update
     );
     assert_eq!(checks, 1);
+    assert_eq!(s.lens(false, false, || false), Lens::Remove);
     assert_eq!(s.lens(true, false, || false), Lens::Remove);
     s.release(false, 10.1);
     assert_eq!(s.lens(true, false, || true), Lens::Update);
@@ -432,6 +438,7 @@ fn the_lens_lifts_from_the_old_place_and_lands_on_the_thumb() {
     assert_eq!(press(&mut s, 3, false, 1.), Some(1.));
     let lifted = LensPose { start: from, frame: Geometry::lifted(g.thumb(3.)), lifted: true };
     assert_eq!(s.lens_pose(&g, Some(from)), lifted);
+    assert_eq!(s.lens_pose(&g, None), LensPose { start: g.thumb(3.), ..lifted });
 }
 
 #[test]
@@ -504,4 +511,28 @@ fn the_room_ends_before_the_image_of_the_end_title_when_it_has_one() {
     let image = Frame { x: 180., y: 0., width: 16., height: 16. };
     assert_eq!(Geometry::title_room(previous, (title, None)), (44., 194.));
     assert_eq!(Geometry::title_room(previous, (title, Some(image))).1, 174.);
+}
+
+#[test]
+fn a_drag_follows_the_pointer_and_a_cancel_returns_to_the_host_value() {
+    let g = track(4);
+    let mut s = shown(1.);
+    s.press(Point { x: g.center(3), y: 47. }, &g, false, true, 10.);
+    assert!(s.tracking() && !s.lifted() && s.settle(10.).is_none());
+    assert!(s.drag(g.center(0) + g.per * 0.25, &g));
+    assert_eq!((s.target(), s.current), (0.25, 0));
+    assert!(s.cancel());
+    assert_eq!((s.current, s.tracking()), (1, false));
+}
+
+#[test]
+fn a_press_and_a_drag_stop_at_the_last_step_that_was_shown() {
+    let (wide, narrow) = (track(5), track(3));
+    let mut s = StepSlider::default();
+    assert!(s.show(0., 5, false, 0.));
+    assert!(s.press(Point { x: wide.center(4), y: 47. }, &wide, false, true, 10.).is_some());
+    assert_eq!((s.target(), s.current), (4., 4));
+    assert!(s.show(0., 3, true, 10.1));
+    assert!(s.drag(wide.center(4), &narrow));
+    assert_eq!((s.target(), s.current), (2., 2));
 }

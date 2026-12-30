@@ -346,10 +346,21 @@ impl Driver {
         &[Option<loom_runtime::display::ShaderTexture>; 2],
         &mut Option<crate::FillPictures>,
     )> {
-        self.materials.values_mut().filter_map(|program| {
-            let inputs = program.inputs.as_mut()?;
-            Some((&inputs.textures, &mut inputs.pictures))
-        })
+        let snapshot = self.scene.snapshot();
+        self.materials
+            .iter_mut()
+            .filter_map(move |(&key, program)| {
+                let inputs = program
+                    .inputs
+                    .as_mut()
+                    .filter(|inputs| inputs.reads_pictures)?;
+                let placed = snapshot.authored(key).and_then(|id| snapshot.get(id));
+                if !placed.is_some_and(|node| node.shown) {
+                    inputs.pictures = None;
+                    return None;
+                }
+                Some((&inputs.textures, &mut inputs.pictures))
+            })
     }
 
     pub fn texture(&mut self, name: &str, texture: Option<&loom_raster_3d::Texture>) {

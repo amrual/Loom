@@ -47,19 +47,12 @@ final class ShaderArgumentsRulesTests: XCTestCase {
         XCTAssertEqual(scalars[12], 0)
     }
 
-    func testBlendAndInject() {
+    func testBlendAndUnpack() {
         let from = [SIMD4<Float>(0, 10, 20, 30)]
         let to = [SIMD4<Float>(10, 20, 30, 40)]
         XCTAssertEqual(LoomShaderArguments.blend(from, to, 0.5), [SIMD4<Float>(5, 15, 25, 35)])
-        var scalars = [Float](repeating: 0, count: 32)
-        XCTAssertTrue(LoomShaderArguments.inject(SIMD4(1, 2, 3, 4), at: 1, into: &scalars))
-        XCTAssertFalse(LoomShaderArguments.inject(SIMD4(1, 2, 3, 4), at: 1, into: &scalars))
-        XCTAssertEqual(Array(scalars[4..<8]), [1, 2, 3, 4])
-        XCTAssertEqual(LoomShaderArguments.unpack(scalars)[1], SIMD4(1, 2, 3, 4))
+        XCTAssertEqual(LoomShaderArguments.unpack([0, 0, 0, 0, 1, 2, 3, 4])[1], SIMD4(1, 2, 3, 4))
         XCTAssertEqual(LoomShaderArguments.unpack([]), [])
-        XCTAssertFalse(LoomShaderArguments.inject(SIMD4(9, 9, 9, 9), at: -1, into: &scalars))
-        XCTAssertFalse(LoomShaderArguments.inject(SIMD4(9, 9, 9, 9), at: 8, into: &scalars))
-        XCTAssertEqual(Array(scalars[4..<8]), [1, 2, 3, 4])
     }
 
     func testSpecScatterPassAndMosaicRules() {

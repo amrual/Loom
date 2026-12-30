@@ -40,10 +40,6 @@ final class FrameClockStateTests: XCTestCase {
         XCTAssertEqual(LoomFrameClockPolicy.clampedRequestedFps(0, untrusted: true), 30)
         XCTAssertEqual(LoomFrameClockPolicy.clampedRequestedFps(120, untrusted: true), 30)
         XCTAssertEqual(LoomFrameClockPolicy.clampedRequestedFps(15, untrusted: true), 15)
-
-        XCTAssertEqual(LoomFrameClockPolicy.clampedBenchRate(-10), 1)
-        XCTAssertEqual(LoomFrameClockPolicy.clampedBenchRate(999), 240)
-        XCTAssertEqual(LoomFrameClockPolicy.clampedBenchRate(90), 90)
     }
 
     func testRegistryThrottlesOrdersBracketsAndSnapshotsReentrantly() {

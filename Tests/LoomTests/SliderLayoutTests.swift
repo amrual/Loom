@@ -71,8 +71,8 @@ final class SliderLayoutTests: XCTestCase {
         XCTAssertEqual([LoomSliderLayout.fraction(of: s), LoomSliderLayout.originFraction(of: s)], [0.25, 0.5])
         XCTAssertEqual([LoomSliderLayout.Colors(s, fraction: 0, resolve: show).knob?.ring, LoomSliderLayout.Colors(s, fraction: 0.5, resolve: show).knob?.ring], [s.offTint, s.borderColor])
         XCTAssertEqual([LoomSliderLayout.Colors(flat, fraction: 0.5, resolve: show).knob?.disc, LoomSliderLayout.Colors(flat, isSlider: false, fraction: 0.5, resolve: show).knob?.disc], [flat.foreground, nil])
-        let step = LoomStepSliderPalette(s, resolve: show), time = LoomTimePickerPalette(resolve: show)
-        XCTAssertEqual([step.accent, step.gray, step.secondary, time.selected], [s.tint, s.offTint, .token("secondary"), .token("accentText")])
+        let time = LoomTimePickerPalette(resolve: show)
+        XCTAssertEqual(time.selected, .token("accentText"))
         XCTAssertEqual(LoomSegmentsInks.disabledOpacity, 0.45)
     }
 }

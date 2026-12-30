@@ -53,11 +53,6 @@ extension LoomView: LoomFrameDriver, LoomFramePlayback {
         set { LoomFramePacing.mode = newValue }
     }
 
-    @_spi(LoomBench) public static var benchFrameRate: Int? {
-        get { LoomFrameClock.benchRate }
-        set { LoomFrameClock.benchRate = newValue.map(LoomFrameClockPolicy.clampedBenchRate) }
-    }
-
     public var loomIsVisible: Bool {
         LoomFrameDrivingPolicy.isVisible(
             playbackActive: playbackActive,

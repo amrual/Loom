@@ -5,19 +5,25 @@ use super::{
     library::input,
 };
 use loom_runtime::{
-    environment::SystemHost,
+    environment::{SystemFacts, SystemHost},
     session::Input,
     values::{Error, Result},
 };
 
-impl SystemHost for Asker {
+pub(super) struct Standing<'a>(pub(super) Asker, pub(super) &'a SystemFacts);
+
+impl SystemHost for Standing<'_> {
+    fn facts(&self) -> Option<&SystemFacts> {
+        Some(self.1)
+    }
+
     fn ask(&self, question: u8, arguments: &[Input<'_>], read: &mut dyn FnMut(&[Input<'_>])) -> Result<()> {
         let mut request = Writer(vec![question]);
         request
             .count(arguments.len())
             .and_then(|()| arguments.iter().try_for_each(|&value| input(&mut request, value)))
             .ok_or(Error::Limit("formatter query"))?;
-        self.ask_with(LOCALE_FIELDS, &mut request.0, |reply| packet(reply, |value| Some(read(list(value)?))))
+        self.0.ask_with(LOCALE_FIELDS, &mut request.0, |reply| packet(reply, |value| Some(read(list(value)?))))
             .ok_or(Error::InvalidReference)
     }
 }

@@ -15,17 +15,38 @@ public enum LoomLocaleFormatters {
 
 package enum LoomFormatters {
     private enum Question: UInt8 {
-        case number, date, clock, template, relative, size, duration, separators, name, offset, day, dayStart, iso, zoneName, roots, digits, place
+        case number, date, clock, template, relative, size, duration, separators, name, offsets, day, dayStart, iso, zoneName, months, figures, place, pattern, fields
     }
 
     private enum Key: Hashable {
         case number(Locale, UInt, String?, Int?), date(Locale, TimeZone, String?, [Int]), template(Locale, String), relative(Locale, TimeZone)
-        case size(Locale), duration(Locale, Bool, Bool), separators(Locale), iso(TimeZone, Bool), locale(String), zoneFile(String), fahrenheit(Locale), place(Locale)
+        case size(Locale), duration(Locale, Bool, Bool), separators(Locale), iso(TimeZone, Bool), locale(String), zoneFile(String), fahrenheit(Locale)
     }
 
     private static let lock = NSRecursiveLock()
     private static var known: [Key: Any] = [:]
-    private static var places = 0
+    private static var identities: [AnyHashable: Int] = [:]
+    private static var lastIdentity = 0
+    static let changes = [NSLocale.currentLocaleDidChangeNotification, .NSSystemTimeZoneDidChange]
+    #if DEBUG
+    static var questions = 0
+    #endif
+
+    private static func identity(_ value: AnyHashable) -> Value {
+        if let known = identities[value] { return .int(known) }
+        if identities.count >= 512 { identities = [:] }
+        lastIdentity += 1
+        identities[value] = lastIdentity
+        return .int(lastIdentity)
+    }
+
+    private static func facts(_ environment: LoomEnvironment?) -> [Value] {
+        lock.lock()
+        defer { lock.unlock() }
+        let standard = LoomEnvironmentDefaults.locale
+        let locales = [environment?.loomLocale ?? standard, standard, LoomEnvironmentDefaults.numberLocale, currentClockLocale]
+        return locales.map { identity($0) } + [environment?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone, .current].map { identity($0) }
+    }
 
     private static func kept<T>(_ key: Key, _ make: () -> T) -> T {
         if let value = known[key] { return value as! T }
@@ -44,6 +65,9 @@ package enum LoomFormatters {
         guard let question = Question(rawValue: question) else { return nil }
         lock.lock()
         defer { lock.unlock() }
+        #if DEBUG
+        questions += 1
+        #endif
         return reply(question, arguments, environment) ?? [.null]
     }
 
@@ -54,6 +78,7 @@ package enum LoomFormatters {
         func locale(_ index: Int) -> Locale? {
             switch argument(index) {
             case .null: return environment?.loomLocale ?? LoomEnvironmentDefaults.locale
+            case .int: return currentClockLocale
             case let .bool(countsNumbers): return countsNumbers ? LoomEnvironmentDefaults.numberLocale : LoomEnvironmentDefaults.locale
             case let name: return name.asString.flatMap(named)
             }
@@ -65,6 +90,7 @@ package enum LoomFormatters {
             case let name: return LoomDate.zone(name)
             }
         }
+        func samples(_ first: Int, _ text: (Value) -> String?) -> [Value] { arguments.dropFirst(first).map { text($0).map(Value.string) ?? .null } }
         let date = argument(0).asDouble.map(Date.init(timeIntervalSince1970:)) ?? Date()
         switch question {
         case .number:
@@ -76,19 +102,32 @@ package enum LoomFormatters {
             let pattern = integer(2) == 5 ? given.map { template($0, locale: locale) } : given
             let shown = Value.string(dates(locale, own, pattern: pattern, look: (2...4).map(integer)).string(from: date))
             return own == zone ? [shown] : [shown, .bool(true)]
-        case .clock: return text(clock(date, includeDate: argument(1).isTruthy))
+        case .clock:
+            let shown = [argument(0)] + arguments.dropFirst(2)
+            return shown.map { .string(clock($0.asDouble.map(Date.init(timeIntervalSince1970:)) ?? date, includeDate: argument(1).isTruthy)) }
         case .template: return locale(1).flatMap { text(template(argument(0).text, locale: $0)) }
         case .relative:
             guard let locale = locale(2), let zone = zone(3) else { return nil }
+            if arguments.count > 4 {
+                guard #available(macOS 10.15, *) else { return nil }
+                return stride(from: 4, to: arguments.count - 1, by: 2).map { .string(relative(integer($0 + 1), unit: integer($0), locale: locale, timeZone: zone)) }
+            }
             let reference = Date(timeIntervalSince1970: argument(1).asDouble ?? 0)
             guard #available(macOS 10.15, *) else { return text(duration(abs(date.timeIntervalSince(reference)), isFull: false, locale: locale)) }
             return text(relative(date, to: reference, locale: locale, timeZone: zone))
         case .size:
-            guard let locale = locale(2), let count = argument(0).asDouble else { return nil }
+            guard let locale = locale(2) else { return nil }
+            if arguments.count > 4 {
+                guard #available(macOS 10.15, *) else { return nil }
+                return samples(4) { size($0.asDouble ?? 0, exponent: integer(1), locale: locale) }
+            }
+            guard let count = argument(0).asDouble else { return nil }
             guard #available(macOS 10.15, *) else {
-                return [.string(ByteCountFormatter.string(fromByteCount: bytes(argument(3)), countStyle: .file)), .bool(true)]
+                return text(ByteCountFormatter.string(fromByteCount: bytes(argument(3)), countStyle: .file))
             }
             return text(size(count, exponent: integer(1), locale: locale))
+        case .duration where arguments.count > 3:
+            return locale(2).map { locale in samples(3) { duration($0.asDouble ?? 0, isFull: argument(1).isTruthy, locale: locale) } }
         case .duration: return locale(2).flatMap { text(duration(argument(0).asDouble ?? 0, isFull: argument(1).isTruthy, locale: $0)) }
         case .separators:
             guard let locale = locale(0) else { return nil }
@@ -105,7 +144,7 @@ package enum LoomFormatters {
             case 2: return text(named.localizedString(forRegionCode: code))
             default: return text(named.localizedString(forScriptCode: code))
             }
-        case .offset: return zone(1).map { [.int($0.secondsFromGMT(for: date))] }
+        case .offsets: return zone(0).map { offsets($0, integer(1), integer(2)) }
         case .day:
             guard let zone = zone(1) else { return nil }
             var calendar = Calendar(identifier: .iso8601)
@@ -124,19 +163,65 @@ package enum LoomFormatters {
             guard let zone = zone(3), let locale = locale(2) else { return nil }
             return text(zoneName(integer(0), of: zone, at: Date(timeIntervalSince1970: argument(1).asDouble ?? 0), locale: locale))
             #endif
-        case .roots: return arguments.map { .double(cbrt($0.asDouble ?? 0)) }
-        case .digits:
-            guard let locale = locale(0) else { return nil }
-            let f = numbers(locale, .decimal)
-            return [.int(f.groupingSize), .int(f.secondaryGroupingSize), .string(f.groupingSeparator ?? "")] + arguments.dropFirst().map { .string(f.string(from: exact($0)) ?? "") }
-        case .place:
-            return locale(0).map { locale in
-                [.int(kept(.place(locale)) {
-                    places += 1
-                    return places
-                })]
-            }
+        case .figures:
+            guard let locale = locale(1), let style = NumberFormatter.Style(rawValue: UInt(integer(0))) else { return nil }
+            let f = numbers(locale, style, code: argument(2).asString, digits: argument(3).asInt)
+            return samples(4) { f.string(from: exact($0)) }
+        case .place where arguments.isEmpty: return facts(environment)
+        case .place where arguments.count > 1: return zone(1).map { [identity($0)] }
+        case .place: return locale(0).map { [identity($0)] }
+        case .pattern:
+            guard let locale = locale(4) else { return nil }
+            let given = argument(0).asString
+            let f = dates(locale, LoomDate.utc, pattern: integer(1) == 5 ? given.map { template($0, locale: locale) } : given, look: (1...3).map(integer))
+            return [.string(f.dateFormat), .bool([.gregorian, .iso8601].contains(calendar(integer(3), locale).identifier))]
+        case .fields:
+            guard let locale = locale(1) else { return nil }
+            let f = dates(locale, LoomDate.utc, pattern: argument(0).text, look: [0, 0, integer(2)])
+            return samples(3) { f.string(from: Date(timeIntervalSince1970: $0.asDouble ?? 0)) }
+        case .months:
+            guard let locale = locale(1) else { return nil }
+            return months(calendar(integer(0), locale), integer(2), integer(3))
         }
+    }
+
+    private static func offsets(_ zone: TimeZone, _ start: Int, _ end: Int) -> [Value] {
+        func offset(_ time: Int) -> Int { zone.secondsFromGMT(for: Date(timeIntervalSince1970: Double(time))) }
+        var time = start, current = offset(start), found = [Value.int(start), .int(current)], change = start
+        while time < end {
+            if change <= time {
+                let known = zone.nextDaylightSavingTimeTransition(after: Date(timeIntervalSince1970: Double(time)))?.timeIntervalSince1970 ?? .infinity
+                change = known < Double(end) ? max(time + 1, Int(known.rounded(.up))) : end
+            }
+            var next = min(time + 604_800, change, end)
+            if offset(next) != current {
+                while next - time > 1 {
+                    let middle = time + (next - time) / 2
+                    if offset(middle) == current { time = middle } else { next = middle }
+                }
+                current = offset(next)
+                found += [.int(next), .int(current)]
+            }
+            time = next
+        }
+        return found
+    }
+
+    private static func calendar(_ kind: Int, _ locale: Locale) -> Calendar {
+        kind == 1 ? gregorian(LoomDate.utc) : kind == 2 ? .current : locale.calendar
+    }
+
+    private static func months(_ calendar: Calendar, _ start: Int, _ end: Int) -> [Value]? {
+        var calendar = calendar, time = Date(timeIntervalSince1970: Double(start) * 86_400), found: [Value] = []
+        calendar.timeZone = LoomDate.utc
+        let last = Date(timeIntervalSince1970: Double(end) * 86_400)
+        while time < last {
+            let fields = calendar.dateComponents([.era, .year, .month], from: time)
+            guard fields.isLeapMonth != true, let month = calendar.dateInterval(of: .month, for: time), month.end > time else { return nil }
+            found += [Int(month.start.timeIntervalSince1970 / 86_400), fields.era ?? 0, fields.year ?? 0, fields.month ?? 0].map(Value.int)
+            time = month.end
+        }
+        return found
     }
 
     static func bytes(_ count: Value) -> Int64 { count.asInt.map(Int64.init) ?? .max }
@@ -294,6 +379,14 @@ package enum LoomFormatters {
     static let clockLocale = SystemLocale.dates
     #endif
 
+    private static var currentClockLocale: Locale {
+        #if canImport(ObjectiveC)
+        return clocks[0].locale == .autoupdatingCurrent ? .current : clocks[0].locale
+        #else
+        return clocks[0].locale
+        #endif
+    }
+
     static func clockFormatter(includeDate: Bool, environment: [String: String] = ProcessInfo.processInfo.environment, locale: Locale? = nil) -> DateFormatter {
         let f = DateFormatter()
         if let locale = environment["LOOM_CLOCK_LOCALE"], !locale.isEmpty {
@@ -346,13 +439,24 @@ package enum LoomFormatters {
     #if canImport(Darwin)
     @available(macOS 10.15, *)
     private static func relative(_ date: Date, to reference: Date, locale: Locale, timeZone: TimeZone) -> String {
-        let formatter = kept(.relative(locale, timeZone)) {
+        relativeFormatter(locale, timeZone).localizedString(for: date, relativeTo: reference)
+    }
+
+    @available(macOS 10.15, *)
+    private static func relative(_ count: Int, unit: Int, locale: Locale, timeZone: TimeZone) -> String {
+        var fields = DateComponents()
+        fields.setValue(count, for: ([.year, .month, .weekOfMonth, .day, .hour, .minute, .second] as [Calendar.Component])[unit])
+        return relativeFormatter(locale, timeZone).localizedString(from: fields)
+    }
+
+    @available(macOS 10.15, *)
+    private static func relativeFormatter(_ locale: Locale, _ timeZone: TimeZone) -> RelativeDateTimeFormatter {
+        kept(.relative(locale, timeZone)) {
             let f = RelativeDateTimeFormatter()
             f.locale = locale
             f.calendar = gregorian(timeZone)
             return f
         }
-        return formatter.localizedString(for: date, relativeTo: reference)
     }
 
     @available(macOS 10.15, *)
@@ -386,11 +490,16 @@ package enum LoomFormatters {
     #else
     private static func relative(_ date: Date, to reference: Date, locale: Locale, timeZone: TimeZone) -> String {
         let elapsed = gregorian(timeZone).dateComponents([.year, .month, .weekOfMonth, .day, .hour, .minute, .second], from: reference, to: date)
-        let units: [(component: Calendar.Component, field: Date.RelativeFormatStyle.Field)] = [
-            (.year, .year), (.month, .month), (.weekOfMonth, .week), (.day, .day), (.hour, .hour), (.minute, .minute), (.second, .second),
-        ]
-        let largest = units.first { (elapsed.value(for: $0.component) ?? 0) != 0 } ?? (.second, .second)
-        let count = elapsed.value(for: largest.component) ?? 0
+        let largest = relativeUnits.firstIndex { (elapsed.value(for: $0.component) ?? 0) != 0 } ?? 6
+        return relative(elapsed.value(for: relativeUnits[largest].component) ?? 0, unit: largest, locale: locale, timeZone: timeZone)
+    }
+
+    private static let relativeUnits: [(component: Calendar.Component, field: Date.RelativeFormatStyle.Field)] = [
+        (.year, .year), (.month, .month), (.weekOfMonth, .week), (.day, .day), (.hour, .hour), (.minute, .minute), (.second, .second),
+    ]
+
+    private static func relative(_ count: Int, unit: Int, locale: Locale, timeZone: TimeZone) -> String {
+        let largest = relativeUnits[unit]
         let start = Date(timeIntervalSinceReferenceDate: 0), calendar = gregorian(LoomDate.utc)
         let end = calendar.date(byAdding: largest.component, value: abs(count), to: start) ?? start
         return Date.AnchoredRelativeFormatStyle(anchor: count < 0 ? start : end, allowedFields: [largest.field], presentation: .numeric, unitsStyle: .wide, locale: locale, calendar: calendar).format(count < 0 ? end : start)

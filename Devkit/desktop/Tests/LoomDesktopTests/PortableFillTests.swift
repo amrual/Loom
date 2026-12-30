@@ -14,54 +14,6 @@ final class PortableFillTests: XCTestCase {
     MetalView("halves", "#0000FF80").frame(width: 100, height: 60).id("fill")
     """
 
-    private static let dots = """
-    shader dots \"\"\"
-    LOOM_INSTANCE(dots) {
-        return instance.uv.x < 0.5 ? half4(half3(instance.args.rgb), 1) * half(instance.opacity) : half4(0);
-    }
-    \"\"\"
-    shader dotsPlace \"\"\"
-    LOOM_PLACE(dotsPlace) {
-        float i = instance.index;
-        return float4x4(float4(5.0 + i * 10.0 + u.args[0].x, 5, 4, i * 3.14159265), float4(i, 0, 1 - i, 1), float4(0), float4(i < 2.0 ? 1.0 : 0.0, 0, 0, 0));
-    }
-    \"\"\"
-    MetalView("dots", 0, instances: 3, place: "dotsPlace").frame(width: 30, height: 10).id("fill")
-    """
-
-    func testPlacedInstancesAreDrawnOnTheCPU() throws {
-        let (painter, element, _) = try stage(.untrusted, Self.dots)
-        let fills = painter.portableFills
-        XCTAssertTrue(fills.places("dots", with: "dotsPlace"))
-        XCTAssertFalse(fills.places("dotsPlace", with: "dots"))
-        let picture = try XCTUnwrap(fills.placed("dots", place: "dotsPlace", count: 3, for: element, size: CGSize(width: 30, height: 10), magnitude: 1, arguments: ShaderArguments([.int(0)], painter.palette), time: 0, moving: false, turn: 1))
-        func px(_ x: Int, _ y: Int) -> [UInt8] { Array(picture.bgra[(y * 30 + x) * 4 ..< (y * 30 + x) * 4 + 4]) }
-        XCTAssertEqual(px(3, 5), [255, 0, 0, 255])
-        XCTAssertEqual(px(6, 5), [0, 0, 0, 0])
-        XCTAssertEqual(px(13, 5), [0, 0, 0, 0], "the second instance is turned half a circle, so its left half lies on the right")
-        XCTAssertEqual(px(16, 5), [0, 0, 255, 255])
-        XCTAssertEqual(px(23, 5), [0, 0, 0, 0], "an instance placed with no opacity is not drawn")
-    }
-
-    func testPlacedInstancesKeepDrawingOutsideTheRecordBudget() throws {
-        let source = """
-        shader stackItem \"\"\"
-        LOOM_INSTANCE(stackItem) { return half4(half3(instance.args.rgb), 1); }
-        \"\"\"
-        shader stackPlace \"\"\"
-        LOOM_PLACE(stackPlace) {
-            float last = instance.index == 16.0 ? 1.0 : 0.0;
-            return float4x4(float4(64, 64, 128, 0), float4(last, 0, 1 - last, 1), float4(0), float4(1, 0, 0, 0));
-        }
-        \"\"\"
-        MetalView("stackItem", instances: 17, place: "stackPlace").frame(width: 128, height: 128).id("fill")
-        """
-        let (painter, element, _) = try stage(.untrusted, source)
-        let picture = try XCTUnwrap(painter.portableFills.placed("stackItem", place: "stackPlace", count: 17, for: element, size: CGSize(width: 128, height: 128),
-                                                                magnitude: 1, arguments: ShaderArguments([], painter.palette), time: 0, moving: false, turn: 1))
-        XCTAssertEqual(Array(picture.bgra.prefix(4)), [0, 0, 255, 255])
-    }
-
     private func stage(_ trust: LoomTrust, _ source: String = halves) throws -> (Painter, Element, LoomLayoutSession) {
         let size = CGSize(width: 200, height: 200)
         let stage = try PaintStage(source, size, paper: .clear, trust: trust)
@@ -101,13 +53,6 @@ final class PortableFillTests: XCTestCase {
         """)
         let arguments = ShaderArguments([.int(0)], painter.palette)
         XCTAssertNil(painter.portableFills.picture("slow", for: fill, size: size, magnitude: 1, arguments: arguments, time: 0, moving: false, turn: 1))
-        for head in ["LOOM_INSTANCE(dots) {", "LOOM_PLACE(dotsPlace) {"] {
-            let slow = Self.dots.replacingOccurrences(of: head, with: "\(wave)\n\(head) \(loop) if (sum == 0.5) { return \(head.contains("PLACE") ? "float4x4(float4(sum), float4(0), float4(0), float4(0))" : "half4(sum)"); }")
-            XCTAssertNotEqual(slow, Self.dots)
-            let (painter, dots, _) = try stage(.untrusted, slow)
-            XCTAssertTrue(painter.portableFills.places("dots", with: "dotsPlace"))
-            XCTAssertNil(painter.portableFills.placed("dots", place: "dotsPlace", count: 3, for: dots, size: size, magnitude: 1, arguments: arguments, time: 0, moving: false, turn: 1))
-        }
     }
 
     func testLargeAndMovingFillsAreDrawnAtABoundedSize() throws {

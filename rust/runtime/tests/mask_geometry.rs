@@ -274,3 +274,14 @@ fn testAPendingDipCrossesFromEdgeToEdge() {
     assert!((half.alpha(0.) - 1.).abs() <= 1e-6);
     assert!(moving(Text("circle")).unwrap().at(100., 0.).is_none());
 }
+
+#[test]
+fn a_mask_stays_at_the_place_of_its_bounds() {
+    let bounds = Frame { x: 10., y: 5., width: 40., height: 20. };
+    let circle = MaskKind::Circle.shell(bounds).unwrap();
+    assert_eq!(circle.frame, Frame { x: 20., y: 5., width: 20., height: 20. });
+    assert_eq!(circle.radii, [10.; 4]);
+    let capsule = MaskKind::Capsule.shell(bounds).unwrap();
+    assert_eq!(capsule.frame, bounds);
+    assert_eq!(capsule.radii, [10.; 4]);
+}

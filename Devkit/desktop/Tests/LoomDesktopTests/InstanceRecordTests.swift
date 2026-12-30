@@ -1,4 +1,3 @@
-import CLoomBridge
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -93,20 +92,6 @@ final class InstanceRecordTests: XCTestCase {
         XCTAssertEqual(try shot(source, state: extra), painted)
     }
 
-    func testAtlasTintAndOpacityBlendInOrder() throws {
-        let texture = try XCTUnwrap(InstanceTexture(width: 2, height: 1, bgra: [0, 0, 128, 128, 255, 0, 0, 255], columns: 2, linear: false))
-        func picture(_ arguments: [SIMD4<Float>], _ records: [Value]) throws -> [UInt8] {
-            let packed = LoomShaderInstanceSpec.pack(try records.map { try XCTUnwrap(LoomShaderInstanceSpec($0)) }, shown: [], atlas: LoomShaderAtlas(texture.grid))
-            let bounds = LoomShaderRecordBounds(view_width: 2, view_height: 1, fit: 1, limit: .infinity, most: .infinity, chain: 0, floor: 0,
-                                                pass_work: 0, pass_fit: 0, missing: 0, drawn_width: 0, drawn_height: 0)
-            return InstanceRaster.draw(packed, bounds: bounds, fragment: nil, texture: texture,
-                                       inputs: [], arguments: arguments, time: 0, covers: true).bgra
-        }
-        let one: Value = ["x": 0.5, "y": 0.5, "width": 1, "height": 1, "cell": 1], both: Value = ["x": 1, "y": 0.5, "width": 2, "height": 1, "opacity": 0.5]
-        XCTAssertEqual(try picture([], [one, both]), [191, 0, 64, 255, 0, 0, 64, 64])
-        XCTAssertEqual(try picture([SIMD4(0, 1, 0, 0.5)], [both]), [0, 32, 0, 32, 0, 32, 0, 32])
-    }
-
     func testBrightColorsClampBeforeTheNextInstanceBlends() throws {
         let source = """
         shader bright \"\"\"
@@ -160,134 +145,5 @@ final class InstanceRecordTests: XCTestCase {
         """
         let bars: [String: Value] = ["bars": [["x": 8, "y": 8, "width": 16, "height": 16, "args": [1, 0, 0]]]]
         XCTAssertEqual(try shot(source, state: bars), try shot(source))
-    }
-
-    func testEveryStillBatchDrawsInOneFrame() throws {
-        let (fills, elements) = try batches(12, """
-        LOOM_INSTANCE(solid) { return half4(half3(instance.args.rgb), 1); }
-        """)
-        for e in elements { XCTAssertEqual(try XCTUnwrap(try picture(fills, e, layers: 1)).width, 128) }
-    }
-
-    func testOverlappingAndCostlyBatchesLosePixelsBeforeTheyDisappear() throws {
-        let (fills, elements) = try batches(3, """
-        LOOM_INSTANCE(solid) {
-            float sum = 0;
-            for (int i = 0; i < 256; i++) { sum += sin(instance.uv.x * float(i)); }
-            return half4(half3(instance.args.rgb), sum > 1000.0 ? 0 : 1);
-        }
-        """)
-        let one = try XCTUnwrap(try picture(fills, elements[0], layers: 1)), many = try XCTUnwrap(try picture(fills, elements[1], layers: 40))
-        XCTAssertLessThan(one.width, 128)
-        XCTAssertLessThan(many.width, one.width)
-        for shown in [one, many] {
-            XCTAssertEqual(shown.bgra.count, shown.width * shown.width * 4)
-            XCTAssertEqual(Array(shown.bgra.prefix(4)), [0, 0, 255, 255])
-        }
-        XCTAssertLessThan(try XCTUnwrap(try picture(fills, elements[2], layers: 1, moving: true)).width, one.width)
-        XCTAssertEqual(try XCTUnwrap(try picture(fills, elements[0], layers: 1)).width, one.width)
-    }
-
-    func testManyMovingParticleListsTakeTurnsAndNeverDisappear() throws {
-        let (fills, elements) = try batches(5, """
-        LOOM_INSTANCE(solid) {
-            float sum = 0;
-            for (int i = 0; i < 48; i++) { sum += sin(instance.uv.x * float(i)); }
-            return half4(half3(instance.args.rgb), sum > 1000.0 ? 0 : 1);
-        }
-        """)
-        let arguments = ShaderArguments([], try Palette(file: nil, name: "Day"))
-        func frame(_ turn: Int, lists: Range<Int>) throws -> [Int] {
-            var redrawn: [Int] = []
-            for list in lists {
-                let items = (0 ..< 1000).compactMap { LoomShaderInstanceSpec(["x": .double(Double($0 % 40) * 10 + 5), "y": .double(Double($0 / 40) * 10 + 5), "width": 4, "height": 4, "args": [1, 0, 0]]) }
-                let before = fills.computed
-                let shown = fills.records("solid", targets: items, positions: items.map(\.values), asset: nil, image: nil, for: elements[list], size: CGSize(width: 400, height: 250),
-                                          magnitude: 2, arguments: arguments, time: list < 4 ? Float(turn) : 0, moving: list < 4, turn: turn)
-                XCTAssertTrue(try XCTUnwrap(shown.picture, "list \(list) in frame \(turn)").bgra.contains(255))
-                if fills.computed > before { redrawn.append(list) }
-                XCTAssertEqual(shown.waits, fills.computed == before && list < 4)
-            }
-            fills.finish(turn: turn - 1)
-            return redrawn
-        }
-        XCTAssertEqual(try frame(1, lists: 0 ..< 5), [0, 1, 2, 3, 4])
-        var counts = [Int](repeating: 0, count: 5)
-        for turn in 2 ... 41 { for list in try frame(turn, lists: 0 ..< 5) { counts[list] += 1 } }
-        XCTAssertEqual(counts[4], 0)
-        XCTAssertLessThan(counts[0], 40)
-        XCTAssertLessThanOrEqual(try XCTUnwrap(counts[..<4].max()) - (try XCTUnwrap(counts[..<4].min())), 1)
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(counts[..<4].min()), 8)
-        for turn in 42 ... 44 { _ = try frame(turn, lists: 0 ..< 1) }
-        XCTAssertEqual(try frame(45, lists: 0 ..< 1), [0])
-    }
-
-    func testListsWithChangingTexturesTakeTurnsAndNeverDisappear() throws {
-        let side = 1024, count = 5
-        let (fills, elements) = try batches(count, "LOOM_INSTANCE(solid) { return half4(1); }")
-        let arguments = ShaderArguments([], try Palette(file: nil, name: "Day")), asset = try XCTUnwrap(ShaderInstances.asset(["asset": "pair"]))
-        let items = [try XCTUnwrap(LoomShaderInstanceSpec(["x": 4, "y": 4, "width": 8, "height": 8]))]
-        let ids = elements.map { _ in loom_image_create() }
-        defer { ids.forEach(loom_image_close) }
-        for moving in [true, false] {
-            var seen = [Int](repeating: 0, count: count)
-            for frame in 1 ... 24 {
-                let turn = moving ? frame : 24 + frame
-                for list in 0 ..< count {
-                    let rgba = [UInt8](repeating: UInt8(turn), count: side * side * 4)
-                    XCTAssertTrue(loom_image_show(ids[list], UInt32(side), UInt32(side), rgba, rgba.count))
-                    let shown = fills.records("atlas", targets: items, positions: items.map(\.values), asset: asset, image: InstanceImage(ids[list]), for: elements[list],
-                                              size: CGSize(width: 8, height: 8), magnitude: 1, arguments: arguments, time: 0, moving: moving, turn: turn)
-                    guard let picture = shown.picture else {
-                        XCTAssertTrue(shown.waits)
-                        XCTAssertEqual(turn, 1, "list \(list) is empty in frame \(turn), moving \(moving)")
-                        continue
-                    }
-                    let drawn = Int(picture.bgra[(4 * 8 + 4) * 4 + 3])
-                    XCTAssertEqual(shown.waits, drawn != turn)
-                    XCTAssertLessThanOrEqual(turn - drawn, 2, "list \(list), moving \(moving)")
-                    if drawn == turn { seen[list] += 1 }
-                }
-                fills.finish(turn: turn - 1)
-            }
-            XCTAssertLessThanOrEqual(try XCTUnwrap(seen.max()) - (try XCTUnwrap(seen.min())), 1)
-        }
-    }
-
-    func testAShaderTooCostlyForOnePixelIsNotDrawn() throws {
-        let loops = "for (int i = 0; i < 1024; i++) { for (int j = 0; j < 64; j++) {"
-        let waves = (0 ..< 52).map { "float wave\($0)(float x) { float sum = 0; \(loops) \(String(repeating: $0 == 0 ? "sum = sin(x); " : "sum = wave\($0 - 1)(x); ", count: 16)) } } return sum; }" }.joined(separator: "\n")
-        let wave = "float wave(float x) { float sum = 0; \(loops) sum += sin(x * float(i + j)); } } return sum; }"
-        for (code, body) in [(wave, "for (int i = 0; i < 1024; i++) { sum += wave(float(i)); }"), (waves, "for (int i = 0; i < 0; i++) { sum += wave51(1); } sum += wave51(1);")] {
-            let (fills, elements) = try batches(1, "\(code)\nLOOM_INSTANCE(solid) { float sum = 0; \(body) return half4(sum); }")
-            XCTAssertNil(try picture(fills, elements[0], layers: 1), body)
-            XCTAssertEqual(fills.computed, 0, body)
-        }
-    }
-
-    private func batches(_ count: Int, _ code: String) throws -> (PortableFills, [Element]) {
-        let source = "shader solid \"\"\"\n" + code + "\n\"\"\"\nVStack { for i in range(\(count)) key i { Rect().frame(width: 8, height: 8) } }"
-        let palette = try Palette(file: nil, name: "Day"), images = try Images(icons: nil, media: nil)
-        let session = LoomLayoutSession(document: try LoomCompiler.compile(source, trust: .untrusted), measurer: Typesetter(palette: palette, images: images))
-        _ = session.layout(in: CGSize(width: 100, height: 400))
-        var elements: [Element] = []
-        try XCTUnwrap(session.runtime.root).forEachDescendant { if $0.kind == .rect { elements.append($0) } }
-        XCTAssertEqual(elements.count, count)
-        return (PortableFills(session.runtime.document), elements)
-    }
-
-    private func picture(_ fills: PortableFills, _ e: Element, layers: Int, moving: Bool = false) throws -> (bgra: [UInt8], width: Int)? {
-        let arguments = ShaderArguments([], try Palette(file: nil, name: "Day"))
-        let record: Value = ["x": 64, "y": 64, "width": 128, "height": 128, "args": [1, 0, 0]]
-        let items = Array(repeating: record, count: layers).compactMap { LoomShaderInstanceSpec($0) }
-        return fills.records("solid", targets: items, positions: items.map(\.values), asset: nil, image: nil, for: e, size: CGSize(width: 128, height: 128),
-                             magnitude: 1, arguments: arguments, time: 0, moving: moving, turn: 1).picture
-    }
-
-    func testOversizeTexturesAndAssetsAreRejected() throws {
-        XCTAssertFalse(InstanceTexture.accepts(width: Int.max, height: 1))
-        XCTAssertFalse(InstanceTexture.accepts(width: 1024, height: 1025))
-        XCTAssertNil(ShaderInstances.asset(["asset": "pair", "grid": [2, 0]]))
-        XCTAssertNil(ShaderInstances.asset(["asset": "pair", "filter": "trilinear"]))
     }
 }

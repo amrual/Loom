@@ -93,13 +93,5 @@ final class EffectPlansTests: XCTestCase {
         XCTAssertNil(LoomPathOutlineSpec(["outline": .double(.infinity)]))
         XCTAssertEqual(LoomPathOutlineSpec(["outline": .list([.double(4), .double(-1), .double(.infinity), .double(2)]), "cap": .string("square"), "join": .string("round")]),
                        LoomPathOutlineSpec(["outline": .list([.double(4), .double(2)]), "cap": .string("square"), "join": .string("round")]))
-
-        let offsetCircle = LoomShapeMaskGeometry(circle: true, bounds: CGRect(x: 10, y: 5, width: 40, height: 20))
-        XCTAssertEqual(offsetCircle.frame, CGRect(x: 20, y: 5, width: 20, height: 20))
-        XCTAssertEqual(offsetCircle.radius, 10)
-        let offsetCapsule = LoomShapeMaskGeometry(circle: false, bounds: CGRect(x: 10, y: 5, width: 40, height: 20))
-        XCTAssertEqual(offsetCapsule.frame, CGRect(x: 10, y: 5, width: 40, height: 20))
-        XCTAssertEqual(offsetCapsule.radius, 10)
-        XCTAssertEqual(LoomShapeMaskGeometry(circle: true, in: .zero).radius, 0)
     }
 }

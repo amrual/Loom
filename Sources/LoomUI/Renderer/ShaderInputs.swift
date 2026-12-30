@@ -7,11 +7,6 @@ struct BoundInput: Equatable {
     let wrap: UInt32
     let linear: Bool
 
-    func sample(_ uv: SIMD2<Float>, level: Float) -> SIMD4<Float> {
-        let texel = loom_texture_sample(texture, wrap, linear, uv.x, uv.y, level)
-        return SIMD4(texel.r, texel.g, texel.b, texel.a)
-    }
-
     static func give(_ inputs: [BoundInput]) {
         for (slot, input) in inputs.enumerated() { loom_program_input(UInt32(slot), input.texture, input.wrap, input.linear) }
     }

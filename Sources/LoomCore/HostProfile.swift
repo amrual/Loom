@@ -21,10 +21,6 @@ public struct LoomCompletionHints: Equatable {
             self.contains = contains.map { $0.lowercased() }
             self.shape = shape
         }
-
-        func matches(_ lowercasedType: String) -> Bool {
-            equals.contains(lowercasedType) || contains.contains { lowercasedType.contains($0) }
-        }
     }
 
     public var libraryOrder: [String]
@@ -44,18 +40,6 @@ public struct LoomCompletionHints: Equatable {
     }
 
     public static let engine = LoomCompletionHints(engineOrder: ["format", "text", "time", "motion", "p2d", "g3d", "audio"])
-
-    public var libraryRanks: [String: Int] {
-        var ranks: [String: Int] = [:]
-        for (index, name) in libraryOrder.enumerated() where ranks[name] == nil { ranks[name] = index }
-        return ranks
-    }
-
-    public static func recordShape(for returnType: String?, in shapes: [RecordShape]) -> String? {
-        guard let returnType, !shapes.isEmpty else { return nil }
-        let lower = returnType.lowercased()
-        return shapes.first { $0.matches(lower) }?.shape
-    }
 }
 
 public struct LoomSectionIcon {

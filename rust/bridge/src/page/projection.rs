@@ -36,6 +36,7 @@ impl Projection {
             bytes: Writer(Vec::new()),
         });
         let mut shared = Map::default();
+        let mut compared = Map::default();
         let mut remaining = 8 * BUDGET;
         for (at, item) in instances.iter().enumerate() {
             if item.locals.count == 0 {
@@ -45,10 +46,10 @@ impl Projection {
             let locals = session.instance_locals(at as u32)?;
             let mut previous = prior.and_then(|old| {
                 let (node, range) = old.items.get(&origin)?;
-                (*node == item.node.0 && range.len() == locals.len() + 1).then(|| old.values(range))
+                (*node == item.node.0 && range.len() == locals.len() + 1).then_some((old, range))
             });
             let mut carried = if kept.get(at) == Some(&true) {
-                previous.take()
+                previous.take().map(|(old, range)| old.values(range))
             } else {
                 None
             };
@@ -83,13 +84,20 @@ impl Projection {
                 return None;
             }
             let fields = first..next.fields.len() as u32;
-            if let Some(previous) = previous
-                && previous.zip(next.values(&fields)).all(|(a, b)| {
-                    if a.len() != b.len() || a.len() > remaining {
-                        return false;
+            if let Some((old, range)) = previous
+                && old.spans(range).iter().zip(next.spans(&fields)).enumerate().all(|(n, (a, b))| {
+                    let mut same = || {
+                        if a.len() != b.len() || a.len() > remaining {
+                            return false;
+                        }
+                        remaining -= a.len();
+                        old.span(a) == next.span(b)
+                    };
+                    if locals.get(n).is_some_and(|&local| shared_key(local).is_some()) {
+                        *compared.entry((a.start, b.start)).or_insert_with(same)
+                    } else {
+                        same()
                     }
-                    remaining -= a.len();
-                    a == b
                 })
             {
                 if kept.is_empty() {
@@ -107,8 +115,14 @@ impl Projection {
     }
 
     fn values(&self, fields: &Range<u32>) -> impl DoubleEndedIterator<Item = &[u8]> {
-        self.fields[fields.start as usize..fields.end as usize]
-            .iter()
-            .map(|range| &self.bytes.0[range.start as usize..range.end as usize])
+        self.spans(fields).iter().map(|span| self.span(span))
+    }
+
+    fn spans(&self, fields: &Range<u32>) -> &[Range<u32>] {
+        &self.fields[fields.start as usize..fields.end as usize]
+    }
+
+    fn span(&self, span: &Range<u32>) -> &[u8] {
+        &self.bytes.0[span.start as usize..span.end as usize]
     }
 }

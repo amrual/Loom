@@ -6,9 +6,6 @@
 typedef struct { size_t columns, rows; double block; } LoomShaderGrid;
 LoomShaderGrid loom_shader_scatter(double width, double height, double block, float requested, bool trusted);
 
-typedef struct { float r, g, b, a; } LoomShaderColor;
-typedef LoomShaderColor (*LoomShaderSample)(uint64_t, uint32_t, float, float, bool, float);
-
 typedef struct {
     double x, y, width, height, advance, ascent, descent;
     size_t has_ink;
@@ -51,28 +48,5 @@ LoomBridgeAnswer loom_shader_program(const uint64_t *_Nonnull words, size_t coun
 LoomBridgeAnswer loom_shader_source(uint64_t build, const uint8_t *_Nonnull input, size_t count);
 LoomBridgeAnswer loom_shader_diagnostic(uint64_t file_length, const uint8_t *_Nonnull input, size_t count);
 LoomBridgeAnswer loom_shader_words(uint64_t program);
-LoomBridgeAnswer loom_shader_machine(uint64_t program, uint64_t *_Nonnull facts, size_t length);
-uint32_t loom_shader_run(uint64_t machine, uint64_t changes, const void *_Nonnull slots, size_t count,
-                         uint32_t lanes, void *_Nonnull output, size_t length, LoomShaderSample _Nullable sample, uint64_t context);
-
-typedef struct { uint64_t fragment, placer; size_t count; } LoomShaderSprites;
-uint32_t loom_shader_sprites(const LoomShaderSprites *_Nonnull jobs, size_t count, const void *_Nonnull args, size_t length,
-                             size_t width, size_t height, float x, float y, float time, bool front, bool bgra,
-                             uint8_t *_Nonnull pixels, size_t bytes);
-
-typedef struct {
-    double view_width, view_height, fit, limit, most, chain, floor, pass_work, pass_fit;
-    size_t missing, drawn_width, drawn_height;
-} LoomShaderRecordBounds;
-typedef struct {
-    double fit, spending;
-    size_t width, height, bytes;
-    uint32_t state;
-} LoomShaderRecordFit;
-LoomShaderRecordFit loom_shader_records(uint64_t machine, LoomShaderRecordBounds bounds,
-                                        const void *_Nonnull params, size_t count, const void *_Nonnull packed, size_t length,
-                                        const uint8_t *_Nonnull texture, size_t bytes, size_t columns, bool linear, bool allow_nonfinite_args,
-                                        bool covers, uint8_t *_Nonnull picture, size_t capacity,
-                                        LoomShaderSample _Nullable sample, uint64_t context);
 
 #endif

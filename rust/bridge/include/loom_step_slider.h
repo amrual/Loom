@@ -9,10 +9,4 @@ typedef struct { double leading, trailing, top, bottom; } LoomStepEdges;
 LoomStepTrack loom_step_track(LoomVectorPoint size, intptr_t count, LoomStepEdges edges, bool titled, const double *_Nullable markers, size_t length, double scale);
 intptr_t loom_step_index(double value, intptr_t count);
 LoomControlRect loom_step_rect(LoomStepTrack track, intptr_t index);
-
-typedef struct { intptr_t current, hostCurrent, count, committed, reported; double from, to, begin, position, until; bool settles, pressed, lifted, commits, reports, shown; } LoomStepState;
-typedef struct { LoomStepState state; bool accepted, changes; double from; intptr_t index; } LoomStepChange;
-
-LoomStepChange loom_step_show(LoomStepState state, double value, intptr_t count, bool changed, double time);
-LoomStepChange loom_step_nudge(LoomStepState state, intptr_t delta);
 #endif

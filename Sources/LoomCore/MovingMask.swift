@@ -4,14 +4,6 @@ import Foundation
 public typealias LoomMovingMask = LoomMaskBand
 
 extension LoomMaskBand {
-    public static func isShimmer(_ mask: Value) -> Bool {
-        switch mask {
-        case let .string(name): return name == "shimmer"
-        case let .record(fields): return fields["value"]?.text == "shimmer"
-        default: return false
-        }
-    }
-
     public init?(_ mask: Value, width: CGFloat, at time: Double) {
         switch mask {
         case let .string(name):
