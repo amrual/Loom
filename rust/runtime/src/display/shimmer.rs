@@ -367,9 +367,38 @@ fn shimmer_tracks_one_band_across_two_blocks() {
         shimmer.draw(&theme, shell, Some(time), true, &mut scene.pen(0, 0));
         scene
     };
+    let placed = Shimmer { area: Some([120., 60.]), origin: [5., 8.], band: 12., is_static: true, ..sweep };
+    for (vertical, travel, start) in [(false, 132., [-17., -8.]), (true, 72., [-5., -20.])] {
+        let placed = Shimmer { vertical, ..placed };
+        let axis = usize::from(vertical);
+        let Moment::Moving { way, .. } = placed.moment([300., 100.], 1.75) else { panic!() };
+        assert!((way - travel * 0.684642).abs() < 0.001);
+        let scene = draw(placed, 1.75);
+        let span = [300., 100.][axis];
+        assert!((scene.stops[0].0 * span - way - start[axis]).abs() < 1e-9);
+        assert!(((scene.stops[2].0 - scene.stops[0].0) * span - 12.).abs() < 1e-9);
+        let cross = 1 - axis;
+        let extent = [120., 60.][cross] + start[cross];
+        assert!(scene.commands.iter().any(|command| matches!(command.step,
+            Step::Group { effect: Effect::Clip(clip), .. }
+                if [clip.frame.width, clip.frame.height][cross] == extent
+        )));
+        assert!(matches!(placed.moment([300., 100.], 2.5), Moment::Resting(0.5)));
+    }
+
     assert!(draw(sweep, 1.).stops.is_empty());
+    let offset = Shimmer { origin: [180., 20.], ..sweep };
+    let early = draw(sweep, 1.4);
+    let Moment::Moving { way, .. } = offset.moment([300., 100.], 1.4) else { panic!() };
+    let a = early.stops[0].0 * 300.;
+    let b = way - offset.band - offset.origin[0];
+    assert!((a - 180. - b).abs() < 1e-9);
+    assert_eq!(-offset.origin[1], -20.);
+    assert!((early.stops[2].0 * 300. - a - 50.).abs() < 1e-9);
+    assert!(b + offset.band < 0.);
+    assert!(draw(offset, 1.4).stops.is_empty());
     let left = draw(sweep, 1.75).stops;
-    let shifted = draw(Shimmer { origin: [180., 20.], ..sweep }, 1.75);
+    let shifted = draw(offset, 1.75);
     assert!(shifted.commands.iter().any(|command| matches!(command.step,
         Step::Group { effect: Effect::Clip(clip), .. } if clip.frame.height == 80.
     )));
