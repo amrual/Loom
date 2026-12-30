@@ -14,6 +14,7 @@ use std::f64::consts::{PI, TAU};
 
 type Point = [f64; 2];
 type Points = [Point; 8];
+const DEFAULT_WAVE_MAX: f64 = 0.9;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Voice {
@@ -29,7 +30,8 @@ impl Voice {
         let width = frame.width * circle;
         let height = frame.height * circle;
         width > frame.height || 2. * height - width > frame.height
-            || self.ranges.iter().flatten().any(|&scale| scale > 1.)
+            || circle > 1.
+            || self.ranges[1..].iter().flatten().any(|&scale| scale > DEFAULT_WAVE_MAX)
     }
 
     pub(super) fn read(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<Self> {
@@ -64,7 +66,7 @@ impl Voice {
     fn new(level: f64, limit: f64, animated: bool, ranges: [Point; 3]) -> Self {
         let finite = |x: f64| x.is_finite().then_some(x);
         let limit = finite(limit).filter(|v| *v > 0.).unwrap_or(1.);
-        let mut scales = [[0., 0.], [0.7, 0.8], [0.8, 0.9]];
+        let mut scales = [[0., 0.], [0.7, 0.8], [0.8, DEFAULT_WAVE_MAX]];
         for (slot, [low, high]) in scales.iter_mut().zip(ranges) {
             let low = finite(low);
             *slot = [low.unwrap_or(slot[0]), finite(high).or(low).unwrap_or(slot[1])];

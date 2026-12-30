@@ -59,6 +59,14 @@ fn a_wide_circle_can_reach_up_into_the_window() {
 }
 
 #[test]
+fn a_wave_can_spring_past_the_edge_of_its_frame() {
+    check(r#"ScrollView {
+        Rect().frame(width: 100, height: 100)
+        VoiceBlob(level: 0.45, animated: true, blobs: [[0, 0], [0, 0], [1, 1]]).frame(width: 100, height: 100)
+    }.frame(width: 100, height: 100)"#, &[0., 0.237], true);
+}
+
+#[test]
 fn a_hidden_blob_needs_no_frames() {
     check(&format!("{BLOB}.hidden(true)"), &[0., 1.], false);
 }
