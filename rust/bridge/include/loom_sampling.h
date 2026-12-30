@@ -24,14 +24,6 @@ double loom_sampling_rest(const double *_Nonnull keys, size_t count, const doubl
 size_t loom_sampling_discrete(size_t count, double progress);
 LoomControlRect loom_sampling_rect(double x, double y, double w, double h, double u, double v, double width, double height, double progress);
 
-typedef struct { double from, to, begin, duration; } LoomInfiniteSweep;
-typedef struct { double turning, cycling; LoomInfiniteSweep sweep; } LoomInfiniteState;
-typedef struct { double start, end, turn, wait; } LoomInfiniteArc;
-typedef struct { double radius, width; } LoomInfiniteSize;
-LoomInfiniteSize loom_infinite_size(double width, double line, double inset);
-LoomInfiniteState loom_infinite_move(LoomInfiniteState state, double time, double target, bool moving);
-LoomInfiniteState loom_infinite_land(LoomInfiniteState state);
-LoomInfiniteArc loom_infinite_arc(LoomInfiniteState state, double time);
 uint8_t loom_sampling_property(const char *_Nonnull name, size_t length, intptr_t samples, intptr_t matrices);
 void loom_sampling_played(uint8_t property, double *_Nonnull values, size_t count, double limit);
 #endif
