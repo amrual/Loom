@@ -3,7 +3,8 @@ use loom_compiler::{Options, libraries::Libraries};
 use loom_runtime::{
     access::AccessHost,
     layout::{box_model::Size, engine::TextAnswer, page::{TextHost, TextItem}},
-    model::Trust,
+    model::{SlotId, Trust},
+    session::{Event, Input},
     page::{Page, Surface},
 };
 
@@ -16,15 +17,19 @@ impl TextHost for Host {
 
 const BLOB: &str = "VoiceBlob(level: 0.5, animated: true).frame(width: 100, height: 100)";
 
-fn check(body: &str, times: &[f64], wakes: bool) {
-    let source = format!("VStack(spacing: 0) {{ {body} }}");
+fn open(source: &str) -> (Page<'static>, Surface) {
     let options = Options {
         trust: loom_compiler::Trust::App, prelude: None, libraries: &Libraries::standard(),
         resolver: None, source_id: None, lints: false, pixels: false,
     };
-    let bytes = loom_compiler::compile(&source, &options).unwrap().document.encoded().unwrap();
-    let mut surface = Surface { viewport: Size { width: 100., height: 100. }, renders_frames: true, ..Surface::default() };
-    let mut page = Page::open_scene_only_with_environment(&bytes, Trust::App, &[], &[], Default::default(), surface, &mut Host).unwrap();
+    let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+    let surface = Surface { viewport: Size { width: 100., height: 100. }, renders_frames: true, ..Surface::default() };
+    let page = Page::open_scene_only_with_environment(&bytes, Trust::App, &[], &[], Default::default(), surface, &mut Host).unwrap();
+    (page, surface)
+}
+
+fn check(body: &str, times: &[f64], wakes: bool) {
+    let (mut page, mut surface) = open(&format!("VStack(spacing: 0) {{ {body} }}"));
     for &time in times {
         surface.now = time;
         let snapshot = page.step(&[], &[], surface, &mut Host).unwrap();
@@ -74,4 +79,24 @@ fn a_hidden_blob_needs_no_frames() {
 #[test]
 fn a_visible_blob_needs_frames() {
     check(BLOB, &[0., 1., 60.], true);
+}
+
+#[test]
+fn a_shrinking_outline_keeps_moving_until_it_leaves_the_window() {
+    let (mut page, mut surface) = open(r#"state height = 200
+        VStack(spacing: 0) {
+            ScrollView {
+                Rect().frame(width: 100, height: 110)
+                VoiceBlob(level: 0.5, animated: true).frame(width: 100, height: height).id("voice")
+            }.frame(width: 100, height: 100)
+        }"#);
+    surface.now = 1.;
+    let before = page.step(&[], &[], surface, &mut Host).unwrap();
+    assert_eq!(before.display.drawing().unwrap().next_wake(), None);
+    let change = [Event::Set(SlotId(0), Input::Int(100))];
+    let resized = page.step(&change, &[], surface, &mut Host).unwrap();
+    assert_eq!(resized.display.drawing().unwrap().next_wake(), Some(1. / 60.));
+    surface.now = 2.;
+    let after = page.step(&[], &[], surface, &mut Host).unwrap();
+    assert_eq!(after.display.drawing().unwrap().next_wake(), None);
 }

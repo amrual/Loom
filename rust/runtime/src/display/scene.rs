@@ -5906,6 +5906,9 @@ impl PageLayout {
                 });
                 let color = self.theme.color(paint.foreground.or(paint.tint), "accent");
                 let sample = model.show(*voice, frame, color, self.movers.time.unwrap_or_default(), self.movers.is_calm);
+                if pen.unseen && sample.reaches_clip(frame, clip) {
+                    pen.unseen = false;
+                }
                 if sample.has_paths() {
                     pen.into.waves_shown.push((pen.into.commands.len() as u32, self.identity(e).0));
                 }

@@ -405,6 +405,31 @@ impl Sample {
         Some((scale, points?)).filter(|_| scale.is_finite() && scale > 0. && scale <= 1e6)
     }
 
+    pub(super) fn reaches_clip(&self, frame: Frame, clip: Frame) -> bool {
+        if !self.moving {
+            return false;
+        }
+        let center = [frame.x + frame.width * 0.5, frame.y + frame.height * 0.5];
+        for layer in 0..CIRCLE {
+            let Some((scale, points)) = self.path(layer) else { continue };
+            let mut min = [f64::INFINITY; 2];
+            let mut max = [f64::NEG_INFINITY; 2];
+            curves(&points, |a, b, end| {
+                for point in [a, b, end] {
+                    for axis in 0..2 {
+                        let position = center[axis] + point[axis] * scale;
+                        min[axis] = min[axis].min(position);
+                        max[axis] = max[axis].max(position);
+                    }
+                }
+            });
+            if min[0] < clip.x + clip.width && max[0] > clip.x && min[1] < clip.y + clip.height && max[1] > clip.y {
+                return true;
+            }
+        }
+        false
+    }
+
     pub(super) fn has_paths(&self) -> bool {
         [0, 1].iter().any(|&i| self.path(i).is_some())
     }
