@@ -4012,7 +4012,7 @@ impl Traversal<'_> {
         }
         pen.unseen = outside_ink && !shows_blank && !(scope.presenting() && self.layout.tree.ink_in_range(e, inked, clip))
             && !effects.is_some_and(Effects::roams)
-            && !effects.and_then(Effects::voice).is_some_and(super::voice_blob::Voice::may_overflow)
+            && !effects.and_then(Effects::voice).is_some_and(|voice| voice.may_overflow(frame))
             && !(scope.transforms() && ((!self.poses.is_empty() && self.poses.contains_key(&e)) || entrance.is_some() || keep_exit
                 || self.matching.transform(e).is_some() || is_swiped || (is_alone && !self.row_flights.is_empty() && self.row_flight(e).is_some())));
         if seen {

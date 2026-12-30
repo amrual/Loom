@@ -51,6 +51,14 @@ fn an_oversized_circle_can_reach_back_into_the_window() {
 }
 
 #[test]
+fn a_wide_circle_can_reach_up_into_the_window() {
+    check(r#"ScrollView {
+        Rect().frame(width: 100, height: 110)
+        VoiceBlob(level: 1, animated: true, blobs: [[0.8, 1], [0, 0], [0, 0]]).frame(width: 100, height: 40)
+    }.frame(width: 100, height: 100)"#, &[0.], true);
+}
+
+#[test]
 fn a_hidden_blob_needs_no_frames() {
     check(&format!("{BLOB}.hidden(true)"), &[0., 1.], false);
 }

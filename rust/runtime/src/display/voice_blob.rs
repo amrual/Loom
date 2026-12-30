@@ -23,8 +23,13 @@ pub(super) struct Voice {
 }
 
 impl Voice {
-    pub(super) fn may_overflow(&self) -> bool {
-        self.ranges.iter().flatten().any(|&scale| scale > 1.)
+    pub(super) fn may_overflow(&self, frame: Frame) -> bool {
+        let [low, high] = self.ranges[0];
+        let circle = low.max(high);
+        let width = frame.width * circle;
+        let height = frame.height * circle;
+        width > frame.height || 2. * height - width > frame.height
+            || self.ranges.iter().flatten().any(|&scale| scale > 1.)
     }
 
     pub(super) fn read(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<Self> {
