@@ -64,55 +64,6 @@ final class ScrollPauseTests: XCTestCase {
         XCTAssertEqual(strip.scrollOffset.x, 0)
     }
 
-    private func flight(_ scroll: Element, to: CGFloat, endsAtBottom: Bool = false) -> LoomScrollFlight {
-        .init(to: to, shown: scroll.scrollOffset.y, endsAtBottom: endsAtBottom, parts: [(way: scroll.scrollOffset.y - to, curve: LoomCurve(kind: .timing("linear"), duration: 2, delay: 0), start: 8)])
-    }
-
-    func testAFlightGoesOnToItsTargetInTheTimeThatIsLeft() throws {
-        let page = try Page(content: 500), scroll = page.scroll
-        scroll.scrollOffset.y = 60
-        let start = flight(scroll, to: 150)
-        XCTAssertEqual(start.place(at: 9), 105)
-        for (length, offset, target) in [(500, 60, 150), (500, 95, 185), (500, 395, 400), (250, 60, 150), (130, 60, 30), (130, 10, 30), (130, -200, 0)] as [(Int, CGFloat, CGFloat)] {
-            page.resize(length)
-            scroll.scrollOffset.y = offset
-            var flight = start
-            XCTAssertEqual(flight.destination(in: scroll), target, "\(length), \(offset)")
-            flight.follow(scroll, at: 9)
-            XCTAssertEqual([flight.to, flight.shown, flight.place(at: 10)], [target, offset, target], "\(length), \(offset)")
-            XCTAssertEqual(flight.place(at: 9), target == offset + 90 ? target - 45 : offset, accuracy: 1e-9, "\(length), \(offset)")
-            flight = start
-            flight.follow(scroll, at: 11)
-            XCTAssertEqual(flight.place(at: 11), target, "\(length), \(offset)")
-        }
-    }
-
-    func testAFlightThatArrivedStays() throws {
-        let page = try Page(), scroll = page.scroll
-        for (offset, stays) in [(150, true), (150.009, true), (149.991, true), (150.02, false), (149, false)] as [(CGFloat, Bool)] {
-            scroll.scrollOffset.y = offset
-            var flight = flight(scroll, to: 200, endsAtBottom: true)
-            page.resize(250)
-            scroll.scrollOffset.y = offset
-            flight.follow(scroll, at: 9)
-            XCTAssertEqual(flight.place(at: 9), stays ? 150 : offset, accuracy: 1e-9, "\(offset)")
-        }
-    }
-
-    func testAFlightToTheBottomFollowsTheContent() throws {
-        let page = try Page("anchor: .bottom"), scroll = page.scroll
-        scroll.scrollOffset.y = 60
-        var flight = flight(scroll, to: 200, endsAtBottom: true)
-        page.resize(420)
-        scroll.scrollOffset.y = 90
-        flight.follow(scroll, at: 9)
-        XCTAssertEqual([flight.to, flight.place(at: 9), flight.place(at: 10)], [320, 90, 320])
-        XCTAssertEqual(flight.end, 10, accuracy: 1e-9)
-        flight.follow(scroll, aim: 40, at: 9)
-        XCTAssertEqual(flight.to, 40)
-        page.resize(90)
-        XCTAssertEqual(flight.destination(in: scroll), 0)
-    }
     func testOnlyBranchesWithAScrollAreaAreSearched() throws {
         let page = try Page()
         let nodes = [Node(kind: .vstack, children: [1, 4]), Node(kind: .conditional, children: [2]), Node(kind: .group, children: [3]), Node(kind: .hscroll, children: [5]),

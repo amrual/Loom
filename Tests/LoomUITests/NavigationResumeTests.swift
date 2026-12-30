@@ -5,7 +5,7 @@ import XCTest
 @testable import LoomUI
 
 final class NavigationResumeTests: XCTestCase {
-    private func make() throws -> (LoomView, NSWindow, Element) {
+    private func make(trust: LoomTrust = .untrusted) throws -> (LoomView, NSWindow, Element) {
         let view = try loomView(#"""
         state ids = range(0, 400)
         state tick = 0
@@ -19,7 +19,7 @@ final class NavigationResumeTests: XCTestCase {
             }.fillWidth().fillHeight().id("feed")
             Text("tick \(tick)").id("tick")
         }.fillWidth().fillHeight()
-        """#, width: 300, height: 400, encoded: true)
+        """#, width: 300, height: 400, trust: trust, encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())
@@ -36,6 +36,80 @@ final class NavigationResumeTests: XCTestCase {
     private func update(_ view: LoomView, _ tick: Int) {
         view.runtime.set("tick", .int(tick))
         view.updateNow()
+    }
+
+    private func replaceDuringJump(replaceAgain: Bool) throws {
+        let (view, window, scroll) = try make(trust: .app)
+        defer { window.close() }
+        var alarms: [() -> Void] = [], answers: [Bool] = []
+        let context = LoomUIContext(theme: .dark, localize: { $0 })
+        var bound: [Document] = []
+        let next = try LoomCompiler.compile("ScrollView { Rect().frame(height: 4000) }.fillWidth().fillHeight()")
+        let last = try LoomCompiler.compile(#"ScrollView { Rect().frame(height: 3000) }.fillWidth().fillHeight().id("third")"#)
+        view.scheduleScrollCompletion = { alarms.append($1) }
+        view.scroll(scroll, toOffset: 200, animated: true, duration: 1) { landed in
+            answers.append(landed)
+            XCTAssertEqual(view.runtime.document, next)
+            XCTAssertEqual(bound, [next])
+            XCTAssertTrue(view.theme.isDark)
+            if replaceAgain {
+                view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: last) { current in
+                    XCTAssertEqual(current.runtime.document, last)
+                    bound.append(current.runtime.document)
+                }
+            } else {
+                view.updateNow()
+                guard let list = view.firstScroll() else { return XCTFail("Missing replacement list") }
+                view.scroll(list, toOffset: 150, animated: true, duration: 1) { answers.append($0) }
+            }
+        }
+        XCTAssertTrue(answers.isEmpty)
+        let old = alarms, oldOffset = scroll.scrollPosition
+        XCTAssertFalse(old.isEmpty)
+        view.update(context: context, document: next) { current in
+            XCTAssertEqual(current.runtime.document, next)
+            bound.append(current.runtime.document)
+        }
+        XCTAssertEqual(answers, [false])
+        for alarm in old { alarm() }
+        XCTAssertEqual(answers, [false])
+        XCTAssertEqual(view.runtime.document, replaceAgain ? last : next)
+        XCTAssertEqual(bound, replaceAgain ? [next, last] : [next])
+        XCTAssertEqual(view.theme.isDark, !replaceAgain)
+        for alarm in alarms { alarm() }
+        XCTAssertEqual(answers, replaceAgain ? [false] : [false, true])
+        view.updateNow()
+        if replaceAgain {
+            XCTAssertGreaterThan(try XCTUnwrap(view.scrollElement(id: "third")).maxScrollOffset, 0)
+        } else {
+            XCTAssertEqual(try XCTUnwrap(view.firstScroll()).scrollPosition, 150)
+            XCTAssertEqual(scroll.scrollPosition, oldOffset)
+        }
+    }
+
+    func testAClosingReplyCanStartAnotherJump() throws { try replaceDuringJump(replaceAgain: false) }
+    func testAClosingReplyCanReplaceTheDocumentAgain() throws { try replaceDuringJump(replaceAgain: true) }
+
+    func testAConditionalScrollAcceptsAJumpBeforeSwiftLayout() throws {
+        let view = try loomView("""
+        state shown = false
+        ZStack { if shown { ScrollView { Rect().frame(height: 4000) }.fillWidth().fillHeight().id("feed") } }
+        """, width: 200, height: 120, trust: .app, encoded: true)
+        let window = makeWindow(view)
+        defer { window.close() }
+        window.orderFrontRegardless()
+        view.updateNow()
+        XCTAssertNil(view.scrollElement(id: "feed"))
+        view.runtime.set("shown", .bool(true))
+        view.updateNow()
+        view.rustPage?.flushPendingSync()
+        XCTAssertTrue(view.rustDeferredLayout)
+        let scroll = try XCTUnwrap(view.scrollElement(id: "feed"))
+        XCTAssertNotNil(scroll.scrollInstance)
+        view.scroll(scroll, toOffset: 200, animated: false)
+        view.rustPage?.flushPendingSync()
+        XCTAssertEqual(scroll.scrollPosition, 200)
+        XCTAssertTrue(view.rustDeferredLayout)
     }
 
     func testFarFlightHitsTheMovingRowAndReplacesItsTrack() throws {

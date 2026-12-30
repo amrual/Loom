@@ -1,4 +1,4 @@
-use super::{super::{activation, awake, notifications, portal, tray}, *};
+use super::{super::{activation, awake, notifications, portal, stay, tray}, *};
 use std::{
     collections::HashMap,
     env,
@@ -157,6 +157,11 @@ fn is_raised(time: Duration) -> bool {
     })
 }
 
+fn is_open() -> bool {
+    let tree = Command::new("swaymsg").args(["-r", "-t", "get_tree"]).output().unwrap();
+    String::from_utf8(tree.stdout).unwrap().contains(r#""name": "Activation""#)
+}
+
 fn sway(command: &str) {
     assert!(Command::new("swaymsg").args(["-q", command]).status().unwrap().success());
 }
@@ -263,6 +268,32 @@ fn run(check: fn()) {
         assert!(loom_host_run(c"Activation".into(), 480., 320., frame, mouse, scroll, key));
         checked.join().unwrap().unwrap();
     });
+}
+
+fn check_close() {
+    assert!(within(PATIENCE, is_open));
+    stay::icon_shown(true);
+    for _ in 0..3 {
+        sway(r#"[title="Activation"] kill"#);
+        assert!(within(PATIENCE, || !is_open()));
+        thread::sleep(MOMENT);
+        assert!(!is_open());
+        tell(&RAISE);
+        assert!(within(PATIENCE, is_open) && is_raised(PATIENCE));
+    }
+    sway(r#"[title="Activation"] kill"#);
+    assert!(within(PATIENCE, || !is_open()));
+    stay::icon_shown(false);
+    assert!(within(PATIENCE, is_open));
+}
+
+#[test]
+#[ignore = "requires a session bus and a private headless sway with focus_on_window_activation focus, and GPUI_TEST_ISOLATED_DISPLAY=$WAYLAND_DISPLAY"]
+fn a_closed_main_window_comes_back_while_the_program_has_an_icon() {
+    assert_eq!(env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), env::var("WAYLAND_DISPLAY").unwrap());
+    let _guard = media::tests::exclusive();
+    stay::loom_host_stay_in_tray(true);
+    run(check_close);
 }
 
 fn is_dark() -> bool {

@@ -1,7 +1,6 @@
 //! `EditorDesignPalette` of `EditorWindowPortable.swift`.
 use std::collections::BTreeMap;
 
-#[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct ColorValue {
     pub hex: u32,
@@ -25,16 +24,6 @@ const fn pick(dark: bool, on_dark: ColorValue, on_light: ColorValue) -> ColorVal
 macro_rules! colors {
     ($($name:ident: $dark:expr, $light:expr;)*) => {
         $(pub const fn $name(dark: bool) -> ColorValue { pick(dark, $dark, $light) })*
-
-        #[repr(C)]
-        #[derive(Clone, Copy, Default)]
-        pub struct Palette {
-            $(pub $name: ColorValue,)*
-        }
-
-        pub fn palette(dark: bool) -> Palette {
-            Palette { $($name: $name(dark),)* }
-        }
     };
 }
 
@@ -72,7 +61,7 @@ colors! {
 }
 
 /// The tokens of the chrome, as (name, dark, light).
-const CHROME: [(&str, ColorValue, ColorValue); 33] = [
+const CHROME: [(&str, ColorValue, ColorValue); 37] = [
     ("text", c(0xFFFFFF), c(0x000000)),
     ("secondary", c(0xB1C3D5), c(0x707579)),
     ("muted", c(0x7A90A6), c(0x999999)),
@@ -106,6 +95,10 @@ const CHROME: [(&str, ColorValue, ColorValue); 33] = [
     ("clear", a(0, 0.0), a(0, 0.0)),
     ("track", c(0x2A3C50), c(0xE5E5EA)),
     ("overlay", a(0x000000, 0.55), a(0x000000, 0.35)),
+    ("gutter", gutter_background(true), gutter_background(false)),
+    ("currentLine", current_line(true), current_line(false)),
+    ("bracketFill", bracket_fill(true), bracket_fill(false)),
+    ("bracketBorder", bracket_border(true), bracket_border(false)),
 ];
 
 pub fn chrome_colors(dark: bool) -> BTreeMap<&'static str, ColorValue> {

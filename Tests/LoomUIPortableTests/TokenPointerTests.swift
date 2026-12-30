@@ -18,12 +18,6 @@ final class TokenPointerTests: XCTestCase {
         LoomTokenHit(at: CGPoint(x: x, y: y), in: tokens ?? [first, second], frame: \.frame, clear: \.clear)
     }
 
-    private func click(from down: LoomTokenHit<StubToken>?, to up: LoomTokenHit<StubToken>?) -> LoomTokenPress<StubToken>.Click? {
-        var press = LoomTokenPress<StubToken>()
-        _ = press.press(down, enabled: true, placeholder: false)
-        return press.release(up, enabled: true)
-    }
-
     func testAHitNamesTheTokenAndItsClearButton() throws {
         XCTAssertTrue(try XCTUnwrap(hit(10)).token === first)
         XCTAssertFalse(try XCTUnwrap(hit(10)).onClear)
@@ -48,32 +42,5 @@ final class TokenPointerTests: XCTestCase {
         let over = StubToken(x: 30)
         XCTAssertTrue(try XCTUnwrap(hit(40, in: [first, over])).token === over)
         XCTAssertTrue(try XCTUnwrap(hit(20, in: [first, over])).token === first)
-    }
-
-    func testAClickRemovesOnlyWhenItStartsAndEndsOnTheClearButton() {
-        guard case let .remove(token)? = click(from: hit(50), to: hit(52)) else { return XCTFail("the token stays") }
-        XCTAssertTrue(token === first)
-        for (down, up) in [(10, 50), (50, 10), (10, 12)] as [(CGFloat, CGFloat)] {
-            guard case let .select(token)? = click(from: hit(down), to: hit(up)) else { return XCTFail("\(down) to \(up) selects") }
-            XCTAssertTrue(token === first)
-        }
-    }
-
-    func testAClickThatLeavesItsTokenDoesNothing() {
-        XCTAssertNil(click(from: hit(10), to: hit(80)))
-        XCTAssertNil(click(from: hit(10), to: nil))
-        XCTAssertNil(click(from: nil, to: hit(10)))
-        let replaced = StubToken(x: 5)
-        XCTAssertNil(click(from: hit(10), to: hit(10, in: [replaced])), "a token that took the place of the pressed one is another token")
-    }
-
-    func testADisabledFieldAndACancelledPressIgnoreTheRelease() {
-        var press = LoomTokenPress<StubToken>()
-        _ = press.press(hit(10), enabled: true, placeholder: false)
-        XCTAssertNil(press.release(hit(10), enabled: false))
-        XCTAssertNil(press.release(hit(10), enabled: true), "a press is released once")
-        _ = press.press(hit(10), enabled: true, placeholder: false)
-        press.cancel()
-        XCTAssertNil(press.release(hit(10), enabled: true))
     }
 }

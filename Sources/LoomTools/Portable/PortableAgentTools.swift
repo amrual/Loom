@@ -126,9 +126,7 @@ public class LoomReadingTools {
         switch name {
         case "loom_docs":
             guard let topic = args["topic"] as? String, !topic.isEmpty else { return ["topics": LoomDocs.topics] }
-            let whole = Self.docsText(topic, host: host)
-            let result = whole.map { LoomDocs.bounded(topic, $0) } ?? LoomDocs.lookup(topic) { Self.topicText($0, host: host) }
-            guard let text = result else { throw LoomToolError("nothing named \(topic) in the docs; \"search \(topic)\" finds lines that mention it. Topics: \(LoomDocs.topics.joined(separator: ", ")); also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"") }
+            guard let text = Self.docsText(topic, host: host) else { throw LoomToolError("nothing named \(topic) in the docs; \"search \(topic)\" finds lines that mention it. Topics: \(LoomDocs.topics.joined(separator: ", ")); also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"") }
             return ["text": text]
         case "loom_strings":
             let query = try string(args, "query")
@@ -192,15 +190,8 @@ public class LoomReadingTools {
         return id
     }
 
-    public static let noPreludeText = LoomPortableCommandLine.noPreludeText
-
-    public static func docsText(_ topic: String, host: LoomReadingHost) -> String? {
-        topicText(topic, host: host) ?? (topic == "prelude" ? noPreludeText : nil)
-    }
-
-    private static func topicText(_ topic: String, host: LoomReadingHost) -> String? {
-        LoomDocs.text(topic, prelude: host.prelude, components: topic == "reference" ? host.components() : nil,
-                      host: host.vocabulary, libraries: host.libraries)
+    static func docsText(_ topic: String, host: LoomReadingHost) -> String? {
+        LoomDocs.answer(topic, prelude: host.prelude, components: host.components(), host: host.vocabulary, libraries: host.libraries)
     }
 
     func string(_ args: [String: Any], _ key: String) throws -> String {

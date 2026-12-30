@@ -52,7 +52,7 @@ pub(crate) struct RowFlight {
     needs_icons: bool,
     looks: Vec<Look>,
     surface: Option<(Rgba, f64, f64)>,
-    sides: [Vec<Item>; 2],
+    sides: Arc<[Vec<Item>; 2]>,
     rtl: bool,
     revision: u64,
     theme: u64,
@@ -351,7 +351,7 @@ impl PageLayout {
             needs_icons: false,
             looks,
             surface,
-            sides,
+            sides: Arc::new(sides),
             rtl: gesture.rtl,
             revision: session.revision(),
             theme: self.theme.generation(),
@@ -368,7 +368,7 @@ impl PageLayout {
             .iter()
             .map(|flight| RowState {
                 needs_icons: flight.needs_icons,
-                ..flight.row.state(self.identity(flight.element), flight.active, flight.rtl, &flight.sides)
+                ..flight.row.state(self.identity(flight.element), flight.active, flight.rtl, flight.sides.clone())
             })
             .collect()
     }
@@ -420,8 +420,8 @@ impl PageLayout {
                     };
                     match gesture.options(session)? {
                         Some(snapshot) => self.new_row(element, gesture, icons, &snapshot, session, host)?
-                            .filter(|flight| flight.sides.iter().zip(&state.action_ids).all(|(side, ids)| {
-                                side.iter().map(|item| &item.id).eq(ids)
+                            .filter(|flight| flight.sides.iter().zip(state.sides.iter()).all(|(side, previous)| {
+                                side.iter().map(|item| &item.id).eq(previous.iter().map(|item| &item.id))
                             })),
                         None => None,
                     }
@@ -564,7 +564,7 @@ impl PageLayout {
             flight.looks = self.row_looks(&flight.row.options, &flight.icons, &flight.layout);
         }
         let sides = snapshot.sides()?;
-        if sides == flight.sides {
+        if sides == *flight.sides {
             return Ok(true);
         }
         let direction = flight.layout.direction;
@@ -585,7 +585,7 @@ impl PageLayout {
                 close
             }
         };
-        flight.sides = sides;
+        flight.sides = Arc::new(sides);
         if close {
             flight.row.close(now, !reduces);
         }

@@ -2023,6 +2023,36 @@ fn particles_pause_in_an_inactive_window_and_go_on_without_a_jump() {
 }
 
 #[test]
+fn an_offset_ring_only_wakes_inside_the_window() {
+    let ring = r#"RadialProgress("impossible", progress: 0.3)"#;
+    assert_eq!(offset_wake(ring, 60., "y: 50", 1.5), None);
+    assert_eq!(offset_wake(ring, 60., "y: 49", 1.5), Some(1. / 60.));
+}
+
+#[test]
+fn a_wide_ring_can_reach_below_its_frame() {
+    let ring = r#"RadialProgress("impossible", progress: 0.3).frame(width: 40, height: 20)"#;
+    assert_eq!(offset_wake(ring, 60., "y: -40", 1.5), Some(1. / 60.));
+    assert_eq!(offset_wake(ring, 60., "y: -61", 1.5), None);
+}
+
+#[test]
+fn an_offset_shimmer_only_wakes_inside_the_window() {
+    let shimmer = r##"Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ffffff"]).frame(width: 60, height: 60)"##;
+    assert_eq!(offset_wake(shimmer, 200., "x: 135", 1.2), None);
+    assert_eq!(offset_wake(shimmer, 200., "x: 129", 1.2), Some(1. / 60.));
+}
+
+fn offset_wake(mark: &str, size: f64, offset: &str, now: f64) -> Option<f64> {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = drawing_document(&format!("ZStack {{ {mark}.offset({offset}) }}.frame(width: {size}, height: {size})"));
+    let surface = Surface { viewport: Size { width: size, height: size }, renders_frames: true, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let snapshot = page.step(&[], &[], Surface { now, ..surface }, &mut Lines).unwrap();
+    snapshot.display.drawing().unwrap().next_wake()
+}
+
+#[test]
 fn endless_marks_stand_still_in_an_inactive_window_and_resume_without_a_jump() {
     use loom_runtime::page::{Page, Surface};
     let marks = [
@@ -8416,6 +8446,44 @@ Segments(
         .step(&[Event::Set(SlotId(0), Input::Bool(true))], &[], surface, &mut Room)
         .unwrap();
     assert!((opacity_of(disabled.display.drawing().unwrap()) - 0.36).abs() < 1e-6);
+}
+
+#[test]
+fn the_box_and_checkmark_ask_for_the_sizes_they_draw() {
+    use loom_render::{geometry::Affine, page_images::{ImageAsset, PageImages}};
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    for frame in ["width: 24, height: 20", "width: 10, height: 10", "width: 36, height: 36"] {
+        let bytes = drawing_document(&format!(r#"state on = true
+ZStack {{ Image("box").checkmark("tick").selected(on).frame({frame}) }}"#));
+        let surface = Surface { viewport: Size { width: 40., height: 40. }, renders_frames: true, ..Default::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let mut images = PageImages::default();
+        let mut show = |now, events: &[Event<'_>]| {
+            let snapshot = page.step(events, &[], Surface { now, ..surface }, &mut Lines).unwrap();
+            let mut sizes = Vec::new();
+            images.prepare(&snapshot, Affine::IDENTITY, |request| {
+                let frame = request.shape.frame;
+                let natural = match request.name.as_ref() {
+                    "box" => [16., 20.],
+                    "tick" => [24., 14.],
+                    name => panic!("{name}"),
+                };
+                let asked = request.asked.unwrap_or([frame.width, frame.height]);
+                sizes.push(if asked == [0.; 2] { natural } else { asked });
+                let size = Size { width: natural[0], height: natural[1] };
+                Ok(Some(ImageAsset { handle: sizes.len() as u32, size, tint: None, time: 0., grows: 1., viewport: None }))
+            }).unwrap();
+            let drawn: Vec<_> = images.placed_pictures().flatten().map(|p| [p.image.width, p.image.height]).collect();
+            (sizes, drawn)
+        };
+        let (sizes, drawn) = show(0., &[]);
+        assert_eq!(drawn, [[16., 20.], [24., 14.]]);
+        assert_eq!(sizes, drawn, "{frame}");
+        let off = [Event::Set(SlotId(0), Input::Bool(false))];
+        assert_eq!(show(1., &off).0, sizes);
+        assert_eq!(show(1.1, &[]).0, sizes);
+        assert_eq!(show(1.1, &[Event::Set(SlotId(0), Input::Bool(true))]).0, sizes);
+    }
 }
 
 #[test]

@@ -1,4 +1,5 @@
 #if LOOM_PORTABLE
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomCoreAnimation
@@ -24,7 +25,7 @@ public final class LoomMenuPanel: LoomHostView {
     public var clipsContentHitsToReveal = false
     public var bodyRect: CGRect? { didSet { if bodyRect != oldValue { relayout() } } }
     public var backdropRect: CGRect? { didSet { if backdropRect != oldValue { relayout() } } }
-    private var look: LoomMenuPanelLook
+    private var dark: Bool, limit: CGRect?
     private let fill = LoomHostView(frame: .zero)
     private let shadow: LoomMenuShadowLayer?
     private let edges: [SimpleLayer]
@@ -32,39 +33,31 @@ public final class LoomMenuPanel: LoomHostView {
     package var exited: ((LoomInputEvent) -> Void)?
 
     public init(content: LoomHostView, backdrop: Backdrop, dark: Bool = false, fill: LoomColor, glassTint: LoomColor? = nil, scale: CGFloat = 2, cornerRadius: CGFloat = LoomMenuPanel.cornerRadius, rim: Bool = true, shadow: Shadow? = .menu, glassHostsContent: Bool = true, rasterizesVeil: Bool = true) {
-        let look = LoomMenuPanelLook(backdrop, hasGlass: Self.supportsGlass, dark: dark, scale: scale, glassHostsContent: glassHostsContent, rasterizesVeil: rasterizesVeil)
-        self.look = look
-        self.content = content
-        self.backdrop = look.backdrop
+        (self.content, self.dark) = (content, dark)
+        self.backdrop = backdrop == .glass ? .blur : backdrop
         self.shadow = shadow.map { LoomMenuShadowLayer(radius: $0.radius, opacity: $0.opacity, drop: $0.drop) }
-        edges = (rim ? [look.rim, look.hairline] : []).map { edge in
-            let line = SimpleLayer()
-            (line.borderWidth, line.borderColor) = (edge.width, LoomColor.loomSRGB(red: edge.gray, green: edge.gray, blue: edge.gray, alpha: edge.alpha))
-            (line.cornerRadius, line.zPosition) = (cornerRadius + edge.outset, 1)
-            return line
-        }
+        edges = rim ? [SimpleLayer(), SimpleLayer()] : []
         materialView = self.backdrop == .blur ? LoomHostView(frame: .zero) : nil
         super.init(frame: CGRect(origin: .zero, size: content.frame.size))
         (self.cornerRadius, masksToBounds) = (cornerRadius, false)
         self.fill.backgroundColor = fill
-        materialView?.backgroundColor = LoomColor.loomSRGB(red: look.ground, green: look.ground, blue: look.ground, alpha: 1)
         for part in [materialView, self.fill].compactMap({ $0 }) {
             (part.cornerRadius, part.isEventLess) = (cornerRadius, true)
             addSubview(part)
         }
         (content.cornerRadius, content.masksToBounds) = (cornerRadius, true)
         addSubview(content)
+        for edge in edges { edge.zPosition = 1 }
         for part in [self.shadow].compactMap({ $0 }) + edges { layer?.addSublayer(part) }
         relayout()
     }
 
     required convenience init(frame: CGRect) { self.init(content: LoomHostView(frame: frame), backdrop: .veil, fill: .clear, cornerRadius: Self.cornerRadius) }
 
-    package func wear(dark: Bool, fill: LoomColor, scale: CGFloat) {
-        look = LoomMenuPanelLook(backdrop, hasGlass: Self.supportsGlass, dark: dark, scale: scale, glassHostsContent: true, rasterizesVeil: true)
-        for (line, edge) in zip(edges, [look.rim, look.hairline]) { line.borderColor = LoomColor.loomSRGB(red: edge.gray, green: edge.gray, blue: edge.gray, alpha: edge.alpha) }
+    package func wear(dark: Bool, fill: LoomColor) {
+        self.dark = dark
         self.fill.backgroundColor = fill
-        materialView?.backgroundColor = LoomColor.loomSRGB(red: look.ground, green: look.ground, blue: look.ground, alpha: 1)
+        relayout()
     }
 
     public override func frameSizeDidChange(from previous: CGSize) {
@@ -73,37 +66,51 @@ public final class LoomMenuPanel: LoomHostView {
     }
 
     private func relayout() {
-        let layout = LoomMenuPanelLayout(bounds: bounds, body: bodyRect, backdrop: backdropRect, clipsBackdrop: false, hostsContent: false)
-        materialView?.frame = layout.effect
-        fill.frame = layout.content
-        content.frame = layout.content
-        shadow?.update(roundedRect: layout.shape, cornerRadius: cornerRadius)
-        for (line, frame) in zip(edges, [layout.shape, layout.hairline]) { line.frame = frame }
+        func gray(_ white: Double, _ alpha: Double = 1) -> LoomColor { .loomSRGB(red: white, green: white, blue: white, alpha: alpha) }
+        let layout = LoomMenuPanelLayout(bounds: bounds, body: bodyRect, collapsed: backdropRect, radius: cornerRadius, glass: false, hosts: false, dark: dark)
+        limit = layout.limit
+        materialView?.frame = layout.effect.tokenRect
+        materialView?.backgroundColor = gray(layout.ground)
+        fill.frame = layout.content.tokenRect
+        content.frame = layout.content.tokenRect
+        shadow?.update(roundedRect: layout.shape.tokenRect, cornerRadius: cornerRadius)
+        for (line, edge) in zip(edges, [layout.rim, layout.hairline]) {
+            (line.frame, line.cornerRadius) = (edge.frame.tokenRect, edge.radius)
+            (line.borderWidth, line.borderColor) = (edge.width, gray(edge.gray, edge.alpha))
+        }
     }
 
     public override func hitTest(_ point: CGPoint) -> LoomHostView? {
         guard let hit = super.hitTest(point) else { return nil }
         guard clipsContentHitsToReveal, hit === content || hit.isDescendant(of: content) else { return hit }
         let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
-        switch LoomMenuPanelLayout.hit(at: local, body: bodyRect, backdrop: backdropRect, glass: backdrop == .glass, revealed: content.shownFrame.contains(local)) {
-        case .content: return hit
-        case .panel: return self
-        case .siblings: return subviews.reversed().lazy.filter { $0 !== self.content }.compactMap { $0.hitTest(local) }.first ?? self
-        }
+        if limit?.contains(local) != false, content.shownFrame.contains(local) { return hit }
+        return limit == nil ? subviews.reversed().lazy.filter { $0 !== self.content }.compactMap { $0.hitTest(local) }.first ?? self : self
     }
 
     public func animateShow(anchor: CGPoint, fromScale: CGFloat = LoomMenuPanel.appearScale) {
         if let show = Self.motion?.show { return appear(from: 0, in: show) }
-        let pivot = LoomMenuPlacement.appearanceOrigin(anchor: anchor, bounds: bounds, anchorPoint: CGPoint(x: 0.5, y: 0.5), flipped: true)
-        let growth = LoomMenuGrowth(LoomMenuBubble(fromScale: fromScale, restingRadius: cornerRadius, size: bounds.size), about: pivot, look: look)
-        func play(_ layer: SimpleLayer?, _ values: [String: [Double]?]) {
-            let frames = LoomKeyframes(values: values.compactMapValues { $0 }, times: growth.fractions, duration: LoomMenuBubble.duration)
-            layer?.applyKeyframes(frames, LoomKeyframeMirrorOptions(maximumDuration: frames.duration, maximumRepeats: 1), completion: nil)
-        }
-        play(layer, ["x": growth.transforms.map { Double($0.m41) }, "y": growth.transforms.map { Double($0.m42) }, "scale": growth.transforms.map { Double($0.m11) },
-                     "opacity": growth.opacities])
-        for part in [materialView?.layer, fill.layer, content.layer, edges.first] { play(part, ["cornerRadius": growth.radii()]) }
-        play(edges.last, ["cornerRadius": growth.radii(of: look.hairline)])
+        var growth = LoomMenuGrowth(from: anchor, in: bounds, flipped: true)
+        (growth.scale, growth.radius) = (fromScale, cornerRadius)
+        LoomMenuPlayer(growth).grow(layer, parts: [materialView?.layer, fill.layer, content.layer, edges.first], hairline: edges.last)
+    }
+}
+
+private struct LoomMenuPlayer {
+    private let grown: LoomMenuGrown, frames: [LoomMenuFrame]
+
+    init(_ growth: LoomMenuGrowth) { (grown, frames) = growth.frames() }
+
+    private func play(_ layer: SimpleLayer?, _ values: [String: (LoomMenuFrame) -> Double]) {
+        let shown = LoomKeyframes(values: values.mapValues { frames.map($0) }, times: frames.map(\.fraction), duration: grown.seconds)
+        layer?.applyKeyframes(shown, LoomKeyframeMirrorOptions(maximumDuration: grown.seconds, maximumRepeats: 1), completion: nil)
+    }
+
+    func grow(_ layer: SimpleLayer?, parts: [SimpleLayer?] = [], hairline: SimpleLayer? = nil) {
+        play(layer, ["x": { $0.x }, "y": { $0.y }, "scale": { $0.scale }, "opacity": { $0.opacity }])
+        guard grown.morphs else { return }
+        for part in parts { play(part, ["cornerRadius": { $0.radius }]) }
+        play(hairline, ["cornerRadius": { $0.outer }])
     }
 }
 
@@ -113,8 +120,7 @@ public final class LoomMenuSurface {
     package let view = LoomHostView(frame: .zero)
 
     package init(content: LoomHostView, style: (backdrop: LoomMenuPanel.Backdrop, dark: Bool, fill: LoomColor, radius: CGFloat, rim: Bool), size: CGSize, scale: CGFloat) {
-        panel = LoomMenuPanel(content: content, backdrop: style.backdrop, dark: style.dark, fill: style.fill, scale: scale, cornerRadius: style.radius, rim: style.rim,
-                              shadow: .under(style.backdrop, supportsGlass: LoomMenuPanel.supportsGlass))
+        panel = LoomMenuPanel(content: content, backdrop: style.backdrop, dark: style.dark, fill: style.fill, scale: scale, cornerRadius: style.radius, rim: style.rim)
         (view.isEventLess, view.masksToBounds) = (true, false)
         view.addSubview(panel)
         frame = CGRect(origin: .zero, size: LoomMenuPlacement.surfaceSize(content: size))
@@ -214,12 +220,12 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
         for window in leaving where window.parent === owner { window.finishDismissal() }
     }
 
-    package func addTopPanel(_ panel: LoomHost, frame: CGRect, inset: CGFloat, below surface: LoomMenuSurface) {
+    package func addTopPanel(_ panel: LoomHost, frame: CGRect, content: CGRect, below surface: LoomMenuSurface) {
         guard let view = panel.hostView else { return }
-        let container = LoomHostView(frame: convertFromScreen(frame)), size = view.frame.size
+        let container = LoomHostView(frame: convertFromScreen(frame))
         (container.isEventLess, container.masksToBounds) = (true, false)
         view.removeFromSuperview()
-        view.frame = LoomMenuPlacement.topPanelContentFrame(in: frame, content: size, extra: inset, flipped: true)
+        view.frame = CGRect(x: content.minX, y: frame.height - content.maxY, width: content.width, height: content.height)
         container.addSubview(view)
         overlay.addSubview(container, positioned: .below, relativeTo: surface.view)
         topPanel = container
@@ -229,14 +235,7 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
 
     package func showTopPanel(from anchor: CGPoint) {
         guard let topPanel else { return }
-        let growth = LoomTopPanelGrowth(from: anchor, bounds: topPanel.bounds, anchorPoint: CGPoint(x: 0.5, y: 0.5), flipped: true)
-        topPanel.appear()
-        let (mass, stiffness, damping) = LoomTopPanelGrowth.spring
-        let duration = LoomAnimationTiming.settlingDuration(mass: mass, stiffness: stiffness, damping: damping)
-        topPanel.layer?.play(for: LoomTopPanelGrowth.seconds, holds: false, spring: .spring(mass: mass, stiffness: stiffness, damping: damping, springDuration: duration)) {
-            let shown = growth.transform(at: $0)
-            return LoomLayerKeyframes.Pose(offset: CGPoint(x: shown.m41, y: shown.m42), scale: CGSize(width: shown.m11, height: shown.m22))
-        }
+        LoomMenuPlayer(LoomMenuGrowth(from: anchor, in: topPanel.bounds, flipped: true, strip: true)).grow(topPanel.layer)
     }
 
     private func hit(_ event: LoomInputEvent) -> LoomHostView? {

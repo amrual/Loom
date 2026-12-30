@@ -9,8 +9,8 @@ use loom_render::{
 use loom_motion::{CodeDigitMotion, Point, transforms::PixelPivot};
 use loom_runtime::{
     access::shown_time,
-    controls::{code_entry::CodeCells, pickers::TimeLayout, step_slider},
-    display::{Loop, LoopPart, Pixels, Scene, pie_particle_places},
+    controls::{code_entry::CodeCells, pickers::TimeLayout, step_slider, tokens},
+    display::{Loop, LoopPart, Pixels, Scene, TokenChip, pie_particle_places},
     hashing::Map,
     layout::tree::Kind,
     model::{Frame, Value},
@@ -528,6 +528,179 @@ pub(super) fn code_field(
         cells.push(Some(shaken));
     }
     tree.add_parts(cells, reserve)
+}
+
+struct TokenInks {
+    title: u32,
+    accent: [f64; 4],
+    chosen: [f64; 4],
+    failed: [f64; 4],
+    chosen_failed: [f64; 4],
+    clear: [f64; 4],
+}
+
+fn boxed(identity: u64, instance: u32, frame: Frame, fill: Option<[f64; 4]>, radius: f64, continuous: bool) -> Node {
+    let mut node = Node { identity, instance, ..Node::default() };
+    node.style = Style {
+        kind: 4,
+        flags: u32::from(continuous) | u32::from(fill.is_some()) << 1,
+        color: fill.unwrap_or_default(),
+        radii: [radius; 4],
+        ..Style::default()
+    };
+    node.style.rect(frame);
+    node
+}
+
+fn posed(identity: u64, instance: u32, frame: Frame, scale: f64, opacity: f64, track: Option<&Loop>) -> Node {
+    let mut node = Node { identity, instance, ..Node::default() };
+    node.style = Style { kind: 6, flags: 64, color: [0., 0., 0., opacity], args: [scale, 0., 0., scale, 0., 0.], ..Style::default() };
+    node.style.rect(frame);
+    node.looped = track.map(|track| Box::new((track.clone(), LoopPart::Turn)));
+    node
+}
+
+fn grows(node: &mut Node, track: Option<&Loop>) {
+    if let Some(track) = track {
+        node.style.flags |= 512;
+        node.looped = Some(Box::new((track.clone(), LoopPart::Turn)));
+    }
+}
+
+fn token_clear(
+    chip: &TokenChip,
+    identity: u64,
+    instance: u32,
+    resource: u64,
+    frame: Frame,
+    plate: [f64; 4],
+    inks: &TokenInks,
+    themed: bool,
+    tree: &mut Tree,
+    reserve: &mut impl FnMut(u64, u32) -> Option<(Place, u64)>,
+) -> Option<Node> {
+    let parts = if themed {
+        let mut image = Node { identity: identity | 4 << 40, instance, name: "icon.searchClear".to_owned(), resource, ..Node::default() };
+        image.style = Style { kind: super::particles::IMAGE, flags: 1 | 2, color: inks.clear, ..Style::default() };
+        image.style.rect(frame);
+        vec![Some(image)]
+    } else {
+        let disc = Frame { x: frame.x + 1., y: frame.y + 1., width: frame.width - 2., height: frame.height - 2. };
+        let disc = boxed(identity | 4 << 40, instance, disc, Some(inks.clear), disc.width / 2., false);
+        let mut cross = Node { identity: identity | 5 << 40, instance, ..Node::default() };
+        cross.style = Style { kind: 20, flags: 8 | 1 << 4, radii: plate, args: [1.5, 0., 1., 0., 0., 0.], ..Style::default() };
+        cross.style.rect(frame);
+        let (near, far) = (frame.width / 2. - 2.5, frame.width / 2. + 2.5);
+        cross.path = PathRows::Owned(vec![
+            [0., near, near, 0., 0., 0., 0.],
+            [1., far, far, 0., 0., 0., 0.],
+            [0., far, near, 0., 0., 0., 0.],
+            [1., near, far, 0., 0., 0., 0.],
+        ]);
+        vec![Some(disc), Some(cross)]
+    };
+    let mut fades = posed(identity | 3 << 40, instance, frame, 1., 1., chip.clear.as_ref());
+    fades.children = tree.add_parts(parts, reserve)?;
+    Some(fades)
+}
+
+pub(super) fn token_field(
+    scene: &Scene,
+    page: &Snapshot<'_, '_>,
+    cmd: &loom_runtime::display::Command,
+    frame: Frame,
+    identity: u64,
+    labels: &mut ControlResources<'_>,
+    scale: f64,
+    tree: &mut Tree,
+    reserve: &mut impl FnMut(u64, u32) -> Option<(Place, u64)>,
+) -> Option<Vec<u64>> {
+    let Some(sample) = scene.token_field(cmd.instance) else { return Some(Vec::new()) };
+    let theme = &page.layout.theme;
+    let instance = cmd.instance;
+    let smooth = scale == 1.;
+    let accent = theme.token("accent");
+    let red = theme.token("red");
+    let [r, g, b, a] = theme.token("accentText");
+    let inks = TokenInks {
+        title: loom_render::runtime::packed([r, g, b, a], 1.),
+        accent,
+        chosen: theme.resolve_color("accentSelect").unwrap_or(accent),
+        failed: red,
+        chosen_failed: [tokens::Ink::lighter(red[0]), tokens::Ink::lighter(red[1]), tokens::Ink::lighter(red[2]), red[3]],
+        clear: [r, g, b, a * 0.7],
+    };
+    let surface = (!sample.bare).then(|| theme.token("surface"));
+    let radius = if sample.bare { 0. } else { 10. };
+    let top = frame.y - sample.offset;
+    let place = |area: Frame| Frame { x: frame.x + area.x, y: top + area.y, ..area };
+    let icon = labels.icon("icon.searchClear");
+    let mut within = Vec::new();
+
+    if !sample.hint.is_empty() {
+        let line = labels.measure(&sample.hint, 14., None, None)?;
+        let area = place(Frame { width: line.width.ceil(), height: line.height.ceil(), ..sample.hint_area });
+        let id = identity | 3 << 40;
+        let mut text = Node { identity: identity | 4 << 40, instance, resource: page.resources, ..Node::default() };
+        let ink = loom_render::runtime::packed(theme.token("secondary"), 1.);
+        place_label(&mut text, labels, 0, &sample.hint, 14., None, None, ink, area, scale, smooth, false)?;
+        let mut plate = boxed(id, instance, area, surface, 0., false);
+        plate.children = tree.add_parts([Some(text)], reserve)?;
+        let mut pose = posed(id, instance, area, 1., sample.hint_opacity, sample.hint_pose.as_ref());
+        pose.children = tree.add_parts([Some(plate)], reserve)?;
+        within.push(Some(pose));
+    }
+
+    for chip in &sample.chips {
+        let part = identity | (u64::from(chip.part) + 1) << 44;
+        let area = place(chip.frame);
+        let plate_ink = match tokens::Ink::new(chip.chosen, chip.failed) {
+            tokens::Ink::Accent => inks.accent,
+            tokens::Ink::AccentSelected => inks.chosen,
+            tokens::Ink::Failed => inks.failed,
+            tokens::Ink::FailedSelected => inks.chosen_failed,
+        };
+        let title = if chip.title.is_empty() { "\u{200b}" } else { &chip.title };
+        let line = labels.measure(title, 14., None, None)?;
+        let room = chip.frame.width - tokens::CHROME;
+        let clear = icon.unwrap_or(loom_runtime::layout::box_model::Size { width: 13., height: 13. });
+        let geometry = tokens::chip(
+            loom_runtime::controls::Point { x: room, y: line.height },
+            loom_runtime::controls::Point { x: clear.width, y: clear.height },
+            true,
+        );
+        let inside = |part: Frame| Frame { x: area.x + part.x, y: area.y + part.y, ..part };
+        let spot = inside(Frame { width: room.ceil(), height: line.height.ceil(), ..geometry.title });
+        let mut text = Node { identity: part | 6 << 40, instance, resource: page.resources, ..Node::default() };
+        place_label(&mut text, labels, 0, title, 14., None, None, inks.title, spot, scale, smooth, false)?;
+        let fades = token_clear(chip, part, instance, page.resources, inside(geometry.clear), plate_ink, &inks, icon.is_some(), tree, reserve)?;
+        let mut plate = boxed(part | 2 << 40, instance, area, Some(plate_ink), area.height / 2., false);
+        plate.children = tree.add_parts([Some(text), Some(fades)], reserve)?;
+        let mut shaken = posed(part | 1 << 40, instance, area, 1., 1., chip.shake.as_ref());
+        shaken.children = tree.add_parts([Some(plate)], reserve)?;
+        let pivot = Frame { x: area.x + area.width / 2., y: area.y + area.height / 2., ..area };
+        let mut pose = posed(part, instance, pivot, chip.scale, if chip.leaving { 0. } else { 1. }, chip.pose.as_ref());
+        pose.children = tree.add_parts([Some(shaken)], reserve)?;
+        within.push(Some(pose));
+    }
+
+    let content = Frame { y: top, height: sample.content, ..frame };
+    let mut container = boxed(identity | 2 << 40, instance, content, surface, radius, !sample.bare);
+    grows(&mut container, sample.grows[1].as_ref());
+    container.children = tree.add_parts(within, reserve)?;
+    let mut held = vec![Some(container)];
+    if let Some((knob, track)) = &sample.knob {
+        let area = place(*knob);
+        let thumb = boxed(identity | 5 << 40, instance, area, Some([0., 0., 0., 0.5]), 3., true);
+        let mut flash = posed(identity | 5 << 40, instance, area, 1., 0., Some(track));
+        flash.children = tree.add_parts([Some(thumb)], reserve)?;
+        held.push(Some(flash));
+    }
+    let background = (!sample.bare && sample.background[3] > 0.).then_some(sample.background);
+    let mut outer = boxed(identity | 1 << 40, instance, frame, background, radius, false);
+    grows(&mut outer, sample.grows[0].as_ref());
+    outer.children = tree.add_parts(held, reserve)?;
+    tree.add_parts([Some(outer)], reserve)
 }
 
 pub(super) fn time_picker(

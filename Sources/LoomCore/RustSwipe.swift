@@ -29,7 +29,6 @@ package struct LoomRustSwipe {
     package var id: Int
     package let node: Int32, isOpen: Bool, rightToLeft: Bool, delivered: Bool
     package private(set) var run: LoomSwipeRun, tracking: Bool, pressed: Int?, aimed: Bool, deadline: Double?, needsIcons: Bool
-    private let actionIDs: Value
     package var icons: [Value] = []
 
     package mutating func close(at time: Double, animated: Bool) {
@@ -38,14 +37,13 @@ package struct LoomRustSwipe {
     }
 
     init?(_ value: Value) {
-        guard case let .list(items) = value, items.count == 16, case let .int(id) = items[0], case let .int(node) = items[1], case let .double(direction) = items[4],
+        guard case let .list(items) = value, items.count == 15, case let .int(id) = items[0], case let .int(node) = items[1], case let .double(direction) = items[4],
               case let .double(time) = items[5], case let .int(motion) = items[6], case let .int(pressed) = items[10], let samples = LoomSwipeSamples(items[13]),
               let object = try? LoomBridgeObject(LoomBridgeAnswer(id: UInt64(bitPattern: Int64(motion)), length: 0, state: LOOM_BRIDGE_DONE)) else { return nil }
         (self.id, self.node, isOpen, rightToLeft) = (id, Int32(truncatingIfNeeded: node), items[2].isTruthy, items[3].isTruthy)
         run = LoomSwipeRun(direction: CGFloat(direction), time: time, motion: LoomSwipeMotion(object), awaitsUpdate: items[7].isTruthy, samples: samples)
         (delivered, tracking, self.pressed, aimed, deadline) = (items[8].isTruthy, items[9].isTruthy, pressed < 0 ? nil : pressed, items[11].isTruthy, items[12].asDouble)
         needsIcons = items[14].isTruthy
-        actionIDs = items[15]
     }
 
     package static func read(_ values: [Value]) -> (rows: [LoomRustSwipe], held: Held?, calls: [Call])? {
@@ -56,6 +54,6 @@ package struct LoomRustSwipe {
     package var value: Value {
         .list([.int(id), .int(0), .bool(isOpen), .bool(rightToLeft), .double(Double(run.direction)), .double(run.time), .int(Int(bitPattern: UInt(run.motion.object?.id ?? 0))),
                .bool(run.awaitsUpdate), .bool(delivered), .bool(tracking), .int(pressed ?? -1), .bool(aimed), deadline.map { .double($0) } ?? .null,
-               run.samples.value, .list(icons), actionIDs])
+               run.samples.value, .list(icons)])
     }
 }

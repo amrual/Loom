@@ -197,7 +197,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         let folder = try workspace()
         let result = LoomDeveloperCommand(currentDirectory: folder).run(["docs", "prelude", "--json"])
         XCTAssertTrue(result.ok)
-        XCTAssertEqual(result.payload["text"] as? String, LoomAgentTools.noPreludeText)
+        XCTAssertTrue(try XCTUnwrap(result.payload["text"] as? String).hasPrefix("No host profile is loaded"))
         XCTAssertFalse(LoomDeveloperCommand(currentDirectory: folder).run(["docs", "nosuch", "--json"]).ok)
     }
 

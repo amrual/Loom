@@ -1,0 +1,696 @@
+use super::*;
+use loom_compiler::{SyntaxScan, TokenKind};
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn byte(&mut self) -> u8 {
+        let (first, rest) = self.0.split_first().unwrap();
+        self.0 = rest;
+        *first
+    }
+
+    fn count(&mut self) -> usize {
+        let (first, rest) = self.0.split_first_chunk::<4>().unwrap();
+        self.0 = rest;
+        u32::from_le_bytes(*first) as usize
+    }
+
+    fn text(&mut self) -> String {
+        let length = self.count();
+        let (text, rest) = self.0.split_at(length);
+        self.0 = rest;
+        str::from_utf8(text).unwrap().to_owned()
+    }
+
+    fn some(&mut self) -> Option<String> {
+        (self.byte() == 1).then(|| self.text())
+    }
+
+    fn range(&mut self) -> Range<usize> {
+        let start = self.count();
+        start..start + self.count()
+    }
+
+    fn list<T>(&mut self, mut read: impl FnMut(&mut Self) -> T) -> Vec<T> {
+        (0..self.count()).map(|_| read(self)).collect()
+    }
+
+    fn entry(&mut self) -> Read {
+        let [name, title, kind, signature, category] = std::array::from_fn(|_| self.text());
+        let parameters = self.list(|input| {
+            let name = input.text();
+            let _ = (input.some(), input.some(), input.byte(), input.some());
+            name
+        });
+        let (returns, shape) = (self.some(), self.some());
+        let access = self.byte();
+        let permission = self.some();
+        let [summary, detail] = std::array::from_fn(|_| self.text());
+        let (example, insert) = (self.some(), self.some());
+        let place = match self.byte() {
+            0 => String::new(),
+            1 => format!("text {:?}", self.range()),
+            2 => format!("library {} {:?}", self.text(), self.some()),
+            3 => format!("module {}", self.text()),
+            4 => format!("prelude {:?} {}", self.range(), self.text()),
+            _ => format!("page {} {}", self.text(), self.text()),
+        };
+        Read {
+            name,
+            title,
+            kind,
+            signature,
+            category,
+            parameters,
+            returns,
+            shape,
+            access,
+            permission,
+            summary,
+            detail,
+            example,
+            insert,
+            place,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Read {
+    name: String,
+    title: String,
+    kind: String,
+    signature: String,
+    category: String,
+    parameters: Vec<String>,
+    returns: Option<String>,
+    shape: Option<String>,
+    access: u8,
+    permission: Option<String>,
+    summary: String,
+    detail: String,
+    example: Option<String>,
+    insert: Option<String>,
+    place: String,
+}
+
+#[derive(Debug, PartialEq)]
+struct Row {
+    label: String,
+    edit: Option<(Range<usize>, String)>,
+    entry: Read,
+}
+
+#[derive(Debug, PartialEq)]
+struct Seen {
+    range: Range<usize>,
+    rows: Vec<Row>,
+    in_string: bool,
+    signature: Option<String>,
+    help: Option<(usize, Read)>,
+    article: Option<(Range<usize>, Read)>,
+}
+
+impl Seen {
+    fn row(&self, label: &str) -> &Row {
+        self.rows
+            .iter()
+            .find(|row| row.label == label)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{label}: {:?}",
+                    self.rows.iter().map(|row| &row.label).collect::<Vec<_>>()
+                )
+            })
+    }
+}
+
+const SHOP: &str = r#"{"name":"shop","summary":"A shop","functions":[
+    {"name":"shop.price","kind":"pure","access":"public","parameters":["item"],"returnType":"Price","summary":"The price"},
+    {"name":"shop.cart.add","kind":"action","access":"app","parameters":["item"],"permission":"cart","summary":"Adds an item"}]}"#;
+
+fn editor(trust: u8, more: &str) -> Editor {
+    Editor::new(
+        format!(r#"{{"name":"host","trust":{trust},"keys":[],"libraries":[{SHOP}]{more}}}"#)
+            .as_bytes(),
+    )
+    .unwrap()
+}
+
+fn module(kind: u32, question: Vec<u8>) -> Option<Vec<u8>> {
+    assert_eq!(kind, 1);
+    let question = json::read(&question, 16, 8, true).unwrap();
+    let text = "component Card(title: string) { Text(title) }\\ntype Tile { name: string }\\nlet gap: int = 3";
+    Some(
+        format!(
+            r#"{{"id":{:?},"text":"{text}"}}"#,
+            question.string("path").unwrap()
+        )
+        .into_bytes(),
+    )
+}
+
+fn question(source: &str) -> Question<'_> {
+    Question {
+        source,
+        id: None,
+        has_modules: true,
+        place: None,
+        call: None,
+        pointer: None,
+        search: None,
+        marks: &[],
+        indent: None,
+    }
+}
+
+fn at(editor: &Editor, marked: &str) -> Seen {
+    let place = marked.split('§').next().unwrap().encode_utf16().count();
+    let source = marked.replace('§', "");
+    let answer = editor.answer(
+        &Question {
+            place: Some(place),
+            call: Some(place),
+            pointer: Some(place),
+            ..question(&source)
+        },
+        &module,
+    );
+    let mut input = Reader(&answer);
+    assert!(input.list(Reader::range).is_empty());
+    let seen = Seen {
+        range: input.range(),
+        rows: input.list(|input| {
+            let label = input.text();
+            let _ = (input.text(), input.text(), input.text(), input.byte());
+            let edit = (input.byte() == 1).then(|| (input.range(), input.text()));
+            Row {
+                label,
+                edit,
+                entry: input.entry(),
+            }
+        }),
+        in_string: input.byte() == 1,
+        signature: input.some(),
+        help: (input.byte() == 1).then(|| (input.count(), input.entry())),
+        article: (input.byte() == 1).then(|| (input.range(), input.entry())),
+    };
+    assert!(input.0.is_empty());
+    seen
+}
+
+#[test]
+fn short_signatures_keep_the_component_labels_and_view_hints() {
+    let more =
+        r#","prelude":"component ToggleRow(title: string, on: bool = false) { Text(title) }""#;
+    let editor = editor(2, more);
+    for (source, expected) in [
+        ("ToggleRow(§", Some("ToggleRow(title: on:)")),
+        (
+            "component Own(a: int, b: int) { }\nOwn(1, §",
+            Some("Own(a: b:)"),
+        ),
+        ("Image(§", Some("Image(\"name\")")),
+        ("Text(1) §", None),
+    ] {
+        assert_eq!(
+            at(&editor, source).signature.as_deref(),
+            expected,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_question_with_an_indent_brings_the_formatted_text() {
+    let editor = editor(2, "");
+    let source = "VStack {\nText(1)\n}";
+    let answer = editor.answer(
+        &Question {
+            indent: Some("\t"),
+            ..question(source)
+        },
+        &module,
+    );
+    let mut input = Reader(&answer);
+    assert!(input.list(Reader::range).is_empty());
+    assert_eq!(input.text(), "VStack {\n\tText(1)\n}");
+    assert!(input.0.is_empty());
+}
+
+fn browse(
+    editor: &Editor,
+    source: &str,
+    query: &str,
+    filter: &str,
+) -> Vec<(String, Option<String>, bool, Vec<Read>)> {
+    let answer = editor.answer(
+        &Question {
+            search: Some((query, filter)),
+            ..question(source)
+        },
+        &module,
+    );
+    let mut input = Reader(&answer);
+    assert!(input.list(Reader::range).is_empty());
+    let sections = input.list(|input| {
+        (
+            input.text(),
+            input.some(),
+            input.byte() == 1,
+            input.list(Reader::entry),
+        )
+    });
+    assert!(input.0.is_empty());
+    sections
+}
+
+fn names(sections: &[(String, Option<String>, bool, Vec<Read>)]) -> Vec<String> {
+    sections
+        .iter()
+        .flat_map(|section| &section.3)
+        .map(|entry| entry.title.clone())
+        .collect()
+}
+
+#[test]
+fn one_answer_holds_the_list_the_edits_the_help_and_the_article_of_a_place() {
+    let seen = at(&editor(2, ""), "import shop\nText(shop.pri§ce(\"a\"))");
+    assert_eq!(seen.range, 22..25);
+    let row = seen.row("price");
+    assert_eq!(row.edit, Some((22..27, "price".into())));
+    assert_eq!(
+        (row.entry.title.as_str(), row.entry.place.as_str()),
+        ("shop.price", "library shop Some(\"shop.price\")")
+    );
+    assert!(!seen.in_string);
+    let (range, article) = seen.article.clone().unwrap();
+    assert_eq!((range, &article), (17..27, &row.entry));
+
+    let seen = at(&editor(2, ""), "import shop\nText(shop.price(\"a§\"))");
+    assert!(seen.in_string);
+    let (active, help) = seen.help.unwrap();
+    assert_eq!(
+        (active, help.title.as_str(), help.parameters),
+        (0, "shop.price", vec!["item".to_owned()])
+    );
+}
+
+#[test]
+fn an_entry_says_where_it_was_declared() {
+    let lines = "    Text(1)\\r\\n".repeat(20);
+    let long = format!(
+        r#","prelude":"component Long() {{\r\n{lines}}}\r\nlet inset = 4","shapes":[{{"equals":[],"contains":["price"],"shape":"{{ amount }}"}}]"#
+    );
+    let editor = editor(2, &long);
+    let entry = |marked: &str, label: &str| at(&editor, marked).row(label).entry.clone();
+    let prelude = entry("Lon§", "Long").place;
+    assert!(
+        prelude.starts_with("prelude 0..") && prelude.ends_with("    Text(1)\n    …"),
+        "{prelude}"
+    );
+    assert_eq!(prelude.lines().count(), 13);
+    assert_eq!(
+        entry("import shop\nText(shop.pr§", "price")
+            .shape
+            .as_deref(),
+        Some("{ amount }")
+    );
+    assert_eq!(
+        entry("import shop\non tap() { shop.ca§ }", "cart").place,
+        ""
+    );
+    assert_eq!(entry("Text(1).padd§", "padding").title, ".padding");
+    assert_eq!(entry("Text(\"a\").foregr§", "foreground").kind, "modifier");
+    let own = entry("state total: int = 1\nText(str(to§))", "total");
+    assert_eq!(
+        (own.place.as_str(), own.category.as_str()),
+        ("text 6..11", "This Document")
+    );
+    let imported = "import kit from \"./kit.loom\"\nstate x: kit.Ti§";
+    assert_eq!(
+        (entry(imported, "Tile").title, entry(imported, "Tile").place),
+        ("kit.Tile".into(), "module ./kit.loom".into())
+    );
+    let cancel = browse(&editor, "", "TimerHandle", "timers")
+        .remove(0)
+        .3
+        .remove(0);
+    assert_eq!(
+        (cancel.title.as_str(), cancel.place.as_str()),
+        ("TimerHandle.cancel", "page state Timers")
+    );
+}
+
+#[test]
+fn every_place_of_a_broken_text_has_an_answer() {
+    let editor = editor(2, "");
+    let source = "if context.point == \"mes\" { Text(\"\") }\nText(\"é🙂 \").sp\nimport \n// a comment here\nText(\"open";
+    for at in 0..=source.encode_utf16().count() {
+        editor.answer(
+            &Question {
+                place: Some(at),
+                call: Some(at),
+                pointer: Some(at),
+                ..question(source)
+            },
+            &module,
+        );
+    }
+    let seen = at(&editor, "Text(1)\nText(§\"open");
+    assert_eq!(seen.row("VStack").edit, None);
+}
+
+#[test]
+fn a_view_brings_its_description_and_its_page() {
+    let entry = at(&editor(2, ""), "Togg§").row("Toggle").entry.clone();
+    assert!(
+        entry.detail.starts_with("A switch, 44x24."),
+        "{}",
+        entry.detail
+    );
+    assert!(entry.place.starts_with("page "), "{}", entry.place);
+    let entry = at(&editor(2, ""), "Text(formatCurr§")
+        .row("formatCurrency")
+        .entry
+        .clone();
+    assert_eq!(
+        (entry.detail, entry.place.as_str()),
+        (entry.summary, "page stdlib Standard library")
+    );
+}
+
+#[test]
+fn an_extension_point_keeps_the_words_of_its_host() {
+    let point = r#","points":[{"name":"menu","qualifiedName":"context.point.menu","category":"Plugins","signature":"menu","summary":"A button","detail":"A long text","returnType":"string","access":1,"parameters":[{"name":"id","type":"int","optional":true}]},{"name":"meadow","category":"Plugins","signature":"meadow","summary":"","access":2}]"#;
+    let seen = at(&editor(1, point), "if context.point == \"me§\" { }");
+    assert_eq!(seen.rows.len(), 1);
+    let entry = &seen.row("menu").entry;
+    assert_eq!(
+        (
+            entry.title.as_str(),
+            entry.category.as_str(),
+            entry.detail.as_str()
+        ),
+        ("context.point.menu", "Plugins", "A long text")
+    );
+    assert_eq!(
+        (entry.returns.as_deref(), entry.parameters.as_slice()),
+        (Some("string"), &["id".to_owned()][..])
+    );
+}
+
+#[test]
+fn a_search_finds_words_without_regard_to_case_and_composition() {
+    let editor = editor(
+        2,
+        r#","prelude":"component Café() { Text(1) }\ncomponent Paint() { Text(2) }""#,
+    );
+    let found = |query: &str| names(&browse(&editor, "", query, "prelude"));
+    assert_eq!(found(""), ["Café", "Paint"]);
+    for query in ["caf", " CAFÉ ", "cafe\u{301}", "ca"] {
+        assert_eq!(found(query), ["Café"], "{query}");
+    }
+    assert!(found("cafe").is_empty());
+    assert_eq!(found("pa"), ["Paint"]);
+    assert_eq!(found("prelude"), ["Café", "Paint"]);
+    assert!(browse(&editor, "", "zzqx", "all").is_empty());
+}
+
+#[test]
+fn the_libraries_of_a_text_come_first_and_follow_the_trust_of_the_reader() {
+    let desk = r#","libraryOrder":["shop"]"#;
+    let config = |trust| {
+        let libraries = format!(
+            r#"[{{"name":"desk","functions":[{{"name":"desk.open","access":"public","parameters":[]}}]}},{SHOP}]"#
+        );
+        Editor::new(
+            format!(r#"{{"trust":{trust},"keys":[],"libraries":{libraries}{desk}}}"#).as_bytes(),
+        )
+        .unwrap()
+    };
+    let titles = |trust, source: &str| {
+        let sections = browse(&config(trust), source, "", "libraries");
+        sections
+            .iter()
+            .map(|section| (section.0.clone(), section.2))
+            .collect::<Vec<_>>()
+    };
+    let owned = |list: &[(&str, bool)]| {
+        list.iter()
+            .map(|(title, known)| ((*title).to_owned(), *known))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        titles(2, ""),
+        owned(&[("shop · cart", false), ("shop", false), ("desk", false)])
+    );
+    assert_eq!(
+        titles(2, "import desk"),
+        owned(&[("desk", true), ("shop · cart", false), ("shop", false)])
+    );
+    assert_eq!(titles(1, ""), owned(&[("shop", false), ("desk", false)]));
+    assert_eq!(
+        names(&browse(&config(2), "", "adds an", "libraries")),
+        ["shop.cart.add"]
+    );
+    assert!(browse(&config(1), "", "adds an", "libraries").is_empty());
+}
+
+#[test]
+fn a_library_shows_the_own_names_of_a_text_and_of_its_modules_only_without_a_filter() {
+    let editor = editor(2, "");
+    let source =
+        "import kit from \"./kit.loom\"\ntype Row { id: string }\ncomponent Own() { Text(1) }";
+    let sections = browse(&editor, source, "", "all");
+    assert_eq!(
+        [&sections[0].0, &sections[1].0],
+        ["This Document", "Imported Modules"]
+    );
+    assert_eq!(names(&sections[..1]), ["Own", "Row"]);
+    assert_eq!(sections[0].3[1].shape.as_deref(), Some("{ id: string }"));
+    assert_eq!(names(&sections[1..2]), ["kit.Card", "kit.Tile", "kit.gap"]);
+    assert_eq!(sections[1].3[1].insert.as_deref(), Some("kit.Tile"));
+    let asked = std::cell::Cell::new(0);
+    let ask = |kind, bytes| {
+        asked.set(asked.get() + 1);
+        module(kind, bytes)
+    };
+    editor.answer(
+        &Question {
+            search: Some(("", "views")),
+            ..question(source)
+        },
+        &ask,
+    );
+    assert_eq!(asked.get(), 0);
+    editor.answer(
+        &Question {
+            search: Some(("", "all")),
+            place: Some(3),
+            ..question(source)
+        },
+        &ask,
+    );
+    assert_eq!(asked.get(), 1);
+}
+
+#[test]
+fn only_granted_functions_are_offered_to_a_user() {
+    let grants = |list: &str| {
+        let library = r#"[{"name":"desk","functions":[{"name":"desk.status","access":"user","permission":"read","parameters":[]}]}]"#;
+        let editor = Editor::new(
+            format!(r#"{{"trust":1,"keys":[],"libraries":{library}{list}}}"#).as_bytes(),
+        )
+        .unwrap();
+        at(&editor, "import desk\nText(str(desk.st§").rows.len()
+    };
+    assert_eq!(
+        [
+            grants(r#","grants":[]"#),
+            grants(r#","grants":["read"]"#),
+            grants("")
+        ],
+        [0, 1, 1]
+    );
+}
+
+#[test]
+fn the_card_of_a_library_leaves_out_the_functions_whose_permission_is_missing() {
+    let function = |name, kind, access, permission: &str| {
+        format!(
+            r#"{{"name":"desk.{name}","kind":"{kind}","access":"{access}","parameters":[]{permission}}}"#
+        )
+    };
+    let functions = [
+        function("status", "pure", "user", r#","permission":"read""#),
+        function("write", "action", "user", r#","permission":"write""#),
+        function("hidden", "action", "app", ""),
+    ]
+    .join(",");
+    let editor = |grants: &str| {
+        Editor::new(
+            format!(
+                r#"{{"trust":1,"keys":[],"libraries":[{{"name":"desk","summary":"A desk.","functions":[{functions}]}}]{grants}}}"#
+            )
+            .as_bytes(),
+        )
+        .unwrap()
+    };
+    let card = |editor: &Editor| at(editor, "import de§sk").article.unwrap().1.detail;
+    let granted = editor(r#","grants":["read"]"#);
+    assert_eq!(card(&granted), "A desk.\n\nIncludes 1 action, 1 pure.");
+    assert_eq!(card(&editor("")), "A desk.\n\nIncludes 2 actions, 1 pure.");
+    let rows = at(&granted, "import desk\ndesk.§").rows;
+    let labels: Vec<_> = rows.iter().map(|row| row.label.as_str()).collect();
+    assert_eq!(labels, ["status"]);
+    let found = browse(&granted, "import desk", "desk", "libraries");
+    let found: Vec<_> = found[0].3.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(found, ["status", "write"]);
+}
+
+#[test]
+fn places_of_mistakes_are_found_without_a_look_at_the_rest() {
+    let source = "Text(\"é\")\r\n  missing(1)";
+    let (first, second) = ([Int(1), Int(1)], [Int(2), Int(3)]);
+    let marks = [List(&first), List(&second)];
+    let editor = editor(2, "");
+    let answer = editor.answer(
+        &Question {
+            marks: &marks,
+            ..question(source)
+        },
+        &module,
+    );
+    assert_eq!(Reader(&answer).list(Reader::range), [0..4, 13..20]);
+    assert!(editor.document.lock().unwrap().is_none());
+}
+
+fn assert_fresh(document: &Document) {
+    let source = &document.source;
+    let fresh = loom_compiler::language::units::partial(source);
+    let end = |tokens: &[loom_compiler::Token]| {
+        let tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind != TokenKind::Eof)
+            .cloned()
+            .collect();
+        service::token_values(&tokens)
+    };
+    let whole = SyntaxScan::edited(source, None).map_or(fresh, |(tokens, _)| tokens);
+    assert_eq!(end(&document.symbols.tokens), end(&whole), "{source}");
+}
+
+#[test]
+fn an_edited_text_is_read_like_a_new_one() {
+    let tails = [
+        "    Text(val)\n}",
+        "    Text(value)\n}",
+        "    Text(value)",
+        "    Text(value)\n}\n",
+        "    Text(\"Café\")\n}",
+        "    Text(\"Cafe\u{301}\")\n}",
+        "    Text(\"Café 👩🏽‍💻\")\n}",
+        "    Text(\"Café \\(value)\")\n}",
+        "    Text(\"Café \\(value\")\n}",
+        "    Text(\"Café \\(value)\")\n}",
+        "    Text(\"\"\"\n    multi\n    line\n    \"\"\")\n}",
+        "    Text(\"\"\"\n    multi\n    other\n    \"\"\")\n}",
+        "    Text(\"\"\"\n    multi\n    other\n",
+        "    /* closed\n    */ Text(value)\n}",
+        "    /* open\n",
+        "    /* open\n    still a comment\n    */ Text(value)\n}",
+        "    Text(20%)\n}",
+        "    Text(20% 3)\n}",
+        "    Text(20%\n    3)\n}",
+        "    Text(20%    3)\n}",
+        "    Text(20%\n    3)\n}",
+        "    § Text(value)\n}",
+        "    Text(value)\n}",
+    ];
+    let comments = "// an unchanged comment with no token\n".repeat(18);
+    let head =
+        format!("state value: string = \"👩🏽‍💻\"\n// change this comment\n{comments}VStack {{\n");
+    for ending in ["\n", "\r\n"] {
+        let mut sources: Vec<_> = tails
+            .iter()
+            .map(|tail| format!("{head}{tail}").replace('\n', ending))
+            .collect();
+        let last = sources.last().unwrap().clone();
+        let extended = format!(
+            "{last}{ending}{}",
+            format!("// added comment with no token{ending}").repeat(18)
+        );
+        sources.extend([format!("{extended}Text(1)"), format!("{extended}Text(2)")]);
+        let edited = last.replace("change this comment", "edited comment");
+        sources.extend([edited.clone(), edited.replace("state value", "state item")]);
+        let mut previous = None;
+        for source in &sources {
+            let document = Document::new(source, previous);
+            assert_fresh(&document);
+            previous = Some(document);
+        }
+    }
+    let long = "Text(\"🧩\")\n".repeat(400);
+    assert_fresh(&Document::new(
+        &format!("{long}Text(\"end\")"),
+        Some(Document::new(&long, None)),
+    ));
+}
+
+#[test]
+fn a_text_edited_at_random_is_read_like_a_new_one() {
+    let block = "state name = \"a\"\r\nVStack(spacing: 5%) {\n    Text(\"\\(name) и 👩🏽‍💻\") // note\n    Text(\"\"\"\n  raw\n  \"\"\")\n    /* over\n lines */\n    name.count + 1.5\n}\n".repeat(12);
+    let parts = [
+        "a",
+        "name",
+        " ",
+        "\"",
+        "\"\"\"",
+        "/*",
+        "*/",
+        "//",
+        "\\(",
+        ")",
+        "{",
+        "}",
+        "5%",
+        "§",
+        "\n",
+        "\r\n",
+        "\n\n\n",
+        "и",
+        "👩🏽‍💻",
+        "\u{301}",
+        "",
+        "",
+        "",
+        "Text(\"x\")\nlet b = 2\n",
+    ];
+    let mut seed = 5u64;
+    let mut roll = |count: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % count
+    };
+    for _ in 0..4 {
+        let mut document = Document::new(&block, None);
+        for step in 0..250 {
+            let mut letters: Vec<_> = document.source.chars().collect();
+            let start = roll(letters.len() + 1);
+            let long = if roll(12) == 0 { 600 } else { 6 };
+            let length = if roll(3) == 0 { roll(long) } else { 0 };
+            let end = letters.len().min(start + length);
+            letters.splice(start..end, parts[roll(parts.len())].chars());
+            let next = if step % 40 == 39 {
+                block.clone()
+            } else {
+                letters.into_iter().collect()
+            };
+            document = Document::new(&next, Some(document));
+            assert_fresh(&document);
+        }
+    }
+}

@@ -1,7 +1,7 @@
 mod run;
 
 use crate::border::{Number, guard, lend, lend_written, overlaps};
-use crate::{FAILED_ANSWER, LoomBridgeAnswer, REFUSED_ANSWER, find, keep};
+use crate::{FAILED_ANSWER, LoomBridgeAnswer, REFUSED_ANSWER, find, keep, scroll::SwipeMotionObject};
 use loom_motion::{
     Point, Size, SwipeLayout, SwipeMetrics, SwipeMotion, SwipeParameters,
     swipe_scene::{Attachment, Attachments, Change, Part, Property, Scene},
@@ -254,7 +254,7 @@ impl Stage {
                     });
             batch.wake = wake;
             batch.end = end;
-            batch.rest = keep(|_| 0, || Some(Mutex::new(rest)));
+            batch.rest = SwipeMotionObject::keep(rest, None);
         } else {
             self.drawing
                 .applied
@@ -290,8 +290,8 @@ fn with_drawing<T>(
     call: impl FnOnce(&mut Stage, &SwipeMotion) -> T,
 ) -> Option<T> {
     let stage = find::<Mutex<Stage>>(id)?;
-    let motion = find::<Mutex<SwipeMotion>>(motion)?;
-    let active = motion.lock().ok()?;
+    let motion = find::<SwipeMotionObject>(motion)?;
+    let active = motion.motion.lock().ok()?;
     let mut stage = stage.lock().ok()?;
     Some(call(&mut stage, &active))
 }
@@ -342,14 +342,14 @@ control_calls! {
     };
     fn loom_swipe_hit_button(layout:u64,motion:u64,x:f64,y:f64) -> isize = -1, {
         find::<SwipeLayout>(layout).and_then(|layout| {
-            let motion = find::<Mutex<SwipeMotion>>(motion)?;
-            let active = motion.lock().ok()?;
+            let motion = find::<SwipeMotionObject>(motion)?;
+            let active = motion.motion.lock().ok()?;
             swipe::hit_button(&layout, &active, HitPoint { x, y })
         }).map_or(-1, |index| index as isize)
     };
     fn loom_swipe_deliver(motion:u64,delivered:bool,waiting:bool,busy:bool,enabled:bool,fill:bool,close_on_update:bool) -> Delivered = Delivered::default(), {
-        let filling = || find::<Mutex<SwipeMotion>>(motion)
-            .is_some_and(|m| m.lock().is_ok_and(|m| swipe::Motion::filling(&*m)));
+        let filling = || find::<SwipeMotionObject>(motion)
+            .is_some_and(|m| m.motion.lock().is_ok_and(|m| swipe::Motion::filling(&*m)));
         let Some(choice) = Delivery::choose(delivered, waiting, filling, busy, enabled, fill, close_on_update) else {
             return Delivered::default();
         };
@@ -530,7 +530,7 @@ fn swipe_batch_keeps_the_drag_and_transfers_the_compressed_animation() {
     let layout = keep(|_| 0, || Some(layout)).id;
     let stage = loom_swipe_stage(layout);
     assert!(crate::free(layout));
-    let motion = keep(|_| 0, || Some(Mutex::new(motion))).id;
+    let motion = SwipeMotionObject::keep(motion, None).id;
     let mut updates = vec![Update::default(); stage.length];
     let flags = [1];
     let draw = |settle, out: &mut [Update]| {
@@ -570,15 +570,17 @@ fn swipe_batch_keeps_the_drag_and_transfers_the_compressed_animation() {
     let icon = loom_swipe_icon_change(stage.id, 0);
     assert!(icon.playing && (5. ..=batch.end).contains(&icon.time));
     assert!(
-        find::<Mutex<SwipeMotion>>(batch.rest.id)
+        find::<SwipeMotionObject>(batch.rest.id)
             .unwrap()
+            .motion
             .lock()
             .unwrap()
             .is_at_rest()
     );
     assert!(
-        !find::<Mutex<SwipeMotion>>(motion)
+        !find::<SwipeMotionObject>(motion)
             .unwrap()
+            .motion
             .lock()
             .unwrap()
             .is_at_rest()
@@ -610,9 +612,9 @@ fn swipe_batch_keeps_the_drag_and_transfers_the_compressed_animation() {
     let wake = loom_swipe_wake(stage.id, motion, 5., batch.wake, true);
     assert!(wake.rest && !wake.draw);
     run::catch_up(motion, 5., wake.time + 0.01);
-    let active = find::<Mutex<SwipeMotion>>(motion).unwrap();
-    assert!(active.lock().unwrap().is_at_rest());
-    active.lock().unwrap().begin(0.);
+    let active = find::<SwipeMotionObject>(motion).unwrap();
+    assert!(active.motion.lock().unwrap().is_at_rest());
+    active.motion.lock().unwrap().begin(0.);
     let stopped = render(5.9);
     assert!(!stopped.drag && !stopped.deferred);
     assert_eq!(stopped.icons, 1);
@@ -620,7 +622,7 @@ fn swipe_batch_keeps_the_drag_and_transfers_the_compressed_animation() {
     let playing = [2];
     let same = loom_swipe_render(stage.id, motion, 5.9, delay, playing.as_ptr(), 1);
     assert_eq!(same.icons, 0);
-    active.lock().unwrap().change(300., 0., f64::MAX, false);
+    active.motion.lock().unwrap().change(300., 0., f64::MAX, false);
     let drag = render(6.);
     assert!(!loom_swipe_current(stage.id, batch.generation));
     assert!(drag.drag && loom_swipe_waiting(stage.id));
@@ -641,7 +643,7 @@ fn swipe_batch_keeps_the_drag_and_transfers_the_compressed_animation() {
 
 #[test]
 fn swipe_delivery_and_updates_share_the_row_transition() {
-    let motion = keep(|_| 0, || Some(Mutex::new(SwipeMotion::default()))).id;
+    let motion = SwipeMotionObject::keep(SwipeMotion::default(), None).id;
     let deliver = |busy, fill, close| {
         loom_swipe_deliver(motion, false, false, busy, true, fill, close)
     };
@@ -655,8 +657,9 @@ fn swipe_delivery_and_updates_share_the_row_transition() {
     let close = deliver(false, false, false);
     assert_eq!(close.action, 3);
     assert!(!close.stop_tracking && !close.waiting);
-    find::<Mutex<SwipeMotion>>(motion)
+    find::<SwipeMotionObject>(motion)
         .unwrap()
+        .motion
         .lock()
         .unwrap()
         .settle(300., 0., true, true);

@@ -96,6 +96,34 @@ impl<'a> Page<'a> {
         below
     }
 
+    pub(crate) fn repeated(&self) -> Vec<bool> {
+        self.below(&[NodeKind::ForEach, NodeKind::List, NodeKind::Hlist])
+    }
+
+    pub(crate) fn handlers(&self) -> impl Iterator<Item = &str> {
+        self.document.handlers.iter().map(|handler| self.string(handler.name))
+    }
+
+    pub(crate) fn pushed(&self, expr: ExprId) -> impl Iterator<Item = Value> {
+        self.code(expr).unwrap_or_default().iter().filter_map(|instruction| match instruction {
+            Instruction::Push(value) => Some(*value),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn truthy(&'a self, value: Value) -> bool {
+        match value {
+            Value::Null => false,
+            Value::Bool(b) => b,
+            Value::Int(i) => i != 0,
+            Value::Double(d) => d != 0.0,
+            Value::String(_) => self.text(value).is_some_and(|text| !text.is_empty()),
+            Value::List(_) => self.list(value).is_some_and(|items| !items.is_empty()),
+            Value::Record(_) => self.record(value).is_some_and(|fields| fields.iter().next().is_some()),
+            Value::Spans(_) => true,
+        }
+    }
+
     pub(crate) fn code(&self, expr: ExprId) -> Option<&[Instruction]> {
         self.document.program.expressions.get(expr.0 as usize)?.slice(&self.document.program.instructions)
     }

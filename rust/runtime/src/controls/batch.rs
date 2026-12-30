@@ -72,9 +72,17 @@ pub struct LookTarget {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+pub struct PagerTarget {
+    pub selected: u32,
+    pub count: u32,
+    pub rendered: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Target {
     pub identity: crate::identity::InstanceId,
     pub scroll_policy: super::stretch::Policy,
+    pub pager: Option<PagerTarget>,
     pub control: Control,
     pub toggled: bool,
     pub chosen: Option<bool>,
@@ -95,10 +103,12 @@ pub struct Target {
     pub swallows_in_tree: bool,
     pub blocks_paging: bool,
     pub blocks_paging_in_tree: bool,
+    pub has_pagers_in_tree: bool,
     pub hover_questions: Option<u8>,
     pub on_scroll: Option<ActionId>,
     pub on_swipe: Option<ActionId>,
     pub reveal_edge: Option<f64>,
+    pub reveal_has_edge: bool,
     pub reveal_drag: bool,
     pub reveal_sides: u8,
     pub has_reveal_rows: bool,
@@ -736,6 +746,24 @@ pub struct Controls {
     pub(super) changes: Vec<Change>,
     live_scrolls: Vec<LiveScrollStep>,
     live_scroll_cancelled: bool,
+    pub(crate) paging: super::paging::Paging,
+    pub(crate) paging_pager: Option<crate::identity::InstanceId>,
+    pager_step: Option<PagerStep>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PagerAction {
+    Begin(f64),
+    Track(f64),
+    Cancel,
+    Release(f64),
+    End,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PagerStep {
+    pub pager: crate::identity::InstanceId,
+    pub action: PagerAction,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -761,6 +789,11 @@ pub(super) enum StepHook<'a, 'b> {
     CloseSwipes {
         time: f64,
         lifted: Option<super::reveal::Gesture>,
+    },
+    DocumentKey {
+        key: &'b str,
+        shift: bool,
+        repeated: bool,
     },
 }
 
@@ -1045,6 +1078,7 @@ impl Controls {
         self.changes.clear();
         self.live_scrolls.clear();
         self.live_scroll_cancelled = false;
+        self.pager_step = None;
         self.holds_shift = false;
         self.keeps_page = false;
         self.repeats_key = false;
@@ -1677,6 +1711,13 @@ impl Controls {
                     self.wheel_router.reset();
                     self.wheel_owner = None;
                     self.title_wheel = Default::default();
+                    self.paging.reset();
+                    if let Some(pager) = self.paging_pager.take() {
+                        self.pager_step = Some(PagerStep {
+                            pager,
+                            action: PagerAction::End,
+                        });
+                    }
                     if let Some(instance) = self.scroll.cancel()
                         && let Some(t) = scene.targets.get(instance as usize)
                         && !t.control.disabled
@@ -1859,7 +1900,7 @@ impl Controls {
                     } else {
                         self.turned_field(scene)
                     };
-                    if field.is_none() && self.wheel_blocked(scene, point) {
+                    if field.is_none() && !self.paging.is_paging() && self.wheel_blocked(scene, point) {
                         self.changes.push(Change::Consumed);
                         continue;
                     }
@@ -1904,10 +1945,23 @@ impl Controls {
                     match outcome {
                         ScrollOutcome::Pass => {
                             if phase == Phase::Cancelled || momentum == Phase::Cancelled {
+                                let consumed = self.pager_wheel(
+                                    scene,
+                                    point,
+                                    dx,
+                                    dy,
+                                    phase,
+                                    momentum,
+                                    inverted,
+                                    input.time,
+                                );
                                 self.title_wheel = Default::default();
                                 self.wheel_router.reset();
                                 self.wheel_owner = None;
                                 self.wheel_field = None;
+                                if consumed {
+                                    self.changes.push(Change::Consumed);
+                                }
                             } else if lifts {
                                 self.lift_wheel(scene, point, input.time);
                                 if self.reduces_motion {
@@ -1930,7 +1984,8 @@ impl Controls {
                                 }) {
                                     continue;
                                 }
-                                if precise
+                                if !self.paging.is_paging()
+                                    && precise
                                     && momentum == Phase::None
                                     && !matches!(phase, Phase::Ended | Phase::MayBegin)
                                     && dx.abs() > dy.abs()
@@ -1939,7 +1994,20 @@ impl Controls {
                                 {
                                     continue;
                                 }
-                                if self.wheel_slider(scene, point, dy) {
+                                if !self.paging.is_paging() && self.wheel_slider(scene, point, dy) {
+                                    continue;
+                                }
+                                if self.pager_wheel(
+                                    scene,
+                                    point,
+                                    dx,
+                                    dy,
+                                    phase,
+                                    momentum,
+                                    inverted,
+                                    input.time,
+                                ) {
+                                    self.changes.push(Change::Consumed);
                                     continue;
                                 }
                                 let event = super::segments_wheel::WheelEvent {
@@ -2097,7 +2165,19 @@ impl Controls {
                     }
                     let focused = self.focus.and_then(|at| Some((at, *scene.targets.get(at as usize)?)));
                     match focused {
-                        None => self.scroll_by_key(scene, key),
+                        None => {
+                            if intercept(StepHook::DocumentKey {
+                                key,
+                                shift: self.holds_shift,
+                                repeated: self.repeats_key,
+                            }) {
+                                self.holds_shift = false;
+                                self.repeats_key = false;
+                                self.changes.push(Change::Consumed);
+                                continue;
+                            }
+                            self.scroll_by_key(scene, key);
+                        }
                         Some((instance, t)) => match focused_key(key, t.control) {
                             KeyResult::Select(right) => {
                                 if let Some(index) = ChoiceInput::find(scene.choices, instance).and_then(|choice| choice.neighbour(right)) {
@@ -2108,7 +2188,19 @@ impl Controls {
                                 }
                             }
                             KeyResult::Pass if t.control.kind == Kind::Field => (),
-                            KeyResult::Pass => self.scroll_by_key(scene, key),
+                            KeyResult::Pass => {
+                                if intercept(StepHook::DocumentKey {
+                                    key,
+                                    shift: self.holds_shift,
+                                    repeated: self.repeats_key,
+                                }) {
+                                    self.holds_shift = false;
+                                    self.repeats_key = false;
+                                    self.changes.push(Change::Consumed);
+                                    continue;
+                                }
+                                self.scroll_by_key(scene, key);
+                            }
                             KeyResult::Clear
                                 if key == "escape"
                                     && self.has_marked_text
@@ -2127,6 +2219,14 @@ impl Controls {
                     }
                 }
                 Input::Detached(id) => {
+                    if scene
+                        .targets
+                        .get(id as usize)
+                        .is_some_and(|t| self.paging_pager == Some(t.identity))
+                    {
+                        self.paging.reset();
+                        self.paging_pager = None;
+                    }
                     if self.row_swipe.is_some_and(|g| g.instance == id) {
                         self.continue_row_swipe(0., true, Phase::Cancelled, input.time);
                     }
@@ -2872,6 +2972,132 @@ impl Controls {
         }
         self.hit(scene, point, |_, _| true)
             .is_some_and(|hit| scene.above(hit.instance).any(|at| scene.targets[at as usize].blocks_paging))
+    }
+
+    pub(crate) fn take_pager_step(&mut self) -> Option<PagerStep> {
+        self.pager_step.take()
+    }
+
+    fn can_begin_paging(
+        &mut self,
+        scene: &Scene<'_>,
+        instance: u32,
+        directed: f64,
+        point: Point,
+    ) -> bool {
+        let Some(target) = scene.targets.get(instance as usize) else {
+            return false;
+        };
+        let Some(pager) = target.pager else {
+            return false;
+        };
+        if target.control.disabled || !pager.rendered {
+            return false;
+        }
+        let neighbor = if directed > 0. {
+            pager.selected.checked_sub(1)
+        } else {
+            pager.selected.checked_add(1)
+        };
+        if !neighbor.is_some_and(|n| n < pager.count) {
+            return false;
+        }
+        if self.hit(scene, point, |id, _| id == instance).is_none() {
+            return false;
+        }
+        if self.open_rows.iter().any(|&(id, ..)| {
+            scene
+                .targets
+                .iter()
+                .any(|t| t.identity == id && t.reveal_has_edge)
+        }) {
+            return false;
+        }
+        if self.paging_blocked(scene, point) {
+            return false;
+        }
+        let blocker = self.walk.first(&scene.tree, scene.root, point, |h| {
+            let Some(t) = scene.targets.get(h.instance as usize) else {
+                return false;
+            };
+            t.scroll.is_some_and(|s| s.horizontal && s.furthest > 0.) && !t.scroll_policy.pager
+                || !t.control.disabled
+                    && t.reveal_edge.is_some_and(|edge| {
+                        super::swipe::edge_claims(Some(edge), || {
+                            (h.point.x, scene.tree.nodes[h.instance as usize].frame.width)
+                        })
+                    })
+                || t.on_swipe.is_some()
+        });
+        !blocker.is_some_and(|hit| scene.above(hit.instance).any(|at| at == instance))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pager_wheel(
+        &mut self,
+        scene: &Scene<'_>,
+        point: Point,
+        dx: f64,
+        dy: f64,
+        phase: Phase,
+        momentum: Phase,
+        inverted: bool,
+        time: f64,
+    ) -> bool {
+        if !scene
+            .targets
+            .get(scene.root as usize)
+            .is_some_and(|t| t.has_pagers_in_tree)
+        {
+            return false;
+        }
+        if momentum == Phase::None && matches!(phase, Phase::Began | Phase::MayBegin) {
+            self.paging_pager = self
+                .hit(scene, point, |_, t| {
+                    t.scroll_policy.pager && t.pager.is_some_and(|p| p.count > 1)
+                })
+                .map(|hit| scene.targets[hit.instance as usize].identity);
+        }
+        let target = self.paging_pager.and_then(|id| {
+            scene
+                .targets
+                .iter()
+                .position(|t| t.identity == id)
+                .map(|i| (i as u32, id, scene.targets[i].rtl))
+        });
+        let sign = if target.is_some_and(|(_, _, rtl)| rtl) {
+            -1.
+        } else {
+            1.
+        };
+        let mut paging = std::mem::take(&mut self.paging);
+        let (consumed, step) = paging.handle(
+            phase.flags(),
+            momentum.flags(),
+            Point { x: dx, y: dy },
+            time,
+            inverted,
+            |delta| {
+                target.is_some_and(|(instance, _, _)| {
+                    self.can_begin_paging(scene, instance, delta * sign, point)
+                })
+            },
+        );
+        self.paging = paging;
+        if let Some((_, pager, _)) = target {
+            use super::paging::Step;
+            let action = match step {
+                Step::None | Step::Offer(_) => None,
+                Step::Begin(delta) => Some(PagerAction::Begin(delta * sign)),
+                Step::Track(delta) => Some(PagerAction::Track(delta * sign)),
+                Step::Cancel => Some(PagerAction::Cancel),
+                Step::Release(velocity) => Some(PagerAction::Release(velocity * sign)),
+            };
+            if let Some(action) = action {
+                self.pager_step = Some(PagerStep { pager, action });
+            }
+        }
+        consumed
     }
 
     fn tokens_under(&mut self, scene: &Scene<'_>, point: Point, dx: f64, dy: f64) -> Option<u32> {

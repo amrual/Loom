@@ -6,10 +6,11 @@ use loom_motion::{
 use loom_runtime::controls::{
     paging::{self, Paging},
     Point,
+    reveal::Item,
     scroll::{Scroller, ScrollerPress},
     stretch::{self, Strip},
 };
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -296,7 +297,7 @@ pub fn press(point: f64, knob: f64, length: f64, jumps: bool, page: f64) -> Scro
     }
 }
 
-use loom_motion::{Jump, NavigationPlan};
+use loom_motion::NavigationPlan;
 use loom_runtime::{
     layout::request::{self, Anchor},
     model::Frame,
@@ -355,55 +356,6 @@ impl From<ControlRect> for Frame {
             width: r.width,
             height: r.height,
         }
-    }
-}
-
-#[repr(C)]
-#[derive(Default)]
-pub struct JumpPlan {
-    origin: f64,
-    far_from: f64,
-    near_from: f64,
-    trail_from: f64,
-    trail_until: f64,
-    far: bool,
-    may_near: bool,
-    reset: bool,
-    bottom: bool,
-}
-
-pub fn jump(
-    old: f64,
-    presented: f64,
-    target: f64,
-    viewport: f64,
-    furthest: f64,
-    replacing: bool,
-    content: f64,
-    duration: f64,
-    now: f64,
-) -> JumpPlan {
-    let plan = NavigationPlan::new(Jump {
-        old,
-        presented,
-        target,
-        viewport,
-        furthest,
-        replacing,
-        content,
-        duration,
-        now,
-    });
-    JumpPlan {
-        origin: plan.origin,
-        far_from: plan.far_from,
-        near_from: plan.near_from,
-        trail_from: plan.trail_from,
-        trail_until: plan.trail_until,
-        far: plan.far,
-        may_near: plan.settle_may_near,
-        reset: plan.resets_residuals,
-        bottom: plan.to_bottom,
     }
 }
 
@@ -739,7 +691,7 @@ use loom_runtime::controls::scroll::{PageDirection, ScrollPosition};
 #[derive(Clone, Copy)]
 pub struct Viewport {
     value: f64,
-    limit: f64,
+    content: f64,
     length: f64,
     leading: f64,
     trailing: f64,
@@ -747,9 +699,82 @@ pub struct Viewport {
 }
 
 #[test]
+fn the_position_is_a_whole_percent_of_the_way_to_the_end() {
+    for (value, percent) in [(333., 33.), (1000., 100.), (-40., 0.), (5000., 100.)] {
+        let list = Viewport {
+            value,
+            content: 1200.,
+            length: 200.,
+            leading: 0.,
+            trailing: 0.,
+            horizontal: false,
+        };
+        let area = list.area(true, false);
+        assert!(area.accessible);
+        assert_eq!(
+            (area.limit, area.fraction, list.position().scrolled_percent()),
+            (1000., value / 1000., percent)
+        );
+        assert!(!list.area(true, true).accessible);
+        assert!(!list.area(false, false).accessible);
+    }
+}
+
+#[test]
+fn a_page_is_the_visible_part_less_a_sliver_as_a_percent_of_the_way() {
+    let list = Viewport {
+        value: 0.,
+        content: 1200.,
+        length: 200.,
+        leading: 10.,
+        trailing: 0.,
+        horizontal: false,
+    };
+    let strip = Viewport {
+        content: 1300.,
+        length: 300.,
+        leading: 0.,
+        horizontal: true,
+        ..list
+    };
+    let near = Viewport {
+        content: 240.,
+        length: 220.,
+        leading: 0.,
+        ..list
+    };
+    assert!((list.position().page_percent() - 16.6).abs() <= 0.0001);
+    assert!((strip.position().page_percent() - 27.6).abs() <= 0.0001);
+    assert_eq!(near.position().page_percent(), 100.);
+    let empty = Viewport {
+        content: 50.,
+        ..list
+    };
+    let (area, position) = (empty.area(true, false), empty.position());
+    assert!(!area.accessible);
+    assert_eq!(
+        (area.limit, area.fraction, position.scrolled_percent(), position.page_percent()),
+        (0., 0., 0., 100.)
+    );
+}
+
+#[test]
 fn page_lengths_and_percentage_destinations_use_the_viewport() {
-    let list = Viewport { value: 0., limit: 1000., length: 200., leading: 10., trailing: 0., horizontal: false };
-    let strip = Viewport { length: 300., leading: 0., horizontal: true, ..list };
+    let list = Viewport {
+        value: 0.,
+        content: 1200.,
+        length: 200.,
+        leading: 10.,
+        trailing: 0.,
+        horizontal: false,
+    };
+    let strip = Viewport {
+        content: 1300.,
+        length: 300.,
+        leading: 0.,
+        horizontal: true,
+        ..list
+    };
     assert_eq!(list.position().page_length, 166.);
     assert_eq!(strip.position().page_length, 276.);
     let current = Viewport { value: 100., leading: 0., ..list }.position();
@@ -758,11 +783,45 @@ fn page_lengths_and_percentage_destinations_use_the_viewport() {
     }
 }
 
+#[repr(C)]
+pub struct ScrollPlacement {
+    pub offset: f64,
+    pub bottom: i8,
+}
+
+impl ScrollPlacement {
+    pub const UNCHANGED: Self = Self {
+        offset: f64::NAN,
+        bottom: -1,
+    };
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct ScrollArea {
+    pub limit: f64,
+    pub fraction: f64,
+    pub accessible: bool,
+}
+
 impl Viewport {
+    pub fn area(self, scroll: bool, pager: bool) -> ScrollArea {
+        let p = self.position();
+        ScrollArea {
+            limit: p.furthest,
+            fraction: if p.furthest > 0. {
+                p.value / p.furthest
+            } else {
+                0.
+            },
+            accessible: scroll && !pager && p.furthest > 0.,
+        }
+    }
+
     pub fn position(self) -> ScrollPosition {
         ScrollPosition {
             value: self.value,
-            furthest: self.limit,
+            furthest: (self.content - self.length).max(0.),
             viewport: self.length,
             page_length: ScrollPosition::page_step(
                 self.length,
@@ -787,12 +846,18 @@ impl Viewport {
         self.position().turning(page, None).unwrap_or(f64::NAN)
     }
 
-    pub fn motion(self, delta: f64) -> f64 {
+    pub fn motion(self, delta: f64) -> ScrollPlacement {
         let mut position = self.position();
-        if position.move_by(delta) {
-            position.value
-        } else {
-            f64::NAN
+        if !position.move_by(delta) {
+            return ScrollPlacement::UNCHANGED;
+        }
+        ScrollPlacement {
+            offset: position.value,
+            bottom: if position.horizontal {
+                -1
+            } else {
+                i8::from(position.sticks_to_bottom)
+            },
         }
     }
 }
@@ -881,21 +946,6 @@ pub fn wheel_queue(queued: f64, dy: f64, offset: f64, limit: f64) -> f64 {
 
 pub fn reversed(queued: f64, dy: f64) -> bool {
     (queued < 0. && dy > 0.) || (queued > 0. && dy < 0.)
-}
-impl From<JumpPlan> for NavigationPlan {
-    fn from(plan: JumpPlan) -> Self {
-        Self {
-            origin: plan.origin,
-            far: plan.far,
-            settle_may_near: plan.may_near,
-            resets_residuals: plan.reset,
-            far_from: plan.far_from,
-            near_from: plan.near_from,
-            trail_from: plan.trail_from,
-            trail_until: plan.trail_until,
-            to_bottom: plan.bottom,
-        }
-    }
 }
 pub fn spring_parameters(duration: f64, settle: f64) -> ControlRect {
     let omega = settle / duration.max(0.05);
@@ -1094,48 +1144,6 @@ pub fn route(
     }
 }
 
-pub fn destination(
-    to: f64,
-    shown: f64,
-    position: f64,
-    limit: f64,
-    bottom: bool,
-    aim: f64,
-    explicit: bool,
-) -> f64 {
-    if bottom && !explicit {
-        limit
-    } else {
-        loom_motion::clamped(
-            if explicit {
-                aim
-            } else {
-                to + (position - shown)
-            },
-            limit,
-        )
-    }
-}
-
-#[repr(C)]
-#[derive(Default)]
-pub struct ScrollDecision {
-    pub move_by: f64,
-    pub wait: bool,
-    pub fly: bool,
-    pub cancel: bool,
-}
-
-pub fn decision(target: f64, old: f64, animated: bool, duration: f64) -> ScrollDecision {
-    let active = animated && duration > 0.;
-    ScrollDecision {
-        move_by: target - old,
-        wait: active && target == old,
-        fly: active && target != old,
-        cancel: !animated || duration <= 0.,
-    }
-}
-
 pub use loom_runtime::display::{PinBounds, PinLayer, PinPlacement};
 
 #[repr(C)]
@@ -1223,8 +1231,12 @@ mod wheel_route_tests {
         assert!(pin(false, false, false, true, 199.5, 200., 40., 0., 0., 0., 0.).edge);
         assert_eq!(pin_target(199., 200., 200., false, true, 10., 1.), 200.);
         assert_eq!(pin_target(-8., 200., 200., true, false, 10., 1.), -17.);
-        assert_eq!(destination(199., 100., 93., 202., true, 0., false), 202.);
-        assert_eq!(destination(199., 100., 93., 202., true, 41., true), 41.);
+        let mut flight =
+            loom_motion::Flight::new(100., 199., 100., true, NavigationPlan::spring(1.), 0.);
+        flight.follow(93., 202., None, 0.);
+        assert_eq!(flight.to, 202.);
+        flight.follow(93., 202., Some(41.), 0.);
+        assert_eq!(flight.to, 41.);
     }
 }
 
@@ -1806,7 +1818,7 @@ mod drift_tests {
 #[derive(Default)]
 pub struct LiveFlight {
     value: f64,
-    remaining: f64,
+    pub(crate) remaining: f64,
     active: bool,
 }
 pub fn displayed(old: f64, residual: f64, start: f64, duration: f64, now: f64) -> LiveFlight {
@@ -1818,35 +1830,23 @@ pub fn displayed(old: f64, residual: f64, start: f64, duration: f64, now: f64) -
         active,
     }
 }
-pub fn jump_displacement(
-    old: f64,
-    presented: f64,
-    target: f64,
-    viewport: f64,
-    furthest: f64,
-    replacing: bool,
-    settled: f64,
-    scale: f64,
-) -> f64 {
-    let plan = NavigationPlan::new(Jump {
-        old,
-        presented,
-        target,
-        viewport,
-        furthest,
-        replacing,
-        content: -old,
-        duration: 0.,
-        now: 0.,
-    });
-    let far = plan.is_far_after_settling(presented, settled, viewport);
-    NavigationPlan::displacement(plan.start(far), -target, scale)
-}
 #[cfg(test)]
 mod navigation_live {
     use super::*;
     #[test]
     fn the_next_jump_begins_at_the_visible_position() {
+        let jump_displacement =
+            |old, presented, target, viewport, limit, replacing, settled, scale| {
+                let order = crate::page::navigation::Order {
+                    old,
+                    presented,
+                    target,
+                    viewport,
+                    limit,
+                    ..Default::default()
+                };
+                order.displacement(replacing, settled, scale).0
+            };
         let p = displayed(300., 25., 9., 2., 10.);
         assert!(p.active && p.value == 275. && p.remaining == 1.);
         assert_eq!(
@@ -2488,12 +2488,34 @@ fn motion_apply<M: Send + 'static, T>(id: u64, apply: impl FnOnce(&mut M) -> T) 
     Some(apply(&mut motion))
 }
 
+pub(crate) struct SwipeMotionObject {
+    pub motion: Mutex<SwipeMotion>,
+    pub sides: Option<Arc<[Vec<Item>; 2]>>,
+}
+
+impl SwipeMotionObject {
+    pub(crate) fn keep(motion: SwipeMotion, sides: Option<Arc<[Vec<Item>; 2]>>) -> LoomBridgeAnswer {
+        keep(|_| 0, || Some(Self { motion: Mutex::new(motion), sides }))
+    }
+}
+
 pub fn swipe_open(id: u64) -> LoomBridgeAnswer {
-    motion_open::<SwipeMotion>(id)
+    if id == 0 {
+        return SwipeMotionObject::keep(SwipeMotion::default(), None);
+    }
+    let Some(object) = find::<SwipeMotionObject>(id) else {
+        return REFUSED_ANSWER;
+    };
+    let Ok(motion) = object.motion.lock() else {
+        return REFUSED_ANSWER;
+    };
+    SwipeMotionObject::keep(motion.clone(), object.sides.clone())
 }
 
 fn swipe_apply<T>(id: u64, apply: impl FnOnce(&mut SwipeMotion) -> T) -> Option<T> {
-    motion_apply(id, apply)
+    let object = find::<SwipeMotionObject>(id)?;
+    let mut motion = object.motion.lock().ok()?;
+    Some(apply(&mut motion))
 }
 
 pub fn paging_open(id: u64) -> LoomBridgeAnswer {

@@ -126,17 +126,17 @@ final class AutomaticCompletionTests: XCTestCase {
     func testAttachedEditorReusesCompletionIndexUntilLanguageChangeOrDetach() throws {
         try withEditor { editor, _ in
             _ = editor.completions("VSt", cursor: 3)
-            weak var first = LoomCompletionIndex.cachedIndex
+            weak var first = editor.completion.editor.object
             XCTAssertNotNil(first)
             let edited = "Text(\"b\")\nVSta"
             editor.setText(edited, language: .loom)
             _ = editor.completions(edited, cursor: edited.utf16.count)
-            XCTAssertTrue(first != nil && first === LoomCompletionIndex.cachedIndex)
+            XCTAssertTrue(first != nil && first === editor.completion.editor.object)
             editor.setText("{}", language: .json)
             XCTAssertNil(first)
             editor.setText("VSt", language: .loom)
             _ = editor.completions("VSt", cursor: 3)
-            weak var second = LoomCompletionIndex.cachedIndex
+            weak var second = editor.completion.editor.object
             XCTAssertNotNil(second)
             editor.window?.contentView = nil
             XCTAssertNil(second)

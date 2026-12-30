@@ -9,6 +9,7 @@ mod cursors;
 pub mod desktop_input;
 mod drag_reports;
 mod entries;
+mod field_editor;
 mod focus;
 mod gestures;
 mod holds;

@@ -3,32 +3,24 @@ import Foundation
 
 public enum LoomTokenFlow {
     public static let spacing = CGPoint(x: 5, y: 4)
-    public static let tokenHeight: CGFloat = 22
     public static let tokenChrome: CGFloat = 34
-    public static let titleInset: CGFloat = 9
-    public static let minimumInputWidth: CGFloat = 80
     public static let minimumHeight: CGFloat = 30
     public static let maximumHeight: CGFloat = 108
 
     public static func layout<Widths: Collection>(widths: Widths, width: CGFloat, heightOnly: Bool = false)
         -> (origins: [CGPoint], end: CGPoint, contentHeight: CGFloat) where Widths.Element == CGFloat {
-        if !heightOnly {
-            var slots = widths.map { LoomTokenSlot(width: $0, x: 0, y: 0) }
-            let count = slots.count
-            let layout = loom_token_layout(&slots, count, width, false, false)
-            return (slots.map { CGPoint(x: $0.x, y: $0.y) }, CGPoint(x: layout.x, y: layout.y), CGFloat(layout.height))
-        }
-        var point = spacing, height = minimumHeight
+        var point = spacing, height = minimumHeight, origins: [CGPoint] = []
         var iterator = widths.makeIterator()
         var next = iterator.next()
         while let w = next {
             next = iterator.next()
+            if !heightOnly { origins.append(point) }
             let step = loom_token_advance(point.x, point.y, w, Double(next ?? 0), next != nil, width)
             point = CGPoint(x: step.x, y: step.y)
             height = CGFloat(step.height)
-            if height >= maximumHeight { break }
+            if heightOnly && height >= maximumHeight { break }
         }
-        return ([], point, height)
+        return (origins, point, height)
     }
 
     public static func read(_ value: Value) -> [(id: Int, title: String)] {
@@ -36,27 +28,6 @@ public enum LoomTokenFlow {
             guard case let .record(record) = item else { return (index, item.text) }
             return (record["id"]?.asInt ?? index, record["title"]?.text ?? record["name"]?.text ?? "")
         }
-    }
-
-    public static func token(title: CGSize, clear: CGSize, rasterized: Bool = true) -> (size: CGSize, title: CGRect, clear: CGRect) {
-        let chip = loom_token_chip(title.width, title.height, clear.width, clear.height, rasterized)
-        return (CGSize(width: chip.width, height: chip.height), chip.title.tokenRect, chip.clear.tokenRect)
-    }
-
-    public static func input(at end: CGPoint, width: CGFloat) -> (editor: CGRect, placeholder: CGPoint) {
-        let placed = loom_token_editor(end.x, end.y, width)
-        return (placed.frame.tokenRect, CGPoint(x: placed.x, y: placed.y))
-    }
-
-    public static func clip(of editor: CGRect, in size: CGSize) -> CGRect? {
-        let visible = CGRect(origin: .zero, size: size)
-        guard !visible.contains(editor), !editor.isEmpty else { return nil }
-        return visible.offsetBy(dx: -editor.minX, dy: -editor.minY).intersection(CGRect(origin: .zero, size: editor.size))
-    }
-
-    public static func knob(content: CGFloat, visible: CGSize, offset: CGFloat) -> CGRect? {
-        let knob = loom_token_knob(.init(offset: offset, content: content, width: visible.width, height: visible.height))
-        return knob.width == 0 ? nil : knob.tokenRect
     }
 }
 

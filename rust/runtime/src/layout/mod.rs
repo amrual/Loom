@@ -17,6 +17,7 @@ pub use focus_outline::SEARCH_SLIDE;
 pub mod page;
 mod pointed;
 pub use pointed::Pointed;
+pub mod navigation;
 mod opening;
 mod overscan;
 pub mod refill;

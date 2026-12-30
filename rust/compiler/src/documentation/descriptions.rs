@@ -110,3 +110,80 @@ pub fn descriptions<'a>(
     }
     output
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::documentation::{
+        lines,
+        topics::{SYMBOL_PAGES, page},
+    };
+
+    fn bodies<'a>(pages: &[&'a str]) -> BTreeMap<&'a str, String> {
+        let pages = pages.iter().map(|&text| ("", text));
+        descriptions(&HashSet::from(["Text"]), pages).into_iter().map(|(name, symbol)| (name, symbol.body)).collect()
+    }
+
+    #[test]
+    fn headings_win_within_a_page_and_the_first_page_wins_across_pages() {
+        let first =
+            "- `.glass`, `.glassGroup(spacing:)`: see `.other`\n\n### .glass\n\n`.glass()`\n\nFirst\nparagraph.";
+        let later = "### .glassGroup\n\nLater.\n\n### .glass\n\nLast.";
+        let docs = bodies(&[first, later]);
+        assert_eq!(docs.len(), 2);
+        assert_eq!(docs["glass"], "`.glass()`\nFirst paragraph.");
+        assert_eq!(docs["glassGroup"], "`.glass`, `.glassGroup(spacing:)`: see `.other`");
+    }
+
+    #[test]
+    fn view_hover_keeps_prose_and_lists_without_signatures_or_code() {
+        let text = "### Text\n`Text(value)`\n\nAlso written `Text()`.\n\nBody.\n```loom\nText()\n```\n    code\n- first\n  continued\n- second\n| key | value |";
+        let docs = bodies(&[text]);
+        assert_eq!(docs["Text"], "Body.\n- first continued\n- second\n| key | value |");
+    }
+
+    #[test]
+    fn bullet_scans_at_most_four_names_in_the_first_120_characters() {
+        let body = format!("`Type` {}`.one` `two`", "🙂".repeat(107));
+        assert_eq!(bullet_names(&body).collect::<Vec<_>>(), ["one"]);
+        let list = "`a`, `b`, `c`, `d`, `e`";
+        assert_eq!(bullet_names(list).collect::<Vec<_>>(), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn every_name_is_described_the_same_with_other_line_endings() {
+        let pages = || SYMBOL_PAGES.iter().filter_map(|topic| page(topic));
+        let wide: Vec<_> = pages().map(|text| text.replace('\n', "\r\n")).collect();
+        let narrow = bodies(&pages().collect::<Vec<_>>());
+        assert!(narrow.len() > 300);
+        assert_eq!(bodies(&wide.iter().map(String::as_str).collect::<Vec<_>>()), narrow);
+    }
+
+    #[test]
+    fn a_page_has_the_same_lines_with_other_line_endings() {
+        for topic in SYMBOL_PAGES.iter().chain(&["stdlib"]) {
+            let narrow = page(topic).unwrap().replace("\r\n", "\n");
+            let wide = narrow.replace('\n', "\r\n");
+            assert!(lines(&narrow).count() > 20, "{topic}");
+            assert!(lines(&wide).eq(narrow.split('\n')), "{topic}");
+        }
+        assert!(lines("a\r\n\rb\r").eq(["a", "\rb\r"]));
+    }
+
+    #[test]
+    fn blanks_around_a_line_are_cut_and_line_ends_stay() {
+        let blanks = ["", " ", "\t", "\u{a0}", "\u{2003}", " \t\u{3000}"];
+        let ends = ["\n", "\r", "\r\n", "\u{b}", "\u{c}", "\u{85}", "\u{2028}"];
+        let others = ["\0", "\u{1c}", "\u{301}", "\u{feff}", "é", "🙂", "x y"];
+        for before in blanks {
+            for after in blanks {
+                assert_eq!(trim(&format!("{before}{after}")), "");
+                for text in ends.iter().chain(&others) {
+                    assert_eq!(trim(&format!("{before}{text}{after}")), *text, "{text:?}");
+                    let between = format!("{text}{before}word{after}{text}");
+                    assert_eq!(trim(&between), between);
+                }
+            }
+        }
+    }
+}

@@ -30,10 +30,9 @@ public final class HostWebViews: LinuxWebHost {
     var views: PlatformWebViews { LinuxWebViews(host: self, deliver: HostMainQueue.async) }
 
     public func open(_ setup: PlatformWebViewSetup, client: LinuxWebPageClient) -> LinuxWebPage? {
-        let engine = HostWebEngine.shared
-        guard engine.start(helper) else { return nil }
+        guard HostWebEngine.shared.start(helper) else { return nil }
         let page = HostWebPage(options(setup), scrolls: setup.scrollsVertically, pane: Self.makePane(), client: client)
-        guard engine.owns(page) else {
+        guard page.id != 0 else {
             page.close()
             return nil
         }

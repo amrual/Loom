@@ -1,10 +1,9 @@
 #![forbid(unsafe_code)]
 
-pub(crate) mod browser;
+mod browser;
 pub(crate) mod screens;
 pub(crate) mod documentation;
-pub(crate) mod symbols;
-pub(crate) mod completion;
+pub(crate) mod editor;
 
 use crate::{LoomBridgeAnswer, bytes};
 use loom_compiler::{Record, Value, json, service};
@@ -82,7 +81,7 @@ pub(crate) fn request(
     ask: &dyn Fn(u32, Vec<u8>) -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
     if let Some(input) = input.strip_prefix(&[0]) {
-        return completion::query(input, ask);
+        return editor::query(input, ask);
     }
     let validate = |kind, bytes: Vec<u8>| {
         if kind == 4 {
@@ -103,18 +102,6 @@ pub(crate) fn request(
     }
     #[cfg(not(feature = "language-server"))]
     service::request_with_fixture_reply(input, ask, fixture_reply)
-}
-
-pub(crate) fn format(line: u64, input: &[u8]) -> LoomBridgeAnswer {
-    bytes(|| {
-        let (length, text) = input.split_first_chunk::<4>()?;
-        let (indent, source) = str::from_utf8(text).ok()?.split_at_checked(u32::from_le_bytes(*length) as usize)?;
-        let (source, line) = loom_compiler::formatter::format(source, indent, line.try_into().ok()?);
-        let mut data = line.to_string().into_bytes();
-        data.push(b'\n');
-        data.extend_from_slice(source.as_bytes());
-        Some(data)
-    })
 }
 
 #[cfg(test)]
@@ -286,12 +273,5 @@ mod tests {
         assert!(tokens.contains(&(6, 11, 8)));
         assert_eq!(tokens.last(), Some(&(8, 27, 5)));
         assert_eq!(highlight(0, &[255]), crate::REFUSED_ANSWER);
-    }
-
-    #[test]
-    fn formatting_preserves_line_numbers_and_indent() {
-        assert_eq!(result(format(2, b"\x01\0\0\0\tVStack {\nText(1)\n}")), b"2\nVStack {\n\tText(1)\n}");
-        assert_eq!(format(0, b"bad"), crate::REFUSED_ANSWER);
-        assert_eq!(format(0, b"\x01\0\0\0\xc3\xa9"), crate::REFUSED_ANSWER);
     }
 }

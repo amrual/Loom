@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -25,24 +26,20 @@ public final class LoomMenuShadowLayer: CALayer {
 
     public required init?(coder: NSCoder) { nil }
 
-    func animateOutline(_ frames: [CGRect], radius: CGFloat, times: [NSNumber], duration: Double) {
-        let paths = frames.map { rect in
-            let corner = LoomMenuPanelLayout.corner(radius, in: rect)
-            return CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
-        }
-        let masks = paths.map { shape -> CGPath in
+    fileprivate func unfold(_ player: LoomMenuPlayer, in shape: CGRect, radius: CGFloat) {
+        let outline = { (frame: LoomMenuFrame) in CGPath.rounded(frame.rect.tokenRect.offsetBy(dx: -shape.minX, dy: -shape.minY), radius) }
+        let area = cutout.bounds, origin = shadow.frame.origin
+        player.play("shadowPath", on: shadow, as: "unfold", outline)
+        player.play("path", on: cutout, as: "unfold") { frame in
             let path = CGMutablePath()
-            path.addRect(cutout.bounds)
-            path.addPath(shape, transform: CGAffineTransform(translationX: shadow.frame.minX, y: shadow.frame.minY))
+            path.addRect(area)
+            path.addPath(outline(frame), transform: CGAffineTransform(translationX: origin.x, y: origin.y))
             return path
         }
-        shadow.add(LoomMenuLayerAnimation.keyframe("shadowPath", paths, times, duration), forKey: "unfold")
-        cutout.add(LoomMenuLayerAnimation.keyframe("path", masks, times, duration), forKey: "unfold")
     }
 
     public func update(roundedRect shape: CGRect, cornerRadius: CGFloat) {
-        let corner = LoomMenuPanelLayout.corner(cornerRadius, in: shape)
-        update(shape: CGPath(roundedRect: shape, cornerWidth: corner, cornerHeight: corner, transform: nil), in: shape)
+        update(shape: .rounded(shape, cornerRadius), in: shape)
     }
 
     public func update(shape: CGPath, in bounds: CGRect) {
@@ -60,55 +57,52 @@ public final class LoomMenuShadowLayer: CALayer {
     }
 }
 
+extension CGPath {
+    fileprivate static func rounded(_ rect: CGRect, _ radius: CGFloat) -> CGPath {
+        let corner = min(radius, rect.width / 2, rect.height / 2)
+        return CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+    }
+}
 
-internal enum LoomMenuLayerAnimation {
-    static func keyframe(_ keyPath: String, _ values: [Any], _ keyTimes: [NSNumber], _ duration: Double) -> CAKeyframeAnimation {
-        let animation = CAKeyframeAnimation(keyPath, values: values, times: keyTimes, seconds: duration)
+struct LoomMenuPlayer {
+    let grown: LoomMenuGrown
+    private let frames: [LoomMenuFrame], times: [NSNumber]
+
+    init(_ growth: LoomMenuGrowth, _ reveal: [UInt8] = []) {
+        let (grown, frames) = growth.frames(reveal)
+        (self.grown, self.frames, times) = (grown, frames, frames.map { NSNumber(value: $0.fraction) })
+    }
+
+    fileprivate func play(_ path: String, on layer: CALayer, as key: String, _ value: (LoomMenuFrame) -> Any) {
+        let animation = CAKeyframeAnimation(path, values: frames.map(value), times: times, seconds: grown.seconds)
         animation.fillMode = .forwards
-        return animation
+        layer.add(animation, forKey: key)
     }
 
-    static func fade() -> CABasicAnimation {
-        let fade = CABasicAnimation("opacity", from: LoomMenuBubble.fadeStart, to: 1, seconds: LoomMenuBubble.fadeDuration, curve: .init(name: .easeOut))
-        return fade
-    }
-
-    static func animateAppearance(layer: CALayer, sublayers: [CALayer], hairline: CALayer, growth: LoomMenuGrowth, look: LoomMenuPanelLook) {
-        let duration = LoomMenuBubble.duration
-        let restingRadius = layer.cornerRadius
-        let keyTimes = growth.fractions.map { NSNumber(value: $0) }
+    func grow(_ layer: CALayer, scale: String = "bubbleScale", opacity: String = "bubbleAlpha", parts: [CALayer] = [], hairline: CALayer? = nil) {
         LoomLayerTransaction.begin(animated: false)
         defer { LoomLayerTransaction.commit() }
-        layer.add(keyframe("transform", growth.transforms.map { NSValue(caTransform3D: CATransform3D($0)) }, keyTimes, duration), forKey: "bubbleScale")
-        layer.add(keyframe("opacity", growth.opacities.map { NSNumber(value: $0) }, keyTimes, duration), forKey: "bubbleAlpha")
-        guard let radii = growth.radii(), let hairlineRadii = growth.radii(of: look.hairline) else { return }
-        let animation = keyframe("cornerRadius", radii.map { NSNumber(value: $0) }, keyTimes, duration)
-        for item in sublayers + [layer] {
-            item.cornerRadius = restingRadius
-            item.add(animation, forKey: "bubbleCorner")
+        play("transform", on: layer, as: scale) { NSValue(caTransform3D: LoomPluginLayerPose.scale(x: $0.scale, y: $0.scale, movedBy: CGPoint(x: $0.x, y: $0.y))) }
+        play("opacity", on: layer, as: opacity) { NSNumber(value: $0.opacity) }
+        guard grown.morphs else { return }
+        for part in parts + [layer] {
+            part.cornerRadius = layer.cornerRadius
+            play("cornerRadius", on: part, as: "bubbleCorner") { NSNumber(value: $0.radius) }
         }
-        hairline.add(keyframe("cornerRadius", hairlineRadii.map { NSNumber(value: $0) }, keyTimes, duration), forKey: "bubbleCorner")
+        if let hairline { play("cornerRadius", on: hairline, as: "bubbleCorner") { NSNumber(value: $0.outer) } }
     }
 
-    static func animateUnfold(layer: CALayer, shadow: LoomMenuShadowLayer?, shape: CGRect, rects: [CGRect], fractions: [Double], opacities: [Double],
-                              fade: (starts: [CGPoint], ends: [CGPoint])?, fillColor: CGColor?,
-                              targets: [(layer: CALayer, size: CGSize, local: (CGRect) -> CGRect)], radius: CGFloat, duration: Double) {
-        let keyTimes = fractions.map { NSNumber(value: $0) }
-        let opacityValues = opacities.map { NSNumber(value: $0) }
-        var targets = targets
-        var masks: [(CALayer, CAShapeLayer)] = []
+    func unfold(_ layer: CALayer, shadow: LoomMenuShadowLayer?, shape: CGRect, radius: CGFloat, fill: CGColor?, targets: [(layer: CALayer, size: CGSize, local: (CGRect) -> CGRect)]) {
+        guard let last = frames.last else { return }
+        var targets = targets, masks: [(CALayer, CAShapeLayer)] = [], veil: CAGradientLayer?
         LoomLayerTransaction.begin(animated: false)
-        var veil: CAGradientLayer?
-        if let fade, let color = fillColor {
+        if grown.band > 0, let fill {
             let gradient = CAGradientLayer()
             gradient.frame = shape
-            gradient.colors = [color.copy(alpha: 0) ?? color, color]
-            let points = fade.starts.map { NSValue(point: $0) }
-            let ends = fade.ends.map { NSValue(point: $0) }
-            gradient.startPoint = fade.starts[fade.starts.count - 1]
-            gradient.endPoint = fade.ends[fade.ends.count - 1]
-            gradient.add(keyframe("startPoint", points, keyTimes, duration), forKey: "unfoldFade")
-            gradient.add(keyframe("endPoint", ends, keyTimes, duration), forKey: "unfoldFadeEnd")
+            gradient.colors = [fill.copy(alpha: 0) ?? fill, fill]
+            (gradient.startPoint, gradient.endPoint) = (CGPoint(x: 0.5, y: last.fadeStart), CGPoint(x: 0.5, y: last.fadeEnd))
+            play("startPoint", on: gradient, as: "unfoldFade") { NSValue(point: CGPoint(x: 0.5, y: $0.fadeStart)) }
+            play("endPoint", on: gradient, as: "unfoldFadeEnd") { NSValue(point: CGPoint(x: 0.5, y: $0.fadeEnd)) }
             layer.addSublayer(gradient)
             targets.append((gradient, shape.size, { $0.offsetBy(dx: -shape.minX, dy: -shape.minY) }))
             veil = gradient
@@ -117,32 +111,17 @@ internal enum LoomMenuLayerAnimation {
             veil?.removeFromSuperlayer()
             for (target, mask) in masks where target.mask === mask { target.mask = nil }
         }
-        for (target, size, convert) in targets where target.mask == nil {
+        for (target, size, local) in targets where target.mask == nil {
             let mask = CAShapeLayer()
             mask.frame = CGRect(origin: .zero, size: size)
             mask.fillColor = CGColor(gray: 0, alpha: 1)
-            let paths = rects.map { rect -> CGPath in
-                let local = convert(rect)
-                let corner = LoomMenuPanelLayout.corner(radius, in: local)
-                return CGPath(roundedRect: local, cornerWidth: corner, cornerHeight: corner, transform: nil)
-            }
-            mask.path = paths.last
-            mask.add(keyframe("path", paths, keyTimes, duration), forKey: "unfold")
+            mask.path = .rounded(local(last.rect.tokenRect), radius)
+            play("path", on: mask, as: "unfold") { CGPath.rounded(local($0.rect.tokenRect), radius) }
             target.mask = mask
             masks.append((target, mask))
         }
-        layer.add(keyframe("opacity", opacityValues, keyTimes, duration), forKey: "bubbleAlpha")
-        if let shadow { shadow.animateOutline(rects.map { $0.offsetBy(dx: -shape.minX, dy: -shape.minY) }, radius: radius, times: keyTimes, duration: duration) }
-        LoomLayerTransaction.commit()
-    }
-
-    static func animateTopPanelAppear(_ layer: CALayer, growth: LoomTopPanelGrowth) {
-        LoomLayerTransaction.begin(animated: false)
-        layer.add(fade(), forKey: "opacity")
-        let motion = LoomTopPanelGrowth.spring
-        let spring = CASpringAnimation("transform", mass: motion.mass, stiffness: motion.stiffness, damping: motion.damping, from: NSValue(caTransform3D: CATransform3D(growth.from)), to: NSValue(caTransform3D: CATransform3D(growth.to)), playedIn: LoomTopPanelGrowth.seconds)
-        spring.fillMode = .forwards
-        layer.add(spring, forKey: "transform")
+        play("opacity", on: layer, as: "bubbleAlpha") { NSNumber(value: $0.opacity) }
+        shadow?.unfold(self, in: shape, radius: radius)
         LoomLayerTransaction.commit()
     }
 }

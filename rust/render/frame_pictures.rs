@@ -9,7 +9,17 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-struct Picture(still::DerivedImage);
+pub(super) struct Picture(still::DerivedImage);
+
+impl Picture {
+    pub fn empty() -> Self {
+        Self(still::loom_image_derive([0u8; 4].as_slice().into(), 1))
+    }
+
+    pub fn slot(&self, [width, height]: [u32; 2]) -> HostPicture {
+        HostPicture { id: self.0.id, width: f64::from(width), height: f64::from(height), has_tint: true, ..Default::default() }
+    }
+}
 
 impl Drop for Picture {
     fn drop(&mut self) {
@@ -79,6 +89,10 @@ impl ResidentLoop {
         Self { owner, element, start: picture_time() }
     }
 
+    pub fn address(self) -> (u64, u64) {
+        (self.owner, self.element)
+    }
+
     pub fn shared(self) -> bool {
         STORE.with_borrow(|store| store.shares_loop(self.owner, self.element))
     }
@@ -89,8 +103,15 @@ impl ResidentLoop {
 
     pub fn sample(self, elapsed: f64) -> Option<(u32, f64)> {
         let (id, wait, asked) = STORE.with_borrow_mut(|store| {
-            let (picture, wait, asked) = store.stream_frame(self.owner, self.element, self.start + elapsed)?;
-            Some((picture.0.id, wait, asked))
+            let time = self.start + elapsed;
+            let started = store.start_loop(self.owner, self.element, time);
+            if let Some((picture, wait, asked)) = store.stream_frame(self.owner, self.element, time) {
+                return Some((picture.0.id, wait, asked || started == Some(true)));
+            }
+            started.map(|asked| {
+                let id = store.pixels(self.owner, self.element).map_or(0, |picture| picture.0.id);
+                (id, f64::INFINITY, asked)
+            })
         })?;
         if asked { crate::desktop::window::loom_host_signal(); }
         Some((id, wait))
@@ -120,7 +141,9 @@ pub fn is_never_key(page: u64) -> bool {
     NEVER_KEY.with_borrow(|pages| pages.contains(&page))
 }
 
-fn answered(delivered: bool) {
+fn answered(watching: &[(u64, u64)], delivered: bool) {
+    if watching.is_empty() { return; }
+    if crate::desktop::window::received_frames(watching, delivered) { return; }
     ARRIVED.set(ARRIVED.get().wrapping_add(1));
     if delivered {
         crate::desktop::window::redraw_from_host(114);
@@ -178,20 +201,27 @@ fn text<'a>(key: &'a c_slice::Ref<'_, u8>) -> &'a str {
 #[ffi_export]
 pub fn loom_frames_opened(key: c_slice::Ref<'_, u8>, width: u32, height: u32, frames: u32, rate: u32, tintable: bool) {
     let info = FrameInfo { width, height, frames: frames as usize, rate, tintable };
-    STORE.with_borrow_mut(|store| store.opened(text(&key), info));
-    answered(false);
+    let watching = STORE.with_borrow_mut(|store| {
+        store.opened(text(&key), info);
+        store.watching(text(&key))
+    });
+    answered(&watching, false);
 }
 
 #[ffi_export]
 pub fn loom_frames_open_failed(key: c_slice::Ref<'_, u8>) {
-    STORE.with_borrow_mut(|store| store.open_failed(text(&key)));
-    answered(false);
+    let watching = STORE.with_borrow_mut(|store| {
+        store.open_failed(text(&key));
+        store.watching(text(&key))
+    });
+    answered(&watching, false);
 }
 
 #[ffi_export]
 pub fn loom_frames_deliver(request: u64, row_bytes: u32, bytes: c_slice::Ref<'_, u8>) -> bool {
     let row_bytes = row_bytes as usize;
-    let (accepted, retained) = STORE.with_borrow_mut(|store| {
+    let (accepted, retained, watching) = STORE.with_borrow_mut(|store| {
+        let watching = store.awaiting(request);
         let pending = store.retained_request(request);
         let accepted = store.deliver_animation(request, row_bytes, &bytes, |frame, pixels| {
             let row = frame.width as usize * 4;
@@ -206,16 +236,20 @@ pub fn loom_frames_deliver(request: u64, row_bytes: u32, bytes: c_slice::Ref<'_,
             let (Some(a), Some(b)) = (super::still(a.0.id), super::still(b.0.id)) else { return false };
             a.as_bytes(0).is_some_and(|bytes| b.as_bytes(0) == Some(bytes))
         });
-        (accepted, accepted && pending.is_some_and(|(owner, element)| store.retain_clip(owner, element)))
+        (accepted, accepted && pending.is_some_and(|(owner, element)| store.retain_clip(owner, element)), watching)
     });
-    if !retained { answered(accepted); }
+    if !retained { answered(&watching, accepted); }
     accepted
 }
 
 #[ffi_export]
 pub fn loom_frames_failed(request: u64) {
-    STORE.with_borrow_mut(|store| store.frames_failed(request));
-    answered(false);
+    let watching = STORE.with_borrow_mut(|store| {
+        let watching = store.awaiting(request);
+        store.frames_failed(request);
+        watching
+    });
+    answered(&watching, false);
 }
 
 #[cfg(test)]

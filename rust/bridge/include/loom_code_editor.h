@@ -17,17 +17,8 @@ bool loom_code_sheet_fits(double width, double height, double scale, int64_t use
 uint32_t loom_code_colors(uint64_t limit, const uint8_t *_Nonnull input, size_t length, uint8_t *_Nonnull output, size_t count);
 uint32_t loom_code_images(uint64_t limit, const uint8_t *_Nonnull input, size_t length, uint8_t *_Nonnull output, size_t count);
 
-typedef struct { uint32_t hex; double alpha; } LoomCodeColor;
-typedef struct {
-    LoomCodeColor chrome_background, sidebar_background, editor_background, gutter_background, canvas_background, surface, surface_strong;
-    LoomCodeColor card, separator, accent, list_selection, list_selection_text, section_header, text;
-    LoomCodeColor secondary, muted, current_line, bracket_fill, bracket_border, error, warning, success;
-} LoomCodePalette;
-
 LoomBridgeAnswer loom_code_literal(uint64_t limit, const uint8_t *_Nonnull input, size_t length);
-LoomCodePalette loom_code_palette(bool dark);
 LoomBridgeAnswer loom_code_chrome(bool dark);
-LoomCodeColor loom_code_hex(const char *_Nonnull text, size_t length);
 LoomBridgeAnswer loom_code_format_hex(double red, double green, double blue, double alpha);
 
 typedef struct { size_t count, length; bool nonASCII; } LoomCodeLineInfo;

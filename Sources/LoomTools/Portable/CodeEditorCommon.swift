@@ -24,26 +24,13 @@ enum CodeColors {
 struct CodeCompletionSource {
     var data = LoomCompletionData() {
         didSet {
-            scope = nil
             libraryNames = Set(data.libraries.map(\.name))
-            if !data.cachesDocumentSymbols { data.enableDocumentSymbolCaching() }
         }
     }
     var jsonItems: [LoomCompletionItem] = []
     private(set) var libraryNames: Set<String> = []
-    private var scope: LoomCompletionScope?
 
-    init() { data.enableDocumentSymbolCaching() }
-
-    mutating func forgetScope() { scope = nil }
-
-    mutating func indexed() -> LoomCompletionData {
-        let kept = scope ?? LoomCompletionScope()
-        scope = kept
-        var data = data
-        data.indexScope = kept
-        return data
-    }
+    mutating func forgetScope() { data.forgetEditor() }
 }
 
 extension LoomCodeEditorView {
@@ -72,7 +59,7 @@ extension LoomCodeEditorView {
         set { completionSource.jsonItems = newValue }
     }
 
-    var indexedCompletion: LoomCompletionData { window == nil ? completion : completionSource.indexed() }
+    var indexedCompletion: LoomCompletionData { completion }
 
     public func completions(_ text: String, cursor: Int) -> (range: NSRange, items: [LoomCompletionItem]) {
         switch language {

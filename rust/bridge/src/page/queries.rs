@@ -1769,6 +1769,43 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("secretField"), Input::Text(name), Input::Text(text)] => {
             w.byte(page.write_secret_text(name, text).ok()?.into())?;
         }
+        [Input::Text("tokenField"), Input::Int(id)] => {
+            let id = loom_runtime::identity::InstanceId(id as u64);
+            let is_focused = page.focused_identity() == Some(id);
+            let s = page.snapshot().ok()?;
+            let instance = s.layout.mounted_instance(id)?;
+            let state = s.layout.token_state(instance)?;
+            let text = s.layout.content(s.session, instance).ok()?.0;
+            let text = s.layout.active_field(instance).map_or(text.as_str(), |active| active.edit.text());
+            let shakes = s.display.drawing().and_then(|scene| scene.token_field(instance)).map_or(0, |field| field.shakes);
+            let lifted = |area: Frame| Frame { y: area.y - state.offset, ..area };
+            let editor = lifted(state.editor);
+            let left = editor.x.max(0.);
+            let top = editor.y.max(0.);
+            let width = (editor.x + editor.width).min(state.size.width) - left;
+            let height = (editor.y + editor.height).min(state.size.height) - top;
+            let visible = if width > 0. && height > 0. { [left, top, width, height] } else { [0.; 4] };
+            let flags = [
+                state.enabled,
+                is_focused,
+                state.chips.is_empty() && state.is_empty,
+                state.content > state.size.height,
+            ];
+            w.byte(flags.iter().enumerate().fold(0, |all, (bit, &on)| all | u8::from(on) << bit))?;
+            w.u32(shakes)?;
+            w.floats(&[editor.x, editor.y, editor.width, editor.height])?;
+            w.floats(&visible)?;
+            w.floats(&[state.content])?;
+            w.string(text)?;
+            w.count(state.chips.len())?;
+            for chip in &state.chips {
+                let frame = lifted(chip.frame);
+                w.u64(chip.id as u64)?;
+                w.string(chip.title)?;
+                w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+                w.byte(u8::from(chip.chosen) | u8::from(chip.failed) << 1)?;
+            }
+        }
         [Input::Text("codeField"), Input::Int(id)] => {
             let state = page.code_state(loom_runtime::identity::InstanceId(id as u64)).ok()??;
             w.count(state.cells.len())?;
@@ -2934,8 +2971,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     w.floats(&[s.content.width, s.content.height, s.offset.x, s.offset.y, s.lead])?;
                     if placement {
                         w.u64(item.identity.0)?;
-                        if let Some(anchor) = live.scrolls.anchors.get(&item.identity)
-                            && (s.anchor_shift != anchor.shift || anchor.placed.is_some()) {
+                        if let Some(anchor) = live.scrolls.anchors.get(&item.identity) {
                             let row = if pager { None } else { anchor.row };
                             placed.push(PlacedAnchor { scroll: element, shift: s.anchor_shift, row, matched: false, basis: None });
                         }

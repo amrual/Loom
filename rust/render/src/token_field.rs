@@ -4,7 +4,7 @@ use crate::{
     page_text::tokens::Ink,
     search_icon::{IconMark, SearchIcon},
 };
-use loom_motion::Curve;
+use loom_runtime::controls::token_motion::{self as motion, FADE, SHAKE, SMALL, spring};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
@@ -46,10 +46,6 @@ impl Layer {
             .chain(self.field.leaving.iter().map(move |i| chip(i, true)))
     }
 }
-
-const SMALL: f64 = 0.6;
-const FADE: f64 = 0.2;
-const SHAKE: f64 = 0.32;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chip {
@@ -162,30 +158,13 @@ struct Item {
     shake: Option<f64>,
 }
 
-fn spring() -> Curve {
-    Curve::stiff(1., 420., 30., 0.)
-}
-
-fn ease() -> Curve {
-    Curve::named("easeOut", FADE, 0.)
-}
-
-fn mix(a: f64, b: f64, progress: f64) -> f64 {
-    a + (b - a) * progress
-}
-
 impl Item {
     fn position(self, now: f64) -> [f64; 2] {
         let Frame { x, y, .. } = self.chip.frame;
         let Some(travel) = self.travel else {
             return [x, y];
         };
-        let curve = if travel.reduced { ease() } else { spring() };
-        let progress = curve.progress(now - travel.start);
-        [
-            mix(travel.from[0], x, progress),
-            mix(travel.from[1], y, progress),
-        ]
+        motion::travel(travel.from, [x, y], now - travel.start, travel.reduced)
     }
 
     fn appearance(self, now: f64, leaving: bool) -> (f64, f64) {
@@ -193,31 +172,13 @@ impl Item {
             return (1., 1.);
         };
         let elapsed = now - fade.start;
-        let opacity = mix(
-            fade.opacity,
-            if leaving { 0. } else { 1. },
-            ease().progress(elapsed),
-        );
-        let scale = if fade.reduced {
-            1.
-        } else if leaving {
-            mix(
-                fade.scale,
-                SMALL,
-                Curve::named("easeIn", FADE, 0.).progress(elapsed),
-            )
-        } else {
-            mix(SMALL, 1., spring().progress(elapsed))
-        };
-        (scale, opacity)
+        let scale = if fade.reduced { 1. } else { motion::scale(fade.scale, leaving, elapsed) };
+        (scale, motion::opacity(fade.opacity, leaving, elapsed))
     }
 
     fn shake(self, now: f64, reduced: bool) -> Option<f64> {
         let elapsed = now - self.shake.filter(|_| self.chip.failed && !reduced)?;
-        (0.0..SHAKE).contains(&elapsed).then(|| {
-            let phase = (elapsed / 0.04) % 2.;
-            3. * (1. - 2. * (phase - 1.).abs())
-        })
+        motion::shake(elapsed)
     }
 
     fn draw(self, view: View, leaving: bool) -> Option<Drawing> {

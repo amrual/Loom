@@ -1037,7 +1037,8 @@ impl NamedPictures {
             return Ok(None);
         }
         let frame = request.shape.frame;
-        let [width, height] = request.asked.unwrap_or([frame.width, frame.height]);
+        let natural = request.asked == Some([0.; 2]);
+        let [width, height] = request.asked.filter(|_| !natural).unwrap_or([frame.width, frame.height]);
         let emoji = request.inline_emoji.then(|| format!("emoji:{}", request.name));
         let own = (emoji.is_none() || request.name.contains(':')).then_some((request.name.as_ref(), request.mode.as_ref()));
         let asks = own.into_iter().chain(emoji.as_deref().map(|name| (name, "")));
@@ -1049,7 +1050,15 @@ impl NamedPictures {
         };
         let mut absent = None;
         let host = asks.into_iter().find_map(|(name, mode)| {
-            let asked = self.request(name, mode, [width, height], scale, current, false)?;
+            let size = if natural && !is_hosted(name) { [0.; 2] } else { [width, height] };
+            let mut asked = self.request(name, mode, size, scale, current, false)?;
+            let image = asked.answer;
+            let takes_ink = request.tint_rgba.is_none() && !image.is_inked()
+                && (image.template && !request.original_colors || image.has_tint);
+            if natural && size == [0.; 2] && (image.id == 0 || image.is_hosted || takes_ink) {
+                self.owned.extend(ticket(image));
+                asked = self.request(name, mode, [width, height], scale, current, false)?;
+            }
             if asked.answer.id == 0 {
                 absent = Some(asked);
                 return None;
@@ -1930,6 +1939,25 @@ mod tests {
         assert!(still::loom_image_read(gray_id, out.as_mut_slice().into()));
         assert_eq!(out, [0x82, 0x82, 0x82, 255, 0x82, 0x82, 0x82, 255]);
         crate::desktop::media::hosted::loom_image_close(id);
+    }
+
+    #[test]
+    fn a_template_checkmark_that_takes_ink_still_uses_the_frame() {
+        let _guard = super::super::tests::exclusive();
+        thread_local! { static SEEN: Cell<[f64; 2]> = const { Cell::new([-1.; 2]) }; }
+        extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+            SEEN.set([width, height]);
+            HostPicture { id: 9, width: 16., height: 20., template: true, ..Default::default() }
+        }
+        let previous = RESOLVE.replace(Some(supply));
+        let mut images = NamedPictures::default();
+        images.session = loom_image_session();
+        for (original_colors, expected) in [(true, [0.; 2]), (false, [24.; 2])] {
+            let mut req = ImageRequest { original_colors, asked: Some([0.; 2]), ..request() };
+            images.resolve(&mut req, 1., None).unwrap().unwrap();
+            assert_eq!(SEEN.get(), expected);
+        }
+        RESOLVE.set(previous);
     }
 
     #[test]

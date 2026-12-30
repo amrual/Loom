@@ -96,7 +96,7 @@ impl Units {
     pub fn line_before(&self, index: usize) -> String {
         let start = self.0[..index]
             .iter()
-            .rposition(|&u| u == 10)
+            .rposition(|&u| matches!(u, 10 | 13))
             .map_or(0, |at| at + 1);
         self.text(start..index)
     }

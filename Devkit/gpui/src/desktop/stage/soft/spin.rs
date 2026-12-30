@@ -2,11 +2,14 @@ use super::{Capture, Placement, flat, turn_layer};
 use crate::desktop::{
     media, stage::{Fill, Item, Shape, Stage, replay}, window::staged_at,
 };
-use gpui::{Bounds, CornerCurve, Corners, Hsla, Pixels, Point};
+use gpui::{Bounds, CornerCurve, Corners, Pixels, Point};
 use loom_render::{
-    drawing::{self, PictureTurn},
     Frame,
+    clip::RoundedRect,
+    drawing::{self, PictureTurn, Rgba},
     geometry::{Affine, Edges},
+    list::BoxShape,
+    runtime::packed,
     turns::{even, turned_scale},
 };
 use std::rc::Rc;
@@ -25,14 +28,12 @@ enum Body {
     Fill(Rc<Stretch>),
 }
 
-#[derive(Clone)]
 struct Stretch {
     clock: PictureTurn,
     under: Affine,
-    frame: Frame,
+    shape: BoxShape,
     is_snapped: bool,
-    ink: Hsla,
-    border: Hsla,
+    ink: (Rgba, f64),
 }
 
 struct Picture {
@@ -53,44 +54,48 @@ fn affine(t: drawing::Affine) -> Affine {
 }
 
 impl Stretch {
-    fn edges(&self, t: drawing::Affine, scale: f32) -> Edges {
-        let edges = Edges::frame(affine(t).then(self.under).bounds(self.frame));
-        if self.is_snapped { edges.device(scale.into(), false) } else { edges }
+    fn outline(&self, t: drawing::Affine, scale: f32) -> RoundedRect {
+        let BoxShape { frame, radii, smooth } = self.shape.transformed(affine(t).then(self.under));
+        if self.is_snapped { return RoundedRect::pixels(BoxShape { frame, radii, smooth }, scale.into()) }
+        RoundedRect { rect: Edges::frame(frame), radii: radii.map(f64::from), smooth }
     }
 
-    fn place(&self, edges: Edges, scale: f32) -> Bounds<Pixels> {
-        let Frame { x, y, width, height } = edges.points(if self.is_snapped { scale.into() } else { 1. });
-        crate::desktop::stage::rect(x as f32, y as f32, width as f32, height as f32)
+    fn place(&self, outline: RoundedRect, scale: f32) -> (Bounds<Pixels>, Corners<Pixels>) {
+        let BoxShape { frame: Frame { x, y, width, height }, radii: [a, b, c, d], .. } = outline.points(if self.is_snapped { scale.into() } else { 1. });
+        (crate::desktop::stage::rect(x as f32, y as f32, width as f32, height as f32), crate::desktop::stage::corners(a, b, c, d))
+    }
+
+    fn shape(&self, time: f64, by: Point<Pixels>, scale: f32) -> Option<Shape> {
+        let (bounds, corners) = self.place(self.outline(self.clock.sample(time)?, scale), scale);
+        let ink = gpui::rgba(packed(self.ink.0, self.ink.1 * self.clock.opacity(time))).into();
+        Some(Shape::Quad(bounds + by, corners, Fill::Solid(ink), Default::default(), gpui::rgba(0).into()))
     }
 }
 
 impl Spin {
-    pub(in crate::desktop::stage) fn stretched(clock: PictureTurn, under: Affine, frame: Frame, is_snapped: bool) -> Option<Self> {
+    pub(in crate::desktop::stage) fn stretched(clock: PictureTurn, under: Affine, shape: BoxShape, is_snapped: bool, ink: (Rgba, f64)) -> Option<Self> {
         #[cfg(test)]
         if crate::desktop::stage::cycle::REFUSES.get() {
             return None;
         }
-        let body = Body::Fill(Rc::new(Stretch { clock, under, frame, is_snapped, ink: Hsla::default(), border: Hsla::default() }));
+        let body = Body::Fill(Rc::new(Stretch { clock, under, shape, is_snapped, ink }));
         Some(Self { body, by: Point::default(), clip: Bounds::default() })
     }
 
     pub(in crate::desktop) fn ends(&self, scale: f32) -> Option<Edges> {
         let Body::Fill(p) = &self.body else { return None };
-        let [a, b] = p.clock.ends()?.map(|t| p.edges(t, scale));
+        let [a, b] = p.clock.ends()?.map(|t| p.outline(t, scale).rect);
         Some(Edges { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) })
     }
 
     pub(in crate::desktop::stage) fn reach(&self, scale: f32) -> Bounds<Pixels> {
         let (Body::Fill(p), Some(area)) = (&self.body, self.ends(scale)) else { return self.clip };
-        p.place(area, scale) + self.by
+        p.place(RoundedRect { rect: area, ..Default::default() }, scale).0 + self.by
     }
 
     pub(in crate::desktop::stage) fn over(self, item: &Item, scale: f32) -> Option<Self> {
         let Body::Fill(p) = &self.body else { return Some(self) };
-        let place = p.place(p.edges(p.clock.sample(p.clock.composed)?, scale), scale);
-        let Shape::Quad(bounds, _, Fill::Solid(ink), edges, border) = item.shape else { return None };
-        let body = Body::Fill(Rc::new(Stretch { ink, border, ..Stretch::clone(p) }));
-        (bounds == place && edges == gpui::Edges::default()).then_some(Self { body, clip: item.clip, by: self.by })
+        (p.shape(p.clock.composed, self.by, scale)? == item.shape).then_some(Self { clip: item.clip, ..self })
     }
 
     pub(in crate::desktop::stage) fn capture(s: &Stage, clock: PictureTurn, under: Affine, local: Affine, size: f64, opacity: f32) -> Option<(usize, Self)> {
@@ -128,8 +133,7 @@ impl Spin {
         let p = match &self.body {
             Body::Picture(p) => p,
             Body::Fill(p) => {
-                let place = p.place(p.edges(p.clock.sample(time)?, s.scale), s.scale) + self.by;
-                return Some(Item { shape: Shape::Quad(place, Corners::default(), Fill::Solid(p.ink), gpui::Edges::default(), p.border), clip: self.clip, curve: CornerCurve::Circular });
+                return Some(Item { shape: p.shape(time, self.by, s.scale)?, clip: self.clip, curve: CornerCurve::Circular });
             }
         };
         let t = p.clock.sample(time)?;

@@ -4808,6 +4808,34 @@ fn a_placed_anchor_accounts_only_for_changes_the_host_has_seen() {
 }
 
 #[test]
+fn a_list_at_its_end_stays_there_when_rows_above_and_below_the_anchor_change_height() {
+    for (event, by, end) in [("wide", -16., 232.), ("wider", -10., 238.)] {
+        let page = motion_tests::hosted(motion_tests::test_page(r#"
+            state heights = [100, 60]
+            func height(i) = i == 2 ? heights[0] : i == 19 ? heights[1] : 40
+            ScrollView(anchor: .bottom) { List(spacing: 0) {
+                for i in range(20) key i { Rect().frame(height: height(i)).fillWidth() }.rowHeight(height(i))
+            } }.id("list").fillWidth().fillHeight()
+            on wide() { heights = [116, 44] }
+            on wider() { heights = [116, 50] }
+        "#));
+        let scroll = super::scroll_instance(page, Some("list")).unwrap() as usize;
+        let place = || super::with_page_snapshot(page, |s| {
+            let e = s.layout.element(scroll).unwrap();
+            (s.layout.layout.offset(e).y, s.layout.layout.sticks_to_bottom(e))
+        }).unwrap();
+        anchor_render(page, 1, &[]);
+        assert_eq!(place(), (232., true));
+        ask(page, &[text("send"), int(2), list(&[int(1), text(event), list(&[])])]).unwrap();
+        anchor_place(page, 2, Some("placedFrames"));
+        assert_eq!(place(), (end, true));
+        anchor_render(page, 2, &[(scroll, by, 232.)]);
+        assert_eq!(place(), (end, true), "{event}");
+        assert!(crate::free(page));
+    }
+}
+
+#[test]
 fn host_frames_tell_the_places_of_rows_again_only_after_they_changed() {
     use super::{Input::Text, queries::query};
     let page = motion_tests::hosted(motion_tests::test_page(r#"

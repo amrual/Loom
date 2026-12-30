@@ -1,4 +1,7 @@
 #![forbid(unsafe_code)]
+#[path = "fixtures/motion_reference.rs"]
+mod reference;
+
 use loom_runtime::{
     access::AccessHost,
     display::{self, Step},
@@ -303,7 +306,8 @@ fn rows_preserve_emitted_values_and_idle_reuses_the_snapshot() {
 
 #[test]
 fn on_a_screen_with_another_scale_repeats_go_on_and_movements_arrive() {
-    let hex = include_str!("fixtures/view-clock.txt").lines().next().unwrap().strip_prefix("page ").unwrap();
+    let text = reference::read(include_bytes!("fixtures/view-clock.zlib"));
+    let hex = text.lines().next().unwrap().strip_prefix("page ").unwrap();
     let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
     let places = |backings: [f64; 4]| {
         let mut host = Host::default();
@@ -337,7 +341,8 @@ fn on_a_screen_with_another_scale_repeats_go_on_and_movements_arrive() {
 
 #[test]
 fn on_a_direction_flip_repeats_go_on_and_movements_arrive() {
-    let hex = include_str!("fixtures/view-clock.txt").lines().next().unwrap().strip_prefix("page ").unwrap();
+    let text = reference::read(include_bytes!("fixtures/view-clock.zlib"));
+    let hex = text.lines().next().unwrap().strip_prefix("page ").unwrap();
     let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
     let places = |directions: [bool; 4]| {
         let mut host = Host::default();
@@ -858,7 +863,8 @@ fn focused_editor_draws_preedit_without_committing_and_restarts_the_clock() {
         },
         layout::tree::Kind,
     };
-    let hex = include_str!("fixtures/motion-parts.txt")
+    let text = reference::read(include_bytes!("fixtures/motion-parts.zlib"));
+    let hex = text
         .split_whitespace()
         .nth(1)
         .unwrap();

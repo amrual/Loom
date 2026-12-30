@@ -329,12 +329,7 @@ crate::border! {
     answer loom_code_literal = crate::code_editor::literal;
     answer loom_cli_move = crate::language_server::plan_move;
     answer loom_cli_request = crate::language_server::request;
-    answer loom_compiler_format = crate::compiler::format;
-    answer loom_compiler_symbols = crate::compiler::symbols::scan;
-    answer loom_browser = crate::compiler::browser::browser;
-    answer loom_library_docs = crate::compiler::completion::library_docs;
-    answer loom_completion_index = crate::compiler::completion::index;
-    answer loom_symbol_query = crate::compiler::symbols::query;
+    answer loom_completion_index = crate::compiler::editor::index;
     answer loom_doc_index = crate::compiler::documentation::index;
     answer loom_doc_query = crate::compiler::documentation::query;
     answer loom_shader_source = crate::shader::metal_source;
@@ -4285,7 +4280,7 @@ mod tests {
 
     #[test]
     fn a_finished_scroll_flight_has_no_time_left() {
-        assert_eq!(loom_scroll_left(10., 12.), 0.);
+        assert_eq!(loom_scroll_displayed(0., 0., 0., 10., 12.).remaining, 0.);
     }
 
     #[test]
@@ -5134,6 +5129,7 @@ mod page_tests {
 
     mod selection;
     mod code_field;
+    mod people;
     mod key_entry;
     mod search_focus;
     mod time_picker;
@@ -7009,10 +7005,7 @@ control_calls! {
         code_text(key, length, 0, |key| u8::from(mock_clock::report(id, key)));
     fn loom_mock_sleep(millis:f64) -> f64 = 0., mock_clock::sleep(millis);
     fn loom_mock_next(id:u64,start:f64,millis:f64,delivered:usize) -> mock_clock::Due = Default::default(), mock_clock::next(id, start, millis, delivered);
-    fn loom_code_palette(dark:bool) -> code::palette::Palette = Default::default(), code::palette::palette(dark);
     fn loom_code_chrome(dark:bool) -> LoomBridgeAnswer = FAILED_ANSWER, code::chrome(dark);
-    fn loom_code_hex(text:*const u8,length:usize) -> code::palette::ColorValue = code::INVALID_COLOR,
-        code_text(text, length, code::INVALID_COLOR, |text| code::palette::parse_hex(text).unwrap_or(code::INVALID_COLOR));
     fn loom_code_format_hex(r:f64,g:f64,b:f64,alpha:f64) -> LoomBridgeAnswer = FAILED_ANSWER, code::format_hex(r,g,b,alpha);
     fn loom_code_lines(text:*const u8,length:usize,starts:*mut usize,count:usize) -> code::LineInfo = Default::default(),
         if overlaps(text, length, starts, count) { Default::default() } else {
@@ -7776,14 +7769,9 @@ control_calls! {
     }));
 }
 
-use crate::scroll::{ControlRect, JumpPlan};
-use loom_motion::NavigationPlan;
+use crate::{page::navigation, scroll::ControlRect};
 
 control_calls! {
-    fn loom_scroll_jump(old:f64, shown:f64, target:f64, height:f64, limit:f64, replacing:bool, position:f64, duration:f64, now:f64) -> JumpPlan = JumpPlan::default(), scroll::jump(old,shown,target,height,limit,replacing,position,duration,now);
-    fn loom_scroll_settled(offset:f64,target:f64) -> bool = false, NavigationPlan::is_settled(offset,target);
-    fn loom_scroll_ignore(animated:bool,overscroll:f64,offset:f64,target:f64,limit:f64) -> bool = false, NavigationPlan::ignores_overscroll(animated,overscroll,offset,target,limit);
-    fn loom_scroll_displacement(from:f64,to:f64,scale:f64) -> f64 = 0., NavigationPlan::displacement(from,to,scale);
     fn loom_scroll_clamped(offset:f64,limit:f64) -> f64 = 0., loom_motion::clamped(offset,limit);
 }
 
@@ -8157,63 +8145,9 @@ mod menu_exports {
     }
 }
 
-mod token_layout {
-    use super::{ControlRect, Number, guard, lend_written};
-    use loom_runtime::controls::{Point, tokens::{self, Motion, Resize, Slot}};
-
-    numbers!(Slot);
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct Chip {
-        width: f64, height: f64, title: ControlRect, clear: ControlRect,
-    }
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct Editor {
-        frame: ControlRect, x: f64, y: f64,
-    }
-
-    fn editor(end: Point, width: f64) -> Editor {
-        let (frame, hint) = tokens::editor(end, width);
-        Editor { frame: frame.into(), x: hint.x, y: hint.y }
-    }
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct Layout {
-        x: f64, y: f64, height: f64, editor: Editor,
-        fresh: Motion, kept: Motion, opacity: f32,
-    }
-
-    control_calls! {
-        fn loom_token_layout(slots:*mut Slot,count:usize,width:f64,animated:bool,reduced:bool) -> Layout = Layout::default(), {
-            lend_written(slots, count, |rows| {
-                if count != 0 && rows.is_none() { return Layout::default() }
-                let rows = rows.unwrap_or_default();
-                let end = tokens::place(rows, width);
-                Layout {
-                    x: end.x, y: end.y, height: tokens::content_height(end), editor: editor(end, width),
-                    fresh: Motion::new(true, animated, reduced), kept: Motion::new(false, animated, reduced),
-                    opacity: if rows.is_empty() { 1. } else { 0. },
-                }
-            })
-        };
-        fn loom_token_chip(width:f64,height:f64,clear_width:f64,clear_height:f64,rasterized:bool) -> Chip = Chip::default(), {
-            let chip = tokens::chip(Point { x: width, y: height }, Point { x: clear_width, y: clear_height }, rasterized);
-            Chip { width: chip.size.x, height: chip.size.y, title: chip.title.into(), clear: chip.clear.into() }
-        };
-        fn loom_token_editor(x:f64,y:f64,width:f64) -> Editor = Editor::default(), editor(Point { x, y }, width);
-        fn loom_token_transition(fresh:bool,animated:bool,reduced:bool) -> Motion = Motion::default(), Motion::new(fresh, animated, reduced);
-        fn loom_token_resize(content:f64,previous:f64,first:bool,animated:bool) -> Resize = Resize::default(),
-            tokens::resize(content, (!first).then_some(previous), animated);
-    }
-}
-
 mod token_input {
-    use super::{ControlRect, guard, lend_optional, lend_written};
-    use loom_runtime::controls::{Point, tokens::{self, Action, Caret, Click, Difference, Field, Hit, Ink, Key, Press, Scroll}};
+    use super::{ControlRect, guard};
+    use loom_runtime::controls::{Point, tokens::{self, Action, Caret, Key}};
 
     #[repr(C)]
     #[derive(Default)]
@@ -8240,25 +8174,7 @@ mod token_input {
 
     #[repr(C)]
     #[derive(Default)]
-    struct Changes { added: usize, removed: usize, rearranged: bool }
-
-    #[repr(C)]
-    #[derive(Default)]
     struct Character { location: usize, length: usize }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct Viewport { offset: f64, content: f64, width: f64, height: f64 }
-
-    impl Viewport {
-        fn scroll(self) -> Scroll {
-            Scroll {
-                offset: self.offset,
-                content: self.content,
-                size: Point { x: self.width, y: self.height },
-            }
-        }
-    }
 
     control_calls! {
         fn loom_token_step(key:u8,enabled:bool,start:usize,length:usize,selected:isize,count:usize,removes:bool) -> TokenAction = TokenAction::default(), {
@@ -8276,46 +8192,6 @@ mod token_input {
             let end = tokens::advance(Point { x, y }, item, more.then_some(next), width);
             Position { x: end.x, y: end.y, height: tokens::content_height(end) }
         };
-        fn loom_token_changes(old:*const i64,before:usize,list:*const i64,after:usize,same_prefix:bool,output:*mut i64,capacity:usize) -> Changes = Changes::default(), {
-            let mut diff = Difference::default();
-            lend_optional(old, before, |old| lend_optional(list, after, |list| {
-                if let (Some(old), Some(list)) = (old, list) {
-                    diff.update_ids(old, list, same_prefix);
-                }
-            }));
-            let added = diff.added.len();
-            let removed = diff.removed.len();
-            if added + removed > capacity {
-                return Changes::default();
-            }
-            if added + removed == 0 {
-                return Changes { added, removed, rearranged: diff.rearranged };
-            }
-            lend_written(output, added + removed, |out| {
-                let Some(out) = out else { return Changes::default() };
-                for (dst, &index) in out.iter_mut().zip(diff.added.iter().chain(&diff.removed)) {
-                    *dst = index as i64;
-                }
-                Changes { added, removed, rearranged: diff.rearranged }
-            })
-        };
-        fn loom_token_removed(old:*const i64,before:usize,list:*const i64,after:usize,output:*mut i64,capacity:usize) -> usize = 0, {
-            let removed = lend_optional(old, before, |old| lend_optional(list, after, |list| {
-                Some(Difference::removed_ids(old?, list?))
-            }));
-            let Some(indices) = removed else { return 0 };
-            if indices.len() > capacity || indices.is_empty() {
-                return 0;
-            }
-            lend_written(output, indices.len(), |out| {
-                let Some(out) = out else { return 0 };
-                for (dst, &index) in out.iter_mut().zip(&indices) {
-                    *dst = index as i64;
-                }
-                indices.len()
-            })
-        };
-        fn loom_token_text(changed:bool,matches:bool) -> u8 = 0, Field::text_change(changed, matches) as u8;
         fn loom_token_forward(previous:isize,start:usize) -> bool = false, {
             let mut caret = Caret::default();
             caret.moved(usize::try_from(previous).ok().map(|p| p..p), start..start);
@@ -8327,50 +8203,6 @@ mod token_input {
         };
         fn loom_token_line(text:f64,width:f64,padding:f64) -> f64 = width, Caret::line_width(text, width, padding);
         fn loom_token_offset(character:ControlRect,padding:f64,from:f64,width:f64,line:f64) -> f64 = from, Caret::offset(character.into(), padding, from, width, line);
-        fn loom_token_ink(selected:bool,failed:bool) -> u8 = 0, Ink::new(selected, failed) as u8;
-        fn loom_token_lighter(component:f64) -> f64 = component, Ink::lighter(component);
-        fn loom_token_focuses(hit:bool,enabled:bool,placeholder:bool) -> bool = false, Press::focuses(hit, enabled, placeholder);
-        fn loom_token_click(same:bool,down:bool,up:bool) -> u8 = 0, {
-            match Press::click(Hit { token: 0, clear: down }, Hit { token: u64::from(!same), clear: up }) {
-                None => 0,
-                Some(Click::Select(_)) => 1,
-                Some(Click::Remove(_)) => 2,
-            }
-        };
-        fn loom_token_limit(view:Viewport) -> f64 = 0., view.scroll().limit();
-        fn loom_token_overflows(view:Viewport) -> bool = false, view.scroll().overflows();
-        fn loom_token_bounds(view:Viewport) -> ControlRect = ControlRect::default(), view.scroll().bounds().into();
-        fn loom_token_knob(view:Viewport) -> ControlRect = ControlRect::default(), view.scroll().knob().map(Into::into).unwrap_or_default();
-        fn loom_token_move(view:Viewport,y:f64) -> f64 = view.offset, {
-            let mut scroll = view.scroll();
-            scroll.move_to(y);
-            scroll.offset
-        };
-        fn loom_token_wheel(view:Viewport,delta:f64,precise:bool) -> f64 = view.offset, view.scroll().wheel_target(delta, precise);
-        fn loom_token_host(view:Viewport,rect:ControlRect,frame:ControlRect) -> ControlRect = ControlRect::default(), view.scroll().host_rect(rect.into(), frame.into()).into();
-        fn loom_token_visible(view:Viewport,rect:ControlRect,frame:ControlRect) -> ControlRect = ControlRect::default(), view.scroll().visible_rect(rect.into(), frame.into()).map(Into::into).unwrap_or_default();
-    }
-    #[test]
-    fn token_changes_require_capacity_for_both_lists() {
-        let old = [i64::MIN, 5, 6];
-        let new = [6, i64::MAX];
-        let mut output = [-1; 3];
-        let convert = |out: &mut [i64]| loom_token_changes(
-            old.as_ptr(), old.len(), new.as_ptr(), new.len(), false, out.as_mut_ptr(), out.len(),
-        );
-        let short = convert(&mut output[..2]);
-        assert_eq!((short.added, short.removed), (0, 0));
-        assert_eq!(output, [-1; 3]);
-        let changes = convert(&mut output);
-        assert_eq!((changes.added, changes.removed), (1, 2));
-        assert_eq!(output, [1, 0, 1]);
-        let remove = |out: &mut [i64]| loom_token_removed(
-            old.as_ptr(), old.len(), new.as_ptr(), new.len(), out.as_mut_ptr(), out.len(),
-        );
-        assert_eq!(remove(&mut output[..1]), 0);
-        assert_eq!(output, [1, 0, 1]);
-        assert_eq!(remove(&mut output), 2);
-        assert_eq!(output, [0, 1, 1]);
     }
 }
 
@@ -8846,15 +8678,12 @@ control_calls! {
 control_calls! {
 }
 control_calls! {
-    fn loom_scroll_fraction(view:scroll::Viewport) -> f64 = 0., view.position().scrolled_percent();
-    fn loom_scroll_page_percent(view:scroll::Viewport) -> f64 = 100., view.position().page_percent();
     fn loom_scroll_turn(view:scroll::Viewport,direction:u8) -> f64 = f64::NAN, view.turn(direction);
-    fn loom_scroll_move(view:scroll::Viewport,delta:f64) -> f64 = f64::NAN, view.motion(delta);
+    fn loom_scroll_move(view:scroll::Viewport,delta:f64) -> scroll::ScrollPlacement = scroll::ScrollPlacement::UNCHANGED, view.motion(delta);
     fn loom_scroll_bottom(value:f64,limit:f64) -> bool = false, value>=limit-0.5;
     fn loom_glide_tick(id:u64,time:f64,current:f64,limit:f64,prepare:bool) -> scroll::GlideTick = scroll::GlideTick::new(current,true,current,limit,false), crate::with::<GlidePlan,_>(id,|p|scroll::GlideTick::at(p,time,current,limit,prepare)).unwrap_or_else(||scroll::GlideTick::new(current,true,current,limit,false));
 }
 control_calls! {
-    fn loom_scroll_ratio(view:scroll::Viewport) -> f64 = 0., { let p=view.position(); if p.furthest>0. { p.value/p.furthest } else {0.} };
     fn loom_wheel_policy(phase:u64,momentum:u64,precise:bool,can_defer:bool,hold:bool) -> scroll::WheelPolicy = scroll::WheelPolicy::default(), scroll::WheelPolicy::event(phase,momentum,precise,can_defer,hold);
     fn loom_wheel_direct(period:f64,divisor:f64,elapsed:f64) -> bool = false, scroll::steps_directly(period,divisor,elapsed);
     fn loom_wheel_frame_end(active:bool,queued:bool,dirty:bool,tracking:bool,gliding:bool,rendered:bool,elapsed:f64,gesture:f64,idle:f64) -> u8 = 0, scroll::frame_end(active,queued,dirty,tracking,gliding,rendered,elapsed,gesture,idle);
@@ -8863,11 +8692,7 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_scroll_start(plan:JumpPlan,far:bool) -> f64 = 0., loom_motion::NavigationPlan::from(plan).start(far);
-    fn loom_scroll_far(plan:JumpPlan,presented:f64,settled:f64,viewport:f64) -> bool = false, loom_motion::NavigationPlan::from(plan).is_far_after_settling(presented,settled,viewport);
-    fn loom_scroll_left(end:f64,now:f64) -> f64 = 0., (end-now).max(0.);
     fn loom_scroll_spring(duration:f64,settle:f64) -> ControlRect = ControlRect::default(), scroll::spring_parameters(duration,settle);
-    fn loom_scroll_max(content:f64,viewport:f64) -> f64 = 0., (content-viewport).max(0.);
     fn loom_scroll_leading(value:f64,limit:f64,horizontal:bool,rtl:bool,pager:bool) -> f64 = value, if horizontal && rtl && !pager {limit-value} else {value};
 }
 
@@ -8886,7 +8711,6 @@ use loom_motion::menu as placement;
 control_calls! {
     fn loom_menu_fit(at:f64,length:f64,limit:f64,margin:f64) -> f64 = at, placement::fit(at,length,limit,margin);
     fn loom_menu_place(place:placement::Place) -> placement::Placed = placement::Placed::default(), place.placed();
-    fn loom_menu_origin(anchor:ControlRect,bounds:ControlRect,position:ControlRect,flipped:bool) -> ControlRect = anchor, placement::appearance_origin(anchor.menu_point(),bounds.menu_rect(),position.menu_point(),flipped).into();
 }
 
 control_calls! {
@@ -8902,33 +8726,6 @@ control_calls! {
     fn loom_access_press(disabled:bool,text:bool,link:bool,handler:bool,single:bool,field:bool,toggle:bool) -> u8 = 0, access::press(disabled,text,link,handler,single,field,toggle);
 }
 
-numbers!(menu::Bubble menu::Reveal);
-
-control_calls! {
-    fn loom_bubble_duration() -> f64 = 0.2, menu::bubble_duration();
-    fn loom_bubble_frames(scale:f64,radius:f64,width:f64,height:f64,frames:*mut menu::Bubble,room:usize) -> usize = 0,
-        lend_mut(frames, room, |frames| menu::bubble_frames(scale, radius, width, height, frames.unwrap_or_default()));
-    fn loom_menu_reveal(x:f64,y:f64,shape:ControlRect,seconds:f64,samples:*const f64,length:usize,band:f64,frames:*mut menu::Reveal,room:usize) -> usize = 0,
-        {
-            if overlaps(samples, length, frames, room) {
-                return 0;
-            }
-            lend(samples, length, |samples| lend_mut(frames, room, |frames| {
-                menu::reveal_frames(x, y, shape, seconds, samples.unwrap_or_default(), band, frames.unwrap_or_default())
-            }))
-        };
-}
-
-#[test]
-fn menu_reveal_requires_separate_buffers() {
-    let mut output = [menu::Reveal::default(); 2];
-    let frames = output.as_mut_ptr();
-    let shape = ControlRect { x: 0., y: 0., width: 80., height: 60. };
-    let samples = [1.; 8];
-    assert_eq!(loom_menu_reveal(0., 0., shape, 0.25, samples.as_ptr(), 8, 0., frames, 2), 2);
-    assert_eq!(loom_menu_reveal(0., 0., shape, 0.25, frames.cast(), 8, 0., frames, 2), 0);
-}
-
 #[unsafe(no_mangle)]
 extern "C" fn loom_menu_match(rows:*const u8,count:usize,kind:u8,selected:isize,repeat:bool,plain:bool)->isize {
     guard(-1, || menu_rows(rows,count,-1,|bits| menu::match_index(bits,kind,selected,repeat,plain)))
@@ -8937,11 +8734,10 @@ extern "C" fn loom_menu_match(rows:*const u8,count:usize,kind:u8,selected:isize,
 control_calls! {
     fn loom_route_wheel(p:u64,m:u64,t:bool,r:bool,coasting:bool,c:bool,hit:i8) -> scroll::WheelRoute = scroll::WheelRoute::default(), scroll::route(p,m,t,r,coasting,c,hit);
     fn loom_wheel_delta_x(x:f64,rtl:bool) -> f64 = x, if rtl {-x} else {x};
-    fn loom_scroll_destination(to:f64,shown:f64,current:f64,limit:f64,bottom:bool,aim:f64,explicit:bool) -> f64 = to, scroll::destination(to,shown,current,limit,bottom,aim,explicit);
-    fn loom_scroll_decision(target:f64,old:f64,animated:bool,duration:f64) -> scroll::ScrollDecision = scroll::ScrollDecision::default(), scroll::decision(target,old,animated,duration);
-    fn loom_scroll_install(d:f64,r:f64) -> bool = false, d!=0. && r>0.;
+    fn loom_scroll_decision(order:navigation::Order,key:*const u8,count:usize) -> navigation::Decision = navigation::Decision::default(), lend(key,count,|bytes| bytes.map(|key| navigation::decide(order,key)).unwrap_or_default());
+    fn loom_scroll_install(ticket:navigation::Ticket,before:f64,placed:f64,limit:f64,scale:f64,now:f64) -> navigation::Frame = navigation::Frame::default(), navigation::install(ticket,before,placed,limit,scale,now);
     fn loom_scroll_rate(rate:isize,present:bool) -> isize = 60, if present {rate} else {60};
-    fn loom_scroll_area(scroll:bool,pager:bool,limit:f64) -> bool = false, scroll && !pager && limit>0.;
+    fn loom_scroll_area(view:scroll::Viewport,scroll:bool,pager:bool) -> scroll::ScrollArea = scroll::ScrollArea::default(), view.area(scroll,pager);
     fn loom_scroll_elastic(value:f64,limit:f64) -> f64 = 0., value-loom_motion::clamped(value,limit);
     fn loom_scroll_settle(view:scroll::Viewport) -> i8 = -1, { let mut p=view.position(); if p.horizontal {-1} else { p.settle(p.value); i8::from(p.sticks_to_bottom) } };
     fn loom_span_place(bounds:scroll::PinBounds,offset:f64,scale:f64,viewport:f64,leaders:*const scroll::PinBounds,count:usize,path:*const f64,length:usize,relative:bool,spot:f64)
@@ -9088,7 +8884,6 @@ control_calls! {
 
 control_calls! {
     fn loom_menu_pose(opened:f64,closed:f64,time:f64,still:bool,radius:f64,width:f64,height:f64) -> menu::Bubble = menu::Bubble::default(), menu::pose(opened,closed,time,still,radius,width,height);
-    fn loom_panel_look(wants_glass:bool,veil:bool,glass:bool,dark:bool,hosts:bool,raster:bool) -> menu::Panel = menu::Panel::default(), menu::panel(wants_glass,veil,glass,dark,hosts,raster);
 }
 
 numbers!(find_text::Mark);
@@ -9133,7 +8928,6 @@ extern "C" fn loom_menu_purify(rows:*const u8,count:usize,kept:*mut u8)->bool {
     guard(false, || !overlaps(rows,count,kept,count) && menu_rows(rows,count,false,|bits| lend_mut(kept,count,|out|out.is_some_and(|out|menu::purify(bits,out)))))
 }
 control_calls! {
-    fn loom_menu_main(took:bool,active:bool,same:bool,visible:bool,previous:menu::Window,key:menu::Window) -> u8 = 0, menu::restore(took,active,same,visible,previous,key);
     fn loom_menu_title(length:usize,remove:bool) -> usize = 0, if remove && length>loom_runtime::controls::menu::TITLE_LIMIT {loom_runtime::controls::menu::TITLE_LIMIT} else {0};
     fn loom_menu_return(down:bool,key:u16) -> bool = false, down && matches!(key,36|76);
     fn loom_menu_command(first:u32,length:usize,key:u16,command:bool) -> u8 = 0, menu::command(first,length,key,command);
@@ -9218,7 +9012,7 @@ control_calls! {
 
 control_calls! {
     fn loom_scroll_displayed(old:f64,residual:f64,start:f64,duration:f64,now:f64) -> scroll::LiveFlight = scroll::LiveFlight::default(), scroll::displayed(old,residual,start,duration,now);
-    fn loom_scroll_jump_displacement(old:f64,shown:f64,target:f64,viewport:f64,limit:f64,replacing:bool,settled:f64,scale:f64) -> f64 = 0., scroll::jump_displacement(old,shown,target,viewport,limit,replacing,settled,scale);
+    fn loom_scroll_jump_displacement(ticket:navigation::Ticket,current:f64,limit:f64,now:f64) -> navigation::Frame = navigation::Frame::default(), navigation::displacement(ticket,current,limit,now);
 }
 
 #[unsafe(no_mangle)]
@@ -9407,11 +9201,6 @@ control_calls! {
 #[unsafe(no_mangle)]
 extern "C" fn loom_menu_segment(x:f64,frames:*const ControlRect,count:usize)->isize {
     guard(-1, || if count > 65_536 { -1 } else { lend(frames, count, |f| f.map_or(-1, |f| menu::segment_slot(x, f))) })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_menu_reveal_valid(values:*const f64,count:usize,band:f64)->bool {
-    guard(false, || count <= 480 && lend(values, count, |v| v.is_some_and(|v| menu::reveal_valid(v, band))))
 }
 
 #[unsafe(no_mangle)]

@@ -87,7 +87,7 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
         window = LoomWindowCurves(poses, times, start, .named("linear", clock.duration), inset: mask?.insets(times, on: layer) ?? [])
     }
 
-    init(for duration: Double, holds: Bool, spring: LoomAnimationTiming.Kind? = nil, _ look: @escaping (_ elapsed: Double) -> Pose, completion: ((Bool) -> Void)?, changed: @escaping () -> Void, ended: @escaping () -> Void) {
+    init(for duration: Double, holds: Bool, _ look: @escaping (_ elapsed: Double) -> Pose, completion: ((Bool) -> Void)?, changed: @escaping () -> Void, ended: @escaping () -> Void) {
         let start = LoomHostMotion.now()
         sample = {
             let elapsed = LoomHostMotion.now() - start
@@ -96,7 +96,6 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
         (moves, holdsLastFrame, completesWhenCut, mask, transitionEnd) = (true, holds, true, nil, start + duration)
         (self.completion, self.changed, self.ended) = (completion, changed, ended)
         pose = sample().pose
-        if let spring { window = LoomWindowCurves([look(0), Pose()], [0, 1], start, .init(kind: spring, duration: duration, delay: 0)) }
     }
 
     func advance(to time: TimeInterval) -> Bool {
@@ -145,8 +144,8 @@ extension SimpleLayer: LoomKeyframeTarget {
         play { LoomLayerKeyframes(frames, options, on: self, completion: completion, changed: $0, ended: $1) }
     }
 
-    func play(for duration: Double, holds: Bool, spring: LoomAnimationTiming.Kind? = nil, _ look: @escaping (_ elapsed: Double) -> LoomLayerKeyframes.Pose, completion: ((Bool) -> Void)? = nil) {
-        play { LoomLayerKeyframes(for: duration, holds: holds, spring: spring, look, completion: completion, changed: $0, ended: $1) }
+    func play(for duration: Double, holds: Bool, _ look: @escaping (_ elapsed: Double) -> LoomLayerKeyframes.Pose, completion: ((Bool) -> Void)? = nil) {
+        play { LoomLayerKeyframes(for: duration, holds: holds, look, completion: completion, changed: $0, ended: $1) }
     }
 
     private func play(_ make: (_ changed: @escaping () -> Void, _ ended: @escaping () -> Void) -> LoomLayerKeyframes) {

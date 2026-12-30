@@ -377,3 +377,15 @@ fn formatting_keeps_crlf_and_collapses_extra_blank_lines() {
         assert_eq!(format(&expected, "    ", 1).0, expected);
     }
 }
+
+#[test]
+fn the_source_of_a_shader_is_left_alone() {
+    let source = "VStack {\nText(\"a\")\n}\nshader dim \"\"\"\nLOOM_COLOR_EFFECT(dim) {\n        return color;\n}\n\"\"\"\n";
+    let (formatted, _) = loom_compiler::formatter::format(source, "    ", 1);
+    assert!(formatted.contains("    Text(\"a\")"), "{formatted}");
+    let shader = |text: &str| {
+        text.split_once("shader dim")
+            .map(|(_, rest)| rest.to_owned())
+    };
+    assert_eq!(shader(&formatted), shader(source));
+}

@@ -1281,7 +1281,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
             inked?.inkPlace = inRust ? place : nil
             let host = control?.view.superview ?? view
             (control as? LoomSearchFieldControl)?.search.attach(to: place, in: host)
-            (control as? LoomTokenFieldControl)?.field.attach(to: place, in: host)
             if element.kind == .scene3D { view.plugins.forEach { $0.didPlace(element) } }
         }
     }
@@ -2090,6 +2089,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
             if isLive { view.syncReveal() }
             if contentResized { contentResized = false; if isLive, view.rustDeferredLayout, reason != .open { view.onUpdate?(view.metrics) } }
             if !afterWork.isEmpty { let after = afterWork; afterWork = []; after.forEach { $0() } }
+            if isLive, view.tokenFieldControls > 0, reason != .scroll, reason != .motion { view.syncTokenFields() }
         }
         let opened = page != nil, start = CACurrentMediaTime()
         LoomMacDisplay.performFrame { TextRasterizer.shared.beginSync(); self.present(); self.flyScrolls(); self.placeFills(); self.showSelection(); self.view.placeFocusRing(); if self.isLive { self.scrollBars.show(afterStep: self.hasStepped); self.hasStepped = false }; TextRasterizer.shared.endSync() }

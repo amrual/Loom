@@ -98,7 +98,7 @@ struct Look {
     own: u32,
     origin: [f64; 2],
     mix: Option<Mixing>,
-    picture: Option<(usize, Affine)>,
+    picture: Option<(usize, Canvas)>,
     blur: f64,
     fades: bool,
     deep: Option<Tilt>,
@@ -1397,11 +1397,11 @@ impl Painter<'_> {
                     has_turn = true;
                     look.origin = scene.turn_origin(at);
                     let under = self.under(own, look.origin, outer);
-                    if scene.picture_turn_commands().len() != 0 && at + 2 == end && matches!(scene.commands[at + 1].step, Step::Content(Op::Picture { .. }) | Step::Fill { .. }) {
+                    if scene.picture_turn_commands().len() != 0 && scene.faded_leaf(at + 1..end).is_some() {
                         if self.last_picture.replace(at).is_some_and(|last| last >= at) {
                             batch.window_tracks = None;
                         }
-                        look.picture = Some((at, under.t));
+                        look.picture = Some((at, under));
                     }
                     turns = placed(t);
                     canvas = Canvas { t: turns.then(under.t), transformed: Some(own), ..under };
@@ -1879,7 +1879,7 @@ impl Painter<'_> {
         if !needs_window && !even(t) && !(uniform(t) && self.turns_exactly(range.clone()))
             && !self.raises_thumb(range.clone()) && !self.holds_bar(batch, look.own, &range, t)
         {
-            let picture = look.picture.and_then(|(at, under)| self.scene.picture_turn(at).map(|key| (key, under)));
+            let picture = look.picture.and_then(|(at, under)| self.scene.picture_turn(at).map(|key| (key, under.t)));
             let before = batch.sources.len();
             let mut body = |batch: &mut Batch<'_>, inner: Canvas| {
                 self.dressed(batch, look.own, range.clone(), inner)?;
@@ -1892,7 +1892,8 @@ impl Painter<'_> {
             let mixes = !self.scene.exits.samples.is_empty() || self.layout.is_some_and(|layout| layout.contains_blend(look.own));
             canvas.refused = mixes.then_some(look.own);
         }
-        if look.fades && layer::loom_fade_begin() {
+        let stretch = look.picture.and_then(|(at, under)| self.stretch(batch, at, range.end, under));
+        if stretch.is_none() && look.fades && layer::loom_fade_begin() {
             let inner = Canvas {
                 alpha: 1.,
                 ..canvas
@@ -1931,7 +1932,6 @@ impl Painter<'_> {
                 return result;
             }
         }
-        let stretch = look.picture.and_then(|(at, under)| self.stretch(batch, at, under));
         let start = stage(|s| s.frame.items.len());
         self.dressed(batch, look.own, range, canvas)?;
         if let Some(stretch) = stretch {
@@ -1940,14 +1940,17 @@ impl Painter<'_> {
         Ok(())
     }
 
-    fn stretch(&self, batch: &Batch<'_>, at: usize, under: Affine) -> Option<host::soft::Spin> {
-        let Step::Fill { shell, .. } = self.scene.commands[at + 1].step else { return None };
+    fn stretch(&self, batch: &Batch<'_>, at: usize, end: usize, under: Canvas) -> Option<host::soft::Spin> {
+        let Step::Fill { shell, color } = self.scene.commands[end - 1].step else { return None };
         let clips = &batch.clips[..batch.depth];
-        if shell.radii != [0.; 4] || !under.straight() {
+        let (shape, is_round) = (shape(shell), shell.radii != [0.; 4]);
+        if shape.needs_contour() || !under.t.straight() {
             return None;
         }
-        host::soft::Spin::stretched(self.scene.picture_turn(at)?, under, shell.frame, !clips.is_empty())
-            .filter(|spin| spin.ends(stage(|s| s.scale)).is_some_and(|area| clips.iter().all(|clip| area.intersect(clip.rect) == area && clip.holds(area))))
+        host::soft::Spin::stretched(self.scene.picture_turn(at)?, under.t, shape, !clips.is_empty(), (color, under.alpha))
+            .filter(|spin| spin.ends(stage(|s| s.scale)).is_some_and(|area| {
+                clips.iter().all(|clip| area.intersect(clip.rect) == area && if is_round { !clip.reaches(area) } else { clip.holds(area) })
+            }))
     }
 
     fn dressed(&mut self, batch: &mut Batch<'_>, own: u32, range: std::ops::Range<usize>, canvas: Canvas) -> Result<(), Error> {

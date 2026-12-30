@@ -46,7 +46,23 @@ fn names(cell: &str) -> Vec<String> {
     cell.split('`').skip(1).step_by(2).filter(|name| !name.contains(' ')).map(str::to_owned).collect()
 }
 
+fn pages() {
+    let folder = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../Sources/LoomCompiler/Docs");
+    println!("cargo:rerun-if-changed={}", folder.display());
+    let files = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path());
+    let mut files: Vec<_> = files.filter(|path| path.extension().is_some_and(|kind| kind == "md")).collect();
+    files.sort_by(|a, b| a.file_stem().cmp(&b.file_stem()));
+    let mut out = String::from("&[\n");
+    for path in files {
+        let topic = path.file_stem().unwrap().to_str().unwrap();
+        writeln!(out, "({topic:?}, include_str!({path:?})),").unwrap();
+    }
+    out.push(']');
+    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("pages.rs"), out).unwrap();
+}
+
 fn main() {
+    pages();
     println!("cargo:rerun-if-changed={SOURCE}");
     let text = fs::read_to_string(SOURCE).expect("FEATURES.md");
     let mut kind = None;

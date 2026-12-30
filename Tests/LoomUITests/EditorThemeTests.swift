@@ -21,6 +21,9 @@ final class EditorThemeTests: XCTestCase {
         XCTAssertFalse(light.isDark)
         XCTAssertTrue(dark.isDark)
         XCTAssertEqual(Set(light.colors.keys), Set(dark.colors.keys))
+        let named = [EditorDesignPalette.editorBackground, EditorDesignPalette.gutterBackground, EditorDesignPalette.canvasBackground, EditorDesignPalette.currentLine,
+                     EditorDesignPalette.bracketFill, EditorDesignPalette.bracketBorder, EditorDesignPalette.error, EditorDesignPalette.warning]
+        XCTAssertEqual(named.map { $0(true).hex }, [0x18222D, 0x141D27, 0x101820, 0x2EA6FF, 0x2EA6FF, 0x52B8FF, 0xEF5B5B, 0xFFB020])
     }
 
     func testEditorDesignHexColorParsingFormattingAndSearchStyle() {
@@ -38,7 +41,7 @@ final class EditorThemeTests: XCTestCase {
         let gray = CGColor(gray: 0.5, alpha: 1)
         XCTAssertFalse(EditorDesign.hexString(gray).isEmpty)
 
-        for invalid in ["", "2EA6FF", "#123", "#1234", "#12345", "#1234567", "#123456789", "#GGGGGG", "#12345Z"] {
+        for invalid in ["", "2EA6FF", "#123", "#1234", "#12345", "#1234567", "#123456789", "#GGGGGG", "#12345Z", "#+12345"] {
             XCTAssertNil(EditorDesign.parseHexColor(invalid), invalid)
         }
     }

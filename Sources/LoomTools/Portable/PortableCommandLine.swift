@@ -78,8 +78,6 @@ public struct LoomPortableCommandLine {
         }
     }
 
-    public static let noPreludeText = "No host profile is loaded, so there are no prelude components. The built-in views are listed in `loomc docs reference`. A host's prelude comes with its profile: pass `--profile <dir>`, a folder written by `loomc export-profile`, or use the host's own loomc.\n"
-
     public static func option(_ name: String, in args: [String]) -> String? {
         args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
     }
@@ -107,6 +105,7 @@ public struct LoomPortableCommandLine {
             tooling: base.tooling,
             iconTable: base.iconTable
         )
+        merged.isLoaded = base.isLoaded || prelude != nil
         merged.contractNames = base.contractNames
         merged.previewContracts = base.previewContracts
         merged.referencePrelude = base.referencePrelude
@@ -142,16 +141,8 @@ public struct LoomPortableCommandLine {
     }
 
     package static func docsOutcome(topic: String?, profile: LoomHostProfile, repositoryRoot: URL?, components: String? = nil, vocabulary: LoomDocs.HostVocabulary = LoomDocs.HostVocabulary(), libraries: LoomLibraries? = nil, extraLibraries: [LoomLibrary] = []) throws -> CommandOutcome {
-        let previousProfile = LoomHostProfile.current
-        let previousRoot = LoomDocs.repositoryRoot
-        LoomHostProfile.current = profile
-        LoomDocs.repositoryRoot = repositoryRoot
-        defer {
-            LoomHostProfile.current = previousProfile
-            LoomDocs.repositoryRoot = previousRoot
-        }
         let cliText = repositoryRoot.flatMap { root in profile.tooling.cliGuidePaths.lazy.compactMap { try? String(contentsOf: root.appendingPathComponent($0), encoding: .utf8) }.first }
-        let topics = LoomDocs.topics + (cliText == nil ? [] : ["cli"])
+        let topics = LoomDocs.topics(of: profile) + (cliText == nil ? [] : ["cli"])
         guard let topic, !topic.isEmpty else {
             return CommandOutcome(message: topics.joined(separator: "\n"), payload: ["topics": topics], plainOutput: "topics: \(topics.joined(separator: ", "))\n")
         }
@@ -159,12 +150,8 @@ public struct LoomPortableCommandLine {
             return CommandOutcome(message: cliText, payload: ["topic": topic, "text": cliText])
         }
         let activeLibraries = libraries ?? LoomPortableCheck.buildRegistry(profile: profile, libraries: extraLibraries)
-        let topicText: (String) -> String? = { name in
-            LoomDocs.text(name, prelude: profile.prelude, components: name == "reference" ? components : nil, host: vocabulary, libraries: activeLibraries)
-        }
-        let whole = topicText(topic) ?? (topic == "prelude" ? noPreludeText : nil)
-        let resolved = whole.map { LoomDocs.bounded(topic, $0) } ?? LoomDocs.lookup(topic, generatedTopic: topicText)
-        guard let text = resolved else {
+        guard let text = LoomDocs.answer(topic, profile: profile, root: repositoryRoot, prelude: profile.prelude, components: components,
+                                         host: vocabulary, libraries: activeLibraries) else {
             throw LoomToolError("nothing named \(topic) in the docs; \"search \(topic)\" finds lines that mention it. Topics: \(topics.joined(separator: ", ")); also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"")
         }
         return CommandOutcome(message: text, payload: ["topic": topic, "text": text])

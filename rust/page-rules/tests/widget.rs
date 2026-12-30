@@ -1,8 +1,12 @@
+mod common;
+
 use std::rc::Rc;
 
+use common::*;
+
 use loom_compiler::{
-    Action, ActionOp, Document, Expr, Instr, Node, NodeKind, Options, Prop, PropKey, PropValue, Record, Source,
-    StateSlot, Trust, Value, libraries::Libraries,
+    Action, ActionOp, Document, Expr, Instr, Node, NodeKind, Options, Prop, PropKey, PropValue, Source, StateSlot,
+    Trust, Value, libraries::Libraries,
 };
 use loom_page_rules::{Place, check};
 
@@ -10,46 +14,6 @@ const BUDGET: &str =
     "Widget exceeds 1024 views, 4096 expressions, 512 actions, 128 slots, 12 sources or 512 KiB compiled";
 const UNSUPPORTED: &str = "Widget uses an unsupported view, effect or asset. Use procedural game art and SF Symbols.";
 const EFFECTS: &str = "Use at most four procedural emitters and one tilemap, outside loops";
-
-fn empty() -> Document {
-    let libraries = Libraries::standard();
-    let options = Options {
-        trust: Trust::Untrusted,
-        libraries: &libraries,
-        prelude: None,
-        resolver: None,
-        source_id: None,
-        lints: false,
-        pixels: false,
-    };
-    loom_compiler::compile("VStack {}", &options).unwrap().document
-}
-
-fn page(nodes: Vec<Node>) -> Document {
-    let mut document = empty();
-    let held: Vec<i32> = nodes.iter().flat_map(|node| node.children.clone()).collect();
-    let top = (1..=nodes.len() as i32).filter(|index| !held.contains(index)).collect();
-    document.nodes = vec![Node::new(NodeKind::Vstack, vec![], top)];
-    document.nodes.extend(nodes);
-    document.root = 0;
-    document
-}
-
-fn node(kind: NodeKind) -> Node {
-    Node::new(kind, vec![], vec![])
-}
-
-fn with(kind: NodeKind, key: PropKey, value: Value) -> Node {
-    Node::new(kind, vec![Prop::new(key, PropValue::Constant(value))], vec![])
-}
-
-fn record(fields: &[(&str, Value)]) -> Value {
-    Value::Record(Record::from_pairs(fields.iter().map(|(key, value)| (Rc::from(*key), value.clone()))))
-}
-
-fn list(items: Vec<Value>) -> Value {
-    Value::List(Rc::new(items))
-}
 
 fn reason(document: &Document) -> Option<String> {
     check("widget", &document.encoded().unwrap()).map(|refusal| refusal.reason)
@@ -73,7 +37,7 @@ fn calling(names: &[&str]) -> Document {
 fn unknown_sets_and_unreadable_bytes_are_refused() {
     let bytes = page(vec![]).encoded().unwrap();
     assert_eq!(check("widget", &bytes), None);
-    assert_eq!(check("plugin", &bytes).unwrap().reason, "unknown rule set plugin");
+    assert_eq!(check("nope", &bytes).unwrap().reason, "unknown rule set nope");
     for broken in [&[][..], &bytes[..bytes.len() - 1], b"LOOM\xff\xff"] {
         assert!(check("widget", broken).unwrap().reason.starts_with("the page cannot be read: "));
     }
@@ -290,15 +254,11 @@ fn model_assets() {
     allowed(&built("size"));
     refused(&built("asset"), UNSUPPORTED);
     let mut model = built("kind");
-    model.exprs = vec![Expr::new(vec![
-        Instr::Push(Value::string("model")),
-        Instr::MakeRecord([Rc::from("kind")].into()),
-    ])];
+    model.exprs =
+        vec![Expr::new(vec![Instr::Push(Value::string("model")), Instr::MakeRecord([Rc::from("kind")].into())])];
     refused(&model, UNSUPPORTED);
-    model.exprs = vec![Expr::new(vec![
-        Instr::Push(Value::string("box")),
-        Instr::MakeRecord([Rc::from("kind")].into()),
-    ])];
+    model.exprs =
+        vec![Expr::new(vec![Instr::Push(Value::string("box")), Instr::MakeRecord([Rc::from("kind")].into())])];
     allowed(&model);
 }
 

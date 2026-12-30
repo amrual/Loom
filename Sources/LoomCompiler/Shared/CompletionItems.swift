@@ -1,3 +1,4 @@
+import Foundation
 import LoomCore
 
 public struct LoomCompletionItem: Equatable {
@@ -20,11 +21,16 @@ public struct LoomCompletionItem: Equatable {
         }
     }
 
+    struct Edit: Equatable {
+        let range: NSRange, text: String
+    }
+
     public let label, insert: String
     public let detail: String, kind: Kind
     public let signature, summary: String
     public let access: LoomAccess?, permission: String?, doc: LoomDocEntry?
     public let retriggerCompletion: Bool
+    var edit: Edit?
 
     public init(label: String, insert: String, detail: String, kind: Kind, signature: String? = nil, summary: String? = nil, access: LoomAccess? = nil, permission: String? = nil, doc: LoomDocEntry? = nil, retriggerCompletion: Bool = false) {
         (self.label, self.insert, self.detail) = (label, insert, detail)

@@ -5,6 +5,7 @@ pub const SHIFT: u32 = 1 << 17;
 pub const CONTROL: u32 = 1 << 18;
 pub const OPTION: u32 = 1 << 19;
 pub const COMMAND: u32 = 1 << 20;
+pub const REPEAT: u32 = 1 << 21;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyChord {

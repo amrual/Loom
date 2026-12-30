@@ -59,6 +59,25 @@ pub struct Hints {
     pub fonts: Vec<String>,
     pub images: Vec<index::Search>,
     pub points: Vec<entries::Entry>,
+    pub shapes: Vec<Shape>,
+}
+
+pub struct Shape {
+    types: Vec<String>,
+    parts: Vec<String>,
+    text: String,
+}
+
+impl Hints {
+    pub fn shape(&self, returns: &str) -> Option<&str> {
+        let ty = returns.to_lowercase();
+        let fits = |s: &&Shape| s.types.contains(&ty) || s.parts.iter().any(|part| ty.contains(part));
+        self.shapes.iter().find(fits).map(|s| s.text.as_str())
+    }
+
+    pub fn rank(&self, library: &str) -> usize {
+        self.libraries.iter().position(|name| name == library).unwrap_or(100)
+    }
 }
 
 impl Default for Hints {
@@ -72,7 +91,31 @@ impl Default for Hints {
             fonts: vec![],
             images: vec![],
             points: vec![],
+            shapes: vec![],
         }
+    }
+}
+
+fn point(value: &Value) -> entries::Entry {
+    let some = |key| value.string(key).map(str::to_owned);
+    let text = |key| value.string(key).unwrap_or_default();
+    let parameters = value.field("parameters").as_list().unwrap_or_default();
+    entries::Entry {
+        qualified: some("qualifiedName"),
+        parameters: parameters.iter().map(entries::Parameter::from).collect(),
+        returns: some("returnType"),
+        shape: some("returnShape"),
+        access: match value.integer("access") {
+            Some(0) => Some(crate::Trust::Untrusted),
+            Some(1) => Some(crate::Trust::User),
+            Some(2) => Some(crate::Trust::App),
+            _ => None,
+        },
+        permission: some("permission"),
+        detail: some("detail").unwrap_or_else(|| text("summary").into()),
+        example: some("example"),
+        insert: some("insert"),
+        ..entries::Entry::new(text("name"), "string", text("category"), text("signature"), text("summary"))
     }
 }
 
@@ -103,18 +146,18 @@ impl From<&Value> for Hints {
             colors: words(value.field("colors")),
             fonts: words(value.field("fonts")),
             images: words(value.field("images")).iter().map(|s| index::Search::new(s)).collect(),
-            points: value.field("points").as_list().unwrap_or_default().iter().map(|v| {
-                entries::Entry {
-                    access: match v.integer("access") {
-                        Some(0) => Some(crate::Trust::Untrusted),
-                        Some(1) => Some(crate::Trust::User),
-                        Some(2) => Some(crate::Trust::App),
-                        _ => None,
-                    },
-                    ..entries::Entry::new(v.string("name").unwrap_or_default(), "string", "Extension Points",
-                        v.string("signature").unwrap_or_default(), v.string("summary").unwrap_or_default())
-                }
-            }).collect(),
+            points: value.field("points").as_list().unwrap_or_default().iter().map(point).collect(),
+            shapes: value
+                .field("shapes")
+                .as_list()
+                .unwrap_or_default()
+                .iter()
+                .map(|v| Shape {
+                    types: words(v.field("equals")),
+                    parts: words(v.field("contains")),
+                    text: v.string("shape").unwrap_or_default().into(),
+                })
+                .collect(),
         }
     }
 }

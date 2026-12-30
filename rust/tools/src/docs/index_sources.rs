@@ -226,9 +226,9 @@ pub fn catalog_entry(e: &Value) -> Section {
         prior: 1.,
     }
 }
-pub fn language_pages<'a>(
+pub fn language_pages<'a, 'b>(
     pages: impl Iterator<Item = (&'a str, &'a str)>,
-    names: impl Iterator<Item = &'a str>,
+    names: impl Iterator<Item = &'b str>,
 ) -> impl Iterator<Item = Section> {
     let covered: HashSet<_> = names.map(|name| name.trim_start_matches('.')).collect();
     pages.flat_map(move |(topic, text)| language_page(topic, text, |name| covered.contains(name)))

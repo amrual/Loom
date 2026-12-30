@@ -90,7 +90,7 @@ public class LoomEditingTools: LoomReadingTools {
             if let problem = Self.componentsProblem(source, host: editingHost) { throw LoomToolError(problem) }
             if args["dry_run"] as? Bool == true {
                 let diff = LoomTextMerge.unifiedDiff(from: editingHost.components(), to: source, name: "components.loom") ?? ""
-                return ["written": false, "components": LoomSyntax.components(source).map { $0.name }, "constants": LoomEditingTools.constants(in: source).map { $0.name }, "diff": diff]
+                return ["written": false, "components": LoomCompletion.componentNames(source), "constants": LoomEditingTools.constants(in: source).map { $0.name }, "diff": diff]
             }
             return applied(try editingHost.writeComponents(source, request: (args["request"] as? String) ?? ""))
         case "loom_revert_components":

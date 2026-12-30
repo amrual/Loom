@@ -221,7 +221,7 @@ public final class LoomMenuPresenter {
     }
 
     private func presentTopPanel(_ panel: TopPanel, at placed: LoomMenuPlaced, over level: Level) {
-        level.window.addTopPanel(panel.view, frame: placed.panel.tokenRect, inset: panel.extra, below: level.surface); topPanelShown = true; fitHost()
+        level.window.addTopPanel(panel.view, frame: placed.panel.tokenRect, content: placed.strip.tokenRect, below: level.surface); topPanelShown = true; fitHost()
         panel.shown?(level.surface.panel.bounds.height)
         if let appear = panel.appear { appear(panel.view.point(fromScreen: CGPoint(x: placed.cursorX, y: placed.cursorY))) }
         else { level.window.showTopPanel(from: CGPoint(x: placed.panelX, y: placed.panelY)) }
@@ -267,7 +267,7 @@ public final class LoomMenuPresenter {
     #if LOOM_PORTABLE
     public func wear(_ style: Style) {
         self.style = style
-        for level in levels { level.surface.panel.wear(dark: style.dark, fill: style.fill, scale: level.window.backingScaleFactor) }
+        for level in levels { level.surface.panel.wear(dark: style.dark, fill: style.fill) }
     }
     #endif
 
@@ -324,7 +324,10 @@ public final class LoomMenuPresenter {
         var place = LoomMenuPlace(content, shown: shown, row: row, button: button, source: anchorRect, parent: parent?.frame,
                                   owner: screen == nil ? nil : owner?.menuFrame, screen: screen?.visibleFrame)
         (place.stays, place.inside, place.full, place.rtl) = (staysAtTrigger, betterInside, owner?.fillsScreen == true, LoomView.interfaceRightToLeft)
-        if let panel = topPanel { (place.panelWidth, place.panelHeight, place.extra, place.outer) = (panel.size.width, panel.size.height, panel.extra, panel.alignsToOuterFrame) }
+        if let panel = topPanel {
+            (place.panelWidth, place.panelHeight, place.extra, place.outer) = (panel.size.width, panel.size.height, panel.extra, panel.alignsToOuterFrame)
+            (place.stripWidth, place.stripHeight) = (panel.view.frame.width, panel.view.frame.height)
+        }
         opening(&place)
         return place.placed
     }

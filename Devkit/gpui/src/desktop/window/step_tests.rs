@@ -2930,6 +2930,127 @@ fn newly_decoded_media_is_visible_on_the_very_next_refresh() {
 }
 
 #[test]
+fn a_cold_loop_takes_its_first_picture_on_the_next_turn_and_ignores_retired_answers() {
+    use media::frame_pictures::*;
+    let _guard = exclusive();
+    let page = Page { document: LOOP, open: |doc, scale, flags| {
+        let id = open_emoji(&doc.replace("6b3a6c6f6f70", "7a3a6c6f6f70"), scale, flags);
+        loom_frames_never_key(id, true);
+        id
+    }, ..PAGE };
+    let mut stand = PageStand::new(page, 1.);
+    let before = stand.0.pixels();
+    let start = stand.0.painted();
+    let mut key = [0u8; 16];
+    let ask = loom_frames_take_ask(key.as_mut_slice().into());
+    assert_eq!(ask.kind, 1);
+    loom_frames_opened(key[..ask.key_length as usize].into(), 16, 16, 2, 10, false);
+    stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+    emoji_tick(&mut stand, 1);
+    let ask = loom_frames_take_ask(key.as_mut_slice().into());
+    assert_eq!((ask.kind, ask.count), (2, 2));
+    let mut pixels = vec![255u8; (ask.width * ask.height * 8) as usize];
+    pixels[0] = 0;
+    assert!(loom_frames_deliver(ask.request, ask.width * 4, pixels.as_slice().into()));
+    stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+    emoji_tick(&mut stand, 2);
+    assert_eq!(stand.0.painted().0, start.0);
+    let green = stand.0.pixels();
+    assert!(before != green);
+    stand.0.repaint();
+    assert!(stand.0.pixels() == green);
+    loom_frames_never_key(SPINS.get().unwrap().0, false);
+    drop(stand);
+    loom_host_drawing();
+    loom_frames_failed(ask.request);
+    loom_frames_open_failed(b"retired".as_slice().into());
+    assert!(!loom_frames_deliver(ask.request, ask.width * 4, pixels.as_slice().into()));
+    assert!(!PENDING.with_borrow(|p| p.redraw || p.updates || p.inline));
+}
+
+#[test]
+fn decoded_batches_reach_the_fling_without_reentering_the_page() {
+    use loom_render::{motion::Edges, presentation::{FlingCurve, Motion}};
+    use media::frame_pictures::{loom_frames_take_ask, loom_frames_deliver, loom_frames_opened, loom_frames_never_key};
+    let _guard = exclusive();
+    let edges = Edges { furthest: 300., length: 90., bounces_at_start: false, bounces_at_end: false };
+    let motion = Motion::fling(10., 0., 105., edges, 1., FlingCurve::Exponential).unwrap();
+    let answer = || {
+        let mut key = [0u8; 16];
+        let ask = loop {
+            let ask = loom_frames_take_ask(key.as_mut_slice().into());
+            if ask.kind != 3 { break ask; }
+        };
+        match ask.kind {
+            1 => loom_frames_opened(key[..ask.key_length as usize].into(), 16, 16, 60, 30, false),
+            2 => {
+                let mut pixels = Vec::new();
+                for at in 0..ask.count {
+                    let colour = [(ask.first + at * ask.step) as u8 * 4, 255, 0, 255];
+                    pixels.extend(colour.repeat(ask.width as usize * ask.height as usize));
+                }
+                assert!(loom_frames_deliver(ask.request, ask.width * 4, pixels.as_slice().into()));
+            }
+            _ => (),
+        }
+        ask.kind == 2
+    };
+    let time = |tick: u32| 10.003 + f64::from(tick) / 90.;
+    let prepare = |key, is_dark| {
+        let page = Page { document: key, open: |key, scale, flags| {
+            let id = open_emoji(&LOOP.replace("6b3a6c6f6f70", &format!("{key}3a6c6f6f70")), scale, flags);
+            loom_frames_never_key(id, true);
+            id
+        }, is_dark, at: [0., 20., 1., 1.], ..PAGE };
+        let mut stand = PageStand::new(page, 1.);
+        assert!(!answer());
+        stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+        display_tick(&mut stand, 10.001);
+        assert!(answer());
+        stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+        display_tick(&mut stand, 10.002);
+        stand
+    };
+    for (actual, reference) in [("61", "62"), ("63", "64")] {
+        let mut stand = prepare(actual, actual == "63");
+        let last = SHOWN.with_borrow(|s| s.as_ref().unwrap().scene.len() as usize);
+        assert!(release_scroll(ScrollBand {
+            generation: 7, items: 2..last, viewport: rect(0., 0., 120., 90.), prepared: 0. ..=300., origin: 0., motion,
+        }));
+        stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+        let start = stand.0.painted();
+        let builds = ADVANCED.get();
+        let mut frames = Vec::new();
+        let mut deliveries = 0;
+        for tick in 1..=100 {
+            if answer() {
+                deliveries += 1;
+                stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+            }
+            display_tick(&mut stand, time(tick));
+            frames.push(stand.0.pixels());
+        }
+        let end = stand.0.painted();
+        assert_eq!(end, (start.0, start.1 + 100));
+        assert_eq!(ADVANCED.get(), builds);
+        assert_eq!(deliveries, 8);
+        assert_eq!(scroll_sample(7), Some(motion.sample(time(100))));
+        loom_frames_never_key(SPINS.get().unwrap().0, false);
+        drop(stand);
+        let mut whole = prepare(reference, actual == "63");
+        for (tick, actual) in (1..=100).zip(frames) {
+            answer();
+            TEST_TIME.set(Some(time(tick)));
+            whole.change(|p| p.at[1] = 20. - motion.sample(time(tick)).position as f32);
+            whole.0.repaint();
+            let differs = actual.iter().zip(whole.0.pixels()).filter(|(a, b)| **a != *b).count();
+            assert_eq!(differs, 0, "tick {tick}");
+        }
+        loom_frames_never_key(SPINS.get().unwrap().0, false);
+    }
+}
+
+#[test]
 fn three_copies_of_one_emoji_in_a_fling_turn_together_without_advancing_the_page() {
     use loom_render::{motion::Edges, presentation::{FlingCurve, Motion}};
     use media::frame_pictures::{answer_frames, loom_frames_never_key};
@@ -4113,6 +4234,66 @@ fn the_bars_of_a_playing_song_move_when_they_come_out_from_behind_a_card() {
             stand.0.pass(moment(step));
             stand.0.pixels() != shown
         }));
+    }
+}
+
+const TYPING: &str = "4c4f4f4d06000c00092332303830323066660723333463373539056375727665086475726174696f6e076f70616369747906726570656174057363616c650574696d6573066c696e656172092333346337353963300a746f704c656164696e670106030405060708000000000006110003110005010a00031c0b00033c00120006110005020a00030a0b00030a6900040000000000000440670004000000000000254048000800050904666666666666e63f060604000000000000f23f0418265305a392e83f04000000000000e83f04000000000000e83f0418265305a392e83f0486c954c1a8a4f13f020606030204b30c71ac8bdbe63f04666666666666e63f04666666666666e63f04b30c71ac8bdbe63f04e8d9acfa5c6def3f06060300047e8cb96b09f9d83f047ffb3a70ce88da3f04c139234a7b83e33f045f984c158c4ae43f0302001200061100050a0a00030a0b00030a6900040000000000002140670004000000000000254048000800050904666666666666e63f060804000000000000ee3f04b30c71ac8bdbf13f04d3bce3141dc9f13f04be9f1a2fdd24e83f04000000000000e83f04000000000000e83f049be61da7e848e83f040c93a9825149ed3f02060804333333333333eb3f044b598638d6c5ef3f047fd93d7958a8ef3f0432e6ae25e483e63f04666666666666e63f04666666666666e63f041b0de02d90a0e63f041b0de02d90a0ea3f06080300047e8cb96b09f9c83f047f6abc749318cc3f04c139234a7b83e33f045f984c158c4ae43f04e09c11a5bdc1e93f0461545227a089ea3f030200120006110005020a00030a0b00030a6900040000000000002d40670004000000000000254048000800050904666666666666e63f060604000000000000e83f04f46c567daeb6f13f0421b0726891edf13f04598638d6c56de83f04000000000000e83f04000000000000e83f02060604666666666666e63f04b459f5b9da8aef3f043480b74082e2ef3f04e78c28ed0dbee63f04666666666666e63f04666666666666e63f06060300047e8cb96b09f9d83f047ffb3a70ce88da3f04e09c11a5bdc1e93f0461545227a089ea3f0302000200030200050b0a0003340b000328030102030200010200050b020004050000070000";
+const FAINT_TYPING: &str = "4c4f4f4d06000c00092332303830323066660723333463373539056375727665086475726174696f6e076f70616369747906726570656174057363616c650574696d6573066c696e656172092333346337353963300a746f704c656164696e670106030405060708000000000006110003110005010a00031c0b00033c00120006110005020a00030a0b00030a6900040000000000000440670004000000000000254048000800050904666666666666e63f060604000000000000f23f0418265305a392e83f04000000000000e83f04000000000000e83f0418265305a392e83f0486c954c1a8a4f13f020606030204b30c71ac8bdbe63f04666666666666e63f04666666666666e63f04b30c71ac8bdbe63f04e8d9acfa5c6def3f06060300047e8cb96b09f9d83f047ffb3a70ce88da3f04c139234a7b83e33f045f984c158c4ae43f0302001200061100050a0a00030a0b00030a6900040000000000002140670004000000000000254048000800050904666666666666e63f060804000000000000ee3f04b30c71ac8bdbf13f04d3bce3141dc9f13f04be9f1a2fdd24e83f04000000000000e83f04000000000000e83f049be61da7e848e83f040c93a9825149ed3f02060804333333333333eb3f044b598638d6c5ef3f047fd93d7958a8ef3f0432e6ae25e483e63f04666666666666e63f04666666666666e63f041b0de02d90a0e63f041b0de02d90a0ea3f06080300047e8cb96b09f9c83f047f6abc749318cc3f04c139234a7b83e33f045f984c158c4ae43f04e09c11a5bdc1e93f0461545227a089ea3f030200120006110005020a00030a0b00030a6900040000000000002d40670004000000000000254048000800050904666666666666e63f060604000000000000e83f04f46c567daeb6f13f0421b0726891edf13f04598638d6c56de83f04000000000000e83f04000000000000e83f02060604666666666666e63f04b459f5b9da8aef3f043480b74082e2ef3f04e78c28ed0dbee63f04666666666666e63f04666666666666e63f06060300047e8cb96b09f9d83f047ffb3a70ce88da3f04e09c11a5bdc1e93f0461545227a089ea3f0302000200040200050b0a0003340b000328160004000000000000e03f030102030200010200050b020004050000070000";
+
+#[test]
+fn typing_dots_move_without_advancing_the_page() {
+    let _guard = exclusive();
+    let times = [10.36, 10.44, 10.53, 10.58, 10.69, 10.81, 14.05, 17.43];
+    let looks = [1., 1.25, 1.5, 2.].into_iter().flat_map(|scale| [0., 2.].map(|radius| (TYPING, scale, radius)));
+    for (document, scale, radius) in looks.chain([(FAINT_TYPING, 1., 0.), (FAINT_TYPING, 2., 2.), (TYPING, 1.5, 40.)]) {
+        let page = Page { document, at: [3.25, 1.5, 1., 1.], radius, ..SONG };
+        let mut stand = PageStand::new(page, scale);
+        stand.0.pass(10.32);
+        let before = (STAGED.get(), ADVANCED.get());
+        let frames = times.map(|t| {
+            stand.0.pass(t);
+            stand.0.pixels()
+        });
+        let calls = (STAGED.get() - before.0, ADVANCED.get() - before.1);
+        drop(stand);
+        assert!(frames.windows(2).all(|pair| pair[0] != pair[1]), "the dots move at {scale}");
+        for (time, shown) in times.into_iter().zip(frames) {
+            assert!(page_without_turns(page, scale, time) == shown, "{scale} {radius} at {time}");
+        }
+        assert_eq!(calls == (0, 0), document == TYPING && radius < 40., "{calls:?} page frames and advances at {scale} {radius}");
+    }
+}
+
+#[test]
+fn typing_dots_keep_time_when_a_repaint_moves_the_page() {
+    let _guard = exclusive();
+    let page = Page { document: TYPING, ..SONG };
+    let mut stand = PageStand::new(page, 2.);
+    stand.0.pass(10.11);
+    let moments = [(10.19, 1.25), (10.32, 1.5), (10.44, 1.), (10.58, 1.3), (14.05, 0.7)];
+    let frames = moments.map(|(time, zoom)| {
+        let page = Page { at: [3.25, 1., zoom, 1.], ..page };
+        stand.change(|p| { p.is_late = true; p.at = page.at; });
+        TEST_TIME.set(Some(time));
+        stand.0.repaint();
+        (page, stand.0.pixels())
+    });
+    drop(stand);
+    for ((time, zoom), (page, shown)) in moments.into_iter().zip(frames) {
+        assert!(page_without_turns(page, 2., time) == shown, "zoom {zoom} at {time}");
+    }
+}
+
+#[test]
+fn typing_dots_rest_with_reduced_motion_and_in_a_window_behind_another() {
+    let _guard = exclusive();
+    let page = Page { document: TYPING, ..SONG };
+    for page in [Page { open: |d, s, flags| open_clock::<2>(d, s, flags | 4), ..page }, Page { is_behind: true, ..page }] {
+        let mut stand = PageStand::new(page, 1.);
+        let (shown, before) = (stand.0.pixels(), stand.0.painted());
+        (1..=30).for_each(|step| stand.0.pass(moment(step)));
+        assert!(stand.0.pixels() == shown);
+        assert_eq!(stand.0.painted(), before);
     }
 }
 

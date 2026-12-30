@@ -643,3 +643,44 @@ fn hiding_insets_scale_and_horizontal_lists_handle_held_track_paging() {
     assert_eq!(window.page.motion_schedule(), (false, f64::INFINITY));
     window.release(195., 180.);
 }
+
+#[test]
+fn a_wheel_tick_presents_a_due_scroll_bar_and_its_motion_together() {
+    let data = bytes(PLAIN);
+    let mut wheel = Window::open(&data, false);
+    let mut separate = Window::open(&data, false);
+    for window in [&mut wheel, &mut separate] {
+        window.surface.renders_frames = true;
+        window.wait(0.);
+        window.wheel(100., -80.);
+        window.wait(1.1);
+        assert!(window.bar().1 > 0.);
+    }
+    let revision = wheel.page.revision().unwrap();
+    wheel.surface.now += 0.02;
+    separate.wait(0.02);
+    for window in [&mut wheel, &mut separate] {
+        window.wheel(100., -15.);
+        assert_eq!(window.offset(), 95.);
+    }
+    assert_eq!(wheel.bars(), separate.bars());
+    assert_eq!(wheel.page.motion_schedule(), separate.page.motion_schedule());
+    assert_eq!(wheel.page.revision().unwrap(), revision + 1);
+}
+
+#[test]
+fn a_missed_wheel_target_still_draws_the_due_scroll_bar() {
+    let data = bytes(PLAIN);
+    let mut window = Window::open(&data, false);
+    window.surface.renders_frames = true;
+    window.wait(0.);
+    window.wheel(100., -80.);
+    window.wait(1.1);
+    let before = window.bar().1;
+    let revision = window.page.revision().unwrap();
+    window.surface.now += 0.05;
+    window.wheel(220., -15.);
+    assert_eq!(window.offset(), 80.);
+    assert!(window.bar().1 < before);
+    assert_eq!(window.page.revision().unwrap(), revision + 1);
+}

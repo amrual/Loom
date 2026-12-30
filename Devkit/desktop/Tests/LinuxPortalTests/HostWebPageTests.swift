@@ -63,115 +63,8 @@ final class HostWebPageTests: XCTestCase {
         }
     }
 
-    func testEndReleasesFocusAndHoldBeforeCleanupAndCrashedEvent() {
-        var steps: [String] = []
-        let page = HostWebPage(
-            [:],
-            pane: pane,
-            client: client,
-            releaseFocus: { steps.append("focus:\($0)") },
-            releaseHold: { steps.append("hold:\($0)") }
-        )
-        defer { page.close() }
-        pane.onWithdraw = { steps.append("withdraw") }
-        client.onCrashed = { steps.append("crashed") }
-
-        page.receive("field", ["field": ["x": 1, "y": 2, "height": 16, "size": 12]])
-        page.compose("a")
-        page.receive("fullscreen", ["value": true])
-        XCTAssertNotNil(page.field)
-        XCTAssertEqual(page.composed, "a")
-
-        page.end()
-
-        XCTAssertEqual(steps, ["focus:\(page.id)", "hold:\(page.id)", "withdraw", "crashed"])
-        XCTAssertNil(page.field)
-        XCTAssertEqual(page.composed, "")
-        XCTAssertEqual(client.crashCount, 1)
-    }
-
     private let pane = Pane()
     private let client = Client()
-    private let newClient = Client()
-    private var releasedFocus: [UInt32] = []
-    private var releasedHold: [UInt32] = []
-
-    private func trackingReleases(pane: Pane?, client: Client) -> HostWebPage {
-        HostWebPage(
-            [:],
-            pane: pane,
-            client: client,
-            releaseFocus: { [weak self] in self?.releasedFocus.append($0) },
-            releaseHold: { [weak self] in self?.releasedHold.append($0) }
-        )
-    }
-
-    func testCrashEventReleasesFocusAndHold() {
-        let page = trackingReleases(pane: pane, client: client)
-        defer { page.close() }
-
-        page.receive("crashed", ["event": "crashed", "page": Int(page.id)])
-
-        XCTAssertEqual(releasedFocus, [page.id])
-        XCTAssertEqual(releasedHold, [page.id])
-        XCTAssertEqual(client.crashCount, 1)
-    }
-
-    func testInputAfterEndIsIgnoredUntilAStartedEvent() throws {
-        try startCommandLogger()
-        let page = HostWebPage([:], pane: nil, client: Client())
-        let id = page.id
-
-        page.end()
-        page.key("a", text: "a", flags: 16)
-        page.receive("started", [:])
-        page.key("b", text: "b", flags: 16)
-        page.close()
-
-        let received = try waitForCommands(pageID: id, count: 3)
-        let keys = received.filter { $0["do"] as? String == "key" }
-        XCTAssertEqual(keys.compactMap { $0["key"] as? String }, ["b"])
-    }
-
-    func testACrashedPageIsSilentUntilItLoadsAgain() throws {
-        let page = try loggedPage(pane: nil, client: client)
-        page.receive("crashed", [:])
-        page.receive("finished", [:])
-        XCTAssertEqual(client.stages, [])
-
-        page.reload()
-        page.receive("decide", ["question": 3, "url": "https://example.com"])
-        try XCTUnwrap(client.decide)(true)
-        page.receive("started", [:])
-        page.receive("finished", [:])
-        XCTAssertEqual(client.stages, [.started, .finished])
-        XCTAssertEqual(client.crashCount, 1)
-        XCTAssertEqual(try waitForCommands(pageID: page.id, count: 3).compactMap { $0["do"] as? String }, ["open", "reload", "answer"])
-    }
-
-    func testAnAnswerFromBeforeARestartIsDropped() throws {
-        let page = try loggedPage(pane: nil, client: client)
-        page.receive("decide", ["question": 1, "url": "https://example.com"])
-        let old = try XCTUnwrap(client.decide)
-        Self.stopCommandLogger()
-        try startCommandLogger()
-        page.receive("started", [:])
-        old(true)
-        page.receive("decide", ["question": 2, "url": "https://example.com"])
-        try XCTUnwrap(client.decide)(true)
-        XCTAssertEqual(try waitForCommands(pageID: page.id, count: 1).compactMap { $0["question"] as? Int }, [2])
-    }
-
-    func testEndAfterCloseDoesNotReleaseZeroID() {
-        let page = trackingReleases(pane: pane, client: client)
-
-        page.close()
-        page.end()
-
-        XCTAssertEqual(releasedFocus, [])
-        XCTAssertEqual(releasedHold, [])
-        XCTAssertEqual(client.crashCount, 0)
-    }
 
     private static let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-host-webpage-\(UUID().uuidString)")
     private static let logURL = folder.appendingPathComponent("commands.jsonl")
@@ -203,13 +96,13 @@ final class HostWebPageTests: XCTestCase {
         helperStarted = false
         HostWebEngine.shared.send("quit")
         let deadline = Date(timeIntervalSinceNow: 5)
-        while HostWebEngine.shared.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
-        XCTAssertFalse(HostWebEngine.shared.isRunning)
+        while HostWebEngine.shared.send("still"), Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertFalse(HostWebEngine.shared.send("still"))
     }
 
     private func startCommandLogger() throws {
         if Self.helperStarted { return }
-        try XCTSkipIf(HostWebEngine.shared.isRunning, "HostWebEngine is already running with another helper")
+        try XCTSkipIf(HostWebEngine.shared.send("still"), "HostWebEngine is already running with another helper")
         if Self.savedWake == nil {
             Self.savedWake = HostMainQueue.wake
             HostMainQueue.wake = {}
@@ -237,7 +130,11 @@ final class HostWebPageTests: XCTestCase {
             if os.path.exists(log_path):
                 with open(log_path, 'ab') as out:
                     out.write(body + b'\\n')
-            if json.loads(body.decode('utf-8')).get('do') == 'quit':
+            command = json.loads(body.decode('utf-8'))
+            for event in command.get('said', []):
+                text = json.dumps(event).encode()
+                sock.sendall(struct.pack('<IB', len(text), 1) + text)
+            if command['do'] == 'quit':
                 break
         """
         try Data(script.utf8).write(to: Self.helperURL)
@@ -250,9 +147,9 @@ final class HostWebPageTests: XCTestCase {
         XCTAssertTrue(Self.helperStarted)
     }
 
-    private func loggedPage(pane: Pane?, client: Client, trackReleases: Bool = false) throws -> HostWebPage {
+    private func loggedPage(pane: Pane?, client: Client) throws -> HostWebPage {
         try startCommandLogger()
-        let page = trackReleases ? trackingReleases(pane: pane, client: client) : HostWebPage([:], pane: pane, client: client)
+        let page = HostWebPage([:], pane: pane, client: client)
         addTeardownBlock { page.close() }
         return page
     }
@@ -275,203 +172,51 @@ final class HostWebPageTests: XCTestCase {
         return try XCTUnwrap(received.count >= count ? received : nil, "Expected \(count) commands for page \(pageID), got \(received.count): \(received)", file: file, line: line)
     }
 
-    private func assertPointer(_ command: [String: Any], kind: Int, button: Int, held: Bool, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(command["do"] as? String, "pointer", file: file, line: line)
-        XCTAssertEqual(command["kind"] as? Int, kind, file: file, line: line)
-        XCTAssertEqual(command["button"] as? Int, button, file: file, line: line)
-        XCTAssertEqual(command["held"] as? Bool, held, file: file, line: line)
+    private func say(_ page: HostWebPage, _ event: String, _ values: [String: Any] = [:]) {
+        let probe = HostWebPage([:], pane: nil, client: Client())
+        defer { probe.close() }
+        page.send("say", ["said": [values.merging(["event": event, "page": Int(page.id)]) { $1 }, ["event": "cursor", "page": Int(probe.id), "shape": "text"]]])
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while probe.cursor == 0, Date() < deadline { Self.drainMainQueue() }
+        XCTAssertEqual(probe.cursor, 2, event)
     }
 
-    private func checkUnfocus(button: UInt32, expected: Int, from: CGPoint, to: CGPoint) throws {
-        let page = try loggedPage(pane: nil, client: Client())
-        page.mouse(1, at: from, button: button, clicks: 1, modifiers: 0)
-        page.unfocus()
-        page.mouse(0, at: to, button: 0, clicks: 0, modifiers: 0)
-        let received = try waitForCommands(pageID: page.id, count: 4)
-        assertPointer(received[1], kind: 1, button: expected, held: true)
-        XCTAssertEqual(received[2]["do"] as? String, "focus")
-        XCTAssertEqual(received[2]["value"] as? Bool, false)
-        assertPointer(received[3], kind: 0, button: 1, held: false)
+    private func answers(of page: UInt32, count: Int, after commands: Int) throws -> [[String: Any]] {
+        let answers = try waitForCommands(pageID: page, count: commands).filter { $0["do"] as? String == "answer" }
+        XCTAssertEqual(answers.count, count)
+        return answers
     }
 
-    func testUnfocusClearsHeldLeftButtonSoSubsequentMoveIsNotHeld() throws {
-        try checkUnfocus(button: 0, expected: 1, from: CGPoint(x: 10, y: 20), to: CGPoint(x: 30, y: 40))
-    }
-
-    func testUnfocusClearsHeldRightButtonAndResetsButtonOnMove() throws {
-        try checkUnfocus(button: 1, expected: 3, from: CGPoint(x: 12, y: 24), to: CGPoint(x: 32, y: 44))
-    }
-
-    func testMouseMoveStaysHeldUntilReleaseWithoutUnfocus() throws {
-        let page = try loggedPage(pane: nil, client: Client())
-        page.mouse(1, at: CGPoint(x: 5, y: 6), button: 0, clicks: 1, modifiers: 0)
-        page.mouse(0, at: CGPoint(x: 15, y: 16), button: 0, clicks: 0, modifiers: 0)
-        page.mouse(2, at: CGPoint(x: 15, y: 16), button: 0, clicks: 1, modifiers: 0)
-        page.mouse(0, at: CGPoint(x: 25, y: 26), button: 0, clicks: 0, modifiers: 0)
-        let received = try waitForCommands(pageID: page.id, count: 5)
-        assertPointer(received[1], kind: 1, button: 1, held: true)
-        assertPointer(received[2], kind: 0, button: 1, held: true)
-        assertPointer(received[3], kind: 2, button: 1, held: true)
-        assertPointer(received[4], kind: 0, button: 1, held: false)
-    }
-
-    func testEndClearsHeldButtonSoSubsequentMoveIsNotHeld() throws {
-        let page = try loggedPage(pane: nil, client: Client())
-        page.mouse(1, at: CGPoint(x: 10, y: 20), button: 1, clicks: 1, modifiers: 0)
-        page.end()
-        page.mouse(0, at: CGPoint(x: 30, y: 40), button: 0, clicks: 0, modifiers: 0)
-        let received = try waitForCommands(pageID: page.id, count: 3)
-        assertPointer(received[1], kind: 1, button: 3, held: true)
-        assertPointer(received[2], kind: 0, button: 1, held: false)
-    }
-
-    func testHideClearsHeldButtonSoSubsequentMoveIsNotHeld() throws {
-        try startCommandLogger()
-        pane.frame = CGRect(x: 0, y: 0, width: 100, height: 80)
-        let page = HostWebPage([:], pane: pane, client: Client())
-        defer { page.close() }
-        page.show(in: 1, area: pane.frame, clip: pane.frame)
-        page.mouse(1, at: CGPoint(x: 10, y: 20), button: 1, clicks: 1, modifiers: 0)
-        page.hide()
-        page.show(in: 1, area: pane.frame, clip: pane.frame)
-        page.mouse(0, at: CGPoint(x: 30, y: 40), button: 0, clicks: 0, modifiers: 0)
-        let received = try waitForCommands(pageID: page.id, count: 6)
-        assertPointer(received[2], kind: 1, button: 3, held: true)
-        XCTAssertEqual(received[3]["do"] as? String, "hide")
-        XCTAssertEqual(received[4]["do"] as? String, "size")
-        assertPointer(received[5], kind: 0, button: 1, held: false)
-    }
-
-    func testReplacingOpenOptionsIgnoresSynchronousAndDelayedStaleCallbacks() throws {
-        let page = try loggedPage(pane: pane, client: Client(), trackReleases: true)
-
-        page.receive("options", ["entries": [["title": "First"], ["title": "Second"]]])
-        page.receive("options", ["entries": [["title": "Third"]]])
-        XCTAssertEqual(pane.offeredCallbacks.count, 2)
-        XCTAssertEqual(releasedHold, [])
-
-        pane.offeredCallbacks[0](0)
-        pane.offeredCallbacks[0](nil)
-        XCTAssertEqual(releasedHold, [])
-
-        pane.offeredCallbacks[1](0)
-        pane.offeredCallbacks[1](nil)
-        XCTAssertEqual(releasedHold, [page.id])
-
-        let received = try waitForCommands(pageID: page.id, count: 2)
-        let choices = received.filter { $0["do"] as? String == "choose" }
-        XCTAssertEqual(choices.count, 1)
-        XCTAssertEqual(choices.first?["index"] as? Int, 0)
-    }
-
-    func testReplacingPastePromptDeniesOnceAndKeepsTheNewHold() throws {
-        let page = try loggedPage(pane: pane, client: Client(), trackReleases: true)
-
-        page.receive("paste", ["question": 7])
-        page.receive("options", ["entries": [["title": "Copy"]]])
-        XCTAssertEqual(pane.offeredCallbacks.count, 2)
-        XCTAssertEqual(releasedHold, [])
-
-        pane.offeredCallbacks[0](0)
-        XCTAssertEqual(releasedHold, [])
-
-        pane.offeredCallbacks[1](nil)
-        XCTAssertEqual(releasedHold, [page.id])
-
-        let received = try waitForCommands(pageID: page.id, count: 3)
-        let answers = received.filter { $0["do"] as? String == "answer" }
-        XCTAssertEqual(answers.count, 1)
-        XCTAssertEqual(answers.first?["question"] as? Int, 7)
-        XCTAssertEqual(answers.first?["value"] as? Bool, false)
-        let choices = received.filter { $0["do"] as? String == "choose" }
-        XCTAssertEqual(choices.count, 1)
-        XCTAssertNil(choices.first?["index"])
-    }
-
-    func testOutOfRangeOptionIndexCancelsWithoutCrashing() throws {
-        let page = try loggedPage(pane: pane, client: Client(), trackReleases: true)
-
-        page.receive("options", ["entries": [["title": "One"], ["title": "Two"]]])
-        XCTAssertEqual(pane.offeredCallbacks.count, 1)
-
-        pane.offeredCallbacks[0](5)
-        XCTAssertEqual(releasedHold, [page.id])
-
-        let received = try waitForCommands(pageID: page.id, count: 2)
-        let choices = received.filter { $0["do"] as? String == "choose" }
-        XCTAssertEqual(choices.count, 1)
-        XCTAssertNil(choices.first?["index"])
-    }
-
-    func testEndAndCloseSuppressOpenOptionCallback() {
-        for ending in [true, false] {
-            let owner = Pane()
-            var released: [UInt32] = []
-            let page = HostWebPage([:], pane: owner, client: Client(), releaseHold: { released.append($0) })
-            defer { page.close() }
-            page.receive("options", ["entries": [["title": "One"]]])
-            XCTAssertEqual(owner.offeredCallbacks.count, 1)
-            if ending {
-                page.end()
-            } else {
-                page.close()
-            }
-            owner.offeredCallbacks[0](0)
-            XCTAssertEqual(released, ending ? [page.id] : [])
+    func testCrashEndsTheFieldAndItsCallbackCanCloseThePage() throws {
+        let page = try loggedPage(pane: pane, client: client)
+        say(page, "field", ["field": ["x": 1, "y": 2, "height": 16, "size": 12]])
+        page.compose("a")
+        XCTAssertNotNil(page.field)
+        var withdrawn = 0
+        pane.onWithdraw = { withdrawn += 1 }
+        client.onCrashed = {
+            XCTAssertEqual(withdrawn, 1)
+            XCTAssertNil(page.field)
+            XCTAssertEqual(page.composed, "")
+            page.close()
         }
-    }
-
-    func testCrashCallbackCanCloseThePage() {
-        let page = HostWebPage([:], pane: pane, client: client)
-        defer { page.close() }
-        client.onCrashed = { page.close() }
-        page.end()
+        say(page, "crashed")
         XCTAssertEqual(client.crashCount, 1)
         XCTAssertEqual(page.id, 0)
         XCTAssertNil(pane.page)
     }
 
     func testFailedAnswerCanCloseThePage() throws {
-        let page = try loggedPage(pane: pane, client: Client())
-        page.call("pending", arguments: [:], isolated: false) { _ in page.close() }
-        XCTAssertNotEqual(page.id, 0)
-        page.end()
+        let page = try loggedPage(pane: pane, client: client)
+        var failures = 0
+        page.call("pending", arguments: [:], isolated: false) { _ in
+            failures += 1
+            page.close()
+        }
+        say(page, "crashed")
+        XCTAssertEqual(failures, 1)
         XCTAssertEqual(page.id, 0)
         XCTAssertNil(pane.page)
-    }
-
-    func testANewLoadCanEndAgain() {
-        let page = HostWebPage([:], pane: nil, client: client)
-        defer { page.close() }
-        page.receive("crashed", [:])
-        page.receive("started", [:])
-        page.receive("crashed", [:])
-        page.end()
-        XCTAssertEqual(client.crashCount, 2)
-    }
-
-    func testAnOptionCannotOutliveThePaneOwner() throws {
-        var reads = 0
-        let page = HostWebPage([:], pane: pane, client: Client(), pasteText: { reads += 1; return "example" })
-        defer { page.close() }
-        page.receive("paste", ["question": 1])
-        let choose = try XCTUnwrap(pane.activeCallback)
-        let replacement = HostWebPage([:], pane: pane, client: Client())
-        defer { replacement.close() }
-        choose(0)
-        XCTAssertEqual(reads, 0)
-        XCTAssertTrue(pane.page === replacement)
-    }
-
-    func testEndDoesNotReenterWhileFailingAPendingAnswer() throws {
-        let page = try loggedPage(pane: nil, client: client, trackReleases: true)
-
-        page.call("pending", arguments: [:], isolated: false) { _ in page.end() }
-        page.end()
-
-        XCTAssertEqual(client.crashCount, 1)
-        XCTAssertEqual(releasedFocus, [page.id])
-        XCTAssertEqual(releasedHold, [page.id])
     }
 
     func testCloseDoesNotRetainAReentrantPendingAnswer() throws {
@@ -489,145 +234,84 @@ final class HostWebPageTests: XCTestCase {
         XCTAssertNil(weakPage)
     }
 
-    func testEndReleasesPendingAnswersOnlyOnce() throws {
-        try startCommandLogger()
-        var failures = 0
-        let page = trackingReleases(pane: nil, client: client)
-        defer { page.close() }
-
-        page.call("pending", arguments: [:], isolated: false) { _ in failures += 1 }
-        page.end()
-        page.end()
-
-        XCTAssertEqual(failures, 1)
-        XCTAssertEqual(client.crashCount, 1)
-        XCTAssertEqual(releasedFocus, [page.id])
-        XCTAssertEqual(releasedHold, [page.id])
-    }
-
-    func testReentrantCloseDuringWithdrawDoesNotOfferNewMenu() {
-        let page = trackingReleases(pane: pane, client: Client())
-        page.receive("options", ["entries": [["title": "Old"]]])
+    func testReentrantCloseDuringWithdrawDoesNotOfferNewMenu() throws {
+        let page = try loggedPage(pane: pane, client: Client())
+        say(page, "options", ["entries": [["title": "Old"]]])
         pane.onWithdraw = { [weak pane] in
             pane?.onWithdraw = {}
             page.close()
         }
-        page.receive("options", ["entries": [["title": "New"]]])
+        page.send("say", ["said": [["event": "options", "page": Int(page.id), "entries": [["title": "New"]]]]])
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while page.id != 0, Date() < deadline { Self.drainMainQueue() }
+        XCTAssertEqual(page.id, 0)
         XCTAssertEqual(pane.offeredCallbacks.count, 1)
-        XCTAssertEqual(releasedHold, [])
     }
 
-    func testPasteOnlyAcceptsTheFirstOptionOnce() throws {
-        try startCommandLogger()
-        var reads = 0
-        let page = HostWebPage([:], pane: pane, client: Client(), pasteText: { reads += 1; return "example" })
-        let id = page.id
-        for (question, index) in [Int?(1), -1, nil, 0].enumerated() {
-            page.receive("paste", ["question": question])
-            let choose = try XCTUnwrap(pane.activeCallback)
-            choose(index)
-            choose(0)
-        }
-        page.close()
-        let answers = try waitForCommands(pageID: id, count: 6).filter { $0["do"] as? String == "answer" }
-        XCTAssertEqual(answers.compactMap { $0["question"] as? Int }, [0, 1, 2, 3])
-        XCTAssertEqual(answers.prefix(3).compactMap { $0["value"] as? Bool }, [false, false, false])
-        XCTAssertEqual(answers.last?["value"] as? String, "example")
-        XCTAssertEqual(reads, 1)
-    }
-
-    func testPasteDeniedOnceOnReplacementEndCloseAndWithdrawal() throws {
-        try startCommandLogger()
-        for action in ["end", "close", "withdraw", "reload"] {
-            let pane = Pane()
-            let page = HostWebPage([:], pane: pane, client: Client())
-            let id = page.id
-            page.receive("paste", ["question": 11])
-            page.receive("paste", ["question": 12])
-            switch action {
-            case "end": page.end()
-            case "close": page.close()
-            case "withdraw": page.receive("options", ["entries": []])
-            default: page.reload()
-            }
-            for choose in pane.offeredCallbacks { choose(0); choose(nil) }
-            page.close()
-            let received = try waitForCommands(pageID: id, count: action == "reload" ? 5 : 4)
-            let answers = received.filter { $0["do"] as? String == "answer" }
-            XCTAssertEqual(answers.compactMap { $0["question"] as? Int }, [11, 12], action)
-            XCTAssertEqual(answers.compactMap { $0["value"] as? Bool }, [false, false], action)
-        }
-    }
-
-    func testAnOldPageEndDoesNotWithdrawAReopenedPagePastePrompt() throws {
-        try startCommandLogger()
-        let engine = HostWebEngine.shared
-        let oldPage = HostWebPage([:], pane: pane, client: client, pasteText: { "old" })
-        defer { oldPage.close() }
-        oldPage.receive("paste", ["question": 11])
-        let oldGeneration = engine.currentGeneration
-        Self.stopCommandLogger()
-        XCTAssertEqual(client.crashCount, 0)
-
-        try startCommandLogger()
-        XCTAssertNotEqual(engine.currentGeneration, oldGeneration)
-        let newPage = HostWebPage([:], pane: pane, client: newClient, pasteText: { "new" })
-        defer { newPage.close() }
-        newPage.receive("paste", ["question": 12])
-        engine.handleEvent(2, 0, "", generation: oldGeneration)
-        Self.drainMainQueue()
-        XCTAssertEqual(client.crashCount, 1)
-        XCTAssertEqual(newClient.crashCount, 0)
-        XCTAssertTrue(engine.owns(newPage))
-
+    func testAnOptionCannotOutliveThePaneOwner() throws {
+        let page = try loggedPage(pane: pane, client: Client())
+        say(page, "paste", ["question": 1])
         let choose = try XCTUnwrap(pane.activeCallback)
+        let replacement = try loggedPage(pane: pane, client: Client())
         choose(0)
-        let received = try waitForCommands(pageID: newPage.id, count: 2)
-        let answers = received.filter { $0["do"] as? String == "answer" }
-        XCTAssertEqual(answers.compactMap { $0["question"] as? Int }, [12])
-        XCTAssertEqual(answers.first?["value"] as? String, "new")
+        XCTAssertEqual(try answers(of: page.id, count: 1, after: 3).first?["value"] as? Bool, false)
+        XCTAssertTrue(pane.page === replacement)
     }
 
     func testAnOldPageCloseDoesNotClearAReopenedPageOwner() throws {
-        let oldPage = HostWebPage([:], pane: pane, client: Client())
-        let newPage = HostWebPage([:], pane: pane, client: Client())
+        let oldPage = try loggedPage(pane: pane, client: Client())
+        let newPage = try loggedPage(pane: pane, client: Client())
 
         oldPage.close()
 
         XCTAssertTrue(pane.page === newPage)
-        newPage.receive("paste", ["question": 12])
+        say(newPage, "paste", ["question": 12])
         XCTAssertNotNil(pane.activeCallback)
-        newPage.close()
     }
 
     func testAnOldPageDoesNotNotifyItsClientAfterPaneHandoff() throws {
-        try startCommandLogger()
-        let oldPage = HostWebPage([:], pane: pane, client: client)
-        let newPage = HostWebPage([:], pane: pane, client: newClient)
-        defer { oldPage.close() }
-        oldPage.receive("finished", [:])
-        newPage.receive("finished", [:])
+        let newClient = Client()
+        let oldPage = try loggedPage(pane: pane, client: client)
+        let newPage = try loggedPage(pane: pane, client: newClient)
+        say(oldPage, "finished")
+        say(newPage, "finished")
         newPage.close()
-        oldPage.receive("finished", [:])
-        oldPage.receive("confirm", ["question": 13])
-        let answers = try waitForCommands(pageID: oldPage.id, count: 2).filter { $0["do"] as? String == "answer" }
-        XCTAssertEqual(answers.compactMap { $0["question"] as? Int }, [13])
-        XCTAssertEqual(answers.compactMap { $0["value"] as? Bool }, [false])
+        say(oldPage, "finished")
+        say(oldPage, "confirm", ["question": 13])
+        let answer = try answers(of: oldPage.id, count: 1, after: 5).first
+        XCTAssertEqual(answer?["question"] as? Int, 13)
+        XCTAssertEqual(answer?["value"] as? Bool, false)
         XCTAssertTrue(client.stages.isEmpty)
         XCTAssertEqual(newClient.stages, [.finished])
     }
 
-    func testProgressFromPreviousDocumentIsIgnoredUntilNavigationStarts() throws {
+    func testNavigationClearsFieldAndComposition() throws {
         let page = try loggedPage(pane: nil, client: client)
+        let url = try XCTUnwrap(URL(string: "https://example.com"))
+        say(page, "history", ["back": [1]])
+        let item = try XCTUnwrap(page.history.back.first)
+        let actions: [() -> Void] = [{ page.load(url, prefersCache: false) }, page.reload, { page.go(to: item) }]
+        for navigate in actions {
+            say(page, "field", ["field": ["x": 1, "y": 2, "height": 16, "size": 12]])
+            page.compose("before navigation")
+            XCTAssertNotNil(page.field)
+            navigate()
+            XCTAssertNil(page.field)
+            XCTAssertEqual(page.composed, "")
+        }
+    }
 
-        page.receive("started", [:])
-        page.receive("progress", ["value": 0.4])
-        page.reload()
-        page.receive("progress", ["value": 0.9])
-        XCTAssertEqual(client.progress, [0.4])
-
-        page.receive("started", [:])
-        page.receive("progress", ["value": 0.2])
-        XCTAssertEqual(client.progress, [0.4, 0.2])
+    func testOpenWithoutAHelperReturnsNilAndCleansPane() {
+        let savedPane = HostWebViews.makePane
+        defer { HostWebViews.makePane = savedPane }
+        HostWebViews.makePane = { [pane] in
+            Self.stopCommandLogger()
+            return pane
+        }
+        XCTAssertNoThrow(try startCommandLogger())
+        XCTAssertNil(HostWebViews(helper: Self.helperURL.path, folder: "").open(PlatformWebViewSetup(messageName: "app", store: .ephemeral), client: client))
+        XCTAssertNil(pane.page)
+        XCTAssertTrue(pane.removed)
+        XCTAssertEqual(client.crashCount, 0)
     }
 }

@@ -31,11 +31,47 @@ impl Hash for ByNumber<'_> {
     }
 }
 
+struct BySharedShape<'a>(&'a Value);
+
+impl PartialEq for BySharedShape<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        equal(self.0, other.0)
+    }
+}
+
+impl Eq for BySharedShape<'_> {}
+
+impl Hash for BySharedShape<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        if let Value::Record(record) = self.0 {
+            record.values().iter().for_each(|item| hash_canonical(item, state));
+        } else {
+            ByNumber(self.0).hash(state);
+        }
+    }
+}
+
+fn unique_by<'a, K: Eq + Hash>(items: &'a [Value], key: impl Fn(&'a Value) -> K) -> Value {
+    let mut seen = HashSet::new();
+    Value::list(items.iter().filter(|&item| seen.insert(key(item))).cloned().collect())
+}
+
 fn hash_canonical<H: Hasher>(value: &Value, state: &mut H) {
     match value {
         Value::String(text) => canonical(text).hash(state),
-        Value::List(items) => items.iter().for_each(|item| hash_canonical(item, state)),
-        Value::Record(record) => record.values().iter().for_each(|item| hash_canonical(item, state)),
+        Value::List(items) => {
+            std::mem::discriminant(value).hash(state);
+            items.len().hash(state);
+            items.iter().for_each(|item| hash_canonical(item, state));
+        }
+        Value::Record(record) => {
+            std::mem::discriminant(value).hash(state);
+            record.len().hash(state);
+            for (key, item) in record.iter() {
+                canonical(key).hash(state);
+                hash_canonical(item, state);
+            }
+        }
         value => value.hash(state),
     }
 }
@@ -110,8 +146,12 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
             if crate::vm::consumed(first) > limits::VALUE_NODES {
                 return Value::Null;
             }
-            let mut seen = HashSet::new();
-            Value::list(items.iter().filter(|&item| seen.insert(ByNumber(item))).cloned().collect())
+            let same_shape = if let Some(Value::Record(first)) = items.first() {
+                items.iter().all(|item| matches!(item, Value::Record(record) if std::rc::Rc::ptr_eq(first.shape(), record.shape())))
+            } else {
+                false
+            };
+            if same_shape { unique_by(items, BySharedShape) } else { unique_by(items, ByNumber) }
         }
         Zip => {
             let (Some(left), Some(right)) = (first.as_list(), second.as_list()) else { return Value::Null };
@@ -590,6 +630,47 @@ mod tests {
         );
         assert_eq!(run(Builtin::Clamp, &[Value::Int(9), Value::Int(0), Value::Int(5)]), Value::Int(5));
         assert_eq!(run(Builtin::Format, &[s("{0} and %@"), s("a"), s("b")]), s("a and a"));
+    }
+
+    fn unique_hash(value: &Value) -> u64 {
+        let mut state = std::collections::hash_map::DefaultHasher::new();
+        ByNumber(value).hash(&mut state);
+        state.finish()
+    }
+
+    #[test]
+    fn unique_hash_includes_record_keys_and_structure() {
+        let records = (0..1000)
+            .map(|index| Value::Record(Record::from_pairs([(format!("key{index}").into(), Value::Int(0))])))
+            .collect::<Vec<_>>();
+        let hashes = records.iter().map(unique_hash).collect::<HashSet<_>>();
+        assert_eq!(hashes.len(), records.len());
+        let nested = Value::list(vec![Value::list(vec![Value::Int(1)]), Value::list(vec![Value::Int(2)])]);
+        let flat = Value::list(vec![Value::Int(1), Value::Int(2)]);
+        assert_ne!(unique_hash(&nested), unique_hash(&flat));
+        assert_eq!(run(Builtin::Unique, &[Value::list(records.clone())]), Value::list(records));
+    }
+
+    #[test]
+    fn unique_preserves_shared_shape_order_and_nested_keys() {
+        let wrap = |key: &str| Value::Record(Record::from_pairs([("outer".into(), Value::Record(Record::from_pairs([(key.into(), Value::Int(1))])))]));
+        let a = wrap("a");
+        let b = wrap("b");
+        assert_eq!(
+            run(Builtin::Unique, &[Value::list(vec![a.clone(), b.clone(), a.clone()])]),
+            Value::list(vec![a, b])
+        );
+    }
+
+    #[test]
+    fn unique_hash_preserves_canonical_record_equality() {
+        let a = Value::Record(Record::from_pairs([("é".into(), Value::list(vec![s("é")]))]));
+        let b = Value::Record(Record::from_pairs([("e\u{301}".into(), Value::list(vec![s("e\u{301}")]))]));
+        assert!(equal(&a, &b));
+        assert_eq!(unique_hash(&a), unique_hash(&b));
+        assert_eq!(run(Builtin::Unique, &[Value::list(vec![a.clone(), b])]), Value::list(vec![a]));
+        assert_eq!(unique_hash(&Value::Int(1)), unique_hash(&Value::Double(1.0)));
+        assert_eq!(unique_hash(&Value::Double(-0.0)), unique_hash(&Value::Double(0.0)));
     }
 
     #[test]

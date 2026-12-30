@@ -828,8 +828,8 @@ final class RustPageChangeTests: XCTestCase {
             let (view, _) = try makeHostedView(Self.fixture("token-field"), state: [:], size: CGSize(width: 260, height: 160))
             var seen: [Value?] = [], shown = [try picture(view)]
             func note() throws { view.updateNow(); flush(view); RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6)); view.updateNow(); flush(view); seen += ["q", "removed", "count"].map { view.value(of: $0) }; shown.append(try picture(view)) }
-            let tokens = try XCTUnwrap(view.natives.values.compactMap { ($0 as? LoomTokenFieldControl)?.field }.first), host = try XCTUnwrap(tokens.input.superview), bob = try XCTUnwrap(tokens.rect(forToken: 2))
-            let cross = view.convert(CGPoint(x: tokens.frame.minX + bob.maxX - 12, y: tokens.frame.minY + bob.midY), from: host)
+            let tokens = try XCTUnwrap(view.natives.values.compactMap { $0 as? LoomTokenFieldControl }.first), bob = try XCTUnwrap(view.tokenRect(try XCTUnwrap(view.element(id: "tokens")), token: 2))
+            let cross = CGPoint(x: bob.maxX - 12, y: bob.midY)
             try mouse(view, .leftMouseDown, cross.x, cross.y); try mouse(view, .leftMouseUp, cross.x, cross.y); try note()
             tokens.input.insertText("ab", replacementRange: tokens.input.selectedRange()); try note()
             view.publish("more", .bool(true)); try note()
@@ -849,8 +849,8 @@ final class RustPageChangeTests: XCTestCase {
             let view = LoomView(document: try LoomCompiler.compile(TokenFieldTests.source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 400, height: 200), trust: .app), window = makeWindow(frame: view.frame)
             window.contentView = view; defer { window.close() }
             view.updateNow()
-            let fields = view.natives.values.compactMap { ($0 as? LoomTokenFieldControl)?.field }, field = try XCTUnwrap(fields.first)
-            XCTAssertEqual(fields.count, 1); XCTAssertTrue(view.tokenField(at: CGPoint(x: field.frame.minX + 20, y: field.frame.minY + 20)) === field); XCTAssertTrue(field.layer.superlayer is FieldLayer || !rust); XCTAssertNotNil(field.layer.superlayer)
+            let fields = view.natives.values.compactMap { $0 as? LoomTokenFieldControl }, field = try XCTUnwrap(fields.first), chip = try XCTUnwrap(view.tokenRect(try XCTUnwrap(view.element(id: "t")), token: 1))
+            XCTAssertEqual(fields.count, 1); XCTAssertTrue(view.tokenField(at: CGPoint(x: chip.midX, y: chip.midY)) === field); XCTAssertTrue(field.input.superview === view)
         }
     }
 
@@ -2580,11 +2580,8 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     private func fieldLayers(_ view: LoomView) throws -> [(name: String, layer: CALayer)] {
-        try ["search", "tokens"].map { id in
-            let element = try XCTUnwrap(view.element(id: id)), control = view.nativeControl(for: element)
-            let layer = (control as? LoomSearchFieldControl)?.search.layer ?? (control as? LoomTokenFieldControl)?.field.layer
-            return (id, try XCTUnwrap(layer))
-        }
+        let search = view.nativeControl(for: try XCTUnwrap(view.element(id: "search"))) as? LoomSearchFieldControl
+        return [("search", try XCTUnwrap(search?.search.layer))]
     }
 
     private func assertFieldsAreSeen(_ view: LoomView, live: Bool = true, _ step: String, line: UInt = #line) throws {

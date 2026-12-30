@@ -393,14 +393,5 @@ final class LanguageFeaturesTests: XCTestCase {
         let chart = try XCTUnwrap(views["Chart"])
         XCTAssertTrue(chart.hasPrefix("An interactive chart drawn by Loom"), chart)
         XCTAssertTrue(chart.contains("`onZoom` and `onZoomOut`."), chart)
-
-        let cols = LoomDocCatalog.splitTableRow("| `Row` | `a | b` | ``c | `d` | e`` and x\\|y trailing |")
-        XCTAssertEqual(cols, ["", "`Row`", "`a | b`", "``c | `d` | e`` and x|y trailing", ""])
-
-        let unclosed = LoomDocCatalog.splitTableRow("| `Row` | lone ` tick | kept |")
-        XCTAssertEqual(unclosed, ["", "`Row`", "lone ` tick", "kept", ""])
-
-        let prelude = LoomDocCatalog.parsePreludeTable("| `ColorStrip(a:)` | transition `softGrow|softShrink` and trailing text |")
-        XCTAssertEqual(prelude["ColorStrip"], "transition `softGrow|softShrink` and trailing text")
     }
 }

@@ -22,8 +22,6 @@ public enum EditorDesignPalette {
         }
     }
 
-    private static let day = loom_code_palette(false)
-    private static let night = loom_code_palette(true)
     private static let dayChrome = chrome(false)
     private static let nightChrome = chrome(true)
 
@@ -32,28 +30,27 @@ public enum EditorDesignPalette {
         return (try? JSONDecoder().decode([String: ColorValue].self, from: Data(bytes))) ?? [:]
     }
 
-    private static func color(_ value: LoomCodeColor) -> ColorValue { ColorValue(value.hex, alpha: value.alpha) }
+    private static func color(_ name: String, _ dark: Bool) -> ColorValue { chromeColors(dark: dark)[name] ?? ColorValue(0) }
 
-    public static func editorBackground(dark: Bool) -> ColorValue { color(dark ? night.editor_background : day.editor_background) }
-    public static func gutterBackground(dark: Bool) -> ColorValue { color(dark ? night.gutter_background : day.gutter_background) }
-    public static func canvasBackground(dark: Bool) -> ColorValue { color(dark ? night.canvas_background : day.canvas_background) }
-    public static func surface(dark: Bool) -> ColorValue { color(dark ? night.surface : day.surface) }
-    public static func separator(dark: Bool) -> ColorValue { color(dark ? night.separator : day.separator) }
-    public static func accent(dark: Bool) -> ColorValue { color(dark ? night.accent : day.accent) }
-    public static func text(dark: Bool) -> ColorValue { color(dark ? night.text : day.text) }
-    public static func secondary(dark: Bool) -> ColorValue { color(dark ? night.secondary : day.secondary) }
-    public static func muted(dark: Bool) -> ColorValue { color(dark ? night.muted : day.muted) }
-    public static func currentLine(dark: Bool) -> ColorValue { color(dark ? night.current_line : day.current_line) }
-    public static func bracketFill(dark: Bool) -> ColorValue { color(dark ? night.bracket_fill : day.bracket_fill) }
-    public static func bracketBorder(dark: Bool) -> ColorValue { color(dark ? night.bracket_border : day.bracket_border) }
-    public static func error(dark: Bool) -> ColorValue { color(dark ? night.error : day.error) }
-    public static func warning(dark: Bool) -> ColorValue { color(dark ? night.warning : day.warning) }
+    public static func editorBackground(dark: Bool) -> ColorValue { color("editorBg", dark) }
+    public static func gutterBackground(dark: Bool) -> ColorValue { color("gutter", dark) }
+    public static func canvasBackground(dark: Bool) -> ColorValue { color("groupedBackground", dark) }
+    public static func surface(dark: Bool) -> ColorValue { color("surface", dark) }
+    public static func separator(dark: Bool) -> ColorValue { color("separator", dark) }
+    public static func accent(dark: Bool) -> ColorValue { color("accent", dark) }
+    public static func text(dark: Bool) -> ColorValue { color("text", dark) }
+    public static func secondary(dark: Bool) -> ColorValue { color("secondary", dark) }
+    public static func muted(dark: Bool) -> ColorValue { color("muted", dark) }
+    public static func currentLine(dark: Bool) -> ColorValue { color("currentLine", dark) }
+    public static func bracketFill(dark: Bool) -> ColorValue { color("bracketFill", dark) }
+    public static func bracketBorder(dark: Bool) -> ColorValue { color("bracketBorder", dark) }
+    public static func error(dark: Bool) -> ColorValue { color("red", dark) }
+    public static func warning(dark: Bool) -> ColorValue { color("orange", dark) }
 
     public static func chromeColors(dark: Bool) -> [String: ColorValue] { dark ? nightChrome : dayChrome }
 
     public static func parseHex(_ string: String) -> ColorValue? {
-        let value = loom_code_hex(string, string.utf8.count)
-        return value.alpha < 0 ? nil : color(value)
+        ColorRef.hexRGBA(string).map { ColorValue($0 >> 8, alpha: Double($0 & 255) / 255) }
     }
 
     public static func formatHex(red: Double, green: Double, blue: Double, alpha: Double = 1) -> String {

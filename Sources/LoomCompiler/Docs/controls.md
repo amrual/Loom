@@ -181,7 +181,6 @@ A text input with removable tokens before the typed text, growing with its rows.
 
 With unique IDs, changing a title or reordering the list updates the existing buttons. VoiceOver lists the token buttons in order, followed by the text input. Each button tracks its token as the field wraps or scrolls. Only the visible part inside the field responds to a hit. A token stops receiving hits as soon as removal starts, even during its fade.
 
-During a width change, the control reuses title images that fit in full at the current backing scale. It rasterizes truncated titles for the new width.
 `chrome: false` leaves out the field's fill and corners; the tokens with their clear glyphs, the placeholder, the caret and the typed text stay. The field keeps its own height.
 A document that draws its own chips passes `tokens: []` and places the field after them (in a `Wrap`, `.frame(minWidth: 80).fillWidth()` takes the rest of the last row); Backspace at the start of a field that holds no tokens then runs `onRemove` with `id` nil, so the document removes or selects its last chip.
 

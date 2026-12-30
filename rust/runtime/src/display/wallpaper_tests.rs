@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "../../tests/fixtures/motion_reference.rs"]
+mod reference;
+
 const COLORS: [[f32; 3]; 4] = [[0.5, 0.6, 0.5], [1.0, 0.96, 0.77], [0.2, 0.43, 0.33], [0.98, 0.89, 0.49]];
 
 fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {
@@ -71,7 +74,7 @@ fn tiles_stand_on_the_edge_they_start_from() {
 #[test]
 fn pictures_are_the_same_as_in_swift() {
     let mut turns = Turns::default();
-    for line in include_str!("../../tests/fixtures/wallpaper.txt").lines() {
+    for line in reference::read(include_bytes!("../../tests/fixtures/wallpaper.zlib")).lines() {
         let words: Vec<_> = line.split(' ').collect();
         let number = |at: usize| words[at].parse::<f64>().unwrap();
         let colors = &COLORS[..number(0) as usize];

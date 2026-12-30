@@ -7,7 +7,7 @@ public enum LoomScrollPage: UInt8, Sendable {
 
 extension Element {
     private func viewport(_ value: CGFloat) -> LoomScrollViewport {
-        .init(value: value, limit: furthestScrollOffset, length: kind == .hscroll ? frame.width : frame.height,
+        .init(value: value, content: kind == .hscroll ? contentSize.width : contentSize.height, length: kind == .hscroll ? frame.width : frame.height,
               leading: contentInsetTop, trailing: contentInsetBottom, horizontal: kind == .hscroll)
     }
     public var scrollPosition: CGFloat {
@@ -17,19 +17,10 @@ extension Element {
 
     public var overscroll: CGFloat { loom_scroll_elastic(scrollPosition, furthestScrollOffset) }
 
-    public var furthestScrollOffset: CGFloat { kind == .hscroll ? LoomScrollNavigationPlan.maxOffset(contentHeight: contentSize.width, viewportHeight: frame.width) : maxScrollOffset }
-
-    public var scrolledFraction: Double {
-        loom_scroll_ratio(viewport(scrollPosition))
-    }
-
-    public var scrolledPercent: Double { loom_scroll_fraction(viewport(scrollPosition)) }
-
-    public var isScrollArea: Bool { loom_scroll_area(kind.isScroll, isPager, furthestScrollOffset) }
-
-    public var pagePercent: Double {
-        loom_scroll_page_percent(viewport(0))
-    }
+    package var scrollArea: LoomScrollArea { loom_scroll_area(viewport(scrollPosition), kind.isScroll, isPager) }
+    public var furthestScrollOffset: CGFloat { kind == .hscroll ? CGFloat(scrollArea.limit) : maxScrollOffset }
+    public var scrolledFraction: Double { scrollArea.fraction }
+    public var isScrollArea: Bool { kind.isScroll && scrollArea.accessible }
 
     public func scrollOffset(turning page: LoomScrollPage, from offset: CGFloat? = nil) -> CGFloat? {
         let target = loom_scroll_turn(viewport(offset ?? scrollPosition), page.rawValue)
@@ -47,10 +38,10 @@ extension Element {
     }
 
     public func moveScroll(by distance: CGFloat) -> Bool {
-        let current = scrollPosition
-        let offset: CGFloat = CGFloat(loom_scroll_move(viewport(current), distance))
-        guard !offset.isNaN else { return false }
-        settleScroll(at: offset)
+        let move = loom_scroll_move(viewport(scrollPosition), distance)
+        guard !move.offset.isNaN else { return false }
+        scrollPosition = move.offset
+        if move.bottom >= 0 { sticksToBottom = move.bottom != 0 }
         return true
     }
 }

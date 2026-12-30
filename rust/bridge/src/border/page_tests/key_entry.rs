@@ -19,8 +19,13 @@ pub(super) const FRAMES: i64 = 4096;
 
 impl Page {
     pub(super) fn open(source: &str, flags: i64) -> Self {
+        Self::measured(source, flags, measure, &[])
+    }
+    pub(super) fn measured(source: &str, flags: i64, measure: extern "C" fn(u64, u32, u64, usize), mode: &[Vec<u8>]) -> Self {
         let doc = crate::page::motion_tests::test_document(source);
-        let config = packed(&[Self::surface(flags), list(&[]), list(&[]), vec![7, 0, 0, 0, 0], vec![0]]);
+        let mut config = vec![Self::surface(flags), list(&[]), list(&[]), vec![7, 0, 0, 0, 0], vec![0]];
+        config.extend_from_slice(mode);
+        let config = packed(&config);
         let page = loom_page_open_hosted(doc.as_ptr(), doc.len(), 2, config.as_ptr(), config.len(), 1, Some(measure)).answer;
         assert_eq!(page.state, DONE);
         Self(page.id, flags)

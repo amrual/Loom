@@ -73,7 +73,9 @@ public extension LoomView {
         if next == runtime.document {
             refreshContext(context, documentWasExplicit: document != nil)
         } else {
+            let retired = scrollReplies.detach()
             replaceDocument(next, context: context, bindLazyRowResources: bindLazyRowResources)
+            for entry in retired { entry.finish(false) }
         }
     }
 

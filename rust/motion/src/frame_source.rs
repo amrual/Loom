@@ -759,6 +759,34 @@ impl<P> FrameStore<P> {
         (clip.retained && attached.next().is_none()).then_some(key)
     }
 
+    pub fn watching(&self, key: &str) -> Vec<(u64, u64)> {
+        self.elements.iter().filter_map(|(&id, item)| (item.frame.key == key).then_some(id)).collect()
+    }
+
+    pub fn awaiting(&self, request: u64) -> Vec<(u64, u64)> {
+        let Some((frame, _)) = self.pictures.iter().find(|(_, p)| p.asked.is_some_and(|ask| ask.request == request)) else {
+            return Vec::new();
+        };
+        self.elements.iter().filter_map(|(&id, item)| (item.frame == *frame).then_some(id)).collect()
+    }
+
+    pub fn start_loop(&mut self, owner: u64, element: u64, now: f64) -> Option<bool> {
+        let item = self.elements.get(&(owner, element))?;
+        let ClockId::Shared(name) = &item.clock else { return None };
+        if item.picture.is_some() || self.info(&item.frame.key).is_none() { return None; }
+        let (name, width, height) = (name.clone(), item.frame.width, item.frame.height);
+        Some(self.request_loop(owner, element, now, &name, width, height))
+    }
+
+    fn request_loop(&mut self, owner: u64, element: u64, now: f64, name: &str, width: u32, height: u32) -> bool {
+        let request = self.request;
+        let previous = (self.now, self.is_active, self.is_reduced);
+        (self.now, self.is_active, self.is_reduced) = (now, true, false);
+        self.show(owner, element, name, width, height);
+        (self.now, self.is_active, self.is_reduced) = previous;
+        self.request != request
+    }
+
     pub fn shares_loop(&self, owner: u64, element: u64) -> bool {
         let Some(item) = self.elements.get(&(owner, element)) else { return false };
         matches!(item.clock, ClockId::Shared(_))
@@ -782,10 +810,7 @@ impl<P> FrameStore<P> {
         let pictures = self.pictures.get(&item.frame)?;
         if pictures.frames.len() < pictures.total && !pictures.failed && item.index != Some(index) {
             let (name, width, height) = (name.clone(), item.frame.width, item.frame.height);
-            let previous = (self.now, self.is_active, self.is_reduced);
-            (self.now, self.is_active, self.is_reduced) = (now, true, false);
-            self.show(owner, element, &name, width, height);
-            (self.now, self.is_active, self.is_reduced) = previous;
+            self.request_loop(owner, element, now, &name, width, height);
         }
         let item = self.elements.get(&(owner, element))?;
         let picture = self.picture(&item.frame, index).or_else(|| self.pixels(owner, element))?;

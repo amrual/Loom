@@ -1262,5 +1262,46 @@ final class HostImageTests: LayerWindowTestCase {
         }).picture
         XCTAssertEqual(seen(picture, 0), ["green"])
     }
+
+    private final class Drawing: LoomImageSource {
+        let draw: () -> LoomPixelImage?
+        private(set) var drawn: [LoomPixelImage] = []
+        init(_ draw: @escaping () -> LoomPixelImage?) { self.draw = draw }
+        func handles(_ name: String) -> Bool { name == "caption" }
+        func contentIdentity(_ name: String) -> String { name }
+        func imageSize(_ name: String, scale: CGFloat) -> CGSize? { nil }
+        func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
+            let picture = draw()
+            picture.map { drawn.append($0) }
+            update(picture, false)
+            return nil
+        }
+    }
+
+    func testAPictureOfAPageAskedForFromAFrameKeepsItsHostedText() throws {
+        let label = LoomCoreTextBackend.Label("Hi", font: .systemFont(ofSize: 30), color: .black, alignment: .center)
+        let layout = try XCTUnwrap(LoomTextKitParagraph(label, width: 112, padding: 4).layout(size: CGSize(width: 112, height: 48)))
+        let registry = LoomHostText(limit: 1, keepsTextForRegistration: false)
+        let spans = LoomHostText.spans(id: "caption", generation: registry.register("caption", layout), text: "Hi")
+        let caption = try LoomCompiler.compile("state spans = nil\nZStack(alignment: .topLeading) { Text(spans: spans) }.frame(width: 112, height: 48)")
+        func letters() -> LoomPixelImage? {
+            LoomLayerHost(document: caption, initialState: ["spans": spans], size: CGSize(width: 112, height: 48), trust: .app, scale: 1, startsSources: false,
+                          hostTextRegistry: registry).view.snapshotImage(scale: 1)
+        }
+        try openWindow("Letters")
+        Desktop.drawsFrames = true
+        let alone = try XCTUnwrap(letters())
+        XCTAssertTrue(stride(from: 0, to: alone.pixels.count, by: 4).contains { alone.pixels[$0 + 3] == 255 && alone.pixels[$0] < 100 })
+        let source = Drawing(letters)
+        _ = try show(.light, source, in: window, source: "Image(\"caption\").frame(width: 112, height: 48)")
+        let shown = try capture()
+        XCTAssertEqual(source.drawn.first.map { Array($0.pixels) }, Array(alone.pixels))
+        XCTAssertGreaterThan(shown.rgb(2, 2).r, 200)
+        let faint = (0..<alone.height).flatMap { y in (0..<alone.width).map { (x: $0, y: y) } }.filter { point in
+            let at = point.y * alone.bytesPerRow + point.x * 4
+            return alone.pixels[at + 3] == 255 && alone.pixels[at] < 50 && shown.rgb(point.x * 2 + 1, point.y * 2 + 1).r >= 128
+        }
+        XCTAssertEqual(faint.count, 0)
+    }
 }
 #endif

@@ -155,45 +155,6 @@ pub fn route(
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct WindowCandidate {
-    pub is_self: bool,
-    pub visible: bool,
-    pub can_become_main: bool,
-}
-impl WindowCandidate {
-    pub fn eligible(self) -> bool {
-        !self.is_self && self.visible && self.can_become_main
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RestoreMain {
-    None,
-    Previous,
-    Key,
-}
-
-pub fn restore_main(
-    took_main: bool,
-    active: bool,
-    current_is_self: bool,
-    current_visible: bool,
-    previous: Option<WindowCandidate>,
-    key: Option<WindowCandidate>,
-) -> RestoreMain {
-    if !took_main || !active || !current_is_self && current_visible {
-        return RestoreMain::None;
-    }
-    if previous.is_some_and(WindowCandidate::eligible) {
-        RestoreMain::Previous
-    } else if key.is_some_and(WindowCandidate::eligible) {
-        RestoreMain::Key
-    } else {
-        RestoreMain::None
-    }
-}
-
 #[derive(Default)]
 pub struct KeepOpen {
     owner: Option<u64>,
@@ -247,74 +208,6 @@ mod tests {
     use super::*;
     use MenuEvent::*;
 
-    #[test]
-    fn window_dismissal_restoration_priority() {
-        let candidate = WindowCandidate {
-            is_self: false,
-            visible: true,
-            can_become_main: true,
-        };
-        let eligible = Some(candidate);
-        let own = Some(WindowCandidate {
-            is_self: true,
-            ..candidate
-        });
-        let hidden = Some(WindowCandidate {
-            visible: false,
-            ..candidate
-        });
-        let panel = Some(WindowCandidate {
-            can_become_main: false,
-            ..candidate
-        });
-        for (took, active, current, visible, previous, key, expected) in [
-            (
-                false,
-                true,
-                true,
-                true,
-                eligible,
-                eligible,
-                RestoreMain::None,
-            ),
-            (
-                true,
-                false,
-                true,
-                true,
-                eligible,
-                eligible,
-                RestoreMain::None,
-            ),
-            (
-                true,
-                true,
-                false,
-                true,
-                eligible,
-                eligible,
-                RestoreMain::None,
-            ),
-            (
-                true,
-                true,
-                true,
-                true,
-                eligible,
-                eligible,
-                RestoreMain::Previous,
-            ),
-            (true, true, false, false, hidden, eligible, RestoreMain::Key),
-            (true, true, true, true, own, eligible, RestoreMain::Key),
-            (true, true, true, true, panel, panel, RestoreMain::None),
-            (true, true, false, false, None, own, RestoreMain::None),
-        ] {
-            assert_eq!(
-                restore_main(took, active, current, visible, previous, key),
-                expected
-            );
-        }
-    }
     #[test]
     fn last_matching_owner_can_consume_once() {
         let mut token = KeepOpen::default();

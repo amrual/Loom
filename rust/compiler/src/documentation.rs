@@ -5,10 +5,28 @@ pub mod search;
 #[path = "../../tools/src/docs/vocabulary.rs"]
 pub mod vocabulary;
 
+pub mod catalog;
+mod descriptions;
+pub mod guide;
 pub mod lookup;
 pub mod reference;
-mod descriptions;
+pub mod topics;
 pub use descriptions::{Symbol, bullet_names, descriptions};
+
+use std::borrow::Cow;
+
+pub fn bounded<'a>(topic: &str, markdown: impl Into<Cow<'a, str>>, part: usize) -> Cow<'a, str> {
+    const LIMIT: usize = 12_000;
+    let markdown = markdown.into();
+    if markdown.len() <= LIMIT {
+        return markdown;
+    }
+    let (mut out, next) = search::contents(&markdown, topic, part, LIMIT);
+    if next > 0 {
+        out.push_str(&format!("`loom docs {topic} {next}`"));
+    }
+    out.into()
+}
 
 pub fn lines(text: &str) -> impl Iterator<Item = &str> {
     let mut lines = text.split('\n').peekable();

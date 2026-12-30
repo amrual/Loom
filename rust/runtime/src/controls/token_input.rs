@@ -24,6 +24,8 @@ const STEPS: u16 = 65;
 pub(crate) const ON_REMOVE: u16 = 167;
 pub(crate) const ON_CHANGE: u16 = 36;
 const BINDING: u16 = 37;
+const PLACEHOLDER: u16 = 33;
+const MARKERS: u16 = 66;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TokenKey {
@@ -39,6 +41,36 @@ struct Places {
     input: Frame,
     height: f64,
     mirrored: bool,
+    end: Point,
+    titles: Vec<String>,
+    failed: Vec<i64>,
+    hint: String,
+    hint_size: Size,
+    is_empty: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct TokenChipState<'a> {
+    pub id: i64,
+    pub part: u32,
+    pub title: &'a str,
+    pub frame: Frame,
+    pub chosen: bool,
+    pub failed: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct TokenState<'a> {
+    pub chips: Vec<TokenChipState<'a>>,
+    pub failed: &'a [i64],
+    pub size: Size,
+    pub content: f64,
+    pub offset: f64,
+    pub editor: Frame,
+    pub hint: &'a str,
+    pub hint_area: Frame,
+    pub is_empty: bool,
+    pub enabled: bool,
 }
 
 struct Held {
@@ -46,6 +78,7 @@ struct Held {
     token: TokenKey,
     clear: bool,
     keeps_focus: bool,
+    deferred: bool,
 }
 
 #[derive(Default)]
@@ -59,6 +92,7 @@ pub(crate) struct TokenInput {
     lists: HashMap<InstanceId, List>,
     typed: HashMap<InstanceId, String>,
     cleared: Vec<(InstanceId, u32)>,
+    ends: Option<InstanceId>,
     revision: Option<u64>,
     measured: Option<[u64; 5]>,
 }
@@ -218,28 +252,39 @@ impl PageLayout {
             }
             let Some(e) = self.element(instance) else { continue };
             let tree = &self.layout.tree;
-            let (frame, mirrored) = (tree.n(e).frame, tree.n(e).has(bit::RTL));
+            let (frame, mirrored) = (tree.n(e).frame, tree.n(e).has(bit::RTL) && !self.native_loops);
             let width = (frame.width - tree.style(e).padding.horizontal()).max(0.);
             let room = (width - 10. - tokens::CHROME).max(0.);
             let values = session.values();
             let mut occurrences = HashMap::new();
             let mut keys = Vec::new();
             let mut widths = Vec::new();
+            let mut titles = Vec::new();
             let mut is_measured = true;
             for token in tokens::read(values, steps(session, instance as u32)?)? {
                 let token = token?;
                 let title = tokens::title(&values.text(token.title)?);
-                let title = if title.is_empty() { "\u{200b}" } else { &title };
-                let Some(size) = host.line_size(title, 14., 400., Some(room)) else {
+                let shown = if title.is_empty() { "\u{200b}" } else { &title };
+                let Some(size) = host.line_size(shown, 14., 400., Some(room)) else {
                     is_measured = false;
                     break;
                 };
                 keys.push(next_key(token.id, &mut occurrences));
                 widths.push(size.width + tokens::CHROME);
+                titles.push(title);
             }
             if !is_measured {
                 continue;
             }
+            let props = node.properties.slice(session.properties()).unwrap_or_default();
+            let value = |key| property(props, key).map_or(Value::Null, |p| p.value);
+            let failed = tokens::failed_ids(values, value(MARKERS))?.collect();
+            let hint = match value(PLACEHOLDER) {
+                Value::String(id) => values.string(id)?.to_owned(),
+                _ => String::new(),
+            };
+            let hint_size = self.native_loops.then(|| host.line_size(&hint, 14., 400., None)).flatten().unwrap_or_default();
+            let is_empty = self.content(session, instance as u32)?.0.is_empty();
             let flow = tokens::flow(&widths, width, false);
             let chips = flow.origins.iter().zip(&widths).map(|(at, &w)| Frame {
                 x: if mirrored { width - at.x - w } else { at.x },
@@ -262,9 +307,18 @@ impl PageLayout {
                 input: tokens::input(flow.end, width, 0., mirrored),
                 height: flow.height,
                 mirrored,
+                end: flow.end,
+                titles,
+                failed,
+                hint,
+                hint_size,
+                is_empty,
             };
             let height = places.height + self.layout.tree.style(e).padding.vertical();
             self.layout.tree.own_scroll(e).content = Size { width: frame.width, height };
+            if self.tokens.ends.take_if(|field| *field == node.identity).is_some() {
+                self.layout.tree.own_scroll(e).offset.y = (height - frame.height).max(0.);
+            }
             self.tokens.places.insert(node.identity, places);
         }
         Ok(())
@@ -320,7 +374,8 @@ impl PageLayout {
             return Ok(false);
         }
         let heights: Vec<_> = grown.iter().map(|&(at, _)| self.tokens.places.get(&session.instances()[at as usize].identity).map(|p| p.height)).collect();
-        self.measure_tokens(session, host)?;
+        self.tokens.removed.clear();
+        self.place_tokens(session, host)?;
         self.tokens.cleared.retain(|(field, _)| self.tokens.lists.contains_key(field));
         let mut cleared = Vec::new();
         for ((instance, clears), before) in grown.into_iter().zip(heights) {
@@ -337,6 +392,10 @@ impl PageLayout {
             let props = node.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
             let slot = property(props, BINDING).and_then(|p| p.binding);
             cleared.extend(slot.map(|slot| Event::Set(slot, StateInput::Text(""))));
+            if slot.is_none() && self.native_loops {
+                self.keep_draft(session, instance, "")?;
+                self.tokens.measured = None;
+            }
             if property(props, ON_CHANGE).is_some_and(|p| p.action.is_some()) {
                 cleared.push(Event::ActivateWith { instance, property: ON_CHANGE, arguments: &[StateInput::Text("")] });
             }
@@ -347,6 +406,58 @@ impl PageLayout {
         }
         session.step(&cleared)?;
         Ok(true)
+    }
+
+    pub(crate) fn type_tokens(&mut self, session: &Session<'_>, instance: u32, text: &str) -> Result<()> {
+        let node = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
+        let arguments = [StateInput::Text(text)];
+        self.hear_typing(session, &[Event::ActivateWith { instance, property: ON_CHANGE, arguments: &arguments }]);
+        let props = node.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
+        if property(props, BINDING).is_none_or(|p| p.binding.is_none()) {
+            self.keep_draft(session, instance, text)?;
+        }
+        if let Some(e) = self.element(instance as usize) {
+            self.layout.tree.invalidate_from(e);
+        }
+        self.tokens.ends = Some(node.identity);
+        self.tokens.measured = None;
+        self.redraw();
+        Ok(())
+    }
+
+    pub fn token_state(&self, instance: u32) -> Option<TokenState<'_>> {
+        let e = self.element(instance as usize)?;
+        let field = self.identity(e);
+        let places = self.tokens.places.get(&field)?;
+        let tree = &self.layout.tree;
+        let (frame, padding) = (tree.n(e).frame, tree.style(e).padding);
+        let width = (frame.width - padding.horizontal()).max(0.);
+        let inside = |area: Frame| Frame { x: area.x + padding.leading, y: area.y + padding.top, ..area };
+        let disabled = self.paints[e as usize].is_disabled;
+        let chosen = self.chosen_token(instance).filter(|_| !disabled);
+        let chips = places.keys.iter().zip(&places.chips).zip(&places.titles).map(|((key, &chip), title)| TokenChipState {
+            id: key.id,
+            part: places.parts.get(key).copied().unwrap_or_default(),
+            title,
+            frame: inside(chip),
+            chosen: chosen == Some(*key),
+            failed: places.failed.contains(&key.id),
+        });
+        let (editor, hint) = tokens::editor(places.end, width);
+        let hint = inside(Frame { x: hint.x, y: hint.y, width: places.hint_size.width, height: places.hint_size.height });
+        let is_empty = self.active_field(instance).map_or(places.is_empty, |active| active.edit.text().is_empty());
+        Some(TokenState {
+            chips: chips.collect(),
+            failed: &places.failed,
+            size: Size { width: frame.width, height: frame.height },
+            content: places.height + padding.vertical(),
+            offset: self.token_scroll(e, places.height).0,
+            editor: inside(editor),
+            hint: &places.hint,
+            hint_area: hint,
+            is_empty,
+            enabled: !disabled,
+        })
     }
 
     pub fn cleared_tokens(&self) -> &[(InstanceId, u32)] {
@@ -374,8 +485,18 @@ impl PageLayout {
         self.tokens.held.is_some()
     }
 
+    pub(crate) fn hosts_token_text(&self) -> bool {
+        self.hosts_text && self.native_loops
+    }
+
     pub(crate) fn token_keeps_focus(&self) -> bool {
         self.tokens.held.as_ref().is_some_and(|held| held.clear || held.keeps_focus)
+    }
+
+    pub(crate) fn defer_held_token(&mut self) {
+        if let Some(held) = &mut self.tokens.held {
+            held.deferred = true;
+        }
     }
 
     pub(crate) fn leave_held_token(&mut self, next: Option<u32>) {
@@ -485,11 +606,17 @@ impl PageLayout {
         if !self.place_token(instance, token) {
             self.tokens.waiting = token.map(|token| (field, token));
         }
-        self.reveal_token(session, instance, index);
+        if !self.native_loops {
+            self.reveal_token(session, instance, index);
+        }
         self.redraw();
         changes.push(Change::ChooseToken { instance, token });
         Ok(())
     }
+}
+
+fn contains(area: Frame, point: Point) -> bool {
+    point.x >= area.x && point.x < area.x + area.width && point.y >= area.y && point.y < area.y + area.height
 }
 
 fn removes(page: &mut PageLayout, field: InstanceId, instance: u32, token: TokenKey, changes: &mut Vec<Change>) {
@@ -512,7 +639,7 @@ pub(crate) fn key(page: &mut PageLayout, session: &Session<'_>, scene: &Scene<'_
     let mut kept = all.clone();
     kept.retain(|token| !page.tokens.removed.contains(&(field, *token)));
     let chosen = active.token.and_then(|token| kept.iter().position(|key| *key == token));
-    let mirrored = page.element(instance as usize).is_some_and(|e| page.layout.tree.n(e).has(bit::RTL));
+    let mirrored = !page.native_loops && page.element(instance as usize).is_some_and(|e| page.layout.tree.n(e).has(bit::RTL));
     let text = active.edit.text();
     let name = if name == "return" { "enter" } else { name };
     let Some(step_key) = step_key(name, mirrored, chosen.is_some(), text.is_empty(), || is_right_to_left(text)) else {
@@ -521,6 +648,9 @@ pub(crate) fn key(page: &mut PageLayout, session: &Session<'_>, scene: &Scene<'_
     let removes_at_start = all.is_empty() && takes_removal(session, instance);
     let (action, handled) = tokens::step(step_key, true, active.edit.selection(), chosen, kept.len(), removes_at_start);
     if !handled {
+        if page.hosts_token_text() && matches!(action, Action::Select(None)) && chosen.is_some() {
+            page.drop_token(instance);
+        }
         return Ok(false);
     }
     match action {
@@ -565,7 +695,18 @@ pub(super) fn route(
             }
             if let Some((token, clear)) = page.token_at(session, hit.instance, hit.point)? {
                 let keeps_focus = host_keeps_focus || target.declines_focus && page.active_field(hit.instance).is_none();
-                page.tokens.held = Some(Held { field: target.identity, token, clear, keeps_focus });
+                page.tokens.held = Some(Held { field: target.identity, token, clear, keeps_focus, deferred: false });
+                changes.push(Change::Consumed);
+                return Ok(true);
+            }
+            if page.hosts_token_text() {
+                let is_hint = page.token_state(hit.instance).is_some_and(|state| {
+                    let area = Frame { y: state.hint_area.y - state.offset, ..state.hint_area };
+                    state.chips.is_empty() && state.is_empty && contains(area, hit.point)
+                });
+                if is_hint {
+                    page.choose_token(session, hit.instance, None, changes)?;
+                }
                 changes.push(Change::Consumed);
                 return Ok(true);
             }
@@ -580,6 +721,10 @@ pub(super) fn route(
             Ok(false)
         }
         Input::MovePress { .. } => Ok(page.tokens.held.is_some()),
+        Input::Traverse { .. } => {
+            page.leave_held_token(None);
+            Ok(false)
+        }
         Input::CancelPress => Ok(page.tokens.held.take().is_some()),
         Input::Release { point, cancelled, .. } => {
             let Some(held) = page.tokens.held.take() else { return Ok(false) };
@@ -590,6 +735,10 @@ pub(super) fn route(
             match page.token_at(session, instance, local)? {
                 Some((token, true)) if token == held.token && held.clear => {
                     removes(page, held.field, instance, token, changes);
+                }
+                Some((token, _)) if token == held.token && held.deferred => {
+                    page.tokens.waiting = Some((held.field, token));
+                    page.tokens.pressed = Some(held.field);
                 }
                 Some((token, _)) if token == held.token && !held.keeps_focus => {
                     page.choose_token(session, instance, Some(token), changes)?;

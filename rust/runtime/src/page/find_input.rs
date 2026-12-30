@@ -89,8 +89,10 @@ impl Page<'_> {
         } else if found == Found::EmptyCell {
             self.shake_empty_cell(instance, surface, host)?;
         } else if !self.is_time(instance) && !self.is_code(instance) && !self.is_entry(instance) {
-            let input = if found == Found::All { Typed::Select([0, usize::MAX]) } else { Typed::Unmark };
-            self.type_in(input, rules, rows, system, surface, host)?;
+            self.type_in(Typed::Unmark, rules, rows, system, surface, host)?;
+            if found == Found::All {
+                self.type_in(Typed::Select([0, usize::MAX]), rules, rows, system, surface, host)?;
+            }
         }
         Ok(Outcome { handled: true, stored, ..Outcome::default() })
     }

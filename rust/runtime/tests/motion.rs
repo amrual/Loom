@@ -1,4 +1,7 @@
 #![forbid(unsafe_code)]
+#[path = "fixtures/motion_reference.rs"]
+mod reference;
+
 use loom_runtime::binary::DecodeProfile;
 use loom_runtime::display::{Display, Effect, Grid, Scene, Shown, Stage, Step};
 use loom_runtime::document::decode;
@@ -10,6 +13,7 @@ use loom_runtime::layout::tree::{Kind, NIL};
 use loom_runtime::model::{Frame, SlotId, Trust};
 use loom_runtime::session::{Event, Input, Session};
 use std::collections::BTreeMap;
+use std::fmt::Write;
 
 const VIEWPORT: Size = Size { width: 300.0, height: 400.0 };
 
@@ -77,10 +81,18 @@ fn agree(ours: &Values, theirs: &Values) -> bool {
 }
 
 fn replay(text: &str) -> usize {
+    replay_recording(text, "")
+}
+
+fn replay_recording(text: &str, differences: &str) -> usize {
+    let mut observed = String::new();
+    let mut run = 0;
     let mut lines = text.lines().peekable();
     let data = bytes(lines.next().unwrap().strip_prefix("page ").unwrap());
     let mut seen = 0;
     while let Some(line) = lines.next() {
+        run += 1;
+        let mut index = 0;
         let words: Vec<_> = line.split(' ').collect();
         let trust = if words[2] == "true" { Trust::Untrusted } else { Trust::App };
         let mut session = match trust {
@@ -94,8 +106,11 @@ fn replay(text: &str) -> usize {
         let mut scene = Scene::default();
         page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
         while let Some(step) = lines.next_if(|line| line.starts_with("step ")) {
+            index += 1;
+            let mut fields = Vec::new();
             let mut words = step.splitn(3, ' ').skip(1);
-            let time: f64 = words.next().unwrap().parse().unwrap();
+            let clock = words.next().unwrap();
+            let time: f64 = clock.parse().unwrap();
             let calls = words.next().unwrap_or("").split(';').filter(|call| !call.is_empty());
             let calls: Vec<_> = calls.map(|call| call.split(' ').collect::<Vec<_>>()).collect();
             let inputs: Vec<_> = calls.iter().map(|call| [Input::Int(call[2].parse().unwrap())]).collect();
@@ -128,12 +143,29 @@ fn replay(text: &str) -> usize {
                 }
                 let (shown, runs) = page.shown(e, &stage);
                 let (ours, theirs) = (values(&shown), expected(&parts[2..]));
-                assert!(agree(&ours, &theirs), "{step}\n{}\n{ours:?}\n{theirs:?}", parts[0]);
-                assert_eq!(runs, parts[1] == "1", "{step}\n{}", parts[0]);
+                if !agree(&ours, &theirs) {
+                    assert!(!differences.is_empty(), "{step}\n{}\n{ours:?}\n{theirs:?}", parts[0]);
+                    let mut actual = ours.clone();
+                    let mut expected = theirs.clone();
+                    assert!(actual.remove(&'f').is_some() && expected.remove(&'f').is_some());
+                    if theirs.len() > 1 {
+                        assert_eq!(actual.len(), expected.len(), "{step}\n{}", parts[0]);
+                        assert!(agree(&actual, &expected), "{step}\n{}\n{ours:?}\n{theirs:?}", parts[0]);
+                    }
+                    fields.push(format!("{}.frame", parts[0]));
+                }
+                if runs != (parts[1] == "1") {
+                    assert!(!differences.is_empty(), "{step}\n{}", parts[0]);
+                    fields.push(format!("{}.running", parts[0]));
+                }
                 seen += 1;
+            }
+            if !fields.is_empty() {
+                writeln!(observed, "{run}:{index} {clock} {}", fields.join(" ")).unwrap();
             }
         }
     }
+    assert_eq!(observed, differences);
     seen
 }
 
@@ -156,12 +188,21 @@ fn visit(page: &PageLayout, session: &Session<'_>, e: u32, into: &mut BTreeMap<S
 }
 
 #[test]
+fn recorded_motion_keeps_the_same_differences_by_step_and_field() {
+    assert!(replay(&reference::read(include_bytes!("fixtures/motion-parts.zlib"))) > 700);
+    let updates = reference::read(include_bytes!("fixtures/motion-updates.zlib"));
+    assert!(replay_recording(&updates, include_str!("fixtures/motion-updates-differences.txt")) > 1200);
+    let timing = reference::read(include_bytes!("fixtures/view-timing.zlib"));
+    assert_eq!(replay_recording(&timing, include_str!("fixtures/view-timing-differences.txt")), 20 * 11);
+}
+
+#[test]
 fn moving_values_are_the_same_as_in_swift() {
-    assert_eq!(replay(include_str!("fixtures/motion.txt")), 4 * 14 * 9);
+    assert_eq!(replay(&reference::read(include_bytes!("fixtures/motion.zlib"))), 4 * 14 * 9);
     assert!(replay(include_str!("fixtures/motion-parts.txt")) > 700);
     assert!(replay(include_str!("fixtures/motion-updates.txt")) > 1200);
-    assert_eq!(replay(include_str!("fixtures/view-clock.txt")), 15 * 10);
-    assert_eq!(replay(include_str!("fixtures/view-timing.txt")), 20 * 11);
+    assert_eq!(replay(&reference::read(include_bytes!("fixtures/view-clock.zlib"))), 15 * 10);
+    assert_eq!(replay(&reference::read(include_bytes!("fixtures/view-timing.zlib"))), 20 * 11);
     if let Ok(path) = std::env::var("MOTION") {
         println!("{} values", replay(&std::fs::read_to_string(path).unwrap()));
     }
@@ -271,7 +312,7 @@ fn a_repeat_under_a_clock_is_not_left_to_the_host() {
 
 #[test]
 fn the_scene_shows_the_moving_values_and_rests_after_them() {
-    let text = include_str!("fixtures/motion.txt");
+    let text = reference::read(include_bytes!("fixtures/motion.zlib"));
     let data = bytes(text.lines().next().unwrap().strip_prefix("page ").unwrap());
     let document = decode(&data, DecodeProfile::Bundled).unwrap();
     let mut session = Session::open(document, Trust::App).unwrap();
@@ -311,7 +352,7 @@ fn the_scene_shows_the_moving_values_and_rests_after_them() {
 
 #[test]
 fn animated_updates_fade_a_plain_fill_without_a_local_effect() {
-    let text = include_str!("fixtures/motion-updates.txt");
+    let text = reference::read(include_bytes!("fixtures/motion-updates.zlib"));
     let data = bytes(text.lines().next().unwrap().strip_prefix("page ").unwrap());
     let document = decode(&data, DecodeProfile::Bundled).unwrap();
     let mut session = Session::open(document, Trust::App).unwrap();
@@ -395,7 +436,7 @@ fn an_image_outside_a_clip_keeps_its_blur_until_the_halo_leaves() {
 
 #[test]
 fn what_lies_outside_the_window_moves_too() {
-    let text = include_str!("fixtures/motion-parts.txt");
+    let text = reference::read(include_bytes!("fixtures/motion-parts.zlib"));
     let data = bytes(text.lines().next().unwrap().strip_prefix("page ").unwrap());
     let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
     let mut page = PageLayout::default();
@@ -897,7 +938,7 @@ fn key_frames_move_the_stroke_of_a_dashed_or_uneven_border() {
 
 #[test]
 fn a_view_at_rest_is_drawn_as_the_model_and_not_as_a_frame_of_its_keyframes() {
-    let data = bytes(include_str!("fixtures/view-clock.txt").lines().next().unwrap().strip_prefix("page ").unwrap());
+    let data = bytes(reference::read(include_bytes!("fixtures/view-clock.zlib")).lines().next().unwrap().strip_prefix("page ").unwrap());
     let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
     let mut page = PageLayout::default();
     page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
@@ -910,3 +951,42 @@ fn a_view_at_rest_is_drawn_as_the_model_and_not_as_a_frame_of_its_keyframes() {
         assert_eq!(scene.wake.is_none(), rests, "{time}");
     }
 }
+
+#[test]
+fn speed_zero_keeps_running_while_paused() {
+    let text = reference::read(include_bytes!("fixtures/view-timing.zlib"));
+    let data = bytes(text.lines().next().unwrap().strip_prefix("page ").unwrap());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+    let draw = |page: &mut PageLayout, scene: &mut Scene, session: &mut Session<'_>, time: f64, calls: &[(&str, i64)]| {
+        let inputs: Vec<_> = calls.iter().map(|&(_, value)| [Input::Int(value)]).collect();
+        let events: Vec<_> = calls.iter().zip(&inputs).map(|(&(name, _), input)| Event::Handler(name, input)).collect();
+        if !events.is_empty() {
+            session.step(&events).unwrap();
+        }
+        page.show(session, &mut Cells, VIEWPORT).unwrap();
+        page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), scene);
+    };
+    draw(&mut page, &mut scene, &mut session, 1.0, &[]);
+    draw(&mut page, &mut scene, &mut session, 1.5, &[("turn", 1), ("start", 1)]);
+    draw(&mut page, &mut scene, &mut session, 2.0, &[("run", 0)]);
+    let mut elements = BTreeMap::new();
+    visit(&page, &session, page.root(), &mut elements);
+    let frozen: Vec<_> = ["paced", "inside", "shifted", "late"]
+        .into_iter()
+        .map(|id| {
+            let (shown, runs) = page.shown(elements[id], &Stage::at(2.0));
+            assert!(runs, "{id}");
+            shown.turn.offset[0]
+        })
+        .collect();
+    for time in [2.5, 4.0] {
+        draw(&mut page, &mut scene, &mut session, time, &[]);
+        for (index, id) in ["paced", "inside", "shifted", "late"].into_iter().enumerate() {
+            let (shown, runs) = page.shown(elements[id], &Stage::at(time));
+            assert!(runs, "{id} at {time}");
+            assert!((shown.turn.offset[0] - frozen[index]).abs() < 1e-9, "{id} at {time}");
+        }
+    }
+}
+

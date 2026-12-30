@@ -3,73 +3,49 @@ import Foundation
 import LoomBridge
 import LoomCore
 
-enum Documentation {
-    static func request(_ command: String, _ values: [Value] = [], index: LoomBridgeObject? = nil) -> LoomRustReader {
-        let bytes = LoomRustPacket(.list([.string(command)] + values)).bytes
-        let output = try? withExtendedLifetime(index) { try loom_doc_query(index?.id ?? 0, bytes, bytes.count).bytes() }
-        return LoomRustReader(output ?? [])
-    }
+struct DocAnswer {
+    var text: String?, next = 0, line = ""
+    var words: [String] = [], terms: [LoomDocText.QueryTerm] = []
+    var hits: [(position: Int, score: Double, parts: [Double], matched: [String])] = []
+    var topics: [String] = [], sections: [LoomDocSection] = []
 
-    static func strings(_ command: String, _ text: String, limit: Int? = nil) -> [String] {
-        var result = request(command, [.string(text)] + (limit.map { [.int(max(0, $0))] } ?? []))
-        return result.items(minimum: 4) { $0.text() } ?? []
+    init(_ query: String?, in text: String? = nil, matching words: [String]? = nil, part: Int = 0, limit: Int? = nil, hits count: Int? = nil,
+         links: [String] = [], of documents: LoomBridgeObject? = nil) {
+        let question = LoomRustPacket(.list([query.map(Value.string) ?? .null, text.map(Value.string) ?? .null, words.map { .list($0.map(Value.string)) } ?? .null,
+                                             .int(part), limit.map(Value.int) ?? .null, count.map(Value.int) ?? .null, .list(links.map(Value.string))])).bytes
+        let bytes = try? withExtendedLifetime(documents) { try loom_doc_query(documents?.id ?? 0, question, question.count).bytes() }
+        var reader = LoomRustReader(bytes ?? [])
+        for (text, next) in reader.items({ input in input.text().flatMap { text in input.count().map { (text, $0) } } }) ?? [] {
+            (self.text, self.next) = (text, next)
+        }
+        line = reader.text() ?? ""
+        self.words = reader.items { $0.text() } ?? []
+        terms = reader.items { input in
+            guard let text = input.text(), let weight = input.double(), let phrase = input.byte() else { return nil }
+            return LoomDocText.QueryTerm(text: text, weight: weight, phrase: phrase != 0)
+        } ?? []
+        hits = reader.items { input in
+            guard let position = input.count(), let score = input.double(), let parts = input.items({ $0.double() }),
+                  let matched = input.items({ $0.text() }) else { return nil }
+            return (position, score, parts, matched)
+        } ?? []
+        topics = reader.items { $0.text() } ?? []
+        sections = reader.items { input in
+            guard let id = input.text(), let title = input.text(), let kind = input.text(), let names = input.text(),
+                  let keywords = input.text(), let text = input.text(), let prior = input.double() else { return nil }
+            return LoomDocSection(id: id, title: title, kind: kind, names: names, keywords: keywords, text: text, prior: prior)
+        } ?? []
     }
 }
 
 public enum LoomDocText {
-    public static func words(_ text: String) -> [String] { tokens(text).map(\.stem) }
-
-    public static func tokens(_ text: String) -> [(raw: String, stem: String)] {
-        var data = Documentation.request("tokens", [.string(text)])
-        var tokens: [(String, String)] = []
-        while let raw = data.text(), let stem = data.text() { tokens.append((raw, stem)) }
-        return tokens
-    }
-
-    public static func stem(_ word: String) -> String {
-        var result = Documentation.request("stem", [.string(word)])
-        return result.text() ?? word
-    }
-
     public struct QueryTerm: Equatable {
         public let text: String, weight: Double, phrase: Bool
     }
 
-    public static func queryTerms(_ query: String) -> [QueryTerm] {
-        var result = Documentation.request("terms", [.string(query)])
-        return result.items(minimum: 13) { input -> QueryTerm? in
-            guard let text = input.text(), let weight = input.double(), let phrase = input.byte() else { return nil }
-            return QueryTerm(text: text, weight: weight, phrase: phrase != 0)
-        } ?? []
-    }
-
-    public static func symbols(_ query: String) -> [String] { Documentation.strings("symbols", query) }
-
-    static func trimmed(_ text: String, newlines: Bool = false) -> String {
-        func isSpace(_ byte: UInt8) -> Bool { byte == 32 || byte == 9 || newlines && byte >= 10 && byte <= 13 }
-        let bytes = text.utf8
-        guard let first = bytes.firstIndex(where: { !isSpace($0) }), let last = bytes.lastIndex(where: { !isSpace($0) }) else { return "" }
-        guard bytes[first] < 0x80, bytes[last] < 0x80 else { return text.trimmingCharacters(in: newlines ? .whitespacesAndNewlines : .whitespaces) }
-        let end = bytes.index(after: last)
-        return first == bytes.startIndex && end == bytes.endIndex ? text : String(decoding: bytes[first..<end], as: UTF8.self)
-    }
-
-    static func markdownLines(_ text: String) -> UnfoldSequence<String, String.Index?> {
-        let bytes = text.utf8
-        return sequence(state: bytes.startIndex) { start in
-            guard let first = start else { return nil }
-            let end = bytes[first...].firstIndex(of: UInt8(ascii: "\n"))
-            start = end.map { bytes.index(after: $0) }
-            let line = bytes[first..<(end ?? bytes.endIndex)]
-            let crlf = end != nil && line.last == UInt8(ascii: "\r")
-            return String(decoding: crlf ? line.dropLast() : line, as: UTF8.self)
-        }
-    }
-
-    public static func excerpt(_ text: String, matching terms: Set<String>, width: Int = 180) -> String {
-        var result = Documentation.request("excerpt", [.string(text), .list(terms.map(Value.string)), .int(max(0, width))])
-        return result.text() ?? ""
-    }
+    public static func words(_ text: String) -> [String] { DocAnswer(text).words }
+    public static func queryTerms(_ query: String) -> [QueryTerm] { DocAnswer(query).terms }
+    public static func excerpt(_ text: String, matching terms: Set<String>) -> String { DocAnswer(nil, in: text, matching: Array(terms)).line }
 }
 
 public final class LoomDocIndex {
@@ -78,93 +54,75 @@ public final class LoomDocIndex {
         public let matched: Set<String>
     }
 
-    public let sections: [LoomDocSection]
-    private let positions: [String: Int]
-    private let index: LoomBridgeObject?
+    let documents: [UInt8]
+    private let kept: LoomBridgeObject?
+    private let lock = NSLock()
+    private var listed: [LoomDocSection]?
 
-    public init(_ input: [LoomDocSection]) {
-        var unique: [LoomDocSection] = []
-        var positions: [String: Int] = [:]
-        for section in input where positions[section.id] == nil {
-            positions[section.id] = unique.count
-            unique.append(section)
-        }
-        self.positions = positions
-        sections = unique
-        let rows = unique.map { section in
-            Value.list([.string(section.id), .string(section.title), .string(section.kind), .string(section.names),
-                        .string(section.keywords), .string(section.text), .double(section.prior)])
-        }
-        let data = LoomRustPacket(.list(rows)).bytes
-        index = try? LoomBridgeObject(loom_doc_index(0, data, data.count))
+    init(_ documents: [UInt8], after previous: LoomDocIndex? = nil) {
+        self.documents = documents
+        kept = try? withExtendedLifetime(previous) { try LoomBridgeObject(loom_doc_index(previous?.kept?.id ?? 0, documents, documents.count)) }
     }
+
+    convenience init(_ source: String, _ value: Value) { self.init(LoomRustPacket(.record([source: value])).bytes) }
+
+    public convenience init(_ sections: [LoomDocSection]) {
+        var seen: Set<String> = []
+        let own = sections.filter { seen.insert($0.id).inserted }
+        self.init("sections", .list(own.map { section in
+            .list([section.id, section.title, section.kind, section.names, section.keywords, section.text].map(Value.string) + [.double(section.prior)])
+        }))
+        listed = own
+    }
+
+    public var sections: [LoomDocSection] {
+        lock.lock()
+        defer { lock.unlock() }
+        if let listed { return listed }
+        let sections = DocAnswer(nil, of: kept).sections
+        listed = sections
+        return sections
+    }
+
+    var topics: [String] { DocAnswer("", of: kept).topics }
+
+    func text(_ query: String, part: Int = 0, limit: Int? = nil) -> String? { DocAnswer(query, part: part, limit: limit, of: kept).text }
+
+    func missed(_ query: String, topics: [String]) -> String { DocAnswer(query, matching: topics, hits: 0, of: kept).line }
 
     public func section(_ id: String) -> LoomDocSection? {
-        if let position = positions[id] { return sections[position] }
-        guard let match = positions.first(where: { $0.key.caseInsensitiveCompare(id) == .orderedSame }) else { return nil }
-        return sections[match.value]
-    }
-
-    func inspection() -> LoomRustReader { Documentation.request("inspect", index: index) }
-
-    public func rank(_ query: String, kinds: Set<String>? = nil, limit: Int = 10) -> [Hit] {
-        let filter: Value = kinds.map { .list($0.map { .string($0) }) } ?? .null
-        var result = Documentation.request("rank", [.string(query), filter, .int(limit)], index: index)
-        return result.items(minimum: 20) { input -> Hit? in
-            guard let i = input.count(), sections.indices.contains(i), let score = input.double(),
-                  let parts = input.items(minimum: 8, { $0.double() }),
-                  let matched = input.items(minimum: 4, { $0.text() }) else { return nil }
-            return Hit(section: sections[i], score: score, parts: parts, matched: Set(matched))
-        } ?? []
-    }
-
-    public static func size(_ bytes: Int) -> String {
-        var result = Documentation.request("size", [.int(bytes)])
-        return result.text() ?? ""
+        sections.first { $0.id == id } ?? sections.first { $0.id.caseInsensitiveCompare(id) == .orderedSame }
     }
 
     public func search(_ query: String, kinds: Set<String>? = nil, budget: Int = 6000, maxHits: Int = 8, read: (String) -> String) -> String? {
-        let filter: Value = kinds.map { .list($0.map(Value.string)) } ?? .null
-        var result = Documentation.request("search", [.string(query), filter, .int(maxHits)], index: index)
-        guard let prefix = result.text(), let suffix = result.text(), let previews = result.counts() else { return nil }
-        var out = prefix + read("<id>") + suffix
-        var shown = false
-        for position in previews {
-            var preview = Documentation.request("preview", [.int(position), .int(out.utf8.count), .int(budget), .bool(shown)], index: index)
-            guard let body = preview.text() else { continue }
-            out += body
-            if let more = preview.text() { out += read(more) }
-            shown = true
+        found(query, kinds.map(Array.init), budget, maxHits, read)
+    }
+
+    private func found(_ query: String, _ kinds: [String]?, _ budget: Int, _ count: Int, _ read: (String) -> String) -> String? {
+        var links: [String] = []
+        while true {
+            let answer = DocAnswer(query, matching: kinds, limit: budget, hits: count, links: links, of: kept)
+            guard answer.next != 0 else { return answer.text }
+            links.append(read(answer.line))
         }
-        return out
     }
 
-    public static func clip(_ text: String, _ limit: Int) -> String {
-        var result = Documentation.request("clip", [.string(text), .int(max(0, limit))])
-        return result.text() ?? ""
-    }
+    public static func clip(_ text: String, _ limit: Int) -> String { DocAnswer(nil, in: text, limit: limit).text ?? "" }
 
-    public static func pages(_ text: String, limit: Int) -> [String] {
-        let pages = Documentation.strings("pages", text, limit: limit)
-        return pages.isEmpty ? [""] : pages
+    public func rank(_ query: String, kinds: Set<String>? = nil, limit: Int = 10) -> [Hit] {
+        DocAnswer(query, matching: kinds.map(Array.init), hits: limit, of: kept).hits.compactMap { hit in
+            guard sections.indices.contains(hit.position) else { return nil }
+            return Hit(section: sections[hit.position], score: hit.score, parts: hit.parts, matched: Set(hit.matched))
+        }
     }
 
     public func read(_ id: String, part: Int = 1, limit: Int = 8000, read: (String, Int) -> String) -> String? {
-        guard let section = section(id) else { return nil }
-        return Self.page(section.text, id: section.id, title: section.title, part: part, limit: limit, read: read)
-    }
-
-    public static func page(_ text: String, id: String, title: String, part: Int, limit: Int, read: (String, Int) -> String) -> String {
-        paged("page", [.string(text), .string(id), .string(title)], part: part, limit: limit) { read(id, $0) }
+        let answer = DocAnswer(id, part: max(1, part), limit: limit, of: kept)
+        return answer.text.map { answer.next == 0 ? $0 : $0 + read(id, answer.next) }
     }
 
     public static func contents(_ markdown: String, title: String, part: Int, limit: Int, read: (Int) -> String) -> String {
-        paged("contents", [.string(markdown), .string(title)], part: part, limit: limit, read: read)
-    }
-
-    private static func paged(_ command: String, _ values: [Value], part: Int, limit: Int, read: (Int) -> String) -> String {
-        var result = Documentation.request(command, values + [.int(max(0, part)), .int(max(0, limit))])
-        guard let body = result.text(), let next = result.count() else { return "" }
-        return next == 0 ? body : body + read(next)
+        let answer = DocAnswer(title, in: markdown, part: part, limit: limit)
+        return (answer.text ?? "") + (answer.next == 0 ? "" : read(answer.next))
     }
 }

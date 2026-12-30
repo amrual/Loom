@@ -45,9 +45,33 @@ impl Parameter {
     }
 }
 
+impl From<&Value> for Parameter {
+    fn from(value: &Value) -> Self {
+        let some = |key| value.string(key).map(str::to_owned);
+        Self {
+            name: value.string("name").unwrap_or_default().into(),
+            ty: some("type"),
+            default: some("default"),
+            is_optional: *value.field("optional") == Value::Bool(true),
+            summary: some("summary"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    Module(String),
+    Prelude(std::ops::Range<usize>, String),
+    Page(String, String),
+    Library(String, Option<String>),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
     pub declaration: Option<std::ops::Range<usize>>,
+    pub place: Option<Place>,
+    pub qualified: Option<String>,
+    pub shape: Option<String>,
     pub name: String,
     pub category: String,
     pub kind: &'static str,
@@ -113,11 +137,12 @@ impl Entry {
                 .map(|p| {
                     let name = p.string("name").unwrap_or_default();
                     let label = p.string("label").unwrap_or_default();
+                    let default = p.string("default").map(str::to_owned);
                     Parameter {
                         name: name.into(),
                         ty: p.string("type").map(str::to_owned),
-                        default: p.string("default").map(str::to_owned),
-                        is_optional: label[name.len().min(label.len())..].starts_with('?'),
+                        is_optional: default.is_some() || label[name.len().min(label.len())..].starts_with('?'),
+                        default,
                         summary: p.string("summary").map(str::to_owned),
                     }
                 })
@@ -130,7 +155,17 @@ impl Entry {
             example: value.string("example").map(str::to_owned),
             insert: value.string("insert").map(str::to_owned),
             declaration: None,
+            place: value
+                .string("topic")
+                .zip(value.string("section"))
+                .map(|(topic, section)| Place::Page(topic.into(), section.into())),
+            qualified: (badge == "modifier").then(|| format!(".{}", text("name"))),
+            shape: None,
         }
+    }
+
+    pub fn title(&self) -> &str {
+        self.qualified.as_deref().unwrap_or(&self.name)
     }
 
     fn trust(&self) -> Option<String> {
@@ -325,6 +360,7 @@ impl Library {
             detail,
             example: Some(call.clone()),
             insert: Some(self.name.clone()),
+            place: Some(Place::Library(self.name.clone(), None)),
             ..Entry::new(&self.name, "library", "Libraries", call, summary)
         }
     }
@@ -435,6 +471,8 @@ impl Function {
             detail: detail.clone(),
             example: Some(example),
             insert: Some(Parameter::call(name, needed)),
+            qualified: Some(name.clone()),
+            place: Some(Place::Library(library.name.clone(), Some(name.clone()))),
             ..Entry::new(
                 leaf,
                 self.kind.name(),
@@ -447,7 +485,25 @@ impl Function {
 }
 
 pub fn prelude(source: &str, host: &str, docs: &str) -> Vec<Entry> {
-    prelude_locations(source, host, docs).into_iter().map(|(entry, _)| entry).collect()
+    const LINES: usize = 12;
+    let units = Units::new(source);
+    let place = |(entry, range): (Entry, std::ops::Range<usize>)| {
+        if entry.kind != "component" {
+            return entry;
+        }
+        let text = units.text(range.clone());
+        let lines: Vec<_> = crate::documentation::lines(&text).take(LINES + 1).collect();
+        let shown = if lines.len() > LINES {
+            format!("{}\n    …", lines[..LINES].join("\n"))
+        } else {
+            text
+        };
+        Entry {
+            place: Some(Place::Prelude(range, shown)),
+            ..entry
+        }
+    };
+    prelude_locations(source, host, docs).into_iter().map(place).collect()
 }
 
 fn skip_block(tokens: &[crate::Token], from: usize, default_end: usize) -> (usize, usize) {
@@ -519,7 +575,7 @@ fn skip_initializer(tokens: &[crate::Token], from: usize, default_end: usize) ->
     (j, to)
 }
 
-pub fn prelude_locations(source: &str, host: &str, docs: &str) -> Vec<(Entry, std::ops::Range<usize>)> {
+fn prelude_locations(source: &str, host: &str, docs: &str) -> Vec<(Entry, std::ops::Range<usize>)> {
     use super::units::{start, end};
     let docs = table(docs);
     let tokens = &produced(source)[..];

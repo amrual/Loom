@@ -274,7 +274,6 @@ fn document_symbols_keep_exact_utf16_locations_for_nfc_and_nfd_and_edits() {
         let symbols = Symbols::new(source, &units);
         symbols
             .document_entries()
-            .map(|(e, _)| e)
             .find(|e| e.name == "picked" && e.kind == "state")
             .unwrap()
     };
@@ -761,8 +760,8 @@ VStack {
                 let range = doc.declaration.clone().or_else(|| {
                     d.symbols
                         .document_entries()
-                        .find(|(e, _)| e.name == doc.name && e.kind == doc.kind)
-                        .and_then(|(e, _)| e.declaration)
+                        .find(|e| e.name == doc.name && e.kind == doc.kind)
+                        .and_then(|e| e.declaration)
                 });
                 (range, doc.signature.clone())
             },
@@ -956,8 +955,8 @@ fn loop_key_completion_knows_item_and_index_and_hides_item_in_collection() {
                 doc.declaration.clone().or_else(|| {
                     d.symbols
                         .document_entries()
-                        .find(|(e, _)| e.name == doc.name && e.kind == doc.kind)
-                        .and_then(|(e, _)| e.declaration)
+                        .find(|e| e.name == doc.name && e.kind == doc.kind)
+                        .and_then(|e| e.declaration)
                 })
             },
         );
@@ -1207,3 +1206,30 @@ fn typed_at_cursor_resolves_prelude_module_and_builtin_date_members_without_loca
     assert_eq!(*calls.borrow(), 0);
 }
 
+#[test]
+fn a_table_of_descriptions_keeps_pipes_in_code_and_every_line_ending() {
+    use loom_compiler::language::entries::{cells, table};
+    let row = r"| `Row` | `a | b` | ``c | `d` | e`` and x\|y trailing |";
+    assert_eq!(
+        cells(row),
+        [
+            "",
+            "`Row`",
+            "`a | b`",
+            "``c | `d` | e`` and x|y trailing",
+            ""
+        ]
+    );
+    assert_eq!(
+        cells("| `Row` | lone ` tick | kept |"),
+        ["", "`Row`", "lone ` tick", "kept", ""]
+    );
+    let strip = table("| `ColorStrip(a:)` | transition `softGrow|softShrink` and trailing text |");
+    assert_eq!(
+        strip["ColorStrip"],
+        "transition `softGrow|softShrink` and trailing text"
+    );
+    let text = "| Component | Call | Text |\n|---|---|---|\n| `Foo` | `Foo` | First |\n| `Bar` | `Bar` | Second |\n";
+    assert_eq!(table(text).len(), 2);
+    assert_eq!(table(&text.replace('\n', "\r\n")), table(text));
+}

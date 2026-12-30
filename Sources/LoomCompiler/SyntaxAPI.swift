@@ -13,12 +13,4 @@ extension LoomSyntax {
             return LoomDiagnostic(message: "\(error)", line: 0, column: 0, range: NSRange(location: 0, length: 0))
         }
     }
-
-    public static func components(_ source: String) -> [LoomComponentInfo] {
-        var reply = symbolQuery("headers", [.string(source)])
-        return reply.items(minimum: 8) { input -> LoomComponentInfo? in
-            guard let name = input.text(), let parameters = input.items(minimum: 4, { $0.text() }) else { return nil }
-            return LoomComponentInfo(name: name, parameters: parameters)
-        } ?? []
-    }
 }

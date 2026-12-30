@@ -21,14 +21,6 @@ final class InputMotionTests: XCTestCase {
         assertEqual(apply(t, CGPoint(x: 40, y: 20)), CGPoint(x: 30, y: 15))
     }
 
-    func testATokenPopsFromItsMiddle() {
-        let popped = LoomTokenMotion.popped(CGSize(width: 80, height: 22))
-        assertEqual(apply(popped, CGPoint(x: 40, y: 11)), CGPoint(x: 40, y: 11))
-        assertEqual(apply(popped, .zero), CGPoint(x: 16, y: 4.4))
-        XCTAssertEqual(LoomTokenMotion.ease.duration, 0.2)
-        XCTAssertEqual(LoomTokenMotion.shrink.progress(at: 0.1), 1 - LoomTokenMotion.ease.progress(at: 0.1), accuracy: 1e-6)
-    }
-
     func testADigitIsCenteredInItsCellAndRisesIntoPlace() {
         XCTAssertEqual(LoomCodeDigitMotion(size: CGSize(width: 15, height: 31)).frame, CGRect(x: 13, y: 7, width: 15, height: 31))
         XCTAssertEqual(LoomCodeDigitMotion.entering(at: 0).rise, 5)

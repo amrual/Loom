@@ -795,9 +795,9 @@ fn invisible_repeats_rejoin_the_continuously_drawn_scene() {
         reference.scene_at(stage, full, Grid::default(), &mut always);
         skips += page.movers.naps.skipped;
         if clipped || hidden {
-            assert_eq!(scene.wake, None);
+            assert_eq!(scene.frame_wake(), None);
         } else {
-            assert_eq!(scene.wake, Some(FRAME));
+            assert_eq!(scene.frame_wake(), Some(FRAME));
             assert_eq!(scene.commands, always.commands);
         }
     }
@@ -1266,7 +1266,7 @@ fn random_cycles_never_hide_what_can_be_seen() {
             reference.scene_at(Stage::at(time), size, Grid::default(), &mut always);
             if fresh || due <= time + 1e-9 {
                 page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
-                due = scene.wake.map_or(f64::INFINITY, |wake| time + wake);
+                due = scene.frame_wake().map_or(f64::INFINITY, |wake| time + wake);
                 fresh = false;
             } else {
                 asleep += 1;
@@ -1281,7 +1281,7 @@ fn random_cycles_never_hide_what_can_be_seen() {
                         (Some(a), None) => a.1,
                         (None, None) => false,
                     };
-                    assert!(!differs, "round {round} tick {tick} time {time} size {size:?} wake {:?} element {e}\n{mine:?}\n{all:?}\n{story}", scene.wake);
+                    assert!(!differs, "round {round} tick {tick} time {time} size {size:?} wake {:?} element {e}\n{mine:?}\n{all:?}\n{story}", scene.frame_wake());
                 }
             }
         }

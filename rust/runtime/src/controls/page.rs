@@ -2,7 +2,7 @@ use crate::display::PinPosition;
 use super::{
     Point,
     actions::{Actions, Tap},
-    batch::{Change, Controls, LookTarget, MorphRadius, Scene, SelectableTextTarget, Target, TextContentType, TextSelectionMode, TimedInput},
+    batch::{Change, Controls, LookTarget, MorphRadius, PagerTarget, Scene, SelectableTextTarget, Target, TextContentType, TextSelectionMode, TimedInput},
     choice::ChoiceInput,
     hit::{HitEdge, HitNode, HitTree, ProjectivePose},
     keyboard::{FocusNode, FocusOrder},
@@ -211,6 +211,7 @@ pub struct ControlPage {
     paths: Vec<Ridden>,
     own_poses: Vec<(u32, Option<ProjectivePose>)>,
     pub(crate) reduces_motion: bool,
+    pub(crate) skips_document_keys: bool,
     pub(crate) look_ahead: Option<f64>,
     pub(crate) row_dirty: bool,
     templates: ControlTemplates,
@@ -771,6 +772,7 @@ fn read_properties_iter<'a>(
                     && offer.offered()
                 {
                     target.reveal_edge = Some(offer.edge.unwrap_or_default());
+                    target.reveal_has_edge = offer.edge.is_some();
                     target.reveal_drag = offer.drag;
                     target.reveal_sides = offer.option_sides(values)?;
                 }
@@ -1384,6 +1386,7 @@ impl ControlPage {
         }
         let mut swallows = false;
         let mut blocks = false;
+        let mut has_pagers = false;
         let mut swipes = false;
         let mut scroll_handlers = false;
         let mut reveal_rows = false;
@@ -1517,6 +1520,28 @@ impl ControlPage {
                         target.scroll_policy.elastic_start = !horizontal;
                         target.scroll_policy.elastic_end = !horizontal;
                         read_scroll(tree, e, &mut node, &mut target);
+                        if target.scroll_policy.pager {
+                            let count = if tree.n(e).has(bit::LAID) {
+                                tree.n(e).laid.len() as u32
+                            } else {
+                                0
+                            };
+                            let rendered = tree.is_live(e)
+                                && !tree.is_off_slide(e)
+                                && !page.is_left_out(e, true)
+                                && page.is_in_shown_rows(e, page.viewport());
+                            let value = tree.scroll(e).map_or(0.0, |s| s.value);
+                            let selected = if value.is_nan() || value <= 0.0 {
+                                0
+                            } else {
+                                Tree::page_index(value, count as usize) as u32
+                            };
+                            target.pager = Some(PagerTarget {
+                                selected,
+                                count,
+                                rendered,
+                            });
+                        }
                         self.scrolls.push(Scrolled {
                             instance: index as u32,
                             element: e,
@@ -1693,6 +1718,7 @@ impl ControlPage {
             }
             swallows |= target.swallows_scroll;
             blocks |= target.blocks_paging;
+            has_pagers |= target.scroll_policy.pager;
             swipes |= target.on_swipe.is_some();
             scroll_handlers |= target.on_scroll.is_some();
             reveal_rows |= target.reveal_sides != 0;
@@ -1799,6 +1825,7 @@ impl ControlPage {
         if let Some(root) = self.targets.first_mut() {
             root.swallows_in_tree = swallows;
             root.blocks_paging_in_tree = blocks;
+            root.has_pagers_in_tree = has_pagers;
             root.has_swipe_handlers = Some(swipes || reveal_rows);
             root.has_reveal_rows = reveal_rows;
             root.has_reveal_drags = reveal_drags;
@@ -1981,6 +2008,12 @@ impl ControlPage {
             }
         }
         let look_ahead = self.look_ahead;
+        let routes_keys = !self.skips_document_keys;
+        let pre_captured = (routes_keys
+            && session.has_handler("key")
+            && inputs.iter().any(|i| matches!(i.event, super::batch::Input::Key(_))))
+        .then(|| controls.capture(session));
+        let mut key_stepped = false;
         let mut scene = self.scene().ok_or(Error::InvalidReference)?;
         let mut dirty = false;
         controls.bar_scale = page.scroller_scale();
@@ -1999,6 +2032,39 @@ impl ControlPage {
                 let closed = page.close_rows(time, reduces);
                 dirty |= lifted_row || closed;
                 closed
+            }
+            super::batch::StepHook::DocumentKey {
+                key,
+                shift,
+                repeated,
+            } => {
+                if !routes_keys || failure.is_some() || !session.has_handler("key") {
+                    return false;
+                }
+                let name = if key == "tab" && session.has_function("ui.pass") {
+                    "tab"
+                } else if let Some(documented) = super::input_keys::documented_key(key) {
+                    documented
+                } else {
+                    return false;
+                };
+                let shift_arg = [crate::session::Input::Text("shift")];
+                let mods = if shift { &shift_arg[..] } else { &[] };
+                let args = [
+                    crate::session::Input::Text(name),
+                    crate::session::Input::List(mods),
+                    crate::session::Input::Bool(repeated),
+                ];
+                match session.offer_handler("key", &args, !repeated) {
+                    Ok(taken) => {
+                        key_stepped = true;
+                        taken
+                    }
+                    Err(error) => {
+                        failure = Some(error);
+                        true
+                    }
+                }
             }
             super::batch::StepHook::Input {
                 walk,
@@ -2100,6 +2166,12 @@ impl ControlPage {
             dirty |= page.close_other_rows(row, gesture.time, reduces);
         }
         if controls.changes().is_empty() {
+            if key_stepped && self.revision != session.revision() {
+                self.ready = false;
+                if let Some(captured) = pre_captured {
+                    controls.rebind(captured, session);
+                }
+            }
             self.row_dirty = dirty;
             return Ok(controls.changes());
         }
@@ -2138,7 +2210,11 @@ impl ControlPage {
                 }
             }
         }
-        let captured = controls.capture(session);
+        let captured = if key_stepped && self.revision != session.revision() {
+            pre_captured.unwrap_or_else(|| controls.capture(session))
+        } else {
+            controls.capture(session)
+        };
         actions.links = controls.links.opened();
         use super::batch::Input;
         let direct = inputs.iter().any(|i| matches!(i.event, Input::ClickPress { .. } | Input::Release { cancelled: false, .. } | Input::Key(_)))

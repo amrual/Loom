@@ -456,6 +456,7 @@ pub struct PageLayout {
     pub(crate) defaults: Defaults,
     pub(crate) wallpaper: (HostWallpaper, i64),
     pub(crate) native_loops: bool,
+    pub(crate) hosts_text: bool,
     pub(super) host_insets: Option<[f64; 2]>,
     pub(crate) host_rows: Vec<HostRows>,
     pub(crate) host_heights: Vec<(u32, Vec<f64>)>,
@@ -670,6 +671,7 @@ impl Default for PageLayout {
             defaults: Defaults::default(),
             wallpaper: Default::default(),
             native_loops: false,
+            hosts_text: false,
             host_insets: None,
             host_rows: Vec::new(),
             host_heights: Vec::new(),
@@ -1438,6 +1440,7 @@ impl PageLayout {
         width: f64,
     ) -> Result<Size> {
         let mut measurer = PageMeasurer {
+            native: self.native_loops,
             frames_only: self.frames_only,
             compact: self.theme.compact,
             segment_widths: None,
@@ -1683,6 +1686,19 @@ impl PageLayout {
 
     pub(crate) fn redraw(&mut self) {
         self.worn += 1;
+    }
+
+    pub(crate) fn viewport(&self) -> Size {
+        self.laid.map_or_else(
+            || {
+                let frame = self.layout.tree.n(self.root).frame;
+                Size { width: frame.width, height: frame.height }
+            },
+            |key| Size {
+                width: f64::from_bits(key.numbers[3]),
+                height: f64::from_bits(key.numbers[4]),
+            },
+        )
     }
 
     pub(crate) fn stamp(&self) -> [u64; 5] {
@@ -3211,6 +3227,7 @@ impl PageLayout {
                 host.set_deferring_texts(true);
                 {
                     let mut probe = PageMeasurer {
+                        native: self.native_loops,
                         frames_only: self.frames_only,
                         compact: self.theme.compact,
                         segment_widths: Some(&mut self.segment_widths),
@@ -3260,6 +3277,7 @@ impl PageLayout {
         }
         let mut place = |page: &mut Self| {
             let mut measure = PageMeasurer {
+                native: page.native_loops,
                 frames_only: page.frames_only,
                 compact: page.theme.compact,
                 segment_widths: Some(&mut page.segment_widths),
@@ -3333,6 +3351,7 @@ impl PageLayout {
             None => self.root,
         };
         let mut measure = PageMeasurer {
+            native: self.native_loops,
             frames_only: self.frames_only,
             compact: self.theme.compact,
             segment_widths: Some(&mut self.segment_widths),
@@ -3366,6 +3385,7 @@ struct PageMeasurer<'a, 'd, H> {
     compact: Option<crate::controls::segments::Compact>,
     segment_widths: Option<&'a mut Map<u32, Vec<f64>>>,
     frames_only: bool,
+    native: bool,
     session: &'a Session<'d>,
     bound: &'a [Bound],
     host_texts: &'a std::collections::HashSet<String>,
@@ -3458,7 +3478,7 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         }
         if tree.n(e).kind == Kind::TokenField {
             let (instance, props) = self.properties(e);
-            return crate::controls::tokens::measure(self.session, instance, props, max_width, self.host);
+            return crate::controls::tokens::measure(self.session, instance, props, max_width, self.native, self.host);
         }
         if tree.n(e).kind == Kind::TextField {
             let (instance, props) = self.properties(e);

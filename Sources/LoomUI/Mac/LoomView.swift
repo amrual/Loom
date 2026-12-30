@@ -228,12 +228,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var dragging: Element?
     private var scrubState = LoomScrubState()
     var editedKeyFields: [LoomLayer] = []
-    weak var keyEntryTracking: KeyEntryLayer?, tokenFieldTracking: LoomTokenizedView?, searchFieldTracking: LoomSearchField?
+    weak var keyEntryTracking: KeyEntryLayer?, searchFieldTracking: LoomSearchField?
     var tokenFieldControls = 0, searchFieldControls = 0
     private(set) weak var hovered: Element?
     var dropSession: LoomDropSession?, dropRegistered = false
     public weak var hostDrop: LoomHostDropTarget? { didSet { if let types = hostDrop?.dropTypes, !types.isEmpty { registerForDraggedTypes(types) } } }
     var dropShield: LoomDropShieldView?
+    let scrollReplies = LoomScrollReplies()
     var scheduleScrollCompletion: (Double, @escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) }
 
     private final class WindowPointerPress {
@@ -574,7 +575,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func makeControl(_ e: Element, _ changed: @escaping (Value) -> Void) -> LoomNativeControl? {
         if e.kind == .searchField { return makeNative?(e, changed) ?? LoomSearchFieldControl(e, theme: appliedTheme, changed: changed) }
-        if e.kind == .tokenField { return makeNative?(e, changed) ?? LoomTokenFieldControl(e, theme: appliedTheme, changed: changed) }
+        if e.kind == .tokenField { return makeNative?(e, changed) ?? LoomTokenFieldControl(e) }
         guard e.kind == .media else { return makeNative?(e, changed) }
         if !childDocuments.isEmpty, let child = makeChildDocumentControl(e) { return child }
         if var list = reusableMedia[e.style.image], let reused = list.popLast() {
@@ -1516,7 +1517,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                     hostSlots[id] = frame
                     framed.slotChanged(frame)
                 }
-                if let tokens = control as? LoomTokenFieldControl, let layer = rustPage?.place(of: e) ?? e.renderObject as? CALayer { tokens.field.attach(to: layer, in: control.view.superview ?? self) }
                 if let search = control as? LoomSearchFieldControl, let layer = rustPage?.place(of: e) ?? e.renderObject as? CALayer { search.search.attach(to: layer, in: control.view.superview ?? self) }
                 continue
             }
@@ -1832,10 +1832,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func retire(_ control: AnyObject?) {
         guard let control else { return }
         unprojectFromScene(control)
-        if let tokens = control as? LoomTokenFieldControl {
-            tokens.field.detach()
-            tokenFieldControls -= 1
-        }
+        if control is LoomTokenFieldControl { tokenFieldControls -= 1 }
         if let search = control as? LoomSearchFieldControl {
             search.search.detach()
             searchFieldControls -= 1
@@ -1857,7 +1854,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func attachNative(_ e: Element, id: ObjectIdentifier, into container: NSView? = nil) -> LoomNativeControl? {
         guard let n = takeAdoptedNative(e) ?? makeControl(e, { [weak self, weak e] value in
             guard let self, let e, self.controlElements[id] === e else { return }
-            if rustDeferredLayout, e.kind == .tokenField { nativeStamps[id] = nil; rustPage?.inputsChanged = true }
             nativeChanged(e, value)
         }) else { if rustDeferredLayout, e.kind == .media { rustPage?.inputsChanged = true }; return nil }
         retire(natives.updateValue(n, forKey: id))
@@ -1875,14 +1871,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             renderer.nativePlayback[ObjectIdentifier(playback)] = slot
             renderer.inlineMediaAdded()
         }
-        if n is LoomTokenFieldControl { tokenFieldControls += 1 }
+        if let tokens = n as? LoomTokenFieldControl {
+            tokens.view = self
+            tokenFieldControls += 1
+        }
         if n is LoomSearchFieldControl { searchFieldControls += 1 }
         if let input = n as? LoomNativeTextInput {
             let takesCommand: (Selector) -> Bool = { [weak self, weak e] selector in
                 guard let self, let e else { return false }
                 return self.takesFieldKey(selector, e, event: self.ownKeyEvent(NSApp.currentEvent)) || self.movesFocus(selector, from: e)
             }
-            (n as? LoomTokenFieldControl)?.field.onCommand = takesCommand
+            (n as? LoomTokenFieldControl)?.onCommand = takesCommand
             (n as? LoomSearchFieldControl)?.onCommand = takesCommand
             input.onSubmit = { [weak self, weak e] text in
                 guard let self = self, let e = e else { return }
@@ -2697,6 +2696,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if event.clickCount == 1 || !usesTableRowPointerActivation, let hit = pagePointer(0, event: event, extra: [.int(event.clickCount)]) {
             pagePress = .tracking
+            if hit.editor, tokenField(at: point) != nil { return }
             if hit.editor, editorMouseDown(event, point) || lazyFieldMouseDown(event, point) { cancelPressForReorder(); return }
             let onText = hit.selectable && selectionMouseDown(event, point)
             pressHostedSubview(at: point)
@@ -2705,7 +2705,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             else if window?.firstResponder !== self, onKeyboardFocus != nil || acceptsFocus && hit.focus && preservesPointerFocus?(point) != true && !preservesResponderForSelectionOnlyMenu(at: point, passiveOnly: true) { window?.makeFirstResponder(self) }
             return
         }
-        if rustDeferredLayout, reorder == nil, tokenFieldMouseDown(point) || searchFieldMouseDown(point) { return }
+        if rustDeferredLayout, reorder == nil, tokenFieldMouseDown(event, point) || searchFieldMouseDown(point) { return }
         prepareInput()
         if let r = reorder, r.landing {
             landReorder(r, emit: true)
@@ -2831,7 +2831,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             _ = pagePointer(6, event: event, extra: [.double(pressSlop * renderer.interfaceScale)])
             return
         }
-        if rustDeferredLayout, tokenFieldTracking != nil || searchFieldTracking != nil { return }
+        if rustDeferredLayout, searchFieldTracking != nil { return }
         if keyEntryTracking == nil, textSelection.anchorElement == nil, pagePointer(6, event: event, extra: [.double(pressSlop * renderer.interfaceScale)]) != nil { return }
         prepareInput()
         if keyEntryMouseDragged(event) { return }
@@ -2878,7 +2878,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let pageInput = rustDeferredLayout || rustPress
         if pageInput, hostTakesPagePointer(event) { return }
         let p = convert(event.locationInWindow, from: nil)
-        let edited = keyEntryTracking != nil || tokenFieldMouseUp(p) || searchFieldMouseUp(p)
+        let edited = keyEntryTracking != nil || searchFieldMouseUp(p)
         keyEntryTracking = nil
         if pagePress != .idle {
             defer { pagePress = .idle }
@@ -3031,10 +3031,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func verticalSliderWheel(_ event: NSEvent, at p: CGPoint) -> Bool {
         if rustDeferredLayout, rests(.slider), let page = rustPage, let (_, target) = page.pressHit(p), target.kind == .slider, target.style.vertical {
-            let wheel: [Value] = [.double(event.scrollingDeltaX), .double(event.scrollingDeltaY), .int(Int(event.eventPhase.rawValue)), .int(Int(event.eventMomentum.rawValue)), .bool(event.hasPreciseScrollingDeltas), .int(Int(event.eventModifiers.rawValue)), .bool(event.isDirectionInvertedFromDevice)]
-            return page.pointer(3, at: p, window: convert(p, to: nil), flags: event.modifierFlags.rawValue, extra: wheel)?.handled == true
+            return page.pointer(3, at: p, window: convert(p, to: nil), flags: event.modifierFlags.rawValue, extra: pageWheel(event))?.handled == true
         }
         return rests(.slider) && hit(runtime.root, p, { $0.kind == .slider && $0.style.vertical && self.isInteractive($0) }) != nil
+    }
+
+    func pageWheel(_ event: NSEvent) -> [Value] {
+        [.double(event.scrollingDeltaX), .double(event.scrollingDeltaY), .int(Int(event.eventPhase.rawValue)), .int(Int(event.eventMomentum.rawValue)), .bool(event.hasPreciseScrollingDeltas), .int(Int(event.eventModifiers.rawValue)), .bool(event.isDirectionInvertedFromDevice)]
     }
 
     func setSlider(_ e: Element, _ value: Double) { if !e.style.disabled { runtime.write(.double(value), to: e) } }
@@ -3411,7 +3414,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public func scrollByUser(_ e: Element, by dy: CGFloat) {
+        guard runtime.ownsScroll(e) else { return }
         if layerScroll?.glide.element === e { layerScroll?.stopGlide(touching: true, reason: "user") }
+        catchNavigation(e)
         rustPage?.cancelRevealFlash()
         cancelPendingMinimalReveal()
         releaseHeldPositionForNavigation(e)
@@ -3481,8 +3486,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return preservesPointerFocus?(point) != true
     }
 
+    private func tokenFieldMouseDown(_ event: NSEvent, _ p: CGPoint) -> Bool {
+        guard tokenField(at: p) != nil, rustPage?.pointer(0, at: p, window: event.locationInWindow, flags: event.modifierFlags.rawValue, extra: [.int(event.clickCount)], down: event) != nil else { return false }
+        pagePress = .tracking
+        return true
+    }
+
     private func editorMouseDown(_ event: NSEvent, _ p: CGPoint) -> Bool {
-        timePickerMouseDown(p) || codeFieldMouseDown(p) || keyEntryMouseDown(event, p) || tokenFieldMouseDown(p) || searchFieldMouseDown(p)
+        timePickerMouseDown(p) || codeFieldMouseDown(p) || keyEntryMouseDown(event, p) || searchFieldMouseDown(p)
     }
 
     func uncoveredControl(_ kind: NodeKind, at p: CGPoint) -> Element? {

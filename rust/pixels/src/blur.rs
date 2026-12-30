@@ -96,6 +96,52 @@ pub fn blur(pixels: &mut [f32], width: usize, height: usize, look: &Blur) -> boo
     true
 }
 
+pub fn blur_reduced(bytes: &[u8], [source_width, source_height]: [usize; 2], [width, height]: [usize; 2], mut look: Blur) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || width > source_width || height > source_height {
+        return None;
+    }
+    let mut pixels = floats(bytes, source_width, source_height, source_width.checked_mul(4)?)?;
+    let linear = look.linear_light;
+    if linear {
+        to_linear(&mut pixels);
+        look.linear_light = false;
+    }
+    if let Some(within) = look.within.take() {
+        extend(&mut pixels, source_width, source_height, within);
+    }
+    if source_width != width || source_height != height {
+        let across = source_width as f32 / width as f32;
+        let down = source_height as f32 / height as f32;
+        let source = pixels.as_chunks_mut::<4>().0;
+        for index in 0..width * height {
+            let mut color = [0.; 4];
+            let left = (index % width) as f32 * across;
+            let top = (index / width) as f32 * down;
+            let right = left + across;
+            let bottom = top + down;
+            for y in top.floor() as usize..(bottom.ceil() as usize).min(source_height) {
+                let dy = bottom.min(y as f32 + 1.) - top.max(y as f32);
+                for x in left.floor() as usize..(right.ceil() as usize).min(source_width) {
+                    let dx = right.min(x as f32 + 1.) - left.max(x as f32);
+                    let weight = dx * dy / (across * down);
+                    for (sum, component) in color.iter_mut().zip(source[y * source_width + x]) {
+                        *sum += weight * component;
+                    }
+                }
+            }
+            source[index] = color;
+        }
+        pixels.truncate(width * height * 4);
+    }
+    if !blur(&mut pixels, width, height, &look) {
+        return None;
+    }
+    if linear {
+        to_gamma(&mut pixels);
+    }
+    Some(self::bytes(&pixels))
+}
+
 pub fn kernel(sigma: f32) -> Vec<f32> {
     if !sigma.is_finite() || sigma <= 0.01 {
         return vec![1.0];

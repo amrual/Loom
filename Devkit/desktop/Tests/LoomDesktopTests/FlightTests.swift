@@ -1418,10 +1418,10 @@ final class FlightTests: XCTestCase {
         let scene = try open()
         showRows(2, in: scene, at: 0.1)
         let card = try openCard(over: scene, at: 0.2).card
-        for screen in [scene.window, scene["list"], card.screen] {
+        for screen in [scene.window, scene["list"], scene["input"], card.screen] {
             XCTAssertNil(screen.flights)
             XCTAssertNil(screen.painter.flights)
-            XCTAssertNil(screen.painter.flightsPaint)
+            XCTAssertFalse(screen.isFlightPending("send") || screen.isFlightLanding("send"))
         }
         XCTAssertTrue(landings(scene["list"]).isEmpty)
         XCTAssertTrue(scene.isAtRest)

@@ -1006,13 +1006,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func take(_ flights: Flights) {
         self.flights = flights
-        painter.flightsPaint = { [unowned self] canvas in
-            guard frameRoot === self else { return }
-            flights.placeStills(on: canvas, in: self)
-            for screen in documents where screen.painter.flights != nil {
-                screen.painter.animations.end()
-            }
-        }
     }
 
     var isHeldFromCapture: () -> Bool = { false }

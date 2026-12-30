@@ -44,9 +44,6 @@ struct CodeEditorInk: Equatable {
 
     func theme() -> LoomTheme {
         var colors = EditorDesignPalette.chromeColors(dark: isDark)
-        colors["gutter"] = EditorDesignPalette.gutterBackground(dark: isDark)
-        colors["bracketFill"] = EditorDesignPalette.bracketFill(dark: isDark)
-        colors["bracketBorder"] = EditorDesignPalette.bracketBorder(dark: isDark)
         colors["swatchBorder"] = isDark ? .init(0xFFFFFF, alpha: 0.35) : .init(0x000000, alpha: 0.22)
         return LoomTheme(colors: colors.mapValues(Self.color), isDark: isDark)
     }

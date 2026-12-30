@@ -26,13 +26,4 @@ final class TokenFlowTests: XCTestCase {
         _ = LoomTokenFlow.layout(widths: many, width: 320, heightOnly: true)
         XCTAssertEqual(measured, 4)
     }
-
-    func testTheEditorIsClippedOnlyWhileItIsPartlyScrolledOut() {
-        let size = CGSize(width: 200, height: 108)
-        XCTAssertNil(LoomTokenFlow.clip(of: CGRect(x: 5, y: 90, width: 190, height: 16), in: size))
-        XCTAssertNil(LoomTokenFlow.clip(of: CGRect(x: 5, y: 300, width: 0, height: 16), in: size))
-        XCTAssertEqual(LoomTokenFlow.clip(of: CGRect(x: 5, y: 100, width: 190, height: 16), in: size), CGRect(x: 0, y: 0, width: 190, height: 8))
-        XCTAssertEqual(LoomTokenFlow.clip(of: CGRect(x: 5, y: -6, width: 190, height: 16), in: size), CGRect(x: 0, y: 6, width: 190, height: 10))
-        XCTAssertEqual(LoomTokenFlow.clip(of: CGRect(x: 5, y: 200, width: 190, height: 16), in: size)?.isNull, true)
-    }
 }

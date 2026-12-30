@@ -8,14 +8,12 @@ final class LibraryBrowserEntryTests: XCTestCase {
         var reads = 0
         var module = "func initial() = 0"
         var data = LoomCompletionData()
-        data.enableDocumentSymbolCaching()
         data.moduleResolver = { path, _ in
             reads += 1
             return LoomModuleSource(id: path, text: module)
         }
-        var search = LoomBrowserSearch()
         func sections(_ query: String) -> [LoomBrowserSection] {
-            LoomCompletion.browserSections(source: source, data: data, query: query, filter: .all, search: &search)
+            LoomCompletion.browserSections(source: source, data: data, query: query, filter: .all)
         }
         let first = sections("initial")
         XCTAssertTrue(first.flatMap(\.items).map(\.qualifiedName).contains("sample.initial"))
@@ -34,11 +32,10 @@ final class LibraryBrowserEntryTests: XCTestCase {
     }
 
     func testDocumentQueriesNormalizeAndRefreshRows() {
-        var search = LoomBrowserSearch()
         let data = LoomCompletionData()
         func names(_ query: String) -> [String] {
             let source = "state probeLeft = 1\nstate probeRight = 2\nText(probeLeft)"
-            let sections = LoomCompletion.browserSections(source: source, data: data, query: query, filter: .all, search: &search)
+            let sections = LoomCompletion.browserSections(source: source, data: data, query: query, filter: .all)
             return sections.flatMap(\.items).map(\.qualifiedName)
         }
         XCTAssertEqual(names("probe"), ["probeLeft", "probeRight"])
@@ -47,12 +44,11 @@ final class LibraryBrowserEntryTests: XCTestCase {
         XCTAssertEqual(names("probeR"), ["probeRight"])
     }
 
-    func testScopedIndexRefreshesWhenLibrariesChange() {
+    func testTheIndexRefreshesWhenLibrariesChange() throws {
         let source = "import sample\nText(\"Example\")"
         let original = LoomLibrary(name: "sample", summary: "Sample library", functions: [LoomFunction("group.publicCall", ["label"], returnType: "string", summary: "Public entry")])
         let replacement = LoomLibrary(name: "sample", summary: "Sample library", functions: [LoomFunction("next", summary: "New direct entry")])
         var data = LoomCompletionData(libraries: [original], trust: .app)
-        data.indexScope = LoomCompletionScope()
         let plain = LoomCompletion.browserSections(source: "Text(\"Example\")", data: data, filter: .libraries)
         let imported = LoomCompletion.browserSections(source: source, data: data, filter: .libraries)
         XCTAssertEqual(plain.count, 1)
@@ -64,7 +60,10 @@ final class LibraryBrowserEntryTests: XCTestCase {
         XCTAssertEqual(imported.first?.items, plain.first?.items)
         data.libraries = [replacement]
         let updated = LoomCompletion.browserSections(source: source, data: data, filter: .libraries)
-        XCTAssertEqual(updated.flatMap(\.items), replacement.functions.map { LoomDocCatalog.entry(for: $0, library: replacement) })
-        XCTAssertEqual(updated.first?.title, "sample")
+        XCTAssertEqual(updated.map(\.title), ["sample"])
+        XCTAssertEqual(updated.flatMap(\.items).map(\.qualifiedName), ["sample.next"])
+        let entry = try XCTUnwrap(updated.flatMap(\.items).first)
+        XCTAssertEqual([entry.name, entry.qualifiedName, entry.signature, entry.summary], ["next", "sample.next", "sample.next()", "New direct entry"])
+        XCTAssertEqual(entry.sourceLocation, .library(name: "sample", function: "sample.next"))
     }
 }

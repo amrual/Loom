@@ -221,7 +221,7 @@ fn docs_know_the_functions_and_the_pages_of_the_host() {
         assert!(text.contains(found), "{topic}: {text}");
     }
     assert_eq!(text("checkout"), "# Checkout guide\n\nShow the currency.\n");
-    assert!(text("prelude").starts_with("No host profile is loaded"));
+    assert!(text("prelude").starts_with("The loaded host has no guide to its prelude."));
     assert!(text("library/shop.sell").is_empty());
 
     let parcel = repo.0.join("parcel.json");
@@ -1948,14 +1948,11 @@ fn docs_reference_uses_default_vocabulary_without_themes_json() {
     let repo = Repo::new("reference-default-vocab");
     let text = repo.tool("docs", r#"{"topic":"reference"}"#);
     let body = text.string("text").unwrap();
-    let expected = crate::docs::lookup_with_components(
-        "reference",
-        true,
-        &fs::read_to_string(repo.0.join("prelude.loom")).unwrap(),
-        String::new,
-    )
-    .unwrap();
-    assert_eq!(body, expected.as_ref());
+    let prelude = fs::read_to_string(repo.0.join("prelude.loom")).unwrap();
+    assert_eq!(
+        body,
+        crate::docs::reference(&prelude, "", &Default::default())
+    );
     assert!(!body.contains("## Images"));
 }
 

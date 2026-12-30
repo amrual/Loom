@@ -57,7 +57,7 @@ private struct LoomAccessibilityHostReader<Host: LoomAccessibilityHost>: LoomAcc
     func fieldValue(_ e: Element) -> String? {
         let text = e.style.text
         guard e.kind == .tokenField else { return e.style.secure ? nil : text }
-        return (LoomInputToken.list(e.style.steps).map(\.title) + (text.isEmpty ? [] : [text])).joined(separator: ", ")
+        return (LoomTokenFlow.read(e.style.steps).map(\.title) + (text.isEmpty ? [] : [text])).joined(separator: ", ")
     }
 }
 

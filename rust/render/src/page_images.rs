@@ -586,6 +586,16 @@ impl PageImages {
                 used += 1;
                 return Ok(());
             }
+            let mark = page.checkmark(layer)?;
+            let overlay = mark.and_then(|(name, selected, _)| {
+                let [opacity, scale] = snapshot.display.drawing()
+                    .and_then(|scene| scene.checkmark_pose(request.identity))
+                    .unwrap_or([if selected { 1. } else { 0. }, 1.]);
+                (opacity > 0.).then_some((name, opacity, scale))
+            });
+            if overlay.is_some() && matches!(request.symbol, loom_runtime::model::Value::Null) {
+                request.asked.get_or_insert([0.; 2]);
+            }
             if let Some((asset, hold)) = resolve(source, &mut request, Some(layer.instance))? {
                 let slot = used;
                 used += 1;
@@ -603,7 +613,6 @@ impl PageImages {
                 let place =
                     transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
                 let drawing = &mut self.drawings[slot];
-                let mark = page.checkmark(layer)?;
                 if let Some((_, _, clipped)) = mark {
                     drawing.center_checkmark(&mut request, &asset, clipped);
                 }
@@ -636,12 +645,7 @@ impl PageImages {
                     }
                     drawing.sample(request.sampling, request.placement);
                 }
-                if let Some((name, selected, _)) = mark
-                    && let [opacity, scale] = snapshot.display.drawing()
-                        .and_then(|scene| scene.checkmark_pose(request.identity))
-                        .unwrap_or([if selected { 1. } else { 0. }, 1.])
-                    && opacity > 0.
-                {
+                if let Some((name, opacity, scale)) = overlay {
                     request.name = name.into();
                     request.first = request.first.map(|_| First::Leaving);
                     request.shape = crate::list::BoxShape { frame, ..Default::default() };

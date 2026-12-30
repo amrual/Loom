@@ -193,6 +193,8 @@ fn hide(window: &Window) -> Option<Way> {
             window.minimize_window();
             Some(Way::Minimized)
         }
+        #[cfg(target_os = "linux")]
+        RawWindowHandle::Wayland(_) => window.hide_window().then_some(Way::Unmapped),
         #[cfg(target_os = "windows")]
         RawWindowHandle::Win32(handle) => {
             let handle = handle.hwnd.get() as u64;

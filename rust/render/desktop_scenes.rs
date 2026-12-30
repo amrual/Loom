@@ -1196,11 +1196,6 @@ HStack(spacing: 0) {
 
     #[cfg(feature = "capture")]
     fn sampled_element(reader: &str, child: Option<bool>, hidden: bool) -> [[u8; 4]; 2] {
-        use super::super::{DesktopPages, Placing, Surface};
-        use crate::desktop::{stage, window::tests::page_config};
-        use loom_compiler::{Options, Trust as CompileTrust, libraries::Libraries};
-
-        let _guard = exclusive();
         let opacity = if child.is_some() { 1 } else { 0 };
         let art = if child.is_some() {
             r#"ZStack { Media("child").frame(width: 20, height: 20) }"#
@@ -1228,6 +1223,17 @@ HStack(spacing: 0) {{
     {reader}
 }}.frame(width: 40, height: 20).background("#000000")
 "##);
+        let rgba = captured_row(&source, child);
+        [25, 35].map(|x| rgba[x])
+    }
+
+    #[cfg(feature = "capture")]
+    fn captured_row(source: &str, child: Option<bool>) -> [[u8; 4]; 40] {
+        use super::super::{DesktopPages, Placing, Surface};
+        use crate::desktop::{stage, window::tests::page_config};
+        use loom_compiler::{Options, Trust as CompileTrust, libraries::Libraries};
+
+        let _guard = exclusive();
         let options = Options {
             trust: CompileTrust::App, prelude: None, libraries: &Libraries::standard(),
             resolver: None, source_id: None, lints: false, pixels: false,
@@ -1241,7 +1247,7 @@ HStack(spacing: 0) {{
             assert_eq!(page.state, 0);
             page.id
         };
-        let page = open(&source);
+        let page = open(source);
         let mut pages = DesktopPages::default();
         pages.confirm_shield(true);
         let surface = Surface { width: 40., height: 20., scale: 1., effects: false };
@@ -1269,7 +1275,85 @@ HStack(spacing: 0) {{
         if child.is_some() {
             assert_eq!(rgba.as_chunks::<4>().0[10 * width + 5], [0, 255, 0, 255]);
         }
-        [25, 35].map(|x| rgba.as_chunks::<4>().0[10 * width + x])
+        std::array::from_fn(|x| rgba.as_chunks::<4>().0[10 * width + x])
+    }
+
+    #[cfg(feature = "capture")]
+    fn fill_row(fill: &str, passes: &str) -> [[u8; 4]; 40] {
+        let source = format!(r##"
+shader halves """
+LOOM_FILL(halves) {{ return {fill}; }}
+"""
+shader mirror """
+LOOM_LAYER_EFFECT(mirror) {{ return layer.sample(float2(u.size.x - position.x, position.y)); }}
+"""
+shader interior """
+LOOM_LAYER_EFFECT(interior) {{ return layer.sample(float2(clamp(u.size.x - position.x, 1.0, u.size.x - 1.0), position.y)); }}
+"""
+MetalView("halves", passes: [{passes}]).frame(width: 40, height: 20)
+"##);
+        captured_row(&source, None)
+    }
+
+    #[cfg(feature = "capture")]
+    fn edge_row(passes: &str) -> [[u8; 4]; 40] {
+        fill_row("position.x < u.size.x * 0.5 ? half4(1, 0, 0, 1) : half4(0, 0, 1, 1)", passes)
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_blur_keeps_its_edge_between_two_mirrors() {
+        for passes in [
+            r#"["blur": 3, "edge": "extend"]"#,
+            r#"["shader": "mirror"], ["blur": 3, "edge": "extend"], ["shader": "mirror"]"#,
+        ] {
+            let row = edge_row(passes);
+            assert_eq!(row[2], [255, 0, 0, 255], "{passes}");
+            assert_eq!(row[37], [0, 0, 255, 255], "{passes}");
+            let [red, _, blue, _] = row[19];
+            assert!((110..=150).contains(&red) && (105..=145).contains(&blue), "{passes}: {:?}", row[19]);
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_blur_before_the_first_mirror_follows_its_scale_and_light() {
+        let row = edge_row(r#"["blur": 3, "edge": "extend"], ["shader": "mirror"]"#);
+        assert_eq!(row[1], [0, 0, 255, 255]);
+        let [red, _, blue, _] = row[20];
+        assert!((108..=148).contains(&red) && (253..=257).contains(&(u16::from(red) + u16::from(blue))), "{:?}", row[20]);
+        let scaled = edge_row(r#"["blur": [3, 0], "edge": "extend", "scale": [0.5, 0.25]], ["shader": "mirror"]"#);
+        assert_eq!(scaled[1], row[1]);
+        assert!(scaled[20][0] > 100 && scaled[20][2] > 80, "{:?}", scaled[20]);
+        let light = edge_row(r#"["blur": 3, "edge": "extend", "linear": true], ["shader": "mirror"]"#);
+        assert!(light[20][0] > red && light[20][2] > blue, "{:?}", light[20]);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_zero_blur_keeps_the_input_and_ignores_its_rectangle_and_scale() {
+        let plain = edge_row(r#"["shader": "mirror"]"#);
+        let zero = edge_row(r#"["blur": 0, "within": [0, 0, 20, 20], "scale": 0.25], ["shader": "mirror"]"#);
+        assert_eq!(plain, zero);
+        let tiny = edge_row(r#"["blur": 0.004, "within": [0, 0, 20, 20], "scale": 0.25], ["shader": "mirror"]"#);
+        assert_eq!(plain, tiny);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_scaled_blur_counts_each_column_in_the_requested_light() {
+        let stripes = "fract(position.x * 0.5) < 0.5 ? half4(0, 0, 0, 1) : half4(1, 1, 1, 1)";
+        for (linear, grey) in [(false, 128u8), (true, 188u8)] {
+            let passes = format!(r#"["blur": 3, "scale": 0.5, "edge": "extend", "linear": {linear}], ["shader": "mirror"]"#);
+            let row = fill_row(stripes, &passes);
+            assert_eq!(row[20][3], 255);
+            let interior = fill_row(stripes, &passes.replace("mirror", "interior"));
+            assert!(interior.iter().all(|c| c[0].abs_diff(grey) <= 6 && c[3] == 255), "{passes}: {interior:?}");
+            for [red, green, blue, alpha] in row {
+                let expected = (f32::from(grey) * f32::from(alpha) / 255.).round() as u8;
+                assert!(alpha > 0 && red.abs_diff(expected) <= 6 && red == green && green == blue, "{passes}: {row:?}");
+            }
+        }
     }
 
     #[cfg(feature = "capture")]

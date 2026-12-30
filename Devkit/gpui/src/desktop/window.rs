@@ -955,6 +955,8 @@ pub fn loom_host_page_place<'a>(
 #[cfg(feature = "desktop")]
 #[ffi_export]
 pub fn loom_host_page_element_picture(handle: u64, element: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, isolated: bool) -> bool {
+    // A picture can be asked for while another page draws its children; it is no child of that page.
+    let _child = crate::desktop::media::named_pictures::ChildImages::enter(0);
     let surface = stage::runtime_render::Surface { width, height, scale, effects: false };
     let placement = stage::runtime_render::Placing { x, y, zoom: 1., opacity: 1., is_flat: true, background: 0 };
     RUST_PAGE.with_borrow(|pages| pages.public_picture(handle, element, surface, placement, isolated).unwrap_or(false))
@@ -1257,6 +1259,21 @@ pub(super) fn replace_picture(id: u32, old: gpui::ImageId, image: &std::sync::Ar
     } else {
         NEXT.set(Some(shown));
         PENDING.with_borrow_mut(|p| p.picture = true);
+    }
+    true
+}
+
+#[cfg(feature = "desktop")]
+pub(super) fn received_frames(watching: &[(u64, u64)], delivered: bool) -> bool {
+    if PENDING.with_borrow(|p| p.drawing || p.placing_rows) { return false; }
+    let queued = NEXT.with_borrow(Option::is_some);
+    let target = if queued { &NEXT } else { &SHOWN };
+    let Some(visible) = target.with_borrow_mut(|shown| {
+        let s = shown.as_mut().filter(|s| !s.waits && !s.private_scene && s.private_page.is_none() && !s.scene.handing_over())?;
+        s.scene.received_frames(watching, delivered)
+    }) else { return false };
+    if visible && !queued && !FOLLOWING.get() && !PENDING.with_borrow_mut(|p| std::mem::replace(&mut p.inline, true)) {
+        loom_host_signal();
     }
     true
 }
@@ -2302,8 +2319,7 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
             step(at.x.into(), at.y.into(), 0., 0.);
         }
         let source = if is_finger { contact::Source::Drag } else { contact::Source::Wheel };
-        if e.touch_phase == gpui::TouchPhase::Moved && e.modifiers == Modifiers::default()
-            && !matches!(e.delta, ScrollDelta::Pages(_))
+        if normalized.precise && e.touch_phase == gpui::TouchPhase::Moved && e.modifiers == Modifiers::default()
             && contact::shift(e.position, normalized.dx, normalized.dy, source, window, cx)
         {
             SCROLL_MODIFIERS.set(0);
@@ -2749,6 +2765,8 @@ pub fn loom_host_run(
         super::monitors::watch(cx);
         #[cfg(target_os = "linux")]
         super::keyboard::watch(cx);
+        #[cfg(target_os = "linux")]
+        webkit::watch(cx);
         #[cfg(target_os = "windows")]
         super::layouts::watch(cx);
         super::idle::watch(cx);

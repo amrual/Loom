@@ -414,12 +414,18 @@ public struct LoomScreenResolver {
         }
     }
 
-    public func exportDefault(id: String, source: String) {
-        guard let dir = directory else { return }
+    @discardableResult
+    public func exportDefault(id: String, source: String) -> Bool {
+        guard let dir = directory else { return false }
         let url = dir.appendingPathComponent("\(id).default.loom")
         let data = Data(source.utf8)
-        guard FileManager.default.contents(atPath: url.path) != data else { return }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+        guard FileManager.default.contents(atPath: url.path) != data else { return true }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 }

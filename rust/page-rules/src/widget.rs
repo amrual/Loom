@@ -7,7 +7,7 @@ use loom_runtime::{
 use crate::{
     libraries,
     page::{Fields, Page, Place, Refusal, Verdict},
-    views::{Blocked, Views},
+    views::Profile,
 };
 
 const COMPILED_BYTES: usize = 512 << 10;
@@ -15,103 +15,11 @@ const BUDGET: &str =
     "Widget exceeds 1024 views, 4096 expressions, 512 actions, 128 slots, 12 sources or 512 KiB compiled";
 const UNSUPPORTED: &str = "Widget uses an unsupported view, effect or asset. Use procedural game art and SF Symbols.";
 
-const VIEWS: Views = Views {
-    audience: "message widgets",
-    allowed: &[
-        "VStack",
-        "HStack",
-        "ZStack",
-        "Group",
-        "Spacer",
-        "Divider",
-        "Text",
-        "Image",
-        "Rectangle",
-        "Circle",
-        "Button",
-        "Toggle",
-        "TextField",
-        "SearchField",
-        "TokenField",
-        "TimePicker",
-        "ColorPicker",
-        "Slider",
-        "StepSlider",
-        "Segments",
-        "Progress",
-        "RadialProgress",
-        "InfiniteProgress",
-        "Spinner",
-        "ScrollView",
-        "Pager",
-        "List",
-        "LazyGrid",
-        "HList",
-        "Grid",
-        "Wrap",
-        "ViewThatFits",
-        "PieChart",
-        "Chart",
-        "ChartPreview",
-        "ChartLegend",
-        "VoiceBlob",
-        "FireTimer",
-        "Scene3D",
-        "Particles",
-    ],
-    blocked: &[
-        Blocked::new(
-            "Media",
-            &[NodeKind::Media],
-            &[],
-            "it plays account photos and videos through the app's media players, which reaches host data",
-        ),
-        Blocked::new(
-            "CodeField",
-            &[NodeKind::CodeField],
-            &[],
-            "it imitates Telegram's sign-in code entry, a phishing risk; use TextField",
-        ),
-        Blocked::new(
-            "Svg",
-            &[NodeKind::Svg],
-            &[PropKey::Svg],
-            "compiled vector paths are not bounded by the add-on budget; use SF Symbols or package images",
-        ),
-        Blocked::new(
-            ".shader",
-            &[],
-            &[PropKey::Shader],
-            "shaders are only available in screen overlays, which use the built-in shaders under a GPU time budget",
-        ),
-        Blocked::new(".rasterize", &[], &[PropKey::Rasterize], "bitmaps of any size can exhaust memory"),
-        Blocked::new(".replicate", &[], &[PropKey::Replicate], "replicated layers multiply past the view budget"),
-        Blocked::new(
-            ".onDrop",
-            &[],
-            &[PropKey::OnDrop, PropKey::OnDropHover],
-            "it would receive files and text dragged from Telegram and other apps",
-        ),
-        Blocked::new(
-            "markdown and rich text",
-            &[],
-            &[PropKey::Markdown, PropKey::Rich],
-            "links and mentions in rich text open app destinations without the link allowlist",
-        ),
-        Blocked::new(".mask(content)", &[], &[PropKey::MaskContent], "view masks are not reviewed for add-ons yet"),
-        Blocked::new(
-            "sound",
-            &[],
-            &[PropKey::Sound, PropKey::Audio],
-            "message widgets and screen overlays play no sound",
-        ),
-    ],
-};
-
 pub(crate) fn check(page: &Page) -> Verdict {
     libraries::widget(page)?;
     budget(page)?;
-    VIEWS.check(page)?;
+    Profile::Widget.views(page)?;
+    Profile::Widget.surfaces(page)?;
     assets(page)?;
     effects(page)?;
     actions(page)

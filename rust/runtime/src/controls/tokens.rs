@@ -1,9 +1,9 @@
-use super::{Point, popover::clipped_anchor, swift_max, swift_min};
+use super::{Point, swift_max, swift_min};
 use crate::{
     model::{Frame, StringId, Value},
     values::{Result, Values},
 };
-use std::{collections::HashSet, ops::Range};
+use std::ops::Range;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
@@ -161,170 +161,6 @@ pub fn read(
     }))
 }
 
-const SMALL_LIST: usize = 64;
-
-enum IdIndex<'a> {
-    Sorted(&'a [i64]),
-    Set(&'a HashSet<i64>),
-}
-
-impl<'a> IdIndex<'a> {
-    fn new(
-        ids: impl ExactSizeIterator<Item = i64>,
-        buffer: &'a mut [i64; SMALL_LIST],
-        set: &'a mut HashSet<i64>,
-    ) -> Self {
-        if let Some(keys) = buffer.get_mut(..ids.len()) {
-            for (key, id) in keys.iter_mut().zip(ids) {
-                *key = id;
-            }
-            keys.sort_unstable();
-            Self::Sorted(keys)
-        } else {
-            set.clear();
-            set.extend(ids);
-            Self::Set(set)
-        }
-    }
-
-    fn contains(&self, id: i64) -> bool {
-        match self {
-            Self::Sorted(keys) => keys.binary_search(&id).is_ok(),
-            Self::Set(keys) => keys.contains(&id),
-        }
-    }
-
-    fn missing(&self, ids: impl Iterator<Item = i64>, out: &mut Vec<usize>) {
-        out.extend(ids.enumerate().filter_map(|(i, id)| (!self.contains(id)).then_some(i)));
-    }
-
-    fn unique(&self, count: usize) -> bool {
-        match self {
-            Self::Sorted(keys) => keys.windows(2).all(|pair| pair[0] != pair[1]),
-            Self::Set(keys) => keys.len() == count,
-        }
-    }
-}
-
-#[derive(Default)]
-pub struct Difference {
-    old: HashSet<i64>,
-    new: HashSet<i64>,
-    pub added: Vec<usize>,
-    pub removed: Vec<usize>,
-    pub rearranged: bool,
-}
-impl Difference {
-    pub fn update<T: PartialEq>(&mut self, old: &[Token<T>], new: &[Token<T>]) {
-        self.update_by(old, new, |t| t.id, new.starts_with(old));
-    }
-
-    pub fn update_ids(&mut self, old: &[i64], new: &[i64], same_prefix: bool) {
-        self.update_by(old, new, |id| *id, same_prefix);
-    }
-
-    fn update_by<T>(&mut self, old: &[T], new: &[T], id: fn(&T) -> i64, same_prefix: bool) {
-        self.added.clear();
-        self.removed.clear();
-        self.rearranged = false;
-        if same_prefix && old.len() == new.len() {
-            return;
-        }
-        let mut before = [0; SMALL_LIST];
-        let mut after = [0; SMALL_LIST];
-        let known = IdIndex::new(old.iter().map(id), &mut before, &mut self.old);
-        let kept = IdIndex::new(new.iter().map(id), &mut after, &mut self.new);
-        known.missing(new.iter().map(id), &mut self.added);
-        kept.missing(old.iter().map(id), &mut self.removed);
-        self.rearranged = !same_prefix
-            && old.len() + self.added.len() == new.len()
-            && known.unique(old.len())
-            && kept.unique(new.len());
-    }
-
-    pub fn removed_ids(old: &[i64], new: &[i64]) -> Vec<usize> {
-        if new.starts_with(old) {
-            return Vec::new();
-        }
-        let mut buffer = [0; SMALL_LIST];
-        let mut set = HashSet::new();
-        let kept = IdIndex::new(new.iter().copied(), &mut buffer, &mut set);
-        let mut removed = Vec::new();
-        kept.missing(old.iter().copied(), &mut removed);
-        removed
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u8)]
-pub enum TextChange {
-    None,
-    Show,
-    Report,
-}
-
-#[derive(Default)]
-pub struct Field {
-    tokens: Vec<Token>,
-    failed: Vec<i64>,
-    text: String,
-    kept: HashSet<i64>,
-    removed: Vec<Token>,
-}
-impl Field {
-    pub fn typed(&mut self, text: &str) -> bool {
-        if self.text == text {
-            return false;
-        }
-        self.text.clear();
-        self.text.push_str(text);
-        true
-    }
-    pub fn text(&mut self, text: &str, shown: &str) -> TextChange {
-        Self::text_change(self.typed(text), text == shown)
-    }
-    pub fn text_change(changed: bool, matches: bool) -> TextChange {
-        if matches {
-            TextChange::None
-        } else if changed {
-            TextChange::Show
-        } else {
-            TextChange::Report
-        }
-    }
-    pub fn update(&mut self, tokens: &[Token]) -> bool {
-        if self.tokens == tokens {
-            return false;
-        }
-        self.tokens.clear();
-        self.tokens.extend_from_slice(tokens);
-        true
-    }
-    pub fn failed(&mut self, failed: &[i64]) -> bool {
-        if self.failed == failed {
-            return false;
-        }
-        self.failed.clear();
-        self.failed.extend_from_slice(failed);
-        true
-    }
-    pub fn removed(&mut self, leaving: &[Token]) -> &[Token] {
-        self.removed.clear();
-        if self.tokens != leaving {
-            self.kept.clear();
-            self.kept.extend(leaving.iter().map(|t| t.id));
-            self.removed.extend(
-                self.tokens
-                    .iter()
-                    .filter(|t| !self.kept.contains(&t.id))
-                    .copied(),
-            );
-            self.update(leaving);
-        }
-        &self.removed
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Hit {
     pub token: u64,
@@ -361,49 +197,6 @@ pub fn hit(
     None
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Click {
-    Remove(u64),
-    Select(u64),
-}
-#[derive(Default)]
-pub struct Press {
-    pressed: Option<Hit>,
-}
-impl Press {
-    pub fn focuses(hit: bool, enabled: bool, placeholder: bool) -> bool {
-        enabled && !hit && placeholder
-    }
-    pub fn press(&mut self, hit: Option<Hit>, enabled: bool, placeholder: bool) -> bool {
-        if !enabled {
-            return false;
-        }
-        self.pressed = hit;
-        Self::focuses(hit.is_some(), enabled, placeholder)
-    }
-    pub fn cancel(&mut self) {
-        self.pressed = None;
-    }
-    pub fn release(&mut self, enabled: bool, hit: impl FnOnce() -> Option<Hit>) -> Option<Click> {
-        let pressed = self.pressed.take()?;
-        if !enabled {
-            return None;
-        }
-        let hit = hit()?;
-        Self::click(pressed, hit)
-    }
-    pub fn click(pressed: Hit, hit: Hit) -> Option<Click> {
-        if hit.token != pressed.token {
-            return None;
-        }
-        Some(if pressed.clear && hit.clear {
-            Click::Remove(hit.token)
-        } else {
-            Click::Select(hit.token)
-        })
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Scroll {
     pub offset: f64,
@@ -411,26 +204,8 @@ pub struct Scroll {
     pub size: Point,
 }
 impl Scroll {
-    pub fn new(size: Point) -> Self {
-        Self {
-            offset: 0.,
-            content: 30.,
-            size,
-        }
-    }
-    pub fn limit(&self) -> f64 {
-        swift_max(0., self.content - self.size.y)
-    }
     pub fn overflows(&self) -> bool {
         self.content > self.size.y
-    }
-    pub fn bounds(&self) -> Frame {
-        Frame {
-            x: 0.,
-            y: self.offset,
-            width: self.size.x,
-            height: self.size.y,
-        }
     }
     pub fn knob(&self) -> Option<Frame> {
         if !self.overflows() {
@@ -445,27 +220,6 @@ impl Scroll {
             width: 6.,
             height: length,
         })
-    }
-    pub fn move_to(&mut self, y: f64) -> bool {
-        let target = swift_min(swift_max(0., y), self.limit());
-        if self.offset == target {
-            return false;
-        }
-        self.offset = target;
-        true
-    }
-    pub fn wheel_target(&self, delta: f64, precise: bool) -> f64 {
-        self.offset - if precise { delta } else { delta * 10. }
-    }
-    pub fn host_rect(&self, rect: Frame, frame: Frame) -> Frame {
-        Frame {
-            x: rect.x + frame.x,
-            y: rect.y + (frame.y - self.offset),
-            ..rect
-        }
-    }
-    pub fn visible_rect(&self, rect: Frame, frame: Frame) -> Option<Frame> {
-        clipped_anchor(rect, self.bounds()).map(|r| self.host_rect(r, frame))
     }
 }
 
@@ -555,21 +309,6 @@ pub fn flow(widths: &[f64], width: f64, measure: bool) -> Flow {
     Flow { origins, end, height: content_height(end) }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Slot {
-    pub width: f64,
-    pub x: f64,
-    pub y: f64,
-}
-
-pub fn place(slots: &mut [Slot], width: f64) -> Point {
-    walk(slots.iter_mut(), width, false, |s| s.width, |s, p| {
-        s.x = p.x;
-        s.y = p.y;
-    })
-}
-
 pub struct Chip {
     pub size: Point,
     pub title: Frame,
@@ -604,43 +343,6 @@ pub fn editor(end: Point, width: f64) -> (Frame, Point) {
     )
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
-pub struct Motion {
-    pub movement: u8,
-    pub fades: bool,
-    pub pops: bool,
-}
-
-impl Motion {
-    pub fn new(fresh: bool, animated: bool, reduced: bool) -> Self {
-        let fades = animated && fresh;
-        let movement = if !animated || fresh { 0 } else if reduced { 1 } else { 2 };
-        Self { movement, fades, pops: fades && !reduced }
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
-pub struct Resize {
-    pub height: f64,
-    pub changed: bool,
-    pub first: bool,
-    pub animate: bool,
-    pub notify: bool,
-}
-
-pub fn resize(content: f64, previous: Option<f64>, animated: bool) -> Resize {
-    let height = swift_min(content, 108.);
-    let first = previous.is_none();
-    let changed = previous != Some(height);
-    Resize {
-        height, changed, first,
-        animate: changed && animated && !first,
-        notify: changed && !first,
-    }
-}
-
 pub fn title(raw: &str) -> String {
     raw.split([
         '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
@@ -669,6 +371,7 @@ pub(crate) fn measure(
     instance: u32,
     props: &[crate::session::EvaluatedProperty],
     width: f64,
+    native: bool,
     host: &mut impl crate::layout::page::TextHost,
 ) -> Option<crate::layout::box_model::Size> {
     use crate::layout::{box_model::Size, page::TextItem};
@@ -682,13 +385,19 @@ pub(crate) fn measure(
     let mut widths = Vec::with_capacity(tokens.len());
     for item in tokens {
         let text = values.text(item.ok()?.title).ok()?;
-        let item = TextItem {
-            text: &text,
-            line_limit: 1,
-            instance,
+        let shown = if native {
+            let text = self::title(&text);
+            let text = if text.is_empty() { "\u{200b}" } else { &text };
+            host.line_size(text, 14., 400., Some(width - 40.))?.width
+        } else {
+            let item = TextItem {
+                text: &text,
+                line_limit: 1,
+                instance,
+            };
+            host.field_prompt(item, width, session, props)?.size.width
         };
-        let title = host.field_prompt(item, width, session, props)?.size.width;
-        widths.push(title.min(width - 40.) + CHROME);
+        widths.push(shown.min(width - 40.) + CHROME);
     }
     Some(Size {
         width,
@@ -712,10 +421,8 @@ fn flow_reserves_an_editor_and_wraps_at_the_next_chip() {
 
 #[cfg(test)]
 fn laid(widths: &[f64], width: f64) -> (Vec<Point>, Point, f64) {
-    let mut slots: Vec<Slot> = widths.iter().map(|&width| Slot { width, x: 0., y: 0. }).collect();
-    let end = place(&mut slots, width);
-    let origins = slots.iter().map(|slot| Point { x: slot.x, y: slot.y }).collect();
-    (origins, end, content_height(end))
+    let placed = flow(widths, width, false);
+    (placed.origins, placed.end, placed.height)
 }
 
 #[test]
@@ -784,27 +491,4 @@ fn the_scroll_knob_reaches_both_ends() {
         Scroll { offset: 108., content: 216., size }.knob(),
         Some(Frame { x: 331., y: 162., width: 6., height: 51. })
     );
-}
-
-#[test]
-fn a_new_token_appears_in_place_and_the_others_move_aside() {
-    assert_eq!(Motion::new(true, true, false), Motion { movement: 0, fades: true, pops: true });
-    assert_eq!(Motion::new(false, true, false), Motion { movement: 2, fades: false, pops: false });
-}
-
-#[test]
-fn reduced_motion_slides_and_fades_without_spring_or_pop() {
-    assert_eq!(Motion::new(false, true, true).movement, 1);
-    let fresh = Motion::new(true, true, true);
-    assert!(fresh.fades);
-    assert!(!fresh.pops);
-}
-
-#[test]
-fn a_change_without_animation_only_places_the_tokens() {
-    for fresh in [true, false] {
-        for reduced in [true, false] {
-            assert_eq!(Motion::new(fresh, false, reduced), Motion { movement: 0, fades: false, pops: false });
-        }
-    }
 }

@@ -1,5 +1,5 @@
 use super::{find, frame::Writer, input::*, interaction::scalar};
-use loom_motion::SwipeMotion;
+use crate::scroll::SwipeMotionObject;
 use loom_runtime::{
     controls::{
         batch::Change,
@@ -9,7 +9,6 @@ use loom_runtime::{
     identity::InstanceId,
     session::{Input, Session},
 };
-use std::sync::Mutex;
 
 pub(super) struct Call {
     row: (InstanceId, u32),
@@ -118,13 +117,13 @@ pub(super) fn write(w: &mut Writer, session: &Session<'_>, rows: Vec<RowState>, 
     w.count(3)?;
     w.open(rows.len())?;
     for (node, row) in rows {
-        w.open(16)?;
+        w.open(15)?;
         w.place((row.identity, node))?;
         w.flag(row.active)?;
         w.flag(row.rtl)?;
         w.real(row.direction)?;
         w.real(row.time)?;
-        let motion = crate::keep(|_| 0, || Some(Mutex::new(row.motion)));
+        let motion = SwipeMotionObject::keep(row.motion, Some(row.sides));
         w.whole(motion.id as i64)?;
         w.flag(row.awaits_update)?;
         w.flag(row.delivered)?;
@@ -137,14 +136,6 @@ pub(super) fn write(w: &mut Writer, session: &Session<'_>, rows: Vec<RowState>, 
         }
         w.samples(&row.samples)?;
         w.flag(row.needs_icons)?;
-        w.open(2)?;
-        for side in row.action_ids {
-            w.open(side.len())?;
-            for id in side {
-                w.byte(5)?;
-                w.string(&id)?;
-            }
-        }
     }
     match held.and_then(|held| Some((place(session, held.instance)?, held))) {
         Some((at, held)) => {
@@ -196,16 +187,15 @@ pub(super) fn read(row: Input<'_>) -> Option<RowState> {
         deadline,
         Input::List(samples),
         Input::List(icons),
-        Input::List([first, second]),
     ] = list(row)?
     else {
         return None;
     };
-    let motion = find::<Mutex<SwipeMotion>>(motion as u64)?.lock().ok()?.clone();
-    let ids = |side| list(side)?.iter().map(|&id| text(id).map(str::to_owned)).collect::<Option<Vec<_>>>();
+    let object = find::<SwipeMotionObject>(motion as u64)?;
+    let motion = object.motion.lock().ok()?.clone();
     Some(RowState {
         identity: InstanceId(identity as u64),
-        action_ids: [ids(*first)?, ids(*second)?],
+        sides: object.sides.clone()?,
         active,
         rtl,
         direction: scalar(direction)?,

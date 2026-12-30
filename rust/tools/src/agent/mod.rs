@@ -565,11 +565,11 @@ impl Host {
             .find(|dir| dir.join("themes.json").is_file())
     }
 
-    fn host_vocabulary(&self) -> docs::HostVocabulary {
+    fn host_vocabulary(&self) -> docs::reference::HostVocabulary {
         let Some(dir) = self.theme_directory() else {
-            return docs::HostVocabulary::default();
+            return docs::reference::HostVocabulary::default();
         };
-        let mut vocab = docs::HostVocabulary::default();
+        let mut vocab = docs::reference::HostVocabulary::default();
         if let Some((_, theme)) = crate::theme_export::themes(&dir).into_iter().next() {
             let mut colors: std::collections::BTreeSet<String> = theme.colors.into_keys().collect();
             for name in docs::reference::SYSTEM_COLORS {
@@ -585,23 +585,23 @@ impl Host {
     }
 
     fn docs(&self, args: &Value) -> Result<Value> {
-        let mut topics = docs::topics();
-        let pages = match &self.config.profile {
-            Some(host) => docs::host_pages(host, &mut topics),
-            None => Default::default(),
-        };
+        let guide = docs::guide(
+            self.config.profile.as_ref(),
+            self.config.prelude.is_some(),
+            &self.libraries,
+        );
+        let topics = guide.topics();
         let Some(topic) = args.string("topic").filter(|s| !s.is_empty()) else {
             return Ok(object([("topics", list(topics.into_iter()))]));
         };
-        let found = if topic.split_whitespace().next() == Some("reference") {
-            let prelude = self.config.prelude.as_ref().map_or("", |(_, s)| s.as_str());
-            let vocabulary = self.host_vocabulary();
-            docs::lookup_with_host(topic, true, prelude, || self.components(), &vocabulary)
-                .map(|text| text.into_owned())
-        } else {
-            let count = self.libraries.len();
-            docs::custom(topic, true, &pages, None, &self.libraries, count)
-        };
+        let found = guide.lookup(topic, false, || {
+            let prelude = self
+                .config
+                .prelude
+                .as_ref()
+                .map_or("", |(_, source)| source);
+            docs::reference(prelude, &self.components(), &self.host_vocabulary())
+        });
         let text = found
             .ok_or_else(|| format!("nothing named {topic} in the docs; \"search {topic}\" finds lines that mention it. Topics: {}; also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"",topics.join(", ")))?;
         Ok(object([("text", Value::string(&text))]))

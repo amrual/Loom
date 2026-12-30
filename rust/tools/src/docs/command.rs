@@ -1,12 +1,10 @@
-use super::{bounded, catalog, index_sources, lookup, quote, reference, sections, topics};
+use super::{guide, quote, reference, reference::HostVocabulary};
 use crate::{
     Value,
     arguments::Arguments,
-    profile::Profile,
     protocol::{Fields, object},
 };
 use loom_compiler::libraries::Library;
-use std::collections::BTreeMap;
 
 pub(crate) fn document(lib: &Library, manifest: &Value) -> Value {
     let functions = lib
@@ -34,100 +32,6 @@ pub(crate) fn document(lib: &Library, manifest: &Value) -> Value {
         ("summary", Value::string(&lib.summary)),
         ("functions", Value::list(functions)),
     ])
-}
-
-fn reference_with(source: &str, desktop: bool) -> String {
-    let mut out = reference::reference(false);
-    loom_compiler::documentation::reference::component_section(&mut out, "Prelude", source, None);
-    if desktop {
-        out.push_str(&reference::reference(true)[reference::reference(false).len()..])
-    }
-    out
-}
-
-pub(crate) fn host_pages<'a>(
-    profile: &'a Profile,
-    topics: &mut Vec<&'a str>,
-) -> BTreeMap<&'a str, &'a str> {
-    let mut pages = BTreeMap::new();
-    if let Some(body) = &profile.prelude_docs {
-        pages.insert("prelude", body.as_str());
-    }
-    for (id, text) in &profile.docs {
-        if !topics.contains(&id.as_str()) {
-            topics.push(id);
-            pages.insert(id.as_str(), text.as_str());
-        }
-    }
-    pages
-}
-
-pub(crate) fn custom(
-    topic: &str,
-    desktop: bool,
-    docs: &BTreeMap<&str, &str>,
-    prelude: Option<&str>,
-    libraries: &[Value],
-    profile_count: usize,
-) -> Option<String> {
-    let words = topic.split_whitespace().collect::<Vec<_>>();
-    let (&first, rest) = words.split_first()?;
-    let part = match rest {
-        [] => Some(1),
-        [n] => n.parse::<i64>().ok().map(|n| n.max(1) as usize),
-        _ => None,
-    };
-    if let Some(&source) = docs.get(first) {
-        return match part {
-            Some(part) => Some(bounded(first, source, part).into_owned()),
-            None if first != "prelude" => sections::section(source, &rest.join(" ")),
-            _ => None,
-        };
-    }
-    if first == "reference"
-        && let Some(part) = part
-        && let Some(source) = prelude.filter(|s| !s.is_empty())
-    {
-        return Some(bounded(first, &reference_with(source, desktop), part).into_owned());
-    }
-    if first == "libraries"
-        && let Some(part) = part
-        && !libraries.is_empty()
-    {
-        return Some(catalog::with(|c| {
-            bounded(first, c.extending(libraries, Vec::new()).reference(), part).into_owned()
-        }));
-    }
-    if (!docs.is_empty() || profile_count > 0)
-        && (super::is_section_id(first) || matches!(first, "search" | "grep"))
-    {
-        let sections = docs
-            .iter()
-            .flat_map(|(&id, &body)| index_sources::markdown(body, id, id, id, 4000, 1.))
-            .collect();
-        let c = catalog::with(|c| c.extending(&libraries[..profile_count], sections));
-        if !rest.is_empty() && matches!(first, "search" | "grep") {
-            let terms = rest.join(" ");
-            if first == "search"
-                && let Some(found) = c.index().search(&terms, 6000)
-            {
-                return Some(found);
-            }
-            return sections::grep_with(
-                &terms,
-                c.reference(),
-                docs.iter()
-                    .filter(|(id, _)| **id != "prelude")
-                    .map(|(&k, &v)| (k, v)),
-            );
-        }
-        if let Some(part) = part
-            && let Some(body) = c.index().read(first, part)
-        {
-            return Some(body);
-        }
-    }
-    lookup(topic, desktop).map(|v| v.into_owned())
 }
 
 pub(crate) fn run(args: &[String]) -> Result<String, String> {
@@ -164,13 +68,12 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
     };
     let mut libraries = Vec::new();
     let config = args.environment_with(|lib, v| libraries.push(document(lib, v)))?;
-    let mut names = topics();
-    let mut docs = BTreeMap::new();
-    let mut profile_count = 0;
-    if let Some(profile) = &config.profile {
-        profile_count = profile.libraries.len();
-        docs = host_pages(profile, &mut names);
-    }
+    let guide = guide(
+        config.profile.as_ref(),
+        config.prelude.is_some(),
+        &libraries,
+    );
+    let mut names = guide.topics();
     let cli_guide_paths: &[&str] = if config
         .profile
         .as_ref()
@@ -203,10 +106,20 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
             format!("topics: {}", names.join(", "))
         });
     }
-    if desktop {
-        profile_count = libraries.len();
-    }
-    let text=if topic=="cli" {cli} else {None}.or_else(||custom(&topic,desktop,&docs,config.prelude.as_ref().map(|(_,s)|s.as_str()),&libraries,profile_count)).ok_or_else(||format!(
+    let found = || {
+        let prelude = config.prelude.as_ref().map_or("", |(_, source)| source);
+        let vocabulary = if desktop {
+            HostVocabulary::default()
+        } else {
+            HostVocabulary::EMPTY
+        };
+        Some(
+            guide
+                .lookup(&topic, false, || reference(prelude, "", &vocabulary))?
+                .into_owned(),
+        )
+    };
+    let text = cli.filter(|_| topic == "cli").or_else(found).ok_or_else(|| format!(
         "nothing named {topic} in the docs; \"search {topic}\" finds lines that mention it. Topics: {}; also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"",
         names.join(", ")
     ))?;
@@ -224,19 +137,27 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::docs::lookup;
+    use loom_compiler::documentation::guide::{Guide, Host};
     use std::fs;
+
+    fn asked(query: &str, topic: &str, article: &str) -> Option<String> {
+        let host = Host {
+            pages: vec![(topic.into(), article.into())],
+            ..Host::default()
+        };
+        let guide = Guide::new(host, &[], None);
+        guide
+            .lookup(query, false, String::new)
+            .map(|text| text.into_owned())
+    }
 
     #[test]
     fn topic_continuations_open_by_the_id_returned_by_search() {
         let editor = crate::docs::page("hosting-editor").unwrap();
-        for (id, docs) in [
-            ("hosting-editor#2", BTreeMap::new()),
-            ("guide#2", BTreeMap::from([("guide", editor)])),
-        ] {
-            let read = |query| {
-                custom(query, false, &docs, None, &[], 0)
-                    .unwrap_or_else(|| panic!("missing {query}"))
-            };
+        for id in ["hosting-editor#2", "guide#2"] {
+            let read =
+                |query| asked(query, "guide", editor).unwrap_or_else(|| panic!("missing {query}"));
             let results = read("search TextKit editor pasteboard services");
             assert!(results.contains(&format!(". {id} · ")));
             let section = read(id);
@@ -250,12 +171,9 @@ mod tests {
         let source = r#"component Tile(name = "Doe, Jane", inset = [4, 8]) { Text(name) }
 component Badge(label = "(new)", total = 3) { Text(label) }"#;
         let draft = "component Card(title, size = 2) {";
-        let text = reference::with_host(false, source, draft, &Default::default());
-        let signatures = "- `Tile(name, inset)`\n- `Badge(label, total)`";
-        assert!(text.contains(signatures));
-        assert!(reference_with(source, false).contains(signatures));
+        let text = reference(source, draft, &HostVocabulary::EMPTY);
+        assert!(text.contains("- `Tile(name, inset)`\n- `Badge(label, total)`"));
         assert!(text.contains("## User components\n\n- `Card(title, size)`"));
-        assert!(!reference_with(draft, false).contains("- `Card("));
     }
 
     #[test]
@@ -294,21 +212,10 @@ component Badge(label = "(new)", total = 3) { Text(label) }"#;
         fs::remove_dir_all(root).unwrap();
     }
 
-    fn asked(query: &str, article: &str) -> Option<String> {
-        custom(
-            query,
-            false,
-            &BTreeMap::from([("example", article)]),
-            None,
-            &[],
-            0,
-        )
-    }
-
     #[test]
     fn a_grep_counts_the_words_it_misses_in_the_pages_of_a_host() {
         let page = "## Sample\nZzfixture zzfixture\nZZFIXTURE";
-        let missed = asked("grep ZZfixture zzmissing zzfixture", page).unwrap();
+        let missed = asked("grep ZZfixture zzmissing zzfixture", "example", page).unwrap();
         assert_eq!(
             missed
                 .lines()
@@ -320,7 +227,12 @@ component Badge(label = "(new)", total = 3) { Text(label) }"#;
                 "- zzfixture: 2 lines; `loomc docs search zzfixture`",
             ]
         );
-        let found = asked("grep zzfixture zzmissing", "## Sample\nzzfixture zzmissing").unwrap();
+        let found = asked(
+            "grep zzfixture zzmissing",
+            "example",
+            "## Sample\nzzfixture zzmissing",
+        )
+        .unwrap();
         assert!(
             found.contains("example › Sample: zzfixture zzmissing"),
             "{found}"
@@ -331,7 +243,7 @@ component Badge(label = "(new)", total = 3) { Text(label) }"#;
     fn a_grep_names_the_heading_without_its_line_ending() {
         let article = "## Sample\r\n\r\nFind zzlineprobe\r\n";
         assert_eq!(
-            asked("grep zzlineprobe", article).unwrap(),
+            asked("grep zzlineprobe", "example", article).unwrap(),
             "example › Sample: Find zzlineprobe"
         );
         let missed = loom_compiler::documentation::lookup::Miss::Explain;
@@ -344,7 +256,7 @@ component Badge(label = "(new)", total = 3) { Text(label) }"#;
             missed,
         );
         assert!(missed.unwrap().contains("- zzlineprobe\r: no lines"));
-        assert_eq!(asked("example", article).unwrap(), article);
+        assert_eq!(asked("example", "example", article).unwrap(), article);
     }
 
     #[test]

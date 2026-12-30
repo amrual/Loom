@@ -14,6 +14,7 @@ use std::f64::consts::{PI, TAU};
 
 type Point = [f64; 2];
 type Points = [Point; 8];
+const DEFAULT_WAVE_MAX: f64 = 0.9;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Voice {
@@ -23,6 +24,16 @@ pub(super) struct Voice {
 }
 
 impl Voice {
+    pub(super) fn may_overflow(&self, frame: Frame) -> bool {
+        let [low, high] = self.ranges[0];
+        let circle = low.max(high);
+        let width = frame.width * circle;
+        let height = frame.height * circle;
+        width > frame.height || 2. * height - width > frame.height
+            || circle > 1.
+            || self.ranges[1..].iter().flatten().any(|&scale| scale > DEFAULT_WAVE_MAX)
+    }
+
     pub(super) fn read(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<Self> {
         let property = |key| {
             props
@@ -55,7 +66,7 @@ impl Voice {
     fn new(level: f64, limit: f64, animated: bool, ranges: [Point; 3]) -> Self {
         let finite = |x: f64| x.is_finite().then_some(x);
         let limit = finite(limit).filter(|v| *v > 0.).unwrap_or(1.);
-        let mut scales = [[0., 0.], [0.7, 0.8], [0.8, 0.9]];
+        let mut scales = [[0., 0.], [0.7, 0.8], [0.8, DEFAULT_WAVE_MAX]];
         for (slot, [low, high]) in scales.iter_mut().zip(ranges) {
             let low = finite(low);
             *slot = [low.unwrap_or(slot[0]), finite(high).or(low).unwrap_or(slot[1])];
@@ -102,6 +113,7 @@ struct Wave {
     begin: f64,
     duration: f64,
     speed: f64,
+    shrinking: bool,
 }
 
 impl Wave {
@@ -197,6 +209,10 @@ impl Motion {
         sample
     }
 
+    pub(super) fn shrinking(&self) -> bool {
+        self.waves.iter().any(|wave| wave.shrinking && wave.to.is_some())
+    }
+
     pub(super) fn leave(&mut self, now: f64, traces: &mut Traces, paths: &mut Vec<PathSource>) -> [Option<u32>; 2] {
         let Some(Shown { voice, frame, layers, .. }) = self.shown else { return [None; 2] };
         let sample = self.sample(voice, frame, now, false);
@@ -269,6 +285,7 @@ impl Motion {
         }
         let size = [frame.width, frame.height];
         let resized = self.size != size;
+        let shrinking = self.size[0] > size[0] || self.size[1] > size[1];
         self.size = size;
         let moves = voice.animated && !still;
         let changed = moves != self.moving;
@@ -302,6 +319,7 @@ impl Motion {
                 w.from = w.points(now);
                 w.to = None;
             }
+            w.shrinking |= shrinking && w.from.is_some();
             if moves && (changed || resized) {
                 w.from = w.points(now);
                 w.cycle(size, &mut self.random, now);
@@ -315,6 +333,7 @@ impl Motion {
                 let end = w.begin + w.duration;
                 let next = if now - end > w.duration { now } else { end };
                 w.from = w.to;
+                w.shrinking = false;
                 w.cycle(size, &mut self.random, next);
                 if w.begin + w.duration <= w.begin {
                     break;
@@ -392,6 +411,31 @@ impl Sample {
     fn path(&self, layer: usize) -> Option<(f64, Points)> {
         let (scale, points) = (*self.shapes.get(layer)?)?;
         Some((scale, points?)).filter(|_| scale.is_finite() && scale > 0. && scale <= 1e6)
+    }
+
+    pub(super) fn reaches_clip(&self, frame: Frame, clip: Frame) -> bool {
+        if !self.moving {
+            return false;
+        }
+        let center = [frame.x + frame.width * 0.5, frame.y + frame.height * 0.5];
+        for layer in 0..CIRCLE {
+            let Some((scale, points)) = self.path(layer) else { continue };
+            let mut min = [f64::INFINITY; 2];
+            let mut max = [f64::NEG_INFINITY; 2];
+            curves(&points, |a, b, end| {
+                for point in [a, b, end] {
+                    for axis in 0..2 {
+                        let position = center[axis] + point[axis] * scale;
+                        min[axis] = min[axis].min(position);
+                        max[axis] = max[axis].max(position);
+                    }
+                }
+            });
+            if min[0] < clip.x + clip.width && max[0] > clip.x && min[1] < clip.y + clip.height && max[1] > clip.y {
+                return true;
+            }
+        }
+        false
     }
 
     pub(super) fn has_paths(&self) -> bool {

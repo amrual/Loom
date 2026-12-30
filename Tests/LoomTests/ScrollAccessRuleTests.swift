@@ -19,27 +19,6 @@ final class ScrollAccessRuleTests: XCTestCase {
         XCTAssertFalse(area(.vstack, content: CGSize(width: 300, height: 900)).isScrollArea)
     }
 
-    func testThePositionIsAWholePercentOfTheWayToTheEnd() {
-        let list = area(.scroll, content: CGSize(width: 300, height: 1_200), offset: CGPoint(x: 9, y: 333))
-        XCTAssertEqual(list.scrolledPercent, 33)
-        list.scrollOffset.y = 1_000
-        XCTAssertEqual(list.scrolledPercent, 100)
-        list.scrollOffset.y = -40
-        XCTAssertEqual(list.scrolledPercent, 0)
-        list.scrollOffset.y = 5_000
-        XCTAssertEqual(list.scrolledPercent, 100)
-    }
-
-    func testAPageIsTheVisiblePartLessASliverAndIsAPercentOfTheWay() {
-        let list = area(.scroll, content: CGSize(width: 300, height: 1_200))
-        list.contentInsetTop = 10
-        XCTAssertEqual(list.pagePercent, 16.6, accuracy: 0.0001)
-        let strip = area(.hscroll, content: CGSize(width: 1_300, height: 200))
-        XCTAssertEqual(strip.pagePercent, 27.6, accuracy: 0.0001)
-        let near = area(.scroll, frame: CGSize(width: 300, height: 220), content: CGSize(width: 300, height: 240))
-        XCTAssertEqual(near.pagePercent, 100)
-    }
-
     func testAPageCanStartWhereAGlideIsGoing() {
         let list = area(.scroll, content: CGSize(width: 300, height: 1_200), offset: CGPoint(x: 0, y: 100))
         XCTAssertEqual(list.scrollOffset(turning: .down), 276)

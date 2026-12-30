@@ -188,3 +188,22 @@ fn pages_stay_within_size_and_line_budgets() {
 fn the_first_page_is_printed_in_one_part() {
     assert_eq!(lookup("start", false).unwrap(), page("start").unwrap());
 }
+
+#[test]
+fn headings_that_share_a_slug_keep_separate_sections() {
+    let steps = ["Step", "Step", "Step 2"]
+        .map(|name| format!("## {name}\n\n{name} explains one of the steps.\n"));
+    let sections = index_sources::markdown(
+        &format!("# Guide\n\n{}", steps.join("\n")),
+        "guide",
+        "guide",
+        "topic",
+        4000,
+        1.,
+    );
+    let ids: Vec<_> = sections.iter().map(|section| section.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["guide", "guide/step", "guide/step-2", "guide/step-2-2"]
+    );
+}

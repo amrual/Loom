@@ -22,13 +22,3 @@ struct LoomTokenCaret: Equatable {
         loom_token_offset(.init(character), padding, offset, width, line)
     }
 }
-
-enum LoomTokenInk: UInt8 {
-    case accent, accentSelected, failed, failedSelected
-
-    init(selected: Bool, failed: Bool) {
-        self = Self(rawValue: loom_token_ink(selected, failed)) ?? .accent
-    }
-
-    static func lighter(_ component: CGFloat) -> CGFloat { loom_token_lighter(component) }
-}

@@ -159,30 +159,4 @@ final class ProfilerTests: XCTestCase {
         XCTAssertNil(decoded.symbols)
         XCTAssertEqual(decoded, doc)
     }
-
-    func testCompileErrorExcerptCountsLoneCarriageReturnAsOneColumn() {
-        let source = "a\rb\r\nx\r¿"
-        XCTAssertThrowsError(try LoomCompiler.compile(source)) { error in
-            XCTAssertEqual((error as? CompileError)?.excerpt(in: source), "2 | x ¿\n  |   ^")
-        }
-    }
-
-    func testCompileErrorExcerptPointsAtTheColumnOfALongLine() throws {
-        let terms = (0..<60).map { "(x * \($0) + y) % 7" }.joined(separator: " + ")
-        let source = "state t = 0\nfunc cell(x, y) = \(terms) + bogus(x) + \(terms)\nText(\"\\(cell(t, 2))\")\n"
-        var caught: CompileError?
-        do { _ = try LoomCompiler.compile(source) } catch { caught = error as? CompileError }
-        let error = try XCTUnwrap(caught)
-        XCTAssertEqual(error.line, 2)
-        let excerpt = try XCTUnwrap(error.excerpt(in: source, width: 80))
-        let lines = excerpt.split(separator: "\n").map(String.init)
-        XCTAssertEqual(lines.count, 2)
-        XCTAssertTrue(lines[0].hasPrefix("2 | …"))
-        XCTAssertTrue(lines[0].hasSuffix("…"))
-        let caret = try XCTUnwrap(lines[1].firstIndex(of: "^"))
-        let offset = lines[1].distance(from: lines[1].startIndex, to: caret)
-        XCTAssertTrue(String(Array(lines[0])[offset...]).hasPrefix("bogus("))
-        XCTAssertEqual(CompileError.excerpt("a\n\tb c", line: 2, column: 4), "2 |  b c\n  |    ^")
-        XCTAssertNil(CompileError.excerpt("a", line: 3, column: 1))
-    }
 }

@@ -1,9 +1,21 @@
+use super::fixture_value;
 use crate::{LoomBridgeAnswer, bytes, find, keep};
-use loom_compiler::documentation::{
-    self as docs, index_sources,
-    search::{self, Index, Section},
+use loom_compiler::{
+    Value,
+    documentation::{
+        catalog,
+        guide::{Guide, Host},
+        index_sources, lookup,
+        reference::{HostVocabulary, reference},
+        search::{self, Index, Section},
+        topics,
+    },
+    json,
 };
-use loom_runtime::session::{Input, packet};
+use loom_runtime::session::{
+    Input::{self, Bool, Double, Int, List, Record, Text},
+    packet,
+};
 
 #[derive(Default)]
 pub(super) struct Output(pub(super) Vec<u8>);
@@ -33,384 +45,354 @@ impl Output {
         self.0[start..start + 4].copy_from_slice(&n.to_le_bytes());
     }
 
-    fn inspect(&mut self, index: &Index) {
-        self.list(index.headings(), |out, row| out.list(row, Self::text));
-        self.list(index.postings(), |out, (word, rarity, weights)| {
-            out.text(word);
-            out.0.extend(rarity.to_le_bytes());
-            out.list(weights, |out, &(section, weight)| {
-                out.count(section);
-                out.0.extend(weight.to_le_bytes());
-            });
-        });
-        self.list(index.vocabulary(), Self::text);
-        self.list(index.spellings(), |out, (raw, word)| {
-            out.text(raw);
-            out.text(word);
-        });
-    }
-
-    fn value(input: Input<'_>) -> Option<loom_compiler::Value> {
-        let mut budget = loom_compiler::json::BYTE_LIMIT;
-        super::fixture_value(input, 8, &mut budget)
-    }
-
-    fn section(&mut self, s: Section) {
-        for value in [&s.id, &s.title, &s.kind, &s.names, &s.keywords, &s.text] {
-            self.text(value);
-        }
-        self.0.extend(s.prior.to_le_bytes());
-    }
-
-    fn run(&mut self, id: u64, input: Input<'_>) -> Option<()> {
-        use Input::{Int, List, Text};
-        match input {
-            List([Text("librariesReference"), List(items)]) => {
-                let mut libraries = items.iter().copied().map(Self::value).collect::<Option<Vec<_>>>()?;
-                libraries.sort_by(|a, b| {
-                    let name = |v| loom_strings::canonical(index_sources::get(v, "name"));
-                    name(a).cmp(&name(b))
-                });
-                self.text(&index_sources::libraries_reference(&libraries));
-            }
-            List([Text("reference"), Text(prelude), Text(components), List(fields)]) => {
-                use docs::reference::{Vocabulary, render};
-                let mut groups = fields.iter().map(|field| {
-                    let List(values) = *field else { return None };
-                    values.iter().map(|v| match *v {
-                        Text(s) => Some(s),
-                        _ => None,
-                    }).collect::<Option<Vec<_>>>()
-                });
-                let views = groups.next()??;
-                let properties = groups.next()??;
-                let aliases = groups.next()??.chunks_exact(2).map(|pair| format!("{} → {}", pair[0], pair[1])).collect();
-                let vocabulary = Vocabulary {
-                    views,
-                    properties,
-                    aliases,
-                    functions: groups.next()??,
-                    lambdas: groups.next()??,
-                    keywords: groups.next()??,
-                    colors: groups.next()??,
-                    fonts: groups.next()??,
-                    images: groups.next()??,
-                    capabilities: groups.next()??,
-                };
-                self.text(&render(vocabulary, prelude, components, loom_text_tools::is_word_scalar));
-            }
-            List([Text("tokens"), Text(text)]) => {
-                search::scan(text, |word| {
-                    self.text(word);
-                    self.text(&search::stem(word));
-                });
-            }
-            List([Text("stem"), Text(word)]) => self.text(&search::stem(word)),
-            List([Text("symbols"), Text(text)]) => {
-                self.list(search::symbols(text), |out, name| out.text(&name))
-            }
-            List([Text("terms"), Text(text)]) => self.list(search::terms(text), |out, term| {
-                out.text(&term.text);
-                out.0.extend(term.weight.to_le_bytes());
-                out.0.push(u8::from(term.phrase));
-            }),
-            List([Text("slug"), Text(text)]) => self.text(&index_sources::slug(text)),
-            List([Text("names"), Text(text)]) => self.list(docs::names(text), Self::text),
-            List([Text("sections"), Text(text)]) => {
-                self.list(docs::sections(text), |out, section| {
-                    out.count(section.level);
-                    out.text(section.heading);
-                    out.list(docs::names(section.heading), Self::text);
-                    out.list(section.body, Self::text);
-                })
-            }
-            List([Text("languagePages"), List(pages), List(names)]) => {
-                let names = names.iter().filter_map(|name| match name {
-                    Text(name) => Some(*name),
-                    _ => None,
-                });
-                let pages = pages.iter().filter_map(|page| match page {
-                    List([Text(topic), Text(text)]) => Some((*topic, *text)),
-                    _ => None,
-                });
-                self.list(index_sources::language_pages(pages, names), Self::section);
-            }
-            List([Text("entryText"), entry, Int(limit)]) => self.text(&index_sources::entry_text(
-                &Self::value(*entry)?,
-                (*limit).try_into().ok()?,
-            )),
-            List([Text("catalog"), List(entries)]) => {
-                let items = entries
-                    .iter()
-                    .map(|entry| Some(index_sources::catalog_entry(&Self::value(*entry)?)))
-                    .collect::<Option<Vec<_>>>()?;
-                self.list(items, Self::section);
-            }
-            List([Text("library"), Text(kind), library]) => {
-                self.list(
-                    index_sources::library(&Self::value(*library)?, kind),
-                    Self::section,
-                );
-            }
-            List([Text("section"), Text(source), Text(query), Int(limit)]) => self.text(
-                &docs::section_with_limit(source, query, (*limit).try_into().ok()?)?,
-            ),
-            List([Text("shorten"), Text(text), Int(limit)]) => {
-                self.text(&docs::clip(text, (*limit).try_into().ok()?))
-            }
-            List([Text("queryWords"), Text(text)]) => self.list(
-                docs::lookup::query_words(&text.replace("\r\n", "\n")),
-                |out, word| out.text(word),
-            ),
-            List([Text("descriptions"), List(names), List(pages)]) => {
-                let views = names
-                    .iter()
-                    .filter_map(|name| match name {
-                        Text(n) => Some(*n),
-                        _ => None,
-                    })
-                    .collect();
-                let sources = pages.iter().filter_map(|p| match p {
-                    List([Text(topic), Text(markdown)]) => Some((*topic, *markdown)),
-                    _ => None,
-                });
-                self.list(
-                    docs::descriptions(&views, sources),
-                    |out, (name, symbol)| {
-                        out.text(name);
-                        out.text(symbol.topic);
-                        out.text(symbol.heading);
-                        out.text(&symbol.body);
-                        out.0.push(u8::from(symbol.view));
-                    },
-                )
-            }
-            List([Text("definitions"), Text(term), List(topics), Int(limit)]) => {
-                let sources = topics.iter().filter_map(|row| match row {
-                    List([Text(name), Text(body)]) => Some((*name, *body)),
-                    _ => None,
-                });
-                self.list(
-                    docs::lookup::definitions(term, sources, (*limit).try_into().ok()?),
-                    |out, text| out.text(&text),
-                );
-            }
-            List(
-                [
-                    Text("grep"),
-                    Text(query),
-                    List(names),
-                    List(rows),
-                    Int(limit),
-                    Int(max_hits),
-                    Int(mode),
-                ],
-            ) => {
-                use docs::lookup::Miss;
-                let topics = names
-                    .iter()
-                    .filter_map(|n| match n {
-                        Text(name) => Some(*name),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                let sources = rows
-                    .iter()
-                    .filter_map(|row| match row {
-                        List([Text(name), Text(body)]) => Some((*name, *body)),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                let miss = match mode {
-                    0 => Miss::Silent,
-                    1 => Miss::Explain,
-                    _ => Miss::Only,
-                };
-                self.text(&docs::lookup::grep(
-                    query,
-                    &topics,
-                    &sources,
-                    (*limit).try_into().ok()?,
-                    (*max_hits).try_into().ok()?,
-                    miss,
-                )?);
-            }
-            List([Text("clip"), Text(text), Int(limit)]) => {
-                self.text(&index_sources::clipped(text, (*limit).try_into().ok()?))
-            }
-            List([Text("pages"), Text(text), Int(limit)]) => self
-                .list(docs::pages(text, (*limit).try_into().ok()?), |out, page| {
-                    out.text(&page)
-                }),
-            List([Text("chunks"), Text(text), Int(limit)]) => self.list(
-                index_sources::chunks(text, (*limit).try_into().ok()?),
-                |out, page| out.text(&page),
-            ),
-            List(
-                [
-                    Text("markdown"),
-                    Text(text),
-                    Text(base),
-                    Text(topic),
-                    Text(kind),
-                    Int(limit),
-                    Input::Double(prior),
-                ],
-            ) => {
-                self.list(
-                    index_sources::markdown(
-                        text,
-                        base,
-                        topic,
-                        kind,
-                        (*limit).try_into().ok()?,
-                        *prior,
-                    ),
-                    Self::section,
-                );
-            }
-            List([Text("inspect")]) => self.inspect(&*find::<Index>(id)?),
-            List([Text("expand"), Text(word)]) => self.list(
-                find::<Index>(id)?.expansions(word),
-                |out, (word, weight)| {
-                    out.text(word);
-                    out.0.extend(weight.to_le_bytes());
-                },
-            ),
-            List([Text("size"), Int(bytes)]) => self.text(&search::size(*bytes)),
-            List([Text("excerpt"), Text(text), List(words), Int(width)]) => {
-                let matched = words.iter().filter_map(|word| match word {
-                    Text(text) => Some(*text),
-                    _ => None,
-                }).collect();
-                self.text(&search::excerpt(text, &matched, (*width).try_into().ok()?));
-            }
-            List([Text("page"), Text(text), Text(id), Text(title), Int(part), Int(limit)]) => {
-                let (body, next) = search::page(text, id, title, (*part).try_into().ok()?, (*limit).try_into().ok()?);
-                self.text(&body);
-                self.count(next);
-            }
-            List([Text("contents"), Text(text), Text(title), Int(part), Int(limit)]) => {
-                let (body, next) = search::contents(text, title, (*part).try_into().ok()?, (*limit).try_into().ok()?);
-                self.text(&body);
-                self.count(next);
-            }
-            List([Text("preview"), Int(position), Int(used), Int(budget), Input::Bool(shown)]) => {
-                let index = find::<Index>(id)?;
-                let section = index.sections.get(usize::try_from(*position).ok()?)?;
-                if let Some((text, more)) = search::preview(section, (*used).try_into().ok()?, (*budget).try_into().ok()?, *shown) {
-                    self.text(&text);
-                    if more {
-                        self.text(&section.id);
-                    }
-                }
-            }
-            List([Text(command @ ("rank" | "search")), Text(query), kinds, Int(limit)]) => {
-                let index = find::<Index>(id)?;
-                let hits = index.rank_where(query, (*limit).try_into().ok()?, |kind| match kinds {
-                    Input::Null => true,
-                    List(names) => names
-                        .iter()
-                        .any(|n| matches!(n, Text(name) if *name == kind)),
-                    _ => false,
-                });
-                if *command == "search" {
-                    let summary = search::summary(query, &hits)?;
-                    self.text(&summary.prefix);
-                    self.text(&summary.suffix);
-                    self.list(summary.previews, Self::count);
-                    return Some(());
-                }
-                self.list(hits, |out, hit| {
-                    out.count(hit.position);
-                    out.0.extend(hit.score.to_le_bytes());
-                    out.list(hit.parts, |out, n| out.0.extend(n.to_le_bytes()));
-                    out.list(hit.matched, Self::text);
-                });
-            }
-            _ => return None,
-        }
-        Some(())
+    fn number(&mut self, n: f64) {
+        self.0.extend(n.to_le_bytes());
     }
 }
 
-pub(crate) fn query(id: u64, input: &[u8]) -> LoomBridgeAnswer {
-    bytes(|| {
-        let mut output = Output::default();
-        packet::host_text(input, |value| output.run(id, value))??;
-        Some(output.0)
+enum Documents {
+    Sections(Index),
+    Host {
+        guide: Guide,
+        prelude: String,
+        components: String,
+        vocabulary: HostVocabulary,
+    },
+}
+
+fn text(input: Input<'_>) -> Option<String> {
+    if let Text(text) = input {
+        Some(text.to_owned())
+    } else {
+        None
+    }
+}
+
+fn texts(input: Input<'_>) -> Option<Vec<String>> {
+    if let List(items) = input {
+        items.iter().copied().map(text).collect()
+    } else {
+        None
+    }
+}
+
+fn values(input: Input<'_>) -> Option<Vec<Value>> {
+    let List(items) = input else { return None };
+    items
+        .iter()
+        .map(|&item| fixture_value(item, 8, &mut { json::BYTE_LIMIT }))
+        .collect()
+}
+
+fn section(input: Input<'_>) -> Option<Section> {
+    let List([id, title, kind, names, keywords, body, Double(prior)]) = input else {
+        return None;
+    };
+    let [id, title, kind, names, keywords, text] =
+        [id, title, kind, names, keywords, body].map(|&field| text(field));
+    Some(Section {
+        id: id?,
+        title: title?,
+        kind: kind?,
+        names: names?,
+        keywords: keywords?,
+        text: text?,
+        prior: *prior,
     })
 }
 
-pub(crate) fn index(_: u64, input: &[u8]) -> LoomBridgeAnswer {
-    use Input::{Double, List, Text};
+impl Documents {
+    fn read(input: Input<'_>, previous: Option<&Self>) -> Option<Self> {
+        let Record(fields) = input else { return None };
+        let mut sections = Vec::new();
+        for &(name, source) in fields {
+            match (name, source) {
+                ("host", List(host)) => return Self::host(host, previous),
+                ("catalog", Bool(true)) => sections.extend(catalog::sections()),
+                ("pages", names) => {
+                    let names = texts(names)?;
+                    let pages = names
+                        .iter()
+                        .filter_map(|name| Some((name.as_str(), topics::page(name)?)));
+                    sections.extend(catalog::page_sections(pages));
+                }
+                ("libraries", libraries) => {
+                    let libraries = values(libraries)?;
+                    sections.extend(
+                        libraries
+                            .iter()
+                            .flat_map(|library| index_sources::library(library, "library")),
+                    );
+                }
+                (
+                    "markdown",
+                    List(
+                        [
+                            Text(text),
+                            Text(id),
+                            Text(topic),
+                            Text(kind),
+                            Int(limit),
+                            Double(prior),
+                        ],
+                    ),
+                ) => {
+                    let limit = usize::try_from(*limit).ok()?;
+                    sections.extend(index_sources::markdown(
+                        text, id, topic, kind, limit, *prior,
+                    ));
+                }
+                ("sections", List(rows)) => {
+                    let rows = rows.iter().copied().map(section);
+                    sections.extend(rows.collect::<Option<Vec<_>>>()?);
+                }
+                _ => return None,
+            }
+        }
+        Some(Self::Sections(Index::new(sections)))
+    }
+
+    fn host(host: &[Input<'_>], previous: Option<&Self>) -> Option<Self> {
+        let [
+            Bool(is_loaded),
+            docs,
+            List(pages),
+            libraries,
+            root,
+            paths,
+            prelude,
+            components,
+            List(names),
+        ] = host
+        else {
+            return None;
+        };
+        let page = |&page| {
+            texts(page)?
+                .try_into()
+                .ok()
+                .map(|[topic, text]: [String; 2]| (topic, text))
+        };
+        let paths = texts(*paths)?;
+        let host = Host {
+            is_loaded: *is_loaded,
+            prelude: text(*docs),
+            pages: pages.iter().map(page).collect::<Option<_>>()?,
+            files: text(*root).map(|root| (root.into(), paths)),
+        };
+        let names: [_; 4] = names
+            .iter()
+            .copied()
+            .map(texts)
+            .collect::<Option<Vec<_>>>()?
+            .try_into()
+            .ok()?;
+        let [colors, fonts, images, capabilities] = names;
+        let previous = previous.and_then(|known| {
+            if let Self::Host { guide, .. } = known {
+                Some(guide)
+            } else {
+                None
+            }
+        });
+        Some(Self::Host {
+            guide: Guide::new(host, &values(*libraries)?, previous),
+            prelude: text(*prelude)?,
+            components: text(*components)?,
+            vocabulary: HostVocabulary {
+                colors,
+                fonts,
+                images,
+                capabilities,
+            },
+        })
+    }
+
+    fn index(&self) -> &Index {
+        match self {
+            Self::Sections(index) => index,
+            Self::Host { guide, .. } => guide.index(),
+        }
+    }
+
+    fn topics(&self) -> Vec<&str> {
+        match self {
+            Self::Sections(_) => Vec::new(),
+            Self::Host { guide, .. } => guide.topics(),
+        }
+    }
+
+    fn missed(documents: Option<&Self>, query: &str, topics: &[String]) -> String {
+        let topics: Vec<_> = topics.iter().map(String::as_str).collect();
+        let is_long = || {
+            let query = query.replace("\r\n", "\n");
+            lookup::query_words(&query).nth(1).is_some()
+        };
+        match documents {
+            Some(Self::Host { guide, .. }) => guide.missed(query, &topics),
+            None if !is_long() => {
+                lookup::grep(query, &topics, &[], 0, 0, lookup::Miss::Only).unwrap_or_default()
+            }
+            _ => String::new(),
+        }
+    }
+
+    fn answer(&self, query: &str, part: usize, limit: Option<usize>) -> Option<(String, usize)> {
+        match self {
+            Self::Host {
+                guide,
+                prelude,
+                components,
+                vocabulary,
+            } if part == 0 || limit.is_none() => {
+                let reference = || {
+                    reference(
+                        prelude,
+                        components,
+                        vocabulary,
+                        loom_text_tools::is_word_scalar,
+                    )
+                };
+                guide
+                    .limited(query, part == 0, limit, reference)
+                    .map(|text| (text.into_owned(), 0))
+            }
+            _ => self.index().page(query, part, limit.unwrap_or(0)),
+        }
+    }
+}
+
+fn answer(documents: Option<&Documents>, question: Input<'_>) -> Option<Vec<u8>> {
+    let List([query, text, words, Int(part), limit, count, List(links)]) = question else {
+        return None;
+    };
+    let size = |n: i64| usize::try_from(n).unwrap_or(0);
+    let some = |n: &Input<'_>| if let Int(n) = n { Some(size(*n)) } else { None };
+    let (part, limit, count) = (size(*part), some(limit), some(count));
+    let words = texts(*words);
+    let query = if let Text(query) = query {
+        Some(*query)
+    } else {
+        None
+    };
+    let mut out = Output::default();
+    let kinds = words.as_deref();
+    let mut hits = Vec::new();
+    let (mut found, mut line) = (None, String::new());
+    if let Text(text) = text {
+        found = match (query, limit) {
+            (Some(title), limit) => Some(search::contents(text, title, part, limit.unwrap_or(0))),
+            (None, Some(limit)) => Some((index_sources::clipped(text, limit), 0)),
+            (None, None) => None,
+        };
+        let matched = words.iter().flatten().map(String::as_str).collect();
+        line = search::excerpt(text, &matched, 180);
+    } else if let Some(query) = query {
+        match (documents, limit, count) {
+            (_, None, Some(0)) => {
+                line = Documents::missed(documents, query, kinds.unwrap_or_default());
+            }
+            (Some(documents), _, None) => found = documents.answer(query, part, limit),
+            (Some(documents), None, Some(count)) => {
+                hits = documents.index().ranked(query, kinds, count);
+            }
+            (Some(documents), Some(budget), Some(count)) => {
+                let mut links = texts(List(links))?.into_iter();
+                let index = documents.index();
+                let shown = index.shown(query, kinds, count, budget, |_| links.next());
+                if let Some((text, wanted)) = shown {
+                    found = Some((text, wanted.is_some().into()));
+                    line = wanted.unwrap_or_default();
+                }
+            }
+            _ => {}
+        }
+    }
+    out.list(&found, |out, (text, next)| {
+        out.text(text);
+        out.count(*next);
+    });
+    out.text(&line);
+    let mut words = Vec::new();
+    search::scan(query.unwrap_or_default(), |word| {
+        words.push(search::stem(word))
+    });
+    out.list(&words, |out, word| out.text(word));
+    out.list(search::terms(query.unwrap_or_default()), |out, term| {
+        out.text(&term.text);
+        out.number(term.weight);
+        out.0.push(term.phrase.into());
+    });
+    out.list(hits, |out, hit| {
+        out.count(hit.position);
+        out.number(hit.score);
+        out.list(hit.parts, Output::number);
+        out.list(hit.matched, Output::text);
+    });
+    out.list(
+        documents.map(Documents::topics).into_iter().flatten(),
+        Output::text,
+    );
+    let sections = documents
+        .filter(|_| query.is_none())
+        .map(|documents| &documents.index().sections);
+    out.list(sections.into_iter().flatten(), |out, section| {
+        let Section {
+            id,
+            title,
+            kind,
+            names,
+            keywords,
+            text,
+            prior,
+        } = section;
+        for field in [id, title, kind, names, keywords, text] {
+            out.text(field);
+        }
+        out.number(*prior);
+    });
+    Some(out.0)
+}
+
+pub(crate) fn index(previous: u64, documents: &[u8]) -> LoomBridgeAnswer {
     keep(
-        |index: &Index| index.sections.len(),
+        |_: &Documents| 1,
         || {
-            let sections = packet::page(input, |value| {
-                let List(rows) = value else { return None };
-                rows.iter()
-                    .map(|row| {
-                        let List(
-                            [
-                                Text(id),
-                                Text(title),
-                                Text(kind),
-                                Text(names),
-                                Text(keywords),
-                                Text(text),
-                                Double(prior),
-                            ],
-                        ) = *row
-                        else {
-                            return None;
-                        };
-                        Some(Section {
-                            id: (*id).into(),
-                            title: (*title).into(),
-                            kind: (*kind).into(),
-                            names: (*names).into(),
-                            keywords: (*keywords).into(),
-                            text: (*text).into(),
-                            prior: *prior,
-                        })
-                    })
-                    .collect::<Option<Vec<_>>>()
-            })??;
-            Some(Index::new(sections))
+            packet::host_text(documents, |input| {
+                Documents::read(input, find(previous).as_deref())
+            })?
         },
     )
 }
 
+pub(crate) fn query(documents: u64, question: &[u8]) -> LoomBridgeAnswer {
+    bytes(|| packet::host_text(question, |input| answer(find(documents).as_deref(), input))?)
+}
+
 #[cfg(test)]
-mod reference_tests {
+mod tests {
+    use super::*;
+
     #[test]
     fn a_prelude_longer_than_a_megabyte_is_documented() {
         let prelude = format!(
             "component Plain() {{ Text(\"a\") }}\n{}",
             "//\n".repeat(400_000)
         );
-        let mut input = b"LPI1\x06".to_vec();
-        input.extend(4u32.to_le_bytes());
-        for text in ["reference", &prelude, ""] {
-            input.push(5);
-            input.extend((text.len() as u32).to_le_bytes());
-            input.extend(text.as_bytes());
-        }
-        input.push(6);
-        input.extend(10u32.to_le_bytes());
-        input.extend([6, 0, 0, 0, 0].repeat(10));
-        let page = |bytes: &[u8]| loom_runtime::session::packet::page(bytes, |_| ());
-        assert!(page(&input).is_none());
-        let mut output = super::Output::default();
-        loom_runtime::session::packet::host_text(&input, |value| output.run(0, value))
-            .unwrap()
-            .unwrap();
-        assert!(output.0.len() > prelude.len());
-        let answer = super::query(0, &input);
-        assert_eq!(answer.state, crate::DONE);
-        let actual = crate::find::<Vec<u8>>(answer.id).unwrap();
-        assert!(crate::free(answer.id));
-        assert_eq!(actual.as_slice(), output.0.as_slice());
+        let empty = List(&[]);
+        let host = [
+            Bool(false),
+            Input::Null,
+            empty,
+            empty,
+            Input::Null,
+            empty,
+            Text(&prelude),
+            Text(""),
+            List(&[empty; 4]),
+        ];
+        let documents = Documents::read(Record(&[("host", List(&host))]), None).unwrap();
+        let (text, _) = documents.answer("reference", 0, None).unwrap();
+        assert!(text.len() > prelude.len() && text.contains("- `Plain()`"));
     }
 }

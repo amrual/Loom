@@ -225,7 +225,7 @@ impl Stage {
     }
 
     pub(super) fn put_loop(&mut self, start: usize, texture: u32, cycle: crate::desktop::media::frame_pictures::ResidentLoop, wait: f64) -> bool {
-        if !self.can_play() || !(0. ..f64::INFINITY).contains(&wait) { return false; }
+        if !self.can_play() || !(0. ..=f64::INFINITY).contains(&wait) { return false; }
         let Some(data) = crate::desktop::media::still(texture) else { return false };
         let mut slots = Vec::new();
         for (at, item) in self.frame.items.iter().enumerate().skip(start) {
@@ -758,7 +758,7 @@ impl Part {
             #[cfg(feature = "desktop")]
             Draw::Loop(cycle, draw) => {
                 if let Some((id, wait)) = cycle.sample(time - staged_at())
-                    && let Some(data) = crate::desktop::media::still(id)
+                    && let Some(data) = if id == 0 { Some(draw.data.clone()) } else { crate::desktop::media::still(id) }
                 {
                     super::image(crate::desktop::media::Draw { data, ..draw.clone() });
                     wait
@@ -932,6 +932,28 @@ impl Scene {
 
     pub(super) fn visible_parts(&self) -> impl Iterator<Item = &Part> {
         self.parts.iter().filter(|part| self.shows_part(part))
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(in crate::desktop) fn received_frames(&mut self, watching: &[(u64, u64)], delivered: bool) -> Option<bool> {
+        let frame = self.frame.as_ref()?;
+        let mut shown = false;
+        let mut found = false;
+        let mut shared = false;
+        let mut seen = std::collections::HashSet::new();
+        for part in &mut self.parts {
+            let Draw::Loop(cycle, _) = &part.draw else { continue };
+            if !watching.contains(&cycle.address()) { continue; }
+            found = true;
+            if watching.len() > 1 {
+                seen.insert(cycle.address());
+                shared |= delivered && cycle.shared();
+            }
+            part.due = 0.;
+            part.follows = true;
+            shown |= !frame.is_behind(&part.items) && part.in_view(frame, self.scroll.as_ref());
+        }
+        (found && (watching.len() == 1 || shared || seen.len() == watching.len())).then_some(shown)
     }
 
     pub(in crate::desktop) fn update_inline(&mut self, key: u64, data: std::sync::Arc<gpui::RenderImage>, scale: f32, queued: bool) -> Option<bool> {

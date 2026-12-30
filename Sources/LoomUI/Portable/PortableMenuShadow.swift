@@ -31,7 +31,7 @@ public final class LoomMenuShadowLayer: SimpleLayer {
     public func update(roundedRect shape: CGRect, cornerRadius: CGFloat) {
         isHidden = shape.isEmpty
         guard !isHidden else { return }
-        let scale = Self.screenScale, area = shape.insetBy(dx: -Self.inset, dy: -Self.inset), corner = LoomMenuPanelLayout.corner(cornerRadius, in: shape) * scale
+        let scale = Self.screenScale, area = shape.insetBy(dx: -Self.inset, dy: -Self.inset), corner = min(cornerRadius, shape.width / 2, shape.height / 2) * scale
         let kernel = LoomImageBlur.kernelSize(radius: Double(radius * scale)) ?? 1, reach = 3 * (kernel / 2) + Int((abs(drop) * scale).rounded(.up)) + 2
         let clear = max(0, Int(Self.inset * scale) - reach), longest = 2 * (Int(Self.inset * scale + corner) + reach) + 3
         func sides(_ length: CGFloat) -> (whole: Int, tile: Int) {

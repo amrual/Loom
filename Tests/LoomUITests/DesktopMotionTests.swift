@@ -109,7 +109,8 @@ final class DesktopMotionTests: LoomUITestCase {
         content.wantsLayer = true
         let panel = LoomMenuPanel(content: content, backdrop: .veil, dark: false, fill: CGColor(gray: 1, alpha: 1), cornerRadius: 8)
         panel.frame = NSRect(x: 0, y: 0, width: 200, height: 100)
-        panel.animateUnfold(anchor: NSPoint(x: 4, y: 94), duration: 0.2)
+        LoomMenuPanel.motion = LoomMenuMotion(show: 0.2, hide: nil)
+        panel.animateShow(anchor: NSPoint(x: 4, y: 94))
         let mask = try XCTUnwrap(content.layer?.mask as? CAShapeLayer)
         let unfold = try XCTUnwrap(mask.animation(forKey: "unfold") as? CAKeyframeAnimation)
         let alpha = try XCTUnwrap(panel.layer?.animation(forKey: "bubbleAlpha") as? CAKeyframeAnimation)
@@ -135,7 +136,8 @@ final class DesktopMotionTests: LoomUITestCase {
         content.wantsLayer = true
         let panel = LoomMenuPanel(content: content, backdrop: .veil, dark: false, fill: CGColor(gray: 1, alpha: 1), cornerRadius: 8)
         panel.frame = NSRect(x: 0, y: 0, width: 200, height: 100)
-        panel.animateUnfold(anchor: NSPoint(x: 196, y: 6), duration: 0.2)
+        LoomMenuPanel.motion = LoomMenuMotion(show: 0.2, hide: nil)
+        panel.animateShow(anchor: NSPoint(x: 196, y: 6))
         let unfold = try XCTUnwrap((content.layer?.mask as? CAShapeLayer)?.animation(forKey: "unfold") as? CAKeyframeAnimation)
         let first = try XCTUnwrap((unfold.values as? [CGPath])?.first).boundingBox
         XCTAssertEqual(first.maxX, 200, accuracy: 0.001)
@@ -150,7 +152,8 @@ final class DesktopMotionTests: LoomUITestCase {
         let panel = LoomMenuPanel(content: content, backdrop: .veil, dark: false, fill: CGColor(gray: 1, alpha: 1), cornerRadius: 8)
         let surface = LoomMenuSurface(panel: panel)
         surface.frame = NSRect(x: 0, y: 0, width: 240, height: 140)
-        panel.animateUnfold(anchor: NSPoint(x: 190, y: 96), duration: 0.2)
+        LoomMenuPanel.motion = LoomMenuMotion(show: 0.2, hide: nil)
+        panel.animateShow(anchor: NSPoint(x: 190, y: 96))
         let mask = try XCTUnwrap(content.layer?.mask as? CAShapeLayer)
         XCTAssertEqual(mask.frame, CGRect(x: 0, y: 0, width: 200, height: 100))
         let paths = try XCTUnwrap((mask.animation(forKey: "unfold") as? CAKeyframeAnimation)?.values as? [CGPath])
@@ -215,14 +218,22 @@ final class DesktopMotionTests: LoomUITestCase {
         let surface = LoomMenuSurface(content: NSView(frame: .zero), style: (.veil, false, CGColor(gray: 1, alpha: 1), 12, true), size: CGSize(width: 200, height: 100), scale: 2)
         windows.append(window)
         window.add(surface)
-        window.addTopPanel(strip, frame: frame, inset: 0, below: surface)
+        window.addTopPanel(strip, frame: frame, content: strip.bounds, below: surface)
         window.showTopPanel(from: NSPoint(x: 150, y: 0))
-        let layer = try XCTUnwrap(strip.superview?.layer), spring = try XCTUnwrap(layer.animation(forKey: "transform") as? CASpringAnimation)
-        XCTAssertEqual([spring.mass, spring.stiffness, spring.damping], [5, 900, 88])
-        XCTAssertEqual(spring.duration / Double(spring.speed), 0.28, accuracy: 1e-6)
-        let fade = try XCTUnwrap(layer.animation(forKey: "opacity") as? CABasicAnimation)
-        XCTAssertEqual([fade.fromValue as? Double, fade.toValue as? Double, fade.duration], [0.1, 1, 0.2])
-        XCTAssertEqual(fade.timingFunction, CAMediaTimingFunction(name: .easeOut))
+        let layer = try XCTUnwrap(strip.superview?.layer), spring = try XCTUnwrap(layer.animation(forKey: "transform") as? CAKeyframeAnimation)
+        let shown = try XCTUnwrap(spring.values as? [NSValue]).map(\.caTransform3DValue), pivot = 150 - 200 * layer.anchorPoint.x
+        XCTAssertEqual(spring.duration, 0.28, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(shown.first).m11, 0.2, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(shown.last).m11, 1, accuracy: 1e-3)
+        XCTAssertGreaterThan(shown.map(\.m11).max() ?? 0, 1)
+        for transform in shown {
+            XCTAssertEqual(transform.m22, transform.m11)
+            XCTAssertEqual(transform.m41, pivot * (1 - transform.m11), accuracy: 1e-6)
+        }
+        let fade = try XCTUnwrap(layer.animation(forKey: "opacity") as? CAKeyframeAnimation), opacities = try XCTUnwrap(fade.values as? [NSNumber]).map(\.doubleValue)
+        XCTAssertEqual(fade.duration, 0.28, accuracy: 1e-6)
+        XCTAssertEqual([opacities.first, opacities.last], [0.1, 1])
+        for (time, opacity) in zip(try XCTUnwrap(fade.keyTimes), opacities) where time.doubleValue * 0.28 >= 0.2 { XCTAssertEqual(opacity, 1) }
     }
 
     func testSectionMotionMovesTheUnderPageByItsShiftOnItsCurve() throws {

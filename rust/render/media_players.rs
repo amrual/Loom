@@ -31,6 +31,7 @@ pub struct MediaPlayers {
     is_active: bool,
     moves: bool,
     loops: Vec<(u32, frame_pictures::ResidentLoop, bool)>,
+    reserved: HashMap<u64, frame_pictures::Picture>,
     retained: bool,
     generation: u64,
     owner: u64,
@@ -128,6 +129,22 @@ impl MediaPlayers {
         image
     }
 
+    pub(crate) fn reserve_frame(&mut self, element: u64, name: &str, size: [u32; 2]) -> HostPicture {
+        if !(self.is_active || self.never_key)
+            || !MediaSource::read(name).is_some_and(|source| source.has("loop") && !source.has("tint") && !source.has("paused"))
+        {
+            return HostPicture::default();
+        }
+        let image = self.reserved.entry(element).or_insert_with(|| {
+            self.generation = self.generation.wrapping_add(1);
+            frame_pictures::Picture::empty()
+        }).slot(size);
+        if image.id != 0 {
+            self.loops.push((image.id, frame_pictures::ResidentLoop::new(self.owner, element), true));
+        }
+        image
+    }
+
     pub fn effect_picture(&mut self, number: u64, name: &str, size: [u32; 2]) -> (HostPicture, bool, bool) {
         let before = self.events.len();
         let image = self.frame_picture(number, 0, name, size, true, true);
@@ -146,6 +163,7 @@ impl MediaPlayers {
         }
         let shown = &self.shown;
         self.frames.retain(|element, _| shown.contains(element));
+        self.reserved.retain(|element, _| self.frames.get(element) == Some(&0));
         frame_pictures::end(self.owner);
     }
 
@@ -210,12 +228,13 @@ impl MediaPlayers {
         self.retained = !self.moves && self.loops.iter().all(|&(id, cycle, in_view)| {
             if !in_view && !is_staged(id) { return true; }
             if !playing.insert(id) { return cycle.shared(); }
+            if self.reserved.contains_key(&cycle.address().1) { return play(id, cycle, f64::INFINITY); }
             cycle.sample(0.).is_some_and(|(current, wait)| play(id, cycle, if current == id { wait } else { 0. }))
         });
     }
 
     pub fn moves(&self) -> bool {
-        self.moves || !self.loops.is_empty() && !self.retained
+        self.moves || !self.retained && self.loops.iter().any(|(_, cycle, _)| !self.reserved.contains_key(&cycle.address().1))
     }
 
     pub fn waits(&self, is_active: bool) -> bool {

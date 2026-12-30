@@ -17,15 +17,13 @@ extension LoomView {
     func performScrollRequests() {
         guard !scrollRequests.isEmpty else { return }
         let requests = scrollRequests; scrollRequests.removeAll()
-        if let page = rustPage, page.isLive {
-            updateNow()
-            for request in requests where !page.enqueue(request) { withSwiftScrollSync { performScroll(request) } }
-            page.sync(.scroll); page.flushPendingSync(); return
+        guard let page = rustPage, page.isLive else {
+            return withSwiftScrollSync { updateNow(); requests.forEach(performScroll) }
         }
-        withSwiftScrollSync {
-            updateNow()
-            for request in requests { performScroll(request) }
-        }
+        updateNow()
+        for request in requests where !page.enqueue(request) { withSwiftScrollSync { performScroll(request) } }
+        page.sync(.scroll)
+        page.flushPendingSync()
     }
 
     private func performScroll(_ request: LoomScrollRequest) {

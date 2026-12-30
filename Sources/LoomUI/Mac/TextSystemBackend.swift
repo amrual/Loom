@@ -12,7 +12,6 @@ extension TextSystem {
 
     static func controlSize(_ element: Element, maxWidth: CGFloat, theme: LoomTheme) -> CGSize? {
         switch element.kind {
-        case .tokenField: return LoomTokenFieldControl.measure(element, maxWidth: maxWidth, theme: theme)
         default: return nil
         }
     }

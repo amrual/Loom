@@ -60,6 +60,7 @@ impl FrameState {
         std::mem::swap(&mut self.pending, &mut other.pending);
         std::mem::swap(&mut self.timers, &mut other.timers);
         std::mem::swap(&mut self.subscriptions, &mut other.subscriptions);
+        std::mem::swap(&mut self.passed, &mut other.passed);
     }
 
     pub(super) fn apply(&mut self, update: Update, constants: &crate::binary::Constants<'_>) {

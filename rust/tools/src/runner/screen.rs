@@ -1525,12 +1525,7 @@ impl Screen<'_> {
         if field.is_some() && matches!(name, "a" | "c" | "x" | "z") {
             return Ok(false);
         }
-        let alias = (chord.modifiers & SHIFT == 0).then(|| match name {
-            "f" => Some("search".to_owned()),
-            s if "rt0123456789".contains(s) => Some(format!("cmd{}", s.to_ascii_uppercase())),
-            _ => None,
-        });
-        for candidate in alias.flatten().as_deref().into_iter().chain([name]) {
+        for candidate in input_keys::shortcut_keys(name, chord.modifiers) {
             if self.offers_key(candidate, field, false, modifiers)? {
                 return Ok(true);
             }
@@ -1698,11 +1693,7 @@ impl Screen<'_> {
                 kind,
                 LayoutKind::TextField | LayoutKind::SearchField | LayoutKind::KeyEntry
             ) && self.doc.handlers.iter().any(|h| &*h.name == "fieldKey")
-                && let Some(field_key) = if chord.code == 48 {
-                    Some("tab")
-                } else {
-                    nav.filter(|&name| name != "space")
-                }
+                && let Some(field_key) = input_keys::field_key_code(chord.code)
                 && self.field_id(index).is_some()
             {
                 let send = matches!(chord.code, 36 | 76)

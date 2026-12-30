@@ -81,6 +81,7 @@ mod tab_press;
 pub mod tab_session;
 pub mod tabs;
 pub mod token_input;
+pub mod token_motion;
 pub mod tokens;
 pub mod tooltip;
 pub mod track;

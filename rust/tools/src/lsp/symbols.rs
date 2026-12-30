@@ -1520,19 +1520,19 @@ impl Symbols {
         }, cases))
     }
 
-    pub fn document_entries(&self) -> impl Iterator<Item = (Entry, Option<String>)> {
-        let components = self.components.iter().map(|c| (Self::component_entry(c), None));
-        let functions = self.functions.iter().map(|f| (Self::function_entry(f), None));
-        let states = self.states.iter().map(|s| (Self::state_entry(s), None));
+    pub fn document_entries(&self) -> impl Iterator<Item = Entry> {
+        let components = self.components.iter().map(Self::component_entry);
+        let functions = self.functions.iter().map(Self::function_entry);
+        let states = self.states.iter().map(Self::state_entry);
         let types = self.type_ranges.keys().filter_map(|name| {
             let (entry, shape) = self.type_doc(name)?;
-            Some((entry, Some(shape)))
+            Some(Entry { shape: Some(shape), ..entry })
         });
         let enums = self.enum_ranges.keys().filter_map(|name| {
             let (entry, shape) = self.enum_doc(name)?;
-            Some((entry, Some(shape)))
+            Some(Entry { shape: Some(shape), ..entry })
         });
-        let handlers = self.handlers.iter().map(|h| (Self::handler_entry(h), None));
+        let handlers = self.handlers.iter().map(Self::handler_entry);
         components.chain(functions).chain(states).chain(types).chain(enums).chain(handlers)
     }
 }

@@ -1138,3 +1138,166 @@ fn field_near_skips_hidden_and_unselected_fields() {
     assert_eq!(scene.field_near(&instances, icon, |id| id != 4), Some(5));
     assert_eq!(scene.field_near(&instances, icon, |_| false), None);
 }
+
+#[test]
+fn pager_wheel_respects_blocks_paging_blockers_disabled_and_swallows_scroll() {
+    use super::batch::{PagerAction, PagerTarget};
+    use super::scroll::ScrollPosition;
+    use super::swipe::Resume;
+    use super::wheel::Phase;
+    use crate::identity::InstanceId;
+
+    let wheel = |time: f64, point: Point, dx: f64, phase: Phase| TimedInput {
+        time,
+        event: Input::Wheel {
+            point,
+            dx,
+            dy: 0.,
+            phase,
+            momentum: Phase::None,
+            precise: true,
+            modifiers: 0,
+            inverted: true,
+        },
+    };
+    let make = |blocks_child: bool,
+                hscroll_furthest: Option<f64>,
+                child_swipe: bool,
+                disabled: bool,
+                rendered: bool,
+                open_edge_row: bool,
+                swallows: bool| {
+        let mut nodes = [HitNode::default(); 3];
+        let mut targets = [Target::default(); 3];
+        nodes[0].frame = Frame { x: 0., y: 0., width: 400., height: 200. };
+        nodes[0].children = TableRange { start: 0, count: 2 };
+        targets[0].identity = InstanceId(10);
+        targets[0].scroll_policy.pager = true;
+        targets[0].has_pagers_in_tree = true;
+        targets[0].blocks_paging_in_tree = blocks_child;
+        targets[0].swallows_in_tree = swallows;
+        targets[0].control.disabled = disabled;
+        targets[0].pager = Some(PagerTarget { selected: 0, count: 3, rendered });
+        nodes[1].parent = Some(0);
+        nodes[1].frame = Frame { x: 0., y: 0., width: 200., height: 200. };
+        targets[1].identity = InstanceId(11);
+        targets[1].blocks_paging = blocks_child;
+        targets[1].swallows_scroll = swallows;
+        if let Some(furthest) = hscroll_furthest {
+            targets[1].scroll = Some(ScrollPosition {
+                value: 0.,
+                horizontal: true,
+                furthest,
+                viewport: 200.,
+                page_length: 200.,
+                sticks_to_bottom: false,
+            });
+        }
+        if child_swipe {
+            targets[1].on_swipe = Some(ActionId(7));
+        }
+        nodes[2].parent = Some(0);
+        nodes[2].frame = Frame { x: 200., y: 0., width: 200., height: 200. };
+        targets[2].identity = InstanceId(12);
+        targets[2].reveal_edge = open_edge_row.then_some(24.);
+        targets[2].reveal_has_edge = open_edge_row;
+        let edges = [
+            HitEdge { child: 1, pinned_shift: None },
+            HitEdge { child: 2, pinned_shift: None },
+        ];
+        (nodes, targets, edges)
+    };
+    let attempt = |mut nodes: [HitNode; 3],
+                   mut targets: [Target; 3],
+                   edges: [HitEdge; 2],
+                   point: Point,
+                   open_edge: bool| {
+        let mut controls = Controls::default();
+        if open_edge {
+            controls.open_rows.push((InstanceId(12), true, [Resume::Refused; 2]));
+        }
+        let mut scene = Scene {
+            targets: &mut targets,
+            sliders: &mut [],
+            choices: &[],
+            scale: 1.,
+            focus_order: &[],
+            focus_left_out: &[],
+            root: 0,
+            tree: HitTree {
+                pin_offset: 0.,
+                nodes: &mut nodes,
+                edges: &edges,
+                poses: &[],
+                lazy: &[],
+                offsets: &[],
+                grid_starts: &[],
+                row_edges: &[],
+                content_poses: &[],
+            },
+        };
+        controls.batch(&mut scene, &[wheel(0.1, point, 0., Phase::Began)]);
+        controls.batch(&mut scene, &[wheel(0.12, point, -30., Phase::Changed)]);
+        controls.take_pager_step().map(|step| step.action)
+    };
+
+    let inside = Point { x: 50., y: 100. };
+    let outside = Point { x: 300., y: 100. };
+
+    let (nodes, targets, edges) = make(true, None, false, false, true, false, false);
+    assert!(attempt(nodes, targets, edges, inside, false).is_none());
+    let (nodes, targets, edges) = make(true, None, false, false, true, false, false);
+    assert!(matches!(
+        attempt(nodes, targets, edges, outside, false),
+        Some(PagerAction::Begin(delta)) if delta == -30.
+    ));
+
+    let (nodes, targets, edges) = make(false, Some(100.), false, false, true, false, false);
+    assert!(attempt(nodes, targets, edges, inside, false).is_none());
+
+    let (nodes, targets, edges) = make(false, Some(0.), false, false, true, false, false);
+    assert!(matches!(
+        attempt(nodes, targets, edges, inside, false),
+        Some(PagerAction::Begin(delta)) if delta == -30.
+    ));
+
+    let (nodes, targets, edges) = make(false, None, true, false, true, false, false);
+    assert!(attempt(nodes, targets, edges, inside, false).is_none());
+
+    let (nodes, targets, edges) = make(false, None, false, true, true, false, false);
+    assert!(attempt(nodes, targets, edges, inside, false).is_none());
+
+    let (nodes, targets, edges) = make(false, None, false, false, false, false, false);
+    assert!(attempt(nodes, targets, edges, inside, false).is_none());
+
+    let (nodes, targets, edges) = make(false, None, false, false, true, true, false);
+    assert!(attempt(nodes, targets, edges, inside, true).is_none());
+
+    let (mut nodes, mut targets, edges) = make(false, None, false, false, true, false, true);
+    let mut controls = Controls::default();
+    let mut scene = Scene {
+        targets: &mut targets,
+        sliders: &mut [],
+        choices: &[],
+        scale: 1.,
+        focus_order: &[],
+        focus_left_out: &[],
+        root: 0,
+        tree: HitTree {
+            pin_offset: 0.,
+            nodes: &mut nodes,
+            edges: &edges,
+            poses: &[],
+            lazy: &[],
+            offsets: &[],
+            grid_starts: &[],
+            row_edges: &[],
+            content_poses: &[],
+        },
+    };
+    controls.batch(&mut scene, &[wheel(0.1, outside, 0., Phase::Began)]);
+    controls.batch(&mut scene, &[wheel(0.12, outside, -30., Phase::Changed)]);
+    assert!(matches!(controls.take_pager_step().map(|s| s.action), Some(PagerAction::Begin(-30.))));
+    controls.batch(&mut scene, &[wheel(0.14, inside, -30., Phase::Changed)]);
+    assert!(matches!(controls.take_pager_step().map(|s| s.action), Some(PagerAction::Track(-30.))));
+}

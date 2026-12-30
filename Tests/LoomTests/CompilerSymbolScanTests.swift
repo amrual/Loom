@@ -108,8 +108,7 @@ final class CompilerSymbolScanTests: XCTestCase {
     }
 
     func testOneLineDeclarationsCompleteLikeWrappedOnes() {
-        var data = LoomCompletionData()
-        data.enableDocumentSymbolCaching()
+        let data = LoomCompletionData()
         for (header, typed, expected) in [
             ("func toggle(id) {", "selected = contains(selected, id) ? filter(selected, x => x != id) : sel", "selected"),
             ("func money(n) {", #"return "€" + (floor(n) == n ? str(n) : fix"#, "fixed"),
@@ -175,8 +174,7 @@ final class CompilerSymbolScanTests: XCTestCase {
     }
 
     func testFunctionParametersAreOfferedWhileTheExpressionIsTyped() {
-        var data = LoomCompletionData()
-        data.enableDocumentSymbolCaching()
+        let data = LoomCompletionData()
         let typed = [
             ("", "width"), ("wid", "width"), ("width * ", "height"), ("width * hei", "height"), ("max(width, ", "height"), ("shop.cart.size(width, ", "height"),
             ("[width, hei", "height"), ("\"\\(wid", "width"), ("map(range(width), row => row * hei", "height"), ("width > 8 ? width : hei", "height"),
@@ -221,7 +219,7 @@ final class CompilerSymbolScanTests: XCTestCase {
             }
         }
         """
-        let entries = LoomDocCatalog.preludeEntries(from: source)
+        let entries = LoomCompletion.browserSections(source: "", data: LoomCompletionData(prelude: source), filter: .prelude).flatMap(\.items)
         XCTAssertEqual(entries.map(\.name), ["Empty", "Card"])
         XCTAssertTrue(entries[0].parameters.isEmpty)
         XCTAssertEqual(entries[0].signature, "Empty()")
@@ -258,8 +256,7 @@ final class CompilerSymbolScanTests: XCTestCase {
     }
 
     func testFunctionBodiesCompleteLikeEventHandlers() {
-        var data = LoomCompletionData()
-        data.enableDocumentSymbolCaching()
+        let data = LoomCompletionData()
         func labels(in declaration: String, typing text: String) -> [String] {
             let start = "import scroll\nimport time\nstate unread = 3\n\(declaration) {\n    unread = 0\n    \(text)"
             let source = start + "\n}\nVStack { Text(str(unread)) }"
@@ -294,103 +291,8 @@ final class CompilerSymbolScanTests: XCTestCase {
         }
     }
 
-    func testIncrementalCompletionTokensMatchFreshLexingThroughEdits() throws {
-        let editedTails = [
-            "    Text(val)\n}",
-            "    Text(value)\n}",
-            "    Text(value)",
-            "    Text(value)\n}\n",
-            "    Text(\"Café\")\n}",
-            "    Text(\"Cafe\u{301}\")\n}",
-            "    Text(\"Café 👩🏽‍💻\")\n}",
-            "    Text(\"Café \\(value)\")\n}",
-            "    Text(\"Café \\(value\")\n}",
-            "    Text(\"Café \\(value)\")\n}",
-            "    Text(\"\"\"\n    multi\n    line\n    \"\"\")\n}",
-            "    Text(\"\"\"\n    multi\n    other\n    \"\"\")\n}",
-            "    Text(\"\"\"\n    multi\n    other\n",
-            "    /* closed\n    */ Text(value)\n}",
-            "    /* open\n",
-            "    /* open\n    still a comment\n    */ Text(value)\n}",
-            "    Text(20%)\n}",
-            "    Text(20% 3)\n}",
-            "    Text(20%\n    3)\n}",
-            "    Text(20%    3)\n}",
-            "    Text(20%\n    3)\n}",
-            "    § Text(value)\n}",
-            "    Text(value)\n}"
-        ]
-        let prefix = "state value: string = \"👩🏽‍💻\"\n// change this comment\n" +
-            String(repeating: "// an unchanged comment with no token\n", count: 18) + "VStack {\n"
-        for lineEnding in ["\n", "\r\n"] {
-            var sources = editedTails.map {
-                (prefix + $0).replacingOccurrences(of: "\n", with: lineEnding)
-            }
-            let last = try XCTUnwrap(sources.last)
-            let extended = last + lineEnding +
-                String(repeating: "// added comment with no token" + lineEnding, count: 18)
-            sources.append(extended + "Text(1)")
-            sources.append(extended + "Text(2)")
-            let editedPrefix = last.replacingOccurrences(of: "change this comment", with: "edited comment")
-            sources.append(editedPrefix)
-            sources.append(editedPrefix.replacingOccurrences(of: "state value", with: "state item"))
-            var previousSource: String?
-            var previous: CompletionTokenSnapshot?
-            for source in sources {
-                let updated = CompletionTokenSnapshot.scan(source, previousSource: previousSource, previous: previous)
-                assertFresh(updated, source)
-                previous = updated
-                previousSource = source
-            }
-        }
-    }
-
-    private func assertFresh(_ updated: CompletionTokenSnapshot, _ source: String) {
-        do {
-            let scan = try CompilerReply.request(["operation": "lex", "source": source])
-            let fresh = try scan.lexFailure == nil ? XCTUnwrap(scan.tokens) :
-                XCTUnwrap(CompilerReply.request(["operation": "syntax", "source": source]).tokens).filter { $0.kind != "end" }
-            let tokens = try XCTUnwrap(updated.tokens)
-            XCTAssertEqual(tokens, fresh, source)
-        } catch { XCTFail("\(source): \(error)") }
-    }
-
-    func testIncrementalTokensLargerThanTheSmallJSONLimit() {
-        let source = String(repeating: "Text(\"🧩\")\n", count: 400)
-        let first = CompletionTokenSnapshot.scan(source)
-        let next = source + "Text(\"end\")"
-        assertFresh(CompletionTokenSnapshot.scan(next, previousSource: source, previous: first), next)
-    }
-
-    func testIncrementalCompletionTokensMatchFreshLexingThroughRandomEdits() {
-        let block = "state name = \"a\"\r\nVStack(spacing: 5%) {\n    Text(\"\\(name) и 👩🏽‍💻\") // note\n    Text(\"\"\"\n  raw\n  \"\"\")\n    /* over\n lines */\n    name.count + 1.5\n}\n"
-        let parts = ["a", "name", " ", "\"", "\"\"\"", "/*", "*/", "//", "\\(", ")", "{", "}", "5%", "§", "\n", "\r\n", "\n\n\n", "и", "👩🏽‍💻", "\u{301}", "", "", "", "Text(\"x\")\nlet b = 2\n"]
-        var seed: UInt64 = 5
-        func roll(_ count: Int) -> Int {
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int(seed >> 33) % count
-        }
-        for _ in 0..<4 {
-            var characters = Array(String(repeating: block, count: 12)), source = String(characters)
-            var snapshot = CompletionTokenSnapshot.scan(source)
-            for step in 0..<250 {
-                let at = roll(characters.count + 1), end = min(characters.count, at + (roll(3) == 0 ? roll(roll(12) == 0 ? 600 : 6) : 0))
-                characters.replaceSubrange(at..<end, with: parts[roll(parts.count)])
-                if step % 40 == 39 { characters = Array(String(repeating: block, count: 12)) }
-                let next = String(characters)
-                snapshot = CompletionTokenSnapshot.scan(next, previousSource: source, previous: snapshot)
-                source = next
-                characters = Array(source)
-                assertFresh(snapshot, source)
-                if testRun?.totalFailureCount ?? 0 > 0 { return XCTFail("step \(step)") }
-            }
-        }
-    }
-
     func testIncrementalCompletionResultsMatchFreshSymbolScans() {
-        let uncached = LoomCompletionData()
-        var cached = LoomCompletionData()
-        cached.enableDocumentSymbolCaching()
+        let cached = LoomCompletionData()
         let markedSources = [
             "state value: string = \"👩🏽‍💻\"\r\nVStack {\r\n    let pending = value\r\n    Text(§pen)\r\n}",
             "state value: string = \"👩🏽‍💻\"\r\nVStack {\r\n    let pending = value\r\n    Text(pe§n)\r\n}",
@@ -401,7 +303,7 @@ final class CompilerSymbolScanTests: XCTestCase {
         for markedSource in markedSources {
             let cursor = (markedSource as NSString).range(of: "§").location
             let source = markedSource.replacingOccurrences(of: "§", with: "")
-            let fresh = LoomCompletion.complete(source, cursor: cursor, data: uncached)
+            let fresh = LoomCompletion.complete(source, cursor: cursor, data: LoomCompletionData())
             let updated = LoomCompletion.complete(source, cursor: cursor, data: cached)
             XCTAssertEqual(updated.range, fresh.range)
             XCTAssertEqual(updated.items, fresh.items)
@@ -409,9 +311,7 @@ final class CompilerSymbolScanTests: XCTestCase {
     }
 
     func testTypedMemberResultsStayInSyncWithTheSourceAndPrefix() {
-        var cached = LoomCompletionData()
-        cached.enableDocumentSymbolCaching()
-        let fresh = LoomCompletionData()
+        let cached = LoomCompletionData()
         let base = """
         type Address { postalCode: string, phone: string, region: string }
         type Customer { address: Address }
@@ -423,7 +323,7 @@ final class CompilerSymbolScanTests: XCTestCase {
             for prefix in ["", "p", "po", "pos", "p", "r"] {
                 let source = start + prefix + end
                 let cursor = (start + prefix).utf16.count
-                let reference = LoomCompletion.complete(source, cursor: cursor, data: fresh)
+                let reference = LoomCompletion.complete(source, cursor: cursor, data: LoomCompletionData())
                 let actual = LoomCompletion.complete(source, cursor: cursor, data: cached)
                 XCTAssertEqual(actual.range, reference.range)
                 XCTAssertEqual(actual.items, reference.items)
@@ -433,8 +333,7 @@ final class CompilerSymbolScanTests: XCTestCase {
     }
 
     func testMemberCompletionKeepsBuiltinDatesWhenOnlyAnnotationsEnableTypeChecking() {
-        var data = LoomCompletionData()
-        data.enableDocumentSymbolCaching()
+        let data = LoomCompletionData()
         for declaration in ["state seed: int = 0", "let seed: int = 0", "var seed: int = 0",
                             "func read(d: date) = d", "func one() -> int = 1", "func identity<T>(a) = a"] {
             let prefix = declaration + "\nText(dateParse(\"type\").se"
@@ -470,19 +369,19 @@ final class CompilerSymbolScanTests: XCTestCase {
         state box: Wrapper = ["item": ["label": "Value"]]
         Text(box.item.
         """
-        let range = NSRange(location: start.utf16.count, length: 1)
+        func labels() -> [String] {
+            LoomCompletion.complete(start + "l)", cursor: start.utf16.count + 1, data: data).items.map(\.label)
+        }
         var data = LoomCompletionData()
-        data.enableDocumentSymbolCaching()
         var module = "component Tile { Text(1) }"
         data.moduleResolver = { path, _ in LoomModuleSource(id: path, text: module) }
-        XCTAssertEqual(LoomCompletion.typedMembers(start + "l)", replacing: range, data: data)?.map(\.label), ["label"])
+        XCTAssertEqual(labels(), ["label"])
         module = "component Tile {"
-        XCTAssertNil(LoomCompletion.typedMembers(start + "l)", replacing: range, data: data))
+        XCTAssertFalse(labels().contains("label"))
     }
 
     func testModuleSuggestionsRespectTheFirstImportAndStopAtLexicalErrors() {
         var data = LoomCompletionData()
-        data.enableDocumentSymbolCaching()
         var name = "First"
         data.moduleResolver = { path, _ in
             let component = path == "./one.loom" ? name : "Second"
@@ -505,7 +404,6 @@ final class CompilerSymbolScanTests: XCTestCase {
     func testModuleHelpUsesTheEditedPathAndOnlyCompleteImports() throws {
         let prefix = String(repeating: " ", count: 300) + "\n"
         var data = LoomCompletionData()
-        data.enableDocumentSymbolCaching()
         data.moduleResolver = { path, _ in
             let field = path == "./one.loom" ? "first" : "second"
             return LoomModuleSource(id: path, text: "func captionFor(\(field): string) -> string = \(field)")
@@ -516,6 +414,19 @@ final class CompilerSymbolScanTests: XCTestCase {
             let help = try XCTUnwrap(LoomCompletion.signatureHelp(code, cursor: cursor, data: data))
             XCTAssertEqual(help.parameters.first?.name, field)
             XCTAssertEqual(LoomCompletion.documentation(code, at: cursor - 2, data: data)?.doc, help.doc)
+        }
+        var field = "first", reads = 0
+        data.moduleResolver = { path, _ in
+            reads += 1
+            return LoomModuleSource(id: path, text: "func captionFor(\(field): string) -> string = \(field)")
+        }
+        let code = "import \"./one.loom\"\nText(captionFor(", cursor = code.utf16.count
+        for name in ["first", "second", "third"] {
+            field = name
+            let before = reads
+            XCTAssertEqual(LoomCompletion.signatureHelp(code, cursor: cursor, data: data)?.parameters.map(\.name), [name])
+            XCTAssertGreaterThan(reads, before)
+            XCTAssertEqual(LoomCompletion.documentation(code, at: cursor - 2, data: data)?.doc.parameters.map(\.name), [name])
         }
         let broken = prefix + "¿\nimport \"./two.loom\"\nText(captionFor("
         XCTAssertNil(LoomCompletion.signatureHelp(broken, cursor: broken.utf16.count, data: data))

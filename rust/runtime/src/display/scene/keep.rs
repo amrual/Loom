@@ -225,7 +225,7 @@ impl Scene {
         Mark {
             rows: self.retained_rows,
             breaks: self.breaks,
-            wake: self.wake,
+            wake: self.combined_wake(),
             cmd_first: self.commands.len() as u32,
             grad_first: self.gradients.len() as u32,
             stop_first: self.stops.len() as u32,
@@ -298,7 +298,7 @@ impl Scene {
         if self.overflow || self.breaks != mark.breaks || movers.restless != mark.restless {
             return None;
         }
-        let clean = self.wake == mark.wake
+        let clean = self.combined_wake() == mark.wake
             && mark_len(self.fins.len()) == mark.fins
             && mark_len(self.arcs.len()) == mark.arcs
             && mark_len(self.filters.len()) == mark.filters

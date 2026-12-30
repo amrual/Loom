@@ -47,6 +47,57 @@ final class MenuPanelChromeTests: XCTestCase {
         }
     }
 
+    func testGlassFallsBackToBlurAndOnlyGlassCastsADroppedShadow() throws {
+        let glass = LoomMenuPanel.supportsGlass
+        XCTAssertEqual(panel(.glass).backdrop, glass ? .glass : .blur)
+        XCTAssertEqual(panel(.glass).layer?.shouldRasterize, false)
+        XCTAssertEqual(panel(.glass) { $0.glassHostsContent = false }.content.layer?.masksToBounds, true)
+        for (backdrop, dropped) in [(LoomMenuPanel.Backdrop.veil, false), (.blur, false), (.glass, glass)] {
+            let surface = LoomMenuSurface(content: NSView(frame: .zero), style: (backdrop, false, fill, 12, true), size: CGSize(width: 200, height: 100), scale: 2)
+            let shadow = try XCTUnwrap(shadowLayers(surface.panel).first?.sublayers?.first)
+            XCTAssertEqual(shadow.shadowOffset.height, dropped ? 3 : 0)
+            XCTAssertEqual(shadow.shadowOpacity, dropped ? 0.32 : 0.2)
+            XCTAssertEqual(shadow.shadowRadius, 8)
+        }
+    }
+
+    func testEveryPanelWithoutGlassTakesTheRequestedRasterizationScale() {
+        let glass = panel(.glass)
+        XCTAssertEqual([panel(.veil), panel(.blur), glass].map { $0.layer?.rasterizationScale }, [2, 2, glass.backdrop == .glass ? 1 : 2])
+    }
+
+    func testACollapsedBackdropBlocksHitsBeforeItAsksTheMask() throws {
+        final class Mask: CAShapeLayer {
+            var asked = 0
+            override func presentation() -> Self? {
+                asked += 1
+                return self
+            }
+        }
+        let panel = panel(.veil), content = panel.content, mask = Mask(), behind = NSView(frame: panel.bounds), host = NSView(frame: panel.bounds)
+        host.addSubview(panel.view)
+        let body = NSRect(x: 10, y: 5, width: 180, height: 90)
+        panel.view.addSubview(behind, positioned: .below, relativeTo: content)
+        panel.clipsContentHitsToReveal = true
+        panel.bodyRect = body
+        content.layer?.mask = mask
+        func hit(_ x: CGFloat) -> NSView? { panel.view.hitTest(NSPoint(x: x, y: 50)) }
+        func reveal(_ shown: Bool) { mask.frame = CGRect(x: shown ? 0 : 150, y: 0, width: 180, height: 90) }
+        reveal(true)
+        panel.backdropRect = NSRect(x: 30, y: 30, width: 80, height: 40)
+        XCTAssertTrue(hit(29) === panel.view && hit(110) === panel.view)
+        XCTAssertEqual(mask.asked, 0)
+        XCTAssertTrue(hit(30) === content && hit(109) === content)
+        reveal(false)
+        XCTAssertTrue(hit(30) === panel.view)
+        for open in [body, nil] {
+            panel.backdropRect = open
+            XCTAssertTrue(hit(29) === behind)
+            XCTAssertTrue(hit(170) === content)
+        }
+        XCTAssertEqual(mask.asked, 7)
+    }
+
     func testCornerRadiusAppliesToEveryChromeLayer() {
         let panel = panel(.veil) { $0.cornerRadius = 20 }
         XCTAssertEqual(panel.radius, 20)
@@ -143,6 +194,62 @@ final class MenuPanelChromeTests: XCTestCase {
         overClosingWindow.finishDismissal(active: true, currentMain: nil, key: key)
         XCTAssertFalse(overClosingWindow.isVisible)
         XCTAssertEqual(key.restorations, 1)
+
+        previous.orderFront(nil)
+        let inactive = showMenu()
+        inactive.finishDismissal(active: false, currentMain: inactive, key: key)
+        let aside = LoomMenuWindow(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        aside.show(asMain: false, currentMain: previous)
+        aside.finishDismissal(active: true, currentMain: aside, key: key)
+        XCTAssertEqual([previous.restorations, key.restorations], [1, 1])
+
+        let afterItself = LoomMenuWindow(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        afterItself.show(asMain: true, currentMain: afterItself)
+        afterItself.finishDismissal(active: true, currentMain: afterItself, key: key)
+        XCTAssertEqual([previous.restorations, key.restorations], [1, 2])
+
+        let alone = showMenu()
+        previous.orderOut(nil)
+        alone.finishDismissal(active: true, currentMain: nil, key: alone)
+        XCTAssertEqual([previous.restorations, key.restorations], [1, 2])
+    }
+
+    func testDismissalPrefersThePreviousMainAndSkipsWindowsThatCannotBecomeMain() {
+        final class Window: NSWindow {
+            var restorations = 0, eligible = true
+            override var canBecomeMain: Bool { eligible }
+            override func makeMain() { restorations += 1 }
+        }
+        let rect = NSRect(x: 200, y: 200, width: 150, height: 90)
+        let windows = (0 ..< 2).map { _ in Window(contentRect: rect, styleMask: .titled, backing: .buffered, defer: false) }
+        for window in windows { window.orderFront(nil) }
+        defer { for window in windows { window.orderOut(nil) } }
+        for (eligible, expected) in [([true, true], [1, 0]), ([false, true], [0, 1]), ([false, false], [0, 0])] {
+            for (window, can) in zip(windows, eligible) { (window.eligible, window.restorations) = (can, 0) }
+            let menu = LoomMenuWindow(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            menu.show(asMain: true, currentMain: windows[0])
+            menu.finishDismissal(active: true, currentMain: menu, key: windows[1])
+            XCTAssertEqual(windows.map(\.isVisible), [true, true])
+            XCTAssertEqual(windows.map(\.restorations), expected)
+        }
+    }
+
+    func testTheWindowCoversEveryMenuWithRoomForTheShadowOnWholePoints() {
+        let menu = NSRect(x: 100.25, y: 200.5, width: 160, height: 100), submenu = NSRect(x: 240, y: 150, width: 120, height: 80)
+        let cases: [([NSRect], NSRect)] = [([menu], NSRect(x: 60, y: 160, width: 241, height: 181)), ([menu, submenu], NSRect(x: 60, y: 110, width: 340, height: 231))]
+        for (frames, expected) in cases {
+            let window = LoomMenuWindow(over: nil, dark: false), origin = window.frame.origin
+            let empty = window.frame
+            window.fit()
+            XCTAssertEqual(window.frame, empty)
+            for frame in frames {
+                let surface = LoomMenuSurface(panel: panel(.veil))
+                surface.frame = frame
+                window.add(surface)
+            }
+            window.fit()
+            XCTAssertEqual(window.frame, expected.offsetBy(dx: origin.x, dy: origin.y))
+        }
     }
 
     func testVeilHasNoMaterialView() {
@@ -340,7 +447,7 @@ final class MenuPanelChromeTests: XCTestCase {
         standalone.frame = NSRect(x: inset, y: inset, width: menuSize.width, height: menuSize.height)
         root.addSubview(standalone.view)
         window.displayIfNeeded()
-        standalone.animateAppearance(anchor: NSPoint(x: 0, y: menuSize.height), fromScale: 0.42)
+        standalone.animateShow(anchor: NSPoint(x: 0, y: menuSize.height), fromScale: 0.42)
         let anim = try XCTUnwrap(standalone.layer?.animation(forKey: "bubbleScale") as? CAKeyframeAnimation)
         standalone.layer?.removeAllAnimations()
         standalone.layer?.transform = try XCTUnwrap((anim.values?.first as? NSValue)?.caTransform3DValue)

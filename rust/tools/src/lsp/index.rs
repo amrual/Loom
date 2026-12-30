@@ -1,5 +1,5 @@
 use super::{
-    entries::{Entry, Function, Kind, Library, prelude},
+    entries::{Entry, Function, Kind, Library, Place, prelude},
 };
 use crate::Trust;
 use std::{
@@ -419,6 +419,8 @@ pub fn cancel() -> Entry {
         detail: detail.into(),
         example: Some("clock.cancel()".into()),
         insert: Some("cancel()".into()),
+        qualified: Some("TimerHandle.cancel".into()),
+        place: Some(Place::Page("state".into(), "Timers".into())),
         ..Entry::new(
             "cancel",
             "action",
@@ -460,6 +462,8 @@ impl Index {
             let entry = Arc::new(Entry {
                 example: Some(format!("Span(\"text\").{insert}")),
                 insert: Some(insert.clone()),
+                qualified: Some(format!(".{name}")),
+                place: Some(Place::Page("text".into(), "Spans".into())),
                 ..Entry::new(name, "modifier", "Modifiers · Span", signature, summary)
             });
             modifier_docs

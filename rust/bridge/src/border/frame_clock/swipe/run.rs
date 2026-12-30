@@ -1,5 +1,5 @@
 use crate::border::{guard, lend, lend_written};
-use crate::{FAILED_ANSWER, LoomBridgeAnswer, find, keep};
+use crate::{FAILED_ANSWER, LoomBridgeAnswer, find, keep, scroll::SwipeMotionObject};
 use loom_motion::{SwipeMotion, SwipeParameters};
 use loom_runtime::controls::{
     gesture::SwipeSamples,
@@ -59,14 +59,14 @@ fn step(s: &Step, parameters: SwipeParameters) -> Option<Outcome> {
         return None;
     }
     let rest = if s.rest != 0 && s.now >= s.rest_time {
-        let saved = find::<Mutex<SwipeMotion>>(s.rest)?;
-        Some((saved.lock().ok()?.clone(), s.rest_time))
+        let saved = find::<SwipeMotionObject>(s.rest)?;
+        Some((saved.motion.lock().ok()?.clone(), s.rest_time))
     } else {
         None
     };
-    let driver = find::<Mutex<SwipeMotion>>(s.motion)?;
+    let driver = find::<SwipeMotionObject>(s.motion)?;
     let history = find::<Mutex<SwipeSamples>>(s.samples)?;
-    let mut motion = driver.lock().ok()?;
+    let mut motion = driver.motion.lock().ok()?;
     let mut samples = history.lock().ok()?;
     if s.action == 3 {
         Run::<SwipeMotion>::begin_gesture(&mut motion, &mut samples);
@@ -200,7 +200,7 @@ fn swipe_samples_retain_the_snapshot_and_preserve_report_signs() {
 
 #[test]
 fn swipe_run_rejects_an_oversized_button_list_before_it_resizes() {
-    let motion = keep(|_| 0, || Some(Mutex::new(SwipeMotion::default()))).id;
+    let motion = SwipeMotionObject::keep(SwipeMotion::default(), None).id;
     let samples = loom_swipe_samples(0, std::ptr::null(), 0).id;
     let config = |count| SwipeParameters {
         count,
@@ -213,7 +213,7 @@ fn swipe_run_rejects_an_oversized_button_list_before_it_resizes() {
     };
     assert!(step(&input, config(3)).is_some());
     assert!(step(&input, config(16_385)).is_none());
-    let active = find::<Mutex<SwipeMotion>>(motion).unwrap();
-    assert_eq!(active.lock().unwrap().buttons().len(), 3);
+    let active = find::<SwipeMotionObject>(motion).unwrap();
+    assert_eq!(active.motion.lock().unwrap().buttons().len(), 3);
     assert!(crate::free(motion) && crate::free(samples));
 }

@@ -41,10 +41,9 @@ final class ScrollActions {
         let pending = requests
         requests.removeAll()
         screen.finishOpening()
-        func jump(_ name: String, _ kind: UInt8, _ anchor: String, _ value: CGFloat, _ animated: Bool) -> Bool {
-            let id = Array(name.utf8), key = Array(anchor.utf8)
-            return loom_scroll_enqueue(handle.id, id, id.count, kind, key, key.count, value, animated, true).taken
+        for request in pending where request.submit(to: handle.id, queues: true).taken {
+            movingPage = page
+            page.dirty = true
         }
-        for request in pending where request.enqueue(jump) { page.dirty = true }
     }
 }

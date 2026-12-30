@@ -26,6 +26,15 @@ Keep frame, row, element, glyph and hit-test work in Rust. The host opens pages,
 Run `python3 -B tools/lint-bridges --ci` and report the counts before and after. Run `python3 -B tools/lint-bridges --update-baseline` to record removals and `python3 -B tools/test_lint_bridges.py` to test the check.
 Use `python3 -B tools/lint-bridges --list-remaining` to see the exports outside the proposed page, media and window host boundary. The target grants no extra budget.
 
+## No tools or overhead of your own
+
+Since 30 December 2026. Do the task with what the repository already has.
+
+- **No own tools:** scripts, launchers, linters, generators, test harnesses or helper packages.
+- **No layers in between:** wrappers, adapters, conversions between two value types, second caches, extra copies, timers, observers or callbacks.
+- **No extra work** in a frame, a scroll, a page opening or the app at rest, and no extra step in the build.
+- **Something is really missing?** Ask in the issue first and wait for a yes. Tests in the existing suites are welcome.
+
 ## Less Swift with every request
 
 Since 26 December 2026, 02:10 UTC, for every request opened after that:

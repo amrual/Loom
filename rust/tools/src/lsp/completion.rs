@@ -1,5 +1,5 @@
 use super::{
-    entries::{Entry, Kind, Parameter},
+    entries::{Entry, Kind, Parameter, Place},
     index::{
         Index, Indexed, IndexedLibrary, Item, LIMIT, Pool, Search, cancel, pool, rank, ranked,
     },
@@ -243,6 +243,7 @@ fn theme(name: &str, font: bool) -> Item {
     };
     let doc = Entry {
         insert: Some(name.into()),
+        qualified: Some(format!(".{name}")),
         example: Some(format!(".{call}(.{name})")),
         ..Entry::new(name, "token", category, format!(".{name}"), format!("{description} .{name}."))
     };
@@ -1074,6 +1075,17 @@ impl Data<'_> {
         entries
     }
 
+    pub fn imported_entries(&self) -> Vec<Entry> {
+        let entry = |item: Item| {
+            let owner = item.doc.title().strip_suffix(&item.doc.name).unwrap_or_default();
+            Entry {
+                insert: Some(format!("{owner}{}", item.insert)),
+                ..(*item.doc).clone()
+            }
+        };
+        self.browser_modules().into_iter().map(entry).collect()
+    }
+
     pub fn typed_at_cursor(&self) -> Option<(Range<usize>, Vec<Item>)> {
         let range = self.units.name_start(self.cursor)..self.cursor;
         let items = self.typed_members(&range)?;
@@ -1115,6 +1127,11 @@ impl Data<'_> {
         };
         let prefix = alias.map_or_else(String::new, |alias| format!("{alias}."));
         let category = format!("Module · {path}");
+        let entry = |name: &str, kind, signature: String, summary: String| Entry {
+            qualified: Some(format!("{prefix}{name}")),
+            place: Some(Place::Module(path.into())),
+            ..Entry::new(name, kind, &category, signature, summary)
+        };
         let mut items = Vec::new();
         for component in file.components.values() {
             let name = &component.name;
@@ -1132,7 +1149,7 @@ impl Data<'_> {
             let summary = format!("Component exported from {path}.");
             let entry = Entry {
                 parameters,
-                ..Entry::new(name, "component", &category, signature, summary)
+                ..entry(name, "component", signature, summary)
             };
             items.push(Item::new(entry, "component", insert).detailed("component"))
         }
@@ -1159,7 +1176,7 @@ impl Data<'_> {
             let entry = Entry {
                 parameters,
                 returns,
-                ..Entry::new(name, "pure", &category, signature.clone(), summary)
+                ..entry(name, "pure", signature.clone(), summary)
             };
             items.push(Item::new(entry, "pure", insert).detailed(&signature))
         }
@@ -1191,7 +1208,7 @@ impl Data<'_> {
             let entry = Entry {
                 parameters,
                 returns,
-                ..Entry::new(name, kind, &category, signature.clone(), summary)
+                ..entry(name, kind, signature.clone(), summary)
             };
             items.push(Item::new(entry, kind, insert).detailed(&signature))
         }
@@ -1207,7 +1224,7 @@ impl Data<'_> {
                     let summary = format!("Record type exported from {path}.");
                     let entry = Entry {
                         insert: Some(name.clone()),
-                        ..Entry::new(name, "type", &category, signature, summary)
+                        ..entry(name, "type", signature, summary)
                     };
                     items.push(Item::new(entry, "type", name.clone()).detailed("type"))
                 }
@@ -1225,7 +1242,7 @@ impl Data<'_> {
                     let summary = format!("Enum exported from {path}.");
                     let entry = Entry {
                         insert: Some(name.clone()),
-                        ..Entry::new(name, "type", &category, signature, summary)
+                        ..entry(name, "type", signature, summary)
                     };
                     items.push(Item::new(entry, "type", name.clone()).detailed("enum"))
                 }
@@ -1240,7 +1257,7 @@ impl Data<'_> {
             };
             let entry = Entry {
                 returns: ty,
-                ..Entry::new(name, "value", &category, signature, summary)
+                ..entry(name, "value", signature, summary)
             };
             items.push(Item::new(entry, "value", name.clone()).detailed("constant"))
         }
@@ -1351,10 +1368,8 @@ impl Data<'_> {
         })
     }
 
-    pub fn edit(&self, item: &Item, prefix: &Range<usize>) -> (Range<usize>, String) {
-        let source = EditSource { source: self.source, units: self.units, symbols: self.symbols };
-        source.replacement(&item.label, &item.insert, item.kind, item.retriggers, prefix)
-            .unwrap_or_else(|| (prefix.clone(), item.insert.clone()))
+    pub fn edits(&self, prefix: &Range<usize>) -> Edits<'_> {
+        Edits::new(self.source, self.units, self.symbols, prefix)
     }
 
     pub fn help(&self, cursor: usize) -> Option<Help> {
@@ -1803,44 +1818,76 @@ fn has_types(tokens: &[Token]) -> bool {
     false
 }
 
-pub struct EditSource<'a> {
-    pub source: &'a str,
-    pub units: &'a Units,
-    pub symbols: &'a Symbols,
+pub struct Edits<'a> {
+    prefix: Range<usize>,
+    word: Option<Word<'a>>,
 }
 
-impl EditSource<'_> {
-    pub fn replacement(&self, label: &str, insert: &str, kind: &str, retriggers: bool, prefix: &Range<usize>) -> Option<(Range<usize>, String)> {
-        let units = self.units;
-        let cursor = prefix.end;
-        if cursor >= units.len() {
-            return None;
+struct Word<'a> {
+    name: Range<usize>,
+    identifier: String,
+    next: Option<String>,
+    next_start: usize,
+    units: &'a Units,
+}
+
+impl<'a> Edits<'a> {
+    fn new(source: &str, units: &'a Units, symbols: &Symbols, prefix: &Range<usize>) -> Self {
+        let word = || {
+            let cursor = prefix.end;
+            let opens = |c: &char| units.is(cursor - 1, *c);
+            if cursor >= units.len()
+                || prefix.is_empty() && !(cursor > 0 && ['$', '.', '('].iter().any(opens))
+            {
+                return None;
+            }
+            let mut tokens = if symbols.tokens.last().is_some_and(|t| t.kind == TokenKind::Eof) {
+                std::borrow::Cow::from(&symbols.tokens)
+            } else {
+                produced(source).into()
+            };
+            let at = Symbols::token_at(&mut tokens, prefix.start)?;
+            let identifier = tokens.ident(at)?.to_owned();
+            let name = start(&tokens[at])..end(&tokens[at]);
+            (name.start == prefix.start && name.end >= cursor).then_some(())?;
+            Some(Word {
+                identifier,
+                next: tokens.symbol(at + 1).map(str::to_owned),
+                next_start: tokens.get(at + 1).map_or(name.end, start),
+                name,
+                units,
+            })
+        };
+        Self {
+            word: word(),
+            prefix: prefix.clone(),
         }
-        if prefix.is_empty()
-            && !(cursor > 0 && ['$', '.', '('].iter().any(|&c| units.is(cursor - 1, c)))
-        {
-            return None;
-        }
-        let mut tokens = self.edit_tokens();
-        let at = Symbols::token_at(&mut tokens, prefix.start)?;
-        let identifier = tokens.ident(at)?;
-        let name = start(&tokens[at])..end(&tokens[at]);
-        if name.start != prefix.start || name.end < cursor {
-            return None;
-        }
-        let next = tokens.symbol(at + 1);
-        let short = || Some((name.clone(), label.to_owned()));
-        let whole = || Some((name.clone(), insert.to_owned()));
+    }
+
+    pub fn of(&self, item: &Item) -> (Range<usize>, String) {
+        self.word
+            .as_ref()
+            .and_then(|word| word.replacement(item, self.prefix.start))
+            .unwrap_or_else(|| (self.prefix.clone(), item.insert.clone()))
+    }
+}
+
+impl Word<'_> {
+    fn replacement(&self, item: &Item, from: usize) -> Option<(Range<usize>, String)> {
+        let (label, insert) = (item.label.as_str(), item.insert.as_str());
+        let next = self.next.as_deref();
+        let short = || Some((self.name.clone(), label.to_owned()));
+        let whole = || Some((self.name.clone(), insert.to_owned()));
         if insert == label {
             return whole();
         }
         let block = " {  }";
         let has_block = next == Some("{")
             && matches!(
-                kind,
+                item.kind,
                 "view" | "component" | "modifier" | "timer" | "keyword"
             );
-        if has_block && equal(identifier, label) {
+        if has_block && equal(&self.identifier, label) {
             return short();
         }
         let rest = insert.strip_prefix(label);
@@ -1848,17 +1895,11 @@ impl EditSource<'_> {
             if next == Some("(") {
                 return short();
             }
-            return Some((
-                name,
-                insert
-                    .strip_suffix(block)
-                    .filter(|_| has_block)
-                    .unwrap_or(insert)
-                    .into(),
-            ));
+            let bare = insert.strip_suffix(block).filter(|_| has_block);
+            return Some((self.name.clone(), bare.unwrap_or(insert).into()));
         }
         if rest == Some(" ") {
-            return if units.is(name.end, ' ') {
+            return if self.units.is(self.name.end, ' ') {
                 short()
             } else {
                 whole()
@@ -1867,23 +1908,11 @@ impl EditSource<'_> {
         if rest == Some(": ") && next == Some(":") {
             return short();
         }
-        if retriggers
+        let is_member = next == Some(".") && self.next_start == self.name.end;
+        (item.retriggers
             && rest == Some(".")
-            && equal(identifier, label)
-            && next == Some(".")
-            && start(&tokens[at + 1]) == name.end
-        {
-            return Some((prefix.start..name.end + 1, insert.to_owned()));
-        }
-        None
-    }
-
-    fn edit_tokens(&self) -> std::borrow::Cow<'_, [Token]> {
-        let tokens = &self.symbols.tokens;
-        if tokens.last().is_some_and(|t| t.kind == TokenKind::Eof) {
-            tokens.into()
-        } else {
-            produced(self.source).into()
-        }
+            && equal(&self.identifier, label)
+            && is_member)
+            .then(|| (from..self.name.end + 1, insert.to_owned()))
     }
 }

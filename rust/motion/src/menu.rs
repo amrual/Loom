@@ -4,7 +4,7 @@ pub const INSET: f64 = 20.;
 pub const MARGIN: f64 = 4.;
 pub const TOP_OVERLAP: f64 = 40.;
 pub const TOP_DROP: f64 = 25.;
-pub const SHADOW_INSET: f64 = 40.;
+pub const EDGE: f64 = 0.5;
 pub fn fit(at: f64, length: f64, limit: f64, margin: f64) -> f64 {
     max(
         margin,
@@ -124,6 +124,7 @@ pub struct Place {
     pub content: Size,
     pub row_size: Size,
     pub panel: Size,
+    pub strip: Size,
     pub extra: f64,
     pub event: isize,
     pub numbered: bool,
@@ -139,6 +140,7 @@ pub struct Place {
 pub struct Placed {
     pub frame: Rect,
     pub panel: Rect,
+    pub strip: Rect,
     pub anchor: Point,
     pub panel_anchor: Point,
     pub cursor: Point,
@@ -170,6 +172,7 @@ impl Place {
         Placed {
             frame,
             panel,
+            strip: top_panel_content_frame(panel, self.strip, self.extra),
             anchor: match row {
                 Some(row) => submenu_anchor(frame, row, panel_frame(frame.size)),
                 None => anchor(frame, cursor, source.or(button)),
@@ -185,28 +188,17 @@ pub fn surface_size(s: Size) -> Size {
 pub fn panel_frame(s: Size) -> Rect {
     Rect::new(INSET, INSET, max(0., s.width - 2. * INSET), max(0., s.height - 2. * INSET))
 }
-pub fn top_panel_content_frame(f: Rect, s: Size, extra: f64, flipped: bool) -> Rect {
-    Rect::new(
-        ((f.width() - s.width) / 2.).floor(),
-        if flipped { f.height() - extra - s.height } else { extra },
-        s.width,
-        s.height,
-    )
+pub fn top_panel_content_frame(f: Rect, s: Size, extra: f64) -> Rect {
+    Rect::new(((f.width() - s.width) / 2.).floor(), extra, s.width, s.height)
 }
-pub fn host_frame(frames: &[Rect]) -> Option<Rect> {
-    let b = frames
-        .iter()
-        .copied()
-        .filter(|r| !r.is_null())
-        .reduce(|a, b| {
-            let x = min(a.min_x(), b.min_x());
-            let y = min(a.min_y(), b.min_y());
-            Rect::new(x, y, max(a.max_x(), b.max_x()) - x, max(a.max_y(), b.max_y()) - y)
-        })?
-        .inset(-SHADOW_INSET, -SHADOW_INSET);
-    let x = b.min_x().floor();
-    let y = b.min_y().floor();
-    Some(Rect::new(x, y, b.max_x().ceil() - x, b.max_y().ceil() - y))
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Edge {
+    pub frame: Rect,
+    pub width: f64,
+    pub gray: f64,
+    pub alpha: f64,
+    pub radius: f64,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -216,48 +208,42 @@ pub struct PanelLayout {
     pub effect: Rect,
     pub content_host: Rect,
     pub content: Rect,
-    pub hairline: Rect,
+    pub hits: Rect,
+    pub rim: Edge,
+    pub hairline: Edge,
+    pub ground: f64,
 }
 impl PanelLayout {
-    pub fn new(bounds: Rect, body: Option<Rect>, collapsed: Option<Rect>, clips: bool, hosts: bool) -> Self {
-        let body = body.unwrap_or(bounds);
+    pub fn new(
+        bounds: Rect,
+        body: Option<Rect>,
+        collapsed: Option<Rect>,
+        radius: f64,
+        glass: bool,
+        hosts: bool,
+        dark: bool,
+    ) -> Self {
+        let whole = body.unwrap_or(bounds);
         let shape = collapsed.unwrap_or(bounds);
-        let backdrop = collapsed.unwrap_or(body);
+        let backdrop = collapsed.unwrap_or(whole);
         let content_host = Rect { origin: Point::default(), size: backdrop.size };
+        let edge = |outset: f64, width, gray, alpha| Edge {
+            frame: shape.inset(-outset, -outset),
+            width,
+            gray,
+            alpha,
+            radius: radius + outset,
+        };
         Self {
             shape,
             backdrop,
             content_host,
-            effect: if clips { content_host } else { backdrop },
-            content: if hosts { body.moved(-backdrop.min_x(), -backdrop.min_y()) } else { body },
-            hairline: shape.inset(-0.5, -0.5),
+            effect: if glass { content_host } else { backdrop },
+            content: if hosts { whole.moved(-backdrop.min_x(), -backdrop.min_y()) } else { whole },
+            hits: collapsed.filter(|_| !glass && body != collapsed).unwrap_or(Rect::new(0., 0., f64::NAN, 0.)),
+            rim: edge(0., 1., 1., if dark { 0.1 } else { 0.5 }),
+            hairline: edge(EDGE, 0.5, 0., if dark { 0.85 } else { 0.2 }),
+            ground: if dark { 0.16 } else { 1. },
         }
-    }
-    pub fn corner(radius: f64, rect: Rect) -> f64 {
-        min(min(radius, rect.width() / 2.), rect.height() / 2.)
-    }
-}
-#[derive(Debug, PartialEq)]
-pub enum Hit {
-    Panel,
-    Content,
-    Siblings,
-}
-pub fn hit(
-    point: Point,
-    body: Option<Rect>,
-    backdrop: Option<Rect>,
-    glass: bool,
-    revealed: impl FnOnce() -> bool,
-) -> Hit {
-    let collapsed = if glass || body == backdrop { None } else { backdrop };
-    if collapsed.is_some_and(|r| !r.contains(point)) {
-        Hit::Panel
-    } else if revealed() {
-        Hit::Content
-    } else if collapsed.is_none() {
-        Hit::Siblings
-    } else {
-        Hit::Panel
     }
 }

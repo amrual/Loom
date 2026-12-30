@@ -168,21 +168,36 @@ fn reading(page: &Page<'_>, heard: &mut usize) -> String {
 }
 
 fn known_difference(case: &str, step: usize) -> Option<(&'static str, &'static str)> {
-    let wheel = "horizontal gesture and onPage";
     let spring = "slide position during a tab click";
     Some(match (case, step) {
-        ("slow return", 3..=5)
-        | ("fast flick" | "turn past the threshold", 3..=6)
-        | ("catch the glide", 3..=10)
-        | ("tab during a turn", 3..=5) => (wheel, "0 0 0 false 0,400,400 0"),
-        ("tab during a turn", 6) => (wheel, "0 0 0 false 0,400,400 0 preview:2:true"),
-        ("tab during a turn", 7) => (
-            wheel,
-            "2 2 2 false 0,0,400 0 select:2:false preview:-1:true",
+        ("catch the glide", 6) => (
+            spring,
+            "1 1 1 false -299.851246,100.148754,500.148754 0",
         ),
-        ("right to left", 3..=6) => (wheel, "0 0 0 false 0,-400,-400 0"),
-        ("right to left", 7) => (wheel, "0 0 0 false 0,-400,-400 0 preview:2:true"),
-        ("list in the first page", 5..=8) => (wheel, "0 0 0 false 0,400,400 80"),
+        ("catch the glide", 7) => (
+            spring,
+            "1 1 1 false -291.303357,108.696643,508.696643 0 page:0.728258:false",
+        ),
+        ("catch the glide", 8) => (
+            spring,
+            "1 1 1 false -256.303357,143.696643,543.696643 0 page:0.640758:false",
+        ),
+        ("catch the glide", 9) => (
+            spring,
+            "1 1 1 false -221.303357,178.696643,578.696643 0 page:0.553258:false",
+        ),
+        ("catch the glide", 10) => (
+            spring,
+            "0 0 0 false -221.303357,178.696643,178.696643 0 change:0 page:0:true",
+        ),
+        ("tab during a turn", 6) => (
+            spring,
+            "1 1 1 false -299.851246,100.148754,500.148754 0 preview:2:true",
+        ),
+        ("tab during a turn", 7) => (
+            spring,
+            "2 2 2 false 73.696643,73.696643,473.696643 0 select:2:false preview:-1:true",
+        ),
         ("tab during a programmatic turn", 2) => (
             spring,
             "1 1 1 false -217.911356,182.088644,582.088644 0 preview:2:true",
@@ -259,4 +274,224 @@ fn recorded_pager_and_tab_events() {
     }
     assert!(lines.next().is_none() && reference.next().is_none());
     assert!(unexpected.is_empty(), "{}", unexpected.join("\n"));
+}
+
+fn fixture_bytes() -> Vec<u8> {
+    let encoded = include_str!("fixtures/pager-tabs.txt").lines().nth(1).unwrap();
+    loom_wire_bytes::decode_base64(encoded.as_bytes()).unwrap()
+}
+
+fn fixture_surface(now: f64, right_to_left: bool) -> Surface {
+    Surface {
+        now,
+        viewport: Size { width: 400., height: 248. },
+        right_to_left,
+        ..Surface::default()
+    }
+}
+
+fn swipe_input(time: f64, dx: f64, dy: f64, phase: Phase, momentum: Phase) -> TimedInput<'static> {
+    TimedInput {
+        time,
+        event: Touch::Wheel {
+            point: Point { x: 200., y: 124. },
+            dx,
+            dy,
+            phase,
+            momentum,
+            precise: true,
+            modifiers: 0,
+            inverted: true,
+        },
+    }
+}
+
+#[test]
+fn rest_pager_resets_turn_and_dispatches_on_page() {
+    let bytes = fixture_bytes();
+    let mut page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[(SlotId(2), Input::Bool(false))],
+        &[],
+        fixture_surface(0., false),
+        &mut Host,
+    )
+    .unwrap();
+    let mut heard = 0;
+    for (at, dx, phase) in [
+        (0.05, 0., Phase::Began),
+        (0.07, -30., Phase::Changed),
+        (0.09, -30., Phase::Changed),
+    ] {
+        let input = swipe_input(at, dx, 0., phase, Phase::None);
+        page.step_inputs(&[], &[input], fixture_surface(at, false), &mut Host, |_, _, _| {
+            Default::default()
+        })
+        .unwrap();
+    }
+    assert_eq!(reading(&page, &mut heard), "0 0 0 false -60,340,340 0 page:0.15:false");
+    let pager = page.named_instance("pager").unwrap();
+    assert_eq!(page.rest_pager(pager), Some(()));
+    page.step(&[], &[], fixture_surface(0.11, false), &mut Host).unwrap();
+    assert_eq!(reading(&page, &mut heard), "0 0 0 false 0,400,400 0 page:0:false");
+    let view = page.snapshot().unwrap();
+    let e = view.layout.element(pager as usize).unwrap();
+    let scroll = view.layout.layout.tree.scroll(e).unwrap();
+    assert_eq!(scroll.pager_offset, 0.);
+    assert_eq!(scroll.pager_keep, -1);
+}
+
+#[test]
+fn cancelled_pager_swipe_settles_back_and_dispatches_on_page() {
+    let bytes = fixture_bytes();
+    let mut page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[(SlotId(2), Input::Bool(false))],
+        &[],
+        fixture_surface(0., false),
+        &mut Host,
+    )
+    .unwrap();
+    let mut heard = 0;
+    for (at, dx, phase) in [
+        (0.05, 0., Phase::Began),
+        (0.07, -60., Phase::Changed),
+        (0.09, -60., Phase::Changed),
+        (0.11, -60., Phase::Changed),
+    ] {
+        let input = swipe_input(at, dx, 0., phase, Phase::None);
+        page.step_inputs(&[], &[input], fixture_surface(at, false), &mut Host, |_, _, _| {
+            Default::default()
+        })
+        .unwrap();
+    }
+    assert_eq!(
+        reading(&page, &mut heard),
+        "0 0 0 false -180,220,220 0 page:0.3:false page:0.45:false"
+    );
+    let cancel = swipe_input(0.13, 0., 0., Phase::Cancelled, Phase::None);
+    page.step_inputs(&[], &[cancel], fixture_surface(0.13, false), &mut Host, |_, _, _| {
+        Default::default()
+    })
+    .unwrap();
+    assert_eq!(reading(&page, &mut heard), "0 0 0 false -180,220,220 0 page:0:true");
+    page.step(&[], &[], fixture_surface(0.65, false), &mut Host).unwrap();
+    assert_eq!(reading(&page, &mut heard), "0 0 0 false 0,400,400 0");
+}
+
+#[test]
+fn momentum_after_pager_release_is_swallowed_until_ended() {
+    let bytes = fixture_bytes();
+    let mut page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[(SlotId(2), Input::Bool(false))],
+        &[],
+        fixture_surface(0., false),
+        &mut Host,
+    )
+    .unwrap();
+    for (at, dx, phase) in [
+        (0.05, 0., Phase::Began),
+        (0.07, -30., Phase::Changed),
+        (0.09, -30., Phase::Changed),
+        (0.65, 0., Phase::Ended),
+    ] {
+        let input = swipe_input(at, dx, 0., phase, Phase::None);
+        page.step_inputs(&[], &[input], fixture_surface(at, false), &mut Host, |_, _, _| {
+            Default::default()
+        })
+        .unwrap();
+    }
+    let m1 = swipe_input(0.67, 0., -80., Phase::None, Phase::Changed);
+    let (_, changes) = page
+        .step_inputs(&[], &[m1], fixture_surface(0.67, false), &mut Host, |_, _, _| {
+            Default::default()
+        })
+        .unwrap();
+    assert!(changes.contains(&loom_runtime::controls::batch::Change::Consumed));
+    let m_end = swipe_input(0.69, 0., -80., Phase::None, Phase::Ended);
+    let (_, changes) = page
+        .step_inputs(&[], &[m_end], fixture_surface(0.69, false), &mut Host, |_, _, _| {
+            Default::default()
+        })
+        .unwrap();
+    assert!(changes.contains(&loom_runtime::controls::batch::Change::Consumed));
+    let mut heard = 0;
+    let line = reading(&page, &mut heard);
+    assert!(line.contains(" 0 "), "{line}");
+    let after = swipe_input(0.71, 0., -80., Phase::None, Phase::None);
+    page.step_inputs(&[], &[after], fixture_surface(0.71, false), &mut Host, |_, _, _| {
+        Default::default()
+    })
+    .unwrap();
+    let line = reading(&page, &mut heard);
+    assert!(line.ends_with(" 80"), "{line}");
+}
+
+#[test]
+fn multi_event_wheel_batch_matches_step_by_step_turn() {
+    let bytes = fixture_bytes();
+    let mut page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[(SlotId(2), Input::Bool(false))],
+        &[],
+        fixture_surface(0., false),
+        &mut Host,
+    )
+    .unwrap();
+    let batch = [
+        swipe_input(0.05, 0., 0., Phase::Began, Phase::None),
+        swipe_input(0.07, -30., 0., Phase::Changed, Phase::None),
+        swipe_input(0.09, -30., 0., Phase::Changed, Phase::None),
+        swipe_input(0.11, -30., 0., Phase::Changed, Phase::None),
+        swipe_input(0.13, 0., 0., Phase::Ended, Phase::None),
+    ];
+    page.step_inputs(&[], &batch, fixture_surface(0.13, false), &mut Host, |_, _, _| {
+        Default::default()
+    })
+    .unwrap();
+    let mut heard = 0;
+    assert_eq!(
+        reading(&page, &mut heard),
+        "1 1 1 false -90,310,710 0 page:0.15:false page:0.225:false change:1 page:1:true"
+    );
+    page.step(&[], &[], fixture_surface(0.65, false), &mut Host).unwrap();
+    assert_eq!(reading(&page, &mut heard), "1 1 1 false -400,0,400 0");
+}
+
+#[test]
+fn cancel_scroll_ends_active_pager_turn_and_dispatches_on_page() {
+    let bytes = fixture_bytes();
+    let mut page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[(SlotId(2), Input::Bool(false))],
+        &[],
+        fixture_surface(0., false),
+        &mut Host,
+    )
+    .unwrap();
+    let mut heard = 0;
+    for (at, dx, phase) in [
+        (0.05, 0., Phase::Began),
+        (0.07, -30., Phase::Changed),
+        (0.09, -30., Phase::Changed),
+    ] {
+        let input = swipe_input(at, dx, 0., phase, Phase::None);
+        page.step_inputs(&[], &[input], fixture_surface(at, false), &mut Host, |_, _, _| {
+            Default::default()
+        })
+        .unwrap();
+    }
+    assert_eq!(reading(&page, &mut heard), "0 0 0 false -60,340,340 0 page:0.15:false");
+    let cancel = TimedInput { time: 0.11, event: Touch::CancelScroll };
+    page.step_inputs(&[], &[cancel], fixture_surface(0.11, false), &mut Host, |_, _, _| {
+        Default::default()
+    })
+    .unwrap();
+    assert_eq!(reading(&page, &mut heard), "0 0 0 false 0,400,400 0 page:0:false");
 }

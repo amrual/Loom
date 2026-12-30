@@ -133,10 +133,6 @@ final class RasterSpaceAndColorHelpersTests: XCTestCase {
         XCTAssertEqual(packed[2], 0.0, accuracy: 0.01)
         XCTAssertEqual(packed[4], 2.5, accuracy: 0.001)
 
-        let line = LoomTokenizedView.lineImage("Token", font: .systemFont(ofSize: 13), color: .white, maxWidth: 120, scale: 2)
-        XCTAssertNotNil(line.image)
-        XCTAssertGreaterThan(line.size.width, 0)
-
         let wallRGB = LoomWallpaperGradient.rgb(LoomTheme.rgb(0x336699))
         XCTAssertEqual(wallRGB.count, 3)
         XCTAssertEqual(wallRGB[0], 0x33 / 255.0, accuracy: 0.01)

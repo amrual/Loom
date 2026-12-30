@@ -28,12 +28,3 @@ extension LoomSyntax {
         return (pages, closed != 0)
     }
 }
-
-public enum LoomFormatter {
-    public static func format(_ source: String, indent: String = "    ") -> String {
-        guard let length = UInt32(exactly: indent.utf8.count) else { return source }
-        let bytes = [0, 8, 16, 24].map { UInt8(truncatingIfNeeded: length >> $0) } + indent.utf8 + source.utf8
-        guard let reply = try? loom_compiler_format(1, bytes, bytes.count).bytes(), let newline = reply.firstIndex(of: 10) else { return source }
-        return String(decoding: reply[(newline + 1)...], as: UTF8.self)
-    }
-}

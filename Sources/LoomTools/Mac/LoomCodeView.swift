@@ -581,7 +581,7 @@ final class LoomCodeTextView: NSTextView {
         let (range, items) = provider(string, caret.location)
         let partial = (string as NSString).substring(with: range)
         let before = char(at: range.location - 1)
-        let trigger = (before == "." && !(char(at: range.location - 2)?.isNumber ?? false)) || before == "$" || (before == "\"" && LoomCompletion.isInString(string, at: caret.location))
+        let trigger = (before == "." && !(char(at: range.location - 2)?.isNumber ?? false)) || before == "$" || (before == "\"" && completionData?()?.isInString(string, at: caret.location) == true)
         let exact = items.count == 1 && items[0].label == partial
         if items.isEmpty || exact || (!force && partial.isEmpty && !trigger) {
             popup.hide()

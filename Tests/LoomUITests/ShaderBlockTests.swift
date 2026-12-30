@@ -212,14 +212,6 @@ final class ShaderBlockTests: XCTestCase {
         w.close()
     }
 
-    func testFormatterKeepsShaderSourceVerbatim() throws {
-        let source = "VStack {\nText(\"a\")\n}\nshader dim \"\"\"\nLOOM_COLOR_EFFECT(dim) {\n        return color;\n}\n\"\"\"\n"
-        let formatted = LoomFormatter.format(source)
-        XCTAssertTrue(formatted.contains("    Text(\"a\")"))
-        XCTAssertTrue(formatted.contains("\n        return color;\n"))
-        XCTAssertEqual(LoomShaderCode.shaders(in: try LoomCompiler.compile(formatted).meta).first?.source, LoomShaderCode.shaders(in: try LoomCompiler.compile(source).meta).first?.source)
-    }
-
     func testShadersTopicIsServed() {
         XCTAssertNotNil(LoomDocs.text("shaders")?.range(of: "LOOM_COLOR_EFFECT"))
     }

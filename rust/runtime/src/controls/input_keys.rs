@@ -23,6 +23,66 @@ pub fn navigation(code: u16) -> Option<&'static str> {
         _ => return None,
     })
 }
+pub fn documented_key(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "enter" | "return" => "return",
+        "backspace" => "delete",
+        "delete" | "forwardDelete" | "forwarddelete" => "forwardDelete",
+        "left" => "left",
+        "right" => "right",
+        "up" => "up",
+        "down" => "down",
+        "home" => "home",
+        "end" => "end",
+        "escape" => "escape",
+        "pageup" | "pageUp" => "pageUp",
+        "pagedown" | "pageDown" => "pageDown",
+        "space" => "space",
+        _ => return None,
+    })
+}
+pub fn field_key(name: &str) -> Option<&'static str> {
+    if name == "tab" {
+        return Some("tab");
+    }
+    if name == "space" {
+        return None;
+    }
+    documented_key(name)
+}
+pub fn field_key_code(code: u16) -> Option<&'static str> {
+    match code {
+        48 => Some("tab"),
+        49 => None,
+        _ => navigation(code),
+    }
+}
+pub fn shortcut_alias(name: &str, flags: u32) -> Option<&'static str> {
+    if flags & SHIFT != 0 {
+        return None;
+    }
+    Some(match name {
+        "f" => "search",
+        "r" => "cmdR",
+        "t" => "cmdT",
+        "0" => "cmd0",
+        "1" => "cmd1",
+        "2" => "cmd2",
+        "3" => "cmd3",
+        "4" => "cmd4",
+        "5" => "cmd5",
+        "6" => "cmd6",
+        "7" => "cmd7",
+        "8" => "cmd8",
+        "9" => "cmd9",
+        _ => return None,
+    })
+}
+pub fn shortcut_keys<'a>(name: &'a str, flags: u32) -> impl Iterator<Item = &'a str> {
+    shortcut_alias(name, flags)
+        .into_iter()
+        .chain(std::iter::once(name))
+}
 pub fn code(name: &str) -> Option<u16> {
     Some(match name {
         "left" => 123,
@@ -405,5 +465,33 @@ mod tests {
             Some("moveToNextParagraph:")
         );
         assert_eq!(command("a", COMMAND | OPTION, System::Windows), None);
+    }
+    #[test]
+    fn field_keys_and_shortcut_aliases_match_swift() {
+        assert_eq!(documented_key("enter"), Some("return"));
+        assert_eq!(documented_key("return"), Some("return"));
+        assert_eq!(documented_key("backspace"), Some("delete"));
+        assert_eq!(documented_key("delete"), Some("forwardDelete"));
+        assert_eq!(documented_key("forwardDelete"), Some("forwardDelete"));
+        assert_eq!(documented_key("pageup"), Some("pageUp"));
+        assert_eq!(documented_key("pagedown"), Some("pageDown"));
+        assert_eq!(documented_key("space"), Some("space"));
+        assert_eq!(documented_key("tab"), None);
+        assert_eq!(field_key("tab"), Some("tab"));
+        assert_eq!(field_key("space"), None);
+        assert_eq!(field_key("enter"), Some("return"));
+        assert_eq!(field_key("backspace"), Some("delete"));
+        assert_eq!(field_key_code(48), Some("tab"));
+        assert_eq!(field_key_code(49), None);
+        assert_eq!(field_key_code(36), Some("return"));
+        assert_eq!(field_key_code(51), Some("delete"));
+        assert_eq!(field_key_code(117), Some("forwardDelete"));
+        assert_eq!(shortcut_keys("f", CONTROL).collect::<Vec<_>>(), ["search", "f"]);
+        assert_eq!(shortcut_keys("r", CONTROL).collect::<Vec<_>>(), ["cmdR", "r"]);
+        assert_eq!(shortcut_keys("t", CONTROL).collect::<Vec<_>>(), ["cmdT", "t"]);
+        assert_eq!(shortcut_keys("1", CONTROL).collect::<Vec<_>>(), ["cmd1", "1"]);
+        assert_eq!(shortcut_keys("k", CONTROL).collect::<Vec<_>>(), ["k"]);
+        assert_eq!(shortcut_keys("f", CONTROL | SHIFT).collect::<Vec<_>>(), ["f"]);
+        assert_eq!(shortcut_keys("1", CONTROL | SHIFT).collect::<Vec<_>>(), ["1"]);
     }
 }

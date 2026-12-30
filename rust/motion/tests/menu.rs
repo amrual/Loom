@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 #![allow(non_snake_case)]
 use loom_motion::{Point, Rect, Size, menu::*, menu_bubble::*};
+fn panel(body: Option<Rect>, collapsed: Option<Rect>, glass: bool, hosts: bool) -> PanelLayout {
+    PanelLayout::new(B, body, collapsed, 12., glass, hosts, false)
+}
 fn p(x: f64, y: f64) -> Point {
     Point { x, y }
 }
@@ -20,50 +23,43 @@ fn frame(x: f64, y: f64) -> Rect {
 }
 #[test]
 fn testPlainPanelFillsItsBounds() {
-    let a = PanelLayout::new(B, None, None, false, false);
+    let a = panel(None, None, false, false);
     assert_eq!([a.shape, a.backdrop, a.effect, a.content_host, a.content], [B; 5]);
-    assert_eq!(a.hairline, r(-0.5, -0.5, 201., 101.))
+    assert_eq!([a.rim.frame, a.hairline.frame], [B, r(-0.5, -0.5, 201., 101.)])
 }
 #[test]
 fn testBodyMovesTheContentAndBackdropButKeepsTheOuterShape() {
-    let a = PanelLayout::new(B, Some(BODY), None, false, false);
+    let a = panel(Some(BODY), None, false, false);
     assert_eq!([a.shape, a.backdrop, a.effect, a.content], [B, BODY, BODY, BODY])
 }
 #[test]
 fn testGlassPlacesTheEffectAtTheClipOriginAndOffsetsHostedContent() {
-    let a = PanelLayout::new(B, Some(BODY), Some(C), true, true);
+    let a = panel(Some(BODY), Some(C), true, true);
     assert_eq!(
         [a.shape, a.backdrop, a.effect, a.content_host, a.content],
         [C, C, r(0., 0., 80., 40.), a.effect, r(-20., -15., 180., 90.)]
     );
-    assert_eq!(PanelLayout::new(B, Some(BODY), Some(C), true, false).content, BODY)
+    assert_eq!(panel(Some(BODY), Some(C), true, false).content, BODY)
 }
 #[test]
-fn testCornerNeverExceedsHalfOfTheShorterSide() {
-    assert_eq!([B, r(0., 0., 200., 10.), r(0., 0., 0., 10.)].map(|x| PanelLayout::corner(12., x)), [12., 5., 0.])
+fn a_panel_has_a_light_edge_inside_a_dark_one() {
+    for (dark, light, line, ground) in [(false, 0.5, 0.2, 1.), (true, 0.1, 0.85, 0.16)] {
+        let a = PanelLayout::new(B, None, Some(C), 12., false, false, dark);
+        assert_eq!(a.rim, Edge { frame: C, width: 1., gray: 1., alpha: light, radius: 12. });
+        let frame = r(29.5, 19.5, 81., 41.);
+        assert_eq!(a.hairline, Edge { frame, width: 0.5, gray: 0., alpha: line, radius: 12.5 });
+        assert_eq!(a.ground, ground)
+    }
 }
 #[test]
-fn testCollapsedBackdropBlocksHitsOutsideItWithoutAskingForTheMask() {
-    for x in [29., 110.] {
-        assert_eq!(hit(p(x, 30.), Some(BODY), Some(C), false, || unreachable!()), Hit::Panel)
+fn only_a_collapsed_backdrop_without_glass_limits_the_hits_of_the_content() {
+    assert_eq!(panel(Some(BODY), Some(C), false, false).hits, C);
+    assert_eq!(panel(None, Some(C), false, false).hits, C);
+    for (body, collapsed, glass) in
+        [(Some(BODY), Some(C), true), (Some(BODY), Some(BODY), false), (Some(BODY), None, false), (None, None, false)]
+    {
+        assert!(panel(body, collapsed, glass, glass).hits.width().is_nan())
     }
-    let mut asked = 0;
-    for (x, reveal, back, glass, y) in [
-        (30., true, Some(C), false, Hit::Content),
-        (30., false, Some(C), false, Hit::Panel),
-        (29., false, Some(C), true, Hit::Siblings),
-        (29., false, Some(BODY), false, Hit::Siblings),
-        (29., true, None, false, Hit::Content),
-    ] {
-        assert_eq!(
-            hit(p(x, 30.), Some(BODY), back, glass, || {
-                asked += 1;
-                reveal
-            }),
-            y
-        )
-    }
-    assert_eq!(asked, 5)
 }
 #[test]
 fn testSurfaceKeepsTheInsetAroundThePanelAndNeverGoesNegative() {
@@ -74,15 +70,8 @@ fn testSurfaceKeepsTheInsetAroundThePanelAndNeverGoesNegative() {
 #[test]
 fn testTopPanelContentIsCenteredOnWholePointsAboveTheExtraSpace() {
     let f = r(300., 400., 101., 110.);
-    assert_eq!(top_panel_content_frame(f, s(60., 70.), 40., false), r(20., 40., 60., 70.));
-    assert_eq!(top_panel_content_frame(f, s(120., 70.), 0., false).min_x(), -10.)
-}
-#[test]
-fn testHostCoversEveryFrameWithRoomForTheShadowOnWholePoints() {
-    let m = r(100.25, 200.5, 160., 100.);
-    assert_eq!(host_frame(&[]), None);
-    assert_eq!(host_frame(&[m]), Some(r(60., 160., 241., 181.)));
-    assert_eq!(host_frame(&[m, r(240., 150., 120., 80.)]), Some(r(60., 110., 340., 231.)))
+    assert_eq!(top_panel_content_frame(f, s(60., 70.), 40.), r(20., 40., 60., 70.));
+    assert_eq!(top_panel_content_frame(f, s(120., 70.), 0.).min_x(), -10.)
 }
 #[test]
 fn testRootFollowsTheTriggerOrTheLeadingEdgeOfTheButton() {
@@ -179,10 +168,6 @@ fn testAMenuTurnsBackAtTheEdgeOfItsWindow() {
     assert_eq!(fit(350., 120., 400., 0.), 230.);
     assert_eq!(fit(80., 120., 150., 4.), 26.)
 }
-#[test]
-fn testFlippedTopPanelContentCentersHorizontally() {
-    assert_eq!(top_panel_content_frame(r(0., 0., 200., 110.), s(120., 40.), 30., true), r(40., 40., 120., 40.))
-}
 const AWAY: Rect = Rect::new(0., 0., f64::NAN, 0.);
 fn menu() -> Place {
     Place {
@@ -198,6 +183,7 @@ fn menu() -> Place {
         content: s(200., 100.),
         row_size: s(160., 25.),
         panel: s(260., 70.),
+        strip: s(200., 60.),
         extra: 40.,
         event: 0,
         numbered: false,
@@ -214,6 +200,7 @@ fn a_menu_opens_at_its_trigger_inside_the_screen_or_its_window() {
     let placed = menu().placed();
     assert_eq!((placed.frame, placed.anchor), (frame(382., 280.), p(0., 100.)));
     assert_eq!((placed.panel, placed.panel_anchor), (r(382., 355., 260., 110.), p(18., 110.)));
+    assert_eq!(placed.strip, r(30., 40., 200., 60.));
     let window = Place { inside: true, ..menu() }.placed();
     assert_eq!((window.frame, window.anchor), (frame(182., 260.), p(198., 100.)));
     assert_eq!(window.panel, r(200., 290., 260., 110.));

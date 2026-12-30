@@ -4,12 +4,10 @@ import XCTest
 
 final class CompletionCacheTests: XCTestCase {
     func testChangingPermissionsAndHostVocabularyRefreshesCompletions() {
-        let scope = LoomCompletionScope()
         let library = LoomLibrary(name: "desk", summary: "", functions: [
             LoomFunction("status", access: .user, permission: "read", summary: "Status")
         ])
         var data = LoomCompletionData(images: ["page"], libraries: [library], trust: .user, grantedPermissions: [])
-        data.indexScope = scope
         func labels(_ source: String) -> [String] {
             LoomCompletion.complete(source, cursor: source.utf16.count, data: data).items.map(\.label)
         }
@@ -29,11 +27,8 @@ final class CompletionCacheTests: XCTestCase {
     }
 
     func testCompletionSymbolCacheUsesExactSourcePositionsAndRefreshesAfterEdits() throws {
-        let scope = LoomCompletionScope()
         let uncached = LoomCompletionData()
-        var cached = LoomCompletionData()
-        cached.indexScope = scope
-        cached.enableDocumentSymbolCaching()
+        let cached = LoomCompletionData()
 
         func stateEntry(_ source: String, data: LoomCompletionData) throws -> LoomDocEntry {
             let entries = LoomCompletion.browserSections(source: source, data: data, query: "picked").flatMap(\.items)
@@ -58,12 +53,21 @@ final class CompletionCacheTests: XCTestCase {
     }
 
     func testAPreludeThatOnlyLooksTheSameIsReadAgain() {
-        let scope = LoomCompletionScope()
         for name in ["Caf\u{e9}", "Cafe\u{301}", "Caf\u{e9}"] {
-            var data = LoomCompletionData(prelude: "component \(name)() { Text(\"a\") }")
-            data.indexScope = scope
+            let data = LoomCompletionData(prelude: "component \(name)() { Text(\"a\") }")
             let labels = LoomCompletion.complete("Caf", cursor: 3, data: data).items.map { Array($0.label.utf8) }
             XCTAssertTrue(labels.contains(Array(name.utf8)), name)
         }
+    }
+
+    func testAnEditorIsKeptUntilItsWordsChange() {
+        var data = LoomCompletionData()
+        _ = LoomCompletion.complete("VSt", cursor: 3, data: data)
+        weak var first = data.editor.object
+        _ = LoomCompletion.complete("Text(\"b\")\nVSta", cursor: 14, data: data)
+        XCTAssertTrue(first != nil && first === data.editor.object)
+        data.images = ["page"]
+        XCTAssertNil(first)
+        XCTAssertNil(data.editor.object)
     }
 }

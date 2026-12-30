@@ -34,9 +34,9 @@ public struct LoomScrollRequest: Equatable, Sendable {
         let offset = args.dropFirst(3).first?.asDouble ?? 0
         return parse(args) { .anchor($0?.asString ?? "", offset: offset.isFinite ? CGFloat(offset) : 0) }
     }
-    public static func parseScrollBy(_ args: [Value]) -> LoomScrollRequest? { parse(args) { $0?.asDouble.flatMap { $0.isFinite ? .by(CGFloat($0)) : nil } } }
-    public static func parseScrollToOffset(_ args: [Value]) -> LoomScrollRequest? { parse(args) { $0?.asDouble.flatMap { $0.isFinite ? .offset(CGFloat($0)) : nil } } }
-    public static func parseScrollReveal(_ args: [Value]) -> LoomScrollRequest? {
+    private static func parseScrollBy(_ args: [Value]) -> LoomScrollRequest? { parse(args) { $0?.asDouble.flatMap { $0.isFinite ? .by(CGFloat($0)) : nil } } }
+    private static func parseScrollToOffset(_ args: [Value]) -> LoomScrollRequest? { parse(args) { $0?.asDouble.flatMap { $0.isFinite ? .offset(CGFloat($0)) : nil } } }
+    private static func parseScrollReveal(_ args: [Value]) -> LoomScrollRequest? {
         parse(args) { let gap = $0?.asDouble ?? 0; return .reveal(gap: gap.isFinite ? CGFloat(gap) : 0) }
     }
 }

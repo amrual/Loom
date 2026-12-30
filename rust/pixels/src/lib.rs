@@ -22,7 +22,7 @@ mod sampler;
 mod shape;
 mod strips;
 
-pub use blur::{Blur, blur, bytes, bytes_into, convolve, extend, floats, floats_into, kernel, taps};
+pub use blur::{Blur, blur, blur_reduced, bytes, bytes_into, convolve, extend, floats, floats_into, kernel, taps};
 pub use box_blur::box_blur;
 pub use canvas::{Area, Canvas};
 pub use grid::Image;

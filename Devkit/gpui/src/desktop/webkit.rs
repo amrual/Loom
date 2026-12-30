@@ -1,18 +1,21 @@
-use super::{
-    media::{MAX_PAGE_SIDE, show_page},
-    panes,
-};
+mod events;
+mod pages;
+
+use super::media::MAX_PAGE_SIDE;
+use events::{Event, LoomWebkitEvent, LoomWebkitEventKind, listen, tell};
 use gpui::{App, Keystroke, Modifiers};
+pub use pages::watch;
+use pages::{Arrived, RUN, Run, Sheet, arrive, drawn};
 use safer_ffi::prelude::*;
 use std::{
-    cell::Cell,
     collections::HashMap,
     io::{self, Read, Write},
     os::{fd::OwnedFd, unix::net::UnixStream},
     process::{Child, Command, Stdio},
     sync::{
-        Mutex, MutexGuard, PoisonError,
-        mpsc::{Receiver, Sender, channel, sync_channel},
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{Receiver, channel, sync_channel},
     },
     thread,
     time::Duration,
@@ -25,32 +28,8 @@ const TEXT: u8 = 1;
 const PIXELS: u8 = 2;
 const HEAD: usize = 28;
 
-type Tell = extern "C" fn(u64, u32, u32, char_p::Raw);
-type Type = extern "C" fn(u32, u32, char_p::Raw, char_p::Raw);
-type Listener = (Tell, u64);
-
-#[derive(Clone, Copy)]
-#[repr(u32)]
-enum Told {
-    Text,
-    Drawn,
-    Ended,
-}
-
-#[derive(Default)]
-struct Sheet {
-    size: (u32, u32),
-    bgra: Vec<u8>,
-}
-
-static ENGINE: Mutex<Option<Sender<String>>> = Mutex::new(None);
-static SHEETS: Mutex<Option<HashMap<u32, Sheet>>> = Mutex::new(None);
-
-thread_local! {
-    static TYPE: Cell<Option<Type>> = const { Cell::new(None) };
-    static FOCUS: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
-    static HELD: Cell<Option<u32>> = const { Cell::new(None) };
-}
+static STARTS: Mutex<()> = Mutex::new(());
+static LAST_RUN: AtomicU64 = AtomicU64::new(0);
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
@@ -84,51 +63,43 @@ impl Sheet {
         for (to, source) in self.bgra.chunks_exact_mut(row).skip(top as usize).zip(rows.chunks_exact(line)) {
             to[from..from + line].copy_from_slice(source);
         }
+        self.fresh = true;
         true
     }
 }
 
-fn draw(body: &[u8]) -> Option<u32> {
-    let (head, rows) = body.split_at_checked(HEAD)?;
+fn paint(run: u64, body: &[u8]) -> bool {
+    let Some((head, rows)) = body.split_at_checked(HEAD) else { return false };
     let mut numbers = head.as_chunks::<4>().0.iter().map(|part| u32::from_le_bytes(*part));
-    let page = numbers.next()?;
+    let page = numbers.next().unwrap_or_default();
     let mut place = [0; 6];
     place.iter_mut().zip(numbers).for_each(|(to, number)| *to = number);
-    let mut sheets = lock(&SHEETS);
-    let sheet = sheets.as_mut()?.get_mut(&page)?;
-    sheet.draw(place, rows).then_some(page)
+    let mut slot = lock(&RUN);
+    let sheet = slot.as_mut().filter(|slot| slot.number == run).and_then(|slot| slot.sheets.get_mut(&page));
+    sheet.is_some_and(|sheet| sheet.draw(place, rows))
 }
 
-fn tell((event, generation): Listener, told: Told, page: u32, text: String) {
-    if let Ok(text) = char_p::Box::try_from(text) {
-        event(generation, told as u32, page, text.as_ref().into());
-    }
-}
-
-fn follow(mut stream: UnixStream, mut child: Child, listener: Listener) {
+fn follow<C>(run: u64, mut stream: UnixStream, mut child: C, cleanup: impl FnOnce(&mut C)) {
     while let Ok((kind, body)) = read(&mut stream) {
         match kind {
             TEXT => {
                 if let Ok(text) = String::from_utf8(body) {
-                    tell(listener, Told::Text, 0, text);
+                    arrive(Arrived::Text(run, text));
                 }
             }
             PIXELS => {
-                if let Some(page) = draw(&body) {
-                    tell(listener, Told::Drawn, page, String::new());
+                if paint(run, &body) {
+                    drawn();
                 }
             }
             _ => break,
         }
     }
-    stop(&mut child);
-    lock(&ENGINE).take();
-    lock(&SHEETS).take();
-    tell(listener, Told::Ended, 0, String::new());
+    cleanup(&mut child);
+    lock(&RUN).take_if(|slot| slot.number == run);
+    arrive(Arrived::Ended(run));
 }
 
-type Sheets = Mutex<Option<HashMap<u32, Sheet>>>;
-type Engine = Mutex<Option<Sender<String>>>;
 type Task = Box<dyn FnOnce() + Send + 'static>;
 
 fn stop(child: &mut Child) {
@@ -157,7 +128,7 @@ fn write_commands<W: Write>(mut writer: W, commands: Receiver<String>) {
 }
 
 fn start_with<S, C>(
-    slots: (&Sheets, &Engine),
+    (slot, number): (&Mutex<Option<Run>>, u64),
     stream: S,
     mut child: C,
     clone: impl FnOnce(&S) -> io::Result<S>,
@@ -169,7 +140,6 @@ where
     S: Write + Send + 'static,
     C: Send + 'static,
 {
-    let (sheets, engine) = slots;
     let writer = match clone(&stream) {
         Ok(writer) => writer,
         Err(error) => {
@@ -195,11 +165,9 @@ where
         cleanup(&mut child);
         return Err(error);
     }
-    *lock(sheets) = Some(HashMap::new());
-    *lock(engine) = Some(send);
+    *lock(slot) = Some(Run { number, commands: send, sheets: HashMap::new() });
     if let Err(send_error) = ready.send(child) {
-        lock(engine).take();
-        lock(sheets).take();
+        lock(slot).take();
         let mut child = send_error.0;
         cleanup(&mut child);
         return Err(io::Error::new(io::ErrorKind::BrokenPipe, "reader exited before start"));
@@ -207,7 +175,16 @@ where
     Ok(())
 }
 
-fn start(path: &str, listener: Listener) -> io::Result<()> {
+fn spawn(name: &'static str, task: Task) -> io::Result<()> {
+    thread::Builder::new().name(name.into()).spawn(task).map(|_| ())
+}
+
+fn begin<C: Send + 'static>(stream: UnixStream, child: C, cleanup: fn(&mut C)) -> io::Result<()> {
+    let run = LAST_RUN.fetch_add(1, Ordering::Relaxed) + 1;
+    start_with((&RUN, run), stream, child, UnixStream::try_clone, spawn, cleanup, move |stream, child| follow(run, stream, child, cleanup))
+}
+
+fn launch(path: &str) -> io::Result<()> {
     let (mut stream, other) = UnixStream::pair()?;
     stream.set_read_timeout(Some(PATIENCE))?;
     let mut child = Command::new(path).stdin(Stdio::from(OwnedFd::from(other))).stdout(Stdio::null()).spawn()?;
@@ -215,105 +192,40 @@ fn start(path: &str, listener: Listener) -> io::Result<()> {
         stop(&mut child);
         return Err(error);
     }
-    start_with(
-        (&SHEETS, &ENGINE),
-        stream,
-        child,
-        UnixStream::try_clone,
-        |name, task| thread::Builder::new().name(name.into()).spawn(task).map(|_| ()),
-        stop,
-        move |stream, child| follow(stream, child, listener),
-    )
+    begin(stream, child, stop)
+}
+
+fn start(launch: impl FnOnce() -> io::Result<()>) -> bool {
+    let _alone = lock(&STARTS);
+    let runs = || lock(&RUN).is_some();
+    runs() || launch().is_ok() && runs()
 }
 
 fn is_paste(down: bool, modifiers: Modifiers, key: &str) -> bool {
     down && modifiers.control && !modifiers.shift && !modifiers.alt && !modifiers.platform && key == "v"
 }
 
-fn stage_code(name: &str) -> u32 {
-    match name {
-        "started" => 0,
-        "redirected" => 1,
-        "committed" => 2,
-        "finished" => 3,
-        _ => 4,
+fn typed(key: &Keystroke, down: bool, held: bool, clipboard: impl FnOnce() -> Option<String>) -> bool {
+    let Some(page) = pages::focused() else { return false };
+    if !pages::hears_keys(page) {
+        return true;
     }
-}
-
-pub fn takes(key: &Keystroke, down: bool, held: bool, cx: &App) -> bool {
-    let Some((_, page)) = FOCUS.get().filter(|(window, _)| *window == panes::current()) else { return false };
-    if HELD.get() == Some(page) {
-        return false;
-    }
-    let Some(send) = TYPE.get() else { return false };
     let Modifiers { shift, control, alt, platform, .. } = key.modifiers;
-    let flags = [shift, control, alt, platform, down, held].iter().enumerate().fold(0, |flags, (bit, on)| flags | u32::from(*on) << bit);
-    let pasted = if is_paste(down, key.modifiers, &key.key) { cx.read_from_clipboard().and_then(|item| item.text()) } else { None };
-    let typed = pasted.or_else(|| key.key_char.clone()).unwrap_or_default();
-    if let (Ok(name), Ok(typed)) = (char_p::Box::try_from(key.key.clone()), char_p::Box::try_from(typed)) {
-        send(page, flags, name.as_ref().into(), typed.as_ref().into());
-    }
+    let code = [shift, control, alt, platform, down, held].iter().enumerate().fold(0, |flags, (bit, on)| flags | u32::from(*on) << bit);
+    let pasted = if is_paste(down, key.modifiers, &key.key) { clipboard() } else { None };
+    let text = Some(pasted.or_else(|| key.key_char.clone()).unwrap_or_default());
+    tell(Event { code, text, detail: Some(key.key.clone()), ..Event::new(LoomWebkitEventKind::Key, page) });
     true
 }
 
-#[ffi_export]
-pub fn loom_webkit_start(path: char_p::Ref<'_>, generation: u64, event: extern "C" fn(u64, u32, u32, char_p::Raw)) -> bool {
-    lock(&ENGINE).is_some() || start(path.to_str(), (event, generation)).is_ok()
+pub fn takes(key: &Keystroke, down: bool, held: bool, cx: &App) -> bool {
+    typed(key, down, held, || cx.read_from_clipboard().and_then(|item| item.text()))
 }
 
 #[ffi_export]
-pub fn loom_webkit_send(command: char_p::Ref<'_>) -> bool {
-    let command = command.to_str();
-    command_length(command.len()).is_some() && lock(&ENGINE).as_ref().is_some_and(|engine| engine.send(command.to_owned()).is_ok())
-}
-
-#[ffi_export]
-pub fn loom_webkit_stage(name: char_p::Ref<'_>) -> u32 {
-    stage_code(name.to_str())
-}
-
-#[ffi_export]
-pub fn loom_webkit_open(page: u32) {
-    if let Some(sheets) = lock(&SHEETS).as_mut() {
-        sheets.insert(page, Sheet::default());
-    }
-}
-
-#[ffi_export]
-pub fn loom_webkit_close(page: u32) {
-    if let Some(sheets) = lock(&SHEETS).as_mut() {
-        sheets.remove(&page);
-    }
-    if FOCUS.get().is_some_and(|(_, focused)| focused == page) {
-        FOCUS.set(None);
-    }
-    loom_webkit_hold(page, false);
-}
-
-#[ffi_export]
-pub fn loom_webkit_show(page: u32, image: u32) -> bool {
-    let sheets = lock(&SHEETS);
-    let Some(sheet) = sheets.as_ref().and_then(|sheets| sheets.get(&page)).filter(|sheet| !sheet.bgra.is_empty()) else { return false };
-    show_page(image, sheet.size, sheet.bgra.clone())
-}
-
-#[ffi_export]
-pub fn loom_webkit_hold(page: u32, held: bool) {
-    if held {
-        HELD.set(Some(page));
-    } else if HELD.get() == Some(page) {
-        HELD.set(None);
-    }
-}
-
-#[ffi_export]
-pub fn loom_webkit_focus(page: u32, typed: Option<extern "C" fn(u32, u32, char_p::Raw, char_p::Raw)>) {
-    if typed.is_some() {
-        TYPE.set(typed);
-        FOCUS.set(Some((panes::current(), page)));
-    } else if FOCUS.get().is_some_and(|(_, focused)| focused == page) {
-        FOCUS.set(None);
-    }
+pub fn loom_webkit_start(path: char_p::Ref<'_>, event: extern "C" fn(LoomWebkitEvent)) -> bool {
+    listen(Arc::new(move |told| told.send(event)));
+    start(|| launch(path.to_str()))
 }
 
 #[cfg(test)]
@@ -337,7 +249,7 @@ mod tests {
             assert!(!sheet.draw(place, &vec![0; bytes]), "{place:?}");
         }
         assert!(sheet.bgra.is_empty());
-        assert_eq!(draw(&[0; 8]), None);
+        assert!(!paint(1, &[0; 8]));
     }
 
     #[test]
@@ -353,21 +265,11 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_stage_codes_keep_unknown_events_out() {
-        assert_eq!(stage_code("started"), 0);
-        assert_eq!(stage_code("redirected"), 1);
-        assert_eq!(stage_code("committed"), 2);
-        assert_eq!(stage_code("finished"), 3);
-        assert_eq!(stage_code("progress"), 4);
-        assert_eq!(stage_code(""), 4);
-    }
-
-    #[test]
     fn a_program_that_ends_at_once_does_not_start() {
-        extern "C" fn told(_: u64, _: u32, _: u32, _: char_p::Raw) {}
-        assert!(start("/bin/true", (told, 1)).is_err());
-        assert!(start("/nowhere/loom-webkit", (told, 1)).is_err());
-        assert!(lock(&ENGINE).is_none());
+        let _alone = lock(&pages::tests::ALONE);
+        assert!(launch("/bin/true").is_err());
+        assert!(launch("/nowhere/loom-webkit").is_err());
+        assert!(lock(&RUN).is_none());
     }
 
     #[test]
@@ -377,15 +279,14 @@ mod tests {
             atomic::{AtomicBool, Ordering},
         };
 
-        let sheets: Sheets = Mutex::new(None);
-        let engine: Engine = Mutex::new(None);
+        let slot = Mutex::new(None);
         let spawned = Arc::new(AtomicBool::new(false));
         let cleaned = Arc::new(AtomicBool::new(false));
         let spawned_in = spawned.clone();
         let cleaned_in = cleaned.clone();
 
         let result = start_with(
-            (&sheets, &engine),
+            (&slot, 1),
             io::sink(),
             (),
             |_| Err(io::Error::new(io::ErrorKind::WouldBlock, "clone failed")),
@@ -402,8 +303,7 @@ mod tests {
         assert!(result.is_err());
         assert!(!spawned.load(Ordering::SeqCst));
         assert!(cleaned.load(Ordering::SeqCst));
-        assert!(lock(&sheets).is_none());
-        assert!(lock(&engine).is_none());
+        assert!(lock(&slot).is_none());
     }
 
     #[test]
@@ -413,14 +313,13 @@ mod tests {
             atomic::{AtomicBool, Ordering},
         };
 
-        let sheets: Sheets = Mutex::new(None);
-        let engine: Engine = Mutex::new(None);
+        let slot = Mutex::new(None);
         let mut names = Vec::new();
         let cleaned = Arc::new(AtomicBool::new(false));
         let cleaned_in = cleaned.clone();
 
         let result = start_with(
-            (&sheets, &engine),
+            (&slot, 1),
             io::sink(),
             (),
             |_| Ok(io::sink()),
@@ -437,8 +336,7 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(names, vec!["loom-webkit-out"]);
         assert!(cleaned.load(Ordering::SeqCst));
-        assert!(lock(&sheets).is_none());
-        assert!(lock(&engine).is_none());
+        assert!(lock(&slot).is_none());
     }
 
     #[test]
@@ -448,8 +346,7 @@ mod tests {
             atomic::{AtomicBool, Ordering},
         };
 
-        let sheets: Sheets = Mutex::new(None);
-        let engine: Engine = Mutex::new(None);
+        let slot = Mutex::new(None);
         let cleaned = Arc::new(AtomicBool::new(false));
         let cleaned_in = cleaned.clone();
         let (writer_started_tx, writer_started_rx) = channel();
@@ -457,7 +354,7 @@ mod tests {
         let mut names = Vec::new();
 
         let result = start_with(
-            (&sheets, &engine),
+            (&slot, 1),
             io::sink(),
             (),
             |_| Ok(io::sink()),
@@ -488,22 +385,18 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(names, vec!["loom-webkit-out", "loom-webkit"]);
         assert!(cleaned.load(Ordering::SeqCst));
-        assert!(lock(&sheets).is_none());
-        assert!(lock(&engine).is_none());
+        assert!(lock(&slot).is_none());
         assert_eq!(writer_done_rx.recv_timeout(Duration::from_secs(5)), Ok(()));
     }
 
     #[test]
-    fn start_installs_both_slots_before_reader_runs() {
+    fn start_installs_the_run_before_reader_runs() {
         use std::sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
         };
 
-        static TEST_SHEETS: Sheets = Mutex::new(None);
-        static TEST_ENGINE: Engine = Mutex::new(None);
-        *lock(&TEST_SHEETS) = None;
-        *lock(&TEST_ENGINE) = None;
+        static SLOT: Mutex<Option<Run>> = Mutex::new(None);
 
         let cleaned = Arc::new(AtomicBool::new(false));
         let cleaned_in = cleaned.clone();
@@ -512,7 +405,7 @@ mod tests {
         let (reader_done_tx, reader_done_rx) = channel();
 
         let result = start_with(
-            (&TEST_SHEETS, &TEST_ENGINE),
+            (&SLOT, 7),
             io::sink(),
             42u32,
             |_| Ok(io::sink()),
@@ -539,18 +432,15 @@ mod tests {
                 cleaned_in.store(true, Ordering::SeqCst);
             },
             move |_, child| {
-                let state = (lock(&TEST_SHEETS).is_some(), lock(&TEST_ENGINE).is_some(), child);
+                let state = (lock(&SLOT).as_ref().map(|run| run.number), child);
                 reader_done_tx.send(state).unwrap();
             },
         );
 
         assert!(result.is_ok());
-        assert_eq!(reader_done_rx.recv_timeout(Duration::from_secs(5)), Ok((true, true, 42)));
+        assert_eq!(reader_done_rx.recv_timeout(Duration::from_secs(5)), Ok((Some(7), 42)));
         assert!(!cleaned.load(Ordering::SeqCst));
-        assert!(lock(&TEST_SHEETS).is_some());
-        assert!(lock(&TEST_ENGINE).is_some());
-        lock(&TEST_ENGINE).take();
-        lock(&TEST_SHEETS).take();
+        assert!(lock(&SLOT).take().is_some());
         assert_eq!(writer_done_rx.recv_timeout(Duration::from_secs(5)), Ok(()));
     }
 

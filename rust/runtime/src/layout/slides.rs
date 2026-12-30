@@ -2,7 +2,7 @@ use super::{
     box_model::Size,
     flights::Moment,
     page::{PageLayout, TextHost},
-    tree::{Kind, Tree, bit},
+    tree::{Kind, NIL, Tree, bit},
 };
 use crate::{
     controls::paging::SETTLE_DURATION,
@@ -57,6 +57,10 @@ pub struct Slides {
 impl Slides {
     pub fn moving(&self) -> bool {
         self.strips.iter().any(|(_, slide)| slide.is_some())
+    }
+
+    pub fn is_moving(&self, id: InstanceId) -> bool {
+        self.strips.iter().any(|(strip, slide)| *strip == id && slide.is_some())
     }
 
     pub(crate) fn motion(&self, page: &mut PageLayout, e: u32) -> Option<(f64, f64, f64, Curve)> {
@@ -186,8 +190,12 @@ impl Slides {
 }
 
 impl Tree {
+    pub(crate) fn page_width(&self, e: u32) -> f64 {
+        (self.n(e).frame.width - self.style(e).padding.horizontal()).max(0.)
+    }
+
     pub(crate) fn pager_rest(&mut self, e: u32) -> f64 {
-        let width = (self.n(e).frame.width - self.style(e).padding.horizontal()).max(0.);
+        let width = self.page_width(e);
         let count = self.laid(e).len();
         let selected = self.selected_page(e);
         let index = if self.n(e).has(bit::RTL) {
@@ -196,6 +204,52 @@ impl Tree {
             selected
         };
         index as f64 * width
+    }
+
+    pub(crate) fn pager_offset_showing(&mut self, e: u32, x: f64) -> f64 {
+        let rest = self.pager_rest(e);
+        if self.n(e).has(bit::RTL) {
+            x - rest
+        } else {
+            rest - x
+        }
+    }
+
+    pub(crate) fn pager_scroll(&mut self, e: u32, page: usize, offset: f64, width: f64) -> f64 {
+        if self.n(e).has(bit::RTL) {
+            let count = self.laid(e).len();
+            count.saturating_sub(1).saturating_sub(page) as f64 * width + offset
+        } else {
+            page as f64 * width - offset
+        }
+    }
+
+    pub(crate) fn place_pager(&mut self, e: u32, offset: f64, width: f64) {
+        let selected = self.selected_page(e);
+        let x = self.pager_scroll(e, selected, offset, width);
+        let state = self.own_scroll(e);
+        state.pager_offset = offset;
+        state.offset.x = x;
+    }
+
+    pub(crate) fn pager_position(&mut self, e: u32, width: f64) -> f64 {
+        let selected = self.selected_page(e) as f64;
+        let offset = self.scroll(e).map_or(0., |s| s.pager_offset);
+        selected - offset / width
+    }
+
+    pub(crate) fn page_awaits_layout(&self, page: u32) -> bool {
+        let node = self.n(page);
+        if !node.has(bit::MEASURED) || node.has(bit::PENDING | bit::DEFERRED) {
+            return true;
+        }
+        self.held.iter().any(|&held| {
+            let mut at = held;
+            while at != NIL && at != page {
+                at = self.n(at).parent;
+            }
+            at == page
+        })
     }
 
     pub(crate) fn follow_pager(&mut self, e: u32, from: f64) -> bool {

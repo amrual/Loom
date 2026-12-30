@@ -291,6 +291,7 @@ pub enum Event<'a> {
     UserActivation { instance: u32, property: u16, arguments: &'a [Input<'a>] },
     ActionFor(ActionId, &'a [Input<'a>], &'a str),
     Handler(&'a str, &'a [Input<'a>]),
+    UserHandler(&'a str, &'a [Input<'a>]),
     SourceHandler {
         slot: SlotId,
         generation: u64,
@@ -384,6 +385,7 @@ struct FrameState {
     pending: pending::Pending,
     timers: timers::Timers,
     records_handlers: bool,
+    passed: bool,
     edit_positions: Option<Vec<usize>>,
     effects: Vec<Effect>,
     subscriptions: Vec<Subscription>,
@@ -1426,13 +1428,21 @@ impl<'a> Turn<'a, '_> {
                     return self.suspend(calls, true, race, site, locals);
                 }
                 ActionOp::Host(ref call) => {
-                    match self.hosts.get(
+                    let name = self
+                        .doc
+                        .functions
+                        .get(call.function as usize)
+                        .and_then(|id| self.doc.constants.string(*id));
+                    let is_pass = matches!(name, Some("ui.pass" | "plugin.passKey"))
+                        && call.arguments.count == 0;
+                    let bound = match self.hosts.get(
                         call.function,
                         Kind::Action,
                         call.arguments.count as usize,
                         self.trust,
                     ) {
-                        Ok(_) => {}
+                        Ok(_) => true,
+                        Err(Error::UnboundFunction(_)) if is_pass => false,
                         Err(Error::UnboundFunction(id))
                             if self.trust == Trust::App
                                 && (id as usize) < self.doc.functions.len()
@@ -1440,10 +1450,16 @@ impl<'a> Turn<'a, '_> {
                                     .and_then(|env| env.library_host.as_ref())
                                     .is_some_and(|host| host.allows_missing_actions()) => continue,
                         Err(error) => return Err(error),
-                    }
+                    };
                     let args = self.arguments(call.arguments, locals)?;
-                    if let Some(name) = self.doc.functions.get(call.function as usize).and_then(|id| self.doc.constants.string(*id)) {
+                    if let Some(name) = name {
                         self.journal(Moment::Called { name, arguments: &args });
+                        if is_pass {
+                            self.state.passed = true;
+                            if !bound {
+                                continue;
+                            }
+                        }
                         if name == "time.cancelAwaits" && args.is_empty() {
                             self.cancel_awaits();
                         }
@@ -1963,6 +1979,54 @@ impl<'a> Session<'a> {
 
     pub fn has_handler(&self, name: &str) -> bool {
         self.document.handler(name).is_some()
+    }
+
+    pub fn has_function(&self, name: &str) -> bool {
+        self.document
+            .functions
+            .iter()
+            .any(|&id| self.document.constants.string(id) == Some(name))
+    }
+
+    pub fn effect_function_name(&self, effect: &Effect) -> Option<&str> {
+        let Effect::Action { function, .. } = effect else {
+            return None;
+        };
+        let id = self.document.functions.get(*function as usize)?;
+        self.document.constants.string(*id)
+    }
+
+    pub fn is_pass_effect(&self, effect: &Effect) -> bool {
+        matches!(
+            self.effect_function_name(effect),
+            Some("ui.pass" | "plugin.passKey")
+        )
+    }
+
+    pub fn pass_event(&mut self) {
+        self.frame.passed = true;
+    }
+
+    pub(crate) fn offer_handler(
+        &mut self,
+        name: &str,
+        arguments: &[Input<'_>],
+        direct: bool,
+    ) -> Result<bool> {
+        if !self.has_handler(name) {
+            return Ok(false);
+        }
+        let outer = std::mem::replace(&mut self.frame.passed, false);
+        let event = if direct {
+            Event::UserHandler(name, arguments)
+        } else {
+            Event::Handler(name, arguments)
+        };
+        let result = self.step(&[event]);
+        let passed = self.frame.passed;
+        self.frame.passed = outer;
+        result?;
+        Ok(!passed)
     }
 
     pub fn advance_scene(&mut self, now: f64) -> Result<()> {
@@ -2510,7 +2574,7 @@ impl<'a> Session<'a> {
             {
                 Some((*slot, Write::Direct(*value)))
             }
-            [Event::Handler(name, args)] if self.trust == Trust::App => {
+            [Event::Handler(name, args) | Event::UserHandler(name, args)] if self.trust == Trust::App => {
                 self.simple_handler(name, args)
             }
             _ => None,
@@ -2624,7 +2688,14 @@ impl<'a> Session<'a> {
                 && matches!(&update, Some(Some(update)) if update.is_empty())
                 && next.written.is_empty()
                 && events.iter().all(|event| {
-                    matches!(event, Event::Handler(..) | Event::Action(..) | Event::ActionFor(..) | Event::UserAction(..))
+                    matches!(
+                        event,
+                        Event::Handler(..)
+                            | Event::UserHandler(..)
+                            | Event::Action(..)
+                            | Event::ActionFor(..)
+                            | Event::UserAction(..)
+                    )
                 })
                 && self.frame.animation_ms == 0
                 && next.animation_ms == 0
@@ -3059,6 +3130,7 @@ impl<'a> Session<'a> {
                     }
                 }
                 Event::Handler(name, args)
+                | Event::UserHandler(name, args)
                 | Event::SourceHandler {
                     name,
                     arguments: args,
@@ -3143,7 +3215,10 @@ impl<'a> Session<'a> {
                     turn.action(action, &mut locals, 0)?;
                 }
             }
-            if matches!(event, Event::UserAction(..) | Event::UserActivation { .. }) {
+            if matches!(
+                event,
+                Event::UserAction(..) | Event::UserActivation { .. } | Event::UserHandler(..)
+            ) {
                 for effect in &mut turn.state.effects[start..] {
                     match effect {
                         Effect::Action { direct, .. } | Effect::Await { direct, .. } | Effect::Emit { direct, .. } => *direct = true,
@@ -3156,7 +3231,12 @@ impl<'a> Session<'a> {
             turn.sources(
                 None,
                 self.source_floor,
-                events.iter().any(|event| matches!(event, Event::UserAction(..) | Event::UserActivation { .. })),
+                events.iter().any(|event| {
+                    matches!(
+                        event,
+                        Event::UserAction(..) | Event::UserActivation { .. } | Event::UserHandler(..)
+                    )
+                }),
                 Some((&self.frame.subscriptions, prior)),
             )?;
         }

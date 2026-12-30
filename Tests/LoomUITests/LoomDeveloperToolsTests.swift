@@ -331,9 +331,9 @@ final class LoomDeveloperToolsTests: XCTestCase {
         XCTAssertTrue(first.message.contains("loom docs libraries 2"))
         let second = command.run(["docs", "libraries", "2", "--json"])
         XCTAssertTrue(second.ok)
-        let expected = LoomDocs.bounded("libraries", try XCTUnwrap(LoomDocs.text("libraries")), part: 2)
-        XCTAssertEqual(second.payload["text"] as? String, expected)
-        XCTAssertEqual(LoomDocs.lookup("libraries 2"), expected)
+        let text = try XCTUnwrap(second.payload["text"] as? String)
+        XCTAssertTrue(text.hasPrefix("libraries: part 2 of"), text)
+        XCTAssertEqual(LoomDocs.lookup("libraries 2"), text)
     }
 
     func testNumberedReferenceKeepsTheRequestingHostsComponents() throws {
@@ -345,8 +345,7 @@ final class LoomDeveloperToolsTests: XCTestCase {
         let first = try XCTUnwrap(tools.call("loom_docs", ["topic": "reference"])["text"] as? String)
         XCTAssertTrue(first.contains("loom docs reference 2"))
         let second = try XCTUnwrap(tools.call("loom_docs", ["topic": "reference 2"])["text"] as? String)
-        let whole = try XCTUnwrap(LoomAgentTools.docsText("reference", host: host))
-        XCTAssertEqual(second, LoomDocs.bounded("reference", whole, part: 2))
+        XCTAssertTrue(second.hasPrefix("reference: part 2 of"), second)
         XCTAssertTrue(second.contains("Card199"))
     }
 

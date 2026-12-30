@@ -1,4 +1,5 @@
 #if LOOM_PORTABLE
+import CLoomBridge
 import Foundation
 import LoomCompiler
 import LoomCore
@@ -244,8 +245,12 @@ final class PortableMenuTests: HeldMotionTestCase {
     func testAMenuGrowsOutOfThePointerAsOnTheMac() throws {
         for (point, backdrop) in [(CGPoint(x: 40, y: 50), LoomMenuPanel.Backdrop.veil), (CGPoint(x: 300, y: 350), .blur), (CGPoint(x: 590, y: 395), .veil)] {
             let panel = try open(three, at: point, backdrop).levels[0].surface.panel, start = now
-            for shape in LoomMenuBubble(fromScale: 0.42, restingRadius: 12, size: panel.bounds.size).frames {
-                pass(start + shape.fraction * LoomMenuBubble.duration - now)
+            var growth = LoomMenuGrowth(from: point, in: panel.bounds, flipped: true)
+            (growth.scale, growth.radius) = (0.42, 12)
+            let (grown, frames) = growth.frames()
+            XCTAssertEqual([frames.first?.scale, frames.last?.scale, frames.first?.radius, frames.last?.radius], [0.42, 1, Double(panel.bounds.height / 2), 12])
+            for shape in frames {
+                pass(start + shape.fraction * grown.seconds - now)
                 check(panel, grewTo: shape.scale, from: point)
                 XCTAssertEqual(panel.shownOpacity, Double(shape.opacity), accuracy: 1e-6)
                 let corners = panel.subviews.map(\.shownCornerRadius) + panel.paintedOverlays.dropFirst().map(\.shownCornerRadius)
@@ -292,11 +297,11 @@ final class PortableMenuTests: HeldMotionTestCase {
         let strip = LoomHostView(frame: CGRect(x: 0, y: 0, width: 260, height: 40)), point = CGPoint(x: 80, y: 150), spring = LoomSpringCurve(mass: 5, stiffness: 900, damping: 88, settlingIn: 0.28)
         _ = try open(three, at: point, under: strip)
         let panel = try XCTUnwrap(strip.superview), start = now
-        for _ in 0..<28 {
-            let time = now - start, fade = LoomTimingCurve(.named("easeOut")).value(at: time / 0.2)
+        for step in 0..<34 {
+            pass(start + 0.28 * Double(step) / 34 - now)
+            let time = now - start, fade = LoomTimingCurve(.named("easeOut")).value(at: min(1, time / 0.2))
             check(panel, grewTo: 1 - 0.8 * spring.remaining(at: time), from: CGPoint(x: point.x, y: 1000))
             XCTAssertEqual(panel.shownOpacity, 0.1 + 0.9 * fade, accuracy: 1e-4)
-            pass(0.01)
         }
         pass(0.01)
         check(panel, grewTo: 1, from: .zero)
@@ -357,10 +362,31 @@ final class PortableMenuTests: HeldMotionTestCase {
 
     func testNarrowTopPanelIsCenteredHorizontallyInPortableWindow() throws {
         let strip = LoomHostView(frame: CGRect(x: 0, y: 0, width: 120, height: 40))
-        let menu = try open(three, at: CGPoint(x: 80, y: 150))
-        let window = try XCTUnwrap(menu.windows.first)
-        window.addTopPanel(strip, frame: CGRect(x: 40, y: 180, width: 200, height: 80), inset: 20, below: menu.levels[0].surface)
+        _ = try open(three, at: CGPoint(x: 80, y: 200)) {
+            $0.topPanel = LoomMenuPresenter.TopPanel(view: strip, size: CGSize(width: 200, height: 60), extra: 30)
+        }
+        XCTAssertEqual(strip.superview?.frame.size, CGSize(width: 200, height: 90))
         XCTAssertEqual(strip.frame, CGRect(x: 40, y: 20, width: 120, height: 40))
+    }
+
+    func testASurfaceKeepsItsInsetAroundThePanelAndNeverGoesNegative() {
+        let surface = LoomMenuSurface(content: LoomHostView(frame: .zero), style: (.veil, false, .white, 12, true), size: CGSize(width: 120, height: 60), scale: 1)
+        XCTAssertEqual(surface.frame.size, CGSize(width: 160, height: 100))
+        XCTAssertEqual(surface.panel.frame, CGRect(x: 20, y: 20, width: 120, height: 60))
+        surface.frame.size = CGSize(width: 30, height: 40)
+        XCTAssertEqual(surface.panel.frame, CGRect(x: 20, y: 20, width: 0, height: 0))
+        XCTAssertEqual(LoomMenuPlacement.panelFrame(in: CGSize(width: 30, height: 40)), CGRect(x: 20, y: 20, width: 0, height: 0))
+    }
+
+    func testTheCornerOfAShadowIsNeverMoreThanHalfOfTheShorterSide() throws {
+        func picture(_ corner: CGFloat) throws -> LoomPixelImage {
+            let shadow = LoomMenuShadowLayer(radius: 8, opacity: 0.2)
+            shadow.update(roundedRect: CGRect(x: 0, y: 0, width: 200, height: 10), cornerRadius: corner)
+            return try XCTUnwrap(shadow.sublayers?.first?.contents as? LoomPixelImage)
+        }
+        let round = try picture(5)
+        XCTAssertTrue(try picture(12) == round)
+        XCTAssertFalse(try picture(3) == round)
     }
 
     func testPortablePanelClipsContentHitsToCollapsedBackdrop() {
@@ -371,6 +397,37 @@ final class PortableMenuTests: HeldMotionTestCase {
         panel.backdropRect = CGRect(x: 40, y: 20, width: 80, height: 40)
         XCTAssertTrue(panel.hitTest(CGPoint(x: 10, y: 10)) === panel)
         XCTAssertTrue(panel.hitTest(CGPoint(x: 60, y: 30)) === content)
+        panel.backdropRect = panel.bodyRect
+        XCTAssertTrue(panel.hitTest(CGPoint(x: 10, y: 10)) === content)
+        panel.backdropRect = nil
+        XCTAssertTrue(panel.hitTest(CGPoint(x: 10, y: 10)) === content)
+    }
+
+    func testACollapsedBackdropBlocksHitsBeforeItAsksWhatTheContentShows() {
+        let content = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 100)), behind = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+        let panel = LoomMenuPanel(content: content, backdrop: .veil, fill: .white), body = CGRect(x: 10, y: 5, width: 180, height: 90)
+        panel.addSubview(behind, positioned: .below, relativeTo: content)
+        panel.clipsContentHitsToReveal = true
+        panel.bodyRect = body
+        var asked = 0, revealed = true
+        content.pose = {
+            asked += 1
+            return revealed ? nil : LoomHostViewPose(opacity: nil, offset: CGPoint(x: 150, y: 0), scale: CGSize(width: 1, height: 1))
+        }
+        func hit(_ x: CGFloat, _ y: CGFloat = 30) -> LoomHostView? { panel.hitTest(CGPoint(x: x, y: y)) }
+        panel.backdropRect = CGRect(x: 30, y: 20, width: 80, height: 40)
+        for (x, y) in [(29, 30), (110, 30), (50, 19), (50, 60)] as [(CGFloat, CGFloat)] { XCTAssertIdentical(hit(x, y), panel) }
+        XCTAssertEqual(asked, 0)
+        for (x, y) in [(30, 30), (109, 30), (50, 20), (50, 59)] as [(CGFloat, CGFloat)] { XCTAssertIdentical(hit(x, y), content) }
+        XCTAssertEqual(asked, 4)
+        revealed = false
+        XCTAssertIdentical(hit(30), panel)
+        for open in [body, nil] {
+            panel.backdropRect = open
+            XCTAssertIdentical(hit(29), behind)
+            XCTAssertIdentical(hit(170), content)
+        }
+        XCTAssertEqual(asked, 9)
     }
 }
 

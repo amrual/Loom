@@ -64,7 +64,7 @@ final class HostProfileFileTests: XCTestCase {
         XCTAssertNotEqual(LoomDocs.text("start"), "shadowed")
         let section = try XCTUnwrap(LoomDocs.lookup("shopdesign spacing"))
         XCTAssertTrue(section.hasPrefix("## Spacing") && section.hasSuffix("Rows are 40 high.") && !section.contains("Colours"), section)
-        XCTAssertTrue(LoomDocs.search("accent colour")?.contains("shopdesign › Colours") ?? false)
+        XCTAssertTrue(LoomDocs.lookup("grep accent colour")?.contains("shopdesign › Colours") ?? false)
         let folder = try directory()
         try LoomHostProfileFile.write(profile, to: folder)
         XCTAssertEqual(try LoomHostProfileFile.load(folder).doc("shopdesign"), guide)

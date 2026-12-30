@@ -301,13 +301,71 @@ impl Page<'_> {
         Ok(())
     }
 
+    fn deliver_batch(
+        &mut self,
+        batch: &[TimedInput<'_>],
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+        tap: &mut impl FnMut(u32, Option<Point>, bool) -> Tap,
+        changes: &mut Vec<Change>,
+    ) -> Result<()> {
+        if self.takes_rows(batch) {
+            self.control_rows(batch, surface, host, tap)?;
+        } else {
+            self.control(batch, surface, host, tap)?;
+        }
+        if let Some(state) = &self.interaction {
+            changes.extend_from_slice(state.controls.changes());
+        }
+        Ok(())
+    }
+
     fn deliver_inputs(
         &mut self,
         inputs: &[TimedInput<'_>],
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
-        tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
+        mut tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
     ) -> Result<()> {
+        if self.session.document().facts().has_pager
+            && inputs.len() > 1
+            && inputs
+                .iter()
+                .any(|input| matches!(input.event, Input::Wheel { .. }))
+        {
+            let mut changes = Vec::new();
+            let mut start = 0;
+            for (index, input) in inputs.iter().enumerate() {
+                if matches!(input.event, Input::Wheel { .. }) {
+                    if start < index {
+                        self.deliver_batch(
+                            &inputs[start..index],
+                            surface,
+                            host,
+                            &mut tap,
+                            &mut changes,
+                        )?;
+                    }
+                    let mut one_surface = surface;
+                    one_surface.now = input.time;
+                    self.deliver_batch(
+                        &inputs[index..=index],
+                        one_surface,
+                        host,
+                        &mut tap,
+                        &mut changes,
+                    )?;
+                    start = index + 1;
+                }
+            }
+            if start < inputs.len() {
+                self.deliver_batch(&inputs[start..], surface, host, &mut tap, &mut changes)?;
+            }
+            if let Some(state) = &mut self.interaction {
+                state.controls.report(changes);
+            }
+            return Ok(());
+        }
         if self.takes_rows(inputs) {
             self.control_rows(inputs, surface, host, tap)
         } else {

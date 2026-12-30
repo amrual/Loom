@@ -25,8 +25,51 @@ fn a_coarse_wheel_counts_lines_and_a_sideways_move_is_no_distance() {
 
 #[test]
 fn an_instant_scroll_ends_the_running_one_and_only_a_move_with_time_left_flies() {
-    let cancels = [(true, 0.35), (false, 0.35), (true, 0.)].map(|(animated, duration)| loom_scroll_decision(0., 0., animated, duration).cancel);
-    assert_eq!(cancels, [false, true, true]);
-    let flies = [(12., 0.2), (0., 0.2), (12., 0.)].map(|(distance, remaining)| loom_scroll_install(distance, remaining));
-    assert_eq!(flies, [true, false, false]);
+    use crate::page::{
+        motion_tests::{packet, test_document},
+        navigation::Order,
+        open,
+    };
+    let bytes = test_document("ScrollView { Rect().frame(height: 2000) }");
+    let page = open(Some(&bytes), 2, Some(&packet(None, None))).id;
+    let order = Order {
+        page,
+        owner: 1,
+        target: 12.,
+        viewport: 100.,
+        limit: 500.,
+        animated: true,
+        duration: 0.35,
+        ..Default::default()
+    };
+    let decide = |order| loom_scroll_decision(order, [].as_ptr(), 0);
+    for (animated, duration, cancels) in
+        [(true, 0.35, false), (false, 0.35, true), (true, 0., true)]
+    {
+        let start = decide(order);
+        assert!(loom_scroll_install(start.ticket, 0., 12., 500., 1., 0.).active);
+        let next = decide(Order {
+            animated,
+            duration,
+            ..order
+        });
+        assert_eq!(next.replaced == start.ticket, cancels);
+        assert_eq!(next.join, !cancels);
+        decide(Order {
+            animated: false,
+            ..order
+        });
+    }
+    for (target, duration, flies) in [(12., 0.2, true), (0., 0.2, false), (12., 0., false)] {
+        let start = decide(Order {
+            target,
+            duration,
+            ..order
+        });
+        assert_eq!(
+            loom_scroll_install(start.ticket, 0., target, 500., 1., 0.).active,
+            flies
+        );
+    }
+    assert!(crate::free(page));
 }

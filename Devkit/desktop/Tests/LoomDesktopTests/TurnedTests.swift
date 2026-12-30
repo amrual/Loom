@@ -3,6 +3,7 @@
 import CLoomHost
 import LoomCompiler
 import LoomCore
+import LoomUI
 import XCTest
 
 final class TurnedTests: XCTestCase {
@@ -312,14 +313,21 @@ final class TurnedTests: XCTestCase {
     }
 
     func testAPartAboveHostViewsStaysInItsTurnedView() throws {
+        DesktopStage.install()
+        defer { Desktop.leaveStage() }
+        let size = CGSize(width: 100, height: 100)
         for turn in ["", ".rotation3D(40, axis: \"y\")", ".rotation3D(40, axis: \"x\")"] {
             let view = "ZStack(alignment: .bottomTrailing) { Rect().fill(\"#0000ff\") Rect().fill(\"#00ff00\").frame(width: 24, height: 20).aboveNatives() }.frame(width: 80, height: 60)\(turn)"
-            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            let session = LoomLayoutSession(document: try LoomCompiler.compile("ZStack { \(view) }.fillWidth().fillHeight()", trust: .app), measurer: type), size = CGSize(width: 100, height: 100)
-            let painter = Painter(type: type, images: images, document: session.runtime.document), root = session.layout(in: size)
-            painter.holdsRaised = true
-            painter.flightsPaint = { [unowned painter] in painter.paintRaised(on: $0) }
-            let shown = try pixels { painter.paint(root, size: size, background: .clear) }
+            let document = try LoomCompiler.compile("ZStack { \(view) }.fillWidth().fillHeight()", trust: .app)
+            let window = LoomPlatformWindow(size: size)
+            let page = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), frame: window.root.bounds, trust: .app)
+            window.root.addSubview(page)
+            page.addSubview(LoomHostView(frame: page.bounds))
+            let stage = try DesktopStage(window, title: "Turned")
+            stage.show()
+            defer { page.removeFromSuperview() }
+            let shown = try pixels(of: pictureData(stage.screen, ["--scale", "1"]), count: 100 * 100)
+            XCTAssertTrue(try XCTUnwrap(page.surface as? Screen).painter.scrollPlanes.contains(.view), turn)
             let green = (0..<100 * 100).filter { shown[$0 * 4 + 1] > 200 && shown[$0 * 4] < 100 && shown[$0 * 4 + 2] < 100 }
             XCTAssertGreaterThan(green.count, 200, turn)
             XCTAssertTrue(green.allSatisfy { $0 % 100 > 50 && $0 / 100 > 50 }, turn)

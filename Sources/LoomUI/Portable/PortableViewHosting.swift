@@ -29,7 +29,7 @@ public extension LoomView {
             return update(context: context, document: document, bindLazyRowResources: bindLazyRowResources)
         }
         let field = focusedFieldId, selection = field == nil ? nil : surface.fieldSelection
-        for scroll in scrolling.moves.compactMap(\.scroll) { scroll.scrollOffset.y = restingScrollOffset(of: scroll) }
+        for scroll in scrollReplies.entries.compactMap(\.scroll) { scroll.scrollOffset.y = restingScrollOffset(of: scroll) }
         let state = LoomReloadState(runtime)
         if field != nil { fieldFocused(nil) }
         update(context: context, document: document, bindLazyRowResources: bindLazyRowResources)

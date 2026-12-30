@@ -38,11 +38,12 @@ impl Client {
 
     fn at_mark(&mut self, method: &str, source: &str) -> Value {
         let (before, after) = source.split_once('‸').unwrap();
-        let line = before.rsplit('\n').next().unwrap();
+        let position = before.replace("\r\n", "\n").replace('\r', "\n");
+        let line = position.rsplit('\n').next().unwrap();
         let text = quote(&format!("{before}{after}"));
         let document = format!(r#"{{"textDocument":{{"uri":"untitled:a","text":{text}}}}}"#);
         self.message("", "textDocument/didOpen", &document);
-        let (row, column) = (before.matches('\n').count(), line.encode_utf16().count());
+        let (row, column) = (position.matches('\n').count(), line.encode_utf16().count());
         let place = format!(r#"{{"line":{row},"character":{column}}}"#);
         let params = format!(r#"{{"textDocument":{{"uri":"untitled:a"}},"position":{place}}}"#);
         self.ask(&format!("textDocument/{method}"), &params)
@@ -86,6 +87,21 @@ impl Client {
             }
         }
         out
+    }
+}
+
+#[test]
+fn completion_uses_only_the_current_line_after_each_lsp_line_ending() {
+    let mut client = Client::new(Host::default());
+    for newline in ["\n", "\r\n", "\r"] {
+        for (first, second, expected) in [
+            ("import text", "import ti‸", "time motion haptic"),
+            ("state done = true", "state name: ‸", "string int double number bool"),
+            ("enum Tab { all, unread }", "state tab: Tab = .‸", "all unread"),
+        ] {
+            let source = format!("{first}{newline}{second}");
+            assert_eq!(client.inserted(&source), expected, "{source:?}");
+        }
     }
 }
 

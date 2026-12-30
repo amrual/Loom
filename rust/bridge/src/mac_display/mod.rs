@@ -3030,11 +3030,12 @@ impl Presenter {
                     style.args = [f64::from(image.width), f64::from(image.height), 0., 0., frame.width, frame.height];
                     node.pixels = Some(image);
                 }
-                Step::Control { kind: kind @ (Kind::CodeField | Kind::TimePicker), frame } if labels.is_some() => {
+                Step::Control { kind: kind @ (Kind::CodeField | Kind::TimePicker | Kind::TokenField), frame } if labels.is_some() => {
                     let frame = snap_frame(frame);
                     let labels = labels.as_deref_mut()?;
                     node.children = match kind {
                         Kind::CodeField => steps::code_field(scene, &s, cmd, frame, node.identity, labels, scale, &mut tree, &mut reserve)?,
+                        Kind::TokenField => steps::token_field(scene, &s, cmd, frame, node.identity, labels, scale, &mut tree, &mut reserve)?,
                         _ => steps::time_picker(&s, cmd, frame, node.identity, labels, scale, &mut tree, &mut reserve)?,
                     };
                     let mut field = Node { identity: node.identity, instance: cmd.instance, resource: s.resources, ..Node::default() };
@@ -3838,11 +3839,16 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
 }
 
 #[cfg(test)]
+#[derive(Clone)]
 pub(crate) struct Shown {
     pub(crate) kind: u32,
+    pub(crate) flags: u32,
     pub(crate) frame: [f64; 4],
     pub(crate) color: [f64; 4],
+    pub(crate) radii: [f64; 4],
     pub(crate) args: [f64; 6],
+    pub(crate) shift: [f64; 2],
+    pub(crate) inner: [f64; 2],
     pub(crate) text: String,
     pub(crate) label: Vec<u8>,
     pub(crate) rows: Vec<[f64; 7]>,
@@ -3850,25 +3856,46 @@ pub(crate) struct Shown {
 }
 
 #[cfg(test)]
-pub(crate) fn shown(page: u64, scale: f64, instance: u32) -> Vec<Shown> {
+fn field_parts(tree: &Tree, labels: &crate::page::ControlResources<'_>, instance: u32) -> Vec<Shown> {
     fn part(tree: &Tree, labels: &crate::page::ControlResources<'_>, id: u64) -> Shown {
         let node = &tree.nodes.iter().find(|(at, _)| *at == id).unwrap().1;
         Shown {
             kind: node.style.kind,
+            flags: node.style.flags,
             frame: node.style.frame,
             color: node.style.color,
+            radii: node.style.radii,
             args: node.style.args,
+            shift: node.style.shift,
+            inner: node.style.inner,
             text: node.name.clone(),
             rows: node.looped.as_ref().map_or_else(Vec::new, |looped| node.loop_rows(&looped.0, looped.1)),
             label: labels.label(node.resource_instance).unwrap_or_default().to_vec(),
             parts: node.children.iter().map(|&id| part(tree, labels, id)).collect(),
         }
     }
+    let field = tree.nodes.iter().find(|(_, node)| node.instance == instance && node.style.kind == 5).unwrap();
+    part(tree, labels, field.0).parts
+}
+
+#[cfg(test)]
+pub(crate) fn shown(page: u64, scale: f64, instance: u32) -> Vec<Shown> {
     crate::page::with_display(page, |s, labels| {
         let tree = Presenter::default().collect_frame(s, scale, &mut None, Some(&mut *labels)).unwrap();
-        let field = tree.nodes.iter().find(|(_, node)| node.instance == instance && node.style.kind == 5).unwrap();
-        part(&tree, labels, field.0).parts
+        field_parts(&tree, labels, instance)
     }).unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn kept(page: u64, instance: u32) -> impl Fn() -> Vec<Shown> {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool { true }
+    let handle = open();
+    move || {
+        present(handle.id, page, 1., 0, accept).unwrap();
+        let state = find::<Mutex<Presenter>>(handle.id).unwrap();
+        let state = state.lock().unwrap();
+        crate::page::with_display(page, |_, labels| field_parts(&state.previous, labels, instance)).unwrap()
+    }
 }
 
 #[test]
@@ -4489,12 +4516,16 @@ fn a_page_whose_keyframes_drive_a_control_is_shown() {
     assert!(crate::free(id.id) && crate::free(page));
 }
 
+#[cfg(test)]
+#[path = "../../../runtime/tests/fixtures/motion_reference.rs"]
+mod reference;
+
 #[test]
 fn a_page_with_a_time_offset_is_shown() {
     extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
         true
     }
-    let recorded = include_str!("../../../runtime/tests/fixtures/view-clock.txt");
+    let recorded = reference::read(include_bytes!("../../../runtime/tests/fixtures/view-clock.zlib"));
     let page = crate::page::host::tests::hosted(recorded.lines().next().unwrap().strip_prefix("page ").unwrap(), 1);
     let id = open();
     assert_eq!(present(id.id, page, 2., 0, accept), Some(1));

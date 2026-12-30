@@ -398,7 +398,7 @@ extension LoomView {
         default: break
         }
         switch natives[ObjectIdentifier(e)] {
-        case let tokens as LoomTokenFieldControl: registerNative?(tokens.field.input, e); return tokens.field.accessibilityChildren(parent: tokens.field.input.superview ?? self)
+        case let tokens as LoomTokenFieldControl: registerNative?(tokens.input, e); return tokens.accessibilityChildren()
         case let search as LoomSearchFieldControl: registerNative?(search.view, e); return search.search.accessibilityChildren(parent: search.view.superview ?? self)
         default: return []
         }

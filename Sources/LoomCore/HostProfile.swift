@@ -157,6 +157,7 @@ public struct LoomHostProfile {
     public let name: String
     public private(set) var tooling: LoomHostTooling
     public let iconTable: Data?
+    package var isLoaded = true
     private let loadPrelude: () -> String?
     private let loadPreludeDocs: () -> String?
     private let makeLibraries: () -> LoomLibraries
@@ -184,7 +185,11 @@ public struct LoomHostProfile {
         return result
     }
 
-    public static let engine = LoomHostProfile(name: "Loom", prelude: { nil }, libraries: { LoomLibraries.standard.merged(with: LoomLibraries()) })
+    public static let engine = {
+        var profile = LoomHostProfile(name: "Loom", prelude: { nil }, libraries: { LoomLibraries.standard.merged(with: LoomLibraries()) })
+        profile.isLoaded = false
+        return profile
+    }()
 
     private static let lock = NSLock()
     private static var installed = engine

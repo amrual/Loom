@@ -1,7 +1,10 @@
 use super::vocabulary::{STOP, related};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
+};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Section {
     pub id: String,
     pub title: String,
@@ -173,6 +176,13 @@ struct Word {
 
 pub struct Index {
     pub sections: Vec<Section>,
+    tables: OnceLock<Tables>,
+    last: Mutex<Option<(Wanted, Option<Arc<Summary>>)>>,
+}
+
+type Wanted = (String, Option<Vec<String>>, usize);
+
+struct Tables {
     words: Vec<Word>,
     lookup: HashMap<String, usize>,
     vocabulary: HashMap<char, Vec<usize>>,
@@ -192,10 +202,20 @@ pub struct Hit<'a> {
 impl Index {
     pub fn new(input: Vec<Section>) -> Self {
         let mut seen = HashSet::new();
-        let sections: Vec<_> = input
+        let sections = input
             .into_iter()
             .filter(|s| seen.insert(s.id.clone()))
             .collect();
+        Self { sections, tables: OnceLock::new(), last: Mutex::new(None) }
+    }
+
+    fn tables(&self) -> &Tables {
+        self.tables.get_or_init(|| Tables::new(&self.sections))
+    }
+}
+
+impl Tables {
+    fn new(sections: &[Section]) -> Self {
         let mut words: Vec<Word> = Vec::new();
         let mut lookup = HashMap::new();
         let mut spellings: HashMap<String, (usize, bool)> = HashMap::new();
@@ -285,7 +305,6 @@ impl Index {
                 .push(i);
         }
         Self {
-            sections,
             words,
             lookup,
             vocabulary,
@@ -293,26 +312,6 @@ impl Index {
             heads,
             symbols: exact,
         }
-    }
-
-    pub fn expansions(&self, term: &str) -> impl Iterator<Item = (&str, f64)> {
-        self.expand(term).into_iter().map(|(i, weight)| (self.words[i].text.as_str(), weight))
-    }
-
-    pub fn headings(&self) -> impl Iterator<Item = impl Iterator<Item = &str>> {
-        self.heads.iter().map(|row| row.iter().map(|&i| self.words.get(i).map_or("", |w| &w.text)))
-    }
-
-    pub fn postings(&self) -> impl Iterator<Item = (&str, f64, &[(usize, f32)])> {
-        self.words.iter().map(|w| (w.text.as_str(), w.rarity, w.postings.as_slice()))
-    }
-
-    pub fn vocabulary(&self) -> impl Iterator<Item = &str> {
-        self.vocabulary.values().flatten().map(|&i| self.words[i].text.as_str())
-    }
-
-    pub fn spellings(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.forms.values().flatten().map(|(form, i)| (form.as_str(), self.words[*i].text.as_str()))
     }
 
     fn expand(&self, term: &str) -> Vec<(usize, f64)> {
@@ -376,11 +375,11 @@ impl Index {
         out
     }
 
-    pub fn rank(&self, query: &str, kind: Option<&str>, limit: usize) -> Vec<Hit<'_>> {
-        self.rank_where(query, limit, |k| kind.is_none_or(|wanted| wanted == k))
-    }
+}
 
-    pub fn rank_where(&self, query: &str, limit: usize, include: impl Fn(&str) -> bool) -> Vec<Hit<'_>> {
+impl Index {
+    pub fn rank(&self, query: &str, kind: Option<&str>, limit: usize) -> Vec<Hit<'_>> {
+        let tables = self.tables();
         let query = loom_strings::canonical(query);
         let query = query.as_ref();
         let terms = terms(query);
@@ -388,10 +387,10 @@ impl Index {
         let mut rows: HashMap<usize, Vec<f64>> = HashMap::new();
         let mut expanded = HashSet::new();
         for (t, term) in terms.iter().enumerate() {
-            let exact = self.lookup.get(&term.text).map(|&i| self.words[i].rarity);
-            for (w, closeness) in self.expand(&term.text) {
+            let exact = tables.lookup.get(&term.text).map(|&i| tables.words[i].rarity);
+            for (w, closeness) in tables.expand(&term.text) {
                 expanded.insert(w);
-                let word = &self.words[w];
+                let word = &tables.words[w];
                 let inflection = word.text.strip_prefix(&term.text).is_some_and(|suffix| {
                     matches!(
                         suffix,
@@ -406,7 +405,7 @@ impl Index {
                         word.rarity.min(exact.unwrap_or(word.rarity))
                     };
                 for &(s, weight) in &word.postings {
-                    if !include(&self.sections[s].kind) {
+                    if kind.is_some_and(|kind| kind != self.sections[s].kind) {
                         continue;
                     }
                     let row = rows.entry(s).or_insert_with(|| vec![0.; terms.len()]);
@@ -428,8 +427,8 @@ impl Index {
                 for pair in used.windows(2) {
                     let a = &terms[pair[0]].text;
                     let b = &terms[pair[1]].text;
-                    if self.heads[i].windows(2).any(|pair| {
-                        let (Some(x), Some(y)) = (self.words.get(pair[0]), self.words.get(pair[1]))
+                    if tables.heads[i].windows(2).any(|pair| {
+                        let (Some(x), Some(y)) = (tables.words.get(pair[0]), tables.words.get(pair[1]))
                         else {
                             return false;
                         };
@@ -439,7 +438,7 @@ impl Index {
                         score += 0.5 * (row[pair[0]] + row[pair[1]])
                     }
                 }
-                if !wanted.is_disjoint(&self.symbols[i]) {
+                if !wanted.is_disjoint(&tables.symbols[i]) {
                     score = score * 1.6 + 4.
                 }
                 (i, score * self.sections[i].prior, row)
@@ -456,7 +455,7 @@ impl Index {
                 let matched = expanded
                     .iter()
                     .filter_map(|&w| {
-                        let word = &self.words[w];
+                        let word = &tables.words[w];
                         word.postings
                             .binary_search_by_key(&i, |p| p.0)
                             .ok()
@@ -478,6 +477,7 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     fn section(s: &str) -> Section {
         Section {
@@ -526,11 +526,138 @@ mod tests {
             }
             let index = Index::new(sections);
             let expanded = |term| {
-                index.expansions(term).map(|(word, _)| word).collect::<Vec<_>>()
+                let tables = index.tables();
+                let found = tables.expand(term).into_iter();
+                found.map(|(i, _)| tables.words[i].text.as_str()).collect::<Vec<_>>()
             };
             assert_eq!(expanded("widget"), prefixes[..24]);
             assert_eq!(expanded("stoxe"), ["stoke", "stole", "stone"]);
         }
+    }
+
+    #[test]
+    fn a_search_asks_for_its_links_in_their_order_and_ranks_once() {
+        let long = Section { text: "zzquokka line\n".repeat(700), ..section("long") };
+        let index = Index::new(vec![long, section("short")]);
+        let shown = |query: &str, links: &[&str]| {
+            let mut links = links.iter();
+            index.shown(query, None, 8, 6000, |_| links.next().map(|&link| link.to_owned()))
+        };
+        assert_eq!(shown("zzmissing", &[]), None);
+        assert_eq!(shown("short", &[]).unwrap().1.as_deref(), Some("<id>"));
+        let (text, wanted) = shown("short", &["one"]).unwrap();
+        assert!(text.contains("Read one with one;") && text.ends_with("--- short\nshort") && wanted.is_none());
+        assert_eq!(shown("zzquokka", &[]).unwrap().1.as_deref(), Some("<id>"));
+        let ranked = index.summary("zzquokka", None, 8).unwrap();
+        assert_eq!(shown("zzquokka", &["one"]).unwrap().1.as_deref(), Some("long"));
+        let (text, wanted) = shown("zzquokka", &["one", "two"]).unwrap();
+        assert!(text.contains("Read one with one;") && text.ends_with("… continues: two") && wanted.is_none());
+        assert!(Arc::ptr_eq(&ranked, &index.summary("zzquokka", None, 8).unwrap()));
+        assert!(index.summary("zzquokka", Some(&[]), 8).is_none());
+        assert!(index.summary("zzquokka", None, 0).is_none());
+    }
+
+    #[test]
+    fn a_word_weighs_by_its_count_and_its_places_in_every_section() {
+        let pieces = [
+            "animate", "animated", "Animating", "list", "lists", "TextField", "on-tap", "é", "e\u{301}", "crème",
+            "Жизнь", "x", "a1", "status", "cities", "🙂", "chat.open", "`Row`", "boxes", "\n", "|",
+        ];
+        let mut state = 1747u64;
+        let mut text = |most: u64| {
+            let mut next = |limit: u64| {
+                state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (state >> 33) % limit
+            };
+            let words: Vec<_> = (0..next(most)).map(|_| pieces[next(pieces.len() as u64) as usize]).collect();
+            words.join([" ", "", "-", ", "][next(4) as usize])
+        };
+        let random = (0..300).map(|n| Section {
+            id: format!("page{}/{}", n % 280, text(3)),
+            title: text(5),
+            kind: "test".into(),
+            names: text(4),
+            keywords: text(4),
+            text: text(60),
+            prior: 1.,
+        });
+        let random: Vec<_> = random.collect();
+        let engine = crate::documentation::guide::Guide::new(Default::default(), &[], None);
+        let mut engine = engine.index().sections.clone();
+        let again = Section { text: "said once more".into(), ..engine[3].clone() };
+        engine.push(again);
+        for input in [engine, random, Vec::new()] {
+            assert_tables(input);
+        }
+    }
+
+    fn assert_tables(input: Vec<Section>) {
+        let mut unique: Vec<Section> = Vec::new();
+        for section in &input {
+            if unique.iter().all(|known| known.id != section.id) {
+                unique.push(section.clone());
+            }
+        }
+        let index = Index::new(input);
+        assert_eq!(index.sections, unique);
+        let raw = |text: &str| {
+            let mut words = Vec::new();
+            scan(text, |word| words.push(loom_strings::canonical(word).into_owned()));
+            words
+        };
+        let words = |text: &str| raw(text).iter().map(|word| stem(word)).collect::<Vec<_>>();
+        let bodies: Vec<_> = unique.iter().map(|section| words(&section.text)).collect();
+        let lengths = bodies.iter().map(|body| body.len().max(8) as f64);
+        let average = (lengths.sum::<f64>() / bodies.len().max(1) as f64).max(1.);
+        let tables = index.tables();
+        let mut expected: BTreeMap<String, Vec<(usize, f32)>> = BTreeMap::new();
+        let mut spellings = BTreeSet::new();
+        for (at, (section, body)) in unique.iter().zip(&bodies).enumerate() {
+            let names = words(&format!("{} {}", section.names, section.id));
+            let title = words(&section.title);
+            let head = tables.heads[at].iter();
+            let head = head.map(|&word| tables.words.get(word).map_or("", |word| word.text.as_str()));
+            let named = names.iter().map(String::as_str);
+            assert!(head.eq(named.chain([""]).chain(title.iter().map(String::as_str))), "{}", section.id);
+            let places = [(names, 2.4), (title, 1.6), (words(&section.keywords), 1.3)];
+            let mut counts: BTreeMap<&str, f64> = BTreeMap::new();
+            for word in body {
+                *counts.entry(word).or_default() += 1.;
+            }
+            for word in places.iter().flat_map(|(words, _)| words) {
+                counts.entry(word).or_default();
+            }
+            let norm = 1.2 * (0.25 + 0.75 * body.len().max(8) as f64 / average);
+            for (word, count) in counts {
+                let placed = places.iter().filter(|(words, _)| words.iter().any(|other| other == word));
+                let weight = placed.fold(count * 2.2 / (count + norm), |sum, (_, weight)| sum + weight);
+                expected.entry(word.into()).or_default().push((at, weight as f32));
+            }
+            let changed = raw(&section.text).into_iter().map(|word| (stem(&word), word));
+            spellings.extend(changed.filter(|(stem, word)| word.len() >= 5 && word != stem));
+        }
+        assert_eq!(tables.heads.len(), unique.len());
+        assert_eq!(tables.words.len(), expected.len());
+        for word in &tables.words {
+            assert!(word.postings.windows(2).all(|pair| pair[0].0 < pair[1].0), "{}", word.text);
+            assert_eq!(Some(&word.postings), expected.get(&word.text), "{}", word.text);
+            let count = word.postings.len() as f64;
+            assert_eq!(word.rarity, (1. + (unique.len() as f64 - count + 0.5) / (count + 0.5)).ln());
+        }
+        let by_letter = tables.vocabulary.iter().flat_map(|(first, words)| words.iter().map(move |&word| (first, word)));
+        let mut vocabulary: Vec<_> = by_letter.collect();
+        assert!(vocabulary.iter().all(|&(first, word)| tables.words[word].text.starts_with(*first)));
+        vocabulary.sort_by_key(|&(_, word)| word);
+        assert!(vocabulary.into_iter().map(|(_, word)| word).eq(0..tables.words.len()));
+        let forms = tables.forms.iter().flat_map(|(first, forms)| forms.iter().map(move |form| (first, form)));
+        let forms: Vec<_> = forms
+            .map(|(first, (raw, word))| {
+                assert!(raw.starts_with(*first));
+                (tables.words[*word].text.clone(), raw.clone())
+            })
+            .collect();
+        assert_eq!(forms.len(), spellings.len());
+        assert_eq!(BTreeSet::from_iter(forms), spellings);
     }
 
     #[test]
@@ -720,26 +847,67 @@ pub fn contents(text: &str, title: &str, part: usize, limit: usize) -> (String, 
 
 impl Index {
     pub fn search(&self, query: &str, budget: usize) -> Option<String> {
-        let result = summary(query, &self.rank(query, None, 8))?;
-        let mut out = format!("{}`loom docs <id>`{}", result.prefix, result.suffix);
+        self.shown(query, None, 8, budget, |id| Some(format!("`loom docs {id}`"))).map(|(text, _)| text)
+    }
+
+    pub fn ranked(&self, query: &str, kinds: Option<&[String]>, count: usize) -> Vec<Hit<'_>> {
+        let mut hits = self.rank(query, None, if kinds.is_some() { usize::MAX } else { count });
+        hits.retain(|hit| kinds.is_none_or(|kinds| kinds.contains(&hit.section.kind)));
+        hits.truncate(count);
+        hits
+    }
+
+    fn summary(&self, query: &str, kinds: Option<&[String]>, count: usize) -> Option<Arc<Summary>> {
+        let wanted = (query.to_owned(), kinds.map(<[_]>::to_vec), count);
+        let last = || self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = last().as_ref().filter(|(known, _)| *known == wanted).map(|(_, summary)| summary.clone());
+        known.unwrap_or_else(|| {
+            let summary = summary(query, &self.ranked(query, kinds, count)).map(Arc::new);
+            *last() = Some((wanted, summary.clone()));
+            summary
+        })
+    }
+
+    pub fn shown(
+        &self,
+        query: &str,
+        kinds: Option<&[String]>,
+        count: usize,
+        budget: usize,
+        mut link: impl FnMut(&str) -> Option<String>,
+    ) -> Option<(String, Option<String>)> {
+        let result = self.summary(query, kinds, count)?;
+        let mut out = result.prefix.clone();
+        let Some(first) = link("<id>") else {
+            return Some((out, Some("<id>".into())));
+        };
+        out.push_str(&first);
+        out.push_str(&result.suffix);
         let mut shown = false;
-        for position in result.previews {
+        for &position in &result.previews {
             let section = &self.sections[position];
             if let Some((text, continued)) = preview(section, out.len(), budget, shown) {
                 out.push_str(&text);
                 if continued {
-                    out.push_str(&format!("`loom docs {}`", section.id));
+                    let Some(more) = link(&section.id) else {
+                        return Some((out, Some(section.id.clone())));
+                    };
+                    out.push_str(&more);
                 }
                 shown = true;
             }
         }
-        Some(out)
+        Some((out, None))
+    }
+
+    pub fn page(&self, id: &str, part: usize, limit: usize) -> Option<(String, usize)> {
+        let section = self.sections.iter().find(|s| s.id == id)
+            .or_else(|| self.sections.iter().find(|s| s.id.eq_ignore_ascii_case(id)))?;
+        Some(page(&section.text, &section.id, &section.title, part, limit))
     }
 
     pub fn read(&self, id: &str, part: usize) -> Option<String> {
-        let section = self.sections.iter().find(|s| s.id == id)
-            .or_else(|| self.sections.iter().find(|s| s.id.eq_ignore_ascii_case(id)))?;
-        let (mut out, next) = page(&section.text, &section.id, &section.title, part, 8000);
+        let (mut out, next) = self.page(id, part, 8000)?;
         if next != 0 {
             out.push_str(&format!("`loom docs {id} {next}`"));
         }

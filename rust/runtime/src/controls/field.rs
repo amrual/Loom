@@ -634,12 +634,21 @@ impl TextEdit {
         chars: &impl Characters,
         range: Range<usize>,
     ) -> Result<Range<usize>, FieldError> {
-        if self.marked.is_none() {
+        let Some(draft) = self.marked.clone() else {
             return Ok(range);
-        }
-        let next = self.settle(chars, range, false)?;
+        };
+        let before = self.source.as_ref().map_or(0, |source| source.len());
+        let next = self.settle(chars, range.clone(), false)?;
         self.finish();
-        Ok(next.unwrap_or_else(|| self.selection()))
+        // A refused draft puts back the text it stood on; the asked range moves with that text.
+        Ok(next.unwrap_or_else(|| {
+            let moved = |i: usize| match i {
+                i if i <= draft.start => i,
+                i if i >= draft.end => i - draft.len() + before,
+                _ => draft.start + before,
+            };
+            self.snap_range(moved(range.start)..moved(range.end))
+        }))
     }
 
     pub fn compose(
