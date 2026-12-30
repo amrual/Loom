@@ -23,6 +23,10 @@ pub(super) struct Voice {
 }
 
 impl Voice {
+    pub(super) fn may_overflow(&self) -> bool {
+        self.ranges.iter().flatten().any(|&scale| scale > 1.)
+    }
+
     pub(super) fn read(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<Self> {
         let property = |key| {
             props
