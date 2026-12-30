@@ -3,66 +3,59 @@ import LoomCore
 import XCTest
 
 final class GlassTiersTests: XCTestCase {
-    private struct Glass: Equatable {
-        let name: String
-        var tint = 0
+    private func frame(_ x: CGFloat, _ width: CGFloat = 20) -> CGRect {
+        CGRect(x: x, y: 0, width: width, height: 20)
     }
 
-    private func frame(_ x: CGFloat, _ width: CGFloat = 20) -> CGRect { CGRect(x: x, y: 0, width: width, height: 20) }
-
-    private func add(_ name: String, _ frame: CGRect, tint: Int = 0, capacity: Int = 16, to tiers: inout LoomGlassTiers<Glass>) -> Bool {
-        tiers.add(Glass(name: name, tint: tint), frame: frame, capacity: capacity) { $0.tint == tint }
+    private func choice(_ frame: CGRect, beside tiers: [[CGRect]], covered: Bool = false, takes: (Int) -> Bool = { _ in true }) -> LoomGlassTierChoice {
+        LoomGlassTierChoice.next(blends: false, tiers: tiers.count, limit: LoomGlassTierChoice.limit, hasRoom: {
+            LoomGlassTierChoice.hasRoom(for: frame, beside: tiers[$0], spacing: 0) { $0 }
+        }, takes: takes, isCovered: { covered })
     }
-
-    private func names(_ tiers: LoomGlassTiers<Glass>) -> [[String]] { tiers.tiers.map { $0.map(\.name) } }
 
     func testGlassOnGlassGoesToTheContainerAbove() {
-        var tiers = LoomGlassTiers<Glass>()
-        XCTAssertTrue(add("card", frame(0, 100), to: &tiers))
-        XCTAssertTrue(add("pill", frame(70), to: &tiers))
-        XCTAssertTrue(add("far", frame(200), to: &tiers))
-        XCTAssertTrue(add("near", frame(220.4), to: &tiers))
-        XCTAssertTrue(add("beside", frame(240.95), to: &tiers))
-        XCTAssertEqual(names(tiers), [["card", "far", "beside"], ["pill", "near"]])
+        let card = frame(0, 100), pill = frame(70), far = frame(200), near = frame(220.4)
+        XCTAssertEqual(choice(card, beside: []), .make)
+        XCTAssertEqual(choice(pill, beside: [[card]]), .make)
+        XCTAssertEqual(choice(far, beside: [[card], [pill]]), .join(0))
+        XCTAssertEqual(choice(near, beside: [[card, far], [pill]]), .join(1))
+        XCTAssertEqual(choice(frame(240.95), beside: [[card, far], [pill, near]]), .join(0))
     }
 
     func testAGlassGoesAboveTheLastGlassItOverlaps() {
-        var tiers = LoomGlassTiers<Glass>()
-        XCTAssertTrue(add("a", frame(0), to: &tiers))
-        XCTAssertTrue(add("b", frame(15), to: &tiers))
-        XCTAssertTrue(add("c", frame(30), to: &tiers))
-        XCTAssertFalse(add("d", frame(45), to: &tiers))
-        XCTAssertTrue(add("e", frame(100), to: &tiers))
-        XCTAssertEqual(names(tiers), [["a", "e"], ["b"], ["c"]])
+        let a = frame(0), b = frame(15), c = frame(30)
+        XCTAssertEqual(choice(b, beside: [[a]]), .make)
+        XCTAssertEqual(choice(c, beside: [[a], [b]]), .make)
+        XCTAssertEqual(choice(frame(45), beside: [[a], [b], [c]]), .refuse)
+        XCTAssertEqual(choice(frame(100), beside: [[a], [b], [c]]), .join(0))
     }
 
     func testAFourthGlassInAPileStaysAloneAndCoversTheNext() {
-        var tiers = LoomGlassTiers<Glass>()
-        for name in ["a", "b", "c"] { XCTAssertTrue(add(name, frame(0, 40), to: &tiers)) }
-        XCTAssertFalse(add("d", frame(30, 40), to: &tiers))
-        XCTAssertFalse(add("e", frame(60), to: &tiers))
-        XCTAssertTrue(add("f", frame(80), to: &tiers))
-        XCTAssertEqual(names(tiers), [["a", "f"], ["b"], ["c"]])
+        let pane = frame(0, 40), tiers = [[pane], [pane], [pane]]
+        XCTAssertEqual(choice(pane, beside: []), .make)
+        XCTAssertEqual(choice(pane, beside: [[pane]]), .make)
+        XCTAssertEqual(choice(pane, beside: [[pane], [pane]]), .make)
+        let fourth = frame(30, 40), next = frame(60, 40)
+        XCTAssertEqual(choice(fourth, beside: tiers), .refuse)
+        XCTAssertEqual(choice(next, beside: tiers, covered: fourth.intersects(next)), .refuse)
+        XCTAssertEqual(choice(frame(80), beside: tiers, covered: fourth.intersects(frame(80))), .join(0))
     }
 
     func testGlassOverEarlierContentStaysAlone() {
-        var tiers = LoomGlassTiers<Glass>()
-        tiers.cover(frame(0, 30))
-        tiers.cover(CGRect(x: 100, y: 0, width: 0, height: 20))
-        XCTAssertFalse(add("over", frame(20), to: &tiers))
-        XCTAssertTrue(add("clear", frame(95), to: &tiers))
-        tiers.cover(frame(90, 40))
-        XCTAssertEqual(names(tiers), [["clear"]])
+        let content = frame(0, 30), empty = frame(100, 0)
+        XCTAssertEqual(choice(frame(20), beside: [], covered: content.intersects(frame(20))), .refuse)
+        XCTAssertEqual(choice(frame(95), beside: [], covered: !empty.isEmpty && empty.intersects(frame(95))), .make)
+        XCTAssertEqual(choice(frame(95), beside: [[frame(95)]], covered: frame(90, 40).intersects(frame(95))), .refuse)
     }
 
     func testOnlyGlassThatSharesAPassSharesAContainer() {
-        var tiers = LoomGlassTiers<Glass>()
-        XCTAssertTrue(add("red", frame(0), tint: 1, to: &tiers))
-        XCTAssertTrue(add("blue", frame(50), tint: 2, to: &tiers))
-        XCTAssertTrue(add("red too", frame(100), tint: 1, to: &tiers))
-        XCTAssertEqual(names(tiers), [["red", "red too"], ["blue"]])
-        var full = LoomGlassTiers<Glass>()
-        for index in 0..<7 { XCTAssertEqual(add("\(index)", frame(CGFloat(index) * 50), capacity: 2, to: &full), index < 6) }
-        XCTAssertEqual(names(full), [["0", "1"], ["2", "3"], ["4", "5"]])
+        XCTAssertEqual(choice(frame(0), beside: []), .make)
+        XCTAssertEqual(choice(frame(50), beside: [[frame(0)]], takes: { _ in false }), .make)
+        XCTAssertEqual(choice(frame(100), beside: [[frame(0)], [frame(50)]], takes: { $0 == 0 }), .join(0))
+        let full = [[frame(0), frame(50)], [frame(100), frame(150)], [frame(200), frame(250)]]
+        for (index, expected) in [LoomGlassTierChoice.make, .join(0), .make, .join(1), .make, .join(2), .refuse].enumerated() {
+            let tiers = full.prefix((index + 1) / 2).map { $0.filter { $0.minX < CGFloat(index) * 50 } }
+            XCTAssertEqual(choice(frame(CGFloat(index) * 50), beside: tiers, takes: { tiers[$0].count < 2 }), expected)
+        }
     }
 }
