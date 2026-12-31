@@ -322,6 +322,4 @@ final class FieldTests: DesktopTextTestCase {
             screen.key("escape", modifiers: 0)
         }
     }
-
-    }
 }
