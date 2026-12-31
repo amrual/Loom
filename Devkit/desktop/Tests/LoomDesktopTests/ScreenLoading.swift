@@ -48,7 +48,6 @@ extension Screen {
         let environment = try Environment(options.strings)
         for (key, value) in scenario.strings { environment.strings[key] = value.text }
         let document = try fixture?.document ?? Self.load(options, prelude: prelude)
-        images.prepare(document.constantImageNames)
         let clock = Clock(), mock = LoomMockSession(recordCalls: false)
         mock.delivery = { clock.schedule($0 / 1000, $1) }
         mock.missing = { Log.note("mock call: \($0)") }

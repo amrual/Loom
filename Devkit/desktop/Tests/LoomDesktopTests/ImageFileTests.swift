@@ -23,7 +23,7 @@ final class ImageFileTests: XCTestCase {
         }
     }
 
-    func testPicturesOfADocumentOpenBeforeTheyAreDrawn() throws {
+    func testADocumentOpensOnlyThePicturesOfItsFolderThatItDraws() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("icons"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -35,10 +35,11 @@ final class ImageFileTests: XCTestCase {
         try #"{"user:*": "avatar.png"}"#.write(to: folder.appendingPathComponent("media.json"), atomically: true, encoding: .utf8)
         let page = folder.appendingPathComponent("page.loom")
         try """
-        state open = false
+        state open = true
         VStack { Text("Hi"); if open { Image("later"); Image("user:1"); Image("user:2"); Image("shape"); Image("missing"); Image("../avatar") } }
         """.write(to: page, atomically: true, encoding: .utf8)
         let screen = try Screen(Options([page.path, "--icons", folder.appendingPathComponent("icons").path, "--media", folder.appendingPathComponent("media.json").path]))
+        screen.frame(CGSize(width: 300, height: 800), scale: 1, time: 0)
         XCTAssertEqual(Set(screen.images.handles.keys.map { URL(fileURLWithPath: $0).lastPathComponent }), ["later.png", "avatar.png"])
         guard case .vector? = screen.images.art("shape") else { return XCTFail("Expected a vector icon") }
     }
