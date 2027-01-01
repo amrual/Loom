@@ -39,3 +39,44 @@ fn a_cancelled_press_holds_nothing_afterwards() {
     stage.time = 1.;
     assert_eq!(Reply(&pointer(&stage, 12, [50., 50.], &[Bool(true)], 0)).emitted(), Vec::<String>::new());
 }
+
+type Send = fn(&Stage, i64, [f64; 2], &[Input<'_>]) -> Vec<String>;
+
+fn old_way(stage: &Stage, kind: i64, at: [f64; 2], rest: &[Input<'_>]) -> Vec<String> {
+    stage.touch(kind, at, rest)
+}
+
+fn new_way(stage: &Stage, kind: i64, at: [f64; 2], rest: &[Input<'_>]) -> Vec<String> {
+    Reply(&pointer(stage, kind, at, rest, 0)).emitted()
+}
+
+fn up(stage: &Stage, send: Send, at: [f64; 2]) -> Vec<String> {
+    send(stage, 1, at, &[Input::Null, Bool(false)])
+}
+
+fn focused(stage: &Stage) -> Option<u64> {
+    stage.page(|live| live.page.focused_identity().map(|identity| identity.0))
+}
+
+#[test]
+fn a_press_the_host_says_keeps_the_focus_does_so_by_both_requests() {
+    let source = r#"state text = ""
+        VStack(spacing: 0) {
+            TextField("A", text: $text).frame(width: 200, height: 40).id("a").onFocus { emit("focus", focused) }
+            Rect().frame(width: 200, height: 40).onTap { emit("tap") }
+        }.frame(width: 200, height: 200, alignment: .top)"#;
+    for keeps in [false, true] {
+        let [old, new] = [false, true].map(|new| {
+            let stage = Stage::ready_raw(source);
+            super::interaction::tests::type_field(stage.id, loom_runtime::controls::typing::Typed::Focus(Some(0), None));
+            assert_eq!(focused(&stage), Some(stage.identity("a")));
+            let send = if new { new_way as Send } else { old_way };
+            let missed = [Bool(keeps), Input::List(&[])];
+            let rest: &[Input<'_>] = if new { &[Int(1), Bool(false), Bool(false), Bool(keeps)] } else { &[Int(1), Input::List(&missed)] };
+            let told = [send(&stage, 0, [50., 150.], rest), up(&stage, send, [50., 150.])].concat();
+            (told, focused(&stage).is_some())
+        });
+        assert_eq!(new, old, "{keeps}");
+        assert_eq!(new.1, keeps, "{:?}", new.0);
+    }
+}

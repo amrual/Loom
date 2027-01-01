@@ -541,6 +541,7 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     };
                     let mut policy = None;
                     let mut fired = false;
+                    let mut keeps_focus = false;
                     let mut event = match *parts {
                         [Input::Int(29), x, y, _] => {
                             let point = Point { x: number(x)?, y: number(y)? };
@@ -552,8 +553,9 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                             pointer_result = Some((changed, u8::from(eligible) << 2, String::new(), None, None, None, None, None));
                             break 'press;
                         }
-                        [Input::Int(0), _, _, _, Input::Bool(window), Input::Bool(topmost)] => {
+                        [Input::Int(0), _, _, _, Input::Bool(window), Input::Bool(topmost), ref kept @ ..] if matches!(kept, [] | [Input::Bool(_)]) => {
                             policy = Some((window, topmost));
+                            keeps_focus = matches!(kept, [Input::Bool(true)]);
                             super::interaction::control(Input::List(&parts[..4]))?
                         }
                         [Input::Int(12), x, y, Input::Bool(shown), ref hold @ ..] if matches!(hold, [] | [Input::Bool(true)]) => {
@@ -616,7 +618,7 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     let held_thumb = live.page.holds_scroll_thumb();
                     let revision = live.page.snapshot().ok()?.revision;
                     live.page.set_keeps_hovered(true);
-                    let mut inputs = [TimedInput { time: surface.now, event }; 5];
+                    let mut inputs = [TimedInput { time: surface.now, event }; 6];
                     let jumping = loom_runtime::controls::keyboard::OPTION | if surface.renders_frames { loom_runtime::controls::keyboard::SHIFT } else { 0 };
                     let jumps = matches!(event, Control::ClickPress { .. } | Control::BarPress { .. })
                         && modifiers & jumping != 0;
@@ -681,8 +683,9 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         _ => None,
                     };
                     let sample_time = surface.now - number(age)?;
-                    let mut start = 4;
-                    for event in [jumps.then_some(Control::HoldShift), drag, second, first].into_iter().flatten() {
+                    let mut start = 5;
+                    let kept = keeps_focus.then_some(Control::HostPress { keeps_focus });
+                    for event in [jumps.then_some(Control::HoldShift), drag, second, first, kept].into_iter().flatten() {
                         start -= 1;
                         inputs[start] = TimedInput { time: sample_time, event };
                     }
@@ -732,7 +735,7 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         {
                             let had_selection = live.selection.is_some();
                             if selection || had_selection {
-                                live.update_selection(&inputs[3..], modifiers)?;
+                                live.update_selection(&inputs[4..], modifiers)?;
                                 changed |= had_selection || live.selection.is_some();
                             }
                         }
