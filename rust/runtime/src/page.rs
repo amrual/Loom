@@ -4657,6 +4657,13 @@ impl<'doc> Page<'doc> {
             .and_then(|state| state.view.look_target_at(point)))
     }
 
+    pub fn holds_look(&mut self, id: crate::identity::InstanceId) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self.interaction.as_ref().is_some_and(|state| {
+            state.view.look_target_state(id).is_some_and(|(instance, disabled, ..)| !disabled && state.view.is_visible_instance(instance))
+        }))
+    }
+
     pub fn perform_look(
         &mut self,
         id: crate::identity::InstanceId,

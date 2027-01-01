@@ -7,6 +7,7 @@ thread_local! {
 
 const DESCRIBE: u8 = 1;
 const ACT: u8 = 2;
+const NOTICE: u8 = 3;
 
 struct Guest;
 
@@ -103,6 +104,11 @@ impl Page {
 
     pub(super) fn act_on_view(&self, id: u64, part: u32, action: u32, value: f64, text: &str) {
         loom_bridge::ask_children(self.0.id, [&[ACT][..], &id.to_le_bytes(), &part.to_le_bytes(), &action.to_le_bytes(), &value.to_le_bytes(), text.as_bytes()].concat());
+    }
+
+    pub(super) fn notice(&self) -> String {
+        let told = loom_bridge::ask_children(self.0.id, vec![NOTICE]).filter(|_| self.0.is_guest);
+        told.and_then(|text| String::from_utf8(text).ok()).unwrap_or_default()
     }
 
     fn revision(&self) -> Option<u64> {

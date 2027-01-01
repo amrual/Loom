@@ -16,7 +16,7 @@ pub(super) const SHIFT: u32 = 1;
 pub(super) const CONTROL: u32 = 2;
 pub(super) const OPTION: u32 = 4;
 pub(super) const COMMAND: u32 = 16;
-const PLATFORM: u32 = 8;
+pub(super) const PLATFORM: u32 = 8;
 const MODIFIERS: [(u32, u32); 4] = [(SHIFT, 1 << 17), (CONTROL, 1 << 18), (OPTION, 1 << 19), (COMMAND, 1 << 20)];
 const NAMES: [(u32, &str); 4] = [(SHIFT, "shift"), (PLATFORM, "cmd"), (OPTION, "option"), (CONTROL, "ctrl")];
 
@@ -443,6 +443,12 @@ impl Page {
         is_consumed
     }
 
+    fn turn_captured(&self, at: [f64; 2], by: [f64; 2], is_precise: bool) {
+        if by != [0.; 2] && self.has_wheel_handler(at) {
+            self.wheel(at, by, is_precise, [PHASE_NONE; 2], 0);
+        }
+    }
+
     pub(super) fn cancel_rolling(&self) {
         self.0.holder.borrow_mut().stop_rolling();
         let inner = self.0.inner.borrow().iter().map(|held| held.page.clone()).collect::<Vec<_>>();
@@ -606,6 +612,7 @@ impl Page {
                 hands.pointer.set(Some(at));
                 self.touch(at, modifiers, &[Input::Int(control::HOVER), x, y, Input::Null, Input::Bool(false)]);
             }
+            (1, 0) if self.starts_look(at, modifiers) => self.rest_own(),
             (1, 0) => {
                 hands.pointer.set(Some(at));
                 hands.is_pressed.set(true);
@@ -687,6 +694,9 @@ impl Page {
     }
 
     pub(super) fn key(&self, name: &str, modifiers: u32) {
+        if !self.key_passes_look(name, modifiers) {
+            return;
+        }
         for page in self.tree() {
             let was_shown = page.with(|page| {
                 let was_shown = page.tooltip().is_some();
@@ -821,22 +831,36 @@ extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifie
             SHOWN_PRESS => 1,
             kind => kind,
         };
-        page.pointer(kind, [x.into(), y.into()], button, clicks, modifiers);
+        let was_looking = page.is_looking();
+        let Some(at) = page.lead_pointer(kind, [x.into(), y.into()], button) else { return };
+        page.pointer(kind, at, button, clicks, modifiers);
+        if !was_looking {
+            page.begun_look(at);
+        }
     }
 }
 
 extern "C" fn scroll(x: f32, y: f32, dx: f32, dy: f32, is_precise: bool, modifiers: u32) {
-    if let Some(page) = touched() {
-        page.scroll([x.into(), y.into()], [dx.into(), dy.into()], is_precise, modifiers);
+    let Some(page) = touched() else { return };
+    let by = [dx.into(), dy.into()];
+    match page.looked_over() {
+        Some((page, at)) => page.turn_captured(at, by, is_precise),
+        None => page.scroll([x.into(), y.into()], by, is_precise, modifiers),
     }
 }
 
 extern "C" fn glide(x: f32, y: f32, dx: f32, dy: f32) -> bool {
-    touched().is_some_and(|page| page.glide([x.into(), y.into()], [dx.into(), dy.into()]))
+    let Some(page) = touched() else { return false };
+    let by = [dx.into(), dy.into()];
+    match page.looked_over() {
+        Some((page, at)) => page.turn_captured(at, by, true),
+        None => return page.glide([x.into(), y.into()], by),
+    }
+    true
 }
 
 extern "C" fn lift(x: f64, y: f64, _: window::LoomScrollState) -> bool {
-    touched().is_some_and(|page| page.lift([x, y]))
+    touched().is_some_and(|page| !page.is_looking() && page.lift([x, y]))
 }
 
 extern "C" fn reset_scroll(_: bool, _: bool, _: window::LoomScrollState) {
@@ -847,7 +871,8 @@ extern "C" fn reset_scroll(_: bool, _: bool, _: window::LoomScrollState) {
 
 extern "C" fn pinch(is_rotation: bool, phase: u32, x: f32, y: f32, amount: f32) {
     if let Some(page) = touched() {
-        page.pinch(is_rotation, phase, [x.into(), y.into()], amount.into());
+        let (page, at) = page.looked_over().unwrap_or((page, [x.into(), y.into()]));
+        page.pinch(is_rotation, phase, at, amount.into());
     }
 }
 

@@ -41,7 +41,7 @@ pub use page::program::{
     CallKind, Opening, PageCall, SpokenItem, View, act_on_spoken, ask_children, ask_page, command_page, input_page, menu_rows, open_page, page_calls, seat_page, selected_text, set_page_pictures, spoken_items, take_packet, tell_page_host, unseat_page, with_page,
 };
 pub use loom_motion::{Point as MenuPoint, Rect as MenuRect, Size as MenuSize, menu as menu_places};
-pub use loom_runtime::controls::{edit_menu, field_speech, keyboard::{self, KeyChord}, menu::{MenuKey, UnicodeMenuText}, menu_stack as menu_levels, submenu};
+pub use loom_runtime::controls::{capture_hint, edit_menu, field_speech, keyboard::{self, KeyChord}, menu::{MenuKey, UnicodeMenuText}, menu_stack as menu_levels, submenu};
 pub use loom_runtime::{
     access::{Allowed, spoken_word}, display::{Sign, Theme}, environment::Environment, host::{Kind as FunctionKind, NamedBinding, TextStyles}, layout::{box_model::Size, tree::Kind as ElementKind}, model::{Frame, Trust},
     page::{Page, Snapshot}, session::Input,
@@ -66,7 +66,7 @@ mod vectors;
 pub use border::{answer, answer_into, loom_bridge_free, loom_page_advance, loom_page_open, physics_2d_kernels, physics_kernels};
 #[doc(hidden)]
 pub use border::{loom_page_accessibility_action, loom_bridge_read, loom_page_answer, loom_page_input, loom_page_motion, loom_page_observe, loom_page_open_hosted};
-pub use page::pointer_lock::{PointerCaptureHost, set_pointer_capture};
+pub use page::pointer_lock::{PointerCaptureHost, pointer_lock, set_pointer_capture};
 
 use std::{
     any::Any,

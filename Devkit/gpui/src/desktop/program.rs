@@ -2,6 +2,7 @@ mod access;
 mod drops;
 mod guest;
 mod input;
+mod look;
 mod menu;
 mod popup;
 mod system;
@@ -166,6 +167,7 @@ struct Running {
     answers: RefCell<VecDeque<MenuAnswer<'static>>>,
     program: RefCell<Box<dyn Program>>,
     hands: input::Hands,
+    look: RefCell<Option<look::Lock>>,
     inner: RefCell<Vec<Embedded>>,
     gathered: Cell<Option<u64>>,
     has_views: Cell<bool>,
@@ -188,6 +190,7 @@ struct Own {
 
 impl Drop for Running {
     fn drop(&mut self) {
+        drop(self.look.take());
         if self.is_guest {
             loom_bridge::tell_page_host(self.id);
             loom_bridge::unseat_page(self.id);
@@ -287,6 +290,7 @@ impl Page {
             answers: RefCell::default(),
             program: RefCell::new(program),
             hands: input::Hands::new(!is_inner),
+            look: RefCell::default(),
             inner: RefCell::default(),
             gathered: Cell::default(),
             has_views: Cell::default(),
@@ -666,10 +670,12 @@ impl Page {
         self.run_timers(now);
         self.move_clock(now);
         self.run_menu();
+        self.step_look();
         self.render();
         self.gather();
         let inner = self.render_inner();
         let typist = self.hand_keys().0;
+        self.keep_look();
         self.follow();
         let under = self.deepest_under();
         if let Some(page) = &under {
@@ -708,7 +714,7 @@ impl Page {
         let within = inner.iter().flat_map(|(_, page)| {
             page.0.timers.borrow().iter().map(|timer| timer.at).chain([page.deadline(), page.hold(), page.tip_due()]).collect::<Vec<_>>()
         });
-        let soonest = self.0.timers.borrow().iter().map(|timer| timer.at).chain(within).fold(self.deadline().min(self.hold()).min(self.tip_due()).min(self.show_popup()).min(self.describe()), f64::min);
+        let soonest = self.0.timers.borrow().iter().map(|timer| timer.at).chain(within).fold(self.deadline().min(self.hold()).min(self.tip_due()).min(self.show_popup()).min(self.describe()).min(self.show_notice()), f64::min);
         if !view.is_capturing {
             window::loom_host_wake((soonest - now).max(0.));
         }

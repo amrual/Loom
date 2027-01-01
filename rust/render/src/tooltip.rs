@@ -49,6 +49,14 @@ impl TooltipDrawing {
         }
     }
 
+    pub fn notice(frame: Frame, fill: u32, lines: Vec<TextLine>) -> Self {
+        let mut drawing = Self::new(frame, fill, 0, lines);
+        let [quad] = &mut drawing.quad;
+        (quad.color, quad.border, quad.shape.radii) = (fill, 0., RADII.map(|_| frame.height / 2.));
+        drawing.commands.remove(0);
+        drawing
+    }
+
     pub fn list(&self) -> DisplayList<'_> {
         DisplayList {
             commands: &self.commands,

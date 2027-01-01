@@ -3,6 +3,7 @@ use super::{
     resources::{Face, Paragraphs, ShapedText},
 };
 use loom_render::{
+    Frame,
     runtime::{Align, Point, Size},
     tooltip::{Ink, TooltipDrawing, starts_right_to_left, tooltip_frame},
 };
@@ -135,6 +136,23 @@ impl Overlay {
         self.handle = handle;
         self.tooltip.prepare_live(&mut self.drawing, &mut self.paragraphs, Some(tip))?;
         self.active = self.drawing.is_some();
+        Ok(())
+    }
+
+    pub fn notify(&mut self, handle: u64, text: &str, width: f64, [color, fill]: [u32; 2]) -> Result<(), Error> {
+        const ABOVE: f64 = 10.;
+        const INSET: [f64; 2] = [12., 5.];
+        let face = Face { family: super::family(500.), size: 12., weight: 500., flags: 0, color };
+        let laid = desktop_rows::plain(&mut self.paragraphs, text, face, (width - 40.).max(40.), 1)?;
+        let mut widths = Vec::new();
+        let measured = laid.measured(&mut widths, width)?;
+        let [label_width, label_height] = [measured.size.width, measured.size.height].map(f64::ceil);
+        let pill = (width - 16.).min(label_width + 2. * INSET[0]);
+        let frame = Frame { x: ((width - pill) / 2.).floor(), y: ABOVE, width: pill, height: label_height + 2. * INSET[1] };
+        let mut lines = Vec::new();
+        measured.place([frame.x + ((pill - label_width) / 2.).floor(), frame.y + INSET[1]], Align::Start, false, &mut lines)?;
+        (self.handle, self.active, self.drawing) = (handle, true, Some(TooltipDrawing::notice(frame, fill, lines)));
+        self.tooltip.block = Some(laid.block);
         Ok(())
     }
 

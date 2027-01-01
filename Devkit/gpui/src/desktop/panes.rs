@@ -504,9 +504,9 @@ pub fn loom_show_damage(on: bool) {
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::{super::{pinch, text, touch}, *};
-    use loom_bridge::Input;
+    use loom_bridge::{Input, Point};
     use gpui::{
-        AppContext, Bounds, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, MouseMoveEvent, PlatformInput, RequestFrameOptions, TestAppContext,
+        AppContext, Bounds, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseMoveEvent, PlatformInput, RequestFrameOptions, TestAppContext,
         VisualTestContext, point, px, size,
     };
 
@@ -1097,6 +1097,7 @@ mod tests {
         static ASKED: Cell<usize> = const { Cell::new(0) };
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static SPOKEN: RefCell<Vec<(&'static str, u64, &'static str)>> = RefCell::default();
+        static NOTICE: Cell<Option<&'static str>> = const { Cell::new(None) };
         static ABOUT: RefCell<Vec<Vec<u8>>> = RefCell::default();
         static PHRASE: RefCell<Vec<(u64, u64, Option<&'static str>)>> = RefCell::default();
     }
@@ -1115,6 +1116,9 @@ mod tests {
                     let node = access::LoomAccessNode { x, y, w, h, role: 1, flags: loom_bridge::Allowed::PRESS.0, value: 0., low: 0., high: 0., jump: 0. };
                     access::loom_access_node(id, 0, node, std::ffi::CString::new(label).unwrap().as_c_str().into(), c"".into(), c"".into());
                 }
+            }
+            if about == [3] && let Some(notice) = NOTICE.get() {
+                loom_bridge::loom_page_answer(request, notice.as_ptr(), notice.len());
             }
             ABOUT.with_borrow_mut(|told| told.push(about));
         } else if kind == 33 {
@@ -1503,6 +1507,68 @@ mod tests {
         });
     }
 
+    const GAME: &str = "state off = false\nstate shown = true\nstate taps = 0\non key(k) { emit(\"key\", k) }\nVStack(spacing: 0) { if shown {\n\
+        Rect().frame(width: 200, height: 60).onLook { emit(\"look\", dx, dy, locked) }.onTap { emit(\"tap\") }.onRotate { emit(\"turn\", degrees, x, y) }.onScroll { emit(\"wheel\", dy) }.disabled(off) }\n\
+        Rect().frame(width: 200, height: 40).onTap { emit(\"other\") }.onRotate { emit(\"elsewhere\") } }";
+
+    fn change(page: u64, slot: i64, value: bool) {
+        let change = [Input::Int(loom_bridge::commands::SET), Input::Int(slot), Input::Bool(value)];
+        assert!(loom_bridge::command_page(page, &[Input::Text("send"), Input::Double(0.), Input::List(&change), Input::Bool(false)]).is_some());
+        loom_bridge::tell_page_host(page);
+    }
+
+    fn emitted(names: &[&'static str]) -> Vec<&'static str> {
+        TOLD.take().iter().filter_map(|(_, told)| names.iter().copied().find(|name| {
+            let named = [&(name.len() as u32).to_le_bytes(), name.as_bytes()].concat();
+            told.windows(named.len()).any(|part| part == named)
+        })).collect()
+    }
+
+    fn looks() -> Vec<[f64; 3]> {
+        let named = [&4_u32.to_le_bytes()[..], b"look"].concat();
+        TOLD.take().iter().filter_map(|(_, told)| {
+            let at = told.windows(named.len()).position(|part| part == named)? + named.len();
+            let rest = &told[at..];
+            let found = (0..rest.len().min(16)).find(|&at| rest[at] == 4 && rest.get(at + 9) == Some(&4))?;
+            let number = |at: usize| f64::from_le_bytes(rest[at..at + 8].try_into().unwrap());
+            Some([number(found + 1), number(found + 10), f64::from(rest[found + 18] == 2)])
+        }).collect()
+    }
+
+    fn lock_over(cx: &mut TestAppContext, source: &str, hosted: bool) -> (Vec<u64>, AnyWindowHandle) {
+        use super::super::pointer_lock::{host_capture, trial};
+        loom_bridge::set_pointer_capture(host_capture());
+        trial::IS_LOCKED.set(false);
+        trial::IS_REFUSED.set(false);
+        trial::LOCKS.set(0);
+        trial::MOVES.take();
+        NOTICE.set(Some("Press Esc to exit"));
+        let pages = if hosted { vec![page_of(7, OUTER), page_of(8, source)] } else { vec![page_of(7, source)] };
+        HELD.set(if hosted { vec![(7, "inner", pages[1])] } else { Vec::new() });
+        open_pages(cx, &[(7, pages[0])]);
+        let window = handle(7).unwrap();
+        perform(cx, window, || window::ACTIVE.set(true));
+        (pages, window)
+    }
+
+    fn perform(cx: &mut TestAppContext, window: AnyWindowHandle, work: impl FnOnce()) {
+        cx.update_window(window, |_, _, _| {
+            loom_host_select_window(7);
+            work();
+            loom_host_select_window(0);
+        }).unwrap();
+    }
+
+    fn close_all(cx: &mut TestAppContext, window: AnyWindowHandle, pages: &[u64]) {
+        HELD.take();
+        NOTICE.take();
+        close(cx, window);
+        assert!(!trial::IS_LOCKED.get(), "a closed window holds no pointer");
+        assert!(pages.iter().all(|&page| loom_bridge::loom_bridge_free(page)));
+    }
+
+    use super::super::pointer_lock::trial;
+
     fn press_key(cx: &mut TestAppContext, window: AnyWindowHandle, key: &'static str) {
         cx.update_window(window, |_, window, cx| window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx)).unwrap();
         cx.run_until_parked();
@@ -1532,6 +1598,37 @@ mod tests {
                 HELD.take();
                 close(cx, window);
                 assert!(pages.iter().all(|&page| loom_bridge::loom_bridge_free(page)));
+            });
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_game_of_a_page_locks_the_pointer_and_escape_frees_it() {
+        for hosted in [false, true] {
+            two(|cx, _, _| {
+                let (pages, window) = lock_over(cx, GAME, hosted);
+                click_at(cx, window, 30.);
+                assert!(trial::IS_LOCKED.get(), "{hosted}");
+                assert_eq!(looks(), [[0., 0., 1.]], "the click itself does not reach the game");
+                trial::MOVES.set(vec![(30., -8.), (10., 2.)]);
+                draw(cx, window);
+                let scale = cx.update_window(window, |_, window, _| f64::from(window.scale_factor())).unwrap();
+                assert_eq!(looks(), [[40. / scale, -6. / scale, 1.]]);
+                draw(cx, window);
+                assert!(TOLD.take().is_empty(), "a pointer at rest tells nothing");
+                click_at(cx, window, 80.);
+                assert_eq!(emitted(&["tap", "other"]), ["tap"], "clicks land where the lock began");
+                trial::MOVES.set(vec![(4., 6.)]);
+                press_key(cx, window, "escape");
+                assert!(!trial::IS_LOCKED.get());
+                let told = TOLD.with_borrow(Clone::clone);
+                assert_eq!(looks(), [[4. / scale, 6. / scale, 0.]]);
+                TOLD.set(told);
+                assert_eq!(emitted(&["key", "look"]), ["look", "key"], "escape goes on to the game once");
+                click_at(cx, window, 80.);
+                assert_eq!(emitted(&["tap", "other"]), ["other"]);
+                assert_eq!(trial::LOCKS.get(), 1);
+                close_all(cx, window, &pages);
             });
         }
     }
@@ -1584,7 +1681,7 @@ mod tests {
                 supply(page, host, Some(WORD));
                 draw(cx, window);
                 let first = loom_text_private_block(page, 0);
-                assert!(first != 0 && text::loom_text_ascent(first) > 0., "{hosted} {first} {}", private::holds(page));
+                assert!(first != 0 && text::loom_text_ascent(first) > 0., "{hosted} {first}");
                 assert!(shielded(), "no picture of a window that shows it");
                 assert!(!has_word(&TOLD.take().into_iter().flat_map(|(_, told)| told).collect::<Vec<_>>()));
                 let told = loom_bridge::with_page_snapshot(page, |page| format!("{:?} {:?}", page.session.state(), page.session.effects())).unwrap();
@@ -1659,6 +1756,230 @@ mod tests {
                 assert!(pages.iter().all(|&page| loom_bridge::loom_bridge_free(page)));
             });
         }
+    }
+
+    #[test]
+    fn each_refused_condition_leaves_the_pointer_free() {
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, true);
+            let game = pages[1];
+            let held = |cx: &mut TestAppContext, modifiers: gpui::Modifiers| {
+                VisualTestContext::from_window(window, cx).simulate_click(point(px(100.), px(30.)), modifiers);
+                cx.run_until_parked();
+                draw(cx, window);
+                let is_locked = trial::IS_LOCKED.get();
+                assert_eq!(looks().is_empty(), !is_locked);
+                is_locked
+            };
+            for modifiers in [gpui::Modifiers::control(), gpui::Modifiers::alt(), gpui::Modifiers::command()] {
+                assert!(!held(cx, modifiers), "{modifiers:?}");
+            }
+            click_at(cx, window, 80.);
+            assert!(!trial::IS_LOCKED.get(), "a click beside the game");
+            perform(cx, window, || window::ACTIVE.set(false));
+            assert!(!held(cx, Default::default()), "an app behind others");
+            perform(cx, window, || window::ACTIVE.set(true));
+            change(game, 0, true);
+            draw(cx, window);
+            assert!(!held(cx, Default::default()), "a disabled view");
+            change(game, 0, false);
+            draw(cx, window);
+            for (notice, why) in [(None, "a silent host"), (Some(""), "an empty notice")] {
+                NOTICE.set(notice);
+                assert!(!held(cx, Default::default()), "{why}");
+            }
+            NOTICE.set(Some("Press Esc to exit"));
+            trial::IS_REFUSED.set(true);
+            assert!(!held(cx, Default::default()), "a system that refuses");
+            trial::IS_REFUSED.set(false);
+            assert_eq!(trial::LOCKS.get(), 0);
+            assert!(held(cx, gpui::Modifiers::shift()), "the same click locks when nothing refuses it");
+            assert!(held(cx, Default::default()));
+            assert_eq!(trial::LOCKS.get(), 1, "a held lock is not begun again");
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
+    fn the_notice_is_drawn_with_the_first_frame_of_a_lock_and_escape_needs_no_answer() {
+        const SILENT: &str = "Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }";
+        for hosted in [false, true] {
+            two(|cx, _, _| {
+                let (pages, window) = lock_over(cx, SILENT, hosted);
+                let tip = |cx: &mut TestAppContext| cx.update_window(window, |_, window, _| {
+                    enter(window);
+                    stage::runtime_render::shown_tip()
+                }).unwrap();
+                assert_eq!(tip(cx), None);
+                VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(30.)), MouseButton::Left, Default::default());
+                assert!(trial::IS_LOCKED.get());
+                draw(cx, window);
+                assert_eq!(tip(cx), Some(pages[0]), "{hosted}");
+                HELD.take();
+                NOTICE.take();
+                press_key(cx, window, "escape");
+                assert!(!trial::IS_LOCKED.get());
+                draw(cx, window);
+                assert_eq!(tip(cx), None);
+                close_all(cx, window, &pages);
+            });
+        }
+    }
+
+    #[test]
+    fn a_right_click_a_shortcut_and_a_lost_lock_free_the_pointer() {
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, true);
+            for (index, free) in [
+                |cx: &mut TestAppContext, window| {
+                    let mut cx = VisualTestContext::from_window(window, cx);
+                    cx.simulate_mouse_down(point(px(100.), px(80.)), MouseButton::Right, Default::default());
+                    cx.simulate_mouse_up(point(px(100.), px(80.)), MouseButton::Right, Default::default());
+                },
+                |cx: &mut TestAppContext, window| press_key(cx, window, "cmd-j"),
+                |cx: &mut TestAppContext, window| {
+                    trial::IS_LOCKED.set(false);
+                    draw(cx, window);
+                },
+            ].into_iter().enumerate() {
+                click_at(cx, window, 30.);
+                assert_eq!(looks(), [[0., 0., 1.]], "{index}");
+                free(cx, window);
+                assert!(!trial::IS_LOCKED.get(), "{index}");
+                assert_eq!(looks(), [[0., 0., 0.]], "{index}");
+            }
+            click_at(cx, window, 30.);
+            trial::IS_LOCKED.set(false);
+            TOLD.take();
+            click_at(cx, window, 80.);
+            assert_eq!(emitted(&["look", "other"]), ["look", "other"], "input after a lost lock goes where it points");
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
+    fn a_lock_ends_with_its_view_its_page_and_its_slot() {
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, true);
+            let [outer, game] = pages[..] else { unreachable!() };
+            click_at(cx, window, 30.);
+            assert_eq!(looks().len(), 1);
+            change(game, 0, true);
+            draw(cx, window);
+            assert!(!trial::IS_LOCKED.get(), "a disabled view");
+            assert_eq!(looks(), [[0., 0., 0.]]);
+            change(game, 0, false);
+            draw(cx, window);
+            click_at(cx, window, 30.);
+            assert_eq!(looks().len(), 1);
+            change(game, 1, false);
+            draw(cx, window);
+            assert!(!trial::IS_LOCKED.get(), "a view that is gone");
+            assert!(looks().is_empty());
+            change(game, 1, true);
+            draw(cx, window);
+            click_at(cx, window, 30.);
+            assert!(trial::IS_LOCKED.get());
+            HELD.take();
+            stir(outer);
+            draw(cx, window);
+            assert!(!trial::IS_LOCKED.get(), "a page its host takes back");
+            close_all(cx, window, &pages);
+        });
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, true);
+            click_at(cx, window, 30.);
+            assert!(trial::IS_LOCKED.get());
+            assert!(loom_bridge::loom_bridge_free(pages[1]));
+            assert!(!trial::IS_LOCKED.get(), "a closed page");
+            HELD.take();
+            draw(cx, window);
+            close_all(cx, window, &pages[..1]);
+        });
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, false);
+            click_at(cx, window, 30.);
+            TOLD.take();
+            close(cx, window);
+            assert!(!trial::IS_LOCKED.get(), "a closed window");
+            assert_eq!(looks(), [[0., 0., 0.]]);
+            assert!(loom_bridge::loom_bridge_free(pages[0]));
+        });
+    }
+
+    #[test]
+    fn a_control_above_the_game_takes_the_click() {
+        const COVERED: &str = "ZStack(alignment: .topLeading) { Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }\n\
+            Rect().frame(width: 200, height: 40).onTap { emit(\"button\") } }";
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, COVERED, true);
+            click_at(cx, window, 20.);
+            assert_eq!(emitted(&["button", "look"]), ["button"]);
+            assert!(!trial::IS_LOCKED.get());
+            click_at(cx, window, 80.);
+            assert!(trial::IS_LOCKED.get());
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
+    fn an_editor_that_opens_ends_the_lock() {
+        const TYPED: &str = "state off = false\nVStack(spacing: 0) { Rect().frame(width: 200, height: 60).onLook { emit(\"look\", dx, dy, locked) }\n\
+            TextField(\"Name\").id(\"name\").frame(width: 200, height: 40) }";
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, TYPED, true);
+            click_at(cx, window, 80.);
+            click_at(cx, window, 30.);
+            assert!(trial::IS_LOCKED.get(), "the press on the game ends the typing first");
+            draw(cx, window);
+            assert!(trial::IS_LOCKED.get());
+            TOLD.take();
+            press_key(cx, window, "tab");
+            draw(cx, window);
+            assert!(!trial::IS_LOCKED.get(), "an editor");
+            assert_eq!(looks(), [[0., 0., 0.]]);
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
+    fn a_wheel_and_a_turn_stay_with_the_game() {
+        const SCROLLS: &str = "ScrollView { VStack(spacing: 0) { Rect().frame(width: 200, height: 60).onLook { emit(\"look\", dx, dy, locked) }.onScroll { emit(\"wheel\", dy) }\n\
+            Rect().frame(width: 200, height: 900) } }.frame(width: 200, height: 100)";
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, SCROLLS, true);
+            let wheel = |cx: &mut TestAppContext| {
+                let event = gpui::ScrollWheelEvent { position: point(px(100.), px(90.)), delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-10.))), ..Default::default() };
+                VisualTestContext::from_window(window, cx).simulate_event(event);
+                draw(cx, window);
+            };
+            let places = || loom_bridge::scroll_places(pages[1], Point { x: 100., y: 90. });
+            click_at(cx, window, 30.);
+            TOLD.take();
+            let before = places();
+            wheel(cx);
+            assert_eq!(emitted(&["wheel"]), ["wheel"]);
+            assert!(places() == before, "the page under the pointer stands still");
+            press_key(cx, window, "escape");
+            TOLD.take();
+            wheel(cx);
+            assert!(places() != before);
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
+    fn a_lock_of_a_scaled_window_counts_in_points_of_its_page() {
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, true);
+            click_at(cx, window, 30.);
+            TOLD.take();
+            let scale = cx.update_window(window, |_, window, _| f64::from(window.scale_factor())).unwrap();
+            trial::MOVES.set(vec![(20., -6.)]);
+            press_key(cx, window, "escape");
+            assert_eq!(looks(), [[20. / scale, -6. / scale, 0.]]);
+            close_all(cx, window, &pages);
+        });
     }
 
     #[test]

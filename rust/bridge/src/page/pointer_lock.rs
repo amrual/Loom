@@ -527,6 +527,10 @@ fn dispatch(args: &[Input<'_>]) -> Option<Vec<u8>> {
     Some(w.0)
 }
 
+pub fn pointer_lock(question: &[Input<'_>]) -> Option<Vec<u8>> {
+    dispatch(question)
+}
+
 pub(super) fn request(data: &[u8]) -> Option<LoomBridgeAnswer> {
     let is_pointer_lock = packet(data, |root| {
         Some(matches!(list(root)?, [Input::Text("pointerLock"), ..]))

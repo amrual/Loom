@@ -108,6 +108,20 @@ pub(in crate::desktop) fn queue_tooltip(handle: u64, text: &str, at: [f64; 2], v
     }
 }
 
+pub(in crate::desktop) fn queue_notice(handle: u64, text: &str, width: f64, colors: [u32; 2]) -> bool {
+    let mut overlay = Box::<Overlay>::default();
+    let is_ready = overlay.notify(handle, text, width, colors).is_ok();
+    if is_ready {
+        stage(|s| s.tooltip = Some(overlay));
+    }
+    is_ready
+}
+
+#[cfg(test)]
+pub(in crate::desktop) fn shown_tip() -> Option<u64> {
+    stage(|s| s.tooltip.as_ref().filter(|tip| tip.active).map(|tip| tip.handle))
+}
+
 pub(super) fn draw_tooltip() {
     let Some(tip) = stage(|s| s.tooltip.take()) else { return };
     if !tip.active || !loom_bridge::is_kept(tip.handle) { return; }
