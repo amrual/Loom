@@ -1043,6 +1043,10 @@ pub(super) fn press_handler(event: Control<'_>) -> Option<Control<'static>> {
     }
 }
 
+pub(super) fn hover_of_held_move(page: &loom_runtime::page::Page<'_>, point: Point) -> Option<Control<'static>> {
+    (!page.is_reordering()).then_some(Control::Hover { point, leave_local: None, content_changed: false })
+}
+
 pub(super) fn second_click(page: &loom_runtime::page::Page<'_>, row: &[Input<'_>]) -> Option<Control<'static>> {
     match *row {
         [Input::Int(1), x, y, _, Input::Bool(false), Input::Int(2)] if page.lifted_row_hole().is_none() && !page.holds_body() && !page.holds_scene() => {
@@ -1441,8 +1445,7 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                     events.push(TimedInput { time: surface.now, event: Control::RepeatsKey });
                 }
                 events.push(TimedInput { time: surface.now, event });
-                if rows.len() == 1 && let Control::MovePress { point, .. } = event && !guard.as_ref()?.page.is_reordering() {
-                    let event = Control::Hover { point, leave_local: None, content_changed: false };
+                if rows.len() == 1 && let Control::MovePress { point, .. } = event && let Some(event) = hover_of_held_move(&guard.as_ref()?.page, point) {
                     events.push(TimedInput { time: surface.now, event });
                 }
             }

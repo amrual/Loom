@@ -50,8 +50,26 @@ fn new_way(stage: &Stage, kind: i64, at: [f64; 2], rest: &[Input<'_>]) -> Vec<St
     Reply(&pointer(stage, kind, at, rest, 0)).emitted()
 }
 
+fn both<T: std::fmt::Debug + PartialEq>(source: &str, gesture: impl Fn(&mut Stage, Send) -> T) -> T {
+    let [old, new] = [old_way as Send, new_way as Send].map(|send| gesture(&mut Stage::ready_raw(source), send));
+    assert_eq!(new, old, "{source}");
+    new
+}
+
+fn down(stage: &Stage, send: Send, at: [f64; 2]) -> Vec<String> {
+    send(stage, 0, at, &[Int(1)])
+}
+
+fn held(stage: &Stage, send: Send, at: [f64; 2]) -> Vec<String> {
+    send(stage, 6, at, &[Double(3.)])
+}
+
 fn up(stage: &Stage, send: Send, at: [f64; 2]) -> Vec<String> {
     send(stage, 1, at, &[Input::Null, Bool(false)])
+}
+
+fn click(stage: &Stage, send: Send, at: [f64; 2]) -> Vec<String> {
+    [down(stage, send, at), up(stage, send, at)].concat()
 }
 
 fn focused(stage: &Stage) -> Option<u64> {
@@ -79,4 +97,54 @@ fn a_press_the_host_says_keeps_the_focus_does_so_by_both_requests() {
         assert_eq!(new, old, "{keeps}");
         assert_eq!(new.1, keeps, "{:?}", new.0);
     }
+}
+
+fn place(stage: &Stage, name: &str) -> loom_runtime::model::Frame {
+    let element = stage.element(name);
+    stage.page(|live| {
+        let layout = live.page.snapshot().unwrap().layout;
+        layout.shifted_frame(element)
+    })
+}
+
+#[test]
+fn a_held_move_tells_the_hovering_views_by_both_requests() {
+    let source = r#"VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 50).onHover { emit("one", hovering) }.onTap { emit("tap") }
+            Rect().frame(width: 200, height: 50).onHover { emit("two", hovering) }
+        }.frame(width: 200, height: 200, alignment: .top)"#;
+    let told = both(source, |stage, send| {
+        [down(stage, send, [50., 25.]), held(stage, send, [50., 75.]), held(stage, send, [50., 25.]), held(stage, send, [50., 150.]), up(stage, send, [50., 150.])].concat()
+    });
+    assert!(told.iter().any(|event| event.starts_with("two")), "{told:?}");
+}
+
+#[test]
+fn a_dragged_row_and_a_swiped_row_hear_the_same_by_both_requests() {
+    let reorder = r#"VStack(spacing: 0) {
+            for n in [0, 1, 2] key n {
+                Rect().frame(width: 200, height: 40).onHover { emit("over", n, hovering) }
+            }.onMove { emit("move", from, to) }
+        }.frame(width: 200, height: 200, alignment: .top)"#;
+    let swipe = r#"VStack(spacing: 0) {
+            Rect().fill(.card).frame(width: 200, height: 60).reveal(trailing: [["id": "pin", "title": "Pin"]]) { emit("reveal", action) }.onHover { emit("row", hovering) }
+            Rect().frame(width: 200, height: 60).onHover { emit("next", hovering) }
+        }.frame(width: 200, height: 200, alignment: .top)"#;
+    for (source, path) in [(reorder, [[50., 20.], [50., 70.], [50., 100.]]), (swipe, [[150., 30.], [60., 30.], [60., 90.]])] {
+        both(source, |stage, send| {
+            let mut told = down(stage, send, path[0]);
+            told.extend(held(stage, send, path[1]));
+            told.extend(held(stage, send, path[2]));
+            told.extend(up(stage, send, path[2]));
+            told
+        });
+    }
+}
+
+#[test]
+fn a_held_move_of_a_page_the_host_draws_tells_no_view_it_is_hovered() {
+    let stage = Stage::ready_raw(r#"Rect().frame(width: 200, height: 200).onHover { emit("over", hovering) }"#);
+    stage.page(|live| live.surface.renders_frames = false);
+    pointer(&stage, 0, [50., 50.], &[Int(1)], 0);
+    assert_eq!(Reply(&pointer(&stage, 6, [60., 60.], &[Double(3.)], 0)).emitted(), Vec::<String>::new());
 }

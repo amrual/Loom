@@ -618,7 +618,7 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     let held_thumb = live.page.holds_scroll_thumb();
                     let revision = live.page.snapshot().ok()?.revision;
                     live.page.set_keeps_hovered(true);
-                    let mut inputs = [TimedInput { time: surface.now, event }; 6];
+                    let mut inputs = [TimedInput { time: surface.now, event }; 7];
                     let jumping = loom_runtime::controls::keyboard::OPTION | if surface.renders_frames { loom_runtime::controls::keyboard::SHIFT } else { 0 };
                     let jumps = matches!(event, Control::ClickPress { .. } | Control::BarPress { .. })
                         && modifiers & jumping != 0;
@@ -689,7 +689,12 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         start -= 1;
                         inputs[start] = TimedInput { time: sample_time, event };
                     }
-                    let heard = if strays { &[] } else { &inputs[start..] };
+                    let mut end = 6;
+                    if surface.renders_frames && let Control::MovePress { point, .. } = event && let Some(hover) = super::interaction::hover_of_held_move(&live.page, point) {
+                        inputs[end] = TimedInput { time: surface.now, event: hover };
+                        end += 1;
+                    }
+                    let heard = if strays { &[] } else { &inputs[start..end] };
                     let selection = hit.as_ref().is_some_and(|h| h.selectable);
                     let shape = hit.as_ref().and_then(text_hit::TextHit::cursor).map(str::to_owned);
                     let menu = if matches!(event, Control::ContextMenu { .. }) { hit.as_ref().and_then(text_hit::TextHit::action) } else { None };
@@ -735,7 +740,7 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         {
                             let had_selection = live.selection.is_some();
                             if selection || had_selection {
-                                live.update_selection(&inputs[4..], modifiers)?;
+                                live.update_selection(&inputs[4..6], modifiers)?;
                                 changed |= had_selection || live.selection.is_some();
                             }
                         }
