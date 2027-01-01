@@ -2137,7 +2137,34 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let page = child.hostedPage?.handle { pages.append((slot, page, child.passesThroughNonInteractive)) }
         }
         func bytes(_ number: some FixedWidthInteger) -> [UInt8] { stride(from: 0, to: number.bitWidth, by: 8).map { UInt8(truncatingIfNeeded: number >> $0) } }
-        return bytes(UInt32(pages.count)) + pages.flatMap { bytes(UInt32($0.slot.utf8.count)) + Array($0.slot.utf8) + bytes($0.page) + [$0.passes ? 1 : 0] } + [holdsViews ? 1 : 0]
+        func text(_ text: String) -> [UInt8] { bytes(UInt32(text.utf8.count)) + Array(text.utf8) }
+        func numbers(_ numbers: Double...) -> [UInt8] { numbers.flatMap { bytes($0.bitPattern) } }
+        var planes: [[UInt8]] = lifted.sorted { $0.key < $1.key }.compactMap { slot, owner in owner.hostedPage?.handle.map { text(slot) + [0] + bytes($0) } }
+        for (slot, layer) in raised.sorted(by: { $0.key < $1.key }) {
+            if let part = layer.presented {
+                let source = layer.screen
+                guard source.permitsPresentation else { continue }
+                _ = source.updateHostedPage(source.size, scale: scale, time: clock.now)
+                guard let page = source.hostedPage, let handle = page.handle, let root = page.handles([part.element]).first else { continue }
+                planes.append(text(slot) + [3] + bytes(handle) + bytes(Int64(root.id)) + numbers(part.origin.x, part.origin.y) + [part.isForeground ? 1 : 0])
+            } else if let owner = layer.screen.hostedPage?.handle {
+                planes.append(text(slot) + (layer.plane.host.map { [2] + bytes(owner) + bytes(Int64($0)) } ?? [1] + bytes(owner)))
+            }
+        }
+        for (slot, (dust, blink)) in wordLayers.sorted(by: { $0.key < $1.key }) {
+            if let (ink, time) = blink, !isReadSecretly {
+                planes.append(text(slot) + [4] + bytes(ink) + numbers(time.lowerBound - clock.mediaOffset, time.upperBound - time.lowerBound))
+            }
+            guard let layer = dust, let ink = layer.contentsTint.flatMap(Ink.init) else { continue }
+            var entry = text(slot) + [5] + numbers(layer.bounds.width, layer.bounds.height) + bytes(ink.packed) + numbers(layer.time()) + [layer.isFrozen ? 1 : 0] + bytes(UInt32(layer.words.count))
+            for word in layer.words {
+                entry += numbers(word.rect.minX, word.rect.minY, word.rect.width, word.rect.height, word.births) + bytes(UInt64(word.seed)) + numbers(word.from, word.until)
+            }
+            planes.append(entry)
+        }
+        var answer = bytes(UInt32(pages.count))
+        for page in pages { answer += text(page.slot) + bytes(page.page) + [page.passes ? 1 : 0] }
+        return answer + [holdsViews ? 1 : 0] + bytes(UInt32(planes.count)) + planes.flatMap { $0 }
     }
 
     func submitSecret(_ name: String, _ text: String) {

@@ -1,4 +1,5 @@
-use super::{super::{access, door::lead_to_page, text::private, window}, Call, Embedded, Input, Own, input::Reader, Page, Program, RUNNING, View, hooks, panels, system::System};
+use super::{super::{access, door::lead_to_page, field, text::private, window}, Call, Embedded, Input, Own, input::Reader, Page, Program, RUNNING, View, hooks, panels, system::System};
+use loom_render::word_dust::HostedWord;
 use std::{cell::RefCell, collections::HashMap};
 
 thread_local! {
@@ -8,6 +9,56 @@ thread_local! {
 const DESCRIBE: u8 = 1;
 const ACT: u8 = 2;
 const NOTICE: u8 = 3;
+
+const LIFTED: u8 = 0;
+const VIEW: u8 = 1;
+const SCROLL: u8 = 2;
+const PRESENTED: u8 = 3;
+const BLINK: u8 = 4;
+const DUST: u8 = 5;
+
+#[derive(Default)]
+pub(super) struct Planes {
+    taken: f64,
+    list: Vec<(String, Plane)>,
+}
+
+enum Plane {
+    Lifted(u64),
+    Raised(u64, Option<i64>),
+    Presented { page: u64, root: i64, origin: [f64; 2], is_foreground: bool },
+    Blink { color: u32, first: f64, interval: f64 },
+    Dust { size: [f64; 2], color: u32, time: f64, is_frozen: bool, words: Vec<HostedWord> },
+}
+
+impl Plane {
+    fn read(answer: &mut Reader<'_>) -> Option<Self> {
+        Some(match answer.byte()? {
+            LIFTED => Self::Lifted(answer.whole()? as u64),
+            VIEW => Self::Raised(answer.whole()? as u64, None),
+            SCROLL => Self::Raised(answer.whole()? as u64, Some(answer.whole()?)),
+            PRESENTED => Self::Presented { page: answer.whole()? as u64, root: answer.whole()?, origin: answer.pair()?, is_foreground: answer.flag()? },
+            BLINK => {
+                let color = answer.count()?;
+                let [first, interval] = answer.pair()?;
+                Self::Blink { color, first, interval }
+            }
+            DUST => {
+                let (size, color, time) = (answer.pair()?, answer.count()?, answer.number()?);
+                let is_frozen = answer.flag()?;
+                let count = answer.count()?;
+                let word = |answer: &mut Reader<'_>| {
+                    let ([x, y], [width, height], births) = (answer.pair()?, answer.pair()?, answer.number()?);
+                    let (stream, [from, until]) = (answer.whole()? as u64, answer.pair()?);
+                    Some(HostedWord { rect: [x, y, width, height], births, stream, from, until })
+                };
+                let words = (0..count).map(|_| word(answer)).collect::<Option<_>>()?;
+                Self::Dust { size, color, time, is_frozen, words }
+            }
+            _ => return None,
+        })
+    }
+}
 
 struct Guest;
 
@@ -118,12 +169,64 @@ impl Page {
     fn take_children(&self, mut answer: Reader<'_>) -> Option<()> {
         let count = answer.count()?;
         let children = (0..count).map(|_| Some((answer.text()?, answer.whole()? as u64, answer.flag()?))).collect::<Option<Vec<_>>>()?;
-        self.0.has_views.set(answer.flag()?);
+        let has_views = answer.flag()?;
+        let count = answer.count()?;
+        let list = (0..count).map(|_| Some((answer.text()?, Plane::read(&mut answer)?))).collect::<Option<Vec<_>>>()?;
+        self.0.has_views.set(has_views);
+        *self.0.planes.borrow_mut() = Planes { taken: self.0.view.get().now, list };
         self.seat_children(children);
         if !answer.0.is_empty() {
             loom_bridge::take_packet(self.0.id, answer.0);
         }
         Some(())
+    }
+
+    pub(super) fn name_children(&self, inner: &[(String, Self)]) {
+        let planes = self.0.planes.borrow();
+        let since = self.0.view.get().now - planes.taken;
+        for (slot, plane) in &planes.list {
+            let Some(name) = field::sanitized_c_box(slot) else { continue };
+            match plane {
+                &Plane::Blink { color, first, interval } => window::loom_host_page_blink(name.as_ref(), color, first, interval),
+                Plane::Dust { size: [width, height], color, time, is_frozen, words } => {
+                    let time = if *is_frozen { *time } else { time + since };
+                    for &HostedWord { rect: [x, y, w, h], births, stream, from, until } in words {
+                        window::loom_host_page_dust(name.as_ref(), *width, *height, *color, time, x, y, w, h, births, stream, from, until, *is_frozen);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (name, page) in inner {
+            let Some(name) = field::sanitized_c_box(name) else { continue };
+            window::loom_host_page_child(name.as_ref(), page.0.id, 0, false);
+            if name.to_str().starts_with('\u{1f}') {
+                continue;
+            }
+            for (slot, plane) in &planes.list {
+                let part = match *plane {
+                    Plane::Lifted(owner) if owner == page.0.id => 1,
+                    Plane::Raised(owner, scroll) if owner == page.0.id => {
+                        let question = [Input::Text("raisedPart"), scroll.map_or(Input::Null, Input::Int)];
+                        page.ask(&question).and_then(|answer| answer.first().copied()).unwrap_or_default()
+                    }
+                    _ => 0,
+                };
+                if let Some(name) = field::sanitized_c_box(&format!("\u{1e}{}:{part}:{slot}", page.0.id)).filter(|_| part != 0) {
+                    window::loom_host_page_child(name.as_ref(), 0, 0, false);
+                }
+            }
+        }
+        let mut presented: Vec<_> = planes.list.iter().filter(|(_, plane)| matches!(plane, Plane::Presented { .. })).collect();
+        presented.sort_by(|(one, _), (other, _)| other.cmp(one));
+        for (slot, plane) in presented {
+            let &Plane::Presented { page, root, origin: [x, y], is_foreground } = plane else { continue };
+            let frame = loom_bridge::ask_page(page, &[Input::Text("rect"), Input::Int(root)]);
+            let at = frame.and_then(|frame| Reader(&frame).pair());
+            if let (Some(name), Some([left, top])) = (field::sanitized_c_box(slot), at) {
+                window::loom_host_page_presented_scene(name.as_ref(), page, root as u64, x, y, left, top, is_foreground);
+            }
+        }
     }
 
     fn seat_children(&self, children: Vec<(String, u64, bool)>) {

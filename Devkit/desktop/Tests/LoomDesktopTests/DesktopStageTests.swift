@@ -24,11 +24,38 @@ final class DesktopStageTests: LayerWindowTestCase {
         let (_, view, stage) = try makeStage("Rect()", size: size, title: "Views")
         func tellsViews(at time: Double) -> Bool? {
             stage.arrange(in: size, scale: 1, time: time)
-            return stage.screen.runtime.answersWindow?([])?.last.map { $0 == 1 }
+            guard let answer = stage.screen.runtime.answersWindow?([]) else { return nil }
+            func number(at start: Int) -> Int { (0..<4).reduce(0) { $0 | Int(answer[start + $1]) << ($1 * 8) } }
+            var at = 4
+            for _ in 0..<number(at: 0) { at += 4 + number(at: at) + 9 }
+            return answer[at] == 1
         }
         XCTAssertEqual(tellsViews(at: 1), true)
         view.removeFromSuperview()
         XCTAssertEqual(tellsViews(at: 2), false)
+    }
+
+    func testAWindowTellsNothingOfASecretPageToPresentOrToBlink() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        let size = CGSize(width: 60, height: 40)
+        let (_, view, stage) = try makeStage(#"Rect().frame(width: 20, height: 20).id("card")"#, size: size, title: "Planes")
+        stage.arrange(in: size, scale: 1, time: 1)
+        let screen = stage.screen, source = try XCTUnwrap(view.surface as? Screen), card = try XCTUnwrap(view.element(id: "card"))
+        screen.raised = ["card.presented": RaisedLayer(screen: source, presented: .init(element: card, origin: CGPoint(x: 3, y: 4), isForeground: true, takes: { _ in false }))]
+        screen.wordLayers = ["card.blink": (nil, (7, 0..<1))]
+        func tells(_ entry: [UInt8]) -> Bool { screen.runtime.answersWindow?([])?.firstRange(of: entry) != nil }
+        func bytes(_ number: UInt64, _ count: Int = 8) -> [UInt8] { (0..<count).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) } }
+        func entry(_ slot: String, _ kind: UInt8) -> [UInt8] { bytes(UInt64(slot.utf8.count), 4) + Array(slot.utf8) + [kind] }
+        XCTAssertTrue(tells(entry("card.presented", 3)))
+        let page = try XCTUnwrap(source.hostedPage), handle = try XCTUnwrap(page.handle), root = try XCTUnwrap(page.handles([card]).first).id
+        let presented = entry("card.presented", 3) + bytes(handle) + bytes(UInt64(root)) + bytes(Double(3).bitPattern) + bytes(Double(4).bitPattern) + [1]
+        XCTAssertTrue(tells(presented))
+        XCTAssertTrue(tells(entry("card.blink", 4) + bytes(7, 4)))
+        source.isSecret = true
+        XCTAssertFalse(tells(entry("card.presented", 3)))
+        XCTAssertTrue(tells(entry("card.blink", 4)))
+        screen.isSecret = true
+        XCTAssertFalse(tells(entry("card.blink", 4)))
     }
 
     func testPictureCacheReleasesDetachedSource() throws {
