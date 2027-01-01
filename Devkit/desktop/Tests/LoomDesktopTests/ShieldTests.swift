@@ -40,4 +40,23 @@ final class ShieldTests: ScreenTestCase {
             XCTAssertEqual(windowAnswer(screen, size, 2).map { $0 & 2 }, 0)
         }
     }
+
+    func testAnEmptySecretFieldBoundByTheHostShieldsALedWindowAsToday() throws {
+        for isLed in [false, true] {
+            let screen = try open("TextField(\"Code\").secure(true).secretField(\"code\").frame(width: 40, height: 40)"), window = TestRenderWindow()
+            window.screen = screen
+            window.perform {
+                if isLed {
+                    XCTAssertNotNil(screen.leadPage())
+                    XCTAssertEqual(windowAnswer(screen, size, 1).map { $0 & 2 }, 0)
+                }
+                XCTAssertFalse(screen.showsGuarded)
+                window.redraws = 0
+                XCTAssertEqual(screen.secretField("code").text, "")
+                XCTAssertEqual(window.redraws > 0, isLed, "a led page that stands still is asked again")
+                XCTAssertTrue(screen.showsGuarded)
+                if isLed { XCTAssertEqual(windowAnswer(screen, size, 2).map { $0 & 2 }, 2) }
+            }
+        }
+    }
 }
