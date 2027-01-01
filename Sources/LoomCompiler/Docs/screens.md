@@ -90,7 +90,6 @@ The compiler stores both lists as `meta requires` and `meta libraries`, so a doc
   - One button drags at a time.
 - **Wheel.** `onScroll` takes the event unless it calls `ui.pass()`. The event then goes to the next `onScroll` around the view, then to the scroll view or list, then to the host's view around the document.
   - The first event of a trackpad gesture decides for the whole gesture and its momentum. A plain wheel decides on every event.
-  - Not yet in the Swift window of Linux and Windows: there `onScroll` always takes the event.
 
 ## Rules for app screens
 

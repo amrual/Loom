@@ -368,30 +368,16 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return turnRustPage(p, dx: 0, dy: 0, precise: true, phase: phase, velocity: velocity) == true || wheelIsPulled
     }
 
-    func turnRustPage(_ p: CGPoint, dx: Double, dy: Double, precise: Bool, routed: Bool = false, handler: Element? = nil, phase: Int = 0, momentum: Int = 0, velocity: CGPoint = .zero) -> Bool? {
+    func turnRustPage(_ p: CGPoint, dx: Double, dy: Double, precise: Bool, routed: Bool = false, heard: Bool = false, phase: Int = 0, momentum: Int = 0, velocity: CGPoint = .zero) -> Bool? {
         let begins = phase == 0 && momentum == 0
         let line = precise ? 1 : Self.wheelLineHeight
-        if handler != nil || gestures.scroll.target != nil && precise || momentum != 0 && gestures.scroll.claimsMomentum {
-            if momentum != 0, gestures.scroll.target != nil { _ = gestures.scroll.route(phase: .ended, momentum: []) { nil } }
-            let touch = begins && precise ? (gestures.scroll.isResolved ? LoomEventPhase.changed : .began) : LoomEventPhase(rawValue: UInt(phase))
-            let coast = momentum == 4 && glideOwner?.last == nil ? LoomEventPhase.began : LoomEventPhase(rawValue: UInt(momentum))
-            guard gestureScroll(at: p, phase: touch, momentum: coast, dx: dx / line, dy: dy / line, timestamp: clock.now, precise: precise, modifiers: Self.pointerModifiers(scrollModifiers), handler: handler) else { return false }
-            if begins { glideOwner = .page }
-            if begins, precise {
-                rustWheelPoint = p
-                cancelScrollEnd?()
-                cancelScrollEnd = Self.endsScrollAtRest && !top.scrollingByTouch ? clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.endRustWheel(8) } : {}
-            }
-            if phase == 0 { hoverAfterScroll(p) }
-            return phase == 0
-        }
-        if begins, gestures.scroll.claimsMomentum { _ = gestures.scroll.cancel() }
+        let heard = heard || precise && cancelScrollEnd != nil
         func wheel() -> [Value] {
             return [.int(3), .double(Double(p.x)), .double(Double(p.y)), .double(dx / line), .double(dy / line), .int(phase), .int(momentum), .bool(precise), .int(Int(Self.pointerModifiers(scrollModifiers).rawValue)), .bool(painter.swipes.isInverted())]
         }
         guard drawsRustPage, (routed || usesRustWheel || phase != 0 || momentum != 0), hostedPage?.settle() == true else { return nil }
         if !routed, phase == 0, momentum == 0, canTurnPager(dx: dx, dy: dy) { wakeHostedPage(); return nil }
-        if begins, refusesWheel?(p, HostWheel(dx: dx, dy: dy, precise: precise)) == true { return true }
+        if begins, !heard, refusesWheel?(p, HostWheel(dx: dx, dy: dy, precise: precise)) == true { return true }
         if begins, documentLiveScroll != nil, liveScrollIsGesture != precise { endLiveScroll() }
         if momentum != 0, runtime.hasPendingChanges { hostedPage?.follow() }
         let before = hostedPage?.scrolls
@@ -406,6 +392,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if begins { glideOwner = .page }
         (rustWheelMoves, wheelRoll) = (true, precise ? nil : p)
         if precise || !painter.swipes.tracks { rustWheelPoint = begins && precise ? p : nil }
+        if begins, precise, heard {
+            gestures.scrollPoint = p
+            cancelScrollEnd?()
+            cancelScrollEnd = Self.endsScrollAtRest && !top.scrollingByTouch ? clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.endRustWheel(8) } : {}
+        }
         if hostedPage?.usesSwipes == true {
             hostedPage?.followSwipes()
             if precise, painter.swipes.tracksRow { answer.consumed = true }
@@ -415,7 +406,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             wheelPath.holdsRust = true
             if let element = glideTarget?.element, element.kind == .scroll { Self.touchedScroll = element }
         }
-        if answer.moved || begins && pointer != p { hoverAfterScroll(p) }
+        if answer.moved || heard && phase == 0 || begins && pointer != p { hoverAfterScroll(p) }
         if momentum != 0, !answer.consumed, documentLiveScroll != nil { endLiveScroll() }
         if precise, answer.consumed || answer.moved { rustTurnedAt = clock.now }
         if answer.consumed || answer.moved { RenderWindows.current.redraw(51) }
@@ -1309,7 +1300,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     @discardableResult
     func scrollAction(at p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Element? {
         guard runtime.scrollHandlers, let target = scrollHandler(at: p),
-              turnRustPage(p, dx: dx, dy: dy, precise: precise, routed: true, handler: target) == true else { return nil }
+              turnRustPage(p, dx: dx, dy: dy, precise: precise, routed: true, heard: true) == true else { return nil }
         return target
     }
 
@@ -1954,7 +1945,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return flags & 1 != 0
         }
         if !painter.isStage, container != nil || tokens || wheelPath.holdsRust || runtime.scrollHandlers || hostedPage?.usesSwipes == true || leafPage,
-           let moved = turnRustPage(p, dx: dx, dy: dy, precise: precise, routed: true, handler: receiver) { return moved }
+           let moved = turnRustPage(p, dx: dx, dy: dy, precise: precise, routed: true, heard: receiver != nil) { return moved }
         if refusesWheel?(p, HostWheel(dx: dx, dy: dy, precise: precise)) == true { return true }
         if precise, parent == nil {
             let vertical = abs(dy) >= abs(dx)
