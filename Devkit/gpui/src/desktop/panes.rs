@@ -1431,7 +1431,7 @@ mod tests {
     #[test]
     fn a_host_that_moved_its_views_is_asked_once_and_a_playing_view_never() {
         two(|cx, _, _| {
-            let outer = page_of(7, OUTER);
+            let outer = page_of(7, "state spare = 0\nRect().frame(width: 200, height: 100)");
             open_pages(cx, &[(7, outer)]);
             let window = handle(7).unwrap();
             let frames = |cx: &mut TestAppContext, count: usize| {
