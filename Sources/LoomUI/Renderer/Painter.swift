@@ -64,7 +64,6 @@ public final class Painter {
     var asksFrame: (Double) -> Void = { RenderWindows.current.wake(after: $0) }
     var reusesRows = true
     var reusesChildren = true
-    public var watch: DrawingWatch?
     var toggleDrag: LoomToggleDrag.Session?
     let texts = FieldTexts()
     var menu: PageMenu?

@@ -123,7 +123,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if rustWheelMoves { RenderWindows.current.redraw(46) }
         }
         _ = dressByState()
-        visitPages { $0.images.beginFrame(); $0.painter.watch?.begin() }
+        visitPages { $0.images.beginFrame() }
         defer { visitPages { $0.images.endFrame(); $0.hostingView?.didDrawEmoji() } }
         guard place(page, size, scale: scale, time: time, on: canvas) else { return false }
         visitPages { if $0.holdsOldSecrets, !$0.runtime.hasPendingChanges { $0.holdsOldSecrets = false } }
