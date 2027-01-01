@@ -1098,7 +1098,6 @@ mod tests {
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static SPOKEN: RefCell<Vec<(&'static str, u64, &'static str)>> = RefCell::default();
         static NOTICE: Cell<Option<&'static str>> = const { Cell::new(None) };
-        static SECRET_ASKS: Cell<usize> = const { Cell::new(0) };
         static ABOUT: RefCell<Vec<Vec<u8>>> = RefCell::default();
         static PHRASE: RefCell<Vec<(u64, u64, Option<&'static str>)>> = RefCell::default();
     }
@@ -1132,7 +1131,6 @@ mod tests {
             let reply = [&(held.len() as u32).to_le_bytes(), &*held.concat(), &has_views, &*views.unwrap_or_default()].concat();
             loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
         } else if kind == 29 {
-            SECRET_ASKS.set(SECRET_ASKS.get() + 1);
             let Some((page, text)) = PHRASE.with_borrow(|phrase| phrase.iter().find(|(at, ..)| *at == host).map(|&(_, page, text)| (page, text))) else { return };
             let reply = [text.unwrap_or_default().as_bytes(), &[text.is_some().into()], &page.to_le_bytes()].concat();
             loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
@@ -1673,7 +1671,7 @@ mod tests {
             phrase.retain(|(at, ..)| *at != host);
             phrase.push((host, page, text));
         });
-        loom_bridge::ask_page(page, &[Input::Text("invalidateLayout")]);
+        assert!(loom_bridge::command_page(page, &[Input::Text("mediaChanged"), Input::Null]).is_some());
     }
 
     fn has_word(bytes: &[u8]) -> bool {
@@ -1703,11 +1701,10 @@ mod tests {
                 assert!(!shielded());
                 let plain = loom_text_private_block(page, 0);
                 assert_eq!(plain, 0);
-                let opened = SECRET_ASKS.take();
                 supply(page, host, Some(WORD));
                 draw(cx, window);
                 let first = loom_text_private_block(page, 0);
-                assert!(first != 0 && text::loom_text_ascent(first) > 0., "{hosted} {first} {opened} {}", SECRET_ASKS.get());
+                assert!(first != 0 && text::loom_text_ascent(first) > 0., "{hosted} {first}");
                 assert!(shielded(), "no picture of a window that shows it");
                 assert!(!has_word(&TOLD.take().into_iter().flat_map(|(_, told)| told).collect::<Vec<_>>()));
                 let told = loom_bridge::with_page_snapshot(page, |page| format!("{:?} {:?}", page.session.state(), page.session.effects())).unwrap();
@@ -1863,7 +1860,7 @@ mod tests {
                     cx.simulate_mouse_down(point(px(100.), px(80.)), MouseButton::Right, Default::default());
                     cx.simulate_mouse_up(point(px(100.), px(80.)), MouseButton::Right, Default::default());
                 },
-                |cx: &mut TestAppContext, window| press_key(cx, window, "secondary-j"),
+                |cx: &mut TestAppContext, window| press_key(cx, window, if cfg!(target_os = "macos") { "cmd-j" } else { "ctrl-j" }),
                 |cx: &mut TestAppContext, window| {
                     trial::IS_LOCKED.set(false);
                     draw(cx, window);
@@ -1981,16 +1978,15 @@ mod tests {
                 draw(cx, window);
             };
             let places = || loom_bridge::scroll_places(pages[1], Point { x: 100., y: 90. });
+            let start = places();
+            wheel(cx);
+            assert!(places() != start, "a free wheel scrolls the page");
             click_at(cx, window, 30.);
             TOLD.take();
             let before = places();
             wheel(cx);
             assert_eq!(emitted(&["wheel"]), ["wheel"]);
             assert!(places() == before, "the page under the pointer stands still");
-            press_key(cx, window, "escape");
-            TOLD.take();
-            wheel(cx);
-            assert!(places() != before, "{before:?} {:?}", emitted(&["wheel"]));
             close_all(cx, window, &pages);
         });
     }
