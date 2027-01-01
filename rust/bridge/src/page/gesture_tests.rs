@@ -312,3 +312,20 @@ fn a_handler_of_a_hosted_page_hears_the_gesture_and_the_glide_as_its_host_sends_
     assert_eq!(heard, ["wheel began  -20", "wheel changed  -20", "wheel ended  0", "wheel  began -5", "wheel  changed -5", "wheel  ended 0"]);
     assert_eq!(stage.offset("list"), 0.);
 }
+
+#[test]
+fn a_gesture_that_a_host_never_ended_rests_and_the_next_one_finds_its_handler() {
+    let mut stage = direct(r#"VStack(spacing: 0) {
+        ScrollView { VStack(spacing: 0) { Rect().frame(width: 200, height: 40); Rect().frame(width: 200, height: 900).onScroll { emit("row") } } }.frame(width: 200, height: 100).id("list")
+        Rect().frame(width: 200, height: 100).onScroll { emit("wheel", phase) }
+    }"#);
+    let turn = |stage: &Stage, y| {
+        let row = [Int(3), Double(100.), Double(y), Double(0.), Double(-20.), Int(0), Int(0), Bool(true), Int(0), Bool(false)];
+        stage.events([100., y], &[&[Int(24), Bool(true)], &row]).1
+    };
+    assert_eq!(turn(&stage, 20.), [""; 0]);
+    assert_eq!(turn(&stage, 60.), [""; 0]);
+    assert_eq!(stage.offset("list"), 40.);
+    stage.draw(1., &[]);
+    assert_eq!(turn(&stage, 150.), ["wheel began"]);
+}
