@@ -1133,6 +1133,10 @@ mod tests {
     }
 
     fn page_of(host: u64, document: &str) -> u64 {
+        page_with(host, document, &[])
+    }
+
+    fn page_with(host: u64, document: &str, rest: &[Vec<u8>]) -> u64 {
         let int = |value: i64| [vec![3], value.to_le_bytes().to_vec()].concat();
         let list = |items: &[Vec<u8>]| [vec![6], (items.len() as u32).to_le_bytes().to_vec(), items.concat()].concat();
         let options = loom_compiler::Options {
@@ -1141,7 +1145,7 @@ mod tests {
         };
         let bytes = loom_compiler::compile(document, &options).unwrap().document.encoded().unwrap();
         let surface = list(&[int(200), int(100), int(0), int(1), int(1), int(4096 | 512), vec![0], int(1)]);
-        let config = [b"LPI1".to_vec(), list(&[surface, list(&[]), list(&[]), vec![7, 0, 0, 0, 0], vec![0]])].concat();
+        let config = [b"LPI1".to_vec(), list(&[&[surface, list(&[]), list(&[]), vec![7, 0, 0, 0, 0], vec![0]], rest].concat())].concat();
         let page = loom_bridge::loom_page_open_hosted(bytes.as_ptr(), bytes.len(), 2, config.as_ptr(), config.len(), host, Some(answers)).answer;
         assert_eq!((page.state, page.reason), (0, 0));
         page.id
@@ -1273,6 +1277,7 @@ mod tests {
                 super::super::program::RENDERS.take();
                 stir(inner);
                 draw(cx, window);
+                draw(cx, window);
                 (ASKED.get(), super::super::program::RENDERS.take()[&outer])
             };
             let unchanged = frame(cx);
@@ -1280,8 +1285,8 @@ mod tests {
             VIEWS.set(vec![(7, views(1005))]);
             let spare = taps(outer);
             let changed = frame(cx);
-            assert_eq!((changed.0, taps(outer) != spare), (unchanged.0, true), "the views come with the same question");
-            assert_eq!(frame(cx), unchanged);
+            assert_eq!((changed, taps(outer) != spare), ((unchanged.0, unchanged.1 + 1), true), "changed views are drawn once more");
+            assert_eq!(frame(cx), unchanged, "the same views are not");
             VIEWS.set(vec![(7, views(1006))]);
             stir(outer);
             ASKED.set(0);
@@ -1490,7 +1495,8 @@ mod tests {
         const PHRASE_PAGE: &str = "state spare = 0\nVStack { Text(\"\").secretText(\"word\")\nText(\"Write it down\") }";
         for hosted in [false, true] {
             two(|cx, _, _| {
-                let (pages, at) = if hosted { (vec![page_of(7, OUTER), page_of(8, PHRASE_PAGE)], 1) } else { (vec![page_of(7, PHRASE_PAGE)], 0) };
+                let draws = [[&b"\x05\x0a\0\0\0"[..], b"drawsTexts"].concat()];
+                let (pages, at) = if hosted { (vec![page_of(7, OUTER), page_with(8, PHRASE_PAGE, &draws)], 1) } else { (vec![page_with(7, PHRASE_PAGE, &draws)], 0) };
                 let (page, host) = (pages[at], 7 + at as u64);
                 HELD.set(if hosted { vec![(7, "inner", page)] } else { Vec::new() });
                 open_pages(cx, &[(7, pages[0])]);
@@ -1554,6 +1560,8 @@ mod tests {
                 let before = taps(page);
                 press_key(cx, window, "enter");
                 let told = TOLD.take();
+                let kept = loom_bridge::with_page(page, |page| (page.secret_text("pin").map(|text| text.len()), page.types_secret()));
+                assert!(!told.is_empty() && kept == Some((Some(3), true)), "{kept:?} {told:?}");
                 let handed = told.iter().filter(|(_, told)| holds(told)).map(|(host, told)| (*host, told.ends_with(b"\x03\0\0\0pin\x03\0\0\0qz7"))).collect::<Vec<_>>();
                 assert_eq!(handed, [(if hosted { 8 } else { 7 }, true)], "once, by name, to its own host");
                 let sent = told.iter().position(|(_, told)| told.windows(4).any(|part| part == b"sent"));
