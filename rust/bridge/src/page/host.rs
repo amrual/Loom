@@ -1304,7 +1304,7 @@ pub(crate) mod tests {
         }
         ASKED.fetch_add(1, Ordering::Relaxed);
         if kind == PRIVATE_LABEL {
-            let text = SECRETS.with_borrow(|secrets| secrets.iter().find(|(name, _)| name.as_bytes() == question.as_slice()).map(|&(_, text)| text));
+            let text = SECRETS.with_borrow(|secrets| secrets.iter().find(|(name, _)| name.as_bytes() == &question[4..]).map(|&(_, text)| text));
             assert!(answer(request, Some(&[text.unwrap_or_default().as_bytes(), &[text.is_some().into()], &[0; 8]].concat())));
             return;
         }
