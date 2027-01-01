@@ -124,14 +124,17 @@ impl Page {
     }
 
     pub(super) fn is_stirred(&self) -> bool {
-        self.0.is_guest && (self.0.has_views.get() || !self.0.inner.borrow().is_empty()) && self.0.gathered.get() != Some(self.stirred())
+        let holds = || self.0.has_views.get() || !self.0.inner.borrow().is_empty();
+        self.0.is_guest && (loom_bridge::stirs(self.0.id) != self.0.stirs.get() || holds() && self.0.gathered.get() != Some(self.stirred()))
     }
 
     pub(super) fn gather(&self) {
-        if !self.0.is_guest || self.0.gathered.get() == Some(self.stirred()) {
+        let stirs = loom_bridge::stirs(self.0.id);
+        let was_stirred = self.0.stirs.replace(stirs) != stirs;
+        if !self.0.is_guest || !was_stirred && self.0.gathered.get() == Some(self.stirred()) {
             return;
         }
-        if self.0.has_views.get() || !self.0.inner.borrow().is_empty() || !loom_bridge::inner_slots(self.0.id).is_empty() {
+        if was_stirred || self.0.has_views.get() || !self.0.inner.borrow().is_empty() || !loom_bridge::inner_slots(self.0.id).is_empty() {
             let drawn = self.revision();
             if let Some(answer) = loom_bridge::ask_children(self.0.id, Vec::new()) {
                 self.take_children(Reader(&answer));

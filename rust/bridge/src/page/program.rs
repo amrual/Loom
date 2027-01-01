@@ -345,6 +345,10 @@ pub fn tell_page_host(id: u64) {
     }
 }
 
+pub fn stirs(id: u64) -> u64 {
+    with_live(id, |live| Some(live.stirs)).unwrap_or_default()
+}
+
 pub fn ask_children(id: u64, mut about: Vec<u8>) -> Option<Vec<u8>> {
     let asker = with_live(id, |live| live.seat.as_ref().and(live.metrics.hosted.as_ref()).map(|hosted| hosted.asker))?;
     asker.ask_with(host::CHILDREN, &mut about, |answer| Some(answer.to_vec()))
