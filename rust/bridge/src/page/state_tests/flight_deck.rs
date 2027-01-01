@@ -439,6 +439,26 @@ fn a_flight_ends_with_a_target_that_goes_or_is_protected_as_it_lands() {
 }
 
 #[test]
+fn a_target_that_is_protected_in_the_air_guards_its_page() {
+    let view = r#"if on { ZStack { Rect().frame(width: 20, height: 20).flightTarget("send", hold: 0.5).id("row") }.preventsCapture(locked) }"#;
+    let (page, deck) = landing_on(view, "state locked = false\non lock() { locked = true }");
+    let serial = deck.send_to(page, "send");
+    send(page, 0.1, "turn");
+    deck.catch(page, 0.1, PLAIN);
+    let row = named(page, "row");
+    assert_eq!(deck.conceal(page, 0.1), (1, vec![row], vec![]));
+    draw(page, 0.1);
+    let guards = || with_page_snapshot(page, |s| s.display.drawing().map(|scene| (scene.airborne > 0, scene.guarded))).unwrap();
+    assert_eq!(guards(), Some((true, false)));
+    send(page, 0.2, "lock");
+    deck.catch(page, 0.2, PLAIN);
+    deck.conceal(page, 0.2);
+    draw(page, 0.2);
+    assert_eq!((deck.summary().landed, guards()), (vec![serial], Some((true, true))));
+    assert!(crate::free(page));
+}
+
+#[test]
 fn a_target_without_a_hold_is_back_after_one_frame() {
     let (page, deck) = landing_on(r#"if on { Rect().frame(width: 20, height: 20).flightTarget("send", hold: 0).id("row") }"#, "");
     let serial = deck.send_to(page, "send");
