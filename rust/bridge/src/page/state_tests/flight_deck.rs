@@ -440,7 +440,7 @@ fn a_flight_ends_with_a_target_that_goes_or_is_protected_as_it_lands() {
 
 #[test]
 fn a_target_that_is_protected_in_the_air_guards_its_page() {
-    let view = r#"if on { ZStack { Rect().frame(width: 20, height: 20).flightTarget("send", hold: 0.5).id("row") }.preventsCapture(locked) }"#;
+    let view = r##"if on { ZStack { Rect().fill("#ff0000").frame(width: 20, height: 20).flightTarget("send", hold: 0.5).id("row") }.preventsCapture(locked) }"##;
     let (page, deck) = landing_on(view, "state locked = false\non lock() { locked = true }");
     let serial = deck.send_to(page, "send");
     send(page, 0.1, "turn");
