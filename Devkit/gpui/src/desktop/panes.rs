@@ -1538,12 +1538,12 @@ mod tests {
         });
     }
 
-    const RED: [u8; 3] = [255, 0, 0];
-    const GREEN: [u8; 3] = [0, 255, 0];
-    const BLUE: [u8; 3] = [0, 0, 255];
-    const YELLOW: [u8; 3] = [255, 255, 0];
-    const MAGENTA: [u8; 3] = [255, 0, 255];
-    const WHITE: [u8; 3] = [255, 255, 255];
+    const RED_DOT: [u8; 3] = [255, 0, 0];
+    const GREEN_DOT: [u8; 3] = [0, 255, 0];
+    const BLUE_DOT: [u8; 3] = [0, 0, 255];
+    const YELLOW_DOT: [u8; 3] = [255, 255, 0];
+    const MAGENTA_DOT: [u8; 3] = [255, 0, 255];
+    const WHITE_DOT: [u8; 3] = [255, 255, 255];
     const LAYERED: &str = r##"ZStack(alignment: .topLeading) {
         Rect().fill("#ff0000").frame(width: 100, height: 100).belowNatives()
         Rect().fill("#00ff00").frame(width: 80, height: 40)
@@ -1567,10 +1567,10 @@ mod tests {
             let entries = planes(&[lifted("page.lifted", page), raised("page.raised", page)]);
             (outer, vec![("page", page), ("view", view)], entries, vec![page, view])
         }, |pixel| {
-            assert_eq!(pixel(40, 30), GREEN, "lifted over the view");
-            assert_eq!(pixel(50, 50), YELLOW, "the view over the page");
-            assert_eq!(pixel(10, 10), BLUE, "the raised part over the lifted one");
-            assert_eq!(pixel(80, 80), RED, "the page");
+            assert_eq!(pixel(40, 30), GREEN_DOT, "lifted over the view");
+            assert_eq!(pixel(50, 50), YELLOW_DOT, "the view over the page");
+            assert_eq!(pixel(10, 10), BLUE_DOT, "the raised part over the lifted one");
+            assert_eq!(pixel(80, 80), RED_DOT, "the page");
         });
     }
 
@@ -1581,7 +1581,7 @@ mod tests {
                 Media("page.raised").frame(width: 100, height: 100)"#;
             let [outer, page] = [page_of(7, &stack(slots)), page_of(8, VIEW)];
             (outer, vec![("page", page)], planes(&[raised("page.raised", page)]), vec![page])
-        }, |pixel| assert_eq!(pixel(30, 30), YELLOW));
+        }, |pixel| assert_eq!(pixel(30, 30), YELLOW_DOT));
     }
 
     const SCROLLS: &str = r##"ZStack(alignment: .topLeading) {
@@ -1605,8 +1605,8 @@ mod tests {
             let entries = planes(&[scrolled("page.two", page, two), scrolled("page.one", page, one)]);
             (outer, vec![("page", page), ("view", view)], entries, vec![page, view])
         }, |pixel| {
-            assert_eq!(pixel(10, 10), GREEN, "the first scroll view is drawn in the slot over the view");
-            assert_eq!(pixel(60, 10), YELLOW, "the second stays under the view");
+            assert_eq!(pixel(10, 10), GREEN_DOT, "the first scroll view is drawn in the slot over the view");
+            assert_eq!(pixel(60, 10), YELLOW_DOT, "the second stays under the view");
         });
     }
 
@@ -1628,11 +1628,21 @@ mod tests {
             let entries = planes(&[presented("view.foreground", source, card, [20., 10.], true), presented("view.presented", source, card, [20., 10.], false)]);
             (outer, vec![("view", view)], entries, vec![source, view])
         }, |pixel| {
-            assert_eq!(pixel(25, 15), GREEN, "the foreground part in front");
-            assert_eq!(pixel(25, 25), YELLOW, "the rest behind the view");
-            assert_eq!(pixel(55, 45), MAGENTA, "behind, past the view, at its origin");
-            assert_eq!(pixel(65, 45), WHITE, "nothing past its size");
+            assert_eq!(pixel(25, 15), GREEN_DOT, "the foreground part in front");
+            assert_eq!(pixel(25, 25), YELLOW_DOT, "the rest behind the view");
+            assert_eq!(pixel(55, 45), MAGENTA_DOT, "behind, past the view, at its origin");
+            assert_eq!(pixel(65, 45), WHITE_DOT, "nothing past its size");
         });
+    }
+
+    #[test]
+    fn a_presented_element_that_prevents_capture_is_not_in_the_picture_of_an_unshielded_window() {
+        pictured(|| {
+            let slots = r#"Media("card.presented").frame(width: 100, height: 100)"#;
+            let [outer, source] = [page_of(7, &stack(slots)), page_of(8, &CARD.replace(".id(\"card\")", ".preventsCapture().id(\"card\")"))];
+            let entries = planes(&[presented("card.presented", source, named(source, "card"), [0., 0.], false)]);
+            (outer, Vec::new(), entries, vec![source])
+        }, |pixel| assert_ne!(pixel(25, 25), MAGENTA_DOT));
     }
 
     #[test]
@@ -1648,8 +1658,8 @@ mod tests {
             let dust = entry("words", 5, &[&numbers(&[100., 40.]), &red, &numbers(&[1.]), &[1], &1_u32.to_le_bytes(), &word]);
             (outer, Vec::new(), planes(&[blink, dust]), Vec::new())
         }, |pixel| {
-            assert_eq!(pixel(10, 20), RED, "the blink");
-            let specks = (40..140).flat_map(|x| (0..40).map(move |y| (x, y))).filter(|&(x, y)| pixel(x, y) != WHITE).count();
+            assert_eq!(pixel(10, 20), RED_DOT, "the blink");
+            let specks = (40..140).flat_map(|x| (0..40).map(move |y| (x, y))).filter(|&(x, y)| pixel(x, y) != WHITE_DOT).count();
             assert!(specks > 20, "{specks}");
         });
     }

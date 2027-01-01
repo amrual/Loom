@@ -58,6 +58,19 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertFalse(tells(entry("card.blink", 4)))
     }
 
+    func testAPresentedElementThatPreventsCaptureGuardsItsWindow() throws {
+        let size = CGSize(width: 60, height: 40)
+        func guards(_ source: String) throws -> Bool {
+            let (_, view, stage) = try makeStage(source, size: size, title: "Guard")
+            stage.arrange(in: size, scale: 1, time: 1)
+            let screen = stage.screen, shown = try XCTUnwrap(view.surface as? Screen), card = try XCTUnwrap(view.element(id: "card"))
+            screen.raised = ["card.presented": RaisedLayer(screen: shown, presented: .init(element: card, origin: .zero, isForeground: false, takes: { _ in false }))]
+            return screen.showsGuarded
+        }
+        XCTAssertFalse(try guards(#"Rect().frame(width: 20, height: 20).id("card")"#))
+        XCTAssertTrue(try guards(#"Rect().frame(width: 20, height: 20).preventsCapture().id("card")"#))
+    }
+
     func testPictureCacheReleasesDetachedSource() throws {
         let (_, view, stage) = try makeStage("Rect()", size: CGSize(width: 60, height: 40), title: "Picture")
         weak var marker: Pictures?
