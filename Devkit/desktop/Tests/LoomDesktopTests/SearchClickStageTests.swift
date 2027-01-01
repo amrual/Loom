@@ -1,6 +1,7 @@
 @testable import LoomDesktop
 @_spi(LoomDesktop) @testable import LoomRenderer
 import LoomCompiler
+import LoomCore
 @testable import LoomUI
 import XCTest
 
