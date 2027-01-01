@@ -8,6 +8,7 @@ package final class LoomPageViewState {
     var owesAppearance = false, shaderGeneration = 0
     let themeListeners = LoomThemeListeners()
     var playing: Set<ObjectIdentifier> = []
+    var makeHostField: LoomNativeControlFactory?
     var awaited: (id: String, flash: Bool)?
     var scrollInsets: (top: CGFloat, bottom: CGFloat)?
     var onPageScroll: ((any LoomScrollMetrics) -> Void)?, shownScroll: CGPoint?
@@ -24,6 +25,8 @@ package protocol LoomPageViewing: LoomPageHolder, LoomRuntimeDelegate {
     func flashReveal(_ frame: CGRect)
     func themeChanged()
     func undress(_ view: LoomPlatformView)
+    func focus(_ field: (any LoomNativeTextInput)?) -> Bool
+    func announceFocus()
     var scrollElasticity: LoomScrollElasticity { get }
 }
 
@@ -229,5 +232,23 @@ package extension LoomPageViewing {
                                      window: event.locationInWindow, flags: UInt(event.eventModifiers.rawValue), time: Date().timeIntervalSince1970)
         if answer?.changed == true { needsLayout = true }
         return answer.map { $0.flags & 4 != 0 } == true
+    }
+
+    func hostField(_ identity: UInt64) -> LoomNativeTextInput? { slots.mounts[identity]?.element.renderObject as? LoomNativeTextInput }
+    func hostField(id: String) -> (element: Element, input: LoomNativeTextInput)? {
+        guard state.makeHostField != nil, !id.isEmpty else { return nil }
+        updateNow()
+        guard var reply = session.handle?.observe([.string("firstEditor"), .string(id)]), let key = reply.integer(8),
+              let element = slots.mounts[key]?.element, let input = element.renderObject as? LoomNativeTextInput else { return nil }
+        return (element, input)
+    }
+    @discardableResult func traverse(forward: Bool) -> Bool {
+        let moved = send([.int(5), .bool(forward)])
+        if state.makeHostField != nil {
+            updateNow()
+            if let field = editing?.field, let input = hostField(field) { _ = focus(input) }
+        }
+        if moved { announceFocus() }
+        return moved
     }
 }

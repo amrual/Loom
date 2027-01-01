@@ -87,7 +87,7 @@ extension LoomMacPageView {
         refreshSpoken()
         return spokenParts.values.first { $0.spokenLink == nil && $0.rustItem?.focused == true } ?? super.accessibilityFocusedUIElement
     }
-    func announceFocus() {
+    package func announceFocus() {
         guard !spokenParts.isEmpty, let focused = accessibilityFocusedUIElement as? LoomAccessibilityElement else { return }
         NSAccessibility.post(element: focused, notification: .focusedUIElementChanged)
     }

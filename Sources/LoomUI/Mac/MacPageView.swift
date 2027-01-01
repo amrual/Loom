@@ -84,7 +84,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         LoomLayerTransaction.still { planes.forEach(destination.addSublayer) }
     }
     private var planes: [CALayer] { [display.lowerRoot, content, display.upperRoot, display.liftRoot].compactMap { $0 } }
-    private var makeHostField: LoomNativeControlFactory?
     private var focusWatch: NSKeyValueObservation?
     private let releasedNatives = NSHashTable<Element>.weakObjects()
     private var tracking: [NSTrackingArea] = [], hovers = false
@@ -317,7 +316,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         renderer.glassFactory = context.makeGlass
         renderer.glassGroupFactory = context.makeGlassGroup
         display.providesTextFields = context.makeNativeControl != nil && context.nativeControls.contains(.textField)
-        makeHostField = display.providesTextFields && document.uses(.rich) ? context.makeNativeControl : nil
+        state.makeHostField = display.providesTextFields && document.uses(.rich) ? context.makeNativeControl : nil
         (textMenu, copyText, copyAttributedText) = (context.textMenu, context.copyText, context.copyAttributedText)
         pins = document.hasRowPins ? LoomRowPins(view: self) : nil
         display.raisesInScrolls = document.meta["aboveNativesInScrolls"]?.isTruthy == true
@@ -473,7 +472,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         windowAttachment &+= 1; onWindowChange?(.attachment(window))
     }
     private func watchFocus() {
-        focusWatch = makeHostField == nil ? nil : window?.observe(\.firstResponder) { [weak self] _, _ in
+        focusWatch = state.makeHostField == nil ? nil : window?.observe(\.firstResponder) { [weak self] _, _ in
             if Thread.isMainThread { self?.publishFocusedField() } else { DispatchQueue.main.async { self?.publishFocusedField() } }
         }
     }
@@ -563,13 +562,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
             if let layer = (slots.mounts[key]?.element.renderObject as? LoomNativeControl)?.view.layer { layer.shakeSideways() }
         }
     }
-    private func hostField(id: String) -> (element: Element, input: LoomNativeTextInput)? {
-        guard makeHostField != nil, !id.isEmpty else { return nil }
-        updateNow()
-        guard var reply = session.handle?.observe([.string("firstEditor"), .string(id)]), let key = reply.integer(8),
-              let element = slots.mounts[key]?.element, let input = element.renderObject as? LoomNativeTextInput else { return nil }
-        return (element, input)
-    }
     package func pulseFocus(id: String, since: TimeInterval) {
         updateNow()
         for layer in attachmentLayers(id: id) { LoomRevealMotion.pulse(layer, since: since) }
@@ -638,7 +630,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
     }
     package var surface: [LoomApp.Value] {
         surface(flags: LoomRustPage.hostFlags(session.document, reducedMotion, frozen: renderer.dustFrozen) | (liftsContentOverMedia && media != nil ? 2097152 : 0),
-                isRightToLeft: isRightToLeftLayout, insets: state.scrollInsets, resources: state.shaderGeneration, hostsFields: makeHostField != nil, showsFields: display.providesTextFields, fieldInset: textFieldInset)
+                isRightToLeft: isRightToLeftLayout, insets: state.scrollInsets, resources: state.shaderGeneration, hostsFields: state.makeHostField != nil, showsFields: display.providesTextFields, fieldInset: textFieldInset)
     }
 
     package func present(appearance changed: Bool = false) {
@@ -680,7 +672,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
             guard session.render(surface, [], pins: pins?.prepare()), session.handle === handle else { session.onPagePresentation?(false); return }
         }
         let flying = routeFlights(on: handle.id)
-        let changedSlots = session.document.has(.media) || makeHostField != nil ? updateSlots() : false
+        let changedSlots = session.document.has(.media) || state.makeHostField != nil ? updateSlots() : false
         let shown = changedSlots != nil && display.present(page: handle.id, scale: text.scale) != .fallback
         if shown, !renderer.liveGlassGroups.isEmpty { renderer.placeGlassGroups() }
         if !shown {
@@ -912,7 +904,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
 
     private func mountSlots(again: Bool = false) -> Bool {
         var playing: [ObjectIdentifier: LoomSlotPlay] = [:]
-        guard let hosted = hostSlots(factory: { $0.kind == .textField ? makeHostField : media }, child: { makeChildDocumentControl($0) }, isReleased: releasedNatives.contains, { control, mount, frame, last in
+        guard let hosted = hostSlots(factory: { $0.kind == .textField ? state.makeHostField : media }, child: { makeChildDocumentControl($0) }, isReleased: releasedNatives.contains, { control, mount, frame, last in
             let child = control.view, element = mount.element, isField = element.kind == .textField
             if child.layer == nil { child.wantsLayer = true }
             guard let layer = child.layer else { return nil }
@@ -974,9 +966,8 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
     package var tracksPointerDuringDrag = false { didSet { if tracksPointerDuringDrag != oldValue { updateTrackingAreas() } } }
     package var pointerTrackingRects: [CGRect]? { didSet { if pointerTrackingRects != oldValue { updateTrackingAreas() } } }
 
-    func hostField(_ identity: UInt64) -> LoomNativeTextInput? { slots.mounts[identity]?.element.renderObject as? LoomNativeTextInput }
     private var focusedField: Element? {
-        guard makeHostField != nil, let view = window?.firstResponder as? NSView else { return nil }
+        guard state.makeHostField != nil, let view = window?.firstResponder as? NSView else { return nil }
         return slots.mounts.values.first { mount in
             (mount.element.renderObject as? LoomNativeTextInput).map { view === $0.responder || view.isDescendant(of: $0.view) } == true
         }?.element
@@ -1013,6 +1004,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
     }
     package func beep() { LoomModalMorph.beep() }
     package func themeChanged() { renderer.theme = text.theme }
+    package func focus(_ field: (any LoomNativeTextInput)?) -> Bool { window?.makeFirstResponder(field.map { $0.responder } ?? self as NSResponder?) != false }
     package func flashReveal(_ frame: CGRect) { _ = LoomRevealMotion.flash(frame: frame, color: LoomRevealRuntimePlan.lightColor(text.theme), delay: 0, in: content) }
     package func putText(_ text: String) { LoomHostPasteboard.copy(text) }
     package func showCursor(_ name: String, at point: CGPoint) {
@@ -1323,7 +1315,7 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextCon
     }
     package var hasTextInput: Bool { firstEditor != nil }
     package func firstTextInputResponder() -> LoomPlatformResponder? {
-        if makeHostField != nil { updateNow() }
+        if state.makeHostField != nil { updateNow() }
         if focusedField != nil { return window?.firstResponder }
         guard let id = firstEditor else { return nil }
         if let input = hostField(id) { return input.responder }
@@ -1384,15 +1376,6 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextCon
         Self.switchSecureEntry(wanted)
     }
 
-    @discardableResult package func traverse(forward: Bool) -> Bool {
-        let moved = send([.int(5), .bool(forward)])
-        if makeHostField != nil {
-            updateNow()
-            if let field = editing?.field, let input = hostField(field) { window?.makeFirstResponder(input.responder) }
-        }
-        if moved { announceFocus() }
-        return moved
-    }
 
     private func sceneKey(_ event: NSEvent) -> Bool {
         guard session.document.uses(.physics, .scene3d), let handle = session.handle else { return false }
