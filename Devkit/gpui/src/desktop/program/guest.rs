@@ -77,13 +77,13 @@ impl Page {
         }
         if !self.0.inner.borrow().is_empty() || !loom_bridge::inner_slots(self.0.id).is_empty() {
             let answer = loom_bridge::ask_children(self.0.id).unwrap_or_default();
-            self.hold(Reader(&answer));
+            self.seat_children(Reader(&answer));
             self.render();
         }
         self.0.gathered.set(Some(self.stirred()));
     }
 
-    fn hold(&self, mut children: Reader<'_>) {
+    fn seat_children(&self, mut children: Reader<'_>) {
         let mut left = self.0.inner.take();
         let mut held = Vec::new();
         while let (Some(slot), Some(id), Some(passes_through)) = (children.text(), children.whole(), children.flag()) {
