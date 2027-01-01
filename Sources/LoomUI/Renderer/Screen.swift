@@ -774,6 +774,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         made.engine.holdsHiddenPages = made.runtime.hasPagers && !made.runtime.hasGeometryBindings
         if let publishedSize { _ = made.runtime.handle?.observe([.string("keepViewSize"), .double(publishedSize.width), .double(publishedSize.height)]) }
         made.runtime.actionTimerClock = { [weak self] in self?.timer($0, $1, $2) }
+        made.runtime.submitsSecret = { [weak self] in self?.submitSecret($0, $1) }
+        made.runtime.answersWindow = { [weak self] in self?.answerWindow($0) }
         probe?.prepare(made.runtime)
         made.runtime.delegate = self
         made.flushed = { [weak self, weak made] _, _ in
@@ -2119,6 +2121,20 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let action = e.style.onChange else { return }
         let change: Value = e.style.secretField.isEmpty ? .record(["code": .string(text), "kind": .string(kind)]) : LoomSecretEdit.report(text, kind: .string(kind))
         runtime.perform(action: action, on: e, arguments: [change])
+    }
+
+    private func answerWindow(_ question: [UInt8]) -> [UInt8]? {
+        if question == [3] { return Array((inputCaptureHint ?? PointerLock.hint ?? "").utf8) }
+        guard question.isEmpty else { return nil }
+        var pages: [(slot: String, page: UInt64, passes: Bool)] = []
+        for item in runtime.projectedMedia {
+            let slot = Painter.source(item)
+            guard !pages.contains(where: { $0.slot == slot }), let child = inLayers[slot] ?? embedded?(slot) else { continue }
+            _ = child.updateHostedPage(item.frame.size, scale: scale, time: clock.now)
+            if let page = child.hostedPage?.handle { pages.append((slot, page, child.passesThroughNonInteractive)) }
+        }
+        func bytes(_ number: some FixedWidthInteger) -> [UInt8] { stride(from: 0, to: number.bitWidth, by: 8).map { UInt8(truncatingIfNeeded: number >> $0) } }
+        return bytes(UInt32(pages.count)) + pages.flatMap { bytes(UInt32($0.slot.utf8.count)) + Array($0.slot.utf8) + bytes($0.page) + [$0.passes ? 1 : 0] } + [embedded == nil ? 0 : 1]
     }
 
     func submitSecret(_ name: String, _ text: String) {
