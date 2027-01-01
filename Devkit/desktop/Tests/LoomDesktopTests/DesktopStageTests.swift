@@ -45,11 +45,13 @@ final class DesktopStageTests: LayerWindowTestCase {
         ask(1)
         stage.stirIfMoved()
         XCTAssertEqual(stirs, 0)
+        film.updatePicture = { _ in true }
         for index in 1 ... 60 {
             film.contents = frame(index)
             stage.stirIfMoved()
         }
         XCTAssertEqual(stirs, 0, "a film in a view of the host is drawn in place")
+        film.updatePicture = nil
         film.contentsTint = .white
         stage.stirIfMoved()
         ask(2)
