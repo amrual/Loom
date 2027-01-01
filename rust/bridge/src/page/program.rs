@@ -358,9 +358,9 @@ pub fn tell_page_host(id: u64) {
     }
 }
 
-pub fn ask_children(id: u64) -> Option<Vec<u8>> {
+pub fn ask_children(id: u64, mut about: Vec<u8>) -> Option<Vec<u8>> {
     let asker = with_live(id, |live| live.seat.as_ref().and(live.metrics.hosted.as_ref()).map(|hosted| hosted.asker))?;
-    asker.ask_with(host::CHILDREN, &mut Vec::new(), |answer| Some(answer.to_vec()))
+    asker.ask_with(host::CHILDREN, &mut about, |answer| Some(answer.to_vec()))
 }
 
 fn lead<T>(id: u64, work: impl FnOnce() -> T) -> T {

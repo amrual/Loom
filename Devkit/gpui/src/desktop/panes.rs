@@ -1102,6 +1102,8 @@ mod tests {
         static HELD: RefCell<Vec<(u64, &'static str, u64)>> = RefCell::default();
         static ASKED: Cell<usize> = const { Cell::new(0) };
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
+        static SPOKEN: RefCell<Vec<(&'static str, u64, &'static str)>> = RefCell::default();
+        static ABOUT: RefCell<Vec<Vec<u8>>> = RefCell::default();
         static PHRASE: RefCell<Vec<(u64, u64, Option<&'static str>)>> = RefCell::default();
     }
 
@@ -1110,6 +1112,17 @@ mod tests {
             let mut bytes = vec![0; length];
             assert!(loom_bridge::loom_bridge_read(request, bytes.as_mut_ptr(), length));
             TOLD.with_borrow_mut(|told| told.push((host, bytes)));
+        } else if kind == 33 && length > 0 {
+            let mut about = vec![0; length];
+            assert!(loom_bridge::loom_bridge_read(request, about.as_mut_ptr(), length));
+            for (slot, id, label) in SPOKEN.with_borrow(Clone::clone) {
+                if about[0] == 1 && about[34..] == *slot.as_bytes() {
+                    let [x, y, w, h] = [2, 10, 18, 26].map(|at| f64::from_le_bytes(about[at..at + 8].try_into().unwrap()) as f32);
+                    let node = access::LoomAccessNode { x, y, w, h, role: 1, flags: loom_bridge::Allowed::PRESS.0, value: 0., low: 0., high: 0., jump: 0. };
+                    access::loom_access_node(id, 0, node, std::ffi::CString::new(label).unwrap().as_c_str().into(), c"".into(), c"".into());
+                }
+            }
+            ABOUT.with_borrow_mut(|told| told.push(about));
         } else if kind == 33 {
             ASKED.set(ASKED.get() + 1);
             let held = HELD.with_borrow(|held| held.iter().filter(|(at, ..)| *at == host).map(|&(_, slot, page)| {
@@ -1315,6 +1328,60 @@ mod tests {
             assert!(ASKED.get() > 0);
             VIEWS.take();
             assert!(loom_bridge::loom_bridge_free(outer));
+        });
+    }
+
+    #[test]
+    fn a_screen_reader_hears_the_views_of_the_host_in_their_place_and_acts_only_on_what_it_heard() {
+        const PAGE: &str = r#"state spare = 0
+            VStack(spacing: 0) {
+                Text("Above")
+                Media("view").frame(width: 200, height: 10)
+                Text("Between")
+                Media("waits").frame(width: 200, height: 10).busy(true)
+                VStack { Media("guarded").frame(width: 200, height: 10) }.preventsCapture()
+                if spare > 900 { Media("late").frame(width: 200, height: 10) }
+                Media("plain").frame(width: 10, height: 10)
+                Text("Below")
+            }"#;
+        two(|cx, _, _| {
+            let page = page_of(7, PAGE);
+            VIEWS.set(vec![(7, vec![])]);
+            SPOKEN.set(vec![("view", 1 << 40, "First"), ("view", 1 << 41, "Second"), ("waits", 1 << 42, "Waits"), ("guarded", 1 << 43, "Guarded"), ("late", 1 << 44, "Late")]);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            let hear = |cx: &mut TestAppContext| {
+                draw(cx, window);
+                cx.update_window(window, |_, window, _| {
+                    enter(window);
+                    ABOUT.take();
+                    let told = program::tests::spoken_in_window();
+                    told.into_iter().map(|(_, _, label)| label).filter(|label| !label.is_empty()).collect::<Vec<_>>()
+                }).unwrap()
+            };
+            let act = |cx: &mut TestAppContext, id, action, text| {
+                cx.update_window(window, |_, window, _| {
+                    enter(window);
+                    ABOUT.take();
+                    program::tests::act_in_window(id, 0, action, text);
+                    ABOUT.take()
+                }).unwrap()
+            };
+            assert_eq!(hear(cx), ["Above", "First", "Second", "Between", "Waits", "Below"], "in the order of the page, nothing protected");
+            let told = act(cx, 1 << 41, 0, "word");
+            assert_eq!(told, [[&[2][..], &(1_u64 << 41).to_le_bytes(), &[0; 8], &f64::NAN.to_le_bytes(), b"word"].concat()]);
+            assert!(act(cx, 1 << 42, 0, "").is_empty(), "a view that waits takes nothing");
+            assert!(act(cx, 1 << 43, 0, "").is_empty() && act(cx, 1 << 44, 0, "").is_empty(), "nor does one that was not heard");
+            SPOKEN.set(vec![("view", 1 << 40, "First")]);
+            assert_eq!(act(cx, 1 << 41, 0, "").len(), 1, "until the next reading");
+            assert_eq!(hear(cx), ["Above", "First", "Between", "Below"]);
+            assert!(act(cx, 1 << 41, 0, "").is_empty(), "the view is gone");
+            VIEWS.take();
+            stir(page);
+            assert_eq!(hear(cx), ["Above", "Between", "Below"], "a host without views is not asked");
+            assert!(ABOUT.take().is_empty() && act(cx, 1 << 40, 0, "").is_empty());
+            SPOKEN.take();
+            assert!(loom_bridge::loom_bridge_free(page));
         });
     }
 

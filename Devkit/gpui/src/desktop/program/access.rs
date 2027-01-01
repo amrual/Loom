@@ -37,6 +37,7 @@ pub(super) struct Described {
     reads_sensitive: bool,
     offers: Vec<Offer>,
     inner: Vec<(u64, u64)>,
+    views: Vec<(u64, u32)>,
 }
 
 thread_local! {
@@ -130,7 +131,7 @@ impl Page {
             place_spoken(&mut items, stand, loading.as_deref());
         }
         let selected = self.read(|page| spoken_word(page.session, "Selected")).as_deref().and_then(field::sanitized_c_box);
-        let mut offers = Vec::new();
+        let (mut offers, mut views) = (Vec::new(), Vec::new());
         for item in items {
             let told = &item.told;
             if let Some((page, stand)) = told.media.as_deref().and_then(|name| self.stood_in(name, told_pages)) {
@@ -138,6 +139,11 @@ impl Page {
                 let tag = tag & !(NUMBERS << NUMBER) | page.0.number << NUMBER;
                 page.describe_held(tag, [0.; 2], Some((stand, waits || !told.is_enabled)), told_pages);
                 continue;
+            }
+            if let Some(slot) = told.media.as_deref().filter(|slot| self.held_in(slot).is_none()) {
+                let Frame { x, y, width, height } = told.frame;
+                let told_views = self.describe_view(slot, [x + left, y + top, width, height], waits || !told.is_enabled);
+                views.extend(told_views);
             }
             if item.identity >> NUMBER != 0 {
                 continue;
@@ -160,7 +166,7 @@ impl Page {
                 offers.push(Offer { identity, part: told.part, allowed: told.allowed, has_range: told.range.is_some(), actions: told.actions });
             }
         }
-        self.0.described.replace(Described { revision, reads_sensitive, offers, inner: Vec::new() });
+        self.0.described.replace(Described { revision, reads_sensitive, offers, inner: Vec::new(), views });
     }
 
     fn stood_in(&self, slot: &str, told: &[(u64, u64)]) -> Option<(Self, Stand)> {
@@ -215,6 +221,13 @@ impl Page {
     pub(super) fn perform(&self, id: u64, part: u32, action: u32, value: f64, text: &str) {
         if id == MENU && action == PRESS {
             return self.choose_row(part as usize);
+        }
+        if let Some(page) = self.tree().into_iter().find(|page| page.0.described.borrow().views.contains(&(id, part))) {
+            if !self.has_popup() && !self.shows_menu() && (self.0.view.get().is_key || !matches!(action, FOCUS | SELECT)) {
+                page.act_on_view(id, part, action, value, text);
+                self.changed();
+            }
+            return;
         }
         let level = if id & (MENU | VOICE) == 0 { id >> LEVEL & LEVELS } else { 0 };
         if self.has_popup() || level > 0 {

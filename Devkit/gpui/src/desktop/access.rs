@@ -864,6 +864,14 @@ pub fn loom_access_screen_reader() -> bool {
     TREE.with_borrow(|tree| tree.screen_reader)
 }
 
+pub(super) fn told() -> usize {
+    TREE.with_borrow(|tree| tree.current.nodes.len())
+}
+
+pub(super) fn told_after(first: usize) -> Vec<(u64, u32)> {
+    TREE.with_borrow(|tree| tree.current.nodes.iter().skip(first).map(|entry| entry.key).collect())
+}
+
 #[ffi_export]
 pub fn loom_access_node(
     id: u64,

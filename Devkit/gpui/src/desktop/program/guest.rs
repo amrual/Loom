@@ -1,9 +1,12 @@
-use super::{super::{door::lead_to_page, text::private, window}, Call, Embedded, Input, Own, input::Reader, Page, Program, RUNNING, View, hooks, panels, system::System};
+use super::{super::{access, door::lead_to_page, text::private, window}, Call, Embedded, Input, Own, input::Reader, Page, Program, RUNNING, View, hooks, panels, system::System};
 use std::{cell::RefCell, collections::HashMap};
 
 thread_local! {
     static INVITED: RefCell<HashMap<u32, Page>> = RefCell::default();
 }
+
+const DESCRIBE: u8 = 1;
+const ACT: u8 = 2;
 
 struct Guest;
 
@@ -78,7 +81,7 @@ impl Page {
         }
         if self.0.has_views.get() || !self.0.inner.borrow().is_empty() || !loom_bridge::inner_slots(self.0.id).is_empty() {
             let drawn = self.revision();
-            if let Some(answer) = loom_bridge::ask_children(self.0.id) {
+            if let Some(answer) = loom_bridge::ask_children(self.0.id, Vec::new()) {
                 self.take_children(Reader(&answer));
             }
             if self.revision() != drawn {
@@ -86,6 +89,20 @@ impl Page {
             }
         }
         self.0.gathered.set(Some(self.stirred()));
+    }
+
+    pub(super) fn describe_view(&self, slot: &str, [x, y, width, height]: [f64; 4], waits: bool) -> Vec<(u64, u32)> {
+        if !self.0.is_guest || !self.0.has_views.get() {
+            return Vec::new();
+        }
+        let first = access::told();
+        let area = [x, y, width, height].map(f64::to_le_bytes).concat();
+        loom_bridge::ask_children(self.0.id, [&[DESCRIBE, waits.into()], &*area, slot.as_bytes()].concat());
+        if waits { Vec::new() } else { access::told_after(first) }
+    }
+
+    pub(super) fn act_on_view(&self, id: u64, part: u32, action: u32, value: f64, text: &str) {
+        loom_bridge::ask_children(self.0.id, [&[ACT][..], &id.to_le_bytes(), &part.to_le_bytes(), &action.to_le_bytes(), &value.to_le_bytes(), text.as_bytes()].concat());
     }
 
     fn revision(&self) -> Option<u64> {

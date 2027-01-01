@@ -8,7 +8,7 @@ mod system;
 #[cfg(feature = "capture")]
 mod steps;
 #[cfg(all(test, feature = "capture"))]
-mod tests;
+pub(super) mod tests;
 
 use super::{text::private, field, media::named_pictures::set_own, pinch, stage, window};
 use loom_bridge::{CallKind, Held, Holder, Opening, PageCall, Point, Slot, View, commands::{self, typing}, Sign, Theme};

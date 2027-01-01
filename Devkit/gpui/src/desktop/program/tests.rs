@@ -1311,6 +1311,14 @@ fn read_aloud(page: &Page) -> Vec<Row> {
     rows.into_iter().map(|(id, part, frame, flags, texts)| Row { id, part, frame, flags, texts }).collect()
 }
 
+pub(in crate::desktop) fn spoken_in_window() -> Vec<(u64, u32, String)> {
+    read_aloud(&running().unwrap()).into_iter().map(|Row { id, part, texts: [label, ..], .. }| (id, part, label)).collect()
+}
+
+pub(in crate::desktop) fn act_in_window(id: u64, part: u32, action: u32, text: &str) {
+    running().unwrap().perform(id, part, action, f64::NAN, text);
+}
+
 fn labels(rows: &[Row]) -> Vec<&str> {
     rows.iter().map(|row| &*row.texts[0]).filter(|label| !label.is_empty()).collect()
 }
