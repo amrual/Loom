@@ -1611,7 +1611,7 @@ mod tests {
         }, |pixel| {
             assert_eq!(pixel(40, 30), GREEN_DOT, "lifted over the view");
             assert_eq!(pixel(50, 50), YELLOW_DOT, "the view over the page");
-            assert_eq!(pixel(10, 10), BLUE_DOT, "the raised part over the lifted one");
+            assert_eq!(pixel(10, 10), BLUE_DOT, "the raised part is not under the view");
             assert_eq!(pixel(80, 80), RED_DOT, "the page");
         });
     }
@@ -1687,12 +1687,30 @@ mod tests {
 
     #[test]
     fn a_presented_element_that_prevents_capture_is_not_in_the_picture_of_an_unshielded_window() {
+        for (card, is_protected) in [(".id(\"card\")", false), (".preventsCapture().id(\"card\")", true)] {
+            pictured(move || {
+                let slots = r#"Media("card.presented").frame(width: 100, height: 100)"#;
+                let [outer, source] = [page_of(7, &stack(slots)), page_of(8, &CARD.replace(".id(\"card\")", card))];
+                let entries = planes(&[presented("card.presented", source, named(source, "card"), [0., 0.], false)]);
+                (outer, Vec::new(), entries, vec![source])
+            }, move |pixel| assert_eq!(pixel(25, 25) == MAGENTA_DOT, !is_protected, "{is_protected}"));
+        }
+    }
+
+    #[test]
+    fn the_part_over_natives_has_a_slot_of_its_own_above_the_view() {
         pictured(|| {
-            let slots = r#"Media("card.presented").frame(width: 100, height: 100)"#;
-            let [outer, source] = [page_of(7, &stack(slots)), page_of(8, &CARD.replace(".id(\"card\")", ".preventsCapture().id(\"card\")"))];
-            let entries = planes(&[presented("card.presented", source, named(source, "card"), [0., 0.], false)]);
-            (outer, Vec::new(), entries, vec![source])
-        }, |pixel| assert_ne!(pixel(25, 25), MAGENTA_DOT));
+            let slots = r#"Media("page").frame(width: 100, height: 100)
+                Media("page.lifted").frame(width: 100, height: 100)
+                Media("view").frame(width: 60, height: 60)
+                Media("page.raised").frame(width: 100, height: 100)"#;
+            let [outer, page, view] = [page_of(7, &stack(slots)), page_of(8, LAYERED), page_of(9, VIEW)];
+            let entries = planes(&[lifted("page.lifted", page), raised("page.raised", page)]);
+            (outer, vec![("page", page), ("view", view)], entries, vec![page, view])
+        }, |pixel| {
+            assert_eq!(pixel(10, 10), BLUE_DOT, "the raised part over the view");
+            assert_eq!(pixel(40, 30), YELLOW_DOT, "the lifted part under it");
+        });
     }
 
     #[test]
