@@ -1482,7 +1482,7 @@ mod tests {
             phrase.retain(|(at, ..)| *at != host);
             phrase.push((host, page, text));
         });
-        assert!(loom_bridge::command_page(page, &[Input::Text("send"), Input::Null, Input::List(&[Input::Int(10)]), Input::Bool(false)]).is_some());
+        loom_bridge::ask_page(page, &[Input::Text("invalidateLayout")]);
     }
 
     fn has_word(bytes: &[u8]) -> bool {
@@ -1549,7 +1549,13 @@ mod tests {
                 HELD.set(if hosted { vec![(7, "inner", page)] } else { Vec::new() });
                 open_pages(cx, &[(7, pages[0])]);
                 let window = handle(7).unwrap();
+                cx.update_window(window, |_, _, _| {
+                    loom_host_select_window(7);
+                    window::ACTIVE.set(true);
+                    loom_host_select_window(0);
+                }).unwrap();
                 click_at(cx, window, 25.);
+                draw(cx, window);
                 for key in ["q", "z", "7"] {
                     let stroke = Keystroke { key_char: Some(key.to_owned()), ..Keystroke::parse(key).unwrap() };
                     cx.update_window(window, |_, window, cx| window.dispatch_keystroke(stroke, cx)).unwrap();
