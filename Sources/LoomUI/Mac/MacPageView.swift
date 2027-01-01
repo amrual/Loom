@@ -1007,9 +1007,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         tracking.forEach(addTrackingArea)
     }
 
-    @discardableResult private func pointer(_ kind: Int, _ event: NSEvent, _ extra: [LoomApp.Value], at place: NSPoint? = nil) -> Bool {
-        pointer(kind, at: convert(place ?? event.locationInWindow, from: nil), window: event.locationInWindow, flags: event.modifierFlags.rawValue, extra)
-    }
     package func takeFocus() {
         if acceptsFirstResponder { window?.makeFirstResponder(self) }
         guardTyping()
@@ -1027,11 +1024,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
 
     package override func mouseDown(with event: NSEvent) {
         pressDropped = false
-        if hostTakes(event) { return }
-        guard event.modifierFlags.contains(.control), fieldTaking(event) == nil else { pointer(0, event, [.int(event.clickCount)]); return }
-        pointer(7, event, [])
-        (windowPress, pressesEntry) = (nil, false)
-        if event.clickCount == 1 { _ = opensMenu(event) }
+        if !hostTakes(event), press(event) { _ = opensMenu(event) }
     }
     package override func rightMouseDown(with event: NSEvent) {
         if onHostSecondaryPointer?(event, convert(event.locationInWindow, from: nil)) != true, !opensMenu(event) { super.rightMouseDown(with: event) }
@@ -1045,14 +1038,8 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         guard let field = editing?.field else { return false }
         return field == fieldTaking(event)
     }
-    private func fieldTaking(_ event: NSEvent) -> UInt64? {
-        let point = convert(event.locationInWindow, from: nil)
-        var reply = session.handle?.observe([.string("fieldTakesPress"), .double(point.x), .double(point.y)])
-        return reply?.integer(8)
-    }
     package override func rightMouseDragged(with event: NSEvent) { if !rightDrag(18, event) { super.rightMouseDragged(with: event) } }
     package override func rightMouseUp(with event: NSEvent) { if !rightDrag(19, event) { super.rightMouseUp(with: event) } }
-    private func rightDrag(_ kind: Int, _ event: NSEvent) -> Bool { pointer(kind, event, [.double(dragThreshold), .int(Int(event.modifierFlags.rawValue))]) }
     private func shownText(_ instance: Int) -> TextBox? {
         var unused: UInt8 = 0, style = Style()
         guard let page = session.handle, let bytes = try? loom_page_element_into(page.id, UInt32(instance), &unused, 0).bytes() else { return nil }
@@ -1188,16 +1175,11 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
     }
     package override func mouseUp(with event: NSEvent) {
         if hostTakes(event) || pressDropped { return }
-        if windowPress != nil, event.modifierFlags.contains(.control) || !pressReachesWindow(event.locationInWindow) { pointer(7, event, []) }
-        else { pointer(1, event, [.null, .bool(false)]) }
-        windowPress = nil
+        release(event)
     }
     package override func mouseDragged(with event: NSEvent) {
         if hostTakes(event) || pressDropped { return }
-        pointer(6, event, [.double(dragThreshold)])
-        let point = convert(event.locationInWindow, from: nil)
-        if pressesEntry { send([.int(21), .double(point.x), .double(point.y), .bool(event.modifierFlags.contains(.shift))]); return }
-        dragTextOut(event)
+        if drag(event) { dragTextOut(event) }
     }
     private var selectedText: String? { session.document.has(.textField) ? shownText(around: selectedRange())?.text : nil }
     private var draggedText: (field: UInt64, range: NSRange, text: String)?
@@ -1242,8 +1224,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         hovers = false
         if showsHostCursor { NSCursor.arrow.set(); showsHostCursor = false }
         onHostPointerMove?(nil)
-        guard page?.closed == false else { return }
-        for left: [LoomApp.Value] in [[.int(2)], [.int(2), .null]] where session.pointer(left, window: event.locationInWindow, flags: event.modifierFlags.rawValue, time: Date().timeIntervalSince1970)?.changed == true { needsLayout = true }
+        leave(event)
     }
     private(set) var fingersRest = false
     package override func scrollWheel(with event: NSEvent) {
@@ -1253,22 +1234,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
            !allowsRevealDirection(event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX) {
             return super.scrollWheel(with: event)
         }
-        let raw = event.rawScrollDelta
-        if !pointer(3, event, [.double(event.scrollingDeltaX), .double(event.scrollingDeltaY),
-                               .int(Int(event.eventPhase.rawValue)), .int(Int(event.eventMomentum.rawValue)),
-                               .bool(event.hasPreciseScrollingDeltas), .int(Int(event.eventModifiers.rawValue)),
-                               .bool(event.isDirectionInvertedFromDevice), .double(raw.x), .double(raw.y),
-                               .int(raw.count), .double(event.timestamp)]), onUnconsumedScrollWheel?(event) != true { super.scrollWheel(with: event) }
-    }
-    package func pagerWheel(_ event: LoomInputEvent) -> Bool {
-        guard session.document.uses(.pager), page?.closed == false else { return false }
-        updateNow()
-        let p = convert(event.locationInWindow, from: nil)
-        let answer = session.pointer([.int(29), .double(p.x), .double(p.y), .double(event.scrollingDeltaX), .double(event.scrollingDeltaY),
-                                      .int(Int(event.eventPhase.rawValue)), .int(Int(event.eventMomentum.rawValue)), .bool(LoomPlatformView.isScrollInverted)],
-                                     window: event.locationInWindow, flags: UInt(event.eventModifiers.rawValue), time: Date().timeIntervalSince1970)
-        if answer?.changed == true { needsLayout = true }
-        return answer.map { $0.flags & 4 != 0 } == true
+        if !wheel(event), onUnconsumedScrollWheel?(event) != true { super.scrollWheel(with: event) }
     }
     package override func magnify(with event: NSEvent) {
         if !pointer(16, event, [.bool(false), .int(Int(event.eventPhase.rawValue)), .double(event.magnification)]), onHostMagnify?(event) != true { super.magnify(with: event) }

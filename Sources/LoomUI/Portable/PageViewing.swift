@@ -180,4 +180,54 @@ package extension LoomPageViewing {
         return (element.renderObject as? LoomNativeControl).map { (element, $0) }
     }
     func nativeView(id: String) -> LoomPlatformView? { native(id: id)?.control.view }
+
+    @discardableResult func pointer(_ kind: Int, _ event: LoomPlatformEvent, _ extra: [LoomApp.Value], at place: CGPoint? = nil) -> Bool {
+        pointer(kind, at: convert(place ?? event.locationInWindow, from: nil), window: event.locationInWindow, flags: event.eventModifiers.rawValue, extra)
+    }
+    func fieldTaking(_ event: LoomPlatformEvent) -> UInt64? {
+        let point = convert(event.locationInWindow, from: nil)
+        var reply = session.handle?.observe([.string("fieldTakesPress"), .double(point.x), .double(point.y)])
+        return reply?.integer(8)
+    }
+    func press(_ event: LoomPlatformEvent) -> Bool {
+        guard event.eventModifiers.contains(.control), fieldTaking(event) == nil else { pointer(0, event, [.int(event.clickCount)]); return false }
+        pointer(7, event, [])
+        (windowPress, pressesEntry) = (nil, false)
+        return event.clickCount == 1
+    }
+    func release(_ event: LoomPlatformEvent) {
+        if windowPress != nil, event.eventModifiers.contains(.control) || !pressReachesWindow(event.locationInWindow) { pointer(7, event, []) }
+        else { pointer(1, event, [.null, .bool(false)]) }
+        windowPress = nil
+    }
+    func drag(_ event: LoomPlatformEvent) -> Bool {
+        pointer(6, event, [.double(dragThreshold)])
+        guard pressesEntry else { return true }
+        let point = convert(event.locationInWindow, from: nil)
+        send([.int(21), .double(point.x), .double(point.y), .bool(event.eventModifiers.contains(.shift))])
+        return false
+    }
+    func rightDrag(_ kind: Int, _ event: LoomPlatformEvent) -> Bool { pointer(kind, event, [.double(dragThreshold), .int(Int(event.eventModifiers.rawValue))]) }
+    func leave(_ event: LoomPlatformEvent) {
+        guard page?.closed == false else { return }
+        for left: [LoomApp.Value] in [[.int(2)], [.int(2), .null]] where session.pointer(left, window: event.locationInWindow, flags: event.eventModifiers.rawValue, time: Date().timeIntervalSince1970)?.changed == true { needsLayout = true }
+    }
+    func wheel(_ event: LoomPlatformEvent) -> Bool {
+        let raw = event.rawScrollDelta
+        return pointer(3, event, [.double(event.scrollingDeltaX), .double(event.scrollingDeltaY),
+                                  .int(Int(event.eventPhase.rawValue)), .int(Int(event.eventMomentum.rawValue)),
+                                  .bool(event.hasPreciseScrollingDeltas), .int(Int(event.eventModifiers.rawValue)),
+                                  .bool(event.isDirectionInvertedFromDevice), .double(raw.x), .double(raw.y),
+                                  .int(raw.count), .double(event.timestamp)])
+    }
+    func pagerWheel(_ event: LoomInputEvent) -> Bool {
+        guard session.document.uses(.pager), page?.closed == false else { return false }
+        updateNow()
+        let p = convert(event.locationInWindow, from: nil)
+        let answer = session.pointer([.int(29), .double(p.x), .double(p.y), .double(event.scrollingDeltaX), .double(event.scrollingDeltaY),
+                                      .int(Int(event.eventPhase.rawValue)), .int(Int(event.eventMomentum.rawValue)), .bool(LoomPlatformView.isScrollInverted)],
+                                     window: event.locationInWindow, flags: UInt(event.eventModifiers.rawValue), time: Date().timeIntervalSince1970)
+        if answer?.changed == true { needsLayout = true }
+        return answer.map { $0.flags & 4 != 0 } == true
+    }
 }
