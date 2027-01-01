@@ -73,7 +73,7 @@ final class SecretReleaseTests: DesktopTextTestCase {
             """), title: "", size: size, state: [:])
             window.embedded = { $0 == "child" ? child : nil }
             (window.raised, window.lifted) = lifts ? ([:], ["over": child]) : (["over": RaisedLayer(screen: child)], [:])
-            (child.painter.holdsRaised, child.painter.holdsContent) = (!lifts, lifts)
+            child.painter.holdsContent = lifts
             func draw(_ secret: String?, at time: Double) -> [UInt32] {
                 child.setSecretText(secret, for: "code")
                 window.frame(size, scale: 1, time: time)

@@ -7,7 +7,6 @@ import XCTest
 final class VanishedControlTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 200, height: 100) }
     override var holdsClock: Bool { true }
-    private let ways = ["removed", "removed parent", "hidden", "hidden parent"]
 
     private func open(_ control: String) throws -> Screen {
         try super.open("""
@@ -47,12 +46,10 @@ final class VanishedControlTests: ScreenTestCase {
         let end = isVertical ? CGPoint(x: 15, y: 12) : CGPoint(x: 185, y: 20)
         screen.down(CGPoint(x: 15, y: isVertical ? 10 : 47), button: 0, clicks: 1, modifiers: 0)
         change(screen, to: gone, at: 0.1)
-        if ways.contains(gone) { XCTAssertNil(child.painter.scrub, "\(gone) \(control)") }
         events = []
         screen.move(end, held: true)
         screen.up(end, button: 0, clicks: 1, modifiers: 0)
         screen.frame(size, scale: 1, time: 1)
-        XCTAssertNil(child.painter.scrub)
         return events
     }
 

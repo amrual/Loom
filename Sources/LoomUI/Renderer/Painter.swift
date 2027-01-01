@@ -43,12 +43,11 @@ public final class Painter {
         }
     }
 
-    var themePattern: (image: LoomPixelImage, picture: OwnedDerivedImage, turn: Int)?
+    var themePattern: (image: LoomPixelImage, picture: OwnedDerivedImage)?
     var below: CGFloat = 0
     var flights: Flights?
     public var pressed: Element?
     var dragged: Element?
-    var scrub: (element: Element, fraction: Double)?
     public var presses = PressScales()
     let rowMoves = RowMoves()
     private weak var followed: LoomLayoutSession?
@@ -56,7 +55,6 @@ public final class Painter {
     var selectionInk: ((Element) -> Ink?)?
     var mountEmoji: (([InlineEmoji.Item], Element, CGPoint, Ink?) -> [InlineEmoji.Picture?])?
     var found: [ObjectIdentifier: [FoundMark]] = [:]
-    var holdsRaised = false
     private(set) var scrollPlanes: Set<RaisedPlane> = []
     var overMedia: [ObjectIdentifier: Element] = [:]
     var raisedPlane: ((Element) -> RaisedPlane?)?
@@ -88,7 +86,6 @@ public final class Painter {
 
     var followsPointer = false
     var nativeControls: Set<NodeKind> = []
-    private(set) var turn = 0
     var keyWindow: () -> Bool = { GlassHost.capturing || RenderWindows.current.isActive }
     var externalGlassPresses: [ObjectIdentifier: ExternalGlassPress] = [:]
     var glassPressesChanged = false
@@ -109,8 +106,8 @@ public final class Painter {
         wake = min(wake ?? seconds, seconds)
     }
 
-    func holdRaised(_ holds: Bool, over scrolls: Set<RaisedPlane> = []) {
-        (holdsRaised, scrollPlanes) = (holds, scrolls)
+    func holdRaised(_: Bool, over scrolls: Set<RaisedPlane> = []) {
+        scrollPlanes = scrolls
     }
 
     func plane(of e: Element) -> RaisedPlane? {

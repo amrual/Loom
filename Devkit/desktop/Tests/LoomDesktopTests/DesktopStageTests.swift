@@ -6969,7 +6969,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         """
         let view = LoomView(document: try LoomCompiler.compile(body), context: context(.standard), frame: CGRect(x: 17, y: 12, width: 41, height: 21))
         let screen = try XCTUnwrap(view.surface as? Screen)
-        let turn = screen.painter.turn
         let image = try XCTUnwrap(view.snapshotImage(scale: 1.5))
         XCTAssertEqual([image.width, image.height, image.bytesPerRow, image.pixels.count], [62, 32, 248, 7936])
         XCTAssertEqual(pixel(image, 10, 6), [0, 0, 128, 128])
@@ -6977,7 +6976,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(pixel(image, 20, 6), [0, 0, 0, 0])
         XCTAssertEqual(pixel(image, 10, 14), [0, 0, 0, 0])
         XCTAssertEqual(view.snapshotImage(scale: 1.5)?.pixels, image.pixels)
-        XCTAssertEqual(screen.painter.turn, turn)
     }
 
     func testARegionHasExactlyThePixelsOfTheWholeSnapshot() throws {

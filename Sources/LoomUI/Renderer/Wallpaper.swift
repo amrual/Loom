@@ -3,8 +3,7 @@ import LoomApp; import LoomCore
 
 extension Painter {
     private func picture(of image: LoomPixelImage) -> (id: UInt32?, size: CGSize)? {
-        if themePattern?.image !== image || themePattern?.picture.exists == false { themePattern = OwnedDerivedImage(image.packedPixels, width: UInt32(image.width)).map { (image, $0, turn) } }
-        themePattern?.turn = turn
+        if themePattern?.image !== image || themePattern?.picture.exists == false { themePattern = OwnedDerivedImage(image.packedPixels, width: UInt32(image.width)).map { (image, $0) } }
         return themePattern.map { ($0.picture.id, image.pixelSize) }
     }
 

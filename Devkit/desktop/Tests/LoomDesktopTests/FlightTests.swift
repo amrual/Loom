@@ -242,12 +242,11 @@ final class FlightTests: XCTestCase {
             "inner": "Rect().fill(\"#00ff00\").frame(width: 100, height: 40)",
         ])
         scene.frame(0)
-        let inner = scene["inner"], place = inner.placement.apply(.zero), turn = inner.painter.turn
+        let inner = scene["inner"], place = inner.placement.apply(.zero)
         XCTAssertTrue(scene["input"].launchFlight("send"))
         let picture = scene.window.flights?.held.values.first
         XCTAssertEqual([try picturePixel(picture, 25, 20), try picturePixel(picture, 100, 20)], [[0, 0, 255, 255], [0, 255, 0, 255]])
         XCTAssertEqual(inner.placement.apply(.zero), place)
-        XCTAssertEqual(inner.painter.turn, turn)
     }
 
     func testAProtectedViewGivesNoPictureAndStillFlies() throws {
