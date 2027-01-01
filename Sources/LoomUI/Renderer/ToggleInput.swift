@@ -15,7 +15,6 @@ extension Screen {
         guard holdsSwitch else { return cancelled }
         if drawsRustPage { hostedPointer([[.int(7)]], at: .zero, modifiers: 0) }
         painter.pressed = nil
-        endPress()
         requestHostFrame(271)
         return true
     }

@@ -186,7 +186,6 @@ extension Screen: LoomWordSurface {
 
     var hostingView: LoomView? { host as? LoomView }
 
-    var pressedHost: PressedHost? { hostingView.flatMap { $0.scalesHostLayerOnPress ? $0 : nil } }
     var shownSize: CGSize { hostingView?.bounds.size ?? size }
 
     private(set) static var askers: [String: [ObjectIdentifier: () -> Screen?]] = [:]
@@ -639,8 +638,6 @@ extension Screen: LoomWordSurface {
         spoilersChanged = { [weak self] in self?.hostingView?.spoilersDidChange() }
     }
 }
-
-extension LoomView: PressedHost {}
 
 private extension LoomDustLayer {
     var patches: [Dust.Patch] {

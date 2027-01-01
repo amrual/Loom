@@ -173,7 +173,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             runtime.root.forEachInSubtree { e in if e.kind == .tokenField, e.textLayout is TokenList { type.tokens(e).presented() } }
         }
         bindPrivateText(time)
-        endStoppedInput()
         if let page = hostedPage { checkSpelling(page) }
         if document.uses(.physics) { painter.bodies = hostedPage }
         if document.uses(.pointerTransform) { hostTilt([]) }
@@ -343,7 +342,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if runtime.hasPendingChanges { hostingView?.hostIsBehind = true }
         if !runtime.lazyForEaches.isEmpty { keepElements() }
         hostedPage.wake { _ = layout(in: shownSize) }
-        endStoppedInput()
     }
 
     public func wakeForReading() { if frameRoot?.drawing != true || !usesWheelFrames || runtime.hasPendingChanges { wakeHostedPage() } }
@@ -854,7 +852,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         clock.advance(to: time, resumingFrames: resumingFrames, with: rootScreen.clock, holdsTimers: clockHoldsTimers)
         if bell != nil, !keepsTimers { advanceTimers(to: clock.elapsed) }
         if hasFireTimer || presentsMedia { supplyTimerWall(); presentsMedia = false }
-        painter.presses.removeSettled(at: time)
         type.spoilers.time = time
         if rootScreen === self { flights?.step(at: time, in: self) }
         painter.flights = rootScreen.flights.flatMap { $0.isIdle ? nil : $0 }
@@ -1365,10 +1362,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             pointerPress?.move(to: p, threshold: pressSlop)
             yieldToRow()
         }
-        if let e = painter.presses.target {
-            let inside = held && pressedHit(e, at: p) != nil
-            if held { painter.presses.track(inside: inside, at: clock.now) } else { painter.presses.end(at: clock.now) }
-        }
         if !held {
             painter.pressed = nil
             pointerPress = nil
@@ -1379,7 +1372,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private var restsUnderPointer: Bool {
-        heldCursor == nil && painter.pressed == nil && painter.presses.target == nil && !rustHoldsRow && !painter.bar.isPressed
+        heldCursor == nil && painter.pressed == nil && !rustHoldsRow && !painter.bar.isPressed
             && windowScroll == nil && cancelScrollEnd == nil
     }
 
@@ -1394,7 +1387,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelGlass()
         painter.pressed = nil
         buttonPressCancelled = true
-        endPress()
     }
 
     @discardableResult
@@ -1456,7 +1448,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         (painter.pressed, pointerPress) = (nil, nil)
         if swipePress { swipePress = false; wakeHostedPage() }
         buttonPressCancelled = true
-        endPress()
         endGlide()
         releaseBar()
         pressedSpoiler = nil
@@ -1470,10 +1461,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let child = pressedChild
         pressedChild = nil
         child?.settlePress(endsScrub: endsScrub)
-    }
-
-    func endPress() {
-        painter.presses.end(at: clock.now)
     }
 
     func cancelLongPress() {
@@ -1549,7 +1536,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         buttonPressCancelled = false
         (selectingText, selectionGrew) = (false, false)
         (painter.pressed, painter.leftPress) = (nil, nil)
-        endPress()
         gestures.pressedPoint = p
         if reachesBody(at: p), bodyPointer(.down, p) { return requestHostFrame(226) }
         let control = pressTarget(p, Self.takesPressFirst)
@@ -1599,7 +1585,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if e.kind == .chartLegend { return }
         if LoomPointerPress.takesHold(e) {
             if !selectingText, !onLink {
-                painter.presses.begin(e, at: clock.now, reducesMotion: reducesMotion, allowed: allowsPressScaling, on: pressedHost)
                 if painter.pressed === e { pressGlass(e, p) }
             }
         }
@@ -1640,12 +1625,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return hover(p, cause: drawsRustPage ? nil : .content)
         }
         painter.bar.isFrozen = false
-        let releasesAfterActivation = button == 0 && painter.presses.target.map { LoomPressFeedback.releasesAfterActivation($0, allowed: allowsPressScaling, scalesHost: pressedHost != nil) } == true
-        defer { if releasesAfterActivation { endPress() } }
-        if button == 0, painter.presses.target != nil {
-            if !releasesAfterActivation { endPress() }
-            requestHostFrame(228)
-        }
         if painter.menu != nil {
             if button == 0 { cancelPressedChild() }
             return tellEditMenu([.int(1), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(false)])
@@ -2068,10 +2047,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return pressedChild.pointerPinchTarget(kind)
         }
         return activePointerTarget { LoomPinchRule.action(kind, on: $0) != nil }
-    }
-
-    private func endStoppedInput() {
-        if let e = painter.presses.target, e.style.disabled || isBusy(e) { endPress() }
     }
 
     private func layout(in viewport: CGSize) -> Element {
@@ -2581,7 +2556,6 @@ extension Screen: LoomGestureHost {
     package func dragWillBegin() {
         cancelLongPress()
         painter.pressed = nil
-        endPress()
     }
     package func dragDidEnd() { painter.followsPointer = false }
 }

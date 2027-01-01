@@ -6,7 +6,6 @@ extension Screen: LoomScrollSurface {
     package func advanceScroll(at time: Double) -> Bool { hostedPage?.advanceSlots(at: time) == true }
     func missedLayers(_ p: CGPoint) -> [Value] { hostingView?.missedLayers(at: p) ?? [] }
     func hostInHitShape(_ e: Element, _ p: CGPoint) -> Bool { hostingView?.inHitShape(e, p) ?? e.inHitShape(p) }
-    var allowsPressScaling: Bool { LoomView.allowsPressScaling }
     var ignoresPointer: Bool { hostingView.map { $0.window == nil || sequence(first: $0 as LoomHostView, next: \.superview).contains { !$0.userInteractionEnabled } } == true }
     func beforePress(_ p: CGPoint) -> CGPoint { hostingView?.placeBeforePress(p) ?? p }
     var hostBounces: Bool { hostingView?.scrollElasticity != LoomScrollElasticity.none }

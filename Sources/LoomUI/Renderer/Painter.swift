@@ -49,7 +49,6 @@ public final class Painter {
     public var pressed: Element?
     var dragged: Element?
     var scrub: (element: Element, fraction: Double)?
-    public var presses = PressScales()
     let rowMoves = RowMoves()
     private weak var followed: LoomLayoutSession?
     var selection: TextSelection?

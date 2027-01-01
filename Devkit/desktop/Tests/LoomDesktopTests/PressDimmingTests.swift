@@ -18,14 +18,13 @@ final class PressDimmingTests: ScreenTestCase {
             e.renderObject = layer
             let answer: LoomPressAnswer<Layer> = LoomPressFeedback.answer(to: e, pressed: true, recolored: LoomPressFeedback.recolors(e, byDefault: false),
                                                                           hasDefaultFeedback: false, allowsScaling: true, host: nil)
-            var expected = (scales: false, dims: false), presses = PressScales()
+            var expected = (scales: false, dims: false)
             switch answer {
             case .none: break
             case .scaleHost, .scale: expected.scales = true
             case .dim: expected.dims = true
             }
-            presses.begin(e, at: 0, reducesMotion: false)
-            XCTAssertEqual(presses.target != nil, expected.scales, modifiers)
+            XCTAssertEqual(LoomPressFeedback.scalesActive(e), expected.scales, modifiers)
         }
     }
 }

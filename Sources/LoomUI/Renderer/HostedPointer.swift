@@ -120,7 +120,6 @@ extension Screen {
             endRustWheel(16)
             painter.swipes.lift(cancelled: true)
         }
-        painter.presses.track(inside: false, at: clock.now)
         painter.leftPress = painter.pressed
     }
 
