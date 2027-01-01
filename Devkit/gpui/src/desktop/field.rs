@@ -30,7 +30,7 @@ pub(super) struct Edit<'a> {
     pub(super) range: Option<Range<usize>>,
     pub(super) text: &'a str,
     pub(super) selected: Option<Range<usize>>,
-    pub(super) is_plain: bool,
+    pub(super) physical: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -40,9 +40,10 @@ enum Edits {
 }
 
 impl Edits {
-    fn give(self, session: u32, edit: Edit<'_>, physical: u32) {
+    fn give(self, session: u32, edit: Edit<'_>) {
+        let physical = edit.physical;
         let host = match self {
-            Self::Program(give) => return give(Edit { is_plain: physical != 0, ..edit }),
+            Self::Program(give) => return give(edit),
             Self::Host(host) => host,
         };
         let ((start, end), (from, to)) = (ends(edit.range), ends(edit.selected));
@@ -153,7 +154,7 @@ pub(super) fn sanitized_c_box(text: &str) -> Option<char_p::Box> {
 
 fn edit(kind: u32, session: u32, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>) {
     let Some(hooks) = HOOKS.get().filter(|_| session != 0) else { return };
-    hooks.edit.give(session, Edit { kind, range, text, selected, is_plain: false }, 0);
+    hooks.edit.give(session, Edit { kind, range, text, selected, physical: 0 });
 }
 
 pub fn slice(text: &str, range: Range<usize>) -> (Range<usize>, String) {
@@ -224,7 +225,7 @@ pub fn paste_keyboard(text: &str, is_plain: bool) {
 
 fn without_session(kind: u32, text: &str, physical: u32) {
     if let Some(hooks) = HOOKS.get() {
-        hooks.edit.give(0, Edit { kind, range: None, text, selected: None, is_plain: false }, physical);
+        hooks.edit.give(0, Edit { kind, range: None, text, selected: None, physical });
     }
 }
 
@@ -266,6 +267,10 @@ pub fn attend(window: &mut Window, cx: &mut App) {
         Attend::TextChanged(focus) => window.notify_text_input_changed(&focus),
         Attend::SelectionChanged(focus) => window.notify_text_selection_changed(&focus),
     }
+}
+
+pub(super) fn may_move_text() -> bool {
+    FIELD.with_borrow(|f| f.session == 0 || !f.secure && f.marked.is_none())
 }
 
 pub fn active() -> bool {

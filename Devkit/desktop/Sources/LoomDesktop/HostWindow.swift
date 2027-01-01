@@ -106,6 +106,7 @@ final class HostWindow: LoomRenderWindow {
 
     func lead() -> UInt64? {
         screen?.offered = { [weak self] told in self?.perform { offered(told) } ?? 0 }
+        LoomTypingHold.changed = { Desktop.windows.values.forEach { $0.screen?.askAgain() } }
         return stage?.lead { [weak self] arrange in
             self?.perform {
                 Desktop.stepFrames()

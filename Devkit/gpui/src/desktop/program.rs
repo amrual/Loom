@@ -6,6 +6,7 @@ mod look;
 mod menu;
 mod popup;
 mod system;
+mod waiting;
 #[cfg(feature = "capture")]
 mod steps;
 #[cfg(all(test, feature = "capture"))]
@@ -690,6 +691,7 @@ impl Page {
         self.run_timers(now);
         self.move_clock(now);
         self.run_menu();
+        self.release_typing();
         self.step_look();
         self.render();
         self.gather();
@@ -734,7 +736,7 @@ impl Page {
         let within = inner.iter().flat_map(|(_, page)| {
             page.0.timers.borrow().iter().map(|timer| timer.at).chain([page.deadline(), page.hold(), page.tip_due()]).collect::<Vec<_>>()
         });
-        let soonest = self.0.timers.borrow().iter().map(|timer| timer.at).chain(within).fold(self.deadline().min(self.hold()).min(self.tip_due()).min(self.show_popup()).min(self.describe()).min(self.show_notice()), f64::min);
+        let soonest = self.0.timers.borrow().iter().map(|timer| timer.at).chain(within).fold(self.deadline().min(self.hold()).min(self.tip_due()).min(self.show_popup()).min(self.describe()).min(self.show_notice()).min(self.0.host.waiting.due()), f64::min);
         if !view.is_capturing {
             window::loom_host_wake((soonest - now).max(0.));
         }

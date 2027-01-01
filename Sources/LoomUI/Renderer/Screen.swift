@@ -2137,7 +2137,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return isLed ? hostedPage?.handle : nil
     }
 
-    func askAgain() { if isLed, stirHostedPage() { redraw(61) } }
+    public func askAgain() { if isLed, stirHostedPage() { redraw(61) } }
 
     func stirHostedPage() -> Bool { runtime.request([.string("mediaChanged"), .list([]), .bool(true)]) != nil }
 
@@ -2193,7 +2193,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if showsGuarded { isShielded = true }
         if awaitsAnswer { askAgain() }
         func bytes(_ number: some FixedWidthInteger) -> [UInt8] { stride(from: 0, to: number.bitWidth, by: 8).map { UInt8(truncatingIfNeeded: number >> $0) } }
-        return bytes(UInt32(pages.count)) + pages.flatMap { bytes(UInt32($0.slot.utf8.count)) + Array($0.slot.utf8) + bytes($0.page) + [$0.passes ? 1 : 0] } + [(holdsViews ? 1 : 0) | (isShielded ? 2 : 0)]
+        return bytes(UInt32(pages.count)) + pages.flatMap { bytes(UInt32($0.slot.utf8.count)) + Array($0.slot.utf8) + bytes($0.page) + [$0.passes ? 1 : 0] } + [(holdsViews ? 1 : 0) | (isShielded ? 2 : 0) | (LoomTypingHold.isWaiting ? 4 : LoomTypingHold.hasOpened ? 8 : 0)]
     }
 
     func submitSecret(_ name: String, _ text: String) {

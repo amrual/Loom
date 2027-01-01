@@ -1,4 +1,4 @@
-use super::{super::{drops, held_keys}, Input, Page, Point, input::{Reader, point}, running};
+use super::{super::{drops, held_keys}, Input, Page, Point, input::{Reader, point}, running, waiting::Typed};
 
 const FILES: i64 = 1;
 const IMAGE: i64 = 2;
@@ -129,12 +129,9 @@ extern "C" fn change(kind: u32, x: f32, y: f32) {
     }
 }
 
-fn released(name: &str) {
-    if let Some(window) = running() {
-        let name = name.to_lowercase();
-        for page in window.tree() {
-            page.release_key(Input::Text(super::input::documented(&name)));
-        }
+fn released(name: &str, physical: u32) {
+    if let Some(page) = running() {
+        page.hear(Typed::Up { name: name.to_owned(), physical });
     }
 }
 

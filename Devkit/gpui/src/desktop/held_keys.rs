@@ -21,7 +21,7 @@ pub fn swap(kept: &mut Kept) {
 
 #[derive(Clone, Copy)]
 enum Release {
-    Program(fn(&str)),
+    Program(fn(&str, u32)),
     Host(extern "C" fn(char_p::Raw, u32)),
 }
 
@@ -50,7 +50,7 @@ fn report(released: Vec<Held>) -> bool {
     let Some(report) = RELEASED.get().filter(|_| !released.is_empty()) else { return false };
     for held in &released {
         match report {
-            Release::Program(report) => report(&held.name),
+            Release::Program(report) => report(&held.name, letter_key(&held.key)),
             Release::Host(report) => {
                 if let Some(name) = field::sanitized_c_box(&held.name) {
                     report(name.as_ref().into(), letter_key(&held.key));
@@ -94,7 +94,7 @@ pub fn loom_host_on_key_up(released: extern "C" fn(char_p::Raw, u32)) {
     RELEASED.set(Some(Release::Host(released)));
 }
 
-pub(super) fn release_with(released: Option<fn(&str)>) {
+pub(super) fn release_with(released: Option<fn(&str, u32)>) {
     RELEASED.set(released.map(Release::Program));
 }
 

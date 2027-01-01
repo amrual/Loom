@@ -1098,6 +1098,7 @@ mod tests {
         static HELD: RefCell<Vec<(u64, &'static str, u64)>> = RefCell::default();
         static ASKED: Cell<usize> = const { Cell::new(0) };
         static OFFERS: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+        static MOVES_TEXT: Cell<Option<u8>> = const { Cell::new(Some(1)) };
         static LINKS: Cell<usize> = const { Cell::new(0) };
         static SHIELD: RefCell<Vec<(u64, Option<u8>)>> = RefCell::default();
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
@@ -1122,7 +1123,11 @@ mod tests {
                     access::loom_access_node(id, 0, node, std::ffi::CString::new(label).unwrap().as_c_str().into(), c"".into(), c"".into());
                 }
             }
-            if about[0] == 5 && let Some(answer) = OFFERS.with_borrow(Clone::clone) {
+            if about == [5, 5] {
+                if let Some(answer) = MOVES_TEXT.get() {
+                    loom_bridge::loom_page_answer(request, [answer].as_ptr(), 1);
+                }
+            } else if about[0] == 5 && let Some(answer) = OFFERS.with_borrow(Clone::clone) {
                 loom_bridge::loom_page_answer(request, answer.as_ptr(), answer.len());
             }
             if about == [3] && let Some(notice) = NOTICE.get() {
@@ -1974,6 +1979,210 @@ mod tests {
                 close_all(cx, window, &pages);
             });
         }
+    }
+
+    fn asked_keys() -> Vec<String> {
+        offers().iter().filter_map(|told| match told[1] {
+            2 if told[2] & 15 < 2 => Some(format!("{}{}", ["", "2:"][usize::from(told[2] & 15)], String::from_utf8_lossy(&told[7..]))),
+            3 => Some(format!("up:{}", String::from_utf8_lossy(&told[6..]))),
+            4 => Some(format!("text:{}", String::from_utf8_lossy(&told[10..]))),
+            _ => None,
+        }).collect()
+    }
+
+    fn let_go(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+        let event = gpui::KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() };
+        cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::KeyUp(event), cx)).unwrap();
+    }
+
+    fn told_to_wait(cx: &mut TestAppContext, page: u64, window: AnyWindowHandle) {
+        draw(cx, window);
+        offers();
+        SHIELD.set(vec![(7, Some(4))]);
+        stir_host(page);
+    }
+
+    fn ends_waiting(cx: &mut TestAppContext, page: u64, window: AnyWindowHandle, bits: u8) {
+        SHIELD.set(vec![(7, Some(bits))]);
+        stir_host(page);
+        draw(cx, window);
+        draw(cx, window);
+    }
+
+    #[test]
+    fn typing_waits_while_something_opens_and_is_heard_in_its_order() {
+        two(|cx, _, _| {
+            let page = page_of(7, TAPS);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            OFFERS.set(Some(vec![1]));
+            for (bits, heard) in [(8, vec!["text:a", "left", "enter", "text:b", "up:b"]), (0, vec!["text:a", "left", "text:b", "up:b"])] {
+                told_to_wait(cx, page, window);
+                for key in ["a->a", "left", "enter", "b->b"] {
+                    press_key(cx, window, key);
+                }
+                let_go(cx, window, "b");
+                draw(cx, window);
+                assert!(asked_keys().is_empty(), "a key before the next frame waits too");
+                press_key(cx, window, "escape");
+                assert_eq!(asked_keys(), ["escape"], "escape never waits");
+                ends_waiting(cx, page, window, bits);
+                assert_eq!(asked_keys(), heard, "{bits}");
+                press_key(cx, window, "left");
+                assert_eq!(asked_keys(), ["left"]);
+            }
+            SHIELD.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_key_after_the_wait_is_heard_after_the_ones_that_waited() {
+        two(|cx, _, _| {
+            let page = page_of(7, TAPS);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            OFFERS.set(Some(vec![1]));
+            told_to_wait(cx, page, window);
+            press_key(cx, window, "a->a");
+            SHIELD.set(vec![(7, Some(0))]);
+            stir_host(page);
+            press_key(cx, window, "b->b");
+            assert_eq!(asked_keys(), ["text:a", "text:b"]);
+            SHIELD.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn typing_waits_two_seconds_at_most_without_an_answer() {
+        two(|cx, _, _| {
+            let page = page_of(7, TAPS);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            OFFERS.set(Some(vec![1]));
+            told_to_wait(cx, page, window);
+            press_key(cx, window, "a->a");
+            press_key(cx, window, "enter");
+            SHIELD.set(vec![(7, None)]);
+            stir_host(page);
+            draw(cx, window);
+            assert!(asked_keys().is_empty());
+            std::thread::sleep(std::time::Duration::from_millis(2100));
+            press_key(cx, window, "b->b");
+            assert_eq!(asked_keys(), ["text:a", "text:b"]);
+            SHIELD.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn what_waits_for_a_window_goes_with_it() {
+        two(|cx, _, _| {
+            let pages = [page_of(7, TAPS), page_of(8, TAPS)];
+            open_pages(cx, &[(7, pages[0]), (8, pages[1])]);
+            let window = handle(7).unwrap();
+            OFFERS.set(Some(vec![1]));
+            told_to_wait(cx, pages[0], window);
+            press_key(cx, window, "a->a");
+            close(cx, window);
+            SHIELD.take();
+            stir_host(pages[1]);
+            let other = handle(8).unwrap();
+            draw(cx, other);
+            press_key(cx, other, "left");
+            assert_eq!(asked_keys(), ["left"]);
+            OFFERS.take();
+            assert!(pages.into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    #[test]
+    fn a_secret_text_and_one_the_host_keeps_in_place_never_wait() {
+        two(|cx, _, _| {
+            let page = page_of(7, "state word = \"\"\nTextField(\"Word\", text: $word).secure(true).frame(width: 200, height: 100).onChange { emit(\"changed\", \"typed!\") }");
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            OFFERS.set(Some(vec![1]));
+            told_to_wait(cx, page, window);
+            MOVES_TEXT.set(Some(0));
+            press_key(cx, window, "a->a");
+            assert_eq!(asked_keys(), ["text:a"], "a text the host keeps in place is heard at once");
+            MOVES_TEXT.set(None);
+            press_key(cx, window, "b->b");
+            assert_eq!(asked_keys(), ["text:b"], "so is one the host says nothing about");
+            MOVES_TEXT.set(Some(1));
+            OFFERS.take();
+            click(cx, window);
+            TOLD.take();
+            press_key(cx, window, "c->c");
+            assert!(heard(&["typed!"]));
+            SHIELD.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_host_hears_keys_before_the_page_but_no_letter_of_a_field() {
+        two(|cx, _, _| {
+            let page = page_of(7, "state draft = \"\"\nVStack(spacing: 0) { TextField(\"Draft\", text: $draft).frame(width: 200, height: 50).onChange { emit(\"changed\", \"draft is \\(newValue)!\") }\nRect().frame(width: 200, height: 50) }");
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            offers();
+            press_key(cx, window, "left");
+            press_key(cx, window, "a->a");
+            assert_eq!(asked_keys(), ["left", "2:left", "text:a"], "a host without views hears keys");
+            let_go(cx, window, "a");
+            let_go(cx, window, "a");
+            assert_eq!(asked_keys(), ["up:a"]);
+            cx.update_window(window, |_, _, _| {
+                loom_host_select_window(7);
+                field::paste_keyboard("both", false);
+                loom_host_select_window(0);
+            }).unwrap();
+            assert_eq!(asked_keys(), ["text:both"], "a paste is offered once");
+            click_at(cx, window, 25.);
+            TOLD.take();
+            offers();
+            for key in ["q->q", "backspace", "z->z"] {
+                press_key(cx, window, key);
+                let_go(cx, window, key.split("->").next().unwrap());
+            }
+            draw(cx, window);
+            assert!(heard(&["draft is z!"]));
+            assert!(asked_keys().is_empty(), "the host hears nothing of a text");
+            press_key(cx, window, "enter");
+            assert_eq!(asked_keys(), ["enter", "2:enter"]);
+            OFFERS.set(Some(vec![1]));
+            press_key(cx, window, "backspace");
+            press_key(cx, window, "left");
+            assert_eq!(asked_keys(), ["left"], "a taken key is asked once");
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_host_is_told_whether_a_field_is_focused_and_holds_text() {
+        two(|cx, _, _| {
+            let page = page_of(7, "state draft = \"\"\nVStack(spacing: 0) { TextField(\"Draft\", text: $draft).frame(width: 200, height: 50)\nRect().frame(width: 200, height: 50) }");
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            let turns = |cx: &mut TestAppContext| {
+                offers();
+                press_key(cx, window, "alt-left");
+                offers().iter().filter(|told| told[1] == 2).map(|told| told[2]).collect::<Vec<_>>()
+            };
+            assert_eq!(turns(cx), [0, 1]);
+            click_at(cx, window, 25.);
+            assert_eq!(turns(cx), [16, 17]);
+            type_letter(cx, window, "a");
+            assert_eq!(turns(cx), [48, 49]);
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
     }
 
     fn type_letter(cx: &mut TestAppContext, window: AnyWindowHandle, letter: &str) {

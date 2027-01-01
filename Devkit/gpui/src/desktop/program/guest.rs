@@ -1,4 +1,4 @@
-use super::{super::{access, door::lead_to_page, text::private, window}, Call, Embedded, Input, Own, input::Reader, Page, Program, RUNNING, View, hooks, panels, system::System};
+use super::{super::{access, door::lead_to_page, field::Edit, text::private, window}, Call, Embedded, Input, Own, input::{COMMAND, CONTROL, OPTION, PASTE, PLATFORM, Reader}, Page, Program, RUNNING, View, hooks, panels, system::System, waiting::Waiting};
 use std::{cell::{Cell, RefCell}, collections::HashMap};
 
 thread_local! {
@@ -13,6 +13,18 @@ const OFFER: u8 = 5;
 
 const POINTER: u8 = 0;
 const WHEEL: u8 = 1;
+const KEY: u8 = 2;
+const RELEASE: u8 = 3;
+const TEXT: u8 = 4;
+const MOVES_TEXT: u8 = 5;
+
+const FIELD_IS_FOCUSED: u8 = 16;
+const FIELD_HOLDS_TEXT: u8 = 32;
+
+const HAS_VIEWS: u8 = 1;
+const IS_SHIELDED: u8 = 2;
+const WAITS: u8 = 4;
+const OPENED: u8 = 8;
 
 const TAKEN: u8 = 1;
 const KEEPS: u8 = 2;
@@ -26,11 +38,20 @@ pub(super) enum Turn {
     Cancelled,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum KeyTurn {
+    First,
+    Second,
+    Modifiers,
+}
+
 #[derive(Default)]
 pub(super) struct Host {
     keeps: Cell<bool>,
     types: Cell<bool>,
     scrolls: Cell<bool>,
+    offered: RefCell<Vec<String>>,
+    pub(super) waiting: Waiting,
 }
 
 struct Guest;
@@ -143,7 +164,12 @@ impl Page {
 
     fn ask_host(&self, kind: u8, told: &[u8]) -> bool {
         let host = &self.0.host;
-        if !self.0.is_guest || self.0.is_inner || !(self.0.has_views.get() || host.keeps.get() || host.types.get()) {
+        (self.0.has_views.get() || host.keeps.get() || host.types.get()) && self.ask_app(kind, told)
+    }
+
+    fn ask_app(&self, kind: u8, told: &[u8]) -> bool {
+        let host = &self.0.host;
+        if !self.is_led() {
             return false;
         }
         let answer = loom_bridge::ask_children(self.0.id, [&[OFFER, kind], told].concat());
@@ -154,6 +180,75 @@ impl Page {
         host.keeps.set(flags & KEEPS != 0);
         host.types.set(flags & TYPES != 0);
         flags & TAKEN != 0
+    }
+
+    pub(super) fn is_led(&self) -> bool {
+        self.0.is_guest && !self.0.is_inner
+    }
+
+    pub(super) fn host_types(&self) -> bool {
+        self.0.host.types.get()
+    }
+
+    pub(super) fn learn(&self) {
+        if self.is_led() && loom_bridge::stirs(self.0.id) != self.0.stirs.get() {
+            self.gather();
+            self.0.gathered.set(None);
+            window::loom_host_redraw();
+        }
+    }
+
+    pub(super) fn host_moves_text(&self) -> bool {
+        self.ask_app(MOVES_TEXT, &[])
+    }
+
+    fn withholds_letters(&self) -> bool {
+        self.tree().iter().any(|page| page.0.hands.editor().is_some() || page.with(|page| page.focused_identity().is_some()) != Some(false))
+    }
+
+    fn notes_offer(&self, name: String) {
+        let mut offered = self.0.host.offered.borrow_mut();
+        if !offered.contains(&name) {
+            offered.push(name);
+        }
+    }
+
+    pub(super) fn host_takes_key(&self, turn: KeyTurn, name: &str, modifiers: u32) -> bool {
+        if !self.is_led() {
+            return false;
+        }
+        let is_written = name.chars().count() == 1 || matches!(name, "space" | "backspace" | "delete");
+        let is_command = modifiers & (CONTROL | COMMAND | PLATFORM) != 0 && modifiers & OPTION == 0;
+        if is_written && !is_command && self.withholds_letters() {
+            return false;
+        }
+        if turn != KeyTurn::Modifiers {
+            self.notes_offer(name.to_owned());
+        }
+        let [is_focused, holds_text] = self.writing();
+        let turn = turn as u8 | if is_focused { FIELD_IS_FOCUSED } else { 0 } | if holds_text { FIELD_HOLDS_TEXT } else { 0 };
+        self.ask_app(KEY, &[&[turn][..], &modifiers.to_le_bytes(), name.as_bytes()].concat())
+    }
+
+    pub(super) fn host_takes_text(&self, edit: &Edit<'_>) -> bool {
+        if !self.is_led() || edit.text.is_empty() || self.withholds_letters() {
+            return false;
+        }
+        if edit.kind != PASTE {
+            self.notes_offer(edit.text.to_lowercase());
+        }
+        self.ask_app(TEXT, &[&edit.kind.to_le_bytes()[..], &edit.physical.to_le_bytes(), edit.text.as_bytes()].concat())
+    }
+
+    pub(super) fn host_hears_release(&self, name: &str, physical: u32) {
+        let is_offered = {
+            let mut offered = self.0.host.offered.borrow_mut();
+            let at = offered.iter().position(|offered| offered == name);
+            at.map(|at| offered.swap_remove(at)).is_some()
+        };
+        if is_offered {
+            self.ask_app(RELEASE, &[&physical.to_le_bytes()[..], name.as_bytes()].concat());
+        }
     }
 
     pub(super) fn host_takes_pointer(&self, kind: u32, at: [f64; 2], button: u32, clicks: u32, modifiers: u32) -> bool {
@@ -191,13 +286,16 @@ impl Page {
     fn take_children(&self, mut answer: Reader<'_>) -> Option<bool> {
         let count = answer.count()?;
         let children = (0..count).map(|_| Some((answer.text()?, answer.whole()? as u64, answer.flag()?))).collect::<Option<Vec<_>>>()?;
-        let [flags @ 0..=3] = answer.take()? else { return None };
-        self.0.has_views.set(flags & 1 != 0);
+        let [flags @ 0..=11] = answer.take()? else { return None };
+        self.0.has_views.set(flags & HAS_VIEWS != 0);
+        if !self.0.is_inner {
+            self.0.host.waiting.follow(flags & WAITS != 0, flags & OPENED != 0, self.0.view.get().now);
+        }
         self.seat_children(children);
         if !answer.0.is_empty() {
             loom_bridge::take_packet(self.0.id, answer.0);
         }
-        Some(flags & 2 == 0)
+        Some(flags & IS_SHIELDED == 0)
     }
 
     fn seat_children(&self, children: Vec<(String, u64, bool)>) {

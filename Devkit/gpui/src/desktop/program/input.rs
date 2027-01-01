@@ -1,10 +1,10 @@
-use super::{super::{field, window}, Input, Note, Page, guest::Turn, running};
+use super::{super::{field, window}, Input, Note, Page, guest::{KeyTurn, Turn}, running, waiting::Typed};
 use field::{Edit, LoomHostRect, REPEATED_TEXT};
 use loom_bridge::{InstanceId, Point, Pointer, PressTravel, Roll, Stand, Step, commands::{self, control, typing}, keyboard, with_page};
 use std::{cell::{Cell, RefCell}, rc::Rc};
 
 const NONE: u32 = u32::MAX;
-const PASTE: u32 = 4;
+pub(super) const PASTE: u32 = 4;
 
 thread_local! {
     static SESSIONS: Cell<u32> = const { Cell::new(0) };
@@ -775,6 +775,10 @@ impl Page {
     }
 
     pub(super) fn key(&self, name: &str, modifiers: u32) {
+        self.press(name, modifiers, true);
+    }
+
+    fn press(&self, name: &str, modifiers: u32, asks: bool) {
         if !self.key_passes_look(name, modifiers) {
             return;
         }
@@ -794,15 +798,22 @@ impl Page {
         if self.shows_menu() {
             return self.press_menu_key(name);
         }
+        if asks && self.host_takes_key(KeyTurn::First, name, modifiers) {
+            return;
+        }
         let Some(typist) = self.hand_keys().0 else { return };
         if Rc::ptr_eq(&typist.0, &self.0) {
-            self.own_key(name, modifiers, None);
+            self.own_key(name, modifiers, None, asks);
         } else {
-            typist.own_key(name, modifiers, Some(self));
+            typist.own_key(name, modifiers, Some(self), asks);
         }
     }
 
-    fn own_key(&self, name: &str, modifiers: u32, outer: Option<&Self>) {
+    fn own_key(&self, name: &str, modifiers: u32, outer: Option<&Self>, asks: bool) {
+        let window = outer.unwrap_or(self);
+        let host_types = window.host_types();
+        let is_edit = matches!(name, "a" | "c" | "x" | "z");
+        let host_takes = || asks && !window.tree().iter().any(Self::keeps_shortcuts) && window.host_takes_key(KeyTurn::Second, name, modifiers);
         let letter = if name.len() == 1 { Input::Text(name) } else { Input::Null };
         let keys = MODIFIERS.iter().filter(|(mask, _)| modifiers & mask != 0).fold(0, |keys, (_, flag)| keys | i64::from(*flag));
         let editor = self.0.hands.editor.get();
@@ -813,13 +824,17 @@ impl Page {
             }
             return;
         }
-        if editor.is_none() && name == "c" && modifiers & (CONTROL | COMMAND) != 0 && let Some(text) = loom_bridge::selected_text(self.0.id) {
+        if editor.is_none() && !host_types && name == "c" && modifiers & (CONTROL | COMMAND) != 0 && let Some(text) = loom_bridge::selected_text(self.0.id) {
             return self.copy(&text);
         }
-        if is_shortcut(name, modifiers) && !(editor.is_some() && matches!(name, "a" | "c" | "x" | "z"))
-            && !outer.unwrap_or(self).tree().iter().any(Self::keeps_shortcuts)
+        if is_shortcut(name, modifiers) && !((editor.is_some() || host_types) && is_edit)
+            && !window.tree().iter().any(Self::keeps_shortcuts)
             && (self.takes_shortcut(name, modifiers) || outer.is_some_and(|outer| outer.takes_shortcut(name, modifiers)))
         {
+            return;
+        }
+        let asks_first = editor.is_some() || host_types || name == "escape" || modifiers & (CONTROL | OPTION | PLATFORM) != 0;
+        if asks_first && host_takes() {
             return;
         }
         if editor.is_some_and(|editor| name != "tab" || editor.typing == Typing::Code)
@@ -837,6 +852,9 @@ impl Page {
             {
                 return;
             }
+            if !asks_first && host_takes() {
+                return;
+            }
             let way = [Input::Int(control::TRAVERSE), Input::Bool(modifiers & SHIFT == 0)];
             self.edit(&[Input::Int(typing::UNMARK)]);
             self.give([0.; 2], 0, None, &[Input::List(&way), Input::List(&[Input::Int(control::REVEAL_FOCUS)])]);
@@ -845,6 +863,9 @@ impl Page {
         let press = [Input::Int(control::KEY), Input::Text(name), Input::Bool(modifiers & HELD != 0)];
         let is_taken = self.ask(&[Input::Text("focusRoute"), Input::Null, Input::Text(name)]).is_some_and(|answer| answer.first() == Some(&1));
         if !is_taken && (documented(name) != name || LISTED.contains(&name)) && (self.offer(name, modifiers) || outer.is_some_and(|outer| outer.offer(name, modifiers))) {
+            return;
+        }
+        if !asks_first && !is_taken && host_takes() {
             return;
         }
         if name == "enter" && !is_taken && self.take_return() {
@@ -867,7 +888,12 @@ impl Page {
         self.read(|page| page.session.has_function("ui.pass")) == Some(true)
     }
 
-    fn type_text(&self, edit: Edit<'_>) {
+    pub(super) fn writing(&self) -> [bool; 2] {
+        let writer = self.tree().into_iter().find_map(|page| page.0.hands.editor.get().map(|editor| editor.typing != Typing::Text || !page.0.hands.shown.borrow().is_empty()));
+        [writer.is_some(), writer == Some(true)]
+    }
+
+    pub(super) fn type_text(&self, edit: Edit<'_>) {
         if self.has_popup() {
             return self.type_in_popup(edit.kind, edit.text);
         }
@@ -879,8 +905,13 @@ impl Page {
         if is_moved {
             return typist.publish();
         }
-        if edit.kind == PASTE && typist.0.hands.editor.get().is_none() {
-            return self.key("v", CONTROL | COMMAND | if edit.is_plain { SHIFT } else { 0 });
+        if typist.0.hands.editor.get().is_none() {
+            if self.host_takes_text(&edit) {
+                return;
+            }
+            if edit.kind == PASTE {
+                return self.press("v", CONTROL | COMMAND | if edit.physical != 0 { SHIFT } else { 0 }, false);
+            }
         }
         if Rc::ptr_eq(&typist.0, &self.0) {
             self.own_typed(edit);
@@ -979,13 +1010,20 @@ extern "C" fn pinch(is_rotation: bool, phase: u32, x: f32, y: f32, amount: f32) 
 
 extern "C" fn key(kind: u32, code: u32, modifiers: u32) {
     if kind == 0 && let (Some(page), Some(name)) = (touched(), window::key_name(code)) {
-        page.key(name, modifiers);
+        page.hear(Typed::Key { name, modifiers });
+    } else if kind == 1 && let Some(page) = running() {
+        page.host_takes_key(KeyTurn::Modifiers, "", modifiers);
     }
 }
 
 fn typed(edit: Edit<'_>) {
     if let Some(page) = touched() {
-        page.type_text(edit);
+        let waits = matches!(edit.kind, 0 | REPEATED_TEXT) && edit.range.is_none() && !edit.text.is_empty() && page.is_led();
+        if waits {
+            page.hear(Typed::Text { text: edit.text.to_owned(), is_repeated: edit.kind != 0, physical: edit.physical });
+        } else {
+            page.type_text(edit);
+        }
     }
 }
 

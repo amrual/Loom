@@ -132,6 +132,30 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     LeftTimers.stop()
 }
 
+private func stageTypes(_ kind: UInt32, session: UInt32 = 0, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil, physical: UInt32) -> Bool {
+    letterOffered(kind, text, physical: physical) || Desktop.stage?.menuTakesText(kind, text) == true
+        || Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected, physical: physical) == true
+}
+
+private func takesOfferedKey(_ turn: UInt8, _ name: String, modifiers: UInt32, isWriting: Bool, holdsText: Bool) -> Bool {
+    guard let stage = Desktop.stage else { return false }
+    switch turn {
+    case 0:
+        defer { stage.forgetOfferedKey() }
+        if name == "enter", Desktop.dropsReturn(isRepeat: modifiers & 32 != 0) { return true }
+        if stage.menuTakesKey(name, modifiers: modifiers) { return true }
+        return name == "menu" ? modifiers & 32 == 0 && stage.openFocusedMenu() : stage.offersKey(name, modifiers: modifiers)
+    case 1:
+        if stage.takesKey(name, modifiers: modifiers) { return true }
+        guard name == "[" && modifiers & 28 == 16 && !holdsText && !stage.isWriting || name == "left" && modifiers & 30 == 4 && !isWriting && !stage.isTyping else { return false }
+        goBack()
+        return true
+    default:
+        stage.changesModifiers(to: modifiers)
+        return false
+    }
+}
+
 func goBack() {
     guard LoomHostPointerButtons.pressed == 0, PointerLock.active == nil, Desktop.screen?.isComposingText != true, let stage = Desktop.stage, !stage.isComposingText else { return }
     if stage.takesBackAsEscape {
@@ -183,6 +207,16 @@ func offered(_ told: [UInt8]) -> UInt8 {
         case 1: taken = stageTurnsPicture(p, dx: dx, dy: dy, precise: precise, modifiers: modifiers, zooms: false)
         default: taken = Desktop.stage?.endScroll(told[1] == 2 ? .ended : .cancelled) == true
         }
+    case (2, 6...):
+        guard let name = String(bytes: told[6...], encoding: .utf8) else { break }
+        taken = takesOfferedKey(told[1] & 15, name, modifiers: whole(2), isWriting: told[1] & 16 != 0, holdsText: told[1] & 32 != 0)
+    case (3, 6...):
+        taken = String(bytes: told[5...], encoding: .utf8).map { Desktop.stage?.offersKeyUp($0, physical: whole(1)) == true } ?? false
+    case (4, 10...):
+        guard let text = String(bytes: told[9...], encoding: .utf8) else { break }
+        let (kind, physical) = (whole(1), whole(5))
+        taken = kind == 4 ? stageTypes(kind, text: text, physical: physical) : text.reduce(false) { stageTypes(kind, text: String($1), physical: physical) || $0 }
+    case (5, 1): taken = Desktop.stage?.mayMoveText != false
     default: break
     }
     return (taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0)
@@ -311,8 +345,7 @@ func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: S
     if kind == 0, Desktop.stage?.isOffered(session) == true, !text.isEmpty, text.allSatisfy(\.isWhitespace), let space = Screen.keys.firstIndex(of: "space") {
         return key(0, UInt32(space), 0)
     }
-    if letterOffered(kind, text, physical: physical) || Desktop.stage?.menuTakesText(kind, text) == true { return }
-    if Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected, physical: physical) == true { return }
+    if stageTypes(kind, session: session, range: range, text: text, selected: selected, physical: physical) { return }
     Desktop.screen?.edit(kind, session: session, range: range, text: text, selected: selected)
 }
 

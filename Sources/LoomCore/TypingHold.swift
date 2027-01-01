@@ -4,12 +4,16 @@ public final class LoomTypingHold {
     private static var newest: UInt64 = 0
     private static var count: UInt64 = 0
     private static var waiting: [(isReturn: Bool, type: () -> Void)] = []
+    public static var changed: (() -> Void)?
+    public private(set) static var hasOpened = false
+    public static var isWaiting: Bool { newest != 0 }
     private let id: UInt64
 
     public init(limit: TimeInterval = 2) {
         Self.count += 1
         id = Self.count
         Self.newest = id
+        Self.changed?()
         DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [id] in Self.end(id, opened: false) }
     }
 
@@ -33,7 +37,8 @@ public final class LoomTypingHold {
     private static func end(_ id: UInt64, opened: Bool) {
         guard newest == id else { return }
         let typed = waiting
-        (newest, waiting) = (0, [])
+        (newest, waiting, hasOpened) = (0, [], opened)
+        changed?()
         for key in typed where opened || !key.isReturn { key.type() }
     }
 }
