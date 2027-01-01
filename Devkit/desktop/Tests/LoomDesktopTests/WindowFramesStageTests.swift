@@ -1,6 +1,7 @@
 #if os(Linux) || os(Windows)
 import CLoomHost
 import Foundation
+import LoomCompiler
 @testable import LoomCore
 @testable import LoomDesktop
 @testable import LoomRenderer
@@ -92,11 +93,11 @@ final class WindowFramesStageTests: LayerWindowTestCase {
     }
 
     func testALedWindowOffersItsPointerAndWheelToItsViews() throws {
-        final class Heard: LoomHostView {
-            var events: [LoomEventKind] = []
-            override func deliver(_ event: LoomInputEvent) { events.append(event.eventKind) }
-        }
-        let view = Heard(frame: CGRect(x: 0, y: 0, width: 50, height: 50))
+        let view = try LoomView(document: LoomCompiler.compile("Rect()"), context: LoomUIContext(theme: .light, localize: { $0 }),
+                                frame: CGRect(x: 0, y: 0, width: 50, height: 50), trust: .app)
+        var events: [LoomEventKind] = []
+        view.onHostPrimaryPointer = { event, _ in events.append(event.eventKind); return true }
+        view.onHostScrollWheel = { events.append($0.eventKind); return true }
         try openWindow("Input", with: view)
         draw(at: 1)
         XCTAssertNotNil(Desktop.main.lead())
@@ -107,11 +108,11 @@ final class WindowFramesStageTests: LayerWindowTestCase {
         }
         XCTAssertEqual(pointer(1), [3], "a taken press keeps the pointer")
         XCTAssertEqual(pointer(2), [1])
-        XCTAssertEqual(view.events, [.primaryDown, .primaryUp])
+        XCTAssertEqual(events, [.primaryDown, .primaryUp])
         XCTAssertEqual(ask([1, 0, 1] + bytes(UInt32(0)) + [20.0, 20.0, 0.0, 8.0].flatMap { bytes($0.bitPattern) }), [1])
-        XCTAssertEqual(view.events.count, 3)
+        XCTAssertEqual(events.count, 3)
         for broken: [UInt8] in [[], [0], [9], [1, 0, 1], [0] + [UInt8](repeating: 0, count: 31)] { XCTAssertEqual(ask(broken), [0], "\(broken)") }
-        XCTAssertEqual(view.events.count, 3)
+        XCTAssertEqual(events.count, 3)
     }
 
     func testAFrameStepsAtTheRateOfTheHostAndEndsBeforeTheWheelAndTheDrawing() throws {
