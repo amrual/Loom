@@ -1615,30 +1615,36 @@ final class DesktopStageTests: LayerWindowTestCase {
         state taps = 0
         VStack(spacing: 0, alignment: .leading) {
             Toggle(isOn: $on).id("toggle")
-            HStack { Toggle(value: on).frame(width: 44, height: 24).id("inRow") }.frame(width: 200, height: 40).onTap { taps = taps + 1 }
+            HStack { Toggle(value: on).frame(width: 44, height: 24) }.frame(width: 200, height: 40).onTap { taps = taps + 1 }.id("row")
             for row in ["a", "b", "c"] key row { Rect().frame(width: 200, height: 40).onTap {}.id(row) }.onMove { moves = moves + 1 }
         }
         """
         let (root, page, screen) = try pushPage("Rows", source)
-        func drag(_ id: String, _ dx: CGFloat, _ dy: CGFloat, losesCapture: Bool = false, isActive: () -> Bool) throws {
+        func drag(_ id: String, _ dx: CGFloat, _ dy: CGFloat, cancel: () throws -> Void) throws {
             let p = try screen.tapPoint(id), end = CGPoint(x: p.x + dx, y: p.y + dy)
             mouse(1, Float(p.x), Float(p.y), 0, 1, 0)
             mouse(0, Float(end.x), Float(end.y), 1, 1, 0)
-            XCTAssertTrue(isActive(), id)
-            if losesCapture { mouse(4, 0, 0, 0, 0, 0) } else { try press("escape") }
-            XCTAssertFalse(isActive(), id)
+            try cancel()
             mouse(2, Float(end.x), Float(end.y), 0, 1, 0)
             settle()
             XCTAssertTrue(navigation.controller === page, id)
         }
-        for (id, losesCapture) in [("toggle", false), ("inRow", false), ("toggle", true), ("inRow", true)] {
-            func knob() -> [UInt8]? { page.document.element(id: id).flatMap { screen.picture(of: $0, scale: 1)?.pixels } }
-            let rest = knob()
-            XCTAssertNotNil(rest, id)
-            try drag(id, 14, 0, losesCapture: losesCapture) { settle(); return knob() != rest }
+        func told() -> [Value?] { ["on", "moves", "taps"].map { page.document.runtime.value(of: $0) } }
+        for (id, turned) in [("row", [Value.bool(false), .int(0), .int(1)]), ("toggle", [.bool(true), .int(0), .int(1)])] {
+            let before = told()
+            try drag(id, 14, 0) { try press("escape") }
+            XCTAssertEqual(told(), before, "\(id) after Escape")
+            try drag(id, 14, 0) { mouse(4, 0, 0, 0, 0, 0) }
+            XCTAssertEqual(told(), before, "\(id) after the capture is lost")
+            try drag(id, 14, 0) {}
+            XCTAssertEqual(told(), turned, "\(id) let go")
         }
-        try drag("a", 0, 60) { screen.isReordering }
-        XCTAssertEqual(["on", "moves", "taps"].map { page.document.runtime.value(of: $0) }, [.bool(false), .int(0), .int(0)])
+        try drag("a", 0, 60) {
+            XCTAssertTrue(screen.isReordering)
+            try press("escape")
+            XCTAssertFalse(screen.isReordering)
+        }
+        XCTAssertEqual(told(), [.bool(true), .int(0), .int(1)])
         try pressAndSettle("escape")
         XCTAssertTrue(navigation.controller === root)
     }
