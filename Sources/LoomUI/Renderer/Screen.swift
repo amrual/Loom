@@ -887,7 +887,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             || raised.values.contains { layer in layer.presented.map { !$0.isForeground && layer.screen.protects(around: $0.element, subtree: true, upTo: self) } == true }
     }
 
+    private var holdsViews = false
+
     func updateLayers(_ next: Value, replacing previous: Value?) {
+        holdsViews = next.asList?.isEmpty == false
         guard next != previous else { return }
         if updates["views"] == nil { previousLayers = previous }
         updates["views"] = next
@@ -2134,7 +2137,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let page = child.hostedPage?.handle { pages.append((slot, page, child.passesThroughNonInteractive)) }
         }
         func bytes(_ number: some FixedWidthInteger) -> [UInt8] { stride(from: 0, to: number.bitWidth, by: 8).map { UInt8(truncatingIfNeeded: number >> $0) } }
-        return bytes(UInt32(pages.count)) + pages.flatMap { bytes(UInt32($0.slot.utf8.count)) + Array($0.slot.utf8) + bytes($0.page) + [$0.passes ? 1 : 0] } + [embedded == nil ? 0 : 1]
+        return bytes(UInt32(pages.count)) + pages.flatMap { bytes(UInt32($0.slot.utf8.count)) + Array($0.slot.utf8) + bytes($0.page) + [$0.passes ? 1 : 0] } + [holdsViews ? 1 : 0]
     }
 
     func submitSecret(_ name: String, _ text: String) {
