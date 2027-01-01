@@ -167,7 +167,7 @@ extension LoomGlassSpecPolicy {
     }
 }
 
-extension LoomGlassHost {
+extension LoomPageLayers {
     static func glassSpec(_ v: Value, radius: CGFloat, theme: LoomTheme) -> LoomGlassSpec {
         let spec = LoomGlassSpecPolicy(v, radius: radius, theme: theme)
         return LoomGlassSpec(radius: spec.radius, tint: glassTint(spec, theme: theme), tintAlpha: spec.tintAlpha, appearance: spec.appearance,
@@ -191,23 +191,7 @@ extension LoomGlassHost {
     }
 }
 
-protocol LoomGlassHost: LoomEffectHost {
-    var glassFactory: LoomGlassFactory? { get }
-    var glassGroupFactory: LoomGlassGroupFactory? { get }
-    var glassPool: [LoomGlassKey: [LoomGlass]] { get set }
-    var hostedGlassPool: LoomHostedGlassPool<LoomHostedGlassSlot> { get }
-    var glassTierPool: LoomGlassTierPool<LoomGlassTier> { get }
-    var liveGlassGroups: [ObjectIdentifier: LoomHostedGlassGroupSlot] { get set }
-    var blendingGlassGroupCount: Int { get set }
-    var pluginsMoveGlass: Bool { get }
-    var glassMotionPassStart: CFTimeInterval? { get }
-    var glassPlacementClock: () -> CFTimeInterval { get }
-    var scheduleGlassPlacement: (CFTimeInterval, DispatchWorkItem) -> Void { get }
-    func applyBakedGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, _ v: Value)
-    func dropBakedGlass(_ l: LoomLayer)
-}
-
-extension LoomGlassHost {
+extension LoomPageLayers {
     func applyHostedGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, _ v: Value, factory: LoomGlassFactory) {
         guard hostView?.hostLayer is LoomRootLayer else { return }
         let size = l.bounds.size
@@ -243,20 +227,16 @@ extension LoomGlassHost {
         LoomLayerTransaction.begin(animated: false)
         defer { LoomLayerTransaction.commit() }
         if let old = replaced, let tier = old.group { replaceBlendingGlass(old, with: slot, in: tier) }
-        let tier = slot.group?.owner?.blends == true ? slot.group : nil
-        if let tier {
+        if slot.group?.owner?.blends == true {
             slot.owner = l
-            let blends = tier.owner?.blends == true
-            if LoomHostedGlassPoolPolicy.needsUpdate(blends: blends, resized: slot.size != size, specChanged: slot.spec != spec,
+            if LoomHostedGlassPoolPolicy.needsUpdate(blends: true, resized: slot.size != size, specChanged: slot.spec != spec,
                                                      generationChanged: slot.generation != themeGeneration) {
-                let layout: LoomHostedGlassLayout = LoomHostedGlassPoolPolicy.groupLayout(blends: blends, deferred: .deferred, grouped: .grouped)
-                slot.glass.update(spec, size: size, transition: nil, layout: layout)
+                slot.glass.update(spec, size: size, transition: nil, layout: .deferred)
                 slot.spec = spec
                 slot.generation = themeGeneration
-                slot.refreshPlacement = blends
+                slot.refreshPlacement = true
             }
             slot.size = size
-            if !blends { placeGlassMember(slot, in: tier) }
             return
         }
         if let g = slot.group { leaveGlassGroup(slot, from: g) }

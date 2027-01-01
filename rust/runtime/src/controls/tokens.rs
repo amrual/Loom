@@ -381,16 +381,17 @@ pub(crate) fn measure(
     let values = session.values();
     let tokens = read(values, steps).ok()?;
     let room = if native { width - 40. } else { (width - 10. - CHROME).max(0.) };
-    let mut widths = Vec::with_capacity(tokens.len());
-    for item in tokens {
-        let text = title(&values.text(item.ok()?.title).ok()?);
-        let text = if text.is_empty() { "\u{200b}" } else { &text };
-        widths.push(host.line_size(text, 14., 400., Some(room))?.width.min(room) + CHROME);
-    }
-    Some(crate::layout::box_model::Size {
-        width,
-        height: flow(&widths, width, true).height.min(108.),
-    })
+    let mut is_measured = true;
+    let widths = tokens.map_while(|item| {
+        let size = item.and_then(|item| values.text(item.title)).ok().and_then(|text| {
+            let text = title(&text);
+            host.line_size(if text.is_empty() { "\u{200b}" } else { &text }, 14., 400., Some(room))
+        });
+        is_measured &= size.is_some();
+        Some(size?.width.min(room) + CHROME)
+    });
+    let height = content_height(walk(widths, width, true, |w| *w, |_, _| ())).min(108.);
+    is_measured.then_some(crate::layout::box_model::Size { width, height })
 }
 
 #[test]
@@ -434,6 +435,44 @@ fn tokens_wrap_when_the_next_token_or_the_editor_does_not_fit() {
     assert_eq!(end, Point { x: 210., y: 30. });
     assert_eq!(height, 56.);
     assert_eq!(laid(&[60., 90., 120.], 340.).1, Point { x: 5., y: 30. });
+}
+
+#[test]
+fn a_row_ends_where_the_next_token_or_the_editor_no_longer_fits() {
+    let first = [Point { x: 5., y: 4. }, Point { x: 70., y: 4. }, Point { x: 155., y: 4. }];
+    for (width, origins, end) in [
+        (340., first, Point { x: 250., y: 4. }),
+        (339., first, Point { x: 5., y: 30. }),
+        (254., [first[0], first[1], Point { x: 5., y: 30. }], Point { x: 100., y: 30. }),
+    ] {
+        let placed = laid(&[60., 80., 90.], width);
+        assert_eq!((placed.0, placed.1), (origins.to_vec(), end), "{width}");
+    }
+    assert_eq!(laid(&[], 0.).1, Point { x: 5., y: 4. });
+    assert_eq!(laid(&[500., 500.], 100.).0, [Point { x: 5., y: 4. }, Point { x: 5., y: 30. }]);
+}
+
+#[test]
+fn a_height_is_measured_up_to_its_limit_and_no_further() {
+    let mut seed = 7u64;
+    let mut next = |from: f64, to: f64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        from + (to - from) * (seed >> 33) as f64 / (1u64 << 31) as f64
+    };
+    for _ in 0..2000 {
+        let width = next(60., 700.);
+        let widths = (0..next(0., 31.) as usize).map(|_| next(34., 240.)).collect::<Vec<_>>();
+        let (short, whole) = (flow(&widths, width, true), flow(&widths, width, false));
+        assert!(short.origins.is_empty());
+        let mut measured = 0;
+        walk(widths.iter().inspect(|_| measured += 1), width, true, |w| **w, |_, _| ());
+        assert!(measured <= widths.len());
+        assert_eq!(short.height.min(108.), whole.height.min(108.), "{width} {widths:?}");
+    }
+    let mut measured = 0;
+    let many = [300.; 100].iter().inspect(|_| measured += 1);
+    walk(many, 320., true, |w| **w, |_, _| ());
+    assert_eq!(measured, 4);
 }
 
 #[test]

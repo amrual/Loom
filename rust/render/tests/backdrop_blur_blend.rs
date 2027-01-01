@@ -186,16 +186,37 @@ fn backdrop_plate_keeps_the_tone_of_its_material() {
 
 #[test]
 fn backdrop_plain_blur_reads_its_numbers() {
+    let (missing, _) = backdrop_filter("nil", false, Trust::App);
+    assert!(missing.is_none());
+
+    let (null_material, _) = backdrop_filter("material: nil, blur: 9", false, Trust::App);
+    assert!(!null_material.unwrap().blurs());
+
+    let (empty, _) = backdrop_filter("[:]", false, Trust::App);
+    let empty = empty.unwrap();
+    assert_eq!([empty.blur, empty.saturation, empty.brightness], [20., 1., 0.]);
+
     let (plain, _) = backdrop_filter("blur: 900, saturation: 1.8, brightness: -0.1", false, Trust::App);
     let plain = plain.unwrap();
     assert_eq!([plain.blur, plain.saturation, plain.brightness], [200., 1.8, -0.1]);
     assert_eq!(plain.tint[3], 0.);
 
+    let (negative, _) = backdrop_filter("blur: -5", false, Trust::App);
+    assert_eq!(negative.unwrap().blur, 0.);
+
+    let (zero_wins, _) = backdrop_filter("blur: 0, value: 12, brightness: -0.5", false, Trust::App);
+    let zero_wins = zero_wins.unwrap();
+    assert_eq!([zero_wins.blur, zero_wins.saturation, zero_wins.brightness], [0., 1., -0.5]);
+
+    let (value_fallback, _) = backdrop_filter("blur: nil, value: 7, saturation: 0", false, Trust::App);
+    let value_fallback = value_fallback.unwrap();
+    assert_eq!([value_fallback.blur, value_fallback.saturation, value_fallback.brightness], [7., 0., 0.]);
+
     let (sat_only, _) = backdrop_filter("saturation: 2", false, Trust::App);
     assert_eq!(sat_only.unwrap().blur, 20.);
 
-    let (scalar, _) = backdrop_filter("6", false, Trust::App);
-    assert_eq!(scalar.unwrap().blur, 6.);
+    let (scalar, _) = backdrop_filter("3.5", false, Trust::App);
+    assert_eq!(scalar.unwrap().blur, 3.5);
 }
 
 #[test]

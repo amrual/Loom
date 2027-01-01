@@ -201,7 +201,7 @@ final class ListOpsCoreTests: XCTestCase {
         XCTAssertTrue(initial.inserted.allSatisfy { $0.oldIndex == nil })
         let edited = page + [90, 91, 93, 92]
         XCTAssertNil(LoomListMerge.mergeSorted(left: page, right: edited, id: { $0 }, isEqual: ==, comesBefore: <))
-        let tail = try XCTUnwrap(LoomListMerge.mergeSorted(left: page, right: page + [90], id: { $0 }, isEqual: ==, comesBefore: <, allUpdated: true))
+        let tail = try XCTUnwrap(LoomListMerge.mergeSorted(left: page, right: page + [90], id: { $0 }, isEqual: { _, _ in false }, comesBefore: <))
         XCTAssertEqual(tail.updated.map(\.newIndex), page)
         XCTAssertEqual(tail.inserted.map(\.newIndex), [90])
         XCTAssertNil(tail.inserted.first?.oldIndex)
@@ -210,7 +210,7 @@ final class ListOpsCoreTests: XCTestCase {
     func testKeyedMergeRetainsSparseRowsAndLastDuplicateMatches() {
         let left = Array(0..<260) + [128]
         let right = [257, 0, 63, 64, 65, 127, 128, 900]
-        let result = LoomListMerge.mergeKeyed(left: left, right: right, id: { $0 }, isEqual: ==, allUpdated: true)
+        let result = LoomListMerge.mergeKeyed(left: left, right: right, id: { $0 }, isEqual: { _, _ in false })
         XCTAssertEqual(result.updated.map(\.oldIndex), [0, 63, 64, 65, 127, 260])
         XCTAssertEqual(result.updated.map(\.newIndex), [1, 2, 3, 4, 5, 6])
         XCTAssertEqual(result.inserted.map(\.oldIndex), [257, nil])
@@ -221,7 +221,7 @@ final class ListOpsCoreTests: XCTestCase {
     func testKeyedMergeMatchesBothEndsAcrossMovesAndInsertions() {
         let left = [7, 10, 20, 30, 40, 50, 60, 8][1..<7]
         let right = [9, 8, 10, 30, 20, 99, 40, 50, 60][2...]
-        let result = LoomListMerge.mergeKeyed(left: left, right: right, id: { $0 }, isEqual: ==, allUpdated: true)
+        let result = LoomListMerge.mergeKeyed(left: left, right: right, id: { $0 }, isEqual: { _, _ in false })
         XCTAssertEqual(result.removed, [2])
         XCTAssertEqual(result.inserted.map(\.oldIndex), [2, nil])
         XCTAssertEqual(result.inserted.map(\.newIndex), [1, 3])
@@ -241,7 +241,7 @@ final class ListOpsCoreTests: XCTestCase {
         let oldDuplicate = LoomListMerge.mergeKeyed(left: repeated, right: keys, id: { $0 }, isEqual: ==)
         XCTAssertEqual(oldDuplicate.removed, [2])
         XCTAssertTrue(oldDuplicate.inserted.isEmpty)
-        let newDuplicate = LoomListMerge.mergeKeyed(left: keys, right: repeated, id: { $0 }, isEqual: ==, allUpdated: true)
+        let newDuplicate = LoomListMerge.mergeKeyed(left: keys, right: repeated, id: { $0 }, isEqual: { _, _ in false })
         XCTAssertTrue(newDuplicate.removed.isEmpty)
         XCTAssertEqual(newDuplicate.inserted.map(\.newIndex), [2])
         XCTAssertEqual(newDuplicate.inserted.map(\.oldIndex), [nil])

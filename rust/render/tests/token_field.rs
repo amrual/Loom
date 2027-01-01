@@ -360,6 +360,28 @@ VStack {{ TokenField("To", text: $text, tokens: [{people}]).id("people").frame(w
 }
 
 #[test]
+fn tokens_come_from_records_and_plain_values() {
+    use loom_runtime::{controls::tokens, layout::box_model::Size, page::Surface, model::Value};
+    for (tokens, expected) in [
+        (r#"[["id": 7, "title": "Ann"], ["name": "Bob"], "Cid"]"#, &[(7, "Ann"), (1, "Bob"), (2, "Cid")][..]),
+        (r#"[["id": 7, "title": "Ann\nMarie"], ["id": 7, "name": "Bob"], "Cid", [:]]"#, &[(7, "Ann\nMarie"), (7, "Bob"), (2, "Cid"), (3, "")]),
+        ("null", &[]),
+    ] {
+        let source = format!("state text = \"\"\nstate people = {tokens}\nTokenField(\"To\", text: $text, tokens: people).id(\"people\")");
+        let screen = desktop_input::Screen::open(&source, Surface { viewport: Size { width: 300., height: 200. }, ..Surface::default() });
+        let shot = screen.page.snapshot().unwrap();
+        let values = shot.session.values();
+        let steps = shot.session.instances()[screen.page.named_instance("people").unwrap() as usize].properties.slice(shot.session.properties()).unwrap()
+            .iter().rev().find(|p| p.key == 65 && p.action.is_none()).map_or(Value::Null, |p| p.value);
+        let read = tokens::read(values, steps).unwrap().map(|token| {
+            let token = token.unwrap();
+            (token.id, values.text(token.title).unwrap().to_string())
+        }).collect::<Vec<_>>();
+        assert_eq!(read.iter().map(|(id, title)| (*id, title.as_str())).collect::<Vec<_>>(), expected, "{source}");
+    }
+}
+
+#[test]
 fn a_held_token_clear_is_cancelled_when_its_field_becomes_unavailable() {
     use loom_runtime::{controls::{Point, batch::Input as Touch}, layout::box_model::Size, page::Surface, session::Input};
     for (field, parent, sibling, cancels) in [

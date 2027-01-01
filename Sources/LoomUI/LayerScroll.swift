@@ -128,9 +128,14 @@ final class LoomLayerScrollMotion {
         var moved = reader
         guard reader.slice(moves * 13) != nil else { return false }
         heard = true
+        let previous = moving
         if flags & 6 == 0 {
             (moving, gliding) = (nil, nil)
             path.removeAll(keepingCapacity: true)
+            if moves == 0, let dropped = previous, dropped.overscroll != 0 {
+                view.releaseHeldPositionForNavigation(dropped)
+                dropped.settleScroll(at: dropped.scrollPosition - dropped.overscroll)
+            }
         } else if flags & 32 == 0, let instance = reader.integer(4) {
             moving = rows.scrollElement(Int(instance))
             gliding = flags & 4 != 0 ? moving : nil
@@ -212,16 +217,6 @@ final class LoomLayerScrollMotion {
         heard = false
         (moving, gliding) = (nil, nil)
         LoomTraceClock.glideActive = false
-    }
-
-    func yield(_ e: Element, toEdge edge: CGFloat) {
-        guard let view, e.overscroll * edge <= 0 else { return }
-        view.releaseHeldPositionForNavigation(e)
-        guard e.overscroll != 0 else { return }
-        e.settleScroll(at: e.scrollPosition - e.overscroll)
-        view.scrollMotionStep = true
-        view.applyScroll(e)
-        view.scrollMotionStep = false
     }
 
     func yieldTouch() { touchedScroll = nil }

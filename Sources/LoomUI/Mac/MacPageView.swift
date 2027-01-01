@@ -146,7 +146,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         renderer.images = source
         renderer.hostedLayers = layers
         super.init(frame: frame)
-        _ = (LoomScrollRequest.installed, LoomOverlayEffects.installed)
+        _ = LoomOverlayEffects.installed
         clipsToBounds = false
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -766,7 +766,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             guard let self, page?.closed == false else { return }
             updateNow()
             guard let handle = session.handle else { return }
-            if handle.enqueueScroll(id, kind: edge == .top ? 5 : 6, anchor: previous ?? "", animated: !reducedMotion) { present() }
+            if handle.observe([.string("scrollEnqueue"), .string(id), .int(edge == .top ? 5 : 6), .string(previous ?? ""), .double(0), .bool(!reducedMotion), .double(.nan), .bool(true)]) != nil { present() }
         }
     }
 
@@ -838,17 +838,11 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
 
     package func reveal(id: String, animated: Bool, flash: Bool) -> Bool {
         guard !id.isEmpty, page?.closed == false, let handle = session.handle,
-              handle.enqueueScroll(id, kind: 4, value: text.scale, animated: animated && !reducedMotion) else { return false }
+              handle.observe([.string("scrollEnqueue"), .string(id), .int(4), .string(""), .double(Double(text.scale)), .bool(animated && !reducedMotion), .double(.nan), .bool(true)]) != nil else { return false }
         present()
         guard session.handle === handle, let frame = pageRect(id: id, skipHidden: true) else { return false }
         if flash { _ = LoomRevealMotion.flash(frame: frame, color: LoomRevealRuntimePlan.lightColor(text.theme), delay: 0, in: content) }
         return true
-    }
-
-    func requestScroll(_ request: LoomScrollRequest) {
-        guard page?.closed == false, let handle = session.handle else { return }
-        let taken = request.enqueue { handle.enqueueScroll($0, kind: $1, anchor: $2, value: $3, animated: $4 && !reducedMotion, duration: $5) }
-        if taken { loomRuntimeNeedsFlush(session) }
     }
 
     private var scrollInsets: (top: CGFloat, bottom: CGFloat)?

@@ -71,7 +71,7 @@ final class ShakeTests: DesktopTextTestCase {
         """)
         XCTAssertTrue(screen.focus(on: "code"))
         screen.key("left", modifiers: 0)
-        screen.edit(0, session: try XCTUnwrap(screen.rustCodeInput?.field.session), range: nil, text: "x", selected: nil)
+        screen.edit(0, session: try XCTUnwrap(screen.typing?.session), range: nil, text: "x", selected: nil)
         XCTAssertEqual(beeps, 1)
         screen.key("enter", modifiers: 0)
         XCTAssertEqual(beeps, 1)

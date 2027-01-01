@@ -17,12 +17,12 @@ final class RevealAlignmentTests: XCTestCase {
         let page = try XCTUnwrap(LoomHeadlessPage.start(document: document, trust: .app))
         let handle = try XCTUnwrap(page.pageSession?.handle)
         let size = CGSize(width: 200, height: 140)
-        func needsScroll(_ id: String) -> Bool { handle.previewScroll(id, kind: 6) != nil }
+        func needsScroll(_ id: String) -> Bool { handle.observe([.string("scrollEnqueue"), .string(id), .int(6), .string(""), .double(0), .bool(false), .double(.nan), .bool(false)]) != nil }
         func rows() -> [Int] { (0..<20).filter { needsScroll("row-\($0)") } }
         XCTAssertTrue(page.step(in: size))
         XCTAssertEqual(page.frame("scroll"), CGRect(x: 0, y: 40, width: 200, height: 100))
         XCTAssertEqual(rows(), Array(3..<20))
-        XCTAssertTrue(handle.enqueueScroll("scroll", kind: 2, value: 20, animated: false))
+        XCTAssertTrue(handle.observe([.string("scrollEnqueue"), .string("scroll"), .int(2), .string(""), .double(20), .bool(false), .double(.nan), .bool(true)]) != nil)
         XCTAssertTrue(page.step(in: size))
         XCTAssertEqual(rows(), [0] + Array(4..<20))
         page.set("gone", .int(9))

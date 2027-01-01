@@ -21,7 +21,7 @@ pub fn content_targets(
     for (id, node) in nodes.iter().enumerate().rev() {
         if !targets[id].state_content {
             for edge in node.children.slice(edges).ok_or(Error::InvalidReference)? {
-                let child = edge.child as usize;
+                let child = edge.child() as usize;
                 if child <= id || child >= nodes.len() {
                     return Err(Error::InvalidReference);
                 }

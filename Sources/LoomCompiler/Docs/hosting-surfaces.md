@@ -44,7 +44,6 @@ A range takes its glyph rects, a hotspot a rect in the layout's coordinates insi
 Actions are live only under a view with `onTextAction` (the `input` topic). The pointer shows the action's cursor, even over a host `pointerCursor`. A click runs `tap` unless it made a selection, hovering runs `enter` and `exit`, and a right-click runs `menu` with `menuEvent` set.
 Each action is an accessibility link whose press and show-menu run `tap` and `menu`. A host that filters clicks with `allowsHitTest` asks `loomView.textAction(at:)` for the id, payload, frame and cursor under a point.
 Spoilers need no action: `loomView.concealsSpoiler(at:)` tells such a host whether a still concealed spoiler is under a point, and a revealed one is plain text again.
-`layout.withSelectionGeometry(_:)` sets per-line drag and selection paint offsets, such as the inset of a right-to-left line in a quote, without a drawing decoration.
 
 ### Connected text backgrounds and raster images
 

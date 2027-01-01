@@ -26,10 +26,6 @@ enum LoomHostedGlassPoolPolicy {
         (!blends && resized) || specChanged() || generationChanged
     }
 
-    static func groupLayout<Layout>(blends: Bool, deferred: Layout, grouped: Layout) -> Layout {
-        blends ? deferred : grouped
-    }
-
     static func clipRadius(_ radius: CGFloat, size: CGSize, clip: Bool) -> CGFloat {
         clip ? min(radius, min(size.width, size.height) / 2) : 0
     }

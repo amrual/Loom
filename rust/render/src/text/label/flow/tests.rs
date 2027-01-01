@@ -3,7 +3,7 @@ use crate::text::label::walk::{self, Lines, Room, balanced};
 use crate::text::label::{Clusters, Label, Letter, Line, Look, Mark, Missing, Source, Span};
 use crate::text::line_fit::Reading;
 use crate::text::stack::Stack;
-use std::sync::OnceLock;
+use std::{cell::Cell, sync::OnceLock};
 
 pub(in crate::text::label) fn held(text: &str) -> Label {
     let units: Vec<u16> = text.encode_utf16().collect();
@@ -241,4 +241,26 @@ fn a_paragraph_cuts_its_last_allowed_line_within_the_reserved_room() {
         assert_eq!((cut.rows[0].line.row.cut, cut.rows[0].line.row.width), (true, 40.));
         Ok(())
     });
+}
+
+#[test]
+fn a_last_allowed_line_read_from_the_right_leaves_the_insets_out_of_the_width() {
+    let width = |text: &str, limit, blocks: &[Block], cut: Options| {
+        let found = Cell::new(0.);
+        with(text, |source| {
+            found.set(flowed(source, &Options { limit, ..cut }, blocks, 0.)?.flow.width);
+            Ok(())
+        });
+        found.get()
+    };
+    let cut = Options { has_cut: true, cut_width: 60., cut_height: 30., ..options(4, 0, 300., false) };
+    for leading_cut in [true, false] {
+        let cut = Options { leading_cut, ..cut };
+        assert_eq!(["word", "WORD"].map(|text| width(text, 0, &[], cut)), [100., 100.]);
+        assert_eq!(["word", "WORD"].map(|text| width(text, 1, &[], cut)), [100., 40.]);
+        assert_eq!(width("WORD", 2, &[], cut), 100.);
+    }
+    let block = Block { length: 4, padding: 4., trailing: 20., ..Block::default() };
+    let plain = options(4, 0, 300., false);
+    assert_eq!([0, 1].map(|limit| width("WORD", limit, &[block], plain)), [68., 40.]);
 }

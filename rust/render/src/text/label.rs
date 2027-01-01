@@ -172,7 +172,6 @@ impl Ask {
 pub struct Stacked {
     pub lines: Vec<Line>,
     pub width: f64,
-    pub turned_width: f64,
     pub height: f64,
     pub truncated: bool,
     pub has_source: bool,
@@ -705,7 +704,7 @@ impl Label {
                 lines.push(source);
             }
         }
-        Ok(Stacked { lines, width: flow.width, height: flow.height, turned_width: flow.turned_width, truncated, has_source, boxes, box_width: flow.box_width, ..Default::default() })
+        Ok(Stacked { lines, width: flow.width, height: flow.height, truncated, has_source, boxes, box_width: flow.box_width, ..Default::default() })
     }
 
     fn progress(&self) -> std::sync::MutexGuard<'_, Option<Progress>> {
@@ -849,6 +848,10 @@ where
 
     fn refuses(&self, mark: f64, room: f64) -> bool {
         mark > room
+    }
+
+    fn contains_rtl(&self, line: &Line) -> bool {
+        line.row.contains_rtl
     }
 
     fn measure(&self, line: &Line) -> walk::Measure {

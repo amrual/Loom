@@ -664,7 +664,8 @@ final class PagerTests: PagerSwipeTestCase {
         let before = scroll.contentSize.height
         for row in 0..<4 { change(view, "second", row: row, grown) }
         XCTAssertEqual(scroll.contentSize.height, before)
-        view.requestScroll(LoomScrollRequest(id: "p1", target: .reveal(gap: 0), animated: false))
+        XCTAssertTrue(view.runtime.pageSession?.handle?.observe([.string("scrollEnqueue"), .string("p1"), .int(1), .string(""), .double(0), .bool(false), .double(.nan), .bool(true)]) != nil)
+        view.runtime.pageSession?.pendingScroll = true
         view.updateNow()
         XCTAssertGreaterThan(scroll.contentSize.height, before)
         XCTAssertFalse(view.holdsLayout(in: p1))

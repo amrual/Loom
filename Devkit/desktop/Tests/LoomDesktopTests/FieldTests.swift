@@ -80,14 +80,12 @@ final class FieldTests: DesktopTextTestCase {
 
     func testTabSkipsOptedOutFieldsWithoutBlockingExplicitFocus() throws {
         let screen = try tabForm(middleHidden: false, focusable: false)
-        XCTAssertFalse(screen.hasMultipleFields)
         XCTAssertTrue(screen.focus(on: "last"))
         XCTAssertEqual(tab(screen, back: true), "First")
         XCTAssertEqual(tab(screen), "First")
 
         screen.change(0) { $0.set("include", .bool(true)) }
         screen.frame(screen.size, scale: 1, time: 1)
-        XCTAssertTrue(screen.hasMultipleFields)
         XCTAssertEqual(tab(screen), "Last")
         XCTAssertEqual(tab(screen, back: true), "First")
         XCTAssertTrue(screen.focus(on: "middle"))
@@ -111,7 +109,6 @@ final class FieldTests: DesktopTextTestCase {
             screen.send("check")
             return events.last
         }
-        XCTAssertFalse(screen.hasMultipleFields)
         XCTAssertFalse(screen.focus(on: "second"))
         XCTAssertTrue(screen.focus(on: "first"))
         XCTAssertEqual(current(tab: 0), "current first")

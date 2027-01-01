@@ -144,12 +144,6 @@ extension CALayer: LoomAnimatedLayer {
     }
 }
 
-package enum LoomBackdropFilter {
-    package static func colorControls(saturation: CGFloat, brightness: CGFloat) -> NSObject? {
-        CIFilter(name: "CIColorControls", parameters: [kCIInputSaturationKey: saturation, kCIInputBrightnessKey: brightness])
-    }
-}
-
 public enum LoomAlphaFilter {
     static func gaussianBlur(_ radius: CGFloat, name: String? = nil) -> NSObject? {
         let filter = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: radius])

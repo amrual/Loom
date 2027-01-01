@@ -16,11 +16,6 @@ final class GlassGroupLifecyclePolicyTests: XCTestCase {
         XCTAssertTrue(update(4, -1).recycle)
         XCTAssertTrue(update(0, 4, host: false).recycle)
         XCTAssertFalse(update(4, 4, factory: false).enabled)
-        var count = 1
-        Policy.register(blends: true, count: &count)
-        XCTAssertFalse(Policy.unregister(blends: true, count: &count))
-        XCTAssertFalse(Policy.unregister(blends: false, count: &count))
-        XCTAssertTrue(Policy.unregister(blends: true, count: &count))
     }
 
     func testReorderUpdatesMemberOrder() {
@@ -32,7 +27,6 @@ final class GlassGroupLifecyclePolicyTests: XCTestCase {
             var placed = CGRect.zero
             var size = CGSize.zero
             var generation = 1
-            var placementPressScale: CGFloat = 2
         }
         final class Tier: GlassLifecycleTier {
             var owner: TestGroup? = TestGroup()

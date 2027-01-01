@@ -58,7 +58,7 @@ extension LoomRustReader {
         guard let curve = fields((timing: "", points: [Double](), duration: 0.0, delay: 0.0), { curve, name, reader in
             switch name {
             case "timing":
-                curve.timing = reader.byte() == 5 ? reader.utf8() ?? "" : ""
+                curve.timing = reader.byte() == 5 ? reader.text() ?? "" : ""
                 return !curve.timing.isEmpty
             case "points":
                 curve.points = (reader.value()?.asList ?? []).compactMap(\.asDouble)
@@ -89,7 +89,7 @@ extension LoomRustReader {
     private mutating func fields<T>(_ start: T, _ read: (inout T, String, inout LoomRustReader) -> Bool) -> T? {
         guard byte() == 7, let count = count() else { return nil }
         var result = start
-        for _ in 0 ..< count { guard let name = utf8(), read(&result, name, &self) else { return nil } }
+        for _ in 0 ..< count { guard let name = text(), read(&result, name, &self) else { return nil } }
         return result
     }
 }

@@ -78,7 +78,7 @@ public extension LoomPageView {
             return
         }
         guard let session = rowSession, let page = session.handle else { return }
-        if page.enqueueScroll(scope, kind: 2, value: y, animated: animated) {
+        if page.observe([.string("scrollEnqueue"), .string(scope), .int(2), .string(""), .double(Double(y)), .bool(animated), .double(.nan), .bool(true)]) != nil {
             session.dirty = true
             needsLayout = true
             updateNow()

@@ -5281,6 +5281,39 @@ on animated() { withAnimation(2.007) { active = !active; emit("sent") } }"#);
 }
 
 #[test]
+fn hosted_scroll_actions_execute_in_rust_without_host_enqueue() {
+    let source = r#"
+        import scroll
+        ScrollView {
+            VStack(spacing: 0) {
+                for i in range(40) key i { Rect().frame(width: 200, height: 30).id("r\(i)") }
+            }
+        }.frame(width: 200, height: 120).id("feed")
+        on goOffset() { scroll.toOffset("feed", 200, false) }
+        on goBy() { scroll.by("feed", 60, false) }
+        on goRow() { scroll.to("r20", "top", false) }
+        on goReveal() { scroll.reveal("r0", 0, false) }
+    "#;
+    let surface = list(&[200, 120, 1, 1, 1, 0, 0, 0].map(int));
+    let options = list(&[vec![1], vec![1], vec![1], int(250), int(16384), int(64), vec![1], list(&[])]);
+    let place = [text("place"), surface.clone(), options, list(&[]), list(&[]), vec![1], int(0), vec![0]];
+    let render = [text("render"), surface, list(&[])];
+    for (mode, cmd) in [("render", &render[..]), ("place", &place[..])] {
+        let page = motion_tests::test_page(source);
+        let offset = || crate::with_page_snapshot(page, |s| s.layout.layout.tree.offset(s.layout.element(0).unwrap()).y).unwrap();
+        assert!(ask(page, cmd).is_some(), "{mode} initial");
+        assert_eq!(offset(), 0., "{mode} initial");
+        for (action, expected) in [("goOffset", 200.), ("goBy", 260.), ("goRow", 600.), ("goReveal", 0.)] {
+            let call = list(&[int(1), text(action), list(&[])]);
+            assert!(ask(page, &[text("send"), int(1), call]).is_some(), "{mode} {action}");
+            assert!(ask(page, cmd).is_some(), "{mode} {action} step");
+            assert_eq!(offset(), expected, "{mode} {action}");
+        }
+        assert!(crate::free(page));
+    }
+}
+
+#[test]
 fn a_page_is_drawn_again_when_its_host_places_other_rows() {
     let page = motion_tests::test_page(r##"ScrollView { LazyVStack(spacing: 0) { for row in range(400) key row {
         ZStack { Rect().fill("#ff0000").fillWidth().fillHeight() }.frame(height: 20)

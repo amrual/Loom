@@ -348,7 +348,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var rustHoldsTab: Bool { hostedPage?.hasTab == true }
     var rustHoldsRow: Bool { drawsRustPage && hostedPage?.hasRow == true }
     var isLiftingRow: Bool { drawsRustPage && hostedPage?.hasLiftedRow == true }
-    var rustRowHole: Int? { rustHoldsRow ? hostedPage?.rowHole : nil }
     func pathOpacity(_ e: Element) -> Double? { drawsRustPage ? hostedPage?.shownOpacity(of: e) ?? 0 : nil }
     func indicator(_ e: Element) -> Double { drawsRustPage ? hostedPage?.shownOpacity(of: e, indicator: true) ?? 0 : painter.indicator(e) }
 
@@ -655,7 +654,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var typed: ((String, String, Int) -> Void)?
     var pressed: ((String, String, Range<Int>) -> Bool)?
     var submitted: ((String, String) -> Void)?
-    public var returned: (() -> Void)?
     private(set) lazy var scenes = document.uses(.scene3d) ? Scenes(self) : nil
     var wordLayers: [String: (dust: LoomDustLayer?, blink: (UInt32, Range<Double>)?)] = [:]
     private var holdsSecretInput: Bool { !secretInputs.isEmpty || painter.texts.holdsSecret || rustFieldElement?.style.secretField.isEmpty == false }
@@ -687,7 +685,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public convenience init(document: Document, title: String, size: CGSize, state: [String: Value], rightToLeft: Bool = false, palette: Palette? = nil, images: Images? = nil, libraries: LoomLibraries = .standard, trust: LoomTrust = .app, fallback: LoomEnvironment? = nil) throws {
-        let clock = Clock(), environment = try Environment(nil)
+        let clock = Clock(), environment = Environment()
         environment.fallback = fallback
         var parts = Parts(document: document, title: title, size: size, theme: try palette ?? Palette(file: nil, name: "Day"), images: try images ?? Images(icons: nil, media: nil),
                           environment: environment, libraries: clock.install(in: libraries, for: document), clock: clock)
@@ -704,16 +702,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let palette = try? chosenTheme?(), palette.isDark != theme.isDark else { return }
         wear(palette)
         requestHostFrame(212)
-    }
-
-    public func takeTheme(of other: Screen) {
-        (theme, chosenTheme) = (other.theme, other.chosenTheme)
-        dress(tokenState)
-    }
-
-    public func repaint(dark: Bool) {
-        guard let palette = try? Palette(file: nil, name: dark ? "Night" : "Day") else { return }
-        wear(palette)
     }
 
     func wear(_ palette: Palette) {
@@ -770,7 +758,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func installed(in libraries: LoomLibraries) -> LoomLibraries {
-        var installed = scrollActions.install(in: libraries, for: document)
+        var installed = libraries
         if OverlayEffects.uses(document) { installed = overlayEffects.install(in: installed, for: document) }
         if let scenes { installed = scenes.install(in: installed) }
         return installed
@@ -1410,7 +1398,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    func layOut() { relayout() }
 
     package var heldElement: Element? { painter.dragged ?? painter.pressed }
 
@@ -2126,10 +2113,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     static let tabKinds = Field.kinds.union([.timePicker])
-
-    var hasMultipleFields: Bool {
-        runtime.request([.string("keyboardStep"), .bool(true), .bool(true), .null], observing: true)?.firstFlag == true
-    }
 
     func clears(_ e: Element, at local: CGPoint) -> Bool { e.kind == .searchField && drawsRustPage && hostedPage?.clears(e, at: local) == true }
 

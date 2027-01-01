@@ -82,7 +82,6 @@ extension LoomEffectHost {
         guard let lens = l.surface?.displacement ?? LoomBackdropDisplacement(delegate: LoomActionlessDelegate.shared) else { return }
         if l.surface?.displacement == nil {
             l.surfaceIfNeeded().displacement = lens
-            l.sublayers?.forEach { ($0 as? LoomLayer)?.isDisplacementMap = true }
         }
         lens.update(on: l, amount: plan.amount, blur: plan.blur, scale: scale)
     }
@@ -91,6 +90,5 @@ extension LoomEffectHost {
         guard let lens = l.surface?.displacement else { return }
         lens.remove(from: l)
         l.surface?.displacement = nil
-        l.sublayers?.forEach { ($0 as? LoomLayer)?.isDisplacementMap = false }
     }
 }

@@ -101,7 +101,7 @@ final class BusySpeechTests: ScreenTestCase {
 
     func testItSpeaksTheWordsOfTheHost() throws {
         let screen = try open("state waiting = true\nVStack { Text(\"Send\").busy(waiting) }")
-        screen.environment.strings = ["VoiceOver.Common.Loading": "Lädt", "VoiceOver.Common.Done": "Fertig"]
+        screen.environment.fallback = DefaultEnvironment(strings: ["VoiceOver.Common.Loading": "Lädt", "VoiceOver.Common.Done": "Fertig"])
         XCTAssertEqual(words(screen, at: 0), [])
         XCTAssertEqual(words(screen, at: 1), ["Lädt"])
         wait(screen, false)

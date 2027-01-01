@@ -1,3 +1,4 @@
+use crate::display::PinPosition;
 use super::Point;
 use crate::model::{Frame, TableRange};
 
@@ -165,9 +166,35 @@ impl HitNode {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct HitEdge {
-    pub child: u32,
-    pub pinned_shift: Option<crate::display::PinPosition>,
+pub enum HitEdge {
+    Child(u32),
+    Viewport(u32, f64),
+    Content(u32, f64),
+}
+
+impl HitEdge {
+    pub fn child(self) -> u32 {
+        match self {
+            Self::Child(id) | Self::Viewport(id, _) | Self::Content(id, _) => id,
+        }
+    }
+
+    pub fn set_pin(&mut self, pin: Option<PinPosition>) {
+        let id = self.child();
+        *self = match pin {
+            None => Self::Child(id),
+            Some(PinPosition::Viewport(y)) => Self::Viewport(id, y),
+            Some(PinPosition::Content(y)) => Self::Content(id, y),
+        };
+    }
+
+    pub fn pinned_shift(self) -> Option<PinPosition> {
+        match self {
+            Self::Child(_) => None,
+            Self::Viewport(_, y) => Some(PinPosition::Viewport(y)),
+            Self::Content(_, y) => Some(PinPosition::Content(y)),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -336,15 +363,15 @@ fn edges_of<'a>(tree: &HitTree<'a>, node: &HitNode) -> Option<impl Iterator<Item
 fn is_opened_in(tree: &HitTree<'_>, parent: &HitNode, wrapper: u32) -> bool {
     let Some(node) = tree.nodes.get(wrapper as usize).filter(|node| node.transparent) else { return false };
     edges_of(tree, node).into_iter().flatten().any(|inner| {
-        edges_of(tree, parent).into_iter().flatten().any(|edge| edge.child == inner.child) || is_opened_in(tree, parent, inner.child)
+        edges_of(tree, parent).into_iter().flatten().any(|edge| edge.child() == inner.child()) || is_opened_in(tree, parent, inner.child())
     })
 }
 
 fn pinned_shift(tree: &HitTree<'_>, parent: &HitNode, child: u32) -> Option<Option<f64>> {
-    let Some(edge) = edges_of(tree, parent)?.find(|edge| edge.child == child) else {
+    let Some(edge) = edges_of(tree, parent)?.find(|edge| edge.child() == child) else {
         return is_opened_in(tree, parent, child).then_some(None);
     };
-    Some(edge.pinned_shift.map(|shift| shift.screen(tree.pin_offset)))
+    Some(edge.pinned_shift().map(|shift| shift.screen(tree.pin_offset)))
 }
 
 fn inside_foreground_clip(node: &HitNode, inside: bool, p: Point) -> bool {
@@ -610,7 +637,7 @@ impl HitWalk {
                     } else {
                         *tree.edges.get(edge_at)?
                     };
-                    if edge.child <= parent {
+                    if edge.child() <= parent {
                         return None;
                     }
                     if end - 1 > start {
@@ -623,7 +650,7 @@ impl HitWalk {
                             careful,
                         });
                     }
-                    let local = if let Some(dy) = edge.pinned_shift.map(|s| s.screen(tree.pin_offset)) {
+                    let local = if let Some(dy) = edge.pinned_shift().map(|s| s.screen(tree.pin_offset)) {
                         Point {
                             x: point.x,
                             y: point.y - dy,
@@ -633,7 +660,7 @@ impl HitWalk {
                     };
                     (
                         Hit {
-                            instance: edge.child,
+                            instance: edge.child(),
                             point: local,
                         },
                         careful,
@@ -967,10 +994,10 @@ impl HitWalk {
     fn header_cover(&mut self, tree: &HitTree<'_>, node: &HitNode, p: Point) -> Option<usize> {
         let edges = node.pinned_children.slice(tree.edges)?;
         edges.iter().rposition(|edge| {
-            let Some(child) = tree.nodes.get(edge.child as usize) else { return false };
+            let Some(child) = tree.nodes.get(edge.child() as usize) else { return false };
             if child.is_header {
-                let dy = edge.pinned_shift.map_or(0., |shift| shift.screen(tree.pin_offset));
-                self.painted_hit(tree, edge.child, Point { x: p.x, y: p.y - dy })
+                let dy = edge.pinned_shift().map_or(0., |shift| shift.screen(tree.pin_offset));
+                self.painted_hit(tree, edge.child(), Point { x: p.x, y: p.y - dy })
             } else {
                 child.transparent && !child.hidden && self.header_cover(tree, child, p).is_some()
             }
@@ -986,11 +1013,11 @@ impl HitWalk {
     ) -> bool {
         if let Some(edges) = node.pinned_children.slice(tree.edges) {
             for edge in edges {
-                let local = match edge.pinned_shift.map(|s| s.screen(tree.pin_offset)) {
+                let local = match edge.pinned_shift().map(|s| s.screen(tree.pin_offset)) {
                     Some(dy) => Point { x: p.x, y: p.y - dy },
                     None => p,
                 };
-                if self.painted_hit_at(tree, edge.child, local, budget) {
+                if self.painted_hit_at(tree, edge.child(), local, budget) {
                     return true;
                 }
             }
@@ -1000,16 +1027,16 @@ impl HitWalk {
             && let Some(edges) = range.slice(tree.row_edges)
         {
             return edges.iter().any(|r| {
-                let local = match r.edge.pinned_shift.map(|s| s.screen(tree.pin_offset)) {
+                let local = match r.edge.pinned_shift().map(|s| s.screen(tree.pin_offset)) {
                     Some(dy) => Point { x: p.x, y: p.y - dy },
                     None => p,
                 };
-                self.painted_hit_at(tree, r.edge.child, local, budget)
+                self.painted_hit_at(tree, r.edge.child(), local, budget)
             });
         }
         if let Some(edges) = node.children.slice(tree.edges) {
             for edge in edges {
-                if self.painted_hit_at(tree, edge.child, p, budget) {
+                if self.painted_hit_at(tree, edge.child(), p, budget) {
                     return true;
                 }
             }
@@ -1079,11 +1106,11 @@ impl HitWalk {
     ) -> bool {
         if let Some(edges) = node.pinned_children.slice(tree.edges) {
             for edge in edges {
-                let local = match edge.pinned_shift.map(|s| s.screen(tree.pin_offset)) {
+                let local = match edge.pinned_shift().map(|s| s.screen(tree.pin_offset)) {
                     Some(dy) => Point { x: p.x, y: p.y - dy },
                     None => p,
                 };
-                if self.foreground_hit_at(tree, edge.child, local, is_raised, budget) {
+                if self.foreground_hit_at(tree, edge.child(), local, is_raised, budget) {
                     return true;
                 }
             }
@@ -1093,16 +1120,16 @@ impl HitWalk {
             && let Some(edges) = range.slice(tree.row_edges)
         {
             return edges.iter().any(|r| {
-                let local = match r.edge.pinned_shift.map(|s| s.screen(tree.pin_offset)) {
+                let local = match r.edge.pinned_shift().map(|s| s.screen(tree.pin_offset)) {
                     Some(dy) => Point { x: p.x, y: p.y - dy },
                     None => p,
                 };
-                self.foreground_hit_at(tree, r.edge.child, local, is_raised, budget)
+                self.foreground_hit_at(tree, r.edge.child(), local, is_raised, budget)
             });
         }
         if let Some(edges) = node.children.slice(tree.edges) {
             for edge in edges {
-                if self.foreground_hit_at(tree, edge.child, p, is_raised, budget) {
+                if self.foreground_hit_at(tree, edge.child(), p, is_raised, budget) {
                     return true;
                 }
             }
@@ -1167,8 +1194,8 @@ mod tests {
             },
         ];
         let edges = [
-            HitEdge { child: 1, pinned_shift: None },
-            HitEdge { child: 2, pinned_shift: None },
+            HitEdge::Child(1),
+            HitEdge::Child(2),
         ];
         let mut targets = [Target::default(); 3];
         targets[2].control.tap = true;
@@ -1206,7 +1233,7 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let edges = [HitEdge { child: 1, pinned_shift: None }];
+        let edges = [HitEdge::Child(1)];
         let poses = [ProjectivePose {
             center: Point::default(),
             xx: 1.,
@@ -1340,7 +1367,7 @@ mod tests {
             },
             HitNode { frame: rect(40., 40., 20., 20.), parent: Some(0), ..Default::default() },
         ];
-        let edges = [HitEdge { child: 1, pinned_shift: None }];
+        let edges = [HitEdge::Child(1)];
         let poses = [ProjectivePose { tx: 30., ..STILL }];
         let content_poses = [Affine { a: 1., b: 0., c: 0., d: 1., tx: 10., ty: -5. }];
         let tree = HitTree { content_poses: &content_poses, ..tree(&mut nodes, &edges, &poses) };
@@ -1375,8 +1402,8 @@ mod tests {
             },
         ];
         let edges = [
-            HitEdge { child: 1, pinned_shift: None },
-            HitEdge { child: 2, pinned_shift: None },
+            HitEdge::Child(1),
+            HitEdge::Child(2),
         ];
         let mut walk = HitWalk::default();
         let ht = tree(&mut nodes, &edges, &[]);

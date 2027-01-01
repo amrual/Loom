@@ -4,7 +4,6 @@ public struct LoomGlassSpecPolicy: Equatable {
     public let dark: Bool
     public let appearance: String?
     public let radius: CGFloat
-    public let explicitRadius: CGFloat?
     public let tint: Value?
     public let tintAlpha: CGFloat
     public let colorAlpha: CGFloat?
@@ -12,7 +11,6 @@ public struct LoomGlassSpecPolicy: Equatable {
     public let shadow: Bool
     public let border: Bool
     public let forceBlur: Bool
-    public let clear: Bool
 
     public init(_ value: Value, cornerRadius: CGFloat, darkTheme: Bool, backgroundLightness: @autoclosure () -> CGFloat) {
         let fields: LoomRecord?
@@ -31,8 +29,7 @@ public struct LoomGlassSpecPolicy: Equatable {
         default: appearance = nil
         }
         dark = appearance.map { $0 == "dark" } ?? darkTheme
-        explicitRadius = number("radius") ?? number("cornerRadius")
-        radius = explicitRadius ?? (cornerRadius > 0 ? cornerRadius : 16)
+        radius = number("radius") ?? number("cornerRadius") ?? (cornerRadius > 0 ? cornerRadius : 16)
         let strength = number("tintAlpha").map { max(0, min(1, $0)) }
         tint = fields?["tint"].flatMap { $0 == .null ? nil : $0 }
         customTint = tint != nil && flag("customTint")
@@ -41,7 +38,6 @@ public struct LoomGlassSpecPolicy: Equatable {
         shadow = flag("shadow", default: true)
         border = flag("border", default: true)
         forceBlur = flag("forceBlur")
-        clear = fields?["style"]?.text == "clear"
     }
 
     public enum Tint: Equatable {

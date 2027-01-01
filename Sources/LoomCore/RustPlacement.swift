@@ -115,7 +115,7 @@ public final class LoomHostLayout {
 }
 
 extension LoomRustSession {
-    func measuredElement(_ index: Int, _ node: Int, _ frame: CGRect, row: Int = Int(UInt32.max)) -> Element? {
+    func measuredElement(_ index: Int, _ node: Int, _ frame: CGRect) -> Element? {
         if measuring == nil {
             var all: [Element] = []
             root.forEachInSubtree { all.append($0) }
@@ -123,7 +123,6 @@ extension LoomRustSession {
         }
         guard let all = measuring, all.indices.contains(index), Int(all[index].node) == node else { return nil }
         let element = all[index]
-        if row != Int(UInt32.max), sequence(first: element, next: { $0.parent }).first(where: { $0.parent?.kind == .forEach })?.locals.last?.asInt != row { return nil }
         if element.frame != frame { element.dirty.insert(.moved); element.frame = frame }
         return element
     }

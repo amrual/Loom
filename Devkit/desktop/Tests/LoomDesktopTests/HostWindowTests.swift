@@ -21,20 +21,22 @@ final class HostWindowTests: DocumentsCase {
         state count = 0
         VStack(alignment: .leading) {
             Button("Count") { count += 1 }.id("count")
-            Button("Fly") { emit("launchFlight", "box", ["timeout": 9]) }.id("fly").flightSource("box")
+            Rect().frame(width: 20, height: 20).flightSource("box")
             if count > 0 { Rect().frame(width: 20, height: 20).flightTarget("box", hold: 5) }
         }
         """#)
         time = 1
         addTeardownBlock { [retitle = Desktop.retitle] in Desktop.retitle = retitle }
-        Desktop.screen = try Desktop.start(with: Screen(Options([path("page")])))
+        Desktop.screen = try Desktop.open(Screen(Options([path("page")])))
         draw()
     }
 
     private func count() -> Int? { page?.runtime.value(of: "count")?.asInt }
 
+    private func fly() { XCTAssertEqual(page?.launchFlight("box", timeout: 9), true) }
+
     private func open() throws -> HostWindow {
-        let made = try Desktop.makeWindow { $0.screen = try Desktop.start(with: Screen(Options([path("second")]))) }
+        let made = try Desktop.makeWindow { $0.screen = try Desktop.open(Screen(Options([path("second")]))) }
         made.perform { draw() }
         return made
     }
@@ -71,7 +73,7 @@ final class HostWindowTests: DocumentsCase {
 
     func testAViewFliesOnlyInsideItsWindow() throws {
         let second = try open()
-        try second.perform { try tap("fly") }
+        second.perform(fly)
         XCTAssertEqual(second.screen?.isFlightPending("box"), true)
         try tap("count")
         XCTAssertNil(Desktop.main.flights)
@@ -85,7 +87,7 @@ final class HostWindowTests: DocumentsCase {
         for lands in [false, true] {
             let second = try open(), screen = try XCTUnwrap(second.screen)
             try second.perform {
-                try tap("fly")
+                fly()
                 if lands { try tap("count") }
             }
             let flights = try XCTUnwrap(second.flights)
@@ -96,81 +98,50 @@ final class HostWindowTests: DocumentsCase {
             XCTAssertTrue(flights.held.isEmpty)
             XCTAssertNil(flights.next)
             XCTAssertFalse(screen.isFlightPending("box") || screen.isFlightLanding("box"))
-            XCTAssertTrue(second.shown.isEmpty)
+            XCTAssertNil(second.screen)
         }
     }
 
-    func testALateEventOfADocumentReachesItsOwnWindow() throws {
-        let second = try open(), document = try XCTUnwrap(second.document)
-        XCTAssertEqual(document.emitted?("launchFlight", [.string("box")]), true)
-        XCTAssertEqual(second.screen?.isFlightPending("box"), true)
-        XCTAssertNil(Desktop.main.flights)
-        XCTAssertTrue(Desktop.window === Desktop.main)
+    private func sent() -> Int? { page?.runtime.value(of: "text")?.text.count }
+
+    private func openLines() throws -> HostWindow {
+        try write("page", "state text = \"\"\nTextField(\"Text\", text: $text).lineLimit(4).id(\"field\").frame(width: 200, height: 90)")
+        try start()
+        try tap("field")
+        let second = try Desktop.makeWindow { $0.screen = try Desktop.open(Screen(Options([path("page")]))) }
+        try second.perform {
+            draw()
+            try tap("field")
+        }
+        return second
     }
 
     func testAHeldReturnKeyStaysInItsWindow() throws {
-        try write("page", "meta returnKey = \"send\"\nstate sent = 0\non send() { sent = sent + 1 }\nText(\"Page\")")
-        func sent() -> Int? { page?.runtime.value(of: "sent")?.asInt }
-        try start()
-        let second = try Desktop.makeWindow { $0.screen = try Desktop.start(with: Screen(Options([path("page")]))) }
-        second.perform { draw() }
-        try press("enter")
+        let second = try openLines()
+        try press("enter", 1)
         XCTAssertEqual(sent(), 1)
         try second.perform {
-            try press("enter", 32)
+            try press("enter", 33)
             XCTAssertEqual(sent(), 0)
-            try press("enter")
+            try press("enter", 1)
             XCTAssertEqual(sent(), 1)
         }
     }
 
     func testKeysHeldInOneWindowAreTypedThere() throws {
-        try write("page", "meta returnKey = \"send\"\nstate sent = 0\non send() { sent = sent + 1 }\nText(\"Page\")")
-        func sent() -> Int? { page?.runtime.value(of: "sent")?.asInt }
-        try start()
-        let second = try Desktop.makeWindow { $0.screen = try Desktop.start(with: Screen(Options([path("page")]))) }
-        second.perform { draw() }
+        let second = try openLines()
         let hold = LoomTypingHold()
-        try press("enter")
+        try press("enter", 1)
         second.perform {
             hold.end(opened: true)
             XCTAssertEqual(sent(), 0)
         }
         XCTAssertEqual(sent(), 1)
         let closed = LoomTypingHold()
-        try second.perform { try press("enter") }
+        try second.perform { try press("enter", 1) }
         Desktop.windows[second.id] = nil
         closed.end(opened: true)
         XCTAssertEqual(sent(), 1)
-    }
-
-    func testReturnRunsTheReturnKeyUnlessAFieldTakesIt() throws {
-        try write("page", """
-        meta returnKey = "send"
-        state sent = 0
-        state text = ""
-        on send() { sent = sent + 1 }
-        VStack(spacing: 0) {
-            TextField("Text", text: $text).id("plain").frame(width: 200, height: 30)
-            TextField("Text", text: $text).onTap { sent = 10 }.id("own").frame(width: 200, height: 30)
-        }
-        """)
-        try start()
-        for (field, sent) in [(nil, 1), ("plain", 2), ("own", 10)] as [(String?, Int)] {
-            if let field { try tap(field) }
-            try press("enter")
-            XCTAssertEqual(page?.runtime.value(of: "sent"), .int(sent))
-        }
-    }
-
-    func testADocumentCanOpenWithoutTheFocus() throws {
-        for accepts in [true, false] {
-            try write("page", "meta acceptsFocus = \(accepts)\nstate text = \"\"\nTextField(\"Text\", text: $text).id(\"field\").frame(width: 200, height: 30)")
-            try start()
-            try tap("field")
-            XCTAssertEqual(page?.holdsKeyboard, accepts)
-            XCTAssertEqual(page?.focus(on: "field"), true)
-        }
     }
 
     func testAPageKeepsTheExactColorOfItsBackground() throws {
@@ -180,40 +151,5 @@ final class HostWindowTests: DocumentsCase {
             let picture = try XCTUnwrap(TestPNG.decode(try shot(name))), color = picture.rgb(20, 400)
             XCTAssertEqual([color.r, color.g, color.b], [239, 239, 243], name)
         }
-    }
-
-    private func landing(_ document: Screen?, _ keys: String...) -> [Double?] {
-        let fields = document?.runtime.value(of: "arrival")?.fields
-        return keys.map { fields?[$0]?.asDouble }
-    }
-
-    func testADocumentLaunchesAFlightWithAnEvent() throws {
-        LoomStandardLibrary.reduceMotionOverride = false
-        try write("page", """
-        state arrival = nil
-        state rows = []
-        ZStack(alignment: .topLeading) {
-            for m in slice(rows, 0, 20) key m.id {
-                Rect().frame(width: m.w, height: 32).margin(leading: 200, top: 100).flightTarget("send", hold: 0.3).onFlight { arrival = mergeRecord(landing, ["k": m.id]) }
-            }
-            Rect().frame(width: 120, height: 40).cornerRadius(8).margin(leading: 20, top: 200).flightSource("send")
-                .onTap { emit("launchFlight", "send", ["parks": true]); rows = rows + [["id": 7, "w": 140]] }.id("send")
-            Rect().frame(width: 40, height: 40).margin(leading: 20, top: 250).onTap { emit("launchFlight", "send", ["timeout": 5]) }.id("wait")
-            Rect().frame(width: 40, height: 40).margin(leading: 80, top: 250).onTap { emit("launchFlight", "missing") }.id("miss")
-        }.fillWidth().fillHeight()
-        """)
-        try start()
-        try tap("miss")
-        XCTAssertNil(page?.flights)
-        try tap("send")
-        XCTAssertEqual(landing(page, "k", "x", "y", "w", "h", "r"), [7, -180, 100, 120, 40, 8])
-        XCTAssertEqual(page?.isFlightLanding("send"), true)
-        draw(after: 0.4)
-        XCTAssertEqual(page?.isFlightLanding("send"), false)
-        try tap("wait")
-        draw(after: 2)
-        XCTAssertEqual(page?.isFlightPending("send"), true)
-        draw(after: 4)
-        XCTAssertEqual(page?.isFlightPending("send"), false)
     }
 }

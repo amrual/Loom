@@ -322,14 +322,14 @@ final class ChildScreenTests: DesktopTextTestCase {
         draw(window)
         let light = (child.background, inner.background)
         child.runtime.set("taps", .int(3))
-        window.repaint(dark: true)
+        window.wear(try Palette(file: nil, name: "Night"))
         draw(window)
         let dark = try Palette(file: nil, name: "Night")
         XCTAssertNotEqual(child.background, light.0)
         XCTAssertEqual(child.background, dark.ink(.token("background")))
         XCTAssertEqual(inner.background, dark.ink(.token("accent")))
         XCTAssertEqual(child.runtime.value(of: "taps"), .int(3))
-        window.repaint(dark: false)
+        window.wear(try Palette(file: nil, name: "Day"))
         draw(window)
         XCTAssertEqual(child.background, light.0)
         XCTAssertEqual(inner.background, light.1)
@@ -337,7 +337,7 @@ final class ChildScreenTests: DesktopTextTestCase {
 
     func testAChildOpenedInADarkWindowIsDark() throws {
         let window = try make("Media(\"screen:child\").frame(width: 200, height: 80)"), child = try make("Rect()")
-        window.repaint(dark: true)
+        window.wear(try Palette(file: nil, name: "Night"))
         window.embedded = { _ in child }
         draw(window)
         XCTAssertEqual(child.background, window.background)

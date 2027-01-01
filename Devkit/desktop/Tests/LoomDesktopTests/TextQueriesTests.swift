@@ -333,7 +333,7 @@ final class TextQueriesTests: ScreenTestCase {
 
     func testAPageWithoutAThemeOfItsOwnHasTheDefaultFonts() throws {
         let document = try titleDocument()
-        for environment: LoomEnvironment? in [nil, try Environment(nil)] {
+        for environment: LoomEnvironment? in [nil, Environment()] {
             let page = LoomRules(document: document, environment: environment, libraries: .standard, trust: .app)
             func size(_ font: Value) -> Value? { page.run("measure", [font], reading: "size") }
             for (style, (points, weight)) in LoomThemeFonts.styles {

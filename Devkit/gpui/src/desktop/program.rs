@@ -32,6 +32,20 @@ const MOST_CALLS: usize = 4096;
 const SHORTEST: f64 = 0.001;
 const TOGGLED: u32 = 2;
 
+fn full_screen(args: &[Input<'_>]) -> Option<u32> {
+    match args {
+        [] => Some(TOGGLED),
+        [Input::Bool(wanted), ..] => Some(u32::from(*wanted)),
+        _ => None,
+    }
+}
+
+fn dragged<'a>(args: &'a [Input<'a>]) -> impl Iterator<Item = &'a str> {
+    let paths = args.iter().flat_map(|arg| if let Input::List(paths) = arg { paths } else { std::slice::from_ref(arg) });
+    let paths = paths.filter_map(|path| if let Input::Text(path) = path { Some(*path) } else { None });
+    paths.filter(|path| std::path::Path::new(path).exists())
+}
+
 pub struct Document<'a> {
     pub bytes: &'a [u8],
     pub trust: Trust,
@@ -474,18 +488,18 @@ impl Page {
         if self.read(|page| page.session.trust()) != Some(Trust::App) {
             return false;
         }
-        match (event, args) {
-            ("fullScreen", [] | [Input::Bool(_), ..]) => {
-                let wanted = if let [Input::Bool(wanted), ..] = args { u32::from(*wanted) } else { TOGGLED };
-                if !self.0.view.get().is_capturing {
+        match event {
+            "fullScreen" => {
+                let wanted = full_screen(args);
+                if let Some(wanted) = wanted
+                    && !self.0.view.get().is_capturing
+                {
                     super::place::loom_host_full_screen(wanted);
                 }
-                true
+                wanted.is_some()
             }
-            ("dragFiles", args) => {
-                let paths = args.iter().flat_map(|arg| if let Input::List(paths) = arg { paths } else { std::slice::from_ref(arg) });
-                let paths = paths.filter_map(|path| if let Input::Text(path) = path { Some(*path) } else { None });
-                let files = paths.filter(|path| std::path::Path::new(path).exists()).filter_map(field::sanitized_c_box);
+            "dragFiles" => {
+                let files = dragged(args).filter_map(field::sanitized_c_box);
                 files.fold(false, |is_dragged, file| super::drag_out::loom_host_drag_file(file.as_ref()) || is_dragged)
             }
             _ => false,

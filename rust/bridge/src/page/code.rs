@@ -136,6 +136,7 @@ fn answered(page: &mut Page<'static>, editor: &mut CodeEditor, (mut count, told)
             out.0[..4].copy_from_slice(&u32::try_from(count).ok()?.to_le_bytes());
             return Some(out.0);
         }
+        page.take_scroll_effects().ok()?;
         set(page, answer.states)?;
     }
     None

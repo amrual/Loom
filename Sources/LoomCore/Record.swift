@@ -11,7 +11,7 @@ public final class LoomShape: Sendable {
     fileprivate init(id: UInt32, keys: [String], editing old: LoomShape? = nil) {
         self.id = id
         self.keys = keys
-        asciiKeys = old == nil && id != UInt32.max && keys.allSatisfy { $0.utf8.allSatisfy { $0 < 128 } }
+        asciiKeys = old == nil && keys.allSatisfy { $0.utf8.allSatisfy { $0 < 128 } }
         if let old, keys.count > LoomShape.sharedLimit, old.isOrdered || LoomShape.ascend(keys) {
             isOrdered = true
             keysHash = nil
@@ -56,9 +56,9 @@ public final class LoomShape: Sendable {
         return at < keys.count && keys[at] == key ? at : nil
     }
 
-    static func insertionIndex(of key: String, in keys: [String], from first: Int = 0) -> Int {
-        var start = first
-        var length = keys.count - first
+    private static func insertionIndex(of key: String, in keys: [String]) -> Int {
+        var start = 0
+        var length = keys.count
         while length > 0 {
             let half = (length + 1) / 2
             start += keys[start + half - 1] < key ? half : 0
@@ -75,10 +75,6 @@ public final class LoomShape: Sendable {
 
     public static let empty = LoomShape(id: 1, keys: [])
 
-    static func detached(sorted keys: [String]) -> LoomShape {
-        keys.isEmpty ? empty : LoomShape(id: UInt32.max, keys: keys)
-    }
-
     private struct InternKey: Hashable {
         let keys: [String]
 
@@ -90,7 +86,7 @@ public final class LoomShape: Sendable {
         func hash(into h: inout Hasher) { h.combine(keys) }
     }
 
-    static let lock = NSLock()
+    private static let lock = NSLock()
     private static var table: [InternKey: LoomShape] = [InternKey(keys: []): empty]
     private static var nextId: UInt32 = 2
     private static var recentShapes = [LoomShape?](repeating: nil, count: recentWays * 2)
@@ -363,7 +359,7 @@ public struct LoomRecord: Hashable, Sequence, Sendable {
     }
 
     public static func == (a: LoomRecord, b: LoomRecord) -> Bool {
-        guard a.shape === b.shape || (a.shape.id != UInt32.max && a.shape.id == b.shape.id) || a.shape.keys == b.shape.keys else { return false }
+        guard a.shape === b.shape || a.shape.keys == b.shape.keys else { return false }
         return a.values == b.values
     }
 

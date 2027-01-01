@@ -137,7 +137,10 @@ final class EventStage {
             view.scrollWheel(with: wheel(dy: Int32(-(event.by ?? 0)), dx: Int32(-(event.sideways ?? 0)), phase: Int64(phase), at: clock), at: CGPoint(x: page.width / 2, y: page.height / 2))
         case .jump:
             guard let target = event.target else { throw EventReplayError(reason: "\(event.name) needs a target") }
-            if let edge = event.edge { view.requestScroll(LoomScrollRequest(id: target, target: .anchor(edge, offset: 0), animated: false)) } else { view.reveal(id: target, animated: false, flash: false) }
+            if let edge = event.edge {
+                _ = view.runtime.pageSession?.handle?.observe([.string("scrollEnqueue"), .string(target), .int(0), .string(edge), .double(0), .bool(false), .double(.nan), .bool(true)])
+                view.runtime.pageSession?.pendingScroll = true
+            } else { view.reveal(id: target, animated: false, flash: false) }
             view.updateNow()
         case .down, .move, .up:
             guard let x = event.x, let y = event.y else { throw EventReplayError(reason: "\(event.name) needs a place") }

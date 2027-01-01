@@ -50,22 +50,6 @@ impl TextHost for Album {
         self.asked.push(name.into());
         self.sizes.iter().find(|(key, _)| *key == name).map_or(size(20., 20.), |(_, s)| *s)
     }
-
-    fn projected_leaf(
-        &mut self,
-        session: &Session<'_>,
-        instance: u32,
-        _: Frame,
-        text: Option<(f64, bool)>,
-    ) -> Option<Size> {
-        if text.is_some() {
-            return None;
-        }
-        let props = session.instances()[instance as usize].properties.slice(session.properties()).unwrap();
-        let value = props.iter().rev().find(|p| p.key == 29).unwrap().value;
-        let name = session.values().text(value).unwrap();
-        Some(self.image(&name))
-    }
 }
 
 struct Scene {

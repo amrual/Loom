@@ -87,10 +87,7 @@ extension TextBox {
     func selectionPath(_ range: NSRange) -> CGPath? {
         let rects = selectionRects(range)
         guard let height = rects.map(\.height).min() else { return nil }
-        guard usesRectangularSelection else { return LoomSelectionShape.path(rects, radius: LoomSelectionShape.radius(lineHeight: height)) }
-        let path = CGMutablePath()
-        path.addRects(rects.map(\.standardized))
-        return path
+        return LoomSelectionShape.path(rects, radius: LoomSelectionShape.radius(lineHeight: height))
     }
 
     func underlines(_ line: LoomShapedLine) -> [(minX: CGFloat, maxX: CGFloat, attributes: NSDictionary, slabs: [TextPieceSlab]?)] {

@@ -36,7 +36,6 @@ final class HostedGlassPoolPolicyTests: XCTestCase {
 
     func testOnlyBlendingDefersSizeChanges() {
         for blends in [true, false] {
-            XCTAssertEqual(Policy.groupLayout(blends: blends, deferred: "deferred", grouped: "grouped"), blends ? "deferred" : "grouped")
             XCTAssertEqual(Policy.needsUpdate(blends: blends, resized: true, specChanged: false, generationChanged: false), !blends)
             XCTAssertFalse(Policy.needsUpdate(blends: blends, resized: false, specChanged: false, generationChanged: false))
             XCTAssertTrue(Policy.needsUpdate(blends: blends, resized: false, specChanged: true, generationChanged: false))

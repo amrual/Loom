@@ -71,7 +71,7 @@ final class ReorderCaptureTests: XCTestCase {
     private func capture(_ document: Document, dark: Bool, action: Action, reference: Bool = false) throws -> Data {
         let rows = reference ? action.rows : Array(0..<100)
         let screen = try Screen(document: document, title: "", size: Self.size, state: ["rows": .list(rows.map { .int($0) })])
-        screen.repaint(dark: dark)
+        screen.wear(try Palette(file: nil, name: dark ? "Night" : "Day"))
         screen.clock.uptime = { 0 }
         let previous = Desktop.screen
         Desktop.screen = screen
@@ -106,7 +106,7 @@ final class ReorderCaptureTests: XCTestCase {
                 loom_host_send_mouse(3, 100, 150, false, 1)
             case 2 where !reference:
                 screen.wakeForReading()
-                XCTAssertEqual(screen.rustRowHole, 23)
+                XCTAssertEqual(screen.hostedPage?.rowHole, 23)
                 Self.beforeMouse = { kind, button in
                     if action == .move || action == .edge, kind == 0, button == 1 { updateRows() }
                 }

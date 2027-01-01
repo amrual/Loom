@@ -132,7 +132,7 @@ final class ThemeRefreshTests: LoomUITestCase {
 
     func testViewAndProbeAreFreedAfterSwitches() throws {
         weak var weakView: LoomView?
-        weak var weakRuntime: LoomListPublisher?
+        weak var weakRuntime: LoomRustSession?
         let probe = Probe()
         try autoreleasepool {
             let view = try makeView(probe)

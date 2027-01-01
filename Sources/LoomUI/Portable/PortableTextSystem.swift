@@ -8,22 +8,6 @@ extension TextSystem {
         return (line.height, line.baseline)
     }
 
-    private static func width(_ title: String, font: LoomFont) -> CGFloat {
-        ceil(LoomCoreTextBackend.line(title, font: font).metrics.inkWidth)
-    }
-
-    static func controlSize(_ element: Element, maxWidth: CGFloat, theme: LoomTheme) -> CGSize? {
-        switch element.kind {
-        case .tokenField:
-            let width = maxWidth.isFinite ? maxWidth : 200
-            let font = theme.nativeFonts["tokenTitle"] ?? .systemFont(ofSize: 14)
-            let widths = LoomTokenFlow.read(element.style.steps).map { min(Self.width($0.title, font: font), width - 40) + LoomTokenFlow.tokenChrome }
-            let height = LoomTokenFlow.layout(widths: widths, width: width, heightOnly: true).contentHeight
-            return CGSize(width: width, height: min(height, LoomTokenFlow.maximumHeight))
-        default: return nil
-        }
-    }
-
     static func naturalSymbolSize(_ style: borrowing Style, font: FontSpec) -> CGSize? { nil }
 }
 

@@ -45,12 +45,12 @@ final class GlassSpecPolicyTests: XCTestCase {
         XCTAssertEqual(spec(["radius": "round", "cornerRadius": 5]).radius, 5)
         XCTAssertEqual(spec(["material": "glass"], cornerRadius: 6).radius, 6)
         XCTAssertEqual(spec(.null).radius, 16)
-        XCTAssertNil(spec(.null, cornerRadius: 5).explicitRadius)
+        XCTAssertEqual(spec(.null, cornerRadius: 5).radius, 5)
     }
 
     func testNumbersThatAreNotNumbersCountAsMissing() {
         let missing = spec(["radius": .double(.nan), "cornerRadius": 8, "tintAlpha": .double(.nan)], cornerRadius: 5)
-        XCTAssertEqual(missing.explicitRadius, 8)
+        XCTAssertEqual(missing.radius, 8)
         XCTAssertEqual(missing.tintAlpha, 0.3)
         XCTAssertNil(spec(["tint": "card", "tintAlpha": .double(.nan)]).colorAlpha)
         XCTAssertEqual(LoomGlassSpecPolicy.glassTint([.double(.nan), 1, 0]), .srgb(0, 1, 0, 1))

@@ -13,15 +13,19 @@ protocol LoomGlassMemberLayer: AnyObject {
 enum LoomGlassMemberMove: Equatable {
     case keep
     case refresh(at: CGRect)
-    case move(from: CGRect?)
+    case move
 
-    static func next(to frame: CGRect, placed: CGRect, held: CGRect?, refreshes: Bool) -> Self {
-        if frame == placed { return refreshes ? .refresh(at: held ?? frame) : .keep }
-        return .move(from: placed.isNull ? nil : held ?? placed)
+    static func next(to frame: CGRect, placed: CGRect, refreshes: Bool) -> Self {
+        if frame == placed { return refreshes ? .refresh(at: frame) : .keep }
+        return .move
     }
 }
 
-extension LoomGlassMemberPress {
+enum LoomGlassMemberPress {
+    static func offset(of frame: CGRect, around anchor: CGPoint, scaleX: CGFloat, scaleY: CGFloat) -> CGPoint {
+        CGPoint(x: (scaleX - 1) * (frame.midX - anchor.x), y: (scaleY - 1) * (frame.midY - anchor.y))
+    }
+
     static func restingFrame<Layer: LoomGlassMemberLayer>(of member: Layer, in group: Layer) -> CGRect where Layer.Related == Layer {
         var frame = member.bounds
         var source = member
@@ -38,14 +42,8 @@ extension LoomGlassMemberPress {
         return source === group ? frame : source.convert(frame, to: group)
     }
 
-    static func target(_ press: LoomTransform3D, of placed: CGRect, around anchor: CGPoint, held: (frame: CGRect, anchor: CGPoint?)?) -> LoomTransform3D? {
-        var frame = placed, center = anchor
-        if let held {
-            guard let own = held.anchor else { return nil }
-            frame = held.frame
-            center = own
-        }
-        let shift = offset(of: frame, around: center, scaleX: press.m11, scaleY: press.m22)
+    static func target(_ press: LoomTransform3D, of placed: CGRect, around anchor: CGPoint) -> LoomTransform3D {
+        let shift = offset(of: placed, around: anchor, scaleX: press.m11, scaleY: press.m22)
         var target = press
         target.m41 += shift.x
         target.m42 += shift.y

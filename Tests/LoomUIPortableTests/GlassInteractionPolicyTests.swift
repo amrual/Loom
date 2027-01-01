@@ -3,16 +3,7 @@ import LoomCore
 import XCTest
 
 final class GlassInteractionPolicyTests: XCTestCase {
-    func testScanOrderAndLiftSprings() {
-        typealias Scan = LoomGlassPlacementScanPolicy
-        XCTAssertEqual(Scan.scanCandidate(isAdditive: false, installed: nil, mayMove: true, passStart: 2, joining: false, outerSpeed: 1, geometrySpeed: 1), .abort)
-        XCTAssertEqual(Scan.scanCandidate(isAdditive: false, installed: 1, mayMove: true, passStart: 2, joining: false, outerSpeed: 2, geometrySpeed: 1), .skip)
-        XCTAssertEqual(Scan.scanCandidate(isAdditive: false, installed: 2, mayMove: true, passStart: 2, joining: false, outerSpeed: 1, geometrySpeed: 1), .evaluate(justInstalled: true))
-        XCTAssertTrue(Scan.shouldSampleFromRest(justInstalled: false, now: 2, motionStart: 2))
-        XCTAssertFalse(Scan.isEligibleBasicAnimation(isAdditive: false, outerSpeed: 1, geometrySpeed: 1,
-                                                   outerAutoreverses: false, geometryAutoreverses: false,
-                                                   outerRepeatCount: 0, geometryRepeatCount: 0,
-                                                   outerRepeatDuration: 0, geometryRepeatDuration: 1))
+    func testLiftSprings() {
         let on = LoomGlassPressSpringParameters.liftOn
         XCTAssertEqual(on.mass, 1.36)
         XCTAssertEqual(on.stiffness, 568)

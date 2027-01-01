@@ -40,19 +40,6 @@ public final class LoomEstimatedTextShaper: LoomTextShaper {
         }
     }
 
-    static func readingParts(of text: String) -> [LoomReadingPart] {
-        guard LoomTextDirection.containsRightToLeft(text) else { return [] }
-        var parts: [LoomReadingPart] = [], end = 0
-        for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
-            let paragraph = LoomTextDirection.startsRightToLeft(String(line)) ? 1 : 0
-            for character in line + text[line.endIndex...].prefix(1) {
-                end += character.utf16.count
-                parts.append(LoomReadingPart(end: end, level: isRightToLeft(character) ? 1 : character.isWhitespace ? paragraph : paragraph * 2, paragraph: paragraph))
-            }
-        }
-        return parts
-    }
-
     private static func advance(_ character: Character, font: LoomFont) -> CGFloat {
         guard let scalar = character.unicodeScalars.first, !character.isNewline else { return 0 }
         if scalar.properties.isDefaultIgnorableCodePoint, character.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) { return 0 }
@@ -66,11 +53,6 @@ public final class LoomEstimatedTextShaper: LoomTextShaper {
     private static func isWide(_ scalar: UInt32) -> Bool {
         (0x1100...0x115F).contains(scalar) || (0x2E80...0xA4CF).contains(scalar) || (0xAC00...0xD7A3).contains(scalar)
             || (0xF900...0xFAFF).contains(scalar) || (0xFF00...0xFF60).contains(scalar) || (0x20000...0x3FFFD).contains(scalar)
-    }
-
-    private static func isRightToLeft(_ character: Character) -> Bool {
-        guard let scalar = character.unicodeScalars.first?.value else { return false }
-        return (0x0590...0x08FF).contains(scalar) || (0xFB1D...0xFDFF).contains(scalar) || (0xFE70...0xFEFF).contains(scalar)
     }
 }
 

@@ -57,6 +57,9 @@ pub fn flow<S: LineSource>(
             Last { line, truncated: false, marked: false }
         };
         let width = source.measure(&last.line).ink();
+        if slot.fit && !options.quote && source.contains_rtl(&last.line) {
+            out.flow.slot.extra = 0.;
+        }
         advance(out, options, blocks, count, width);
         out.rows.push(Row {
             line: last.line,

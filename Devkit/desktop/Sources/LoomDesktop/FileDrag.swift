@@ -8,10 +8,6 @@ enum FileDrag {
     static var show: (FlightPicture, CGRect) -> Void = { picture, frame in
         _ = loom_host_drag_picture(picture.id, Float(frame.minX), Float(frame.minY), Float(frame.width), Float(frame.height))
     }
-
-    static func paths(_ arguments: [Value]) -> [String] {
-        arguments.flatMap { value in value.asList?.compactMap(\.asString) ?? [value.asString].compactMap { $0 } }
-    }
 }
 
 extension Desktop {

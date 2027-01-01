@@ -35,7 +35,7 @@ final class CodeFieldTests: DesktopTextTestCase {
         }
     }
 
-    private func type(_ text: String, in screen: Screen) throws { screen.edit(0, session: try XCTUnwrap(screen.rustCodeInput?.field.session), range: nil, text: text, selected: nil) }
+    private func type(_ text: String, in screen: Screen) throws { screen.edit(0, session: try XCTUnwrap(screen.typing?.session), range: nil, text: text, selected: nil) }
 
     private func click(_ x: CGFloat, in screen: Screen, _ field: Element, button: UInt32 = 0) {
         let frame = screen.absoluteFrame(field), p = CGPoint(x: frame.minX + x, y: frame.midY)
@@ -50,7 +50,7 @@ final class CodeFieldTests: DesktopTextTestCase {
     }
 
     private func focused(_ screen: Screen, _ field: Element) -> Int? {
-        guard let caret = screen.rustCodeInput.flatMap({ $0.element === field ? $0.field.frame : nil }) else { return nil }
+        guard let caret = screen.typedField.flatMap({ screen.rustFieldElement === field ? $0.frame : nil }) else { return nil }
         let origin = screen.absoluteFrame(field).origin
         return LoomCodeCells(count: 4, in: field.frame.size).index(at: CGPoint(x: caret.midX - origin.x, y: caret.midY - origin.y))
     }
@@ -73,7 +73,7 @@ final class CodeFieldTests: DesktopTextTestCase {
     func testALockedFieldKeepsTheKeyboardAndItsDigits() throws {
         let (screen, field) = try open("12")
         XCTAssertTrue(screen.focus(on: "code"))
-        let session = try XCTUnwrap(screen.rustCodeInput?.field.session)
+        let session = try XCTUnwrap(screen.typing?.session)
         screen.runtime.set("locked", .bool(true))
         XCTAssertEqual(cells(screen, field), "12__")
         XCTAssertEqual(screen.accessNodes().prefix(5).map(\.focused), [false, false, false, true, false])
@@ -116,7 +116,7 @@ final class CodeFieldTests: DesktopTextTestCase {
         let (screen, field) = try open("1234")
         XCTAssertTrue(screen.focus(on: "code"))
         click(LoomCodeCells(count: 4, in: field.frame.size).frame(1).midX, in: screen, field)
-        let session = try XCTUnwrap(screen.rustCodeInput?.field.session)
+        let session = try XCTUnwrap(screen.typing?.session)
         screen.edit(0, session: UInt32(session), range: nil, text: "٩", selected: nil)
         press("backspace", in: screen)
         press("tab", in: screen)

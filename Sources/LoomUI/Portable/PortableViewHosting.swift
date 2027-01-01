@@ -117,7 +117,7 @@ extension LoomView: LoomPendingRevealHost {
 
     func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
         guard let session = runtime.pageSession, let page = session.handle,
-              page.enqueueScroll(id, kind: edge == .top ? 5 : 6, anchor: previous ?? "", animated: showsGlides) else { return }
+              page.observe([.string("scrollEnqueue"), .string(id), .int(edge == .top ? 5 : 6), .string(previous ?? ""), .double(0), .bool(showsGlides), .double(.nan), .bool(true)]) != nil else { return }
         session.dirty = true
         LoomHostMotion.requestFrame(in: window, reason: 77)
     }

@@ -135,7 +135,7 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
     var scrollObservers = LoomScrollObserverRegistry(), scrollIndex = LoomScrollIndex()
     private var rowMotion: Double?
 
-    var heldRows = LoomHeldRows(), loadMore = LoomLoadMoreTracker(), scrollRequests: [LoomScrollRequest] = []
+    var heldRows = LoomHeldRows(), loadMore = LoomLoadMoreTracker()
     var hapticState: LoomHapticState?
     var storedHapticBudget: LoomHapticBudget?
     public var routesKeys = false, routesShortcutKeys = false
@@ -762,7 +762,6 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         }
         let theme = liveTheme?(theme) ?? theme
         #endif
-        _ = LoomScrollRequest.installed
         _ = LoomHaptics.installed
         _ = LoomOverlayEffects.installed
         let tokens = LoomDocumentTokenState(document: document, initialState: initialState)
@@ -1134,9 +1133,9 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         if rustOwns, rustPage?.isLive == true, !requestedForce, !isRescaling, committed, !updating,
            reorderAnimation == nil, curve == nil, rowMotion == nil, content.frame.size == bounds.size || rustPage?.isColored == false,
            !runtime.hasPendingTreeChanges, pendingHostTextLayout.isEmpty, !revealsHeldLayouts,
-           scrollRequests.isEmpty, !preservesScrollOffset,
+           !preservesScrollOffset,
            !applyScrollInsets() {
-            let resized = content.frame.size != bounds.size, changed = resized || runtime.hasPendingChanges
+            let resized = content.frame.size != bounds.size, changed = resized || runtime.hasPendingChanges || runtime.pageSession?.pendingScroll == true
             runtime.deferFlushForRust(); rustDeferredLayout = true
             if resized { placedForInput = nil; renderer.resizeRoot(CGRect(origin: .zero, size: bounds.size)); raisedView?.fit(bounds) }
             syncRustPage(.update)
@@ -1151,7 +1150,6 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         rustPage?.forgetMediaSlots(keepingDetached: rustOwns)
         rustDeferredLayout = rustOwns
         let first = !committed, wasUpdating = updating
-        defer { if !wasUpdating, !scrollRequests.isEmpty { performScrollRequests() } }
         updating = true
         defer {
             updating = wasUpdating
@@ -1231,7 +1229,9 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         guard LoomRustPage.isOn else { return }
         if effectBudget != nil, runtime.document.uses(.physics, .game), !updatePhysicsBudget() { return }
         if rustPage == nil { rustPage = LoomRustPage(self) }
-        rustPage?.sync(reason, swift: swift)
+        let scrolled = runtime.pageSession?.pendingScroll == true
+        rustPage?.sync(scrolled && reason == .update ? .scroll : reason, swift: swift)
+        if scrolled { rustPage?.flushPendingSync() }
     }
 
     var hostsPageMedia: Bool { media != nil && childDocuments.isEmpty && !runtime.lazyForEaches.isEmpty }
@@ -1260,12 +1260,6 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
     func refuseSwift(_ reason: String, _ caller: StaticString = #function, id: String = "") -> Bool {
         runtime.document.refused(reason, caller, id.isEmpty ? runtime.root?.style.id ?? "" : id)
         return true
-    }
-
-    func withSwiftScrollSync<R>(_ body: () -> R) -> R {
-        wakeSwiftLayout()
-        defer { rustPage?.flushPendingSync() }
-        return body()
     }
 
     func prepareInput(_ caller: StaticString = #function, id: String = "") {
@@ -2147,9 +2141,8 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
                                         allowsScaling: Self.allowsPressScaling, host: scalesHostLayerOnPress ? layer : nil) {
         case .none: break
         case let .scaleHost(host): LoomView.pressScale(host, e.style.pressScale, on, hostBackingScale: themeScale)
-        case let .scale(l):
+        case .scale:
             pressScale(e, on: on)
-            if !renderer.liveGlassGroups.isEmpty { renderer.pressGlassGroups(l, scale: e.style.pressScale, on: on) }
         case .dim:
             dimRustLayers(of: e, on)
             LoomPressFeedback.dim(e, pressed: on) { (l: CALayer, opacity: Float, duration: Double) in

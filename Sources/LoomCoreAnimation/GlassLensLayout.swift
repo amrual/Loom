@@ -4,7 +4,6 @@ import LoomGeometry
 package struct LoomGlassLensLayout {
     package let surfaceFrame: CGRect
     package let backdropFrame: CGRect
-    package let unlensedContentFrame: CGRect
     package let contentBounds: CGRect
     package let fieldBounds: CGRect
     package let scale: CGFloat
@@ -15,8 +14,6 @@ package struct LoomGlassLensLayout {
     package let innerRefractionAmount: CGFloat
     package let innerRefractionHeight: CGFloat
     package let shadowAmount: CGFloat
-    package let contentDisplacement: CGFloat
-    package let contentEffectHeight: CGFloat
     package let aberrationAmount: CGFloat
     package let aberrationOffset: CGFloat
     package let edgeStart: CGFloat
@@ -26,7 +23,6 @@ package struct LoomGlassLensLayout {
         let bounds = CGRect(origin: .zero, size: frame.size)
         surfaceFrame = frame
         backdropFrame = frame.insetBy(dx: -renderOutset, dy: -renderOutset)
-        unlensedContentFrame = CGRect(origin: .zero, size: canvasSize)
         contentBounds = bounds
         fieldBounds = bounds.insetBy(dx: -renderOutset, dy: -renderOutset)
         self.scale = scale
@@ -37,8 +33,6 @@ package struct LoomGlassLensLayout {
         innerRefractionAmount = -0.3 * radius
         innerRefractionHeight = 0.2 * radius
         shadowAmount = 0.5 * radius
-        contentDisplacement = -0.4 * radius * progress
-        contentEffectHeight = 0.32 * radius
         aberrationAmount = frame.height / 19
         aberrationOffset = radius / 0.9
         edgeStart = -0.4 * radius

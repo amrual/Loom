@@ -1086,7 +1086,13 @@ impl<'doc> Page<'doc> {
         let draws = self.display.drawing().is_none();
         let result = self.session.show(&mut self.layout, host, size)
             .and_then(|_| self.follow_added_tokens(host, size))
-            .and_then(|_| self.navigation.step(&mut self.layout, &mut self.session, host, size, surface.now, draws));
+            .and_then(|_| {
+                if draws && self.layout.is_moving() {
+                    self.advance_scrolls(host, size, Moment { now: surface.now, reduces_motion: true }, None).map(|_| ())
+                } else {
+                    self.navigation.step(&mut self.layout, &mut self.session, host, size, surface.now, draws)
+                }
+            });
         self.layout.host_kept.clear();
         self.layout.free_scroll = None;
         self.layout.previewing_placement = false;
@@ -1812,6 +1818,15 @@ impl<'doc> Page<'doc> {
     ) -> navigation::Frame {
         self.navigation
             .advance(ticket, &self.layout, &mut self.session, current, limit)
+    }
+
+    pub fn take_scroll_effects(&mut self) -> Result<bool> {
+        let requests = self.session.take_scrolls()?;
+        let took = !requests.is_empty();
+        for request in requests {
+            self.request_scroll_after(request, None);
+        }
+        Ok(took)
     }
 
     pub fn request_scroll(&mut self, request: crate::layout::request::ScrollRequest) {

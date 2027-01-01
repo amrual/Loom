@@ -15,11 +15,8 @@ package enum LoomGlassLensStackPolicy {
 
     package static let backdrop = Binding("lensBackdrop")
     package static let background = Binding("lensBackground")
-    package static let content = Binding("lensContent")
     package static let foreground = Binding("lensForeground")
     package static let highlightName = "lensHighlight"
-    package static let unlensedContentName = "lensUnlensedContent"
-    package static let contentFieldZPosition: CGFloat = -1
     package static let shadowOffset = CGSize(width: 0, height: 7)
     package static let backdropLayer = "CABackdropLayer"
     package static let fieldLayer = "CASDFLayer"
@@ -47,14 +44,13 @@ package enum LoomGlassLensStackPolicy {
     package static let initialAmount = 0.0
 
     package enum Target {
-        case backdrop, backdropField, background, content, contentField, foreground
+        case backdrop, backdropField, background, foreground
     }
 
     private static let backdropAmount = backdrop.path(amountInput)
     private static let refractionAmount = background.path("inputInnerRefractionAmount")
     private static let refractionHeight = background.path("inputInnerRefractionHeight")
     private static let shadowAmount = background.path("inputShadowAmount")
-    private static let contentAmount = content.path(amountInput)
     private static let aberrationAmount = foreground.path("inputAberrationAmount")
     private static let aberrationOffset = foreground.path("inputAberrationOffset")
     private static let edgeStart = foreground.path("inputEdgeStart")
@@ -66,38 +62,9 @@ package enum LoomGlassLensStackPolicy {
             (.background, refractionAmount, layout.innerRefractionAmount),
             (.background, refractionHeight, layout.innerRefractionHeight),
             (.background, shadowAmount, layout.shadowAmount),
-            (.content, contentAmount, layout.contentDisplacement),
-            (.contentField, "effect.height", layout.contentEffectHeight),
             (.foreground, aberrationAmount, layout.aberrationAmount),
             (.foreground, aberrationOffset, layout.aberrationOffset),
             (.foreground, edgeStart, layout.edgeStart)
         ]
-    }
-}
-
-package enum LoomGlassLensAnimationUpdatePlan: Equatable {
-    case clearAnimationAndStop
-    case noOp
-    case setImmediateWithoutAnimation
-    case animate(fromValuePresent: Bool)
-
-    package static func duration(_ duration: TimeInterval) -> TimeInterval {
-        max(0, duration)
-    }
-
-    package static func previous<Value>(hasExistingAnimation: Bool,
-                                        presentation: @autoclosure () -> Value?,
-                                        existingFromValue: @autoclosure () -> Value?,
-                                        current: @autoclosure () -> Value?) -> Value? {
-        hasExistingAnimation ? (presentation() ?? existingFromValue()) : current()
-    }
-
-    package static func update(current: Any?, next: Any, duration: TimeInterval?,
-                               previous: () -> Any?) -> (action: Self, previous: Any?) {
-        if let current = current as? NSObject, let next = next as? NSObject, current.isEqual(next) {
-            return (duration == nil ? .clearAnimationAndStop : .noOp, nil)
-        }
-        guard let duration, duration > 0, let from = previous() else { return (.setImmediateWithoutAnimation, nil) }
-        return (.animate(fromValuePresent: true), from)
     }
 }

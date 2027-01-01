@@ -4,7 +4,7 @@ import LoomCore
 import LoomCoreAnimation
 import LoomCoreAnimationCA
 
-class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, LoomImageLayerHost, LoomShaderHost, LoomGlassHost {
+class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost, LoomImageLayerHost, LoomShaderHost {
     weak var hostView: LoomHost?
     var theme: LoomTheme { didSet { themeGeneration &+= 1; suppliedWallpaper = nil } }
     var materialTint: (value: Value, generation: Int, color: CGColor)?
@@ -49,14 +49,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     var slideSerial = 0
     var controls: [ObjectIdentifier: Element] = [:]
     var nativeKinds: Set<NodeKind> = [.searchField, .tokenField]
-
-    var pluginsMoveGlass = false {
-        didSet {
-            guard pluginsMoveGlass != oldValue else { return }
-            for group in liveGlassGroups.values where group.blends { group.membershipDirty = true }
-            if blendingGlassGroupCount > 0 { placeGlassGroups(blendingOnly: true) }
-        }
-    }
     var quietAppears = false
 
     var glassPool: [LoomGlassKey: [LoomGlass]] = [:]
@@ -64,14 +56,8 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     var glassFactory: LoomGlassFactory?, glassGroupFactory: LoomGlassGroupFactory?
     private(set) lazy var glassTierPool = LoomGlassTierPool<LoomGlassTier>()
     var liveGlassGroups: [ObjectIdentifier: LoomHostedGlassGroupSlot] = [:]
-    var blendingGlassGroupCount = 0
     var materialPool: [LoomMaterialKey: [LoomMaterial]] = [:]
     private(set) lazy var followingMaterials = NSHashTable<LoomMaterial>.weakObjects()
-    var glassMotionPassStart: CFTimeInterval?
-    var glassPlacementClock: () -> CFTimeInterval = CACurrentMediaTime
-    var scheduleGlassPlacement: (CFTimeInterval, DispatchWorkItem) -> Void = { delay, work in
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-    }
 
     var onMediaPlaybackEvent: ((Element, Value) -> Void)?
     private(set) lazy var spoilerLayers = NSHashTable<TextLayer>.weakObjects()

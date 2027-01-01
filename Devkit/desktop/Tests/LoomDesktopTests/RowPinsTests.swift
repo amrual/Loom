@@ -128,7 +128,7 @@ final class RowPinsTests: XCTestCase {
         pair.pins.emitted = { [unowned pair] _, arguments in
             heard.append(arguments)
             pair.set(rows: Array(0 ..< 40 + heard.count))
-            pair.list.layOut()
+            pair.list.relayout()
             pair.pins.hostedPage?.follow()
             return true
         }

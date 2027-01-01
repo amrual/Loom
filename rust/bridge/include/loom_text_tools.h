@@ -92,7 +92,7 @@ typedef struct {
 #include <CoreFoundation/CoreFoundation.h>
 typedef struct { LoomLabelAsk label; intptr_t first; bool exact, hardBreaks, prose; } LoomStackedAsk;
 typedef struct {
-    double width, turnedWidth, height, boxWidth;
+    double width, height, boxWidth;
     size_t boxes;
     intptr_t markAt;
     bool wantsMark, markStyled, truncated, hasSource, isShort;
@@ -108,7 +108,7 @@ CFArrayRef _Nullable loom_label_stacked(CFAttributedStringRef _Nonnull text, CFT
 #endif
 #endif
 typedef struct {
-    double width, turnedWidth, height, boxWidth;
+    double width, height, boxWidth;
     size_t lines, glyphs, runs, boxes;
     intptr_t wantedStart, wantedLength, markAt;
     bool laid, truncated, wantsMark, markStyled, isShort, hasSource;

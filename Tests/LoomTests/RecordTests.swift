@@ -294,6 +294,9 @@ final class RecordTests: XCTestCase {
         fewer["id5"] = nil
         XCTAssertNotEqual(first, fewer)
         XCTAssertFalse(first.shape.hasSameKeys(as: fewer.shape))
+        let renamed = LoomRecord(Dictionary(uniqueKeysWithValues: (0..<count).map { ($0 == 5 ? "other5" : "id\($0)", Value.int($0 == 5 ? 0 : $0)) }))
+        XCTAssertNotEqual(first, renamed)
+        XCTAssertFalse(first.shape.hasSameKeys(as: renamed.shape))
     }
 
     func testLargeShapesWithUnorderedKeysStillFindEveryKey() {
@@ -316,23 +319,6 @@ final class RecordTests: XCTestCase {
         r["a"] = 5
         XCTAssertEqual(r["a"], 5)
         XCTAssertNil(r["zz"])
-    }
-
-    func testFieldReadsAcrossDetachedShapes() {
-        let site = "name"
-        let left = LoomRecord(shape: .detached(sorted: ["name"]), values: ["left"])
-        let right = LoomRecord(shape: .detached(sorted: ["id", "name"]), values: [1, "right"])
-        XCTAssertEqual(left[site] ?? .null, "left")
-        XCTAssertEqual(right[site] ?? .null, "right")
-        XCTAssertEqual(left[site] ?? .null, "left")
-    }
-
-    func testEqualityRejectsDistinctDetachedShapes() {
-        let a = LoomRecord(shape: .detached(sorted: ["x"]), values: [.int(1)])
-        let b = LoomRecord(shape: .detached(sorted: ["y"]), values: [.int(1)])
-        let c = LoomRecord(shape: .detached(sorted: ["x"]), values: [.int(1)])
-        XCTAssertNotEqual(a, b)
-        XCTAssertEqual(a, c)
     }
 
     func testIdentityChecksPreserveValueRepresentation() {

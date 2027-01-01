@@ -866,8 +866,11 @@ extension Screen {
             page.wake { relayout() }
             hostedPage = nil
         }
-        let scrolling = !scrollActions.isIdle
+        let scrolling = runtime.pageSession?.pendingScroll == true
         if scrolling {
+            runtime.pageSession?.pendingScroll = false
+            scrollActions.movingPage = runtime.pageSession
+            finishOpening()
             var positions = hostedPage?.places(runtime)
             if positions?.contains(where: { $0.element.overscroll != 0 && $0.element.scrollOffset != $0.place.offset }) == true {
                 relayout()
@@ -876,7 +879,6 @@ extension Screen {
             }
             hostedPage?.isAwake = true
             guard hostedPage?.settle(positions: positions) != false else { return "pending scroll" }
-            scrollActions.submit(self)
         }
         (session.engine.scale, session.engine.interfaceScale, session.engine.mediaGeneration) = (CGFloat(scale), RenderWindows.current.interfaceScale, type.imageRevision)
         painter.scale = CGFloat(scale)

@@ -127,7 +127,7 @@ fn turned(c: char) -> bool {
     matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}')
 }
 
-pub(super) fn readings(text: &str) -> Vec<Reading> {
+pub fn readings(text: &str) -> Vec<Reading> {
     if !contains_right_to_left(text) {
         return Vec::new();
     }
@@ -153,4 +153,25 @@ pub(super) fn readings(text: &str) -> Vec<Reading> {
         }
     }
     parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::readings;
+
+    #[test]
+    fn readings_are_estimated_from_the_letters_and_the_start_of_each_line() {
+        let found = |text: &str| -> Vec<_> {
+            readings(text).iter().map(|part| (part.end, part.level, part.paragraph)).collect()
+        };
+        assert_eq!(found("ab 12\n"), []);
+        assert_eq!(
+            found("a \u{5d0}\u{1f469}\u{200d}\u{1f467} \u{5d1}"),
+            [(1, 0, 0), (2, 0, 0), (3, 1, 0), (8, 0, 0), (9, 0, 0), (10, 1, 0)]
+        );
+        assert_eq!(
+            found("\u{5d0} 1\nb"),
+            [(1, 1, 1), (2, 1, 1), (3, 2, 1), (4, 1, 1), (5, 0, 0)]
+        );
+    }
 }

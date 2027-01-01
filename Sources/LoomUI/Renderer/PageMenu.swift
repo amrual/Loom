@@ -1,12 +1,10 @@
 import Foundation
 import LoomCore
 import LoomGeometry
-#if LOOM_PORTABLE
 import CLoomBridge
 import LoomBridge
 import LoomSpelling
 import LoomUI
-#endif
 
 struct PageMenu {
     final class Panel: Sendable {}
@@ -130,9 +128,7 @@ extension Screen {
         if let copied = menu.copied { return _ = copy(copied, ofSelection: ownSelectedText == copied) }
         guard let shown = typedMenuField(menu.typed) else { return }
         if shown.isSecret, choice.command == .cut || choice.command == .copy { return }
-        #if LOOM_PORTABLE
         if let range = choice.range, choose(choice.command, range: range, word: choice.word) { return }
-        #endif
         switch choice.command {
         case .undo: key("z", modifiers: 18)
         case .redo: key("z", modifiers: 19)
@@ -146,7 +142,6 @@ extension Screen {
     }
 }
 
-#if LOOM_PORTABLE
 extension Screen {
     func spell(_ checker: LoomSpellingChecker, _ page: RustHostedPage, focused: Bool, at offset: Int? = nil) -> (start: Int, end: Int, flags: UInt8, word: LoomBridgeObject?) {
         checker.spell { speller, rev, waits in
@@ -191,4 +186,3 @@ extension Screen {
         return true
     }
 }
-#endif

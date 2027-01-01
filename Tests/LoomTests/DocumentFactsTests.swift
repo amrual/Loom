@@ -39,4 +39,16 @@ final class DocumentFactsTests: XCTestCase {
         document.handlers.removeAll()
         XCTAssertFalse(document.engineFeatures.contains(composer))
     }
+
+    func testAHostAsksForTheFieldsAndTheOnlyEventOfAnAction() throws {
+        let document = try LoomCompiler.compile("""
+        state peer = [:]
+        VStack {
+            Text("\\(peer.title) \\(peer.photo.width)").onTap { emit("menu", 1) }
+            Text("two").onTap { emit("open") emit("close") }
+        }
+        """)
+        XCTAssertEqual(document.fieldNames, ["title", "photo", "width"])
+        XCTAssertEqual((-1 ... 2).map { document.soleEvent(ofAction: $0) }, [nil, "menu", nil, nil])
+    }
 }

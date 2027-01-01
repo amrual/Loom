@@ -63,6 +63,7 @@ pub trait LineSource {
     ) -> Result<Option<Self::Line>, Self::Stop>;
     fn marked(&mut self) -> Result<Self::Line, Self::Stop>;
     fn measure(&self, line: &Self::Line) -> Measure;
+    fn contains_rtl(&self, line: &Self::Line) -> bool;
 
     fn closing(&mut self, start: isize, count: isize) -> Result<Self::Line, Self::Stop> {
         self.line(start, count)
@@ -360,6 +361,10 @@ mod tests {
 
         fn marked(&mut self) -> Result<Made, ()> {
             Ok(Made::Mark)
+        }
+
+        fn contains_rtl(&self, _: &Self::Line) -> bool {
+            false
         }
 
         fn measure(&self, line: &Made) -> Measure {

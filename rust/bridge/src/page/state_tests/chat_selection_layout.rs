@@ -59,7 +59,6 @@ ScrollView {
 thread_local! {
     static TEXTS: Cell<usize> = const { Cell::new(0) };
     static INVALID: Cell<bool> = const { Cell::new(false) };
-    static PROJECTED: Cell<usize> = const { Cell::new(0) };
 }
 
 fn measure(bytes: &[u8]) -> Option<(f64, f64)> {
@@ -82,12 +81,6 @@ extern "C" fn ask(_: u64, kind: u32, request: u64, _: usize) {
                 INVALID.set(true);
             }
             reply
-        }
-        host::PROJECTED_LEAF => {
-            if host::with_fast_request(request, |b| matches!(b.get(12), Some(0 | 3))) == Some(true) {
-                PROJECTED.set(PROJECTED.get() + 1);
-            }
-            None
         }
         host::PICTURE => Some((20., 20.)),
         _ => None,
@@ -157,7 +150,6 @@ impl Chat {
             [(SlotId(0), Input::List(&messages)), (SlotId(1), Input::Bool(false)), (SlotId(2), Input::List(&[]))];
         INVALID.set(false);
         TEXTS.set(0);
-        PROJECTED.set(0);
         let mut host =
             Measurements { hosted: Some(Hosted::new(host::Asker::new(0, ask), true)), ..Default::default() };
         let page = Page::prepare_hosted(
@@ -234,11 +226,12 @@ fn selecting_slides_wrappers_without_resizing_bubble_text() {
     let mut chat = Chat::open();
     let before = chat.nodes();
     assert!(TEXTS.get() > 0);
-    let texts = (TEXTS.get(), PROJECTED.get());
+    let texts = TEXTS.get();
+    chat.host.hosted.as_mut().unwrap().texts.clear();
     chat.set(1, Input::Bool(true));
     let after = chat.nodes();
     assert_eq!(before.len(), after.len());
-    assert_eq!((TEXTS.get(), PROJECTED.get()), texts);
+    assert_eq!(TEXTS.get(), texts);
     let mut wrappers = 0;
     let mut bubbles = 0;
     for (old, new) in before.iter().zip(&after) {
@@ -270,10 +263,11 @@ fn picking_a_row_leaves_other_bubble_text_frames_unchanged() {
     chat.set(1, Input::Bool(true));
     let before = chat.nodes();
     assert!(TEXTS.get() > 0);
-    let texts = (TEXTS.get(), PROJECTED.get());
+    let texts = TEXTS.get();
+    chat.host.hosted.as_mut().unwrap().texts.clear();
     chat.set(2, Input::List(&[Input::Int(10)]));
     let after = chat.nodes();
-    assert_eq!((TEXTS.get(), PROJECTED.get()), texts);
+    assert_eq!(TEXTS.get(), texts);
     let labels = |nodes: Vec<Node>| {
         nodes.into_iter().filter(|n| n.kind == Kind::Text).map(|n| (n.text, n.frame)).collect::<Vec<_>>()
     };

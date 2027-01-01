@@ -197,8 +197,8 @@ impl Scene<'_> {
             _ => (),
         }
         let children = self.tree.nodes[id as usize].children.slice(self.tree.edges)?;
-        children.iter().filter(|edge| !self.tree.nodes[edge.child as usize].hidden).find_map(|edge| {
-            self.input_within(instances, edge.child, depth - 1, is_selected)
+        children.iter().filter(|edge| !self.tree.nodes[edge.child() as usize].hidden).find_map(|edge| {
+            self.input_within(instances, edge.child(), depth - 1, is_selected)
         })
     }
 
@@ -233,9 +233,9 @@ impl Scene<'_> {
                 .pinned_children
                 .slice(self.tree.edges)?
                 .iter()
-                .find(|e| e.child == child)
+                .find(|e| e.child() == child)
             {
-                moved.y += edge.pinned_shift.map_or(0., |s| s.screen(self.tree.pin_offset));
+                moved.y += edge.pinned_shift().map_or(0., |s| s.screen(self.tree.pin_offset));
             }
             if !n.transparent {
                 let offset = n.scroll_offset.unwrap_or_default();

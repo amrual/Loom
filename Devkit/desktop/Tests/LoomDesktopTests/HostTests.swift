@@ -119,7 +119,7 @@ final class HostTests: ScreenTestCase {
         screen.click(point)
         screen.frame(size, scale: 1, time: 1)
         XCTAssertEqual(screen.ink("card"), Ink(rgb: 0x000000))
-        screen.repaint(dark: true)
+        screen.wear(try Palette(file: nil, name: "Night"))
         XCTAssertEqual(screen.ink("card"), Ink(rgb: 0xffffff))
         XCTAssertEqual(screen.background, Ink(rgb: 0xffffff))
     }

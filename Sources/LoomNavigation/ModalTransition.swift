@@ -221,15 +221,11 @@ public final class LoomGlassLensLayerStack {
 
     public let backdrop: CALayer
     public let surface = CALayer()
-    public let unlensedContent = CALayer()
     private let background: CALayer
-    public let content = CALayer()
     private let foreground: CALayer
     private let highlight: CALayer
-    private let contentMask = CAShapeLayer()
     private let backdropField: CALayer
     private let backgroundField: CALayer
-    private let contentField: CALayer
     private let foregroundField: CALayer
 
     public init?(
@@ -245,18 +241,14 @@ public final class LoomGlassLensLayerStack {
         guard let backgroundFilter = makeFilter(Policy.backgroundFilter, LoomGlassLensFilterConfiguration.requiredBackgroundInputs),
               let foregroundFilter = makeFilter(Policy.foregroundFilter, LoomGlassLensFilterConfiguration.foregroundInputs),
               let highlightFilter = makeFilter(Policy.highlightFilter, Policy.highlightInputs),
-              let backdropDisplacement = makeFilter(Policy.displacementFilter, Policy.displacementInputs),
-              let contentDisplacement = makeFilter(Policy.displacementFilter, Policy.displacementInputs) else {
+              let backdropDisplacement = makeFilter(Policy.displacementFilter, Policy.displacementInputs) else {
             return nil
         }
         backdrop = makeLayer(Policy.backdropLayer)
         background = makeLayer(Policy.backdropLayer)
         foreground = makeLayer(Policy.backdropLayer)
         let backdropEffect = makeEffect(Policy.displacementEffect)
-        let contentEffect = makeEffect(Policy.displacementEffect)
-        for effect in [backdropEffect, contentEffect] {
-            for (key, value) in Policy.displacementDefaults { effect.setValue(value, forKey: key) }
-        }
+        for (key, value) in Policy.displacementDefaults { backdropEffect.setValue(value, forKey: key) }
         func shape(effect: NSObject, name: String) -> CALayer {
             let field = makeLayer(Policy.fieldLayer)
             field.name = name
@@ -272,7 +264,6 @@ public final class LoomGlassLensLayerStack {
             return field
         }
         backdropField = shape(effect: backdropEffect, name: Policy.backdrop.field)
-        contentField = shape(effect: contentEffect, name: Policy.content.field)
         func output() -> NSObject {
             let effect = makeEffect(Policy.outputEffect)
             for (key, value) in Policy.outputDefaults(renderOutset: Self.renderOutset) {
@@ -296,7 +287,6 @@ public final class LoomGlassLensLayerStack {
             (backgroundFilter, Policy.background, backgroundField),
             (foregroundFilter, Policy.foreground, foregroundField),
             (backdropDisplacement, Policy.backdrop, backdropField),
-            (contentDisplacement, Policy.content, contentField),
         ] {
             filter.setValue(binding.name, forKey: "name")
             filter.setValue(field.name!, forKey: Policy.sourceInput)
@@ -321,130 +311,55 @@ public final class LoomGlassLensLayerStack {
             foregroundFilter.setValue(value, forKey: key)
         }
         backdropDisplacement.setValue(Policy.initialAmount, forKey: Policy.amountInput)
-        contentDisplacement.setValue(Policy.initialAmount, forKey: Policy.amountInput)
         backdrop.filters = [backdropDisplacement]
         background.filters = [backgroundFilter]
-        content.filters = [contentDisplacement]
         foreground.filters = [foregroundFilter]
         backdrop.addSublayer(backdropField)
         background.addSublayer(backgroundField)
-        content.addSublayer(contentField)
         foreground.addSublayer(foregroundField)
-        contentField.zPosition = Policy.contentFieldZPosition
-        unlensedContent.name = Policy.unlensedContentName
-        for layer in [surface, content, contentMask, unlensedContent] {
-            layer.anchorPoint = .zero
-            layer.masksToBounds = false
-        }
-        content.mask = contentMask
-        contentMask.fillColor = black
-        for layer in [background, content, foreground, highlight] { surface.addSublayer(layer) }
+        surface.anchorPoint = .zero
+        surface.masksToBounds = false
+        for layer in [background, foreground, highlight] { surface.addSublayer(layer) }
     }
 
-    public func update(frame: CGRect, progress: CGFloat, canvasSize: CGSize, scale: CGFloat, animation: LoomGlassLensAnimation) {
+    public func update(frame: CGRect, progress: CGFloat, canvasSize: CGSize, scale: CGFloat) {
         let layout = LoomGlassLensLayout(frame: frame, progress: progress, canvasSize: canvasSize,
                                          scale: scale, renderOutset: Self.renderOutset)
         let bounds = layout.contentBounds
         let fieldBounds = layout.fieldBounds
-        unlensedContent.frame = layout.unlensedContentFrame
-        animation.frame(backdrop, layout.backdropFrame, boundsOrigin: fieldBounds.origin)
-        animation.frame(surface, layout.surfaceFrame)
-        for layer in [backdrop, background, foreground, highlight] {
-            animation.update(layer, key: "opacity", value: layout.opacity)
+        func place(_ layer: CALayer, _ rect: CGRect, origin: CGPoint = .zero) {
+            let next = CGRect(origin: origin, size: rect.size)
+            if layer.position != rect.origin { layer.position = rect.origin }
+            if layer.bounds != next { layer.bounds = next }
         }
-        for layer in [content, contentMask] {
-            animation.frame(layer, bounds)
-            layer.contentsScale = layout.scale
+        place(backdrop, layout.backdropFrame, origin: fieldBounds.origin)
+        place(surface, layout.surfaceFrame)
+        for layer in [backdrop, background, foreground, highlight] where layer.opacity != layout.opacity {
+            layer.opacity = layout.opacity
         }
         for layer in [background, foreground] {
-            animation.frame(layer, fieldBounds, boundsOrigin: fieldBounds.origin)
+            place(layer, fieldBounds, origin: fieldBounds.origin)
             layer.contentsScale = layout.scale
         }
-        for field in [backdropField, backgroundField, contentField, foregroundField, highlight] {
-            animation.frame(field, fieldBounds, boundsOrigin: fieldBounds.origin)
+        for field in [backdropField, backgroundField, foregroundField, highlight] {
+            place(field, fieldBounds, origin: fieldBounds.origin)
             field.contentsScale = layout.scale
             if let shape = field.sublayers?.first {
-                animation.frame(shape, bounds)
-                animation.update(shape, key: "cornerRadius", value: layout.cornerRadius)
+                place(shape, bounds)
+                if shape.cornerRadius != layout.cornerRadius { shape.cornerRadius = layout.cornerRadius }
                 shape.contentsScale = layout.scale
             }
         }
         for layer in [backdrop, background, foreground] { layer.setValue(layout.scale, forKey: "scale") }
-        animation.update(contentMask, key: "path", value: CGPath(roundedRect: bounds, cornerWidth: layout.cornerRadius,
-                                                               cornerHeight: layout.cornerRadius, transform: nil))
         for update in Policy.apply(layout: layout) {
             let layer: CALayer
             switch update.target {
             case .backdrop: layer = backdrop
             case .backdropField: layer = backdropField
             case .background: layer = background
-            case .content: layer = content
-            case .contentField: layer = contentField
             case .foreground: layer = foreground
             }
-            animation.update(layer, key: update.keyPath, value: update.value)
+            layer.setValue(update.value, forKeyPath: update.keyPath)
         }
-    }
-}
-
-public enum LoomGlassLensAnimation {
-    case immediate
-    case animated(duration: TimeInterval, timingFunction: CAMediaTimingFunctionName)
-    case spring(duration: TimeInterval)
-
-    private typealias Plan = LoomGlassLensAnimationUpdatePlan
-
-    private var animationDuration: TimeInterval? {
-        switch self {
-        case .immediate: return nil
-        case let .animated(duration, _), let .spring(duration): return Plan.duration(duration)
-        }
-    }
-
-    public var duration: TimeInterval { animationDuration ?? 0 }
-
-    public func update(_ layer: CALayer, key: String, value: Any) {
-        let plan = Plan.update(current: layer.value(forKeyPath: key), next: value, duration: animationDuration) {
-            let existing = layer.animation(forKey: key) as? CABasicAnimation
-            return Plan.previous(hasExistingAnimation: existing != nil,
-                                 presentation: layer.presentation()?.value(forKeyPath: key),
-                                 existingFromValue: existing?.fromValue, current: layer.value(forKeyPath: key))
-        }
-        switch plan.action {
-        case .noOp:
-            return
-        case .clearAnimationAndStop:
-            layer.removeAnimation(forKey: key)
-            return
-        case .setImmediateWithoutAnimation, .animate:
-            layer.setValue(value, forKeyPath: key)
-            layer.removeAnimation(forKey: key)
-        }
-        guard case .animate = plan.action else { return }
-        let animation: CABasicAnimation
-        switch self {
-        case .immediate:
-            return
-        case let .animated(duration, timingFunction):
-            animation = CABasicAnimation(key, seconds: duration, curve: .init(name: timingFunction))
-        case let .spring(duration):
-            animation = CASpringAnimation.navigation(keyPath: key, duration: duration)
-        }
-        animation.fromValue = plan.previous
-        animation.toValue = value
-        layer.add(animation, forKey: key)
-    }
-
-    public func frame(_ layer: CALayer, _ frame: CGRect, boundsOrigin: CGPoint = .zero) {
-        let bounds = CGRect(origin: boundsOrigin, size: frame.size)
-        if case .immediate = self {
-            if layer.position != frame.origin { layer.position = frame.origin }
-            if layer.bounds != bounds { layer.bounds = bounds }
-            layer.removeAnimation(forKey: "position")
-            layer.removeAnimation(forKey: "bounds")
-            return
-        }
-        update(layer, key: "position", value: NSValue(point: frame.origin))
-        update(layer, key: "bounds", value: NSValue(rect: bounds))
     }
 }

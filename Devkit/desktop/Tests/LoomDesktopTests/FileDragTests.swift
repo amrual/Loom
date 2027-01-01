@@ -12,6 +12,7 @@ final class FileDragTests: XCTestCase {
     private var shown: [CGRect] = []
     private var widths: [Int] = []
     private let system = (add: FileDrag.add, show: FileDrag.show)
+    private var page: Screen!
 
     override func setUpWithError() throws {
         folder = try temporaryFolder()
@@ -39,7 +40,10 @@ final class FileDragTests: XCTestCase {
             shown.append(frame)
             widths.append(Int(loom_image_width(picture.id)))
         }
-        Desktop.screen = try Desktop.start(with: Screen(Options([page.path])))
+        let document = try Screen(Options([page.path]))
+        Desktop.screen = try Desktop.open(document)
+        self.page = document
+        document.emitted = { [unowned self] _, _ in self.page.dragFiles([file], picture: nil) }
         frame(400, 300, 1, 1)
     }
 
@@ -54,21 +58,21 @@ final class FileDragTests: XCTestCase {
         return (Float(p.x), Float(p.y))
     }
 
-    private func count() -> Int? { Desktop.document?.runtime.value(of: "count")?.asInt }
+    private func count() -> Int? { page.runtime.value(of: "count")?.asInt }
 
     func testADocumentDragsTheFilesThatExist() throws {
-        let screen = try XCTUnwrap(Desktop.document), missing = folder.appendingPathComponent("gone.png").path
-        XCTAssertEqual(screen.emitted?("dragFiles", [.list([.string(missing), .string(file), .string("")])]), true)
-        XCTAssertEqual(screen.emitted?("dragFiles", [.string(folder.path)]), true)
+        let missing = folder.appendingPathComponent("gone.png").path
+        XCTAssertTrue(Desktop.dragFiles([missing, file, ""]))
+        XCTAssertTrue(Desktop.dragFiles([folder.path]))
         XCTAssertEqual(added, [file, folder.path])
         added = []
-        XCTAssertEqual(screen.emitted?("dragFiles", [.string(missing)]), false)
-        XCTAssertEqual(screen.emitted?("dragFiles", []), false)
+        XCTAssertFalse(Desktop.dragFiles([missing]))
+        XCTAssertFalse(Desktop.dragFiles([]))
         XCTAssertEqual(added, [])
     }
 
     func testOnDragAsksForTheFiles() throws {
-        let screen = try XCTUnwrap(Desktop.document)
+        let screen = try XCTUnwrap(page)
         screen.runtime.set("files", .list([.string(file)]))
         let (x, y) = try point("row")
         mouse(0, x, y, 0, 0, 0)
@@ -82,7 +86,7 @@ final class FileDragTests: XCTestCase {
     }
 
     func testAPaddedViewIsDraggedByItsPicture() throws {
-        let screen = try XCTUnwrap(Desktop.document), whole = try XCTUnwrap(screen.element(withId: "turned")).layoutFrameInRoot
+        let screen = try XCTUnwrap(page), whole = try XCTUnwrap(screen.element(withId: "turned")).layoutFrameInRoot
         screen.runtime.set("files", .list([.string(file)]))
         let (x, y) = try point("turned")
         mouse(0, x, y, 0, 0, 0)
@@ -97,7 +101,7 @@ final class FileDragTests: XCTestCase {
     }
 
     func testAHostAndAProtectedViewShowNoPicture() throws {
-        let screen = try XCTUnwrap(Desktop.document)
+        let screen = try XCTUnwrap(page)
         screen.runtime.set("files", .list([.string(file)]))
         let (x, y) = try point("row")
         XCTAssertTrue(Desktop.dragFiles([file]))

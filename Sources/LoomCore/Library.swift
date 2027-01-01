@@ -96,15 +96,15 @@ public final class LoomFunction: Equatable {
     }
 
     convenience init?(_ input: inout LoomRustReader) {
-        guard let name = input.utf8(), let kind = input.utf8().flatMap(Kind.init(named:)), let access = input.utf8().flatMap(LoomAccess.init(named:)),
-              let summary = input.utf8(), let optional = input.count(), let parameters = input.items({ $0.utf8() }) else { return nil }
+        guard let name = input.text(), let kind = input.text().flatMap(Kind.init(named:)), let access = input.text().flatMap(LoomAccess.init(named:)),
+              let summary = input.text(), let optional = input.count(), let parameters = input.items({ $0.text() }) else { return nil }
         let types = input.items { detail -> String? in
-            guard detail.utf8() != nil, let type = detail.utf8(), let nullable = detail.byte() else { return nil }
+            guard detail.text() != nil, let type = detail.text(), let nullable = detail.byte() else { return nil }
             return nullable == 0 ? type : type + "?"
         }
-        let permission = input.utf8(), returnType = input.utf8(), examples = input.items { $0.utf8() }
+        let permission = input.text(), returnType = input.text(), examples = input.items { $0.text() }
         self.init(name, parameters, parameterTypes: types ?? [], optional: optional, kind: kind, access: access, returnType: returnType, permission: permission,
-                  example: examples?.first, sensitive: input.utf8().flatMap(LoomSensitivity.init(named:)), summary: summary)
+                  example: examples?.first, sensitive: input.text().flatMap(LoomSensitivity.init(named:)), summary: summary)
     }
 
     public func withAccess(_ access: LoomAccess) -> LoomFunction {
@@ -137,8 +137,8 @@ public struct LoomLibrary: Equatable {
     }
 
     init?(_ input: inout LoomRustReader) {
-        guard let name = input.utf8(), let summary = input.utf8() else { return nil }
-        let binding = input.utf8()
+        guard let name = input.text(), let summary = input.text() else { return nil }
+        let binding = input.text()
         guard let functions = input.items(LoomFunction.init) else { return nil }
         self.init(name: name, summary: summary, binding: binding, functions: functions)
     }

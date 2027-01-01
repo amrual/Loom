@@ -343,12 +343,13 @@ impl Session<'_> {
         (instances.get(candidate as usize)?.node == anchor.node).then_some(candidate)
     }
 
-    pub(crate) fn dispatch_scrolls(&mut self, layout: &mut PageLayout) -> Result<()> {
+    pub(crate) fn take_scrolls(&mut self) -> Result<Vec<crate::layout::request::ScrollRequest>> {
         if self.frame.effects.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let mut retained = 0;
         let mut budget = Budget::for_trust(self.trust);
+        let mut requests = Vec::new();
         for index in 0..self.frame.effects.len() {
             if let Effect::Action { function, args, .. } = &self.frame.effects[index] {
                 let id = self
@@ -366,7 +367,7 @@ impl Session<'_> {
                         crate::layout::request::ScrollRequest::read(self.values(), name, args)?
                     {
                         budget.charge(1 + self.frame.instances.len() + request.id.len())?;
-                        layout.scroll_to(request);
+                        requests.push(request);
                     }
                     continue;
                 }
@@ -377,6 +378,13 @@ impl Session<'_> {
             retained += 1;
         }
         self.frame.effects.truncate(retained);
+        Ok(requests)
+    }
+
+    pub(crate) fn dispatch_scrolls(&mut self, layout: &mut PageLayout) -> Result<()> {
+        for request in self.take_scrolls()? {
+            layout.scroll_to(request);
+        }
         Ok(())
     }
 

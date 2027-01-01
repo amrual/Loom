@@ -103,33 +103,25 @@ final class GlassMemberPlacementTests: XCTestCase {
     }
 
     private let old = CGRect(x: 1, y: 2, width: 30, height: 40)
-    private let shown = CGRect(x: 5, y: 6, width: 30, height: 40)
     private let next = CGRect(x: 9, y: 9, width: 30, height: 40)
 
-    private func move(to frame: CGRect, placed: CGRect, held: CGRect? = nil, refreshes: Bool = false) -> LoomGlassMemberMove {
-        LoomGlassMemberMove.next(to: frame, placed: placed, held: held, refreshes: refreshes)
+    private func move(to frame: CGRect, placed: CGRect, refreshes: Bool = false) -> LoomGlassMemberMove {
+        LoomGlassMemberMove.next(to: frame, placed: placed, refreshes: refreshes)
     }
 
     func testPlacedMemberStaysWhereItIs() {
         XCTAssertEqual(move(to: old, placed: old), .keep)
-        XCTAssertEqual(move(to: old, placed: old, held: shown), .keep)
     }
 
     func testChangedGlassIsDrawnAgainWhereItIsShown() {
         XCTAssertEqual(move(to: old, placed: old, refreshes: true), .refresh(at: old))
-        XCTAssertEqual(move(to: old, placed: old, held: shown, refreshes: true), .refresh(at: shown))
     }
 
-    func testMovedMemberStartsWhereItIsShown() {
+    func testMovedMemberMoves() {
         for refreshes in [false, true] {
-            XCTAssertEqual(move(to: next, placed: old, refreshes: refreshes), .move(from: old))
-            XCTAssertEqual(move(to: next, placed: old, held: shown, refreshes: refreshes), .move(from: shown))
+            XCTAssertEqual(move(to: next, placed: old, refreshes: refreshes), .move)
         }
-    }
-
-    func testNewMemberHasNoFrameToStartFrom() {
-        XCTAssertEqual(move(to: next, placed: .null), .move(from: nil))
-        XCTAssertEqual(move(to: next, placed: .null, held: shown, refreshes: true), .move(from: nil))
+        XCTAssertEqual(move(to: next, placed: .null), .move)
     }
 
     private func press(_ x: CGFloat, _ y: CGFloat) -> LoomTransform3D {
@@ -139,35 +131,27 @@ final class GlassMemberPlacementTests: XCTestCase {
         return press
     }
 
-    func testPressMovesTheMemberTowardsTheAnchor() throws {
+    func testPressMovesTheMemberTowardsTheAnchor() {
         let placed = CGRect(x: 0, y: 20, width: 20, height: 40)
         var pull = press(0.5, 0.75)
         pull.m41 = 3
         pull.m42 = -1
-        let target = try XCTUnwrap(LoomGlassMemberPress.target(pull, of: placed, around: CGPoint(x: 50, y: 100), held: nil))
+        let target = LoomGlassMemberPress.target(pull, of: placed, around: CGPoint(x: 50, y: 100))
         XCTAssertEqual(target.m41, 23)
         XCTAssertEqual(target.m42, 14)
         XCTAssertEqual([target.m11, target.m22, target.m33, target.m44], [0.5, 0.75, 1, 1])
+        let frame = CGRect(x: 110, y: 40, width: 30, height: 60)
+        XCTAssertEqual(LoomGlassMemberPress.offset(of: frame, around: CGPoint(x: 100, y: 50), scaleX: 1.5, scaleY: 1.5), CGPoint(x: 12.5, y: 10))
+        XCTAssertEqual(LoomGlassMemberPress.offset(of: frame, around: CGPoint(x: 100, y: 50), scaleX: 2, scaleY: 1), CGPoint(x: 25, y: 0))
     }
 
-    func testPressedMemberStaysOnItsLayer() throws {
+    func testPressedMemberStaysOnItsLayer() {
         row.press = 0.5
         let anchor = CGPoint(x: row.origin.x + row.bounds.width / 2, y: row.origin.y + row.bounds.height / 2)
-        let target = try XCTUnwrap(LoomGlassMemberPress.target(press(0.5, 0.5), of: restingFrame(), around: anchor, held: nil))
+        let target = LoomGlassMemberPress.target(press(0.5, 0.5), of: restingFrame(), around: anchor)
         let layer = member.convert(member.bounds, to: group)
         XCTAssertEqual(resting.midX + target.m41, layer.midX)
         XCTAssertEqual(resting.midY + target.m42, layer.midY)
         XCTAssertEqual(resting.width * target.m11, layer.width)
-    }
-
-    func testWaitingMemberIsPressedWhereItIsShown() throws {
-        let anchor = CGPoint(x: 50, y: 100), own = CGPoint(x: 10, y: 6)
-        let waiting = try XCTUnwrap(LoomGlassMemberPress.target(press(0.5, 0.5), of: old, around: anchor, held: (shown, own)))
-        XCTAssertEqual(waiting, LoomGlassMemberPress.target(press(0.5, 0.5), of: shown, around: own, held: nil))
-        XCTAssertNotEqual(waiting, LoomGlassMemberPress.target(press(0.5, 0.5), of: old, around: anchor, held: nil))
-    }
-
-    func testWaitingMemberWithoutAnAnchorIsNotPressed() {
-        XCTAssertNil(LoomGlassMemberPress.target(press(0.5, 0.5), of: old, around: .zero, held: (shown, nil)))
     }
 }

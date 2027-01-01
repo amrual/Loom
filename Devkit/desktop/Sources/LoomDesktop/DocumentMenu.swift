@@ -49,14 +49,14 @@ final class DocumentMenu {
     """#
 
     let presenter: LoomMenuPresenter
-    private weak var opener: Screen?
+    private weak var opener: LoomView?
     private weak var level: LoomView?
     private let rows: [LoomMenuEntry]
     private var picked: ((Int?) -> Void)?
     var isShown: Bool { !presenter.isClosed }
 
-    private init(_ options: [Row], from opener: Screen, in host: HostWindow, least: CGFloat, picked: @escaping (Int?) -> Void) throws {
-        let chrome = try Self.chrome.get()
+    private init(_ options: [Row], from opener: LoomView?, in host: HostWindow, least: CGFloat, picked: @escaping (Int?) -> Void) throws {
+        let chrome = try Self.chrome.get(), theme = opener?.theme ?? .light
         (self.opener, self.picked) = (opener, picked)
         rows = options.enumerated().map { index, option in
             let name = option.title, enabled = option.isEnabled && !option.isHeader
@@ -68,9 +68,7 @@ final class DocumentMenu {
             return entry
         }
         let state: [String: Value] = ["room": .double(Double(max(60, (host.stage?.window.root.bounds.width ?? 0) - 150))), "least": .double(Double(least))]
-        presenter = LoomMenuPresenter(entries: rows, style: Self.style(opener.type.palette)) { items in
-            do { return try .chrome(chrome, for: opener, state: state.merging(["items": items]) { $1 }) } catch { preconditionFailure("\(error)") }
-        }
+        presenter = LoomMenuPresenter(entries: rows, style: Self.style(theme)) { Self.list(chrome, theme, state.merging(["items": $0]) { $1 }) }
         presenter.blocksParentInput = true
         presenter.onLevel = { [weak self] view, _ in self?.level = view }
         presenter.onPick = { [weak self] _ in self?.finish(self?.presenter.pickedRow?.entry.id.asInt) }
@@ -81,14 +79,21 @@ final class DocumentMenu {
         }
     }
 
-    private static func style(_ palette: Palette) -> LoomMenuPresenter.Style {
-        LoomMenuPresenter.Style(backdrop: .blur, dark: palette.isDark, fill: .ink(palette.isDark ? palette.ink(ColorRef(string: "card"), "card").opaque(0.35) : Ink(1, 1, 1, 0.45)), consumeOutsideClick: true, keyboardSubmenus: true)
+    private static func style(_ theme: LoomTheme) -> LoomMenuPresenter.Style {
+        let fill = theme.isDark ? theme.color(ColorRef.withAlpha(.token("card"), 0.35), default: "card") : LoomTheme.rgb(0xffffff, 0.45)
+        return LoomMenuPresenter.Style(backdrop: .blur, dark: theme.isDark, fill: fill, consumeOutsideClick: true, keyboardSubmenus: true)
+    }
+
+    private static func list(_ chrome: Document, _ theme: LoomTheme, _ state: [String: Value]) -> LoomView {
+        let view = LoomView(document: chrome, theme: theme, initialState: state, trust: .app, startsSources: false)
+        view.acceptsFocus = false
+        return view
     }
 
     func followTheme() {
-        guard let opener, opener.type.palette.isDark != presenter.style.dark else { return }
-        presenter.wear(Self.style(opener.type.palette))
-        level?.screen?.takeTheme(of: opener)
+        guard let theme = opener?.theme, theme.isDark != presenter.style.dark else { return }
+        presenter.wear(Self.style(theme))
+        level?.theme = theme
     }
 
     private func finish(_ row: Int?) {
@@ -100,20 +105,16 @@ final class DocumentMenu {
     func close() { presenter.close() }
 
     @discardableResult
-    static func show(_ options: [Row], from screen: Screen, over pane: LoomHostView? = nil, covering covered: CGRect, picked: @escaping (Int?) -> Void) -> DocumentMenu? {
-        let host = Desktop.window(of: screen)
-        guard let stage = host.stage, let view = pane ?? stage.view(of: screen) else {
-            Log.note("a menu needs a window")
-            return nil
-        }
+    static func show(_ options: [Row], from opener: LoomView?, over view: LoomHostView, in host: HostWindow, covering covered: CGRect, picked: @escaping (Int?) -> Void) -> DocumentMenu? {
+        guard let stage = host.stage else { return nil }
         let menu: DocumentMenu
-        do { menu = try DocumentMenu(options, from: screen, in: host, least: covered.width, picked: picked) } catch {
+        do { menu = try DocumentMenu(options, from: opener, in: host, least: covered.width, picked: picked) } catch {
             Log.warn("\(error)")
             return nil
         }
         guard !menu.rows.isEmpty else { return nil }
         host.menu?.close()
-        let event = stage.pointerEvent(at: menu.trigger(covering: covered, on: screen), like: (view as? LoomView)?.pressTapEvent)
+        let event = stage.pointerEvent(at: menu.trigger(covering: covered), like: (view as? LoomView)?.pressTapEvent)
         stage.screen.makeWay()
         host.menu = menu
         menu.presenter.show(event: event, from: view)
@@ -121,43 +122,15 @@ final class DocumentMenu {
         return menu
     }
 
-    private func trigger(covering covered: CGRect, on screen: Screen) -> CGPoint {
+    private func trigger(covering covered: CGRect) -> CGPoint {
         if covered.size == .zero { return covered.origin }
         presenter.staysAtTrigger = true
         let row = rows.firstIndex { $0.data.fields?["checked"]?.isTruthy == true } ?? 0
-        let view = try? LoomView.chrome(Self.chrome.get(), for: screen, state: ["items": .list(rows.map(\.data)), "least": .double(Double(covered.width))])
+        let view = try? Self.list(Self.chrome.get(), opener?.theme ?? .light, ["items": .list(rows.map(\.data)), "least": .double(Double(covered.width))])
         if rows[row].selectable, rows[row].enabled { presenter.firstRow = row }
         _ = view.map { LoomMenuLayout.naturalSize($0) }
         let middle = view.flatMap { view in view.element(id: "menu.\(row)").map { view.rect(of: $0).midY } } ?? 0
-        return CGPoint(x: screen.rightToLeft ? covered.maxX + 2 : covered.minX - 2, y: covered.midY - middle)
+        return CGPoint(x: LoomView.interfaceRightToLeft ? covered.maxX + 2 : covered.minX - 2, y: covered.midY - middle)
     }
-}
-
-extension LoomColor {
-    static func ink(_ ink: Ink) -> LoomColor { .loomSRGB(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a) }
-}
-
-extension LoomView {
-    static func hosting(_ screen: Screen) -> LoomView {
-        screen.keepsTheme = true
-        let usual = makeSurface
-        makeSurface = { _ in screen }
-        defer { makeSurface = usual }
-        let view = LoomView(document: screen.document, context: LoomUIContext(theme: .light, localize: { [weak screen] in screen?.localized($0) ?? $0 }),
-                            trust: screen.runtime.trust, startsSources: false, rendersInitially: false, layoutDirection: screen.rightToLeft ? .rightToLeft : .leftToRight)
-        view.backgroundToken = "clear"
-        return view
-    }
-
-    static func chrome(_ document: Document, for content: Screen, state: [String: Value] = [:]) throws -> LoomView {
-        let screen = try Screen(document: document, title: content.title, size: .zero, state: state, rightToLeft: content.rightToLeft, images: content.images)
-        screen.paintsBackground = false
-        screen.takeTheme(of: content)
-        let view = hosting(screen)
-        view.acceptsFocus = false
-        return view
-    }
-
-    var screen: Screen? { surface as? Screen }
 }
 #endif

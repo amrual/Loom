@@ -34,7 +34,6 @@ extension CALayer {
 
 class LoomMotionLayer: CALayer {
     final private(set) var appliedGravity: CALayerContentsGravity?
-    final private(set) var modelHasBackgroundFilters = false
     final private(set) var modelAnchorPoint = CGPoint(x: 0.5, y: 0.5)
     final private(set) var modelShadowOpacity: Float = 0
     final private(set) var modelMasksToBounds = false
@@ -93,14 +92,6 @@ class LoomMotionLayer: CALayer {
         }
     }
 
-    override var backgroundFilters: [Any]? {
-        get { super.backgroundFilters }
-        set {
-            super.backgroundFilters = newValue
-            modelHasBackgroundFilters = newValue?.isEmpty == false
-        }
-    }
-
     override var sublayerTransform: CATransform3D {
         get { super.sublayerTransform }
         set {
@@ -137,12 +128,6 @@ class LoomLayer: LoomMotionLayer {
         set { ownerLink = newValue?.link }
     }
     final var surface: LoomSurface?
-    final var isDisplacementMap = false {
-        didSet {
-            name = isDisplacementMap ? LoomBackdropDisplacement.mapName : nil
-            zPosition = isDisplacementMap ? -1 : 0
-        }
-    }
     final var inactivePauseMark: UInt32 = 0
     var rasterSpace = LoomRasterSpace.sRGB
     var hosted: LoomHostedLayer?
@@ -216,35 +201,14 @@ class LoomLayer: LoomMotionLayer {
     func configure(_ e: Element, theme: LoomTheme) {}
 }
 
-protocol LoomSurfaceHost: LoomMaterialHost {
-    var effectBudget: LoomEffectBudget? { get }
-    var emitterGate: LoomUserActionGate { get set }
-    var particleEmitters: NSHashTable<LoomEmitterLayer>? { get set }
-    var dustFrozen: Bool { get }
-    func applyGlass(_ layer: LoomLayer, _ style: LoomBackdropStyle)
-}
-
-extension LoomSurfaceHost {
+extension LoomPageLayers {
     var limits: LoomLimits { LoomLimits.of(trust) }
 
     func applyBackdropSurface(_ l: LoomLayer, _ s: LoomBackdropStyle) {
-        applyBackdrop(l, s.backdrop)
         applyGlass(l, s)
         applyMaterial(l, s)
         applyVariableBlur(l, s.backdrop)
         applyDisplacement(l, s.backdrop)
-    }
-
-    private func applyBackdrop(_ l: LoomLayer, _ backdrop: Value) {
-        guard let plan = LoomBackdropPlan(backdrop, limit: limits.blur) else {
-            if l.modelHasBackgroundFilters { l.backgroundFilters = nil }
-            return
-        }
-        var filters: [Any] = []
-        if plan.blur > 0, let blur = LoomAlphaFilter.blur(plan.blur) { filters.append(blur) }
-        if plan.adjustsColor, let color = LoomBackdropFilter.colorControls(saturation: plan.saturation, brightness: plan.brightness) { filters.append(color) }
-        l.backgroundFilters = filters
-        l.masksToBounds = true
     }
 
     func applyEmitter(_ l: LoomLayer, _ e: Element, _ made: LoomHostedEmitter?) {
@@ -1034,7 +998,7 @@ final class TextLayer: LoomLayer {
     var selection: (range: NSRange, color: CGColor)? {
         didSet {
             if tileWork != nil, let box, box.key.host == nil, renderedKey?.box == box.serial { return }
-            if box?.usesRectangularSelection == true || selectsOverTiles {
+            if selectsOverTiles {
                 updateRectangularSelection()
                 return
             }
@@ -1045,7 +1009,6 @@ final class TextLayer: LoomLayer {
     }
 
     private var rectangularSelectionLayer: CAShapeLayer?
-    private var rasterSelection: (range: NSRange, color: CGColor)? { box?.usesRectangularSelection == true ? nil : selection }
 
     static let outset = LoomTextOutset.standard
     var rasterOutset: CGSize { box?.outset ?? Self.outset }
@@ -1120,7 +1083,7 @@ final class TextLayer: LoomLayer {
     }
 
     private func updateRectangularSelection() {
-        guard let box, box.usesRectangularSelection || selectsOverTiles, let selection, selection.range.length > 0 else {
+        guard let box, selectsOverTiles, let selection, selection.range.length > 0 else {
             if let layer = rectangularSelectionLayer {
                 rectangularSelectionLayer = nil
                 layer.removeFromSuperlayer()
@@ -1130,28 +1093,18 @@ final class TextLayer: LoomLayer {
         }
         let origin = Self.origin(box, bounds: bounds, inset: inset, align: align)
         let path = CGMutablePath()
-        if selectsOverTiles {
-            for rect in box.selectionRects(selection.range, overTiles: true) {
-                var line = rect.offsetBy(dx: origin.x, dy: origin.y)
-                line.size.width = max(2, line.width)
-                let clipped = line.intersection(bounds)
-                if !clipped.isEmpty { path.addRect(clipped) }
-            }
-        } else {
-            for rect in box.selectionRects(selection.range) {
-                path.addRect(rect.standardized.offsetBy(dx: origin.x, dy: origin.y))
-            }
+        for rect in box.selectionRects(selection.range, overTiles: true) {
+            var line = rect.offsetBy(dx: origin.x, dy: origin.y)
+            line.size.width = max(2, line.width)
+            let clipped = line.intersection(bounds)
+            if !clipped.isEmpty { path.addRect(clipped) }
         }
         LoomLayerTransaction.begin(animated: false)
         if contents != nil || !bands.isEmpty { liftGlyphs(true) }
         let layer = rectangularSelectionLayer ?? CAShapeLayer()
-        if selectsOverTiles {
-            let frame = path.isEmpty ? CGRect.zero : path.boundingBoxOfPath
-            layer.bounds = frame
-            layer.position = CGPoint(x: frame.midX, y: frame.midY)
-        } else {
-            layer.frame = bounds
-        }
+        let frame = path.isEmpty ? CGRect.zero : path.boundingBoxOfPath
+        layer.bounds = frame
+        layer.position = CGPoint(x: frame.midX, y: frame.midY)
         layer.path = path
         layer.fillColor = selection.color
         if rectangularSelectionLayer == nil {
@@ -1255,7 +1208,7 @@ final class TextLayer: LoomLayer {
         dropBands()
         if contents != nil { contents = nil }
         if l.contentsScale != contentsScale { l.contentsScale = contentsScale }
-        l.updateSelection(rasterSelection, box: box, bounds: bounds, inset: inset, align: align)
+        l.updateSelection(selection, box: box, bounds: bounds, inset: inset, align: align)
         if l.box === box, l.boundsSize == bounds.size, l.inset == inset, l.align == align,
            let k = l.key, k.ink == box.inkVersion, k.scale == contentsScale,
            (k.color === color || k.color == color), (k.space === rasterSpace || k.space == rasterSpace) { return }
@@ -1431,7 +1384,7 @@ final class TextLayer: LoomLayer {
         if hasTiles { setDisplayedBox(nil, force: true) }
         for tile in tiles { tile.removeFromSuperlayer() }
         tiles.removeAll(keepingCapacity: true)
-        if rectangularSelectionLayer != nil, box?.usesRectangularSelection != true { updateRectangularSelection() }
+        if rectangularSelectionLayer != nil { updateRectangularSelection() }
     }
 
     private func dropBands() {
@@ -1483,7 +1436,7 @@ final class TextLayer: LoomLayer {
         let currentGeneration = generation
         let spoiler: TextBox.SpoilerMode = revealed && revealing == nil ? .shown : .hidden
         tileWork?.cancel()
-        let paintSelection = box.key.host != nil ? rasterSelection : nil
+        let paintSelection = box.key.host != nil ? selection : nil
         tileWork = TextRasterizer.shared.drawTiles(box, key: key, pixels: pixels, selection: paintSelection, spoiler: spoiler) { [weak self, weak box] images in
             guard let self, let box, self.generation == currentGeneration, self.box === box else { return }
             if box.key.host == nil, images.isEmpty || self.renderer?.trust != .app {
@@ -1548,11 +1501,11 @@ final class TextLayer: LoomLayer {
             emoji = media
             media.host(box, in: self, at: Self.origin(box, bounds: bounds, inset: inset, align: align), renderer: renderer, tint: color, revealed: revealed)
         }
-        let liveSelection = rasterSelection != nil && box.key.host == nil && box.spoilers.isEmpty
+        let liveSelection = selection != nil && box.key.host == nil && box.spoilers.isEmpty
             && TextRasterizer.bitmapSize(size, scale: scale, outset: box.outset) == nil && usesLiveBacking(box)
-        if (rasterSelection != nil && !liveSelection) || !box.spoilers.isEmpty {
+        if (selection != nil && !liveSelection) || !box.spoilers.isEmpty {
             applyGravity(0)
-            if box.hostDecoration?.drawsLiveWithConcealedSpoilers == true, rasterSelection == nil, !revealed,
+            if box.hostDecoration?.drawsLiveWithConcealedSpoilers == true, selection == nil, !revealed,
                revealing == nil, glyphs == nil, shader == nil, !holdsEmoji {
                 invalidateRaster()
                 dropTiles()
@@ -1560,7 +1513,7 @@ final class TextLayer: LoomLayer {
             } else if !refreshTilesIfNeeded(box, size: size, scale: scale) {
                 invalidateRaster()
                 dropLive()
-                image = TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: inset, align: align, space: rasterSpace, selection: rasterSelection, spoiler: revealed && revealing == nil ? .shown : .hidden)
+                image = TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: inset, align: align, space: rasterSpace, selection: selection, spoiler: revealed && revealing == nil ? .shown : .hidden)
             }
             updateDust(box)
             return

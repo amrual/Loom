@@ -10,11 +10,5 @@ extension TextSystem {
         }
     }
 
-    static func controlSize(_ element: Element, maxWidth: CGFloat, theme: LoomTheme) -> CGSize? {
-        switch element.kind {
-        default: return nil
-        }
-    }
-
     static func naturalSymbolSize(_ style: borrowing Style, font: FontSpec) -> CGSize? { LoomSymbolStyle.naturalSize(style, font: font) }
 }

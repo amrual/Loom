@@ -9,7 +9,7 @@ use loom_runtime::{
     binary::{DecodeProfile, StateSlot, read_state_table},
     controls::field_speech::FieldSpeech,
     environment::Environment,
-    layout::{page::ImageItem, request::ScrollRequest},
+    layout::page::ImageItem,
     host::{Effect, LibraryCall, LibraryHost},
     session::OpenError,
 };
@@ -226,35 +226,21 @@ impl PageCall {
     }
 }
 
-pub(super) fn asked_scroll<'a>(session: &'a Session<'_>, effect: &'a Effect) -> Option<(&'a str, &'a [Value])> {
-    let Effect::Action { function, args, .. } = effect else { return None };
-    let document = session.document();
-    let name = document.constants.string(*document.functions.get(*function as usize)?)?;
-    name.starts_with("scroll.").then_some((name, args))
-}
-
 pub(super) fn hear(live: &mut LivePage) {
-    if live.calls.is_none() && live.seat.is_none() {
-        return;
-    }
+    let Some(calls) = &mut live.calls else { return };
     let session = live.page.session();
-    let asked = session.effects().iter().filter_map(|effect| asked_scroll(session, effect));
-    let scrolls = asked.filter_map(|(name, args)| ScrollRequest::read(session.values(), name, args).ok()?).collect::<Vec<_>>();
-    if let Some(calls) = &mut live.calls {
-        collect(session, calls);
-    }
-    for scroll in scrolls {
-        live.page.request_scroll_after(scroll, None);
-    }
-}
-
-fn collect(session: &Session<'_>, calls: &mut Vec<PageCall>) {
     let (values, document) = (session.values(), session.document());
     let function = |id: u32| document.constants.string(*document.functions.get(id as usize)?);
-    calls.extend(session.effects().iter().filter(|effect| asked_scroll(session, effect).is_none()).filter_map(|effect| {
+    calls.extend(session.effects().iter().filter_map(|effect| {
         let (kind, name, args) = match effect {
             Effect::Emit { name, args, .. } => (CallKind::Event, values.string(*name).ok()?, args),
-            Effect::Action { function: id, args, .. } => (CallKind::Action, function(*id)?, args),
+            Effect::Action { function: id, args, .. } => {
+                let name = function(*id)?;
+                if name.starts_with("scroll.") {
+                    return None;
+                }
+                (CallKind::Action, name, args)
+            }
             Effect::Subscribe { slot, function: id, args, generation, .. } => {
                 (CallKind::Source { slot: slot.0.into(), generation: *generation }, function(*id)?, args)
             }
@@ -267,6 +253,7 @@ fn collect(session: &Session<'_>, calls: &mut Vec<PageCall>) {
         arguments.args(values, args)?;
         Some(PageCall { kind, name: name.to_owned(), arguments: arguments.0 })
     }));
+    let _ = live.page.take_scroll_effects();
 }
 
 pub fn page_calls(id: u64) -> Vec<PageCall> {

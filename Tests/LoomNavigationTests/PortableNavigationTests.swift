@@ -10,7 +10,6 @@ final class PortableNavigationTests: XCTestCase {
                                          renderOutset: LoomGlassLensFilterConfiguration.renderOutset)
         XCTAssertEqual(layout.fieldBounds.width, 124)
         XCTAssertEqual(layout.cornerRadius, 10)
-        XCTAssertEqual(layout.contentDisplacement, -2)
         let plan = NavigationLayout.spring(duration: 0.25)
         XCTAssertEqual(plan.speed, 2)
         XCTAssertEqual(plan.stiffness, 1000)

@@ -10,7 +10,6 @@ final class GlassLensLayoutTests: XCTestCase {
 
         XCTAssertEqual(layout.surfaceFrame, frame)
         XCTAssertEqual(layout.backdropFrame, CGRect(x: 8, y: -12, width: 254, height: 102))
-        XCTAssertEqual(layout.unlensedContentFrame, CGRect(x: 0, y: 0, width: 640, height: 400))
         XCTAssertEqual(layout.contentBounds, CGRect(x: 0, y: 0, width: 190, height: 38))
         XCTAssertEqual(layout.fieldBounds, CGRect(x: -32, y: -32, width: 254, height: 102))
         XCTAssertEqual(layout.scale, 2)
@@ -21,8 +20,6 @@ final class GlassLensLayoutTests: XCTestCase {
         XCTAssertEqual(layout.innerRefractionAmount, -5.7, accuracy: 0.000001)
         XCTAssertEqual(layout.innerRefractionHeight, 3.8, accuracy: 0.000001)
         XCTAssertEqual(layout.shadowAmount, 9.5)
-        XCTAssertEqual(layout.contentDisplacement, -1.9, accuracy: 0.000001)
-        XCTAssertEqual(layout.contentEffectHeight, 6.08, accuracy: 0.000001)
         XCTAssertEqual(layout.aberrationAmount, 2)
         XCTAssertEqual(layout.aberrationOffset, 19 / 0.9, accuracy: 0.000001)
         XCTAssertEqual(layout.edgeStart, -7.6, accuracy: 0.000001)
@@ -38,7 +35,6 @@ final class GlassLensLayoutTests: XCTestCase {
         XCTAssertEqual(layout.fieldBounds, CGRect(x: -82, y: -52, width: 114, height: 84))
         XCTAssertEqual(layout.cornerRadius, 10)
         XCTAssertEqual(layout.backdropDisplacement, 0)
-        XCTAssertEqual(layout.contentDisplacement, 0)
     }
 
     func testOutsetExpandsZeroSizedFramesAndProgressIsNotClamped() {

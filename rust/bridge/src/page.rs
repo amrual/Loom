@@ -1363,29 +1363,6 @@ impl TextHost for Measurements {
         loom_render::scene_pictures::opening_scene(session, instance, frame)
     }
 
-    fn projected_leaf(&mut self, session: &Session<'_>, instance: u32, frame: loom_runtime::model::Frame, text: Option<(f64, bool)>) -> Option<Size> {
-        let host = self.hosted.as_mut()?;
-        let item = session.instances().get(instance as usize)?;
-        if text.is_some() && host.measures(instance, session) { return None; }
-        host.reset_scratch();
-        host.scratch.extend_from_slice(&instance.to_le_bytes());
-        host.scratch.extend_from_slice(&item.node.0.to_le_bytes());
-        let row = std::iter::successors(Some(item), |item| session.instances().get(item.parent? as usize))
-            .find_map(|item| item.row_index);
-        host.scratch.extend_from_slice(&row.unwrap_or(u32::MAX).to_le_bytes());
-        let (operation, width) = match text {
-            Some((width, breaks)) => (if breaks { 0 } else { 3 }, width),
-            None => (1, 0.),
-        };
-        host.scratch.push(operation);
-        for value in [frame.x, frame.y, frame.width, frame.height, width] {
-            host.scratch.extend_from_slice(&value.to_le_bytes());
-        }
-        let ([w, h], broke, _) = host.asker.ask_with(host::PROJECTED_LEAF, &mut host.scratch, input::text_size)?;
-        if text.is_some() { host.last_broke = Some((item.identity, broke)); }
-        Some(Size { width: w, height: h })
-    }
-
     fn pointer_action(&self) -> Option<&loom_runtime::controls::text_actions::TextActionHit> {
         self.pointer_hit.as_ref()?.action()
     }

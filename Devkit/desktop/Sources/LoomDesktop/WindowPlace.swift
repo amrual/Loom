@@ -59,14 +59,4 @@ extension Desktop {
     static var placeWindow: (UInt32, LoomWindowPlace) -> Void = loom_host_place_window
     static var reframeWindow: (UInt32, LoomWindowPlace) -> Void = loom_host_reframe_window
 
-    static func fullScreen(_ args: [Value], from document: Screen) -> Bool {
-        guard document.runtime.trust >= .app else { return false }
-        guard let wanted = args.first else {
-            window.setFullScreen()
-            return true
-        }
-        guard case let .bool(wanted) = wanted else { return false }
-        window.setFullScreen(wanted)
-        return true
-    }
 }

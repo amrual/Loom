@@ -92,7 +92,7 @@ private extension LoomRustReader {
         guard let count = count() else { return nil }
         var result = Dictionary<String, T>(minimumCapacity: min(32, count))
         for _ in 0..<count {
-            guard let name = utf8(), let track = read(&self) else { return nil }
+            guard let name = text(), let track = read(&self) else { return nil }
             result[name] = track
         }
         return result
@@ -176,7 +176,7 @@ public struct LoomKeyframes: Hashable {
         let copies = hasCopies == 0 ? nil : reader.copies()
         guard let values = reader.frameTracks({ $0.frameNumbers() }), let params = reader.frameTracks({ $0.frameNumbers() }),
               let colors = reader.frameTracks({ $0.values() }), var lists = reader.frameTracks({ $0.values() }),
-              let texts = reader.items({ $0.utf8().map(Value.string) }),
+              let texts = reader.items({ $0.text().map(Value.string) }),
               let events: [LoomKeyframeEvent] = reader.items({ r in
                   guard let at = r.double(), let name = r.text(), let args = r.values() else { return nil }
                   return LoomKeyframeEvent(at: at, name: name, arguments: args)

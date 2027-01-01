@@ -13,7 +13,7 @@ final class ActionTimerLifecycleTests: LoomUITestCase {
         """)
     }
 
-    private func ticks(_ runtime: LoomListPublisher) -> Int {
+    private func ticks(_ runtime: LoomRustSession) -> Int {
         runtime.value(of: "ticks")?.asInt ?? 0
     }
 
@@ -24,7 +24,7 @@ final class ActionTimerLifecycleTests: LoomUITestCase {
         }
     }
 
-    private func witness() throws -> LoomListPublisher {
+    private func witness() throws -> LoomRustSession {
         _ = NSApplication.shared
         let view = openPage(document: try document("Witness"), frame: NSRect(x: 0, y: 0, width: 240, height: 120), trust: .app)
         keepWindow(view, style: [.titled])
@@ -32,7 +32,7 @@ final class ActionTimerLifecycleTests: LoomUITestCase {
         return view.runtime
     }
 
-    private func letTimersFire(_ count: Int, on witness: LoomListPublisher) {
+    private func letTimersFire(_ count: Int, on witness: LoomRustSession) {
         let target = ticks(witness) + count
         spin { ticks(witness) >= target }
         XCTAssertGreaterThanOrEqual(ticks(witness), target, "the witness timer did not fire \(count) times")
@@ -78,7 +78,7 @@ final class ActionTimerLifecycleTests: LoomUITestCase {
     func testScheduledActionsReleaseWithTheirView() throws {
         let witness = try witness()
         weak var releasedView: LoomMacPageView?
-        weak var releasedRuntime: LoomListPublisher?
+        weak var releasedRuntime: LoomRustSession?
         try autoreleasepool {
             let view = openPage(document: try document("Lifetime"), frame: .zero, trust: .app)
             releasedView = view

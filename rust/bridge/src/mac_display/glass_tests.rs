@@ -465,3 +465,24 @@ fn a_control_beside_its_glass_presses_it_and_what_the_glass_carries() {
     assert_eq!((pulled(&elsewhere), panes(&elsewhere)), (vec![], vec![[0.; 6]; 2]));
     assert!(crate::free(page.id));
 }
+
+#[test]
+fn only_glass_outside_a_row_pin_joins_its_group() {
+    let tree = collected(crate::page::motion_tests::hosted(test_page(r#"
+        ZStack(alignment: .topLeading) {
+            ZStack {}.frame(width: 100, height: 40).glass(radius: 20).margin(top: 240).id("field")
+            ZStack {
+                ZStack {}.frame(width: 60, height: 20).glass(radius: 10).id("date")
+            }.rowPin(from: 0, to: 39)
+            ZStack {}.frame(width: 40, height: 40).glass(radius: 20).margin(leading: 110, top: 240).id("button")
+        }.fillWidth().fillHeight().glassGroup(spacing: 8)
+    "#)));
+    let group = &tree.nodes.iter().find(|(_, n)| n.style.kind == GLASS_GROUP).unwrap().1;
+    let widths = group
+        .children
+        .iter()
+        .map(|id| tree.nodes.iter().find(|(node, _)| node == id).unwrap().1.style.frame[2])
+        .collect::<Vec<_>>();
+    assert_eq!(widths, [100., 40.]);
+    assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 40).count(), 3);
+}

@@ -69,7 +69,11 @@ public extension LoomView {
     }
 }
 
-public protocol LoomStateSession: LoomListPublisher {
+public protocol LoomStateSession: AnyObject {
+    func value(of name: String) -> Value?
+    func set(_ name: String, _ value: Value)
+    @discardableResult func applyListOps(_ name: String, _ edits: [LoomListOp]) -> Bool
+    func listCount(of name: String) -> Int?
     @discardableResult func handle(_ name: String, _ arguments: [Value], directInput: Bool) -> Bool
     func publish(_ name: String, _ value: Value)
     func activateSources()
@@ -84,15 +88,6 @@ public protocol LoomStateSession: LoomListPublisher {
 
 public extension LoomStateSession {
     @discardableResult func handle(_ name: String, _ arguments: [Value] = []) -> Bool { handle(name, arguments, directInput: false) }
-}
-
-extension LoomTestPage: LoomStateSession {
-    public func publish(_ name: String, _ value: Value) {
-        if Thread.isMainThread { set(name, value) } else { DispatchQueue.main.async { self.set(name, value) } }
-    }
-    public var liveElements: Int { root?.subtreeCount ?? Int.max }
-    public func fitsStateBudget(_ maximum: Int) -> Bool { LoomRuntimeLimits.fitsValueBudget(slots, maximum: maximum) }
-    public func detachDelegate() { origin = nil; onEmit = nil; onNeedsFlush = nil }
 }
 
 extension LoomRustSession: LoomStateSession {

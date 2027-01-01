@@ -189,7 +189,7 @@ final class LoomDeveloperToolsTests: XCTestCase {
         Text(text.digits("a1")).id("value")
         """, to: folder)
         weak var view: LoomView?
-        weak var runtime: LoomListPublisher?
+        weak var runtime: LoomRustSession?
         weak var diagnostics: LoomDiagnostics?
         try autoreleasepool {
             let tools = LoomDeveloperTools()

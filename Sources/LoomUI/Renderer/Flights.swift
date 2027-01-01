@@ -257,9 +257,4 @@ extension Screen {
         return top.openFlights().launch(launch, picture: .taken(of: source, in: self), capture: source, conceals: conceals ? source : nil, from: self)
     }
 
-    public func launchFlight(_ arguments: [Value]) -> Bool {
-        guard let id = arguments.first?.asString else { return false }
-        let options = arguments.count > 1 ? arguments[1].fields ?? [:] : [:]
-        return launchFlight(id, parks: options["parks"]?.isTruthy == true, timeout: options["timeout"]?.asFiniteDouble ?? 1, conceals: options["conceals"]?.isTruthy == true)
-    }
 }

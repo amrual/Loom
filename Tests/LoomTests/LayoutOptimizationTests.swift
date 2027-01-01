@@ -103,17 +103,17 @@ final class LayoutOptimizationTests: XCTestCase {
 
         let frame = CGRect(x: 3, y: 4, width: 18, height: 27)
         measurer.onText = { element, _ in
-            guard element === text else { return }
+            guard element.style.text == "outer" else { return }
             engine.placePage(nested, in: CGSize(width: 60, height: 20), realizedRowsOnly: true)
-            self.assertFrame(text.frame, frame, at: "placement re-entry outer text")
-            for (name, ancestor) in [("parent", parent), ("root", root)] {
-                XCTAssertFalse(ancestor.needsLayout, "placement re-entry \(name) needsLayout")
-                XCTAssertFalse(ancestor.subtreeNeedsLayout, "placement re-entry \(name) subtreeNeedsLayout")
-            }
         }
         defer { measurer.onText = nil }
 
         engine.place(runtime, text, frame)
+        assertFrame(text.frame, frame, at: "placement re-entry outer text")
+        for (name, ancestor) in [("parent", parent), ("root", root)] {
+            XCTAssertFalse(ancestor.needsLayout, "placement re-entry \(name) needsLayout")
+            XCTAssertFalse(ancestor.subtreeNeedsLayout, "placement re-entry \(name) subtreeNeedsLayout")
+        }
         assertFrame(nested.root.frame, CGRect(x: 0, y: 0, width: 60, height: 20), at: "placement re-entry nested text")
     }
 
@@ -141,7 +141,7 @@ final class LayoutOptimizationTests: XCTestCase {
         let engine = LoomHostLayout(measurer: measurer)
         var widths: [CGFloat] = []
         measurer.onText = { element, width in
-            XCTAssertTrue(element === text)
+            XCTAssertEqual(element.style.text, "wide")
             widths.append(width)
         }
 
@@ -151,7 +151,7 @@ final class LayoutOptimizationTests: XCTestCase {
         assertFrame(text.frame, CGRect(x: 4.25, y: 3.5, width: 10, height: 8), at: "wide text resized")
         engine.place(runtime, text, CGRect(x: 1, y: 2, width: 7, height: 12))
         assertFrame(text.frame, CGRect(x: 4.25, y: 3.5, width: 0, height: 8), at: "wide text clamped")
-        XCTAssertEqual(widths.map(\.bitPattern), [CGFloat.infinity, 5.5, 0].map(\.bitPattern))
+        XCTAssertEqual(widths.map(\.bitPattern), [CGFloat.greatestFiniteMagnitude, 5.5, 0].map(\.bitPattern))
         XCTAssertEqual(engine.measureCount, 0)
     }
 }

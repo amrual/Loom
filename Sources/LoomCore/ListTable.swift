@@ -105,22 +105,6 @@ public struct LoomReversedListIndex {
     }
 }
 
-public protocol LoomListPublisher: AnyObject {
-    func value(of name: String) -> Value?
-    func set(_ name: String, _ value: Value)
-    @discardableResult func applyListOps(_ name: String, _ edits: [LoomListOp]) -> Bool
-    func listCount(of name: String) -> Int?
-}
-
-extension LoomRustSession: LoomListPublisher {}
-extension LoomTestPage: LoomListPublisher {
-    public func listCount(of name: String) -> Int? { pageSession?.listCount(of: name) }
-    public func applyListOps(_ name: String, _ edits: [LoomListOp]) -> Bool {
-        guard let slot = document.slot(named: name), !edits.isEmpty else { return false }
-        return pageSession?.send(LoomRustSession.listEvent(slot, nil, edits)).contains(slot) == true
-    }
-}
-
 public struct LoomListChange {
     fileprivate let sourceCount: Int
     public let head: Int

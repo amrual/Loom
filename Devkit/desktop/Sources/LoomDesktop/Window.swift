@@ -246,7 +246,7 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
             if let screen = Desktop.screen, screen.keepsShortcuts { return screen.key(name, modifiers: modifiers) }
             if Desktop.screen?.cancelDrag() == true { return }
         }
-        if let stage = Desktop.stage, stage.asksFocusedViewFirst, let screen = Desktop.screen, screen === stage.screen, screen.editing, name != "escape", Screen.fieldKey(name) != nil {
+        if let stage = Desktop.stage, let screen = Desktop.screen, screen === stage.screen, screen.editing, name != "escape", Screen.fieldKey(name) != nil {
             return screen.key(name, modifiers: modifiers) { stage.takesKey(name, modifiers: modifiers) }
         }
         let windowFirst = modifiers & 14 != 0 || isTyping || name == "escape" || Int(code) >= Screen.editKeys.count
@@ -256,7 +256,6 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         if Desktop.screen?.editing != true {
             if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }
             if name == "escape" { Desktop.leave?() } else if !windowFirst, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
-            if name == "enter", Desktop.window.takesReturn() { return }
         }
         Desktop.screen?.key(name, modifiers: modifiers)
     }
@@ -362,7 +361,7 @@ func deliverReplies() {
 }
 
 func saveTree() {
-    guard let file = Desktop.tree, let screen = Desktop.document else { return }
+    guard let file = Desktop.tree, let screen = Desktop.screen else { return }
     screen.wakeForReading()
     let hosted = Desktop.stage?.screen === screen ? Desktop.stage?.embeddedScreens ?? [] : []
     do { try screen.elementTree(with: hosted).write(to: file) } catch { Desktop.problem = Desktop.problem ?? error }

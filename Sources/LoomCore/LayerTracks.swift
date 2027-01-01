@@ -35,7 +35,7 @@ package struct LoomLayerTrack {
             guard let a = reader.double(), let b = reader.double(), let c = reader.double(), let d = reader.double() else { return nil }
             return .bezier(a, b, c, d)
         }
-        guard let name = reader.utf8(), let path = reader.utf8(), let duration = reader.double(), let delay = reader.double(), let offset = reader.double() else { return nil }
+        guard let name = reader.text(), let path = reader.text(), let duration = reader.double(), let delay = reader.double(), let offset = reader.double() else { return nil }
         (self.name, self.path, self.duration, self.delay, self.offset) = (name, path, duration, delay, offset)
         (isAdditive, fillsBefore, fillsAfter, stays, repeats, isDiscrete) = (flag(), flag(), flag(), flag(), flag(), flag())
         let hasMoment = flag(), isWhole = flag()

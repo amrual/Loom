@@ -337,10 +337,6 @@ pub trait TextHost {
         None
     }
 
-    fn projected_leaf(&mut self, _session: &Session<'_>, _instance: u32, _frame: Frame, _text: Option<(f64, bool)>) -> Option<Size> {
-        None
-    }
-
     fn media_time(&mut self) -> Option<f64> { None }
     fn segment_width(&mut self, _label: &str, _size: f32) -> Option<f64> { None }
     fn marker_width(&mut self, _size: f32) -> Option<f64> { None }
@@ -3602,11 +3598,6 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
             style.reuses_text_width()
                 && (style.accepts_width_range(true) || style.max_width == f64::INFINITY && tree.memo(e).is_some())
         });
-        if let Some(breaks) = line_breaks
-            && let Some(size) = self.host.projected_leaf(self.session, instance, tree.n(e).frame, Some((max_width, breaks)))
-        {
-            return Ok(TextAnswer { size, reusable: true });
-        }
         let values = self.session.values();
         let line_limit = last(props, &[LINE_LIMIT]).and_then(|v| values.integer(v));
         if self.host.page_text_uses_session() {
@@ -3631,23 +3622,21 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
                 line_limit: line_limit.unwrap_or(0),
                 instance,
             },
-            max_width, self.session, props, spans, None,
+            max_width, self.session, props, spans, line_breaks,
         ))
     }
 }
 
 impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
     fn control(&mut self, tree: &Tree, e: u32, max_width: f64) -> Option<Size> {
-        if matches!(tree.n(e).kind, Kind::TextField | Kind::TokenField)
-            && let Some(size) = self.host.page_control(self.bound[e as usize].instance, max_width, self.session)
-        {
-            return Some(size);
-        }
         if tree.n(e).kind == Kind::TokenField {
             return crate::controls::tokens::measure(self.session, self.properties(e).1, max_width, self.native, self.host);
         }
         if tree.n(e).kind == Kind::TextField {
             let (instance, props) = self.properties(e);
+            if let Some(size) = self.host.page_control(instance, max_width, self.session) {
+                return Some(size);
+            }
             let (bound, _) = content(self.session.values(), Kind::TextField, props).ok()?;
             return crate::controls::field_label::measure_field(
                 self.session, instance, props, bound, max_width, tree.style(e).padding, self.fields, self.host,
@@ -3726,9 +3715,6 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
 
     fn image(&mut self, tree: &Tree, e: u32) -> Size {
         let (instance, props) = self.properties(e);
-        if self.frames_only && let Some(size) = self.host.projected_leaf(self.session, instance, tree.n(e).frame, None) {
-            return size;
-        }
         let style = tree.style(e);
         let given = |side: f64| side.is_finite().then_some(side);
         if self.host.page_image_uses_session() {

@@ -180,7 +180,6 @@ final class UsedModifiersTests: XCTestCase {
                 if !right { lock.lock(); wrong += 1; lock.unlock() }
             }
             XCTAssertEqual(wrong, 0)
-            XCTAssertEqual(document.tooltipNodeScans, 1)
         }
     }
 }

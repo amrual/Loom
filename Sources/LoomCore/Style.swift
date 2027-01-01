@@ -228,14 +228,18 @@ public struct FontSpec: Hashable {
 
     public var features: String? { LoomFontFeatures.tags(of: featureSet) }
 
-    public static let designNames = ["default", "rounded", "serif", "monospaced", "app"]
-
     public static func designCode(_ v: Value) -> UInt8 {
         v.asString.map { $0 == "default" ? 1 : $0 == "rounded" ? 2 : $0 == "serif" ? 3 : $0 == "monospaced" || $0 == "mono" ? 4 : $0 == "app" ? 5 : 0 } ?? 0
     }
 
     public var designName: String? {
-        design > 1 && Int(design) <= FontSpec.designNames.count ? FontSpec.designNames[Int(design) - 1] : nil
+        switch design {
+        case 2: "rounded"
+        case 3: "serif"
+        case 4: "monospaced"
+        case 5: "app"
+        default: nil
+        }
     }
 
     static func encodeLineHeight(_ value: Double, points: Bool, positive: Bool) -> UInt16 {
@@ -344,47 +348,31 @@ struct Rare: StylePart {
     var interact: StyleBox<RareInteract>? = nil
     var layout: StyleBox<RareLayout>? = nil
     static let defaults = Rare()
-
-    var hasPhysics: Bool {
-        guard let f = fx else { return false }
-        if case .null = f.v.body, case .null = f.v.physics, case .null = f.v.joint, case .null = f.v.panel3d, case .null = f.v.game { return false }
-        return true
-    }
 }
 
 struct RareFx: StylePart {
     var contentTransition: String = ""
     var textTransitionFlags: UInt8 = 0
+    var flags: UInt16 = 0
     var gradient: Value = .null
     var shadowStyle: Value = .null
     var blur: CGFloat = 0
-    var alphaMorphology: Value = .null
-    var pointerTransform: Value = .null
     var rotation3D: Value = .null
     var mask: Value = .null
     var pathData: String = ""
     var particles: Value = .null
-    var replicate: Value = .null
     var transform: Value = .null
     var anchor: Value = .null
     var blend: String = ""
-    var sampling: String = ""
     var backdrop: Value = .null
     var stroke: Value = .null
     var dash: Value = .null
     var lineCap: String = ""
     var lineJoin: String = ""
     var fillRule: String = ""
-    var speed: CGFloat = 1
-    var timeOffset: CGFloat = 0
-    var beginTime: CGFloat = 0
-    var scrub: CGFloat? = nil
     var maskContent: Bool = false
     var preventsCapture: Bool = false
-    var hidesBackface: Bool = false
     var cube: Value = .null
-    var vector: LoomVector? = nil
-    var rasterize: Value = .null
     var shader: Value = .null
     var physics: Value = .null
     var body: Value = .null
@@ -392,7 +380,6 @@ struct RareFx: StylePart {
     var scene3d: Value = .null
     var node3d: Value = .null
     var panel3d: Value = .null
-    var game: Value = .null
     var sound: Value = .null
     var audio: Value = .null
     static let defaults = RareFx()
@@ -419,7 +406,6 @@ struct RareText: StylePart {
     var prefix: String = ""
     var suffix: String = ""
     var contentType: String = ""
-    var compact: Bool = false
     var overlapping: Bool = false
     var fit: Bool = false
     var glassSize: String = ""
@@ -428,7 +414,6 @@ struct RareText: StylePart {
     var crossfade: Double = 0
     var crossfadesHosted: Bool = false
     var counter: String = ""
-    var counterCount: String? = nil
     var roll: Value = .null
     var alongPath: Value = .null
     var truncation: UInt8 = 0
@@ -453,8 +438,6 @@ struct RareControl: StylePart {
     var elastic: LoomElastic? = nil
     var lineWidth: CGFloat? = nil
     var vertical: Bool = false
-    var loading: Bool = false
-    var step: Double? = nil
     var reveal: Value = .null
     var scrollBinding: Int32? = nil
     var geometryBinding: Int32? = nil
@@ -469,7 +452,6 @@ struct RareControl: StylePart {
     var linear: Value = .null
     var playback: Value = .null
     var knob: CGFloat? = nil
-    var origin: Double? = nil
     var chart: StyleBox<RareChart>?
     static let defaults = RareControl()
 }
@@ -493,10 +475,9 @@ struct RareAccess: StylePart {
 }
 
 struct RareMotion: StylePart {
-    var colorCurve: LoomCurve? = nil
     var animationCurve: LoomCurve? = nil
     var keyframes: LoomKeyframes? = nil
-    var matchedGeometry: String = ""
+    var layerFlags: UInt8 = 0
     var transition: String = ""
     var hostedMotion: StyleBox<LoomNativeMotion>? = nil
     var zIndex: Double = 0
@@ -542,7 +523,6 @@ struct RareInteract: StylePart {
 struct RareLayout: StylePart {
     var aspect: CGFloat? = nil
     var minHeight: CGFloat? = nil
-    var widthPercent: CGFloat? = nil
     var corners: Value = .null
     var borderSides: Value = .null
     var alignSelf: Value = .null
@@ -650,15 +630,19 @@ struct RareLayout: StylePart {
     public var linear: Value { get { self[dynamicMember: \RareControl.linear] } set { self[dynamicMember: \RareControl.linear] = newValue } }
     public var playback: Value { get { self[dynamicMember: \RareControl.playback] } set { self[dynamicMember: \RareControl.playback] = newValue } }
 
+    private mutating func setFx(_ bit: UInt16, _ on: Bool) {
+        if on { own(\.fx).v.flags |= bit } else if rare?.v.fx != nil { own(\.fx).v.flags &= ~bit }
+    }
+    private mutating func setMotion(_ bit: UInt8, _ on: Bool) {
+        if on { own(\.motion).v.layerFlags |= bit } else if rare?.v.motion != nil { own(\.motion).v.layerFlags &= ~bit }
+    }
+
     public var morphsText: Bool { (rare?.v.fx?.v.textTransitionFlags ?? 0) & 2 != 0 }
     public var keepsShownText: Bool { (rare?.v.fx?.v.textTransitionFlags ?? 0) & 1 != 0 }
     public var motionCurve: LoomCurve? { self[dynamicMember: \Rare.animation] > 0 ? self[dynamicMember: \RareMotion.animationCurve] : nil }
     public var pushesContent: Bool { rare?.v.fx?.v.contentTransition.hasPrefix("push") == true }
-    public var hasStateContent: Bool {
-        rare?.v.interact.map { !$0.v.hoverImage.isEmpty || !$0.v.pressImage.isEmpty || $0.v.hoverTint != nil || $0.v.pressTint != nil } ?? false
-    }
     public static let rightToLeftDirection: UInt8 = 2
-    public var hasBoxShape: Bool {
+    private var hasBoxShape: Bool {
         guard let b = rare else { return false }
         if let l = b.v.layout, l.v.corners != .null || l.v.borderSides != .null { return true }
         guard b.v.borderWidth > 0, let f = b.v.fx else { return false }
@@ -668,12 +652,11 @@ struct RareLayout: StylePart {
         get { rare?.v.control?.v.elastic ?? .both }
         set { own(\.control).v.elastic = newValue }
     }
-    public var stripElastic: LoomElastic { rare?.v.control?.v.elastic ?? .none }
     public var hasEffects: Bool { rare != nil && (hasNonShapeEffects || hasBoxShape) }
 
     public var hasNonShapeEffects: Bool {
         guard let f = rare?.v.fx else { return false }
-        return f.v.preventsCapture || f.v.hidesBackface || Style.paints(f)
+        return f.v.preventsCapture || f.v.flags & 256 != 0 || Style.paints(f)
     }
     var paintsEffects: Bool { rare?.v.fx.map(Style.paints) == true || hasBoxShape }
     static func paints(_ f: StyleBox<RareFx>) -> Bool {
@@ -681,9 +664,8 @@ struct RareLayout: StylePart {
     }
     public var hasSurface: Bool { rare?.v.fx.map(Style.surface) == true }
     static func surface(_ f: StyleBox<RareFx>) -> Bool {
-        f.v.alphaMorphology != .null || f.v.pointerTransform != .null || f.v.particles != .null || f.v.replicate != .null || f.v.transform != .null || f.v.anchor != .null || !f.v.blend.isEmpty || !f.v.sampling.isEmpty || f.v.backdrop != .null
-            || f.v.stroke != .null || f.v.dash != .null || !f.v.lineCap.isEmpty || !f.v.lineJoin.isEmpty || !f.v.fillRule.isEmpty
-            || f.v.speed != 1 || f.v.timeOffset != 0 || f.v.beginTime != 0 || f.v.scrub != nil || f.v.maskContent
+        f.v.flags & 255 != 0 || f.v.particles != .null || f.v.transform != .null || f.v.anchor != .null || !f.v.blend.isEmpty || f.v.backdrop != .null
+            || f.v.stroke != .null || f.v.dash != .null || !f.v.lineCap.isEmpty || !f.v.lineJoin.isEmpty || !f.v.fillRule.isEmpty || f.v.maskContent
     }
     public var flightTargetId: String? {
         let id: String?
@@ -700,8 +682,8 @@ struct RareLayout: StylePart {
         if flightTargetId != nil || b.v.rowPin != .null || b.v.scrollPath != .null { return true }
         if b.v.borderWidth > 0 || b.v.shadow > 0 || b.v.scale != 1 || b.v.scaleX != 1 || b.v.scaleY != 1 || b.v.rotation != 0 || b.v.offsetX != 0 || b.v.offsetY != 0 || b.v.animation > 0 { return true }
         if let i = b.v.interact, i.v.pressColor != nil || i.v.hoverColor != nil || i.v.ripple != nil || i.v.pressScale != 1 { return true }
-        if let m = b.v.motion, m.v.colorCurve != nil || (!m.v.transition.isEmpty && m.v.transition != "none") || m.v.keyframes != nil || !m.v.matchedGeometry.isEmpty || m.v.zIndex != 0 { return true }
-        if let f = b.v.fx, !f.v.contentTransition.isEmpty || b.v.hasPhysics { return true }
+        if let m = b.v.motion, m.v.layerFlags != 0 || (!m.v.transition.isEmpty && m.v.transition != "none") || m.v.keyframes != nil || m.v.zIndex != 0 { return true }
+        if let f = b.v.fx, !f.v.contentTransition.isEmpty || f.v.flags & 512 != 0 || f.v.body != .null || f.v.physics != .null || f.v.joint != .null || f.v.panel3d != .null { return true }
         if let c = b.v.control, c.v.glassGroup >= 0 || c.v.onReveal != nil && c.v.reveal != .null { return true }
         return hasEffects
     }
@@ -773,13 +755,13 @@ struct RareLayout: StylePart {
         let n = finite(v) ?? 0
         var e = current
         switch key {
-        case .padding, .margin: return Insets(top: n, leading: n, bottom: n, trailing: n)
-        case .paddingH, .marginH: (e.leading, e.trailing) = (n, n)
-        case .paddingV, .marginV: (e.top, e.bottom) = (n, n)
-        case .paddingTop, .marginTop: e.top = n
-        case .paddingBottom, .marginBottom: e.bottom = n
-        case .paddingLeading, .marginLeading: e.leading = n
-        case .paddingTrailing, .marginTrailing: e.trailing = n
+        case .padding: return Insets(top: n, leading: n, bottom: n, trailing: n)
+        case .paddingH: (e.leading, e.trailing) = (n, n)
+        case .paddingV: (e.top, e.bottom) = (n, n)
+        case .paddingTop: e.top = n
+        case .paddingBottom: e.bottom = n
+        case .paddingLeading: e.leading = n
+        case .paddingTrailing: e.trailing = n
         default: break
         }
         return e
@@ -814,8 +796,8 @@ struct RareLayout: StylePart {
         case .align: align = v
         case .padding, .paddingH, .paddingV, .paddingTop, .paddingBottom, .paddingLeading, .paddingTrailing:
             padding = Style.edges(key, v, padding)
-        case .width: (width, self.widthPercent) = Style.extent(v)
-        case .height: height = Style.extent(v).0
+        case .width: width = Style.length(v)
+        case .height: height = Style.length(v)
         case .maxWidth: maxWidth = Style.length(v)
         case .minHeight: self.minHeight = Style.length(v)
         case .maxHeight: maxHeight = Style.length(v)
@@ -852,9 +834,7 @@ struct RareLayout: StylePart {
         case .scaleX: uniqueBox(&rare).v.scaleX = Style.finite(v) ?? 1
         case .scaleY: uniqueBox(&rare).v.scaleY = Style.finite(v) ?? 1
         case .rotation: uniqueBox(&rare).v.rotation = Style.finite(v) ?? 0
-        case .colorAnimation:
-            let (duration, curve) = LoomCurve.parse(v)
-            self.colorCurve = duration > 0 ? (curve ?? LoomCurve(kind: .timing("default"), duration: duration, delay: 0)) : nil
+        case .colorAnimation: setMotion(1, LoomCurve.parse(v).0 > 0)
         case .contentTransition:
             let name = v.text, fx = own(\.fx)
             fx.v.contentTransition = name
@@ -872,7 +852,7 @@ struct RareLayout: StylePart {
         case .accessibilitySelected: self.accessibilitySelected = v == .null ? nil : v.isTruthy
         case .accessibilityUnclippedFrame: self.accessibilityUnclippedFrame = v.isTruthy
         case .keyframes: self.keyframes = LoomKeyframes.parse(v)
-        case .matchedGeometry: self.matchedGeometry = v.text
+        case .matchedGeometry: setMotion(2, !v.text.isEmpty)
         case .transition: self.transition = v.text
         case .zIndex: self.zIndex = Double.maximum(-1000, Double.minimum(v.asDouble ?? 0, 1000))
         case .aspect: self.aspect = Style.finite(v)
@@ -910,17 +890,17 @@ struct RareLayout: StylePart {
         case .gradient: self.gradient = v
         case .shadowStyle: self.shadowStyle = v
         case .blur: self.blur = Style.finite(v) ?? 0
-        case .alphaMorphology: self.alphaMorphology = v
-        case .pointerTransform: self.pointerTransform = v
+        case .alphaMorphology: setFx(1, v != .null)
+        case .pointerTransform: setFx(2, v != .null)
         case .rotation3D: self.rotation3D = v
         case .mask: self.mask = v
         case .pathData: self.pathData = v.text
         case .particles: self.particles = v
-        case .replicate: self.replicate = v
+        case .replicate: setFx(4, v != .null)
         case .transform: self.transform = v
         case .anchor: self.anchor = v
         case .blend: self.blend = v.text
-        case .sampling: self.sampling = v.text
+        case .sampling: setFx(8, !v.text.isEmpty)
         case .layoutDirection:
             let d = v.text; self.layoutDirection = d == "leftToRight" || d == "ltr" ? 1 : d == "rightToLeft" || d == "rtl" ? 2 : 0
         case .flipsForRightToLeft: self.flipsForRightToLeft = v.isTruthy
@@ -930,20 +910,14 @@ struct RareLayout: StylePart {
         case .lineCap: self.lineCap = v.text
         case .lineJoin: self.lineJoin = v.text
         case .fillRule: self.fillRule = v.text
-        case .speed: self.speed = Style.finite(v) ?? 1
-        case .timeOffset: self.timeOffset = Style.finite(v) ?? 0
-        case .beginTime: self.beginTime = Style.finite(v) ?? 0
-        case .scrub:
-            switch v {
-            case .null: self.scrub = nil
-            case let .record(r): self.scrub = (r["by"] ?? r["value"]).flatMap(Style.length) ?? 0
-            default: self.scrub = Style.finite(v) ?? 0
-            }
+        case .speed: setFx(16, (Style.finite(v) ?? 1) != 1)
+        case .timeOffset: setFx(32, (Style.finite(v) ?? 0) != 0)
+        case .beginTime: setFx(64, (Style.finite(v) ?? 0) != 0)
+        case .scrub: setFx(128, !v.isNull)
         case .maskContent: self.maskContent = v.isTruthy
         case .preventsCapture: self.preventsCapture = v.isTruthy
-        case .backface: self.hidesBackface = !v.isNull && !v.isTruthy
+        case .backface: setFx(256, !v.isNull && !v.isTruthy)
         case .cube: self.cube = v
-        case .compact: self.compact = v.isTruthy
         case .overlapping: self.overlapping = v.isTruthy
         case .fit: self.fit = v.isTruthy
         case .glassSize: self.glassSize = v.asString ?? ""
@@ -951,11 +925,8 @@ struct RareLayout: StylePart {
         case .elastic: elastic = LoomElastic(v)
         case .lineWidth: self.lineWidth = v.asCoordinate
         case .knob: self.knob = Style.finite(v).flatMap { $0 > 0 ? $0 : nil }
-        case .origin: self.origin = Style.finite(v).map { Double($0) }
-        case .step: self.step = Style.number(v)
         case .accessibilityAction: self.accessibilityAction = v.asList.map { $0.first?.text ?? "" } ?? v.text
         case .vertical: self.vertical = v.isTruthy
-        case .loading: self.loading = v.isTruthy
         case .aboveNatives:
             if case let .record(r) = v { self.aboveNatives = r["value"]?.isTruthy ?? true }
             else { self.aboveNatives = v.isTruthy }
@@ -1003,8 +974,6 @@ struct RareLayout: StylePart {
         case .contentInsets: self.contentInsets = v
         case .scrollerInsets: self.scrollerInsets = v
         case .alignSelf: self.alignSelf = v
-        case .rasterize: self.rasterize = v
-        case .svg: self.vector = v.asInt.flatMap { vectors.indices.contains($0) ? vectors[$0] : nil }
         case .spans:
             self.spans = v
             if !rawText.isEmpty { rawText = "" }
@@ -1026,7 +995,6 @@ struct RareLayout: StylePart {
             }
         case .counter:
             if case let .string(mode) = v { self.counter = mode } else { self.counter = v.isTruthy ? "numeric" : "" }
-        case .counterCount: self.counterCount = v == .null ? nil : (v.asString ?? v.asInt.map { String($0) })
         case .roll: self.roll = v
         case .alongPath: self.alongPath = v
         case .shader: self.shader = v
@@ -1036,7 +1004,7 @@ struct RareLayout: StylePart {
         case .scene3d: self.scene3d = v
         case .node3d: self.node3d = v
         case .panel3d: self.panel3d = v
-        case .game: self.game = v
+        case .game: setFx(512, v != .null)
         case .sound: self.sound = v
         case .audio: self.audio = v
         case .snapshotSource: break
@@ -1071,7 +1039,7 @@ struct RareLayout: StylePart {
         case .chartType: self.chartType = v.text
         case .chartOptions: self.chartOptions = v
         case .onAppear, .onDisappear, .onFlight, .rowSpacing: break
-        case .minWidth, .minCellWidth, .cellHeight, .blobs, .glassWave, .priority, .justify, .position, .twist, .clockwise, .cancelIcon, .inset, .cutout, .animated, .force, .ceilShares, .alignsOverflow, .pixelCenter, .counterKerned, .counterReversed, .loadMore, .series, .axisX, .chartRange, .chartVisible, .flightSource, .progress, .iconOffset, .badge, .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing: break
+        case .minWidth, .minCellWidth, .cellHeight, .blobs, .glassWave, .priority, .justify, .position, .twist, .clockwise, .cancelIcon, .inset, .cutout, .animated, .force, .ceilShares, .alignsOverflow, .pixelCenter, .counterKerned, .counterReversed, .counterCount, .compact, .origin, .step, .loading, .rasterize, .svg, .loadMore, .series, .axisX, .chartRange, .chartVisible, .flightSource, .progress, .iconOffset, .badge, .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing: break
         case .flightTarget: self.flightTarget = v
         case .rowPin: self.rowPin = v
         case .scrollPath: self.scrollPath = v
@@ -1113,7 +1081,4 @@ public enum LoomElastic: UInt8, Hashable {
     public init(_ v: Value) {
         let s = v.text; self = s == "none" || s == "off" || s == "false" ? .none : s == "top" || s == "leading" ? .top : s == "bottom" || s == "trailing" ? .bottom : .both
     }
-
-    public var top: Bool { self == .both || self == .top }
-    public var bottom: Bool { self == .both || self == .bottom }
 }

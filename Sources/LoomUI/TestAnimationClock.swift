@@ -34,7 +34,7 @@ import QuartzCore
     }
 }
 
-extension LoomGlassHost {
+extension LoomPageLayers {
     /// The layers as the window shows them now, drawn with Core Animation's own renderer.
     func picture() -> CGImage? {
         guard #available(macOS 10.14, *), let device = LoomShaders.shared.device, let queue = LoomShaders.shared.queue else { return nil }

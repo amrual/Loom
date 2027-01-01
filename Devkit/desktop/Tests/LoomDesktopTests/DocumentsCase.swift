@@ -9,7 +9,25 @@ extension Desktop {
     static func endDocuments() {
         window.menu?.close()
         LoomView.setInterfaceRightToLeft(false)
-        (window.document, screen, window.stage) = (nil, nil, nil)
+        (screen, window.stage) = (nil, nil)
+    }
+
+    static func open(_ screen: Screen) throws -> Screen {
+        DesktopStage.install()
+        let host = LoomViewWindow(size: screen.initialSize), stage = try DesktopStage(host, title: screen.title), usual = LoomView.makeSurface
+        screen.keepsTheme = true
+        LoomView.makeSurface = { _ in screen }
+        defer { LoomView.makeSurface = usual }
+        let view = LoomView(document: screen.document, context: LoomUIContext(theme: .light, localize: { [weak screen] in screen?.localized($0) ?? $0 }),
+                            trust: screen.runtime.trust, startsSources: false, rendersInitially: false, layoutDirection: screen.rightToLeft ? .rightToLeft : .leftToRight)
+        view.backgroundToken = "clear"
+        LoomView.setInterfaceRightToLeft(screen.rightToLeft)
+        view.frame = host.root.bounds
+        view.autoresizingMask = [.width, .height]
+        host.root.addSubview(view)
+        host.makeFirstResponder(view)
+        stage.show()
+        return stage.screen
     }
 
     static func leaveStage() {
@@ -47,7 +65,7 @@ class DocumentsCase: XCTestCase {
         try FileManager.default.removeItem(at: folder)
     }
 
-    var page: Screen? { Desktop.document }
+    var page: Screen? { Desktop.stage?.embeddedScreens.first }
 
     func path(_ name: String) -> String { folder.appendingPathComponent(name + ".loom").path }
 
@@ -55,7 +73,7 @@ class DocumentsCase: XCTestCase {
 
     func start(_ name: String = "page", _ options: [String] = []) throws {
         Desktop.endDocuments()
-        Desktop.screen = try Desktop.start(with: Screen(Options([path(name)] + options)))
+        Desktop.screen = try Desktop.open(Screen(Options([path(name)] + options)))
         LoomHostMotion.now = { self.time }
         draw()
     }
@@ -99,7 +117,7 @@ class DocumentsCase: XCTestCase {
         let picture = folder.appendingPathComponent("picture.png"), options = try Options([path(name)] + steps + ["--shot", picture.path]), ahead = Desktop.ahead
         defer { Desktop.ahead = ahead }
         Desktop.endDocuments()
-        XCTAssertTrue(try Desktop.run(Desktop.start(with: Screen(options)), options))
+        XCTAssertTrue(try Desktop.run(Desktop.open(Screen(options)), options))
         return try Data(contentsOf: picture)
     }
 

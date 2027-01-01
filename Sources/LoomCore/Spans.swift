@@ -560,14 +560,14 @@ private extension LoomRustReader {
         guard let location = count(), let length = count(), let fields = count() else { return nil }
         var run = LoomRun(location: location, length: length)
         run.flags = UInt32(fields & 0xfff)
-        if fields & (1 << 12) != 0 { run.weight = utf8() }
-        if fields & (1 << 13) != 0 { run.link = utf8() }
-        if fields & (1 << 14) != 0 { run.fontName = utf8() }
-        if fields & (1 << 15) != 0 { run.emoji = utf8() }
-        if fields & (1 << 16) != 0 { run.image = utf8() }
-        if fields & (1 << 17) != 0 { run.style = utf8() }
-        if fields & (1 << 18) != 0 { run.color = utf8().flatMap(ColorRef.init(string:)) }
-        if fields & (1 << 19) != 0 { run.background = utf8().flatMap(ColorRef.init(string:)) }
+        if fields & (1 << 12) != 0 { run.weight = text() }
+        if fields & (1 << 13) != 0 { run.link = text() }
+        if fields & (1 << 14) != 0 { run.fontName = text() }
+        if fields & (1 << 15) != 0 { run.emoji = text() }
+        if fields & (1 << 16) != 0 { run.image = text() }
+        if fields & (1 << 17) != 0 { run.style = text() }
+        if fields & (1 << 18) != 0 { run.color = text().flatMap(ColorRef.init(string:)) }
+        if fields & (1 << 19) != 0 { run.background = text().flatMap(ColorRef.init(string:)) }
         if fields & (1 << 20) != 0 { run.size = double() }
         if fields & (1 << 21) != 0 { run.kern = double() }
         if fields & (1 << 22) != 0 { run.backgroundPadding = double() }
@@ -623,7 +623,7 @@ public enum LoomSpans {
         let input = LoomRustPacket(.list([spans, .string(markdown), boldInk.map { .string($0.string) } ?? .null, .string(linkWeight)]), compact: true).bytes
         if let answer = try? loom_spans_parse(0, input, input.count).bytes() {
             var reader = LoomRustReader(answer)
-            if let string = reader.utf8(), let runs = reader.items(minimum: 12, { $0.spanRun() }) {
+            if let string = reader.text(), let runs = reader.items(minimum: 12, { $0.spanRun() }) {
                 if runs.isEmpty && !string.isEmpty { return LoomParsedSpans(plain: string).rich }
                 return LoomRichText(string: string, runs: runs)
             }

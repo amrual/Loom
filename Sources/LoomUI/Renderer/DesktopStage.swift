@@ -2093,8 +2093,7 @@ public final class DesktopStage: LoomWindowSystem {
         return event
     }
 
-    public var asksFocusedViewFirst = true
-    private var offersInput: Bool { asksFocusedViewFirst && window.focusTarget is LoomView && !isTyping && RenderWindows.current.screen === screen && !screen.showsMenu }
+    private var offersInput: Bool { window.focusTarget is LoomView && !isTyping && RenderWindows.current.screen === screen && !screen.showsMenu }
 
     public func offersKey(_ name: String, modifiers: UInt32, physical: UInt32 = 0) -> Bool {
         guard modifiers & 30 == 0, offersInput, let event = key(.keyDown, name, modifiers: modifiers, physical: physical) else { return false }

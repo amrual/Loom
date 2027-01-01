@@ -8,9 +8,9 @@ use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
 use loom_runtime::layout::page::{TextHost, TextItem};
 use loom_runtime::letters::characters;
-use loom_runtime::model::{Frame, SlotId, Trust};
+use loom_runtime::model::{Frame, SlotId, Trust, Value};
 use loom_runtime::page::{HostPlacement, Page, Surface};
-use loom_runtime::session::{Event, Input, Session};
+use loom_runtime::session::{EvaluatedProperty, Event, Input, Session};
 
 enum Measure {
     Words,
@@ -49,20 +49,22 @@ fn words(text: &str, width: f64) -> Size {
 impl AccessHost for Host {}
 
 impl TextHost for Host {
-    fn projected_leaf(
+    fn page_text(
         &mut self,
+        item: TextItem<'_>,
+        width: f64,
         session: &Session<'_>,
-        at: u32,
-        _: Frame,
-        text: Option<(f64, bool)>,
-    ) -> Option<Size> {
-        self.breaks = match text {
-            Some((_, true)) if matches!(self.measure, Measure::Words) => {
-                Some((session.instances()[at as usize].identity, false))
+        props: &[EvaluatedProperty],
+        _: Value,
+        breaks: Option<bool>,
+    ) -> TextAnswer {
+        self.breaks = match breaks {
+            Some(true) if matches!(self.measure, Measure::Words) => {
+                Some((session.instances()[item.instance as usize].identity, false))
             }
             _ => None,
         };
-        None
+        self.styled_text(item, width, session.values(), props)
     }
 
     fn text(&mut self, item: TextItem<'_>, limit: f64) -> TextAnswer {

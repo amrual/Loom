@@ -231,10 +231,7 @@ mod tests {
         let mut tree = HitTree {
             pin_offset: 0.,
             nodes: &mut nodes,
-            edges: &[HitEdge {
-                child: 1,
-                pinned_shift: None,
-            }],
+            edges: &[HitEdge::Child(1)],
             poses: &poses,
             lazy: &[],
             offsets: &[],
@@ -300,10 +297,7 @@ mod tests {
         let tree = HitTree {
             pin_offset: 0.,
             nodes: &mut nodes,
-            edges: &[HitEdge {
-                child: 1,
-                pinned_shift: None,
-            }],
+            edges: &[HitEdge::Child(1)],
             poses: &poses,
             lazy: &[],
             offsets: &[],
@@ -364,10 +358,7 @@ mod tests {
         let tree = HitTree {
             pin_offset: 0.,
             nodes: &mut nodes,
-            edges: &[HitEdge {
-                child: 1,
-                pinned_shift: None,
-            }],
+            edges: &[HitEdge::Child(1)],
             poses: &poses,
             lazy: &[],
             offsets: &[],
@@ -433,10 +424,7 @@ mod tests {
         let tree = HitTree {
             pin_offset: 0.,
             nodes: &mut nodes,
-            edges: &[HitEdge {
-                child: 1,
-                pinned_shift: None,
-            }],
+            edges: &[HitEdge::Child(1)],
             poses: &poses,
             lazy: &[],
             offsets: &[],

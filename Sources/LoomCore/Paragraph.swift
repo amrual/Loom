@@ -1,4 +1,6 @@
+import CLoomBridge
 import Foundation
+import LoomGeometry
 
 public struct LoomParagraphOptions {
     public enum Rules {
@@ -35,19 +37,12 @@ public struct LoomParagraphOptions {
     public init() {}
 }
 
-public struct LoomParagraphBlock {
-    public let id: Int
-    public let range: NSRange
-    public let padding: CGFloat
-    public let trailingInset: CGFloat
-    public let headerSize: CGSize
+public typealias LoomParagraphBlock = LoomLayoutBlock
 
+extension LoomLayoutBlock {
     public init(range: NSRange, padding: CGFloat, trailingInset: CGFloat, headerSize: CGSize = CGSize(width: 0, height: 0), id: Int = 0) {
-        self.id = id
-        self.range = range
-        self.padding = padding
-        self.trailingInset = trailingInset
-        self.headerSize = headerSize
+        self.init(start: range.location, length: range.length, id: id, padding: padding, trailing: trailingInset,
+                  header: headerSize.height, headerWidth: headerSize.width, measured: true)
     }
 }
 
@@ -98,7 +93,7 @@ public struct LoomParagraphShape {
 public struct LoomParagraph {
     let label: LoomParagraphText
     let shaped: LoomParagraphText
-    let blocks: LoomParagraphBlocks
+    let blocks: [LoomParagraphBlock]
     let embeddedRanges: [NSRange]
     let underlineRanges: [NSRange]
     let undecoratedRanges: [NSRange]
@@ -108,7 +103,7 @@ public struct LoomParagraph {
                 underlineRanges: [NSRange] = [], undecoratedRanges: [NSRange] = [], hasDecorations: Bool = false) {
         self.label = label
         self.shaped = shaped
-        self.blocks = LoomParagraphBlocks(blocks)
+        self.blocks = blocks
         self.embeddedRanges = embeddedRanges
         self.underlineRanges = underlineRanges
         self.undecoratedRanges = undecoratedRanges
@@ -116,14 +111,103 @@ public struct LoomParagraph {
     }
 
     public func shape(width: CGFloat, options: LoomParagraphOptions = .init()) -> LoomParagraphShape {
-        guard label.length > 0, width.isFinite || options.rules == .textView,
-              let font = label.firstFont ?? options.defaultFont else {
-            var empty = LoomParagraphShape(options: options)
-            if options.fillsWidth { empty.size.width = max(0, width) }
-            return empty
+        var result = LoomParagraphShape(options: options)
+        if options.fillsWidth { result.size.width = max(0, width) }
+        guard label.length > 0, width.isFinite || options.rules == .textView, let font = label.firstFont ?? options.defaultFont else { return result }
+        let height = LoomTextBaseline.lineHeight(font), spacing = options.lineSpacing ?? LoomTextBaseline.spacing(lineHeight: height)
+        let cut = options.cutouts.topLeading ?? options.cutouts.topTrailing, limit = options.lineLimit ?? 0
+        let config = LoomBlockOptions(length: label.length, limit: limit, width: width, lineHeight: height, spacing: spacing,
+                                      lift: LoomTextBaseline.lift(font, lineHeight: height, spacing: spacing), offset: options.baselineOffset,
+                                      cutWidth: Double(cut?.width ?? 0), cutHeight: Double(cut?.height ?? 0),
+                                      leadingCut: options.cutouts.topLeading != nil, hasCut: cut != nil, quote: false,
+                                      clips: false, textView: options.rules == .textView)
+        var ask = LoomLabelAsk()
+        (ask.length, ask.width, ask.reserve) = (-1, Double(width), Double(options.cutouts.bottomTrailing?.width ?? 0))
+        ask.truncation = options.truncation == .middle ? 1 : options.truncation == .start ? 2 : 0
+        result.lineHeight = height
+        guard let laid = shaped.layParagraph(ask: ask, options: config, blocks: blocks, mark: { at in
+            label.ellipsis(font: font, color: options.truncationColor ?? visibleColor(near: at))
+        }) else { return result }
+        result.truncated = laid.truncated
+        result.lines = laid.rows.enumerated().map { index, row in
+            let line = row.line, isLast = limit > 0 && index == limit - 1
+            let range = isLast ? NSIntersectionRange(line.characterRange, NSRange(location: 0, length: label.length)) : NSRange(location: row.location, length: row.length)
+            let rtl = LoomTextDirection.isRightToLeftLine(index, lineLimit: options.lineLimit, starts: line.startsRightToLeft, contains: line.containsRightToLeft)
+            return .init(line: line, range: range, frame: CGRect(x: row.x, y: row.y, width: ceil(line.metrics.inkWidth), height: height),
+                         flush: rtl && (options.penFlush == 0 || options.penFlush == 1) ? 1 - options.penFlush : options.penFlush,
+                         isLastAllowedLine: isLast, isRightToLeft: rtl, startsInBlock: row.boxed)
         }
-        var shaper = LoomParagraphShaper(paragraph: self, width: width, font: font, options: options)
-        return shaper.shape()
+        result.size = CGSize(width: laid.width, height: laid.height)
+        result.blocks = laid.boxes.map {
+            .init(index: $0.index, firstLine: NSRange(location: $0.start, length: $0.length), frame: CGRect(x: 0, y: $0.y, width: laid.boxWidth, height: $0.height))
+        }
+        for (index, row) in laid.rows.enumerated() where hasDecorations {
+            if laid.truncated, let plain = row.line.contextColorStart, plain <= row.location { continue }
+            decorate(&result, line: index, font: font)
+        }
+        if options.fillsWidth { result.size.width = max(result.size.width, width) }
+        return result
+    }
+
+    private func decorate(_ shape: inout LoomParagraphShape, line index: Int, font: LoomFont) {
+        let line = shape.lines[index]
+        label.forEachDecorationRun(in: line.range) { range, run in
+            let start = NSRange(location: range.location, length: 1), items = embeddedRanges.touching(range)
+            let spots = items.isEmpty ? [] : LoomShapedLine.inked([(line.line, items.map { NSIntersectionRange($0, range) })])
+            for (item, spot) in zip(items.indices, spots) {
+                let part = NSIntersectionRange(items[item], range)
+                guard let found = line.line.mediaFrame(of: part, at: spot, metrics: line.line.metrics) else { continue }
+                let rect = found.offsetBy(dx: line.frame.minX, dy: line.frame.minY)
+                    .offsetBy(dx: floor(line.line.pen(flush: line.flush, width: shape.size.width)), dy: 0)
+                shape.embeddedItems.append(.init(index: item, line: index, range: part, rect: rect.floored(to: shape.options.embeddedPixelScale)))
+            }
+            guard line.isLastAllowedLine || undecoratedRanges.touching(start).isEmpty else { return }
+            let strikes = run.strikethrough && items.isEmpty, underlines = run.underline || !underlineRanges.touching(start).isEmpty
+            guard strikes || underlines, let span = line.ruleSpan(range) else { return }
+            func rule(_ kind: LoomParagraphShape.Decoration.Kind, height: CGFloat) {
+                let frame = CGRect(x: span.lowerBound, y: 0, width: span.upperBound - span.lowerBound, height: height)
+                shape.decorations.append(.init(kind: kind, line: index, range: range, color: run.color, frame: frame))
+            }
+            if strikes { rule(.strikethrough, height: LoomTextBaseline.capHeight(run.font ?? font)) }
+            if underlines { rule(.underline, height: line.frame.height) }
+        }
+    }
+
+    private func visibleColor(near index: Int) -> LoomColor {
+        var before: LoomColor?, after: LoomColor?
+        for part in [NSRange(location: index, length: 1), NSRange(location: 0, length: label.length)] where before == nil {
+            label.forEachDecorationRun(in: part) { range, run in
+                let color = run.color ?? .fallbackInk
+                guard color.alpha > 0 else { return }
+                if range.location <= index { before = color } else { after = after ?? color }
+            }
+        }
+        return before ?? after ?? .fallbackInk
+    }
+}
+
+private extension LoomParagraphShape.Line {
+    func ruleSpan(_ range: NSRange) -> ClosedRange<CGFloat>? {
+        let start = floor(line.caret(at: range.location).primary)
+        var end = ceil(line.caret(at: NSMaxRange(range)).primary)
+        if isLastAllowedLine {
+            if start > 0, end == 0, line.glyphExtent(of: range).map({ $0.minX + $0.maxX >= start * 2 }) ?? true { end = frame.width }
+            if start == 0, !NSLocationInRange(line.character(at: CGPoint(x: 0, y: frame.minY)), range) { return nil }
+        }
+        return min(start, end)...max(start, end)
+    }
+}
+
+private extension [NSRange] {
+    func touching(_ range: NSRange) -> ArraySlice<NSRange> {
+        self[prefixEnd { NSMaxRange($0) <= range.location }...].prefix { $0.location < NSMaxRange(range) }
+    }
+}
+
+private extension CGRect {
+    func floored(to scale: CGFloat?) -> CGRect {
+        guard let scale else { return self }
+        return CGRect(x: floor(minX * scale) / scale, y: floor(minY * scale) / scale, width: floor(width * scale) / scale, height: floor(height * scale) / scale)
     }
 }
 

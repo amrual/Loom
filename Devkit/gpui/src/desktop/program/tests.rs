@@ -2284,3 +2284,44 @@ fn a_page_in_a_row_of_a_list_stays_open_while_the_row_is_scrolled_away() {
     assert_eq!(told, Vec::<String>::new());
     assert_eq!(color(&picture, [100, 20]), "red");
 }
+
+#[test]
+fn a_full_screen_event_takes_nothing_or_a_boolean() {
+    assert_eq!(full_screen(&[]), Some(TOGGLED));
+    assert_eq!(full_screen(&[Input::Bool(true)]), Some(1));
+    assert_eq!(full_screen(&[Input::Bool(false)]), Some(0));
+    assert_eq!(full_screen(&[Input::Text("yes")]), None);
+}
+
+#[test]
+fn only_the_files_that_exist_are_dragged() {
+    let folder = std::env::temp_dir();
+    let file = folder.join(format!("loom-dragged-{}.txt", std::process::id()));
+    std::fs::write(&file, "").unwrap();
+    let (file, folder) = (file.to_str().unwrap(), folder.to_str().unwrap());
+    let missing = format!("{file}.gone");
+    let list = [Input::Text(&missing), Input::Text(file), Input::Text("")];
+    assert_eq!(dragged(&[Input::List(&list)]).collect::<Vec<_>>(), [file]);
+    assert_eq!(dragged(&[Input::Text(folder)]).collect::<Vec<_>>(), [folder]);
+    assert_eq!(dragged(&[Input::Text(&missing)]).count(), 0);
+    assert_eq!(dragged(&[]).count(), 0);
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn only_an_app_document_turns_full_screen() {
+    let _guard = exclusive();
+    let libraries = Libraries::standard();
+    let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
+    let bytes = loom_compiler::compile("Rect()", &options).unwrap().document.encoded().unwrap();
+    for (trust, is_taken) in [(Trust::App, true), (Trust::User, false)] {
+        let environment = Environment::new(&[], &[]).unwrap();
+        let pictures: PictureSource = Rc::new(|_| None);
+        let document = Document { bytes: &bytes, trust, is_dark: false, is_right_to_left: false, is_fixture: false, background: None, glass: None, state: &[], functions: &[], environment, pictures, models: Vec::new(), sounds: None, fonts: None, menu: None, checks_words: false };
+        picture(document, [40., 40.], 1., Told(Heard::default()), |_, page| {
+            assert_eq!(page.takes("fullScreen", &[]), is_taken);
+            false
+        })
+        .unwrap();
+    }
+}

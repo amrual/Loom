@@ -47,7 +47,6 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         let renderer = pipeline.renderer
         LoomAccessibilityDisplay.adopt(runtime)
         if let environment = environment as? ContextEnvironment { (environment.theme, environment.textSystem) = (theme, pipeline.textSystem) }
-        _ = LoomScrollRequest.installed
         layer.host = self
         layer.anchorPoint = .zero
         layer.bounds = CGRect(origin: .zero, size: size)

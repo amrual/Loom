@@ -47,13 +47,13 @@ final class RustHostedRowMovesTests: XCTestCase {
                 let row = try element("row-3")
                 (ghost, frame) = (screen.ghost(of: row), screen.shownFrame(of: row).frame)
                 screen.runtime.set("rows", .list([.int(1), .int(2), .int(4)]))
-                screen.layOut()
+                screen.relayout()
                 screen.removeGhosts([1, 2, 4])
                 try move("row-4", by: CGPoint(x: 0, y: 34), "easeInOut")
                 screen.fade(try XCTUnwrap(ghost), as: 3, in: frame, duration: 0.4)
             case "back":
                 screen.runtime.set("rows", .list([.int(1), .int(2), .int(3), .int(4)]))
-                screen.layOut()
+                screen.relayout()
                 screen.removeGhosts([1, 2, 3, 4])
                 try move("row-4", by: CGPoint(x: 0, y: -34), "easeInOut")
             default: break

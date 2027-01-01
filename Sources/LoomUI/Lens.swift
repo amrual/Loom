@@ -7,25 +7,14 @@ import LoomNavigation
 final class LoomLensRuntime {
     static let shared = LoomLensRuntime()
 
-    static var portalType: CALayer.Type? {
-        guard #available(macOS 26.0, *), LoomGlassTemplates.available else { return nil }
-        return validatedPortalType
-    }
-
-    private static let validatedPortalType: CALayer.Type? = {
-        guard let type = NSClassFromString("CAPortalLayer") as? CALayer.Type,
-              supports(type, setters: ["sourceLayer": "@", "hidesSourceLayer": "B", "matchesPosition": "B", "matchesTransform": "B"]) else { return nil }
-        return type
-    }()
-
     private let layerTypes: [String: CALayer.Type]
     private let effectTypes: [String: NSObject.Type]
     private let filterClass: NSObjectProtocol
     private let filterSelector = NSSelectorFromString("filterWithName:")
 
     private init?() {
-        guard let portalType = Self.portalType else { return nil }
-        var layerTypes: [String: CALayer.Type] = ["CAPortalLayer": portalType]
+        guard #available(macOS 26.0, *), LoomGlassTemplates.available else { return nil }
+        var layerTypes: [String: CALayer.Type] = [:]
         var effectTypes: [String: NSObject.Type] = [:]
         for name in ["CABackdropLayer", "CASDFLayer", "CASDFElementLayer"] {
             guard let type = NSClassFromString(name) as? CALayer.Type else { return nil }
@@ -57,8 +46,6 @@ final class LoomLensRuntime {
         self.filterClass = filterClass
         guard makeFilter("glassBackground", inputs: LoomGlassLensFilterConfiguration.requiredBackgroundInputs) != nil,
               makeFilter("glassForeground", inputs: LoomGlassLensFilterConfiguration.foregroundInputs) != nil,
-              makeFilter("gaussianBlur", inputs: ["inputRadius", "inputNormalizeEdges"]) != nil,
-              makeFilter("colorMatrix", inputs: ["inputColorMatrix", "inputPremultipliedValues"]) != nil,
               makeFilter("vibrantColorMatrix", inputs: ["inputColorMatrix", "inputClamp"]) != nil,
               makeFilter("displacementMap", inputs: ["inputAmount", "inputSourceSublayerName"]) != nil else {
             return nil
@@ -113,8 +100,6 @@ final class LoomLensRuntime {
 
 }
 
-typealias LoomLensAnimation = LoomGlassLensAnimation
-
 public enum LoomControlLens {
     public static var enabled: () -> Bool = { !LoomPlatformView.input.reducesTransparency }
 }
@@ -123,7 +108,6 @@ final class LoomLensSurface {
     fileprivate let layers: LoomGlassLensLayerStack
     var backdrop: CALayer { layers.backdrop }
     var surface: CALayer { layers.surface }
-    var unlensedContent: CALayer { layers.unlensedContent }
 
     private static func highlightMatrixValue() -> NSValue {
         let matrix = LoomLensLayoutPlan.highlightMatrix
@@ -146,7 +130,6 @@ final class LoomLensSurface {
 
     func remove() {
         backdrop.removeFromSuperlayer()
-        unlensedContent.removeFromSuperlayer()
         surface.removeFromSuperlayer()
     }
 }
@@ -155,12 +138,12 @@ final class LoomThumbLenses {
     private(set) var mounted: [ObjectIdentifier: (host: CALayer, lens: LoomLensLayers)] = [:]
 
     func show(on display: LoomMacDisplay) {
-        display.thumbLens = { [weak self] host, frame, progress, scale, flags, bounds, mask, cornerRadius in
+        display.thumbLens = { [weak self] host, frame, progress, scale, flags, bounds, _, _ in
             let key = ObjectIdentifier(host)
             guard let self, let lens = mounted[key]?.lens ?? LoomLensLayers.make(in: host) else { return }
             mounted[key] = (host, lens)
             lens.layoutHost(host.bounds)
-            lens.update(LoomLensPlan(flags: flags, frame: frame, progress: progress, scale: scale, renderBounds: bounds, maskBounds: mask, cornerRadius: cornerRadius))
+            lens.update(LoomLensPlan(flags: flags, frame: frame, progress: progress, scale: scale, renderBounds: bounds))
         }
     }
 
@@ -175,12 +158,8 @@ final class LoomThumbLenses {
 
 final class LoomLensLayers {
     let root = LoomLensLayers.plain()
-    let content = LoomLensLayers.plain()
     private let backdropHost = LoomLensLayers.plain()
-    private let contentClip = LoomLensLayers.plain()
-    private let unlensed = LoomLensLayers.plain()
     private let surfaceHost = LoomLensLayers.plain()
-    private let contentMask = CAShapeLayer()
     private let runtime: LoomLensRuntime
     private var stage = LoomLensStage()
     private(set) var surface: LoomLensSurface?
@@ -212,11 +191,8 @@ final class LoomLensLayers {
 
     init(runtime: LoomLensRuntime) {
         self.runtime = runtime
-        for l in [backdropHost, contentClip, unlensed, surfaceHost] { root.addSublayer(l) }
-        contentClip.addSublayer(content)
-        contentMask.anchorPoint = .zero
-        contentMask.fillRule = .evenOdd
-        contentMask.fillColor = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+        root.addSublayer(backdropHost)
+        root.addSublayer(surfaceHost)
     }
 
     deinit {
@@ -228,52 +204,29 @@ final class LoomLensLayers {
     var currentProgress: CGFloat? { stage.state?.progress }
 
     func layoutHost(_ bounds: CGRect) {
-        LoomLayerTransaction.begin(animated: false)
-        root.frame = bounds
-        content.frame = bounds
-        contentClip.frame = bounds
-        LoomLayerTransaction.commit()
+        LoomLayerTransaction.still { root.frame = bounds }
     }
 
     func update(_ plan: LoomLensPlan?) {
-        let bounds = root.bounds
         guard var next = plan else {
             reset()
             return
         }
-        next.canvas = bounds.size
-        guard let change = stage.advance(to: next) else { return }
+        next.canvas = root.bounds.size
+        guard stage.advance(to: next) else { return }
         LoomLayerTransaction.begin(animated: false)
-        for l in [contentClip, unlensed] { l.frame = bounds }
         for l in [backdropHost, surfaceHost] {
             l.frame = next.renderBounds
             l.bounds = next.renderBounds
         }
-        content.frame = bounds
-        contentMask.frame = bounds
-        contentMask.contentsScale = next.scale
         if next.showsSurface, surface == nil, let surface = LoomLensSurface(runtime: runtime) {
             self.surface = surface
             backdropHost.addSublayer(surface.backdrop)
-            unlensed.addSublayer(surface.unlensedContent)
             surfaceHost.addSublayer(surface.surface)
-            surface.layers.update(frame: change.openingFrame, progress: 0, canvasSize: next.canvas, scale: next.scale, animation: .immediate)
-            contentMask.path = maskPath(change.previous ?? next)
-            surface.unlensedContent.mask = contentMask
         }
-        if let surface {
-            surface.layers.update(frame: next.frame, progress: next.progress, canvasSize: next.canvas, scale: next.scale, animation: .immediate)
-            LoomLensAnimation.immediate.update(contentMask, key: "path", value: maskPath(next))
-        }
+        surface?.layers.update(frame: next.frame, progress: next.progress, canvasSize: next.canvas, scale: next.scale)
         LoomLayerTransaction.commit()
         if next.closes { removeSurface() }
-    }
-
-    private func maskPath(_ plan: LoomLensPlan) -> CGPath {
-        let path = CGMutablePath()
-        path.addRect(plan.maskBounds)
-        path.addRoundedRect(in: plan.frame, cornerWidth: plan.cornerRadius, cornerHeight: plan.cornerRadius)
-        return path
     }
 
     func reset() {
@@ -282,10 +235,9 @@ final class LoomLensLayers {
     }
 
     private func removeSurface() {
-        LoomLayerTransaction.begin(animated: false)
-        contentMask.removeAllAnimations()
-        surface?.remove()
-        surface = nil
-        LoomLayerTransaction.commit()
+        LoomLayerTransaction.still {
+            surface?.remove()
+            surface = nil
+        }
     }
 }

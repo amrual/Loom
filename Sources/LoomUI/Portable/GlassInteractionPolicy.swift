@@ -2,41 +2,6 @@ import Foundation
 import LoomCore
 @_exported import enum LoomCore.LoomGlassPressMotion
 
-enum LoomGlassPlacementScanPolicy {
-    static let installationKey = "loomGlassMotionInstallation"
-    static let springTimingControlPoints: (Float, Float, Float, Float) = (0.5, 1.133, 1, 1)
-
-    static func matchesAnimation(isAdditive: Bool, outerSpeed: Float, geometrySpeed: Float) -> Bool {
-        !isAdditive && outerSpeed == 1 && geometrySpeed == 1
-    }
-
-    static func isEligibleBasicAnimation(isAdditive: Bool, outerSpeed: Float, geometrySpeed: Float,
-                                         outerAutoreverses: Bool, geometryAutoreverses: Bool,
-                                         outerRepeatCount: Float, geometryRepeatCount: Float,
-                                         outerRepeatDuration: Double, geometryRepeatDuration: Double) -> Bool {
-        matchesAnimation(isAdditive: isAdditive, outerSpeed: outerSpeed, geometrySpeed: geometrySpeed)
-            && !outerAutoreverses && !geometryAutoreverses && outerRepeatCount == 0 && geometryRepeatCount == 0
-            && outerRepeatDuration == 0 && geometryRepeatDuration == 0
-    }
-
-    enum Candidate: Equatable {
-        case abort, skip, evaluate(justInstalled: Bool)
-    }
-
-    static func scanCandidate(isAdditive: Bool, installed: Double?, mayMove: @autoclosure () -> Bool,
-                              passStart: Double?, joining: Bool, outerSpeed: Float, geometrySpeed: Float) -> Candidate {
-        if isAdditive || (installed == nil && mayMove()) { return .abort }
-        let fresh = installed.map { $0 >= (passStart ?? .infinity) } ?? false
-        guard joining || fresh else { return .skip }
-        guard outerSpeed == 1, geometrySpeed == 1 else { return .abort }
-        return .evaluate(justInstalled: fresh)
-    }
-
-    static func shouldSampleFromRest(justInstalled: Bool, now: Double, motionStart: Double) -> Bool {
-        justInstalled || now <= motionStart
-    }
-}
-
 enum LoomGlassTouchAction: Equatable {
     case missingLayer(release: Bool)
     case apply(LoomGlassStretch?, LoomGlassPressMotion)

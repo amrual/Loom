@@ -26,7 +26,7 @@ package struct LoomRustPacket {
                     let name = record.keys[i], key = name.utf8Span.span
                     guard at <= span.count - key.count - 4 else { return -1 }
                     store4(UInt32(key.count), into: &span, at: at)
-                    at = copy(key, from: 0, count: key.count, into: &span, at: at + 4)
+                    at = copy(key, count: key.count, into: &span, at: at + 4)
                     at = chunkValue(record.values[i], into: &span, at: at, shapes: &shapes)
                     if at < 0 { return -1 }
                 }
@@ -84,14 +84,14 @@ package struct LoomRustPacket {
             let utf8 = key.utf8Span.span
             guard p <= span.count - 4 - utf8.count else { return (-1, -1) }
             store4(UInt32(utf8.count), into: &span, at: p)
-            p = copy(utf8, from: 0, count: utf8.count, into: &span, at: p + 4)
+            p = copy(utf8, count: utf8.count, into: &span, at: p + 4)
         }
         return (id, p)
     }
     @available(macOS 26.0, *) @inline(never) private static func chunkString(_ string: String, into span: inout MutableSpan<UInt8>, at p: Int) -> Int {
         let utf8 = string.utf8Span.span, n = utf8.count
-        if n <= 255 { guard p <= span.count - 2 - n else { return -1 }; span[p + 1] = UInt8(n); span[p] = 12; return copy(utf8, from: 0, count: n, into: &span, at: p + 2) }
-        guard p <= span.count - 5 - n else { return -1 }; return copy(utf8, from: 0, count: n, into: &span, at: putU32(UInt32(n), tag: 5, into: &span, at: p))
+        if n <= 255 { guard p <= span.count - 2 - n else { return -1 }; span[p + 1] = UInt8(n); span[p] = 12; return copy(utf8, count: n, into: &span, at: p + 2) }
+        guard p <= span.count - 5 - n else { return -1 }; return copy(utf8, count: n, into: &span, at: putU32(UInt32(n), tag: 5, into: &span, at: p))
     }
     @available(macOS 26.0, *) @inline(__always) private static func chunkValues(_ values: [Value], into span: inout MutableSpan<UInt8>, at startPos: Int, shapes: inout [LoomShape]) -> Int {
         var p = startPos
@@ -190,16 +190,16 @@ package struct LoomRustPacket {
         span[p + 8] = UInt8(truncatingIfNeeded: v &>> 56); span[p + 7] = UInt8(truncatingIfNeeded: v &>> 48); span[p + 6] = UInt8(truncatingIfNeeded: v &>> 40); span[p + 5] = UInt8(truncatingIfNeeded: v &>> 32)
         span[p + 4] = UInt8(truncatingIfNeeded: v &>> 24); span[p + 3] = UInt8(truncatingIfNeeded: v &>> 16); span[p + 2] = UInt8(truncatingIfNeeded: v &>> 8); span[p + 1] = UInt8(truncatingIfNeeded: v); span[p] = tag; return p + 9
     }
-    @available(macOS 26.0, *) @inline(__always) private static func copy(_ src: Span<UInt8>, from start: Int, count n: Int, into span: inout MutableSpan<UInt8>, at p: Int) -> Int {
-        guard p >= 0, start >= 0, n >= 0, p <= span.count - n, start <= src.count - n else { preconditionFailure() }
-        if n >= 64 { for i in 0 ..< n { span[p + i] = src[start + i] } }
+    @available(macOS 26.0, *) @inline(__always) private static func copy(_ src: Span<UInt8>, count n: Int, into span: inout MutableSpan<UInt8>, at p: Int) -> Int {
+        guard p >= 0, n >= 0, p <= span.count - n, n <= src.count else { preconditionFailure() }
+        if n >= 64 { for i in 0 ..< n { span[p + i] = src[i] } }
         else if n >= 16 {
             let raw = src.bytes; var i = 0
-            while i + 16 < n { store16(UInt64(littleEndian: raw.load(fromByteOffset: start + i, as: UInt64.self)), UInt64(littleEndian: raw.load(fromByteOffset: start + i + 8, as: UInt64.self)), into: &span, at: p + i); i += 16 }
-            store16(UInt64(littleEndian: raw.load(fromByteOffset: start + n - 16, as: UInt64.self)), UInt64(littleEndian: raw.load(fromByteOffset: start + n - 8, as: UInt64.self)), into: &span, at: p + n - 16)
-        } else if n >= 8 { let raw = src.bytes; store8(UInt64(littleEndian: raw.load(fromByteOffset: start, as: UInt64.self)), into: &span, at: p); store8(UInt64(littleEndian: raw.load(fromByteOffset: start + n - 8, as: UInt64.self)), into: &span, at: p + n - 8) }
-        else if n >= 4 { let raw = src.bytes; store4(UInt32(littleEndian: raw.load(fromByteOffset: start, as: UInt32.self)), into: &span, at: p); store4(UInt32(littleEndian: raw.load(fromByteOffset: start + n - 4, as: UInt32.self)), into: &span, at: p + n - 4) }
-        else { for i in 0 ..< n { span[p + i] = src[start + i] } }
+            while i + 16 < n { store16(UInt64(littleEndian: raw.load(fromByteOffset: i, as: UInt64.self)), UInt64(littleEndian: raw.load(fromByteOffset: i + 8, as: UInt64.self)), into: &span, at: p + i); i += 16 }
+            store16(UInt64(littleEndian: raw.load(fromByteOffset: n - 16, as: UInt64.self)), UInt64(littleEndian: raw.load(fromByteOffset: n - 8, as: UInt64.self)), into: &span, at: p + n - 16)
+        } else if n >= 8 { let raw = src.bytes; store8(UInt64(littleEndian: raw.load(fromByteOffset: 0, as: UInt64.self)), into: &span, at: p); store8(UInt64(littleEndian: raw.load(fromByteOffset: n - 8, as: UInt64.self)), into: &span, at: p + n - 8) }
+        else if n >= 4 { let raw = src.bytes; store4(UInt32(littleEndian: raw.load(fromByteOffset: 0, as: UInt32.self)), into: &span, at: p); store4(UInt32(littleEndian: raw.load(fromByteOffset: n - 4, as: UInt32.self)), into: &span, at: p + n - 4) }
+        else { for i in 0 ..< n { span[p + i] = src[i] } }
         return p + n
     }
 
@@ -325,16 +325,10 @@ package struct LoomRustReader {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
-    mutating func utf8() -> String? {
-        guard let count = count(), count <= end - at else { return nil }
-        defer { at += count }
-        return String(decoding: bytes[at ..< at + count], as: UTF8.self)
-    }
-
     package mutating func text() -> String? {
         guard let count = count(), count <= end - at else { return nil }
         defer { at += count }
-        return String(bytes: bytes[at ..< at + count], encoding: .utf8)
+        return String(decoding: bytes[at ..< at + count], as: UTF8.self)
     }
 
     mutating func treeLocals(_ lists: inout [Value]) -> [Value]? {
@@ -353,7 +347,7 @@ package struct LoomRustReader {
     }
 
     mutating func document() -> Value? {
-        guard var body = count().flatMap({ slice($0) }), let shapes = items(minimum: 4, { reader in reader.items(minimum: 4) { $0.utf8() }.map { LoomShape.of(sorted: $0) } }) else { return nil }
+        guard var body = count().flatMap({ slice($0) }), let shapes = items(minimum: 4, { reader in reader.items(minimum: 4) { $0.text() }.map { LoomShape.of(sorted: $0) } }) else { return nil }
         body.shapes = shapes
         return body.value()
     }
@@ -366,7 +360,7 @@ package struct LoomRustReader {
         case 1, 2: return .bool(tag == 2)
         case 3: return integer(8).map { .int(Int(Int64(bitPattern: $0))) }
         case 4: return double().map { .double($0) }
-        case 5: return (shapes == nil ? text() : utf8()).map { .string($0) }
+        case 5: return text().map { .string($0) }
         case 6: return values(depth: depth + 1).map { .list($0) }
         case 7:
             guard let count = count() else { return nil }
@@ -416,7 +410,7 @@ package struct LoomRustReader {
         return .list(kept.items)
     }
 
-    package mutating func skipValue(depth: Int = 0) -> Bool {
+    mutating func skipValue(depth: Int = 0) -> Bool {
         guard depth <= 64, let tag = byte() else { return false }
         switch tag {
         case 0, 1, 2: return true

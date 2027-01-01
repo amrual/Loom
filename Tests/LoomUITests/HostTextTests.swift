@@ -1471,32 +1471,15 @@ final class HostTextTests: HostTextTestCase {
         }
     }
 
-    func testRectangularHostedSelectionUsesAnUnrasterizedOptIn() throws {
-        let host = try drawingLayout()
-        let selection = NSRange(location: 1, length: 8)
-        for rectangular in [false, true] {
-            let id = rectangular ? "chat/rectangular-selection" : "chat/default-selection"
-            let layout = rectangular ? host.withRectangularSelection() : host
-            let generation = LoomHostText.shared.register(id, layout)
-            let view = try view(id, text: layout.string as String, generation: generation)
-            let element = try XCTUnwrap(view.element(id: "t"))
-            let layer = try XCTUnwrap(element.renderObject as? TextLayer)
-            let box = try XCTUnwrap(layer.box)
-            view.setTextSelection(element, selection)
-            let overlay = layer.sublayers?.compactMap { $0 as? CAShapeLayer }.first
-            if rectangular {
-                let origin = TextLayer.origin(box, bounds: layer.bounds, inset: layer.inset, align: layer.align)
-                let expected = box.selectionRects(selection).reduce(CGRect.null) { bounds, rect in
-                    bounds.union(rect.standardized.offsetBy(dx: origin.x, dy: origin.y))
-                }
-                XCTAssertEqual(try XCTUnwrap(overlay?.path).boundingBoxOfPath, expected)
-                XCTAssertTrue(layer.sublayers?.first === overlay)
-                view.clearTextSelection()
-                XCTAssertNil(overlay?.superlayer)
-            } else {
-                XCTAssertNil(overlay)
-            }
-        }
+    func testAHostedSelectionIsDrawnWithItsText() throws {
+        let id = "chat/default-selection", layout = try drawingLayout()
+        let view = try view(id, text: layout.string as String, generation: LoomHostText.shared.register(id, layout))
+        let element = try XCTUnwrap(view.element(id: "t"))
+        let layer = try XCTUnwrap(element.renderObject as? TextLayer)
+        XCTAssertNotNil(layer.box)
+        view.setTextSelection(element, NSRange(location: 1, length: 8))
+        XCTAssertEqual(layer.selection?.range, NSRange(location: 1, length: 8))
+        XCTAssertNil(layer.sublayers?.compactMap { $0 as? CAShapeLayer }.first)
     }
 
     func testHostedRasterUsesTheRequestingFontAndSmoothingIdentity() throws {

@@ -12,7 +12,6 @@ use loom_render::text::{
 #[derive(Clone, Copy, Default)]
 pub struct Lay {
     pub width: f64,
-    pub turned_width: f64,
     pub height: f64,
     pub box_width: f64,
     pub lines: usize,
@@ -155,7 +154,6 @@ pub fn lay(
             let short = !copied(&stacked.boxes, boxes) | short;
             Lay {
                 width: stacked.width,
-                turned_width: stacked.turned_width,
                 height: stacked.height,
                 box_width: stacked.box_width,
                 lines,

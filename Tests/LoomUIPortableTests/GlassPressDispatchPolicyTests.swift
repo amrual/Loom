@@ -3,7 +3,6 @@ import XCTest
 
 final class GlassPressDispatchPolicyTests: XCTestCase {
     private typealias Press = GlassPressDispatchPolicy
-    private typealias Scan = LoomGlassPlacementScanPolicy
 
     func testSpringPlaybackAndDirection() {
         XCTAssertEqual(Press.spring.mass, 5)
@@ -17,21 +16,5 @@ final class GlassPressDispatchPolicyTests: XCTestCase {
             XCTAssertEqual(values.from, pressed ? 0 : 7)
             XCTAssertEqual(values.to, pressed ? 7 : 0)
         }
-    }
-
-    func testPlacementUnwrapsOneChildAndRequiresGeometry() {
-        func geometry(_ path: String, _ children: [String]? = nil) -> String? {
-            Scan.geometry(path, children: children, basic: { $0 == "group" ? nil : $0 }, path: { $0 })
-        }
-        XCTAssertEqual(geometry("position"), "position")
-        XCTAssertEqual(geometry("group", ["bounds.size"]), "bounds.size")
-        XCTAssertNil(geometry("group"))
-        XCTAssertNil(geometry("group", []))
-        XCTAssertNil(geometry("group", ["position", "bounds"]))
-        XCTAssertNil(geometry("group", ["opacity"]))
-        var timingCalls = 0
-        XCTAssertEqual(Scan.remainingTiming(1, progress: 0, adjusted: { timingCalls += 1; return 2 }()), 1)
-        XCTAssertEqual(timingCalls, 0)
-        XCTAssertEqual(Scan.remainingTiming(1, progress: 0.4, adjusted: 2), 2)
     }
 }

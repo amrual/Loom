@@ -112,11 +112,6 @@ pub fn current() -> u32 {
     CURRENT.get()
 }
 
-pub fn id_of(window: &Window) -> Option<u32> {
-    let handle = window.window_handle();
-    OPEN.with_borrow(|open| open.iter().find(|pane| pane.window == handle).map(|pane| pane.id))
-}
-
 pub fn is_open(id: u32) -> bool {
     OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == id))
 }
@@ -186,7 +181,6 @@ pub fn opened(id: u32, window: &Window) {
 }
 
 pub fn closed(id: u32) {
-    window::picture_unasked(id);
     super::stay::closed(id);
     carry::closed(id);
     wm::closed(id);
@@ -1817,47 +1811,6 @@ mod tests {
                 assert!(!crate::desktop::door::lead_to_page(false), "the hooks are the host's again");
                 assert!(loom_bridge::seat_page(page).is_some(), "the page is free for another window");
                 assert!(loom_bridge::loom_bridge_free(page));
-            });
-        }
-    }
-
-    #[cfg(feature = "capture")]
-    #[test]
-    fn no_window_is_pictured_while_one_of_them_holds_a_secret() {
-        thread_local! { static PICTURES: RefCell<Vec<[u32; 3]>> = RefCell::default(); }
-        extern "C" fn pictured(id: u32, width: u32, height: u32, _: *const u8) {
-            PICTURES.with_borrow_mut(|pictures| pictures.push([id, width, height]));
-        }
-        fn picture(cx: &mut TestAppContext, id: u32) -> (bool, Vec<[u32; 3]>) {
-            loom_host_select_window(id);
-            let is_asked = window::loom_host_ask_frame_picture();
-            draw(cx, handle(id).unwrap());
-            (is_asked, PICTURES.take())
-        }
-        for [secret, plain] in [[7, 8], [8, 7]] {
-            panes_in(window::capture_context, 1, |cx, _, _| {
-                window::loom_host_on_frame_picture(pictured);
-                let pages = [page_of(secret.into(), SECRET), page_of(plain.into(), TAPS)];
-                let both = [(secret, pages[0]), (plain, pages[1])];
-                open_pages(cx, &both[1..]);
-                let shown = picture(cx, plain);
-                assert!(shown.0 && matches!(shown.1[..], [[id, width, height]] if id == plain && width > 0 && height > 0), "{shown:?}");
-                open_pages(cx, &both[..1]);
-                let window = handle(secret).unwrap();
-                click(cx, window);
-                let window = handle(plain).unwrap();
-                draw(cx, window);
-                for id in [plain, secret, 0, plain] {
-                    assert_eq!(picture(cx, id), (false, Vec::new()), "window {id}");
-                }
-                let window = handle(secret).unwrap();
-                close(cx, window);
-                let window = handle(plain).unwrap();
-                draw(cx, window);
-                cx.advance_clock(std::time::Duration::from_millis(300));
-                cx.run_until_parked();
-                assert_eq!(picture(cx, plain), shown);
-                assert!(pages.into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
             });
         }
     }

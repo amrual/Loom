@@ -70,9 +70,8 @@ final class MeasureCacheTests: XCTestCase {
         """)
         let measurer = WordMeasurer()
         let engine = LoomHostLayout(measurer: measurer)
-        let text = runtime.root.children[0]
         var placed: [CGFloat] = []
-        measurer.onText = { e, w in if e === text { placed.append(w) } }
+        measurer.onText = { _, w in placed.append(w) }
         engine.placePage(runtime, in: CGSize(width: 300, height: 800))
         XCTAssertEqual(placed, [300], "measured once, placed at the measured width")
         placed = []
@@ -80,6 +79,6 @@ final class MeasureCacheTests: XCTestCase {
         XCTAssertEqual(placed, [40])
         placed = []
         engine.placePage(runtime, in: CGSize(width: 300, height: 800))
-        XCTAssertEqual(placed, [300], "a cache hit at 300 still asks the measurer for its layout at 300")
+        XCTAssertEqual(placed, [], "the size at 300 is still known")
     }
 }

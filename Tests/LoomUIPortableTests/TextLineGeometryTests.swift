@@ -128,16 +128,16 @@ final class TextLineGeometryTests: XCTestCase {
         XCTAssertEqual(LoomShownTextSelection.paragraph(in: "one\ntwo\nthree", atUTF16: 9), NSRange(location: 8, length: 5))
     }
 
+    private func quoted(_ text: String, _ range: NSRange, header: String? = nil, width: CGFloat, limit: Int = .max) -> (lines: [LoomShapedLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, boxes: [TextQuote], source: LoomShapedLine?) {
+        var quote = LoomQuote(id: "q", color: .token("accent"))
+        quote.header = header
+        return TextSystem.quotedLines(breaker(text), width: width, limit: limit, quotes: [(range, quote)], lineHeight: 15, spacing: 1, truncation: 0,
+                                      attrs: LoomCoreTextBackend.Style(font: font), font: FontSpec(), theme: .light)
+    }
+
     func testAQuoteHeaderAddsItsSpaceAndLinesOfAQuoteShareABox() {
-        let text = "one two three four"
-        func layout(header: String?) -> TextQuoteLayout<LoomShapedLine> {
-            var quote = LoomQuote(id: "q", color: .token("accent"))
-            quote.header = header
-            let breaker = breaker(text)
-            return TextQuoteLayout(breaker, length: text.utf16.count, width: 100, limit: .max, quotes: [(NSRange(location: 0, length: text.utf16.count), quote)],
-                                   headerWidths: [header == nil ? nil : 30], lineHeight: 15, spacing: 1, lift: 0, truncation: 0, clips: false) { self.breaker("\u{2026}").rest(at: 0) }
-        }
-        let bare = layout(header: nil), headed = layout(header: "Name")
+        let text = "one two three four", whole = NSRange(location: 0, length: text.utf16.count)
+        let bare = quoted(text, whole, width: 100), headed = quoted(text, whole, header: "Name", width: 100)
         XCTAssertGreaterThan(bare.lines.count, 1)
         XCTAssertEqual(bare.boxes.count, 1)
         XCTAssertTrue(bare.origins.allSatisfy { $0.x == 8 })
@@ -148,9 +148,8 @@ final class TextLineGeometryTests: XCTestCase {
 
     func testTheLastAllowedLineIsFittedBesideTheQuotesInset() {
         let long = "one two three four five six seven eight nine ten", length = long.utf16.count
-        func width(_ text: String, _ quoted: NSRange, limit: Int) -> CGFloat {
-            let layout = TextQuoteLayout(breaker(text), length: text.utf16.count, width: 200, limit: limit, quotes: [(quoted, LoomQuote(id: "q", color: .token("accent")))],
-                                         headerWidths: [nil], lineHeight: 15, spacing: 1, lift: 0, truncation: 0, clips: false) { breaker("\u{2026}").rest(at: 0) }
+        func width(_ text: String, _ range: NSRange, limit: Int) -> CGFloat {
+            let layout = quoted(text, range, width: 200, limit: limit)
             XCTAssertEqual(layout.lines.count, limit)
             XCTAssertTrue(layout.truncated)
             return layout.lines.last?.flowWidth ?? 0

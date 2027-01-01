@@ -365,7 +365,7 @@ final class DocumentHostTests: ScreenTestCase {
         var messages: [String] = []
         hold(Log.verbose, true) { Log.verbose = $0 }
         hold(Log.record, { messages.append($0) }) { Log.record = $0 }
-        for update in [screen.updateNow, screen.relayout, screen.layOut] {
+        for update in [screen.updateNow, screen.relayout] {
             XCTAssertTrue(field.focus())
             field.set("Synthetic")
             screen.runtime.set("hidden", .bool(false))
@@ -395,7 +395,7 @@ final class DocumentHostTests: ScreenTestCase {
         screen.runtime.set("length", .int(4))
         screen.updateNow()
         XCTAssertEqual(field.text, "1234")
-        XCTAssertEqual(screen.rustCodeInput?.element.style.secretField, "code")
+        XCTAssertEqual(screen.typing?.element?.style.secretField, "code")
         XCTAssertEqual(screen.hostedPage?.secretText("code"), "1234")
         field.submit()
         screen.frame(screen.initialSize, scale: 1, time: 1)
@@ -403,7 +403,7 @@ final class DocumentHostTests: ScreenTestCase {
         XCTAssertEqual(submissions, ["1234", "1234"])
         screen.runtime.set("length", .int(6))
         screen.updateNow()
-        XCTAssertEqual(screen.rustCodeInput.map { Field.limit($0.element) }, 6)
+        XCTAssertEqual(screen.typing?.element.map(Field.limit), 6)
         field.submit()
         XCTAssertEqual(field.text, "1234")
         XCTAssertEqual(submissions, ["1234", "1234"])

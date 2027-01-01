@@ -11,16 +11,6 @@ enum GlassGroupLifecyclePolicy {
         }
     }
 
-    static func register(blends: Bool, count: inout Int) {
-        if blends { count += 1 }
-    }
-
-    static func unregister(blends: Bool, count: inout Int) -> Bool {
-        guard blends else { return false }
-        count -= 1
-        return count == 0
-    }
-
     static func reconcile<Tier: GlassLifecycleTier>(tier: () -> Tier?, ordered: [Tier.Member],
                                                     leave: (Tier.Member, Tier) -> Void, join: (Tier.Member) -> Void,
                                                     belongs: (Tier.Member, Tier) -> Bool, order: (Tier, [Tier.Member]) -> Void) {
@@ -44,7 +34,6 @@ protocol GlassLifecycleMember: AnyObject {
     var placed: CGRect { get set }
     var size: CGSize { get set }
     var generation: Int { get set }
-    var placementPressScale: CGFloat { get set }
 }
 
 protocol GlassLifecycleTier: AnyObject {
@@ -65,11 +54,8 @@ extension GlassLifecycleTier {
         return LoomGlassTierLayoutPlan.shouldPoolTier(poolCount: poolCount())
     }
 
-    func leave(_ member: Member, cancelPlacement: () -> Void, pressKey: String,
-               removePress: (String, String) -> Void, resetTransform: () -> Void, detach: () -> Void) {
+    func leave(_ member: Member, cancelPlacement: () -> Void, resetTransform: () -> Void, detach: () -> Void) {
         if owner?.blends == true { cancelPlacement() }
-        removePress(pressKey + ".bounds", pressKey + ".position")
-        member.placementPressScale = 1
         resetTransform()
         members.removeAll { $0 === member }
         detach()

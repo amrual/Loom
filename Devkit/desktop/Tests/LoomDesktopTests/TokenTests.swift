@@ -122,7 +122,7 @@ final class TokenTests: DesktopTextTestCase {
             XCTAssertEqual(try chip(9).scale, reduced ? 1 : 0.6)
             XCTAssertEqual(try chip(9).opacity, 0)
             XCTAssertEqual(try hitToken(screen, CGPoint(x: 10, y: 10)), 2)
-            screen.repaint(dark: true)
+            screen.wear(try Palette(file: nil, name: "Night"))
             XCTAssertEqual(try chip(1, at: 0.07).scale < 1, !reduced)
             XCTAssertEqual(try chip(1).opacity, 1 - (try chip(9).opacity), accuracy: 0.001)
             let point = try chip(8)
@@ -155,20 +155,6 @@ final class TokenTests: DesktopTextTestCase {
             XCTAssertEqual(try chips(other, at: 0.05).first?.wake, .infinity)
         }
         XCTAssertNil(fading)
-    }
-
-    func testTokensWrapBeforeTheRowEndsAndLeaveRoomForTheText() {
-        let row = LoomTokenFlow.layout(widths: [60, 80, 90], width: 340)
-        XCTAssertEqual(row.origins, [CGPoint(x: 5, y: 4), CGPoint(x: 70, y: 4), CGPoint(x: 155, y: 4)])
-        XCTAssertEqual(row.end, CGPoint(x: 250, y: 4))
-        let text = LoomTokenFlow.layout(widths: [60, 80, 90], width: 339)
-        XCTAssertEqual(text.origins, row.origins)
-        XCTAssertEqual(text.end, CGPoint(x: 5, y: 30))
-        let wrapped = LoomTokenFlow.layout(widths: [60, 80, 90], width: 254)
-        XCTAssertEqual(wrapped.origins, [CGPoint(x: 5, y: 4), CGPoint(x: 70, y: 4), CGPoint(x: 5, y: 30)])
-        XCTAssertEqual(wrapped.end, CGPoint(x: 100, y: 30))
-        XCTAssertEqual(LoomTokenFlow.layout(widths: [], width: 0).end, CGPoint(x: 5, y: 4))
-        XCTAssertEqual(LoomTokenFlow.layout(widths: [500, 500], width: 100).origins.map(\.y), [4, 30])
     }
 
     func testTheFieldGrowsWithItsRowsUpToFour() throws {

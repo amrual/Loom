@@ -31,8 +31,5 @@ final class SurfaceAndMaterialRulesTests: XCTestCase {
         XCTAssertFalse(LoomMaterialKind.hudWindow.isFull)
         XCTAssertFalse(LoomMaterialKind.titlebar.isFull)
         XCTAssertFalse(LoomMaterialKind.popover.isFull)
-        XCTAssertEqual(LoomMaterialRule.clampedBlur(nil, fallback: 20), 20)
-        XCTAssertEqual(LoomMaterialRule.clampedBlur(-5, fallback: 20), 0)
-        XCTAssertEqual(LoomMaterialRule.clampedBlur(999, fallback: 20), 200)
     }
 }

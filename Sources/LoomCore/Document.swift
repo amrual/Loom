@@ -650,24 +650,6 @@ struct LoomSlotIndex: Hashable {
 
 final class LoomDocumentFacts {
     private let lock = NSLock()
-    private struct Cached<T> {
-        private(set) var value: T?
-        private(set) var scans = 0
-
-        mutating func get(_ find: () -> T) -> T {
-            if let value { return value }
-            scans += 1
-            let found = find()
-            value = .some(found)
-            return found
-        }
-    }
-
-    private var tooltips = Cached<Set<Int32>?>()
-
-    func tooltipNodes(_ find: () -> Set<Int32>?) -> Set<Int32>? { lock.withLock { tooltips.get(find) } }
-    var tooltipScans: Int { lock.withLock { tooltips.scans } }
-
     private var memos: [String: Any] = [:]
 
     func memo<T>(_ key: String, _ make: () -> T) -> T {
@@ -839,6 +821,12 @@ public struct Document: Hashable {
 
     public var sourceCalls: [(function: Int, text: String?)] { names.sourceCalls }
 
+    public var fieldNames: [String] { names.fields }
+
+    public func soleEvent(ofAction action: Int32) -> String? {
+        names.soleEvents.indices.contains(Int(action)) ? names.soleEvents[Int(action)] : nil
+    }
+
     public func has(_ kind: NodeKind) -> Bool { nodeFacts.kinds & 1 << kind.rawValue != 0 }
 
     var nodeFacts: LoomNodeFacts {
@@ -852,14 +840,9 @@ public struct Document: Hashable {
     }
 
     package var tooltipNodes: Set<Int32>? {
-        let flags = uses(.tooltip) ? nodeFacts.flags : []
-        return facts.facts.tooltipNodes {
-            let found = Set(flags.indices.lazy.filter { flags[$0] & UInt32(LOOM_NODE_HOLDS_TOOLTIP) != 0 }.map(Int32.init))
-            return found.isEmpty ? nil : found
-        }
+        let found = uses(.tooltip) ? memoized("tooltipNodes") { nodes(flagged: LOOM_NODE_HOLDS_TOOLTIP) } : []
+        return found.isEmpty ? nil : found
     }
-
-    package var tooltipNodeScans: Int { facts.facts.tooltipScans }
 
     package var hasAppearanceHandlers: Bool { uses(.onAppear, .onDisappear) }
 

@@ -107,7 +107,6 @@ pub struct Flow {
     pub backdrop: Backdrop,
     pub rows: isize,
     pub width: f64,
-    pub turned_width: f64,
     pub height: f64,
     pub inset: f64,
     pub box_width: f64,
@@ -207,8 +206,6 @@ impl Flow {
         }
         let slot = self.slot;
         self.line_width = width.ceil();
-        let turned = if !o.quote && slot.fit { 0. } else { slot.extra };
-        self.turned_width = self.width.max(self.line_width + turned).max(slot.minimum);
         self.width = self.width.max(self.line_width + slot.extra).max(slot.minimum);
         if self.rows > 0 {
             self.height += o.spacing;

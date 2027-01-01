@@ -19,7 +19,8 @@ final class WebPane: LoomHostView, HostWebPane, NativePane, LoomFocusObserver {
     weak var page: HostWebPage?
     private var windowID: UInt32 = 0
     private weak var list: DocumentMenu?
-    var isDark: Bool { sequence(first: self as LoomHostView, next: \.superview).lazy.compactMap { $0 as? LoomView }.first?.theme.isDark ?? false }
+    private var opener: LoomView? { sequence(first: self as LoomHostView, next: \.superview).lazy.compactMap { $0 as? LoomView }.first }
+    var isDark: Bool { opener?.theme.isDark ?? false }
 
     var coverage = (areas: [CGRect](), isReachable: true)
     func place(_ frame: CGRect, clip: CGRect, in window: UInt32) {
@@ -88,16 +89,14 @@ final class WebPane: LoomHostView, HostWebPane, NativePane, LoomFocusObserver {
 
 #if os(Linux)
 extension WebPane {
-    private var opener: Screen? { Desktop.windows[windowID]?.stage.map { $0.embeddedScreens.first ?? $0.screen } }
-
     func offer(_ options: [HostWebOption], over area: CGRect?, chosen: @escaping (Int?) -> Void) {
         let commands = ["cut": LoomEditCommand.cut, "copy": .copy, "paste": .paste, "selectAll": .selectAll, "copyLink": .copyLink]
         let rows = options.map { option in
-            DocumentMenu.Row(title: option.command.flatMap { commands[$0]?.title { opener?.localized($0) } } ?? option.title, isEnabled: option.isEnabled, isHeader: option.isHeader, isChecked: option.isChecked)
+            DocumentMenu.Row(title: option.command.flatMap { commands[$0]?.title { opener?.context.localize($0) } } ?? option.title, isEnabled: option.isEnabled, isHeader: option.isHeader, isChecked: option.isChecked)
         }
         list = window.flatMap { window in
             let area = area.map { convert($0, to: nil) } ?? CGRect(origin: window.mouseLocationOutsideOfEventStream, size: .zero)
-            return opener.flatMap { opener in Desktop.windows[windowID]?.perform { DocumentMenu.show(rows, from: opener, over: self, covering: area, picked: chosen) } }
+            return Desktop.windows[windowID].flatMap { host in host.perform { DocumentMenu.show(rows, from: opener, over: self, in: host, covering: area, picked: chosen) } }
         }
         if list == nil { chosen(nil) }
     }

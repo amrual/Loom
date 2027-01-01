@@ -87,13 +87,13 @@ fn last_quote_fits_without_a_header_or_clips_with_its_backdrop() {
 }
 
 #[test]
-fn paragraph_cutout_shifts_the_last_line_but_rtl_omits_its_extra_width() {
+fn paragraph_cutout_shifts_the_last_line() {
     let o = Options { limit: 1, has_cut: true, leading_cut: true, cut_width: 15., cut_height: 20., ..options(false) };
     let mut f = Flow::new(&o, &[]);
     assert_eq!((f.slot.leading, f.slot.room, f.slot.extra), (15., 85., 15.));
     f.advance(&o, &[], 1, 34.5);
     assert!(f.done);
-    assert_eq!((f.width, f.turned_width), (50., 35.));
+    assert_eq!(f.width, 50.);
 }
 
 #[test]

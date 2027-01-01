@@ -32,18 +32,15 @@ final class TooltipTests: LoomUITestCase {
         XCTAssertTrue(view.tooltipRegions.isEmpty)
     }
 
-    func testTooltipNodesAreFoundOncePerDocument() throws {
+    func testViewsOfOneDocumentKnowItsTooltips() throws {
         let plain = try LoomCompiler.compile("state rows = []\nVStack { for r in rows key r { Text(\"\\(r)\") } }")
-        XCTAssertEqual(plain.tooltipNodeScans, 0)
         for _ in 0..<3 {
             let view = LoomView(document: plain, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
             XCTAssertFalse(view.hasTooltips)
         }
-        XCTAssertEqual(plain.tooltipNodeScans, 1)
 
         let helped = try LoomCompiler.compile(Self.stack)
         let views = try (0..<2).map { _ in try makeView(document: helped) }
-        XCTAssertEqual(helped.tooltipNodeScans, 1)
         for view in views {
             XCTAssertTrue(view.hasTooltips)
             XCTAssertEqual(region(view, "row 3"), CGRect(x: 0, y: 100, width: 300, height: 50))
@@ -67,16 +64,13 @@ final class TooltipTests: LoomUITestCase {
         view.updateNow()
         XCTAssertFalse(view.hasTooltips)
         XCTAssertTrue(view.tooltipRegions.isEmpty)
-        XCTAssertEqual(plain.tooltipNodeScans, 1)
 
         var edited = plain
         XCTAssertNil(edited.tooltipNodes)
         edited.nodes = helped.nodes
         edited.root = helped.root
-        XCTAssertEqual(edited.tooltipNodeScans, 0)
         XCTAssertNotNil(edited.tooltipNodes)
         XCTAssertNil(plain.tooltipNodes)
-        XCTAssertEqual(plain.tooltipNodeScans, 1)
     }
 
     func testReplacingDocumentRefreshesTooltipRegions() throws {

@@ -85,7 +85,7 @@ final class PendingRevealHostTests: XCTestCase {
                 (try? handle.use { loom_page_motion($0) }.bytes()).flatMap(LoomRustScroll.read)?.scrolls.first?.offset.y
             }
             let before = offset()
-            XCTAssertTrue(handle.enqueueScroll(id, kind: edge == .top ? 5 : 6, anchor: previous ?? "", animated: false))
+            XCTAssertTrue(handle.observe([.string("scrollEnqueue"), .string(id), .int(edge == .top ? 5 : 6), .string(previous ?? ""), .double(0), .bool(false), .double(.nan), .bool(true)]) != nil)
             XCTAssertTrue(runtime.render([.double(200), .double(100), .double(0), .int(1), .double(1), .int(0), .null, .int(0)], []))
             guard let after = offset() else { return XCTFail("missing scroll") }
             log.append(after == before ? "in sight" : "scroll \(Int(after))")

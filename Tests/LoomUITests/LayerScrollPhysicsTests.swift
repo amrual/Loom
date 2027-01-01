@@ -485,8 +485,9 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         for _ in 0..<120 where scroll.scrollOffset.y > -5 { advance(view) }
         XCTAssertLessThan(scroll.scrollOffset.y, 0)
         XCTAssertTrue(view.isGliding(scroll))
-        view.requestScroll(LoomScrollRequest(id: "list", target: .offset(1000), animated: false))
-        view.performScrollRequests()
+        XCTAssertTrue(view.runtime.pageSession?.handle?.observe([.string("scrollEnqueue"), .string("list"), .int(2), .string(""), .double(1000), .bool(false), .double(.nan), .bool(true)]) != nil)
+        view.runtime.pageSession?.pendingScroll = true
+        view.updateNow()
         XCTAssertFalse(view.isGliding(scroll))
         XCTAssertEqual(scroll.scrollOffset.y, 1000)
         for _ in 0..<30 {

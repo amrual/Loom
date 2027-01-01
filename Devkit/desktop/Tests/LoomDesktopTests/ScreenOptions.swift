@@ -11,7 +11,7 @@ struct Options {
     let screen: URL
     private(set) var mock: URL?, prelude: URL?, theme: URL?
     private(set) var scenario: String?, screenThemeName: String?, explicitThemeName: String?
-    private(set) var icons: URL?, strings: URL?, media: URL?
+    private(set) var icons: URL?, media: URL?
     private(set) var background: String?, title: String?
     var models: LoomModelAssetSource?
 
@@ -61,7 +61,6 @@ struct Options {
                     explicitThemeName = value
                 }
             case "--icons": icons = URL(fileURLWithPath: value)
-            case "--strings": strings = URL(fileURLWithPath: value)
             case "--media": media = URL(fileURLWithPath: value)
             default: passed += [argument, value]
             }
@@ -94,7 +93,6 @@ struct Options {
         prelude = prelude ?? find("prelude/prelude.loom") ?? find("prelude.loom")
         theme = theme ?? find("theme/themes.json")
         icons = icons ?? find("icons") ?? find("icons.lvt")
-        strings = strings ?? find("Localizable.strings")
         media = media ?? find("media/media.json")
     }
 }

@@ -160,12 +160,11 @@ final class PortableTextTests: XCTestCase {
         XCTAssertEqual(compact.origins.map(\.x), [0, 0])
     }
 
-    func testEstimatedShaperCoversEveryUnitAndKnowsDirections() {
+    func testEstimatedShaperCoversEveryUnit() {
         let string = "Hi 👨‍👩‍👧 漢 שלום\n"
         let shaper = LoomEstimatedTextShaper(), clusters = shaper.clusters(of: string, style: LoomClusterStyle(font: font))
         XCTAssertEqual(clusters.reduce(0) { $0 + $1.range.length }, string.utf16.count)
         XCTAssertEqual(clusters.last?.advance, 0)
-        XCTAssertEqual(shaper.readingParts(of: string).filter { $0.level == 1 }.map(\.end), [15, 16, 17, 18])
     }
 
     func testSingleLinePreservesTokenStyleBaselineLiftAndGlyphHit() throws {

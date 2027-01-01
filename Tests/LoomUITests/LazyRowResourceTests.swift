@@ -839,7 +839,7 @@ final class LazyRowResourceTests: XCTestCase {
     func testViewTeardownDetachesPendingAndLiveRowsWithoutKeepingTheOwner() throws {
         let probe = Probe()
         weak var weakView: LoomView?
-        weak var weakRuntime: LoomListPublisher?
+        weak var weakRuntime: LoomRustSession?
         try autoreleasepool {
             let (_, view, list) = try boundView(probe)
             weakView = view

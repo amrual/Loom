@@ -174,8 +174,6 @@ extension Screen {
         redraw(199)
     }
 
-    var rustCodeInput: (element: Element, field: RenderedField)? { let typing = typing; return typing.typesCode ? rustFieldElement.map { ($0, typing.field.shown) } : nil }
-
     var activeEditor: RenderedField? { let typing = typing; return typing.typist === self && typing.field.identity != nil && !typing.field.shown.isSecret ? typing.field.shown : nil }
     @_spi(LoomDesktop) public var editorSession: UInt32? { let typing = typing; return typing.typist === self && typing.field.identity != nil ? typing.field.shown.session : nil }
     var rustFieldElement: Element? { let typing = typing; return typing.page === self ? typing.field.identity.flatMap(runtime.editingField) : nil }
@@ -329,7 +327,6 @@ extension Screen {
             }
         }
         if flags & 16 != 0, let secret, secret.kind != .codeField { submit(secret, painter.texts.text(secret)) }
-        else if flags & 16 != 0 { returned?() }
         return flags & 1 != 0
     }
 }

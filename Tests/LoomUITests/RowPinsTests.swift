@@ -26,14 +26,6 @@ private final class HostedGlassGroupView: LoomHostedGlassGroup {
     func layout(size: CGSize) { view.frame.size = size }
 }
 
-private final class MovingPlugin: LoomViewPlugin {
-    static var isOn = false
-    static let registered: Void = LoomPlugins.register { _, _ in isOn ? MovingPlugin() : nil }
-    var needs: LoomPluginNeeds { [.transforms] }
-    func didRender(_: LoomView) {}
-    func detach(_: LoomView) {}
-}
-
 final class RowPinsTests: LoomUITestCase {
     private func pair(_ pins: String, rows: Int = 40, media: LoomNativeControlFactory? = nil, source: String? = nil, width: CGFloat = 200) throws -> (list: LoomView, pins: LoomView, scroll: Element) {
         let frame = NSRect(x: 0, y: 0, width: width, height: 300)
@@ -675,9 +667,5 @@ final class RowPinsTests: LoomUITestCase {
             return found
         }
         XCTAssertEqual(try grouped(), ["field", "button"])
-        MovingPlugin.registered
-        MovingPlugin.isOn = true
-        defer { MovingPlugin.isOn = false }
-        XCTAssertEqual(try grouped(), [])
     }
 }

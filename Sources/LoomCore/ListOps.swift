@@ -42,11 +42,10 @@ public enum LoomListMerge {
         id: (Rows.Element) -> ID,
         isEqual: (Rows.Element, Rows.Element) -> Bool,
         comesBefore: (Rows.Element, Rows.Element) -> Bool,
-        allUpdated: Bool = false,
         assumeLeftSorted: Bool = false
     ) -> Result<Rows.Element>? where Rows.Index == Int {
         guard var matched = sortedMatches(left, right, id, comesBefore, assumeLeftSorted) else { return nil }
-        return plan(&matched, left, right, isEqual, allUpdated)
+        return plan(&matched, left, right, isEqual)
     }
 
     @inlinable
@@ -90,11 +89,10 @@ public enum LoomListMerge {
         left: Rows,
         right: Rows,
         id: (Rows.Element) -> ID,
-        isEqual: (Rows.Element, Rows.Element) -> Bool,
-        allUpdated: Bool = false
+        isEqual: (Rows.Element, Rows.Element) -> Bool
     ) -> Result<Rows.Element> where Rows.Index == Int {
         var matched = matches(left.map(id), right.map(id))
-        return plan(&matched, left, right, isEqual, allUpdated)
+        return plan(&matched, left, right, isEqual)
     }
 
     @inlinable
@@ -117,8 +115,7 @@ public enum LoomListMerge {
 
     @inlinable
     static func plan<Rows: RandomAccessCollection>(
-        _ matched: inout [Int], _ left: Rows, _ right: Rows, _ isEqual: (Rows.Element, Rows.Element) -> Bool,
-        _ allUpdated: Bool
+        _ matched: inout [Int], _ left: Rows, _ right: Rows, _ isEqual: (Rows.Element, Rows.Element) -> Bool
     ) -> Result<Rows.Element> where Rows.Index == Int {
         var removed = [Int](repeating: 0, count: left.count)
         removed.removeLast(left.count - loom_list_merge(&matched, matched.count, &removed, removed.count))
@@ -127,7 +124,7 @@ public enum LoomListMerge {
         for (i, (j, row)) in zip(matched, right.enumerated()) {
             if i < 0 {
                 inserted.append((j, row, i == -1 ? nil : -2 - i))
-            } else if allUpdated || !isEqual(left[left.startIndex + i], row) {
+            } else if !isEqual(left[left.startIndex + i], row) {
                 updated.append((j, row, i))
             }
         }

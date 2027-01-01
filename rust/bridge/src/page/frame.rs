@@ -314,7 +314,7 @@ pub(super) fn encode(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
             w.op(op)?;
         }
     }
-    effects(&mut w, session, false, |_| false)?;
+    effects(&mut w, session, false)?;
     access_rows(&mut w, &s)?;
     Some(w.0)
 }
@@ -331,10 +331,10 @@ fn header(w: &mut Writer, s: &Snapshot<'_, '_>) -> Option<()> {
     Some(())
 }
 
-pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'_>, hosted: bool, is_taken: impl FnMut(&Effect) -> bool) -> Option<()> {
+pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'_>, hosted: bool) -> Option<()> {
     let at = w.0.len();
     w.count(0)?;
-    let count = effect_list(w, session, hosted, is_taken)?;
+    let count = effect_list(w, session, hosted, |_| false)?;
     w.0[at..at + 4].copy_from_slice(&u32::try_from(count).ok()?.to_le_bytes());
     Some(())
 }
@@ -443,7 +443,7 @@ pub(super) fn effect_list(w: &mut Writer, session: &loom_runtime::session::Sessi
 pub(super) fn host(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
     let mut w = Writer(b"LPH1".to_vec());
     header(&mut w, &s)?;
-    effects(&mut w, s.session, false, |_| false)?;
+    effects(&mut w, s.session, false)?;
     Some(w.0)
 }
 

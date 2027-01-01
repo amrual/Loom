@@ -67,9 +67,7 @@ package final class TextBox {
     #endif
     var hostDecoration: LoomHostTextDecoration?
     var hostSplitsLetters = false
-    var hostSelectionGeometry: LoomHostTextDecoration.SelectionGeometry?
-    var selectionGeometry: LoomHostTextDecoration.SelectionGeometry? { hostDecoration?.selectionGeometry ?? hostSelectionGeometry }
-    var usesRectangularSelection = false
+    var selectionGeometry: LoomHostTextDecoration.SelectionGeometry? { hostDecoration?.selectionGeometry }
     var rastersOnMain: Bool { hostDecoration != nil }
 
     var themed: Bool { !inks.isEmpty || !backgroundInks.isEmpty || !imageNames.isEmpty || hiddenBackground || !quotes.isEmpty }

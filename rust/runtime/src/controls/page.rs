@@ -1039,8 +1039,8 @@ fn pinned_shift_for(nodes: &[HitNode], edges: &[HitEdge], parent: u32, child: u3
         .slice(edges)
         .into_iter()
         .flatten()
-        .find(|e| e.child == child)
-        .and_then(|e| e.pinned_shift).map(|s| s.screen(offset))
+        .find(|e| e.child() == child)
+        .and_then(|e| e.pinned_shift()).map(|s| s.screen(offset))
         .unwrap_or(0.)
 }
 
@@ -1937,20 +1937,14 @@ impl ControlPage {
                         self.logical.push(id);
                     }
                     if i == choice || pager && page.layout.tree.page_attached(e, child) {
-                        self.edges.push(HitEdge {
-                            child: id,
-                            pinned_shift: None,
-                        });
+                        self.edges.push(HitEdge::Child(id));
                     }
                 }
             } else {
                 for &child in page.layout.tree.children(e) {
                     let id = Self::child_instance(page, child, index)?;
                     self.logical.push(id);
-                    self.edges.push(HitEdge {
-                        child: id,
-                        pinned_shift: None,
-                    });
+                    self.edges.push(HitEdge::Child(id));
                     let z = depth(id);
                     sorted &= last <= z;
                     last = z;
@@ -1961,14 +1955,14 @@ impl ControlPage {
                     page.stack_children(e, None, &mut painted);
                     self.edges.truncate(first);
                     for child in painted.drain(..) {
-                        self.edges.push(HitEdge { child: Self::child_instance(page, child, index)?, pinned_shift: None });
+                        self.edges.push(HitEdge::Child(Self::child_instance(page, child, index)?));
                     }
                 } else if !sorted {
                     self.edges[first..].sort_unstable_by(|a, b| {
-                        depth(a.child)
-                            .partial_cmp(&depth(b.child))
+                        depth(a.child())
+                            .partial_cmp(&depth(b.child()))
                             .unwrap_or(std::cmp::Ordering::Equal)
-                            .then(a.child.cmp(&b.child))
+                            .then(a.child().cmp(&b.child()))
                     });
                 }
                 if matches!(element, Element::List | Element::HList) {
@@ -2034,8 +2028,8 @@ impl ControlPage {
                 let range = self.nodes[parent as usize].pinned_children;
                 let start = range.start as usize;
                 let end = start + range.count as usize;
-                if let Some(edge) = self.edges[start..end].iter_mut().find(|e| e.child == child) {
-                    edge.pinned_shift = Some(shift);
+                if let Some(edge) = self.edges[start..end].iter_mut().find(|e| e.child() == child) {
+                    edge.set_pin(Some(shift));
                 }
             }
             self.host_pins = pins;
@@ -2116,8 +2110,8 @@ impl ControlPage {
             let start = node.children.start as usize;
             let edges = &mut self.edges[start + index as usize..start + node.children.count as usize];
             let edge = &mut edges[edges.len() - 1];
-            edge.pinned_shift = None;
-            self.nodes[edge.child as usize].is_header = false;
+            edge.set_pin(None);
+            self.nodes[edge.child() as usize].is_header = false;
             edges.rotate_right(1);
         }
     }
@@ -2524,14 +2518,14 @@ impl ControlPage {
 
     fn pin_in(&mut self, parent: u32, child: u32, shift: Option<PinPosition>) -> Result<()> {
         let node = &mut self.nodes[parent as usize];
-        if node.pinned_children.slice(&self.edges).is_some_and(|edges| edges.iter().any(|e| e.child == child)) {
+        if node.pinned_children.slice(&self.edges).is_some_and(|edges| edges.iter().any(|e| e.child() == child)) {
             return Ok(());
         }
         let start = node.children.start as usize;
         let end = start + node.children.count as usize;
         let edges = &mut self.edges[start..end];
-        let index = edges.iter().position(|e| e.child == child).ok_or(Error::InvalidReference)?;
-        edges[index].pinned_shift = shift;
+        let index = edges.iter().position(|e| e.child() == child).ok_or(Error::InvalidReference)?;
+        edges[index].set_pin(shift);
         edges[index..].rotate_left(1);
         node.children.count -= 1;
         node.pinned_children.start = (end - 1) as u32;
@@ -3104,7 +3098,7 @@ impl ControlPage {
                 shown.extend(
                     edges
                         .iter()
-                        .map(|edge| edge.child)
+                        .map(|edge| edge.child())
                         .filter(|&child| child > index),
                 );
             }
@@ -3275,10 +3269,10 @@ impl ControlPage {
                 if let Some(edges) = range.slice(&self.edges) {
                     for edge in edges.iter().rev() {
                         stack.push((
-                            edge.child,
+                            edge.child(),
                             child_origin,
                             child_clip,
-                            edge.pinned_shift.map_or(0., |s| s.screen(self.pin_offset)),
+                            edge.pinned_shift().map_or(0., |s| s.screen(self.pin_offset)),
                             posed,
                         ));
                     }
@@ -3919,8 +3913,8 @@ mod tests {
             }
             for (parent, node) in view.nodes.iter().enumerate() {
                 for edge in node.children.slice(&view.edges).unwrap() {
-                    let e = page.element(edge.child as usize).unwrap();
-                    assert_eq!(ControlPage::child_instance(&page, e, parent).unwrap(), edge.child);
+                    let e = page.element(edge.child() as usize).unwrap();
+                    assert_eq!(ControlPage::child_instance(&page, e, parent).unwrap(), edge.child());
                 }
             }
         }
@@ -4159,6 +4153,27 @@ mod tests {
     }
 
     #[test]
+    fn content_and_viewport_pins_keep_their_space_until_released() {
+        assert!(size_of::<HitEdge>() <= 16);
+        let mut page = ControlPage::default();
+        page.nodes = vec![HitNode::default(); 4];
+        page.nodes[0].children = TableRange { start: 0, count: 3 };
+        page.edges = (1..=3).map(HitEdge::Child).collect();
+        page.pin_in(0, 2, Some(PinPosition::Content(7.5))).unwrap();
+        page.pin_in(0, 1, Some(PinPosition::Viewport(-3.25))).unwrap();
+        let shift = |child, offset| pinned_shift_for(&page.nodes, &page.edges, 0, child, offset);
+        assert_eq!(shift(1, 9.), -3.25);
+        assert_eq!(shift(2, 9.), -1.5);
+        assert_eq!(shift(2, -2.), 9.5);
+        assert_eq!(shift(3, 9.), 0.);
+        page.unpin();
+        assert!(page.edges.iter().all(|e| e.pinned_shift().is_none()));
+        assert!(page.edges.iter().map(|e| e.child()).eq(1..=3));
+        page.pin_in(0, 2, Some(PinPosition::Viewport(0.))).unwrap();
+        assert_eq!(page.edges[2].pinned_shift(), Some(PinPosition::Viewport(0.)));
+    }
+
+    #[test]
     fn scroll_then_tap_in_one_batch_hits_the_newly_exposed_row() {
         let mut view = ControlPage {
             ready: true,
@@ -4196,10 +4211,7 @@ mod tests {
                 },
                 ..Default::default()
             });
-            view.edges.push(HitEdge {
-                child: i,
-                pinned_shift: None,
-            });
+            view.edges.push(HitEdge::Child(i));
             let mut target = Target::default();
             target.control.tap = true;
             view.targets.push(target);
@@ -4822,7 +4834,7 @@ mod tests {
             controls.read = None;
             controls.sync(&session, &mut page).unwrap();
             assert_eq!(controls.logical, [1, 2, 3, 4, 5, 6]);
-            (controls.edges.iter().map(|e| e.child).collect::<Vec<_>>(), controls.z.len())
+            (controls.edges.iter().map(|e| e.child()).collect::<Vec<_>>(), controls.z.len())
         };
 
         assert_eq!(order([2., 0., -1., 2., 0., -0.]), (vec![3, 2, 5, 6, 1, 4], 5));
