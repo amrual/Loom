@@ -2056,6 +2056,11 @@ impl ControlResources<'_> {
         self.hosted.as_mut()?.icon(name)
     }
 
+    pub(crate) fn field_block(&self, page: &loom_runtime::page::Snapshot<'_, '_>, instance: u32, area: loom_runtime::model::Frame, text: &str, align: loom_runtime::layout::style::Align) -> Option<f64> {
+        let typed = interaction::TypedPart::whole(text, align);
+        Some(interaction::measured_rows(page, self.hosted.as_deref(), instance, area, text, Some(typed))?.block())
+    }
+
     pub(crate) fn measure(&mut self, text: &str, size: f32, weight: Option<&str>, design: Option<&str>) -> Option<Size> {
         self.hosted.as_mut()?.title(text, size, weight, design)
     }
@@ -3857,6 +3862,15 @@ pub(crate) mod motion_tests {
         let live = guard.as_mut().unwrap();
         let mut surface = live.surface;
         surface.fields.aligns_by_writing_direction = wanted;
+        perform(live, surface, &[], &[], Output::Advance).unwrap();
+    }
+
+    pub(crate) fn use_app_inset(id: u64) {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        let mut surface = live.surface;
+        surface.fields.text_field_inset = -2.;
         perform(live, surface, &[], &[], Output::Advance).unwrap();
     }
 

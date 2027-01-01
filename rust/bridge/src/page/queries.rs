@@ -327,7 +327,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 if snap.revision != *revision as u64 { return None }
                 let instance = integer(*instance)?;
                 let spot = snap.layout.text_spot(snap.session, instance, Point::default()).ok()??;
-                let rows = super::interaction::measured_rows(&snap, &live.metrics, instance, spot.inner, &spot.text, None)?;
+                let rows = super::interaction::measured_rows(&snap, live.metrics.hosted.as_ref(), instance, spot.inner, &spot.text, None)?;
                 let part = rows.frame(integer(*from)?..integer(*to)?, false);
                 let mut w = Writer(Vec::new());
                 w.floats(&[part.x, part.y, part.width, part.height])?;

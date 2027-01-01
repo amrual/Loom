@@ -170,7 +170,7 @@ impl Selection {
     fn place(&mut self, snap: &Snapshot<'_, '_>, metrics: &Measurements) -> Option<(f64, f64)> {
         if self.direct {
             let spot = &self.spot;
-            let measured = super::interaction::measured_rows(snap, metrics, spot.instance, spot.inner, &spot.text, None)?;
+            let measured = super::interaction::measured_rows(snap, metrics.hosted.as_ref(), spot.instance, spot.inner, &spot.text, None)?;
             let top = measured.rows.first()?.y;
             let last = measured.rows.last()?;
             let height = last.y + last.height - top;

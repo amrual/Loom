@@ -276,9 +276,17 @@ pub struct FieldLabel {
     pub suffix: Option<(usize, Rgba)>,
     pub align: Align,
     pub hint: bool,
+    pub app: bool,
 }
 
 impl FieldLabel {
+    pub fn app_top(area: Frame, block: f64, placeholder: bool) -> f64 {
+        let (field, shift) = ((area.height + 1.).max(34.), if area.height <= 16. { -8. } else { 0. });
+        let centred = (field - block) / 2.;
+        let offset = if placeholder { centred } else if field <= 34. { centred - 1. } else { 0. };
+        area.y + shift + offset.max(0.)
+    }
+
     pub fn text_op(&self) -> Op {
         Op::Text { frame: self.clip(), color: self.color, align: self.align }
     }
@@ -500,6 +508,7 @@ impl FieldLabel {
             },
             align,
             hint,
+            app: plain && !secure && layout.fields.text_field_inset <= -2.0,
         }))
     }
 }
@@ -590,6 +599,15 @@ impl Display {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_taller_than_an_app_field_are_not_lifted_out_of_it() {
+        let area = Frame { x: 0., y: 100., width: 200., height: 28. };
+        for (block, top) in [(16., 108.), (32., 100.), (800., 100.)] {
+            assert_eq!(FieldLabel::app_top(area, block, false), top);
+        }
+        assert_eq!(FieldLabel::app_top(area, 800., true), 100.);
+    }
 
     #[test]
     fn recycled_layers_keep_ordinary_text_and_rebuild_only_the_field_labels() {

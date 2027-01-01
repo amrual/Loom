@@ -479,8 +479,9 @@ fn snapped(frame: Frame, scale: f64) -> Frame {
 }
 
 fn set_hint_beside_caret(label: &mut loom_runtime::controls::field_label::FieldLabel) {
-    if label.hint && label.align == loom_runtime::layout::style::Align::Start && label.lines.is_some_and(|lines| lines.single_line()) {
-        (label.frame.x, label.frame.y, label.frame.width) = (label.frame.x + 1., label.frame.y + 1., (label.frame.width - 1.).max(0.));
+    if label.hint && label.align == loom_runtime::layout::style::Align::Start && (label.app || label.lines.is_some_and(|lines| lines.single_line())) {
+        (label.frame.x, label.frame.width) = (label.frame.x + 1., (label.frame.width - 1.).max(0.));
+        if !label.app { label.frame.y += 1.; }
     }
 }
 
@@ -2903,7 +2904,7 @@ impl Presenter {
                             }
                             let [role, size, weight_name, limit] = font;
                             let single_line = simple && values.integer(limit) == Some(1) && !node.name.contains(['\r', '\n']);
-                            let field_lines = field.and_then(|label| label.lines);
+                            let field_lines = field.as_ref().and_then(|label| label.lines);
                             style.args[2] = f64::from(field_lines.map_or(single_line, |lines| lines.single_line()));
                             let name = |v| if let Value::String(i) = v { values.string(i).unwrap_or("") } else { "" };
                             let (base, weight) = match labels.as_ref().and_then(|l| l.fonts).and_then(|fonts| fonts.base(name(role))) {
@@ -2926,11 +2927,32 @@ impl Presenter {
                                 .unwrap_or(base)
                                 .clamp(1., 200.);
                             style.args[1] = font_weight(name(weight_name), weight);
-                            if let Some(lines) = field_lines.filter(|lines| !lines.wraps())
+                            let app = field.as_ref().filter(|label| label.app);
+                            if let Some(lines) = field_lines.filter(|lines| app.is_some() || !lines.wraps())
                                 && let Some(line) = labels.as_deref_mut()?.measure("A", style.args[0] as f32, None, None)
-                                && line.height > 0. && line.height < frame.height
+                                && line.height > 0.
                             {
-                                style.rect(text_frame(Frame { y: lines.top(frame, line.height, 0.), height: line.height, ..frame }));
+                                if let Some(label) = app.filter(|label| label.hint || frame.height <= 33.) {
+                                    let field_height = (frame.height + 1.).max(34.);
+                                    let block = if lines.wraps() {
+                                        node.resource = s.layout.theme.generation();
+                                        let built = self.previous.nodes.iter().map(|(_, old)| old).find(|old| {
+                                            old.style.kind == 9 && old.identity == node.identity && old.name == node.name && old.resource == node.resource
+                                                && old.style.args[..2] == style.args[..2] && old.style.flags == style.flags && old.style.frame[2] == style.frame[2]
+                                        });
+                                        match built {
+                                            Some(old) => old.style.frame[3],
+                                            None => labels.as_deref()?.field_block(&s, cmd.instance, Frame { height: 0., ..frame }, &node.name, align).unwrap_or(field_height),
+                                        }
+                                    } else {
+                                        line.height
+                                    };
+                                    style.rect(text_frame(Frame { y: loom_runtime::controls::field_label::FieldLabel::app_top(frame, block, label.hint), height: block.min(field_height), ..frame }));
+                                } else if app.is_some() {
+                                    if !lines.wraps() { style.rect(text_frame(Frame { height: line.height, ..frame })); }
+                                } else if line.height < frame.height {
+                                    style.rect(text_frame(Frame { y: lines.top(frame, line.height, 0.), height: line.height, ..frame }));
+                                }
                             }
                             let direct = item.kind == Kind::Text as u8 && labels.as_ref().is_some_and(|host| host.direct);
                             let rich = spans != Value::Null || !matches!(last(67), Value::Null | Value::Bool(false));
@@ -4708,6 +4730,78 @@ fn the_direct_mac_host_centers_a_single_line_in_the_field() {
     let [_, y, _, height] = label.1.style.frame;
     assert_eq!(height, 16.);
     assert_eq!(y + height / 2., frame.y + frame.height / 2.);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_line_of_an_app_field_stands_where_the_apps_field_draws_it() {
+    use crate::page::{Output, host::tests::hosted_surface, motion_tests, step};
+
+    for (height, value, options, top) in [
+        (28., "Anna", "", Some(8.)), (28., "", "", Some(9.)), (33., "Anna", "", Some(8.)), (40., "Anna", "", Some(0.)),
+        (40., "", "", Some(12.5)), (14., "Anna", "", Some(0.)), (28., "Anna", ".secure()", None),
+    ] {
+        let doc = motion_tests::test_document(&format!(r#"
+            state name = "{value}"
+            VStack {{ TextField("First", text: $name){options}.frame(width: 240, height: {height}) }}
+        "#));
+        let page = motion_tests::hosted(hosted_surface(&doc, 1, 0));
+        assert_eq!(step(page, Some(&motion_tests::packet(None, None)), Output::Advance).state, crate::DONE);
+        let [centred, stands] = [false, true].map(|app| {
+            motion_tests::use_app_fields(page, app);
+            if app {
+                motion_tests::use_app_inset(page);
+            }
+            let mut presenter = Presenter::default();
+            presenter.direct_controls = true;
+            let tree = crate::page::with_display(page, |s, labels| {
+                labels.direct = true;
+                presenter.collect_frame(s, 2., &mut None, Some(labels))
+            }).flatten().unwrap();
+            tree.nodes.iter().find(|(_, n)| n.style.kind == 9).unwrap().1.style.frame
+        });
+        let element = centred[1] - (height - centred[3]) / 2.;
+        let top = top.unwrap_or(centred[1] - element);
+        assert!((stands[1] - element - top).abs() <= 0.5, "{height} {value:?}{options}: {} {top}", stands[1] - element);
+        assert!(crate::free(page));
+    }
+}
+
+#[test]
+fn a_wrapping_app_field_keeps_its_height_until_its_text_font_width_or_theme_change() {
+    use crate::page::{Output, host::tests::hosted_surface, motion_tests, step};
+
+    let doc = motion_tests::test_document(r#"
+        state name = "Anna"
+        VStack { TextField("First", text: $name).lineLimit(2).frame(width: 240, height: 28) }
+    "#);
+    let page = motion_tests::hosted(hosted_surface(&doc, 1, 0));
+    assert_eq!(step(page, Some(&motion_tests::packet(None, None)), Output::Advance).state, crate::DONE);
+    motion_tests::use_app_fields(page, true);
+    motion_tests::use_app_inset(page);
+    let mut presenter = Presenter::default();
+    presenter.direct_controls = true;
+    let changes: [fn(&mut Node); 7] = [
+        |old| old.identity += 1, |old| old.name.push('a'), |old| old.style.args[0] += 1., |old| old.style.args[1] += 100.,
+        |old| old.style.flags ^= 1, |old| old.style.frame[2] += 1., |old| old.resource += 1,
+    ];
+    let mut collect = |presenter: &mut Presenter| crate::page::with_display(page, |s, labels| {
+        labels.direct = true;
+        presenter.collect_frame(s, 2., &mut None, Some(labels))
+    }).flatten().unwrap();
+    let height = |tree: &Tree| tree.nodes.iter().find(|(_, n)| n.style.kind == 9).unwrap().1.style.frame[3];
+    let asked = height(&collect(&mut presenter));
+    for (at, change) in std::iter::once(None).chain(changes.map(Some)).enumerate() {
+        let mut built = collect(&mut presenter);
+        for (_, old) in built.nodes.iter_mut().filter(|(_, n)| n.style.kind == 9) {
+            old.style.frame[3] = 20.;
+            if let Some(change) = change {
+                change(old);
+            }
+        }
+        presenter.previous = built;
+        assert_eq!(height(&collect(&mut presenter)), if change.is_none() { 20. } else { asked }, "{at}");
+    }
     assert!(crate::free(page));
 }
 

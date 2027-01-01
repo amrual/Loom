@@ -74,6 +74,19 @@ pub struct Rows {
 }
 
 impl Rows {
+    pub fn block(&self) -> f64 {
+        self.rows.first().zip(self.rows.last()).map_or(0., |(first, last)| last.y + last.height - first.y)
+    }
+
+    pub fn lower(&mut self, by: f64) {
+        for row in &mut self.rows {
+            row.y += by;
+            if let Some(band) = &mut row.band {
+                band[0] += by;
+            }
+        }
+    }
+
     pub fn frame(&self, units: Range<usize>, upstream: bool) -> Frame {
         let covered = self.rows.iter().find_map(|row| {
             let (start, end) = (units.start.max(row.units.start), units.end.min(row.units.end));
