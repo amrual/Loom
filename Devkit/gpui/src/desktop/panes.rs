@@ -1512,7 +1512,7 @@ mod tests {
                 (taps(page) != before, offers())
             };
             assert_eq!(click(cx, Some(vec![1])), (true, Vec::new()), "a host without views is not asked");
-            VIEWS.set(vec![(7, views(1010))]);
+            VIEWS.set(vec![(7, Vec::new())]);
             stir_host(page);
             draw(cx, window);
             for answer in [None, Some(vec![]), Some(vec![0]), Some(vec![9]), Some(vec![1, 1])] {
