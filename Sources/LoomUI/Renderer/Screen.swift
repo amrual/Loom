@@ -2132,7 +2132,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return isLed ? hostedPage?.handle : nil
     }
 
-    func stirHostedPage() -> Bool { runtime.handle?.observe([.string("mediaChanged"), .list([]), .bool(true)]) != nil }
+    func stirHostedPage() -> Bool { runtime.request([.string("mediaChanged"), .list([]), .bool(true)]) != nil }
 
     private func follow(window told: [UInt8]) {
         let numbers = stride(from: 0, to: told.count, by: 8).map { at in Double(bitPattern: told[at ..< at + 8].reversed().reduce(0) { $0 << 8 | UInt64($1) }) }

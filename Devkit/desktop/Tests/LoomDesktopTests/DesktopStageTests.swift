@@ -39,6 +39,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let size = CGSize(width: 60, height: 40)
         let (window, view, stage) = try makeStage("Rect()", size: size, title: "Stirs")
         XCTAssertNotNil(stage.lead())
+        XCTAssertTrue(stage.screen.stirHostedPage())
         var stirs = 0
         stage.stirs = { stirs += 1 }
         func ask(_ time: Double) { _ = stage.screen.runtime.answersWindow?(Self.question(size, time)) }
