@@ -82,6 +82,26 @@ final class SearchClickStageTests: FieldClickStageTestCase {
         }
     }
 
+    func testAReleasedPressLooksRestedWithoutAnotherEvent() throws {
+        let (view, page) = try showFields(#"""
+        Rect().frame(width: 100, height: 40).pressScale(0.5).onTap {}.id("key")
+        """#)
+        let key = try XCTUnwrap(view.element(id: "key")), point = CGPoint(x: 50, y: 20)
+        func drawn() -> [UInt8]? { page.picture(of: key, scale: 1)?.pixels }
+        let rest = drawn(), host = TestRenderWindow(), shown = RenderWindows.current
+        XCTAssertNotNil(rest)
+        RenderWindows.current = host
+        defer { RenderWindows.current = shown }
+        stage.screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        stageFrames(size, 4, step: 0.5)
+        XCTAssertNotEqual(drawn(), rest)
+        host.redraws = 0
+        stage.screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertGreaterThan(host.redraws, 0, "the release asks for a frame by itself")
+        stageFrames(size, 4, step: 0.5)
+        XCTAssertEqual(drawn(), rest)
+    }
+
     func testTheClearButtonOfASearchInsideAHeaderEmptiesIt() throws {
         let (view, page) = try showFields(#"""
         state query = ""

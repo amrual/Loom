@@ -1620,22 +1620,22 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
         """
         let (root, page, screen) = try pushPage("Rows", source)
-        func drag(_ id: String, _ dx: CGFloat, _ dy: CGFloat, isActive: () -> Bool) throws {
+        func drag(_ id: String, _ dx: CGFloat, _ dy: CGFloat, losesCapture: Bool = false, isActive: () -> Bool) throws {
             let p = try screen.tapPoint(id), end = CGPoint(x: p.x + dx, y: p.y + dy)
             mouse(1, Float(p.x), Float(p.y), 0, 1, 0)
             mouse(0, Float(end.x), Float(end.y), 1, 1, 0)
             XCTAssertTrue(isActive(), id)
-            try press("escape")
+            if losesCapture { mouse(4, 0, 0, 0, 0, 0) } else { try press("escape") }
             XCTAssertFalse(isActive(), id)
             mouse(2, Float(end.x), Float(end.y), 0, 1, 0)
             settle()
             XCTAssertTrue(navigation.controller === page, id)
         }
-        for id in ["toggle", "inRow"] {
+        for (id, losesCapture) in [("toggle", false), ("inRow", false), ("toggle", true), ("inRow", true)] {
             func knob() -> [UInt8]? { page.document.element(id: id).flatMap { screen.picture(of: $0, scale: 1)?.pixels } }
             let rest = knob()
             XCTAssertNotNil(rest, id)
-            try drag(id, 14, 0) { settle(); return knob() != rest }
+            try drag(id, 14, 0, losesCapture: losesCapture) { settle(); return knob() != rest }
         }
         try drag("a", 0, 60) { screen.isReordering }
         XCTAssertEqual(["on", "moves", "taps"].map { page.document.runtime.value(of: $0) }, [.bool(false), .int(0), .int(0)])
