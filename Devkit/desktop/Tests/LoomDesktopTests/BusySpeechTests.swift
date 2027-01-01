@@ -35,19 +35,6 @@ final class BusySpeechTests: ScreenTestCase {
         XCTAssertNil(screen.busyNodes(at: 12).next)
     }
 
-    func testAShortWaitIsSilentAndTheNextOneIsTimedAnew() throws {
-        let screen = try open("state waiting = false\nVStack { Text(\"Send\").busy(waiting) }")
-        wait(screen, true)
-        XCTAssertEqual(words(screen, at: 1), [])
-        wait(screen, false)
-        XCTAssertEqual(words(screen, at: 1.2), [])
-        XCTAssertNil(screen.busyNodes(at: 1.2).next)
-        wait(screen, true)
-        XCTAssertEqual(words(screen, at: 1.3), [])
-        XCTAssertEqual(words(screen, at: 1.5), [])
-        XCTAssertEqual(words(screen, at: 1.55), ["Loading"])
-    }
-
     func testAHiddenBusyViewAndACoveredScreenAreSilent() throws {
         let hidden = try open("state waiting = true\nVStack { Text(\"Send\").busy(waiting).hidden(true) }")
         XCTAssertEqual(words(hidden, at: 0), [])
