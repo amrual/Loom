@@ -1101,6 +1101,7 @@ mod tests {
         static TOLD: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static HELD: RefCell<Vec<(u64, &'static str, u64)>> = RefCell::default();
         static ASKED: Cell<usize> = const { Cell::new(0) };
+        static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
     }
 
     extern "C" fn answers(host: u64, kind: u32, request: u64, length: usize) {
@@ -1110,9 +1111,12 @@ mod tests {
             TOLD.with_borrow_mut(|told| told.push((host, bytes)));
         } else if kind == 33 {
             ASKED.set(ASKED.get() + 1);
-            let reply = HELD.with_borrow(|held| held.iter().filter(|(at, ..)| *at == host).flat_map(|&(_, slot, page)| {
+            let held = HELD.with_borrow(|held| held.iter().filter(|(at, ..)| *at == host).map(|&(_, slot, page)| {
                 [&(slot.len() as u32).to_le_bytes(), slot.as_bytes(), &page.to_le_bytes(), &[0]].concat()
             }).collect::<Vec<_>>());
+            let views = VIEWS.with_borrow(|views| views.iter().find(|(at, _)| *at == host).map(|(_, views)| views.clone()));
+            let has_views = [views.is_some().into()];
+            let reply = [&(held.len() as u32).to_le_bytes(), &*held.concat(), &has_views, &*views.unwrap_or_default()].concat();
             loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
         } else if kind == 19 {
             let reply = [b"LPI1\x06\x03\0\0\0\x01\x05".to_vec(), (LINK.len() as u32).to_le_bytes().to_vec(), LINK.into(), vec![0]].concat();
@@ -1152,7 +1156,11 @@ mod tests {
     }
 
     fn click(cx: &mut TestAppContext, window: AnyWindowHandle) {
-        VisualTestContext::from_window(window, cx).simulate_click(point(px(100.), px(50.)), Default::default());
+        click_at(cx, window, 50.);
+    }
+
+    fn click_at(cx: &mut TestAppContext, window: AnyWindowHandle, y: f32) {
+        VisualTestContext::from_window(window, cx).simulate_click(point(px(100.), px(y)), Default::default());
         cx.run_until_parked();
         draw(cx, window);
     }
@@ -1198,7 +1206,9 @@ mod tests {
     const OUTER: &str = "state spare = 0\nMedia(\"inner\").frame(width: 200, height: 100)";
 
     fn stir(page: u64) {
-        let change = [Input::Int(loom_bridge::commands::SET), Input::Int(0), Input::Int(1)];
+        thread_local! { static NEXT: Cell<i64> = const { Cell::new(1) }; }
+        NEXT.set(NEXT.get() + 1);
+        let change = [Input::Int(loom_bridge::commands::SET), Input::Int(0), Input::Int(NEXT.get())];
         assert!(loom_bridge::command_page(page, &[Input::Text("send"), Input::Double(0.), Input::List(&change), Input::Bool(false)]).is_some());
     }
 
@@ -1231,6 +1241,157 @@ mod tests {
             assert!(loom_bridge::seat_page(inner).is_some(), "a page that its host takes back is free");
             assert!([outer, inner, alone].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
         });
+    }
+
+    fn told_hosts() -> Vec<u64> {
+        let mut hosts = TOLD.take().iter().filter(|(_, told)| told.windows(6).any(|part| part == b"tapped")).map(|(host, _)| *host).collect::<Vec<_>>();
+        hosts.dedup();
+        hosts
+    }
+
+    fn views(value: i64) -> Vec<u8> {
+        let int = |value: i64| [vec![3], value.to_le_bytes().to_vec()].concat();
+        let change = [b"\x06\x03\0\0\0".to_vec(), int(loom_bridge::commands::SET), int(0), int(value)].concat();
+        [b"LPI1\x06\x04\0\0\0\x05\x04\0\0\0send\0".to_vec(), change, vec![1]].concat()
+    }
+
+    #[test]
+    fn a_page_renders_again_only_when_its_host_changed_the_views() {
+        two(|cx, _, _| {
+            let [outer, inner] = [page_of(7, OUTER), page_of(8, TAPS)];
+            HELD.set(vec![(7, "inner", inner)]);
+            open_pages(cx, &[(7, outer)]);
+            let window = handle(7).unwrap();
+            let frame = |cx: &mut TestAppContext| {
+                draw(cx, window);
+                ASKED.set(0);
+                super::super::program::RENDERS.take();
+                stir(inner);
+                draw(cx, window);
+                (ASKED.get(), super::super::program::RENDERS.take()[&outer])
+            };
+            let unchanged = frame(cx);
+            assert!(unchanged.0 > 0);
+            VIEWS.set(vec![(7, views(1005))]);
+            let spare = taps(outer);
+            let changed = frame(cx);
+            assert_eq!((changed.0, taps(outer) != spare), (unchanged.0, true), "the views come with the same question");
+            assert_eq!(frame(cx), unchanged);
+            VIEWS.set(vec![(7, views(1006))]);
+            stir(outer);
+            ASKED.set(0);
+            super::super::program::RENDERS.take();
+            draw(cx, window);
+            assert!(super::super::program::RENDERS.take()[&outer] > ASKED.get(), "changed views are drawn in the same frame");
+            VIEWS.take();
+            HELD.take();
+            assert!([outer, inner].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    #[test]
+    fn a_host_with_views_and_no_pages_is_asked_when_its_page_changes() {
+        two(|cx, _, _| {
+            let outer = page_of(7, OUTER);
+            VIEWS.set(vec![(7, views(1005))]);
+            open_pages(cx, &[(7, outer)]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            ASKED.set(0);
+            draw(cx, window);
+            assert_eq!(ASKED.get(), 0);
+            stir(outer);
+            draw(cx, window);
+            assert!(ASKED.get() > 0);
+            VIEWS.take();
+            assert!(loom_bridge::loom_bridge_free(outer));
+        });
+    }
+
+    #[test]
+    fn a_held_page_holds_pages_of_its_own_host() {
+        two(|cx, _, _| {
+            let [outer, middle, inner] = [page_of(7, OUTER), page_of(8, OUTER), page_of(9, TAPS)];
+            HELD.set(vec![(7, "inner", middle), (8, "inner", inner)]);
+            open_pages(cx, &[(7, outer)]);
+            let window = handle(7).unwrap();
+            click(cx, window);
+            assert_eq!(told_hosts(), [9]);
+            HELD.set(vec![(7, "inner", middle)]);
+            stir(middle);
+            draw(cx, window);
+            assert!(loom_bridge::seat_page(inner).is_some(), "the middle host took its page back");
+            loom_bridge::unseat_page(inner);
+            HELD.set(vec![(7, "inner", middle), (8, "inner", inner)]);
+            stir(middle);
+            draw(cx, window);
+            draw(cx, window);
+            click(cx, window);
+            assert_eq!(told_hosts(), [9]);
+            HELD.take();
+            stir(outer);
+            draw(cx, window);
+            assert!([middle, inner].into_iter().all(|page| loom_bridge::seat_page(page).is_some()), "both are free");
+            assert!([outer, middle, inner].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    const PAIR: &str = "state spare = 0\nVStack(spacing: 0) { Media(\"high\").frame(width: 200, height: 50)\nMedia(\"low\").frame(width: 200, height: 50) }";
+
+    #[test]
+    fn two_held_pages_change_their_slots_in_one_frame() {
+        two(|cx, _, _| {
+            let [outer, one, other] = [page_of(7, PAIR), page_of(8, TAPS), page_of(9, TAPS)];
+            HELD.set(vec![(7, "high", one), (7, "low", other)]);
+            open_pages(cx, &[(7, outer)]);
+            let window = handle(7).unwrap();
+            let clicks = |cx: &mut TestAppContext, expected: [&[u64]; 2]| {
+                for (y, expected) in [25., 75.].into_iter().zip(expected) {
+                    click_at(cx, window, y);
+                    assert_eq!(told_hosts(), expected, "{y}");
+                }
+            };
+            clicks(cx, [&[8], &[9]]);
+            let state = [one, other].map(taps);
+            HELD.set(vec![(7, "low", one), (7, "high", other)]);
+            stir(outer);
+            draw(cx, window);
+            assert_eq!([one, other].map(taps), state);
+            clicks(cx, [&[9], &[8]]);
+            HELD.set(vec![(7, "high", one)]);
+            stir(outer);
+            draw(cx, window);
+            clicks(cx, [&[8], &[]]);
+            assert!(loom_bridge::seat_page(other).is_some());
+            HELD.take();
+            assert!([outer, one, other].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    #[test]
+    fn a_page_closed_while_it_is_held_leaves_its_window() {
+        for is_forgotten in [true, false] {
+            two(|cx, _, _| {
+                let [outer, one, other] = [page_of(7, PAIR), page_of(8, TAPS), page_of(9, TAPS)];
+                HELD.set(vec![(7, "high", one), (7, "low", other)]);
+                open_pages(cx, &[(7, outer)]);
+                let window = handle(7).unwrap();
+                assert!(loom_bridge::loom_bridge_free(one));
+                if is_forgotten {
+                    HELD.set(vec![(7, "low", other)]);
+                }
+                for (y, expected) in [(25., &[][..]), (75., &[9])] {
+                    click_at(cx, window, y);
+                    assert_eq!(told_hosts(), expected, "{y} {is_forgotten}");
+                }
+                loom_host_select_window(7);
+                assert_eq!(is_shielded(), !is_forgotten, "a page nobody can read is taken for a secret one");
+                loom_host_select_window(0);
+                HELD.take();
+                close(cx, window);
+                assert!([outer, other].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+            });
+        }
     }
 
     #[test]

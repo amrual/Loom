@@ -154,6 +154,7 @@ struct Running {
     hands: input::Hands,
     inner: RefCell<Vec<Embedded>>,
     gathered: Cell<Option<u64>>,
+    has_views: Cell<bool>,
     holder: RefCell<Holder>,
     described: RefCell<access::Described>,
     menu: Option<MenuPage>,
@@ -192,6 +193,11 @@ fn running() -> Option<Page> {
 
 pub(super) fn checks_window() -> bool {
     running().is_some_and(|page| loom_bridge::with_page(page.0.id, |page| page.checks_window()) == Some(true))
+}
+
+#[cfg(all(test, feature = "capture"))]
+thread_local! {
+    pub(super) static RENDERS: RefCell<BTreeMap<u64, usize>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 struct Shown;
@@ -269,6 +275,7 @@ impl Page {
             hands: input::Hands::new(!is_inner),
             inner: RefCell::default(),
             gathered: Cell::default(),
+            has_views: Cell::default(),
             holder: RefCell::new(Holder::new(id)),
             described: RefCell::default(),
             menu,
@@ -582,6 +589,8 @@ impl Page {
     }
 
     fn render(&self) {
+        #[cfg(all(test, feature = "capture"))]
+        RENDERS.with_borrow_mut(|renders| *renders.entry(self.0.id).or_insert(0) += 1);
         for _ in 0..ROUNDS {
             self.0.is_changed.set(false);
             let now = self.0.view.get().now;

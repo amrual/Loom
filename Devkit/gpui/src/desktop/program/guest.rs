@@ -63,31 +63,50 @@ impl Page {
     }
 
     fn stirred(&self) -> u64 {
+        const SPREAD: u64 = 0x100_0000_01b3;
         let own = self.with(|page| page.revision().ok()).flatten().unwrap_or_default();
-        self.0.inner.borrow().iter().fold(own, |sum, held| sum.wrapping_add(held.page.stirred()))
+        self.0.inner.borrow().iter().fold(own, |sum, held| sum.wrapping_mul(SPREAD).wrapping_add(held.page.stirred()))
     }
 
     pub(super) fn is_stirred(&self) -> bool {
-        self.0.is_guest && !self.0.inner.borrow().is_empty() && self.0.gathered.get() != Some(self.stirred())
+        self.0.is_guest && (self.0.has_views.get() || !self.0.inner.borrow().is_empty()) && self.0.gathered.get() != Some(self.stirred())
     }
 
     pub(super) fn gather(&self) {
         if !self.0.is_guest || self.0.gathered.get() == Some(self.stirred()) {
             return;
         }
-        if !self.0.inner.borrow().is_empty() || !loom_bridge::inner_slots(self.0.id).is_empty() {
-            let answer = loom_bridge::ask_children(self.0.id).unwrap_or_default();
-            self.seat_children(Reader(&answer));
-            self.render();
+        if self.0.has_views.get() || !self.0.inner.borrow().is_empty() || !loom_bridge::inner_slots(self.0.id).is_empty() {
+            let drawn = self.revision();
+            if let Some(answer) = loom_bridge::ask_children(self.0.id) {
+                self.take_children(Reader(&answer));
+            }
+            if self.revision() != drawn {
+                self.render();
+            }
         }
         self.0.gathered.set(Some(self.stirred()));
     }
 
-    fn seat_children(&self, mut children: Reader<'_>) {
+    fn revision(&self) -> Option<u64> {
+        self.read(|page| page.session.revision())
+    }
+
+    fn take_children(&self, mut answer: Reader<'_>) -> Option<()> {
+        let count = answer.count()?;
+        let children = (0..count).map(|_| Some((answer.text()?, answer.whole()? as u64, answer.flag()?))).collect::<Option<Vec<_>>>()?;
+        self.0.has_views.set(answer.flag()?);
+        self.seat_children(children);
+        if !answer.0.is_empty() {
+            loom_bridge::take_packet(self.0.id, answer.0);
+        }
+        Some(())
+    }
+
+    fn seat_children(&self, children: Vec<(String, u64, bool)>) {
         let mut left = self.0.inner.take();
         let mut held = Vec::new();
-        while let (Some(slot), Some(id), Some(passes_through)) = (children.text(), children.whole(), children.flag()) {
-            let id = id as u64;
+        for (slot, id, passes_through) in children {
             let old = left.iter().position(|old| old.page.0.id == id).map(|at| left.swap_remove(at).page);
             let size = self.0.view.get().size.map(|side| side as f32);
             if let Some(page) = old.or_else(|| Self::seat(id, size, true)) {

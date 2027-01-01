@@ -358,9 +358,17 @@ fn lead<T>(id: u64, work: impl FnOnce() -> T) -> T {
     done
 }
 
-pub fn command_page(id: u64, command: &[Input<'_>]) -> Option<Vec<u8>> {
+fn command(id: u64, asked: Asked<'_>) -> Option<Vec<u8>> {
     let handle = find::<PageHandle>(id)?;
-    lead(id, || told(state::command(id, &handle, Asked::Tree(Input::List(command)))))
+    lead(id, || told(state::command(id, &handle, asked)))
+}
+
+pub fn command_page(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
+    command(id, Asked::Tree(Input::List(request)))
+}
+
+pub fn take_packet(id: u64, packet: &[u8]) -> bool {
+    command(id, Asked::Packet(packet)).is_some()
 }
 
 pub fn input_page(id: u64, input: &[Input<'_>]) -> Option<Vec<u8>> {
