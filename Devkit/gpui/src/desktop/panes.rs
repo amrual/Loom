@@ -1990,7 +1990,7 @@ mod tests {
         }).collect()
     }
 
-    fn let_go(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+    fn let_go(cx: &mut TestAppContext, window: AnyWindowHandle, key: &'static str) {
         let event = gpui::KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() };
         cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::KeyUp(event), cx)).unwrap();
     }
