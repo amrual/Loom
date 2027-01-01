@@ -15461,6 +15461,43 @@ fn only_a_field_the_app_gives_a_view_loses_the_page_text() {
     }
 }
 
+struct Wrapped;
+impl loom_runtime::access::AccessHost for Wrapped {}
+impl TextHost for Wrapped {
+    fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
+        let lines = wrapped_lines(item.text, width).min(usize::try_from(item.line_limit).unwrap_or(1).max(1));
+        TextAnswer { size: Size { width, height: 16. * lines as f64 }, reusable: true }
+    }
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+    fn field_prompt(&mut self, item: TextItem<'_>, width: f64, _: &Session<'_>, _: &[loom_runtime::session::EvaluatedProperty]) -> Option<TextAnswer> {
+        Some(self.text(item, width))
+    }
+}
+
+fn wrapped_lines(text: &str, width: f64) -> usize {
+    text.chars().count().div_ceil((width / 8.).max(1.) as usize).max(1)
+}
+
+#[test]
+fn a_growing_field_is_as_high_as_the_lines_it_draws() {
+    use loom_runtime::{controls::field_label::FieldLabel, layout::tree::Kind, page::{Page, Surface}};
+    for padding in ["", ".padding(leading: 30)", ".padding(h: 16)"] {
+        for width in (120..=200).step_by(2) {
+            let bytes = compiled(&format!("state note = \"hello wonderful world of things\"\nVStack {{ TextField(\"Note\", text: $note).lineLimit(4){padding}.frame(width: {width}) }}"));
+            let surface = Surface { viewport: Size { width: 300., height: 200. }, grid: loom_runtime::display::Grid { factor: 1., backing: 1. }, ..Surface::default() };
+            let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Wrapped).unwrap();
+            let view = page.snapshot().unwrap();
+            let field = view.session.instances().iter().position(|i| Kind::from_code(i.kind) == Some(Kind::TextField)).unwrap() as u32;
+            let layer = view.display.layers.iter().find(|layer| layer.instance == field).unwrap();
+            let label = FieldLabel::read(view.layout, view.session, layer).unwrap().unwrap();
+            let lines = wrapped_lines(&label.text, label.frame.width).min(4);
+            assert_eq!(layer.frame.height, (16. * lines as f64 + 12.).max(28.), "{width} {padding}");
+        }
+    }
+}
+
 #[test]
 fn a_field_takes_its_inset_and_its_side_from_the_app() {
     use loom_runtime::{controls::{field_label::FieldLabel, field_style::FieldHost}, display::Op, layout::{style::Align, tree::Kind}, page::{Page, Surface}};

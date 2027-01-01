@@ -53,10 +53,14 @@ private final class AudioFollower: LoomStepFollower {
     private weak var view: LoomAudioHost?
     private weak var source: LoomAudioAssetSource?
     private var hasSource = false
+    private var wasVisible = true
     private var timer: DispatchSourceTimer?
     private(set) var isAllowed = false
 
-    private init(_ session: UInt64, _ view: LoomAudioHost) { (self.session, self.view) = (session, view); _ = look() }
+    private init(_ session: UInt64, _ view: LoomAudioHost) {
+        (self.session, self.view, wasVisible) = (session, view, view.loomIsVisible || (view as? LoomFramePlayback)?.playbackActive == false)
+        _ = look()
+    }
     deinit { timer?.cancel() }
 
     static func of(_ session: UInt64, _ view: LoomAudioHost) -> AudioFollower {
@@ -67,7 +71,16 @@ private final class AudioFollower: LoomStepFollower {
         return follower
     }
 
-    func willStep() { if look() { _ = tell(isChanged: true) } }
+    func willStep() {
+        let changed = look(), visible = view?.loomIsVisible ?? false
+        guard changed || visible != wasVisible else { return }
+        if tell(isChanged: changed) {
+            wasVisible = visible
+            if view != nil { start(); LoomAudio.wakeCard() }
+        } else if visible {
+            wasVisible = true
+        }
+    }
 
     private func look() -> Bool {
         guard let view else { return false }
@@ -90,7 +103,11 @@ private final class AudioFollower: LoomStepFollower {
     }
 
     private func check() {
-        if tell(isChanged: look()), view != nil { return LoomAudio.wakeCard() }
+        let visible = view?.loomIsVisible ?? false
+        if tell(isChanged: look()) {
+            wasVisible = visible
+            if view != nil { return LoomAudio.wakeCard() }
+        }
         timer?.cancel(); timer = nil
     }
 }

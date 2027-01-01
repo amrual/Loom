@@ -6,7 +6,11 @@ import LoomCoreAnimationCA
 extension CALayer: AutomationSnapshotLayer {}
 
 extension LoomView {
-    @_spi(LoomTools) public func snapshotImage(scale: CGFloat, drawsNativeControls: Bool = false, space: CGColorSpace = LoomRasterSpace.sRGB) -> CGImage? {
+    public func snapshotImage(scale: CGFloat) -> CGImage? {
+        snapshotImage(scale: scale, drawsNativeControls: false, space: LoomRasterSpace.sRGB)
+    }
+
+    @_spi(LoomTools) public func snapshotImage(scale: CGFloat, drawsNativeControls: Bool, space: CGColorSpace = LoomRasterSpace.sRGB) -> CGImage? {
         let size = bounds.size
         guard let (w, h, scale) = AutomationSnapshotPlan.viewPixels(size: size, scale: scale) else { return nil }
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

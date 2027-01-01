@@ -51,6 +51,7 @@ thread_local! {
     static BUILT: Cell<u32> = const { Cell::new(0) };
     static ANSWERS: Cell<bool> = const { Cell::new(false) };
     static POINTED: Cell<bool> = const { Cell::new(false) };
+    static HEARD: Cell<u32> = const { Cell::new(0) };
 }
 
 extern "C" fn page(width: f32, height: f32, _: f32, _: f64) {
@@ -69,6 +70,7 @@ extern "C" fn page(width: f32, height: f32, _: f32, _: f64) {
 }
 
 extern "C" fn mouse(kind: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
+    HEARD.set(HEARD.get() + u32::from(kind == 1));
     if ANSWERS.get() && POINTED.replace(kind == 0) != (kind == 0) {
         window::loom_host_redraw();
     }
@@ -267,6 +269,19 @@ fn a_press_that_leaves_its_button_closes_nothing_and_paints_only_the_bar() {
         let page = stand.position(Page);
         assert_eq!(stand.cost(|stand| stand.0.simulate_mouse_up(page, MouseButton::Left, Modifiers::default())), NOTHING);
         assert_eq!(stand.0.cx.update(|cx| cx.windows().len()), 1);
+    });
+}
+
+#[test]
+fn a_press_on_the_title_bar_is_not_heard_by_the_page() {
+    with_window(PLAIN, |stand| {
+        for (place, heard) in [(Bar, false), (Page, true)] {
+            stand.go(place);
+            let (position, before) = (stand.position(place), HEARD.get());
+            stand.0.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+            assert_eq!(HEARD.get() > before, heard, "{place:?}");
+            stand.0.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+        }
     });
 }
 

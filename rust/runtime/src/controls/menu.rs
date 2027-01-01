@@ -196,9 +196,21 @@ pub fn searchable(title: &str) -> String {
     searchable_cow(title).into_owned()
 }
 
+fn plain(letter: &str) -> &str {
+    match letter {
+        "’" => "'",
+        "ς" => "σ",
+        _ => letter,
+    }
+}
+
+fn same(a: &str, b: &str) -> bool {
+    equal(plain(a), plain(b))
+}
+
 fn starts_with(title: &str, query: &str) -> bool {
     let mut letters = characters(title);
-    characters(query).all(|letter| letters.next().is_some_and(|next| equal(next, letter)))
+    characters(query).all(|letter| letters.next().is_some_and(|next| same(next, letter)))
 }
 
 pub struct UnicodeMenuText;
@@ -322,7 +334,7 @@ impl MenuKeyboard {
             return Ok(MenuAction::Shortcut(shortcut));
         }
         if key.flags & COMMAND == 0 {
-            let punctuation = matches!(key.characters, "-" | ".") && !self.query.is_empty();
+            let punctuation = matches!(key.characters, "-" | "." | "'" | "’") && !self.query.is_empty();
             let typed = if punctuation {
                 key.characters
             } else if key.name == "space" && !self.query.is_empty() {
@@ -334,7 +346,11 @@ impl MenuKeyboard {
                 let old_len = self.query.len();
                 self.query.push_str(typed);
                 let query = change_case::<false>(&self.query);
-                let repeats = self.submenus && query.split(&*change_case::<false>(typed)).all(str::is_empty);
+                let lower = change_case::<false>(typed);
+                let unit: Vec<_> = characters(&lower).collect();
+                let all: Vec<_> = characters(&query).collect();
+                let repeats = self.submenus
+                    && all.chunks(unit.len()).all(|part| part.len() == unit.len() && part.iter().zip(&unit).all(|(a, b)| same(a, b)));
                 let start = selected.filter(|&row| repeats && row < entries.len()).map_or(0, |row| row + 1);
                 let search = |query: &str| match rules.find(&entries[start..], query, self.submenus) {
                     Ok(None) if start > 0 => rules.find(entries, query, self.submenus),
@@ -342,8 +358,9 @@ impl MenuKeyboard {
                 };
                 let mut found = search(if repeats { typed } else { &self.query });
                 if self.submenus && !repeats && found == Ok(None) {
-                    let letter = query.chars().next().unwrap_or_default();
-                    let extra = query.len() - query.trim_start_matches(letter).len() - letter.len_utf8();
+                    let letter = all.first().copied().unwrap_or_default();
+                    let run = all.iter().take_while(|next| same(next, letter)).count();
+                    let extra = all[..run.saturating_sub(1)].iter().map(|next| next.len()).sum::<usize>();
                     if extra > 0 {
                         found = search(&query[extra..]);
                     }
@@ -806,6 +823,101 @@ mod visibility_tests {
         }
         assert_eq!(title_without_emoji("1 hour").as_ref(), "1 hour");
         assert_eq!(title_without_emoji("📁 Folder").as_ref(), " Folder");
+    }
+
+    fn typed(titles: &[&str], keys: &[&str], pause: f64) -> Option<usize> {
+        let rows: Vec<_> = titles.iter().map(|title| item(title, false)).collect();
+        let (mut kb, mut selected) = (MenuKeyboard::new(true), None);
+        for (press, key) in keys.iter().enumerate() {
+            let action = kb.type_text(&UnicodeMenuText, key, press as f64 * pause, &rows, selected);
+            if let Ok(MenuAction::Search(Some(row))) = action {
+                selected = Some(row);
+            }
+        }
+        selected
+    }
+
+    #[test]
+    fn an_apostrophe_inside_a_name_extends_the_search() {
+        let names = ["O'Brien", "O'Connor"];
+        for title in [names, ["O’Brien", "O’Connor"]] {
+            for keys in [&["O'C"][..], &["O", "'", "C"], &["O’C"], &["O", "’", "C"]] {
+                assert_eq!(typed(&title, keys, 0.1), Some(1), "{title:?} {keys:?}");
+            }
+        }
+        assert_eq!(typed(&names, &["O", "'", "'", "C"], 0.1), Some(1));
+        assert_eq!(typed(&names, &["O", "'", "C"], 1.), Some(0));
+        assert_eq!(typed(&names, &["'", "O"], 0.1), Some(0));
+        assert_eq!(typed(&[], &["O", "'"], 0.1), None);
+        assert_eq!(typed(&["Olga", "Oscar"], &["O", "'", "s"], 0.1), Some(1));
+        let mut rows = [item("O'Connor", false), item("O'Connor", false)];
+        rows[0].enabled = false;
+        assert_eq!(UnicodeMenuText.find(&rows, "o’c", true), Ok(Some(1)));
+    }
+
+    #[test]
+    fn a_final_sigma_matches_a_sigma_in_a_menu_search() {
+        let names = ["ΝΙΚΟΛΑ", "ΝΙΚΟΣ"];
+        for keys in [&["ΝΙΚΟΣ"][..], &["νικος"], &["νικοσ"], &["ν", "ι", "κ", "ο", "ς"]] {
+            assert_eq!(typed(&names, keys, 0.1), Some(1), "{keys:?}");
+        }
+        assert_eq!(typed(&["Σοφία", "Σταύρος"], &["ς", "σ"], 0.1), Some(1));
+        assert_eq!(typed(&names, &["ν", "ι", "κ", "ο", "ς"], 1.), Some(0));
+        assert_eq!(typed(&[], &["ς"], 0.1), None);
+        assert_eq!(typed(&["Irmak", "Işık"], &["I", "ş"], 0.1), Some(1));
+        assert_eq!(typed(&["ırmak", "irem"], &["i", "r"], 0.1), Some(1));
+        let mut rows = [item("ΝΙΚΟΣ", false), item("ΝΙΚΟΣ", false)];
+        rows[0].enabled = false;
+        assert_eq!(UnicodeMenuText.find(&rows, "νικος", true), Ok(Some(1)));
+    }
+
+    #[test]
+    fn the_same_accented_letter_cycles_in_either_unicode_form() {
+        let names = ["Éloise", "Émile", "Éric"];
+        for keys in [["É", "E\u{301}"], ["E\u{301}", "É"], ["é", "E\u{301}"]] {
+            assert_eq!(typed(&names, &keys, 0.1), Some(1), "{keys:?}");
+            assert_eq!(typed(&names, &keys, 1.), Some(1), "{keys:?}");
+        }
+        assert_eq!(typed(&names, &["É", "E\u{301}", "É", "É"], 0.1), Some(0));
+        assert_eq!(typed(&names, &["É", "e"], 0.1), Some(0));
+        assert_eq!(typed(&[], &["É", "E\u{301}"], 0.1), None);
+        assert_eq!(typed(&["Anna", "Alan", "Aaron"], &["a", "a"], 0.1), Some(1));
+        assert_eq!(typed(&["ırmak", "irem", "ilk"], &["i", "ı"], 0.1), Some(1));
+    }
+
+    #[test]
+    fn a_new_letter_after_cycling_extends_one_whole_accented_letter() {
+        let names = ["Éloise", "Émile", "Éric"];
+        for e in ["É", "E\u{301}"] {
+            assert_eq!(typed(&names, &[e, e, "r"], 0.1), Some(2), "{e}");
+            assert_eq!(typed(&names, &[e, e, e, "r"], 0.1), Some(2), "{e}");
+        }
+        assert_eq!(typed(&["İpek", "İlhan", "İrem"], &["İ", "İ", "r"], 0.1), Some(2));
+        assert_eq!(typed(&names, &["É", "É", "r"], 1.), Some(1));
+        assert_eq!(typed(&names, &["É", "É", "z"], 0.1), Some(1));
+        assert_eq!(typed(&[], &["É", "É", "r"], 0.1), None);
+        assert_eq!(typed(&["Abel", "Aaron", "Archive"], &["a", "a", "r"], 0.1), Some(1));
+    }
+
+    #[test]
+    fn mixed_forms_of_a_letter_still_extend_the_search() {
+        let names = ["Éloise", "Émile", "Éric"];
+        let (one, two) = ("É", "E\u{301}");
+        for keys in [
+            &[two, one, "r"][..],
+            &[one, two, "r"],
+            &[one, two, one, "r"],
+            &[two, one, two, "r"],
+            &[two, two, one, "r"],
+            &[one, one, two, "r"],
+        ] {
+            assert_eq!(typed(&names, keys, 0.1), Some(2), "{keys:?}");
+        }
+        for keys in [["İ", "I\u{307}", "r"], ["I\u{307}", "İ", "r"]] {
+            assert_eq!(typed(&["İpek", "İlhan", "İrem"], &keys, 0.1), Some(2), "{keys:?}");
+        }
+        assert_eq!(typed(&names, &[two, one, "r"], 1.), Some(1));
+        assert_eq!(typed(&[], &[two, one, "r"], 0.1), None);
     }
 
 }

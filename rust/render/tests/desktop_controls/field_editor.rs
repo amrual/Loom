@@ -470,9 +470,10 @@ fn the_focused_field_is_named_by_the_nearest_id_and_cleared_on_blur() {
     let mut screen = show(
         r#"state query = ""
         state shown = true
+        state locked = false
         on check() { emit("current", focusedField) }
         VStack {
-            SearchField("Search", text: $query).id("search").onFocus { emit("focus", focused, focusedField) }
+            SearchField("Search", text: $query).id("search").disabled(locked).onFocus { emit("focus", focused, focusedField) }
             if shown { VStack { TextField("Name") }.id("group") }
             TextField("Password").secretField("password")
         }"#,
@@ -506,6 +507,33 @@ fn the_focused_field_is_named_by_the_nearest_id_and_cleared_on_blur() {
             "current "
         ]
     );
+    heard.clear();
+    focus(&mut screen, "search", Found::Caret);
+    screen.set("locked", Input::Bool(true));
+    frame(&mut screen);
+    screen.traverse(true);
+    check(&mut screen, &mut heard);
+    screen.set("shown", Input::Bool(false));
+    frame(&mut screen);
+    frame(&mut screen);
+    check(&mut screen, &mut heard);
+    assert_eq!(heard, ["focus true search", "focus false ", "current group", "current "]);
+}
+
+#[test]
+fn the_menu_of_every_kind_of_text_field_is_in_the_language_of_the_app() {
+    use loom_runtime::{controls::field::TextEdit, environment::Environment, model::Trust, page::Page};
+    let words = [("VoiceOver.Common.Undo", "Отменить"), ("VoiceOver.Common.Redo", "Повторить"), ("uRl-iY-unG.title", "Вырезать"),
+        ("x3v-GG-iWU.title", "Копировать"), ("gVA-U4-sdL.title", "Вставить"), ("pa3-QI-u2k.title", "Удалить"), ("Ruw-6m-B2m.title", "Выбрать все")];
+    for modifiers in ["", ".secure()", ".lineLimit(5)"] {
+        let environment = Environment::default().with_translation_lookup(move |key| words.iter().find(|word| word.0 == key).map(|word| word.1.to_owned()));
+        let bytes = crate::desktop_input::compiled(&format!(r#"VStack {{ TextField("Note"){modifiers} }}"#));
+        let mut page = Page::open_owned_with_environment(&bytes, Trust::App, &[], &[], environment, surface(300., 400.), &mut Host).unwrap();
+        let field = page.snapshot().unwrap().session.instances()[1].identity;
+        let offer = page.edit_offer(field, &TextEdit::new("hello", 0, false), None).unwrap();
+        let titles: Vec<_> = offer.commands.iter().map(|offered| offered.title.as_str()).collect();
+        assert_eq!(titles, words.map(|word| word.1), "{modifiers}");
+    }
 }
 
 #[test]

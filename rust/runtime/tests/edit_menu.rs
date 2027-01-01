@@ -4,6 +4,7 @@ use loom_runtime::{
         Point,
         edit_menu::{Correction, EditCommand, EditMenu, EditOffer, OfferedCommand},
         field::TextEdit,
+        menu::UnicodeMenuText,
     },
     environment::Environment,
     layout::{
@@ -71,6 +72,22 @@ fn the_menu_of_a_field_is_the_one_of_swift() {
             let hit = menu.row_at(Point { x: x.parse().unwrap(), y: y.parse().unwrap() });
             assert_eq!(hit, row.parse().ok(), "{probe} in {line}");
         }
+    }
+}
+
+#[test]
+fn typing_in_a_translated_menu_selects_the_row_by_the_word_that_is_shown() {
+    let translated = |key: &str| {
+        let words = [("VoiceOver.Common.Undo", "Отменить"), ("VoiceOver.Common.Redo", "Повторить"), ("uRl-iY-unG.title", "Вырезать"),
+            ("x3v-GG-iWU.title", "Копировать"), ("gVA-U4-sdL.title", "Вставить"), ("pa3-QI-u2k.title", "Удалить"), ("Ruw-6m-B2m.title", "Выбрать все")];
+        words.iter().find(|word| word.0 == key).map(|word| word.1.to_owned())
+    };
+    let commands = EditCommand::EDITING.map(|command| OfferedCommand { title: command.title(translated), enabled: matches!(command, EditCommand::Paste | EditCommand::SelectAll), command });
+    let offer = EditOffer { commands: commands.into_iter().collect(), correction: None };
+    let mut menu = EditMenu::new(Point { x: 10., y: 10. }, offer, 120., Size { width: 400., height: 300. }, false);
+    for (letter, shown) in [("в", "Вставить"), ("ы", "Выбрать все")] {
+        menu.type_text(&UnicodeMenuText, letter, 1.).unwrap();
+        assert_eq!(menu.selected.map(|row| menu.rows[row].title.as_str()), Some(shown));
     }
 }
 

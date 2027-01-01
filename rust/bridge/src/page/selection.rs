@@ -704,16 +704,17 @@ impl LivePage {
         if shift && self.selection.as_ref().is_some_and(|selection| selection.joins && !selection.is_empty()) {
             self.reach_point(point);
             let selection = self.selection.as_mut()?;
-            selection.press = None;
+            (selection.press, selection.dragged) = (Some(point), false);
             return self.selection.take();
         }
         if shift && let Some(mut selection) = self.selection.take()
             && (!selection.range.is_empty() || spot.as_ref().is_some_and(|h| h.instance == selection.spot.instance))
         {
+            (selection.anchor, selection.unit) = (selection.range.clone(), CHARACTER);
             if let Some(local) = self.page.text_point(point, selection.spot.instance) {
                 selection.extend(local, true);
             }
-            selection.press = None;
+            (selection.press, selection.dragged) = (Some(point), false);
             return Some(selection);
         }
         let spot = spot?;

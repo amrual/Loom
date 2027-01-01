@@ -59,7 +59,7 @@ final class LoomDropShieldView: NSView {
 
 extension LoomView {
     func syncDropShield() {
-        guard let plan = rustPage?.shield(in: bounds), let area = plan.area(in: bounds) else {
+        guard let plan = rustPage?.shield(in: bounds) else {
             if let shield = dropShield {
                 dropShield = nil
                 shield.unregisterDraggedTypes()
@@ -67,6 +67,7 @@ extension LoomView {
             }
             return
         }
+        let area = plan.area
         let shield: LoomDropShieldView
         if let existing = dropShield {
             shield = existing

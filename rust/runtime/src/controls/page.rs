@@ -249,7 +249,7 @@ struct FilteredControl {
 
 #[derive(Clone, Copy)]
 enum ControlEntry {
-    Static(StaticControl),
+    Static(u32),
     Filtered(FilteredControl),
 }
 
@@ -258,6 +258,7 @@ struct ControlTemplates {
     doc_tag: (u64, bool),
     slots: TemplateSlots,
     entries: Vec<ControlEntry>,
+    fixed: Vec<StaticControl>,
     plain: Vec<(PlainShape, u32)>,
     indices: Vec<u16>,
 }
@@ -268,6 +269,7 @@ impl ControlTemplates {
             self.doc_tag = tag;
             self.slots.clear();
             self.entries.clear();
+            self.fixed.clear();
             self.plain.clear();
             self.indices.clear();
         }
@@ -459,7 +461,8 @@ fn build_control_template(
         target.is_text = element_kind == Element::Text;
         target.declines_focus |= element_kind == Element::ColorPicker;
         templates.indices.truncate(start);
-        ControlEntry::Static(StaticControl {
+        let index = templates.fixed.len() as u32;
+        templates.fixed.push(StaticControl {
             kind: element_kind,
             prop_count: doc_props.len() as u16,
             node,
@@ -468,7 +471,8 @@ fn build_control_template(
             z,
             mirrored_if_rtl,
             has_id_prop,
-        })
+        });
+        ControlEntry::Static(index)
     } else {
         let len = (templates.indices.len() - start) as u16;
         ControlEntry::Filtered(FilteredControl {
@@ -1621,8 +1625,12 @@ impl ControlPage {
             } else {
                 None
             };
-            let (mut node, mut focus, has_id_prop) = match entry {
-                Some(ControlEntry::Static(tpl))
+            let fixed = match entry {
+                Some(ControlEntry::Static(at)) => self.templates.fixed.get(at as usize),
+                _ => None,
+            };
+            let (mut node, mut focus, has_id_prop) = match fixed {
+                Some(tpl)
                     if tpl.kind == n.kind && tpl.prop_count as usize == props.len() =>
                 {
                     let mut node = tpl.node;
@@ -1638,7 +1646,7 @@ impl ControlPage {
                     }
                     (node, tpl.focus, tpl.has_id_prop)
                 }
-                other => {
+                _ => {
                     let mut node = HitNode {
                         frame: n.frame,
                         parent: item.parent,
@@ -1726,7 +1734,7 @@ impl ControlPage {
                         allows: &mut self.allows,
                         embed_states: &mut self.embed_states,
                     };
-                    let (z, has_id_prop) = match other {
+                    let (z, has_id_prop) = match entry {
                         Some(ControlEntry::Filtered(tpl))
                             if tpl.kind == n.kind && tpl.prop_count as usize == props.len() =>
                         {
@@ -3714,8 +3722,15 @@ impl ControlPage {
         if !self.ready || !self.has_look_handlers {
             return None;
         }
-        let target = self.targets.iter().find(|t| t.identity == id)?;
-        if target.control.disabled || target.control.busy {
+        let (index, target) = self
+            .targets
+            .iter()
+            .enumerate()
+            .find(|(_, t)| t.identity == id)?;
+        if target.control.disabled
+            || target.control.busy
+            || super::batch::is_hidden(&self.nodes, index as u32)
+        {
             return None;
         }
         target.on_look
@@ -3724,7 +3739,7 @@ impl ControlPage {
     pub(crate) fn look_target_state(
         &self,
         id: crate::identity::InstanceId,
-    ) -> Option<(u32, bool, bool, ActionId)> {
+    ) -> Option<(u32, bool, bool, bool, ActionId)> {
         if !self.ready || !self.has_look_handlers {
             return None;
         }
@@ -3734,7 +3749,8 @@ impl ControlPage {
             .enumerate()
             .find(|(_, t)| t.identity == id)?;
         let action = target.on_look?;
-        Some((index as u32, target.control.disabled, target.control.busy, action))
+        let hidden = super::batch::is_hidden(&self.nodes, index as u32);
+        Some((index as u32, target.control.disabled, target.control.busy, hidden, action))
     }
 
     pub fn look_target_at(&mut self, point: Point) -> Option<LookTarget> {
@@ -4989,9 +5005,20 @@ mod tests {
         assert_ne!(add(&mut templates, Element::Rect, &[48]), rect);
         assert_ne!(add(&mut templates, Element::Rect, &[58]), rect);
         assert_eq!(templates.entries.len(), 5);
+        assert_eq!(templates.fixed.len(), 5);
+        for _ in 0..128 {
+            let slot = add(&mut templates, Element::Scroll, &[58]);
+            assert!(matches!(templates.entries[slot as usize - 1], ControlEntry::Filtered(_)));
+        }
+        assert_eq!(templates.fixed.len(), 5);
+        assert_eq!(add(&mut templates, Element::Rect, &[1]), rect);
+        assert!(size_of::<ControlEntry>() <= 16);
         templates.sync((1, false));
-        assert_eq!(add(&mut templates, Element::Rect, &[1]), 1);
-        assert_eq!(templates.entries.len(), 1);
+        assert!(templates.fixed.is_empty());
+        assert_eq!(add(&mut templates, Element::Scroll, &[]), 1);
+        assert_eq!(add(&mut templates, Element::Rect, &[1]), 2);
+        assert_eq!(templates.fixed.len(), 1);
+        assert!(matches!(templates.entries[1], ControlEntry::Static(0)));
     }
 
     #[test]

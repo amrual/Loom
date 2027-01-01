@@ -154,3 +154,27 @@ fn the_host_edit_menu_uses_its_localized_rows_colors_and_anchor() {
     let (_titles, left) = draw_rows(&mut paragraphs, &colors, &menu, pose).unwrap();
     assert!(list.text[0].x > left.list().text[0].x);
 }
+
+#[cfg(all(test, feature = "capture"))]
+#[test]
+fn a_word_wider_than_the_widest_menu_is_cut_inside_it() {
+    use loom_runtime::{controls::edit_menu::{EditCommand, OfferedCommand}, layout::box_model::Size};
+    let _guard = crate::desktop::media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let mut paragraphs = Paragraphs::default();
+    let mut capture = super::super::Capture::open(600., 300., 1.).unwrap();
+    let colors = EditMenuColors { text: 0x112233ff, disabled: 0x11223359, card: 0x33445580, separator: 0x445566ff, accent: 0x778899ff };
+    let mut display = 0;
+    let mut drawn = |word: String| {
+        let command = OfferedCommand { title: word, enabled: true, command: EditCommand::SelectAll };
+        let offer = EditOffer { commands: [command].into_iter().collect(), correction: None };
+        let menu = EditMenu::new(Point { x: 10., y: 10. }, offer, 10_000., Size { width: 600., height: 300. }, false);
+        assert_eq!(menu.frame.width, WIDEST);
+        let (_titles, drawing) = draw_rows(&mut paragraphs, &colors, &(&menu).into(), Pose { scale: 1., opacity: 1., radius: 12., moves: false }).unwrap();
+        display += 1;
+        capture.render(loom_render::list::Revision { session: 1, display, resources: 0 }, drawing.list()).unwrap().unwrap().into_raw()
+    };
+    let cut = drawn("W".repeat(40));
+    assert_eq!(cut, drawn("W".repeat(400)));
+    assert_ne!(cut, drawn("M".repeat(40)));
+}

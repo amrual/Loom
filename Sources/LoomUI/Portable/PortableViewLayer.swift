@@ -21,11 +21,11 @@ public final class LoomViewLayer: SimpleLayer {
             guard let self, self.slotPose != nil || self.runs != nil || self.keyframes != nil || self.press != nil || self.isConcealed || self.isBackfaceHidden || !self.placedTransform.isIdentity else { return nil }
             let transforms = self.cullsBackface || self.runs?.pose.shows(.transform) == true
             let own = self.restingFrame, frame = self.runFrame, t = self.placedTransform
-            let played = self.keyframes?.pose ?? .init(), pressed = self.press?.pose ?? .init()
+            let played = self.keyframes?.pose ?? .init(), pressed = self.press?.pose.transform ?? .identity
             let moved = Self.transformed(frame, anchor: transforms ? self.anchorPoint : .zero, t)
             let cx = own.minX + own.width / 2, cy = own.minY + own.height / 2
-            var x = moved.minX + moved.width / 2 - cx + played.offset.x + pressed.offset.x, y = moved.minY + moved.height / 2 - cy + played.offset.y + pressed.offset.y
-            var sx = (transforms ? hypot(t.a, t.b) : 1) * played.scale.width * pressed.scale.width, sy = (transforms ? hypot(t.c, t.d) : 1) * played.scale.height * pressed.scale.height
+            var x = moved.minX + moved.width / 2 - cx + played.offset.x + pressed.tx, y = moved.minY + moved.height / 2 - cy + played.offset.y + pressed.ty
+            var sx = (transforms ? hypot(t.a, t.b) : 1) * played.scale.width * pressed.a, sy = (transforms ? hypot(t.c, t.d) : 1) * played.scale.height * pressed.d
             if let slot = self.placedSlot { (x, y) = (slot.a * (cx + x) + slot.c * (cy + y) + slot.tx - cx, slot.b * (cx + x) + slot.d * (cy + y) + slot.ty - cy); (sx, sy) = (sx * abs(slot.a), sy * abs(slot.d)) }
             let opacity = self.isConcealed || self.isBackfaceHidden ? 0 : self.playedOpacity, content = self.shownContent
             return LoomHostViewPose(opacity: opacity, offset: CGPoint(x: x, y: y), scale: CGSize(width: sx, height: sy), size: content == nil ? nil : frame.size, content: content)
@@ -74,22 +74,19 @@ public final class LoomViewLayer: SimpleLayer {
         return (inPaintOrder(items[..<content].compactMap { $0 === self ? nil : $0 as? SimpleLayer }, \.zPosition), inPaintOrder(over, \.zPosition))
     }
 
-    private(set) var press: LoomLayerKeyframes?
+    private(set) var press: LoomLayerRuns?
 
     fileprivate func play(_ change: LoomPressScale, backingScale: CGFloat) {
-        press?.cut()
-        let ends = change.transforms(size: bounds.size, anchor: CGPoint(x: 0.5, y: 0.5), backingScale: backingScale)
-        let player = LoomLayerKeyframes(for: LoomPressFeedback.springDuration, holds: change.to != 1, { elapsed in
-            let rest = CGFloat(LoomPressFeedback.remaining(after: elapsed))
-            func shown(_ part: (LoomTransform3D) -> CGFloat) -> CGFloat { part(ends.to) + (part(ends.from) - part(ends.to)) * rest }
-            return LoomLayerKeyframes.Pose(offset: CGPoint(x: shown(\.m41), y: shown(\.m42)), scale: CGSize(width: shown(\.m11), height: shown(\.m22)))
-        }, completion: nil, changed: { [weak self] in self?.redraw() }, ended: { [weak self] in
-            self?.press = nil
-            self?.redraw()
-        })
-        player.layer = self
+        press?.removeAll()
+        let ends = change.transforms(size: bounds.size, anchor: CGPoint(x: 0.5, y: 0.5), backingScale: backingScale), spring = LoomPressFeedback.springCurve
+        let curve = LoomCurve(kind: .spring(mass: 1, stiffness: spring.omega * spring.omega, damping: 2 * spring.damping * spring.omega, springDuration: 0), duration: LoomPressFeedback.springDuration, delay: 0)
+        let player = LoomLayerRuns(self), holds = change.to != 1
         press = player
-        LoomHostMotion.play(player)
+        player.add("transform", from: .transform(ends.from), to: .transform(ends.to), curve, holds ? [.stays, .fillsAfter] : [], forKey: "press") { [weak self, weak player] _ in
+            guard let self, !holds, self.press === player else { return }
+            self.press = nil
+            self.redraw()
+        }
     }
 
     private func syncHost() { shownIn = view.window == nil ? nil : view }
@@ -144,16 +141,16 @@ public enum LoomPaintedPart {
 }
 
 @_spi(LoomDesktop) public extension LoomView {
-    private var pressPose: LoomLayerKeyframes.Pose? { (backing as? LoomViewLayer)?.press?.pose }
+    private var pressPose: LoomTransform? { (backing as? LoomViewLayer)?.press?.pose.transform }
 
-    var pressScale: CGFloat { pressPose?.scale.width ?? 1 }
+    var pressScale: CGFloat { pressPose?.a ?? 1 }
 
     func press(_ change: LoomPressScale) { (layer as? LoomViewLayer)?.play(change, backingScale: window?.backingScaleFactor ?? 1) }
 
     func placeBeforePress(_ point: CGPoint) -> CGPoint {
         guard let press = pressPose else { return point }
         let middle = CGPoint(x: bounds.midX, y: bounds.midY)
-        return CGPoint(x: middle.x + (point.x - middle.x) * press.scale.width + press.offset.x, y: middle.y + (point.y - middle.y) * press.scale.height + press.offset.y)
+        return CGPoint(x: middle.x + (point.x - middle.x) * press.a + press.tx, y: middle.y + (point.y - middle.y) * press.d + press.ty)
     }
 }
 
@@ -186,7 +183,7 @@ public extension LoomHostView {
 
     var contentsFade: LoomContentsFade? { (backing as? LoomViewLayer)?.contentsFade }
 
-    var isAppearing: Bool { alphaValue > 0 && (isFading || (backing as? LoomViewLayer)?.keyframes?.isOver == false || madeLayer?.runs?.id(for: "popoverOpacity") != nil) }
+    var isAppearing: Bool { alphaValue > 0 && (isFading || (backing as? LoomViewLayer)?.keyframes?.isWaiting == false || madeLayer?.runs?.id(for: "popoverOpacity") != nil) }
 
     var shownClips: (viewport: CGRect?, rounded: [LoomRoundedClip]) {
         let clips = placedClips

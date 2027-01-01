@@ -26,7 +26,7 @@ extension LoomView {
             completion?(true)
             return
         }
-        if position == nil { navigateScroll(e, by: decision.moveBy) }
+        if position == nil { moveScroll(e, by: decision.moveBy) }
         let frame = runtime.scrollInstall(ticket, before: old, placed: e.scrollPosition, limit: e.maxScrollOffset, scale: renderer.scale, now: 0)
         guard frame.active else { completion?(frame.landed); return }
         if frame.displacement != 0 { page.installJump(e, frame.displacement, duration, explicitTiming) }

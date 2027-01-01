@@ -1028,6 +1028,93 @@ fn a_double_click_on_either_letter_of_a_ligature_takes_its_word() {
     }
 }
 
+fn double_click(seat: &mut Seat, point: Point) -> String {
+    let hit = laid_spot(seat.page.snapshot().unwrap().layout, point, true).unwrap();
+    seat.send(Typed::Caret { offset: hit.index, clicks: 2 });
+    let units: Vec<u16> = seat.edit().text().encode_utf16().collect();
+    String::from_utf16(&units[seat.selection()]).unwrap()
+}
+
+#[test]
+fn any_part_of_a_letter_takes_its_word_in_both_directions() {
+    let _guard = exclusive();
+    let lines: &[&[&str]] = &[
+        &["one", " ", "two", ",", " ", "three"],
+        &["שלום", " ", "עולם"],
+        &["שלום", " ", "abc", " ", "עולם"],
+        &["one", " ", "שלום", " ", "two"],
+        &["我们", "明天", "去", "北京", "大学", "图书", "馆", "看书"],
+        &["新しい", "写真", "を", "送", "って", "くだ", "さい"],
+        &["ฉัน", "ชอบ", "อ่าน", "หนังสือ"],
+        &["ကျွန်တော်", "စာအုပ်", "ဖတ်", "တယ်"],
+        &["អាន", "សៀវភៅ"],
+    ];
+    for words in lines {
+        let text = words.concat();
+        let mut seat = Seat::from_source("state note = \"\"\nVStack { TextField(\"Note\", text: $note).fillWidth() }", [300., 100.], &text, false);
+        let mut unit = 0;
+        let letters = words.iter().flat_map(|word| clusters(word).into_iter().scan(0, move |from, end| Some((word, &word[std::mem::replace(from, end)..end]))));
+        for (word, letter) in letters {
+            let place = unit..unit + letter.encode_utf16().count();
+            unit = place.end;
+            for part in [0.1, 0.4, 0.6, 0.9] {
+                for level in 0..3 {
+                    let (rows, frame) = (seat.rows(), seat.frame_of_field());
+                    let area = rows.frame(place.clone(), false);
+                    let y = [frame.y + 3., area.y + area.height / 2., frame.y + frame.height - 3.][level];
+                    let point = Point { x: area.x + area.width * part, y };
+                    assert_eq!(double_click(&mut seat, point), *word, "{text} {place:?} {part} {level}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_room_after_a_wrapped_line_takes_its_last_space() {
+    let _guard = exclusive();
+    let source = "state note = \"\"\nVStack { TextField(\"Note\", text: $note).lineLimit(4).frame(width: 170) }";
+    let mut seat = Seat::from_source(source, [300., 100.], "hello wonderful world of things", false);
+    for (unit, word) in [(0, " "), (30, "things")] {
+        let (rows, frame) = (seat.rows(), seat.frame_of_field());
+        let area = rows.frame(unit..unit + 1, false);
+        let point = Point { x: frame.x + frame.width - 11., y: area.y + area.height / 2. };
+        assert_eq!(double_click(&mut seat, point), word, "{unit}");
+    }
+}
+
+#[test]
+fn a_title_too_long_for_its_field_is_shortened_on_a_row_of_its_own() {
+    let _guard = exclusive();
+    let long = "A long title ".repeat(20);
+    let source = format!("state query = \"\"\nVStack(spacing: 0, alignment: .leading) {{ TokenField(\"Find\", text: $query, tokens: [\"A\", \"A longer title\", \"{long}\"]).id(\"find\"); Spacer() }}");
+    let seat = Seat::from_source(&source, [300., 200.], "", false);
+    let frames: Vec<_> = seat.page.snapshot().unwrap().layout.token_state(seat.page.named_instance("find").unwrap()).unwrap().chips.iter().map(|chip| chip.frame).collect();
+    let widths: Vec<_> = frames.iter().map(|frame| frame.width).collect();
+    assert!(widths[0] < widths[1] && widths[1] < widths[2], "{widths:?}");
+    assert_eq!(frames.iter().map(|frame| frame.height).collect::<Vec<_>>(), [22.; 3]);
+    assert_eq!(frames[2].y, 30.);
+    assert!(widths[2] > 200. && frames[2].x + frames[2].width <= 295., "{frames:?}");
+}
+
+#[test]
+fn the_text_of_a_token_field_moves_back_when_a_removed_token_makes_room() {
+    let _guard = exclusive();
+    let source = r#"state query = ""
+state gone = 0
+state people = [["id": 1, "title": "P1"], ["id": 2, "title": "P2"], ["id": 3, "title": "P3"]]
+VStack(spacing: 0, alignment: .leading) { TokenField("Find", text: $query, tokens: filter(people, p => p.id > gone)); Spacer() }"#;
+    let mut seat = Seat::from_source(source, [300., 200.], &"m".repeat(12), false);
+    seat.press(END);
+    let before = seat.x(0) - seat.area()[0];
+    assert!(before < 0., "{before}");
+    seat.page.step(&[PageEvent::Set(SlotId(1), StateInput::Int(1))], &[], seat.surface, &mut seat.measure).unwrap();
+    seat.frame();
+    seat.frame();
+    let after = seat.x(0) - seat.area()[0];
+    assert!(after > before && after >= 0., "{before} {after}");
+}
+
 #[test]
 fn end_stays_on_a_line_that_ends_with_a_line_separator() {
     let _guard = exclusive();

@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 
 use loom_animation_clock::{
-    Change, Frames, Keyframe, Kind, LayerId, LayerState, Output, Preset, Property,
+    Change, Kind, LayerId, LayerState, Output, Preset, Property,
     Timeline, Timing,
 };
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 mod layers;
 
@@ -86,7 +86,6 @@ const STOP: u64 = 4;
 const TURN: u64 = 5;
 const FRAMES: u64 = 6;
 const HAS_TIMING: u64 = 1;
-const HAS_FRAMES: u64 = 2;
 const PRESETS: [Preset; 5] = [
     Preset::Linear,
     Preset::EaseIn,
@@ -188,24 +187,13 @@ impl Words<'_> {
         Some((Timing::new(kind, self.number()?, self.number()?), head >> 8 & 1 == 1))
     }
 
-    fn frames(&mut self) -> Option<Arc<Frames>> {
-        let mut keyframes = Vec::new();
-        for _ in 0..self.count(2)? {
-            keyframes.push(Keyframe {
-                time: self.number()?,
-                value: self.number()?,
-            });
-        }
-        Some(Arc::new(Frames { keyframes, segments: None }))
-    }
-
     fn change(&mut self) -> Option<Change> {
         let layer = self.layer()?;
         let property = *PROPERTIES.get(usize::try_from(self.next()?).ok()?)?;
         let destination = self.number()?;
         let token = self.next()?;
         let flags = self.next()?;
-        if flags & !(HAS_TIMING | HAS_FRAMES) != 0 {
+        if flags & !HAS_TIMING != 0 {
             return None;
         }
         let timing = if flags & HAS_TIMING == 0 {
@@ -213,17 +201,12 @@ impl Words<'_> {
         } else {
             Some(self.timing()?)
         };
-        let frames = if flags & HAS_FRAMES == 0 {
-            None
-        } else {
-            Some(self.frames()?)
-        };
         Some(Change {
             layer,
             property,
             destination,
             timing,
-            frames,
+            frames: None,
             token: (token != 0).then_some(token),
         })
     }
@@ -626,13 +609,12 @@ mod tests {
         let second = word(&bytes, 1);
         let mut input = vec![COMMIT, 0, 2, first, 0, 10f64.to_bits(), 7, HAS_TIMING];
         input.extend(linear());
-        input.extend([second, 1, 7f64.to_bits(), 8, HAS_TIMING | HAS_FRAMES]);
+        input.extend([second, 1, 7f64.to_bits(), 8, HAS_TIMING]);
         input.extend(linear());
-        input.extend([1, 0.5f64.to_bits(), 6f64.to_bits()]);
         send(&input, &mut bytes);
         send(&[COMMIT, 0.5f64.to_bits(), 0], &mut bytes);
         let shown = |output: &[u8]| [3, 4, 5, 6, 7, 8].map(|i| f64::from_bits(word(output, i)));
-        assert_eq!(shown(&bytes), [5., 8., 1., 9., 6., 0.5]);
+        assert_eq!(shown(&bytes), [5., 8., 1., 9., 5., 0.5]);
         send(&[REMOVE, first], &mut bytes);
         assert_eq!([2, 9, 10].map(|i| word(&bytes, i)), [1, 7, 0]);
         send(&open, &mut bytes);

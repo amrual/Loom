@@ -12,7 +12,6 @@ public final class LoomModalTransition {
     static let trackCapacity = 181
 
     struct Skin {
-        let contents: CGImage?
         let controlImage: CGImage?
         let backgroundColor: CGColor?
         let borderWidth: CGFloat
@@ -59,8 +58,6 @@ public final class LoomModalTransition {
         bubble.backgroundColor = skin.backgroundColor
         bubble.borderWidth = skin.borderWidth
         bubble.borderColor = skin.borderColor
-        bubble.contents = skin.contents
-        bubble.contentsGravity = .resizeAspectFill
         bubble.contentsScale = views.scale
         for layer in [bubble, controlLayer] {
             layer.masksToBounds = true
@@ -83,7 +80,6 @@ public final class LoomModalTransition {
         views.holdContent()
         play(track, frames)
         reveal()
-        views.hideModal()
     }
 
     public func retarget(to modal: CGRect, contentSize: CGSize) {
@@ -197,7 +193,6 @@ public final class LoomModalTransition {
         guard ending.restore else { return }
         isOpening = false
         landingLayer?.removeAnimation(forKey: "modalMorph.liveControl")
-        if ending.show { views.showModal() }
         if let content = views.contentLayer {
             for key in ["modalMorph.position", "modalMorph.transform", "modalMorph.opacity"] { content.removeAnimation(forKey: key) }
             content.transform = CATransform3DIdentity

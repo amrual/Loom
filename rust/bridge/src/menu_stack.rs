@@ -718,10 +718,11 @@ mod tests {
     }
 
     #[test]
-    fn a_held_return_still_picks_the_selected_row_but_not_a_key_equivalent() {
+    fn a_held_return_picks_nothing_until_it_is_pressed_again() {
         let stack = two();
         press(stack, "down", "", false);
-        assert_eq!(press(stack, "return", "", true).action, 8);
+        assert_eq!(press(stack, "return", "", true).action, 6);
+        assert_eq!(press(stack, "return", "", false).action, 8);
         assert!(crate::free(stack));
         let stack = open(&[row("Send", "↩", ENABLED, 1)], "SendSend↩");
         assert_eq!(press(stack, "return", "", true).action, 6);

@@ -110,7 +110,7 @@ pub(super) struct Hands {
     session: Cell<u32>,
     types: Cell<bool>,
     pub(super) stand: Cell<Option<Stand>>,
-    cursor: Cell<u32>,
+    cursor: Cell<Option<u32>>,
     shown: RefCell<String>,
     drawn: RefCell<(String, [u32; 4])>,
 }
@@ -120,7 +120,7 @@ impl Hands {
         Self { types: Cell::new(types), ..Self::default() }
     }
 
-    pub(super) fn cursor(&self) -> u32 {
+    pub(super) fn cursor(&self) -> Option<u32> {
         self.cursor.get()
     }
 
@@ -372,7 +372,7 @@ impl Page {
                 return self.show_field(true);
             }
             let cursor = look.get(1..).and_then(|look| Reader(look).count()).filter(|&cursor| cursor != NONE);
-            hands.cursor.set(cursor.unwrap_or(0));
+            hands.cursor.set(cursor);
         }
         self.show_field(true);
     }
@@ -426,6 +426,9 @@ impl Page {
         };
         if self.0.inner.borrow().is_empty() {
             return give(self, at);
+        }
+        if matches!(roll, Roll::Notch | Roll::Finger) {
+            self.with(|page| page.dismiss_tooltips());
         }
         let now = self.0.view.get().now;
         let [x, y] = at;
@@ -533,6 +536,10 @@ impl Page {
             (4, _) => Pointer::Cancel,
             _ => return self.own_pointer(kind, at, button, clicks, modifiers),
         };
+        self.held_pointer(pointer, at, clicks, modifiers);
+    }
+
+    fn held_pointer(&self, pointer: Pointer, at: [f64; 2], clicks: u32, modifiers: u32) -> bool {
         let [x, y] = at;
         let steps = self.0.holder.borrow_mut().pointer(pointer, Point { x, y }, |slot, at| self.held_at(slot, at));
         let keys_to = self.0.holder.borrow().keys_to();
@@ -546,13 +553,31 @@ impl Page {
                 self.hand_keys();
             }
         }
-        self.give_steps(steps, clicks, modifiers);
+        let is_used = self.give_steps(steps, clicks, modifiers);
+        if matches!(pointer, Pointer::Press | Pointer::RightPress) {
+            self.with(|page| page.dismiss_tooltips());
+        }
         if keys_to.is_some() && !self.0.is_inner && let Some(typist) = self.hand_keys().0 {
             typist.publish();
         }
+        if pointer != Pointer::RightPress || is_used || self.0.holder.borrow().under().is_none() {
+            return is_used;
+        }
+        self.0.holder.borrow_mut().pass_right();
+        self.press_menu(at, modifiers)
     }
 
-    pub(super) fn give_steps(&self, steps: Vec<Step>, clicks: u32, modifiers: u32) {
+    fn right_press(&self, at: [f64; 2], clicks: u32, modifiers: u32) -> bool {
+        self.0.hands.keyed.set(None);
+        if self.has_popup() || self.shows_menu() {
+            self.pointer(1, at, 1, clicks, modifiers);
+            return true;
+        }
+        if self.is_alone() { self.press_menu(at, modifiers) } else { self.held_pointer(Pointer::RightPress, at, clicks, modifiers) }
+    }
+
+    pub(super) fn give_steps(&self, steps: Vec<Step>, clicks: u32, modifiers: u32) -> bool {
+        let mut is_used = false;
         for step in steps {
             let Some(page) = self.held(step.page) else { continue };
             page.move_clock(self.0.view.get().now);
@@ -562,7 +587,12 @@ impl Page {
                 Pointer::Move { held } => (0, held.into()),
                 Pointer::Press => (1, 0),
                 Pointer::Release => (2, 0),
-                Pointer::RightPress => (1, 1),
+                Pointer::RightPress => {
+                    if let Some(at) = at {
+                        is_used |= if is_own { page.press_menu(at, modifiers) } else { page.right_press(at, clicks, modifiers) };
+                    }
+                    continue;
+                }
                 Pointer::RightDrag => (0, 2),
                 Pointer::RightRelease => (2, 1),
                 Pointer::Cancel => (4, 0),
@@ -581,6 +611,14 @@ impl Page {
             } else {
                 page.pointer(kind, at, button, clicks, modifiers);
             }
+        }
+        self.quiet_tooltip();
+        is_used
+    }
+
+    pub(super) fn quiet_tooltip(&self) {
+        if self.pointed().skip(1).any(|page| page.with(|page| page.is_tooltip_aimed()) == Some(true)) {
+            self.with(|page| page.leave_tooltip());
         }
     }
 
@@ -635,7 +673,7 @@ impl Page {
                     None => self.focus(Input::Null, at, clicks, is_shifted),
                 }
             }
-            (1, 1) => self.press_menu(at, modifiers),
+            (1, 1) => _ = self.press_menu(at, modifiers),
             (2, 0) if hands.is_pressed.replace(false) => {
                 self.touch(at, modifiers, &[Input::Int(control::RELEASE), x, y, Input::Null, Input::Bool(false), Input::Int(clicks.into())]);
                 self.publish();

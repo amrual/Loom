@@ -252,7 +252,7 @@ extension LoomPageLayers {
         emitter.removeAnimation(forKey: Self.burstKey)
         emitter.birthRate = emitter.playing && seconds == nil ? 1 : 0
         guard emitter.playing, let seconds else { return }
-        if effectBudget != nil, !emitterGate.take((hostView as? LoomView)?.userActions ?? 0) { return }
+        if effectBudget != nil, !emitterGate.take((hostView as? any LoomPageView)?.runtime.userActions ?? 0) { return }
         let a = CABasicAnimation("birthRate", from: 1, to: 1, seconds: seconds)
         emitter.add(a, forKey: Self.burstKey)
     }

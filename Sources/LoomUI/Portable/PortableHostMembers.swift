@@ -106,7 +106,7 @@ public extension LoomHostView {
     }
 }
 
-extension LoomView: LoomFrameHost {
+extension LoomView: LoomFrameHost, LoomFramePlayback {
     public var frameScreenRate: Int? { window?.frameScreen?.frameRate }
     public func showsFrames(ignoringOcclusion: Bool) -> Bool { windowIsVisible(ignoringOcclusion: ignoringOcclusion) && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty }
     public func makeDisplayLink(_ step: @escaping (LoomFrameTick) -> Void) -> LoomDisplayLink? { window?.frameScreen?.makeDisplayLink(step) }

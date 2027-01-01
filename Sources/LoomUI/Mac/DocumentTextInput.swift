@@ -409,10 +409,11 @@ extension LoomView: LoomGestureHost {
     }
 }
 
-public extension LoomView {
+public extension LoomPageView {
     func routeCapturedPointer(_ event: NSEvent) -> Bool { routeCapturedPointer(event as LoomInputEvent) }
     func capturesGesture(_ event: NSEvent) -> Bool { capturesGesture(event as LoomInputEvent) }
     func deliverCapturedGesture(_ event: NSEvent) { deliverCapturedGesture(event as LoomInputEvent) }
+    func routeGameKey(_ event: NSEvent, down: Bool) { routeGameKey(event as LoomInputEvent, down: down) }
 }
 
 @MainActor

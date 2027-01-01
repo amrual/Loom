@@ -3,7 +3,7 @@ import LoomCore
 
 extension LoomView {
     @_spi(LoomTools) public func tap(_ element: Element, at local: CGPoint? = nil) {
-        activate(element, at: local)
+        runtime.withoutDirectInput { activate(element, at: local) }
     }
 
     @_spi(LoomTools) public func findTappable(_ query: String) -> Element? {
@@ -54,11 +54,13 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func automationType(_ input: String, into element: Element) -> Bool {
-        if !element.style.secretField.isEmpty { return automationTypeSecret(input, into: element) }
-        guard AutomationActionPolicy.canType(visible: automationVisible(element), disabled: element.style.disabled,
-                                             isTextField: element.kind == .textField || element.kind == .searchField,
-                                             hasBindingOrChange: element.style.binding != nil || element.style.onChange != nil) else { return false }
-        return runtime.write(.string(element.style.text + input), to: element)
+        runtime.withoutDirectInput {
+            if !element.style.secretField.isEmpty { return automationTypeSecret(input, into: element) }
+            guard AutomationActionPolicy.canType(visible: automationVisible(element), disabled: element.style.disabled,
+                                                 isTextField: element.kind == .textField || element.kind == .searchField,
+                                                 hasBindingOrChange: element.style.binding != nil || element.style.onChange != nil) else { return false }
+            return runtime.write(.string(element.style.text + input), to: element)
+        }
     }
 
     func activate(_ e: Element, directInput: Bool = false, action: Int32? = nil, at local: CGPoint? = nil) {
@@ -67,4 +69,57 @@ extension LoomView {
         guard runtime.writeToggle(e, to: e.style.value == 0, allowsChange: action == nil, directInput: directInput) else { return }
         if let a = action ?? e.style.onTap { runtime.perform(action: a, on: e, arguments: action == nil ? tapPointArguments(e, local) : [], directInput: directInput) }
     }
+}
+
+@_spi(LoomTools) public extension LoomPageView {
+    func findTappable(_ query: String) -> Element? {
+        if let view = self as? LoomView { return view.findTappable(query) }
+        #if os(macOS) && !LOOM_PORTABLE
+        return automationElements.flatMap { AutomationInspectionPolicy.findTappable(in: $0, query: query) { $0.isInteractive(nativeKinds: []) } }
+        #else
+        return nil
+        #endif
+    }
+
+    func tap(_ element: Element, at local: CGPoint? = nil) {
+        if let view = self as? LoomView { return view.tap(element, at: local) }
+        #if os(macOS) && !LOOM_PORTABLE
+        _ = automationTap(element, at: local)
+        #endif
+    }
+
+    func layoutFindings(safeArea: CGRect? = nil) -> [[String: Any]] {
+        if let view = self as? LoomView { return view.layoutFindings(safeArea: safeArea) }
+        #if os(macOS) && !LOOM_PORTABLE
+        return LoomElementIndex(inspectionRows()).validate(safeArea: safeArea ?? bounds, dark: theme.isDark)
+        #else
+        return []
+        #endif
+    }
+
+    func automationVisible(_ element: Element) -> Bool {
+        if let view = self as? LoomView { return view.automationVisible(element) }
+        #if os(macOS) && !LOOM_PORTABLE
+        return automationReach(element).isVisible
+        #else
+        return false
+        #endif
+    }
+
+    func agentProbe(element: String?, question: String?, tokens: Int) -> [Value] {
+        inspectionValues(agentTree(limit: 400, details: true, element: element, question: question, tokens: tokens))
+    }
+
+    #if LOOM_PORTABLE
+    func inspectionRows() -> [[String: Any]] { (self as? LoomView)?.inspectionRows() ?? [] }
+    func agentTree(limit: Int, details: Bool = false, element: String? = nil, question: String? = nil, tokens: Int = 8000) -> [[String: Any]] {
+        (self as? LoomView)?.agentTree(limit: limit, details: details, element: element, question: question, tokens: tokens) ?? []
+    }
+    func automationTap(_ element: Element, at local: CGPoint? = nil) -> Bool {
+        (self as? LoomView)?.automationTap(element, at: local) == true
+    }
+    func automationType(_ input: String, into element: Element) -> Bool {
+        (self as? LoomView)?.automationType(input, into: element) == true
+    }
+    #endif
 }

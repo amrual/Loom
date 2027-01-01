@@ -386,7 +386,9 @@ public extension LoomPageView {
     }
     var pageEnvironment: LoomEnvironment? { rowSession?.environment }
     func publish(_ name: String, _ value: Value) { rowSession?.publish(name, value) }
-    var isHandlingDirectInput: Bool { rowSession?.isHandlingDirectInput == true }
+    var userActions: UInt64 { (rowSession ?? runtime).userActions }
+    var userActionUptime: Double { (rowSession ?? runtime).userActionUptime }
+    var isHandlingDirectInput: Bool { (rowSession ?? runtime).isHandlingDirectInput }
     func stopSources() { rowSession?.stopSources() }
     func cancelScheduledActions() { rowSession?.cancelScheduledActions() }
     func cancelPendingAwaits() { rowSession?.cancelPendingAwaits() }
@@ -426,5 +428,14 @@ public extension LoomPageView {
             rows.append(LoomRenderedRow(node: node, index: index, key: key, rect: view?.viewRect(fromProjection: rect) ?? rect))
         }
         return rows
+    }
+}
+
+extension LoomPageView {
+    func suppressDirectInputIfNeeded(_ event: LoomInputEvent) -> LoomRustSession? {
+        let session = runtime
+        guard session.trust != .app, LoomDeveloperInput.matches(event) else { return nil }
+        session.beginSuppressingDirectInput()
+        return session
     }
 }

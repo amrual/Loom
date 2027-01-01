@@ -81,24 +81,6 @@ package final class Clock {
         commit(words)
     }
 
-    package func start(_ channels: [(UInt8, [Double])], times: [Double], at time: Double, _ timing: LoomAnimationTiming) -> [(UInt64, UInt8)] {
-        var tracks: [(UInt64, UInt8)] = [], words: [UInt64] = [2, time.bitPattern, 0]
-        for (kind, values) in channels where values.count == times.count && values.contains(where: { $0 != values[0] }) {
-            let axis: UInt64 = kind == 2 ? 2 : kind == 1 ? 1 : 0
-            let place = open(x: axis == 0 ? values[0] : 0, y: axis == 1 ? values[0] : 0, opacity: axis == 2 ? values[0] : 1)
-            tracks.append((place, kind))
-            words += [place, axis, values.last!.bitPattern, 0, times.count > 2 ? 3 : 1]
-            words.append(timing)
-            if times.count > 2 {
-                words.append(UInt64(times.count - 2))
-                for i in 1 ..< times.count - 1 { words += [times[i].bitPattern, values[i].bitPattern] }
-            }
-        }
-        words[2] = UInt64(tracks.count)
-        commit(words)
-        return tracks
-    }
-
     package func run() -> UInt64 {
         newest += 1
         return newest

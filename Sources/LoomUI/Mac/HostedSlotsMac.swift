@@ -284,7 +284,7 @@ extension LoomHostedMediaHost {
                 guard let anchor = l.hostedPlaybackAncestor, Self.attachedScrollContent(l, to: root) != nil else { return false }
                 return LoomHostedPlayback.shows(anchor, in: viewport) { view.rect(of: $0) }
             } ?? false
-            if LoomHostedLayersPlan.shouldNotifyPlayable(current: l.hostedPlaying, next: playable, retriggersWhenPlaying: true) {
+            if playable || l.hostedPlaying {
                 l.hostedPlaying = playable
                 h.setPlayable(playable)
             }

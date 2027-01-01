@@ -18,12 +18,24 @@ extension LoomPlugins {
 }
 
 package protocol LoomSceneHost: AnyObject {
+    var trust: LoomTrust { get }
     var runtime: LoomRustSession { get }
+    var models: LoomModelAssetSource? { get }
     func sceneCall(_ name: String, _ args: [Value], _ action: Bool) -> Value?
 }
 
 extension LoomSceneHost {
     package var pageSceneTime: Double { runtime.handle.map { LoomRustSceneClock($0.id, false, .nan).time } ?? 0 }
+
+    package var sceneModel: LoomPlugins.SceneModel? {
+        guard runtime.document.uses(.scene3d), models != nil || LoomPlugins.sceneModel != nil else { return nil }
+        return { [weak self] name, complete in
+            guard let self else { return complete(nil) }
+            if let models { return complete(models.modelPayloadData(named: name)) }
+            guard trust == .app, let load = LoomPlugins.sceneModel else { return complete(nil) }
+            load(name, complete)
+        }
+    }
 }
 
 extension LoomRustHandle {
@@ -35,6 +47,7 @@ extension LoomRustHandle {
 
 extension LoomMacPageView: LoomSceneHost {
     package func sceneCall(_ name: String, _ args: [Value], _ action: Bool) -> Value? {
+        if action, effectBudget != nil, session.document.uses(.physics, .game), !updatePhysicsBudget() { return nil }
         let answer = session.handle?.sceneCall(name, args, action)
         if action, answer != nil { resourcesChanged() }
         return answer
@@ -42,16 +55,6 @@ extension LoomMacPageView: LoomSceneHost {
 }
 
 extension LoomView: LoomSceneHost {
-    package var sceneModel: LoomPlugins.SceneModel? {
-        guard runtime.document.uses(.scene3d), let load = LoomPlugins.sceneModel else { return nil }
-        return { [weak self] name, complete in
-            guard let self else { return complete(nil) }
-            if let models { return complete(models.modelPayloadData(named: name)) }
-            guard trust == .app else { return complete(nil) }
-            load(name, complete)
-        }
-    }
-
     package func sceneCall(_ name: String, _ args: [Value], _ action: Bool) -> Value? {
         guard presentsPageScenes else { return nil }
         let result = rustPage?.sceneCall(name, args, action)

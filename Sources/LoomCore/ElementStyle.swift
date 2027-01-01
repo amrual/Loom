@@ -103,7 +103,6 @@ public struct ElementStyle {
     public var onScroll: Int32? { element.storedStyle.onScroll }
     public var onLook: Int32? { element.storedStyle.onLook }
     public var onFocus: Int32? { element.storedStyle.onFocus }
-    public var dropKinds: UInt8 { element.storedStyle.dropKinds }
     public var minHeight: CGFloat? { element.storedStyle.minHeight }
     public var steps: Value { element.storedStyle.steps }
     public var markers: Value { element.storedStyle.markers }

@@ -613,6 +613,8 @@ impl Scene {
                 }
                 _ => {}
             }
+            if i > 0 && self.items()[span.items.clone()].iter().chain(&self.items()[span.tail.clone()])
+                .any(|item| matches!(item.shape, Shape::Backdrop(_) | Shape::Glass(_))) { return false; }
             if let Some((_, track)) = plan.tracks.iter().enumerate().find(|(i,t)|
                 t.spec.property == 6 && t.spec.stroke_width > 0. && span.tracks & (1 << i) != 0) {
                 if span.items.len() != 1 || !matches!(item.shape, Shape::Image(_)) { return false; }

@@ -123,29 +123,26 @@ extension LoomModalTransition {
     public struct Settings {
         let reduceMotion: () -> Bool
         let durationScale: () -> Double
-        let snapshot: (LoomHost) -> CGImage?
         let configureMask: (CAShapeLayer) -> Void
         let prepareViews: ([LoomHost], () -> Void) -> () -> Void
         let makeDelegate: (@escaping (Bool) -> Void) -> CAAnimationDelegate
 
         public init(reduceMotion: @escaping () -> Bool, durationScale: @escaping () -> Double,
-                    snapshot: @escaping (LoomHost) -> CGImage?, configureMask: @escaping (CAShapeLayer) -> Void,
+                    configureMask: @escaping (CAShapeLayer) -> Void,
                     prepareViews: @escaping ([LoomHost], () -> Void) -> () -> Void,
                     makeDelegate: @escaping (@escaping (Bool) -> Void) -> CAAnimationDelegate) {
             self.reduceMotion = reduceMotion
             self.durationScale = durationScale
-            self.snapshot = snapshot
             self.configureMask = configureMask
             self.prepareViews = prepareViews
             self.makeDelegate = makeDelegate
         }
     }
 
-    public static func run(host: LoomHost, realView: LoomHost?, liveContent: LoomHost?, restoreLiveContent: ((LoomHost) -> Void)?, controlImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat, borderColor: CGColor?, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask, control: CGRect, modal: CGRect, opening: Bool, liveControl: (layer: CALayer, host: LoomHost)? = nil, startingFrame: CGRect? = nil, settings: Settings, completion: @escaping () -> Void) -> LoomModalTransition? {
+    public static func run(host: LoomHost, liveContent: LoomHost?, restoreLiveContent: ((LoomHost) -> Void)?, controlImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat, borderColor: CGColor?, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask, control: CGRect, modal: CGRect, opening: Bool, liveControl: (layer: CALayer, host: LoomHost)? = nil, startingFrame: CGRect? = nil, settings: Settings, completion: @escaping () -> Void) -> LoomModalTransition? {
         let content = liveContent.flatMap { $0.frame.size.width >= 1 && $0.frame.size.height >= 1 ? $0 : nil }
-        let image = content == nil ? realView.flatMap(settings.snapshot) : nil
-        let size = content?.frame.size ?? (image == nil ? .zero : modal.size), anchor = content?.hostLayer?.anchorPoint ?? .zero
-        let skin = Skin(contents: image, controlImage: controlImage, backgroundColor: backgroundColor, borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius, controlCornerRadius: controlCornerRadius, controlCorners: controlCorners)
+        let size = content?.frame.size ?? .zero, anchor = content?.hostLayer?.anchorPoint ?? .zero
+        let skin = Skin(controlImage: controlImage, backgroundColor: backgroundColor, borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius, controlCornerRadius: controlCornerRadius, controlCorners: controlCorners)
         let landing = liveControl.map { live in
             let ends = [0, 1].map { live.host.point(CGPoint(x: $0, y: $0), from: host) }.map { LoomModalPoint(x: $0.x, y: $0.y) }
             return LoomModalLanding(frame: .init(live.host.rect(control, from: host)), viewport: .init(live.host.visibleBounds), origin: ends[0], unit: ends[1], live: true)
@@ -155,7 +152,7 @@ extension LoomModalTransition {
         let start = loom_modal_player(skin.style, .init(control), .init(modal), opening, .init(startingFrame ?? .zero), startingFrame != nil,
             .init(width: size.width, height: size.height), .init(x: anchor.x, y: anchor.y), landing ?? .init(), settings.reduceMotion(), true, settings.durationScale(), &frames, capacity)
         guard let player = try? LoomBridgeObject(start.answer),
-              let views = ModalMorphViews(host: host, modal: modal, realView: realView, content: content, restore: restoreLiveContent) else {
+              let views = ModalMorphViews(host: host, modal: modal, content: content, restore: restoreLiveContent) else {
             completion()
             return nil
         }
@@ -190,18 +187,16 @@ final class ModalMorphViews {
     private let host: LoomHost
     private let bubbleView: LoomHost
     private let shadowView: LoomHost
-    private weak var realView: LoomHost?
     private var content: LoomHost?
     private var restore: ((LoomHost) -> Void)?
     private var home: Home?
 
-    init?(host: LoomHost, modal: CGRect, realView: LoomHost?, content: LoomHost?, restore: ((LoomHost) -> Void)?) {
+    init?(host: LoomHost, modal: CGRect, content: LoomHost?, restore: ((LoomHost) -> Void)?) {
         guard let bubble = LoomLayerHost.make(frame: modal), let shadow = LoomLayerHost.make(frame: modal) else { return nil }
         (bubbleView, self.bubble) = bubble
         (shadowView, self.shadow) = shadow
         self.shadow.shadowColor = CGColor(gray: 0, alpha: 1)
         self.host = host
-        self.realView = realView
         self.content = content
         self.restore = restore
         scale = host.owningWindow?.backingScaleFactor ?? 2
@@ -247,10 +242,6 @@ final class ModalMorphViews {
         self.home = nil
         restore = nil
     }
-
-    func hideModal() { realView?.isHidden = true }
-
-    func showModal() { realView?.isHidden = false }
 
     func remove() {
         bubbleView.removeFromSuperview()

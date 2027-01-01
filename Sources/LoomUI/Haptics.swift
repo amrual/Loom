@@ -42,13 +42,16 @@ protocol LoomHapticHost: AnyObject {
     var trust: LoomTrust { get }
     var runtime: LoomRustSession { get }
     var loomIsVisible: Bool { get }
-    var hapticBudget: LoomHapticBudget { get }
+    var storedHapticBudget: LoomHapticBudget? { get set }
+    var hapticBudget: LoomHapticBudget { get set }
     var hapticState: LoomHapticState? { get set }
 }
 
 extension LoomMacPageView: LoomHapticHost {}
 
-extension LoomView: LoomHapticHost {
+extension LoomView: LoomHapticHost {}
+
+extension LoomHapticHost {
     public var hapticBudget: LoomHapticBudget {
         get { storedHapticBudget ?? LoomHapticBudget.of(trust) }
         set {
@@ -58,10 +61,6 @@ extension LoomView: LoomHapticHost {
     }
 
     public var hapticGate: LoomHapticGate? { hapticState?.gate }
-}
-
-extension LoomHapticHost {
-    var hapticBudget: LoomHapticBudget { .of(trust) }
 
     private var hapticStateForBudget: LoomHapticState {
         let budget = hapticBudget

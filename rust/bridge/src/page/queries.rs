@@ -613,7 +613,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         let texts = super::shown_texts(shown)?;
         return super::recited_tree_live(live, sensitive, surface, coord(px)?, coord(py)?, focus, &words, texts);
     }
-    if matches!(request.first(), Some(Input::Text("hitIDs" | "hitRows" | "hitTargets" | "hitUncovered" | "stopsBefore" | "reachesBody" | "hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap" | "control" | "takesClick" | "tap" | "menu" | "menuText" | "inlineAction" | "concealed" | "fieldAt" | "fieldTakesPress" | "textDrop" | "tokenAt" | "wheelTargets" | "hostTargets" | "horizontalSwipe" | "cursor" | "pointer" | "text"))) {
+    if matches!(request.first(), Some(Input::Text("hitIDs" | "hitRows" | "hitTargets" | "hitUncovered" | "stopsBefore" | "reachesBody" | "hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap" | "control" | "takesClick" | "tap" | "menu" | "menuText" | "inlineAction" | "concealed" | "fieldAt" | "fieldTakesPress" | "textDrop" | "tokenAt" | "wheelTargets" | "hostTargets" | "horizontalSwipe" | "cursor" | "pointer" | "text" | "lookTarget" | "lookState"))) {
         live.page.follow_session(live.surface, &mut live.metrics).ok()?;
     }
     let page = &mut live.page;
@@ -1592,6 +1592,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
         }
         [Input::Text("takesDrops")] => w.byte(page.takes_drops().ok()?.into())?,
+        [Input::Text("takesDrops"), x, y, kinds] => {
+            let kinds = loom_runtime::controls::drops::DropKinds::from_bits(integer(kinds)?)?;
+            w.byte(page.takes_drop_at(Point { x: number(x)?, y: number(y)? }, kinds).ok()?.into())?;
+        }
         [Input::Text("hostsEmitters")] => page.set_hosts_emitters(None),
         [Input::Text("hostsEmitters"), seconds, lifetime, particles] => {
             page.set_hosts_emitters(Some(EmitterBudget { seconds: number(seconds)?, lifetime: number(lifetime)?, particles: number(particles)? }));
@@ -2409,6 +2413,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let index = page.swipe_target(Point { x: number(x)?, y: number(y)? }, false, slide(slid, distance)?).ok()??;
             w.u64(super::element_name(page, index)?)?;
         }
+        [Input::Text("lookTarget"), x, y] => {
+            let hit = page.look_target_at(Point { x: number(x)?, y: number(y)? }).ok()??;
+            w.u64(hit.target.0)?;
+        }
+        [Input::Text("lookState"), Input::Int(target)] => {
+            w.byte(page.look_target_status(loom_runtime::identity::InstanceId(target as u64)).ok()?)?;
+        }
         [Input::Text("pinchHandler"), x, y, Input::Bool(rotate), slid, distance] => {
             let kind = if rotate { loom_runtime::controls::batch::Pinch::Rotate } else { loom_runtime::controls::batch::Pinch::Magnify };
             let index = page.pinch_handler(kind, Point { x: number(x)?, y: number(y)? }, slide(slid, distance)?).ok()??;
@@ -3071,7 +3082,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             };
             let turn = page.route_strip_wheel(Point { x: number(x)?, y: number(y)? }, slide(scroll, distance)?, event, precise, replayed).ok()?;
             w.byte(u8::from(turn.hold) | (u8::from(turn.clear) << 1) | (u8::from(turn.release) << 2) | (u8::from(turn.reset) << 3))?;
-            if let Some(target) = turn.target { w.u32(target)?; }
+            if let Some((target, distance)) = turn.target {
+                w.u32(target)?;
+                w.floats(&[distance])?;
+            }
         }
         [Input::Text("stripStretch"), Input::Bool(continuing), offset, scale, now, delta, timestamp, Input::Int(phase)] => {
             let event = loom_runtime::controls::stretch::Tick {
@@ -4388,6 +4402,26 @@ mod tests {
             stage.draw(2.1, &[]);
             stage.art();
             assert!(pose(&stage).is_none());
+        }
+    }
+
+    #[test]
+    fn every_control_that_slides_takes_a_finger_at_once_and_the_rest_leave_it_to_the_list() {
+        use loom_runtime::controls::{Point, gesture::Reach};
+        let chart = r##"ChartPreview(type: .line, series: [["id": "a", "name": "A", "color": "#ff0000", "values": [1, 2, 3, 4]]], x: [1, 2, 3, 4], range: $v)"##;
+        for (state, view, expected) in [
+            ("0", r#"StepSlider(value: v, steps: ["S", "M", "L"]).onChange { v = newValue }"#, Reach::Immediate),
+            (r##""#2481cc""##, "ColorPicker(color: v).onChange { v = newValue }", Reach::Immediate),
+            ("[0, 1]", chart, Reach::Immediate),
+            ("0.5", "Slider(value: $v).disabled()", Reach::Scroll),
+            ("0", "Toggle(true).onChange { }", Reach::Scroll),
+            ("0", "Rect().onTap { }", Reach::Scroll),
+            ("0", "Rect().onDrag { }.disabled()", Reach::Scroll),
+            ("0", "Rect().onDrag { }.onMenu { }", Reach::AfterHold),
+        ] {
+            let id = test_page(&format!("state v = {state}\nVStack(spacing: 0) {{\n{view}.frame(width: 80, height: 40)\n}}"));
+            assert_eq!(crate::window_finger(id, Point { x: 202., y: 670. }, true), Some(expected), "{view}");
+            assert!(crate::free(id));
         }
     }
 
@@ -7133,8 +7167,28 @@ fn drop_registration_tracks_mounted_handlers() {
     for show in [false, true, false] {
         assert_eq!(super::step(id, Some(&motion_tests::packet(Some(show), None)), Output::Advance).state, crate::DONE);
         assert_eq!(query(id, &[Input::Text("takesDrops")]).unwrap(), [u8::from(show)]);
+        assert_eq!(query(id, &[Input::Text("takesDrops"), Input::Double(210.), Input::Double(680.), Input::Int(1)]).unwrap(), [u8::from(show)]);
+        assert_eq!(query(id, &[Input::Text("takesDrops"), Input::Double(50.), Input::Double(50.), Input::Int(1)]).unwrap(), [0]);
+        assert_eq!(query(id, &[Input::Text("takesDrops"), Input::Double(159.), Input::Double(680.), Input::Int(1)]).unwrap(), [0]);
     }
     assert!(crate::free(id));
+
+    let kinds = motion_tests::test_page(r#"
+        ZStack(alignment: .topLeading) { VStack(spacing: 0) {
+            ZStack {}.frame(width: 100, height: 40).onDropHover { }
+            Rect().frame(width: 100, height: 40).dropKinds("text").onDrop { }
+            Rect().frame(width: 100, height: 40).disabled(true).onDropHover { }
+            Rect().frame(width: 100, height: 40).hitThrough().onDropHover { }
+        } }.fillWidth().fillHeight()
+    "#);
+    assert_eq!(query(kinds, &[Input::Text("takesDrops"), Input::Double(50.), Input::Double(20.), Input::Int(1)]).unwrap(), [1]);
+    assert_eq!(query(kinds, &[Input::Text("takesDrops"), Input::Double(150.), Input::Double(20.), Input::Int(1)]).unwrap(), [0]);
+    assert_eq!(query(kinds, &[Input::Text("takesDrops"), Input::Double(50.), Input::Double(60.), Input::Int(1)]).unwrap(), [0]);
+    assert_eq!(query(kinds, &[Input::Text("takesDrops"), Input::Double(50.), Input::Double(60.), Input::Int(4)]).unwrap(), [1]);
+    assert_eq!(query(kinds, &[Input::Text("takesDrops"), Input::Double(50.), Input::Double(60.), Input::Int(7)]).unwrap(), [1]);
+    assert_eq!(query(kinds, &[Input::Text("takesDrops"), Input::Double(50.), Input::Double(100.), Input::Int(7)]).unwrap(), [0]);
+    assert_eq!(query(kinds, &[Input::Text("takesDrops"), Input::Double(50.), Input::Double(140.), Input::Int(1)]).unwrap(), [1]);
+    assert!(crate::free(kinds));
 }
 
 #[test]
@@ -7616,7 +7670,7 @@ fn strip_turn(id: u64, phase: i64, momentum: i64, delta: (f64, f64), replayed: b
         Input::Text("stripTurn"), Input::Double(210.), Input::Double(350.), Input::Null, Input::Double(0.),
         Input::Int(phase), Input::Int(momentum), Input::Double(delta.0), Input::Double(delta.1), Input::Bool(true), Input::Bool(replayed),
     ]).unwrap();
-    (reply[0], reply.len() == 5)
+    (reply[0], reply.len() == 13)
 }
 
 #[cfg(test)]
@@ -7624,6 +7678,20 @@ fn strip_page(modifiers: &str) -> u64 {
     super::motion_tests::test_page(&format!(
         r#"ScrollView(.horizontal) {{ Rect().frame(width: 2000, height: 700) }}{modifiers}.id("strip").frame(width: 100, height: 700)"#
     ))
+}
+
+#[test]
+fn passing_strip_reports_the_plain_wheel_distance_only_away_from_the_edge() {
+    let id = strip_page(r#".stripWheel("pass")"#);
+    let turn = |dy| query(id, &[
+        Input::Text("stripTurn"), Input::Double(210.), Input::Double(350.), Input::Null, Input::Double(0.),
+        Input::Int(0), Input::Int(0), Input::Double(0.), Input::Double(dy), Input::Bool(false), Input::Bool(false),
+    ]).unwrap();
+    assert_eq!(turn(2.), [CLEAR]);
+    let reply = turn(-2.);
+    assert_eq!(reply.len(), 13);
+    assert_eq!(f64::from_le_bytes(reply[5..].try_into().unwrap()), 24.);
+    assert!(crate::free(id));
 }
 
 #[test]
@@ -7710,7 +7778,8 @@ fn the_host_applies_a_strip_stretch_to_its_presented_content() {
             Input::Double(0.), Input::Int(phase), Input::Int(0),
             Input::Double(delta), Input::Double(0.), Input::Bool(true), Input::Bool(false)
         ]).unwrap();
-        assert_eq!(reply.len(), 5);
+        assert_eq!(reply.len(), 13);
+        assert_eq!(f64::from_le_bytes(reply[5..].try_into().unwrap()), -delta);
         let offset = stage.offset("strip");
         let (target, _) = strip_move(stage.id, &[
             Input::Text("stripStretch"), Input::Bool(index != 0), Input::Double(offset),
@@ -7762,7 +7831,8 @@ fn offered_strip_pull(stage: &super::stage::Stage, y: f64, offset: f64, now: f64
         Input::Double(0.), Input::Int(1), Input::Int(0),
         Input::Double(100.), Input::Double(0.), Input::Bool(true), Input::Bool(false),
     ]).unwrap();
-    assert_eq!(reply.len(), 5);
+    assert_eq!(reply.len(), 13);
+    assert_eq!(f64::from_le_bytes(reply[5..].try_into().unwrap()), -100.);
     strip_move(stage.id, &[
         Input::Text("stripStretch"), Input::Bool(false), Input::Double(offset),
         Input::Double(2.), Input::Double(now), Input::Double(100.), Input::Double(now), Input::Int(1),

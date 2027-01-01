@@ -1,11 +1,27 @@
 import AppKit
 import XCTest
+import LoomApp
 @testable import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
 
-/// The particles of a page under an add-on's effect budget, as Core Animation is left to emit them: one test for each limit.
+private final class BoundedEmitterPageEvents: PageEvents {
+    func ready(_ page: Page) {}
+    func action(_ page: Page, name: String, arguments: [LoomApp.Value]) {}
+    func call(_ page: Page, request: Request, library: String, function: String, arguments: [LoomApp.Value]) {}
+    func mediaNeeded(_ page: Page, ticket: Ticket, source: String, request: MediaRequest) {}
+    func mediaReleased(_ page: Page, ticket: Ticket) {}
+    func failed(_ page: Page, failure: PageFailure) {}
+}
+
 final class BoundedEmitterTests: XCTestCase {
+    private var pages: [Page] = []
+
+    override func tearDown() {
+        pages.forEach { $0.close() }
+        pages = []
+        super.tearDown()
+    }
     private let source = """
     state shown = true
     on go() { }
@@ -81,5 +97,98 @@ final class BoundedEmitterTests: XCTestCase {
         XCTAssertEqual(free.birthRate, 1)
         XCTAssertNil(free.animation(forKey: LoomPipelineHost.burstKey))
         _ = window
+    }
+
+    private func renderDirect(_ source: String, budget: LoomEffectBudget? = nil, setBudget: Bool = false, trust: LoomTrust = .untrusted) throws -> (LoomMacPageView, NSWindow) {
+        let doc = try Document(data: LoomCompiler.compile(source, trust: trust).encoded())
+        let context = LoomUIContext(theme: .light, localize: { $0 })
+        var built: LoomMacPageView?
+        let events = BoundedEmitterPageEvents()
+        let destination = Destination { page, _, values, _ in
+            let view = LoomMacPageView(page: page, document: doc, context: context, values: values, frame: NSRect(x: 0, y: 0, width: 300, height: 300), images: nil, trust: trust)
+            try page.attach(view.session) { _ in }
+            built = view
+        }
+        let page = try Page("bounded-emitter-direct", destination, [:], .init(), events)
+        pages.append(page)
+        let view = try XCTUnwrap(built)
+        if setBudget { view.effectBudget = budget }
+        let window = makeWindow(view, style: [.titled])
+        view.updateNow()
+        return (view, window)
+    }
+
+    private func directEmitter(_ view: LoomMacPageView) throws -> CAEmitterLayer {
+        func find(_ layer: CALayer) -> [CAEmitterLayer] { ((layer as? CAEmitterLayer).map { [$0] } ?? []) + (layer.sublayers ?? []).flatMap(find) }
+        let found = find(try XCTUnwrap(view.layer))
+        XCTAssertEqual(found.count, 1)
+        return try XCTUnwrap(found.first)
+    }
+
+    func testUntrustedDirectPageEnforcesEmitterBurstLimitsAndActionGate() throws {
+        let (view, window) = try renderDirect(source)
+        defer { window.close() }
+        XCTAssertEqual(view.effectBudget, .plugin)
+        let first = try directEmitter(view)
+        XCTAssertEqual(first.birthRate, 0)
+        XCTAssertEqual(try XCTUnwrap(first.animation(forKey: LoomPipelineHost.burstKey)).duration, 0.5, accuracy: 0.001)
+        let emitted = try XCTUnwrap(first.emitterCells).reduce(Float(0)) { $0 + $1.birthRate * 0.5 }
+        XCTAssertLessThanOrEqual(emitted, 300.5)
+        XCTAssertGreaterThan(emitted, 200)
+        for cell in try XCTUnwrap(first.emitterCells) { XCTAssertLessThanOrEqual(cell.lifetime + cell.lifetimeRange, 2.001) }
+
+        func again() throws -> CAEmitterLayer {
+            view.session.set("shown", .bool(false))
+            view.updateNow()
+            view.session.set("shown", .bool(true))
+            view.updateNow()
+            return try directEmitter(view)
+        }
+        for _ in 2...4 { XCTAssertNotNil(try again().animation(forKey: LoomPipelineHost.burstKey)) }
+        let refused = try again()
+        XCTAssertNil(refused.animation(forKey: LoomPipelineHost.burstKey))
+        XCTAssertEqual(refused.birthRate, 0)
+        XCTAssertTrue(view.session.handle("go", directInput: true))
+        XCTAssertNotNil(try again().animation(forKey: LoomPipelineHost.burstKey))
+    }
+
+    func testAppDirectPageClearingBudgetFreesParticles() throws {
+        let (view, window) = try renderDirect("Particles(image: \"star\", birthRate: 20, lifetime: 1).frame(width: 40, height: 40)", budget: .plugin, setBudget: true, trust: .app)
+        defer { window.close() }
+        XCTAssertEqual(try directEmitter(view).birthRate, 0)
+        view.effectBudget = nil
+        view.updateNow()
+        let free = try directEmitter(view)
+        XCTAssertEqual(free.birthRate, 1)
+        XCTAssertNil(free.animation(forKey: LoomPipelineHost.burstKey))
+    }
+
+    func testUntrustedDirectPageEnforcesPhysicsBudgetByDefault() throws {
+        let items = (0..<340).map { "[id: \"b\($0)\", x: \(($0 % 20) * 10), y: \(($0 / 20) * 10)]" }.joined(separator: ",")
+        let physicsSource = """
+        import p2d
+        state items = [\(items)]
+        Physics(gravity: [0, 300], hz: 240, substeps: 8, maxBodies: 4000) {
+            for item in items {
+                Rect().frame(width: 4, height: 4).offset(x: item.x, y: item.y).body(.dynamic).id(item.id)
+            }
+        }.frame(width: 300, height: 300)
+        """
+        let (untrusted, untrustedWindow) = try renderDirect(physicsSource)
+        defer { untrustedWindow.close() }
+        XCTAssertEqual(untrusted.effectBudget, .plugin)
+        untrusted.effectBudget = nil
+        XCTAssertEqual(untrusted.effectBudget, .plugin)
+        func hasBody(_ view: LoomMacPageView, _ id: String) -> Bool {
+            if case .record? = view.sceneCall("p2d.body", [.string(id)], false) { return true }
+            return false
+        }
+        XCTAssertTrue(hasBody(untrusted, "b0"))
+        XCTAssertFalse(hasBody(untrusted, "b320"))
+
+        let (app, appWindow) = try renderDirect(physicsSource, budget: nil, setBudget: true, trust: .app)
+        defer { appWindow.close() }
+        XCTAssertNil(app.effectBudget)
+        XCTAssertTrue(hasBody(app, "b320"))
     }
 }

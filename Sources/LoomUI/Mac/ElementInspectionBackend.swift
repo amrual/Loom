@@ -2,12 +2,6 @@ import Foundation
 import LoomGeometry
 import LoomCore
 
-extension LoomView {
-    @_spi(LoomTools) public func agentProbe(element: String?, question: String?, tokens: Int) -> [Value] {
-        inspectionValues(agentTree(limit: 400, details: true, element: element, question: question, tokens: tokens))
-    }
-}
-
 extension Document {
     func inspect(_ details: Bool, _ ask: ([Value]) -> LoomRustReader?, keeping previous: (UInt64) -> Element? = { _ in nil }, _ visit: (UInt64, Element, Int, String) -> Bool) {
         var skip = 0
@@ -60,9 +54,15 @@ extension Document {
     package var automationElements: Element? {
         guard let session = rowSession else { return nil }
         if hasPendingUpdate { updateNow() }
+        let page = session.handle
+        var reply = page?.observe([.string("revision")])
+        let revision = reply?.integer(8)
         var branch: [Element] = []
         session.document.inspect(true, { session.handle?.observe($0) }) { identity, element, depth, _ in
             readScroll(of: element, identity)
+            if let page, let revision {
+                element.renderObject = LoomRowReference([page.id, revision, identity].map { .int(Int(truncatingIfNeeded: $0)) })
+            }
             branch.removeLast(max(0, branch.count - depth))
             element.adoptSlot(element.frame, under: branch.last)
             branch.last?.children.append(element)
@@ -86,24 +86,30 @@ extension Document {
 
     package func automationReach(_ element: Element) -> LoomElementReach { LoomElementReach(element, in: bounds, frame: \.frame) }
 
-    package func automationTap(_ element: Element, at local: CGPoint? = nil) -> Bool {
-        guard let session = rowSession, automationReach(element).isVisible else { return false }
-        if element.style.disabled && element.kind == .button { return true }
-        guard takesTap(element) else { return element.style.disabled }
-        guard LoomPointerPress.canActivate(element, isBusy: session.hasBusy && element.isInBusySubtree) else { return false }
-        guard session.writeToggle(element, to: element.style.value == 0), let action = element.style.onTap else { return true }
-        let frame = element.frame, point = local ?? CGPoint(x: frame.width / 2, y: frame.height / 2)
-        let place = [point.x, point.y, frame.minX + point.x, frame.minY + point.y].map { Value.double(Double($0)) }
-        session.perform(action: action, on: element, arguments: element.style.tapPoint ? place + [LoomPlatformView.keyModifiers([])] : [])
-        return true
+    public func automationTap(_ element: Element, at local: CGPoint? = nil) -> Bool {
+        if let view = self as? LoomView { return view.automationTap(element, at: local) }
+        guard let session = rowSession else { return false }
+        return session.withoutDirectInput {
+            guard automationReach(element).isVisible else { return false }
+            if element.style.disabled && element.kind == .button { return true }
+            guard takesTap(element) else { return element.style.disabled }
+            guard LoomPointerPress.canActivate(element, isBusy: session.hasBusy && element.isInBusySubtree) else { return false }
+            guard session.writeToggle(element, to: element.style.value == 0), let action = element.style.onTap else { return true }
+            let frame = element.frame, point = local ?? CGPoint(x: frame.width / 2, y: frame.height / 2)
+            let place = [point.x, point.y, frame.minX + point.x, frame.minY + point.y].map { Value.double(Double($0)) }
+            session.perform(action: action, on: element, arguments: element.style.tapPoint ? place + [LoomPlatformView.keyModifiers([])] : [])
+            return true
+        }
     }
 
-    package func automationType(_ text: String, into element: Element) -> Bool {
+    public func automationType(_ text: String, into element: Element) -> Bool {
+        if let view = self as? LoomView { return view.automationType(text, into: element) }
         guard element.style.secretField.isEmpty,
               AutomationActionPolicy.canType(visible: automationReach(element).isVisible, disabled: element.style.disabled,
                                              isTextField: element.kind == .textField || element.kind == .searchField,
                                              hasBindingOrChange: element.style.binding != nil || element.style.onChange != nil) else { return false }
-        return rowSession?.write(.string(element.style.text + text), to: element) == true
+        guard let session = rowSession else { return false }
+        return session.withoutDirectInput { session.write(.string(element.style.text + text), to: element) }
     }
 }
 

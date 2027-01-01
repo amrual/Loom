@@ -6,7 +6,7 @@ extension Element {
         set { if kind == .hscroll { scrollOffset.x = newValue } else { scrollOffset.y = newValue } }
     }
 
-    public var overscroll: CGFloat { scrollPosition - min(max(0, scrollPosition), furthestScrollOffset) }
+    public var overscroll: CGFloat { scrollPosition - clampedScrollOffset(scrollPosition) }
 
     public var furthestScrollOffset: CGFloat { kind == .hscroll ? max(0, contentSize.width - frame.width) : maxScrollOffset }
 

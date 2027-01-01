@@ -165,10 +165,10 @@ impl<'doc> Page<'doc> {
                 });
             }
         } else if has_change {
-            events.push(Event::UserActivation {
-                instance,
-                property: ON_CHANGE,
-                arguments: &args,
+            events.push(if self.session.trust() == crate::model::Trust::App {
+                Event::UserActivation { instance, property: ON_CHANGE, arguments: &args }
+            } else {
+                Event::ActivateWith { instance, property: ON_CHANGE, arguments: &args }
             });
         } else {
             return Ok(false);

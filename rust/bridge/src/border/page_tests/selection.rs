@@ -706,3 +706,49 @@ fn the_menu_of_a_joined_selection_takes_all_its_texts() {
         assert_eq!(text(&mut rest), "two\nthree");
     }
 }
+
+fn shift_drag(page: &Direct, from: [i64; 2], to: [i64; 2]) {
+    page.press(from, 1, SHIFT);
+    page.pointer("pointer", to, SHIFT, &[int(6), int(2)]);
+    page.release(to);
+}
+
+#[test]
+fn a_shift_drag_extends_the_selection_it_started_from() {
+    for (text, first, second) in [("one two", "one", "one two"), ("אב 12 גד", "אב", "אב 12 גד"), ("a🙂b cd e", "a🙂b", "a🙂b cd e")] {
+        let source = format!(r#"VStack(alignment: .leading, spacing: 0) {{ Text("{text}").selectable().frame(height: 20) Spacer() }}.fillWidth().fillHeight()"#);
+        let page = Direct::open(&source, &[plain(text)]);
+        let width = i64::try_from(first.encode_utf16().count()).unwrap() * 8;
+        page.drag([1, 10], [width + 1, 10]);
+        assert_eq!(page.copy().as_deref(), Some(first), "{text}");
+        shift_drag(&page, [width + 9, 10], [200, 70]);
+        assert_eq!(page.copy().as_deref(), Some(second), "{text}");
+    }
+}
+
+#[test]
+fn a_shift_drag_keeps_the_first_selection_when_it_turns_back_past_its_start() {
+    for (way, turned) in [("selectable()", "one two"), (r#"selectable("page")"#, "one ")] {
+        let page = Direct::open(&TWO.replace(r#"selectable("page")"#, way), &WORDS);
+        page.drag([33, 10], [56, 10]);
+        assert_eq!(page.copy().as_deref(), Some("two"), "{way}");
+        page.press([41, 10], 1, SHIFT);
+        page.pointer("pointer", [56, 10], SHIFT, &[int(6), int(2)]);
+        page.pointer("pointer", [1, 10], SHIFT, &[int(6), int(2)]);
+        page.release([1, 10]);
+        assert_eq!(page.copy().as_deref(), Some(turned), "{way}");
+        page.pointer("pointer", [20, 10], 0, &[int(6), int(2)]);
+        assert_eq!(page.copy().as_deref(), Some(turned), "{way}");
+    }
+}
+
+#[test]
+fn a_shift_click_still_extends_before_and_after_the_selection() {
+    let page = Direct::open(r#"VStack(alignment: .leading, spacing: 0) { Text("one two six").selectable().frame(height: 20) Spacer() }.fillWidth().fillHeight()"#, &[plain("one two six")]);
+    page.drag([33, 10], [56, 10]);
+    for (at, copied) in [([1, 10], "one two"), ([87, 10], "one two six")] {
+        page.press(at, 1, SHIFT);
+        page.release(at);
+        assert_eq!(page.copy().as_deref(), Some(copied));
+    }
+}

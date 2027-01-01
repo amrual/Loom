@@ -1808,7 +1808,8 @@ fn canonical(stroke: &Keystroke, shift_held: bool, shifted: impl Fn(&str) -> Str
         }
         key if !shift_held && !stroke.modifiers.shift && letter_shortcut(stroke.modifiers) && (key == "'" || !NAMED.contains(&key)) => {
             let with_shift = shifted(key);
-            (NAMED[39..49].iter().copied().find(|digit| *digit == with_shift).unwrap_or(key), stroke.modifiers)
+            let unshifted = if key == "+" { "=" } else { key };
+            (NAMED[39..49].iter().copied().find(|digit| *digit == with_shift).unwrap_or(unshifted), stroke.modifiers)
         }
         key => (key, stroke.modifiers),
     }
@@ -4738,6 +4739,24 @@ pub(crate) mod tests {
         );
         assert!(received(&["f", "shift-f", "1", "alt-f", "ctrl-alt-f", "ctrl-alt-0", "ctrl-alt-shift-2", "ctrl-alt-."]).iter().all(Vec::is_empty));
         assert!(NAMED.iter().enumerate().all(|(at, name)| NAMED.iter().position(|n| n == name) == Some(at)));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn control_plus_without_shift_enlarges() {
+        let enlarge = [Received::Key("=", 18)];
+        assert_eq!(received(&["ctrl-+", "ctrl-=", "ctrl--"]), [enlarge.clone(), enlarge.clone(), [Received::Key("-", 18)]]);
+        assert_eq!(pressed(&["ctrl-+"], true), [[Received::Key("=", 50)]]);
+        assert!(received(&["+", "ctrl-alt-+"]).iter().all(Vec::is_empty));
+        let control = Modifiers::control();
+        let plus = Keystroke::parse("ctrl-+").unwrap();
+        for (with_shift, key) in [("+", "="), ("*", "="), ("1", "1")] {
+            assert_eq!(canonical(&plus, false, |_| with_shift.to_owned()), (key, control));
+        }
+        for stroke in ["+", "alt-+", "ctrl-alt-+"] {
+            let stroke = Keystroke::parse(stroke).unwrap();
+            assert_eq!(canonical(&stroke, false, str::to_owned), ("+", stroke.modifiers));
+        }
     }
 
     #[cfg(not(target_os = "macos"))]

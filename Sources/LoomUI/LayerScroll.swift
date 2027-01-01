@@ -38,7 +38,7 @@ final class LoomLayerScrollMotion {
         let forced = target.flatMap { view.rustPage?.instance(of: $0) }
         guard let page = view.rustPage, page.isLive, target == nil || forced != nil else {
             guard let target else { return false }
-            view.scrollByUser(target, by: LoomLayerScrolling.wheelDistance(event))
+            view.scrollByUser(target, by: -event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 24))
             return true
         }
         let phase = event.eventPhase, momentum = event.eventMomentum, precise = event.hasPreciseScrollingDeltas
@@ -262,7 +262,7 @@ extension LoomView {
     @_spi(LoomBench) public func setGlideReplayClock(_ clock: (() -> TimeInterval)?) { layerScrollMotion.now = clock }
     @_spi(LoomBench) public func stepGlideReplay(_ interval: TimeInterval) { layerScrollMotion.tick(interval) }
 
-    public static var glideAnimationKey: String { LoomLayerScrolling.glideKey }
+    public static var glideAnimationKey: String { LoomRowMotionRuntimePlan.glideKey }
 
     public func glidePath(of e: Element) -> LoomGlidePath? {
         rustPage.flatMap { $0.isLive ? LoomRowPins.flightPath(of: e, page: $0) : nil }

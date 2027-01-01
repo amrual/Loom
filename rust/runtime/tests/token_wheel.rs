@@ -181,6 +181,17 @@ fn the_wheel_reaches_the_field_unless_a_view_above_takes_it() {
 }
 
 #[test]
+fn an_overflowing_field_scrolls_before_the_row_around_it() {
+    let mut window = Window::open(ROW);
+    let (_, row) = window.find(Kind::HScroll);
+    for _ in 0..5 {
+        window.lines([0., -1.5]);
+    }
+    assert_eq!(window.tokens(), OVERFLOW);
+    assert_eq!(window.page.snapshot().unwrap().layout.layout.tree.offset(row).x, 0.);
+}
+
+#[test]
 fn a_sideways_or_broken_wheel_leaves_the_tokens_in_place() {
     let mut window = Window::open(ROW);
     let y = window.middle();

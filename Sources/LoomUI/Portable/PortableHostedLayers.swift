@@ -200,8 +200,8 @@ extension LoomView {
             mounted.view.syncHost()
             if mounted.isCurrent, let player = hosted as? LoomHostedPlaybackLayer {
                 player.onPlaybackEvent = { [weak self, weak mounted] event in
-                    guard let self, let mounted, mounted.isCurrent else { return }
-                    LoomHostedLayersPlan.dispatchPlaybackEvent(event, on: mounted.element, in: self.runtime)
+                    guard let self, let mounted, mounted.isCurrent, let action = mounted.element.style.onChange else { return }
+                    self.runtime.perform(action: action, on: mounted.element, arguments: [event])
                 }
             }
             shown.append(mounted)

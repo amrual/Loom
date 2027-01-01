@@ -542,6 +542,18 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                 [Input::Text("rowIcons"), Input::List(icons)] => super::swipes::give_icons(live, icons)?,
                 [Input::Text("stepRows"), now] => super::swipes::step_rows(live, number(now)?)?,
                 [Input::Text("closeRows"), now, Input::Bool(animated), Input::Bool(drops)] => verdict = Some(super::swipes::close_rows(live, number(now)?, animated, drops)?),
+                [Input::Text("look"), Input::Int(target), dx, dy, Input::Bool(locked)] => {
+                    let look = loom_runtime::controls::pointer_lock::Look {
+                        dx: number(dx)?,
+                        dy: number(dy)?,
+                        locked,
+                    };
+                    verdict = Some(live.page.perform_look(
+                        loom_runtime::identity::InstanceId(target as u64),
+                        look,
+                        &mut live.metrics,
+                    ).ok()?);
+                }
                 [Input::Text(command @ ("pointer" | "pointerWithRipples" | "pointerDown")), event, wx, wy, mods, now, Input::Bool(buttons), threshold, age, ref external @ ..] if matches!(external, [] | [Input::Bool(_)]) => 'press: {
                     use loom_runtime::controls::{Point, actions::Tap, batch::{Change, Input as Control, TimedInput}, page::PointerRoute};
                     let (parts, missed) = match list(event)? {

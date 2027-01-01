@@ -235,7 +235,8 @@ package enum LoomLayerWindow {
     }
 
     package static func isShown(_ layer: CALayer?) -> Bool {
-        guard let window = of(layer) else { return false }
+        guard let view = layer?.owningHost as? NSView, let window = view.window else { return false }
+        if view.isHiddenOrHasHiddenAncestor || (view as? LoomFramePlayback)?.playbackActive == false { return false }
         return window.isVisible && window.occlusionState.contains(.visible)
     }
 }

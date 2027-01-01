@@ -3,8 +3,6 @@ import Foundation
 import LoomGeometry
 
 public struct LoomScrollPath: Equatable {
-    public struct Pose: Equatable { public var x: CGFloat = 0, y: CGFloat = 0, scale: CGFloat = 1, opacity: CGFloat = 1 }
-
     public struct Change: Equatable {
         public let move: CGPoint, scale: CGFloat, opacity: CGFloat?
 
@@ -16,38 +14,38 @@ public struct LoomScrollPath: Equatable {
 
     public struct Track: Equatable { public let times: [TimeInterval], moves: [CGPoint], scales: [CGFloat]?, opacities: [CGFloat]? }
 
-    public let offset: CGFloat, stops: [CGFloat], poses: [Pose], isMirrored: Bool
+    public let offset: CGFloat, isMirrored: Bool, fades: Bool
+    private let samples: [Double]
 
     public init?(_ element: Element) { self.init(element.style.scrollPath, mirrored: element.mirroredInParent) }
 
     public init?(_ value: Value, mirrored: Bool = false) {
         guard case let .record(fields) = value, let offset = fields["offset"]?.asFiniteDouble,
-              let stops = LoomScrollPath.numbers(fields["at"]), !stops.isEmpty,
-              zip(stops, stops.dropFirst()).allSatisfy({ $0 < $1 }) else { return nil }
-        var poses = [Pose](repeating: Pose(), count: stops.count)
-        for (name, key) in [("x", \Pose.x), ("y", \Pose.y), ("scale", \Pose.scale), ("opacity", \Pose.opacity)] {
-            guard let value = fields[name], value != .null else { continue }
-            guard let list = LoomScrollPath.numbers(value), list.count == stops.count else { return nil }
-            for index in list.indices { poses[index][keyPath: key] = list[index] }
+              let stops = fields["at"]?.asList, !stops.isEmpty else { return nil }
+        var samples = [Double](repeating: 0, count: stops.count * 5)
+        for (index, stop) in stops.enumerated() {
+            guard let at = stop.asFiniteDouble, index == 0 || at > samples[index * 5 - 5] else { return nil }
+            samples[index * 5] = at
+            samples[index * 5 + 3] = 1
+            samples[index * 5 + 4] = 1
         }
-        if mirrored { for index in poses.indices { poses[index].x = -poses[index].x } }
-        (self.offset, self.stops, self.poses, isMirrored) = (CGFloat(offset), stops, poses, mirrored)
+        var fades = false
+        for (channel, name) in ["x", "y", "scale", "opacity"].enumerated() {
+            guard let value = fields[name], value != .null else { continue }
+            guard let list = value.asList, list.count == stops.count else { return nil }
+            for (index, item) in list.enumerated() {
+                guard let number = item.asFiniteDouble else { return nil }
+                samples[index * 5 + channel + 1] = mirrored && channel == 0 ? -number : number
+                if channel == 3 && number != samples[4] { fades = true }
+            }
+        }
+        (self.offset, self.samples, isMirrored, self.fades) = (CGFloat(offset), samples, mirrored, fades)
     }
-
-    public var fades: Bool { poses.contains { $0.opacity != poses[0].opacity } }
 
     public func corner(of size: CGSize) -> CGPoint { CGPoint(x: isMirrored ? size.width : 0, y: 0) }
 
-    private static func numbers(_ value: Value?) -> [CGFloat]? {
-        guard let list = value?.asList else { return nil }
-        let numbers = list.compactMap { $0.asFiniteDouble.map { CGFloat($0) } }
-        return numbers.count == list.count ? numbers : nil
-    }
-
-    private var samples: [Double] { zip(stops, poses).flatMap { stop, p in [Double(stop), Double(p.x), Double(p.y), Double(p.scale), Double(p.opacity)] } }
-
     public func track(times: [TimeInterval], offsets: [CGFloat], origin: CGFloat) -> Track? {
-        ride(times, offsets, from: origin, crossings: max(0, times.count - 1) * stops.count)
+        ride(times, offsets, from: origin, crossings: max(0, times.count - 1) * (samples.count / 5))
     }
 
     public func rest(at offset: CGFloat) -> Track? {
@@ -60,9 +58,8 @@ public struct LoomScrollPath: Equatable {
 
     private func ride(_ times: [Double], _ offsets: [CGFloat], from origin: CGFloat = 0, crossings: Int = 0) -> Track? {
         guard times.count == offsets.count else { return nil }
-        let data = samples
         var frames = [LoomPathFrame](repeating: .init(), count: times.count + crossings)
-        let run = loom_path_run(data, data.count, offset, times, offsets.map { Double($0) }, times.count, origin, &frames, frames.count)
+        let run = loom_path_run(samples, samples.count, offset, times, offsets.map { Double($0) }, times.count, origin, &frames, frames.count)
         guard run.count > 0 else { return nil }
         let kept = frames.prefix(run.count)
         return Track(times: kept.map(\.time), moves: kept.map { CGPoint(x: $0.x, y: $0.y) },

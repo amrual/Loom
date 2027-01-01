@@ -214,7 +214,15 @@ fn the_flags_of_kinds_and_properties_match_the_language() {
 #[test]
 fn drop_kinds_parse_names_and_lists() {
     use loom_runtime::{controls::drops::DropKinds, session::Input::{Int, List, Text}};
-    for (kinds, bits) in [(Text("files, images"), 3), (List(&[Text("file"), Text("string"), Int(42)]), 5), (List(&[Text("file,image")]), 7)] {
+    for (kinds, bits) in [
+        (Text("files, images"), 3),
+        (Text("files,image"), 3),
+        (List(&[Text("text")]), 4),
+        (List(&[Text("file"), Text("string"), Int(42)]), 5),
+        (List(&[Text("file,image")]), 7),
+        (Text("nonsense"), 7),
+    ] {
         assert_eq!(DropKinds::parse(kinds).bits(), bits);
     }
+    assert_eq!((DropKinds::FILES | DropKinds::TEXT).names().collect::<Vec<_>>(), ["files", "text"]);
 }

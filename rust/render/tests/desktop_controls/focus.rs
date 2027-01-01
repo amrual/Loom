@@ -10,6 +10,43 @@ fn show(source: &str) -> Screen {
     Screen::open(source, surface(300., 200.))
 }
 
+#[test]
+fn only_the_selected_page_of_a_pager_has_a_field_to_focus() {
+    use loom_runtime::controls::typing::{Found, InputTarget, Typed};
+    let mut screen = show(
+        r#"state page = 0
+        on check() { emit("current", focusedField) }
+        Pager(selection: $page) {
+            VStack { TextField("First").id("first") }
+            VStack { TextField("Second").id("second") }
+        }"#,
+    );
+    let focus = |screen: &mut Screen, id| screen.typed(Typed::Find(InputTarget::Name(id), Found::Caret));
+    let current = |screen: &mut Screen, turn: Option<bool>| {
+        if let Some(forward) = turn {
+            screen.traverse(forward);
+        }
+        screen.send("check", &[]);
+        screen.frame();
+        screen.take()
+    };
+    focus(&mut screen, "second");
+    assert!(!screen.edits());
+    focus(&mut screen, "first");
+    assert!(screen.edits());
+    assert_eq!(current(&mut screen, Some(true)), ["current first"]);
+    assert_eq!(current(&mut screen, Some(false)), ["current first"]);
+    screen.set("page", Input::Int(1));
+    screen.frame_at(1.);
+    assert!(!screen.edits());
+    assert_eq!(current(&mut screen, None), ["current "]);
+    focus(&mut screen, "first");
+    assert!(!screen.edits());
+    focus(&mut screen, "second");
+    assert!(screen.edits());
+    assert_eq!(current(&mut screen, Some(false)), ["current second"]);
+}
+
 impl Screen {
     fn named(&self, id: &str) -> u32 {
         self.page

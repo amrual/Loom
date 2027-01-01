@@ -39,25 +39,29 @@ impl Page {
         is_edited && index().is_some_and(|index| (start..end).contains(&index))
     }
 
-    pub(super) fn press_menu(&self, at: [f64; 2], modifiers: u32) {
+    pub(super) fn press_menu(&self, at: [f64; 2], modifiers: u32) -> bool {
         self.0.hands.pointer.set(Some(at));
         if let Some(field) = self.field_under(at) {
             if !self.is_selected(field, at) {
                 self.focus(Input::Null, at, 0, false);
             }
-            return self.open_edits(at);
+            self.open_edits(at);
+            return true;
         }
         let [x, y] = point(at);
         if self.touch(at, modifiers, &[Input::Int(control::DRAG_BEGIN), x, y, Input::Bool(true)]) {
-            return;
+            return true;
         }
         if loom_bridge::selected_text(self.0.id).is_some() {
-            if let Some(offer) = with_page(self.0.id, |page| page.copy_offer(false)) {
+            let offer = with_page(self.0.id, |page| page.copy_offer(false));
+            let is_offered = offer.is_some();
+            if let Some(offer) = offer {
                 self.show_menu(at, offer);
             }
-            return;
+            return is_offered;
         }
-        self.touch(at, modifiers, &[Input::Int(control::CONTEXT_MENU), x, y]);
+        let has_menu = with_page(self.0.id, |page| page.menu_hits(spot(at), None).ok()?.1).flatten().is_some();
+        self.touch(at, modifiers, &[Input::Int(control::CONTEXT_MENU), x, y]) || has_menu
     }
 
     pub(super) fn open_menu_at_caret(&self) {

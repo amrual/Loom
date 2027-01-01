@@ -287,3 +287,33 @@ fn a_press_stops_a_gliding_list() {
     screen.settle_keys();
     assert!(near(screen.y(), caught, 0.01), "{} {caught}", screen.y());
 }
+
+#[test]
+fn every_offset_of_a_scroll_is_reported_before_its_end() {
+    for (name, offset) in [("action", 300), ("key", 520), ("layout", 10)] {
+        for times in [&[0.125, 1.][..], &[1.]].into_iter().skip(usize::from(name == "key")) {
+            let mut screen = Screen::open(
+                r#"import scroll
+state tall = true
+state seen = 0.0
+on liveScroll(phase, y, id, t) {
+    seen = y
+    emit("live", phase, y, id)
+}
+on jump() { scroll.toOffset("feed", 300, false) }
+ScrollView { Rect().frame(width: 200, height: tall ? 600 : 90).opacity(seen > 0 ? 1 : 0.5) }.id("feed")"#,
+                Surface { viewport: Size { width: 200., height: 80. }, ..Surface::default() },
+            );
+            screen.scroll(at(100., 40.), 0., -20., true);
+            match name {
+                "action" => screen.send("jump", &[]),
+                "key" => _ = screen.input(&[Touch::Key("end")]),
+                _ => screen.set("tall", Input::Bool(false)),
+            }
+            for &time in times {
+                screen.frame_at(time);
+            }
+            assert_eq!(screen.take(), ["live began 0 feed".to_owned(), "live changed 20 feed".to_owned(), format!("live changed {offset} feed"), format!("live ended {offset} feed")], "{name} {times:?}");
+        }
+    }
+}

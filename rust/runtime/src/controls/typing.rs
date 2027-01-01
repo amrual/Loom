@@ -889,6 +889,29 @@ mod tests {
     }
 
     #[test]
+    fn home_and_end_of_a_wrapped_field_land_on_the_edges_of_its_lines_in_utf16() {
+        fn clusters(text: &str) -> Vec<usize> {
+            loom_strings::characters(text).scan(0, |end, character| {
+                *end += character.len();
+                Some(*end)
+            }).collect()
+        }
+        let rules = super::Segmented { clusters, words: clusters };
+        let line = |units: Range<usize>| Row { units, height: 16., ..Row::default() };
+        for (secure, pair, width, edge) in [(false, "éé", 24, 24), (true, "👩‍👧a", 12, 36)] {
+            let text = pair.repeat(48);
+            let rows = Rows { rows: (0..96 / width).map(|row| line(row * width..(row + 1) * width)).collect(), ..Rows::default() };
+            let last = text.encode_utf16().count() - edge;
+            let mut field = Typing::field(InstanceId(1), &text, true, 0, System::Linux, secure);
+            for (start, name, landed) in [(0, "end", edge), (text.encode_utf16().count(), "home", last)] {
+                field.editor.edit.select(start, start);
+                field.apply(&rules, &rows, System::Linux, Typed::Key { code: code(name).unwrap(), letter: Some(name), flags: 0 }).unwrap();
+                assert_eq!(field.editor.edit.caret(), landed, "{secure} {name}");
+            }
+        }
+    }
+
+    #[test]
     fn the_command_arrows_right_after_typing_go_to_the_ends_of_the_typed_line() {
         let rules = super::Segmented { clusters: |s| s.char_indices().map(|(i, c)| i + c.len_utf8()).collect(), words: |_| vec![] };
         let run = |rows: &Rows, text: &str, caret, inputs: &[Typed<'static>]| {
@@ -1496,6 +1519,25 @@ mod tests {
             assert!(!field.holds_text());
             assert_eq!(field.editor.edit.selected(), "alpha");
             assert_eq!(field.editor.edit.undo_depth(), 0);
+        }
+    }
+
+    #[test]
+    fn a_selection_dropped_on_itself_changes_nothing_and_leaves_no_undo_step() {
+        use super::Press;
+        for system in [System::Linux, System::Windows] {
+            let area = Frame { x: 0., y: 0., width: 130., height: 24. };
+            let rows = Rows { rows: vec![row(0..10, 0.)], area };
+            for to in [0, 3, 5] {
+                let mut field = Typing::new(InstanceId(1), "alpha beta", false, 0, system);
+                let press = Press { point: Point { x: 10., y: 10. }, clicks: 1, extends: false };
+                let point = Point { x: to as f64 * 10., y: 10. };
+                field.apply(&AsciiCharacters, &rows, system, Typed::Select([0, 5])).unwrap();
+                assert!(field.hold_selection(press, 1, &rows) && field.lift_text(point));
+                field.apply(&AsciiCharacters, &rows, system, Typed::Drop { point, offset: Some(to), flags: 0 }).unwrap();
+                let edit = &field.editor.edit;
+                assert_eq!((edit.text(), edit.selection(), edit.undo_depth()), ("alpha beta", 0..5, 0), "{to}");
+            }
         }
     }
 

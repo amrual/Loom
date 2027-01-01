@@ -84,7 +84,9 @@ fn cover(p: vec2f) -> f32 {
 @fragment fn backdrop_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let at = (pos.xy - P.part.xy) / P.pass_size.x / vec2f(textureDimensions(source));
     let below = textureSampleLevel(source, linear_sampler, at, 0.0);
-    let plain = below.rgb / max(below.a, 1e-6);
+    let ground = select(P.tint, P.tone, P.tone.a > 0.0);
+    let held = select(below.a, 1.0, ground.a > 0.0);
+    let plain = (below.rgb + ground.rgb * (held - below.a)) / max(held, 1e-6);
     var color = plain;
     color = mix(vec3f(dot(color, vec3f(0.2126, 0.7152, 0.0722))), color, P.look.y) + P.look.z;
     color = clamp(color, vec3f(0.0), vec3f(1.0));
@@ -93,5 +95,5 @@ fn cover(p: vec2f) -> f32 {
     color = mix(color, P.tint.rgb, P.tint.a);
     let amount = level(pos.y);
     let shown = max(amount, min(P.look.x * amount / P.pass_size.x, 1.0));
-    return vec4f(mix(plain, color, amount), 1.0) * (cover(pos.xy) * shown * P.pass_size.w);
+    return vec4f(mix(plain, color, amount), 1.0) * (cover(pos.xy) * shown * P.pass_size.w * held);
 }

@@ -390,6 +390,19 @@ fn a_field_that_declines_the_focus_still_loses_tokens_through_their_crosses() {
 }
 
 #[test]
+fn a_page_that_keeps_the_focus_of_its_window_chooses_no_token() {
+    let mut window = Window::open();
+    window.focus(2);
+    let frame = window.page.control_frame(window.fields()[0]).unwrap();
+    let point = Point { x: frame.x + BODIES[1], y: frame.y + FIRST };
+    window.send(&[Touch::HostPress { keeps_focus: true }, Touch::ClickPress { point, clicks: 1 }]);
+    window.send(&[Touch::Release { point, window_local: None, cancelled: false }]);
+    assert_eq!(window.chosen, None);
+    let view = window.page.snapshot().unwrap();
+    assert!(view.layout.active_field(window.fields()[2]).is_some());
+}
+
+#[test]
 fn tokens_with_the_same_id_are_chosen_one_by_one_and_kept_when_the_list_changes() {
     let mut window = Window::open();
     window.people(&[1, 1, 4]);

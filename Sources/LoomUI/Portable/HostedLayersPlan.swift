@@ -28,9 +28,4 @@ public enum LoomHostedLayersPlan {
         }
         hosted.update(element, size: bounds.size, scale: scale, space: space, theme: theme)
     }
-
-    static func dispatchPlaybackEvent(_ event: Value, on element: Element, in runtime: LoomRustSession) {
-        guard let action = element.style.onChange else { return }
-        runtime.perform(action: action, on: element, arguments: [event])
-    }
 }

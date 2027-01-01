@@ -13,6 +13,12 @@ const COVER: u64 = u64::MAX - 2;
 const WITH_COVERED: u64 = 0x80;
 const POSE: u64 = 0x40;
 const POSE_WIDTH: usize = 11;
+const KIND: u32 = 56;
+const KINDS: [u8; 11] = [0, 1, 2, 5, 7, 8, 6, 9, 10, 11, 12];
+const MOST_KEYS: usize = 512;
+const AUTOREVERSES: u64 = 1;
+const MAY_USE_WINDOW: u64 = 1 << 1;
+const IS_FLIPPED: u64 = 1 << 2;
 const PROPERTIES: [&str; 22] = [
     "opacity", "cornerRadius", "borderWidth", "position", "bounds", "transform", "backgroundColor", "borderColor",
     "colors", "locations", "startPoint", "endPoint", "path", "fillColor", "strokeColor", "lineWidth", "miterLimit",
@@ -143,11 +149,105 @@ fn finite(curve: Curve, start: f64, duration: f64, axis: u8, from: f64, to: f64)
     FiniteTrack::between(property, from, to, start, Timing::new(kind, duration, 0.0))
 }
 
-struct Frames {
+pub(super) struct Frames {
     key: u64,
     mirror: Mirror,
     pose: [f64; POSE_WIDTH],
     is_over: bool,
+    is_flipped: bool,
+    end: Option<f64>,
+    tracks: Vec<(u8, FiniteTrack)>,
+    held: [Option<f64>; 13],
+}
+
+fn axis(kind: u8) -> u8 {
+    if kind == 1 || kind == 2 { kind } else { 0 }
+}
+
+impl Frames {
+    fn insets(&self, pose: &[f64; POSE_WIDTH]) -> [f64; 4] {
+        let Size { width, height } = self.mirror.size;
+        let (top, bottom) = (pose[7], height - (pose[7] + pose[9]));
+        let (top, bottom) = if self.is_flipped { (bottom, top) } else { (top, bottom) };
+        [pose[6], top, width - (pose[6] + pose[8]), bottom]
+    }
+
+    fn windows(&self, start: f64, duration: f64) -> Option<Vec<(u8, FiniteTrack)>> {
+        let channels = &self.mirror.channels;
+        let keys = channels.iter().flatten().next()?.segments.keys();
+        let is_plain = |channel: &Channel| {
+            let segments = &channel.segments;
+            segments.keys() == keys && segments.covers_all() && channel.values.iter().all(|value| value.is_finite())
+                && (0..keys.len()).all(|index| segments.curve(index).is_none())
+        };
+        if !(2..=MOST_KEYS).contains(&keys.len()) || channels[10].is_some() || !channels.iter().flatten().all(is_plain) {
+            return None;
+        }
+        let poses: Vec<_> = keys.iter().map(|key| self.mirror.at(*key)).collect();
+        let is_even = poses.iter().all(|pose| pose[2] == pose[3]);
+        let is_masked = channels[6..].iter().any(Option::is_some);
+        let timing = Timing::new(Kind::Timing(PRESETS[0]), duration, 0.0);
+        let mut tracks = Vec::new();
+        for kind in KINDS {
+            let (is_drawn, rest) = match kind {
+                2 => (channels[4].is_some(), None),
+                6 => (channels[5].is_some(), None),
+                5 => (is_even, Some(1.0)),
+                7 | 8 => (!is_even, Some(1.0)),
+                9.. => (is_masked, Some(0.0)),
+                _ => (true, Some(0.0)),
+            };
+            if !is_drawn {
+                continue;
+            }
+            let value = |pose: &[f64; POSE_WIDTH]| match kind {
+                2 => pose[4],
+                5 | 7 => pose[2],
+                6 => pose[5],
+                8 => pose[3],
+                9.. => self.insets(pose)[usize::from(kind) - 9],
+                _ => pose[usize::from(kind)],
+            };
+            let values: Vec<f64> = poses.iter().map(value).collect();
+            if values.iter().any(|value| *value != values[0]) {
+                let property = super::PROPERTIES[usize::from(axis(kind))];
+                tracks.push((kind, FiniteTrack::through(property, keys, &values, start, timing)?));
+            } else if rest.is_some_and(|rest| values[0] != rest) {
+                return None;
+            }
+        }
+        Some(tracks)
+    }
+
+    fn advance(&mut self, now: f64) {
+        (self.pose, self.is_over) = self.mirror.sample(now);
+        if self.is_over {
+            return;
+        }
+        for (kind, parts) in [(0, 0..1), (1, 1..2), (2, 4..5), (5, 2..4), (6, 5..6), (7, 2..3), (8, 3..4)] {
+            if let Some(held) = self.held[kind] {
+                self.pose[parts].fill(held);
+            }
+        }
+        if self.held[9..].iter().any(Option::is_some) {
+            let mut insets = self.insets(&self.pose);
+            for (inset, held) in insets.iter_mut().zip(&self.held[9..]) {
+                *inset = held.unwrap_or(*inset);
+            }
+            let [left, top, right, bottom] = insets;
+            let Size { width, height } = self.mirror.size;
+            let y = if self.is_flipped { bottom } else { top };
+            self.pose[6..10].copy_from_slice(&[left, y, (width - left - right).max(0.0), (height - top - bottom).max(0.0)]);
+        }
+    }
+
+    fn holds(&self, word: u64) -> bool {
+        word & !(0x7f << KIND) == self.key
+    }
+
+    fn moves(&self) -> bool {
+        self.mirror.channels.iter().enumerate().any(|(index, channel)| index != 4 && channel.is_some())
+    }
 }
 
 #[derive(Default)]
@@ -162,7 +262,7 @@ struct Player {
 
 impl Player {
     fn room(&self) -> usize {
-        let frames = if self.frames.is_some() { 5 + POSE_WIDTH } else { 0 };
+        let frames = self.frames.as_ref().map_or(0, |frames| 5 + POSE_WIDTH + 2 * frames.tracks.len());
         4 + frames + self.runs.entries().map(|(_, run, _)| room(run.values())).sum::<usize>()
     }
 
@@ -178,7 +278,7 @@ impl Player {
         self.moment = self.moment.max(now);
         self.runs.advance(self.moment, ends);
         let Some(frames) = self.frames.as_mut().filter(|frames| !frames.is_over) else { return };
-        (frames.pose, frames.is_over) = frames.mirror.sample(self.moment);
+        frames.advance(self.moment);
         if frames.is_over {
             ends.push((frames.key, true));
         }
@@ -203,6 +303,9 @@ impl Player {
             let Some((_, channels)) = run.window(self.moment).filter(|_| !covered) else { return Vec::new() };
             tracks.extend(channels.into_iter().flatten().map(|channel| (key, channel.kind)));
         }
+        if let Some(frames) = self.frames.as_ref().filter(|frames| !frames.is_over) {
+            tracks.extend(frames.tracks.iter().map(|(kind, _)| (frames.key | u64::from(*kind) << KIND, *kind)));
+        }
         tracks
     }
 
@@ -211,11 +314,12 @@ impl Player {
         let (mut flags, mut ids, mut parts, mut count) = (0, 0, Vec::new(), 0);
         let mut block = vec![place, 0];
         block.push(self.runs.next_event(now).unwrap_or(f64::NAN).to_bits());
-        block.push(self.runs.transition_end().unwrap_or(f64::NAN).to_bits());
+        let end = self.runs.transition_end().into_iter().chain(self.frames.as_ref().and_then(|frames| frames.end));
+        block.push(end.reduce(f64::max).unwrap_or(f64::NAN).to_bits());
         if let Some(frames) = &self.frames {
             if !frames.is_over {
                 block.push(frames.key);
-                (flags, ids) = (IS_RUNNING, 1);
+                (flags, ids) = (IS_RUNNING | if frames.moves() { MOVES } else { 0 }, 1);
             }
             parts.extend([POSE | (POSE_WIDTH as u64) << 8, frames.key]);
             parts.extend(frames.pose.map(f64::to_bits));
@@ -278,7 +382,7 @@ pub(super) enum Order {
     Play { now: f64, place: u64, replaced: u64, key: u64, run: Box<Run>, flags: u64, model: Option<Value> },
     Stop { now: f64, place: u64, key: u64 },
     Turn { place: u64, transform: Matrix },
-    Frames { now: f64, key: u64, mirror: Box<Mirror> },
+    Frames { now: f64, frames: Box<Frames> },
 }
 
 impl Order {
@@ -294,7 +398,8 @@ impl Order {
     fn frames(words: &mut Words) -> Option<Self> {
         let (now, key) = (words.number()?, words.next()?);
         let [start, duration, offset, repeat_count, end, opacity, width, height] = words.numbers()?;
-        let (repeat_count, autoreverse) = (repeat_count as f32, words.next()? == 1);
+        let (repeat_count, flags) = (repeat_count as f32, words.next()?);
+        let autoreverse = flags & AUTOREVERSES != 0;
         let options = KeyframeOptions { duration, offset, repeat_count, autoreverse, ..KeyframeOptions::default() };
         let mut channels = [const { None }; POSE_WIDTH];
         for channel in &mut channels {
@@ -304,8 +409,23 @@ impl Order {
             }
         }
         let clock = KeyframeClock::starting(&options, start);
-        let mirror = Box::new(Mirror { clock, end, opacity, size: Size { width, height }, channels });
-        Some(Self::Frames { now, key, mirror })
+        let mirror = Mirror { clock, end, opacity, size: Size { width, height }, channels };
+        let (pose, _) = mirror.sample(now);
+        let plays_once = repeat_count == 0.0 && !autoreverse;
+        let mut frames = Box::new(Frames {
+            key,
+            mirror,
+            pose,
+            is_over: false,
+            is_flipped: flags & IS_FLIPPED != 0,
+            end: plays_once.then_some(start - offset + duration),
+            tracks: Vec::new(),
+            held: [None; 13],
+        });
+        if flags & MAY_USE_WINDOW != 0 && plays_once && start == now && offset == 0.0 {
+            frames.tracks = frames.windows(start, duration).unwrap_or_default();
+        }
+        Some(Self::Frames { now, frames })
     }
 
     fn play(words: &mut Words) -> Option<Self> {
@@ -337,7 +457,7 @@ impl Order {
     fn room(&self) -> usize {
         match self {
             Self::Play { run, .. } => 4 + room(run.values()),
-            Self::Frames { .. } => 9 + POSE_WIDTH,
+            Self::Frames { frames, .. } => 9 + POSE_WIDTH + 2 * frames.tracks.len(),
             _ => 0,
         }
     }
@@ -421,12 +541,11 @@ impl Players {
                 player.transform = Some(transform);
                 index
             }
-            Order::Frames { now, key, mirror } => {
+            Order::Frames { now, frames } => {
                 let index = self.open();
                 let player = self.slots[index].player.as_mut()?;
                 player.moment = player.moment.max(now);
-                let (pose, _) = mirror.sample(player.moment);
-                player.frames = Some(Frames { key, mirror: *mirror, pose, is_over: false });
+                player.frames = Some(*frames);
                 index
             }
         };
@@ -495,7 +614,11 @@ impl Players {
     }
 
     pub(super) fn track(&self, key: u64, axis: u8) -> Option<FiniteTrack> {
-        let (player, run) = self.player(key)?;
+        let Some((player, run)) = self.player(key) else {
+            let frames = self.live().find_map(|player| player.frames.as_ref().filter(|frames| !frames.is_over && frames.holds(key)))?;
+            let (_, track) = frames.tracks.iter().find(|(kind, _)| u64::from(*kind) == key >> KIND & 0x7f)?;
+            return (self::axis((key >> KIND & 0x7f) as u8) == axis).then(|| track.clone());
+        };
         let (curve, channels) = run.window(player.moment)?;
         let channel = channels.into_iter().flatten().find(|channel| channel.axis == axis)?;
         finite(curve, run.playback.begin, run.playback.duration, axis, channel.from, channel.to)
@@ -506,6 +629,11 @@ impl Players {
         for player in self.slots.iter_mut().filter_map(|slot| slot.player.as_mut()) {
             if let Some(run) = player.runs.run_mut(key) {
                 run.held[usize::from(property == Property::PositionY)] = Some(value);
+            }
+            if let Some(frames) = player.frames.as_mut().filter(|frames| frames.holds(key))
+                && let Some(held) = frames.held.get_mut((key >> KIND & 0x7f) as usize)
+            {
+                *held = Some(value);
             }
         }
     }
@@ -745,7 +873,8 @@ mod tests {
         };
         let pose = |reply: &Reply| reply.blocks[0].parts[0].3.clone();
         let first = clock.ask(&frames(1, 0.0));
-        assert_eq!((first.next, first.blocks[0].flags), (f64::NEG_INFINITY, IS_RUNNING));
+        assert_eq!((first.next, first.blocks[0].flags), (f64::NEG_INFINITY, IS_RUNNING | MOVES));
+        assert_eq!((first.blocks[0].end, first.blocks[0].tracks.len()), (2.5, 0));
         assert_eq!(pose(&first)[..5], [0.0, 0.0, 1.0, 1.0, 0.0]);
         assert!(pose(&first)[5].is_nan());
         let half = clock.tick(1.5);
@@ -763,6 +892,82 @@ mod tests {
         assert!(clock.send(&frames(3, 0.0), room - 1).is_none());
         assert!(clock.send(&frames(3, 0.0), room).is_some());
         assert!(clock.send(&[super::super::COMMIT, 2000f64.to_bits(), 0], room).is_some());
+    }
+
+    fn played(now: f64, key: u64, flags: u64, channels: &[(usize, &[f64])]) -> Vec<u64> {
+        let mut words = vec![super::super::FRAMES, now.to_bits(), RUN | key];
+        words.extend(bits(&[now, 2.0, 0.0, 0.0, 1.0, 0.5, 100.0, 80.0]));
+        words.push(flags);
+        for index in 0..POSE_WIDTH {
+            let values = channels.iter().find(|(known, _)| *known == index).map_or(&[][..], |(_, values)| values);
+            words.push(values.len() as u64);
+            words.extend(bits(values));
+            if !values.is_empty() {
+                words.extend([0, 1]);
+                words.extend(bits(&[0.0, 0.0, 1.0, 1.0]));
+            }
+        }
+        words
+    }
+
+    #[test]
+    fn a_window_plays_plain_keyframes_and_their_clip() {
+        let mut clock = Clock(0);
+        let (width, shift): (&[f64], &[f64]) = (&[20.0, 60.0, 100.0], &[0.0, 10.0, 0.0]);
+        let channels = [(0, &[0.0, 8.0, 0.0][..]), (2, &[1.0, 2.0, 1.0]), (3, &[1.0, 2.0, 1.0]), (4, &[0.0, 1.0, 0.0]), (7, shift), (8, width), (9, &[40.0, 40.0, 80.0])];
+        for (flags, top, bottom) in [(MAY_USE_WINDOW, 30.0, 10.0), (MAY_USE_WINDOW | IS_FLIPPED, 10.0, 30.0)] {
+            let started = clock.ask(&played(1.0, 1, flags, &channels));
+            let tracks = &started.blocks[0].tracks;
+            assert_eq!(tracks.iter().map(|track| track.1).collect::<Vec<_>>(), [0, 2, 5, 9, 10, 11, 12]);
+            for ((word, kind), value) in tracks.iter().zip([8.0, 0.5, 2.0, 20.0, top, 20.0, bottom]) {
+                let at = if *kind == 2 { 2 } else { 0 };
+                assert_eq!(*word, RUN | 1 | kind << KIND);
+                let track = crate::window_track(clock.0, *word, at, tracks.len()).unwrap();
+                assert_eq!((track.start, track.end.round(), track.value(2.0), track.has_keyframes()), (1.0, 3.0, value, true), "{kind}");
+                assert!(crate::window_track(clock.0, *word, 1, tracks.len()).is_none());
+            }
+            let last = clock.tick(3.0);
+            assert!(last.blocks[0].tracks.is_empty());
+            assert_eq!(last.ends, [(RUN | 1, 1)]);
+        }
+    }
+
+    #[test]
+    fn a_window_refuses_keyframes_it_can_not_draw() {
+        let mut clock = Clock(0);
+        let mut count = |flags, channels: &[(usize, &[f64])]| {
+            let reply = clock.ask(&played(1.0, 1, flags, channels));
+            clock.ask(&[super::super::STOP, 1f64.to_bits(), reply.place, ALL]);
+            reply.blocks[0].tracks.len()
+        };
+        let moved: (usize, &[f64]) = (0, &[0.0, 8.0]);
+        assert_eq!(count(MAY_USE_WINDOW, &[moved]), 1);
+        assert_eq!(count(0, &[moved]), 0);
+        assert_eq!(count(MAY_USE_WINDOW | AUTOREVERSES, &[moved]), 0);
+        assert_eq!(count(MAY_USE_WINDOW, &[moved, (1, &[4.0, 4.0])]), 0, "a still offset is not at rest");
+        assert_eq!(count(MAY_USE_WINDOW, &[moved, (4, &[0.5, 0.5])]), 1, "the page draws a still opacity");
+        assert_eq!(count(MAY_USE_WINDOW, &[moved, (4, &[0.0, 0.5, 1.0])]), 0, "keys differ");
+        assert_eq!(count(MAY_USE_WINDOW, &[moved, (10, &[0.0, 4.0])]), 0, "the radius of a clip moves");
+        assert_eq!(count(MAY_USE_WINDOW, &[(0, &[f64::NAN, 8.0])]), 0);
+        assert_eq!(count(MAY_USE_WINDOW, &[(0, &[0.0])]), 0);
+    }
+
+    #[test]
+    fn the_page_follows_a_held_window_track() {
+        let mut clock = Clock(0);
+        let channels = [(0, &[0.0, 8.0][..]), (6, &[0.0, 8.0]), (8, &[20.0, 60.0])];
+        let started = clock.ask(&played(1.0, 1, MAY_USE_WINDOW, &channels));
+        let tracks = &started.blocks[0].tracks;
+        let motion = loom_render::presentation::Motion::to(1.0, 20.0, 3.0, 0.0, 2.0).unwrap();
+        for (word, kind) in tracks.iter().filter(|track| [0, 9].contains(&track.1)) {
+            assert!(crate::window_track(clock.0, *word, 0, tracks.len()).is_some(), "{kind}");
+            crate::continue_window_track(clock.0, *word, 0, 1.0, 0.0, 0.0, motion);
+        }
+        let (held, half) = (motion.sample(2.0).position, clock.tick(2.0));
+        let pose = &half.blocks[0].parts[0].3;
+        assert_eq!([pose[0], pose[6], pose[7]], [held, held, 0.0]);
+        assert_eq!(pose[8], 100.0 - held - 26.0);
+        assert_eq!(clock.tick(3.0).blocks[0].parts[0].3[0], 8.0);
     }
 
     #[test]

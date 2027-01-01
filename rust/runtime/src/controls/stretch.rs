@@ -198,9 +198,9 @@ pub struct StripWheel {
     buffered: Vec<u64>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StripTurn {
-    pub target: Option<u32>,
+    pub target: Option<(u32, f64)>,
     pub hold: bool,
     pub clear: bool,
     pub release: bool,
@@ -260,22 +260,20 @@ impl StripWheel {
         released: &mut Vec<u64>,
         find: impl FnOnce() -> Option<InstanceId>,
         read: impl Fn(InstanceId) -> Option<Strip>,
-    ) -> Option<InstanceId> {
+    ) -> Option<(InstanceId, Strip)> {
         let phase = e.phase.0;
         if Self::starts(e.phase) {
             let continues =
                 self.undecided && phase & EventPhase::BEGAN.0 != 0 && !self.buffered.is_empty();
             self.latched = true;
-            self.target = find();
-            self.undecided = self
-                .target
-                .and_then(&read)
-                .is_some_and(|s| s.horizontal_only);
+            let hit = find().and_then(|id| read(id).map(|strip| (id, strip)));
+            self.target = hit.map(|(id, _)| id);
+            self.undecided = hit.is_some_and(|(_, strip)| strip.horizontal_only);
             if !continues || !self.undecided {
                 self.buffered.clear();
             }
             released.clear();
-            return self.decide(e, released);
+            return self.decide(e, released).and(hit);
         }
         if phase == 0 && e.momentum.0 == 0 {
             self.reset();
@@ -286,16 +284,17 @@ impl StripWheel {
             return (!strip.horizontal_only
                 || horizontal(e.delta)
                 || (!precise && phase == 0 && strip.passing_distance(e.delta.y).is_some()))
-            .then_some(id);
+            .then_some((id, strip));
         }
-        if self.target.is_some_and(|id| read(id).is_none()) {
+        let strip = self.target.and_then(read);
+        if strip.is_none() {
             self.target = None;
         }
         let target = self.decide(e, released);
         if e.momentum.0 & EventPhase::ENDED.0 != 0 || phase & EventPhase::CANCELLED.0 != 0 {
             self.reset();
         }
-        target.filter(|&id| read(id).is_some_and(|s| s.rendered && s.furthest > 0.))
+        target.zip(strip).filter(|(_, s)| s.rendered && s.furthest > 0.)
     }
 }
 

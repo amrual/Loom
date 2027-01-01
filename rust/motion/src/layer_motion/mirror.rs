@@ -23,7 +23,10 @@ fn bounded(value: f64, fallback: f64) -> f64 {
 impl Mirror {
     pub fn sample(&self, now: f64) -> ([f64; 11], bool) {
         let progress = self.clock.progress(now);
-        let part = progress.unwrap_or(self.end);
+        (self.at(progress.unwrap_or(self.end)), progress.is_none())
+    }
+
+    pub fn at(&self, part: f64) -> [f64; 11] {
         let [x, y, sx, sy, opacity, radius, mask_x, mask_y, mask_width, mask_height, mask_radius] =
             self.channels.each_ref().map(|channel| {
                 channel
@@ -39,22 +42,19 @@ impl Mirror {
         let mask_x = (whole_width - width) / 2.0 + bounded(mask_x.unwrap_or(0.0), 0.0);
         let mask_y = (whole_height - height) / 2.0 + bounded(mask_y.unwrap_or(0.0), 0.0);
         let mask_radius = bounded(mask_radius.unwrap_or(0.0), 0.0).min(width / 2.0).min(height / 2.0).max(0.0);
-        (
-            [
-                bounded(x.unwrap_or(0.0), 0.0),
-                bounded(y.unwrap_or(0.0), 0.0),
-                bounded(sx.unwrap_or(1.0), 1.0),
-                bounded(sy.unwrap_or(1.0), 1.0),
-                opacity,
-                radius,
-                mask_x,
-                mask_y,
-                width,
-                height,
-                mask_radius,
-            ],
-            progress.is_none(),
-        )
+        [
+            bounded(x.unwrap_or(0.0), 0.0),
+            bounded(y.unwrap_or(0.0), 0.0),
+            bounded(sx.unwrap_or(1.0), 1.0),
+            bounded(sy.unwrap_or(1.0), 1.0),
+            opacity,
+            radius,
+            mask_x,
+            mask_y,
+            width,
+            height,
+            mask_radius,
+        ]
     }
 }
 

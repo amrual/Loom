@@ -613,3 +613,71 @@ fn the_live_page_gives_the_frame_of_a_menu_row() {
     assert!(crate::free(page));
     assert_eq!(at(210., 680.), -1);
 }
+
+#[test]
+fn menu_pointer_rows_keep_entry_order_and_the_first_duplicate() {
+    use crate::{Environment, Input, Opening, Trust, View, ask_page, command_page, open_page};
+    use crate::page::motion_tests::{rect, test_document};
+
+    let bytes = test_document(r#"
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 26, height: 24).background(.surface).offset(x: 55, y: 30).id("menu.2")
+            Rect().frame(width: 56, height: 30).background(.surface).offset(x: 0, y: 30).id("menu.2")
+            Rect().frame(width: 35, height: 24).background(.surface).offset(x: 8, y: 32).id("menu.3")
+            Rect().frame(width: 31, height: 25).background(.surface).offset(x: 12, y: 35).id("menu.1")
+            Rect().frame(width: 32, height: 21).background(.surface).id("menu.0")
+            Rect().frame(width: 32, height: 8).background(.surface).offset(x: 55, y: 65).id("menu.4")
+        }.fillWidth().fillHeight()
+    "#);
+    let view = View {
+        size: [120., 100.], scale: 1., now: 0., is_dark: false, is_right_to_left: false, is_fixture: true, is_capturing: false,
+        is_active: true, is_key: true, reduces_transparency: false, reduces_motion: false, blurs: true, is_spoken: false,
+    };
+    let (page, _) = open_page(Opening {
+        bytes: &bytes, trust: Trust::App, state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(),
+        view, sounds: Some(None), fonts: &[],
+    }).unwrap();
+    view.with(|settings| {
+        command_page(page, &[Input::Text("render"), settings, Input::List(&[])]).unwrap();
+    });
+
+    let flags = "D@DFE";
+    let hit = |x: f64, y: f64, highlight: bool| {
+        let bytes = ask_page(page, &[Input::Text("menuRows"), Input::Text(flags), Input::Double(x), Input::Double(y), Input::Bool(highlight)]).unwrap();
+        assert_eq!(bytes.len(), 8);
+        let row = |offset: usize| {
+            let index = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+            (index != u32::MAX).then_some(index as usize)
+        };
+        (row(0), row(4))
+    };
+    let (first, disabled, duplicate) = (rect(page, "menu.0"), rect(page, "menu.1"), rect(page, "menu.2"));
+    let frames = [first, disabled, duplicate].map(|f| MenuRect::new(f.x, f.y, f.width, f.height));
+    let reference = |x: f64, y: f64, highlight: bool| {
+        let point = MenuPoint { x, y };
+        frames.iter().position(|&frame| {
+            let frame = if highlight { frame.inset(5., 1.) } else { frame };
+            frame.contains(point)
+        })
+    };
+
+    assert_eq!(hit(15., 42., true).0, Some(1));
+    assert_eq!(hit(65., 42., true).0, Some(2));
+    assert_eq!(hit(3., 42., true).0, None);
+    assert_eq!(hit(64., 69., true).0, None);
+    assert_eq!(hit(12., 25., true).0, None);
+    assert_eq!(hit(2., 8., true), (Some(0), None));
+
+    for y in 0..75 {
+        for x in 0..95 {
+            let (x, y) = (f64::from(x), f64::from(y));
+            let both = hit(x, y, true);
+            let hover = hit(x, y, false);
+            assert_eq!(both.0, reference(x, y, false), "hover at ({x}, {y})");
+            assert_eq!(both.1, reference(x, y, true), "highlight at ({x}, {y})");
+            assert_eq!(hover.0, both.0, "hover-only at ({x}, {y})");
+            assert_eq!(hover.1, None, "no highlight at ({x}, {y})");
+        }
+    }
+    assert!(crate::free(page));
+}

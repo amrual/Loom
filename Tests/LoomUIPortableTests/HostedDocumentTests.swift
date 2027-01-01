@@ -114,6 +114,15 @@ final class HostedDocumentTests: XCTestCase {
         XCTAssertFalse(page.document.click(at: CGPoint(x: 20, y: 20)))
     }
 
+    func testMirroredScrollPathKeepsTheVerticalDefaultAndInterpolatesEveryChannel() throws {
+        let path = try XCTUnwrap(LoomScrollPath(.record(["offset": 0, "at": [0, 20], "x": [3, 13], "scale": [2, 4], "opacity": [1, 0]]), mirrored: true))
+        let change = try XCTUnwrap(path.change(at: 10))
+        XCTAssertTrue(path.fades)
+        XCTAssertEqual(change.move, CGPoint(x: -5, y: 0))
+        XCTAssertEqual(change.scale, 1.5)
+        XCTAssertEqual(change.opacity, 0.5)
+    }
+
     func testAScrollPathCarriesTheViewAndEverythingInIt() throws {
         let page = try Page("""
         ZStack(alignment: .topLeading) {

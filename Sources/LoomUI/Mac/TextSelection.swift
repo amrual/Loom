@@ -172,7 +172,7 @@ extension LoomView {
     }
 
     var showsHostedLayers: Bool {
-        guard let window, !isHiddenOrHasHiddenAncestor else { return false }
+        guard playbackActive, let window, !isHiddenOrHasHiddenAncestor else { return false }
         return LoomFrameClock.assumeVisible || window.occlusionState.contains(.visible)
     }
 

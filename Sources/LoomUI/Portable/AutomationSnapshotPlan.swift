@@ -17,7 +17,7 @@ enum AutomationSnapshotPlan {
             guard let children = layer.sublayers else { return }
             children.forEach(visit)
             guard children.count > 1 else { return }
-            let ordered = LoomLayerSnapshotPlan.ordered(children, depth: \.zPosition)
+            let ordered = children.sorted { $0.zPosition < $1.zPosition }
             guard !ordered.elementsEqual(children, by: ===) else { return }
             changed.append((layer, children))
             withoutActions { layer.sublayers = ordered }

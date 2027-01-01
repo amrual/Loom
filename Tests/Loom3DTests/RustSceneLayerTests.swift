@@ -1,9 +1,19 @@
 import AppKit
 import Loom3D
+import LoomApp
 import LoomCompiler
 import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 import XCTest
+
+private final class SceneSilentEvents: PageEvents {
+    func ready(_ page: Page) {}
+    func action(_ page: Page, name: String, arguments: [LoomApp.Value]) {}
+    func call(_ page: Page, request: Request, library: String, function: String, arguments: [LoomApp.Value]) {}
+    func mediaNeeded(_ page: Page, ticket: Ticket, source: String, request: MediaRequest) {}
+    func mediaReleased(_ page: Page, ticket: Ticket) {}
+    func failed(_ page: Page, failure: PageFailure) {}
+}
 
 final class RustSceneLayerTests: XCTestCase {
     override func setUp() {
@@ -115,6 +125,71 @@ final class RustSceneLayerTests: XCTestCase {
             load("missing") { answers.append($0) }
             XCTAssertEqual(answers, [Data([1, 2, 3]), nil])
             withExtendedLifetime(view) {}
+        }
+    }
+
+    private func openDirect(_ source: String, trust: LoomTrust, models: LoomModelAssetSource? = nil) throws -> (page: Page, view: LoomMacPageView, window: NSWindow) {
+        let document = try LoomCompiler.compile(source, trust: trust)
+        let context = LoomUIContext(theme: .light, localize: { $0 })
+        let events = SceneSilentEvents()
+        var built: LoomMacPageView?
+        let destination = Destination { page, _, values, _ in
+            let view = LoomMacPageView(page: page, document: document, context: context, values: values, frame: CGRect(x: 0, y: 0, width: 400, height: 300), images: nil, models: models, trust: trust)
+            try page.attach(view.session) { _ in }
+            built = view
+        }
+        let page = try Page("scene-direct", destination, [:], .init(), events)
+        let view = try XCTUnwrap(built)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        window.orderFrontRegardless()
+        addTeardownBlock { page.close(); window.close() }
+        view.updateNow()
+        view.layer?.sublayers?.forEach { $0.layoutIfNeeded() }
+        CATransaction.flush()
+        return (page, view, window)
+    }
+
+    func testOnlyDirectDocumentsOfTheAppReadItsModels() throws {
+        var asked: Set<String> = []
+        let previous = Loom3D.modelLoader
+        Loom3D.modelLoader = { name, _ in asked.insert(name) }
+        defer { Loom3D.modelLoader = previous }
+        for (trust, seconds) in [(LoomTrust.untrusted, 0.4), (.user, 0.4), (.app, 5)] {
+            let (page, view, _) = try openDirect("Scene3D(shadows: false) { Model(\"\(trust).glb\") }.frame(width: 200, height: 120)", trust: trust)
+            defer { page.close() }
+            let deadline = Date().addingTimeInterval(seconds)
+            while asked.isEmpty, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                view.updateNow()
+                view.layer?.sublayers?.forEach { $0.layoutIfNeeded() }
+                CATransaction.flush()
+            }
+        }
+        XCTAssertEqual(asked, ["app.glb"])
+    }
+
+    func testADirectPageModelSourceOwnsBothHitsAndMisses() throws {
+        final class Models: LoomModelAssetSource {
+            let modelAssetScope = "local"
+            func modelPayloadData(named name: String) -> Data? {
+                name == "here" ? Data([1, 2, 3]) : nil
+            }
+        }
+        let previous = Loom3D.modelLoader
+        defer { Loom3D.modelLoader = previous }
+        Loom3D.modelLoader = { _, _ in XCTFail("An explicit source must not fall through to the app") }
+        for trust in [LoomTrust.untrusted, .user, .app] {
+            let (page, view, _) = try openDirect("Scene3D(shadows: false) { Mesh(.box) }.frame(width: 200, height: 120)", trust: trust)
+            defer { page.close() }
+            let host: any LoomPageView = view
+            host.models = Models()
+            let load = try XCTUnwrap(view.sceneModel)
+            var answers: [Data?] = []
+            load("here") { answers.append($0) }
+            load("missing") { answers.append($0) }
+            XCTAssertEqual(answers, [Data([1, 2, 3]), nil])
         }
     }
 

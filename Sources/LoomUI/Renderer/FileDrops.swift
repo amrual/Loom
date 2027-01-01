@@ -50,8 +50,11 @@ extension Screen {
     }
 
     private func takesDrops(at p: CGPoint, contents: LoomDropContents) -> Bool {
-        acceptsFieldText(at: p, contents: contents) ||
-            (passesThroughNonInteractive ? hit(p, { $0.takesDrop(of: contents.kinds) }) != nil : runtime.dropTargets) ||
+        if passesThroughNonInteractive, !drawing { finishOpening() }
+        return acceptsFieldText(at: p, contents: contents) ||
+            (passesThroughNonInteractive
+                ? runtime.request([.string("takesDrops"), .double(p.x), .double(p.y), .int(Int(contents.kinds))], observing: true)?.firstFlag == true
+                : runtime.dropTargets) ||
             dropChild(at: p, contents: contents) != nil
     }
 

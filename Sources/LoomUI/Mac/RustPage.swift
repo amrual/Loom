@@ -1340,11 +1340,11 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
         guard view.rustDeferredLayout, var reply = answer([.string("foreground"), .double(point.x), .double(point.y)], geometry: true) else { return nil }
         return reply.byte().map { $0 != 0 }
     }
-    func shield(in bounds: CGRect) -> LoomDropShieldPlan? {
-        guard view.rustDeferredLayout, var reply = answer([.string("dropShield"), .double(bounds.minX), .double(bounds.minY), .double(bounds.width), .double(bounds.height), .bool(display.raisesInScrolls)]) else { return nil }
-        var plan = LoomDropShieldPlan()
-        if let kinds = reply.byte(), let x = reply.double(), let y = reply.double(), let w = reply.double(), let h = reply.double() { plan.cover(CGRect(x: x, y: y, width: w, height: h), kinds: kinds) }
-        return plan
+    func shield(in bounds: CGRect) -> (kinds: UInt8, area: CGRect)? {
+        guard view.rustDeferredLayout, var reply = answer([.string("dropShield"), .double(bounds.minX), .double(bounds.minY), .double(bounds.width), .double(bounds.height), .bool(display.raisesInScrolls)]),
+              let kinds = reply.byte(), let x = reply.double(), let y = reply.double(), let w = reply.double(), let h = reply.double() else { return nil }
+        let area = CGRect(x: x, y: y, width: w, height: h).intersection(bounds)
+        return area.isNull || area.isEmpty ? nil : (kinds, area)
     }
 
     private func raisePlane() { _ = view.raisedLayerHost(); attach(); view.raiseAboveNatives() }
@@ -1479,12 +1479,13 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
         if bits & 2 != 0 { surface = nil; sync(.scroll); flushPendingSync() }
         return (consumed, bits & 4 != 0, bits & 8 != 0, bits & 16 != 0)
     }
-    func stripTurn(_ event: NSEvent, at p: CGPoint, replayed: Bool) -> (strip: Element?, hold: Bool, clear: Bool, release: Bool, reset: Bool)? {
+    func stripTurn(_ event: NSEvent, at p: CGPoint, replayed: Bool) -> (move: (Element, CGFloat)?, hold: Bool, clear: Bool, release: Bool, reset: Bool)? {
         guard !places.isEmpty, var reply = observe([.string("stripTurn"), .double(p.x), .double(p.y)] + slideArgs + [
             .int(Int(bitPattern: event.phase.rawValue)), .int(Int(bitPattern: event.momentumPhase.rawValue)),
             .double(event.scrollingDeltaX), .double(event.scrollingDeltaY), .bool(event.hasPreciseScrollingDeltas), .bool(replayed)
         ]), let bits = reply.byte() else { return nil }
-        return (reply.count().flatMap(scrollElement), bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0)
+        let move = reply.count().flatMap(scrollElement).flatMap { strip in reply.double().map { (strip, CGFloat($0)) } }
+        return (move, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0)
     }
     func stripMove(_ question: [Value]) -> (offset: CGFloat, settling: Bool)? {
         guard isLive, var reply = observe(question), let offset = reply.double(), let settling = reply.byte() else { return nil }

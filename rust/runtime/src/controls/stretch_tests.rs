@@ -261,7 +261,7 @@ impl Router {
             &mut self.released,
             || hit.then_some(InstanceId(4)),
             |_| Some(self.strip),
-        ) == Some(InstanceId(4))
+        ).map(|(id, _)| id) == Some(InstanceId(4))
     }
 }
 #[test]
@@ -279,6 +279,7 @@ fn unphased_wheels_decided_event_by_event() {
 fn passing_strip_stops_taking_plain_wheels_at_edge() {
     let mut r = Router::new(true);
     r.strip.passes_wheel = true;
+    assert!(!r.send(0., -2., 0, 0, true, true));
     assert!(r.send(0., -2., 0, 0, true, false));
     assert_eq!(
         wheel_distance(Point { x: 0., y: -2. }, false, Some(r.strip)),
@@ -418,7 +419,7 @@ fn gone_or_fitting_strip_left_alone() {
     assert!(r.send(9., 0., 4, 0, false, true));
     r.strip.furthest = 0.;
     assert!(!r.send(9., 0., 4, 0, false, true));
-    assert_eq!(
+    assert!(
         r.route.route(
             WheelEvent {
                 phase: EventPhase::CHANGED,
@@ -428,7 +429,6 @@ fn gone_or_fitting_strip_left_alone() {
             &mut r.released,
             || None,
             |_| None
-        ),
-        None
+        ).is_none()
     );
 }

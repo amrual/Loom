@@ -55,7 +55,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         layer.addSublayer(content)
         renderer.onInlineMedia = { [weak self] in self?.syncPlayback() }
         renderer.onMediaPlaybackEvent = { [weak self] element, event in
-            if let self { LoomHostedLayersPlan.dispatchPlaybackEvent(event, on: element, in: self.runtime) }
+            if let self, let action = element.style.onChange { self.runtime.perform(action: action, on: element, arguments: [event]) }
         }
         runtime.delegate = self
         renderer.loadShaders(of: document) { [weak self] in self?.rebuild() }

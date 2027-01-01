@@ -115,6 +115,48 @@ public enum LoomHostClock {
     public static var now: TimeInterval { TimeInterval(LoomTraceClock.uptimeNanoseconds()) / 1_000_000_000 }
 }
 
+public enum LoomDeveloperInput {
+    private struct Entry {
+        weak var event: AnyObject?
+        let timestamp: TimeInterval
+        let kind: Int
+    }
+
+    private static var depth = 0
+    private static var entries: [Entry] = []
+
+    @_spi(LoomTools) public static var isActive: Bool { depth > 0 }
+
+    @_spi(LoomTools) public static func perform<T>(_ body: () throws -> T) rethrows -> T {
+        try performInternal(body)
+    }
+
+    @_spi(LoomTools) public static func mark(_ event: LoomInputEvent) {
+        entries.removeAll { $0.event == nil && $0.timestamp <= 0 }
+        if entries.count >= 64 { entries.removeFirst(entries.count - 63) }
+        entries.append(Entry(event: event, timestamp: event.timestamp, kind: event.eventKind.rawValue))
+    }
+
+    package static func performInternal<T>(_ body: () throws -> T) rethrows -> T {
+        depth += 1
+        defer { depth -= 1 }
+        return try body()
+    }
+
+    package static func matches(_ event: LoomInputEvent) -> Bool {
+        if depth > 0 { return true }
+        guard !entries.isEmpty else { return false }
+        let kind = event.eventKind.rawValue
+        if entries.contains(where: { $0.event === event }) { return true }
+        if event.timestamp > 0, let index = entries.firstIndex(where: { $0.timestamp == event.timestamp && $0.kind == kind }) {
+            entries.remove(at: index)
+            return true
+        }
+        entries.removeAll { $0.event == nil && $0.timestamp <= 0 }
+        return false
+    }
+}
+
 package enum LoomPointerLockBridge {
     private static func call(_ args: [Value]) -> LoomRustReader? {
         let packet = [UInt8]("LPS1".utf8) + LoomRustPacket(.list([.string("pointerLock")] + args), compact: true).bytes

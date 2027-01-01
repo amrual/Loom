@@ -225,7 +225,7 @@ open class SimpleLayer: LoomHostLayer {
         return enlarged?.image
     }
 
-    var keyframes: LoomLayerKeyframes? { didSet { bump() } }
+    var keyframes: LoomLayerRuns? { didSet { bump() } }
     var concealed: [String: TimeInterval] = [:] { didSet { if concealed != oldValue { changed(301) } } }
     var isConcealed: Bool { !concealed.isEmpty && concealed.values.contains { $0 > LoomHostMotion.now() } }
 

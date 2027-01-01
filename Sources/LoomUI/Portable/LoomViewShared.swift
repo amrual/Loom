@@ -34,8 +34,6 @@ public extension LoomPlatformView {
 }
 
 public extension LoomView {
-    var userActions: UInt64 { runtime.userActions }
-
     func startSources() {
         runtime.activateSources()
     }

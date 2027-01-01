@@ -18,6 +18,77 @@ public extension LoomPageView {
         session.perform(action: action, on: element, arguments: [.string(link)], directInput: directInput)
         return true
     }
+
+    func element(withId id: String) -> Element? {
+        if let view = self as? LoomView { return view.element(withId: id) }
+        #if os(macOS) && !LOOM_PORTABLE
+        return automationElements.flatMap { automationElement(id, in: $0) }
+        #else
+        return nil
+        #endif
+    }
+
+    func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
+        if let view = self as? LoomView { return view.elements(where: match, limit: limit) }
+        #if os(macOS) && !LOOM_PORTABLE
+        return automationElements.map { RenderedInspection.elements(in: $0, limit: limit, where: match) } ?? []
+        #else
+        return []
+        #endif
+    }
+
+    func rect(of element: Element) -> CGRect {
+        (self as? LoomView)?.rect(of: element) ?? element.frame
+    }
+
+    func absoluteFrame(_ element: Element) -> CGRect {
+        (self as? LoomView)?.absoluteFrame(element) ?? element.frame
+    }
+
+    func attachmentLayer(for element: Element) -> LoomPlatformLayer? {
+        if let view = self as? LoomView { return view.attachmentLayer(for: element) }
+        #if os(macOS) && !LOOM_PORTABLE
+        if let page = self as? LoomMacPageView, let ref = element.renderObject as? LoomRowReference,
+           let layers = page.namedLayers(target: .list(ref.handle)), layers.count == 1 { return layers[0] }
+        #endif
+        return element.style.id.isEmpty ? nil : attachmentLayer(id: element.style.id)
+    }
+
+    func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
+        if let view = self as? LoomView { return view.deepestElement(at: point, where: match) }
+        #if os(macOS) && !LOOM_PORTABLE
+        guard let root = automationElements else { return nil }
+        if var hits = hitQuery("hitTargets", point) {
+            var byId: [UInt64: Element] = [:]
+            func collect(_ e: Element) {
+                if let ref = e.renderObject as? LoomRowReference, let id = ref.handle.last?.asInt {
+                    byId[UInt64(bitPattern: Int64(id))] = e
+                }
+                for child in e.children { collect(child) }
+            }
+            collect(root)
+            while let id = hits.integer(8), hits.count() != nil, hits.double() != nil, hits.double() != nil {
+                if let element = byId[id], !element.style.hidden, match(element) { return element }
+            }
+            return nil
+        }
+        return RenderedInspection.elements(in: root, limit: .max) { $0.frame.contains(point) && match($0) }.last
+        #else
+        return nil
+        #endif
+    }
+
+    func scroll(_ element: Element, by dy: CGFloat) {
+        if let view = self as? LoomView { return view.scroll(element, by: dy) }
+        #if os(macOS) && !LOOM_PORTABLE
+        guard let page = self as? LoomMacPageView,
+              let owner = (element.renderObject as? LoomRowReference)?.handle.last ?? element.scrollInstance.map({ .int(Int(truncatingIfNeeded: $0)) }) else { return }
+        _ = page.session.request([.string("scrollFlight"), owner, .double(dy), .bool(false)], observing: true)
+        page.session.dirty = true
+        page.needsLayout = true
+        page.updateNow()
+        #endif
+    }
 }
 
 public extension LoomView {

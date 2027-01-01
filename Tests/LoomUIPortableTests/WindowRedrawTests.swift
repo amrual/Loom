@@ -128,7 +128,7 @@ final class WindowRedrawTests: HeldMotionTestCase {
         pass(0.005)
         XCTAssertTrue(LoomHostMotion.isRunning(in: first))
         XCTAssertFalse(LoomHostMotion.isRunning(in: second))
-        other.play(for: 0.03, holds: false) { _ in LoomLayerKeyframes.Pose() }
+        other.applyKeyframes(LoomKeyframes(values: ["x": [0, 0]], duration: 0.03), LoomKeyframeMirrorOptions(maximumDuration: 1, maximumRepeats: 0), completion: nil)
         pass(0.01)
         XCTAssertFalse(LoomHostMotion.isRunning(in: first))
         XCTAssertTrue(LoomHostMotion.isRunning(in: second))

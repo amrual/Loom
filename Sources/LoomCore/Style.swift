@@ -484,7 +484,6 @@ struct RareInteract: StylePart {
     var onDrop: Int32? = nil
     var onDropHover: Int32? = nil
     var onFocus: Int32? = nil
-    var dropKinds: UInt8 = DropKinds.all
     var onDoubleTap: Int32? = nil
     var onTextAction: Int32? = nil
     var onMagnify: Int32? = nil
@@ -989,11 +988,10 @@ struct RareLayout: StylePart {
         case .prefix: self.prefix = v.text
         case .suffix: self.suffix = v.text
         case .contentType: self.contentType = v.text
-        case .dropKinds: self.dropKinds = DropKinds.parse(v)
         case .chartType: self.chartType = v.text
         case .chartOptions: self.chartOptions = v
         case .onAppear, .onDisappear, .onFlight, .rowSpacing: break
-        case .minWidth, .minCellWidth, .cellHeight, .blobs, .glassWave, .priority, .justify, .position, .twist, .clockwise, .cancelIcon, .inset, .cutout, .animated, .force, .ceilShares, .alignsOverflow, .pixelCenter, .counterKerned, .counterReversed, .counterCount, .compact, .origin, .step, .loading, .rasterize, .svg, .knob, .swallowsScroll, .scrollBinding, .geometryBinding, .hoverPoint, .glassSize, .tooltip, .loadMore, .series, .axisX, .chartRange, .chartVisible, .flightSource, .progress, .iconOffset, .badge, .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing, .blocksPaging, .focusable, .cursor, .moveDisabled, .minValue, .maxValue: break
+        case .minWidth, .minCellWidth, .cellHeight, .blobs, .glassWave, .priority, .justify, .position, .twist, .clockwise, .cancelIcon, .inset, .cutout, .animated, .force, .ceilShares, .alignsOverflow, .pixelCenter, .counterKerned, .counterReversed, .counterCount, .compact, .origin, .step, .loading, .rasterize, .svg, .knob, .swallowsScroll, .scrollBinding, .geometryBinding, .hoverPoint, .glassSize, .tooltip, .dropKinds, .loadMore, .series, .axisX, .chartRange, .chartVisible, .flightSource, .progress, .iconOffset, .badge, .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing, .blocksPaging, .focusable, .cursor, .moveDisabled, .minValue, .maxValue: break
         case .flightTarget:
             let id: String? = switch v { case let .string(name): name; case let .record(fields): fields["id"]?.asString; default: nil }
             self.flightTargetId = id?.isEmpty == false ? id : nil
@@ -1013,20 +1011,4 @@ public enum DropKinds {
     public static let text: UInt8 = 4
     public static let all: UInt8 = 7
     public static let app: UInt8 = 8
-    public static let names: [(String, UInt8)] = [("files", files), ("image", image), ("text", text), ("app", app)]
-
-    public static func parse(_ v: Value) -> UInt8 {
-        let bit: (Substring) -> UInt8 = { $0 == "files" || $0 == "file" ? files : $0 == "image" || $0 == "images" ? image : $0 == "text" || $0 == "string" ? text : $0 == "app" ? app : 0 }
-        var mask: UInt8 = 0
-        switch v {
-        case let .string(s): for p in s.unicodeScalars.split(whereSeparator: { $0 == "," || $0 == " " }) { mask |= bit(Substring(p)) }
-        case let .list(items): for item in items { if case let .string(s) = item { mask |= bit(s[...]) } }
-        default: break
-        }
-        return mask == 0 ? all : mask
-    }
-
-    public static func list(_ mask: UInt8) -> Value {
-        .list(names.filter { mask & $0.1 != 0 }.map { .string($0.0) })
-    }
 }

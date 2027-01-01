@@ -298,6 +298,20 @@ fn a_scroll_keeps_its_target_through_its_phases_and_momentum() {
 }
 
 #[test]
+fn a_scroll_handler_hears_a_new_gesture_after_a_list_that_never_saw_one_end() {
+    let mut screen = Screen::open(
+        r#"VStack(spacing: 0) { ScrollView { Rect().frame(height: 900) }.frame(height: 40); Rect().frame(height: 40).fillWidth().onScroll { emit("view", phase) } }"#,
+        surface(200., 80.),
+    );
+    screen.scroll(at(100., 20.), 0., -20., true);
+    screen.now = 1.;
+    screen.frame();
+    assert_eq!(screen.take(), Vec::<String>::new());
+    screen.scroll(at(100., 60.), 0., -20., true);
+    assert_eq!(screen.take(), ["view began"]);
+}
+
+#[test]
 fn cancelling_reports_an_unfinished_scroll_once() {
     let mut view = pad(".onScroll { log = log + [phase] }", false);
     assert!(view.turns(INSIDE, [Phase::Began, Phase::None], 1., 0));

@@ -25,7 +25,6 @@ pub(super) struct Gesture {
     took_last: Option<Option<Inner>>,
     outer_took: bool,
     stays_outer: bool,
-    is_sideways: bool,
 }
 
 pub fn scroll_places(page: u64, at: Point) -> Vec<[f64; 2]> {
@@ -52,7 +51,6 @@ impl Holder {
         if !goes_on {
             self.gesture = Gesture::default();
         }
-        self.gesture.is_sideways = by[0].abs() > by[1].abs();
         let outer = Offer { page: self.page, at };
         match roll {
             Roll::Momentum => match self.gesture.took_last {
@@ -89,7 +87,7 @@ impl Holder {
             Some(_) => self.gesture.latched = held,
             None => {
                 self.gesture.outer_took = true;
-                self.gesture.stays_outer |= self.gesture.is_sideways && self.gesture.latched.is_none();
+                self.gesture.stays_outer |= self.gesture.latched.is_none();
             }
         }
         self.gesture.took_last = Some(held);
@@ -106,7 +104,7 @@ impl Holder {
         if target != old {
             steps.push(self.step(target, Pointer::Move { held: false }, at));
         } else if target.is_some() && gave_outer {
-            steps.push(Step { page: self.page, pointer: Pointer::Leave, at: Some(at) });
+            steps.push(self.step(None, Pointer::Move { held: false }, at));
         }
         steps
     }
@@ -275,12 +273,13 @@ mod tests {
     }
 
     #[test]
-    fn a_sideways_gesture_of_the_outer_page_stays_with_it() {
-        for (by, then) in [(ACROSS, vec!["outer"]), (DOWN, vec!["upper", "lower", "outer"])] {
+    fn a_gesture_of_the_outer_page_stays_with_it() {
+        for by in [ACROSS, DOWN] {
             let mut window = Window::open(STACK, true);
             window.roll(Roll::Finger, 50., by, 1.);
             window.takes("outer");
-            assert_eq!(window.roll(Roll::Finger, 50., by, 1.1), then, "{by:?}");
+            assert_eq!(window.roll(Roll::Finger, 50., by, 1.1), ["outer"], "{by:?}");
+            assert_eq!(window.roll(Roll::Finger, 50., by, 1.5), ["upper", "lower", "outer"], "{by:?}");
         }
     }
 
@@ -304,11 +303,11 @@ mod tests {
     fn the_pointer_is_over_the_inner_page_again_after_a_wheel() {
         let mut window = Window::open(STACK, false);
         window.roll(Roll::Finger, 50., DOWN, 1.);
-        assert_eq!(window.rolled(true), [("outer", Pointer::Leave), ("upper", Pointer::Move { held: false })]);
-        assert_eq!(window.rolled(true), [("outer", Pointer::Leave)]);
+        assert_eq!(window.rolled(true), [("outer", Pointer::Move { held: false }), ("upper", Pointer::Move { held: false })]);
+        assert_eq!(window.rolled(true), [("outer", Pointer::Move { held: false })]);
         assert_eq!(window.rolled(false), []);
         window.inner[1].0 = "gone";
         window.roll(Roll::Finger, 50., DOWN, 1.1);
-        assert_eq!(window.rolled(true), [("gone", Pointer::Leave), ("outer", Pointer::Leave), ("lower", Pointer::Move { held: false })]);
+        assert_eq!(window.rolled(true), [("gone", Pointer::Leave), ("outer", Pointer::Move { held: false }), ("lower", Pointer::Move { held: false })]);
     }
 }

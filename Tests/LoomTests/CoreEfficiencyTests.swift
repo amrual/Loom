@@ -23,9 +23,6 @@ final class CoreEfficiencyTests: XCTestCase {
         XCTAssertEqual(Style.length("fill"), .infinity)
         XCTAssertEqual(Style.length(.double(-.infinity)), -1e7)
         XCTAssertNil(Style.finite(.double(.infinity)))
-        XCTAssertEqual(DropKinds.parse("files, images"), 3)
-        XCTAssertEqual(DropKinds.parse(.list(["file", "string", 42])), 5)
-        XCTAssertEqual(DropKinds.parse(.list(["file,image"])), 7)
         for (k, v) in [(PropKey.opacity, Value.double(.nan)), (.scaleY, .double(.infinity)), (.value, .double(.infinity)), (.kerning, -230), (.longPressDelay, 20), (.dragThreshold, -3), (.zIndex, .double(.nan)), (.fontSize, 2000), (.firstLineIndent, -4), (.padding, 8), (.paddingH, 4), (.paddingTop, .double(.nan))] { style.apply(k, v) }
         XCTAssertTrue(style.opacity == 1 && style.scaleY == 1 && style.value == .infinity && style.kerning == -100 && style.longPressDelay == 10 && style.dragThreshold == 0 && style.zIndex == 1000 && style.font.size == 1000 && style.firstLineIndent == 0 && style.padding == Insets(top: 0, leading: 4, bottom: 8, trailing: 4))
         for (k, v) in [(PropKey.opacity, Value.double(0)), (.value, .double(.nan)), (.longPressDelay, .double(.nan)), (.zIndex, .null), (.fontSize, .double(.nan))] { style.apply(k, v) }

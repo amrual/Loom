@@ -457,7 +457,12 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var routesKeys = true
     public var routesShortcutKeys = true
     public var isAccessibilityHidden = false
-    public let models: LoomModelAssetSource?
+    public var models: LoomModelAssetSource?
+    private var storedHapticBudget: LoomHapticBudget?
+    public var hapticBudget: LoomHapticBudget {
+        get { storedHapticBudget ?? LoomHapticBudget.of(trust) }
+        set { storedHapticBudget = newValue }
+    }
     let hostTextRegistry: LoomHostText?
     public var sounds: LoomAudioAssetSource?
     public var effectBudget: LoomEffectBudget?

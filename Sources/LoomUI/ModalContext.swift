@@ -11,7 +11,6 @@ extension LoomModalMorph {
     static let settings = LoomModalTransition.Settings(
         reduceMotion: { LoomModalMorph.reduceMotion() },
         durationScale: { 1 },
-        snapshot: snapshotImage,
         configureMask: { $0.actions = ["position": NSNull(), "bounds": NSNull(), "path": NSNull()] },
         prepareViews: { LoomModalMorph.prepare($0.compactMap(\.appKitView), attach: $1) },
         makeDelegate: LoomAnimationCompletion.init

@@ -3,10 +3,6 @@ import LoomCore
 import LoomCoreAnimation
 import LoomCoreAnimationCA
 
-extension LoomLayerScrolling {
-    static let glideKey = LoomRowMotionRuntimePlan.glideKey
-}
-
 public struct LoomGlidePath {
     public let times: [CFTimeInterval], offsets: [CGFloat], content: CALayer
 }

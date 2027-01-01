@@ -21,26 +21,3 @@ public struct LoomDropContents: Equatable {
         self.init(kinds: kinds, files: files, text: text ?? "", board: board)
     }
 }
-
-extension Element {
-    package func takesDrop(of kinds: UInt8) -> Bool {
-        (style.onDrop != nil || style.onDropHover != nil) && !style.disabled && style.dropKinds & kinds != 0
-    }
-}
-
-public struct LoomDropShieldPlan {
-    public private(set) var kinds: UInt8 = 0
-    private var union = CGRect.null
-
-    public init() {}
-
-    public mutating func cover(_ frame: CGRect, kinds: UInt8) {
-        union = union.union(frame)
-        self.kinds |= kinds
-    }
-
-    public func area(in bounds: CGRect) -> CGRect? {
-        let area = union.intersection(bounds)
-        return area.isNull || area.isEmpty ? nil : area
-    }
-}

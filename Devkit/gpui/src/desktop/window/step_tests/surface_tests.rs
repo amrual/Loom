@@ -380,7 +380,7 @@ fn an_image_opens_from_a_clipped_thumbnail_and_keeps_each_axis() {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Ground { Plate, Frost, Glass }
+enum Ground { Plate, Frost, Grouped, Glass }
 
 #[derive(Clone, Copy, Debug)]
 struct Grown {
@@ -451,9 +451,15 @@ extern "C" fn growing(w: f32, h: f32, _: f32, time: f64) {
         Ground::Plate => loom_quad(left, top, across, down, radius, radius, radius, radius, 0xf6f6f600 | (opacity * 255.).round() as u32, 0., 0),
         Ground::Glass => navigation::test_glass(0., false, 1.),
         _ if opacity <= 0. => {}
-        Ground::Frost => {
+        Ground::Frost | Ground::Grouped => {
             let look = LoomBackdrop { blur: 3. * zoom, saturation: 1.4, opacity, tint: 0x40506060, ..Default::default() };
+            if ground == Ground::Grouped { assert!(loom_group_begin(left, top, across, down, false)); }
             assert!(loom_backdrop([left, top, across, down], [radius; 4], look, &[]));
+            if ground == Ground::Grouped {
+                loom_group_next();
+                loom_quad(left, top, across, down, down / 2., down / 2., down / 2., down / 2., 0xffffffff, 0., 0);
+                assert!(loom_group_end(0, 1.));
+            }
         }
     }
     if clip.is_some() { loom_clip_pop(); }
@@ -551,5 +557,58 @@ fn a_blur_the_window_cannot_pose_stays_with_the_host() {
     ] {
         let _stand = grown(shown, 2.);
         assert_eq!((retained(), DECLINED.get() > 0), ((0, 0), true), "{shown:?}");
+    }
+}
+
+#[test]
+fn a_blur_inside_a_group_stays_with_the_host_and_shows_what_stands_behind_it() {
+    let _guard = exclusive();
+    for scale in [1., 1.5, 2.] {
+        let shown = Grown { ground: Ground::Grouped, ..STRIP };
+        let times = [0.07, 0.31, 0.58, 0.91, 1.];
+        GROWN.set(shown);
+        let pictures = times.map(|t| {
+            REFERENCE.set(Some(t));
+            stand_for(growing, scale).pixels()
+        });
+        let mut stand = grown(shown, scale);
+        let _ = stand.pixels();
+        assert_eq!((retained(), DECLINED.get() > 0), ((0, 0), true), "at {scale}");
+        for (t, expected) in times.into_iter().zip(&pictures) {
+            advance(&mut stand, 10. + t);
+            stand.repaint();
+            let got = stand.pixels();
+            let worst = got.iter().zip(expected).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(matches!(worst, Some(0..=1)), "at {scale}, {t} s: {worst:?}");
+        }
+    }
+}
+
+fn menu_blur() {
+    let look = LoomBackdrop { blur: 12., saturation: 1.4, opacity: 1., tone: 0xf6f6f699, ..Default::default() };
+    assert!(loom_backdrop([10., 10., 80., 60.], [0.; 4], look, &[]));
+}
+
+extern "C" fn over_the_window(_: f32, _: f32, _: f32, _: f64) {
+    menu_blur();
+}
+
+extern "C" fn over_nothing(_: f32, _: f32, _: f32, _: f64) {
+    assert!(loom_group_begin(0., 0., 120., 90., true));
+    menu_blur();
+    loom_group_next();
+    loom_quad(0., 0., 120., 90., 0., 0., 0., 0., 0xffffffff, 0., 0);
+    assert!(loom_group_end(0, 1.));
+}
+
+#[test]
+fn a_menu_blur_with_nothing_behind_it_shows_its_colour_and_not_black() {
+    let _guard = exclusive();
+    for scale in [1., 1.5, 2.] {
+        let at = ((40. * scale) as usize * (120. * scale) as usize + (50. * scale) as usize) * 4;
+        let pixels = stand_for(over_nothing, scale).pixels();
+        assert!(pixels[at..at + 4].iter().all(|channel| *channel >= 245), "at {scale}: {:?}", &pixels[at..at + 4]);
+        let pixels = stand_for(over_the_window, scale).pixels();
+        assert_eq!(pixels[at..at + 4], [148, 148, 148, 255], "at {scale}, over an opaque black window");
     }
 }

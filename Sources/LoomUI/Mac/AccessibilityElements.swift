@@ -74,8 +74,8 @@ extension LoomMacPageView {
 
     private var hostedList: LoomHostedAccessibilityList? { !usesAppKitAccessibility && documentTextInput == nil ? hostedAccessibilityList.flatMap { $0.isEnabled() ? $0 : nil } : nil }
     private var defaultAccessibilityChildren: [Any]? { hostedList?.children ?? (usesAppKitAccessibility || documentTextInput != nil ? super.accessibilityChildren() : spoken(at: nil)) }
-    package override func accessibilityChildren() -> [Any]? { if let hostAccessibilityChildren { return hostAccessibilityChildren({ self.defaultAccessibilityChildren }) }; return defaultAccessibilityChildren }
-    package override func isAccessibilityElement() -> Bool { hostedList != nil || super.isAccessibilityElement() }
+    package override func accessibilityChildren() -> [Any]? { if hiddenFromAccessibility { return [] }; if let hostAccessibilityChildren { return hostAccessibilityChildren({ self.defaultAccessibilityChildren }) }; return defaultAccessibilityChildren }
+    package override func isAccessibilityElement() -> Bool { !hiddenFromAccessibility && (hostedList != nil || super.isAccessibilityElement()) }
     package override func accessibilityRole() -> NSAccessibility.Role? { hostedList == nil ? super.accessibilityRole() : .list }
     package override func accessibilityRows() -> [Any]? { hostedList?.spokenRows ?? super.accessibilityRows() }
     package override func accessibilityVisibleRows() -> [Any]? { hostedList?.spokenRows ?? super.accessibilityVisibleRows() }

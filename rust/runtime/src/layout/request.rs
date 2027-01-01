@@ -596,14 +596,15 @@ fn scroll_actions_default_optional_distances_and_reject_invalid_required_ones() 
     use crate::values::Arena;
     use Value::{Bool, Double};
 
-    let constants = Constants::of_texts(&["row", "list", "center", "top"]);
-    let [row, list, center, top] = [0, 1, 2, 3].map(|i| Value::String(StringId(i)));
+    let constants = Constants::of_texts(&["row", "list", "center", "top", "bottom"]);
+    let [row, list, center, top, bottom] = [0, 1, 2, 3, 4].map(|i| Value::String(StringId(i)));
     let values = Values { constants: &constants, arena: &Arena::default() };
     let read = |name, args: &[Value]| ScrollRequest::read(values, name, args).unwrap();
     let request = |id: &str, aim, animated| Some(ScrollRequest { id: id.to_owned(), aim, animated, duration: None });
     let (nan, infinity) = (Double(f64::NAN), Double(f64::INFINITY));
 
     assert_eq!(read("scroll.to", &[]), None);
+    assert_eq!(read("scroll.to", &[list, bottom, Bool(false)]), request("list", Aim::Anchor(Anchor::End, 0.), false));
     assert_eq!(
         read("scroll.to", &[row, center, Bool(false), Double(12.)]),
         request("row", Aim::Anchor(Anchor::Center, 12.), false)

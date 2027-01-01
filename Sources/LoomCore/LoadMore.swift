@@ -15,10 +15,6 @@ extension Element {
         return clampedScrollOffset(scrollOffset.x + distance) == scrollOffset.x ? nil : distance
     }
 
-    public func mapsVerticalWheel(dy: CGFloat, precise: Bool) -> Bool {
-        !isPager && (!style.stripWheel || (!precise && passingWheelDistance(dy) != nil))
-    }
-
     public func takesStripWheel(dx: CGFloat, dy: CGFloat, precise: Bool, phaseIsEmpty: Bool = true) -> Bool {
         !style.stripWheel || abs(dx) > abs(dy) || (!precise && phaseIsEmpty && passingWheelDistance(dy) != nil)
     }

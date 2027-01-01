@@ -271,6 +271,33 @@ fn plain_rich_markdown_preserves_utf16_ranges_and_text() {
 }
 
 #[test]
+fn rich_markdown_parses_code_strike_italic_bold_and_links() {
+    use loom_runtime::{model::Value, session::Input, span_storage::composed};
+    let source = r"Use `a*b` and ~~old~~ *new* **bold** [x](y) \*not\* * lone";
+    let (string, runs) = rich(source);
+    assert_eq!(string, "Use a*b and old new bold x *not* * lone");
+    assert_eq!(styled(&runs, CODE), Some([4, 3]));
+    assert_eq!(styled(&runs, STRIKE), Some([12, 3]));
+    assert_eq!(styled(&runs, ITALIC), Some([16, 3]));
+    assert_eq!(styled(&runs, BOLD), Some([20, 4]));
+    let found = links(&string, &runs);
+    assert_eq!(targets(&found), ["y"]);
+    assert_eq!(ranges(&found), [[25, 1]]);
+
+    let checked = composed(Input::List(&[Input::Text(source)]), "rich", Input::Null, "", |values, parsed| {
+        assert_eq!(values.string(parsed.text).unwrap(), string);
+        let code = parsed.runs.iter().find(|run| values.lookup(run.attributes, "code").unwrap() == Value::Bool(true)).unwrap();
+        assert_eq!([code.location, code.length], [4, 3]);
+        assert_eq!(values.lookup(code.attributes, "mono").unwrap(), Value::Bool(true));
+        let Value::String(background) = values.lookup(code.attributes, "background").unwrap() else { panic!("missing code background") };
+        assert_eq!(values.string(background).unwrap(), "secondary@0.12");
+        Some(())
+    });
+    assert_eq!(checked, Some(()));
+    assert_eq!(rich("a ** b ~~ c ` d").0, "a ** b ~~ c ` d");
+}
+
+#[test]
 fn rich_markdown_parses_link_labels() {
     let cases = [
         ("[**bold**](u)", "bold"),

@@ -255,7 +255,7 @@ extension LoomModalMorph {
     static func systemBeep() { NSSound.beep() }
 
     static func start(_ request: LoomDocumentModal.MorphRequest) -> LoomDocumentModalMorphing? {
-        LoomModalTransition.run(host: request.host, realView: nil, liveContent: request.liveContent, restoreLiveContent: { $0.appKitView.map(request.restore) },
+        LoomModalTransition.run(host: request.host, liveContent: request.liveContent, restoreLiveContent: { $0.appKitView.map(request.restore) },
                                 controlImage: request.image, backgroundColor: request.background, borderWidth: request.borderWidth, borderColor: request.borderColor,
                                 cornerRadius: request.cornerRadius, controlCornerRadius: request.controlCornerRadius, controlCorners: request.controlCorners,
                                 control: request.control, modal: request.modal, opening: request.opening, liveControl: request.liveControl.map { (layer: $0.layer, host: $0.host) },

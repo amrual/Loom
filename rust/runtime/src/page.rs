@@ -14,7 +14,7 @@ use crate::{
         page::ControlPage,
         segments_wheel::{Route as SegmentRoute, SegmentStep, SegmentsWheel, WheelEvent},
         scroll::ScrollPosition,
-        stretch::{Policy, Stretch, Strip, StripTurn, StripWheel, Tick, edges, held, overscroll},
+        stretch::{Policy, Stretch, Strip, StripTurn, StripWheel, Tick, edges, held, overscroll, wheel_distance},
     },
     display::{Display, Exits, FoundMark, Grid, Sign},
     document::decode,
@@ -3624,20 +3624,23 @@ impl<'doc> Page<'doc> {
             let strip = Self::strip(&self.session, layout, layout.live(id)?)?;
             (!(replayed && strip.horizontal_only)).then_some(strip)
         };
-        let hit = hit.and_then(|at| layout.element(at as usize)).map(|e| layout.identity(e)).filter(|&id| read(id).is_some());
+        let hit = hit.and_then(|at| layout.element(at as usize)).map(|e| layout.identity(e));
         let mut earlier = Vec::new();
         let target = wheel.route(event, precise, &mut earlier, || hit, read);
         let hold = target.is_some() && !wheel.buffered().is_empty();
         let turn = StripTurn {
-            target: target.and_then(|id| layout.instance(layout.live(id)?)),
+            target: target.and_then(|(id, strip)| {
+                let at = layout.instance(layout.live(id)?)?;
+                Some((at, wheel_distance(event.delta, precise, Some(strip))))
+            }),
             hold,
             clear: wheel.buffered().is_empty() || hold && wheel.buffered().len() == 1,
             release: !earlier.is_empty(),
             reset: StripWheel::starts(event.phase) || !earlier.is_empty(),
         };
         self.strip_wheel = wheel;
-        if target.is_some() {
-            self.turned_strip = target;
+        if let Some((id, _)) = target {
+            self.turned_strip = Some(id);
         }
         Ok(turn)
     }
@@ -4391,6 +4394,16 @@ impl<'doc> Page<'doc> {
         self.tips()?.current(|id| view.tooltip_for_identity(id).map(|(text, _)| text))
     }
 
+    pub fn is_tooltip_aimed(&self) -> bool {
+        self.tips().is_some_and(|tips| tips.is_aimed())
+    }
+
+    pub fn leave_tooltip(&mut self) {
+        if let Some(tips) = self.interaction.as_mut().and_then(|state| state.controls.tips.as_mut()) {
+            tips.exit();
+        }
+    }
+
     pub fn tooltip_due(&self) -> Option<f64> {
         self.tips()?.next_due()
     }
@@ -4753,6 +4766,19 @@ impl<'doc> Page<'doc> {
         }))
     }
 
+    pub fn look_target_status(&mut self, id: crate::identity::InstanceId) -> Result<u8> {
+        self.sync_controls()?;
+        Ok(match self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.look_target_state(id))
+        {
+            None => 0,
+            Some((_, disabled, busy, hidden, _)) if disabled || busy || hidden => 1,
+            Some(_) => 2,
+        })
+    }
+
     pub fn perform_look(
         &mut self,
         id: crate::identity::InstanceId,
@@ -4764,14 +4790,14 @@ impl<'doc> Page<'doc> {
         }
         let result = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
             self.sync_controls()?;
-            let Some((instance, disabled, busy, _action)) = self
+            let Some((instance, disabled, busy, hidden, _action)) = self
                 .interaction
                 .as_ref()
                 .and_then(|state| state.view.look_target_state(id))
             else {
                 return Ok(false);
             };
-            if look.locked && (disabled || busy) {
+            if look.locked && (disabled || busy || hidden) {
                 return Ok(false);
             }
             let captured = self
@@ -5019,6 +5045,14 @@ impl<'doc> Page<'doc> {
             .interaction
             .as_ref()
             .is_some_and(|state| state.view.takes_drops()))
+    }
+
+    pub fn takes_drop_at(&mut self, point: Point, kinds: DropKinds) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .is_some_and(|state| state.view.drop_target(point, |target| accepts(target, kinds)).is_some()))
     }
 
     pub fn takes_dropped(&self, instance: u32, kinds: DropKinds) -> bool {

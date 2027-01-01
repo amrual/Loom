@@ -84,7 +84,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         let motion = view.layerScrollMotion
         try flick(view, speed: 3000)
         XCTAssertTrue((motion.gliding != nil), "the release starts Loom's own deceleration")
-        XCTAssertNotNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey), "the deceleration is one Core Animation animation")
+        XCTAssertNotNil(layer.content.animation(forKey: LoomView.glideAnimationKey), "the deceleration is one Core Animation animation")
         let plan = try XCTUnwrap(motion.freeGlide)
         let seed = try XCTUnwrap(motion.releaseVelocity)
         XCTAssertEqual(seed, 3000, accuracy: 1, "the release velocity is the filtered drag velocity, with no threshold or boost")
@@ -101,7 +101,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         }
         for _ in 0..<60 { advance(view) }
         XCTAssertFalse((motion.gliding != nil))
-        XCTAssertNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey))
+        XCTAssertNil(layer.content.animation(forKey: LoomView.glideAnimationKey))
         XCTAssertEqual(Double(scroll.scrollOffset.y), plan.rest)
         let steps = zip(offsets, offsets.dropFirst()).map { $1 - $0 }
         XCTAssertFalse(steps.contains { $0 < 0 }, "no frame moves against the fling")
@@ -180,7 +180,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         let stopped = scroll.scrollOffset.y
         advance(view, frames: 60)
         XCTAssertEqual(scroll.scrollOffset.y, stopped)
-        XCTAssertNil(view.scrollContentLayers(of: scroll).first { $0.animation(forKey: LoomLayerScrolling.glideKey) != nil })
+        XCTAssertNil(view.scrollContentLayers(of: scroll).first { $0.animation(forKey: LoomView.glideAnimationKey) != nil })
     }
 
     func testTheSystemMomentumEndOfAnAcceleratedScrollNeedsSeventyPointsPerSecond() throws {
@@ -282,7 +282,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         XCTAssertFalse((motion.gliding != nil), "AppKit drops the caught velocity and the momentum deltas on the touch, so lifting the fingers does not fling again")
         advance(view, frames: 60)
         XCTAssertEqual(scroll.scrollOffset.y, caught)
-        XCTAssertNil(view.scrollContentLayers(of: scroll).first { $0.animation(forKey: LoomLayerScrolling.glideKey) != nil })
+        XCTAssertNil(view.scrollContentLayers(of: scroll).first { $0.animation(forKey: LoomView.glideAnimationKey) != nil })
     }
 
     func testRestingBeforeTheLiftReleasesWithoutAGlide() throws {
@@ -334,7 +334,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         XCTAssertEqual(pulled, -floor(400 * (1 - 1 / (1 + 0.075 * 200 / 400))), "AppKit's whole-point hyperbolic stretch of a 200 pt pull")
         try send(view, 0, phase: 4)
         XCTAssertTrue((motion.gliding != nil), "the return is a render-server animation")
-        XCTAssertNotNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey))
+        XCTAssertNotNil(layer.content.animation(forKey: LoomView.glideAnimationKey))
         XCTAssertEqual(motion.path[1], Double(pulled))
         XCTAssertEqual(motion.releaseVelocity, 0)
         for _ in 0..<200 {
@@ -367,7 +367,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         advance(view, frames: 10)
         view.scroll(scroll, toOffset: 500, animated: false)
         XCTAssertFalse((motion.gliding != nil))
-        XCTAssertNil(view.scrollContentLayers(of: scroll).first { $0.animation(forKey: LoomLayerScrolling.glideKey) != nil })
+        XCTAssertNil(view.scrollContentLayers(of: scroll).first { $0.animation(forKey: LoomView.glideAnimationKey) != nil })
         XCTAssertEqual(scroll.scrollOffset.y, 500)
 
         try flick(view, speed: 3000)
@@ -429,7 +429,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         XCTAssertGreaterThan(scroll.scrollOffset.y, maxY)
         view.scroll(scroll, toOffset: 500, animated: false)
         XCTAssertFalse((motion.gliding != nil))
-        XCTAssertNil(view.scrollContentLayers(of: scroll).first { $0.animation(forKey: LoomLayerScrolling.glideKey) != nil })
+        XCTAssertNil(view.scrollContentLayers(of: scroll).first { $0.animation(forKey: LoomView.glideAnimationKey) != nil })
         advance(view, frames: 60)
         XCTAssertEqual(scroll.scrollOffset.y, 500)
     }
@@ -673,7 +673,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         XCTAssertFalse((motion.gliding != nil))
         advance(view, frames: 60)
         XCTAssertEqual(scroll.scrollOffset.y, caught)
-        XCTAssertNil(view.scrollContentLayers(of: scroll).first { $0.animation(forKey: LoomLayerScrolling.glideKey) != nil })
+        XCTAssertNil(view.scrollContentLayers(of: scroll).first { $0.animation(forKey: LoomView.glideAnimationKey) != nil })
     }
 
     func testATouchOverASwipeAreaStopsTheGlideWhereItIsShown() throws {

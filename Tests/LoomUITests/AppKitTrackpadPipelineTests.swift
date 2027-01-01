@@ -193,7 +193,7 @@ final class AppKitTrackpadPipelineTests: VisibleWindowTestCase {
             for _ in 0..<60 { advance(view) }
             XCTAssertFalse((motion.gliding != nil), c.id)
             XCTAssertEqual(Double(scroll.scrollOffset.y), c.momentumDestination, "\(c.id) rests on destinationOrigin")
-            XCTAssertNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey), c.id)
+            XCTAssertNil(layer.content.animation(forKey: LoomView.glideAnimationKey), c.id)
         }
         print("appkit pipeline framePerEvent=\(framePerEvent): cases=\(cases.count) dragOriginMaxError=\(dragError) releaseVelocityMaxError=\(velocityError) seedMaxError=\(seedError) liveFrameMaxError=\(frameError)")
     }

@@ -180,6 +180,10 @@ impl Holder {
         self.right.is_some()
     }
 
+    pub fn pass_right(&mut self) {
+        self.right = self.right.and(Some(Press::Outer));
+    }
+
     pub fn takes(&self, at: Point, inner: impl Fn(&str, Point) -> Option<Held>) -> bool {
         self.choose(at, &inner).is_some()
     }
@@ -211,7 +215,11 @@ impl Holder {
                 if self.right.is_some() {
                     self.right = self.to_press(self.right, Pointer::RightRelease, at, &inner, &mut steps).and(None);
                 }
-                self.enter(self.choose(at, &inner), at, &mut steps);
+                let target = self.choose(at, &inner);
+                if target.is_some() && target == self.under {
+                    steps.push(self.step(None, pointer, at));
+                }
+                self.enter(target, at, &mut steps);
                 steps.push(self.step(self.under, pointer, at));
             }
             Pointer::Move { held: true } => self.press = self.to_press(self.press, pointer, at, &inner, &mut steps),
@@ -308,7 +316,7 @@ impl Holder {
             steps.push(Step { page: old.page, pointer: Pointer::Leave, at: self.local(old, at) });
         }
         if target.is_some() {
-            steps.push(Step { page: self.page, pointer: Pointer::Leave, at: Some(at) });
+            steps.push(self.step(None, Pointer::Move { held: false }, at));
         }
         self.under = target;
     }
@@ -421,9 +429,10 @@ mod tests {
     fn a_pointer_crosses_an_inner_page_in_the_order_of_swift() {
         let mut window = Window::open(EMBEDDED);
         assert_eq!(window.send(HOVER, 10., 20.), [told("outer", HOVER, 10., 20.)]);
-        assert_eq!(window.send(HOVER, 20., 60.), [told("outer", Pointer::Leave, 20., 60.), told("child", HOVER, 10., 10.)]);
+        assert_eq!(window.send(HOVER, 20., 60.), [told("outer", HOVER, 20., 60.), told("child", HOVER, 10., 10.)]);
+        assert_eq!(window.send(HOVER, 20., 61.), [told("outer", HOVER, 20., 61.), told("child", HOVER, 10., 11.)]);
         assert_eq!(window.send(HOVER, 30., 25.), [told("child", Pointer::Leave, 20., -25.), told("outer", HOVER, 30., 25.)]);
-        assert_eq!(window.send(HOVER, 40., 70.), [told("outer", Pointer::Leave, 40., 70.), told("child", HOVER, 30., 20.)]);
+        assert_eq!(window.send(HOVER, 40., 70.), [told("outer", HOVER, 40., 70.), told("child", HOVER, 30., 20.)]);
         assert_eq!(window.send(Pointer::Leave, 40., 70.), [("child", Pointer::Leave, None), ("outer", Pointer::Leave, None)]);
     }
 
@@ -477,7 +486,7 @@ mod tests {
         assert_eq!(window.lands(150., 50.), ("back", [150., 50.]));
         assert_eq!(window.lands(150., 150.), ("outer", [150., 150.]));
         let mut window = stacked();
-        assert_eq!(window.send(HOVER, 150., 50.), [told("outer", Pointer::Leave, 150., 50.), told("back", HOVER, 150., 50.)]);
+        assert_eq!(window.send(HOVER, 150., 50.), [told("outer", HOVER, 150., 50.), told("back", HOVER, 150., 50.)]);
         window.inner[0].1 = false;
         assert_eq!(window.lands(150., 150.), ("front", [150., 150.]));
     }
@@ -503,18 +512,18 @@ mod tests {
     #[test]
     fn a_press_taken_by_the_page_below_stays_with_it() {
         let mut window = stacked();
-        assert_eq!(window.send(Pointer::Press, 150., 50.), [told("outer", Pointer::Leave, 150., 50.), told("back", Pointer::Press, 150., 50.)]);
+        assert_eq!(window.send(Pointer::Press, 150., 50.), [told("outer", HOVER, 150., 50.), told("back", Pointer::Press, 150., 50.)]);
         assert_eq!(window.send(DRAG, 50., 150.), [told("back", DRAG, 50., 150.)]);
         assert_eq!(window.send(Pointer::Release, 50., 150.), [
             told("back", Pointer::Release, 50., 150.), told("back", Pointer::Leave, 50., 150.),
-            told("outer", Pointer::Leave, 50., 150.), told("front", HOVER, 50., 150.),
+            told("outer", HOVER, 50., 150.), told("front", HOVER, 50., 150.),
         ]);
     }
 
     #[test]
     fn a_press_stays_with_the_page_it_began_on() {
         let mut window = Window::open(EMBEDDED);
-        assert_eq!(window.send(Pointer::Press, 40., 100.), [told("outer", Pointer::Leave, 40., 100.), told("child", Pointer::Press, 30., 50.)]);
+        assert_eq!(window.send(Pointer::Press, 40., 100.), [told("outer", HOVER, 40., 100.), told("child", Pointer::Press, 30., 50.)]);
         assert_eq!(window.send(DRAG, 40., 20.), [told("child", DRAG, 30., -30.)]);
         assert_eq!(window.send(Pointer::Release, 40., 20.), [
             told("child", Pointer::Release, 30., -30.), told("child", Pointer::Leave, 30., -30.), told("outer", HOVER, 40., 20.),
@@ -522,7 +531,7 @@ mod tests {
         assert_eq!(window.send(Pointer::Press, 40., 20.), [told("outer", Pointer::Press, 40., 20.)]);
         assert_eq!(window.send(DRAG, 40., 100.), [told("outer", DRAG, 40., 100.)]);
         assert_eq!(window.send(Pointer::Release, 40., 100.), [
-            told("outer", Pointer::Release, 40., 100.), told("outer", Pointer::Leave, 40., 100.), told("child", HOVER, 30., 50.),
+            told("outer", Pointer::Release, 40., 100.), told("outer", HOVER, 40., 100.), told("child", HOVER, 30., 50.),
         ]);
     }
 
@@ -577,7 +586,7 @@ mod tests {
     fn a_right_press_is_held_apart_from_the_left_one() {
         let mut window = Window::open(EMBEDDED);
         window.send(Pointer::Press, 40., 20.);
-        assert_eq!(window.send(Pointer::RightPress, 40., 100.), [told("outer", Pointer::Leave, 40., 100.), told("child", Pointer::RightPress, 30., 50.)]);
+        assert_eq!(window.send(Pointer::RightPress, 40., 100.), [told("outer", HOVER, 40., 100.), told("child", Pointer::RightPress, 30., 50.)]);
         assert_eq!(window.keys(), Some("child"));
         assert_eq!(window.send(DRAG, 40., 100.), [told("outer", DRAG, 40., 100.)]);
         assert_eq!(window.send(Pointer::RightDrag, 40., 20.), [told("child", Pointer::RightDrag, 30., -30.)]);
@@ -589,6 +598,17 @@ mod tests {
         window.send(Pointer::RightPress, 40., 100.);
         assert_eq!(window.gone(), [told("child", Pointer::Cancel, 0., 0.), told("child", Pointer::Leave, 30., 50.), told("outer", HOVER, 40., 100.)]);
         assert_eq!(window.send(Pointer::RightRelease, 40., 20.), []);
+    }
+
+    #[test]
+    fn a_right_press_passed_back_is_followed_by_the_page_that_holds() {
+        let mut window = Window::open(EMBEDDED);
+        window.send(Pointer::RightPress, 40., 100.);
+        window.holder.pass_right();
+        assert_eq!(window.send(Pointer::RightDrag, 40., 20.), [told("outer", Pointer::RightDrag, 40., 20.)]);
+        assert_eq!(window.send(Pointer::RightRelease, 40., 100.), [told("outer", Pointer::RightRelease, 40., 100.)]);
+        window.holder.pass_right();
+        assert!(!window.holder.holds_right());
     }
 
     #[test]

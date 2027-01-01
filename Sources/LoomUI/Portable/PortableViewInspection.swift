@@ -315,4 +315,8 @@ extension Element {
 public extension LoomPlatformView {
     @_spi(LoomTools) static func withSoftwareSnapshot<T>(_ body: () throws -> T) rethrows -> T { try body() }
 }
+
+@_spi(LoomTools) public extension LoomPageView {
+    func snapshotPNG(scale: CGFloat) -> Data? { (self as? LoomView)?.snapshotPNG(scale: scale) }
+}
 #endif

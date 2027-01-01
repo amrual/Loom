@@ -4021,7 +4021,11 @@ pub(crate) mod tests {
     }
 
     fn token_action(id: u64, index: usize, request: i64) {
-        use Input::{Bool, Int, Null, Text};
+        let (revision, identity, part) = token_named(id, index);
+        assert_eq!(token_request(id, revision, identity, part, request).state, crate::DONE);
+    }
+
+    fn token_named(id: u64, index: usize) -> (u64, i64, u32) {
         let reply = super::super::accessibility_in(id, false, Frame { x: 0., y: 0., width: 200., height: 100. }, &[]);
         let bytes = find::<Vec<u8>>(reply.id).unwrap();
         assert!(crate::free(reply.id));
@@ -4031,10 +4035,17 @@ pub(crate) mod tests {
             let item = list(*list(root)?.get(index)?)?;
             Some((integer::<i64>(item[0])?, integer::<u32>(item[1])?))
         }).unwrap();
+        (revision, identity, part)
+    }
+
+    fn token_request(id: u64, revision: u64, identity: i64, part: u32, request: i64) -> crate::LoomBridgeAnswer {
+        use Input::{Bool, Int, Null, Text};
         let data = written(&[Int(identity), Bool(false), Int(request), Null, Text(""), Int(0), Int(0), Int(200), Int(100), Int(0)]);
         let answer = accessibility_action(id, revision, part, 14, Some(&[b"LPI1", data.as_slice()].concat()));
-        assert_eq!(answer.state, crate::DONE);
-        assert!(crate::free(answer.id));
+        if answer.state == crate::DONE {
+            assert!(crate::free(answer.id));
+        }
+        answer
     }
 
     #[test]
@@ -4091,6 +4102,87 @@ pub(crate) mod tests {
         press_in_field(id, "backspace", 0);
         assert_eq!(field_state(id).0, "");
         assert_eq!(told(id, false).unwrap()[2][6], "Bool(true)");
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_reader_does_not_reach_a_removed_token_by_its_old_name() {
+        use Input::{Int, Text};
+        let id = token_field(40, "", "");
+        let (_, identity, part) = token_named(id, 1);
+        token_action(id, 1, 0);
+        press_in_field(id, "backspace", 0);
+        assert_eq!(field_state(id).0, "remove 2, ");
+        let surface = [200, 100, 0, 1, 1, 8, 1, 1].map(Int);
+        requested(id, &[Text("render"), Input::List(&surface), Input::List(&[])]);
+        let seen = || told(id, false).unwrap().iter().map(|row| (row[6].clone(), row[10].clone())).collect::<Vec<_>>();
+        let before = seen();
+        let (revision, ..) = token_named(id, 0);
+        for request in [6, 0] {
+            token_request(id, revision, identity, part, request);
+            assert_eq!(seen(), before, "{request}");
+        }
+        token_action(id, 28, 6);
+        assert_ne!(seen(), before);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn commands_of_an_empty_text_leave_the_chosen_token() {
+        use loom_runtime::controls::keyboard::COMMAND;
+
+        for command in [Some(("a", COMMAND)), Some(("end", COMMAND)), Some(("home", 0)), None] {
+            let id = token_field(3, "", "");
+            token_action(id, 1, 0);
+            assert_eq!(field_state(id).2.unwrap().1, Some(2), "{command:?}");
+            match command {
+                Some((name, flags)) => _ = type_field(id, Typed::Key { code: code(name).unwrap(), letter: Some(name), flags }),
+                None => token_action(id, 3, 5),
+            }
+            assert_eq!(field_state(id).2.unwrap().1, None, "{command:?}");
+            assert_eq!(field_state(id).0, "", "{command:?}");
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
+    fn pasting_only_line_breaks_keeps_the_chosen_token() {
+        use loom_runtime::controls::keyboard::COMMAND;
+
+        let id = token_field(3, "", "");
+        token_action(id, 1, 0);
+        for text in ["\n", "\r\n"] {
+            type_field(id, Typed::Key { code: code("v").unwrap_or(0), letter: Some("v"), flags: COMMAND });
+            type_field(id, Typed::Paste(text));
+            let (log, query, field) = field_state(id);
+            assert_eq!((log.as_str(), query.as_str(), field.unwrap().1), ("", "", Some(2)), "{text:?}");
+        }
+        type_field(id, Typed::Paste("a\r\nb"));
+        let (log, query, field) = field_state(id);
+        assert_eq!((log.as_str(), query.as_str(), field.unwrap().1), ("change a b, ", "a b", None));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_field_that_passes_the_focus_on_keeps_the_other_caret() {
+        use Input::{Bool, Int, Null, Text};
+
+        install_field_host();
+        let id = hosted(r#"
+            state query = ""
+            state other = "abc"
+            VStack(spacing: 0) {
+                TokenField("Find", text: $query, tokens: [["id": 1, "title": "P1"], ["id": 2, "title": "P2"]])
+                    .id("find").frame(width: 180, height: 60).onFocus { emit("focus") }
+                TextField("Other", text: $other).id("other").frame(width: 180, height: 30)
+            }
+        "#);
+        let (x, y) = token_point(id);
+        click_token_field(id, x, y);
+        send_to_field(id, &[Int(16), Text("other"), Int(0)]);
+        assert_eq!(edited(id).unwrap().0, "abc");
+        send_to_field(id, &[Int(12), Text("d")]);
+        assert_eq!((slot_text(id, 0).as_str(), slot_text(id, 1).as_str()), ("", "abcd"));
         assert!(crate::free(id));
     }
 
@@ -8049,6 +8141,44 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             assert_eq!(slot_text(id, 1), "[a界]");
             assert!(crate::free(id));
         }
+    }
+
+    #[test]
+    fn a_menu_closes_when_its_field_is_taken_from_the_page() {
+        install_field_host();
+        let id = open("state shown = true\nVStack(spacing: 0) { if shown { TextField(\"Name\").frame(width: 200, height: 25) }\nSpacer() }");
+        type_field(id, Typed::Focus(Some(0), None));
+        show_menu(id);
+        assert!(is_open(id));
+        update_first_slot(id, Input::Bool(false));
+        tell_menu(id, &[Input::Int(2), Input::Double(40.), Input::Double(20.), Input::Null, Input::Bool(false)]);
+        assert!(!is_open(id));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_menu_of_a_field_does_nothing_when_the_field_is_gone() {
+        use loom_runtime::controls::keyboard::COMMAND;
+
+        install_field_host();
+        let id = open("state shown = true\nVStack(spacing: 0) { if shown { TextField(\"Name\").frame(width: 200, height: 25) }\nTextField(\"Other\").id(\"other\").frame(width: 200, height: 25) }");
+        type_field(id, Typed::Focus(Some(0), None));
+        type_field(id, Typed::Text("word"));
+        type_field(id, Typed::Select([0, 4]));
+        show_menu(id);
+        let (copy, works) = menu_row(id, "Copy").unwrap();
+        assert!(works);
+        update_first_slot(id, Input::Bool(false));
+        tell_menu(id, &[Input::Int(2), Input::Double(40.), Input::Double(20.), Input::Null, Input::Bool(false)]);
+        assert!(!is_open(id));
+        type_field(id, Typed::Find(loom_runtime::controls::typing::InputTarget::Name("other"), Found::Caret));
+        type_field(id, Typed::Text("next"));
+        type_field(id, Typed::Select([0, 4]));
+        assert_eq!((press_at(id, copy), release_at(id, copy)), (None, None));
+        assert_eq!(edited(id), Some(("next".into(), 0..4)));
+        let copied = type_reply(id, Typed::Key { code: code("c").unwrap_or(0), letter: Some("c"), flags: COMMAND });
+        assert!(copied.windows(4).any(|word| word == b"next"));
+        assert!(crate::free(id));
     }
 
     #[test]

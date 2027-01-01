@@ -67,10 +67,10 @@ extension LoomParabola {
     public static func animate(_ flying: SimpleLayer, from: CGPoint, to: CGPoint, duration: Double, elevation: CGFloat = 50,
                                peak: Double = 2, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
         let flight = OverlayEffectPlan.Flight(from: from, to: to, elevation: elevation, scale: peak), rest = flying.position
-        flying.play(for: duration, holds: !removeOnCompletion, { elapsed in
-            let (center, scale) = flight.pose(at: duration > 0 ? elapsed / duration : 1)
-            return LoomLayerKeyframes.Pose(offset: CGPoint(x: center.x - rest.x, y: center.y - rest.y), scale: CGSize(width: scale, height: scale))
-        }, completion: completion)
+        let times = ((0 ... 9).map { Double($0) / 9 } + [0.5]).sorted(), poses = times.map(flight.pose)
+        var frames = LoomKeyframes(values: ["x": poses.map { Double($0.center.x - rest.x) }, "y": poses.map { Double($0.center.y - rest.y) }, "scale": poses.map { Double($0.scale) }], times: times, duration: duration)
+        frames.since = LoomHostMotion.now()
+        flying.play(frames, LoomKeyframeMirrorOptions(maximumDuration: duration, maximumRepeats: 0, holdsLastFrame: !removeOnCompletion, completesWhenCut: true), completion: completion)
     }
 }
 #endif

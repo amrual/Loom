@@ -226,6 +226,21 @@ pub struct FiniteTrack {
 
 impl FiniteTrack {
     pub fn between(property: Property, from: f64, to: f64, start: f64, timing: Timing) -> Option<Self> {
+        Self::playing(property, from, to, start, timing).filter(|track| track.from != track.to)
+    }
+
+    pub fn through(property: Property, keys: &[f64], values: &[f64], start: f64, timing: Timing) -> Option<Self> {
+        let ([_, times @ .., _], [from, inner @ .., to]) = (keys, values) else { return None };
+        let keyframes: Vec<_> = times.iter().zip(inner).map(|(&time, &value)| Keyframe { time, value }).collect();
+        let frames = Frames { keyframes, segments: None };
+        if times.len() != inner.len() || !frames.is_valid() {
+            return None;
+        }
+        let track = Self::playing(property, *from, *to, start, timing)?;
+        Some(Self { frames: (!times.is_empty()).then(|| Arc::new(frames)), ..track })
+    }
+
+    fn playing(property: Property, from: f64, to: f64, start: f64, timing: Timing) -> Option<Self> {
         if !from.is_finite() || !to.is_finite() || !start.is_finite()
             || timing.delay != 0.0 || timing.duration <= 0.0 || !timing.is_playable()
         {
@@ -233,9 +248,6 @@ impl FiniteTrack {
         }
         let from = property.constrained(from);
         let to = property.constrained(to);
-        if from == to {
-            return None;
-        }
         let start = swift::max(0.0, start);
         Some(Self { start, end: track_end(start, timing), from, to, property, timing: timing.playback(), frames: None })
     }
@@ -582,6 +594,24 @@ mod finite_track_tests {
             ] {
                 assert_eq!(actual.value(now), expected.value(now), "{property:?} at {now}");
             }
+        }
+    }
+
+    #[test]
+    fn a_track_goes_through_its_keys_and_may_end_where_it_started() {
+        let timing = Timing::new(Kind::Timing(Preset::Linear), 2.0, 0.0);
+        let through = |keys: &[f64], values: &[f64]| FiniteTrack::through(Property::PositionX, keys, values, 1.0, timing);
+        let track = through(&[0.0, 0.25, 1.0], &[4.0, 8.0, 4.0]).unwrap();
+        assert!(track.has_keyframes());
+        assert_eq!([1.0, 1.25, 1.5, 2.25, 3.0].map(|now| track.value(now)), [4.0, 6.0, 8.0, 6.0, 4.0]);
+        assert!(!through(&[0.0, 1.0], &[4.0, 8.0]).unwrap().has_keyframes());
+        for (keys, values) in [
+            (&[0.0, 0.5, 0.5, 1.0][..], &[0.0, 1.0, 2.0, 3.0][..]),
+            (&[0.0, 0.5, 1.0], &[0.0, f64::NAN, 3.0]),
+            (&[0.0, 0.5, 1.0], &[0.0, 3.0]),
+            (&[0.0], &[0.0]),
+        ] {
+            assert!(through(keys, values).is_none());
         }
     }
 

@@ -1168,6 +1168,8 @@ fn a_page_gives_its_pointer_to_the_inner_page_under_it() {
     assert_eq!(picture.get_pixel(50, 60).0, [0, 255, 0, 255]);
 }
 
+mod hosted_page;
+
 const TYPES: &str = r#"
     state text = ""
     on key(name) { emit("key", name) }
