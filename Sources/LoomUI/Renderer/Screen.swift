@@ -24,7 +24,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         didSet { if let oldValue, oldValue !== rustDragWindow { oldValue.perform { oldValue.dragText("") } } }
     }
     var rustDropPage: RustHostedPage?
-    var rustDropContents: LoomDropContents?
     static var rustResourceOwner: Screen? { (placingRustPage ?? RenderWindows.current.screen)?.resourceOwner(loom_host_page_image_child()) }
     func requestModel(_ name: String, _ ticket: UInt64) {
         func deliver(_ data: Data?) {
