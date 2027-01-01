@@ -584,7 +584,7 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         _ => point,
                     };
                     let (route, hit) = match probe {
-                        Some(p) => live.pointer_target(p, matches!(event, Control::ClickPress { .. }), command == "pointer" && !live.display_link)?,
+                        Some(p) => live.pointer_target(p, matches!(event, Control::ClickPress { .. }), command == "pointer" && !live.display_link && !live.surface.renders_frames)?,
                         None => (PointerRoute::Page, None),
                     };
                     if route == PointerRoute::Platform && point.is_some() {
@@ -617,8 +617,9 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     let revision = live.page.snapshot().ok()?.revision;
                     live.page.set_keeps_hovered(true);
                     let mut inputs = [TimedInput { time: surface.now, event }; 5];
+                    let jumping = loom_runtime::controls::keyboard::OPTION | if surface.renders_frames { loom_runtime::controls::keyboard::SHIFT } else { 0 };
                     let jumps = matches!(event, Control::ClickPress { .. } | Control::BarPress { .. })
-                        && modifiers & loom_runtime::controls::keyboard::OPTION != 0;
+                        && modifiers & jumping != 0;
                     let wheel;
                     let first = match event {
                         Control::Wheel { dx, dy, phase, momentum, precise: true, .. }
@@ -699,6 +700,7 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         live.metrics.pointer_hit = None;
                         result.ok()?
                     };
+                    let row_took_press = surface.renders_frames && matches!(event, Control::ClickPress { .. }) && snapshot.layout.row_took_click;
                     let picked = changes.iter().find_map(|change| {
                         let Change::Pick { instance, index } = *change else { return None };
                         let item = snapshot.session.instances().get(instance as usize)?;
@@ -720,9 +722,10 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         Control::Pinch { .. } => changes.iter().any(|change| matches!(change, Change::Pinch { .. } | Change::LeavePinch { .. })),
                         Control::DragMove { .. } | Control::DragEnd { .. } => changes.iter().any(|change| matches!(change, Change::Drag { .. } | Change::LeaveDragged(_))),
                         Control::BarPress { .. } | Control::PagerWheel { .. } | Control::ContextMenu { .. } | Control::RightDragBegin { .. } => changes.iter().any(|change| matches!(change, Change::Consumed)),
-                        _ => false,
+                        _ => row_took_press,
                     };
                     changed |= super::interaction::follow_search(live, &event, surface)?;
+                    if row_took_press { live.pressed_search = None; }
                     if live.display_link {
                         if matches!(event, Control::ClickPress { .. }) || live.selection.is_some()
                             && matches!(event, Control::MovePress { .. } | Control::Release { .. } | Control::CancelPress)
@@ -733,17 +736,18 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                                 changed |= had_selection || live.selection.is_some();
                             }
                         }
-                        match event {
-                            Control::MovePress { point, .. } if live.pressed_search.is_none() => {
-                                changed |= live.page.typing().is_some_and(|field| field.lift_text(point))
-                                    || super::interaction::select_to(live, point, surface).is_some();
-                            }
-                            Control::Release { .. } | Control::CancelPress => {
-                                let held = ((modifiers >> 17) & 4) | ((modifiers >> 16) & 16);
-                                changed |= super::interaction::follow_press(live, &event, surface, held).is_some();
-                            }
-                            _ => {}
+                    }
+                    let follows = live.display_link || surface.renders_frames;
+                    match event {
+                        Control::MovePress { point, .. } if follows && live.pressed_search.is_none() => {
+                            changed |= live.page.typing().is_some_and(|field| field.lift_text(point))
+                                || super::interaction::select_to(live, point, surface).is_some();
                         }
+                        Control::Release { .. } | Control::CancelPress if follows => {
+                            let held = ((modifiers >> 17) & 4) | ((modifiers >> 16) & 16);
+                            changed |= super::interaction::follow_press(live, &event, surface, held).is_some();
+                        }
+                        _ => {}
                     }
                     if matches!(event, Control::Release { .. }) && live.page.pending_token_field().is_some() {
                         super::interaction::pick_token(live, surface, true)?;

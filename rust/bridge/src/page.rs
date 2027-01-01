@@ -5009,6 +5009,8 @@ mod gesture_tests;
 #[cfg(test)]
 mod slanted_views;
 #[cfg(test)]
+mod drawn_press_tests;
+#[cfg(test)]
 mod waves_and_shakes;
 
 #[cfg(test)]
