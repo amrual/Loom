@@ -1102,6 +1102,7 @@ mod tests {
         static HELD: RefCell<Vec<(u64, &'static str, u64)>> = RefCell::default();
         static ASKED: Cell<usize> = const { Cell::new(0) };
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
+        static PHRASE: RefCell<Vec<(u64, u64, Option<&'static str>)>> = RefCell::default();
     }
 
     extern "C" fn answers(host: u64, kind: u32, request: u64, length: usize) {
@@ -1117,6 +1118,10 @@ mod tests {
             let views = VIEWS.with_borrow(|views| views.iter().find(|(at, _)| *at == host).map(|(_, views)| views.clone()));
             let has_views = [views.is_some().into()];
             let reply = [&(held.len() as u32).to_le_bytes(), &*held.concat(), &has_views, &*views.unwrap_or_default()].concat();
+            loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
+        } else if kind == 29 {
+            let Some((page, text)) = PHRASE.with_borrow(|phrase| phrase.iter().find(|(at, ..)| *at == host).map(|&(_, page, text)| (page, text))) else { return };
+            let reply = [text.unwrap_or_default().as_bytes(), &[text.is_some().into()], &page.to_le_bytes()].concat();
             loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
         } else if kind == 19 {
             let reply = [b"LPI1\x06\x03\0\0\0\x01\x05".to_vec(), (LINK.len() as u32).to_le_bytes().to_vec(), LINK.into(), vec![0]].concat();
@@ -1432,6 +1437,11 @@ mod tests {
         });
     }
 
+    fn press_key(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+        cx.update_window(window, |_, window, cx| window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx)).unwrap();
+        cx.run_until_parked();
+    }
+
     #[test]
     fn a_game_in_a_window_that_shows_no_notice_never_takes_the_pointer() {
         use super::super::pointer_lock::{host_capture, trial};
@@ -1453,6 +1463,114 @@ mod tests {
                 assert_eq!(trial::LOCKS.get(), 0, "{hosted}");
                 assert!(!told.iter().any(|(_, told)| told.windows(4).any(|part| part == b"look")));
                 assert!(told.iter().any(|(_, told)| told.windows(6).any(|part| part == b"tapped")), "the click is an ordinary one");
+                HELD.take();
+                close(cx, window);
+                assert!(pages.iter().all(|&page| loom_bridge::loom_bridge_free(page)));
+            });
+        }
+    }
+
+    const WORD: &str = "qz7-canary";
+
+    fn supply(page: u64, host: u64, text: Option<&'static str>) {
+        PHRASE.with_borrow_mut(|phrase| {
+            phrase.retain(|(at, ..)| *at != host);
+            phrase.push((host, page, text));
+        });
+        assert!(loom_bridge::command_page(page, &[Input::Text("send"), Input::Null, Input::List(&[Input::Int(10)]), Input::Bool(false)]).is_some());
+    }
+
+    fn has_word(bytes: &[u8]) -> bool {
+        bytes.windows(WORD.len()).any(|part| part == WORD.as_bytes())
+    }
+
+    #[test]
+    fn a_secret_text_of_the_host_is_shown_shielded_and_let_go() {
+        use text::private::*;
+        const PHRASE_PAGE: &str = "state spare = 0\nVStack { Text(\"\").secretText(\"word\")\nText(\"Write it down\") }";
+        for hosted in [false, true] {
+            two(|cx, _, _| {
+                let (pages, at) = if hosted { (vec![page_of(7, OUTER), page_of(8, PHRASE_PAGE)], 1) } else { (vec![page_of(7, PHRASE_PAGE)], 0) };
+                let (page, host) = (pages[at], 7 + at as u64);
+                HELD.set(if hosted { vec![(7, "inner", page)] } else { Vec::new() });
+                open_pages(cx, &[(7, pages[0])]);
+                let window = handle(7).unwrap();
+                let shielded = || {
+                    loom_host_select_window(7);
+                    let is_shielded = is_shielded();
+                    loom_host_select_window(0);
+                    is_shielded
+                };
+                assert!(!shielded());
+                let plain = loom_text_private_block(page, 0);
+                assert_eq!(plain, 0);
+                supply(page, host, Some(WORD));
+                draw(cx, window);
+                let first = loom_text_private_block(page, 0);
+                assert!(first != 0 && text::loom_text_ascent(first) > 0., "{hosted}");
+                assert!(shielded(), "no picture of a window that shows it");
+                assert!(!has_word(&TOLD.take().into_iter().flat_map(|(_, told)| told).collect::<Vec<_>>()));
+                let told = loom_bridge::with_page_snapshot(page, |page| format!("{:?} {:?}", page.session.state(), page.session.effects())).unwrap();
+                assert!(!has_word(told.as_bytes()));
+                assert_eq!(loom_bridge::selected_text(page), None);
+                supply(page, host, Some("other"));
+                draw(cx, window);
+                let second = loom_text_private_block(page, 0);
+                assert!(second != 0 && second != first);
+                assert_eq!(text::loom_text_ascent(first), 0., "the old word is gone before the next frame");
+                supply(page, host, None);
+                draw(cx, window);
+                assert_eq!((loom_text_private_block(page, 0), text::loom_text_ascent(second)), (0, 0.), "the host took it back");
+                draw(cx, window);
+                assert!(!shielded());
+                PHRASE.take();
+                HELD.take();
+                close(cx, window);
+                loom_text_private_forget(page);
+                assert!(pages.iter().all(|&page| loom_bridge::loom_bridge_free(page)));
+            });
+        }
+    }
+
+    #[test]
+    fn a_secret_field_hands_its_value_to_its_host_and_to_nobody_else() {
+        const FIELD: &str = "state sent = 0\nVStack(spacing: 0) { TextField(\"Password\").secure(true).secretField(\"pin\").id(\"pin\").frame(width: 200, height: 50).onTap { sent = sent + 1; emit(\"sent\") }\n\
+            TextField(\"Name\").id(\"name\").frame(width: 200, height: 50) }";
+        for hosted in [false, true] {
+            two(|cx, _, _| {
+                let pages = if hosted { vec![page_of(7, OUTER), page_of(8, FIELD)] } else { vec![page_of(7, FIELD)] };
+                let page = *pages.last().unwrap();
+                HELD.set(if hosted { vec![(7, "inner", page)] } else { Vec::new() });
+                open_pages(cx, &[(7, pages[0])]);
+                let window = handle(7).unwrap();
+                click_at(cx, window, 25.);
+                for key in ["q", "z", "7"] {
+                    let stroke = Keystroke { key_char: Some(key.to_owned()), ..Keystroke::parse(key).unwrap() };
+                    cx.update_window(window, |_, window, cx| window.dispatch_keystroke(stroke, cx)).unwrap();
+                }
+                let value = b"\x03\0\0\0qz7";
+                let holds = |told: &[u8]| told.windows(value.len()).any(|part| part == value);
+                assert!(TOLD.take().iter().all(|(_, told)| !holds(told)), "typing tells nothing");
+                let before = taps(page);
+                press_key(cx, window, "enter");
+                let told = TOLD.take();
+                let handed = told.iter().filter(|(_, told)| holds(told)).map(|(host, told)| (*host, told.ends_with(b"\x03\0\0\0pin\x03\0\0\0qz7"))).collect::<Vec<_>>();
+                assert_eq!(handed, [(if hosted { 8 } else { 7 }, true)], "once, by name, to its own host");
+                let sent = told.iter().position(|(_, told)| told.windows(4).any(|part| part == b"sent"));
+                let handed = told.iter().position(|(_, told)| holds(told));
+                assert!(handed < sent, "the host has the value before the action of the field");
+                assert_ne!(taps(page), before);
+                let seen = loom_bridge::with_page_snapshot(page, |page| format!("{:?} {:?}", page.session.state(), page.session.effects())).unwrap();
+                assert!(!seen.contains("qz7"));
+                press_key(cx, window, "cmd-c");
+                press_key(cx, window, "ctrl-c");
+                assert!(cx.read_from_clipboard().and_then(|item| item.text()).is_none_or(|text| !text.contains("qz7")));
+                click_at(cx, window, 75.);
+                let stroke = Keystroke { key_char: Some("a".to_owned()), ..Keystroke::parse("a").unwrap() };
+                cx.update_window(window, |_, window, cx| window.dispatch_keystroke(stroke, cx)).unwrap();
+                TOLD.take();
+                press_key(cx, window, "enter");
+                assert!(TOLD.take().iter().all(|(_, told)| !told.ends_with(b"\x01\0\0\0a")), "an open field hands nothing over");
                 HELD.take();
                 close(cx, window);
                 assert!(pages.iter().all(|&page| loom_bridge::loom_bridge_free(page)));

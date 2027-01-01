@@ -235,6 +235,10 @@ pub fn loom_text_private_end_frame(page: u64, time: f64, root: bool, leaving: bo
     })).unwrap_or(false)
 }
 
+pub(in crate::desktop) fn holds(page: u64) -> bool {
+    STATE.with_borrow(|s| s.private.get(&page).is_some_and(|frame| !frame.current.is_empty()))
+}
+
 #[ffi_export]
 pub fn loom_text_private_block(page: u64, index: usize) -> u32 {
     STATE.with_borrow(|s| s.private.get(&page)?.blocks.get(index).copied()).unwrap_or(0)

@@ -10,7 +10,7 @@ mod steps;
 #[cfg(all(test, feature = "capture"))]
 mod tests;
 
-use super::{field, media::named_pictures::set_own, pinch, stage, window};
+use super::{text::private, field, media::named_pictures::set_own, pinch, stage, window};
 use loom_bridge::{CallKind, Held, Holder, Opening, PageCall, Point, Slot, View, commands::{self, typing}, Sign, Theme};
 pub use super::place::LoomWindowPlace as Place;
 pub use loom_bridge::{open_sounds, Environment, FunctionKind, Input, NamedBinding, Snapshot, Trust};
@@ -669,7 +669,8 @@ impl Page {
         if let Ok(mut program) = self.0.program.try_borrow_mut() {
             program.drawn(self);
         }
-        let is_secret = |page: &Self| loom_bridge::with_page(page.0.id, |page| page.holds_secret_input()).unwrap_or(true);
+        let moves = inner.iter().map(|(_, page)| page).chain([self]).fold(false, |moves, page| page.keep_private_text() || moves);
+        let is_secret = |page: &Self| private::holds(page.0.id) || loom_bridge::with_page(page.0.id, |page| page.holds_secret_input()).unwrap_or(true);
         self.0.is_secret.set(is_secret(self) || inner.iter().any(|(_, page)| is_secret(page)));
         window::loom_host_shield(self.0.is_secret.get());
         if view.is_capturing && self.0.is_secret.get() {
@@ -697,7 +698,7 @@ impl Page {
         if !view.is_capturing {
             window::loom_host_wake((soonest - now).max(0.));
         }
-        if self.is_stirred() || self.0.is_changed.get() || inner.iter().any(|(_, page)| page.0.is_changed.get()) {
+        if moves || self.is_stirred() || self.0.is_changed.get() || inner.iter().any(|(_, page)| page.0.is_changed.get()) {
             window::loom_host_redraw();
         }
     }

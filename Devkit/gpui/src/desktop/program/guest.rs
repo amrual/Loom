@@ -1,4 +1,4 @@
-use super::{super::{door::lead_to_page, window}, Call, Embedded, Input, Own, input::Reader, Page, Program, RUNNING, View, hooks, panels, system::System};
+use super::{super::{door::lead_to_page, text::private, window}, Call, Embedded, Input, Own, input::Reader, Page, Program, RUNNING, View, hooks, panels, system::System};
 use std::{cell::RefCell, collections::HashMap};
 
 thread_local! {
@@ -115,6 +115,14 @@ impl Page {
         }
         self.0.inner.replace(held);
         left.iter().flat_map(|held| held.page.tree()).for_each(|page| page.silence());
+    }
+
+    pub(super) fn keep_private_text(&self) -> bool {
+        if !self.0.is_guest || !private::holds(self.0.id) {
+            return false;
+        }
+        let is_leaving = self.ask(&[Input::Text("leaving")]).is_some_and(|answer| answer.first() == Some(&1));
+        private::loom_text_private_end_frame(self.0.id, self.0.view.get().now, !self.0.is_inner, is_leaving)
     }
 
     pub(super) fn look_as_told(&self) {

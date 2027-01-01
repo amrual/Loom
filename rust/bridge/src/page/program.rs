@@ -294,6 +294,27 @@ impl LivePage {
         self.calls.is_none() && self.seat.as_ref().is_none_or(|seat| !seat.is_led)
     }
 
+    pub(super) fn is_led_in_window(&self) -> bool {
+        self.seat.as_ref().is_some_and(|seat| seat.is_led)
+    }
+
+    pub(super) fn keep_secret(&mut self, name: &str, text: &str) -> Option<()> {
+        let outcome = self.tail(&["", name, text])?;
+        self.seat.as_mut()?.outcomes.push(outcome);
+        Some(())
+    }
+
+    fn tail(&self, texts: &[&str]) -> Option<Vec<u8>> {
+        let session = self.page.session();
+        let mut out = frame::Writer(Vec::new());
+        out.u32(session.animation_ms())?;
+        out.floats(&[session.next_deadline().unwrap_or(f64::INFINITY)])?;
+        out.u32(0)?;
+        out.u32(0)?;
+        texts.iter().try_for_each(|text| out.string(text))?;
+        Some(out.0)
+    }
+
     pub(super) fn keep_outcome(&mut self, outcome: &[u8]) {
         if let Some(seat) = self.seat.as_mut().filter(|seat| seat.is_led) {
             seat.outcomes.push([outcome, &[0; 4]].concat());
@@ -303,14 +324,7 @@ impl LivePage {
     fn outcomes(&mut self) -> Option<Vec<Vec<u8>>> {
         let mut outcomes = std::mem::take(&mut self.seat.as_mut()?.outcomes);
         if let Some(link) = self.page.take_unhandled_link() {
-            let session = self.page.session();
-            let mut out = frame::Writer(Vec::new());
-            out.u32(session.animation_ms())?;
-            out.floats(&[session.next_deadline().unwrap_or(f64::INFINITY)])?;
-            out.u32(0)?;
-            out.u32(0)?;
-            out.string(&link)?;
-            outcomes.push(out.0);
+            outcomes.push(self.tail(&[&link])?);
         }
         Some(outcomes)
     }
@@ -340,6 +354,7 @@ pub fn tell_page_host(id: u64) {
     let Some((asker, outcomes)) = taken else { return };
     for mut outcome in outcomes {
         asker.ask_with(host::OUTCOME, &mut outcome, |_| Some(()));
+        outcome.fill(0);
     }
 }
 
