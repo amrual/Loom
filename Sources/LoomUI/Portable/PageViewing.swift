@@ -293,4 +293,39 @@ package extension LoomPageViewing {
             }
         }
     }
+
+    var selectedPageText: (id: String, range: NSRange, text: String)? {
+        guard var reply = session.handle?.observe([.string("selectionCopy"), .bool(true)]),
+              let id = reply.text(), let start = reply.count(), let text = reply.text() else { return nil }
+        return (id, NSRange(location: start, length: text.utf16.count), text)
+    }
+    func clearTextSelection(inID id: String) {
+        if session.handle?.observe([.string("selectionCopy"), .string(id), .bool(true)])?.firstFlag == true { needsLayout = true }
+    }
+    var firstEditor: UInt64? {
+        guard page?.closed == false, NodeKind.pageEditors.contains(where: session.document.has),
+              var reply = session.handle?.observe([.string("firstEditor")]) else { return nil }
+        return reply.integer(8)
+    }
+    var hasTextInput: Bool { firstEditor != nil }
+    var hasEnteredText: Bool {
+        if slots.mounts.values.contains(where: { $0.element.kind == .textField && !$0.element.style.text.isEmpty }) { return true }
+        guard var reply = editing?.body, let text = reply.text(), reply.count() != nil, let anchor = reply.count(), let caret = reply.count() else { return false }
+        return !text.isEmpty || max(anchor, caret) > 0
+    }
+    var typedField: (id: String, isSecret: Bool)? {
+        guard let id = editing?.id, var reply = session.handle?.observe([.string("editing"), id, .string("paste")]),
+              let name = reply.text(), let secret = reply.byte() else { return nil }
+        return (name, secret == 1)
+    }
+    var ranges: (selected: NSRange, marked: NSRange)? {
+        guard var reply = editing?.body, reply.text() != nil, reply.count() != nil,
+              let anchor = reply.count(), let caret = reply.count(), let from = reply.count(), let to = reply.count(), to >= from else { return nil }
+        return (NSRange(location: min(anchor, caret), length: abs(caret - anchor)),
+                NSRange(location: from == UInt32.max ? NSNotFound : from, length: to - from))
+    }
+}
+
+extension NodeKind {
+    static let pageEditors: Set<NodeKind> = [.textField, .searchField, .tokenField, .codeField, .timePicker, .keyEntry]
 }

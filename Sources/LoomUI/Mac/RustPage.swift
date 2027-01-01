@@ -2757,7 +2757,6 @@ private struct Hosted { weak var host: LoomPresentationHost?; let origin: CGPoin
 extension LoomPresentationHost { fileprivate var shownBySwift: [CALayer] { (layer?.sublayers ?? []).filter { $0 === loadedForeground || ($0 as? LoomLayer)?.owner != nil } } }
 extension CALayer { fileprivate var opacityInSwift: Float { Float((self as? LoomLayer)?.owner?.style.opacity ?? 1) } }
 extension NodeKind {
-    static let pageEditors: Set<NodeKind> = [.textField, .searchField, .tokenField, .codeField, .timePicker, .keyEntry]
     var isInkedField: Bool { Self.pageEditors.contains(self) }
 }
 
