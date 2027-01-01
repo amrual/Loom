@@ -8,9 +8,10 @@ import LoomCore
 import LoomCoreAnimationCA
 import LoomNavigation
 
-package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, LoomFlightPage, LoomChildHost, LoomRowPinSource, LoomPageHolder {
+package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, LoomFlightPage, LoomChildHost, LoomRowPinSource, LoomPageViewing {
     package weak var page: Page?
     package var session: LoomRustSession
+    package let state = LoomPageViewState()
     package var windowAttachment: UInt64 = 0, windowOverlays: [LoomWindowOverlay] = []
     package var onUpdate: ((LoomMetrics) -> Void)?, onWindowChange: ((LoomWindowChange) -> Void)?
     package var onFrameSizeChange: ((CGSize, CGSize) -> Void)?
@@ -360,7 +361,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         guard !session.answering, !presenting else { throw PageFailure(.busy, .update) }
         let opening = LoomRustSession.holding(document, context, LoomAccessibilityDisplay.seeded(values, for: document), text, trust, replacing: session)
         guard opening.pageSession != nil else { throw PageFailure(opening.failure, operation: .update) }
-        awaited = nil
+        state.awaited = nil
         change(to: next, opening)
         (deliveredImages, opened) = (images, false)
         tokens = LoomDocumentTokenState(document: document, initialState: values)
@@ -584,13 +585,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         if needsLayout { layoutSubtreeIfNeeded() }
     }
 
-    package func interactiveRegion(at point: CGPoint) -> (id: String, frame: CGRect)? {
-        guard self.page?.closed == false, let page = session.handle, var hit = page.observe([.string("tap"), .double(point.x), .double(point.y)]),
-              let key = hit.integer(8), hit.integer(4) != nil, hit.double() != nil, hit.double() != nil, let frame = hit.rect(),
-              var name = page.observe([.string("elementName"), .int(Int(truncatingIfNeeded: key))]), let id = name.text(), !id.isEmpty else { return nil }
-        return (id, frame)
-    }
-
     package func shake(id: String, silent: Bool) {
         if let field = hostField(id: id) { return field.input.shake(silent: silent) }
         shakeLayers(id: id)
@@ -623,32 +617,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         updateNow()
         for layer in attachmentLayers(id: id) { LoomRevealMotion.pulse(layer, since: since) }
     }
-    private var awaited: (id: String, flash: Bool)?
-    package func revealWhenReady(id: String, flash: Bool) {
-        awaited = (id, flash)
-        DispatchQueue.main.async { [weak self] in self?.revealAwaited() }
-    }
-    private func revealAwaited() {
-        guard let next = awaited else { return }
-        awaited = nil
-        updateNow()
-        if !reveal(id: next.id, animated: true, flash: next.flash), awaited == nil { awaited = next }
-    }
-    package func measurePage(in size: CGSize) -> CGSize {
-        let limits = [size.width, size.height].map { LoomApp.Value.double($0.isFinite ? $0 : -1) }
-        var reply = session.handle?.observe([.string("measure")] + limits + [surface[7], .double(text.scale), .double(1), .bool(userInterfaceLayoutDirection == .rightToLeft)])
-        return reply?.size() ?? .zero
-    }
-    package func revealMinimalWhenReady(id: String, edge: String, previous: String?) {
-        guard let edge = LoomRevealEdge(rawValue: edge) else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, page?.closed == false else { return }
-            updateNow()
-            guard let handle = session.handle else { return }
-            if handle.enqueueScroll(id, kind: edge == .top ? 5 : 6, anchor: previous ?? "", animated: !reducedMotion) { present() }
-        }
-    }
-
     private func namedLayers(id: String, captures: Bool = true) -> [LoomPlatformLayer]? {
         guard !id.isEmpty, self.page?.closed == false, let page = session.handle,
               !captures || page.observe([.string("captureAllowed"), .string(id), .bool(true)])?.firstFlag == true,
@@ -708,21 +676,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         return LoomLayerSnapshot.image(of: layers, in: plane.convert(frame, from: layer), relativeTo: plane, scale: scale)
     }
 
-    package func reveal(id: String, animated: Bool, flash: Bool) -> Bool {
-        guard !id.isEmpty, page?.closed == false, let handle = session.handle,
-              handle.enqueueScroll(id, kind: 4, value: text.scale, animated: animated && !reducedMotion) else { return false }
-        present()
-        guard session.handle === handle, let frame = pageRect(id: id, skipHidden: true) else { return false }
-        if flash { _ = LoomRevealMotion.flash(frame: frame, color: LoomRevealRuntimePlan.lightColor(text.theme), delay: 0, in: content) }
-        return true
-    }
-
-    func requestScroll(_ request: LoomScrollRequest) {
-        guard page?.closed == false, let handle = session.handle else { return }
-        let taken = request.enqueue { handle.enqueueScroll($0, kind: $1, anchor: $2, value: $3, animated: $4 && !reducedMotion, duration: $5) }
-        if taken { loomRuntimeNeedsFlush(session) }
-    }
-
     private var scrollInsets: (top: CGFloat, bottom: CGFloat)?
     package func setScrollInsets(top: CGFloat, bottom: CGFloat) {
         guard scrollInsets.map({ $0 == (top, bottom) }) != true else { return }
@@ -764,7 +717,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
                 isRightToLeft: isRightToLeftLayout, insets: scrollInsets, resources: shaderGeneration, hostsFields: makeHostField != nil, showsFields: display.providesTextFields, fieldInset: textFieldInset)
     }
 
-    private func present(appearance changed: Bool = false) {
+    package func present(appearance changed: Bool = false) {
         owesAppearance = owesAppearance || changed
         guard let handle = session.handle, page?.closed == false else { return }
         if bounds.isEmpty {
@@ -847,7 +800,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         session.onPagePresentation?(mounted)
         if mounted && changed && page?.closed == false {
             checkSpelling()
-            if let awaited { revealWhenReady(id: awaited.id, flash: awaited.flash) }
+            if let awaited = state.awaited { revealWhenReady(id: awaited.id, flash: awaited.flash) }
             onUpdate?(LoomMetrics())
         }
     }
@@ -1182,6 +1135,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         guardTyping()
     }
     package func beep() { LoomModalMorph.beep() }
+    package func flashReveal(_ frame: CGRect) { _ = LoomRevealMotion.flash(frame: frame, color: LoomRevealRuntimePlan.lightColor(text.theme), delay: 0, in: content) }
     package func putText(_ text: String) { LoomHostPasteboard.copy(text) }
     package func showCursor(_ name: String, at point: CGPoint) {
         let hosted = pointerCursor?(point), cursor = hosted ?? LoomHostCursor.named(name)
@@ -1496,7 +1450,7 @@ extension LoomMacPageView: NSDraggingSource {
 }
 
 extension LoomMacPageView: LoomHitRoutingHost, LoomOverlayEffectHost, LoomBusyHost {
-    var isRightToLeftLayout: Bool { userInterfaceLayoutDirection == .rightToLeft }
+    package var isRightToLeftLayout: Bool { userInterfaceLayoutDirection == .rightToLeft }
     var ownHit: LoomPlatformView { self }
     var isHosted: Bool { superview != nil }
     func takesClick(at p: CGPoint) -> Bool {
