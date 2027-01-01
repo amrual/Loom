@@ -105,7 +105,8 @@ final class HostWindow: LoomRenderWindow {
     }
 
     func lead() -> UInt64? {
-        stage?.lead { [weak self] arrange in
+        screen?.offered = { [weak self] told in self?.perform { offered(told) } ?? 0 }
+        return stage?.lead { [weak self] arrange in
             self?.perform {
                 Desktop.stepFrames()
                 arrange()

@@ -1097,6 +1097,7 @@ mod tests {
         static TOLD: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static HELD: RefCell<Vec<(u64, &'static str, u64)>> = RefCell::default();
         static ASKED: Cell<usize> = const { Cell::new(0) };
+        static OFFERS: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
         static LINKS: Cell<usize> = const { Cell::new(0) };
         static SHIELD: RefCell<Vec<(u64, Option<u8>)>> = RefCell::default();
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
@@ -1120,6 +1121,9 @@ mod tests {
                     let node = access::LoomAccessNode { x, y, w, h, role: 1, flags: loom_bridge::Allowed::PRESS.0, value: 0., low: 0., high: 0., jump: 0. };
                     access::loom_access_node(id, 0, node, std::ffi::CString::new(label).unwrap().as_c_str().into(), c"".into(), c"".into());
                 }
+            }
+            if about[0] == 5 && let Some(answer) = OFFERS.with_borrow(Clone::clone) {
+                loom_bridge::loom_page_answer(request, answer.as_ptr(), answer.len());
             }
             if about == [3] && let Some(notice) = NOTICE.get() {
                 loom_bridge::loom_page_answer(request, notice.as_ptr(), notice.len());
@@ -1487,6 +1491,78 @@ mod tests {
                 assert_eq!(asks(cx, 3), 0, "a link that ended asks nothing");
             }
             assert!([page, other].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    fn offers() -> Vec<Vec<u8>> {
+        ABOUT.take().into_iter().filter(|about| about[0] == 5).collect()
+    }
+
+    #[test]
+    fn a_press_is_offered_to_the_views_of_the_host_first_and_only_while_it_has_some() {
+        two(|cx, _, _| {
+            let page = page_of(7, TAPS);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            let click = |cx: &mut TestAppContext, answer: Option<Vec<u8>>| {
+                OFFERS.set(answer);
+                offers();
+                let before = taps(page);
+                click(cx, window);
+                (taps(page) != before, offers())
+            };
+            assert_eq!(click(cx, Some(vec![1])), (true, Vec::new()), "a host without views is not asked");
+            VIEWS.set(vec![(7, views(1010))]);
+            stir_host(page);
+            draw(cx, window);
+            for answer in [None, Some(vec![]), Some(vec![0]), Some(vec![9]), Some(vec![1, 1])] {
+                let (is_heard, told) = click(cx, answer.clone());
+                assert!(is_heard && !told.is_empty(), "{answer:?}");
+            }
+            let (is_heard, told) = click(cx, Some(vec![1]));
+            assert!(!is_heard, "a taken press is not heard by the page");
+            let kinds = told.iter().map(|told| u32::from_le_bytes(told[2..6].try_into().unwrap())).collect::<Vec<_>>();
+            assert!(kinds.ends_with(&[1, 2]), "{kinds:?}");
+            let press = &told[kinds.iter().position(|&kind| kind == 1).unwrap()];
+            assert_eq!([18, 26].map(|at| f64::from_le_bytes(press[at..at + 8].try_into().unwrap())), [100., 50.]);
+            OFFERS.set(Some(vec![3]));
+            VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(50.)), MouseButton::Left, Default::default());
+            VIEWS.take();
+            stir_host(page);
+            draw(cx, window);
+            OFFERS.set(Some(vec![1]));
+            offers();
+            VisualTestContext::from_window(window, cx).simulate_mouse_up(point(px(100.), px(50.)), MouseButton::Left, Default::default());
+            assert_eq!(offers().len(), 1, "a host that holds the pointer hears its release after its views left");
+            assert_eq!(click(cx, Some(vec![1])), (true, Vec::new()));
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_notch_is_offered_before_the_page_and_again_when_the_page_leaves_it() {
+        two(|cx, _, _| {
+            let page = page_of(7, TAPS);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            let turns = |cx: &mut TestAppContext, answer: u8, is_precise: bool| {
+                OFFERS.set(Some(vec![answer]));
+                offers();
+                let delta = if is_precise { gpui::ScrollDelta::Pixels(point(px(0.), px(-10.))) } else { gpui::ScrollDelta::Lines(point(0., -1.)) };
+                VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollWheelEvent { position: point(px(100.), px(50.)), delta, ..Default::default() });
+                offers().into_iter().filter(|told| told[1] == 1).map(|told| [told[2], told[3]]).collect::<Vec<_>>()
+            };
+            assert!(turns(cx, 1, false).is_empty());
+            VIEWS.set(vec![(7, views(1011))]);
+            stir_host(page);
+            draw(cx, window);
+            assert_eq!(turns(cx, 1, false), [[0, 0]]);
+            assert_eq!(turns(cx, 0, false), [[0, 0], [1, 0]]);
+            assert_eq!(turns(cx, 0, true), [[0, 1]]);
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
         });
     }
 

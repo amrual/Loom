@@ -91,6 +91,31 @@ final class WindowFramesStageTests: LayerWindowTestCase {
         XCTAssertEqual(ticks, 60)
     }
 
+    func testALedWindowOffersItsPointerAndWheelToItsViews() throws {
+        final class Heard: LoomHostView {
+            var events: [LoomEventKind] = []
+            override func mouseDown(with event: LoomInputEvent) { events.append(event.eventKind) }
+            override func mouseUp(with event: LoomInputEvent) { events.append(event.eventKind) }
+            override func scrollWheel(with event: LoomInputEvent) { events.append(event.eventKind) }
+        }
+        let view = Heard(frame: CGRect(x: 0, y: 0, width: 50, height: 50))
+        try openWindow("Input", with: view)
+        draw(at: 1)
+        XCTAssertNotNil(Desktop.main.lead())
+        func bytes(_ number: some FixedWidthInteger) -> [UInt8] { (0 ..< number.bitWidth / 8).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) } }
+        func ask(_ body: [UInt8]) -> [UInt8]? { stage.screen.runtime.answersWindow?([5] + body) }
+        func pointer(_ kind: UInt32, _ button: UInt32 = 0) -> [UInt8]? {
+            ask([0] + [kind, button, 1, 0].flatMap { bytes($0) } + [20.0, 20.0].flatMap { bytes($0.bitPattern) })
+        }
+        XCTAssertEqual(pointer(1), [3], "a taken press keeps the pointer")
+        XCTAssertEqual(pointer(2), [1])
+        XCTAssertEqual(view.events, [.primaryDown, .primaryUp])
+        XCTAssertEqual(ask([1, 0, 1] + bytes(UInt32(0)) + [20.0, 20.0, 0.0, 8.0].flatMap { bytes($0.bitPattern) }), [1])
+        XCTAssertEqual(view.events.count, 3)
+        for broken: [UInt8] in [[], [0], [9], [1, 0, 1], [0] + [UInt8](repeating: 0, count: 31)] { XCTAssertEqual(ask(broken), [0], "\(broken)") }
+        XCTAssertEqual(view.events.count, 3)
+    }
+
     func testAFrameStepsAtTheRateOfTheHostAndEndsBeforeTheWheelAndTheDrawing() throws {
         var order: [String] = []
         Desktop.frameHost.refresh = { 1.0 / 144 }

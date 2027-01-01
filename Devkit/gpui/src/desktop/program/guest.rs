@@ -1,5 +1,5 @@
 use super::{super::{access, door::lead_to_page, text::private, window}, Call, Embedded, Input, Own, input::Reader, Page, Program, RUNNING, View, hooks, panels, system::System};
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::{Cell, RefCell}, collections::HashMap};
 
 thread_local! {
     static INVITED: RefCell<HashMap<u32, Page>> = RefCell::default();
@@ -9,6 +9,29 @@ const DESCRIBE: u8 = 1;
 const ACT: u8 = 2;
 const NOTICE: u8 = 3;
 const GATHER: u8 = 4;
+const OFFER: u8 = 5;
+
+const POINTER: u8 = 0;
+const WHEEL: u8 = 1;
+
+const TAKEN: u8 = 1;
+const KEEPS: u8 = 2;
+const TYPES: u8 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Turn {
+    First,
+    Left,
+    Ended,
+    Cancelled,
+}
+
+#[derive(Default)]
+pub(super) struct Host {
+    keeps: Cell<bool>,
+    types: Cell<bool>,
+    scrolls: Cell<bool>,
+}
 
 struct Guest;
 
@@ -115,6 +138,49 @@ impl Page {
     pub(super) fn notice(&self) -> String {
         let told = loom_bridge::ask_children(self.0.id, vec![NOTICE]).filter(|_| self.0.is_guest);
         told.and_then(|text| String::from_utf8(text).ok()).unwrap_or_default()
+    }
+
+    fn ask_host(&self, kind: u8, told: &[u8]) -> bool {
+        let host = &self.0.host;
+        if !self.0.is_guest || self.0.is_inner || !(self.0.has_views.get() || host.keeps.get() || host.types.get()) {
+            return false;
+        }
+        let answer = loom_bridge::ask_children(self.0.id, [&[OFFER, kind], told].concat());
+        let flags = match answer.as_deref() {
+            Some(&[flags @ 0..=7]) => flags,
+            _ => 0,
+        };
+        host.keeps.set(flags & KEEPS != 0);
+        host.types.set(flags & TYPES != 0);
+        flags & TAKEN != 0
+    }
+
+    pub(super) fn host_takes_pointer(&self, kind: u32, at: [f64; 2], button: u32, clicks: u32, modifiers: u32) -> bool {
+        if !self.0.host.keeps.get() && (self.has_popup() || self.shows_menu()) {
+            return false;
+        }
+        let told = [kind, button, clicks, modifiers].map(u32::to_le_bytes).concat();
+        let is_taken = self.ask_host(POINTER, &[told, at.map(f64::to_le_bytes).concat()].concat());
+        if is_taken && self.0.hands.pointer.get().is_some() && !self.0.hands.is_pressed.get() {
+            self.leave_all(None);
+        }
+        if is_taken && let Some(typist) = self.hand_keys().0 {
+            typist.publish();
+        }
+        is_taken
+    }
+
+    pub(super) fn host_takes_wheel(&self, turn: Turn, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) -> bool {
+        let is_end = matches!(turn, Turn::Ended | Turn::Cancelled);
+        if is_end && !self.0.host.scrolls.take() || self.has_popup() || self.shows_menu() {
+            return false;
+        }
+        let told = [&[turn as u8, is_precise.into()][..], &modifiers.to_le_bytes(), &[at, by].concat().into_iter().flat_map(f64::to_le_bytes).collect::<Vec<_>>()].concat();
+        let is_taken = self.ask_host(WHEEL, &told);
+        if !is_end && is_precise {
+            self.0.host.scrolls.set(is_taken);
+        }
+        is_taken
     }
 
     fn revision(&self) -> Option<u64> {

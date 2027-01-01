@@ -141,6 +141,53 @@ func goBack() {
     }
 }
 
+private func stageTakesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32) -> Bool {
+    let taken = Desktop.stage?.takesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) == true
+    if button == 2 { Desktop.window.tookWheelPress = kind == 1 && (taken || Desktop.screen?.showsMenu == true) }
+    return taken
+}
+
+private func stageTakesWheel(_ p: CGPoint, dx: Double, dy: Double, precise: Bool, modifiers: UInt32) -> Bool {
+    if !precise, Desktop.stage?.offersWheel(p, dx: dx, dy: dy, modifiers: modifiers) == true { return true }
+    if Desktop.stage?.scrollsPane(at: p, dx: dx, dy: dy, modifiers: modifiers) == true { return true }
+    if precise, Desktop.stage?.takesScroll(p, dx: dx, dy: dy, modifiers: modifiers) == true { return true }
+    return stageTurnsPicture(p, dx: dx, dy: dy, precise: precise, modifiers: modifiers, zooms: true)
+}
+
+private func stageTurnsPicture(_ p: CGPoint, dx: Double, dy: Double, precise: Bool, modifiers: UInt32, zooms: Bool) -> Bool {
+    !precise && zooms == (modifiers & 16 != 0) && Desktop.stage?.turnsPicture(at: p, dx: dx, dy: dy, modifiers: modifiers) == true
+}
+
+func offered(_ told: [UInt8]) -> UInt8 {
+    defer { RunLoopAlarm.follow() }
+    func whole(_ at: Int) -> UInt32 { told[at ..< at + 4].reversed().reduce(0) { $0 << 8 | UInt32($1) } }
+    func number(_ at: Int) -> Double { Double(bitPattern: told[at ..< at + 8].reversed().reduce(0) { $0 << 8 | UInt64($1) }) }
+    var taken = false, keeps = false
+    switch (told.first, told.count) {
+    case (0, 33):
+        let (kind, button, p) = (whole(1), whole(5), CGPoint(x: number(17), y: number(25)))
+        LoomHostPointerButtons.followMouse(kind: kind, button: button)
+        switch kind {
+        case 1 where button > 2, 2 where button > 2:
+            if kind == 1, button == 3 { goBack() }
+            taken = true
+        case 4: Desktop.stage?.settlePress()
+        case 5: Desktop.window.menu?.close()
+        default: taken = stageTakesMouse(kind, p, button: button, clicks: whole(9), modifiers: whole(13))
+        }
+        keeps = taken && (kind == 1 && button < 3 || kind == 0 && button > 0)
+    case (1, 39):
+        let (p, dx, dy, precise, modifiers) = (CGPoint(x: number(7), y: number(15)), number(23), number(31), told[2] != 0, whole(3))
+        switch told[1] {
+        case 0: taken = stageTakesWheel(p, dx: dx, dy: dy, precise: precise, modifiers: modifiers)
+        case 1: taken = stageTurnsPicture(p, dx: dx, dy: dy, precise: precise, modifiers: modifiers, zooms: false)
+        default: taken = Desktop.stage?.endScroll(told[1] == 2 ? .ended : .cancelled) == true
+        }
+    default: break
+    }
+    return (taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0)
+}
+
 func mouse(_ told: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
     defer { RunLoopAlarm.follow() }
     let kind = told == 6 ? 0 : told == 7 ? 1 : told
@@ -170,9 +217,7 @@ func mouse(_ told: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
         guard let spot = look.route(kind, p, button: button) else { return }
         p = spot
     }
-    let taken = Desktop.stage?.takesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) == true
-    if button == 2 { Desktop.window.tookWheelPress = kind == 1 && (taken || Desktop.screen?.showsMenu == true) }
-    guard !taken, told != 6, let screen = Desktop.screen else { return }
+    guard !stageTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers), told != 6, let screen = Desktop.screen else { return }
     let selected = Desktop.stage?.isTyping == true ? screen.selectedText : nil
     defer { if kind == 0 || button == 0 { Desktop.stage?.yieldTyping(to: screen, selected: selected) } }
     let drawn = Desktop.stage?.drawn(p, held: kind == 2 || (kind == 0 && button == 1)) ?? p
@@ -203,16 +248,9 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool, m
     let p = CGPoint(x: Double(x), y: Double(y))
     if precise { Desktop.screen?.stopWheel() }
     let handled = {
-        if !precise, Desktop.stage?.offersWheel(p, dx: Double(dx), dy: Double(dy), modifiers: modifiers) == true { return true }
-        if Desktop.stage?.scrollsPane(at: p, dx: Double(dx), dy: Double(dy), modifiers: modifiers) == true { return true }
-        if precise, Desktop.stage?.takesScroll(p, dx: Double(dx), dy: Double(dy), modifiers: modifiers) == true { return true }
-        let zooms = modifiers & 16 != 0
-        func turnsPicture() -> Bool {
-            !precise && Desktop.stage?.turnsPicture(at: p, dx: Double(dx), dy: Double(dy), modifiers: modifiers) == true
-        }
-        if zooms && turnsPicture() { return true }
+        if stageTakesWheel(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: modifiers) { return true }
         if Desktop.screen?.scroll(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: modifiers) == true { return true }
-        return !zooms && turnsPicture()
+        return stageTurnsPicture(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: modifiers, zooms: false)
     }()
     Desktop.window.noteScroll(precise: precise, handled: handled)
 }

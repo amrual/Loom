@@ -1,4 +1,4 @@
-use super::{super::{field, window}, Input, Note, Page, running};
+use super::{super::{field, window}, Input, Note, Page, guest::Turn, running};
 use field::{Edit, LoomHostRect, REPEATED_TEXT};
 use loom_bridge::{Point, Pointer, PressTravel, Roll, Stand, Step, commands::{self, control, typing}, with_page};
 use std::{cell::{Cell, RefCell}, rc::Rc};
@@ -460,8 +460,12 @@ impl Page {
     fn scroll(&self, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) {
         if self.has_popup() {
             self.over_popup(at, |page, at| page.scroll(at, by, is_precise, modifiers));
-        } else if !self.shows_menu() {
-            self.roll(if is_precise { Roll::Finger } else { Roll::Notch }, at, by, [PHASE_NONE; 2], None, modifiers);
+        } else if !self.shows_menu()
+            && !self.host_takes_wheel(Turn::First, at, by, is_precise, modifiers)
+            && !self.roll(if is_precise { Roll::Finger } else { Roll::Notch }, at, by, [PHASE_NONE; 2], None, modifiers)
+            && !is_precise
+        {
+            self.host_takes_wheel(Turn::Left, at, by, is_precise, modifiers);
         }
     }
 
@@ -572,7 +576,7 @@ impl Page {
         }
     }
 
-    fn leave_all(&self, at: Option<[f64; 2]>) {
+    pub(super) fn leave_all(&self, at: Option<[f64; 2]>) {
         if !self.0.inner.borrow().is_empty() {
             let mut steps = self.0.holder.borrow_mut().pointer(Pointer::Leave, Point::default(), |slot, at| self.held_at(slot, at));
             steps.retain(|step| step.page != self.0.id);
@@ -833,6 +837,9 @@ extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifie
         };
         let was_looking = page.is_looking();
         let Some(at) = page.lead_pointer(kind, [x.into(), y.into()], button) else { return };
+        if page.host_takes_pointer(kind, at, button, clicks, modifiers) {
+            return;
+        }
         page.pointer(kind, at, button, clicks, modifiers);
         if !was_looking {
             page.begun_look(at);
@@ -860,11 +867,13 @@ extern "C" fn glide(x: f32, y: f32, dx: f32, dy: f32) -> bool {
 }
 
 extern "C" fn lift(x: f64, y: f64, _: window::LoomScrollState) -> bool {
-    touched().is_some_and(|page| !page.is_looking() && page.lift([x, y]))
+    touched().is_some_and(|page| !page.is_looking() && (page.host_takes_wheel(Turn::Ended, [0.; 2], [x, y], true, 0) || page.lift([x, y])))
 }
 
 extern "C" fn reset_scroll(_: bool, _: bool, _: window::LoomScrollState) {
-    if let Some(page) = touched() {
+    if let Some(page) = touched()
+        && !page.host_takes_wheel(Turn::Cancelled, [0.; 2], [0.; 2], true, 0)
+    {
         page.cancel_rolling();
     }
 }
