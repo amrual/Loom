@@ -1475,6 +1475,14 @@ mod tests {
         }
     }
 
+    fn type_letter(cx: &mut TestAppContext, window: AnyWindowHandle, letter: &str) {
+        cx.update_window(window, |_, window, cx| {
+            enter(window);
+            field::replay(0, letter, None, window, cx);
+        }).unwrap();
+        draw(cx, window);
+    }
+
     const WORD: &str = "qz7-canary";
 
     fn supply(page: u64, host: u64, text: Option<&'static str>) {
@@ -1492,6 +1500,7 @@ mod tests {
     #[test]
     fn a_secret_text_of_the_host_is_shown_shielded_and_let_go() {
         use text::private::*;
+        super::super::stage::runtime_render::answer_pages();
         const PHRASE_PAGE: &str = "state spare = 0\nVStack { Text(\"\").secretText(\"word\")\nText(\"Write it down\") }";
         for hosted in [false, true] {
             two(|cx, _, _| {
@@ -1557,8 +1566,7 @@ mod tests {
                 click_at(cx, window, 25.);
                 draw(cx, window);
                 for key in ["q", "z", "7"] {
-                    let stroke = Keystroke { key_char: Some(key.to_owned()), ..Keystroke::parse(key).unwrap() };
-                    cx.update_window(window, |_, window, cx| window.dispatch_keystroke(stroke, cx)).unwrap();
+                    type_letter(cx, window, key);
                 }
                 let value = b"\x03\0\0\0qz7";
                 let holds = |told: &[u8]| told.windows(value.len()).any(|part| part == value);
@@ -1580,8 +1588,7 @@ mod tests {
                 press_key(cx, window, "ctrl-c");
                 assert!(cx.update(|cx| cx.read_clipboard(gpui::ClipboardKind::Standard)).and_then(|item| item.text()).is_none_or(|text| !text.contains("qz7")));
                 click_at(cx, window, 75.);
-                let stroke = Keystroke { key_char: Some("a".to_owned()), ..Keystroke::parse("a").unwrap() };
-                cx.update_window(window, |_, window, cx| window.dispatch_keystroke(stroke, cx)).unwrap();
+                type_letter(cx, window, "a");
                 TOLD.take();
                 press_key(cx, window, "enter");
                 assert!(TOLD.take().iter().all(|(_, told)| !told.ends_with(b"\x01\0\0\0a")), "an open field hands nothing over");
