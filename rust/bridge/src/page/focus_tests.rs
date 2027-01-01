@@ -1,4 +1,4 @@
-use super::pointer_tests::{Pointer, at};
+use super::{pointer_tests::{Pointer, at}, stage::Stage};
 use loom_runtime::{controls::batch::Input as Touch, display::Step, session::Input};
 
 const PICKER: &str = r#"
@@ -175,4 +175,101 @@ fn a_view_that_appears_under_a_resting_pointer_is_hovered_once() {
     view.hover(away);
     view.hover(rest);
     assert_eq!(view.state()[0], "2");
+}
+
+#[test]
+fn a_pressed_person_of_a_token_field_is_picked_by_the_pointer_request() {
+    use Input::{Bool, Double, Int, List, Null, Text};
+    let source = r#"state first = ""
+        state to = ""
+        VStack(spacing: 0, alignment: .leading) {
+            TextField("A", text: $first).frame(width: 200, height: 40).id("a")
+            TokenField("To", text: $to, tokens: [["id": 1, "title": "Ann"], ["id": 2, "title": "Bob"]]).frame(width: 200, height: 60).id("to")
+        }"#;
+    super::interaction::tests::install_field_host();
+    for (draws_frames, focused_before) in [(false, "a"), (true, "a"), (false, "to"), (true, "to")] {
+        let stage = Stage::ready(source);
+        stage.page(|live| (live.surface.renders_frames, live.display_link) = (true, false));
+        let element = stage.element("to");
+        let identity = loom_runtime::identity::InstanceId(stage.identity("to"));
+        let (field, chip) = stage.page(|live| {
+            let layout = live.page.snapshot().unwrap().layout;
+            (layout.shifted_frame(element), layout.token_rect(identity, 2, &[]).unwrap())
+        });
+        let place = usize::from(focused_before == "to");
+        super::interaction::tests::type_field(stage.id, loom_runtime::controls::typing::Typed::Focus(Some(place), None));
+        assert_eq!(stage.page(|live| live.page.focused_identity().map(|identity| identity.0)), Some(stage.identity(focused_before)));
+        let as_host = || stage.page(|live| (live.surface.renders_frames, live.display_link) = (draws_frames, !draws_frames));
+        as_host();
+        let [x, y] = [field.x + chip.x + 4., field.y + chip.y + chip.height / 2.];
+        for (kind, rest) in [(0, &[Int(1)][..]), (1, &[Null, Bool(false)][..])] {
+            let event = [&[Int(kind), Double(x), Double(y)], rest].concat();
+            stage.ask(&[Text("pointer"), List(&event), Double(x), Double(y), Int(0), Double(stage.time), Bool(false), Double(3.), Double(0.)]);
+            if kind == 0 {
+                stage.events([x, y], &[&[Int(16), Null, Double(x), Double(y), Int(1), Bool(false)]]);
+                as_host();
+            }
+        }
+        let to = stage.instance("to");
+        let picked = stage.page(|live| (live.page.focused_identity(), live.page.snapshot().unwrap().layout.chosen_token(to).map(|token| token.id), live.page.pending_token_field()));
+        assert_eq!(picked, (Some(identity), Some(2), None), "{draws_frames} {focused_before}");
+    }
+}
+
+#[test]
+fn a_click_on_a_person_leaves_the_host_the_text_of_the_field_left() {
+    use Input::{Bool, Double, Int, List, Null, Text};
+    use loom_runtime::controls::typing::Typed;
+    let source = r#"state to = ""
+        VStack(spacing: 0, alignment: .leading) {
+            TextField("Note").id("note").limit(3).frame(width: 200, height: 40)
+            TextField("Code").secretField("code").frame(width: 200, height: 40)
+            TokenField("To", text: $to, tokens: [["id": 1, "title": "Ann"], ["id": 2, "title": "Bob"]]).frame(width: 200, height: 60).id("to")
+        }"#;
+    super::interaction::tests::install_field_host();
+    for (place, typed) in [(0, "abcde"), (1, "s3cret")] {
+        let shown = [false, true].map(|by_pointer| {
+            let stage = Stage::ready(source);
+            let element = stage.element("to");
+            let identity = loom_runtime::identity::InstanceId(stage.identity("to"));
+            let (field, chip) = stage.page(|live| {
+                let layout = live.page.snapshot().unwrap().layout;
+                (layout.shifted_frame(element), layout.token_rect(identity, 2, &[]).unwrap())
+            });
+            super::interaction::tests::type_field(stage.id, Typed::Focus(Some(place), None));
+            let end = typed.len();
+            super::interaction::tests::type_field(stage.id, Typed::Replace { range: [0, 0], text: typed, marked: Some([0, end]) });
+            let [x, y] = [field.x + chip.x + 4., field.y + chip.y + chip.height / 2.];
+            let mut answers = Vec::new();
+            for (kind, rest) in [(0, &[Int(1)][..]), (1, &[Null, Bool(false)][..])] {
+                if by_pointer {
+                    let event = [&[Int(kind), Double(x), Double(y)], rest].concat();
+                    answers.push(stage.ask(&[Text("pointer"), List(&event), Double(x), Double(y), Int(0), Double(stage.time), Bool(false), Double(3.), Double(0.)]));
+                } else {
+                    stage.touch(kind, [x, y], rest);
+                }
+                if kind == 0 {
+                    stage.events([x, y], &[&[Int(16), Null, Double(x), Double(y), Int(1), Bool(false)]]);
+                }
+            }
+            if by_pointer {
+                for question in [&[Text("editing")][..], &[Text("editing"), Text("drag")]] {
+                    answers.extend(super::queries::query(stage.id, question));
+                }
+            }
+            if place == 1 {
+                assert!(answers.iter().all(|answer| !answer.windows(typed.len()).any(|part| part == typed.as_bytes())));
+            }
+            stage.page(|live| {
+                assert_eq!(live.page.focused_identity(), Some(identity));
+                let snapshot = live.page.snapshot().unwrap();
+                let left = snapshot.session.instances().iter().enumerate().filter(|(_, node)| node.kind == loom_runtime::layout::tree::Kind::TextField as u8).nth(place).unwrap().0;
+                snapshot.layout.content(snapshot.session, left as u32).unwrap().0
+            })
+        });
+        assert_eq!(shown[1], shown[0], "{typed}");
+        if place == 0 {
+            assert_eq!(shown[1], "abc");
+        }
+    }
 }

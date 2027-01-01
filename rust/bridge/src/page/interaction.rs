@@ -962,6 +962,27 @@ pub(super) fn follow_search(live: &mut super::LivePage, event: &Control<'_>, sur
     Some(true)
 }
 
+pub(super) fn pick_token(live: &mut super::LivePage, surface: Surface, report: bool) -> Option<Option<Vec<u8>>> {
+    let Some(field) = live.page.pending_token_field() else { return Some(None) };
+    let find = Typed::Find(loom_runtime::controls::typing::InputTarget::Mounted(field), Found::Caret);
+    if !report {
+        return type_into(live, find, surface).map(Some);
+    }
+    let rules = field_rules(TYPING.get());
+    let outcome = live.page.continue_edit(find, &rules, &Rows::default(), SYSTEM, surface, &mut live.metrics, true).ok()?;
+    live.page.perform_entry_reports(&outcome, surface, &mut live.metrics).ok()?;
+    let mut answer = None;
+    if let Some((Keeper::Name(name), text)) = outcome.stored {
+        let mut edit = frame::Writer(b"LPU1".to_vec());
+        edit.byte(128 | outcome.handled as u8)?;
+        edit.string(&name)?;
+        edit.string(&text)?;
+        answer = Some(edit.0);
+    }
+    track_editor(live);
+    Some(answer)
+}
+
 pub(super) fn follow_press(live: &mut super::LivePage, event: &Control<'_>, surface: Surface, modifiers: u32) -> Option<Vec<u8>> {
     match *event {
         Control::ClickPress { point, .. } => {
@@ -1529,23 +1550,9 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
             for input in events.iter().filter(is_release).filter(|_| !under_menu) {
                 if let Some(edit) = follow_press(live, &input.event, surface, modifiers) {
                     moved = Some(edit);
-                } else if let Some(field) = live.page.pending_token_field() {
-                    let target = loom_runtime::controls::typing::InputTarget::Mounted(field);
-                    let find = Typed::Find(target, Found::Caret);
-                    if report {
-                        let rules = field_rules(TYPING.get());
-                        let outcome = live.page.continue_edit(find, &rules, &Rows::default(), SYSTEM, surface, &mut live.metrics, true).ok()?;
-                        live.page.perform_entry_reports(&outcome, surface, &mut live.metrics).ok()?;
-                        if let Some((Keeper::Name(name), text)) = outcome.stored {
-                            let mut edit = frame::Writer(b"LPU1".to_vec());
-                            edit.byte(128 | outcome.handled as u8)?;
-                            edit.string(&name)?;
-                            edit.string(&text)?;
-                            moved = Some(edit.0);
-                        }
-                        track_editor(live);
-                    } else {
-                        moved = Some(type_into(live, find, surface)?);
+                } else if live.page.pending_token_field().is_some() {
+                    if let Some(edit) = pick_token(live, surface, report)? {
+                        moved = Some(edit);
                     }
                 } else {
                     continue;
@@ -3079,7 +3086,7 @@ pub(crate) mod tests {
         id
     }
 
-    fn type_field(id: u64, input: Typed<'_>) -> u8 {
+    pub(crate) fn type_field(id: u64, input: Typed<'_>) -> u8 {
         let handle = find::<PageHandle>(id).unwrap();
         let mut guard = handle.lock().unwrap();
         let live = guard.as_mut().unwrap();

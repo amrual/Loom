@@ -745,6 +745,10 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                             _ => {}
                         }
                     }
+                    if matches!(event, Control::Release { .. }) && live.page.pending_token_field().is_some() {
+                        super::interaction::pick_token(live, surface, true)?;
+                        changed = true;
+                    }
                     live.page.miss_layers(Vec::new());
                     if let Some((window, topmost)) = policy {
                         live.page.check_press_target(window, topmost);
