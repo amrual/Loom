@@ -1360,7 +1360,9 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     func followTree() {
-        guard stirs != nil, !followsTree else { return }
+        guard stirs != nil else { return }
+        if !toldGuards, guards(window.root) { stirIfMoved() }
+        guard !followsTree else { return }
         followsTree = true
         DispatchQueue.main.async { [weak self] in
             self?.followsTree = false
@@ -1371,10 +1373,17 @@ public final class DesktopStage: LoomWindowSystem {
 
     func stirIfMoved() {
         guard let stirs else { return }
-        let tree = ViewTree(window.root).look
-        guard tree != toldTree else { return }
-        toldTree = tree
-        stirs()
+        if follow(tree: ViewTree(window.root).look) { stirs() }
+    }
+
+    private func follow(tree: [Int]) -> Bool {
+        let guards = guards(window.root), isMoved = tree != toldTree || guards != toldGuards
+        (toldTree, toldGuards) = (tree, guards)
+        return isMoved
+    }
+
+    private func guards(_ view: LoomHostView) -> Bool {
+        isExcluded || view.preventsCapture || ((view as? LoomView)?.surface as? Screen)?.showsGuarded == true || view.subviews.contains(where: guards)
     }
 
     public func arrange(in size: CGSize, scale: Double, time: Double) {
@@ -1552,7 +1561,7 @@ public final class DesktopStage: LoomWindowSystem {
         shown = next
         resumeHandOver()
         if stirs != nil {
-            toldTree = ViewTree(window.root).look
+            _ = follow(tree: ViewTree(window.root).look)
             if LoomHostMotion.isRunning(in: window) { followTree() }
         }
         if !carries, window.isOccluded != true, LoomHostMotion.isRunning(in: window) { RenderWindows.current.redraw(61) }
@@ -1902,7 +1911,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     private static let resizePause = 0.25
     private static let turningPause = 1.0
-    private var arranged = false, followsTree = false, toldTree: [Int]?
+    private var arranged = false, followsTree = false, toldTree: [Int]?, toldGuards = false
     var stirs: (() -> Void)?
     private weak var host: LoomRenderWindow?
     private var ignoresMouse = false
@@ -2080,6 +2089,7 @@ public final class DesktopStage: LoomWindowSystem {
                 (host ?? RenderWindows.current).signal()
             }
             LoomHostMotion.requestFrame(in: window, reason: 63)
+            stirIfMoved()
         }
         #if os(Windows)
         return true

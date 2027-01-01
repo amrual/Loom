@@ -1096,6 +1096,7 @@ mod tests {
         static TOLD: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static HELD: RefCell<Vec<(u64, &'static str, u64)>> = RefCell::default();
         static ASKED: Cell<usize> = const { Cell::new(0) };
+        static SHIELD: RefCell<Vec<(u64, Option<u8>)>> = RefCell::default();
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static SPOKEN: RefCell<Vec<(&'static str, u64, &'static str)>> = RefCell::default();
         static NOTICE: Cell<Option<&'static str>> = const { Cell::new(None) };
@@ -1128,7 +1129,9 @@ mod tests {
                 [&(slot.len() as u32).to_le_bytes(), slot.as_bytes(), &page.to_le_bytes(), &[0]].concat()
             }).collect::<Vec<_>>());
             let views = VIEWS.with_borrow(|views| views.iter().find(|(at, _)| *at == host).map(|(_, views)| views.clone()));
-            let has_views = [views.is_some().into()];
+            let shield = SHIELD.with_borrow(|shield| shield.iter().find(|(at, _)| *at == host).map_or(Some(0), |(_, bits)| *bits));
+            let Some(shield) = shield else { return };
+            let has_views = [u8::from(views.is_some()) | shield];
             let reply = [&(held.len() as u32).to_le_bytes(), &*held.concat(), &has_views, &*views.unwrap_or_default()].concat();
             loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
         } else if kind == 29 {
@@ -1330,6 +1333,65 @@ mod tests {
 
     fn stir_host(page: u64) {
         assert!(loom_bridge::command_page(page, &[Input::Text("mediaChanged"), Input::List(&[]), Input::Bool(true)]).is_some());
+    }
+
+    #[test]
+    fn a_window_is_shielded_while_its_host_or_content_asks_for_it_or_says_nothing() {
+        two(|cx, _, _| {
+            let [outer, inner] = [page_of(7, OUTER), page_of(8, TAPS)];
+            SHIELD.set(vec![(7, None)]);
+            open_pages(cx, &[(7, outer)]);
+            let window = handle(7).unwrap();
+            let shielded = |cx: &mut TestAppContext| {
+                stir_host(outer);
+                stir_host(inner);
+                draw(cx, window);
+                loom_host_select_window(7);
+                let is_shielded = is_shielded();
+                loom_host_select_window(0);
+                is_shielded
+            };
+            assert!(shielded(cx), "a host that has not answered yet");
+            for (bits, expected) in [(Some(0), false), (Some(2), true), (Some(0), false), (Some(4), true), (Some(0), false), (None, true), (Some(0), false)] {
+                SHIELD.set(vec![(7, bits)]);
+                assert_eq!(shielded(cx), expected, "{bits:?}");
+            }
+            HELD.set(vec![(7, "inner", inner)]);
+            for (bits, expected) in [(Some(0), false), (Some(2), true), (Some(0), false), (None, true), (Some(0), false)] {
+                SHIELD.set(vec![(8, bits)]);
+                assert_eq!(shielded(cx), expected, "inner {bits:?}");
+            }
+            HELD.take();
+            SHIELD.take();
+            assert!([outer, inner].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    #[test]
+    fn guarded_content_of_a_page_or_an_inner_page_shields_its_window() {
+        const GUARDED: &str = "state isShown = 1\nif isShown != 0 { Rect().preventsCapture().frame(width: 20, height: 20) }\nMedia(\"inner\").frame(width: 20, height: 20)";
+        for is_inner in [false, true] {
+            two(|cx, _, _| {
+                let guarded = page_of(8, GUARDED);
+                let outer = if is_inner { page_of(7, OUTER) } else { guarded };
+                if is_inner { HELD.set(vec![(7, "inner", guarded)]); }
+                open_pages(cx, &[(7, outer)]);
+                let shielded = || {
+                    loom_host_select_window(7);
+                    let is_shielded = is_shielded();
+                    loom_host_select_window(0);
+                    is_shielded
+                };
+                assert!(shielded(), "{is_inner}");
+                let hide = [Input::Int(loom_bridge::commands::SET), Input::Int(0), Input::Int(0)];
+                assert!(loom_bridge::command_page(guarded, &[Input::Text("send"), Input::Double(0.), Input::List(&hide), Input::Bool(false)]).is_some());
+                draw(cx, handle(7).unwrap());
+                draw(cx, handle(7).unwrap());
+                assert!(!shielded(), "{is_inner}");
+                HELD.take();
+                assert!([outer, guarded].into_iter().all(|page| page == outer && is_inner || loom_bridge::loom_bridge_free(page)));
+            });
+        }
     }
 
     #[test]

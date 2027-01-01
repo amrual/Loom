@@ -84,13 +84,13 @@ impl Page {
         if !self.0.is_guest || !was_stirred && self.0.gathered.get() == Some(self.stirred()) {
             return;
         }
-        if was_stirred || self.0.has_views.get() || !self.0.inner.borrow().is_empty() || !loom_bridge::inner_slots(self.0.id).is_empty() {
+        if was_stirred || self.0.gathered.get().is_none() || self.0.has_views.get() || !self.0.inner.borrow().is_empty() || !loom_bridge::inner_slots(self.0.id).is_empty() {
             let drawn = self.revision();
             let view = self.0.view.get();
             let told = [view.size[0], view.size[1], view.scale, view.now].map(f64::to_le_bytes).concat();
-            if let Some(answer) = loom_bridge::ask_children(self.0.id, [&[GATHER][..], &told].concat()) {
-                self.take_children(Reader(&answer));
-            }
+            let answer = loom_bridge::ask_children(self.0.id, [&[GATHER][..], &told].concat());
+            let is_open = answer.and_then(|answer| self.take_children(Reader(&answer)));
+            self.0.is_shielded.set(is_open != Some(true));
             if self.revision() != drawn {
                 self.render();
             }
@@ -121,15 +121,16 @@ impl Page {
         self.read(|page| page.session.revision())
     }
 
-    fn take_children(&self, mut answer: Reader<'_>) -> Option<()> {
+    fn take_children(&self, mut answer: Reader<'_>) -> Option<bool> {
         let count = answer.count()?;
         let children = (0..count).map(|_| Some((answer.text()?, answer.whole()? as u64, answer.flag()?))).collect::<Option<Vec<_>>>()?;
-        self.0.has_views.set(answer.flag()?);
+        let [flags @ 0..=3] = answer.take()? else { return None };
+        self.0.has_views.set(flags & 1 != 0);
         self.seat_children(children);
         if !answer.0.is_empty() {
             loom_bridge::take_packet(self.0.id, answer.0);
         }
-        Some(())
+        Some(flags & 2 == 0)
     }
 
     fn seat_children(&self, children: Vec<(String, u64, bool)>) {

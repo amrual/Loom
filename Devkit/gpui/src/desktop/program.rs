@@ -172,6 +172,7 @@ struct Running {
     gathered: Cell<Option<u64>>,
     has_views: Cell<bool>,
     stirs: Cell<u64>,
+    is_shielded: Cell<bool>,
     holder: RefCell<Holder>,
     described: RefCell<access::Described>,
     menu: Option<MenuPage>,
@@ -296,6 +297,7 @@ impl Page {
             gathered: Cell::default(),
             has_views: Cell::default(),
             stirs: Cell::default(),
+            is_shielded: Cell::new(is_guest),
             holder: RefCell::new(Holder::new(id)),
             described: RefCell::default(),
             menu,
@@ -692,7 +694,10 @@ impl Page {
             program.drawn(self);
         }
         let moves = inner.iter().map(|(_, page)| page).chain([self]).fold(false, |moves, page| page.keep_private_text() || moves);
-        let is_secret = |page: &Self| private::holds(page.0.id) || loom_bridge::with_page(page.0.id, |page| page.holds_secret_input()).unwrap_or(true);
+        let is_secret = |page: &Self| {
+            page.0.is_shielded.get() || private::holds(page.0.id) || loom_bridge::with_page(page.0.id, |page| page.holds_secret_input()).unwrap_or(true)
+                || page.read(|page| page.display.drawing().is_none_or(|drawing| drawing.is_shielded())).unwrap_or(true)
+        };
         self.0.is_secret.set(is_secret(self) || inner.iter().any(|(_, page)| is_secret(page)));
         window::loom_host_shield(self.0.is_secret.get());
         if view.is_capturing && self.0.is_secret.get() {

@@ -23,7 +23,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let size = CGSize(width: 60, height: 40)
         let (_, view, stage) = try makeStage("Rect()", size: size, title: "Views")
         func tellsViews(at time: Double) -> Bool? {
-            stage.screen.runtime.answersWindow?(Self.question(size, time))?.last.map { $0 == 1 }
+            stage.screen.runtime.answersWindow?(Self.question(size, time))?.last.map { $0 & 1 == 1 }
         }
         XCTAssertNotNil(stage.lead())
         XCTAssertEqual(tellsViews(at: 1), true)
@@ -62,6 +62,34 @@ final class DesktopStageTests: LayerWindowTestCase {
             ask(3 + Double(index))
             stage.stirIfMoved()
             XCTAssertEqual(stirs, index + 1)
+        }
+    }
+
+    func testALedStageTellsWhatTheHostKeepsFromCapture() throws {
+        let size = CGSize(width: 60, height: 40)
+        let (window, view, stage) = try makeStage("Rect()", size: size, title: "Shield")
+        let guarded = LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        window.root.addSubview(guarded)
+        XCTAssertNotNil(stage.lead())
+        var stirs = 0, time = 0.0
+        stage.stirs = { stirs += 1 }
+        func tellsShield() -> Bool? {
+            time += 1
+            return stage.screen.runtime.answersWindow?(Self.question(size, time))?.last.map { $0 & 2 == 2 }
+        }
+        XCTAssertEqual(tellsShield(), false)
+        let sources: [(String, (Bool) -> Void)] = [
+            ("view", { guarded.preventsCapture = $0 }), ("page", { view.preventsCapture = $0 }),
+            ("window", { _ = window.setCaptureExclusion($0 ? CGRect(x: 0, y: 0, width: 5, height: 5) : nil) }),
+        ]
+        for (name, hold) in sources {
+            for isHeld in [true, false] {
+                let before = stirs
+                hold(isHeld)
+                stage.stirIfMoved()
+                XCTAssertGreaterThan(stirs, before, name)
+                XCTAssertEqual(tellsShield(), isHeld, name)
+            }
         }
     }
 

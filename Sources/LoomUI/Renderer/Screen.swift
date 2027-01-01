@@ -2150,16 +2150,18 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         isAnswering = true
         defer { isAnswering = false }
         follow(window: Array(question.dropFirst()))
-        var pages: [(slot: String, page: UInt64, passes: Bool)] = []
+        var pages: [(slot: String, page: UInt64, passes: Bool)] = [], isShielded = showsGuarded || painter.leavesOutProtected
         for item in runtime.projectedMedia {
             let slot = Painter.source(item)
             guard !pages.contains(where: { $0.slot == slot }), let child = inLayers[slot] ?? embedded?(slot) else { continue }
             child.isLed = true
+            if child.showsGuarded { isShielded = true }
+            guard child.permitsRustDisplay else { isShielded = true; continue }
             _ = child.updateHostedPage(item.frame.size, scale: scale, time: clock.now)
             if let page = child.hostedPage?.handle { pages.append((slot, page, child.passesThroughNonInteractive)) }
         }
         func bytes(_ number: some FixedWidthInteger) -> [UInt8] { stride(from: 0, to: number.bitWidth, by: 8).map { UInt8(truncatingIfNeeded: number >> $0) } }
-        return bytes(UInt32(pages.count)) + pages.flatMap { bytes(UInt32($0.slot.utf8.count)) + Array($0.slot.utf8) + bytes($0.page) + [$0.passes ? 1 : 0] } + [holdsViews ? 1 : 0]
+        return bytes(UInt32(pages.count)) + pages.flatMap { bytes(UInt32($0.slot.utf8.count)) + Array($0.slot.utf8) + bytes($0.page) + [$0.passes ? 1 : 0] } + [(holdsViews ? 1 : 0) | (isShielded ? 2 : 0)]
     }
 
     func submitSecret(_ name: String, _ text: String) {
