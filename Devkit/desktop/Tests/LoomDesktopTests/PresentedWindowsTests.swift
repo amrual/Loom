@@ -517,6 +517,33 @@ final class PresentedWindowsTests: XCTestCase {
         XCTAssertFalse(window.isKeyWindow)
     }
 
+    func testAFieldOfAnotherWindowTakesNoTextFromThisOne() throws {
+        let search = LoomView(document: try LoomCompiler.compile("state query = \"\"\nSearchField(\"Search\", text: $query).id(\"search\").frame(width: 200, height: 30)"),
+                              context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 30), trust: .app)
+        main.root.addSubview(search)
+        draw(Desktop.main, 300, 200)
+        XCTAssertTrue(search.focusField(id: "search"))
+        draw(Desktop.main, 300, 200)
+        Desktop.main.perform { typeText(0, session: 0, text: "a") }
+        draw(Desktop.main, 300, 200)
+        XCTAssertEqual(search.runtime.value(of: "query"), .string("a"))
+
+        let plain = try show(try window())
+        draw(plain)
+        plain.perform { typeText(0, session: 0, text: "b") }
+        draw(Desktop.main, 300, 200)
+        XCTAssertEqual(search.runtime.value(of: "query"), .string("a"), "a letter typed in the second window stays out of the first one")
+
+        let chat = try window("Rect().frame(width: 100, height: 40)"), host = try show(chat)
+        let view = try XCTUnwrap(chat.root.subviews.first as? LoomView), editor = LoomTypesetEditor(attributes: [:])
+        editor.attach(to: view)
+        chat.makeFirstResponder(view)
+        for _ in 0 ..< 2 { draw(host) }
+        host.perform { typeText(1, session: 0, text: "に", selected: 1 ..< 1) }
+        draw(Desktop.main, 300, 200)
+        XCTAssertEqual(search.runtime.value(of: "query"), .string("a"), "an unfinished word stays in its own window")
+    }
+
     func testTheUserMovesAWindowAndTurnsItFullScreen() throws {
         let (window, host) = try shownWindow(drawFrame: true)
         host.moved(to: LoomWindowPlace(frame: CGRect(x: 30, y: 40, width: 100, height: 40)))

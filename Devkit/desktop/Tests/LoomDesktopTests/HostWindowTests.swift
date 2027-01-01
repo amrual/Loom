@@ -124,6 +124,21 @@ final class HostWindowTests: DocumentsCase {
         }
     }
 
+    func testKeysHeldInOneWindowAreTypedThere() throws {
+        try write("page", "meta returnKey = \"send\"\nstate sent = 0\non send() { sent = sent + 1 }\nText(\"Page\")")
+        func sent() -> Int? { page?.runtime.value(of: "sent")?.asInt }
+        try start()
+        let second = try Desktop.makeWindow { $0.screen = try Desktop.start(with: Screen(Options([path("page")]))) }
+        second.perform { draw() }
+        let hold = LoomTypingHold()
+        try press("enter")
+        second.perform {
+            hold.end(opened: true)
+            XCTAssertEqual(sent(), 0)
+        }
+        XCTAssertEqual(sent(), 1)
+    }
+
     func testReturnRunsTheReturnKeyUnlessAFieldTakesIt() throws {
         try write("page", """
         meta returnKey = "send"
