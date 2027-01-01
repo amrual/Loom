@@ -133,6 +133,30 @@ final class BusySpeechTests: ScreenTestCase {
         XCTAssertEqual(words(window, at: 2), ["Fertig"])
     }
 
+    private func tree(_ screen: Screen, at time: Double) -> [String] {
+        (screen.accessNodes() + screen.busyNodes(at: time).nodes).map { "\($0.role) \($0.label) \($0.value) \($0.busy) \($0.enabled) \($0.speaks)" }
+    }
+
+    func testTheTreeOfABusyPageInAWindowWithAnInnerPageAndACover() throws {
+        let window = try open("state modal = false\nstate waiting = true\nVStack { Button(\"Send\") {}.busy(waiting); Media(\"screen:child\").frame(width: 200, height: 100).accessibility(role: modal ? \"none\" : \"\") }")
+        let child = try open("state waiting = true\nVStack { Text(\"Row\"); VStack { Button(\"Save\") {} }.busy(waiting) }")
+        let other = try open("VStack { Toggle(\"Mute\", isOn: false) }")
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(size, scale: 1, time: 0)
+        other.frame(size, scale: 1, time: 0)
+        let held = ["button Send Loading true false false", "text Row  false true false", "button Save Loading true false false"]
+        XCTAssertEqual(tree(window, at: 1), held)
+        XCTAssertEqual(tree(other, at: 1), ["toggle Mute  false true false"])
+        for time in [1.3, 1.4] {
+            window.frame(size, scale: 1, time: time)
+            XCTAssertEqual(tree(window, at: time), held + ["text Loading  false true true", "text Loading  false true true"])
+        }
+        window.change(0) { $0.set("modal", .bool(true)); $0.set("waiting", .bool(false)) }
+        wait(child, false)
+        window.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(tree(window, at: 2).filter { $0.hasPrefix("text Done") }, ["text Done  false true true"])
+    }
+
     func testNothingIsTimedWithoutAScreenReader() throws {
         let screen = try open("state waiting = true\nVStack { Text(\"Send\").busy(waiting) }")
         for time in stride(from: 0.0, to: 2, by: 0.1) { screen.frame(size, scale: 1, time: time) }
