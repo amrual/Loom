@@ -1197,7 +1197,7 @@ mod tests {
 
     #[test]
     fn a_page_for_the_first_window_waits_for_it_and_opens_no_other() {
-        let asked = || ASKED.with_borrow(|asked| asked.iter().map(|asked| asked.id).collect::<Vec<_>>());
+        let asked = || super::ASKED.with_borrow(|asked| asked.iter().map(|asked| asked.id).collect::<Vec<_>>());
         let page = page_of(7, TAPS);
         loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
         assert!(asked().is_empty());
@@ -1209,7 +1209,7 @@ mod tests {
         loom_bridge::unseat_page(page);
         loom_host_open_window(0, c"Empty".into(), 200., 100., false, false, 0);
         assert_eq!(asked(), [0]);
-        ASKED.take();
+        super::ASKED.take();
     }
 
     #[test]
