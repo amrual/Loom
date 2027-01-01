@@ -61,8 +61,8 @@ final class ModalWindow {
         value?.asList?[1].asInt.flatMap { ModalSheet.sheets[$0]?() }
     }
 
-    private var redirected: some Sequence<ModalSheet> {
-        ModalSheet.live.lazy.filter { [weak window] modal in
+    private var redirected: [ModalSheet] {
+        ModalSheet.live.filter { [weak window] modal in
             guard let window, !modal.isClosing, modal.window !== window, let listener = modal.page?.events else { return false }
             return LoomDocumentModal.host.presents(listener, window)
         }

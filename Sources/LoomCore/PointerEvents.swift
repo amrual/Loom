@@ -22,7 +22,6 @@ public struct LoomModifierFlags: OptionSet, Hashable, Sendable {
     public static let option = LoomModifierFlags(rawValue: 1 << 19)
     public static let command = LoomModifierFlags(rawValue: 1 << 20)
     public static let numericPad = LoomModifierFlags(rawValue: 1 << 21)
-    public static let help = LoomModifierFlags(rawValue: 1 << 22)
     public static let function = LoomModifierFlags(rawValue: 1 << 23)
 
     public var names: Value {

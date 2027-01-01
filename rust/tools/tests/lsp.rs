@@ -132,7 +132,7 @@ fn server_matches_recorded_swift_answers() {
         root.join("notes.json").to_str().unwrap().to_owned(),
     ];
     let bytes = include_bytes!("../../../Tests/Fixtures/language-server.json.zst");
-    let recording = loom_wire_bytes::decode_zstandard(bytes, 14_096_135).unwrap();
+    let recording = loom_wire_bytes::decode_zstandard(bytes, 14_096_991).unwrap();
     let recording = str::from_utf8(&recording)
         .unwrap()
         .replace("$ROOT", &navigation::uri(root));

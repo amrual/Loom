@@ -203,7 +203,7 @@ fn an_opened_day_is_told_as_a_pie() {
 }
 
 #[test]
-fn a_chart_that_stands_without_its_controls_tells_only_its_kind_and_all_names() {
+fn a_chart_that_stands_without_its_controls_tells_only_its_kind_and_the_shown_names() {
     let line = r#"Chart(type: .line, x: [1, 2], series: [["values": [1, 2]], ["values": [1, 2]]])"#;
     let source = format!("VStack {{ {line}\nChartLegend(series: {TWO}, visible: [false, true]) }}");
     let mut charts = Charts::open(400., 330., &source);
@@ -212,7 +212,7 @@ fn a_chart_that_stands_without_its_controls_tells_only_its_kind_and_all_names() 
     let rows = charts.page.spoken_nodes(&Room).unwrap();
     for (role, wanted) in [
         (Role::Image, ("Chart", "line")),
-        (Role::Group, ("Chart series", "Joined, Left")),
+        (Role::Group, ("Chart series", "Left")),
     ] {
         let row = rows.iter().find(|row| row.role == role).unwrap();
         assert_eq!((&*row.label, row.value.as_deref().unwrap()), wanted);

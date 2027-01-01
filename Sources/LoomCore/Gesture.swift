@@ -1,11 +1,5 @@
 import Foundation
 
-public enum LoomGestureArguments {
-    public static func dragThreshold(for element: Element, default fallback: CGFloat) -> CGFloat { element.style.dragThreshold ?? fallback }
-    public static func press(pressed: Bool, local: CGPoint) -> [Value] { [.bool(pressed), .double(Double(local.x)), .double(Double(local.y))] }
-    public static func doubleTap(local: CGPoint) -> [Value] { [.double(Double(local.x)), .double(Double(local.y))] }
-}
-
 public struct LoomDragGesture {
     public var target: LoomGestureTarget
     public var start: CGPoint, grab: CGPoint
@@ -17,7 +11,6 @@ public struct LoomDragGesture {
         if let time { samples.add(start, at: time) }
     }
 
-    public var element: Element? { target.element }
     public var last: CGPoint? { samples.last }
 
     @discardableResult
@@ -63,7 +56,7 @@ package extension LoomGestureHost {
         gestures.drag = g
     }
 
-    func dragThreshold(for e: Element) -> CGFloat { runtime.hasDragThresholds ? LoomGestureArguments.dragThreshold(for: e, default: dragThreshold) : dragThreshold }
+    func dragThreshold(for e: Element) -> CGFloat { runtime.hasDragThresholds ? e.style.dragThreshold ?? dragThreshold : dragThreshold }
 
     var pressSlop: CGFloat {
         guard runtime.hasDragThresholds, let e = gestures.drag?.target.element else { return dragThreshold }
@@ -104,7 +97,7 @@ package extension LoomGestureHost {
 
     func doubleTapMouseUp(_ p: CGPoint, clicks: Int) {
         guard clicks == 2, let (e, local) = hit(runtime.root, p, { $0.style.onDoubleTap != nil && !$0.style.disabled }), let action = e.style.onDoubleTap else { return }
-        runtime.perform(action: action, on: e, arguments: LoomGestureArguments.doubleTap(local: local), directInput: usesDirectInput)
+        runtime.perform(action: action, on: e, arguments: [.double(Double(local.x)), .double(Double(local.y))], directInput: usesDirectInput)
     }
 
     func gestureMouseUp(_ p: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime, modifiers: LoomModifierFlags? = nil) -> Bool {
@@ -128,10 +121,8 @@ package extension LoomGestureHost {
 
     func pinchTarget(_ kind: LoomEventKind, at p: CGPoint) -> Element? {
         if let inputPage { return inputPage.target(of: kind == .rotate ? .rotate : .magnify, at: p) }
-        return LoomPinchRule.target(
-            active: nil,
-            hit: { hit(runtime.root, p) { LoomPinchRule.action(kind, on: $0) != nil && !$0.style.disabled }?.0 },
-            isBelowControl: { controlAbove($0, at: p, scrollOnly: false) })
+        guard let found = hit(runtime.root, p, { LoomPinchRule.action(kind, on: $0) != nil && !$0.style.disabled })?.0, !yields(found, at: p) else { return nil }
+        return found
     }
 
     func gesturePinch(_ kind: LoomEventKind, at p: CGPoint, phase: LoomEventPhase, amount: CGFloat) -> Bool {
@@ -148,7 +139,7 @@ package extension LoomGestureHost {
         guard let e = target, let action = LoomPinchRule.action(kind, on: e), let raw = pointInElement(p, of: e) else { return false }
         tracksPointer = true
         let local = CGPoint(x: logicalX(raw.x, in: e), y: raw.y)
-        runtime.perform(action: action, on: e, arguments: LoomPinchRule.arguments(Double(amount), ended: ended, x: Double(local.x), y: Double(local.y), cancelled: phase == .cancelled))
+        runtime.perform(action: action, on: e, arguments: [.double(Double(amount)), .bool(ended), .double(Double(local.x)), .double(Double(local.y)), .bool(phase == .cancelled)])
         updateNow()
         tracksPointer = false
         return true
@@ -161,7 +152,7 @@ package extension LoomGestureHost {
         gestures.press = LoomGestureTarget(e, in: runtime)
         gestures.pressedPoint = p
         if runtime.pinchHandlers { updatePinchRouting() }
-        runtime.perform(action: action, on: e, arguments: LoomGestureArguments.press(pressed: true, local: local), directInput: usesDirectInput)
+        runtime.perform(action: action, on: e, arguments: [.bool(true), .double(Double(local.x)), .double(Double(local.y))], directInput: usesDirectInput)
     }
 
     func pressEnd(at p: CGPoint?) {
@@ -169,12 +160,7 @@ package extension LoomGestureHost {
         gestures.press = nil
         guard let e = pressed, let action = e.style.onPress else { return }
         let local = pointInElement(p ?? gestures.pressedPoint, of: e) ?? .zero
-        runtime.perform(action: action, on: e, arguments: LoomGestureArguments.press(pressed: false, local: local), directInput: usesDirectInput)
-    }
-
-    func localPoint(_ p: CGPoint, in e: Element) -> CGPoint {
-        let raw = pointInElement(p, of: e) ?? .zero
-        return CGPoint(x: logicalX(raw.x, in: e), y: raw.y)
+        runtime.perform(action: action, on: e, arguments: [.bool(false), .double(Double(local.x)), .double(Double(local.y))], directInput: usesDirectInput)
     }
 
     func logicalX(_ x: CGFloat, in e: Element) -> CGFloat {

@@ -371,6 +371,28 @@ mod tests {
         }
     }
     #[test]
+    fn each_question_and_subset_are_answered_by_the_view_that_holds_them() {
+        let views = [
+            HoverCandidate { instance: 1, action: true, ..Default::default() },
+            HoverCandidate { instance: 2, color: true, ..Default::default() },
+            HoverCandidate { instance: 3, content: true, ..Default::default() },
+            HoverCandidate { instance: 4, segments: true, ..Default::default() },
+            HoverCandidate { instance: 5, chart: true, ..Default::default() },
+        ];
+        let run = |mask| {
+            let mut h = HoverTargets::new(mask);
+            for view in views {
+                if !h.complete() {
+                    h.take(view);
+                }
+            }
+            assert!(h.complete());
+            h.targets.map(|o| o.map(|c| c.instance))
+        };
+        assert_eq!(run(1 | 2 | 4 | 16 | 32), [Some(1), Some(2), Some(3), None, Some(4), Some(5), None]);
+        assert_eq!(run(2 | 32), [None, Some(2), None, None, None, Some(5), None]);
+    }
+    #[test]
     fn text_priority_short_circuits() {
         assert_eq!(
             over_text(true, || panic!(), || panic!(), true, || true),

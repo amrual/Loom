@@ -4,48 +4,35 @@ public enum LoomPinchRule {
     public static func action(_ kind: LoomEventKind, on e: Element) -> Int32? {
         kind == .rotate ? e.style.onRotate : e.style.onMagnify
     }
-
-    public static func target(active: Element?, hit: () -> Element?, isBelowControl: (Element) -> Bool) -> Element? {
-        if let active { return active }
-        guard let found = hit(), !(found.style.yieldsToControls && isBelowControl(found)) else { return nil }
-        return found
-    }
-
-    public static func arguments(_ amount: Double, ended: Bool, x: Double, y: Double, cancelled: Bool) -> [Value] {
-        [.double(amount), .bool(ended), .double(x), .double(y), .bool(cancelled)]
-    }
 }
 
 public struct LoomViewSwipe {
     public static func takes(_ e: Element) -> Bool { e.style.onSwipe != nil && !e.style.disabled }
-    public static func direction(for dx: CGFloat, rightToLeft: Bool) -> Int { (dx > 0) != rightToLeft ? -1 : 1 }
 
     public static func triggered(_ e: Element, dx: CGFloat) -> (action: Int32, direction: Int)? {
         guard abs(dx) > 50, !e.style.disabled, let action = e.style.onSwipe else { return nil }
-        return (action, direction(for: dx, rightToLeft: e.rightToLeft))
+        return (action, (dx > 0) != e.rightToLeft ? -1 : 1)
     }
 
-    public private(set) weak var target: Element?
-    public private(set) var deltaX: CGFloat = 0
+    private weak var target: Element?
+    private var deltaX: CGFloat = 0
     public init() {}
     public mutating func wheel(phase: LoomEventPhase, dx: CGFloat, dy: CGFloat, hit: () -> Element?) -> (consumed: Bool, fired: (Element, Int32, Int)?) {
         switch phase {
         case .began:
-            reset()
+            (target, deltaX) = (nil, 0)
             guard !(abs(dy) > abs(dx)), let found = hit() else { return (false, nil) }
             target = found; return (dy == 0, nil)
         case .changed where target != nil:
             guard deltaX != 0 || !(abs(dy) > abs(dx)) else { target = nil; return (false, nil) }
             deltaX += dx; return (deltaX != 0, nil)
         case .ended where target != nil:
-            let old = target, dx = deltaX; reset()
+            let old = target, dx = deltaX; (target, deltaX) = (nil, 0)
             return (true, old.flatMap { e in Self.triggered(e, dx: dx).map { (e, $0.action, $0.direction) } })
-        case .cancelled: reset(); return (false, nil)
+        case .cancelled: (target, deltaX) = (nil, 0); return (false, nil)
         default: return (false, nil)
         }
     }
-
-    public mutating func reset() { target = nil; deltaX = 0 }
 }
 
 package extension LoomGestureHost {
@@ -60,7 +47,11 @@ package extension LoomGestureHost {
         let needed = hearsPinches && isInWindow
             && (inputPage?.monitorsPinches == true || activePointerTarget { $0.style.onMagnify != nil || $0.style.onRotate != nil } != nil || gestures.magnifyTarget != nil || gestures.rotateTarget != nil)
         if needed, gestures.pinchMonitor == nil {
-            gestures.pinchMonitor = monitorPinches { [weak self] in self?.routePinch($0) == true }
+            gestures.pinchMonitor = monitorPinches { [weak self] event in
+                guard let self else { return false }
+                defer { self.updatePinchRouting() }
+                return self.gesturePinch(event.kind == .rotate ? .rotate : .magnify, at: event.location, phase: event.phase, amount: event.amount)
+            }
         } else if !needed, let monitor = gestures.pinchMonitor {
             monitor.cancel()
             gestures.pinchMonitor = nil
@@ -70,10 +61,5 @@ package extension LoomGestureHost {
     func endPinchRouting() {
         endDrag()
         updatePinchRouting()
-    }
-
-    func routePinch(_ event: LoomPinchEvent) -> Bool {
-        defer { updatePinchRouting() }
-        return gesturePinch(event.kind == .rotate ? .rotate : .magnify, at: event.location, phase: event.phase, amount: event.amount)
     }
 }

@@ -39,8 +39,6 @@ final class InputGestureSliderRulesTests: XCTestCase {
         XCTAssertFalse(drag.finishes(at: CGPoint(x: 10, y: 10), threshold: 0))
         XCTAssertFalse(drag.finishes(at: CGPoint(x: 10.5, y: 10), threshold: 3))
         XCTAssertTrue(drag.finishes(at: CGPoint(x: 10.5, y: 10), threshold: 0))
-        XCTAssertEqual(LoomGestureArguments.press(pressed: true, local: CGPoint(x: 4, y: 8)), [.bool(true), .double(4), .double(8)])
-        XCTAssertEqual(LoomGestureArguments.doubleTap(local: CGPoint(x: 7, y: 9)), [.double(7), .double(9)])
     }
 
     func testGestureTargetFollowDropsDetachedElements() throws {

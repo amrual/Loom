@@ -3,63 +3,33 @@ import LoomCore
 import XCTest
 
 final class PointerHoverTests: XCTestCase {
-    private typealias Questions = LoomHoverTargets.Questions
-    private let everything: Questions = [.action, .color, .content, .segments, .chart]
-
     private func elements(_ root: Element) -> [Element] {
         var found: [Element] = []
         root.forEachDescendant { if !$0.style.id.isEmpty { found.append($0) } }
         return found
     }
 
-    private func answers(_ elements: [Element], _ questions: Questions, busy: String? = nil) -> [String?] {
-        var found = LoomHoverTargets(questions)
-        for (i, e) in elements.enumerated() where !found.isComplete {
-            found.take(e, at: CGPoint(x: i, y: 0), hasFeedback: { $0.style.id == "feedback" }, changesContent: { $0.style.id.hasPrefix("content") }, hasGlass: { $0.style.id != "plain" })
-        }
-        found.drop { $0.style.id == busy }
-        return [found.action, found.color, found.content, found.segments, found.chart].map { $0?.element.style.id }
-    }
-
-    private let all = """
-    VStack {
-        Rect().id("action").onHover { emit("a") }
-        Rect().id("color").hoverColor(.highlight)
-        Rect().id("content")
-        Segments(titles: ["a", "b"], value: 0).id("segments")
-        Chart(type: .line, series: [], x: []).id("chart")
-    }
-    """
-
-    func testEachQuestionIsAnsweredByTheViewThatHoldsIt() throws {
-        let runtime = try runtime(all), views = elements(runtime.root)
-        XCTAssertEqual(answers(views, everything), ["action", "color", "content", "segments", "chart"])
-        XCTAssertEqual(answers(views, [.color, .chart]), [nil, "color", nil, nil, "chart"])
-        for name in ["action", "color", "content", "segments", "chart"] {
-            XCTAssertFalse(answers(views, everything, busy: name).contains(name), name)
-        }
-    }
-
-    func testTheFirstViewAnswersAndADisabledOneIsPassed() throws {
-        let runtime = try runtime("""
+    func testColorHoverSkipsDisabledTakesFirstAndDropsBusy() throws {
+        let session = try runtime("""
         VStack {
-            Rect().id("off").disabled(true).hoverColor(.highlight).onHover { emit("a") }
+            Rect().id("off").disabled(true).hoverColor(.highlight)
             Rect().id("feedback")
-            Rect().id("under").hoverColor(.highlight).onHover { emit("a") }
-            Rect().id("last").onHover { emit("a") }
-            Segments(titles: ["a", "b"], value: 0).id("plain")
-            Chart(type: .line, series: [], x: []).id("offchart").disabled(true)
+            Rect().id("under").hoverColor(.highlight)
         }
         """)
-        XCTAssertEqual(answers(elements(runtime.root), everything), ["under", "feedback", nil, nil, "offchart"])
-    }
-
-    func testADocumentAsksOnlyWhatItHolds() throws {
-        func questions(_ body: String) throws -> Questions { Questions(in: try runtime(body), color: false, content: false, segments: false) }
-        XCTAssertEqual(try questions("Rect()"), [])
-        XCTAssertEqual(try questions("Rect().onHover { emit(\"a\") }"), .action)
-        XCTAssertEqual(Questions(in: try runtime("Rect()"), color: true, content: true, segments: true, chart: true), [.color, .content, .segments, .chart])
+        let views = elements(session.root)
+        func pick(_ questions: LoomHoverTargets.Questions, busy: String? = nil) -> String? {
+            var found = LoomHoverTargets(questions)
+            for (i, e) in views.enumerated() where !found.isComplete {
+                found.take(e, at: CGPoint(x: i, y: 0), hasFeedback: { $0.style.id == "feedback" })
+            }
+            found.drop { $0.style.id == busy }
+            return found.color?.element.style.id
+        }
         XCTAssertTrue(LoomHoverTargets().isComplete)
+        XCTAssertEqual(pick(.init(in: session, color: false, content: false, segments: false)), nil)
+        XCTAssertEqual(pick(.init(in: session, color: true, content: false, segments: false).subtracting(.action)), "feedback")
+        XCTAssertNil(pick(.color, busy: "feedback"))
     }
 
     func testTheShapeOverTextFollowsItsOrder() {

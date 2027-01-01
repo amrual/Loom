@@ -11168,7 +11168,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         let [width, height] = ["width", "height"].map(|side| Double(page.get(side).unwrap().as_double().unwrap()));
         let recording = include_str!("../../../../Tests/Fixtures/events/scroll-keys.txt");
         for (title, count) in [
-            ("the list under the pointer takes the keys, also at its end", 16),
+            ("the list under the pointer takes the keys, and at its end the list around it goes on", 16),
             ("without a pointer the middle of the window decides", 10),
         ] {
             let sequence = recording.split("== ").find(|s| s.lines().next() == Some(title)).unwrap();

@@ -23,9 +23,9 @@ final class PointerGestureTests: XCTestCase {
         let host = try surface(".onDrag { log = log + [[dx, dy, x, y, vx, vy, began, ended]] }")
         host.gestureMouseDown(inside, time: 1)
         XCTAssertFalse(host.gestureMouseDragged(CGPoint(x: 132, y: 70), time: 1.25))
-        XCTAssertFalse(host.gestures.isActive)
+        XCTAssertNotEqual(host.gestures.drag?.active, true)
         XCTAssertTrue(host.gestureMouseDragged(CGPoint(x: 150, y: 90), time: 1.3125))
-        XCTAssertTrue(host.gestures.isActive)
+        XCTAssertEqual(host.gestures.drag?.active, true)
         XCTAssertFalse(host.tracksPointer)
         XCTAssertTrue(host.gestureMouseUp(CGPoint(x: 170, y: 90), time: 1.375))
         XCTAssertEqual(host.list("log"), [
@@ -156,7 +156,8 @@ final class PointerGestureTests: XCTestCase {
             .list([.double(0), .bool(true), .double(30), .double(20), .bool(true)]),
             .list([.double(0), .bool(true), .double(30), .double(20), .bool(true)]),
         ])
-        XCTAssertFalse(host.gestures.isActive)
+        XCTAssertNil(host.gestures.magnifyTarget)
+        XCTAssertNil(host.gestures.rotateTarget)
     }
 
     func testPinchesAreNotMonitoredWithoutAWindow() throws {

@@ -22,7 +22,7 @@ public struct LoomPointerPress {
         !(element.kind == .button && element.style.disabled) && !isBusy
     }
 
-    public static func holdAction(of element: Element) -> Int32? {
+    private static func holdAction(of element: Element) -> Int32? {
         takesHold(element) && !element.style.disabled ? element.style.onLongPress : nil
     }
 
@@ -37,8 +37,8 @@ public struct LoomPointerPress {
         travel.move(to: point, threshold: threshold)
     }
 
-    public mutating func hold(_ element: Element, isBusy: Bool, isShown: Bool = true) -> Int32? {
-        guard !isHeld, !isDrag, isShown, !isBusy, let action = Self.holdAction(of: element) else { return nil }
+    public mutating func hold(_ element: Element, isBusy: Bool) -> Int32? {
+        guard !isHeld, !isDrag, !isBusy, let action = Self.holdAction(of: element) else { return nil }
         isHeld = true
         return action
     }

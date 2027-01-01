@@ -33,11 +33,11 @@ final class PointerPressTests: XCTestCase {
         XCTAssertNil(press.hold(held, isBusy: false))
     }
 
-    func testABusyDisabledOrHiddenViewIsNotHeld() throws {
-        for (modifiers, isBusy, isShown) in [(".onLongPress {}", true, true), (".onLongPress {}", false, false), (".onLongPress {}.disabled(true)", false, true), (".onTap {}", false, true)] {
+    func testABusyDisabledOrPlainViewIsNotHeld() throws {
+        for (modifiers, isBusy) in [(".onLongPress {}", true), (".onLongPress {}.disabled(true)", false), (".onTap {}", false)] {
             let held = try element(modifiers)
             var press = press(on: held)
-            XCTAssertNil(press.hold(held, isBusy: isBusy, isShown: isShown), modifiers)
+            XCTAssertNil(press.hold(held, isBusy: isBusy), modifiers)
             XCTAssertFalse(press.isHeld, modifiers)
         }
     }
@@ -69,7 +69,6 @@ final class PointerPressTests: XCTestCase {
         LoomHostLayout(measurer: ZeroMeasurer()).placePage(doc, in: CGSize(width: 200, height: 300))
         let seg = try XCTUnwrap(doc.root.descendant(id: "seg")), btn = try XCTUnwrap(doc.root.descendant(id: "btn")), row = try XCTUnwrap(doc.root.descendant(id: "row"))
         XCTAssertFalse(LoomPointerPress.takesHold(seg))
-        XCTAssertNil(LoomPointerPress.holdAction(of: seg))
         XCTAssertNil(LoomPointerPress.holdDelay(of: seg))
         var segPress = press(on: seg)
         XCTAssertNil(segPress.hold(seg, isBusy: false))

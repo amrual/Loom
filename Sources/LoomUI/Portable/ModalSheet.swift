@@ -9,7 +9,7 @@ final class ModalSheet {
     private typealias Origin = (view: LoomPlatformView, shape: Shape, region: LoomDocumentModal.Region?)
 
     static var sheets: [Int: () -> ModalSheet?] = [:]
-    static var live: some Sequence<ModalSheet> { sheets.values.lazy.compactMap { $0() } }
+    static var live: [ModalSheet] { sheets.values.compactMap { $0() } }
     private static var count = 0
 
     private(set) weak var page: Page?

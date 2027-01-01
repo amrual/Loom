@@ -176,8 +176,8 @@
 > {"at": 41.03, "kind": "wait"}
   list 1800
 
-== the list under the pointer takes the keys, also at its end
-> {"at": 42.03, "kind": "open", "about": "the list under the pointer takes the keys, also at its end", "loom": ["ScrollView { VStack(spacing: 0) { Rect().frame(width: 200, height: 40); ScrollView { List(spacing: 0) { for row in range(4) key row { Rect().frame(width: 200, height: 50) } } }.id(\"inner\").frame(width: 200, height: 100); Rect().frame(width: 200, height: 400) } }.id(\"outer\").frame(width: 200, height: 200)"]}
+== the list under the pointer takes the keys, and at its end the list around it goes on
+> {"at": 42.03, "kind": "open", "about": "the list under the pointer takes the keys, and at its end the list around it goes on", "loom": ["ScrollView { VStack(spacing: 0) { Rect().frame(width: 200, height: 40); ScrollView { List(spacing: 0) { for row in range(4) key row { Rect().frame(width: 200, height: 50) } } }.id(\"inner\").frame(width: 200, height: 100); Rect().frame(width: 200, height: 400) } }.id(\"outer\").frame(width: 200, height: 200)"]}
   outer 0
   inner 0
 > {"at": 42.13, "kind": "move", "x": 100, "y": 90}
@@ -188,17 +188,18 @@
   inner 100
 > {"at": 43.93, "kind": "key", "key": "pagedown"}
 > {"at": 45.43, "kind": "wait"}
+  outer 176
 > {"at": 45.53, "kind": "key", "key": "end"}
 > {"at": 47.03, "kind": "wait"}
+  outer 340
 > {"at": 47.13, "kind": "key", "key": "down"}
 > {"at": 47.23, "kind": "move", "x": 100, "y": 10}
 > {"at": 47.33, "kind": "key", "key": "down"}
-  outer 40
 > {"at": 47.43, "kind": "key", "key": "pagedown"}
 > {"at": 48.93, "kind": "wait"}
 > {"at": 49.03, "kind": "key", "key": "home"}
 > {"at": 50.53, "kind": "wait"}
-  inner 0
+  outer 0
 
 == without a pointer the middle of the window decides
 > {"at": 51.53, "kind": "open", "about": "without a pointer the middle of the window decides", "loom": ["VStack(spacing: 0) { ScrollView { List(spacing: 0) { for row in range(20) key row { Rect().frame(width: 200, height: 50) } } }.id(\"first\").frame(width: 200, height: 80); ScrollView { List(spacing: 0) { for row in range(20) key row { Rect().frame(width: 200, height: 50) } } }.id(\"second\").frame(width: 200, height: 120) }"]}
@@ -327,8 +328,8 @@
 > {"at": 87.33, "kind": "wait"}
   list 0
 
-== a focused slider keeps its arrows, the other keys scroll
-> {"at": 88.33, "kind": "open", "about": "a focused slider keeps its arrows, the other keys scroll", "loom": ["state level = 0.5", "state high = 0.5", "ScrollView { VStack(spacing: 0) { Rect().frame(width: 100, height: 20).id(\"button\").onTap { emit(\"press\") }; Slider(value: $level).id(\"level\").frame(width: 100, height: 20); Slider(value: $high, vertical: true).id(\"high\").frame(width: 20, height: 60); Rect().frame(width: 200, height: 900) } }.id(\"list\").frame(width: 200, height: 200)"]}
+== a focused slider keeps its arrows, Home and End, the other keys scroll
+> {"at": 88.33, "kind": "open", "about": "a focused slider keeps its arrows, Home and End, the other keys scroll", "loom": ["state level = 0.5", "state high = 0.5", "ScrollView { VStack(spacing: 0) { Rect().frame(width: 100, height: 20).id(\"button\").onTap { emit(\"press\") }; Slider(value: $level).id(\"level\").frame(width: 100, height: 20); Slider(value: $high, vertical: true).id(\"high\").frame(width: 20, height: 60); Rect().frame(width: 200, height: 900) } }.id(\"list\").frame(width: 200, height: 200)"]}
   list 0
 > {"at": 88.43, "kind": "move", "x": 100, "y": 190}
 > {"at": 88.53, "kind": "key", "key": "tab"}
@@ -343,15 +344,12 @@
   list 176
 > {"at": 90.63, "kind": "key", "key": "home"}
 > {"at": 92.13, "kind": "wait"}
-  list 0
 > {"at": 92.23, "kind": "key", "key": "tab"}
 > {"at": 92.33, "kind": "key", "key": "up"}
 > {"at": 92.43, "kind": "key", "key": "down"}
 > {"at": 92.53, "kind": "key", "key": "left"}
 > {"at": 92.63, "kind": "key", "key": "end"}
-  list 600
 > {"at": 94.13, "kind": "wait"}
-  list 800
 
 == a field with the focus keeps the keys of the page
 > {"at": 95.13, "kind": "open", "about": "a field with the focus keeps the keys of the page", "loom": ["state name = \"\"", "VStack(spacing: 0) { TextField(text: $name).id(\"name\").frame(width: 200, height: 30); ScrollView { List(spacing: 0) { for row in range(20) key row { Rect().frame(width: 200, height: 50) } } }.id(\"list\").frame(width: 200, height: 170) }"]}

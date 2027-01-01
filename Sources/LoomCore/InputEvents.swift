@@ -177,19 +177,19 @@ package enum LoomPointerLockBridge {
         return reader?.byte() == 1
     }
 
-    package static func frame(id: UInt64, window: UInt64, scale: Double, valid: Bool, external: (dx: Double, dy: Double, locked: Bool)? = nil) -> (active: Bool, look: [Value]?, ended: Bool, unlock: Bool) {
+    package static func frame(id: UInt64, window: UInt64, scale: Double, valid: Bool, external: (dx: Double, dy: Double, locked: Bool)? = nil) -> (look: [Value]?, ended: Bool, unlock: Bool) {
         guard var reader = call([.string("frame"), u64(id), u64(window), .double(scale), .bool(valid)] + extArgs(external)),
-              let flags = reader.byte(), flags & 1 != 0 else { return (false, nil, false, false) }
+              let flags = reader.byte(), flags & 1 != 0 else { return (nil, false, false) }
         let look = flags & 2 != 0 ? readLook(&reader) : nil
-        return (true, look, flags & 4 != 0, flags & 8 != 0)
+        return (look, flags & 4 != 0, flags & 8 != 0)
     }
 
-    package static func route(id: UInt64, window: UInt64, phase: Int, secondary: Bool, hasControl: Bool, sameWindow: Bool, at p: CGPoint, external: (dx: Double, dy: Double, locked: Bool)? = nil) -> (matched: Bool, point: CGPoint?, redraw: Bool, released: [Value]?, unlock: Bool) {
+    package static func route(id: UInt64, window: UInt64, phase: Int, secondary: Bool, hasControl: Bool, sameWindow: Bool, at p: CGPoint, external: (dx: Double, dy: Double, locked: Bool)? = nil) -> (point: CGPoint?, redraw: Bool, released: [Value]?, unlock: Bool) {
         guard var reader = call([.string("route"), u64(id), u64(window), .int(phase), .bool(secondary), .bool(hasControl), .bool(sameWindow), .double(Double(p.x)), .double(Double(p.y))] + extArgs(external)),
-              let flags = reader.byte(), flags & 1 != 0 else { return (false, nil, false, nil, false) }
+              let flags = reader.byte(), flags & 1 != 0 else { return (nil, false, nil, false) }
         let point: CGPoint? = flags & 2 != 0 ? reader.double().flatMap { x in reader.double().map { CGPoint(x: x, y: $0) } } : nil
         let released = flags & 8 != 0 ? readLook(&reader) : nil
-        return (true, point, flags & 4 != 0, released, flags & 16 != 0)
+        return (point, flags & 4 != 0, released, flags & 16 != 0)
     }
 
     package static func start(id: UInt64, at p: CGPoint) {
@@ -203,11 +203,11 @@ package enum LoomPointerLockBridge {
         return (true, flags & 2 != 0, released, flags & 8 != 0)
     }
 
-    package static func release(id: UInt64, window: UInt64 = 0, page: UInt64 = 0, external: (dx: Double, dy: Double, locked: Bool)? = nil) -> (released: Bool, look: [Value]?, unlock: Bool, id: UInt64) {
-        guard var reader = call([.string("release"), u64(id), u64(window), u64(page)] + extArgs(external)),
-              let flags = reader.byte(), flags & 1 != 0 else { return (false, nil, false, 0) }
+    package static func release(id: UInt64, external: (dx: Double, dy: Double, locked: Bool)? = nil) -> (look: [Value]?, unlock: Bool) {
+        guard var reader = call([.string("release"), u64(id), .int(0), .int(0)] + extArgs(external)),
+              let flags = reader.byte(), flags & 1 != 0 else { return (nil, false) }
         let look = flags & 2 != 0 ? readLook(&reader) : nil
-        return (true, look, flags & 4 != 0, reader.integer(8) ?? 0)
+        return (look, flags & 4 != 0)
     }
 
     package static func shouldReleaseOnMonitor(kind: LoomEventKind, keyCode: UInt16, hasCommand: Bool, hasControl: Bool, sameWindow: Bool) -> Bool {

@@ -9,14 +9,9 @@ public struct LoomGestureTarget {
         anchor = LoomLazyAnchor.capture(for: element, in: runtime)
     }
 
-    public mutating func current(in runtime: LoomRustSession) -> Element? {
-        if let anchor { element = anchor.resolve(current: element, in: runtime) }
-        return element
-    }
-
     @discardableResult
     public mutating func follow(in runtime: LoomRustSession) -> Element? {
-        if anchor != nil { return current(in: runtime) }
+        if let anchor { element = anchor.resolve(current: element, in: runtime); return element }
         return element.flatMap { LoomLazyAnchor.isAttached($0, in: runtime) ? $0 : nil }
     }
 }
@@ -33,8 +28,6 @@ package struct LoomGestureState {
     var pinchPoint: CGPoint = .zero
 
     package init() {}
-
-    package var isActive: Bool { drag?.active == true || magnifyTarget != nil || rotateTarget != nil }
 
     package func pinchTarget(for kind: LoomEventKind) -> Element? { kind == .rotate ? rotateTarget : magnifyTarget }
 

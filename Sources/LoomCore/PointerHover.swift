@@ -8,25 +8,13 @@ public struct LoomHoverTargets {
         public init(rawValue: UInt8) { self.rawValue = rawValue }
         public static let action = Questions(rawValue: 1)
         public static let color = Questions(rawValue: 2)
-        public static let content = Questions(rawValue: 4)
-        public static let segments = Questions(rawValue: 16)
-        public static let chart = Questions(rawValue: 32)
 
-        public init(in runtime: LoomRustSession, color: Bool, content: Bool, segments: Bool, chart: Bool = false) {
-            self = []
-            if runtime.hoverHandlers { insert(.action) }
-            if color { insert(.color) }
-            if content { insert(.content) }
-            if segments { insert(.segments) }
-            if chart { insert(.chart) }
+        public init(in _: LoomRustSession, color: Bool, content _: Bool, segments _: Bool) {
+            self = color ? .color : []
         }
     }
 
-    public private(set) var action: Target?
     public private(set) var color: Target?
-    public private(set) var content: Target?
-    public private(set) var segments: Target?
-    public private(set) var chart: Target?
     private var open: Questions
 
     public init(_ questions: Questions = []) { open = questions }
@@ -34,32 +22,19 @@ public struct LoomHoverTargets {
     public var isComplete: Bool { open.isEmpty }
 
     public mutating func take(_ e: Element, at local: CGPoint, hasFeedback: (Element) -> Bool = { _ in false },
-                              changesContent: (Element) -> Bool, hasGlass: (Element) -> Bool) {
-        func answer(_ question: Questions) -> Target {
-            open.remove(question)
-            return (e, local)
-        }
-        let style = e.style
-        if open.contains(.chart), e.kind == .chart || e.kind == .pieChart { chart = answer(.chart) }
-        guard !open.isEmpty, !style.disabled else { return }
-        if open.contains(.action), style.onHover != nil { action = answer(.action) }
-        if open.contains(.color), style.hoverColor != nil || hasFeedback(e) { color = answer(.color) }
-        if open.contains(.content), changesContent(e) { content = answer(.content) }
-        if open.contains(.segments), e.kind == .segments, hasGlass(e) { segments = answer(.segments) }
+                              changesContent _: (Element) -> Bool = { _ in false }, hasGlass _: (Element) -> Bool = { _ in false }) {
+        guard open.contains(.color), !e.style.disabled, e.style.hoverColor != nil || hasFeedback(e) else { return }
+        open.remove(.color)
+        color = (e, local)
     }
 
     public mutating func drop(where isBusy: (Element) -> Bool) {
-        if let action, isBusy(action.element) { self.action = nil }
         if let color, isBusy(color.element) { self.color = nil }
-        if let content, isBusy(content.element) { self.content = nil }
-        if let segments, isBusy(segments.element) { self.segments = nil }
-        if let chart, isBusy(chart.element) { self.chart = nil }
     }
 }
 
 public enum LoomPointerShape {
     public static let hand = "pointingHand"
-    public static let beam = "iBeam"
 
     public static func textAction(_ name: String?) -> String? {
         name.map { LoomCursorName(named: $0) == nil ? hand : $0 }
@@ -70,7 +45,7 @@ public enum LoomPointerShape {
         if isConcealed { return hand }
         if let action = textAction(action()) { return action }
         if isLink() { return hand }
-        return isField() || isSelectable() ? beam : nil
+        return isField() || isSelectable() ? "iBeam" : nil
     }
 
     public static func belongs(to e: Element, pointsAtButtons: Bool = false, isInteractive: (Element) -> Bool) -> Bool {
