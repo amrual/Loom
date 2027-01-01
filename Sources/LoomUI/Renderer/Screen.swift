@@ -445,13 +445,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         RenderWindows.current.redraw(51)
     }
     func pagePointer(_ event: [Value], _ p: CGPoint, _ modifiers: UInt32) -> Bool? {
-        let buttons = LoomView.buttonPointer
-        var handled = false
         let time = rustHoldsRow ? clock.now : tabEventTime
-        let command: [Value] = [.string("pointer"), .list(event), .double(p.x), .double(p.y), .int(Int(modifiers)), .double(time), .bool(buttons), .double(dragThreshold), .double(0)]
-        guard runtime.accept(command, reply: { _ = $0.byte(); handled = ($0.byte() ?? 0) & 4 != 0 }) != nil else { return nil }
+        guard let answer = runtime.pointer(event, window: p, flags: UInt(modifiers), time: time, threshold: dragThreshold) else { return nil }
         redraw(209)
-        return handled
+        return answer.flags & 4 != 0
     }
 
     public let origin: AnyObject?
