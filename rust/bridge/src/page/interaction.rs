@@ -1809,7 +1809,7 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
     let at = live.page.snapshot().ok()?.layout.mounted_instance(identity)?;
     let asker = live.metrics.hosted.as_ref().map(|host| host.asker);
     let (recited, shown) = (live.recited.clone(), live.hosted_texts.clone());
-    let host = super::Spoken(sensitive, asker.as_ref(), (!recited.is_empty()).then_some((0, recited.as_slice())), Some(&shown));
+    let host = super::Spoken(sensitive, asker.as_ref(), (!recited.is_empty()).then_some((0, recited.as_slice())), Some(&shown), false);
     let mut offered = None;
     let mut moved = false;
     let mut editable = false;
@@ -6096,7 +6096,7 @@ pub(crate) mod tests {
                     {
                         let mut guard = handle.lock().unwrap();
                         let live = guard.as_mut().unwrap();
-                        let host = crate::page::Spoken(sensitive, None, None, None);
+                        let host = crate::page::Spoken(sensitive, None, None, None, false);
                         let spoken_rows = live.page.spoken_nodes(&host).unwrap();
                         let (told_rows, _) = live.page.told_nodes(&host, area, &mut live.metrics, None).unwrap().unwrap();
                         for (path, rows) in [("spoken rows", &spoken_rows), ("told rows", &told_rows)] {

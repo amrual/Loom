@@ -83,6 +83,7 @@ pub(crate) mod key {
     pub const ON_PRESS: u16 = 223;
     pub const SECRET_FIELD: u16 = 241;
     pub const SECRET_TEXT: u16 = 244;
+    pub const SECRET_FORMAT: u16 = 286;
     pub const ON_ADJUST: u16 = 255;
     pub const BUSY: u16 = 259;
 }
@@ -120,7 +121,7 @@ pub trait AccessHost {
         false
     }
 
-    fn secret_text(&self, _instance: u32) -> Option<String> {
+    fn secret_text(&self, _instance: u32, _name: &str, _format: &str) -> Option<String> {
         None
     }
 
@@ -481,9 +482,11 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
 
     fn text(&self, e: u32) -> Result<String> {
         let instance = self.page.instance_of(e);
-        let raw = if !self.string(e, key::SECRET_TEXT)?.is_empty() {
+        let secret = self.string(e, key::SECRET_TEXT)?;
+        let raw = if !secret.is_empty() {
+            let format = self.string(e, key::SECRET_FORMAT)?;
             let read = self.host.reads_sensitive();
-            read.then(|| self.host.secret_text(instance)).flatten().unwrap_or_default()
+            read.then(|| self.host.secret_text(instance, &secret, &format)).flatten().unwrap_or_default()
         } else {
             self.styled(e)?.0
         };

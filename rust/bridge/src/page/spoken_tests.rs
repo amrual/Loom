@@ -1,4 +1,4 @@
-use super::{PageHandle, Spoken, SpokenSurface, find, host::tests::{hosted_document, hosted_surface}, motion_tests::test_document, pointer_tests::{Host, Pointer, at}, spoken_tree};
+use super::{PageHandle, Spoken, SpokenSurface, find, host::tests::{SECRETS, hosted_document, hosted_surface}, motion_tests::test_document, pointer_tests::{Host, Pointer, at}, spoken_tree};
 use crate::scroll::ControlRect;
 use loom_runtime::{
     access::{AccessHost, AccessNode, Role::{self, *}, tokens},
@@ -143,7 +143,7 @@ fn node(screen: &mut Pointer, host: &impl AccessHost) -> Option<AccessNode> {
 }
 
 fn guarded_role(source: &str) -> Option<u8> {
-    node(&mut open(source, Trust::User), &Spoken(false, None, None, None)).map(|node| node.role as u8)
+    node(&mut open(source, Trust::User), &Spoken(false, None, None, None, false)).map(|node| node.role as u8)
 }
 
 #[track_caller]
@@ -168,7 +168,7 @@ impl AccessHost for Reader {
         self.actions
     }
 
-    fn secret_text(&self, _: u32) -> Option<String> {
+    fn secret_text(&self, _: u32, _: &str, _: &str) -> Option<String> {
         self.secret.map(str::to_owned)
     }
 }
@@ -233,7 +233,7 @@ fn press_actions_are_offered_only_in_trusted_documents() {
 
 #[test]
 fn links_decide_the_role_of_a_text() {
-    let read = |screen: &mut Pointer| node(screen, &Spoken(false, None, None, None)).map(|node| (node.role, node.link)).unwrap();
+    let read = |screen: &mut Pointer| node(screen, &Spoken(false, None, None, None, false)).map(|node| (node.role, node.link)).unwrap();
     let text = |text: &str| open(&around(&format!(r#"Text("{text}").markdown()"#)), Trust::App);
     for (words, role, target) in [
         ("[Terms](terms)", Link, Some("terms")),
@@ -248,7 +248,7 @@ fn links_decide_the_role_of_a_text() {
     assert_eq!(read(&mut open(&around(r#"Text("[Terms](terms)").markdown().onTap { }"#), Trust::App)), (Group, None));
     let mut field = open(&around(r#"TextField("Name", text: $name).markdown()"#), Trust::App);
     field.set(NAME, Input::Text("[Terms](terms)"));
-    assert_eq!(node(&mut field, &Spoken(false, None, None, None)).unwrap().value.unwrap(), "[Terms](terms)");
+    assert_eq!(node(&mut field, &Spoken(false, None, None, None, false)).unwrap().value.unwrap(), "[Terms](terms)");
     assert_eq!(read(&mut field), (TextField, None));
 }
 
@@ -385,6 +385,38 @@ fn a_secret_page_still_leaves_protected_content_out_of_the_spoken_tree_without_a
         assert!(crate::free(answer.id));
         assert!(crate::free(id));
     }
+}
+
+#[test]
+fn a_page_of_a_window_reads_the_private_texts_of_its_host_only_to_a_screen_reader() {
+    let source = document(r#"VStack {
+        Text("ignored").secretText("head")
+        Button { Text("river") }.onTap { emit("a") }
+        Button { Text("river") }.onTap { emit("b") }
+        HStack { Text("Phrase"); Text("ignored").secretText("first") }.onTap { emit("c") }
+        HStack { Text("ignored").secretText("first"); Text("ignored").secretText("second") }.onTap { emit("d") }
+        Text("ignored").secretText("first", format: "2. %@")
+        Text("ignored").secretText("none")
+        Text("Group")
+        Button { Text("ignored").secretText("first") }.onTap { emit("e") }
+        Button { Text("amber") }.onTap { emit("f") }
+    }"#);
+    let id = hosted_document(&source, 1);
+    let area = Frame { x: 0., y: 0., width: 320., height: 480. };
+    let spoken = |sensitive| {
+        let (_, items) = super::program::spoken_items(id, sensitive, area).unwrap();
+        items.iter().map(|item| [&*item.told.label, &*item.told.value].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(": ")).collect::<Vec<_>>()
+    };
+    SECRETS.set(vec![("head", "CANYON"), ("first", "amber"), ("second", " \n\u{a0}maple\u{200b} ")]);
+    assert_eq!(spoken(true), ["CANYON", "Canyon, river", "river", "Phrase: amber", "amber: maple", "2. amber", "Group", "Group, amber", "amber"]);
+    let hidden = spoken(false).concat();
+    assert!(!["CANYON", "Canyon", "maple", "2.", "ignored", "\u{e000}"].iter().any(|text| hidden.contains(text)), "{hidden}");
+    SECRETS.set(vec![("head", "CANYON"), ("second", "maple")]);
+    let withdrawn = spoken(true);
+    assert!(!withdrawn.iter().any(|text| text.contains("2.") || text.contains(": amber") || text.contains(", amber")), "{withdrawn:?}");
+    assert_eq!(withdrawn[3..5], ["Phrase", "maple"]);
+    SECRETS.take();
+    assert!(crate::free(id));
 }
 
 #[test]
@@ -537,7 +569,7 @@ fn a_scroll_area_reads_how_far_it_is_scrolled() {
         let mut screen = open(&format!(r#"ZStack(alignment: .topLeading) {{ {view}.id("view") }}"#), Trust::App);
         let (phase, momentum) = (Phase::None, Phase::None);
         screen.send(&[Touch::Wheel { point: at(10., 10.), dx, dy, phase, momentum, precise: true, modifiers: 0, inverted: false }]);
-        let area = node(&mut screen, &Spoken(false, None, None, None)).map(|node| (node.role, node.number.unwrap()));
+        let area = node(&mut screen, &Spoken(false, None, None, None, false)).map(|node| (node.role, node.number.unwrap()));
         assert_eq!(area, read.map(|percent| (ScrollArea, percent)), "{view}");
     }
 }
@@ -633,7 +665,7 @@ fn pressed(id: u64, label: &str) {
     let handle = find::<PageHandle>(id).unwrap();
     let mut guard = handle.lock().unwrap();
     let live = guard.as_mut().unwrap();
-    let rows = live.page.told(&Spoken(true, None, None, None), loom_runtime::model::Frame { x: 0., y: 0., width: 320., height: 480. }, &mut live.metrics).unwrap().unwrap();
+    let rows = live.page.told(&Spoken(true, None, None, None, false), loom_runtime::model::Frame { x: 0., y: 0., width: 320., height: 480. }, &mut live.metrics).unwrap().unwrap();
     let instance = rows.iter().find(|row| row.label == label).unwrap().instance;
     let shown = live.page.snapshot().unwrap();
     let row = shown.access.iter().position(|node| node.instance == instance).unwrap() as u32;
@@ -688,14 +720,14 @@ VStack {
 
 fn rights(view: &str, trust: Trust) -> (u8, bool) {
     let mut screen = open(&around(view), trust);
-    let Some(node) = node(&mut screen, &Spoken(false, None, None, None)) else { return (0, false) };
+    let Some(node) = node(&mut screen, &Spoken(false, None, None, None, false)) else { return (0, false) };
     let shown = screen.page.snapshot().unwrap();
     let (press, flags) = super::spoken_rights(&shown, node.instance, node.focused, node.link.is_some()).unwrap();
     (press, flags & super::SPOKEN_ADJUSTS != 0)
 }
 
 fn commands(screen: &mut Pointer) -> Vec<(String, loom_runtime::page::AccessAction)> {
-    let Some(node) = node(screen, &Spoken(false, None, None, None)) else { return Vec::new() };
+    let Some(node) = node(screen, &Spoken(false, None, None, None, false)) else { return Vec::new() };
     let shown = screen.page.snapshot().unwrap();
     let listed = super::command_list(&shown, node.instance, true).unwrap();
     listed.into_iter().map(|(_, name, action, _)| (name, action)).collect()

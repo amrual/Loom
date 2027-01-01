@@ -417,7 +417,7 @@ pub struct SpokenItem {
 
 pub fn spoken_items(id: u64, reads_sensitive: bool, area: loom_runtime::model::Frame) -> Option<(u64, Vec<SpokenItem>)> {
     with_live(id, |live| {
-        read_nodes(live, reads_sensitive, area, &[], |rows, nodes, snapshot, runs| {
+        read_nodes(live, reads_sensitive, area, None, |rows, nodes, snapshot, runs| {
             let mut fields = nodes.iter().filter(|node| node.role == Role::TextField);
             let items = rows.iter().map(|told| {
                 let text = if frame::offers_text(told, snapshot.session) {

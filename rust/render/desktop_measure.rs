@@ -55,13 +55,9 @@ pub(super) fn page_text(host: &loom_bridge::Hosted, instance: u32, width: f64, s
         requested(session, instance, &props, text, spans, place(width), |mut request| {
             let mut page = None;
             let flow = if let Some(name) = private {
-                if let Some((owner, supplied)) = host.private_label(name) {
+                if let Some((owner, supplied)) = host.private_label(name, string(286).unwrap_or_default()) {
                     page = Some(owner);
-                    if let Some(mut text) = supplied {
-                        if let Some((before, after)) = string(286).and_then(|s| s.split_once("%@")) {
-                            text.insert_str(0, before);
-                            text.push_str(after);
-                        }
+                    if let Some(text) = supplied {
                         request.text = text;
                     }
                 }

@@ -1130,15 +1130,8 @@ impl Hosted {
         Some(size)
     }
 
-    pub fn private_label(&self, name: &str) -> Option<(u64, Option<String>)> {
-        let mut request = host::named(name)?;
-        let mut reply = Vec::new();
-        if !self.asker.ask_into(host::PRIVATE_LABEL, &mut request, &mut reply) { return None; }
-        let end = reply.len().checked_sub(8)?;
-        let page = u64::from_le_bytes(reply[end..].try_into().ok()?);
-        reply.truncate(end);
-        let present = reply.pop()? != 0;
-        Some((page, if present { Some(String::from_utf8(reply).ok()?) } else { None }))
+    pub fn private_label(&self, name: &str, format: &str) -> Option<(u64, Option<String>)> {
+        self.asker.private_label(name, format)
     }
 
     pub fn icon(&self, name: &str) -> Option<Size> {
@@ -1301,7 +1294,7 @@ impl Measurements {
 impl AccessHost for Measurements {
     fn hosted_links(&self, session: &Session<'_>, instance: u32, inner: loom_runtime::model::Frame) -> Vec<(String, String, loom_runtime::model::Frame)> {
         let asker = self.hosted.as_ref().map(|host| &host.asker);
-        let told = Spoken(false, asker, None, None).hosted_links(session, instance, inner);
+        let told = Spoken(false, asker, None, None, false).hosted_links(session, instance, inner);
         if !told.is_empty() { return told }
         let mut request = Vec::new();
         let shown = asker.filter(|_| host::append_text_measure(session, instance, &mut request).is_some())
@@ -1468,7 +1461,7 @@ impl TextHost for Measurements {
             return (spots.links)(host, spot, session, links).unwrap_or_else(|| vec![None; links.len()]);
         }
         let asker = self.hosted.as_ref().map(|host| &host.asker);
-        let mut shown = Spoken(false, asker, None, None).hosted_links(session, spot.instance, spot.inner).into_iter().peekable();
+        let mut shown = Spoken(false, asker, None, None, false).hosted_links(session, spot.instance, spot.inner).into_iter().peekable();
         links.iter().map(|link| {
             shown.next_if(|(label, target, _)| *label == link.text && *target == link.target).map(|(_, _, frame)| frame)
         }).collect()
@@ -3266,12 +3259,12 @@ fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f
         live.page.snapshot().ok()?;
         live.page.follow_host_focus((focus != u64::MAX).then_some(loom_runtime::identity::InstanceId(focus)));
         live.hosted_texts = shown;
-        let host = Spoken(sensitive, None, recited, Some(&live.hosted_texts));
+        let host = Spoken(sensitive, None, recited, Some(&live.hosted_texts), false);
         let mut nodes=live.page.spoken_nodes(&host).ok()?;
         if live.display_link && live.hosted_texts.is_empty() {
             live.hosted_texts = app_texts(live, &nodes)?;
             if !live.hosted_texts.is_empty() {
-                nodes = live.page.spoken_nodes(&Spoken(sensitive, None, recited, Some(&live.hosted_texts))).ok()?;
+                nodes = live.page.spoken_nodes(&Spoken(sensitive, None, recited, Some(&live.hosted_texts), false)).ok()?;
             }
         }
         let snapshot=live.page.snapshot().ok()?;
@@ -3442,7 +3435,7 @@ struct ShownText {
 
 type ShownTexts = HashMap<u32, ShownText>;
 
-struct Spoken<'a>(bool, Option<&'a host::Asker>, Option<(u64, &'a [u32])>, Option<&'a ShownTexts>);
+struct Spoken<'a>(bool, Option<&'a host::Asker>, Option<(u64, &'a [u32])>, Option<&'a ShownTexts>, bool);
 
 fn app_texts(live: &mut LivePage, nodes: &[loom_runtime::access::AccessNode]) -> Option<ShownTexts> {
     let mut texts = ShownTexts::new();
@@ -3561,8 +3554,10 @@ impl AccessHost for Spoken<'_> {
         self.0
     }
 
-    fn secret_text(&self, instance: u32) -> Option<String> {
-        let (nonce, listed) = self.2?;
+    fn secret_text(&self, instance: u32, name: &str, format: &str) -> Option<String> {
+        let Some((nonce, listed)) = self.2 else {
+            return self.1.filter(|_| self.4)?.private_label(name, format)?.1;
+        };
         listed.contains(&instance).then(|| format!("\u{e000}{nonce}.{instance}\u{e001}"))
     }
 
@@ -3582,14 +3577,14 @@ pub(crate) fn accessibility_in(id: u64, reads_sensitive: bool, area: loom_runtim
 }
 
 fn accessibility_in_live(live: &mut LivePage, reads_sensitive: bool, area: loom_runtime::model::Frame, recited: &[u32]) -> Option<Vec<u8>> {
-    read_nodes(live, reads_sensitive, area, recited, |rows, nodes, snapshot, runs| frame::told(rows, nodes, snapshot, true, runs))
+    read_nodes(live, reads_sensitive, area, Some(recited), |rows, nodes, snapshot, runs| frame::told(rows, nodes, snapshot, true, runs))
 }
 
 #[cfg(test)]
 fn read_access(id: u64, reads_sensitive: bool, area: loom_runtime::model::Frame, scoped: bool, recited: &[u32]) -> LoomBridgeAnswer {
     reply(id, |guard, _| {
         let live = guard.as_mut()?;
-        read_nodes(live, reads_sensitive, area, recited, |rows, nodes, snapshot, runs| frame::told(rows, nodes, snapshot, scoped, runs))
+        read_nodes(live, reads_sensitive, area, Some(recited), |rows, nodes, snapshot, runs| frame::told(rows, nodes, snapshot, scoped, runs))
     })
 }
 
@@ -3597,15 +3592,16 @@ fn read_nodes<T>(
     live: &mut LivePage,
     reads_sensitive: bool,
     area: loom_runtime::model::Frame,
-    recited: &[u32],
+    recited: Option<&[u32]>,
     write: impl FnOnce(&[loom_runtime::access::Told], &[loom_runtime::access::AccessNode], loom_runtime::page::Snapshot<'_, '_>, &mut Vec<(u32, loom_text_tools::FieldTextRuns)>) -> Option<T>,
 ) -> Option<T> {
     let page = &mut live.page;
     page.ensure_display().ok()?;
     let asker = live.metrics.hosted.as_ref().map(|host| host.asker);
-    let recited = recital(recited)?;
+    let asks_host = recited.is_none();
+    let recited = recital(recited.unwrap_or_default())?;
     live.recited = recited.map_or_else(Vec::new, |(_, listed)| listed.to_vec());
-    let (nodes, rows) = page.told_nodes(&Spoken(reads_sensitive, asker.as_ref(), recited, None), area, &mut live.metrics, None).ok()??;
+    let (nodes, rows) = page.told_nodes(&Spoken(reads_sensitive, asker.as_ref(), recited, None, asks_host), area, &mut live.metrics, None).ok()??;
     let snapshot = page.snapshot().ok()?;
     let reading = (snapshot.revision, snapshot.session.revision(), reads_sensitive);
     live.told_runs.clear();
@@ -4383,7 +4379,7 @@ ZStack {{
             let rows = {
                 let handle = find::<PageHandle>(id).unwrap();
                 let mut guard = handle.try_lock().unwrap();
-                guard.as_mut().unwrap().page.spoken_nodes(&Spoken(false, None, None, None)).unwrap()
+                guard.as_mut().unwrap().page.spoken_nodes(&Spoken(false, None, None, None, false)).unwrap()
             };
             let hits = [(20., 30.), (20., 600.)].map(|(x, y)| {
                 let answer = spoken_tree(id, false, surface, x, y, u64::MAX);
@@ -4449,7 +4445,7 @@ HStack {{
     TimePicker(time: 600).hidden(true)
 }"#);
         let handle = find::<PageHandle>(id).unwrap();
-        let rows = handle.try_lock().unwrap().as_mut().unwrap().page.spoken_nodes(&Spoken(false, None, None, None)).unwrap();
+        let rows = handle.try_lock().unwrap().as_mut().unwrap().page.spoken_nodes(&Spoken(false, None, None, None, false)).unwrap();
         let rows: Vec<_> = rows.iter().map(|n| (n.role, n.label.as_str())).collect();
         assert_eq!(rows, [(Role::Group, ""), (Role::Group, ""), (Role::Group, "Opening Time")]);
         assert!(crate::free(id));
@@ -4473,7 +4469,7 @@ HStack {{
             assert!(crate::free(spoken_tree(id, false, surface, f64::NAN, f64::NAN, focus).id));
             let mut guard = handle.try_lock().unwrap();
             let page = &mut guard.as_mut().unwrap().page;
-            let rows = page.spoken_nodes(&Spoken(false, None, None, None)).unwrap();
+            let rows = page.spoken_nodes(&Spoken(false, None, None, None, false)).unwrap();
             let view = page.snapshot().unwrap();
             rows.into_iter().map(|n| (n.label, n.parent, n.focused, view.session.instances()[n.instance as usize].identity.0)).collect::<Vec<_>>()
         };

@@ -15,7 +15,7 @@ fn heard(id: u64, name: &str) -> Heard {
     let live = guard.as_mut().unwrap();
     let nodes = live
         .page
-        .spoken_nodes(&crate::page::Spoken(true, None, None, None))
+        .spoken_nodes(&crate::page::Spoken(true, None, None, None, false))
         .unwrap();
     let shown = live.page.snapshot().unwrap();
     let at = shown

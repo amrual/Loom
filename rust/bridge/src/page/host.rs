@@ -519,6 +519,26 @@ impl Asker {
         out
     }
 
+    pub(crate) fn private_label(&self, name: &str, format: &str) -> Option<(u64, Option<String>)> {
+        let mut request = named(name)?;
+        let mut reply = Vec::new();
+        if !self.ask_into(PRIVATE_LABEL, &mut request, &mut reply) {
+            return None;
+        }
+        let end = reply.len().checked_sub(8)?;
+        let page = u64::from_le_bytes(reply[end..].try_into().ok()?);
+        reply.truncate(end);
+        if reply.pop()? == 0 {
+            return Some((page, None));
+        }
+        let mut text = String::from_utf8(reply).ok()?;
+        if let Some((before, after)) = format.split_once("%@") {
+            text.insert_str(0, before);
+            text.push_str(after);
+        }
+        Some((page, Some(text)))
+    }
+
     pub(crate) fn ask_into(&self, kind: u32, request: &mut Vec<u8>, buf: &mut Vec<u8>) -> bool {
         buf.clear();
         let (id, len) = FAST_ASKS.with(|cell| {
@@ -1271,6 +1291,10 @@ pub(crate) mod tests {
     /// The threads that host 21 was asked on for `shop.price`, a function it wrote itself.
     pub(crate) static PRICED_ON: std::sync::Mutex<Vec<std::thread::ThreadId>> = std::sync::Mutex::new(Vec::new());
 
+    thread_local! {
+        pub(crate) static SECRETS: std::cell::RefCell<Vec<(&'static str, &'static str)>> = std::cell::RefCell::default();
+    }
+
     pub(crate) extern "C" fn native(host: u64, kind: u32, request: u64, length: usize) {
         let question = crate::find::<Vec<u8>>(request).unwrap();
         assert_eq!(question.len(), length);
@@ -1279,6 +1303,11 @@ pub(crate) mod tests {
             return;
         }
         ASKED.fetch_add(1, Ordering::Relaxed);
+        if kind == PRIVATE_LABEL {
+            let text = SECRETS.with_borrow(|secrets| secrets.iter().find(|(name, _)| name.as_bytes() == question.as_slice()).map(|&(_, text)| text));
+            assert!(answer(request, Some(&[text.unwrap_or_default().as_bytes(), &[text.is_some().into()], &[0; 8]].concat())));
+            return;
+        }
         if kind == GLASS_WAVES && host == 17 {
             assert!(answer(request, Some(&[1])));
             return;
