@@ -220,13 +220,18 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool, m
     Desktop.window.noteScroll(precise: precise, handled: handled)
 }
 
+private func there(_ type: @escaping () -> Void) -> () -> Void {
+    let window = Desktop.window
+    return { if Desktop.windows[window.id] === window { window.perform(type) } }
+}
+
 func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
     defer { RunLoopAlarm.follow() }
     Desktop.screen?.stopWheel()
     if kind == 1 { Desktop.stage?.changesModifiers(to: modifiers) }
     if kind == 0, Int(code) < Screen.keys.count {
         let name = Screen.keys[Int(code)], isReturn = name == "enter"
-        if isReturn || modifiers & 30 == 0 && name != "escape", LoomTypingHold.keeps(isReturn: isReturn, { key(kind, code, modifiers) }) { return }
+        if isReturn || modifiers & 30 == 0 && name != "escape", LoomTypingHold.keeps(isReturn: isReturn, there { key(kind, code, modifiers) }) { return }
         defer { Desktop.stage?.forgetOfferedKey() }
         if name == "enter", Desktop.dropsReturn(isRepeat: modifiers & 32 != 0) { return }
         if PointerLock.takesKey(name, modifiers: modifiers) { return }
@@ -268,7 +273,7 @@ func letterOffered(_ kind: UInt32, _ text: String, physical: UInt32 = 0) -> Bool
 func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil, physical: UInt32 = 0) {
     if kind == 0, session == 0, text.count > 1 { return text.forEach { typeText(kind, session: 0, text: String($0), physical: physical) } }
     defer { RunLoopAlarm.follow() }
-    if kind == 0 || kind == Screen.repeatedText, range == nil, !text.isEmpty, Desktop.stage?.mayMoveText != false, LoomTypingHold.keeps({ text.forEach { typeText(kind, session: 0, text: String($0), physical: physical) } }) { return }
+    if kind == 0 || kind == Screen.repeatedText, range == nil, !text.isEmpty, Desktop.stage?.mayMoveText != false, LoomTypingHold.keeps(there { text.forEach { typeText(kind, session: 0, text: String($0), physical: physical) } }) { return }
     if kind == 0, Desktop.stage?.isOffered(session) == true, !text.isEmpty, text.allSatisfy(\.isWhitespace), let space = Screen.keys.firstIndex(of: "space") {
         return key(0, UInt32(space), 0)
     }
@@ -278,7 +283,7 @@ func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: S
 }
 
 func keyUp(_ name: String, physical: UInt32 = 0) {
-    if LoomTypingHold.hasTyped, LoomTypingHold.keeps({ keyUp(name, physical: physical) }) { return }
+    if LoomTypingHold.hasTyped, LoomTypingHold.keeps(there { keyUp(name, physical: physical) }) { return }
     Desktop.screen?.releaseFieldKey(name)
     if Desktop.stage?.offersKeyUp(name.count == 1 ? name.lowercased() : name, physical: physical) != true { Desktop.screen?.keyUp(name) }
 }

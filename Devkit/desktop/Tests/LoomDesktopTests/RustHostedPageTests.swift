@@ -187,7 +187,7 @@ final class RustHostedPageTests: XCTestCase {
         screen.edit(1, session: session, range: 1..<3, text: "中", selected: 1..<1)
         screen.frame(CGSize(width: 440, height: 240), scale: 1, time: 1)
         XCTAssertEqual(screen.editorSession, session)
-        let page = try XCTUnwrap(screen.hostedPage?.handle), caret = try XCTUnwrap(Screen.rustCaret(session, 1..<1))
+        let page = try XCTUnwrap(screen.hostedPage?.handle), caret = try XCTUnwrap(screen.caret(session, 1..<1))
         screen.runtime.environment = DefaultEnvironment(strings: ["Language.Name": "Arabic"])
         screen.session.engine.rightToLeft = true
         screen.repaint(dark: true)
@@ -197,7 +197,7 @@ final class RustHostedPageTests: XCTestCase {
         XCTAssertEqual(screen.fieldFrame(session)?.size, CGSize(width: 150, height: 36))
         XCTAssertTrue(Screen.composesInRust)
         XCTAssertEqual(screen.editorSession, session)
-        XCTAssertEqual(try XCTUnwrap(Screen.rustCaret(session, 1..<1)).midY, caret.midY, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(screen.caret(session, 1..<1)).midY, caret.midY, accuracy: 1)
         screen.edit(0, session: session, range: nil, text: "文", selected: nil)
         screen.key("tab", modifiers: 0)
         let second = try XCTUnwrap(screen.editorSession)

@@ -22,6 +22,14 @@ public struct RenderedField {
     }
 }
 
+public final class LoomTyping {
+    weak var page: Screen?
+    var field = (identity: Value?.none, shown: RenderedField(session: .max - 1))
+    var typesTime = false, typesEntry = false, typesCode = false
+    var typist: Screen? { page.flatMap { ($0.drawsRustPage || field.identity.flatMap($0.runtime.editingField).map(Field.secret) == true) && $0.hostedPage != nil ? $0 : nil } }
+    public init() {}
+}
+
 public protocol LoomRenderWindow: AnyObject {
     var id: UInt32 { get }
     var screen: Screen? { get }
@@ -34,6 +42,7 @@ public protocol LoomRenderWindow: AnyObject {
     var pointer: PointerCapture { get }
     var frameScreen: LoomFrameScreen? { get }
     var announcements: Announcements { get set }
+    var typing: LoomTyping { get }
     var interfaceScale: CGFloat { get }
 
     func perform<T>(_ work: () throws -> T) rethrows -> T
@@ -91,6 +100,7 @@ public enum RenderWindows {
         var shown: [Screen] { [] }
         var stage: DesktopStage? { nil }
         var announcements = Announcements()
+        let typing = LoomTyping()
 
         func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
         func retitle(_ title: String) {}
@@ -112,7 +122,11 @@ public enum RenderWindows {
         wasActive = isActive
     }
 
-    static func holding(_ screen: Screen) -> LoomRenderWindow { all.first { $0.shown.contains { $0 === screen } } ?? current }
+    static func holding(_ screen: Screen) -> LoomRenderWindow {
+        guard all.count > 1 else { return current }
+        let top = screen.top, window = top.hostingView?.window
+        return all.first { window != nil && $0.stage?.window === window || $0.shown.contains { $0 === top } } ?? current
+    }
 }
 
 public extension LoomRenderWindow {

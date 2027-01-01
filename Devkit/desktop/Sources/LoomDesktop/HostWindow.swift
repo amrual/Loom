@@ -26,6 +26,7 @@ final class HostWindow: LoomRenderWindow {
     private var lastHandledScroll = -Double.infinity
     var stage: DesktopStage? { didSet { withExtendedLifetime(oldValue) {} } }
     var announcements = Announcements()
+    let typing = LoomTyping()
     var size = CGSize.zero
     var workArea = CGRect.zero { didSet { rescale() } }
     var interfaceScale: CGFloat = 1 {

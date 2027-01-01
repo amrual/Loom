@@ -322,6 +322,7 @@ extension DesktopStage {
 
 class TestRenderWindow: LoomRenderWindow {
     let id: UInt32
+    let typing = LoomTyping()
     var isOccluded = false
     var screen: Screen?
     var isActive: Bool { loom_host_active() }

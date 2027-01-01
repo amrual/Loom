@@ -17,9 +17,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var rustLook: (page: UInt64, at: CGPoint, changes: Int, scroll: Int, held: UInt32??)?
     public private(set) var drawsRustPage = false
     public var focused: Element? { drawsRustPage ? hostedPage?.keyTarget ?? hostFocusTarget : hostFocusTarget }
-    var isRustTyping: Bool { Self.rustTypist === self }
+    var isRustTyping: Bool { typing.typist === self }
     var hasMarkedInput: Bool { Self.composesInRust }
-    static weak var placingRustPage, rustTypingScreen: Screen?
+    static weak var placingRustPage: Screen?
     weak var rustDragWindow: LoomRenderWindow? {
         didSet { if let oldValue, oldValue !== rustDragWindow { oldValue.perform { oldValue.dragText("") } } }
     }
@@ -242,7 +242,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     @discardableResult
     func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32, keepsFocus: Bool = false) -> Bool {
-        if rustHoldsRow || rustDragWindow != nil || events.first?.first == .int(6) && Self.rustTypist === self, runtime.hasPendingChanges { hostedPage?.follow() }
+        if rustHoldsRow || rustDragWindow != nil || events.first?.first == .int(6) && isRustTyping, runtime.hasPendingChanges { hostedPage?.follow() }
         if let kind = events.first?.first?.asInt, kind == 0 || kind == 1 { releasedRow = kind == 1 && isLiftingRow }
         let tab = rustHoldsTab, modifiers = modifiers | UInt32(Self.pointerModifiers(modifiers).rawValue)
         if tab || events.first?.first == .int(2) && document.uses(.onTextAction) || events.first?.first != .int(0) && isLiftingRow || events.first?.first == .int(12) || picksChart && (events.first?.first == .int(1) || events.first?.first == .int(6)), let event = events.first, events.count == 1 {
@@ -1408,7 +1408,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var cancelled = false
         for child in nested.values where child.cancelTextDrag() { cancelled = true }
         if rustDragWindow != nil {
-            if Self.rustTypist === self { rustKey("escape", modifiers: 0, window: nil) }
+            if isRustTyping { rustKey("escape", modifiers: 0, window: nil) }
             rustDragWindow = nil
             return true
         }
@@ -2401,9 +2401,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return playKey(letter, modifiers: isRepeat ? 32 : 0) != nil
     }
 
-    public func caret(_ session: UInt32, _ range: Range<Int>) -> CGRect? { Self.rustCaret(session, range) }
-    public func fieldFrame(_ session: UInt32) -> CGRect? { Self.rustCaret(session, nil) }
-    public func index(_ session: UInt32, _ p: CGPoint) -> Int? { Self.rustIndex(session, p) }
+    public func fieldFrame(_ session: UInt32) -> CGRect? { caret(session, nil) }
 
     public func paste(_ text: String) {
         top.closeEditMenus()
@@ -2589,7 +2587,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if name == "c", !editing, let screen = copyingScreen { return screen.copy(screen.painter.selection?.selected ?? "", ofSelection: true) }
         if name == "escape", closeSwipes() { return }
         if let child = keyboardChild { return child.key(name, modifiers: modifiers, window: window) }
-        if asksRust, hostHasFocus || Self.rustTypist === self || name == "tab" && hostingView?.isReachable == true { return rustKey(name, modifiers: modifiers, window: window) }
+        if asksRust, hostHasFocus || isRustTyping || name == "tab" && hostingView?.isReachable == true { return rustKey(name, modifiers: modifiers, window: window) }
         if name == "tab" { return tab(back: back) }
         if !operate(name, modifiers: modifiers) { page(name, back: back, repeats: modifiers & 32 != 0) }
     }

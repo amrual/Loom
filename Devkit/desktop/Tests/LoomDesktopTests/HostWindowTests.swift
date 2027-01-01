@@ -137,6 +137,11 @@ final class HostWindowTests: DocumentsCase {
             XCTAssertEqual(sent(), 0)
         }
         XCTAssertEqual(sent(), 1)
+        let closed = LoomTypingHold()
+        try second.perform { try press("enter") }
+        Desktop.windows[second.id] = nil
+        closed.end(opened: true)
+        XCTAssertEqual(sent(), 1)
     }
 
     func testReturnRunsTheReturnKeyUnlessAFieldTakesIt() throws {

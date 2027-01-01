@@ -90,9 +90,9 @@ extension Screen {
             _ = owner.readMotion(turnedAt: owner.now)
             if let link, !link.isEmpty { open(link: link) }
             if input || chip && action == .press {
-                if Self.rustTypist !== self && chip { blurAll() }
+                if !isRustTyping && chip { blurAll() }
                 takeRustKeys(except: self)
-                Self.rustTypingScreen = self
+                typing.page = self
             }
             publishRustField()
             if action == .focus, let field = rustFieldElement, field.kind == .textField, !field.style.secretField.isEmpty {

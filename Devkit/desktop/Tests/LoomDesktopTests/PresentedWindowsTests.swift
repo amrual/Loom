@@ -544,6 +544,24 @@ final class PresentedWindowsTests: XCTestCase {
         XCTAssertEqual(search.runtime.value(of: "query"), .string("a"), "an unfinished word stays in its own window")
     }
 
+    func testBothWindowsKeepTheirFieldsAndGoingBackTypesThere() throws {
+        let source = "state query = \"\"\nSearchField(\"Search\", text: $query).id(\"search\").frame(width: 100, height: 40)"
+        let windows = try [window(source), window(source)], hosts = try windows.map(show)
+        let views = try windows.map { try XCTUnwrap($0.root.subviews.first as? LoomView) }
+        for (host, view) in zip(hosts, views) {
+            host.perform { XCTAssertTrue(view.focusField(id: "search")) }
+            draw(host)
+        }
+        for (host, kind, text) in [(0, 0, "a"), (1, 0, "b"), (1, 1, "に"), (0, 0, "c")] {
+            hosts[host].perform { typeText(UInt32(kind), session: 0, text: text, selected: kind == 1 ? 1 ..< 1 : nil) }
+            draw(hosts[host])
+        }
+        XCTAssertEqual(views.map { $0.runtime.value(of: "query") }, [.string("ac"), .string("bに")])
+        windows[0].root.addSubview(views[1])
+        hosts[1].perform { typeText(0, session: 0, text: "d") }
+        XCTAssertEqual(views[1].runtime.value(of: "query"), .string("bに"), "a field that left the window takes nothing typed in it")
+    }
+
     func testTheUserMovesAWindowAndTurnsItFullScreen() throws {
         let (window, host) = try shownWindow(drawFrame: true)
         host.moved(to: LoomWindowPlace(frame: CGRect(x: 30, y: 40, width: 100, height: 40)))
