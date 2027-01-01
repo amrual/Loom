@@ -2092,16 +2092,23 @@ impl<'doc> Page<'doc> {
         self.act_on_told(nodes, row, action, self.surface.now, host)
     }
 
-    pub fn turn_told(&mut self, identity: u64, action: AccessAction, now: f64, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
+    pub fn turn_told(&mut self, identity: u64, action: AccessAction, now: f64, animated: bool, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
         if !now.is_finite() || !matches!(action, AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_)) {
             return Ok(false);
         }
         self.sync_controls()?;
         let nodes = self.access_rows(host, true, self.lists_protected(host))?;
         let Some(row) = nodes.iter().position(|node| {
-            node.role == access::Role::ScrollBar && self.session.instances()[node.instance as usize].identity.0 == identity
+            matches!(node.role, access::Role::ScrollBar | access::Role::ScrollArea)
+                && self.session.instances()[node.instance as usize].identity.0 == identity
         }) else { return Ok(false) };
-        self.act_on_told(nodes, row, action, now, host)
+        let reduced = self.surface.reduces_motion;
+        if !animated {
+            self.surface.reduces_motion = true;
+        }
+        let result = self.act_on_told(nodes, row, action, now, host);
+        self.surface.reduces_motion = reduced;
+        result
     }
 
     pub fn act_on_told(&mut self, nodes: Vec<AccessNode>, row: usize, action: AccessAction, now: f64, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
@@ -2477,8 +2484,8 @@ impl<'doc> Page<'doc> {
                 )
             };
             let performed = match action {
-                _ if node.role == access::Role::ScrollBar => Ok(target.scroll.is_some_and(|position| {
-                    let turns = access::turn(&self.session, &mut self.layout, node.element, position, action);
+                _ if matches!(node.role, access::Role::ScrollBar | access::Role::ScrollArea) => Ok(target.scroll.is_some_and(|position| {
+                    let turns = access::turn(&self.session, &mut self.layout, node.element, position, action, !self.surface.reduces_motion);
                     if turns && !position.horizontal {
                         state.controls.bars.scrolled = Some((self.layout.identity(node.element), self.surface.now));
                     }

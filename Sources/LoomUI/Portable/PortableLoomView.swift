@@ -1584,7 +1584,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     private var opensOutsideThePointer: Bool {
         guard let pointer = window?.mouseLocationOutsideOfEventStream else { return false }
-        return sequence(first: self as LoomHostView, next: \.superview).contains { $0.layer?.animationKeys()?.contains("popoverScale") == true && !$0.bounds.contains($0.convert(pointer, from: nil)) }
+        return sequence(first: self as LoomHostView, next: \.superview).contains { $0.madeLayer?.runs?.id(for: "popoverScale") != nil && !$0.bounds.contains($0.convert(pointer, from: nil)) }
     }
 
     func acceptsNativeHit(_ child: LoomHostView, _ hit: LoomHostView, in root: LoomHostView) -> Bool {

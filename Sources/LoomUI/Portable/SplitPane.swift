@@ -21,7 +21,6 @@ public protocol LoomSplitPane: AnyObject {
     var splitPaneIsLoaded: Bool { get }
     var splitPaneInsets: NSEdgeInsets { get }
     func splitPanePrepare(frame: CGRect)
-    func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat)
     func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat, relayout: Bool)
     func splitPaneWillAppear(_ animated: Bool)
     func splitPaneDidAppear(_ animated: Bool)
@@ -35,10 +34,7 @@ public extension LoomSplitPane {
     var splitPaneIsLoaded: Bool { true }
     var splitPaneInsets: NSEdgeInsets { NSEdgeInsets() }
     func splitPanePrepare(frame: CGRect) {}
-    func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat) {}
-    func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat, relayout: Bool) {
-        splitPaneSetSlot(leading: leading, trailing: trailing)
-    }
+    func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat, relayout: Bool) {}
     func splitPaneWillAppear(_ animated: Bool) {}
     func splitPaneDidAppear(_ animated: Bool) {}
     func splitPaneWillDisappear(_ animated: Bool) {}

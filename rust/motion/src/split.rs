@@ -242,7 +242,7 @@ impl Split {
     }
 
     fn next_mode(&self) -> (Mode, Option<bool>) {
-        let width = self.host.size.width - self.fixed_width(false);
+        let width = self.host.size.width - self.accessory_width(false);
         let narrow = if self.host.hides_list { Mode::Single } else { Mode::Minimized };
         let dual = self.dual.filter(Proportion::is_set).filter(|_| self.host.changes && !self.host.folds);
         let Some(dual) = dual else {

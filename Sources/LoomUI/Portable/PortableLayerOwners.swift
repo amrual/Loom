@@ -15,14 +15,14 @@ public extension LoomView {
 
 public extension SimpleLayer {
     func convert(_ rect: CGRect, to layer: SimpleLayer?) -> CGRect {
-        let corners = [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.maxY)].map { convert($0, to: layer) }
-        return CGRect(x: min(corners[0].x, corners[1].x), y: min(corners[0].y, corners[1].y), width: rect.width, height: rect.height)
+        let y = hasFlippedSublayers == (layer?.hasFlippedSublayers ?? false) ? rect.minY : rect.maxY
+        return CGRect(origin: convert(CGPoint(x: rect.minX, y: y), to: layer), size: rect.standardized.size)
     }
 
     func convert(_ rect: CGRect, from layer: SimpleLayer?) -> CGRect {
         if let layer { return layer.convert(rect, to: self) }
-        let corners = [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.maxY)].map { convert($0, from: nil) }
-        return CGRect(x: min(corners[0].x, corners[1].x), y: min(corners[0].y, corners[1].y), width: rect.width, height: rect.height)
+        let point = CGPoint(x: rect.minX, y: hasFlippedSublayers ? rect.maxY : rect.minY)
+        return CGRect(origin: convert(point, from: nil), size: rect.standardized.size)
     }
 }
 
@@ -48,8 +48,7 @@ extension SimpleLayer {
         let start = (self is LoomViewLayer ? keeper.superview : keeper)?.convert(CGPoint.zero, to: nil) ?? .zero
         let outermost = sequence(first: keeper) { $0.superview }.reduce(keeper) { $1 }
         guard let document = (outermost as? LoomView)?.documentLayer else { return start }
-        let origin = document.origin, ground = document.ground ?? .zero
-        return CGPoint(x: start.x + origin.x + ground.x, y: start.y + origin.y + ground.y)
+        return start.moved(by: document.origin).moved(by: document.ground ?? .zero)
     }
 }
 #endif

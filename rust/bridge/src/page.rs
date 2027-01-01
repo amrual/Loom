@@ -3891,11 +3891,12 @@ fn compile_plan_returns_a_page_document() {
     assert_eq!(compile_plan(5, b"test"), crate::REFUSED_ANSWER);
     assert_eq!(compile_plan(4, b"teststate ="), crate::REFUSED_ANSWER);
     assert_eq!(compile_plan(4, b"test"), crate::REFUSED_ANSWER);
+    assert_eq!(compile_plan(6, b"notice"), crate::REFUSED_ANSWER);
 }
 
 #[test]
 fn bundled_layout_plans_open_as_pages() {
-    assert_eq!(LAYOUT_PLANS.len(), 9);
+    assert_eq!(LAYOUT_PLANS.len(), 12);
     for &(name, expected) in LAYOUT_PLANS {
         let length = name.len() as u64;
         let refused = compile_plan(length - 1, name.as_bytes());
@@ -3904,9 +3905,16 @@ fn bundled_layout_plans_open_as_pages() {
         let bytes = find::<Vec<u8>>(answer.id).unwrap();
         assert!(crate::free(answer.id));
         assert_eq!(bytes.as_slice(), expected, "{name}");
-        let opened = open(Some(&bytes), 2, Some(&motion_tests::packet(None, None)));
-        assert_eq!(opened.state, crate::DONE, "{name}");
-        assert!(crate::free(opened.id));
+        let config = motion_tests::packet(None, None);
+        if name.ends_with("Layout") {
+            let opened = open(Some(&bytes), 2, Some(&config));
+            assert_eq!(opened.state, crate::DONE, "{name}");
+            assert!(crate::free(opened.id));
+        } else {
+            let asked = requirements(Some(&bytes), 2, Some(&config));
+            assert!(find::<Vec<u8>>(asked.id).unwrap().starts_with(b"LPM1"), "{name}");
+            assert!(crate::free(asked.id));
+        }
     }
 }
 

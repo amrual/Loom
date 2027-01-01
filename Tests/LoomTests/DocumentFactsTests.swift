@@ -51,4 +51,11 @@ final class DocumentFactsTests: XCTestCase {
         XCTAssertEqual(document.fieldNames, ["title", "photo", "width"])
         XCTAssertEqual((-1 ... 2).map { document.soleEvent(ofAction: $0) }, [nil, "menu", nil, nil])
     }
+
+    func testAHostAsksHowManyExpressionsAndActionsAPageHas() throws {
+        let document = try LoomCompiler.compile(#"state n = 1 VStack { Text("\(n + 1)").onTap { n += 2 } Text("\(n * 3)") }"#)
+        let decoded = try Document(data: document.encoded())
+        XCTAssertEqual([document, decoded, LoomPlans.notice].map(\.expressionCount), [document.exprs.count, document.exprs.count, 1])
+        XCTAssertEqual([document.actionCount, decoded.actionCount], [1, 1])
+    }
 }

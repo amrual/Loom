@@ -287,7 +287,7 @@ fn paint_pixels(
     layer.composite(&group, opacity).ok()
 }
 
-pub(crate) fn draw_packet(r: &mut Reader<'_>) -> Option<Vec<u8>> {
+pub(crate) fn draw_packet(r: &mut Reader<'_>) -> Option<()> {
     let id = r.u64()?;
     let op = r.u8()?;
     with_layer(id, |stack| {
@@ -340,7 +340,7 @@ pub(crate) fn draw_packet(r: &mut Reader<'_>) -> Option<Vec<u8>> {
             }
             _ => return None,
         }
-        Some(Vec::new())
+        Some(())
     })
 }
 
@@ -374,8 +374,12 @@ mod tests {
         w.u8(bits);
     }
 
-    fn run_draw(packet: Vec<u8>) -> Option<Vec<u8>> {
-        draw_packet(&mut Reader::new(&packet))
+    fn run_draw(mut packet: Vec<u8>) -> Option<()> {
+        packet.insert(0, 3);
+        let answer = crate::context::render(&packet);
+        assert_eq!((answer.id, answer.length), (0, 0));
+        assert!(matches!(answer.state, DONE | crate::REFUSED));
+        (answer.state == DONE).then_some(())
     }
 
     #[test]

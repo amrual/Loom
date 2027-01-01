@@ -72,7 +72,7 @@ impl Scene {
 
     fn accessory(&mut self, accessory: Accessory, width: f64) {
         let proportion = Some(Proportion { min: width, max: width });
-        self.tell(Ask::Pane { pane: accessory.pane, is_fixed: true, proportion, accessory: Some(accessory) });
+        self.tell(Ask::Pane { pane: accessory.pane, proportion, accessory: Some(accessory) });
     }
 
     fn lose(&mut self, pane: u64) {
@@ -202,26 +202,22 @@ fn the_mode_is_told_once_and_again_when_the_app_asks() {
 }
 
 #[test]
-fn fixed_panes_keep_their_width_and_only_the_rail_shrinks() {
+fn the_rail_shrinks_with_the_list_and_takes_its_width_along() {
     let mut scene = Scene::new(1000.);
-    let fixed = scene.add(70., 70.);
     scene.add(50., 50.);
     scene.add(300., 300.);
     scene.add(380., FILLS);
-    scene.split.set_fixed(fixed, true);
+    assert!(!scene.split.has_accessory());
     let rail = scene.rail(90., 56., false);
-    scene.insets[2] = None;
+    scene.insets[1] = None;
     scene.layout();
-    assert_eq!(scene.split.fixed_count(), 2);
-    assert_eq!([false, true].map(|collapsed| scene.split.fixed_width(collapsed)), [160., 126.]);
+    assert!(scene.split.has_accessory());
     assert_eq!([false, true].map(|collapsed| scene.split.accessory_width(collapsed)), [90., 56.]);
-    assert_eq!(scene.split.fixed_leading_width(), 160.);
+    assert_eq!(scene.split.current_accessory_width(), 90.);
     scene.split.set_mode(Mode::Minimized);
-    assert_eq!(scene.split.fixed_leading_width(), 126.);
+    assert_eq!(scene.split.current_accessory_width(), 56.);
     scene.split.remove(rail);
-    assert_eq!(scene.split.accessory_width(true), 0.);
-    scene.split.set_fixed(fixed, false);
-    assert_eq!(scene.split.fixed_count(), 0);
+    assert_eq!((scene.split.has_accessory(), scene.split.accessory_width(true)), (false, 0.));
 }
 
 #[test]
@@ -231,10 +227,10 @@ fn a_gone_pane_gives_its_width_back_before_the_mode_is_chosen() {
     let rail = scene.rail(90., 56., true);
     scene.add(380., FILLS);
     scene.layout();
-    assert_eq!((scene.split.mode(), scene.split.fixed_leading_width()), (Mode::Minimized, 56.));
+    assert_eq!((scene.split.mode(), scene.split.current_accessory_width()), (Mode::Minimized, 56.));
     scene.lose(rail);
     scene.insets[0] = None;
-    assert_eq!((scene.split.fixed_count(), scene.split.fixed_leading_width()), (0, 0.));
+    assert_eq!((scene.split.has_accessory(), scene.split.current_accessory_width()), (false, 0.));
     assert_eq!(scene.split.folds_at(100.), None, "its side still counts, its width doesn't");
     assert_eq!(scene.split.folds_at(100.5), Some(false));
     assert_eq!(scene.split.draw().map(|drawing| drawing.panes.len()), Some(1));
@@ -248,8 +244,7 @@ fn the_divider_belongs_to_the_first_pane_that_can_resize() {
     scene.split.set_mode(Mode::Dual);
     scene.layout();
     assert_eq!((scene.split.handle(), scene.split.has_content()), (Rect::ZERO, false), "a split without panes");
-    let fixed = scene.add(70., 70.);
-    scene.split.set_fixed(fixed, true);
+    scene.rail(70., 70., false);
     scene.layout();
     assert_eq!(scene.split.handle(), Rect::ZERO);
     scene.add(380., FILLS);
@@ -267,8 +262,7 @@ fn the_divider_belongs_to_the_first_pane_that_can_resize() {
 fn the_last_pane_fills_the_split_behind_the_others() {
     let mut scene = Scene::new(1000.);
     scene.split.set_mode(Mode::Dual);
-    let fixed = scene.add(70., 70.);
-    scene.split.set_fixed(fixed, true);
+    scene.rail(70., 70., false);
     scene.add(300., 300.);
     scene.add(380., FILLS);
     scene.insets[2] = Some(insets(10., 0., 5., 0.));
@@ -416,12 +410,9 @@ fn a_point_is_told_from_the_side_of_the_list() {
     let point = Point { x: 640., y: 3. };
     assert_eq!(scene.split.resize_point(point), point);
     scene.rail(90., 56., false);
-    let fixed = scene.insert(0, 20., 20.);
-    scene.insets.push(Some(Insets::default()));
-    scene.split.set_fixed(fixed, true);
     assert_eq!(scene.split.resize_point(point), point);
     scene.change(|host| host.list_trails = true);
-    assert_eq!(scene.split.resize_point(point), Point { x: 380., y: 3. });
+    assert_eq!(scene.split.resize_point(point), Point { x: 360., y: 3. });
 }
 
 #[test]
@@ -926,13 +917,11 @@ fn the_dim_reaches_far_over_the_edge_it_starts_from() {
     scene.layout();
     assert_eq!(scene.split.backdrop(), Some(rect(0., 0., 600., 600.)));
     assert_eq!(scene.split.draw().and_then(|drawing| drawing.backdrop), Some((600. - BACKDROP_COVER, 0.22)));
-    scene.change(|host| (host.list_trails, host.right_to_left) = (false, true));
-    let fixed = scene.insert(0, 70., 70.);
-    scene.insets.push(Some(Insets::default()));
-    scene.split.set_fixed(fixed, true);
+    scene.change(|host| host.right_to_left = true);
+    scene.rail(70., 70., true);
     scene.layout();
-    assert_eq!(scene.split.backdrop(), Some(rect(70., 0., 830., 600.)));
-    assert_eq!(scene.split.draw().and_then(|drawing| drawing.backdrop), Some((70., 0.22)));
+    assert_eq!(scene.split.backdrop(), Some(rect(370., 0., 530., 600.)));
+    assert_eq!(scene.split.draw().and_then(|drawing| drawing.backdrop), Some((370., 0.22)));
 }
 
 #[test]
@@ -1096,7 +1085,7 @@ fn a_slide_runs_on_the_frames_of_the_page_and_tells_only_the_content() {
     scene.tell(Ask::Slide { animated: true, folds: false });
     let list = scene.split.panes[0].id;
     let proportion = Some(Proportion { min: 400., max: 400. });
-    scene.tell(Ask::Pane { pane: list, is_fixed: false, proportion, accessory: None });
+    scene.tell(Ask::Pane { pane: list, proportion, accessory: None });
     let slot = |leading| Act::Slot { pane: 2, leading, trailing: 0., keeps_size: true };
     assert_eq!(scene.lay_out()[1..], [slot(300.), Act::Draw]);
     assert_eq!(scene.tell(Ask::BeginSlide), [Act::BeginResize, Act::Draw]);

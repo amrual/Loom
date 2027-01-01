@@ -1,0 +1,4 @@
+state width = 0
+state height = 0
+
+Text(" ").id("label").frame(width: width, height: height)

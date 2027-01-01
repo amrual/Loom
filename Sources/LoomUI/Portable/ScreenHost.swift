@@ -521,9 +521,6 @@ extension LoomScreenHost: LoomSplitPane {
     public var splitPaneIsLoaded: Bool { isLoaded() }
     public var splitPaneInsets: NSEdgeInsets { insets }
     public func splitPanePrepare(frame: CGRect) { _frameRect = frame }
-    public func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat) {
-        setSlotInsets(leading: leading, trailing: trailing, relayout: true)
-    }
     public func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat, relayout: Bool) {
         setSlotInsets(leading: leading, trailing: trailing, relayout: relayout)
     }

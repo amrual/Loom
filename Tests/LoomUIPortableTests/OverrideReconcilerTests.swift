@@ -72,7 +72,7 @@ final class OverrideReconcilerTests: XCTestCase {
         let resolver = resolver(dir)
         try resolver.writeOverride(id: "s", source: mine(v1), request: "rename the title", baseSource: v1)
         let reconciler = reconciler(resolver)
-        XCTAssertEqual(reconciler.reconcile(id: "s"), .current)
+        XCTAssertEqual(reconciler.reconcile(id: "s"), "current")
         XCTAssertTrue(reconciler.staleIDs().isEmpty)
         let v2 = v1.replacingOccurrences(of: "Text(\"five\")", with: "Text(\"five, fixed\")")
         bases["s"] = v2
@@ -80,7 +80,7 @@ final class OverrideReconcilerTests: XCTestCase {
         refreshVersioning()
         XCTAssertFalse(try shown(resolver))
         XCTAssertEqual(reconciler.staleIDs(), ["s"])
-        XCTAssertEqual(reconciler.reconcile(), ["s": .reapplied])
+        XCTAssertEqual(reconciler.reconcile(), ["s": "reapplied"])
         XCTAssertTrue(reconciler.staleIDs().isEmpty)
         let merged = try XCTUnwrap(resolver.activeOverrideSource(id: "s"))
         XCTAssertEqual(merged, mine(v2))
@@ -90,7 +90,7 @@ final class OverrideReconcilerTests: XCTestCase {
         XCTAssertEqual(record.request, "rename the title")
         XCTAssertEqual(record.json["baseSource"] as? String, LoomOverrideRecord.sha256(v2))
         XCTAssertTrue(try shown(resolver))
-        XCTAssertEqual(reconciler.reconcile(id: "s"), .current)
+        XCTAssertEqual(reconciler.reconcile(id: "s"), "current")
     }
 
     func testABIChangeThatBreaksTheChangeQueuesARedo() throws {
@@ -103,14 +103,14 @@ final class OverrideReconcilerTests: XCTestCase {
         abi = String(repeating: "e", count: 64)
         refreshVersioning()
         let reconciler = reconciler(resolver)
-        XCTAssertEqual(reconciler.reconcile(id: "s"), .reapplied, "a new state slot merges cleanly")
+        XCTAssertEqual(reconciler.reconcile(id: "s"), "reapplied", "a new state slot merges cleanly")
         XCTAssertTrue(resolver.activeOverrideSource(id: "s")?.contains("state count = 0") == true)
 
         bases["s"] = v2.replacingOccurrences(of: "state on = false", with: "state enabled = false").replacingOccurrences(of: "Toggle(value: on)", with: "Toggle(value: enabled)")
         abi = String(repeating: "f", count: 64)
         refreshVersioning()
-        guard case let .pending(reason) = reconciler.reconcile(id: "s") else { return XCTFail("a merge that no longer compiles must not be shown") }
-        XCTAssertTrue(reason.contains("fails the checks"), reason)
+        let outcome = reconciler.reconcile(id: "s")
+        XCTAssertTrue(outcome.hasPrefix("pending: ") && outcome.contains("fails the checks"), outcome)
         XCTAssertFalse(try shown(resolver))
     }
 
@@ -123,10 +123,10 @@ final class OverrideReconcilerTests: XCTestCase {
         build = "101"
         refreshVersioning()
         let reconciler = reconciler(resolver)
-        guard case let .pending(reason) = reconciler.reconcile(id: "s") else { return XCTFail("a conflict must queue a redo") }
-        XCTAssertTrue(reason.contains("conflicts"), reason)
+        let outcome = reconciler.reconcile(id: "s")
+        XCTAssertTrue(outcome.hasPrefix("pending: ") && outcome.contains("conflicts"), outcome)
         XCTAssertFalse(try shown(resolver))
-        XCTAssertEqual(reconciler.reconcile(id: "s"), .pending(reason))
+        XCTAssertEqual(reconciler.reconcile(id: "s"), outcome)
         let queued = reconciler.pending()
         XCTAssertEqual(queued.map { $0.id }, ["s"])
         XCTAssertEqual(queued.first?.request, "rename the title")
@@ -138,7 +138,7 @@ final class OverrideReconcilerTests: XCTestCase {
 
         try reconciler.markFailed(id: "s", reason: "could not find the title")
         XCTAssertEqual(resolver.record(id: "s")?.state, .failed)
-        XCTAssertEqual(reconciler.reconcile(id: "s"), .failed("could not find the title"))
+        XCTAssertEqual(reconciler.reconcile(id: "s"), "failed: could not find the title")
         XCTAssertTrue(reconciler.pending().isEmpty)
         try reconciler.retry(id: "s")
         XCTAssertEqual(reconciler.pending().map { $0.id }, ["s"])

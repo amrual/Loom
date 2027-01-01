@@ -29,8 +29,8 @@ extension LoomBridgeAnswer {
     public init(id: UInt64, length: Int, state: UInt32) { self.init(id: id, length: length, state: state, reason: 0) }
 
     public func bytes() throws -> [UInt8] {
+        if id == 0, length == 0, state == LOOM_BRIDGE_DONE, reason == 0 { return [] }
         let kept = try LoomBridgeObject(self)
-        if id == 0 && length == 0 { return [] }
         var bytes = [UInt8](repeating: 0, count: length)
         guard withExtendedLifetime(kept, { loom_bridge_read(kept.id, &bytes, bytes.count) }) else { throw LoomBridgeError.failed }
         return bytes

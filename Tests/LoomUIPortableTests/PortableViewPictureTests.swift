@@ -231,12 +231,19 @@ final class PortableViewPictureTests: HeldMotionTestCase {
         layer.mask = mask
         XCTAssertNotNil(layer.flattened(scale: 1, visible: whole))
         XCTAssertNotNil(layer.flat)
+        let image = try XCTUnwrap(layer.flat?.content?.image)
         layer.animateContents()
         for part in [0.25, 0.5, 0.75] {
             pass(0.05)
             XCTAssertEqual(try XCTUnwrap(layer.contentsFade).progress, part, accuracy: 0.001)
             XCTAssertNotNil(layer.flat)
+            XCTAssertTrue(layer.flat?.content?.image === image)
         }
+        pass(0.05)
+        XCTAssertNil(layer.contentsFade)
+        XCTAssertTrue(layer.flat?.content?.image === image)
+        mask.backgroundColor = .clear
+        XCTAssertNil(layer.flat)
     }
 
     func testATurnedViewIsHitWhereItIsShown() {

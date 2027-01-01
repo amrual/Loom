@@ -1,0 +1,7 @@
+state content = []
+state smooth = false
+state role = "none"
+
+on link(target) { emit("attributedTextLink", target) }
+
+Text(spans: content).smoothFonts(smooth).padding(horizontal: 2, vertical: 3).accessibility(role: role)

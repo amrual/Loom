@@ -205,7 +205,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         return label
     }
     override func accessibilityValue() -> Any? {
-        if scrollArea, let element { return NSNumber(value: element.scrolledFraction) }
+        if scrollArea, let element { return NSNumber(value: element.furthestScrollOffset > 0 ? Double(element.scrollPosition) / Double(element.furthestScrollOffset) : 0) }
         let value = info?.value
         guard let view, let element else { return value?.native }
         return view.valueWhileBusy(value, of: element, loading: LoomPlatformView.busyLoadingText)?.native
@@ -425,9 +425,17 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     }
 
     override func accessibilityPerformAction(_ action: NSAccessibility.Action) {
-        if scrollArea, let view, let element {
-            let pages: [NSAccessibility.Action: LoomScrollPage] = [Self.pageLeftAction: .left, Self.pageRightAction: .right, Self.pageUpAction: .up, Self.pageDownAction: .down]
-            if let offset = pages[action].flatMap({ element.scrollOffset(turning: $0) }) { view.scrollAxis(element, to: offset, animated: true) }
+        if scrollArea, let view, let element, let item = rustItem {
+            let horizontal = element.kind == .hscroll
+            let step: String? = switch action {
+            case Self.pageLeftAction where horizontal, Self.pageUpAction where !horizontal: "decrement"
+            case Self.pageRightAction where horizontal, Self.pageDownAction where !horizontal: "increment"
+            default: nil
+            }
+            if let step, view.runtime.pageSession?.handle?.observe([.string("turnScrollBar"), .int(Int(truncatingIfNeeded: item.identity)), .string(step), .double(view.runtime.pageTime), .bool(!LoomView.input.reducesMotion && view.window?.isVisible == true)]) != nil {
+                view.runtime.pageSession?.pendingScroll = true
+                view.updateNow()
+            }
             return
         }
         guard exposesRowProxyActions, let view = view, let element = element else { return }

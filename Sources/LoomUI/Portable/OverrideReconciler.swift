@@ -2,7 +2,6 @@ import Foundation
 import LoomCore
 
 public final class LoomOverrideReconciler {
-    public typealias Outcome = LoomOverrideOutcome
     public static let sourceUnavailable = "the new screen's source is not available yet"
 
     public let resolver: LoomScreenResolver
@@ -28,15 +27,15 @@ public final class LoomOverrideReconciler {
     }
 
     @discardableResult
-    public func reconcile(ids: Set<String>? = nil) -> [String: Outcome] {
-        var outcomes: [String: Outcome] = [:]
+    public func reconcile(ids: Set<String>? = nil) -> [String: String] {
+        var outcomes: [String: String] = [:]
         for id in overrideIDs() where ids?.contains(id) ?? true {
             outcomes[id] = reconcile(id: id)
         }
         return outcomes
     }
 
-    public func reconcile(id: String) -> Outcome {
+    public func reconcile(id: String) -> String {
         do {
             let base = baseSource(id), bundled = bundledDocument(id)
             let screen: [String: Any?] = ["base source": base, "exists": bundled != nil || resolver.isModule(id)]
@@ -46,8 +45,8 @@ public final class LoomOverrideReconciler {
                 let checked: [String: Any?] = ["checked": answer["checked"], "from": answer["from"], "problem": problem]
                 answer = try resolver.edit("follow", id: id, screen.merging(checked) { $1 })
             }
-            return LoomOverrideOutcome(answer)
-        } catch { return .skipped("\(error)") }
+            return ["outcome", "reason"].compactMap { answer[$0] as? String }.joined(separator: ": ")
+        } catch { return "skipped: \(error)" }
     }
 
     public func records() -> [LoomOverrideRecord] {

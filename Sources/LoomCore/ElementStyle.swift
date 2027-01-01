@@ -119,7 +119,7 @@ public struct ElementStyle {
     public var mask: Value { element.storedStyle.mask }
     public var pathData: String { element.storedStyle.pathData }
     public var shader: Value { element.storedStyle.shader }
-    public var physics: Value { element.storedStyle.physics }
+    package var hasPhysics: Bool { element.storedStyle.hasPhysics }
     public var body: Value { element.storedStyle.body }
     public var scene3d: Value { element.storedStyle.scene3d }
     public var node3d: Value { element.storedStyle.node3d }
@@ -145,8 +145,8 @@ public struct ElementStyle {
     }
     public var blend: String { element.storedStyle.blend }
     public var backdrop: Value { element.storedStyle.backdrop }
-    public var stroke: Value { element.storedStyle.stroke }
-    public var dash: Value { element.storedStyle.dash }
+    package var hasStroke: Bool { element.storedStyle.hasStroke }
+    package var hasDash: Bool { element.storedStyle.hasDash }
     public var lineCap: String { element.storedStyle.lineCap }
     public var lineJoin: String { element.storedStyle.lineJoin }
     public var fillRule: String { element.storedStyle.fillRule }
@@ -178,7 +178,6 @@ public struct ElementStyle {
     public var controlled: Bool { element.storedStyle.controlled }
     public var overlapping: Bool { element.storedStyle.overlapping }
     public var fit: Bool { element.storedStyle.fit }
-    public var glassSize: String { element.storedStyle.glassSize }
     public var corners: Value {
         let corners = element.storedStyle.corners
         guard element.storedDirection & Element.directionRTL != 0, !flipsForRightToLeft, case var .record(r) = corners else { return corners }
@@ -192,8 +191,6 @@ public struct ElementStyle {
         (r["leading"], r["trailing"]) = (r["trailing"], r["leading"])
         return .record(r)
     }
-    public var contentInsets: Value { element.storedStyle.contentInsets }
-    public var scrollerInsets: Value { element.storedStyle.scrollerInsets }
     public var pager: Bool { element.storedStyle.pager }
     package var inelastic: Bool { element.storedStyle.inelastic }
     public var lineWidth: CGFloat? { element.storedStyle.lineWidth }

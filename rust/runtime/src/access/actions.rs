@@ -243,6 +243,7 @@ pub(crate) fn turn(
     e: u32,
     position: ScrollPosition,
     action: AccessAction,
+    animated: bool,
 ) -> bool {
     let target = match action {
         AccessAction::Increment | AccessAction::Decrement => {
@@ -262,7 +263,7 @@ pub(crate) fn turn(
     let request = ScrollRequest {
         id: layout.id(session, e),
         aim: Aim::Offset(position.clamp(offset)),
-        animated: true,
+        animated,
         duration: None,
     };
     layout.glide(e, request);

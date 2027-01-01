@@ -17,7 +17,7 @@ final class SplitTestPane: LoomSplitPane {
 
     var splitPaneView: LoomPlatformView { view }
     var splitPaneInsets: NSEdgeInsets { insets }
-    func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat) { slot = (leading, trailing) }
+    func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat, relayout: Bool) { slot = (leading, trailing) }
     func splitPaneWillAppear(_ animated: Bool) { events.append("willAppear") }
     func splitPaneDidAppear(_ animated: Bool) { events.append("didAppear") }
     func splitPaneWillDisappear(_ animated: Bool) { events.append("willDisappear") }
@@ -42,7 +42,7 @@ private final class DragDelegate: LoomSplitDelegate {
     weak var split: LoomSplit?
     let leading = SplitTestPane(width: 300)
     let trailing = SplitTestPane(width: 400)
-    var fullWidth: CGFloat = 300
+    var fullWidth: CGFloat = 300, railWidth: CGFloat = 0
     var compact = false
     var resizePoints: [CGFloat] = []
     var states: [LoomSplitState] = []
@@ -76,7 +76,7 @@ private final class DragDelegate: LoomSplitDelegate {
         guard let split else { return }
         resizePoints.append(point.x)
         if !compact {
-            let width = round(min(max(point.x - split.fixedLeadingWidth, 300), split.frame.width - 380 - split.fixedLeadingWidth))
+            let width = round(min(max(point.x - railWidth, 300), split.frame.width - 380 - railWidth))
             fullWidth = width
             split.updateStartSize(size: NSSize(width: width, height: width), pane: leading)
         }
@@ -128,12 +128,9 @@ private final class DragFixture {
             let pane = SplitTestPane(width: fixedLeadingWidth)
             sidebar = pane
             split.add(pane: pane, proportion: LoomSplitProportion(min: fixedLeadingWidth, max: fixedLeadingWidth))
-            if let folderCollapsedWidth {
-                split.userInterfaceLayoutDirection = .leftToRight
-                split.setSidebarAccessory(pane: pane, side: folderSide, width: fixedLeadingWidth, collapsedWidth: folderCollapsedWidth)
-            } else {
-                split.setFixed(pane: pane, fixed: true)
-            }
+            delegate.railWidth = fixedLeadingWidth
+            if folderCollapsedWidth != nil { split.userInterfaceLayoutDirection = .leftToRight }
+            split.setSidebarAccessory(pane: pane, side: folderCollapsedWidth == nil ? .leading : folderSide, width: fixedLeadingWidth, collapsedWidth: folderCollapsedWidth ?? fixedLeadingWidth)
         } else {
             sidebar = nil
         }
@@ -200,7 +197,7 @@ final class SplitTests: XCTestCase {
         let sidebar = SplitTestPane(), left = SplitTestPane(), right = SplitTestPane()
         right.insets = NSEdgeInsets(top: 10, left: 0, bottom: 5, right: 0)
         split.add(pane: sidebar, proportion: LoomSplitProportion(min: 70, max: 70))
-        split.setFixed(pane: sidebar, fixed: true)
+        split.setSidebarAccessory(pane: sidebar, side: .leading, width: 70, collapsedWidth: 70)
         split.add(pane: left, proportion: LoomSplitProportion(min: 300, max: 300))
         split.add(pane: right, proportion: LoomSplitProportion(min: 380, max: .greatestFiniteMagnitude))
         split.layout()
@@ -209,7 +206,6 @@ final class SplitTests: XCTestCase {
         XCTAssertEqual(right.view.frame, NSRect(x: 0, y: 10, width: 1000, height: 585))
         XCTAssertEqual(right.slot.0, 370)
         XCTAssertEqual(right.slot.1, 0)
-        XCTAssertEqual(split.fixedLeadingWidth, 70)
         XCTAssertEqual(split.fixedPaneCount, 1)
         XCTAssertTrue(split.view.subviews.firstIndex(of: right.view)! < split.view.subviews.firstIndex(of: left.view)!)
         XCTAssertTrue(split.view.subviews.firstIndex(of: left.view)! < split.view.subviews.firstIndex(of: sidebar.view)!)
@@ -289,7 +285,7 @@ final class SplitTests: XCTestCase {
                 XCTAssertEqual(leadingSlot(), 390)
                 XCTAssertEqual(handleX(), 390)
 
-                split.needMinimisize()
+                split.fold(true)
                 split.layout()
                 XCTAssertEqual(split.state, .minimisize)
                 XCTAssertEqual(folders.view.frame, placed(NSRect(x: foldersAfterSidebar ? 90 : 8, y: 8, width: 48, height: 584)))
@@ -418,7 +414,6 @@ final class SplitTests: XCTestCase {
         try fixture.expandAfterCollapse()
         try fixture.drag(to: 570, width: 500)
         try fixture.drag(to: 430, width: 360)
-        XCTAssertEqual(fixture.split.fixedLeadingWidth, 70)
         try fixture.send(.leftMouseUp, x: 430)
     }
 
@@ -528,20 +523,20 @@ final class SplitTests: XCTestCase {
         XCTAssertEqual(compact.width, fixture.delegate.fullWidth)
     }
 
-    func testTrailingSidebarMirrorsTheHandleAndKeepsTheFolderRailAndOverlayInPlace() throws {
+    func testTrailingSidebarMirrorsTheHandleAndTakesTheFolderRailAlong() throws {
         let fixture = try DragFixture(fixedLeadingWidth: 70, side: .trailing)
         let main = fixture.delegate.trailing
-        XCTAssertEqual(fixture.handle.midX, 700)
+        XCTAssertEqual(fixture.handle.midX, 630)
         XCTAssertEqual(main.view.frame.width, 1000)
-        XCTAssertEqual(main.slot.0, 70)
-        XCTAssertEqual(main.slot.1, 300)
+        XCTAssertEqual(main.slot.0, 0)
+        XCTAssertEqual(main.slot.1, 370)
 
         try fixture.begin()
-        try fixture.drag(to: 548, width: 452)
-        try fixture.drag(to: 974, state: .minimisize)
-        XCTAssertEqual(fixture.handle.midX, 910)
-        try fixture.drag(to: 880, state: .dual)
-        try fixture.send(.leftMouseUp, x: 880)
+        try fixture.drag(to: 478, width: 452)
+        try fixture.drag(to: 904, state: .minimisize)
+        XCTAssertEqual(fixture.handle.midX, 840)
+        try fixture.drag(to: 810, state: .dual)
+        try fixture.send(.leftMouseUp, x: 810)
 
         let topics = SplitTestPane()
         fixture.split.setTrailing(pane: topics, width: 400, minimumLeadingWidth: 380, overlayWhenNarrow: true)
@@ -563,10 +558,10 @@ final class SplitTests: XCTestCase {
         LoomMacPageView.setInterfaceRightToLeft(true)
         XCTAssertTrue(fixture.split.needsLayout)
         fixture.split.layout()
-        XCTAssertEqual(fixture.handle.midX, 700)
-        XCTAssertEqual(fixture.delegate.leading.view.frame.minX, 700)
-        XCTAssertEqual(main.slot.0, 70)
-        XCTAssertEqual(main.slot.1, 300)
+        XCTAssertEqual(fixture.handle.midX, 630)
+        XCTAssertEqual(fixture.delegate.leading.view.frame.minX, 630)
+        XCTAssertEqual(main.slot.0, 0)
+        XCTAssertEqual(main.slot.1, 370)
         fixture.split.userInterfaceLayoutDirection = .leftToRight
         fixture.split.layout()
         XCTAssertEqual(fixture.handle.midX, 370)
@@ -626,7 +621,7 @@ final class SplitTests: XCTestCase {
 
     func testExpansionNotifiesDelegateOnce() throws {
         let fixture = try DragFixture()
-        fixture.split.needMinimisize()
+        fixture.split.fold(true)
         fixture.split.layout()
         fixture.delegate.states.removeAll()
         fixture.split.needFullsize()
@@ -638,7 +633,7 @@ final class SplitTests: XCTestCase {
 
     func testExpansionInNarrowWindowChoosesSingleAndTripleRemovesHandle() throws {
         let fixture = try DragFixture()
-        fixture.split.needMinimisize()
+        fixture.split.fold(true)
         fixture.split.layout()
         fixture.split.setFrameSize(NSSize(width: 600, height: 300))
         fixture.split.needFullsize()
@@ -747,7 +742,7 @@ final class SplitTests: XCTestCase {
         XCTAssertEqual(first.view.frame.minX, 0)
     }
 
-    func testRightToLeftTrailingPaneSitsBesideTheRailWhenTheSidebarMovesRight() throws {
+    func testRightToLeftTrailingPaneStandsAtTheLeftEdgeWhenTheSidebarMovesRight() throws {
         defer { LoomMacPageView.setInterfaceRightToLeft(false) }
         let fixture = try DragFixture(fixedLeadingWidth: 70, side: .leading)
         LoomMacPageView.setInterfaceRightToLeft(true)
@@ -756,7 +751,7 @@ final class SplitTests: XCTestCase {
         fixture.split.setTrailing(pane: topics, width: 400, minimumLeadingWidth: 380, overlayWhenNarrow: true)
         fixture.split.layout()
         XCTAssertTrue(topics.overlay)
-        XCTAssertEqual(topics.view.superview?.frame.minX, 70)
+        XCTAssertEqual(topics.view.superview?.frame.minX, 0)
         XCTAssertLessThanOrEqual(topics.view.superview?.frame.maxX ?? .infinity, fixture.handle.midX)
     }
 

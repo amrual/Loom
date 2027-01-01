@@ -1684,11 +1684,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func reachesBody(at p: CGPoint) -> Bool {
         guard painter.bodies != nil else { return false }
-        let top = hitTargets(p) { e, local in e.style.physics != .null || Self.interactive(e) || painter.paints(e, at: local, in: runtime.root, of: hostedPage) }
+        let top = hitTargets(p) { e, local in e.style.hasPhysics || Self.interactive(e) || painter.paints(e, at: local, in: runtime.root, of: hostedPage) }
         guard let top else { return false }
         for e in Self.chain(top.element) {
             if Field.takes(e) || e.kind == .colorPicker || e.kind == .timePicker { return false }
-            if e.style.physics != .null { return true }
+            if e.style.hasPhysics { return true }
         }
         return false
     }

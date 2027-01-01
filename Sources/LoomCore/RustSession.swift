@@ -147,7 +147,6 @@ public final class LoomTestPage: LoomRules {
     public private(set) var evaluations: UInt64 = 0
     public private(set) var lists: [(element: Element, count: Int)] = []
     public var hasPendingChanges: Bool { pageSession?.dirty == true }
-    package var scrolls: [LoomRustScroll] { pageSession?.scrolls ?? [] }
     public init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted) {
         self.trust = trust
         self.libraries = libraries
@@ -238,9 +237,6 @@ public enum LoomHeadlessPage {
 }
 
 public final class LoomRustSession {
-    package var scrolls: [LoomRustScroll] {
-        (try? handle?.use { loom_page_motion($0) }.bytes()).flatMap(LoomRustScroll.read)?.scrolls ?? []
-    }
     public let document: Document
     #if DEBUG || LOOM_DIAGNOSTICS
     public private(set) var diagnostics = LoomDiagnostics.current

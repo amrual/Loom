@@ -18,7 +18,7 @@ package extension LoomRustSession {
         let none: LoomScrollDecision = ((0, 0, 0), (0, 0, 0), 0, 0, false, false, false, false)
         guard let handle, let owner = scroll.scrollInstance, ownsScroll(scroll) else { return none }
         let curve = timing?.points ?? .null
-        guard var reply = handle.observe([.string("scrollJump"), .int(Int(truncatingIfNeeded: owner)), .double(old), .double(presented), .double(target), .double(scroll.frame.height), .double(scroll.maxScrollOffset), .double(row == nil ? scroll.overscrollY : 0), .double(duration), .bool(animated), .bool(reduced), .bool(relative), .bool(layer), curve, row.map { .list([$0.key, .double($0.offset)]) } ?? .null]),
+        guard var reply = handle.observe([.string("scrollJump"), .int(Int(truncatingIfNeeded: owner)), .double(old), .double(presented), .double(target), .double(scroll.frame.height), .double(scroll.maxScrollOffset), .double(row == nil ? scroll.overscroll : 0), .double(duration), .bool(animated), .bool(reduced), .bool(relative), .bool(layer), curve, row.map { .list([$0.key, .double($0.offset)]) } ?? .null]),
               let number = reply.integer(8), let replaced = reply.integer(8), let aim = reply.double(), let moveBy = reply.double(), let bits = reply.byte() else { return none }
         return ((number == 0 ? 0 : handle.id, number == 0 ? 0 : owner, number), (replaced == 0 ? 0 : handle.id, replaced == 0 ? 0 : owner, replaced), aim, moveBy, bits & 2 != 0, bits & 4 != 0, bits & 1 != 0, bits & 8 != 0)
     }

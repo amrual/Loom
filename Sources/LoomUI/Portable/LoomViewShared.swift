@@ -186,7 +186,7 @@ public extension LoomView {
     }
 
     func overscroll(of element: Element) -> CGFloat {
-        element.overscrollY
+        element.overscroll
     }
 
     func scroll(_ element: Element, by dy: CGFloat) {

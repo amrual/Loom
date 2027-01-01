@@ -72,11 +72,10 @@ typedef struct {
 typedef struct {
     LoomControlRect handle, slot, backdrop;
     LoomBridgeAnswer state, acts;
-    double fixed_width, corner, resize_x, resize_y, available;
-    size_t fixed_count;
+    double resize_x, resize_y, available;
     uint64_t current, docked;
     int64_t mode;
-    bool is_automatic, is_folding, is_animating, runs, has_handle, has_slot, has_backdrop, asks_cursor, cursor_left;
+    bool is_automatic, is_folding, is_animating, runs, has_handle, has_slot, has_backdrop, has_accessory, asks_cursor, cursor_left;
 } LoomSplitPlan;
 
 LoomSplitPlan loom_split_tell(uint64_t id, uint64_t page, LoomSplitHost host, LoomSplitAsk ask, const LoomSplitInsets *_Nonnull panes, size_t count,

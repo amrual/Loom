@@ -533,7 +533,7 @@ public final class LoomContextInk {
             }
         }
         if style.borderWidth > 0 {
-            guard element.kind == .rect, style.borderSides == .null, style.dash == .null,
+            guard element.kind == .rect, style.borderSides == .null, !style.hasDash,
                   let stroke = border(frame, style: style, theme: theme) else { return nil }
             operations.append(stroke)
         }
@@ -588,7 +588,7 @@ public final class LoomContextInk {
     }
 
     private static func vector(_ frame: CGRect, style: ElementStyle, theme: LoomTheme) -> [Paint]? {
-        guard style.stroke == .null, style.dash == .null,
+        guard !style.hasStroke, !style.hasDash,
               let source = LoomPathData.path(style.pathData) else { return nil }
         var transform = LoomEffects.pathTransform(source, in: CGRect(origin: .zero, size: frame.size), style: style)
         transform.tx += frame.minX

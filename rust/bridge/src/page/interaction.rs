@@ -6588,6 +6588,7 @@ pub(crate) mod tests {
         assert!(turn(Input::Text("increment")).is_some());
         assert_eq!(crate::with_page_snapshot(id, |s| s.seconds), Some(10.));
         assert!(turn(Input::Double(50.)).is_some());
+        assert!(crate::page::queries::query(id, &[Input::Text("turnScrollBar"), Input::Int(identity), Input::Text("increment"), Input::Double(10.), Input::Bool(false)]).is_some());
         assert!(turn(Input::Double(f64::NAN)).is_none());
         assert!(crate::page::queries::query(id, &[Input::Text("turnScrollBar"), Input::Int(-1), Input::Text("decrement"), Input::Double(11.)]).is_none());
         assert!(crate::free(id));

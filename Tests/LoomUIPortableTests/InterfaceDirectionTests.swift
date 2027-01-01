@@ -145,7 +145,6 @@ final class InterfaceDirectionTests: HeldMotionTestCase {
 
     private final class Pane: LoomSplitPane {
         let splitPaneView: LoomPlatformView = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 300))
-        func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat) {}
         func splitPaneDidAppear(_ animated: Bool) {}
         func splitPaneDidDisappear(_ animated: Bool) {}
     }

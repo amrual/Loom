@@ -817,6 +817,8 @@ public struct Document: Hashable {
 
     public var actionCount: Int { nodeFacts.actions }
 
+    public var expressionCount: Int { nodeFacts.expressions }
+
     public var hostCalls: [(function: Int, text: String?)] { names.calls }
 
     public var sourceCalls: [(function: Int, text: String?)] { names.sourceCalls }

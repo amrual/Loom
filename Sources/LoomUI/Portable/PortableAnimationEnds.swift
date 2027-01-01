@@ -13,18 +13,14 @@ private extension SimpleLayer {
     }
 }
 
-private extension LoomHostView {
-    var ownLayer: SimpleLayer? { (self as? LoomLayerView)?.hosted ?? backing as? LoomViewLayer }
-}
-
 public extension LoomHostView {
     func transitionEnd(from now: TimeInterval) -> TimeInterval {
-        sequence(first: self) { $0.superview }.flatMap { [$0.transitionEnd, $0.ownLayer?.transitionEnd] }.compactMap { $0 }.reduce(now, max)
+        sequence(first: self, next: \.superview).reduce(now) { max($0, $1.transitionEnd ?? now, $1.madeLayer?.transitionEnd ?? now) }
     }
 
     func dropAppearAnimations() {
         dropUnattendedMotion()
-        ownLayer?.dropUnattendedMotion()
+        madeLayer?.dropUnattendedMotion()
         for view in subviews { view.dropAppearAnimations() }
     }
 }

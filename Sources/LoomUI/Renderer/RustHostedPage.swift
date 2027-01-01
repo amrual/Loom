@@ -590,7 +590,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         !element.style.body.isNull && path(element).flatMap { observe([.string("bodyHidden"), .list($0)]) }?.firstFlag == true
     }
     func camera(of container: Element) -> Affine? {
-        guard !container.style.physics.isNull, let way = path(container), var r = observe([.string("bodyCamera"), .list(way)]),
+        guard container.style.hasPhysics, let way = path(container), var r = observe([.string("bodyCamera"), .list(way)]),
               let x = r.double(), let y = r.double(), let zoom = r.double() else { return nil }
         return Affine(a: zoom, d: zoom, tx: x, ty: y)
     }
