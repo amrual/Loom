@@ -1576,13 +1576,21 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_raises_nothing_over_natives_has_no_part_of_its_view() {
-        pictured(|| {
-            let slots = r#"Media("page").frame(width: 100, height: 100)
-                Media("page.raised").frame(width: 100, height: 100)"#;
-            let [outer, page] = [page_of(7, &stack(slots)), page_of(8, VIEW)];
-            (outer, vec![("page", page)], planes(&[raised("page.raised", page)]), vec![page])
-        }, |pixel| assert_eq!(pixel(30, 30), YELLOW_DOT));
+    fn a_page_names_the_parts_of_its_view_and_of_its_scroll_views() {
+        two(|_, _, _| {
+            let [plain, scrolls] = [page_of(8, VIEW), page_of(9, SCROLLS)];
+            let [one, two] = ["one", "two"].map(|name| named(scrolls, name));
+            let part = |page, scroll: Option<u64>| {
+                let scroll = scroll.map_or(Input::Null, |id| Input::Int(id as i64));
+                loom_bridge::ask_page(page, &[Input::Text("raisedPart"), scroll]).unwrap()[0]
+            };
+            assert_eq!((part(plain, None), part(scrolls, None)), (0, 2), "a view of its own only over natives");
+            assert_eq!(part(scrolls, Some(one)), 0, "a scroll view the page was not asked to raise");
+            let over = [two, one].into_iter().flat_map(|id| [Input::Int(0), Input::Int(id as i64)]).collect::<Vec<_>>();
+            assert!(loom_bridge::ask_page(scrolls, &[Input::Text("raiseInScrolls"), Input::List(&over), Input::List(&[])]).is_some());
+            assert_eq!((part(scrolls, Some(two)), part(scrolls, Some(one))), (3, 4));
+            assert!([plain, scrolls].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
     }
 
     const SCROLLS: &str = r##"ZStack(alignment: .topLeading) {
