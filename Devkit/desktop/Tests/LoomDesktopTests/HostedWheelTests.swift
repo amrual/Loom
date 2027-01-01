@@ -138,6 +138,16 @@ final class HostedWheelTests: HostedStageTestCase {
         XCTAssertEqual(heard, ["text", "card"])
     }
 
+    func testAViewThatRefusesWheelsStillGivesThemToItsScrollHandler() throws {
+        let view = try load("Rect().fillWidth().fillHeight().onScroll { emit(\"wheel\") }")
+        view.onEmit = { [weak self] event, _ in self?.heard.append(event) }
+        view.shouldScroll = { _ in false }
+        show(view)
+        wheel(-20, precise: false)
+        wheel(-20)
+        XCTAssertEqual(heard, ["wheel", "wheel"])
+    }
+
     func testAViewOnTopThatIsNotPartOfThePageKeepsTheWheel() throws {
         let page = try self.page(["*": "Text(\"row\")"])
         let sheet = try load("Media(\"inner\").fillWidth().fillHeight()", ["inner": "Text(\"sheet\")"])

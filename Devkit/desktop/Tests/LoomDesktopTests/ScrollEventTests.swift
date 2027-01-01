@@ -37,6 +37,28 @@ final class ScrollEventTests: ScreenTestCase {
         }
     }
 
+    func testAScrollHandlerHearsEveryStepOnce() throws {
+        hold(Screen.endsScrollAtRest, false) { Screen.endsScrollAtRest = $0 }
+        let screen = try open("Rect().fillWidth().fillHeight().onScroll { emit(\"view\", phase, momentumPhase, dy) }")
+        XCTAssertEqual(seen {
+            screen.scroll(point, dx: 0, dy: -20, precise: true)
+            screen.scroll(point, dx: 0, dy: -20, precise: true)
+            _ = screen.lift()
+            _ = screen.glide(point, dx: 0, dy: -5)
+            _ = screen.glide(point, dx: 0, dy: -5)
+            screen.endGlide()
+            screen.scroll(point, dx: 0, dy: -40, precise: false)
+        }, ["began - -20", "changed - -20", "ended - 0", "- began -5", "- changed -5", "- ended 0", "- - -1"])
+    }
+
+    func testAScrollHandlerHearsAGestureAfterOneOfAListThatNeverEnded() throws {
+        hold(Screen.endsScrollAtRest, true) { Screen.endsScrollAtRest = $0 }
+        let screen = try open("VStack(spacing: 0) { ScrollView { Rect().frame(height: 900) }.frame(height: 40); Rect().frame(height: 40).fillWidth().onScroll { emit(\"view\", phase) } }")
+        screen.scroll(CGPoint(x: 100, y: 20), dx: 0, dy: -20, precise: true)
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(seen { screen.scroll(CGPoint(x: 100, y: 60), dx: 0, dy: -20, precise: true) }, ["began"])
+    }
+
     func testEmbeddedScreensHearOneGestureBeforeTheirViews() throws {
         hold(Screen.endsScrollAtRest, false) { Screen.endsScrollAtRest = $0 }
         let halves = "VStack(spacing: 0) { Media(\"screen:feed\").frame(width: 200, height: 40); Rect().frame(width: 200, height: 40) }"
