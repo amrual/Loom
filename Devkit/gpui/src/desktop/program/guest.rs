@@ -87,6 +87,7 @@ impl Page {
         let page = Self::new((id, slots), view, own, true);
         page.look_as_told();
         page.with(|page| page.set_keeps_tooltip(true));
+        page.with(|page| page.set_heeds_focus_calls(true));
         Some(page)
     }
 
@@ -211,6 +212,7 @@ impl Page {
         }
         self.0.inner.replace(held);
         left.iter().flat_map(|held| held.page.tree()).for_each(|page| page.silence());
+        left.iter().for_each(|held| held.page.release_held());
     }
 
     pub(super) fn keep_private_text(&self) -> bool {

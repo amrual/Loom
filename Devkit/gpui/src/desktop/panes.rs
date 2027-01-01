@@ -1341,6 +1341,70 @@ mod tests {
         });
     }
 
+    fn heard(parts: &[&str]) -> bool {
+        TOLD.take().iter().any(|(_, told)| {
+            let mut rest = &told[..];
+            parts.iter().all(|part| rest.windows(part.len()).position(|bytes| bytes == part.as_bytes()).map(|at| rest = &rest[at + part.len()..]).is_some())
+        })
+    }
+
+    #[test]
+    fn a_led_page_moves_the_focus_when_its_document_asks_for_it_inside_a_key() {
+        two(|cx, _, _| {
+            let page = page_of(7, r#"
+                state draft = "Important"
+                state tag = ""
+                on fieldKey(name, id) { if id == "tag" { ui.focus("draft", true) }; ui.pass() }
+                VStack(spacing: 0) {
+                    TextField("Tag", text: $tag).id("tag").frame(width: 200, height: 50)
+                    TextField("Draft", text: $draft).id("draft").frame(width: 200, height: 50).onChange { emit("changed", "draft is \(newValue)!") }
+                }
+            "#);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            cx.update_window(window, |_, window, cx| {
+                let at = point(px(100.), px(25.));
+                window.dispatch_event(PlatformInput::MouseDown(gpui::MouseDownEvent { position: at, button: MouseButton::Left, click_count: 1, ..Default::default() }), cx);
+                window.dispatch_event(PlatformInput::MouseUp(gpui::MouseUpEvent { position: at, button: MouseButton::Left, click_count: 1, ..Default::default() }), cx);
+            }).unwrap();
+            draw(cx, window);
+            TOLD.take();
+            press_key(cx, window, "backspace");
+            draw(cx, window);
+            assert!(!heard(&["draft is "]), "the key stays out of the field that took the focus");
+            press_key(cx, window, "z->z");
+            draw(cx, window);
+            assert!(heard(&["draft is z!"]));
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn an_inner_page_of_a_led_page_lets_go_of_its_keys_when_it_leaves() {
+        two(|cx, _, _| {
+            let [outer, inner] = [page_of(7, OUTER), page_of(8, r##"
+                on key(code, down) { emit("heard", "\(code) \(down)!") }
+                Physics(gravity: [0, 1500], bounds: false) {
+                    Rect().fill("#3a7d44").frame(width: 200, height: 40).offset(x: 0, y: 100).body(.static)
+                    Rect().fill("#e5484d").frame(width: 20, height: 40).offset(x: 20, y: 60).body(.platformer, speed: 100).id("hero")
+                }.frame(width: 200, height: 100)
+            "##)];
+            HELD.set(vec![(7, "inner", inner)]);
+            open_pages(cx, &[(7, outer)]);
+            let window = handle(7).unwrap();
+            click(cx, window);
+            draw(cx, window);
+            TOLD.take();
+            press_key(cx, window, "right");
+            assert!(heard(&["right true!"]));
+            HELD.take();
+            stir(outer);
+            draw(cx, window);
+            assert!(heard(&["right false!"]));
+            assert!([outer, inner].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
     fn stir_host(page: u64) {
         assert!(loom_bridge::command_page(page, &[Input::Text("mediaChanged"), Input::List(&[]), Input::Bool(true)]).is_some());
     }
