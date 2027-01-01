@@ -306,11 +306,52 @@ final class FlightTests: XCTestCase {
         }
     }
 
-    func testAFlightThatStartsAsksALedWindowAgain() throws {
-        final class Window: TestRenderWindow {
-            var reasons: [UInt32] = []
-            override func redraw(_ reason: UInt32) { reasons.append(reason) }
+    private final class Window: TestRenderWindow {
+        var reasons: [UInt32] = []
+        override func redraw(_ reason: UInt32) { reasons.append(reason) }
+
+        func answer(_ scene: Scene, at time: Double) -> (isShielded: Bool?, asksAgain: Bool) {
+            reasons = []
+            let flags = windowAnswer(scene.window, scene.size, time)
+            return (flags.map { $0 & 2 == 2 }, reasons.contains(61))
         }
+    }
+
+    func testALedWindowLandsItsFlightsAndRestsAfterwards() throws {
+        let scene = try open(), window = Window(), list = scene["list"]
+        window.screen = scene.window
+        window.perform {
+            XCTAssertNotNil(scene.window.leadPage())
+            XCTAssertFalse(window.answer(scene, at: 0.05).asksAgain)
+            XCTAssertTrue(scene["input"].launchFlight("send", parks: true))
+            list.runtime.set("rows", rows(1...2))
+            XCTAssertTrue(window.answer(scene, at: 0.1).asksAgain)
+            XCTAssertTrue(list.isFlightLanding("send"))
+            XCTAssertEqual(numbers(landings(list).first, "x", "y", "w", "h"), [-180, -130, 200, 40])
+            for time in [0.2, 0.5, 1, 1.5] { _ = window.answer(scene, at: time) }
+            XCTAssertFalse(list.isFlightLanding("send"))
+            XCTAssertEqual(scene.window.flights?.isIdle, true)
+            XCTAssertFalse(window.answer(scene, at: 1.6).asksAgain)
+        }
+    }
+
+    func testAnUnprotectedFlightIsOpenOneFrameAfterItsPageChanged() throws {
+        let scene = try open("state title = 1\n" + Self.list("Rect().frame(width: title, height: 1)\n\(Self.target)")), window = Window(), list = scene["list"]
+        window.screen = scene.window
+        window.perform {
+            XCTAssertNotNil(scene.window.leadPage())
+            XCTAssertTrue(scene["input"].launchFlight("send"))
+            list.runtime.set("rows", rows(1...2))
+            _ = window.answer(scene, at: 0.1)
+            XCTAssertTrue(list.isFlightLanding("send"))
+            list.runtime.set("title", .int(2))
+            _ = window.answer(scene, at: 0.11)
+            XCTAssertTrue(list.isFlightLanding("send"))
+            XCTAssertEqual(window.answer(scene, at: 0.12).isShielded, false)
+        }
+    }
+
+    func testAFlightThatStartsAsksALedWindowAgain() throws {
         for isLed in [false, true] {
             let scene = try open(), window = Window()
             window.screen = scene.window

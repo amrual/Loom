@@ -183,15 +183,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                       layer != nil && document.hasScrollPaths || reach(item).isVisible,
                       let child = layer ?? embedded?(name), !child.isDrawn(with: frameRoot ?? self) else { continue }
                 prepare(child, for: item)
-                let place = window(item), inner = Painter.inner(CGRect(origin: .zero, size: item.frame.size), item.style.padding)
-                switch child.inputOrigin {
-                case .pinned where child.hostElement === item &&
-                    (pressedChild === child || wheelPath.taker === child || wheelPath.taker != nil && wheelPath.screens.contains { $0 === child }): break
-                default: child.inputOrigin = .layout(place.apply(.zero))
-                }
-                (child.parent, child.hostElement) = (self, item)
-                child.placement = Affine.translation(inner.minX, inner.minY).then(place).then(placement)
-                child.beginFrame(inner.size, scale: scale, time: time, rootScreen: frameRoot ?? self, number: frameNumber)
+                child.beginFrame(seat(child, in: item), scale: scale, time: time, rootScreen: frameRoot ?? self, number: frameNumber)
                 defer { child.drawing = false }
                 (child.drawsRustPage, child.leafPage, child.rustPageTime) = (false, false, nil)
                 guard child.permitsRustDisplay, let result = child.prepareRustPage(child.size, scale, time) else { continue }
@@ -224,6 +216,18 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let wake = hostedPage?.nextWake { RenderWindows.current.wake(after: wake, reason: 103) }
         if let wake = painter.wake { RenderWindows.current.wake(after: wake) }
         return (handle, children)
+    }
+
+    private func seat(_ child: Screen, in item: Element) -> CGSize {
+        let place = window(item), inner = Painter.inner(CGRect(origin: .zero, size: item.frame.size), item.style.padding)
+        switch child.inputOrigin {
+        case .pinned where child.hostElement === item &&
+            (pressedChild === child || wheelPath.taker === child || wheelPath.taker != nil && wheelPath.screens.contains { $0 === child }): break
+        default: child.inputOrigin = .layout(place.apply(.zero))
+        }
+        (child.parent, child.hostElement) = (self, item)
+        child.placement = Affine.translation(inner.minX, inner.minY).then(place).then(placement)
+        return inner.size
     }
 
     private func finishRustPointer(_ time: Double) {
@@ -2141,13 +2145,29 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let numbers = stride(from: 0, to: told.count, by: 8).map { at in Double(bitPattern: told[at ..< at + 8].reversed().reduce(0) { $0 << 8 | UInt64($1) }) }
         let room = CGSize(width: numbers[0], height: numbers[1]), time = numbers[3]
         arranged?(room, numbers[2], time)
-        let resumingFrames = !shown
-        (size, shown) = (room, true)
-        follow(scale: numbers[2])
-        clock.advance(to: time, resumingFrames: resumingFrames, with: clock, holdsTimers: clockHoldsTimers)
-        followFlights(of: top)
+        enter(room, scale: numbers[2], time: time)
         takeUpdates(in: room)
         layoutChanges()
+        catchFlights()
+    }
+
+    private func enter(_ room: CGSize, scale: Double, time: Double) {
+        let resumingFrames = !shown
+        (size, shown) = (room, true)
+        follow(scale: scale)
+        clock.advance(to: time, resumingFrames: resumingFrames, with: top.clock, holdsTimers: clockHoldsTimers)
+        if top === self { flights?.step(at: time, in: self) }
+        followFlights(of: top)
+    }
+
+    private func catchFlights() {
+        guard let flights = painter.flights else { return }
+        if flights.update(self) { _ = updateHostedPage(size, scale: scale, time: clock.now) }
+        layoutChanges()
+    }
+
+    private var awaitsAnswer: Bool {
+        painter.flights != nil || nested.values.contains(where: \.awaitsAnswer) || raised.values.contains { $0.presented != nil && $0.screen.runtime.hasPendingChanges }
     }
 
     private func answerWindow(_ question: [UInt8]) -> [UInt8]? {
@@ -2157,18 +2177,21 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         isAnswering = true
         defer { isAnswering = false }
         follow(window: Array(question.dropFirst()))
-        var pages: [(slot: String, page: UInt64, passes: Bool)] = [], isShielded = showsGuarded || painter.leavesOutProtected
+        var pages: [(slot: String, page: UInt64, passes: Bool)] = [], seated: [String: Screen] = [:], isShielded = painter.leavesOutProtected
         for item in runtime.projectedMedia {
             let slot = Painter.source(item)
             guard !pages.contains(where: { $0.slot == slot }), let child = inLayers[slot] ?? embedded?(slot) else { continue }
             child.isLed = true
-            (child.parent, child.hostElement) = (self, item)
-            child.followFlights(of: top)
-            if child.showsGuarded { isShielded = true }
+            child.enter(seat(child, in: item), scale: scale, time: clock.advanced)
+            seated[slot] = child
             guard child.permitsRustDisplay else { isShielded = true; continue }
-            _ = child.updateHostedPage(item.frame.size, scale: scale, time: clock.now)
+            _ = child.updateHostedPage(child.size, scale: scale, time: clock.now)
+            child.catchFlights()
             if let page = child.hostedPage?.handle { pages.append((slot, page, child.passesThroughNonInteractive)) }
         }
+        (nestedBefore, nested) = ([:], seated)
+        if showsGuarded { isShielded = true }
+        if awaitsAnswer { askAgain() }
         func bytes(_ number: some FixedWidthInteger) -> [UInt8] { stride(from: 0, to: number.bitWidth, by: 8).map { UInt8(truncatingIfNeeded: number >> $0) } }
         return bytes(UInt32(pages.count)) + pages.flatMap { bytes(UInt32($0.slot.utf8.count)) + Array($0.slot.utf8) + bytes($0.page) + [$0.passes ? 1 : 0] } + [(holdsViews ? 1 : 0) | (isShielded ? 2 : 0)]
     }

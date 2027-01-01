@@ -3847,6 +3847,37 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
     }
 
+    func testALedStageStaysShieldedAndAsksAgainWhileAPresentedElementIsUnknown() throws {
+        final class Window: TestRenderWindow {
+            var asks = 0
+            override func redraw(_ reason: UInt32) { asks += reason == 61 ? 1 : 0 }
+        }
+        let (view, _, part) = try presented()
+        draw()
+        let stage = try XCTUnwrap(stage), window = Window()
+        XCTAssertNotNil(stage.lead())
+        _ = try present(part, in: view)
+        window.screen = stage.screen
+        window.perform {
+            func isShielded() -> Bool? { windowAnswer(stage.screen, size, LoomHostMotion.now()).map { $0 & 2 == 2 } }
+            _ = isShielded()
+            let arrange = stage.screen.arranged
+            stage.screen.arranged = {
+                arrange?($0, $1, $2)
+                view.runtime.set("left", .int(12))
+            }
+            window.asks = 0
+            XCTAssertEqual(isShielded(), true, "unknown is protected")
+            XCTAssertGreaterThan(window.asks, 0)
+            stage.screen.arranged = arrange
+            view.updateNow()
+            XCTAssertEqual(isShielded(), false)
+            window.asks = 0
+            XCTAssertEqual(isShielded(), false)
+            XCTAssertEqual(window.asks, 0)
+        }
+    }
+
     func testAPressOverThePresentedForegroundReachesTheDocumentThroughACover() throws {
         let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview), cover = LoomView(document: try LoomCompiler.compile("Rect().fill(\"#ffffff\").fillWidth().fillHeight().onTap { emit(\"cover\") }"), context: context(.standard), frame: page.bounds, trust: .app)
         var covered = 0
