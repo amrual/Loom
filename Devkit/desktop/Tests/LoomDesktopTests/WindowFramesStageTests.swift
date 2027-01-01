@@ -1,7 +1,7 @@
 #if os(Linux) || os(Windows)
 import CLoomHost
 import Foundation
-import LoomCore
+@testable import LoomCore
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomNavigation
@@ -94,9 +94,7 @@ final class WindowFramesStageTests: LayerWindowTestCase {
     func testALedWindowOffersItsPointerAndWheelToItsViews() throws {
         final class Heard: LoomHostView {
             var events: [LoomEventKind] = []
-            override func mouseDown(with event: LoomInputEvent) { events.append(event.eventKind) }
-            override func mouseUp(with event: LoomInputEvent) { events.append(event.eventKind) }
-            override func scrollWheel(with event: LoomInputEvent) { events.append(event.eventKind) }
+            override func deliver(_ event: LoomInputEvent) { events.append(event.eventKind) }
         }
         let view = Heard(frame: CGRect(x: 0, y: 0, width: 50, height: 50))
         try openWindow("Input", with: view)
