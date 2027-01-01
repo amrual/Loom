@@ -192,7 +192,7 @@ fn marks_stay_inside_the_row_of_a_list_and_need_a_scroll_that_raises_them() {
 fn a_mark_is_set_once_and_only_when_something_covers_the_media() {
     let stage = scrolled("", &format!("ZStack(alignment: .topLeading) {{ {PHOTO}; {} }}", block("pill", 0, 0)));
     let scroll = [Over::Scroll(InstanceId(stage.identity("scroll")))];
-    let draw = || stage.page(|live| draw_in(&mut live.page, &live.raised, &scroll, &[])).unwrap();
+    let draw = || stage.page(|live| draw_in(&mut live.page, &mut live.raised, &scroll, &[])).unwrap();
     assert!(!draw());
     mark(&stage);
     assert!(draw());
@@ -338,7 +338,7 @@ fn a_view_inside_a_raised_scroll_view_lies_in_that_part() {
     let found = stage.page(|live| hosted(&mut live.page, &mut live.raised, ALL, &[photo], &[photo])).unwrap();
     assert_eq!((found.scrolls, found.parts), (vec![(feed, vec![photo])], vec![(photo, feed)]));
     let drawn = |planes: &[Over]| stage.page(|live| {
-        draw_in(&mut live.page, &live.raised, planes, &[]).unwrap();
+        draw_in(&mut live.page, &mut live.raised, planes, &[]).unwrap();
         live.page.snapshot().unwrap().layout.raised_in_scrolls().to_vec()
     });
     assert_eq!(drawn(&[Over::Part(feed)]), [(after, 0)]);
