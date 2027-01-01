@@ -1330,6 +1330,29 @@ mod tests {
     }
 
     #[test]
+    fn a_host_with_views_follows_a_scroll_of_its_page() {
+        const ROWS: &str = "ScrollView { VStack(spacing: 0) { Media(\"view\").frame(width: 200, height: 60)\nRect().frame(width: 200, height: 900) } }.frame(width: 200, height: 100)";
+        two(|cx, _, _| {
+            let page = page_of(7, ROWS);
+            VIEWS.set(vec![(7, vec![])]);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            ASKED.set(0);
+            let event = gpui::ScrollWheelEvent { position: point(px(100.), px(50.)), delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-10.))), ..Default::default() };
+            VisualTestContext::from_window(window, cx).simulate_event(event);
+            draw(cx, window);
+            assert!(ASKED.get() > 0);
+            draw(cx, window);
+            ASKED.set(0);
+            draw(cx, window);
+            assert_eq!(ASKED.get(), 0, "a page at rest asks nothing");
+            VIEWS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
     fn a_screen_reader_hears_the_views_of_the_host_in_their_place_and_acts_only_on_what_it_heard() {
         const PAGE: &str = r#"state spare = 0
             VStack(spacing: 0) {
