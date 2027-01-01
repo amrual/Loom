@@ -1851,6 +1851,32 @@ mod tests {
     }
 
     #[test]
+    fn a_window_too_narrow_for_the_notice_gives_no_lock() {
+        const SILENT: &str = "Rect().frame(width: 30, height: 100).onLook { emit(\"look\", dx, dy, locked) }";
+        for (width, locks) in [(40., false), (60., true)] {
+            two(|cx, _, _| {
+                let (spare, _) = lock_over(cx, SILENT, false);
+                let page = page_of(9, SILENT);
+                loom_host_open_window(9, c"Narrow".into(), width, 100., false, false, page);
+                cx.update(window::open_asked);
+                cx.run_until_parked();
+                let window = handle(9).unwrap();
+                cx.update_window(window, |_, window, _| {
+                    enter(window);
+                    window::ACTIVE.set(true);
+                }).unwrap();
+                draw(cx, window);
+                VisualTestContext::from_window(window, cx).simulate_click(point(px(20.), px(50.)), Default::default());
+                cx.run_until_parked();
+                assert_eq!(trial::LOCKS.get(), usize::from(locks), "{width}");
+                close(cx, window);
+                assert!(loom_bridge::loom_bridge_free(page));
+                close_all(cx, handle(7).unwrap(), &spare);
+            });
+        }
+    }
+
+    #[test]
     fn a_right_click_a_shortcut_and_a_lost_lock_free_the_pointer() {
         two(|cx, _, _| {
             let (pages, window) = lock_over(cx, GAME, true);
