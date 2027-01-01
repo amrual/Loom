@@ -283,6 +283,18 @@ final class FlightTests: XCTestCase {
         XCTAssertTrue(scene.window.showsGuarded)
     }
 
+    func testAProtectedTargetInTheAirShieldsALedWindow() throws {
+        for protects in [false, true] {
+            let scene = try open(Self.list("ZStack { \(Self.target) }.frame(width: 50, height: 40).preventsCapture(\(protects)).keyframes(opacity: [0, 1], duration: 0.3, since: 0.1)"))
+            launch(scene)
+            XCTAssertNotNil(scene.window.leadPage())
+            let list = scene["list"]
+            (list.pageGuarded, scene.window.pageGuarded) = (false, false)
+            XCTAssertEqual(windowAnswer(scene.window, scene.size, 0.1).map { $0 & 2 }, protects ? 2 : 0)
+            XCTAssertEqual(list.movesGuarded, protects)
+        }
+    }
+
     func testAShrinkingSnapshotGoesAfterItsLongestTrack() throws {
         let scene = try open(retainingPage: true)
         weak var picture: FlightPicture?

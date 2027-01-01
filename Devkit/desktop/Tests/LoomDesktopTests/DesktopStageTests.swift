@@ -23,7 +23,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let size = CGSize(width: 60, height: 40)
         let (_, view, stage) = try makeStage("Rect()", size: size, title: "Views")
         func tellsViews(at time: Double) -> Bool? {
-            stage.screen.runtime.answersWindow?(Self.question(size, time))?.last.map { $0 & 1 == 1 }
+            stage.screen.runtime.answersWindow?(windowQuestion(size, time))?.last.map { $0 & 1 == 1 }
         }
         XCTAssertNotNil(stage.lead())
         XCTAssertEqual(tellsViews(at: 1), true)
@@ -31,27 +31,36 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(tellsViews(at: 2), false)
     }
 
-    private static func question(_ size: CGSize, _ time: Double) -> [UInt8] {
-        [4] + [Double(size.width), Double(size.height), 1, time].flatMap { number in (0 ..< 8).map { UInt8(truncatingIfNeeded: number.bitPattern >> ($0 * 8)) } }
-    }
-
     func testAStageStirsItsPageOnlyWhenItsViewsMoved() throws {
         let size = CGSize(width: 60, height: 40)
-        let (window, view, stage) = try makeStage("Rect()", size: size, title: "Stirs")
+        let (window, _, stage) = try makeStage("Rect()", size: size, title: "Stirs"), film = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        func frame(_ index: Int) -> LoomPixelImage? { LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: UInt8(index + 1), count: 16)) }
+        film.contents = frame(0)
+        window.root.addSubview(LoomLayerView(film))
         XCTAssertNotNil(stage.lead())
         XCTAssertTrue(stage.screen.stirHostedPage())
         var stirs = 0
         stage.stirs = { stirs += 1 }
-        func ask(_ time: Double) { _ = stage.screen.runtime.answersWindow?(Self.question(size, time)) }
+        func ask(_ time: Double) { _ = stage.screen.runtime.answersWindow?(windowQuestion(size, time)) }
         ask(1)
         stage.stirIfMoved()
         XCTAssertEqual(stirs, 0)
-        for frame in 0 ..< 60 {
-            view.setNeedsDisplay(view.bounds)
-            ask(1 + Double(frame) / 60)
+        for index in 1 ... 60 {
+            film.contents = frame(index)
             stage.stirIfMoved()
         }
-        XCTAssertEqual(stirs, 0)
+        XCTAssertEqual(stirs, 0, "a film in a view of the host is drawn in place")
+        film.contentsTint = .white
+        stage.stirIfMoved()
+        ask(2)
+        stirs = 0
+        for index in 1 ... 3 {
+            film.contents = frame(index)
+            stage.stirIfMoved()
+            XCTAssertEqual(stirs, index, "a tinted picture can not change in place")
+            ask(2 + Double(index) / 60)
+        }
+        stirs = 0
         let added = LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
         let changes: [() -> Void] = [{ window.root.addSubview(added) }, { added.frame.origin.x = 5 }, { added.frame.size.width = 20 }, { added.isHidden = true }, { added.isHidden = false }, { added.removeFromSuperview() }]
         for (index, change) in changes.enumerated() {
@@ -75,7 +84,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         stage.stirs = { stirs += 1 }
         func tellsShield() -> Bool? {
             time += 1
-            return stage.screen.runtime.answersWindow?(Self.question(size, time))?.last.map { $0 & 2 == 2 }
+            return stage.screen.runtime.answersWindow?(windowQuestion(size, time))?.last.map { $0 & 2 == 2 }
         }
         XCTAssertEqual(tellsShield(), false)
         let sources: [(String, (Bool) -> Void)] = [
@@ -101,9 +110,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         var nested: [[UInt8]?] = []
         stage.screen.arranged = {
             arrange($0, $1, $2)
-            nested.append(stage.screen.runtime.answersWindow?(Self.question($0, $2)))
+            nested.append(stage.screen.runtime.answersWindow?(windowQuestion($0, $2)))
         }
-        let answer = try XCTUnwrap(stage.screen.runtime.answersWindow?(Self.question(size, 1)))
+        let answer = try XCTUnwrap(stage.screen.runtime.answersWindow?(windowQuestion(size, 1)))
         XCTAssertEqual(nested, [nil])
         XCTAssertEqual(answer.prefix(4), [1, 0, 0, 0])
         XCTAssertEqual(stage.screen.size, size)
@@ -3808,6 +3817,31 @@ final class DesktopStageTests: LayerWindowTestCase {
             XCTAssertFalse(stage.screen.showsGuarded)
             view.runtime.set("protects", .bool(false))
             settle()
+        }
+    }
+
+    func testALedStageIsShieldedByAProtectedPresentedElement() throws {
+        let (view, _, part) = try presented()
+        draw()
+        let stage = try XCTUnwrap(stage)
+        XCTAssertNotNil(stage.lead())
+        for order in [LoomHostView.Order.above, .below] {
+            let host = try present(part, in: view, order)
+            func isShielded() -> Bool? { windowAnswer(stage.screen, size, LoomHostMotion.now()).map { $0 & 2 == 2 } }
+            XCTAssertEqual(isShielded(), false)
+            for protects in [true, false, true] {
+                var stirs = 0
+                stage.stirs = { stirs += 1 }
+                view.runtime.set("protects", .bool(protects))
+                view.updateNow()
+                stage.stirIfMoved()
+                XCTAssertGreaterThan(stirs, 0, "\(order) \(protects)")
+                XCTAssertEqual(isShielded(), protects, "\(order) \(protects)")
+            }
+            host.isHidden = true
+            XCTAssertEqual(isShielded(), false)
+            view.runtime.set("protects", .bool(false))
+            view.updateNow()
         }
     }
 

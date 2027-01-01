@@ -506,6 +506,7 @@ pub fn loom_show_damage(on: bool) {
 mod tests {
     use super::{super::{pinch, text, touch}, *};
     use loom_bridge::{Input, Point};
+    use std::collections::HashSet;
     use gpui::{
         AppContext, Bounds, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseMoveEvent, PlatformInput, RequestFrameOptions, TestAppContext,
         VisualTestContext, point, px, size,
@@ -1368,6 +1369,30 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_of_a_window_holds_nothing_its_host_or_content_protects() {
+        const RED: &str = "Rect().fill(\"#ff0000\").fillWidth().fillHeight()";
+        let guarded = format!("{RED}.preventsCapture()");
+        let _guard = media::tests::exclusive();
+        for (source, own, inner, expected) in [
+            (RED, Some(0), None, true), (RED, Some(2), None, false), (RED, None, None, false), (RED, Some(4), None, false), (&guarded, Some(0), None, false),
+            (RED, Some(0), Some(Some(0)), true), (RED, Some(0), Some(Some(2)), false), (RED, Some(0), Some(None), false), (RED, Some(2), Some(Some(0)), false), (&guarded, Some(0), Some(Some(0)), false),
+        ] {
+            let shown = page_of(8, source);
+            let outer = if inner.is_some() { page_of(7, OUTER) } else { shown };
+            SHIELD.set(vec![(7, own), (8, inner.unwrap_or(own))]);
+            HELD.set(if inner.is_some() { vec![(7, "inner", shown)] } else { Vec::new() });
+            assert!(program::invite(0, outer, [200., 100.]));
+            program::enter(0);
+            let picture = window::capture([200., 100.], 1., program::hooks(), |index| index < 2).unwrap().unwrap();
+            program::leave();
+            assert_eq!(picture.pixels().any(|pixel| pixel.0[0] > 200 && pixel.0[1] < 60), expected, "{source} {own:?} {inner:?}");
+            assert!(HashSet::from([outer, shown]).into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        }
+        HELD.take();
+        SHIELD.take();
+    }
+
+    #[test]
     fn guarded_content_of_a_page_or_an_inner_page_shields_its_window() {
         const GUARDED: &str = "state isShown = 1\nif isShown != 0 { Rect().preventsCapture().frame(width: 20, height: 20) }\nMedia(\"inner\").frame(width: 20, height: 20)";
         for is_inner in [false, true] {
@@ -1389,7 +1414,7 @@ mod tests {
                 draw(cx, handle(7).unwrap());
                 assert!(!shielded(), "{is_inner}");
                 HELD.take();
-                assert!([outer, guarded].into_iter().all(|page| page == outer && is_inner || loom_bridge::loom_bridge_free(page)));
+                assert!(HashSet::from([outer, guarded]).into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
             });
         }
     }

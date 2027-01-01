@@ -540,7 +540,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var routesKeys = true, routesShortcutKeys = true
     var isAccessibilityHidden = false
     var viewSpeech: (() -> (role: LoomAccessibilityRole?, label: String?))?
-    var isSecret = false, isShielded = false, pageGuarded = false, mediaPlayed = false
+    var isShielded = false, pageGuarded = false, mediaPlayed = false
+    var isSecret = false { didSet { if isSecret != oldValue, isLed, stirHostedPage() { redraw(61) } } }
     public var dragThreshold = LoomPressTravel.dragThreshold
     var accessHost: () -> (isOutside: Bool, screen: Screen?) = { (false, nil) }
     var isWithheld: (_ readsSensitive: Bool) -> Bool = { _ in false }
@@ -837,7 +838,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if hasFireTimer || presentsMedia { supplyTimerWall(); presentsMedia = false }
         type.spoilers.time = time
         if rootScreen === self { flights?.step(at: time, in: self) }
-        painter.flights = rootScreen.flights.flatMap { $0.isIdle ? nil : $0 }
+        followFlights(of: rootScreen)
         if holdsOldSecrets || type.needsSweep { type.sweep() }
         if holdsSecretInput || !pendingFieldText.isEmpty || holdsOldSecrets {
             takeUpdates(in: size)
@@ -880,13 +881,18 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return opened
     }
 
+    private func followFlights(of root: Screen) { painter.flights = root.flights.flatMap { $0.isIdle ? nil : $0 } }
+
     public func take(_ flights: Flights) {
         self.flights = flights
     }
 
     var isHeldFromCapture: () -> Bool = { false }
     var showsGuarded: Bool {
-        !permitsCapture || pageGuarded || nested.values.contains(where: \.showsGuarded) || painter.flights?.airborne(in: self).contains(where: { protects(around: $0, subtree: true) }) == true
+        !permitsCapture || pageGuarded || nested.values.contains(where: \.showsGuarded) || movesGuarded
+    }
+    var movesGuarded: Bool {
+        painter.flights?.airborne(in: self).contains(where: { protects(around: $0, subtree: true) }) == true
             || raised.values.contains { layer in layer.presented.map { !$0.isForeground && layer.screen.protects(around: $0.element, subtree: true, upTo: self) } == true }
     }
 
@@ -2141,6 +2147,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         arranged?(room, numbers[2], time)
         (size, shown) = (room, true)
         follow(scale: numbers[2])
+        followFlights(of: top)
         takeUpdates(in: room)
     }
 
@@ -2155,6 +2162,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             let slot = Painter.source(item)
             guard !pages.contains(where: { $0.slot == slot }), let child = inLayers[slot] ?? embedded?(slot) else { continue }
             child.isLed = true
+            (child.parent, child.hostElement) = (self, item)
+            child.followFlights(of: top)
             if child.showsGuarded { isShielded = true }
             guard child.permitsRustDisplay else { isShielded = true; continue }
             _ = child.updateHostedPage(item.frame.size, scale: scale, time: clock.now)

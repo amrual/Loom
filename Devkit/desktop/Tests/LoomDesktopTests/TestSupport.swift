@@ -357,6 +357,12 @@ class TestRenderWindow: LoomRenderWindow {
     }
 }
 
+func windowQuestion(_ size: CGSize, _ time: Double) -> [UInt8] {
+    [4] + [Double(size.width), Double(size.height), 1, time].flatMap { number in (0 ..< 8).map { UInt8(truncatingIfNeeded: number.bitPattern >> ($0 * 8)) } }
+}
+
+func windowAnswer(_ screen: Screen, _ size: CGSize, _ time: Double) -> UInt8? { screen.runtime.answersWindow?(windowQuestion(size, time))?.last }
+
 func texts(_ element: Element) -> [String] {
     (element.kind == .text ? [element.style.text] : []) + element.children.flatMap(texts)
 }

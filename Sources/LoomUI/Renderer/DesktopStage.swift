@@ -751,7 +751,10 @@ public final class DesktopStage: LoomWindowSystem {
             let place = layer.frame
             var previous = rect.offsetBy(dx: place.minX, dy: place.minY)
             layer.updatePicture = { [weak self] layer in
-                guard let self, self.owner === layer, let painted = layer.paintedPicture, painted.tint == nil, layer.mask == nil else { return false }
+                guard let self, self.owner === layer, let painted = layer.paintedPicture, painted.tint == nil, layer.mask == nil else {
+                    layer.updatePicture = nil
+                    return false
+                }
                 let frame = painted.frame.offsetBy(dx: layer.frame.minX, dy: layer.frame.minY), by = CGRect(x: frame.minX - previous.minX, y: frame.minY - previous.minY, width: frame.width - previous.width, height: frame.height - previous.height)
                 guard by == .zero && layer.frame == place || moves && layer.affineTransform.isIdentity && !layer.masksToBounds && layer.sublayers?.isEmpty != false && layer.cornerRadius == 0 && layer.borderWidth == 0 && layer.backgroundColor == nil,
                       PicturePixels.show(painted.image, as: self.id, change: by) else {
@@ -1383,7 +1386,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     private func guards(_ view: LoomHostView) -> Bool {
-        isExcluded || view.preventsCapture || ((view as? LoomView)?.surface as? Screen)?.showsGuarded == true || view.subviews.contains(where: guards)
+        isExcluded || screen.movesGuarded || view.preventsCapture || ((view as? LoomView)?.surface as? Screen)?.showsGuarded == true || view.subviews.contains(where: guards)
     }
 
     public func arrange(in size: CGSize, scale: Double, time: Double) {

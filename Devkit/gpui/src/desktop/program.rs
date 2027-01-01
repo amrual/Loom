@@ -700,7 +700,7 @@ impl Page {
         };
         self.0.is_secret.set(is_secret(self) || inner.iter().any(|(_, page)| is_secret(page)));
         window::loom_host_shield(self.0.is_secret.get());
-        if view.is_capturing && self.0.is_secret.get() {
+        if (view.is_capturing || window::is_capturing()) && self.0.is_secret.get() {
             return;
         }
         let Some(background) = self.background() else { return };
@@ -762,7 +762,7 @@ fn show(page: &Page) {
     page.tell();
 }
 
-fn hooks() -> window::Hooks {
+pub(super) fn hooks() -> window::Hooks {
     window::Hooks { frame, input: Some(input::hooks()) }
 }
 

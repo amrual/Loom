@@ -23,4 +23,21 @@ final class ShieldTests: ScreenTestCase {
         screen.frame(size, scale: 1, time: 1)
         XCTAssertFalse(screen.showsGuarded)
     }
+
+    func testALedPageIsAskedAgainWhenItBecomesSecret() throws {
+        let screen = try open("Rect().fill(.red).frame(width: 40, height: 40)"), window = TestRenderWindow()
+        window.screen = screen
+        window.perform {
+            XCTAssertNotNil(screen.leadPage())
+            for isSecret in [true, false] {
+                XCTAssertEqual(windowAnswer(screen, size, 1).map { $0 & 2 }, isSecret ? 0 : 2)
+                window.redraws = 0
+                screen.isSecret = isSecret
+                XCTAssertEqual(window.redraws, 1)
+                screen.isSecret = isSecret
+                XCTAssertEqual(window.redraws, 1, "the same answer asks for nothing")
+            }
+            XCTAssertEqual(windowAnswer(screen, size, 2).map { $0 & 2 }, 0)
+        }
+    }
 }

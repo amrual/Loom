@@ -237,9 +237,14 @@ pub(super) fn wake_is_asked() -> bool {
 }
 
 fn protected_surface() -> bool {
+    !is_capturing() && shield::secured()
+}
+
+pub(super) fn is_capturing() -> bool {
     #[cfg(feature = "capture")]
-    if CAPTURING.get() { return false; }
-    shield::secured()
+    return CAPTURING.get();
+    #[cfg(not(feature = "capture"))]
+    false
 }
 
 fn private_scene() -> bool {
@@ -275,9 +280,7 @@ pub fn is_shield_asked() -> bool {
 }
 
 pub(super) fn needs_single_surface() -> bool {
-    #[cfg(feature = "capture")]
-    if CAPTURING.get() { return true; }
-    is_shield_asked() || shield::covers_frame()
+    is_capturing() || is_shield_asked() || shield::covers_frame()
 }
 
 pub fn asks() -> bool {
