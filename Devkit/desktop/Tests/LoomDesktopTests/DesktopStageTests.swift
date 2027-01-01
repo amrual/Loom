@@ -4821,6 +4821,55 @@ final class DesktopStageTests: LayerWindowTestCase {
         withExtendedLifetime(hold) { next.end(opened: false) }
     }
 
+    private func offer(_ body: [UInt8]) -> UInt8? { stage.screen.runtime.answersWindow?([5] + body)?.first }
+    private func whole(_ number: UInt32) -> [UInt8] { (0 ..< 4).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) } }
+
+    func testALedWindowGivesKeysAndTextsToTheEditorOfItsView() throws {
+        let editor = try typedEditor().editor
+        var heard: [String] = []
+        LoomView.windowBridge.setKeyHandler(window, self, 103, .low, nil) { event in heard.append("f11 \(event.isARepeat)"); return .invoked }
+        XCTAssertNotNil(Desktop.main.lead())
+        func key(_ turn: UInt8, _ name: String, _ modifiers: UInt32 = 0) -> UInt8? { offer([2, turn] + whole(modifiers) + Array(name.utf8)) }
+        func text(_ text: String, kind: UInt32 = 0) -> UInt8? { offer([4] + whole(kind) + whole(0) + Array(text.utf8)) }
+        XCTAssertEqual(text("ab c"), 5)
+        XCTAssertEqual(editor.string, "ab c")
+        XCTAssertEqual([key(0, "backspace"), key(1, "backspace")], [4, 5])
+        XCTAssertEqual(editor.string, "ab ")
+        XCTAssertEqual(text("one two", kind: 4), 5)
+        XCTAssertEqual(editor.string, "ab one two")
+        XCTAssertEqual(offer([5]), 5)
+        XCTAssertEqual(key(1, "f11", 32), 5)
+        XCTAssertEqual(heard, ["f11 true"])
+        for broken: [UInt8] in [[2], [2, 1, 0], [3, 0], [4] + whole(0) + whole(0), [4] + whole(0) + whole(0) + [255], [2, 1] + whole(0) + [255], [5, 0]] {
+            XCTAssertEqual(offer(broken), 4, "\(broken)")
+        }
+        XCTAssertEqual(editor.string, "ab one two")
+    }
+
+    func testALedWindowTellsItsPageThatTypingWaitsAndWhetherTheChatOpened() throws {
+        _ = try typedEditor()
+        LoomTypingHold().end(opened: false)
+        XCTAssertNotNil(Desktop.main.lead())
+        let tell = try XCTUnwrap(LoomTypingHold.changed)
+        var (told, time) = (0, 100.0)
+        LoomTypingHold.changed = { told += 1; tell() }
+        defer { LoomTypingHold.changed = tell }
+        func bits() -> UInt8? {
+            time += 0.1
+            return windowAnswer(stage.screen, size, time).map { $0 & 12 }
+        }
+        XCTAssertEqual(bits(), 0)
+        for opened in [true, false] {
+            told = 0
+            let hold = LoomTypingHold()
+            XCTAssertEqual(told, 1)
+            XCTAssertEqual(bits(), 4)
+            hold.end(opened: opened)
+            XCTAssertEqual(told, 2)
+            XCTAssertEqual(bits(), opened ? 8 : 0)
+        }
+    }
+
     func testACompositionThatTheProgramEndsStartsANewInputSession() throws {
         var (editor, session) = try typedEditor()
         for (kind, text) in [(UInt32(1), "ni"), (1, "nih"), (0, "one "), (1, "hao"), (1, ""), (1, "ma")] {
