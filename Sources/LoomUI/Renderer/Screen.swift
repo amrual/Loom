@@ -54,6 +54,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     var emojiItems: [InlineEmoji.Item] = []
+    var directPages: [String: UInt64] = [:]
 
     private func visitPages(_ visit: (Screen) -> Void) {
         visit(self)
@@ -182,6 +183,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             (nestedBefore, nested) = (nested, [:])
             for item in runtime.projectedMedia {
                 let name = Painter.source(item), layer = inLayers[name]
+                if let direct = directPages[name] { children.append(("\u{1f}\(handle):\(name)", direct, 0, false)); continue }
                 guard nested[name] == nil, layer != nil || embedded != nil,
                       layer != nil && document.hasScrollPaths || reach(item).isVisible,
                       let child = layer ?? embedded?(name), !child.isDrawn(with: frameRoot ?? self) else { continue }

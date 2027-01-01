@@ -1433,7 +1433,7 @@ public final class DesktopStage: LoomWindowSystem {
         place(all, scale: CGFloat(scale))
         let before = hosted
         (hosted, order) = ([:], [])
-        (screen.raised, screen.lifted, screen.wordLayers) = ([:], [:], [:])
+        (screen.raised, screen.lifted, screen.wordLayers, screen.directPages) = ([:], [:], [:], [:])
         var raising: [ObjectIdentifier: Set<RaisedPlane>] = [:]
         for item in all where item.presented == nil { if let plane = item.raises, let view = item.document { raising[ObjectIdentifier(view), default: []].insert(plane) } }
         let lifting = Set(all.compactMap { item in item.lifts ? item.document.map(ObjectIdentifier.init) : nil })
@@ -1505,6 +1505,9 @@ public final class DesktopStage: LoomWindowSystem {
                 }
             } else if let view = item.document {
                 hosts = show(view, as: id) != nil
+            } else if let page = item.host as? any LoomPageViewing {
+                screen.directPages[id] = page.session.handle?.id
+                hosts = true
             }
             let ink = blink == nil ? Ink(item.fill) ?? .clear : .clear
             let rounded = item.shape
