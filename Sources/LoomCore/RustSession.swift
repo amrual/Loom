@@ -1427,11 +1427,6 @@ public final class LoomRustSession {
             let message = String(decoding: bytes, as: UTF8.self)
             if let owner = session.owner { owner.reason = message } else { NSLog("Loom page session %@", message) }
         case 12: answer = environment.map { Array($0.localized(String(decoding: bytes, as: UTF8.self)).utf8) }
-        case 32:
-            session?.answering = wasAnswering
-            var link = ""
-            guard session?.deliver(&reader, nil, [.string("input"), .list([])], { link = $0.text() ?? "" }) != nil, !link.isEmpty else { return }
-            runtime?.handle("link", [.string(link)])
         case 29:
             guard let page = session?.handle?.id, let host = session?.text as? LoomHostLinkMeasurer, !host.secrets.isEmpty, let name = reader.text(), reader.isAtEnd else { return }
             let text = host.secrets[name]
