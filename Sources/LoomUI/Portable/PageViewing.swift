@@ -7,6 +7,7 @@ package final class LoomPageViewState {
     var base: LoomTheme, tokens: LoomDocumentTokenState
     var owesAppearance = false, shaderGeneration = 0
     let themeListeners = LoomThemeListeners()
+    var playing: Set<ObjectIdentifier> = []
     var awaited: (id: String, flash: Bool)?
     var scrollInsets: (top: CGFloat, bottom: CGFloat)?
     var onPageScroll: ((any LoomScrollMetrics) -> Void)?, shownScroll: CGPoint?
@@ -22,6 +23,7 @@ package protocol LoomPageViewing: LoomPageHolder, LoomRuntimeDelegate {
     func updateNow()
     func flashReveal(_ frame: CGRect)
     func themeChanged()
+    func undress(_ view: LoomPlatformView)
     var scrollElasticity: LoomScrollElasticity { get }
 }
 
@@ -145,4 +147,37 @@ package extension LoomPageViewing {
         state.landing = nil
         landing.reply(landing.goal.map { abs($0 - scroll.scrollOffset.y) < 0.5 } ?? true)
     }
+
+    func releaseReusableMedia() {
+        for control in reusableMedia.values.joined() {
+            (control as? LoomNativePlaybackControl)?.setPlayable(false)
+            undress(control.view)
+            control.mountHost.removeFromSuperview()
+        }
+        reusableMedia = [:]
+    }
+    func releaseSlot(_ element: Element) {
+        if let hosted = element.renderObject as? LoomHostedLayer {
+            element.renderObject = nil
+            hosted.setPlayable(false)
+            hosted.mount(in: nil)
+            hosted.layer.removeFromSuperlayer()
+            return
+        }
+        guard let control = element.renderObject as? LoomNativeControl else { return }
+        element.renderObject = nil
+        state.playing.remove(ObjectIdentifier(control))
+        (control as? LoomNativePlaybackControl)?.setPlayable(false)
+        undress(control.view)
+        control.mountHost.removeFromSuperview()
+    }
+    var mediaMeasure: LoomNativeControlMeasure? {
+        get { text.measureMedia }
+        set { text.measureMedia = newValue; resourcesChanged() }
+    }
+    func native(id: String) -> (element: Element, control: LoomNativeControl)? {
+        guard !id.isEmpty, let element = slots.mounts.values.first(where: { $0.element.style.id == id })?.element else { return nil }
+        return (element.renderObject as? LoomNativeControl).map { (element, $0) }
+    }
+    func nativeView(id: String) -> LoomPlatformView? { native(id: id)?.control.view }
 }

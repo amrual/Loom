@@ -57,7 +57,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
     package var trust: LoomTrust { session.trust }
     package var runtime: LoomRustSession { session }
     package var loomIsVisible: Bool { showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible) }
-    private var playing: Set<ObjectIdentifier> = []
     private var shaders: [UInt64: LoomLayer] = [:]
     private var finishShaders: () -> Void = {}
     package var sounds: LoomAudioAssetSource? {
@@ -371,15 +370,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         paintBackground()
         (state.owesAppearance, needsLayout) = (true, true)
         watchFocus()
-    }
-
-    func releaseReusableMedia() {
-        for control in reusableMedia.values.joined() {
-            (control as? LoomNativePlaybackControl)?.setPlayable(false)
-            undress(control.view)
-            control.mountHost.removeFromSuperview()
-        }
-        reusableMedia = [:]
     }
 
     package required init?(coder: NSCoder) { nil }
@@ -830,23 +820,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         (mount.element.renderObject as? LoomNativeControl).map { !$0.followsAncestorMotion && !$0.followsAncestorTransforms } == true
     }
 
-    private func releaseSlot(_ element: Element) {
-        if let hosted = element.renderObject as? LoomHostedLayer {
-            element.renderObject = nil
-            hosted.setPlayable(false)
-            hosted.mount(in: nil)
-            hosted.layer.removeFromSuperlayer()
-            return
-        }
-        guard let control = element.renderObject as? LoomNativeControl else { return }
-        element.renderObject = nil
-        playing.remove(ObjectIdentifier(control))
-        (control as? LoomNativePlaybackControl)?.setPlayable(false)
-        undress(control.view)
-        control.mountHost.removeFromSuperview()
-    }
-
-    private func undress(_ view: LoomPlatformView) {
+    package func undress(_ view: LoomPlatformView) {
         followedOpacity.reset(view)
         guard let layer = view.layer else { return }
         followedTargets.release(layer)
@@ -891,15 +865,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         get { layerFactory }
         set { layerFactory = newValue; renderer.hostedLayers = newValue; releaseSlots(); resourcesChanged() }
     }
-    package var mediaMeasure: LoomNativeControlMeasure? {
-        get { text.measureMedia }
-        set { text.measureMedia = newValue; resourcesChanged() }
-    }
-    private func native(id: String) -> (element: Element, control: LoomNativeControl)? {
-        guard !id.isEmpty, let element = slots.mounts.values.first(where: { $0.element.style.id == id })?.element else { return nil }
-        return (element.renderObject as? LoomNativeControl).map { (element, $0) }
-    }
-    package func nativeView(id: String) -> LoomPlatformView? { native(id: id)?.control.view }
     package func releaseNative(id: String) -> LoomPlatformView? {
         guard let (element, control) = native(id: id) else { return nil }
         element.renderObject = nil
@@ -926,12 +891,12 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         var shown: Set<ObjectIdentifier> = []
         for element in slots.mounts.values.map(\.element) {
             guard let control = element.renderObject as? LoomNativePlaybackControl else { continue }
-            let id = ObjectIdentifier(control), wasPlaying = playing.contains(id)
+            let id = ObjectIdentifier(control), wasPlaying = state.playing.contains(id)
             let plays = isShown && (isForeground || control.playsInBackgroundWindow) && LoomHostedPlayback.shows(element, in: bounds) { $0.frame }
             if plays { shown.insert(id) }
             if plays != wasPlaying { control.setPlayable(plays) }
         }
-        playing = shown
+        state.playing = shown
         playPictures()
     }
     private func playPictures() {
