@@ -2042,6 +2042,7 @@ impl Controls {
                         owner = target;
                     }
                     let implicit = self.host_wheel && precise && phase == Phase::None && momentum == Phase::None;
+                    let resolved = resolved && !(implicit && target.is_none() && self.host_rests && !self.wheel_router.locked(input.time));
                     if momentum == Phase::None && let Some(last) = self.handler_glide.take()
                         && let ScrollOutcome::Deliver { instance, phase, momentum } = route.route(Phase::None, Phase::Ended, || None)
                         && let Some(action) = scene.targets.get(instance as usize).and_then(|t| t.on_scroll)
