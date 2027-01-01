@@ -3,7 +3,7 @@ import CLoomBridge
 import LoomCore
 import LoomGeometry
 
-public final class LoomMenuPanel: LoomPresentationSlot {
+public final class LoomMenuPanel: LoomLayerSlot {
     public protocol Viewport { var menuVisibleFrame: CGRect { get } }
     public static let identifier = NSUserInterfaceItemIdentifier("loom.menu.panel")
 
@@ -54,6 +54,21 @@ public final class LoomMenuPanel: LoomPresentationSlot {
 
     public let backdrop: Backdrop
     public var materialView: NSView? { effect }
+    public var moved: ((NSEvent) -> Void)? {
+        get { slotView.pointerMoved }
+        set { slotView.pointerMoved = newValue }
+    }
+    public var exited: ((NSEvent) -> Void)? {
+        get { slotView.pointerExited }
+        set { slotView.pointerExited = newValue }
+    }
+    public var frame: CGRect {
+        get { view.frame }
+        set { view.frame = newValue }
+    }
+    public var bounds: CGRect { view.bounds }
+    public var layer: CALayer? { view.layer }
+    public var window: NSWindow? { view.window }
 
     public var clipsContentHitsToReveal = false
 
@@ -64,7 +79,13 @@ public final class LoomMenuPanel: LoomPresentationSlot {
         (self.content, self.radius, self.dark) = (content, cornerRadius, dark)
         edges = rim ? [CALayer(), CALayer()] : []
         self.shadowLayer = shadow.map { LoomMenuShadowLayer(radius: $0.radius, opacity: $0.opacity, drop: $0.drop) }
-        let glass = backdrop == .glass ? LoomMenuPanel.makeGlass(cornerRadius: cornerRadius) : nil
+        let glass: NSView? = backdrop == .glass ? LoomMenuPanel.glassClass.map { cls in
+            let view = cls.init(frame: .zero)
+            view.setValue(0, forKey: "style")
+            view.setValue(cornerRadius, forKey: "cornerRadius")
+            view.wantsLayer = true
+            return view
+        } : nil
         if let glassTint { glass?.setValue(glassTint.native, forKey: "tintColor") }
         self.backdrop = backdrop == .glass && glass == nil ? .blur : backdrop
         let appearance = NSAppearance.loom(dark: dark)
@@ -85,14 +106,15 @@ public final class LoomMenuPanel: LoomPresentationSlot {
         effect?.appearance = appearance
         glassClip = glass != nil ? LoomLayerSlot(interactive: true).view : nil
         contentHost = glass != nil && glassHostsContent ? LoomLayerSlot(interactive: true).view : nil
-        super.init(frame: .zero)
-        route = { [weak self] hit, point in
+        super.init(interactive: true)
+        view.setAccessibilityElement(false)
+        onResize = { [weak self] _ in self?.relayout() }
+        slotView.route = { [weak self] hit, point in
             guard let self, self.clipsContentHitsToReveal, hit === self.content || hit.isDescendant(of: self.content) else { return hit }
             let local = self.view.convert(point, from: self.view.superview)
+            if let limit = self.limit, !limit.contains(local) { return self.view }
             let mask = (self.content.layer?.mask).map { $0.presentation() ?? $0 }
-            let point = self.content.convert(local, from: self.view)
-            if self.limit?.contains(local) != false,
-               LoomHitClip.contains(point, in: mask?.frame ?? self.content.bounds, radius: mask?.cornerRadius ?? self.radius) { return hit }
+            if LoomHitClip.contains(self.content.convert(local, from: self.view), in: mask?.frame ?? self.content.bounds, radius: mask?.cornerRadius ?? self.radius) { return hit }
             guard self.limit == nil else { return self.view }
             for sibling in self.view.subviews.reversed() where sibling !== self.content && !self.content.isDescendant(of: sibling) {
                 if let fallback = sibling.hitTest(local) { return fallback }
@@ -145,8 +167,6 @@ public final class LoomMenuPanel: LoomPresentationSlot {
         layer.backgroundColor = CGColor(gray: 0, alpha: 0.001)
     }
 
-    public override func resize(from previous: CGSize) { relayout() }
-
     private func relayout() {
         let layout = LoomMenuPanelLayout(bounds: bounds, body: bodyRect, collapsed: backdropRect, radius: radius, glass: glassClip != nil, hosts: contentHost != nil, dark: dark)
         limit = layout.limit
@@ -162,15 +182,6 @@ public final class LoomMenuPanel: LoomPresentationSlot {
             (line.borderWidth, line.borderColor) = (edge.width, CGColor(gray: edge.gray, alpha: edge.alpha))
         }
         LoomLayerTransaction.commit()
-    }
-
-    package static func makeGlass(cornerRadius: CGFloat) -> NSView? {
-        guard let cls = glassClass else { return nil }
-        let glass = cls.init(frame: .zero)
-        glass.setValue(0, forKey: "style")
-        glass.setValue(cornerRadius, forKey: "cornerRadius")
-        glass.wantsLayer = true
-        return glass
     }
 
     public func animateReveal(_ track: LoomKeyframes, completion: (() -> Void)? = nil) {
@@ -451,10 +462,6 @@ extension LoomHost {
         guard let view = self as? NSView, let other = host as? NSView else { return false }
         return view.isDescendant(of: other)
     }
-
-    package func postLayoutChange() {
-        NSAccessibility.post(element: self, notification: .layoutChanged)
-    }
 }
 
 package final class LoomMenuMonitor: LoomEventMonitor {
@@ -512,5 +519,130 @@ package final class LoomMenuMonitor: LoomEventMonitor {
             }
             return decision.swallows ? nil : next
         }
+    }
+}
+
+public final class LoomMenuShadowLayer: CALayer {
+    public static let inset = LoomMenuPlacement.shadowInset
+
+    private let shadow = CALayer()
+    private let cutout = CAShapeLayer()
+
+    public init(radius: CGFloat, opacity: Float, drop: CGFloat = 0) {
+        super.init()
+        shadow.shadowColor = CGColor(gray: 0, alpha: 1)
+        shadow.shadowOpacity = opacity
+        shadow.shadowRadius = radius
+        shadow.shadowOffset = CGSize(width: 0, height: drop)
+        cutout.fillRule = .evenOdd
+        mask = cutout
+        addSublayer(shadow)
+    }
+
+    public override init(layer: Any) {
+        super.init(layer: layer)
+    }
+
+    public required init?(coder: NSCoder) { nil }
+
+    func unfold(in shape: CGRect, radius: CGFloat, play: (String, CALayer, (CGRect) -> Any) -> Void) {
+        let outline = { (frame: CGRect) in CGPath.rounded(frame.offsetBy(dx: -shape.minX, dy: -shape.minY), radius) }
+        let area = cutout.bounds, origin = shadow.frame.origin
+        play("shadowPath", shadow, outline)
+        play("path", cutout) { frame in
+            let path = CGMutablePath()
+            path.addRect(area)
+            path.addPath(outline(frame), transform: CGAffineTransform(translationX: origin.x, y: origin.y))
+            return path
+        }
+    }
+
+    public func update(roundedRect shape: CGRect, cornerRadius: CGFloat) {
+        update(shape: .rounded(shape, cornerRadius), in: shape)
+    }
+
+    public func update(shape: CGPath, in bounds: CGRect) {
+        let inset = LoomMenuShadowLayer.inset
+        LoomLayerTransaction.begin(animated: false)
+        frame = bounds.insetBy(dx: -inset, dy: -inset)
+        cutout.frame = self.bounds
+        let path = CGMutablePath()
+        path.addRect(self.bounds)
+        path.addPath(shape, transform: CGAffineTransform(translationX: inset - bounds.minX, y: inset - bounds.minY))
+        cutout.path = path
+        shadow.frame = CGRect(x: inset, y: inset, width: bounds.width, height: bounds.height)
+        shadow.shadowPath = shape.copy(using: [CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)])
+        LoomLayerTransaction.commit()
+    }
+}
+
+private extension CGPath {
+    static func rounded(_ rect: CGRect, _ radius: CGFloat) -> CGPath {
+        let corner = min(radius, rect.width / 2, rect.height / 2)
+        return CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+    }
+}
+
+private struct LoomMenuPlayer {
+    let grown: LoomMenuGrown
+    private let frames: [LoomMenuFrame], times: [NSNumber]
+
+    init(_ growth: LoomMenuGrowth, _ reveal: [UInt8] = []) {
+        let (grown, frames) = growth.frames(reveal)
+        (self.grown, self.frames, times) = (grown, frames, frames.map { NSNumber(value: $0.fraction) })
+    }
+
+    private func play(_ path: String, on layer: CALayer, as key: String, _ value: (LoomMenuFrame) -> Any) {
+        let animation = CAKeyframeAnimation(path, values: frames.map(value), times: times, seconds: grown.seconds)
+        animation.fillMode = .forwards
+        layer.add(animation, forKey: key)
+    }
+
+    func grow(_ layer: CALayer, scale: String = "bubbleScale", opacity: String = "bubbleAlpha", parts: [CALayer] = [], hairline: CALayer? = nil) {
+        LoomLayerTransaction.begin(animated: false)
+        defer { LoomLayerTransaction.commit() }
+        play("transform", on: layer, as: scale) { NSValue(caTransform3D: LoomPluginLayerPose.scale(x: $0.scale, y: $0.scale, movedBy: CGPoint(x: $0.x, y: $0.y))) }
+        play("opacity", on: layer, as: opacity) { NSNumber(value: $0.opacity) }
+        guard grown.morphs else { return }
+        for part in parts + [layer] {
+            part.cornerRadius = layer.cornerRadius
+            play("cornerRadius", on: part, as: "bubbleCorner") { NSNumber(value: $0.radius) }
+        }
+        if let hairline { play("cornerRadius", on: hairline, as: "bubbleCorner") { NSNumber(value: $0.outer) } }
+    }
+
+    func unfold(_ layer: CALayer, shadow: LoomMenuShadowLayer?, shape: CGRect, radius: CGFloat, fill: CGColor?, targets: [(layer: CALayer, size: CGSize, local: (CGRect) -> CGRect)]) {
+        guard let last = frames.last else { return }
+        var targets = targets, masks: [(CALayer, CAShapeLayer)] = [], veil: CAGradientLayer?
+        LoomLayerTransaction.begin(animated: false)
+        if grown.band > 0, let fill {
+            let gradient = CAGradientLayer()
+            gradient.frame = shape
+            gradient.colors = [fill.copy(alpha: 0) ?? fill, fill]
+            (gradient.startPoint, gradient.endPoint) = (CGPoint(x: 0.5, y: last.fadeStart), CGPoint(x: 0.5, y: last.fadeEnd))
+            play("startPoint", on: gradient, as: "unfoldFade") { NSValue(point: CGPoint(x: 0.5, y: $0.fadeStart)) }
+            play("endPoint", on: gradient, as: "unfoldFadeEnd") { NSValue(point: CGPoint(x: 0.5, y: $0.fadeEnd)) }
+            layer.addSublayer(gradient)
+            targets.append((gradient, shape.size, { $0.offsetBy(dx: -shape.minX, dy: -shape.minY) }))
+            veil = gradient
+        }
+        CATransaction.setCompletionBlock {
+            veil?.removeFromSuperlayer()
+            for (target, mask) in masks where target.mask === mask { target.mask = nil }
+        }
+        for (target, size, local) in targets where target.mask == nil {
+            let mask = CAShapeLayer()
+            mask.frame = CGRect(origin: .zero, size: size)
+            mask.fillColor = CGColor(gray: 0, alpha: 1)
+            mask.path = .rounded(local(last.rect.tokenRect), radius)
+            play("path", on: mask, as: "unfold") { CGPath.rounded(local($0.rect.tokenRect), radius) }
+            target.mask = mask
+            masks.append((target, mask))
+        }
+        play("opacity", on: layer, as: "bubbleAlpha") { NSNumber(value: $0.opacity) }
+        shadow?.unfold(in: shape, radius: radius) { path, target, outline in
+            self.play(path, on: target, as: "unfold") { outline($0.rect.tokenRect) }
+        }
+        LoomLayerTransaction.commit()
     }
 }

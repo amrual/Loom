@@ -1,6 +1,5 @@
 import CLoomHost
 import Foundation
-import LoomCore
 
 public struct Radii: Equatable {
     var tl = 0.0, tr = 0.0, br = 0.0, bl = 0.0
@@ -12,17 +11,6 @@ public struct Radii: Equatable {
         (tl, tr, br, bl) = (all, all, all, all)
         self.isSmooth = isSmooth
     }
-
-    func map(_ f: (Double) -> Double) -> Radii {
-        var r = self
-        r.tl = f(tl)
-        r.tr = f(tr)
-        r.br = f(br)
-        r.bl = f(bl)
-        return r
-    }
-
-    var isZero: Bool { tl == 0 && tr == 0 && br == 0 && bl == 0 }
 }
 
 public struct Canvas {
@@ -31,19 +19,10 @@ public struct Canvas {
     var t = Affine()
     var alpha = 1.0
 
-    func moved(_ place: Affine) -> Canvas {
-        var canvas = self
-        canvas.t = place.then(t)
-        return canvas
-    }
-
-    func fill(_ rect: CGRect, _ ink: Ink?) { fill(rect, Radii(), ink) }
-
-    func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?) {
+    func fill(_ rect: CGRect, _ ink: Ink?) {
         guard rect.width > 0, rect.height > 0, alpha > 0, let ink else { return }
-        let area = t.area(rect), c = radii.isZero ? radii : radii.map { $0 * t.magnitude }
+        let area = t.bounds(rect)
         guard area.width > 0, area.height > 0 else { return }
-        if c.isSmooth { loom_smooth_corners(true) }
-        loom_quad(Float(area.left), Float(area.top), Float(area.width), Float(area.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink.faded(alpha).packed, 0, 0)
+        loom_quad(Float(area.minX), Float(area.minY), Float(area.width), Float(area.height), 0, 0, 0, 0, ink.faded(alpha).packed, 0, 0)
     }
 }

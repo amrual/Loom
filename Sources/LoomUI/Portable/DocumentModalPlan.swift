@@ -66,8 +66,8 @@ public enum LoomDocumentModal {
     }
 
     public struct Host {
-        public var bind: ((LoomPlatformWindow, LoomView, Bindings, PageEvents) -> Void)?
-        public var unbind: ((LoomPlatformWindow, LoomView) -> Void)?
+        public var bind: ((LoomPlatformWindow, any LoomPageView, Bindings, PageEvents) -> Void)?
+        public var unbind: ((LoomPlatformWindow, any LoomPageView) -> Void)?
         public var inset: (LoomPlatformWindow) -> CGFloat = { _ in 0 }
         public var presents: (PageEvents, LoomPlatformWindow) -> Bool = { _, _ in false }
         public var morph = LoomDocumentModal.engineMorph

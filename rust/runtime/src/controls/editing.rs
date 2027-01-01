@@ -149,7 +149,7 @@ impl Motion {
         if let Some((Unit::Line, backward)) = Unit::erased_by(selector) {
             return (!marked || !backward).then_some(Self { kind: MotionKind::Line, forward: !backward, ..Self::default() });
         }
-        Self::command(selector).filter(|m| !m.visual && matches!(m.kind, MotionKind::Line | MotionKind::Vertical))
+        Self::command(selector).filter(|m| matches!(m.kind, MotionKind::Line | MotionKind::Vertical))
     }
 
     fn new(unit: &str, extending: bool) -> Option<Self> {
@@ -243,7 +243,7 @@ fn capitalized(text: &str) -> String {
     let mut starts = true;
     text.chars().fold(String::new(), |mut out, c| {
         if starts { out.extend(c.to_uppercase()) } else { out.extend(c.to_lowercase()) }
-        starts = !c.is_alphanumeric() && !matches!(c, '\'' | '\u{2019}');
+        starts = if c.is_numeric() { starts } else { !c.is_alphabetic() && !matches!(c, '\'' | '\u{2019}') };
         out
     })
 }
@@ -384,6 +384,7 @@ impl Editing {
                     && let Some(step) = geometry
                         .visual_step(caret, motion.forward)
                         .or_else(|| geometry.across_lines(caret, motion.forward, edit.text()))
+                    && edit.grapheme_boundary(rules, step.index, false)? == step.index
                 {
                     return Ok(step);
                 } else if forward {
@@ -549,10 +550,16 @@ impl Editing {
                     "lowercaseWord:" => old.to_lowercase(),
                     _ => capitalized(old),
                 };
+                if new == old {
+                    return Ok(Answer::Handled);
+                }
                 let end = range.start + new.encode_utf16().count();
                 edit.end_group();
-                edit.replace_range(rules, Some(range.clone()), &new, EditKind::Other)?;
+                let changed = edit.replace_range(rules, Some(range.clone()), &new, EditKind::Other)?;
                 edit.select(range.start, end);
+                if changed {
+                    edit.redo_this_selection();
+                }
             }
             "undo:" | "redo:" => {
                 if !permissions.editable {

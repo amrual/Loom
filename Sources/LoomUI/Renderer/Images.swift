@@ -134,8 +134,7 @@ public final class Images {
             guard let text = Images.pageOwner?.rustHostText(String(cString: host)), text.generation == generation else { return }
             let items = text.emoji.filter { !$0.id.isEmpty && !$0.id.contains("\n") }
             let visible = CGRect(x: request.x, y: request.y, width: request.width, height: request.height)
-            let draw = Images.pageOwner?.hostedPage == nil ? text.pictureTiles : text.tiles
-            let tiles = draw?(visible, request.scale, Ink(request.r, request.g, request.b, request.a)) ?? []
+            let tiles = text.tiles?(visible, request.scale, Ink(request.r, request.g, request.b, request.a)) ?? []
             var places = tiles.map { LoomPageTextImage(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: $0.frame.height, handle: $0.picture.id, in_line: false, covered: false) }
             places += items.map { LoomPageTextImage(x: $0.rect.minX, y: $0.rect.minY, width: $0.rect.width, height: $0.rect.height, handle: 0, in_line: true, covered: $0.spoiler) }
             withExtendedLifetime(tiles) {

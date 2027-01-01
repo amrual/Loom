@@ -72,8 +72,9 @@ extension LoomMacPageView {
         return true
     }
 
-    private var hostedList: LoomHostedAccessibilityList? { documentTextInput == nil ? hostedAccessibilityList.flatMap { $0.isEnabled() ? $0 : nil } : nil }
-    package override func accessibilityChildren() -> [Any]? { hostedList?.children ?? (documentTextInput == nil ? spoken(at: nil) : super.accessibilityChildren()) }
+    private var hostedList: LoomHostedAccessibilityList? { !usesAppKitAccessibility && documentTextInput == nil ? hostedAccessibilityList.flatMap { $0.isEnabled() ? $0 : nil } : nil }
+    private var defaultAccessibilityChildren: [Any]? { hostedList?.children ?? (usesAppKitAccessibility || documentTextInput != nil ? super.accessibilityChildren() : spoken(at: nil)) }
+    package override func accessibilityChildren() -> [Any]? { if let hostAccessibilityChildren { return hostAccessibilityChildren({ self.defaultAccessibilityChildren }) }; return defaultAccessibilityChildren }
     package override func isAccessibilityElement() -> Bool { hostedList != nil || super.isAccessibilityElement() }
     package override func accessibilityRole() -> NSAccessibility.Role? { hostedList == nil ? super.accessibilityRole() : .list }
     package override func accessibilityRows() -> [Any]? { hostedList?.spokenRows ?? super.accessibilityRows() }
@@ -81,14 +82,14 @@ extension LoomMacPageView {
     package override func accessibilitySelectedRows() -> [Any]? { hostedList == nil ? super.accessibilitySelectedRows() : [] }
     package override func accessibilityParent() -> Any? { documentTextInput == nil && hostedAccessibilityList?.isEnabled() == false ? nil : super.accessibilityParent() }
     package override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        guard documentTextInput == nil else { return super.accessibilityHitTest(point) }
+        guard !usesAppKitAccessibility, documentTextInput == nil else { return super.accessibilityHitTest(point) }
         if let target = hostedList?.supplementary(at: point) { return target }
         guard let window, let node = spoken(at: convert(window.convertPoint(fromScreen: point), from: nil)).first as? LoomAccessibilityElement else { return hostedList == nil ? nil : self }
         if let item = node.rustItem, let view = hostedView(item) { return view.accessibilityHitTest(point) }
         return (node.groupChildren as? [LoomAccessibilityElement])?.first { $0.link != nil && $0.hitTestFrame().contains(point) } ?? node
     }
     package override var accessibilityFocusedUIElement: Any? {
-        guard documentTextInput == nil, window?.firstResponder === self else { return super.accessibilityFocusedUIElement }
+        guard !usesAppKitAccessibility, documentTextInput == nil, window?.firstResponder === self else { return super.accessibilityFocusedUIElement }
         refreshSpoken()
         return spokenParts.values.first { $0.spokenLink == nil && $0.rustItem?.focused == true } ?? super.accessibilityFocusedUIElement
     }
@@ -205,7 +206,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         return label
     }
     override func accessibilityValue() -> Any? {
-        if scrollArea, let element { return NSNumber(value: element.scrolledFraction) }
+        if scrollArea, let element { return NSNumber(value: element.furthestScrollOffset > 0 ? Double(element.scrollPosition) / Double(element.furthestScrollOffset) : 0) }
         let value = info?.value
         guard let view, let element else { return value?.native }
         return view.valueWhileBusy(value, of: element, loading: LoomPlatformView.busyLoadingText)?.native
@@ -425,9 +426,17 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     }
 
     override func accessibilityPerformAction(_ action: NSAccessibility.Action) {
-        if scrollArea, let view, let element {
-            let pages: [NSAccessibility.Action: LoomScrollPage] = [Self.pageLeftAction: .left, Self.pageRightAction: .right, Self.pageUpAction: .up, Self.pageDownAction: .down]
-            if let offset = pages[action].flatMap({ element.scrollOffset(turning: $0) }) { view.scrollAxis(element, to: offset, animated: true) }
+        if scrollArea, let view, let element, let item = rustItem {
+            let horizontal = element.kind == .hscroll
+            let step: String? = switch action {
+            case Self.pageLeftAction where horizontal, Self.pageUpAction where !horizontal: "decrement"
+            case Self.pageRightAction where horizontal, Self.pageDownAction where !horizontal: "increment"
+            default: nil
+            }
+            if let step, view.runtime.pageSession?.handle?.observe([.string("turnScrollBar"), .int(Int(truncatingIfNeeded: item.identity)), .string(step), .double(view.runtime.pageTime), .bool(!LoomView.input.reducesMotion && view.window?.isVisible == true)]) != nil {
+                view.runtime.pageSession?.pendingScroll = true
+                view.updateNow()
+            }
             return
         }
         guard exposesRowProxyActions, let view = view, let element = element else { return }
@@ -443,9 +452,9 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         if let direct {
             guard spokenLink == nil, let item = spokenItem, !item.commands.isEmpty else { return nil }
             return item.commands.enumerated().map { index, command in
-                LoomAccessibilityAction(name: direct.session.commandTitle(command)) { [weak direct] in
+                NSAccessibilityCustomAction(name: direct.session.commandTitle(command)) { [weak direct] in
                     direct.map { item.perform(in: $0.session, index, named: true) } == true
-                }.appKitAction
+                }
             }
         }
         guard mountedRowProxy != false, link == nil, let view, let element else { return nil }
@@ -453,12 +462,12 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         guard self.view != nil else { return nil }
         guard let item = rustItem, view.ownsSpoken(item), view.isCurrent(item), !item.commands.isEmpty else { return nil }
         return item.commands.enumerated().map { index, command in
-            LoomAccessibilityAction(name: view.runtime.commandTitle(command)) { [weak self, weak view, weak element] in
+            NSAccessibilityCustomAction(name: view.runtime.commandTitle(command)) { [weak self, weak view, weak element] in
                 guard let view, let element, self?.element === element, self?.mountedRowProxy != false, !view.isBusy(element),
                       self?.rustItem?.identity == item.identity, item.perform(in: view, index, named: true) else { return false }
                 if command.kind == 1 || command.kind == 2 { view.postLayoutChange() }
                 return true
-            }.appKitAction
+            }
         }
     }
 

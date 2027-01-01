@@ -152,7 +152,7 @@ pub enum Surface {
 }
 
 impl HitNode {
-    fn paints_at(&self, p: Point) -> bool {
+    pub(crate) fn paints_at(&self, p: Point) -> bool {
         match self.surface {
             Surface::Content => self.paints_itself,
             Surface::Filled => true,

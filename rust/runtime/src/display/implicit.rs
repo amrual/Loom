@@ -74,7 +74,7 @@ impl Motion {
     pub(in crate::display) fn hand_over(&mut self, kind: Kind, bare: bool, container: bool, framed: bool, stroked: bool, model: &Shown, shadow_alpha: f64, plain_border: bool) -> bool {
         let shadow_runs = self.shadow.as_deref().is_some_and(|s| s.runs());
         let dress_blocks = self.dress.as_deref().is_some_and(|d| d.blur.runs() || d.trim.runs() && !stroked);
-        if !self.runs() || self.playing().is_some() || self.settling().is_some() || self.depth.is_some()
+        if !self.runs() || self.follows_width() || self.playing().is_some() || self.settling().is_some() || self.depth.is_some()
             || dress_blocks || shadow_runs && (model.shadow.is_none() || kind == Kind::Slider)
             || self.path.as_ref().is_some_and(|path| path.running()) || self.sides.as_ref().is_some_and(|s| s.runs())
             || self.shader.as_ref().is_some_and(|shader| shader.runs())

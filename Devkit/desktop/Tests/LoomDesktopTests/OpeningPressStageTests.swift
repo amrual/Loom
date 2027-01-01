@@ -72,7 +72,7 @@ final class OpeningPressStageTests: LayerWindowTestCase {
         return view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
     }
 
-    private func row(_ index: Int) throws -> CGPoint { try center("menu.\(index)", of: try XCTUnwrap(menu?.levels.first).content) }
+    private func row(_ index: Int) throws -> CGPoint { try center("menu.\(index)", of: try XCTUnwrap(menu?.levels.first?.content as? LoomView)) }
     private func down(_ p: CGPoint, button: UInt32 = 0) { mouse(1, Float(p.x), Float(p.y), button, 1, 0) }
     private func hold(_ p: CGPoint) { mouse(0, Float(p.x), Float(p.y), 1, 0, 0) }
     private func up(_ p: CGPoint, button: UInt32 = 0) { mouse(2, Float(p.x), Float(p.y), button, 1, 0) }

@@ -3,41 +3,24 @@ import LoomBridge
 import Foundation
 import LoomCompiler
 @_spi(LoomTools) import LoomCore
+@_spi(LoomTools) import LoomUI
 
-@_spi(LoomDesktop) public protocol LoomTestScreen: AnyObject {
-    var test: LoomTestState { get }
-    var runtime: LoomRustSession { get }
-    func update()
-    func settle()
-    func element(_ id: String) -> Element?
-    func isVisible(_ element: Element) -> Bool
-    func hiddenReason(_ element: Element) -> String?
-    func tapProblem(_ element: Element) -> String?
-    func tap(_ element: Element, at local: CGPoint?) -> Bool
-    func enter(_ text: String, into element: Element) -> Bool
-    func openMenu(of element: Element, at local: CGPoint?) throws -> Bool
-    func focus(on element: Element) throws
-    func press(_ key: String) throws -> Bool
-    func scroll(_ element: Element, by distance: Double)
-    func select(_ index: Int, in element: Element) throws -> Bool
-}
-
-@_spi(LoomDesktop) public final class LoomTestState {
+final class LoomTestState {
     let scenario: LoomScenario
     let mocks: LoomMockSession
     private(set) var events: [LoomMockSession.Call] = []
 
-    public init(_ scenario: LoomScenario, for document: Document, registry: LoomLibraries, recordCalls: Bool = true) throws {
+    init(_ scenario: LoomScenario, for document: Document, registry: LoomLibraries, recordCalls: Bool = true) throws {
         self.scenario = scenario
         mocks = LoomMockSession(recordCalls: recordCalls)
         try scenario.validate(document: document, registry: registry)
     }
 
-    public func libraries(_ registry: LoomLibraries, for document: Document) -> LoomLibraries {
+    func libraries(_ registry: LoomLibraries, for document: Document) -> LoomLibraries {
         mocks.libraries(registry, document: document, responses: scenario.libraries)
     }
 
-    public func size(for document: Document) -> CGSize {
+    func size(for document: Document) -> CGSize {
         func dimension(_ name: String, _ override: Double?, fallback: Double) -> Double {
             if let override { return override }
             if let value = document.meta[name]?.asDouble, (1...2048).contains(value) { return value }
@@ -46,7 +29,7 @@ import LoomCompiler
         return CGSize(width: dimension("width", scenario.width, fallback: 400), height: dimension("height", scenario.height, fallback: 700))
     }
 
-    public func installClocks(on runtime: LoomRustSession) {
+    func installClocks(on runtime: LoomRustSession) {
         runtime.developerTimerClock = { [weak self] kind, seconds, fire in
             self?.mocks.scheduleTimer(kind, seconds: seconds, fire: fire)
         }
@@ -55,18 +38,18 @@ import LoomCompiler
         }
     }
 
-    public static func disableTimers(on runtime: LoomRustSession) {
+    static func disableTimers(on runtime: LoomRustSession) {
         runtime.developerTimerClock = { _, _, _ in nil }
         runtime.developerAwaitClock = { _, _ in nil }
     }
 
-    public static func stubActions(in libraries: LoomLibraries, for document: Document, registry: LoomLibraries) {
+    static func stubActions(in libraries: LoomLibraries, for document: Document, registry: LoomLibraries) {
         for name in document.functions where registry.functions(named: name).contains(where: { $0.kind == .action }) {
             libraries.implementAction(name) { _, _ in }
         }
     }
 
-    public func record(_ event: String, _ arguments: [Value]) {
+    func record(_ event: String, _ arguments: [Value]) {
         events.append((event, arguments, .int(mocks.calls.filter { $0.kind == "action" || $0.kind == "async" }.count), "event"))
     }
 }
@@ -105,14 +88,14 @@ struct FixtureArgs {
     }
 }
 
-extension LoomTestScreen {
-    @_spi(LoomDesktop) public func playScenario() throws {
+extension LoomDeveloperSession {
+    func playScenario() throws {
         try test.mocks.advance(0, settle: settle)
         for action in test.scenario.actions { try execute(action) }
         try checkRuntime()
     }
 
-    @_spi(LoomDesktop) public func execute(_ action: Value) throws {
+    func execute(_ action: Value) throws {
         guard let fields = action.fixtureFields, fields.count == 1, let (name, value) = fields.first else {
             throw LoomToolError("each scenario action must contain one command")
         }
@@ -150,34 +133,34 @@ extension LoomTestScreen {
         let plan = try args.plan()
         let id = plan.id
         func existing() throws -> Element {
-            let view = element(id)
+            let target = element(id)
             let reason: String?
             switch args.name {
-            case "tap": reason = view.flatMap(tapProblem)
-            case "type", "menu", "focus", "select": reason = view.flatMap(hiddenReason)
+            case "tap": reason = target.flatMap(view.automationTapProblem)
+            case "type", "menu", "focus", "select": reason = target.flatMap(view.automationHiddenReason)
             default: reason = nil
             }
             let repeats = reason != nil && (args.name == "tap" || args.name == "type") ? try listed(id).count : 0
             let packet = LoomRustPacket(.list([
-                .string(args.name), .string(id), .int(view.map { Int($0.kind.rawValue) } ?? -1),
-                .bool(view?.style.secretField.isEmpty == false), .bool(view?.style.disabled == true),
+                .string(args.name), .string(id), .int(target.map { Int($0.kind.rawValue) } ?? -1),
+                .bool(target?.style.secretField.isEmpty == false), .bool(target?.style.disabled == true),
                 reason.map(Value.string) ?? .null, .int(repeats), plan.issue.map(Value.string) ?? .null,
-                .double(plan.number), .int(view?.style.steps.asList?.count ?? 0),
+                .double(plan.number), .int(target?.style.steps.asList?.count ?? 0),
                 .string(args.name == "select" ? args.positional[1].text : "")
             ]))
             _ = try LoomToolRequest.send(3, packet.bytes)
-            guard let view else { throw LoomBridgeError.failed }
-            return view
+            guard let target else { throw LoomBridgeError.failed }
+            return target
         }
         switch args.name {
         case "set":
             try set(args.named)
         case "tap":
             let element = try existing()
-            guard tap(element, at: plan.point) else { throw LoomToolError("cannot tap #\(id)") }
+            guard view.automationTap(element, at: plan.point) else { throw LoomToolError("cannot tap #\(id)") }
         case "type":
             let element = try existing()
-            guard enter(plan.text, into: element) else {
+            guard view.automationType(plan.text, into: element) else {
                 throw LoomToolError("cannot type into #\(id): it has no text: $binding or onChange, or its secret field is not on screen")
             }
         case "menu":
@@ -234,7 +217,7 @@ extension LoomTestScreen {
         return try JSONDecoder().decode([Reply].self, from: reply)
     }
 
-    public func set(_ values: [String: Value]) throws {
+    func set(_ values: [String: Value]) throws {
         for (name, value) in values.sorted(by: { $0.key < $1.key }) {
             guard let slot = runtime.document.slot(named: name) else { throw LoomToolError("unknown state slot \(name)") }
             runtime.set(slot: slot, value)
@@ -252,8 +235,8 @@ extension LoomTestScreen {
         return instances.compactMap { runtime.projectedElement(instance: $0) }
     }
 
-    @_spi(LoomDesktop) public func firstScrollable(includeHorizontal: Bool) -> Element? {
-        (try? listed())?.first { (includeHorizontal || $0.kind == .scroll) && $0.furthestScrollOffset > 0 && isVisible($0) }
+    func firstScrollable() -> Element? {
+        (try? listed())?.first { $0.kind == .scroll && $0.furthestScrollOffset > 0 && view.automationVisible($0) }
     }
 
     private func frame(of element: Element) -> CGRect {
@@ -301,7 +284,7 @@ extension LoomTestScreen {
             }
             text(element)
             if texts.isEmpty { element.forEachDescendant(text) }
-            return .record(["exists": .bool(true), "visible": .bool(isVisible(element)),
+            return .record(["exists": .bool(true), "visible": .bool(view.automationVisible(element)),
                             "disabled": .bool(element.style.disabled), "text": .string(texts.joined(separator: " ")),
                             "frame": .record(["x": .double(frame.minX), "y": .double(frame.minY),
                                               "width": .double(frame.width), "height": .double(frame.height)]),

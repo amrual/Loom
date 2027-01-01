@@ -182,9 +182,12 @@ fn a_change_follows_an_update_in_two_requests() {
     let finish = [("checked", first.get("checked").unwrap().clone()), ("from", first.get("from").unwrap().clone())];
     let failed = [&update[..], &finish, &[("problem", text("no state"))]].concat();
     assert_eq!(folder.run("follow", &failed).unwrap().get("outcome"), Some(&text("pending")));
-    for op in ["requested", "failed", "waiting"] {
+    for op in ["requested", "failed"] {
         folder.run(op, &[("reason", text("r")), ("base", base("101"))]).unwrap();
     }
+    let kept = folder.run("follow", &update).unwrap();
+    assert_eq!([kept.get("outcome"), kept.get("reason")], [Some(&text("failed")), Some(&text("r"))]);
+    folder.run("waiting", &[("base", base("101"))]).unwrap();
     let done = [&update[..], &finish].concat();
     assert_eq!(folder.run("follow", &done).unwrap().get("outcome"), Some(&text("reapplied")));
     assert_eq!(folder.run("follow", &update).unwrap().get("outcome"), Some(&text("current")));

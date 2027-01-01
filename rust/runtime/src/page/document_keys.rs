@@ -1,5 +1,7 @@
 use super::{Page, Surface};
 use crate::{
+    host::Effect,
+    model::Value,
     access::AccessHost,
     controls::{
         actions::Tap,
@@ -45,6 +47,33 @@ impl Page<'_> {
 
     pub fn set_routes_shortcut_keys(&mut self, enabled: bool) {
         self.routes_shortcut_keys = enabled;
+    }
+
+    pub fn set_heeds_focus_calls(&mut self, heeds: bool) {
+        self.heeds_focus_calls = heeds;
+    }
+
+    pub fn field_key_target(&self) -> Option<&str> {
+        if !self.session.has_handler("fieldKey") {
+            return None;
+        }
+        field_id(&self.session, self.focused_document_field()?).ok()?
+    }
+
+    fn asks_for_focus(&self, field: u32) -> bool {
+        let current = field_id(&self.session, field).ok().flatten();
+        self.session.effects().iter().any(|effect| match (self.session.effect_function_name(effect), effect) {
+            (Some("ui.unfocus"), _) => true,
+            (Some("ui.focus"), Effect::Action { args, .. }) => {
+                let values = self.session.values();
+                let wanted = args.first().and_then(|&value| match value {
+                    Value::String(id) => values.string(id).ok(),
+                    _ => None,
+                });
+                wanted != current
+            }
+            _ => false,
+        })
     }
 
     pub fn is_editing(&self) -> bool {
@@ -417,7 +446,7 @@ impl Page<'_> {
             self.dismiss_tooltips();
             return Ok(true);
         }
-        Ok(!self.settle_field(original)?)
+        Ok(!self.settle_field(original)? || self.heeds_focus_calls && self.asks_for_focus(instance))
     }
 
     pub(super) fn document_takes_paste(
@@ -440,7 +469,7 @@ impl Page<'_> {
             self.dismiss_tooltips();
             return Ok(true);
         }
-        Ok(!self.settle_field(original)?)
+        Ok(!self.settle_field(original)? || self.heeds_focus_calls && self.asks_for_focus(instance))
     }
 
     pub(super) fn take_traverse_key(

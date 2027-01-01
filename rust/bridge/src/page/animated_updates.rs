@@ -899,6 +899,129 @@ fn what_a_resized_view_holds_moves_from_right_to_left_as_in_a_mirror() {
 }
 
 #[test]
+fn every_frame_of_a_resizing_view_from_right_to_left_is_the_mirror_of_left_to_right() {
+    let picture = |name: &str, width: &str| format!("Image(\"{name}\").frame(width: {width}, height: 10)");
+    let (start, end, new) = (picture("start", "20"), picture("end", "10"), picture("new", "30"));
+    let card = ".background(\"#0000ff\").id(\"box\")";
+    let slow = ".animation(\"linear\", duration: 1)";
+    let grows = ".frame(width: on ? 120 : 60, height: 40)";
+    let views = [
+        format!("HStack(spacing: 4) {{ {start}\nif on {{ {new} }}\n{end} }}{card}"),
+        format!("HStack(spacing: 4) {{ {start}\nif !on {{ {new} }}\n{end} }}{card}"),
+        format!("HStack(spacing: 4) {{ {start}{slow}\nif on {{ {new} }}\n{end} }}{card}"),
+        format!("VStack(spacing: 0, alignment: .leading) {{ {end}\nif on {{ {new} }} }}{card}"),
+        format!("VStack(spacing: 0, alignment: .trailing) {{ {end}\nif !on {{ {new} }} }}{card}"),
+        format!("ZStack(alignment: .topLeading) {{ {start}.offset(x: 7)\nif on {{ {new}.offset(x: 40) }} }}{grows}{card}"),
+        format!("ZStack(alignment: .topTrailing) {{ {start}\n{end}{slow}.offset(y: 20) }}{grows}{card}"),
+        format!("ZStack(alignment: .center) {{ {start} }}{grows}{card}"),
+        format!("ZStack(alignment: .leading) {{ ZStack(alignment: .leading) {{ {start} }}.fillWidth()\nif on {{ {new} }} }}{grows}{card}"),
+        format!("HStack(spacing: 4) {{ {start}\nHStack(spacing: 4) {{ if on {{ {new} }}\n{end} }}.background(\"#ff0000\") }}{card}"),
+        format!("ScrollView(.horizontal) {{ HStack(spacing: 4) {{ {start}\nif on {{ {new} }}\n{end} }}{card} }}.frame(width: 160, height: 20)"),
+    ];
+    let modes = [(false, false, false), (true, false, false), (false, true, false), (true, true, false), (true, false, true)];
+    for (view, (is_asked, again, reduces_motion)) in views.iter().flat_map(|view| modes.map(|mode| (view, mode))) {
+        let moving = if is_asked { view.clone() } else { format!("{view}{slow}") };
+        let [plain, turned] = [false, true].map(|right_to_left| {
+            let mut stage = Stage::open(&format!("state on = false\nZStack(alignment: .topLeading) {{ {moving} }}.fillWidth().fillHeight()"));
+            stage.right_to_left = right_to_left;
+            stage.reduces_motion = reduces_motion;
+            stage.draw(0., &[]);
+            stage.draw(0.5, &[]);
+            if is_asked {
+                stage.animate(Curve::named("linear", 1., 0.));
+            }
+            [1., 1.25, 1.5, 1.75, 2., 2.5, 3.].map(|time| {
+                let change = if time == 1. { Some(true) } else { (again && time == 1.5).then_some(false) };
+                stage.draw(time, change.map(|on| ("on", Bool(on))).as_slice());
+                let mut pictures = stage.pictures();
+                for frame in pictures.values_mut().filter(|_| right_to_left) {
+                    frame.x = stage.size[0] - frame.x - frame.width;
+                }
+                pictures
+            })
+        });
+        for (at, (plain, turned)) in plain.iter().zip(&turned).enumerate() {
+            assert!(!plain.is_empty() && plain.keys().eq(turned.keys()), "{view} at {at}: {plain:?} {turned:?}");
+            for (name, f) in plain {
+                let other = turned[name];
+                assert!((f.x - other.x).abs() < 0.01 && (f.width - other.width).abs() < 0.01,
+                    "{name} asked={is_asked} again={again} reduced={reduces_motion} frame={at} {view}: {f:?} {other:?}");
+            }
+        }
+    }
+    for (view, width) in [("ZStack(alignment: .topLeading) { ", "60"), ("HStack(spacing: 0) { ", "90")] {
+        let moving = format!("{view}{start} }}.frame(width: {width}, height: 20){card}.keyframes(width: [60, 120, 60], duration: 2)");
+        let [plain, turned] = [false, true].map(|right_to_left| {
+            let mut stage = Stage::open(&format!("ZStack(alignment: .topLeading) {{ {moving} }}.fillWidth().fillHeight()"));
+            stage.right_to_left = right_to_left;
+            [0., 0.5, 1., 1.5].map(|time| {
+                stage.draw(time, &[]);
+                let f = stage.pictures().into_values().next().unwrap();
+                if right_to_left { stage.size[0] - f.x - f.width } else { f.x }
+            })
+        });
+        for (x, other) in plain.into_iter().zip(turned) {
+            near(x, other);
+        }
+    }
+}
+
+#[test]
+fn a_picture_leaving_a_growing_box_stays_at_its_leading_inset() {
+    for right_to_left in [false, true] {
+        let mut stage = Stage::open(r##"
+            state wide = false
+            state visible = true
+            ZStack(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    Image("icon").frame(width: 16, height: 16).offset(x: 7)
+                    if visible {
+                        Image("avatar").frame(width: 20, height: 20).offset(x: 27)
+                            .transition("|fade/1/linear").animation("linear", duration: 1)
+                    }
+                }.frame(width: wide ? 72 : 56, height: 24).background("#0000ff").animation("linear", duration: 1)
+            }.fillWidth().fillHeight()
+        "##);
+        stage.right_to_left = right_to_left;
+        stage.draw(0., &[]);
+        stage.draw(0.5, &[]);
+        let before = stage.pictures();
+        stage.draw(1., &[("wide", Bool(true))]);
+        for time in [1., 1.25, 1.5, 1.75, 2.] {
+            stage.draw(time, if time == 1.5 { &[("visible", Bool(false))] } else { &[] });
+            let pictures = stage.pictures();
+            for name in ["icon", "avatar"] {
+                assert_eq!(pictures[name], before[name], "{name} at {time}, right to left: {right_to_left}");
+            }
+        }
+        stage.draw(2.6, &[]);
+        assert!(!stage.pictures().contains_key("avatar"));
+    }
+}
+
+#[test]
+fn a_press_in_the_middle_of_a_move_from_right_to_left_lands_on_the_mirror_of_what_is_drawn() {
+    let tap = |name: &str, width: &str| format!("Rect().fill(\"#00ff00\").frame(width: {width}, height: 10).onTap {{ emit(\"{name}\") }}");
+    let (start, new, end) = (tap("start", "20"), tap("new", "30"), tap("end", "10"));
+    let view = format!("HStack(spacing: 4) {{ {start}\nif on {{ {new} }}\n{end} }}.background(\"#0000ff\")");
+    let [plain, turned] = [false, true].map(|right_to_left| {
+        let mut stage = Stage::open(&format!("state on = false\nZStack(alignment: .topLeading) {{ {view} }}.fillWidth().fillHeight()"));
+        stage.right_to_left = right_to_left;
+        stage.size = [200., 100.];
+        stage.draw(0., &[]);
+        stage.animate(Curve::named("linear", 1., 0.));
+        stage.draw(1., &[("on", Bool(true))]);
+        stage.draw(1.5, &[]);
+        (0..40).map(|step| {
+            let x = f64::from(step) * 2. + 1.;
+            stage.click([if right_to_left { 200. - x } else { x }, 5.])
+        }).collect::<Vec<_>>()
+    });
+    assert!(plain.iter().any(|hit| hit == &["end"]), "{plain:?}");
+    assert_eq!(plain, turned);
+}
+
+#[test]
 fn a_page_can_close_in_the_middle_of_a_move() {
     let mut stage = Stage::open(r##"
         state on = false

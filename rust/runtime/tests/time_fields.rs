@@ -249,3 +249,34 @@ fn a_disabled_busy_or_unanswered_time_picker_keeps_its_time() {
     }
     assert_eq!(shown(&page), time("9 5"));
 }
+
+#[test]
+fn a_backwards_tab_enters_a_time_picker_at_its_last_part() {
+    let mut page = open(&[]);
+    let tab = |page: &mut Page<'_>, forward| {
+        let tab = TimedInput { time: 0., event: Touch::Traverse { forward } };
+        page.step_inputs(&[], &[tab], surface(), &mut Host, |_, _, _| Tap::default()).unwrap();
+    };
+    let part = |page: &Page<'_>| {
+        (0..3).find_map(|row| fields(page, row).items.iter().position(|field| field.is_focused).map(|i| (row, i)))
+    };
+    let first = page.snapshot().unwrap().access[0].instance;
+    let focus = TimedInput { time: 0., event: Touch::Focus(Some(first)) };
+    page.step_inputs(&[], &[focus], surface(), &mut Host, |_, _, _| Tap::default()).unwrap();
+
+    tab(&mut page, true);
+    tab(&mut page, true);
+    assert_eq!(part(&page), Some((1, 0)));
+    tab(&mut page, false);
+    assert_eq!(part(&page), Some((0, 1)));
+    tab(&mut page, false);
+    assert_eq!(part(&page), Some((0, 0)));
+    tab(&mut page, true);
+    tab(&mut page, true);
+    assert_eq!(part(&page), Some((1, 0)));
+    tab(&mut page, false);
+    assert_eq!(part(&page), Some((0, 1)));
+    page.type_into(Typed::Text("4"), &AsciiCharacters, &Rows::default(), System::Linux, surface(), &mut Host).unwrap();
+    assert_eq!(part(&page).map(|(row, _)| row), Some(0));
+    assert_eq!(shown(&page).minutes, 4);
+}

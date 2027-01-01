@@ -15,7 +15,7 @@ export PATH="$PWD/rust/target/release:$PATH"
 loomc lsp [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--trust untrusted|user|app]
 ```
 
-The macOS SwiftPM build of `loomc` also supports `lsp`. The options mean the same as in [`loomc check`](cli.md). Without them the server knows only the engine's own views and libraries. For the screens of an app, write its profile once with that app's `loomc export-profile <dir>` and pass `--profile <dir>`, or pass its prelude and library manifests. The `tooling.completion` of a profile holds what completion can't read from a manifest, as in `{"libraryOrder": ["shop", "text"], "stringChoices": {"shop.list": {"values": ["open", "sold"], "detail": "filter"}}}`: the order of libraries after `import`, and the strings that a function takes. `export-profile` doesn't write it. With `--repo` and a host profile that names a strings file, unknown localization keys are reported, too.
+The options mean the same as in [`loomc check`](cli.md). Without them the server knows only the engine's own views and libraries. For the screens of an app, write its profile once with that app's `loomc export-profile <dir>` and pass `--profile <dir>`, or pass its prelude and library manifests. The `tooling.completion` of a profile holds what completion can't read from a manifest, as in `{"libraryOrder": ["shop", "text"], "stringChoices": {"shop.list": {"values": ["open", "sold"], "detail": "filter"}}}`: the order of libraries after `import`, and the strings that a function takes. `export-profile` doesn't write it. With `--repo` and the profile of Telegram, unknown localization keys are reported, too.
 
 ## Neovim
 
@@ -107,15 +107,15 @@ zed::register_extension!(Loom);
 
 ## How the server works
 
-The server in `rust/tools/src/lsp` uses the compiler in `rust/compiler`. The Cargo binary starts the server directly. The macOS `LoomCommandLine` target links `LoomLanguageServer` to pass arguments and the host profile to `loom_cli_run` in `rust/bridge`.
+The server in `rust/tools/src/lsp` uses the compiler in `rust/compiler`. The Cargo binary starts the server directly.
 
-From the repository root, run `cargo test --manifest-path rust/Cargo.toml -p loom-cli --test lsp` to check the real Rust command over standard input and output and verify which Swift targets link the server.
+From the repository root, run `cargo test --manifest-path rust/Cargo.toml -p loom-cli --test lsp` to check the real Rust command over standard input and output.
 
 `cargo test --manifest-path rust/Cargo.toml -p loom-tools --test lsp server_matches_recorded_swift_answers` compares all answers with the Swift recording in `Tests/Fixtures/language-server.json.zst`. Run `python3 rust/tools/proof/lsp.py <path-to-loomc>` to check the decoded messages, exit status and standard error of 76 recorded protocol sessions, including malformed frames.
 
 Use `python3 rust/tools/proof/lsp_documents.py <one server> <other server> <folder>...` to compare two binaries on real documents. The comparison checks the full list and order of completions. Each server gets its own items back for `completionItem/resolve`, since the opaque `data` belongs to that session. The script compares the documentation of up to two shared suggestions at each position.
 
-Build the library for a command line program with the `language-server` feature of `loom-bridge`. Both `Scripts/build-rust.sh` and `Scripts/build-rust.ps1` enable it. A host can leave the feature off when building its app library.
+The developer tools in Swift use the same crate. For them `Scripts/build-rust.sh` and `Scripts/build-rust.ps1` build the library with the `language-server` feature of `loom-bridge`. A host can leave the feature off when building its app library.
 
 `Names` in `lsp/names.rs` finds where a name is declared. The Mac editor’s `sourceLocation` does this inside one document that parses, and `loomc graph` finds uses by name only. An editor also needs imported modules, the scope of a name, and text that is broken because someone is typing.
 
@@ -123,8 +123,8 @@ Build the library for a command line program with the `language-server` feature 
 - Edits arrive as ranges or as the whole text. Positions count UTF-16 units, as the protocol says.
 - An open document replaces the file on disk for every document that imports it. A module that isn't open and changes on disk is read again at the next edit or save.
 - The body of a component is checked through the documents that use it, as in `loomc check`. A mistake in a module without a view of its own shows while one of those documents is open. While such a document has an error of its own, the last known mistakes of its modules stay, even if one was corrected on disk.
-- `.test.loom` and `.mock.loom` files get fewer checks than from `loomc check`: the commands and the syntax. An app's own `loomc` may also check theme names, which the server doesn't.
-- Go to definition in the host prelude opens the file of `--prelude`, or the one in the folder of `--profile`. A prelude that is built into the program has no file, so there is only its documentation.
+- `.test.loom` and `.mock.loom` files get fewer checks than from `loomc check`: the commands and the syntax.
+- Go to definition in the host prelude opens the file of `--prelude`, or the one in the folder of `--profile`.
 - References look at the open documents and at the `.loom` files in the document's folder, up to 4,000 files and 5,000 places. If a folder above is named `Loom`, imports may use all of it, so references search all of it, too.
 - The server never writes a file. It reads the files that you name in its options, and in the document's folder (or the `Loom` folder above): imported modules, SVG pictures, the document's `.libraries.json`, and other documents for references. Nothing goes over the network.
 - Limits: 8 MB for one message, 4 million UTF-16 units in one document and 32 million in all open ones, 256 open documents, 300 completions, 500 errors in one document. A document above a limit gets one error that says so. After an edit that can't be applied, the server says so and leaves the document alone until its whole text arrives again. A message that can't be read may have been an edit of any document, so then all open documents wait. A longer message is skipped and answered with an error. A header without a valid length ends the server.

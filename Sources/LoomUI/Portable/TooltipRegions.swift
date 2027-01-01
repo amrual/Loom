@@ -11,42 +11,19 @@ struct LoomTooltipRegion: Equatable {
         while count < found.count, count < registered.count, found[count].rect == registered[count] { count += 1 }
         return count
     }
-}
 
-extension LoomHitPoseHost {
-    static func tooltipRegions(under root: Element, clip: CGRect, nodes: Set<Int32>) -> [LoomTooltipRegion] {
-        var found: [LoomTooltipRegion] = []
-        collectTooltips(root, toRoot: .identity, clip: clip, nodes: nodes, into: &found)
-        return found
+    static func question(_ clip: CGRect) -> [Value] {
+        [.string("tooltips"), .double(clip.minX), .double(clip.minY), .double(clip.width), .double(clip.height)]
     }
 
-    private static func collectTooltips(_ e: Element, toRoot: CGAffineTransform, clip: CGRect, nodes: Set<Int32>, into found: inout [LoomTooltipRegion]) {
-        guard nodes.contains(e.node), !e.style.hidden, e.style.opacity > 0 else { return }
-        if e.kind.isTransparent {
-            guard let rows = e.lazyRows else {
-                for c in e.children { collectTooltips(c, toRoot: toRoot, clip: clip, nodes: nodes, into: &found) }
-                return
-            }
-            if let span = e.realizedSpan {
-                for index in span {
-                    guard let row = rows[index] else { continue }
-                    collectTooltips(row, toRoot: toRoot, clip: clip, nodes: nodes, into: &found)
-                }
-            }
-            return
+    static func read(_ answer: LoomRustReader) -> [LoomTooltipRegion]? {
+        var reader = answer
+        guard let count = reader.count() else { return nil }
+        var regions: [LoomTooltipRegion] = []
+        for _ in 0..<count {
+            guard let rect = reader.rect(), let text = reader.text() else { return nil }
+            regions.append(LoomTooltipRegion(rect: rect, text: text))
         }
-        let shown = pose(e).map { $0.concatenating(toRoot) } ?? toRoot
-        let visible = e.frame.applying(shown).intersection(clip)
-        guard !visible.isEmpty || escapesFrame(e) else { return }
-        if !visible.isEmpty, !e.style.tooltip.isEmpty { found.append(LoomTooltipRegion(rect: visible, text: e.style.tooltip)) }
-        guard !e.children.isEmpty else { return }
-        var inner = e.frame.origin
-        if e.kind.isScroll {
-            inner.x -= e.scrollOffset.x
-            inner.y -= e.scrollOffset.y
-        }
-        let childToRoot = CGAffineTransform(translationX: inner.x, y: inner.y).concatenating(shown)
-        let childClip = e.kind.isScroll || e.style.clip ? visible : clip
-        for c in e.children { collectTooltips(c, toRoot: childToRoot, clip: childClip, nodes: nodes, into: &found) }
+        return regions
     }
 }

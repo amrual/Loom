@@ -264,10 +264,9 @@ final class ChildDocumentTests: LoomUITestCase {
         """
         let overflowing = try makeHost(source) { $0.drawsOutsideFrame = true }
         let child = try XCTUnwrap(overflowing.childView(id: "card"))
-        let handle = try XCTUnwrap(child.element(id: "handle"))
-        let frame = try XCTUnwrap(child.renderer.layerFrameInRoot(handle))
+        let frame = try XCTUnwrap(child.pageRect(id: "handle"))
         let local = CGPoint(x: frame.midX, y: frame.midY)
-        XCTAssertTrue(child.takesClick(at: local))
+        XCTAssertTrue(child.pageTakesClick(at: local))
         let point = child.convert(local, to: overflowing.superview)
         XCTAssertFalse(child.frame.contains(overflowing.convert(point, from: overflowing.superview)))
         XCTAssertTrue(overflowing.hitTest(point) === child)

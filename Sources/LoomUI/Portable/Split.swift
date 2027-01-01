@@ -70,7 +70,6 @@ public final class LoomSplit {
     private var isRendering = false, isStepping = false
     private var shownWallpaper = Value.null
     private(set) var entries: [Entry] = []
-    private var fixedPanes = LoomWeakSet<AnyObject>()
     private var docked: [UInt64: Docked] = [:]
     private var names: UInt64 = 0
     private var plan = LoomSplitPlan()
@@ -144,8 +143,7 @@ public final class LoomSplit {
 
     public var isAutoMinimisize: Bool { plan.is_automatic }
     public var isFolding: Bool { plan.is_folding }
-    public var fixedPaneCount: Int { look().fixed_count }
-    public var fixedLeadingWidth: CGFloat { look().fixed_width }
+    public var fixedPaneCount: Int { look().has_accessory ? 1 : 0 }
     var isAnimating: Bool { plan.is_animating }
     var runs: Bool { plan.runs }
     var isHandleActive: Bool { plan.has_handle }
@@ -205,7 +203,7 @@ public final class LoomSplit {
         case LOOM_SPLIT_MOUNT: if let pane { mount(pane, CGRect(act.frame)) }
         case LOOM_SPLIT_CURSOR: showResizeCursor()
         case LOOM_SPLIT_RESIZE: delegate?.splitViewShouldResize(at: CGPoint(x: act.frame.x, y: act.frame.y))
-        case LOOM_SPLIT_FOLD: slide(animated: true, folds: true, act.is_on ? needMinimisize : needFullsize)
+        case LOOM_SPLIT_FOLD: slide(animated: true, folds: true) { fold(act.is_on) }
         case LOOM_SPLIT_FORGET: docked[act.pane] = nil
         default: break
         }
@@ -235,8 +233,7 @@ public final class LoomSplit {
         names += 1
         entries.insert(Entry(pane: pane, id: names), at: index)
         tell(LOOM_SPLIT_ASK_INSERT, names) {
-            ($0.index, $0.min, $0.max) = (index, proportion.min, proportion.max)
-            ($0.frame, $0.is_on) = (LoomControlRect(pane.splitPaneView.frame), fixedPanes.contains(pane))
+            ($0.index, $0.min, $0.max, $0.frame) = (index, proportion.min, proportion.max, LoomControlRect(pane.splitPaneView.frame))
         }
         pane.splitPaneWillAppear(false)
         LoomPlatformView.windowBridge.keepingFront(index < entries.count - 1 ? view.window : nil) { pane.splitPaneDidAppear(false) }
@@ -253,24 +250,13 @@ public final class LoomSplit {
     public func contains(pane: LoomSplitPane) -> Bool { entries.contains { $0.pane === pane } }
 
     private func change(_ pane: LoomSplitPane, _ fill: (inout LoomSplitAsk) -> Void) {
-        if let entry = entries.first(where: { $0.pane === pane }) {
-            tell(LOOM_SPLIT_ASK_PANE, entry.id) {
-                $0.is_on = fixedPanes.contains(pane)
-                fill(&$0)
-            }
-        }
+        if let entry = entries.first(where: { $0.pane === pane }) { tell(LOOM_SPLIT_ASK_PANE, entry.id, fill) }
         needsLayout = true
-    }
-
-    public func setFixed(pane: LoomSplitPane, fixed: Bool) {
-        if fixed { fixedPanes.insert(pane) } else { fixedPanes.remove(pane) }
-        change(pane) { _ in }
     }
 
     public func setSidebarAccessory(pane: LoomSplitPane, side: LoomSplitSidebarSide, width: CGFloat, collapsedWidth: CGFloat) {
         change(pane) {
-            fixedPanes.insert(pane)
-            ($0.is_on, $0.sizes, $0.is_accessory, $0.trails) = (true, true, true, side == .trailing)
+            ($0.sizes, $0.is_accessory, $0.trails) = (true, true, side == .trailing)
             ($0.min, $0.max, $0.collapsed_width) = (width, width, collapsedWidth)
         }
     }
@@ -283,16 +269,9 @@ public final class LoomSplit {
 
     public func needFullsize() { fold(false) }
 
-    public func needMinimisize() { fold(true) }
-
-    private func fold(_ folds: Bool) {
+    func fold(_ folds: Bool) {
         mustMinimisize = folds
         tell(LOOM_SPLIT_ASK_FOLD)
-    }
-
-    public func applySidebarSide(_ side: LoomSplitSidebarSide, animated: Bool) {
-        guard side != sidebarSide else { return }
-        updateSidebarLayout(animated: animated) { sidebarSide = side }
     }
 
     public func updateSidebarLayout(animated: Bool, _ update: () -> Void) { slide(animated: animated, folds: isFolding, update) }
@@ -414,10 +393,6 @@ extension LoomSplit {
         view.setFrameSize(CGSize(width: Swift.max(0, newSize.width), height: Swift.max(0, newSize.height)))
     }
 
-    public static func hosting(_ view: LoomPlatformView) -> LoomSplit? {
-        LoomPlatformView.liveSplits.live.first { $0.view === view }
-    }
-
     private func slot(_ name: String) -> LoomNativeControl? {
         guard name == "trailing" else { return entries.first { $0.slot == name }?.pane.map { LoomViewSlot($0.splitPaneView) } }
         host.trailingContainer.autoresizingMask = []
@@ -502,11 +477,3 @@ extension LoomSplit {
         return LoomFrameClock.assumeVisible || (Host.isShowing(window) && !window.isMiniaturized && !view.isHiddenOrHasHiddenAncestor && !bounds.isEmpty)
     }
 }
-
-#if DEBUG
-extension LoomSplitSidebarSide {
-    public init(document: Document?) {
-        self = document?.meta["layout"]?.asString.flatMap(Self.init(rawValue:)) ?? .leading
-    }
-}
-#endif

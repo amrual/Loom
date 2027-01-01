@@ -451,7 +451,7 @@ impl PageLayout {
             let markers = props.iter().rev().find(|p| p.key == 66 && p.action.is_none());
             entry.show(TimeValue::read(session.values(), markers.map_or(Value::Null, |p| p.value))?);
             if entry.focused.is_none() {
-                entry.begin(None);
+                entry.begin(self.tabs_backwards.then(|| entry.time.last()));
             }
             self.set_outline(Some(FocusOutline::Time { instance, identity, entry }));
             return Ok(());

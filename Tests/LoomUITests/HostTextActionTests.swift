@@ -72,7 +72,7 @@ final class HostTextActionTests: OneWindowTestCase {
     func testARangeActionTapsWithItsIdPayloadAndRect() throws {
         let (view, element) = try makeView()
         let p = try point(view, element, action: 0)
-        XCTAssertTrue(view.textCursor(at: p) === NSCursor.pointingHand)
+        XCTAssertTrue(view.resolvedCursor(at: p) === NSCursor.pointingHand)
         click(view, p)
         XCTAssertEqual(view.runtime.value(of: "count"), .int(1))
         XCTAssertEqual(view.runtime.value(of: "lastPhase"), .string("tap"))
@@ -88,7 +88,7 @@ final class HostTextActionTests: OneWindowTestCase {
     func testAHotspotRectTakesItsOwnCursorAndTap() throws {
         let (view, element) = try makeView()
         let p = try point(view, element, action: 1)
-        XCTAssertTrue(view.textCursor(at: p) === NSCursor.crosshair)
+        XCTAssertTrue(view.resolvedCursor(at: p) === NSCursor.crosshair)
         click(view, p)
         XCTAssertEqual(view.runtime.value(of: "action"), .string("copy"))
         XCTAssertEqual(view.runtime.value(of: "lastPayload"), .string("code"))
@@ -214,7 +214,7 @@ final class HostTextActionTests: OneWindowTestCase {
         let (view, element) = try makeView(handler: false)
         let p = try point(view, element, action: 0)
         XCTAssertNil(view.textActionHit(at: p))
-        XCTAssertFalse(view.textCursor(at: p) === NSCursor.crosshair)
+        XCTAssertFalse(view.resolvedCursor(at: p) === NSCursor.crosshair)
         let (plain, text) = try makeView(handler: false, tappable: false)
         XCTAssertNotEqual(try plain.heard(text).role, .group)
     }

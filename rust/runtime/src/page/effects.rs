@@ -460,6 +460,34 @@ mod tests {
     }
 
     #[test]
+    fn the_parabola_matches_the_reaction_flight_in_unflipped_space() {
+        let unflip = |[x, y]: [f64; 2]| [x, 400. - y];
+        assert_eq!(Flight::POINTS, 10);
+        for (from, to) in [([20., 300.], [200., 60.]), ([250., 40.], [30., 350.])] {
+            let flight = Flight { from, to, elevation: 50., scale: 1. };
+            let ([x1, y1], [x3, y3]) = (unflip(from), unflip(to));
+            let x2 = (x1 + x3) / 2.;
+            let y2 = y1 - if y1 < y3 { 50. } else { -50. };
+            let d = (x1 - x2) * (x1 - x3) * (x2 - x3);
+            let a = (x3 * (y2 - y1) + x2 * (y1 - y3) + x1 * (y3 - y2)) / d;
+            let b = (x1 * x1 * (y2 - y3) + x3 * x3 * (y1 - y2) + x2 * x2 * (y3 - y1)) / d;
+            let c = (x2 * x2 * (x3 * y1 - x1 * y3) + x2 * (x1 * x1 * y3 - x3 * x3 * y1) + x1 * x3 * (x3 - x1) * y2) / d;
+            for step in 0..10 {
+                let k = step as f64 / 9.;
+                let x = x1 * (1. - k) + x3 * k;
+                let [rx, ry] = unflip([x, a * x * x + b * x + c]);
+                let [ox, oy] = flight.point(step);
+                assert!((rx - ox).abs() <= 0.001, "x at {step} for {from:?} to {to:?}: {rx} != {ox}");
+                assert!((ry - oy).abs() <= 0.01, "y at {step} for {from:?} to {to:?}: {ry} != {oy}");
+            }
+        }
+        let vertical = Flight { from: [10., 100.], to: [10., 10.], elevation: 50., scale: 1. };
+        for step in 0..10 {
+            assert!(vertical.point(step).iter().all(|n| n.is_finite()), "vertical flight at {step}");
+        }
+    }
+
+    #[test]
     fn a_flight_ends_centred_on_its_target() {
         let start = Frame { x: 20., y: 260., width: 20., height: 20. };
         let options = host(&[("size", Int(26)), ("elevation", Int(30)), ("scale", Double(1.5))]);

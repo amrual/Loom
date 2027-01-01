@@ -91,7 +91,7 @@ public final class LoomDirectoryHost {
 
     public static func loadCheckoutStrings(_ url: URL) throws -> [String: String] {
         let operation = LoomAssetServiceInterface.Operation.localization
-        let bytes = try LoomPortableJSON.readBytes(url, limit: operation.maxInputBytes)
+        let bytes = try LoomToolRequest.run("readBytes", ["path": url.path, "limit": operation.maxInputBytes])
         let result = try LoomAssetClient.shared.value(bytes, operation: operation)
         return try LoomAssetMetadataDecoder.decode([String: String].self, from: result)
     }

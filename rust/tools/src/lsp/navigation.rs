@@ -331,19 +331,20 @@ impl<'a> Navigation<'a> {
     }
     fn place(&self, doc: &Document, r: &Reference) -> Option<(Document, Declaration)> {
         let names = doc.open.names();
-        if r.qualification == Qualification::Event {
+        if matches!(
+            r.qualification,
+            Qualification::Event | Qualification::EventTarget
+        ) {
             return names.resolve(r).map(|d| (doc.clone(), d.clone()));
         }
-        if let Some(owner) = r.owner.as_deref() {
-            let path = &names
-                .imports
-                .iter()
-                .find(|i| i.alias.as_deref().is_some_and(|a| equal(a, owner)))?
-                .path;
-            return self
-                .module(path, doc.path.as_deref())
-                .and_then(|m| Self::exported(&m, r));
-        }
+        let (r, member) = if r.owner.is_some() {
+            let at = names
+                .references
+                .partition_point(|base| base.range.start < r.range.start);
+            (&names.references[at.checked_sub(1)?], Some(r))
+        } else {
+            (r, None)
+        };
         let local = names.resolve(r).and_then(|d| {
             if d.range == r.range || names.imports.is_empty() {
                 return Some(d);
@@ -370,6 +371,12 @@ impl<'a> Navigation<'a> {
             }
             Some(alias)
         });
+        if let Some(member) = member {
+            if local?.kind != Kind::Import {
+                return None;
+            }
+            return self.imported(doc, r, member);
+        }
         if let Some(d) = local {
             return Some((doc.clone(), d.clone()));
         }
@@ -412,16 +419,27 @@ impl<'a> Navigation<'a> {
         let (callee, label) = names.label_at(offset)?;
         self.labelled(doc, names.call_at(*callee)?, label)
     }
+    fn imported(
+        &self,
+        doc: &Document,
+        alias: &Reference,
+        member: &Reference,
+    ) -> Option<(Document, Declaration)> {
+        let import = doc
+            .open
+            .names()
+            .imports
+            .iter()
+            .find(|i| i.alias.as_deref().is_some_and(|a| equal(a, &alias.name)))?;
+        let module = self.module(&import.path, doc.path.as_deref())?;
+        Self::exported(&module, member)
+    }
     fn is_view_or_type(&self, doc: &Document, alias: &Reference) -> bool {
         let refs = &doc.open.names().references;
         let next = refs.partition_point(|r| r.range.start < alias.range.end);
         refs.get(next)
-            .filter(|r| {
-                r.owner
-                    .as_deref()
-                    .is_some_and(|owner| equal(owner, &alias.name))
-            })
-            .and_then(|member| self.place(doc, member))
+            .filter(|r| r.owner.as_ref() == Some(&alias.name))
+            .and_then(|member| self.imported(doc, alias, member))
             .is_some_and(|(_, d)| matches!(d.kind, Kind::Component | Kind::Type | Kind::Enum))
     }
     fn exported(doc: &Document, r: &Reference) -> Option<(Document, Declaration)> {

@@ -4,15 +4,12 @@ import LoomGeometry
 public final class Look {
     let stamp: UInt32
     let palette: Int
-    let draws: Bool
     let hasMatrix: Bool
     let scrollPath: LoomScrollPath?
 
     init(_ e: Element, _ generation: Int) {
-        let s = e.style
         stamp = e.styleStamp
         self.palette = generation
-        draws = Self.draws(e.kind)
         hasMatrix = LoomTransform3D(e) != nil
         scrollPath = LoomScrollPath(e)
     }

@@ -156,7 +156,6 @@ extension LoomBridgeObject {
         try? self.init(LoomBridgeAnswer(id: answer.id, length: answer.length, state: answer.state, reason: answer.reason))
     }
 
-    var motion: LoomRustScroll.Motion? { Self.bytes(LoomRustMotion(id)).flatMap(LoomRustScroll.read) }
     func nativeState(_ query: [UInt8]) -> UInt8 { (try? loom_page_observe(id, query, query.count).bytes())?.first ?? 1 }
 
     static func bytes(_ answer: LoomRustAnswer) -> [UInt8]? {
@@ -904,7 +903,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
         }
         if let cached, kind != .shader || (cached as? LoomLayer)?.shader?.list == shader { return cached }
         if kind == .shader, raw.first == 255 {
-            guard let layer = view.pipeline.pageShader(&reader, shader, size: frame.size, reusing: old?.layer as? LoomLayer) else { return nil }
+            guard let layer = view.pipeline.renderer.pageShader(&reader, shader, size: frame.size, reusing: old?.layer as? LoomLayer) else { return nil }
             return keep(layer, [])
         }
         var leaf = reader
@@ -1426,7 +1425,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
     }
 
     func pinnedLayer(of element: Element) -> CALayer? {
-        guard element.style.rowPin != .null else { return nil }
+        guard element.style.hasRowPin else { return nil }
         if let pair = view.rowPins?.layers.first(where: { view.runtime.projectedElement(instance: $0.key) === element }) { return pair.value }
         if !element.style.id.isEmpty, var reply = observe([.string("namedLayer"), .string(element.style.id)]),
            let id = reply.integer(8), let node = reply.integer(4), let ordinal = reply.integer(4) {
@@ -2231,11 +2230,12 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
         guard let target, let id = identity ?? lentIdentity(target) else { (tabTarget, tabFocus) = (nil, nil); return }
         (tabTarget, tabFocus) = (target, id)
     }
-    func tabRing() -> (frame: CGRect, radius: CGFloat)? {
-        guard let tabTarget, let identity = keyIdentity(tabTarget) else { return nil }
+    func tabRing(for target: Element? = nil) -> (frame: CGRect, radius: CGFloat)? {
+        guard let target = target ?? tabTarget,
+              let identity = keyIdentity(target) ?? view.runtime.projectedInstance(of: target).map({ .int(Int(truncatingIfNeeded: $0)) }) else { return nil }
         let offset = liveSlide()
         guard var r = observe([.string("tabRing"), identity, offset.scroll, .double(offset.distance)]), let index = r.count() else { return nil }
-        guard index != UInt32.max else { view.focus(nil); return nil }
+        guard index != UInt32.max else { if target === tabTarget { view.focus(nil) }; return nil }
         guard let frame = r.rect(), let radius = r.double() else { return nil }
         return (frame, CGFloat(radius))
     }
@@ -2790,18 +2790,6 @@ enum LoomRustFallbacks {
     }
 }
 
-private extension LoomPipeline {
-    func pageShader(_ reader: inout LoomRustReader, _ list: LoomShaderList?, size: CGSize, reusing old: LoomLayer?) -> LoomLayer? {
-        guard reader.byte() != nil, let spec = reader.value(), let (passes, instances) = reader.shaderParts(), reader.isAtEnd else { return nil }
-        let layer = old ?? LoomLayer()
-        layer.bounds.size = size; layer.contentsScale = renderer.scale
-        renderer.bindShader(layer, .rect, spec, passes: passes, instances: instances, list: list)
-        layer.shader?.inputs?.refresh()
-        if layer.shader?.fill == true { layer.shader?.refresh() }
-        return layer
-    }
-}
-
 final class LoomRustLayerPage {
     private unowned let host: LoomLayerHost
     private var cleanup: Timer? { didSet { oldValue?.invalidate() } }
@@ -2875,7 +2863,7 @@ final class LoomRustLayerPage {
         guard result.state == 0, let raw = result.id == 0 ? bytes : (try? result.bytes()) else { return nil }
         var reader = LoomRustReader(raw, count: result.length), style = Style()
         let pipeline = host.pipeline, key = id << 8 | UInt64(kind.rawValue), old = parts[key]?.0
-        if kind == .shader, raw.first == 255, let layer = pipeline.pageShader(&reader, shader, size: frame.size, reusing: old) {
+        if kind == .shader, raw.first == 255, let layer = pipeline.renderer.pageShader(&reader, shader, size: frame.size, reusing: old) {
             parts[key] = (layer, nil); return layer
         }
         let isParticles = kind == .control && raw.first == NodeKind.particles.rawValue

@@ -147,7 +147,6 @@ public final class LoomTestPage: LoomRules {
     public private(set) var evaluations: UInt64 = 0
     public private(set) var lists: [(element: Element, count: Int)] = []
     public var hasPendingChanges: Bool { pageSession?.dirty == true }
-    package var scrolls: [LoomRustScroll] { pageSession?.scrolls ?? [] }
     public init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted) {
         self.trust = trust
         self.libraries = libraries
@@ -237,22 +236,22 @@ public enum LoomHeadlessPage {
     }
 }
 
+extension LoomBridgeObject {
+    package var motion: LoomRustScroll.Motion? { (try? use { loom_page_motion($0) }.bytes()).flatMap(LoomRustScroll.read) }
+}
+
 public final class LoomRustSession {
-    package var scrolls: [LoomRustScroll] {
-        (try? handle?.use { loom_page_motion($0) }.bytes()).flatMap(LoomRustScroll.read)?.scrolls ?? []
-    }
     public let document: Document
     #if DEBUG || LOOM_DIAGNOSTICS
     public private(set) var diagnostics = LoomDiagnostics.current
     #endif
     public private(set) var hasPagers = false, declinesFocus = false, hasLoadMore = false, hasGeometryBindings = false
-    public private(set) var hasBlocksPaging = false, hasSwallowsScroll = false, hasDragThresholds = false, hasBusy = false
+    public private(set) var hasSwallowsScroll = false, hasDragThresholds = false, hasBusy = false
     package private(set) var hasTransitions = false, hasOpacity = false
     public private(set) var busyGeneration = 0
     public private(set) var changeCount = 0
-    public private(set) var hasBeenBusy = false
     package private(set) var hierarchyGeneration = 0
-    package private(set) var scrollTargetGeneration = 0, realizedTooltipCount = 0
+    package private(set) var scrollTargetGeneration = 0
     package private(set) var pointerCensus: PointerCensus = []
     package var traceInput: ((String, String, [Value]) -> Void)?
     private var openingSlots: [Value]
@@ -763,13 +762,11 @@ public final class LoomRustSession {
 
     @discardableResult
     public func writeToggle(_ element: Element, to on: Bool, allowsChange: Bool = true, directInput: Bool = false) -> Bool {
-        switch LoomToggleDrag.write(to: element, side: on, allowsChange: allowsChange) {
-        case let .binding(value): writeBinding(element, .bool(value)); return true
-        case let .change(value):
-            if let a = element.storedStyle.onChange { perform(action: a, on: element, arguments: [.bool(value)], directInput: directInput) }
-            return false
-        case .tap: return true
-        }
+        guard element.kind == .toggle, !element.storedStyle.disabled else { return true }
+        if element.storedStyle.binding != nil { writeBinding(element, .bool(on)); return true }
+        guard allowsChange, let a = element.storedStyle.onChange else { return true }
+        perform(action: a, on: element, arguments: [.bool(on)], directInput: directInput)
+        return false
     }
 
     @discardableResult
@@ -983,7 +980,6 @@ public final class LoomRustSession {
               }) else { return false }
         guard let pointers = hosting ? reader.byte() : 0, pointers <= 31 else { return false }
         let structural = update == 1, layout = update != 2
-        var tooltips = 0
         var changed: [Element] = []
         let old = instances
         let prior = ids.map { old[previous[$0.0] ?? $0.0] }
@@ -1031,8 +1027,6 @@ public final class LoomRustSession {
             }
             if structural && element.kind == .media { media.append(element) }
             if hosting {
-                if !element.storedStyle.tooltip.isEmpty { tooltips += 1 }
-                if element.storedStyle.busy { self.hasBeenBusy = true }
                 if flags & 2 != 0 {
                     if !projectingRows, prior[index] != nil, self.pending.changed.isEmpty { element.dirty.subtract([.created, .inserted]) }
                     if structural { element.invalidateLayout() }
@@ -1075,7 +1069,6 @@ public final class LoomRustSession {
         }
         if hosting {
             pointerCensus = PointerCensus(rawValue: pointers)
-            realizedTooltipCount = tooltips
             if hasBusy { busyGeneration &+= 1 }
             if structural {
                 hierarchyGeneration &+= 1
@@ -1307,9 +1300,8 @@ public final class LoomRustSession {
         func has(_ bit: Int) -> Bool { facts & UInt32(bit) != 0 }
         (hasWatches, hasPagers, declinesFocus) = (has(LOOM_FACT_WATCHES_CHANGES), has(LOOM_FACT_PAGES), has(LOOM_FACT_DECLINES_FOCUS))
         (hasLoadMore, hasGeometryBindings) = (has(LOOM_FACT_LOADS_MORE), has(LOOM_FACT_BINDS_GEOMETRY))
-        (hasBlocksPaging, hasSwallowsScroll) = (has(LOOM_FACT_BLOCKS_PAGING), has(LOOM_FACT_SWALLOWS_SCROLL))
+        hasSwallowsScroll = has(LOOM_FACT_SWALLOWS_SCROLL)
         (hasDragThresholds, hasBusy) = (has(LOOM_FACT_HAS_DRAG_THRESHOLDS), has(LOOM_FACT_BUSY))
-        hasBeenBusy = hasBeenBusy || has(LOOM_FACT_ALWAYS_BUSY)
         (hasTransitions, hasOpacity) = (has(LOOM_FACT_HAS_TRANSITIONS), has(LOOM_FACT_HAS_OPACITY))
         guard opening != .borrowed else { return }
         (hoverHandlers, scrubHandlers, pressHandlers) = (has(LOOM_FACT_HEARS_HOVER), has(LOOM_FACT_HEARS_SCRUB), has(LOOM_FACT_HEARS_PRESS))

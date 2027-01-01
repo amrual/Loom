@@ -890,9 +890,46 @@ mod tests {
             inline(17, Draw::whole(rect(20., 20., 16., 16.), dummy_image(16, 16)));
             loom_quad(10., 10., 40., 40., 0., 0., 0., 0., 0x888888ff, 0., 0);
         });
+        let previous = covered.clone();
         assert_eq!(covered.update_inline(17, dummy_image(16, 16), 1., false), Some(false));
+        assert_eq!(covered.parts.as_ptr(), previous.parts.as_ptr());
         assert_eq!((covered.next_turn(), covered.next_look()), (None, None));
         assert_eq!(covered.update_inline(18, dummy_image(16, 16), 1., false), None);
+        reset();
+    }
+
+    #[test]
+    fn inline_pictures_leave_a_shared_scroll_alone_until_a_frame_changes() {
+        use crate::desktop::{media::tests::dummy_image, stage::inline};
+        let _guard = exclusive();
+        let first = dummy_image(16, 16);
+        let mut scene = frame(|| {
+            for x in [10., 40.] {
+                inline(17, Draw::whole(rect(x, 10., 16., 16.), first.clone()));
+            }
+        });
+        let original = scene.clone();
+        assert_eq!(scene.parts.len(), 2);
+        scene.accept_inline();
+        assert_eq!(scene.update_inline(18, first.clone(), 1., false), None);
+        assert_eq!(scene.update_inline(17, first, 1., false), Some(false));
+        assert_eq!(scene.parts.as_ptr(), original.parts.as_ptr());
+
+        let next = dummy_image(16, 16);
+        assert_eq!(scene.update_inline(17, next.clone(), 1., false), Some(true));
+        assert_ne!(scene.parts.as_ptr(), original.parts.as_ptr());
+        let pending = scene.clone();
+        assert_eq!(scene.update_inline(17, next.clone(), 1., true), Some(false));
+        assert_eq!(scene.parts.as_ptr(), pending.parts.as_ptr());
+        scene.accept_inline();
+        assert_ne!(scene.parts.as_ptr(), pending.parts.as_ptr());
+        assert!(pending.parts.iter().all(|part| part.due == 0.));
+        assert!(original.parts.iter().all(|part| part.shown.is_none()));
+        let shown = scene.clone();
+        scene.accept_inline();
+        assert_eq!(scene.update_inline(17, next, 1., false), Some(false));
+        assert_eq!(scene.parts.as_ptr(), shown.parts.as_ptr());
+        assert!(scene.parts.iter().all(|part| part.shown.is_some() && part.due == f64::INFINITY));
         reset();
     }
 

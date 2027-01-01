@@ -37,10 +37,6 @@ enum LoomThemeArtifact {
         }
     }
 
-    static func exportedImageNames(in directory: URL) -> [String] {
-        ((try? LoomToolRequest.run("themeImages", ["directory": directory.path])).flatMap { try? JSONDecoder().decode([String].self, from: $0) }) ?? []
-    }
-
     static func themes(in directory: URL) -> [(name: String, theme: LoomTheme)] {
         read(["directory": directory.path]).map { ($0.name, LoomTheme($0)) }
     }

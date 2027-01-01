@@ -1,21 +1,6 @@
 #![forbid(unsafe_code)]
 
 #[cfg(not(feature = "language-server"))]
-pub(crate) fn run(_: u64, _: &[u8], _: &mut [u8]) -> bool {
-    eprintln!("The CLI needs loom-bridge built with the language-server feature.");
-    false
-}
-
-#[cfg(feature = "language-server")]
-pub(crate) fn run(_: u64, launch: &[u8], output: &mut [u8]) -> bool {
-    let (Some(launch), [code]) = (loom_tools::lsp::launch::Launch::read(launch), output) else {
-        return false;
-    };
-    *code = launch.run_command();
-    true
-}
-
-#[cfg(not(feature = "language-server"))]
 #[path = "../../tools/src/scenario.rs"]
 #[allow(dead_code)]
 mod scenario;
@@ -59,6 +44,14 @@ mod live;
 mod mockups;
 mod manifest;
 mod sheets;
+mod repair;
+#[cfg(not(feature = "language-server"))]
+#[allow(dead_code)]
+#[path = "../../tools/src/runner/graph/edges.rs"]
+mod graph_edges;
+#[cfg(feature = "language-server")]
+use loom_tools::runner::graph::edges as graph_edges;
+mod graph;
 #[cfg(feature = "language-server")]
 use loom_tools::budget;
 #[cfg(feature = "language-server")]
@@ -220,6 +213,9 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
         } else if kind == 1 {
             use loom_compiler::language::Fields;
             let request = loom_compiler::json::read(input, 2_000_032, 12, true)?;
+            if request.string("operation") == Some("readBytes") {
+                return Some(read_bytes_reply(&request));
+            }
             match request.string("operation")? {
                 "toolSpecs" => Ok(tool_catalog::bind(&request)),
                 #[cfg(feature = "page-tests")]
@@ -254,11 +250,17 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
                         if request.string("operation") == Some("sheet") {
                             return Some(sheets::call(&request));
                         }
+                        if request.string("operation") == Some("repair") {
+                            return Some(repair::call(&request));
+                        }
                         if request.string("operation") == Some("screens") {
                             return Some(Ok(screens(request.string("root")?)));
                         }
                         if request.string("operation") == Some("budget") {
                             return Some(budgets::call(&request));
+                        }
+                        if request.string("operation") == Some("graph") {
+                            return Some(graph::call(&request));
                         }
                         if request.string("operation") == Some("scenario") {
                             return Some(scenarios::call(&request));
@@ -385,5 +387,72 @@ mod hosted {
             ).unwrap_or_else(|| "null".to_owned())),
             _ => Err("unknown tool operation".into()),
         }
+    }
+}
+
+fn read_bytes_reply(request: &loom_compiler::Value) -> Vec<u8> {
+    use loom_compiler::language::Fields;
+    let outcome = (|| -> Result<Vec<u8>, String> {
+        let path = request.string("path").ok_or("missing path")?;
+        let limit = request
+            .integer("limit")
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or("invalid limit")?;
+        files::bytes(std::path::Path::new(path), limit, false)
+    })();
+    match outcome {
+        Ok(bytes) => {
+            let mut reply = Vec::with_capacity(bytes.len() + 1);
+            reply.push(0);
+            reply.extend_from_slice(&bytes);
+            reply
+        }
+        Err(message) => {
+            let mut reply = Vec::with_capacity(message.len() + 1);
+            reply.push(1);
+            reply.extend_from_slice(message.as_bytes());
+            reply
+        }
+    }
+}
+
+#[cfg(test)]
+mod read_bytes_tests {
+    use super::*;
+    use loom_compiler::{Record, Value};
+
+    #[test]
+    fn read_bytes_returns_raw_bytes_and_enforces_limits() {
+        let dir = std::env::temp_dir().join(format!("loom-read-bytes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sample.bin");
+        let payload = [0xffu8, 0xfe, 0x61, 0x00];
+        std::fs::write(&file, payload).unwrap();
+        let empty = dir.join("empty.bin");
+        std::fs::write(&empty, []).unwrap();
+
+        let call = |path: &std::path::Path, limit: i64| {
+            let mut rec = Record::empty();
+            rec.set("path", Value::string(&path.to_string_lossy()));
+            rec.set("limit", Value::Int(limit));
+            read_bytes_reply(&Value::Record(rec))
+        };
+
+        let ok = call(&file, 16);
+        assert_eq!(ok[0], 0);
+        assert_eq!(&ok[1..], &payload);
+
+        let too_big = call(&file, 2);
+        assert_eq!(too_big[0], 1);
+        assert_eq!(std::str::from_utf8(&too_big[1..]).unwrap(), "Invalid file size or type");
+
+        let zero = call(&empty, 16);
+        assert_eq!(zero[0], 1);
+
+        let folder = call(&dir, 16);
+        assert_eq!(folder[0], 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,3 +1,4 @@
+use super::is_library;
 use loom_compiler::{
     ActionOp, Builtin, DebugSymbols, Document, EachOp, Expr, Instr, NodeKind, PropKey, PropValue, SourceSite, Value,
 };
@@ -407,11 +408,4 @@ fn tick_site(source: Option<&str>) -> Option<SourceSite> {
         }
     }
     None
-}
-
-fn is_library(file: Option<&str>) -> bool {
-    let Some(file) = file else {
-        return false;
-    };
-    file == "prelude" || file.starts_with("prelude/") || file.starts_with("loom:")
 }

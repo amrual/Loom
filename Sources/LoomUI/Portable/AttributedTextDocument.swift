@@ -11,19 +11,7 @@ enum LoomAttributedTextDocument {
     static let linkEvent = "attributedTextLink"
     static let inkInset = CGSize(width: 2, height: 3)
 
-    static let document = Document(
-        state: [StateSlot(name: Slot.content, initial: .list([])), StateSlot(name: Slot.smooth, initial: .bool(false)), StateSlot(name: Slot.role, initial: .string("none"))],
-        exprs: [Expr(code: [.slot(0)]), Expr(code: [.slot(1)]), Expr(code: [.local(0)]), Expr(code: [.slot(2)])],
-        actions: [Action(ops: [.emit(name: linkEvent, args: [2])])],
-        nodes: [Node(kind: .text, props: [
-            Prop(.spans, .expr(0)),
-            Prop(.smoothFonts, .expr(1)),
-            Prop(.paddingH, .constant(.double(Double(inkInset.width)))),
-            Prop(.paddingV, .constant(.double(Double(inkInset.height)))),
-            Prop(.accessibilityRole, .expr(3))
-        ])],
-        handlers: [Handler(name: "link", parameters: 1, action: 0)]
-    )
+    static let document = LoomPlans.attributedText
 
     static func frame(in bounds: CGRect) -> CGRect {
         bounds.insetBy(dx: -inkInset.width, dy: -inkInset.height)

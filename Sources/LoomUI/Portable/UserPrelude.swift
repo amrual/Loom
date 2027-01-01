@@ -94,26 +94,17 @@ public final class LoomUserPrelude {
         let open: Set<String>
         private let lock = NSLock()
         private var texts: [ObjectIdentifier: String] = [:]
-        private var moduleHashes: [String: String] = [:]
 
         init(open: Set<String>) {
             self.open = open
         }
 
-        func text(_ prelude: LoomPreludeText) -> String { known(\.texts, ObjectIdentifier(prelude)) { prelude.text } ?? prelude.text }
-
-        func moduleHash(_ path: String) -> String? {
-            known(\.moduleHashes, path) { (try? Data(contentsOf: URL(fileURLWithPath: path))).map { LoomOverrideRecord.sha256($0) } }
-        }
-
-        private func known<Key: Hashable, Made>(_ all: ReferenceWritableKeyPath<WarmPass, [Key: Made]>, _ key: Key, _ make: () -> Made?) -> Made? {
-            if let known = lock.withLock({ self[keyPath: all][key] }) { return known }
-            guard let made = make() else { return nil }
-            return lock.withLock {
-                if let known = self[keyPath: all][key] { return known }
-                self[keyPath: all][key] = made
-                return made
-            }
+        func text(_ prelude: LoomPreludeText) -> String {
+            let id = ObjectIdentifier(prelude)
+            if let known = lock.withLock({ texts[id] }) { return known }
+            let text = prelude.text
+            lock.withLock { texts[id] = text }
+            return text
         }
     }
 
@@ -161,7 +152,6 @@ public final class LoomUserPrelude {
     }
     private let sessionKey = Data((0..<LoomOverrideSigner.keyLength).map { _ in UInt8.random(in: 0...255) })
     private var environment: (abi: String, cacheDirectory: URL?)?
-    private var analyses = Analyses()
 
     private static let instancesLock = NSLock()
     private static var instances = LoomWeakSet<LoomUserPrelude>()
@@ -708,32 +698,29 @@ public final class LoomUserPrelude {
             record(screen, key: "", .failure(Self.noSourceReason), generation: generation, into: preparation)
             return .failed
         }
-        let source = Result { try LoomFile.source(data, fileName: screen.id + ".loom") }
-        if case let .success(text) = source {
-            if skin != nil, text.contains("sensitive"), LoomSourceCatalog.isSensitive(text) {
-                return skip()
-            }
-            if let base = resolver.prelude, Self.unaffected(text, changes: changes(base: base, key: preludeKey, prelude: { pass.text(prelude) })) {
-                record(screen, key: "", .served, generation: generation, into: preparation)
-                return .unaffected
-            }
+        let source: String
+        do { source = try LoomFile.source(data, fileName: screen.id + ".loom") } catch {
+            record(screen, key: "", .failure("\(error)"), generation: generation, into: preparation)
+            return .failed
         }
-        let keepsSensitive = skin?.keepsSensitiveActions(screen.id) == true
-        func cacheKey(_ abi: String) -> String {
-            build(host, abi: abi).cacheKey(id: screen.id, source: data, prelude: preludeKey, keepsSensitive: keepsSensitive)
+        if skin != nil, source.contains("sensitive"), LoomSourceCatalog.isSensitive(source) { return skip() }
+        let base = resolver.prelude
+        var question: [String: Any] = ["find": screen.id, "folder": screen.folder, "prelude": preludeKey, "source": source.utf8.count, "compares": base != nil,
+                                       "keepsSensitive": skin?.keepsSensitiveActions(screen.id) == true]
+        var found = find(question, source, host: host)
+        if found.first == "changes", let base {
+            question["base"] = base.utf8.count
+            found = find(question, source + base + pass.text(prelude), host: host)
         }
-        let key = cacheKey(resolved(host).abi)
-        func reuse(_ key: String) -> Bool {
-            guard let cached = loadCached(key: key, screen: screen, host: host, pass: pass) else { return false }
-            record(screen, key: key, cached, generation: generation, prewarm: pass.open.contains(screen.id) ? host : nil, into: preparation)
-            return true
+        let key = found.count > 2 ? found[2] : UUID().uuidString
+        if let known = Entry(fields: found) {
+            record(screen, key: key, known.compiled, generation: generation, prewarm: pass.open.contains(screen.id) ? host : nil, into: preparation)
+            return key.isEmpty ? .unaffected : .cached
         }
-        if reuse(key) || host.bundled.map({ reuse(cacheKey($0.abi)) }) == true { return .cached }
         guard preparation != nil || isCurrent(generation) else { return .stale }
         let recorder = ModuleRecorder()
         let compiled: Compiled
         do {
-            let source = try source.get()
             let libraries = Self.libraries(for: screen.id, skin: skin, resolver: resolver)
             let trust = resolver.documentTrust
             let bytes = try LoomCompilation.encoded(source, prelude: pass.text(prelude), libraries: libraries, trust: trust, modules: recorder.wrap(screen.modules, folder: screen.folder), sourceID: screen.sourceID)
@@ -758,13 +745,6 @@ public final class LoomUserPrelude {
         record(screen, key: key, stored, rebuilt: !modules.isEmpty, generation: generation, prewarm: pass.open.contains(screen.id) ? host : nil, into: preparation)
         if case .failure = stored { return .failed }
         return .compiled
-    }
-
-    private func changes(base: String, key: String, prelude: () -> String) -> LoomPreludeChanges {
-        if let known = locked({ analyses.cached(key) }) { return known }
-        let made = LoomPreludeChanges(base: base, prelude: prelude())
-        locked { analyses.record(made, key: key) }
-        return made
     }
 
     private func record(_ screen: Screen, key: String, _ compiled: Compiled?, rebuilt: Bool = false, generation: Int, prewarm host: Host? = nil, into preparation: Preparation? = nil) {
@@ -794,10 +774,6 @@ public final class LoomUserPrelude {
         deliver?([screen.id])
     }
 
-    private func build(_ host: Host, abi: String) -> Build {
-        Build(abi: abi, trust: host.resolver.documentTrust, refusesSensitive: host.resolver.refusesSensitive)
-    }
-
     private func resolved(_ host: Host) -> (abi: String, cacheDirectory: URL?) {
         if let known = locked({ environment }) { return known }
         let made = (abi: host.abi(), cacheDirectory: host.cacheDirectory())
@@ -807,7 +783,7 @@ public final class LoomUserPrelude {
 
     private func openCache(_ host: Host, index: [String: Any]? = nil) -> (cache: LoomBridgeObject, table: LoomBridgeAnswer)? {
         let own = resolved(host), resolver = host.resolver, bundled = host.bundled
-        var request: [String: Any] = ["v": Self.cacheVersion, "trust": Int(resolver.documentTrust.rawValue), "sensitive": resolver.refusesSensitive]
+        var request: [String: Any] = ["v": Self.cacheVersion, "abi": own.abi, "trust": Int(resolver.documentTrust.rawValue), "sensitive": resolver.refusesSensitive]
         request["own"] = own.cacheDirectory.map { ["path": $0.path, "abi": own.abi] }
         request["bundled"] = bundled.map { ["path": $0.folder.path, "abi": $0.abi] }
         request["index"] = index
@@ -844,10 +820,14 @@ public final class LoomUserPrelude {
         throw DecodeError(message: reply.error ?? "invalid document", offset: reply.offset ?? 0)
     }
 
-    private func readCache(_ id: String, key: String, withDocument: Bool, host: Host) -> Data? {
-        guard let input = Self.input(["read": id, "key": key, "document": withDocument]) else { return nil }
-        let answer = cache(host)?.use { loom_prelude_cache_store($0, input, input.count, [], 0) }
+    private func ask(_ request: [String: Any], _ document: [UInt8] = [], host: Host) -> Data? {
+        guard let input = Self.input(request) else { return nil }
+        let answer = cache(host)?.use { loom_prelude_cache_store($0, input, input.count, document, document.count) }
         return (try? answer?.bytes()).map { Data($0) }
+    }
+
+    private func find(_ question: [String: Any], _ texts: String, host: Host) -> [String] {
+        ask(question, Array(texts.utf8), host: host).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
     }
 
     private func store(_ compiled: Compiled, key: String, id: String, modules: [String: String], host: Host) -> Compiled {
@@ -857,15 +837,6 @@ public final class LoomUserPrelude {
         if case let .memory(data) = compiled { document = [UInt8](data) }
         let isStored = cache(host)?.use { loom_prelude_cache_store($0, input, input.count, document, document.count) }.state == LOOM_BRIDGE_DONE
         return isStored && compiled.isMemory ? .file : compiled
-    }
-
-    private func loadCached(key: String, screen: Screen, host: Host, pass: WarmPass) -> Compiled? {
-        guard let data = readCache(screen.id, key: key, withDocument: false, host: host),
-              let copy = try? JSONDecoder().decode(StoredCopy.self, from: data) else { return nil }
-        for (path, hash) in copy.modules {
-            guard pass.moduleHash((path as NSString).isAbsolutePath ? path : screen.folder + path) == hash else { return nil }
-        }
-        return Entry(fields: copy.entry)?.compiled
     }
 
     private func document(for entry: Entry, id: String, host: Host, counting: Bool) -> Resolved? {
@@ -880,7 +851,7 @@ public final class LoomUserPrelude {
                     $0.verifications += 1
                 }
             }
-            guard let body = readCache(id, key: entry.key, withDocument: true, host: host) else { return nil }
+            guard let body = ask(["read": id, "key": entry.key], host: host) else { return nil }
             data = body
         case .failure, .served:
             return nil
@@ -889,15 +860,10 @@ public final class LoomUserPrelude {
             if counting { $0.decodes += 1 } else { $0.prewarms += 1 }
         }
         guard let document = try? Document(data: data, limits: .bundled) else {
-            if entry.compiled == .file { discard(entry.key, host: host) }
+            if entry.compiled == .file { _ = ask(["broken": entry.key], host: host) }
             return nil
         }
         return Resolved(key: entry.key, document: document, cost: data.count * Self.decodedCostFactor)
-    }
-
-    private func discard(_ key: String, host: Host) {
-        guard let input = Self.input(["broken": key]) else { return }
-        _ = cache(host)?.use { loom_prelude_cache_store($0, input, input.count, [], 0) }
     }
 
     private func settleCache(_ host: Host, full: Bool) {
@@ -910,8 +876,7 @@ public final class LoomUserPrelude {
             "ineligible": Array(table.ineligible), "skin": isSkin,
         ]
         if full { request["older"] = older }
-        guard let input = Self.input(request) else { return }
-        _ = cache(host)?.use { loom_prelude_cache_store($0, input, input.count, [], 0) }
+        _ = ask(request, host: host)
     }
 
     private func restoreLaunchIndex() {

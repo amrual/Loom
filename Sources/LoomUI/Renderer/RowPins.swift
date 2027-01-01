@@ -85,7 +85,7 @@ final class RowPins {
     var awaitingPlacement: Bool { source != nil && changes.source != source?.runtime.handle?.id }
 
     func shift(of e: Element) -> CGFloat? {
-        guard source != nil, e.style.rowPin != .null, !rendering, let runtime,
+        guard source != nil, e.style.hasRowPin, !rendering, let runtime,
               (runtime.delegate as? Screen)?.frameRoot?.drawing != true else { return nil }
         guard !awaitingPlacement, let id = runtime.projectedInstance(of: e),
               var reply = runtime.request([.string("presentation"), .int(Int(truncatingIfNeeded: id)), .int(0)], observing: true),

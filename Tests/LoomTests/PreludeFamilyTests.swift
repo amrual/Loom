@@ -23,29 +23,6 @@ final class PreludeFamilyTests: XCTestCase {
         XCTAssertEqual(split.encoded(), monolithic.encoded())
     }
 
-    private func compose(_ base: String, _ definition: String, declaring name: String) -> String {
-        let layer = LoomSkinLayer(id: "custom", official: false, components: [name: definition], versions: [:])
-        let result = LoomSkinComposer.compose(prelude: base, protectedPrelude: base, contracts: [:], definition: { _ in base }, layers: [layer], legacy: { _, text in text })
-        XCTAssertNil(result.refusal)
-        XCTAssertTrue(result.failures.isEmpty)
-        return result.prelude
-    }
-
-    func testChangesReachTheComponentsThatCallAChangedOne() {
-        let base = bundle(chat: "component ChatBubble(text) { HStack { Card(title: text); StarBadge(count: 2) } }")
-        let skinned = compose(base.text, "component StarBadge(count) { Text(\"★\") }", declaring: "StarBadge")
-        let changes = LoomPreludeChanges(base: base.text, prelude: skinned)
-        XCTAssertEqual(changes.changed, ["StarBadge"])
-        XCTAssertTrue(changes.affects("ChatBubble(text: \"x\")"))
-        XCTAssertTrue(changes.affects("StarBadge(count: 1)"))
-        XCTAssertFalse(changes.affects("Card(title: \"x\")"))
-        let tokens = LoomPreludeChanges(base: base.text, prelude: base.text.replacingOccurrences(of: "pageInset = 20", with: "pageInset = 16"))
-        XCTAssertEqual(tokens.changed, ["pageInset"])
-        XCTAssertTrue(tokens.affects("ChatBubble(text: \"x\")"))
-        XCTAssertFalse(tokens.affects("StarBadge(count: 1)"))
-        XCTAssertTrue(LoomPreludeChanges(base: base.text, prelude: base.text).isEmpty)
-    }
-
     #if !os(macOS)
     func testAScreenWithItsOwnShaderIsBuiltWithTheSourceOfTheShader() throws {
         let manager = FileManager.default, root = manager.temporaryDirectory.appendingPathComponent("loom-shader-\(UUID().uuidString)"), source = root.appendingPathComponent("Loom"), output = root.appendingPathComponent("Output")

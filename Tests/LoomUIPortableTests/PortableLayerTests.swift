@@ -114,6 +114,27 @@ final class PortableLayerTests: HeldMotionTestCase {
         XCTAssertTrue(view.paintedOverlays.isEmpty)
     }
 
+    func testMovingALayerRespectsChangesMadeWhileLeavingAndEntering() throws {
+        final class Incoming: SimpleLayer {
+            let other = SimpleLayer()
+            override func hierarchyDidChange() {
+                if isInHierarchy, let old = superlayer?.sublayers?.last, old !== self { other.addSublayer(old) }
+            }
+        }
+        let parent = try XCTUnwrap(window.root.layer), moving = SimpleLayer(), destination = SimpleLayer()
+        parent.addSublayer(moving)
+        moving.didExitHierarchy = { [weak moving] in moving?.addSublayer(destination) }
+        destination.addSublayer(moving)
+        XCTAssertNil(moving.superlayer)
+        XCTAssertTrue(destination.superlayer === moving)
+
+        let old = SimpleLayer(), new = Incoming()
+        parent.addSublayer(old)
+        parent.replaceSublayer(old, with: new)
+        XCTAssertTrue(new.superlayer === parent)
+        XCTAssertTrue(old.superlayer === new.other)
+    }
+
     private func order(_ view: LoomHostView, _ names: [ObjectIdentifier: String]) -> String {
         let parts = view.paintedParts
         return (parts.under.map { names[ObjectIdentifier($0)] ?? "?" } + ["|"] + parts.over.map { part in
@@ -139,6 +160,10 @@ final class PortableLayerTests: HeldMotionTestCase {
         XCTAssertEqual(order(host, names), "|xAwB")
         layer.insertSublayer(layers[2], below: try XCTUnwrap(views[1].layer))
         layer.insertSublayer(layers[3], above: layers[1])
+        XCTAssertEqual(order(host, names), "|xzAwyB")
+        layer.insertSublayer(layers[1], above: layers[3])
+        XCTAssertEqual(order(host, names), "|zxAwyB")
+        layer.insertSublayer(layers[1], below: layers[3])
         XCTAssertEqual(order(host, names), "|xzAwyB")
         host.addSubview(views[2], positioned: .below, relativeTo: views[0])
         XCTAssertEqual(order(host, names), "|xzCAwyB")

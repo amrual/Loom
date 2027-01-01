@@ -140,7 +140,7 @@ final class LazyTextFieldTests: LoomUITestCase {
         let frame = try XCTUnwrap(layer.previewFrame)
         let p = layer.convert(CGPoint(x: frame.midX, y: frame.midY), to: view.content)
         XCTAssertNotNil(view.lazyField(at: p))
-        XCTAssertEqual(view.textCursor(at: p), .iBeam)
+        XCTAssertEqual(view.resolvedCursor(at: p), .iBeam)
         let location = view.convert(p, to: nil)
         let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: location, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))

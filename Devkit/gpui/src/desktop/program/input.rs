@@ -1,9 +1,10 @@
 use super::{super::{field, window}, Input, Note, Page, guest::Turn, running};
 use field::{Edit, LoomHostRect, REPEATED_TEXT};
-use loom_bridge::{Point, Pointer, PressTravel, Roll, Stand, Step, commands::{self, control, typing}, with_page};
+use loom_bridge::{InstanceId, Point, Pointer, PressTravel, Roll, Stand, Step, commands::{self, control, typing}, keyboard, with_page};
 use std::{cell::{Cell, RefCell}, rc::Rc};
 
 const NONE: u32 = u32::MAX;
+const PASTE: u32 = 4;
 
 thread_local! {
     static SESSIONS: Cell<u32> = const { Cell::new(0) };
@@ -147,6 +148,10 @@ pub(super) fn documented(name: &str) -> &str {
         "pagedown" => "pageDown",
         name => name,
     }
+}
+
+fn held_names(modifiers: u32) -> Vec<Input<'static>> {
+    NAMES.iter().filter(|(mask, _)| modifiers & mask != 0).map(|&(_, name)| Input::Text(name)).collect()
 }
 
 pub(super) fn point([x, y]: [f64; 2]) -> [Input<'static>; 2] {
@@ -306,6 +311,9 @@ impl Page {
             let session = SESSIONS.get().wrapping_add(1).max(1);
             SESSIONS.set(session);
             hands.session.set(session);
+            if let Some(window) = running() {
+                window.release_held();
+            }
         }
         let show = |text: &str, is_secret, [anchor, caret, from, to]: [u32; 4], frame: [f64; 4]| {
             let frame = hands.stand.get().map_or(frame, |stand| stand.out(frame));
@@ -677,17 +685,48 @@ impl Page {
     }
 
     fn route(&self, name: &str, modifiers: u32) -> bool {
-        let held = NAMES.iter().filter(|(mask, _)| modifiers & mask != 0).map(|(_, name)| Input::Text(name));
-        let held = held.collect::<Vec<_>>();
-        self.hand_over(&[Input::Text(name), Input::List(&held), Input::Bool(modifiers & HELD != 0)])
+        self.hand_over(&[Input::Text(name), Input::List(&held_names(modifiers)), Input::Bool(modifiers & HELD != 0)])
+    }
+
+    fn asks_field_key(&self, name: &str, modifiers: u32) -> bool {
+        let Some(id) = self.with(|page| page.field_key_target().map(str::to_owned)).flatten() else { return false };
+        self.offer_to("fieldKey", &[Input::Text(name), Input::Text(&id), Input::Bool(false), Input::List(&held_names(modifiers))])
+    }
+
+    fn takes_shortcut(&self, name: &str, modifiers: u32) -> bool {
+        if modifiers & PLATFORM != 0 {
+            return self.route(name, modifiers);
+        }
+        let shift = if modifiers & SHIFT != 0 { keyboard::SHIFT } else { 0 };
+        let repeat = if modifiers & HELD != 0 { keyboard::REPEAT } else { 0 };
+        let keys = Input::Int((keyboard::CONTROL | shift | repeat).into());
+        self.touch([0.; 2], 0, &[Input::Int(typing::KEY), Input::Int(u16::MAX.into()), Input::Text(name), keys])
+    }
+
+    fn keeps_shortcuts(&self) -> bool {
+        self.with(|page| page.keeps_shortcuts()) == Some(true)
+    }
+
+    fn focused(&self) -> Option<InstanceId> {
+        self.with(|page| page.focused_identity()).flatten()
+    }
+
+    pub(super) fn release_held(&self) {
+        for page in self.tree() {
+            page.release_key(Input::Null);
+        }
     }
 
     fn hand_over(&self, args: &[Input<'_>]) -> bool {
-        if self.read(|page| page.session.has_handler("key")) != Some(true) {
+        self.offer_to("key", args)
+    }
+
+    fn offer_to(&self, handler: &str, args: &[Input<'_>]) -> bool {
+        if self.read(|page| page.session.has_handler(handler)) != Some(true) {
             return false;
         }
         let earlier = self.0.calls.borrow().len();
-        let is_done = self.send(&[Input::Int(commands::HANDLE), Input::Text("key"), Input::List(args)]);
+        let is_done = self.send(&[Input::Int(commands::HANDLE), Input::Text(handler), Input::List(args)]);
         let is_passed = {
             let mut calls = self.0.calls.borrow_mut();
             let passed = (earlier..calls.len()).find(|&at| calls[at].name == "ui.pass");
@@ -731,12 +770,18 @@ impl Page {
         let editor = self.0.hands.editor.get();
         self.0.hands.keyed.set(matches!(name, "space" | "enter" | "menu").then(|| self.focused_middle()).flatten());
         if name == "menu" {
-            return self.open_menu_at_caret();
+            if modifiers & HELD == 0 {
+                self.open_menu_at_caret();
+            }
+            return;
         }
         if editor.is_none() && name == "c" && modifiers & (CONTROL | COMMAND) != 0 && let Some(text) = loom_bridge::selected_text(self.0.id) {
             return self.copy(&text);
         }
-        if is_shortcut(name, modifiers) && !(editor.is_some() && matches!(name, "a" | "c" | "x" | "z")) && (self.route(name, modifiers) || outer.is_some_and(|outer| outer.route(name, modifiers))) {
+        if is_shortcut(name, modifiers) && !(editor.is_some() && matches!(name, "a" | "c" | "x" | "z"))
+            && !outer.unwrap_or(self).tree().iter().any(Self::keeps_shortcuts)
+            && (self.takes_shortcut(name, modifiers) || outer.is_some_and(|outer| outer.takes_shortcut(name, modifiers)))
+        {
             return;
         }
         if editor.is_some_and(|editor| name != "tab" || editor.typing == Typing::Code)
@@ -744,8 +789,14 @@ impl Page {
         {
             return;
         }
+        let outer = outer.filter(|_| editor.is_none());
         if name == "tab" {
-            if self.has_pass() && self.offer(name, modifiers) {
+            let held = self.focused();
+            if editor.is_some() && self.asks_field_key(name, modifiers)
+                || self.has_pass() && self.offer(name, modifiers)
+                || outer.is_some_and(|outer| outer.has_pass() && outer.offer(name, modifiers))
+                || self.focused() != held
+            {
                 return;
             }
             let way = [Input::Int(control::TRAVERSE), Input::Bool(modifiers & SHIFT == 0)];
@@ -755,7 +806,7 @@ impl Page {
         }
         let press = [Input::Int(control::KEY), Input::Text(name), Input::Bool(modifiers & HELD != 0)];
         let is_taken = self.ask(&[Input::Text("focusRoute"), Input::Null, Input::Text(name)]).is_some_and(|answer| answer.first() == Some(&1));
-        if !is_taken && (documented(name) != name || LISTED.contains(&name)) && self.offer(name, modifiers) {
+        if !is_taken && (documented(name) != name || LISTED.contains(&name)) && (self.offer(name, modifiers) || outer.is_some_and(|outer| outer.offer(name, modifiers))) {
             return;
         }
         if name == "enter" && !is_taken && self.take_return() {
@@ -790,6 +841,9 @@ impl Page {
         if is_moved {
             return typist.publish();
         }
+        if edit.kind == PASTE && typist.0.hands.editor.get().is_none() {
+            return self.key("v", CONTROL | COMMAND | if edit.is_plain { SHIFT } else { 0 });
+        }
         if Rc::ptr_eq(&typist.0, &self.0) {
             self.own_typed(edit);
         } else {
@@ -818,7 +872,7 @@ impl Page {
             }
             2 => _ = self.edit(&[Input::Int(typing::UNMARK)]),
             3 => _ = self.edit(&[&[Input::Int(typing::SELECT)], range].concat()),
-            4 => _ = self.edit(&[Input::Int(typing::PASTE), text]),
+            PASTE => _ = self.edit(&[Input::Int(typing::PASTE), text]),
             _ => (),
         }
     }

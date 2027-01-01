@@ -49,8 +49,7 @@ impl Split {
         if !self.list_on_right() {
             return point;
         }
-        let accessory = self.accessory_width(self.mode == Mode::Minimized);
-        Point { x: self.host.size.width - point.x + self.fixed_leading_width() - accessory, y: point.y }
+        Point { x: self.host.size.width - point.x, y: point.y }
     }
 
     pub fn resize_cursor(&self, point: Point) -> (bool, bool) {

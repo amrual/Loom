@@ -138,14 +138,6 @@ pub(crate) fn source(operation: &str, text: &str) -> Option<Vec<u8>> {
             }
         }
         "preludeNames" => out.list(Prelude::declared(text), Output::text),
-        "preludeWords" => out.list(Prelude::identifiers(text), Output::text),
-        "preludeChanges" => {
-            let (length, bodies) = text.split_once('\n')?;
-            let (base, source) = bodies.split_at_checked(length.parse().ok()?)?;
-            let (changed, reaching) = Prelude::changes(base, source);
-            out.list(changed, Output::text);
-            out.list(reaching, Output::text);
-        }
         _ => return None,
     }
     Some(out.0)

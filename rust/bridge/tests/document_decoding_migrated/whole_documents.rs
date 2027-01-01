@@ -553,4 +553,11 @@ VStack { for it in items key it.id { Text(it.name) } }"#;
         assert_eq!(presentation.map(|(_, value)| value), Some(&Value::from("modal")));
         assert_eq!(found.encoded().unwrap(), new);
     }
+    let simple = compiled("state a = 1\nText(\"\\(a)\")", Trust::User);
+    let simple_new = simple.encoded().unwrap();
+    let v1 = b"LOOM\x01\0\x02\0\x01a\0\x01\x01\x03\x02\x01\x02\x01\0\x0a\x01\0\x01\x03\0\x01\0\x01\0\0\0";
+    assert_eq!(v1[4], 1);
+    let found_v1 = read(&decode(v1, DecodeProfile::Standard).unwrap());
+    assert_same(&found_v1, &simple, "version 1");
+    assert_eq!(found_v1.encoded().unwrap(), simple_new);
 }

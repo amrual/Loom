@@ -155,32 +155,34 @@ fn a_child_gets_the_profile_and_the_saved_input_comes_from_its_corpus() {
         fs::remove_dir_all(folder.join("out")).unwrap();
         inputs
     };
-    for (name, text) in [("profile", "From the profile"), ("host", "From the host")] {
-        fs::create_dir_all(folder.join("repo").join(name)).unwrap();
-        fs::write(folder.join("repo").join(name).join("page.loom"), format!("Text(\"{text}\")")).unwrap();
-    }
+    fs::create_dir_all(folder.join("repo/profile")).unwrap();
+    fs::write(folder.join("repo/profile/page.loom"), "Text(\"From the profile\")").unwrap();
     fs::create_dir(folder.join("shop")).unwrap();
     let child = script(&folder, "child", "#!/bin/sh\nshift 5\necho \"$@\" > \"$0.arguments\"\nexit 3\n");
     let args = [words("fuzz --targets runtime --seed 7 --seconds 1 --out"), vec![at("out"), "--repo".into(), at("repo"), "--profile".into(), at("shop")]].concat();
-    let corpus = |args: &[String], prelude| host(args, Some("host"), Some(prelude));
     for (tooling, expected) in [
-        (r#","tooling":{"fuzzCorpusDirectory":"profile"}"#, "Text(\"From the profile\")"),
-        ("", "Text(\"From the host\")"),
+        (r#","tooling":{"fuzzCorpusDirectory":"profile"}"#, &["Text(\"From the profile\")"][..]),
+        ("", &[]),
     ] {
         fs::write(folder.join("shop/profile.json"), format!(r#"{{"name":"Shop","libraries":[]{tooling}}}"#)).unwrap();
-        super::HOST.set(corpus(&args, "component {").unwrap());
+        super::HOST.set(host(&args).unwrap());
         assert_eq!(run_fuzz(&args, &child, &mut |_| {}).exit_code, 1);
-        assert_eq!(saved(), [expected]);
+        assert_eq!(saved(), expected);
         assert_eq!(
             fs::read_to_string(at("child.arguments")).unwrap(),
             format!("--repo {} --profile {}\n", at("repo"), at("shop"))
         );
     }
-    let bare = &args[..args.len() - 2];
-    assert!(corpus(bare, "component {").is_err());
-    let own = corpus(bare, "component Badge() { Text(\"Host\") }").unwrap();
+    let profile = r#"{"name":"Shop","libraries":[],"prelude":"prelude.loom","tooling":{"fuzzCorpusDirectory":"profile"}}"#;
+    fs::write(folder.join("shop/profile.json"), profile).unwrap();
+    fs::write(folder.join("shop/prelude.loom"), "component {").unwrap();
+    assert!(host(&args).is_err());
+    fs::write(folder.join("shop/prelude.loom"), "component Badge() { Text(\"Shop\") }").unwrap();
+    let own = host(&args).unwrap();
     assert!(own.prelude.is_some());
-    assert_eq!(own.regressions, ["Text(\"From the host\")"]);
+    assert_eq!(own.regressions, ["Text(\"From the profile\")"]);
+    let bare = host(&args[..args.len() - 2]).unwrap();
+    assert!(bare.prelude.is_none() && bare.regressions.is_empty());
     fs::remove_dir_all(&folder).unwrap();
 }
 

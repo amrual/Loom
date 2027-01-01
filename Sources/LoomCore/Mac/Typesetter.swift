@@ -154,7 +154,7 @@ extension LoomTypesetter {
         public let length: Int
         public let offset: Double
         private let textStart: Int
-        private var letters: LetterLineBreaks?
+        private var wrapsLongProse = false
         private var text: NSAttributedString?
 
         public init(_ typesetter: CTTypesetter, length: Int, offset: Double = 0) {
@@ -173,19 +173,29 @@ extension LoomTypesetter {
             length = text.length
             offset = 0
             textStart = start
-            letters = LetterLineBreaks(tail)
+            wrapsLongProse = Self.wrapsLongProse(tail)
             self.text = text
         }
 
         public init(_ text: NSAttributedString, offset: Double = 0) {
             self.init(CTTypesetterCreateWithAttributedString(text), length: text.length, offset: offset)
-            letters = LetterLineBreaks(text)
+            wrapsLongProse = Self.wrapsLongProse(text)
             self.text = text
         }
 
+        private static func wrapsLongProse(_ text: NSAttributedString) -> Bool {
+            guard text.length >= 128 else { return false }
+            var result = true
+            text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+                guard value != nil, (value as? NSParagraphStyle)?.lineBreakMode != .byWordWrapping else { return }
+                result = false
+                stop.pointee = true
+            }
+            return result
+        }
+
         public func suggestedCount(at start: Int, width: CGFloat) -> Int {
-            let start = start - textStart, width = Double(width)
-            return letters?.count(at: start, width: width, in: typesetter) ?? CTTypesetterSuggestLineBreak(typesetter, start, width)
+            CTTypesetterSuggestLineBreak(typesetter, start - textStart, Double(width))
         }
 
         public func count(at start: Int, width: CGFloat) -> Int {
@@ -214,14 +224,14 @@ extension LoomTypesetter {
 
         package func lay(_ ask: LoomLabelAsk, exact: Bool = false, hardBreaks: Bool = true,
                          options: [LoomBlockOptions] = [], blocks: [LoomLayoutBlock] = [],
-                         known: [CTLine] = [], keeping previous: Laid? = nil,
+                         known: [CTLine] = [], keeping previous: Laid? = nil, onlyLines: Bool = false,
                          makeMark: (_ at: Int, _ styled: Bool) -> CTLine? = { _, _ in nil }) -> Laid? {
             guard let text else { return nil }
-            let stackedAsk = LoomStackedAsk(label: ask, first: textStart, exact: exact, hardBreaks: hardBreaks, prose: letters != nil)
+            let stackedAsk = LoomStackedAsk(label: ask, first: textStart, exact: exact, hardBreaks: hardBreaks, prose: wrapsLongProse)
             var mark: CTLine?
             var knownLines = known
             var rowCount = options.isEmpty ? 0 : (options[0].limit > 0 ? options[0].limit : max(1, min(text.length, 64)))
-            if ask.cutsOnlyWhenTextRemains {
+            if ask.cutsOnlyWhenTextRemains, !onlyLines {
                 let remaining = max(0, text.length - ask.start)
                 rowCount = ask.above + min(remaining, ask.stack.limit > 0 ? ask.stack.limit : remaining)
             }
@@ -246,7 +256,7 @@ extension LoomTypesetter {
                     if !made.isEmpty { knownLines.append(contentsOf: made) }
                     continue
                 }
-                if found.isShort {
+                if found.isShort, !onlyLines {
                     let count = made.count - (found.hasSource ? 1 : 0)
                     if rows.count < ask.above + count {
                         rows.append(contentsOf: repeatElement(LoomStackedRow(), count: ask.above + count - rows.count))

@@ -3,19 +3,29 @@ import LoomApp; import LoomCore
 import LoomNavigation
 
 final class ModalFrame {
-    let page: LoomView
+    let page: any LoomPageView
     let box = LoomPresentationHost(frame: .zero)
     var isMorphing = false
     var onUpdate: (() -> Void)?
+    private var lastSize = CGSize.zero
 
-    init(_ page: LoomView) {
+    init(_ page: any LoomPageView) {
         self.page = page
         page.autoresizingMask = [.width, .height]
-        page.nativesFollowPaintOrder = true
-        page.usesWindowPointerForPressTarget = { $0.kind == .button }
+        if let view = page as? LoomView {
+            view.nativesFollowPaintOrder = true
+            view.usesWindowPointerForPressTarget = { $0.kind == .button }
+        }
         page.backgroundToken = "clear"
         page.acceptsFocus = false
         (box.followsElementFrame, box.blocksMisses) = (true, true)
+    }
+
+    private var hasPresentedBox: Bool {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let direct = page as? LoomMacPageView { return direct.hasPresentedHost }
+        #endif
+        return (page as? LoomView)?.presentationRoutes.isEmpty == false
     }
 
     func open() {
@@ -26,18 +36,28 @@ final class ModalFrame {
         }
         Self.joinRunLoopCommit()
         syncBox()
-        if page.presentationRoutes.isEmpty || page.hasPendingUpdate { page.updateNow() }
+        if !hasPresentedBox || page.hasPendingUpdate { page.updateNow() }
         box.frame = boxFrame
     }
 
     func hides(_ area: CGRect) -> Bool {
         guard !page.isHidden, page.frame.contains(area) else { return false }
-        return LoomWindowCover.hides(page.bounds, by: page.runtime.root, frame: { page.rect(of: $0) }, alpha: { page.theme.color($0, default: "clear").alpha })
+        let alpha = { (color: ColorRef) in self.page.theme.color(color, default: "clear").alpha }
+        if let view = page as? LoomView { return LoomWindowCover.hides(page.bounds, by: view.runtime.root, frame: { view.rect(of: $0) }, alpha: alpha) }
+        #if os(macOS) && !LOOM_PORTABLE
+        return page.automationElements.map { root in withExtendedLifetime(root) { LoomWindowCover.hides(page.bounds, by: root, frame: \.frame, alpha: alpha) } } ?? false
+        #else
+        return false
+        #endif
     }
 
-    func resize(to size: CGSize) {
+    @discardableResult
+    func resize(to size: CGSize) -> Bool {
+        guard size != lastSize else { return false }
+        lastSize = size
         page.runtime.set("bw", .double(Double(size.width)))
         page.runtime.set("bh", .double(Double(size.height)))
+        return true
     }
 
     func reattach(_ view: LoomHost) {
@@ -67,20 +87,22 @@ final class ModalFrame {
     func play(_ event: String, _ arguments: [Value], onto elements: [String: [String]] = [:],
               moving targets: [(carrier: String, target: LoomKeyframeTarget)] = [], holdsLastFrame: Bool = false, completion: (() -> Void)? = nil) {
         Self.joinRunLoopCommit()
-        _ = page.handle(event, arguments)
+        _ = page.runtime.handle(event, arguments)
+        page.updateNow()
         var pending = completion
         let last = completion == nil ? nil : field("moves", "done")?.asString
         for (carrier, target) in targets {
             let ends = carrier == last
-            if page.mirrorKeyframes(of: "modal.motion.\(carrier)", onto: target, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: ends ? pending : nil), ends { pending = nil }
+            if page.playKeyframes(of: "modal.motion.\(carrier)", onto: target, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: ends ? pending : nil) {
+                if ends { pending = nil }
+            } else { target.removeKeyframes() }
         }
         for (carrier, ids) in elements {
-            for layer in ids.flatMap({ id in page.element(id: id)?.appKitLayer.map { [$0] } ?? page.attachmentLayers(id: id) }) {
-                _ = page.mirrorKeyframes(of: "modal.motion.\(carrier)", onto: layer)
+            for layer in ids.flatMap({ id in (page as? LoomView)?.element(id: id)?.appKitLayer.map { [$0] } ?? page.attachmentLayers(id: id) }) {
+                if !page.playKeyframes(of: "modal.motion.\(carrier)", onto: layer) { layer.removeKeyframes() }
             }
         }
         pending?()
-        page.forgetKeyframeMirrors()
     }
 
     private func layout(_ id: String) -> CGRect? { page.pageRect(id, skipHidden: false, layoutOnly: true) }
@@ -97,12 +119,24 @@ final class ModalFrame {
 
     private func syncBox() {
         guard !isMorphing else { return }
-        if let container = page.element(id: "modal.container") {
-            guard box.element !== container || page.presentationRoutes.isEmpty else { return }
-            if box.superview == nil { page.addSubview(box) }
-            page.setPresentationHosts([(container, box)])
-        } else if !page.presentationRoutes.isEmpty {
-            page.setPresentationHosts([])
+        #if os(macOS) && !LOOM_PORTABLE
+        if let direct = page as? LoomMacPageView {
+            if direct.renderPasses == 0 || layout("modal.container") != nil {
+                if box.superview == nil { page.addSubview(box) }
+                direct.present("modal.container", in: box)
+            } else if direct.hasPresentedHost {
+                direct.present("modal.container", in: nil); box.removeFromSuperview()
+            }
+            return
+        }
+        #endif
+        guard let view = page as? LoomView else { return }
+        if let container = view.element(id: "modal.container") {
+            guard box.element !== container || view.presentationRoutes.isEmpty else { return }
+            if box.superview == nil { view.addSubview(box) }
+            view.setPresentationHosts([(container, box)])
+        } else if !view.presentationRoutes.isEmpty {
+            view.setPresentationHosts([])
             box.removeFromSuperview()
         }
     }

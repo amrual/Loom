@@ -73,7 +73,6 @@ pub struct Accessory {
 pub(super) struct Pane {
     pub id: u64,
     pub proportion: Proportion,
-    pub is_fixed: bool,
     pub insets: Option<Insets>,
     pub frame: Rect,
     pub drawn: Size,
@@ -99,7 +98,7 @@ pub struct PanePlace {
 
 impl Split {
     pub(super) fn insert(&mut self, id: u64, index: usize, proportion: Proportion, frame: Rect) {
-        let pane = Pane { id, proportion, is_fixed: false, insets: Some(Insets::default()), frame, drawn: frame.size };
+        let pane = Pane { id, proportion, insets: Some(Insets::default()), frame, drawn: frame.size };
         self.panes.insert(index.min(self.panes.len()), pane);
     }
 
@@ -111,12 +110,6 @@ impl Split {
     pub(super) fn set_proportion(&mut self, pane: u64, proportion: Proportion) {
         if let Some(pane) = self.pane(pane) {
             pane.proportion = proportion;
-        }
-    }
-
-    pub(super) fn set_fixed(&mut self, pane: u64, is_fixed: bool) {
-        if let Some(pane) = self.pane(pane) {
-            pane.is_fixed = is_fixed;
         }
     }
 
@@ -142,23 +135,12 @@ impl Split {
         })
     }
 
-    fn fixed(&self) -> impl Iterator<Item = &Pane> {
-        self.panes.iter().filter(|pane| pane.is_fixed && pane.insets.is_some())
+    pub(super) fn current_accessory_width(&self) -> f64 {
+        self.accessory_width(self.mode == Mode::Minimized)
     }
 
-    pub fn fixed_count(&self) -> usize {
-        self.fixed().count()
-    }
-
-    pub(super) fn fixed_width(&self, collapsed: bool) -> f64 {
-        self.fixed().fold(0., |sum, pane| {
-            let accessory = self.accessory.filter(|accessory| collapsed && accessory.pane == pane.id);
-            sum + accessory.map_or(pane.proportion.min, |accessory| accessory.collapsed_width)
-        })
-    }
-
-    pub fn fixed_leading_width(&self) -> f64 {
-        self.fixed_width(self.mode == Mode::Minimized)
+    pub fn has_accessory(&self) -> bool {
+        self.live_accessory().is_some()
     }
 
     pub(super) fn is_right(&self, trails: bool) -> bool {
@@ -178,9 +160,9 @@ impl Split {
         let accessory = self.live_accessory();
         let accessory_right = accessory.is_some_and(|(_, accessory)| self.is_right(accessory.trails));
         let last = self.panes.len().saturating_sub(1);
-        let list = self.panes[..last]
-            .iter()
-            .position(|pane| pane.insets.is_some() && !pane.is_fixed)
+        let own = accessory.map(|(own, _)| own);
+        let list = (0..last)
+            .find(|&index| self.panes[index].insets.is_some() && Some(index) != own)
             .filter(|_| self.mode.has_handle());
         let list_right = list.is_some() && self.list_on_right();
         let reserves_right = list_right || (list.is_none() && accessory_right);
@@ -193,7 +175,7 @@ impl Split {
         for (index, pane) in self.panes.iter_mut().enumerate() {
             let is_last = index == last;
             let is_list = Some(index) == list;
-            let is_accessory = accessory.is_some_and(|(own, _)| own == index);
+            let is_accessory = Some(index) == own;
             let moves = is_list && list_right;
             let insets = pane.insets.unwrap_or_default();
             let proposed = if pane.insets.is_some() && pane.proportion.fills() && !is_last {

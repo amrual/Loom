@@ -123,9 +123,9 @@ final class EffectsTests: XCTestCase {
         var rect: Element?
         var text: Element?
         rt.root.forEachDescendant { if $0.kind == .rect { rect = $0 } else if $0.kind == .text { text = $0 } }
-        XCTAssertTrue(rect?.storedStyle.paintsEffects ?? false)
+        XCTAssertTrue(rect?.storedStyle.needsLayer ?? false)
         XCTAssertEqual(rect?.style.blur, 2)
-        XCTAssertFalse(text?.storedStyle.paintsEffects ?? true)
+        XCTAssertFalse(text?.storedStyle.needsLayer ?? true)
         XCTAssertLessThanOrEqual(class_getInstanceSize(Element.self), 600)
     }
 

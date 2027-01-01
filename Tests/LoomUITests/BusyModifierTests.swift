@@ -104,10 +104,8 @@ final class BusyModifierTests: LoomUITestCase {
     func testAModifierThatWasNeverTrueSkipsTheBusyScanUntilItTurnsTrue() throws {
         let view = try makeView(row)
         XCTAssertTrue(view.runtime.hasBusy)
-        XCTAssertFalse(view.runtime.hasBeenBusy)
         XCTAssertFalse(view.hasBusyElement)
         set(view, "pending", .bool(true))
-        XCTAssertTrue(view.runtime.hasBeenBusy)
         XCTAssertTrue(view.hasBusyElement)
         set(view, "pending", .bool(false))
         XCTAssertFalse(view.hasBusyElement)
@@ -115,7 +113,6 @@ final class BusyModifierTests: LoomUITestCase {
 
     func testAConstantBusyModifierIsBusyFromTheFirstUpdate() throws {
         let view = try makeView(row.replacingOccurrences(of: ".busy(pending)", with: ".busy(true)"))
-        XCTAssertTrue(view.runtime.hasBeenBusy)
         XCTAssertTrue(view.hasBusyElement)
         let rowElement = try XCTUnwrap(view.element(id: "row"))
         XCTAssertTrue(rowElement.style.busy)

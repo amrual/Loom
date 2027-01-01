@@ -8,7 +8,7 @@ extension LoomPlatformView {
 extension LoomView {
     package func isBusy(_ e: Element) -> Bool { runtime.hasBusy && (rustPage?.isBusy(e) ?? e.isInBusySubtree) }
 
-    public var hasBusyElement: Bool { rustDeferredLayout && rustPage?.isLive == true ? rustPage?.hasBusy == true : runtime.hasBeenBusy && LoomBusyAnnouncement.containsBusy(runtime.root) }
+    public var hasBusyElement: Bool { rustPage?.isLive == true ? rustPage?.hasBusy == true : runtime.handle?.motion.map { $0.flags & 2 != 0 } == true }
 
 }
 

@@ -194,7 +194,7 @@ package extension LoomGestureHost {
     }
 
     func deliverScroll(to e: Element, at p: CGPoint, dx: CGFloat, dy: CGFloat, timestamp: TimeInterval, precise: Bool, phase: String = "", momentum: String = "", modifiers: LoomModifierFlags, inverted: Bool = false) -> Bool {
-        guard LoomFocusTraversal.isVisible(e, in: runtime, forTab: false) || inputPage?.lends(e) == true, !e.style.disabled,
+        guard LoomFocusTraversal.isVisible(e, in: runtime) || inputPage?.lends(e) == true, !e.style.disabled,
               let action = e.style.onScroll, let raw = pointInElement(p, of: e) else { return false }
         let local = CGPoint(x: logicalX(raw.x, in: e), y: raw.y)
         tracksPointer = true

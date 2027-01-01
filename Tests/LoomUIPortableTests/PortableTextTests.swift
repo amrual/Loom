@@ -263,7 +263,7 @@ final class PortableTextTests: XCTestCase {
         let first = LoomCoreTextBackend.LabelLayout(label, width: 40)
         XCTAssertTrue(LoomCoreTextBackend.LabelLayout.reusing(first, label, width: 40) === first)
         XCTAssertFalse(LoomCoreTextBackend.LabelLayout.reusing(first, label, width: 41) === first)
-        XCTAssertLessThanOrEqual(first.firstLineWidth, 40)
+        XCTAssertLessThanOrEqual(first.size.width, 40)
     }
 
     func testMarkdownLabelMarksBoldAndLinks() {

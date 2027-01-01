@@ -74,7 +74,8 @@ final class InteractionTests: LoomUITestCase {
 
         view.runtime.set("inserted", .bool(true))
         view.updateNow()
-        XCTAssertEqual(view.focusRing.frame, view.absoluteFrame(send).insetBy(dx: -3, dy: -3))
+        XCTAssertEqual(view.focusRing.frame, view.rect(of: send).insetBy(dx: -3, dy: -3))
+        XCTAssertEqual(view.focusRing.frame.minY, 77)
 
         view.scroll(list, by: 300)
         XCTAssertTrue(view.focusRing.isHidden)

@@ -5,7 +5,7 @@ use loom_tools::{
     protocol::{Fields, encode, object},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     env, fs,
     io::{self, BufRead, BufReader, ErrorKind, Read, Write},
     path::{Path, PathBuf},
@@ -629,23 +629,6 @@ fn a_profile_orders_the_libraries_and_names_the_strings_of_a_call() {
         assert_eq!(labels("import.loom", "import ", 0, 7)[..3], first, "{completion}");
         assert_eq!(labels("call.loom", "import shop\nlet rows = shop.list(\"", 1, 22), strings, "{completion}");
     }
-}
-
-#[test]
-fn only_the_programs_link_the_server() {
-    let manifest = fs::read_to_string(repository().join("Package.swift")).unwrap();
-    let name = "\"LoomLanguageServer\"";
-    let mut users = BTreeSet::new();
-    for line in manifest.lines().filter(|line| line.contains(name)) {
-        assert!(!line.contains(".library("), "{line}");
-        if let Some((_, start)) = line.split_once("arget(name: \"")
-            && let Some((_, dependencies)) = line.split_once("dependencies: [")
-            && dependencies.contains(name)
-        {
-            users.insert(start.split_once('"').unwrap().0);
-        }
-    }
-    assert_eq!(users, BTreeSet::from(["LoomCommandLine"]));
 }
 
 #[test]

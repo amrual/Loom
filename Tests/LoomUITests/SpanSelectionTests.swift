@@ -58,12 +58,13 @@ final class SpanSelectionTests: XCTestCase {
         quote.link = "header"
         for i in rich.runs.indices { rich.runs[i].quote = quote }
         let registry = LoomHostText()
-        let publication = try XCTUnwrap(registry.publish("quote", spans: .spans(LoomParsedSpans(rich)), font: FontSpec(size: 13), theme: .light, maxWidth: 122))
+        let layout = try XCTUnwrap(TextSystem.shapeSpans(LoomParsedSpans(rich), font: FontSpec(size: 13), theme: .light, maxWidth: 122))
+        let spans = LoomHostText.spans(id: "quote", generation: registry.register("quote", layout.withFixedColors()), text: rich.string)
         let document = try LoomCompiler.compile("""
         state body = []
         Text(spans: body).font(size: 13).selectable().id("body")
         """)
-        let view = LoomView(document: document, initialState: ["body": publication.spans], frame: CGRect(origin: .zero, size: publication.size), trust: .app, hostTextRegistry: registry)
+        let view = LoomView(document: document, initialState: ["body": spans], frame: CGRect(origin: .zero, size: layout.size), trust: .app, hostTextRegistry: registry)
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "body"))
         let box = try XCTUnwrap(view.textBox(element))

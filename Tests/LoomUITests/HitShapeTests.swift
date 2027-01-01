@@ -48,9 +48,8 @@ final class HitShapeTests: XCTestCase {
         XCTAssertEqual(value(view, "over"), .bool(true))
         view.mouseMoved(with: event(view, .mouseMoved, CGPoint(x: 115, y: 95)))
         XCTAssertEqual(value(view, "over"), .bool(false))
-        let cursor: (Element) -> Bool = { !$0.style.cursor.isEmpty }
-        XCTAssertNotNil(view.hit(view.runtime.root, CGPoint(x: 60, y: 50), cursor))
-        XCTAssertNil(view.hit(view.runtime.root, CGPoint(x: 115, y: 95), cursor))
+        XCTAssertEqual(view.resolvedCursor(at: CGPoint(x: 60, y: 50)), NSCursor.openHand)
+        XCTAssertNil(view.resolvedCursor(at: CGPoint(x: 115, y: 95)))
         view.runtime.set("shape", "rect")
         view.updateNow()
         try click(view, CGPoint(x: 115, y: 95))

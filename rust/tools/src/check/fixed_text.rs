@@ -1,3 +1,4 @@
+use super::is_library;
 use loom_compiler::{Builtin, DebugSymbols, Document, Expr, Instr, NodeKind, Prop, PropKey, PropValue, SourceSite, Value};
 use std::collections::HashSet;
 
@@ -23,13 +24,6 @@ pub(crate) fn sites(document: &Document, symbols: Option<&DebugSymbols>) -> Vec<
         found.push(site.clone());
     }
     found
-}
-
-fn is_library(file: Option<&str>) -> bool {
-    let Some(file) = file else {
-        return false;
-    };
-    file == "prelude" || file.starts_with("prelude/") || file.starts_with("loom:")
 }
 
 fn is_boxed(props: &[Prop], exprs: &[Expr]) -> bool {

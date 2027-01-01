@@ -99,7 +99,14 @@ open class SimpleLayer: LoomHostLayer {
     public var isGeometryFlipped = false { didSet { if isGeometryFlipped != oldValue { changed(295) } } }
     public var autoresizingMask: LoomLayerAutoresizingMask = []
     public var name: String?
-    var runs: LoomLayerRuns? { didSet { bump() } }
+    var runs: LoomLayerRuns?
+    var animationPlayer: LoomLayerRuns {
+        if let runs { return runs }
+        let player = LoomLayerRuns(self)
+        runs = player
+        bump(pixels: false)
+        return player
+    }
     var flat: LoomFlatLayer?
     var ring: (look: LoomBorderLook, image: LoomPixelImage)?
     private var enlarged: (source: LoomPixelImage, size: CGSize, scale: CGFloat, image: LoomPixelImage)?
@@ -156,10 +163,7 @@ open class SimpleLayer: LoomHostLayer {
 
     public var paintedSublayers: [SimpleLayer] { inPaintOrder(sublayers ?? []) { $0.zPosition } }
 
-    deinit {
-        runs?.removeAll()
-        for layer in sublayers ?? [] { layer.superlayer = nil }
-    }
+    deinit { runs?.removeAll() }
 
     public var frame: CGRect {
         get { CGRect(x: position.x - anchorPoint.x * bounds.width, y: position.y - anchorPoint.y * bounds.height, width: bounds.width, height: bounds.height) }
@@ -304,24 +308,23 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     public func apply(_ curve: LoomCurve, keyPath: String, from: Any? = nil, to: Any, key: String? = nil, removeOnCompletion: Bool = true, additive: Bool = false, completion: ((Bool) -> Void)? = nil) {
-        let name = key ?? keyPath, options: LoomLayerRun.Options = [additive ? .additive : [], removeOnCompletion ? [] : [.stays, .fillsAfter]]
+        let name = key ?? keyPath, options: LoomLayerRuns.Options = [additive ? .additive : [], removeOnCompletion ? [] : [.stays, .fillsAfter]]
         if from == nil, let runs, runs.isTracked { runs.settle() }
-        var run: LoomLayerRun?
-        if let end = to as? LoomShapePath {
-            let start = from as? LoomShapePath ?? (self as? LoomShapeLayer)?.shownPath ?? end
-            run = LoomLayerRun(keyPath, from: .number(0), to: .number(1), curve, options)
-            run?.content = .paths(start, end)
-        } else if let end = LoomAnimatedValue(to) {
+        let start: LoomAnimatedValue?, end: LoomAnimatedValue
+        var content: LoomLayerRuns.Content?, model: LoomAnimatedValue?
+        if let path = to as? LoomShapePath {
+            content = .paths(from as? LoomShapePath ?? (self as? LoomShapeLayer)?.shownPath ?? path, path)
+            (start, end) = (.number(0), .number(1))
+        } else if let value = LoomAnimatedValue(to) {
             let shown: LoomAnimatedValue? = keyPath == "opacity" ? .number(CGFloat(shownOpacity)) : keyPath == "cornerRadius" ? .number(shownCornerRadius) : nil
-            let model = from == nil && shown == nil ? modelValue(of: String(keyPath.prefix { $0 != "." })) : nil
-            run = LoomLayerRun(keyPath, from: from.flatMap(LoomAnimatedValue.init) ?? shown, to: end, curve, options, model: model)
-        }
-        guard let run else {
+            if from == nil, shown == nil { model = modelValue(of: String(keyPath.prefix { $0 != "." })) }
+            (start, end) = (from.flatMap(LoomAnimatedValue.init) ?? shown, value)
+        } else {
             completion?(false)
             return
         }
         stopOwnMotion(forKey: name)
-        LoomLayerRuns.of(self).add(run, forKey: name, completion: completion)
+        animationPlayer.add(keyPath, from: start, to: end, curve, options, model: model, content: content, forKey: name, completion: completion)
     }
 
     func modelValue(of property: String) -> LoomAnimatedValue? {
@@ -345,9 +348,7 @@ open class SimpleLayer: LoomHostLayer {
     public func animateContents() {
         guard isInHierarchy, picture != nil else { return }
         let now = LoomHostMotion.now()
-        var run = LoomLayerRun("arrival", [.number(0), .number(1)], begin: now, duration: LoomLayerTrack.contentsDuration)
-        run.content = .arrival(now)
-        LoomLayerRuns.of(self).add(run, forKey: "contents")
+        animationPlayer.add("arrival", [.number(0), .number(1)], begin: now, duration: LoomLayerTrack.contentsDuration, content: .arrival(now), forKey: "contents")
     }
 
     public func removeAnimation(forKey key: String) {
@@ -360,46 +361,54 @@ open class SimpleLayer: LoomHostLayer {
     open func layoutSublayers() {}
     open func hierarchyDidChange() {}
 
-    enum Spot { case top, index(Int), above(SimpleLayer), below(SimpleLayer) }
+    enum Spot {
+        case index(Int), above(SimpleLayer?), below(SimpleLayer?)
+
+        func index(count: Int, find: (SimpleLayer) -> Int?) -> Int {
+            switch self {
+            case let .index(index): return min(index, count)
+            case let .above(sibling): return sibling.flatMap(find).map { $0 + 1 } ?? count
+            case let .below(sibling): return sibling.flatMap(find) ?? count
+            }
+        }
+    }
 
     func stand(_ layer: SimpleLayer, at spot: Spot) {}
 
-    public func addSublayer(_ layer: SimpleLayer) { insert(layer, at: .max, .top) }
-    public func insertSublayer(_ layer: SimpleLayer, at index: UInt32) { insert(layer, at: Int(index), .index(Int(index))) }
-
-    private func insert(_ layer: SimpleLayer, at index: Int, _ spot: Spot) {
-        guard layer !== self, !sequence(first: self, next: \.superlayer).contains(where: { $0 === layer }) else { return }
-        layer.removeFromSuperlayer()
-        var layers = sublayers ?? []
-        layers.insert(layer, at: min(index, layers.count))
-        sublayers = layers
-        layer.superlayer = self
-        stand(layer, at: spot)
-        layer.hierarchyChanged()
-        changed(303)
-    }
+    public func addSublayer(_ layer: SimpleLayer) { insert(layer, at: .index(.max)) }
+    public func insertSublayer(_ layer: SimpleLayer, at index: UInt32) { insert(layer, at: .index(Int(index))) }
 
     public func insertSublayer(_ layer: SimpleLayer, above sibling: SimpleLayer?) {
-        guard layer !== sibling else { return }
-        let others = (sublayers ?? []).filter { $0 !== layer }
-        let index = others.firstIndex { $0 === sibling }.map { $0 + 1 } ?? others.count
-        insert(layer, at: index, sibling.map(Spot.above) ?? .top)
+        if layer !== sibling { insert(layer, at: .above(sibling)) }
     }
 
     public func insertSublayer(_ layer: SimpleLayer, below sibling: SimpleLayer?) {
-        guard layer !== sibling else { return }
-        let others = (sublayers ?? []).filter { $0 !== layer }
-        insert(layer, at: others.firstIndex { $0 === sibling } ?? others.count, sibling.map(Spot.below) ?? .top)
+        if layer !== sibling { insert(layer, at: .below(sibling)) }
+    }
+
+    private func insert(_ layer: SimpleLayer, at spot: Spot, replacing old: SimpleLayer? = nil) {
+        var allowed: Bool {
+            layer !== self && (layer.sublayers?.isEmpty != false || !sequence(first: self, next: \.superlayer).contains { $0 === layer })
+        }
+        guard allowed else { return }
+        if layer.superlayer != nil {
+            layer.removeFromSuperlayer()
+            guard layer.superlayer == nil, allowed, old == nil || old?.superlayer === self else { return }
+        }
+        let index = spot.index(count: sublayers?.count ?? 0) { sibling in sublayers?.firstIndex { $0 === sibling } }
+        if sublayers == nil { sublayers = [layer] } else { sublayers?.insert(layer, at: index) }
+        stand(layer, at: spot)
+        layer.superlayer = self
+        layer.hierarchyChanged()
+        changed(303)
+        if let old, old.superlayer === self, layer.superlayer === self { old.removeFromSuperlayer() }
     }
 
     public func animationKeys() -> [String]? { (runs?.keys).flatMap { $0.isEmpty ? nil : $0 } }
 
     public func replaceSublayer(_ old: SimpleLayer, with new: SimpleLayer) {
-        guard old !== new, old.superlayer === self, !sequence(first: self, next: \.superlayer).contains(where: { $0 === new }) else { return }
-        new.removeFromSuperlayer()
-        guard let index = sublayers?.firstIndex(where: { $0 === old }) else { return }
-        insert(new, at: index, .above(old))
-        old.removeFromSuperlayer()
+        guard old !== new, old.superlayer === self else { return }
+        insert(new, at: .below(old), replacing: old)
     }
 
     public func removeFromSuperlayer() {
@@ -412,11 +421,15 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     public func convert(_ point: CGPoint, to layer: SimpleLayer?) -> CGPoint {
-        let shared = toRoot(point)
-        return layer.map { $0.fromRoot(shared.moved(by: gap(to: $0))) } ?? shared
+        let shared = turnedOver(point).moved(by: origin)
+        return layer.map { $0.convert(shared.moved(by: gap(to: $0)), from: nil) } ?? shared
     }
 
-    public func convert(_ point: CGPoint, from layer: SimpleLayer?) -> CGPoint { layer?.convert(point, to: self) ?? fromRoot(point) }
+    public func convert(_ point: CGPoint, from layer: SimpleLayer?) -> CGPoint {
+        if let layer { return layer.convert(point, to: self) }
+        let start = origin
+        return turnedOver(CGPoint(x: point.x - start.x, y: point.y - start.y))
+    }
 
     var origin: CGPoint {
         sequence(first: self, next: \.superlayer).reduce(.zero) { point, layer in
@@ -426,16 +439,6 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     private func turnedOver(_ point: CGPoint) -> CGPoint { hasFlippedSublayers ? CGPoint(x: point.x, y: bounds.height - point.y) : point }
-
-    private func toRoot(_ point: CGPoint) -> CGPoint {
-        let own = turnedOver(point), start = origin
-        return CGPoint(x: own.x + start.x, y: own.y + start.y)
-    }
-
-    private func fromRoot(_ point: CGPoint) -> CGPoint {
-        let start = origin
-        return turnedOver(CGPoint(x: point.x - start.x, y: point.y - start.y))
-    }
 
     func resizeSublayers(from previous: CGSize) {
         let change = CGSize(width: bounds.width - previous.width, height: bounds.height - previous.height)
@@ -457,7 +460,14 @@ open class SimpleLayer: LoomHostLayer {
         depth < Self.longestChain && type(of: self) == SimpleLayer.self && mask == nil && runs == nil && keyframes == nil
             && concealed.isEmpty && !isInlinePlane && sublayers?.allSatisfy { $0.still(depth + 1) } != false
     }
-    func bump() { for layer in holders { layer.flat = nil; (layer.keeper as? LoomLayerView)?.collected = nil } }
+
+    func bump(pixels: Bool = true) {
+        for layer in holders {
+            if pixels { layer.flat = nil }
+            (layer.keeper as? LoomLayerView)?.collected = nil
+        }
+    }
+
     func changed(_ reason: UInt32 = 73) { bump(); redraw(reason) }
 
     func redraw(_ reason: UInt32 = 73) {

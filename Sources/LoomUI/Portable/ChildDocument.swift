@@ -9,7 +9,7 @@ public final class LoomChildDocument {
     public var media: LoomNativeControlFactory?
     public var layers: LoomHostedLayerFactory?
     public var initialState: [String: Value]
-    public var configure: ((LoomView) -> Void)?
+    public var configure: ((any LoomPageView) -> Void)?
     public var followsAncestorOpacity = false
     public var followsAncestorMotion = false
     public var followsAncestorTransforms = false
@@ -18,7 +18,7 @@ public final class LoomChildDocument {
 
     public init(document: Document, trust: LoomTrust = .user, context: LoomUIContext? = nil, images: LoomImageSource? = nil,
                 media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, initialState: [String: Value] = [:],
-                configure: ((LoomView) -> Void)? = nil) {
+                configure: ((any LoomPageView) -> Void)? = nil) {
         self.document = document
         self.trust = trust
         self.context = context
@@ -29,16 +29,12 @@ public final class LoomChildDocument {
         self.configure = configure
     }
 
-    func makeView(parentTrust: LoomTrust, theme: LoomTheme, state: Value) -> LoomView {
+    func makeView(parentTrust: LoomTrust, theme: LoomTheme, state: Value) -> any LoomPageView {
         let trust = LoomChildDocumentPolicy.trust(self.trust, parent: parentTrust)
         let initial = LoomChildDocumentPolicy.initialState(initialState, state: state)
-        let view: LoomView
-        if var context {
-            context.theme = theme
-            view = LoomView(document: document, context: context, initialState: initial, images: images, media: media, layers: layers, trust: trust)
-        } else {
-            view = LoomView(document: document, theme: theme, initialState: initial, images: images, media: media, layers: layers, trust: trust)
-        }
+        var next = context ?? LoomUIContext(theme: theme, localize: { $0 })
+        next.theme = theme
+        let view = LoomView.openPage(id: "child", document: document, context: next, initialState: initial, images: images, media: media, layers: layers, trust: trust)
         configure?(view)
         return view
     }

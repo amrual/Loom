@@ -23,22 +23,3 @@ extension LoomScreenResolver {
         return try JSONSerialization.jsonObject(with: text) as? [String: Any] ?? [:]
     }
 }
-
-public enum LoomOverrideOutcome: Equatable {
-    case current
-    case reapplied
-    case pending(String)
-    case failed(String)
-    case skipped(String)
-
-    init(_ answer: [String: Any]) {
-        let reason = answer["reason"] as? String ?? ""
-        switch answer["outcome"] as? String {
-        case "current": self = .current
-        case "reapplied": self = .reapplied
-        case "pending": self = .pending(reason)
-        case "failed": self = .failed(reason)
-        default: self = .skipped(reason)
-        }
-    }
-}

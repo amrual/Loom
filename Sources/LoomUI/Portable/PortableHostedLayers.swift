@@ -255,7 +255,7 @@ extension LoomView {
                 _ = page()?.render(view.hosted, scale: scale, origin: view.frame.origin, stretch: view.contentScale, opacity: Float(view.alphaValue))
             } else if part != nil, !(child is LoomInteractionView), child.frame.intersects(visible), let picture = child.picture(in: child.bounds, scale: scale), let canvas = page()?.canvas {
                 let t = LoomTransform(a: scale, b: 0, c: 0, d: scale, tx: child.frame.minX * scale, ty: child.frame.minY * scale)
-                LoomLayerRaster.draw(picture, in: CGRect(origin: .zero, size: child.bounds.size), into: canvas, t, nearest: false, tint: nil, clip: nil, opacity: Float(child.alphaValue))
+                LoomLayerRaster.draw(picture, in: CGRect(origin: .zero, size: child.bounds.size), into: canvas, t, nearest: false, opacity: Float(child.alphaValue))
             }
         }
         return raster?.canvas.image() ?? document

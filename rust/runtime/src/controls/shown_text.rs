@@ -31,38 +31,18 @@ pub fn copy(text: &str, range: Range<usize>, utf16: bool) -> Option<&str> {
 }
 
 pub fn paragraph(text: &str, offset: usize, utf16: bool) -> Range<usize> {
-    fn find<T: PartialEq>(units: &[T], at: usize, lf: T) -> Range<usize> {
-        if at >= units.len() {
-            return units.len()..units.len();
+    let size = |c: char| if utf16 { c.len_utf16() } else { c.len_utf8() };
+    let mut start = 0;
+    let mut end = 0;
+    for c in text.chars() {
+        if matches!(c, '\n' | '\u{2029}') {
+            if offset < end { return start..end; }
+            start = end + size(c);
+            if offset < start { return start..start; }
         }
-        if units[at] == lf {
-            return at + 1..at + 1;
-        }
-        let start = units[..at]
-            .iter()
-            .rposition(|v| v == &lf)
-            .map_or(0, |n| n + 1);
-        let end = units[at..]
-            .iter()
-            .position(|v| v == &lf)
-            .map_or(units.len(), |n| at + n);
-        start..end
+        end += size(c);
     }
-    if utf16 {
-        let mut start = 0;
-        let mut end = 0;
-        for c in text.chars() {
-            if c == '\n' {
-                if offset < end { return start..end; }
-                start = end + 1;
-                if offset == end { return start..start; }
-            }
-            end += c.len_utf16();
-        }
-        if offset >= end { end..end } else { start..end }
-    } else {
-        find(text.as_bytes(), offset, 10)
-    }
+    if offset >= end { end..end } else { start..end }
 }
 
 pub fn dictionary_word(text: &str, at: usize, utf16: bool, words: impl Fn(&str) -> Vec<usize>) -> Option<Range<usize>> {
@@ -120,7 +100,6 @@ fn word(text: &str, at: usize, utf16: bool) -> Option<Range<usize>> {
                 cluster + part.text.len()
             };
             let special = c == '\u{fffd}'
-                || c.len_utf16() == 2
                 || c.is_alphanumeric()
                 || !c.is_ascii() && kind(c) == Kind::Word;
             if special
@@ -237,6 +216,46 @@ pub fn matches(text: &str, query: &str, mut emit: impl FnMut(Range<usize>)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_triple_click_stops_at_a_paragraph_separator() {
+        for utf16 in [false, true] {
+            let size = |text: &str| if utf16 { text.encode_utf16().count() } else { text.len() };
+            for (before, after) in [("one", "two"), ("אבג", "דה"), ("𠮷", "x")] {
+                let text = format!("{before}\u{2029}{after}");
+                let first = size(before);
+                let second = first + size("\u{2029}");
+                assert_eq!(paragraph(&text, 0, utf16), 0..first);
+                assert_eq!(paragraph(&text, second, utf16), second..size(&text));
+                assert_eq!(paragraph(&text, size(&text), utf16), size(&text)..size(&text));
+            }
+            for text in ["one\u{2028}two", "one two"] {
+                assert_eq!(paragraph(text, 0, utf16), 0..size(text), "{text}");
+            }
+            let edges = "\u{2029}a\u{2029}";
+            let a = size("\u{2029}");
+            assert_eq!(paragraph(edges, a, utf16), a..a + 1);
+        }
+    }
+
+    #[test]
+    fn a_double_click_keeps_words_separate_from_symbols_outside_the_basic_plane() {
+        for utf16 in [false, true] {
+            let size = |text: &str| if utf16 { text.encode_utf16().count() } else { text.len() };
+            for symbol in ["𝄞", "🀰", "𝄞𝄞"] {
+                let text = format!("one{symbol}two");
+                let end = 3 + size(symbol);
+                assert_eq!(word(&text, 0, utf16), Some(0..3), "{text}");
+                assert_eq!(word(&text, end, utf16), Some(end..size(&text)), "{text}");
+                let clicked = copy(&text, word(&text, 3, utf16).unwrap(), utf16).unwrap();
+                assert!(clicked.starts_with('𝄞') || clicked == symbol, "{clicked}");
+                assert!(!clicked.contains(['e', 't']), "{clicked}");
+            }
+            for text in ["one𠮷two", "one𝐀two", "one𝟏two"] {
+                assert_eq!(word(text, 0, utf16), Some(0..size(text)), "{text}");
+            }
+        }
+    }
 
     #[test]
     fn a_double_click_keeps_words_separate_from_adjacent_emoji() {

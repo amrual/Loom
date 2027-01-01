@@ -808,6 +808,38 @@ fn matches_ignore_case_and_do_not_overlap() {
 }
 
 #[test]
+fn literal_matches_keep_utf16_offsets_and_do_not_join_texts() {
+    let (one, two) = ("A😀café .*[x] 😀", "CAFÉ");
+    let page = TestPage::new(&format!(r#"VStack(alignment: .leading) {{
+        Text("{one}").selectable().id("one")
+        Text("{two}").selectable().id("two")
+    }}"#));
+    let (generation, omitted, segments) = page.shown(&[], &[typed(one), typed(two)]);
+    assert_eq!(omitted, 0);
+    assert_eq!(segments, [(0, one.into()), (0, two.into())]);
+    assert_eq!(page.matches(generation, "😀"), [[0, 1, 2], [0, 14, 2]]);
+    assert_eq!(page.matches(generation, "café"), [[0, 3, 4], [1, 0, 4]]);
+    assert_eq!(page.matches(generation, ".*[x]"), [[0, 8, 5]]);
+    assert!(page.matches(generation, "x] 😀CAFÉ").is_empty());
+    assert!(page.matches(generation, "").is_empty());
+}
+
+#[test]
+fn a_replacement_character_separates_matches_without_renumbering_the_source() {
+    let (one, two) = ("left\u{fffc}right", "office café e\u{301} 😀");
+    let page = TestPage::new(&format!(r#"VStack(alignment: .leading) {{
+        Text("{one}").selectable()
+        Text("{two}").selectable()
+    }}"#));
+    let (generation, omitted, segments) = page.shown(&[], &[typed(one), typed(two)]);
+    assert_eq!(omitted, 0);
+    assert_eq!(segments, [(0, "left".into()), (5, "right".into()), (0, two.into())]);
+    assert!(page.matches(generation, "leftright").is_empty());
+    assert!(page.matches(generation, "\u{fffc}").is_empty());
+    assert_eq!(page.matches(generation, "😀"), [[2, 15, 2]]);
+}
+
+#[test]
 fn marks_belong_to_their_text_and_follow_the_selection() {
     let page = TestPage::new(r#"VStack { Text("a") Text("b") }"#);
     let texts = [typed("one two one"), typed("one")];

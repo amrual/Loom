@@ -36,6 +36,36 @@ public struct LoomCheckIssue: Equatable {
     }
 }
 
+public enum LoomCheckFix {
+    public static func repair(_ source: String, file: String, compile: (String) throws -> Void) -> (text: String, report: [LoomCheckIssue], repaired: [LoomCheckIssue]) {
+        struct Candidate: Decodable { let text: String; let applied: [Int] }
+        var text = source, report = findings(source, file: file, compile: compile), repaired: [LoomCheckIssue] = []
+        for _ in 0..<20 {
+            let issues: [[String: Any]] = report.map { ["error": $0.isError, "edits": $0.fix?.edits.map { [$0.offset, $0.old, $0.new] as [Any] } ?? []] }
+            guard let data = try? LoomToolRequest.run("repair", ["source": text, "issues": issues]),
+                  let candidates = try? JSONDecoder().decode([Candidate].self, from: data) else { break }
+            var advanced = false
+            for candidate in candidates {
+                let checked = findings(candidate.text, file: file, compile: compile)
+                guard checked.count < report.count, !checked.contains(where: \.isError) else { continue }
+                repaired += candidate.applied.map { report[$0] }
+                (text, report, advanced) = (candidate.text, checked, true)
+                break
+            }
+            guard advanced else { break }
+        }
+        return (text, report, repaired)
+    }
+
+    public static func findings(_ source: String, file: String, compile: (String) throws -> Void) -> [LoomCheckIssue] {
+        do {
+            return try LoomCompilation.capturingWarnings { try compile(source) }.1.map { LoomCheckIssue($0, file: file, severity: "warning") }
+        } catch {
+            return [LoomCheckIssue(error as? LoomCompilation.Failure ?? LoomCompilation.Failure(message: "\(error)"), file: file, severity: "error")]
+        }
+    }
+}
+
 public enum LoomPortableCheck {
     public static func repositoryScreens(root: URL) -> [String: URL] {
         guard let data = try? LoomToolRequest.run("screens", ["root": root.path]),

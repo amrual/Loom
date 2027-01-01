@@ -16,11 +16,7 @@ open class LoomActionlessGradient: CAGradientLayer {
     open override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-public final class LoomWallpaperLinear: LoomActionlessGradient {}
-
 public final class LoomWallpaperLayer: LoomActionlessCALayer {
-    public var phase: Int?
-
     public override init() {
         super.init()
         contentsGravity = .resize
@@ -31,10 +27,6 @@ public final class LoomWallpaperLayer: LoomActionlessCALayer {
     }
 
     public required init?(coder: NSCoder) { fatalError() }
-
-    public var linear: LoomWallpaperLinear? {
-        sublayers?.first(where: { $0 is LoomWallpaperLinear }) as? LoomWallpaperLinear
-    }
 }
 
 public enum LoomPlaneLayer {
@@ -46,9 +38,17 @@ public enum LoomPlaneLayer {
 }
 
 public enum LoomBlur {
-    public static let keyPath = LoomBlurFilter.keyPath
+    public static let keyPath = "filters.gaussianBlur.inputRadius"
     public static let animationKey = "loom.blur"
     public static let keyframeKey = "loom.kf.blur"
+
+    static func make(_ radius: CGFloat) -> NSObject {
+        if let filter = LoomVariableBlur.filter("gaussianBlur") {
+            filter.setValue(NSNumber(value: Double(radius)), forKey: "inputRadius")
+            return filter
+        }
+        return LoomAlphaFilter.blur(radius, name: "gaussianBlur")!
+    }
 
     public static func radius(_ layer: CALayer) -> CGFloat {
         guard layer.filters?.isEmpty == false, let n = layer.value(forKeyPath: keyPath) as? NSNumber else { return 0 }
@@ -177,26 +177,6 @@ public final class LoomBackdropDisplacement {
     }
 }
 
-public extension LoomStrokeCap {
-    var layerCap: CAShapeLayerLineCap {
-        switch self {
-        case .butt: return .butt
-        case .round: return .round
-        case .square: return .square
-        }
-    }
-}
-
-public extension LoomStrokeJoin {
-    var layerJoin: CAShapeLayerLineJoin {
-        switch self {
-        case .miter: return .miter
-        case .round: return .round
-        case .bevel: return .bevel
-        }
-    }
-}
-
 public enum LoomVectorLayerTools {
     public static func addSublayer(_ child: LoomHostLayer, to parent: LoomHostLayer) {
         guard let c = child.appKitLayer, let p = parent.appKitLayer else { return }
@@ -314,22 +294,15 @@ public extension CALayer {
         add(animation, forKey: key ?? keyPath)
     }
 
-    package func animate(from: Any, to: Any, keyPath: String, timingFunction: CAMediaTimingFunctionName, duration: Double, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
-        let kind: LoomCurve.Kind = timingFunction == .spring ? .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5) : .timing(timingFunction.rawValue)
-        apply(LoomCurve(kind: kind, duration: duration, delay: 0), keyPath: keyPath, from: from, to: to, removeOnCompletion: removeOnCompletion, completion: completion)
-    }
-
     func animateAlpha(from: CGFloat, to: CGFloat, duration: Double, timingFunction: CAMediaTimingFunctionName = .easeOut, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
-        animate(from: Float(from), to: Float(to), keyPath: "opacity", timingFunction: timingFunction, duration: duration, removeOnCompletion: removeOnCompletion, completion: completion)
+        let kind: LoomCurve.Kind = timingFunction == .spring ? .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5) : .timing(timingFunction.rawValue)
+        apply(LoomCurve(kind: kind, duration: duration, delay: 0), keyPath: "opacity", from: Float(from), to: Float(to), removeOnCompletion: removeOnCompletion, completion: completion)
     }
 
     package func shakeSideways() {
         let distance = CGFloat(LoomShakeMotion.distance)
-        shake(LoomShakeMotion.step, from: CGPoint(x: position.x - distance, y: position.y), to: CGPoint(x: position.x + distance, y: position.y))
-    }
-
-    package func shake(_ duration: Double, from: CGPoint, to: CGPoint) {
-        let motion = CABasicAnimation("position", from: NSValue(point: from), to: NSValue(point: to), seconds: duration)
+        let motion = CABasicAnimation("position", from: NSValue(point: CGPoint(x: position.x - distance, y: position.y)),
+                                      to: NSValue(point: CGPoint(x: position.x + distance, y: position.y)), seconds: LoomShakeMotion.step)
         motion.repeatCount = Float(LoomShakeMotion.repeats)
         motion.autoreverses = true
         add(motion, forKey: motion.keyPath)

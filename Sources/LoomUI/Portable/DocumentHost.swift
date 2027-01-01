@@ -7,6 +7,10 @@ public protocol LoomDocumentHost: AnyObject {
     func updateNow()
 }
 
+public extension LoomDocumentHost {
+    var trust: LoomTrust { runtime.trust }
+}
+
 public protocol LoomSecretFieldHost: LoomDocumentHost {
     func secretField(_ name: String) -> LoomSecretField
     func bindSecretField(_ name: String, _ field: LoomSecretField)

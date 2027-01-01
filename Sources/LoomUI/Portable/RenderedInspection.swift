@@ -7,6 +7,17 @@ public extension LoomPageView {
         guard !id.isEmpty, let session = rowSession, var reply = session.handle?.observe([.string("style"), .string(id)]), let rows = reply.rows() else { return nil }
         return Element.detached(rows, vectors: session.document.vectors, contentOnly: false)?.element.style
     }
+
+    @discardableResult
+    func dispatchLink(_ link: String, id: String, directInput: Bool = true) -> Bool {
+        if let view = self as? LoomView { return view.element(id: id).map { view.dispatchLink(link, on: $0, directInput: directInput) } ?? false }
+        guard !id.isEmpty, let session = rowSession, var reply = session.handle?.observe([.string("lentRow"), .string(id)]),
+              reply.integer(8) != nil, let node = reply.integer(4), reply.integer(4) != nil, let direction = reply.byte(), reply.rect() != nil,
+              direction & 8 == 0 || reply.rect() != nil, let size = direction & 4 == 0 ? 0 : reply.count(), reply.slice(size) != nil,
+              let element = reply.target(session.document, Int(node), nil, true), let action = element.style.onLink else { return false }
+        session.perform(action: action, on: element, arguments: [.string(link)], directInput: directInput)
+        return true
+    }
 }
 
 public extension LoomView {

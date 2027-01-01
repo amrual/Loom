@@ -619,3 +619,49 @@ fn a_page_of_people_above_the_emoji_pack_row_keeps_the_selected_person() {
     stack.rows(0, list(&["Alex", "Alex", "Maria"]), None, None, false, 0.1);
     assert_eq!(stack.selected(0), Some(1));
 }
+
+fn enter(stack: &mut MenuStack, repeat: bool, now: f64) -> KeyAction {
+    let key = MenuKey {
+        name: "return",
+        repeat,
+        return_flags: Some(0),
+        ..Default::default()
+    };
+    stack.key(&AsciiMenuText, key, false, now).action
+}
+
+fn open_by_held_return(titles: &[&str]) -> MenuStack {
+    let mut stack = open(&[(vec![row("Sponsor Info", ENABLED | SUBMENU)], None)]);
+    press(&mut stack, "down", "", 0.1);
+    assert_eq!(enter(&mut stack, false, 0.2), KeyAction::Activate(0));
+    assert_eq!(stack.activate(0, 0, false), crate::controls::submenu::Activation::Submenu(crate::controls::submenu::Focus::Keyboard));
+    assert!(stack.child(0, 0, false, false, true).open);
+    let rows = titles.iter().map(|&title| row(title, ENABLED)).collect();
+    stack.rows(1, rows, Some(0), None, true, 0.2);
+    stack
+}
+
+#[test]
+fn return_held_past_the_opening_of_a_submenu_picks_nothing() {
+    let mut stack = open_by_held_return(&["Sponsor", "Website"]);
+    assert_eq!(stack.selected(1), Some(0));
+    for now in [0.7, 0.73, 0.76] {
+        assert_eq!(enter(&mut stack, true, now), KeyAction::Consume);
+    }
+    assert_eq!(stack.selected(1), Some(0));
+    assert_eq!(enter(&mut stack, false, 1.), KeyAction::Activate(0));
+}
+
+#[test]
+fn held_return_does_not_pick_the_last_row_either_and_arrows_still_repeat() {
+    let mut stack = open_by_held_return(&["Sponsor", "Website"]);
+    let down = MenuKey {
+        name: "down",
+        repeat: true,
+        ..Default::default()
+    };
+    stack.key(&AsciiMenuText, down, false, 0.7);
+    assert_eq!(stack.selected(1), Some(1));
+    assert_eq!(enter(&mut stack, true, 0.8), KeyAction::Consume);
+    assert_eq!(enter(&mut stack, false, 1.), KeyAction::Activate(1));
+}

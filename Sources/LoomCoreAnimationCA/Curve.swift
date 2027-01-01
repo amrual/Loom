@@ -57,52 +57,32 @@ public extension LoomTiming {
     }
 }
 
-package enum LoomCellAnimations {
-    package static func reuse(_ animation: CABasicAnimation, from: Any?) -> CAAnimation {
-        animation.fromValue = from
-        return animation
-    }
-
-    package static func additiveMove(_ key: String, from: Any?, curve: LoomCurve) -> CAAnimation {
-        curve.animation(keyPath: key, from: from, to: NSValue(point: .zero), additive: true)
-    }
-}
-
 extension LoomCurve {
     public func timingFunction(_ name: String) -> CAMediaTimingFunction { LoomTiming.named(name).function }
 
     public static func timingFunction(_ t: LoomTiming) -> CAMediaTimingFunction { t.function }
 
     public func animation(keyPath: String, from: Any?, to: Any? = nil, additive: Bool = false) -> CAAnimation {
-        let a = basic(keyPath: keyPath)
-        a.fromValue = from
-        if let to = to { a.toValue = to }
-        if additive { a.isAdditive = true }
-        return delay > 0 ? LoomCurve.afterCommit(a, delay: delay) : a
-    }
-
-    func basic(keyPath: String) -> CABasicAnimation {
         let a: CABasicAnimation
         switch kind {
         case let .spring(mass, stiffness, damping, springDuration):
             a = CASpringAnimation(keyPath, mass: mass, stiffness: stiffness, damping: damping, seconds: springDuration > 0 ? springDuration : nil, playedIn: springDuration > 0 ? duration : nil)
         case let .timing(name):
-            a = CABasicAnimation(keyPath, seconds: duration, curve: timingFunction(name))
+            a = CABasicAnimation(keyPath, seconds: duration, curve: LoomTiming.named(name).function)
         case let .bezier(x1, y1, x2, y2):
             a = CABasicAnimation(keyPath, seconds: duration, curve: LoomTiming.bezier(x1, y1, x2, y2).function)
         }
-        return a
-    }
-
-    public static func afterCommit(_ a: CAAnimation, delay: Double, layer: CALayer? = nil) -> CAAnimation {
-        let total = delay + a.duration * (a.autoreverses ? 2 : 1) * Double(max(1, a.repeatCount)) / Double(a.speed)
+        a.fromValue = from
+        if let to = to { a.toValue = to }
+        if additive { a.isAdditive = true }
+        guard delay > 0 else { return a }
+        let total = delay + a.duration / Double(a.speed)
+        a.fillMode = .backwards
         guard total.isFinite, total < 86_400 else {
-            a.beginTime = (layer?.convertTime(CACurrentMediaTime(), from: nil) ?? CACurrentMediaTime()) + delay
-            a.fillMode = .backwards
+            a.beginTime = CACurrentMediaTime() + delay
             return a
         }
         a.beginTime = delay
-        a.fillMode = .backwards
         let group = CAAnimationGroup()
         group.animations = [a]
         group.duration = total

@@ -4,15 +4,6 @@ import LoomCore
 import LoomUI
 
 extension LoomDirectoryHost {
-    public static func themeDirectory(overrides: URL, root: URL?, tooling: LoomHostTooling) -> URL? {
-        let directories = [overrides.appendingPathComponent("theme")] + (root.flatMap { root in tooling.themeDirectory.map { [root.appendingPathComponent($0)] } } ?? [])
-        return directories.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("themes.json").path) }
-    }
-
-    public static func vocabulary(_ theme: LoomTheme, themeDirectory: URL?) -> LoomDocs.HostVocabulary {
-        .init(colors: theme.colors.keys.sorted(), fonts: theme.fontSizes.keys.sorted(), images: themeDirectory.map { LoomThemeArtifact.exportedImageNames(in: $0) } ?? [])
-    }
-
     public var context: LoomUIContext { makeContext() }
     public var libraries: LoomLibraries { context.libraries }
     public var overrideLibraries: LoomLibraries { resolver.overrideLibraries }

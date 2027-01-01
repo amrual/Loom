@@ -216,7 +216,7 @@ final class HostSpansTests: HostTextTestCase {
         let spec = FontSpec(size: 13, weight: "medium")
 
         for theme in [LoomTheme.light, LoomTheme.dark] {
-            let layout = try XCTUnwrap(TextSystem.shapeSpans(rich, font: spec, color: .rgba(0x112233ff), theme: theme, maxWidth: 400))
+            let layout = try XCTUnwrap(TextSystem.shapeSpans(LoomParsedSpans(rich), font: spec, color: .rgba(0x112233ff), theme: theme, maxWidth: 400))
             let font = NSFont.systemFont(ofSize: 13, weight: .medium)
             let attributed = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor(cgColor: LoomTheme.rgb(0x112233))!])
             attributed.addAttribute(.foregroundColor, value: NSColor(cgColor: theme.color(.token("accent"), default: "text"))!, range: NSRange(location: 0, length: 5))
@@ -257,10 +257,10 @@ final class HostSpansTests: HostTextTestCase {
     func testUnsupportedSpanFeaturesFallBackToTheDocument() {
         var background = LoomRun(location: 0, length: 3)
         background.background = .token("accent")
-        XCTAssertNil(TextSystem.shapeSpans(LoomRichText(string: "abc", runs: [background]), font: FontSpec(size: 13), theme: .light, maxWidth: 100))
+        XCTAssertNil(TextSystem.shapeSpans(LoomParsedSpans(LoomRichText(string: "abc", runs: [background])), font: FontSpec(size: 13), theme: .light, maxWidth: 100))
         var spoiler = LoomRun(location: 0, length: 3)
         spoiler.spoiler = true
-        XCTAssertNil(TextSystem.shapeSpans(LoomRichText(string: "abc", runs: [spoiler]), font: FontSpec(size: 13), theme: .light, maxWidth: 100))
+        XCTAssertNil(TextSystem.shapeSpans(LoomParsedSpans(LoomRichText(string: "abc", runs: [spoiler])), font: FontSpec(size: 13), theme: .light, maxWidth: 100))
         XCTAssertNil(TextSystem.shapeSpans("", font: FontSpec(size: 13), theme: .light, maxWidth: 100))
     }
 
@@ -283,7 +283,7 @@ final class HostSpansTests: HostTextTestCase {
         XCTAssertTrue(box.lines[0] === layout.lines[0])
     }
 
-    func testPublishedSpansShapeLikeTheAttributedTextTheyReplace() throws {
+    func testRegisteredSpansShapeLikeTheAttributedTextTheyReplace() throws {
         var theme = LoomTheme.light
         theme.colors["accentIcon"] = CGColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 1)
         let registry = LoomHostText(limit: 4, keepsTextForRegistration: true)
@@ -295,13 +295,13 @@ final class HostSpansTests: HostTextTestCase {
         ]
         for (index, (spans, font, attributed, lineLimit)) in cases.enumerated() {
             let id = "caption\(index)"
-            let published = try XCTUnwrap(registry.publish(id, spans: spans, font: font, theme: theme, maxWidth: 120, lineLimit: lineLimit))
+            let layout = try XCTUnwrap(TextSystem.shapeSpans(LoomParsedSpans(LoomSpans.parse(spans)), font: font, theme: theme, maxWidth: 120, lineLimit: lineLimit))
+            registry.register(id, layout.withFixedColors())
             let expected = try XCTUnwrap(TextSystem.shapeAttributedText(attributed, maxWidth: 120, alignment: .natural, lineLimit: lineLimit))
             let entry = try XCTUnwrap(registry.entry(id))
-            XCTAssertEqual(published.size, expected.size)
+            XCTAssertEqual(layout.size, expected.size)
             XCTAssertEqual(entry.layout.origins, expected.origins)
             XCTAssertEqual(entry.layout.lines.count, expected.lines.count)
-            XCTAssertEqual(published.spans, LoomHostText.spans(id: id, generation: entry.generation, text: attributed.string))
             XCTAssertEqual(entry.layout.string as String, attributed.string)
             for (line, reference) in zip(entry.layout.lines, expected.lines) {
                 XCTAssertEqual(CTLineGetGlyphCount(line), CTLineGetGlyphCount(reference))
@@ -318,8 +318,6 @@ final class HostSpansTests: HostTextTestCase {
                 }
             }
         }
-        XCTAssertNil(registry.publish("caption0", spans: .list([]), font: FontSpec(size: 13), theme: theme, maxWidth: 120))
-        XCTAssertNil(registry.entry("caption0"))
     }
     func testKernedSpansShapeLikeTheKernedAttributedTextTheyReplace() throws {
         let spans: Value = .list([.record(["text": .string("Xk7-p2Qa"), "kern": .double(1.5)])])
@@ -330,7 +328,7 @@ final class HostSpansTests: HostTextTestCase {
         let font = LoomTheme.light.font(spec)
         let attributed = NSAttributedString(string: "Xk7-p2Qa", attributes: [.font: font, .foregroundColor: NSColor(cgColor: LoomTheme.light.color(nil, default: "text"))!, .kern: 1.5])
         let expected = try XCTUnwrap(TextSystem.shapeAttributedText(attributed, maxWidth: 400, alignment: .leading, lineLimit: 1))
-        let shaped = try XCTUnwrap(TextSystem.shapeSpans(rich, font: spec, theme: .light, maxWidth: 400, alignment: .leading, lineLimit: 1))
+        let shaped = try XCTUnwrap(TextSystem.shapeSpans(LoomParsedSpans(rich), font: spec, theme: .light, maxWidth: 400, alignment: .leading, lineLimit: 1))
         XCTAssertEqual(shaped.size, expected.size)
         XCTAssertEqual(CTLineGetTypographicBounds(shaped.lines[0], nil, nil, nil), CTLineGetTypographicBounds(expected.lines[0], nil, nil, nil))
         let built = try XCTUnwrap(LoomCoreTextBackend.Label.spans(spans, font: spec, theme: .light)?.bridged)

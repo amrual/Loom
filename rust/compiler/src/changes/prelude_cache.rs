@@ -1,16 +1,17 @@
 use super::{
     decoders::is_valid_screen_id,
     record::{object, read_object, sha256_hex},
+    rules::may_import_modules,
     signing::{self, KEY_LENGTH},
     storage::{regular_size, signature_path, write_atomically},
 };
-use crate::{Record, Value, json::printed};
+use crate::{Prelude, Record, Value, json::printed};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 const PREFIX_BYTES: usize = 4;
@@ -19,6 +20,7 @@ const MAX_HEADER_BYTES: usize = 256 << 10;
 const MAX_SIDECAR_BYTES: u64 = 256;
 const OLDER_BYTES: u64 = 32 << 20;
 const REMEMBERED_SKINS: usize = 3;
+const REMEMBERED_CHANGES: usize = 2;
 const COPY_SUFFIX: &str = ".loomc";
 const SIGNATURE_SUFFIX: &str = ".sig";
 const INDEX_NAME: &str = "launch.index";
@@ -162,7 +164,30 @@ struct StoredFile {
     body: Vec<u8>,
 }
 
+pub struct Screen<'a> {
+    pub id: &'a str,
+    pub source: &'a str,
+    pub folder: &'a str,
+    pub prelude: &'a str,
+    pub keeps_sensitive: bool,
+}
+
+pub enum Changes<'a> {
+    Unknown,
+    Kept,
+    Between { base: &'a str, prelude: &'a str },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Found {
+    Copy(Entry),
+    Unaffected,
+    NeedsChanges,
+    Nothing { key: String },
+}
+
 pub struct Build {
+    pub abi: String,
     pub version: i64,
     pub trust: i64,
     pub refuses_sensitive: bool,
@@ -173,6 +198,7 @@ struct Progress {
     damaged: BTreeSet<String>,
     recent_skins: Vec<(String, BTreeSet<String>)>,
     stored_index: Option<Vec<u8>>,
+    changes: Vec<(String, Arc<BTreeSet<String>>)>,
 }
 
 pub struct PreludeCache {
@@ -188,6 +214,55 @@ impl PreludeCache {
         let mut progress = previous.map(|previous| previous.progress().clone()).unwrap_or_default();
         progress.damaged.clear();
         Self { build, own, bundled, progress: Mutex::new(progress) }
+    }
+
+    pub fn find(&self, screen: &Screen, changes: Changes) -> Found {
+        match self.is_affected(screen, changes) {
+            None => return Found::NeedsChanges,
+            Some(false) => return Found::Unaffected,
+            Some(true) => {}
+        }
+        let source = sha256_hex(screen.source.as_bytes());
+        let find = |key: &str| {
+            let copy = self.load(screen.id, key)?;
+            copy.modules.iter().all(|(path, hash)| has_hash(screen.folder, path, hash)).then_some(copy.entry)
+        };
+        let key = self.key(&self.build.abi, screen, &source);
+        let copy = find(&key).or_else(|| find(&self.key(&self.bundled.as_ref()?.abi, screen, &source)));
+        copy.map_or(Found::Nothing { key }, Found::Copy)
+    }
+
+    fn key(&self, abi: &str, screen: &Screen, source: &str) -> String {
+        let Build { version, trust, refuses_sensitive, .. } = self.build;
+        let sensitive = if refuses_sensitive && !screen.keeps_sensitive { "refuses" } else { "allows" };
+        let Screen { id, prelude, .. } = screen;
+        let parts = format!(
+            "loom-user-prelude-v{version}\n{abi}\ntrust {trust}\n{sensitive} sensitive\n{id}\n{prelude}\n{source}"
+        );
+        sha256_hex(parts.as_bytes())
+    }
+
+    fn is_affected(&self, screen: &Screen, changes: Changes) -> Option<bool> {
+        let made = match changes {
+            Changes::Unknown => return Some(true),
+            _ if may_import_modules(screen.source) => return Some(true),
+            Changes::Kept => None,
+            Changes::Between { base, prelude } => {
+                let (_, reaching) = Prelude::changes(base, prelude);
+                Some(reaching.into_iter().map(str::to_owned).collect())
+            }
+        };
+        let reaching = {
+            let known = &mut self.progress().changes;
+            if let Some(reaching) = made {
+                known.retain(|(key, _)| key != screen.prelude);
+                known.insert(0, (screen.prelude.into(), Arc::new(reaching)));
+                known.truncate(REMEMBERED_CHANGES);
+            }
+            let (_, reaching) = known.iter().find(|(key, _)| key == screen.prelude)?;
+            Arc::clone(reaching)
+        };
+        Some(!reaching.is_empty() && Prelude::identifiers(screen.source).any(|word| reaching.contains(word)))
     }
 
     pub fn load(&self, id: &str, key: &str) -> Option<StoredCopy> {
@@ -387,6 +462,11 @@ impl PreludeCache {
 
 pub fn texts(value: &Value) -> Option<BTreeMap<String, String>> {
     value.as_record()?.iter().map(|(key, text)| Some((key.to_string(), text.as_str()?.to_owned()))).collect()
+}
+
+fn has_hash(folder: &str, path: &str, hash: &str) -> bool {
+    let file = if Path::new(path).is_absolute() { fs::read(path) } else { fs::read(format!("{folder}{path}")) };
+    file.is_ok_and(|bytes| sha256_hex(&bytes) == hash)
 }
 
 fn is_int(value: Option<&Value>, expected: i64) -> bool {

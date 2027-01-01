@@ -23,7 +23,7 @@ impl TimeValue {
         }
         self
     }
-    fn last(self) -> usize {
+    pub(crate) fn last(self) -> usize {
         1 + usize::from(self.seconds.is_some())
     }
     pub fn limit(index: usize) -> i64 {

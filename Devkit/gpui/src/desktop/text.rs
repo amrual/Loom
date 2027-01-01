@@ -4,7 +4,7 @@ use gpui::{
 };
 use icu_properties::{
     CodePointMapData, CodePointSetData,
-    props::{BidiMirroringGlyph, DefaultIgnorableCodePoint, LineBreak},
+    props::{BidiMirroringGlyph, DefaultIgnorableCodePoint, EastAsianWidth, LineBreak},
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use kept_lines::KeptLines;
@@ -882,8 +882,22 @@ fn breaks_between(text: &str, index: usize, before: LineBreak, after: LineBreak,
         (Class::Hyphen | Class::BreakAfter | Class::UnambiguousHyphen, Class::Alphabetic | Class::HebrewLetter | Class::Ambiguous | Class::ComplexContext) => {
             breaks_after_dash(&text[..index], after, is_standard)
         }
+        (_, Class::Quotation) if before != Class::OpenPunctuation && opens_a_quote_after_east_asian_text(text, index) => true,
+        (Class::Quotation, Class::Ideographic | Class::H2 | Class::H3 | Class::OpenPunctuation) => is_standard || closes_a_quote_before_east_asian_text(text, index),
         _ => is_standard,
     }
+}
+
+fn is_east_asian(c: char) -> bool {
+    matches!(CodePointMapData::<EastAsianWidth>::new().get(c), EastAsianWidth::Wide | EastAsianWidth::Fullwidth)
+}
+
+fn opens_a_quote_after_east_asian_text(text: &str, index: usize) -> bool {
+    text[index..].starts_with(['“', '‘', '«', '‹']) && text[..index].chars().next_back().is_some_and(is_east_asian)
+}
+
+fn closes_a_quote_before_east_asian_text(text: &str, index: usize) -> bool {
+    text[..index].ends_with(['”', '’', '»', '›']) && text[index..].chars().next().is_some_and(is_east_asian)
 }
 
 fn line_class(c: char) -> LineBreak {
@@ -2852,8 +2866,8 @@ fn finish_block(s: &mut State, system: Rc<WindowTextSystem>, base: Style, known_
     let shaper = Shaper::new(&system, &s.text, &s.spans);
     let first_end = s.rows.first().map(|r| r.range.end).filter(|&end| end < s.text.len());
     let last_start = s.rows.last().map(|r| r.range.start).unwrap_or(0);
-    let best = first_end.zip(source_key(&s.text, &base)).and_then(|(first_end, key)| {
-        let ids = s.sources.get(&key)?;
+    let best = first_end.and_then(|first_end| {
+        let ids = s.sources.get(&source_key(&s.text, &base)?)?;
         let mut found: Option<(&Arc<Block>, usize)> = None;
         for id in ids.iter().rev() {
             let Some(candidate) = s.blocks.get(id) else { continue };
@@ -2872,11 +2886,12 @@ fn finish_block(s: &mut State, system: Rc<WindowTextSystem>, base: Style, known_
         found
     });
     let best = best.or_else(|| {
+        let first_end = first_end?;
         let released = s.recent_order.iter().rev().take(RELEASED_CANDIDATES).filter_map(|key| s.recent.get(key));
         released.into_iter().find_map(|candidate| {
-            let source = candidate.source.as_ref().filter(|source| source.base == base)?;
+            let source = candidate.source.as_ref().filter(|source| source.text.len() > first_end && source.base == base)?;
             let unchanged = shaper.unchanged(source);
-            (unchanged > first_end?).then_some((candidate, unchanged))
+            (unchanged > first_end).then_some((candidate, unchanged))
         })
     });
     let (known, kept) = best.map_or((None, 0), |(candidate, unchanged)| (Some(&**candidate), unchanged));
@@ -3096,7 +3111,7 @@ fn measure_breaks(text: &str) -> u32 {
         let blocks = text.as_bytes().chunks_exact(64).zip(s.broken.as_bytes().chunks_exact(64)).take_while(|(a, b)| a == b).count() * 64;
         let same = blocks + text.bytes().skip(blocks).zip(s.broken.bytes().skip(blocks)).take_while(|(a, b)| a == b).count();
         s.breaks.truncate(s.breaks.partition_point(|(end, _)| *end < same).saturating_sub(2));
-        while s.breaks.last().is_some_and(|(end, _)| is_inside_a_text_without_spaces(text, *end)) {
+        while s.breaks.last().is_some_and(|(end, _)| is_inside_a_text_without_spaces(text, *end) || text[*end..].starts_with(['“', '‘', '«', '‹'])) {
             s.breaks.pop();
         }
         let (start, counted) = s.breaks.last().copied().unwrap_or_default();
@@ -3448,6 +3463,8 @@ pub mod tests {
             "قال ¦-نعم ¦و ¦١٢/١٢ ¦ثم ¦٥٪",
             "今¦天¦很¦好，¦我¦们¦走¦吧。¦（好）¦50%",
             "주¦세¦요 ¦-¦네 ¦10%",
+            "他¦说¦“好¦的”¦然¦后",
+            "中¦文¦“引¦号”¦中¦文",
             "one\u{a0}two ¦\u{a0}three",
             "-a\n¦-b\n¦c",
             "😀 ¦-¦👍 ¦😀-¦a ¦❤️/¦1",
@@ -3462,7 +3479,7 @@ pub mod tests {
     fn a_text_grown_from_any_cut_has_the_breaks_of_the_whole_text() {
         let parts = [
             "a", "я", "א", "1", "23", " ", " ", "\u{a0}", "\t", "\n", "/", ".", ",", ":", "-", "–", "־", "(", ")", "[", "]", "$", "%", "№", "!", "…", "\"", "»", "\u{301}", "\u{200b}", "\u{fffc}", "天",
-            "。", "ไทย", "가", "😀", "🇷🇺", "https://", "://",
+            "。", "ไทย", "가", "😀", "🇷🇺", "https://", "://", "“", "”",
         ];
         let mut seed = 11u64;
         let mut next = |below: usize| {
@@ -5241,6 +5258,29 @@ pub mod tests {
         }
         STATE.with_borrow_mut(|s| (s.base, s.rows) = (Some(base.clone()), rows.to_vec()));
         loom_text_end()
+    }
+
+    #[test]
+    fn a_released_line_needs_a_common_prefix_past_its_end() {
+        reset();
+        install(system());
+        let base = style(400., 0.);
+        let make = |text: &str, rows: &[Row]| {
+            let id = laid_out(&[(text, base.clone())], &base, rows);
+            let saved = block(id).unwrap();
+            batch::release(id);
+            saved
+        };
+        let line = |range| Row { range, cut: None };
+        let first = make("hello one", &[line(0..6), line(6..9)]);
+        let single = make("hello ", &[line(0..6)]);
+        assert!(!Arc::ptr_eq(&single.lines[0], &first.lines[0]));
+        let changed = make("hello two", &[line(0..6), line(6..9)]);
+        assert!(!Arc::ptr_eq(&changed.lines[0], &first.lines[0]));
+        let continued = make("hello only", &[line(0..6), line(6..10)]);
+        assert!(Arc::ptr_eq(&continued.lines[0], &first.lines[0]));
+        assert!(!Arc::ptr_eq(&continued.lines[1], &first.lines[1]));
+        reset();
     }
 
     #[test]

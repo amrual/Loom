@@ -15,7 +15,9 @@ public extension LoomView {
     internal static func fieldKeyName(_ key: String?, event: LoomInputEvent?) -> String? {
         key ?? event.flatMap { $0.keyCode == 53 ? "escape" : $0.shortcutName }
     }
+}
 
+public extension LoomPageView {
     func announceLayoutChange(focusingFirst: Bool = false) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }

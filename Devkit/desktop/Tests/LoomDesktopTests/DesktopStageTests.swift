@@ -1288,7 +1288,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             mouse(1, 60, 200, 1, 1, 0)
             now += seconds
             settle()
-            let view = try XCTUnwrap(menu?.levels.first?.content)
+            let view = try XCTUnwrap(menu?.levels.first?.content as? LoomView)
             XCTAssertTrue(stage.screen.nestedScreens.contains { $0 === view.surface })
             XCTAssertEqual(Double(view.superview?.shownScale.width ?? 0), scale, accuracy: 0.01)
             let row = view.convert(view.rect(of: try XCTUnwrap(view.element(id: "menu.1"))), to: nil)
@@ -5596,7 +5596,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         var events: [String] = []
         view.onEmit = { name, _ in events.append(name) }
         try show(view)
-        let child = try XCTUnwrap(view.childView(id: "card")), place = view.rect(of: try XCTUnwrap(view.element(id: "card"))).offsetBy(dx: 10, dy: 0)
+        let child = try XCTUnwrap(view.childView(id: "card") as? LoomView), place = view.rect(of: try XCTUnwrap(view.element(id: "card"))).offsetBy(dx: 10, dy: 0)
         XCTAssertEqual(place.size, CGSize(width: 200, height: 40))
         func documents() -> [[Value?]] { shown("id").filter { $0["hosts"] == .bool(true) }.map { record in ["x", "y", "width", "height"].map { record[$0] } } }
         XCTAssertEqual(documents().count, 2)

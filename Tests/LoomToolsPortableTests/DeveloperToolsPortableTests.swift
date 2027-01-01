@@ -161,7 +161,6 @@ final class DeveloperToolsPortableTests: XCTestCase {
         var drawn: [String] = []
         for _ in 1...2 { LoomThemeArtifact.export([("day", day)], to: folder, imageNames: ["icon"], png: { drawn.append($0); return Data([1]) }) }
         XCTAssertEqual(drawn, ["icon"])
-        XCTAssertEqual(LoomThemeArtifact.exportedImageNames(in: folder), ["icon"])
         let read = try XCTUnwrap(LoomThemeArtifact.themes(in: folder).first)
         XCTAssertEqual([read.name, read.theme.fontSizes["body"]?.1, "\(read.theme.fontSizes["body"]?.0 ?? 0)"], ["day", "medium", "13.5"])
         XCTAssertEqual(read.theme.colors["veil"], LoomTheme.rgb(0, 128.0 / 255))

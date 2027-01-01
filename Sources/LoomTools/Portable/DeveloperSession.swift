@@ -71,7 +71,7 @@ public final class LoomDeveloperTools {
     }
 }
 
-final class LoomDeveloperSession: LoomTestScreen {
+final class LoomDeveloperSession {
     let view: LoomView
     private(set) var prepareMs = 0.0
     let test: LoomTestState
@@ -127,16 +127,6 @@ final class LoomDeveloperSession: LoomTestScreen {
         guard first?.frame.isEmpty == true else { return first }
         return view.elements(where: { $0.style.id == id && !$0.frame.isEmpty }, limit: 1).first ?? first
     }
-
-    func isVisible(_ element: Element) -> Bool { view.automationVisible(element) }
-
-    func hiddenReason(_ element: Element) -> String? { view.automationHiddenReason(element) }
-
-    func tapProblem(_ element: Element) -> String? { view.automationTapProblem(element) }
-
-    func tap(_ element: Element, at local: CGPoint?) -> Bool { view.automationTap(element, at: local) }
-
-    func enter(_ text: String, into element: Element) -> Bool { view.automationType(text, into: element) }
 
     func scroll(_ element: Element, by distance: Double) {
         if element.kind == .hscroll { view.scroll(element, byX: distance) } else { view.scroll(element, by: distance) }

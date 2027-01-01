@@ -145,13 +145,11 @@ extension CALayer: LoomAnimatedLayer {
 }
 
 public enum LoomAlphaFilter {
-    static func gaussianBlur(_ radius: CGFloat, name: String? = nil) -> NSObject? {
+    public static func blur(_ radius: CGFloat, name: String? = nil) -> NSObject? {
         let filter = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: radius])
         if let name { filter?.name = name }
         return filter
     }
-
-    public static func blur(_ radius: CGFloat) -> NSObject? { gaussianBlur(radius) }
 }
 
 public typealias LoomLayerPlaybackTarget = LoomKeyframePlaybackTarget<CALayer>

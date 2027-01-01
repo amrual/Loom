@@ -47,10 +47,8 @@ final class PortableParagraphTests: XCTestCase {
         let centered = Layout.reusing(first, label, lineLimit: 2, width: 100, alignment: .center)
         XCTAssertFalse(first === centered)
         XCTAssertEqual(centered.numberOfLines, 2)
-        let line = try XCTUnwrap(centered.firstLine)
-        XCTAssertEqual(centered.penOffset(line.line, width: 40), 15)
         XCTAssertEqual(centered.origins.first?.x, 15)
-        XCTAssertEqual(centered.firstLineWidth, 10)
+        XCTAssertEqual(centered.lines.first.map(LoomTypesetter.lineWidth), 10)
         XCTAssertEqual(Layout.reusing(centered, label, width: 100, alignment: .center).numberOfLines, 1)
     }
 

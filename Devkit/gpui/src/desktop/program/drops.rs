@@ -95,7 +95,7 @@ impl Page {
         reply.is_some_and(|reply| reply.last() == Some(&1))
     }
 
-    fn release_key(&self, name: Input<'_>) {
+    pub(super) fn release_key(&self, name: Input<'_>) {
         let Some(released) = self.ask(&[Input::Text("gameKey"), name]) else { return };
         let mut released = Reader(&released);
         released.flag();
@@ -130,8 +130,11 @@ extern "C" fn change(kind: u32, x: f32, y: f32) {
 }
 
 fn released(name: &str) {
-    if let Some(page) = running() {
-        page.release_key(Input::Text(super::input::documented(&name.to_lowercase())));
+    if let Some(window) = running() {
+        let name = name.to_lowercase();
+        for page in window.tree() {
+            page.release_key(Input::Text(super::input::documented(&name)));
+        }
     }
 }
 

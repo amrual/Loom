@@ -11,7 +11,7 @@ use loom_compiler::{Prelude, libraries::Library};
 use std::{fmt::Write, fs, path::Path};
 
 pub(super) fn desktop(args: &Arguments<'_>) -> Result<Configured, String> {
-    let mut setup = args.environment_from(Environment::default(), |_, _| {})?;
+    let mut setup = args.environment_from(|_, _| {})?;
     let Some((path, source)) = &mut setup.prelude else {
         return Ok(setup);
     };

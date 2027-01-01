@@ -134,8 +134,9 @@ final class UsedModifiersTests: XCTestCase {
     }
 
     private func assertWalkedAnswers(_ document: Document, line: UInt = #line) {
+        let found = document.nodes(flagged: LOOM_NODE_HOLDS_TOOLTIP)
         for index in document.nodes.indices {
-            XCTAssertEqual(document.tooltipNodes?.contains(Int32(index)) ?? false, walked(document, from: Int32(index), [.tooltip]), "\(index)", line: line)
+            XCTAssertEqual(found.contains(Int32(index)), walked(document, from: Int32(index), [.tooltip]), "\(index)", line: line)
         }
     }
 
@@ -144,7 +145,7 @@ final class UsedModifiersTests: XCTestCase {
         assertWalkedAnswers(document)
         var edited = document
         for index in edited.nodes.indices { edited.nodes[index].props.removeAll { [.onAppear, .tooltip].contains($0.key) } }
-        XCTAssertNil(edited.tooltipNodes)
+        XCTAssertTrue(edited.nodes(flagged: LOOM_NODE_HOLDS_TOOLTIP).isEmpty)
         assertWalkedAnswers(edited)
         assertWalkedAnswers(document)
         assertWalkedAnswers(try Document(data: edited.encoded()))
@@ -158,7 +159,7 @@ final class UsedModifiersTests: XCTestCase {
     }
 
     func testNoAnswerWaitsForAnother() throws {
-        let questions: [(Document) -> Void] = [{ _ = $0.tooltipNodes }, { _ = $0.hasAppearanceHandlers }, { _ = $0.uses(.tooltip) }]
+        let questions: [(Document) -> Void] = [{ _ = $0.nodes(flagged: LOOM_NODE_HOLDS_TOOLTIP) }, { _ = $0.hasAppearanceHandlers }, { _ = $0.uses(.tooltip) }]
         for question in questions {
             let document = try LoomCompiler.compile(Self.handled), answered = expectation(description: "answered")
             DispatchQueue.global().async {
@@ -171,12 +172,12 @@ final class UsedModifiersTests: XCTestCase {
 
     func testTooltipAnswersAgreeOnSeveralThreads() throws {
         let expected = try LoomCompiler.compile(Self.handled)
-        let tooltips = expected.tooltipNodes
+        let tooltips = expected.nodes(flagged: LOOM_NODE_HOLDS_TOOLTIP)
         for _ in 0..<20 {
             let document = try LoomCompiler.compile(Self.handled), lock = NSLock()
             var wrong = 0
             DispatchQueue.concurrentPerform(iterations: 32) { _ in
-                let right = document.tooltipNodes == tooltips
+                let right = document.nodes(flagged: LOOM_NODE_HOLDS_TOOLTIP) == tooltips
                 if !right { lock.lock(); wrong += 1; lock.unlock() }
             }
             XCTAssertEqual(wrong, 0)

@@ -4,7 +4,7 @@ use crate::display::{
     affine::Affine,
     keyframes::{Channel, ExitScale, Playing},
     list::{crossing, empty},
-    motion::{ExitGeometry, SlideScratch, Track},
+    motion::{ExitCenter, ExitGeometry, SlideScratch},
 };
 use crate::{
     display::{Command, Effect, Step},
@@ -87,7 +87,7 @@ enum ExitMotion {
 }
 
 struct Translation {
-    center: Track<[f64; 2]>,
+    center: ExitCenter,
     from: [f64; 2],
 }
 
@@ -676,6 +676,14 @@ impl PageLayout {
         [x + own.x, y + own.y]
     }
 
+    fn right_edge_of(&self, e: u32) -> f64 {
+        if !self.layout.right_to_left { return 0.; }
+        let tree = &self.layout.tree;
+        let at = if tree.n(e).kind.transparent() { tree.host(e).unwrap_or(e) } else { e };
+        let node = tree.n(at);
+        if node.has(bit::RTL) && !tree.is_pager(at) { self.layer(at, node.frame).width } else { 0. }
+    }
+
     fn still_origin(&self, mut e: u32) -> [f64; 2] {
         let mut origin = self.content_origin(e, true);
         while e != NIL {
@@ -1131,7 +1139,7 @@ impl ExitGroups {
             {
                 (source.scale, source.motion) = (None, None);
                 let still = page.still_origin(parent);
-                origin = [still[0] + source.frame.x - moved.place[0], still[1] + source.frame.y - moved.place[1]];
+                origin = [still[0] + page.right_edge_of(parent) + source.frame.x - moved.place[0], still[1] + source.frame.y - moved.place[1]];
             }
             let departure = source.departure.as_ref().clone();
             let departure = match moved {
@@ -1272,7 +1280,7 @@ impl ExitGroups {
                         if gone && pose.opacity > 0. && pose.scale > 0. {
                             if let Some((parent, _)) = active.carrier {
                                 let current = if active.is_moved { page.still_origin(parent) } else { page.content_origin(parent, true) };
-                                pose.offset.x += current[0] - active.origin[0] + carried[0];
+                                pose.offset.x += current[0] + page.right_edge_of(parent) - active.origin[0] + carried[0];
                                 pose.offset.y += current[1] - active.origin[1] + carried[1];
                             }
                             if let Some([x, y]) = active.front {
@@ -2167,18 +2175,22 @@ impl ExitGroups {
         let instance = page.instance(element)? as usize;
         let index = self.sources.len();
         let departure = self.memory.departure(page, element, instance, index)?;
-        let over = parent.and_then(|parent| page.drawing_around(parent)).map(|e| ((e, page.identity(e).0), self.origin(page, e)));
+        let over = parent.and_then(|parent| page.drawing_around(parent)).map(|e| {
+            let [x, y] = self.origin(page, e);
+            ((e, page.identity(e).0), [x + page.right_edge_of(e), y])
+        });
         let parent = parent.map(|e| (e, page.identity(e).0));
         let parent_origin = parent.map_or([0.; 2], |(parent, _)| self.origin(page, parent));
         let shown_pose = page.movers.shown_pose(element);
         let arriving = page.matching.arriving_frame(element);
         let frame = page.shown_frame_at_with(element, parent_origin, shown_pose, arriving);
-        let (carrier, carrier_origin) = if self.is_hosted {
+        let (carrier, mut carrier_origin) = if self.is_hosted {
             let carrier = page.layer_around(element).map(|e| (e, page.identity(e).0));
             (carrier, carrier.map_or([0.; 2], |(carrier, _)| self.origin(page, carrier)))
         } else {
             (parent, parent_origin)
         };
+        carrier_origin[0] += carrier.map_or(0., |(carrier, _)| page.right_edge_of(carrier));
         self.settle_turns(page, range.clone());
         let is_unseen = !self.unseen.is_empty() && self.unseen.binary_search(&range.start).is_ok();
         let steps = commands.get(range.start + usize::from(is_unseen)..range.end)?;

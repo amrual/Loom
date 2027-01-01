@@ -2805,6 +2805,17 @@ impl ControlPage {
         self.slid_part(instance, part, None)
     }
 
+    pub(crate) fn drawn_inset_frame(&self, instance: u32, insets: crate::layout::box_model::Insets) -> Option<Frame> {
+        let f = self.nodes.get(instance as usize)?.frame;
+        let frame = Frame {
+            x: f.x + insets.leading,
+            y: f.y + insets.top,
+            width: (f.width - insets.horizontal()).max(0.),
+            height: (f.height - insets.vertical()).max(0.),
+        };
+        self.drawn_part(instance, frame)
+    }
+
     fn slid_part(&self, instance: u32, part: Frame, slide: Option<crate::page::Scroll>) -> Option<Frame> {
         self.placed(instance, part, slide, None, |node, frame| self.posed(node, frame))
     }

@@ -1,19 +1,16 @@
+pub mod edges;
+
 use crate::{
     Record, Value,
     arguments::{Arguments, Configured, OPTIONS},
     files,
     protocol::{Fields, encode, object},
 };
+use edges::{Edges, Names};
 use loom_compiler::{ActionOp, Document};
 use loom_runtime::letters::letter_has_one_spelling;
 use loom_strings::equal;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
-
-type Names = BTreeSet<String>;
-type Edges = BTreeMap<&'static str, Names>;
+use std::{collections::BTreeMap, path::Path};
 
 fn effects(ops: &[ActionOp], doc: &Document, writes: &mut Names, actions: &mut Names) {
     for op in ops {
@@ -132,15 +129,6 @@ fn scan(
     workers: usize,
 ) -> Result<Vec<Usage>, String> {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-    const FIELDS: [&str; 6] = [
-        "components",
-        "contracts",
-        "sources",
-        "actions",
-        "functions",
-        "libraries",
-    ];
-    let variants = !query.chars().all(letter_has_one_spelling);
     let next = AtomicUsize::new(0);
     let hits = AtomicUsize::new(0);
     let worker = |config: &Configured| {
@@ -149,14 +137,7 @@ fn scan(
             let i = next.fetch_add(1, Relaxed);
             let Some(file) = pages.get(i) else { break };
             let result = compile(file, config).ok().map(|graph| {
-                let matched: Vec<_> = FIELDS
-                    .into_iter()
-                    .filter(|&key| {
-                        let names = &graph[key];
-                        names.contains(query)
-                            || (variants && names.iter().any(|name| equal(name, query)))
-                    })
-                    .collect();
+                let matched = edges::matching_fields(&graph, query);
                 if !matched.is_empty() {
                     hits.fetch_add(1, Relaxed);
                 }

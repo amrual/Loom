@@ -88,9 +88,7 @@ impl Origin {
 pub type ModuleResolver = Rc<dyn Fn(&str, Option<&str>) -> Answer>;
 pub type Active = BTreeMap<String, (PathBuf, Vec<u8>)>;
 
-pub fn may_import_modules(source: &str) -> bool {
-    source.contains(".loom") && source.contains("import")
-}
+pub use loom_compiler::changes::rules::may_import_modules;
 
 fn error_text(error: &std::io::Error) -> String {
     error.to_string()

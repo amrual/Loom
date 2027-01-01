@@ -27,7 +27,7 @@ public extension LoomPlatformView {
 public extension LoomView {
     static func releaseActivePointerLock() { releasePointerLocks() }
 
-    func reload(context: LoomUIContext, document: Document, bindLazyRowResources: ((LoomView) -> Void)? = nil) {
+    func reload(context: LoomUIContext, document: Document, bindLazyRowResources: ((LoomView) -> Void)?) {
         guard runtime.document != document else {
             return update(context: context, document: document, bindLazyRowResources: bindLazyRowResources)
         }
@@ -48,7 +48,6 @@ public extension LoomView {
         return handleTaking("paste", [.string(id), .string(element(id: id)?.style.secretField.isEmpty == false ? "" : text)])
     }
 
-    func announceLayoutChange(focusingFirst: Bool = false) { postLayoutChange() }
     func adoptBacking(of window: LoomViewWindow?) {}
 
     func mouseMoved(with event: LoomInputEvent) {
@@ -121,5 +120,11 @@ extension LoomView: LoomPendingRevealHost {
         session.dirty = true
         LoomHostMotion.requestFrame(in: window, reason: 77)
     }
+}
+
+public extension LoomPageView {
+    func announceLayoutChange(focusingFirst: Bool = false) { postLayoutChange() }
+    func mouseMoved(with event: LoomInputEvent) { (self as? LoomView)?.mouseMoved(with: event) }
+    func mouseExited(with event: LoomInputEvent) { (self as? LoomView)?.mouseExited(with: event) }
 }
 #endif

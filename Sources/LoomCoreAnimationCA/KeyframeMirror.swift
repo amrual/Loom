@@ -46,8 +46,8 @@ public enum LoomKeyframeMirroring {
             return a
         }
         for track in plan.tracks {
-            if track.property == .blur, !hasBlurFilter(layer) { layer.filters = (layer.filters ?? []) + [LoomBlurFilter.make(0)] }
-            let path = track.property == .blur ? LoomBlurFilter.keyPath : track.property.rawValue
+            if track.property == .blur, !hasBlurFilter(layer) { layer.filters = (layer.filters ?? []) + [LoomBlur.make(0)] }
+            let path = track.property == .blur ? LoomBlur.keyPath : track.property.rawValue
             layer.add(make(path, values(track.samples, on: layer), additive: false, track: track.curveTrack, times: track.times), forKey: track.property.key)
         }
         if k.hasMask {

@@ -20,8 +20,6 @@ extension LoomView {
         (raisesInScrolls ? 1 : 0) | (liftsOverMedia ? 2 : 0) | (mediaFollowsScroll ? 4 : 0) | (hostedViewsFollowScroll ? 8 : 0)
     }
 
-    @_spi(LoomDesktop) public func raises(_ element: Element) -> Bool { !unraised.contains(ObjectIdentifier(element)) }
-
     @_spi(LoomDesktop) public var raisesInForeground: Bool { (documentLayer as? LoomLayerHostRootLayer)?.host?.foreground.superlayer != nil }
 
     @_spi(LoomDesktop) public func takesRaisedPress(at p: CGPoint, over scroll: Int) -> Bool {
@@ -56,7 +54,7 @@ extension LoomView {
     }
 
     func syncRaisedContent(media: some Sequence<Element>, hosted views: @autoclosure () -> [(element: Element, view: LoomHostView)]) {
-        (scrollRaises, viewsInRaisedParts, unraised) = ([], [], [])
+        (scrollRaises, viewsInRaisedParts) = ([], [])
         guard runtime.document.uses(.aboveNatives) || liftsOverMedia || asksRaised, let page = presentedPage else { return }
         asksRaised = liftsOverMedia
         let slots = Dictionary(pageSlots.mounts.map { (ObjectIdentifier($0.value.element), Int(truncatingIfNeeded: $0.key)) }, uniquingKeysWith: { $1 })
@@ -73,9 +71,6 @@ extension LoomView {
         for _ in 0 ..< (reply.count() ?? 0) {
             guard let id = reply.integer(8), let part = reply.integer(8), let view = hosted[Int(truncatingIfNeeded: id)] else { continue }
             viewsInRaisedParts.append((Int(truncatingIfNeeded: part), view))
-        }
-        for _ in 0 ..< (reply.count() ?? 0) {
-            if let id = reply.integer(8), let found = runtime.projectedElement(instance: id) { unraised.insert(ObjectIdentifier(found)) }
         }
     }
 }

@@ -113,8 +113,8 @@ extension LoomRustSession {
         return result
     }
 
-    package func scrollElements(andTokenFields tokens: Bool = false) -> [Int32: [Element]] {
-        elements({ $0.kind.isScroll || tokens && $0.kind == .tokenField }, pruned: true)
+    package func scrollElements() -> [Int32: [Element]] {
+        elements(\.kind.isScroll, pruned: true)
     }
 }
 

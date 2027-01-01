@@ -147,7 +147,7 @@ final class OpeningPressTests: XCTestCase {
 
         view.mouseDown(with: try event(.leftMouseDown, point, in: window, number: 1))
         let level = try XCTUnwrap(menu.levels.first)
-        let row = level.content.rect(of: try XCTUnwrap(level.content.element(id: "menu.1")))
+        let row = try XCTUnwrap(level.content.pageRect(id: "menu.1"))
         let item = level.content.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
         let target = window.convertPoint(fromScreen: level.window.convertPoint(toScreen: item))
         NSApp.sendEvent(try event(.leftMouseDragged, target, in: window, number: 2))
@@ -168,7 +168,7 @@ final class OpeningPressTests: XCTestCase {
         view.updateNow()
         menu.show(event: try XCTUnwrap(view.pressTapEvent?.appKitEvent), from: view)
         let level = try XCTUnwrap(menu.levels.first)
-        let row = level.content.rect(of: try XCTUnwrap(level.content.element(id: "menu.0")))
+        let row = try XCTUnwrap(level.content.pageRect(id: "menu.0"))
         let item = level.content.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
         let screenPoint = window.convertPoint(toScreen: point)
         level.window.setFrameOrigin(NSPoint(x: screenPoint.x - item.x, y: screenPoint.y - item.y))

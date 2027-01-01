@@ -196,7 +196,7 @@ extension Element {
         let bounce = preservingOverscroll && kind == .scroll ? overscroll : 0, old = (scrollOffset, contentSize)
         rendered = true; frame.size = size; contentSize = content; contentLead = lead
         scrollOffset = CGPoint(x: offset.x, y: kind == .scroll && LoomSystem.current == .mac ? offset.y + bounce : offset.y)
-        if kind == .scroll { sticksToBottom = isAtBottom }; return (scrollOffset != old.0, contentSize != old.1)
+        if kind == .scroll { sticksToBottom = scrollOffset.y >= maxScrollOffset - 0.5 }; return (scrollOffset != old.0, contentSize != old.1)
     }
 }
 

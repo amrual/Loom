@@ -2144,8 +2144,9 @@ final class MacPageTests: XCTestCase, PageEvents {
                 let word = "12:45 \(UUID().uuidString)", note = choice + transition
                 func give(_ id: String) throws {
                     let runs = Value.list([.record(["text": .string(word), "color": .string("#cc0000")])])
-                    let text = LoomHostText.shared.publish(id, spans: runs, font: FontSpec(size: 11), theme: .light, maxWidth: 180)
-                    app.set(["message": try XCTUnwrap(text).spans])
+                    let layout = try XCTUnwrap(TextSystem.shapeSpans(LoomParsedSpans(LoomSpans.parse(runs)), font: FontSpec(size: 11), theme: .light, maxWidth: 180))
+                    let generation = LoomHostText.shared.register(id, layout.withFixedColors())
+                    app.set(["message": LoomHostText.spans(id: id, generation: generation, text: word)])
                 }
                 defer { LoomHostText.shared.unregister(word + "/new") }
                 try give(word)

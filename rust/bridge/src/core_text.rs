@@ -246,13 +246,15 @@ pub fn lay(
     if (length <= 0 && !is_page) || !has_room || ask.first < 0 || ask.first > length {
         return None;
     }
+    let mut units = Units { held: [0; WINDOW], first: 0, count: 0 };
+    let prose = ask.prose && ask.first < length && letter_breaks::reads(units.at(given.text, ask.first));
     let mut source = Typeset {
         given,
         length,
         first: ask.first,
         offset: if is_page || options.is_some_and(|options| options.quote) { 0. } else { LINE_OFFSET },
-        units: Units { held: [0; WINDOW], first: 0, count: 0 },
-        prose: ask.prose,
+        units,
+        prose,
         made: Vec::new(),
     };
     let laid = match options {

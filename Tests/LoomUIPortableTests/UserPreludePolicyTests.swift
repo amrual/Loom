@@ -27,14 +27,6 @@ final class UserPreludePolicyTests: XCTestCase {
         #endif
     }
 
-    func testChangedDefinitionsAndImportsRequireCompilation() {
-        let base = "let pad = 8\ncomponent Card { Text(\"Hi\").padding(pad) }"
-        let changes = LoomPreludeChanges(base: base, prelude: base.replacingOccurrences(of: "8", with: "9"))
-        XCTAssertFalse(LoomUserPrelude.unaffected("Card()", changes: changes))
-        XCTAssertFalse(LoomUserPrelude.unaffected("import \"other.loom\"", changes: changes))
-        XCTAssertTrue(LoomUserPrelude.unaffected("Text(\"Hi\")", changes: changes))
-    }
-
     func testStatusAndWarmCounts() {
         let failure = LoomUserPrelude.Entry(servedKey: "a", key: "", compiled: .failure("failed"))
         XCTAssertEqual(LoomUserPrelude.status(nil, unavailable: true, servedKey: ""), .waiting(LoomUserPrelude.sourcesUnavailableReason))

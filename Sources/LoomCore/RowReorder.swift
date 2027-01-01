@@ -18,24 +18,11 @@ public extension Element {
         return nil
     }
 
-    var isMovableRow: Bool {
-        !style.moveDisabled && !children.contains {
-            $0.passesRowModifiers ? !$0.isMovableRow : $0.style.moveDisabled
-        }
-    }
-
     func reorderIndex(of row: Element) -> Int? {
         isLazy ? row.locals.last?.asInt : children.firstIndex { $0 === row }
     }
 
     func movableRange(around index: Int) -> ClosedRange<Int>? {
         lazyState.rowMoves?.first { $0.rows.contains(index) }?.destinations
-    }
-
-    package var canMoveProjectedRow: Bool {
-        guard let (loop, row) = reorderableRow else { return false }
-        guard loop.lazyState.rowMoves != nil else { return row.isMovableRow }
-        guard let index = loop.reorderIndex(of: row) else { return false }
-        return loop.movableRange(around: index) != nil
     }
 }

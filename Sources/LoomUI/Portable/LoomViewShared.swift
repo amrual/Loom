@@ -68,9 +68,9 @@ public extension LoomView {
         updateNow()
     }
 
-    func update(context: LoomUIContext, document: Document? = nil) {
-        update(context: context, document: document, bindLazyRowResources: nil)
-    }
+    var activeElementRect: CGRect? { activeElement.map { rect(of: $0) } }
+    func update(context: LoomUIContext, document: Document?) { update(context: context, document: document, bindLazyRowResources: nil) }
+    func reload(context: LoomUIContext, document: Document) { reload(context: context, document: document, bindLazyRowResources: nil) }
 
     func update(context: LoomUIContext, document: Document?, bindLazyRowResources: ((LoomView) -> Void)?) {
         guard !runtime.isPreparingLazyRowResource, !isRetiringRuntime, !rowRetirement.holds((context, document, bindLazyRowResources)) else { return }
@@ -186,7 +186,7 @@ public extension LoomView {
     }
 
     func overscroll(of element: Element) -> CGFloat {
-        element.overscrollY
+        element.overscroll
     }
 
     func scroll(_ element: Element, by dy: CGFloat) {

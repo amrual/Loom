@@ -84,21 +84,12 @@ fn export(request: &Value, directory: &Path) -> Result<String, String> {
 }
 
 pub(super) fn call(request: &Value) -> Option<Result<String, String>> {
-    let directory = || {
-        request
-            .string("directory")
-            .map(Path::new)
-            .ok_or_else(|| "missing directory".to_owned())
-    };
     Some(match request.string("operation")? {
         "themes" => themes(request).map(|themes| written(&themes)),
-        "themeImages" => directory().map(|directory| {
-            let names = theme_export::exported_image_names(directory);
-            written(&Value::list(
-                names.iter().map(|name| Value::string(name)).collect(),
-            ))
-        }),
-        "themeExport" => directory().and_then(|directory| export(request, directory)),
+        "themeExport" => request
+            .string("directory")
+            .ok_or_else(|| "missing directory".to_owned())
+            .and_then(|directory| export(request, Path::new(directory))),
         _ => return None,
     })
 }
@@ -108,7 +99,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_theme_folder_is_written_listed_and_read() {
+    fn a_theme_folder_is_written_and_read() {
         let folder = std::env::temp_dir().join(format!("loom-themes-{}", std::process::id()));
         let ask = |operation: &str, rest: &str| {
             let request = format!(
@@ -123,7 +114,6 @@ mod tests {
         assert_eq!(ask("themeExport", day), "true");
         std::fs::write(folder.join("images/icon.png"), [1]).unwrap();
         assert_eq!(ask("themeExport", day), "false");
-        assert_eq!(ask("themeImages", ""), r#"["icon"]"#);
         let read = ask("themes", "");
         for part in [
             r#""name":"day""#,

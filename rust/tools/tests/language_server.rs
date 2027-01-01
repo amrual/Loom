@@ -629,6 +629,9 @@ fn the_editor_shows_the_warnings_of_loomc_check() {
     let import = "import parts from \"./parts.loom\"\n";
     assert!(lines(&format!("{import}VStack {{ parts.Badge() }}"), &module).is_empty());
     assert_eq!(lines(&format!("{import}VStack {{ parts.Chip() }}"), &module), [4]);
+    let save = "component Save(id) {\n    Button(\"Save\") { emit(\"save\", id) }\n}";
+    let row = "VStack { Save(1); Save(2) }.accessibility(\"Ana\", role: \"row\")";
+    assert_eq!(lines(&format!("{save}\n{row}"), &page), [1]);
 }
 
 #[test]
@@ -945,6 +948,224 @@ café""", "ready") }"#,
 }
 
 #[test]
+fn event_values_hide_page_reads_but_leave_the_assignment_target() {
+    let mut c = Client::new();
+    let page = "untitled:arguments";
+    c.open(
+        page,
+        r#"state hovering = false
+state pressed = false
+Text(pressed).onHover { hovering = hovering }
+Text(hovering).onPress { if pressed { emit("hit", pressed) } }"#,
+    );
+    assert!(c.issues()[page].is_empty());
+    assert_eq!(
+        local_references(&mut c, page, 0, 7, false),
+        [[2, 24, 2, 32], [3, 5, 3, 13]]
+    );
+    assert_eq!(local_references(&mut c, page, 1, 7, false), [[2, 5, 2, 12]]);
+    for (row, col) in [(2, 36), (3, 29), (3, 51)] {
+        assert_eq!(
+            c.ask("textDocument/definition", &at(page, row, col))
+                .field("result"),
+            &Value::Null
+        );
+    }
+}
+
+#[test]
+fn event_values_respect_inner_locals_and_point_fallbacks() {
+    let mut c = Client::new();
+    let page = "untitled:points";
+    c.open(
+        page,
+        r#"state pressed = false
+state x = 1
+Text(pressed).onHover { emit("point", x) }
+Text(pressed).onPress {
+    pressed.toggle()
+    let corner = x
+    let x = corner
+    emit("press", x)
+}
+Text(x).onChange(of: pressed) { emit("change", oldValue, newValue) }
+state oldValue = false
+state newValue = false
+Text(oldValue)
+Text(newValue)"#,
+    );
+    let issues = c.issues();
+    assert!(issues[page].is_empty(), "{issues:?}");
+    assert_eq!(
+        local_references(&mut c, page, 0, 7, false),
+        [[2, 5, 2, 12], [3, 5, 3, 12], [4, 4, 4, 11], [9, 21, 9, 28]]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 1, 6, false),
+        [[2, 38, 2, 39], [9, 5, 9, 6]]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 6, 8, false),
+        [[7, 18, 7, 19]]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 10, 7, false),
+        [[12, 5, 12, 13]]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 11, 7, false),
+        [[13, 5, 13, 13]]
+    );
+}
+
+#[test]
+fn event_arguments_follow_the_modifier_and_leave_state_writes_in_components() {
+    let mut c = Client::new();
+    let page = "untitled:modifiers";
+    c.open(
+        page,
+        r#"state hovering = false
+state flags = ["onHover": true]
+state url = "page"
+Text("X").onHover({ hovering = hovering })
+Text("X", onHover: { hovering = hovering })
+if flags.onHover { Text(hovering) }
+Text("X").onLink { emit("link", url.upper()) }
+component Row(hovering) {
+    Text(hovering).onHover { hovering = hovering }
+}
+Row(hovering: true)
+Row(hovering: $hovering)"#,
+    );
+    let issues = c.issues();
+    assert!(issues[page].is_empty(), "{issues:?}");
+    assert_eq!(
+        local_references(&mut c, page, 0, 7, false),
+        [
+            [3, 20, 3, 28],
+            [4, 21, 4, 29],
+            [5, 24, 5, 32],
+            [8, 29, 8, 37],
+            [11, 15, 11, 23]
+        ]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 7, 15, false),
+        [[8, 9, 8, 17], [10, 4, 10, 12], [11, 4, 11, 12]]
+    );
+    assert!(local_references(&mut c, page, 2, 7, false).is_empty());
+}
+
+#[test]
+fn action_arguments_use_the_enclosing_modifier_and_its_other_arguments() {
+    let mut c = Client::new();
+    let page = "untitled:changes";
+    c.open(
+        page,
+        r#"state n = 0
+state newValue = 0
+state oldValue = 0
+state hovering = false
+state progress = 0
+state action = ""
+Text(n).onChange(of: n, { emit("q", oldValue, newValue) })
+Text(n).onChange({ emit("q", oldValue, newValue) }, of: n)
+Text(n).onHover(action: { hovering = hovering })
+Text(n).onSwipeDrag { emit("q", action, progress) }
+Text(n, onSwipeDrag: { emit("q", action, progress) })
+state flags = ["active": ["onHover": true], "visible": true]
+if flags.visible { Text(hovering).onHover { hovering = hovering } }
+if flags.active.onHover { Text(hovering) }
+state Flags = ["onHover": true]
+if Flags.onHover { Text(hovering) }"#,
+    );
+    let issues = c.issues();
+    assert!(issues[page].is_empty(), "{issues:?}");
+    for line in [1, 2, 5] {
+        assert!(local_references(&mut c, page, line, 7, false).is_empty());
+    }
+    assert_eq!(
+        local_references(&mut c, page, 3, 7, false),
+        [
+            [8, 26, 8, 34],
+            [12, 24, 12, 32],
+            [12, 44, 12, 52],
+            [13, 31, 13, 39],
+            [15, 24, 15, 32]
+        ]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 4, 7, false),
+        [[10, 41, 10, 49]]
+    );
+}
+
+#[test]
+fn an_unclosed_event_ends_before_the_next_declaration() {
+    let mut c = Client::new();
+    let page = "untitled:recovered";
+    c.open(
+        page,
+        r#"state hovering = false
+Text("X").onHover { hovering = hovering
+func icon() = hovering"#,
+    );
+    assert_eq!(
+        local_references(&mut c, page, 0, 7, false),
+        [[1, 20, 1, 28], [2, 14, 2, 22]]
+    );
+}
+
+#[test]
+fn qualified_fields_and_nested_types_use_the_module_after_a_state_declaration() {
+    let root = Folder::new(&[(
+        "parts.loom",
+        "type Note { caption: string }\ncomponent Tile() { Text(\"tile\") }",
+    )]);
+    let mut c = Client::new();
+    let main = root.uri("main.loom");
+    c.open(
+        &main,
+        r#"import parts from "./parts.loom"
+state parts = ["Tile": "local"]
+type Wrapper { item: parts.Note }
+let nested: [[parts.Note]] = []
+Spacer
+parts.Tile
+state enabled = true
+parts.Tile
+state data = "{}"
+Text(jsonDecode(data, parts.Note))
+Text(jsonDecode(data, ((parts.Note))))"#,
+    );
+    assert!(c.issues()[&main].is_empty());
+    assert_eq!(
+        local_references(&mut c, &main, 0, 8, false),
+        [
+            [2, 21, 2, 26],
+            [3, 14, 3, 19],
+            [5, 0, 5, 5],
+            [7, 0, 7, 5],
+            [9, 22, 9, 27],
+            [10, 24, 10, 29]
+        ]
+    );
+    for (row, col, line) in [
+        (2, 28, 0),
+        (3, 21, 0),
+        (5, 7, 1),
+        (7, 7, 1),
+        (9, 29, 0),
+        (10, 31, 0),
+    ] {
+        let reply = c.ask("textDocument/definition", &at(&main, row, col));
+        let target = reply.field("result");
+        assert_eq!(target.string("uri"), Some(root.uri("parts.loom").as_str()));
+        assert_eq!(span(target.field("range"))[0], line);
+    }
+}
+
+#[test]
 fn event_navigation_distinguishes_actions_from_labels_and_return_values() {
     let mut c = Client::new();
     let page = "untitled:actions";
@@ -1243,6 +1464,23 @@ fn a_value_shadows_the_module_for_fields_but_not_qualified_calls() {
         local_references(&mut c, &main, 3, 6, true),
         [[1, 14, 1, 19], [2, 5, 2, 10], [3, 5, 3, 10], [8, 4, 8, 9]]
     );
+    for method in ["textDocument/definition", "textDocument/references"] {
+        assert_eq!(
+            c.ask(method, &at(&main, 3, 12)).field("result"),
+            &Value::Null
+        );
+    }
+    let reply = c.ask("textDocument/references", &position(&main, 9, 12, false));
+    let uses = reply.field("result").as_list().unwrap();
+    assert_eq!(uses.len(), 1);
+    assert_eq!(uses[0].string("uri"), Some(main.as_str()));
+    assert_eq!(span(uses[0].field("range")), [9, 11, 9, 18]);
+    for (row, col, line) in [(4, 7, 0), (5, 12, 2), (6, 7, 0), (9, 12, 1)] {
+        let reply = c.ask("textDocument/definition", &at(&main, row, col));
+        let target = reply.field("result");
+        assert_eq!(target.string("uri"), Some(root.uri("parts.loom").as_str()));
+        assert_eq!(span(target.field("range"))[0], line);
+    }
     let import = r#"import parts from "./parts.loom""#;
     let function = r#"func parts() = "value""#;
     for (first, second) in [(import, function), (function, import)] {
@@ -1293,6 +1531,20 @@ let things: [parts.Note] = [["caption": "item"]]"#,
         local_references(&mut c, &main, 1, 7, false),
         [[5, 11, 5, 16], [6, 11, 6, 16]]
     );
+    for (row, col) in [(4, 7), (5, 18)] {
+        assert_eq!(
+            c.ask("textDocument/definition", &at(&main, row, col))
+                .field("result"),
+            &Value::Null
+        );
+    }
+    for (row, col) in [(2, 18), (7, 7), (7, 18), (8, 20)] {
+        let reply = c.ask("textDocument/definition", &at(&main, row, col));
+        assert_eq!(
+            reply.field("result").string("uri"),
+            Some(root.uri("parts.loom").as_str())
+        );
+    }
 }
 
 #[test]

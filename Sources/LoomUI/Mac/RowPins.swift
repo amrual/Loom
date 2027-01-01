@@ -29,7 +29,7 @@ final class LoomRowPins: LoomViewPlugin {
     func detach(_ view: LoomView) { rowSlide = nil; follower.stopAll() }
 
     func shift(for element: Element) -> CGFloat? {
-        guard let view = view as? LoomView, source != nil, element.style.rowPin != .null else { return nil }
+        guard let view = view as? LoomView, source != nil, element.style.hasRowPin else { return nil }
         return changes.layers.keys.first { view.runtime.projectedElement(instance: $0) === element }.flatMap(changes.shift)
     }
 

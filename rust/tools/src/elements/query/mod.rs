@@ -7,6 +7,7 @@ use loom_runtime::number::parse_double;
 use loom_strings::{canonical, equal, splits_between};
 use std::{borrow::Cow, collections::HashMap};
 
+pub mod diff;
 pub mod selector;
 use selector::{Comparison, Filter, Subject};
 

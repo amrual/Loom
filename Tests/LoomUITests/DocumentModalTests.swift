@@ -161,7 +161,7 @@ final class DocumentModalTests: XCTestCase {
             XCTAssertTrue(window.contentView?.hitTest(content.convert(CGPoint(x: page.midX, y: page.midY), to: nil)) === content)
         }
         let host = sheet.box
-        host.element = nil
+        (host.element, host.page) = (nil, nil)
         XCTAssertTrue(host.hitTest(CGPoint(x: host.frame.midX, y: host.frame.midY)) === host)
     }
 
@@ -197,7 +197,7 @@ final class DocumentModalTests: XCTestCase {
     func testASheetAppearsAndLeavesItsWindow() throws {
         let window = window(), sheet = try sheet()
         sheet.open(in: window)
-        let view: LoomView = sheet.view
+        let view: any LoomPageView = sheet.view
         XCTAssertTrue(view.superview === window.contentView)
         XCTAssertEqual(view.frame, NSRect(x: 0, y: 0, width: 500, height: 400))
         XCTAssertTrue(window.firstResponder === sheet.content)

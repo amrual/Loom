@@ -102,6 +102,11 @@ final class PortableLayerOwnersTests: XCTestCase {
         flipped.isGeometryFlipped = true
         flipped.addSublayer(low)
         XCTAssertEqual(low.convert(CGRect(x: 0, y: 0, width: 5, height: 2), to: flipped).size, CGSize(width: 5, height: 2))
+        XCTAssertEqual(low.convert(rect, to: nil), CGRect(x: 12, y: 42, width: 8, height: 6))
+        XCTAssertEqual(low.convert(low.convert(rect, to: nil), from: nil), rect)
+        XCTAssertEqual(slot.convert(low.convert(rect, from: slot), from: low), rect)
+        low.isGeometryFlipped = true
+        XCTAssertEqual(low.convert(low.convert(rect, to: flipped), from: flipped), rect)
     }
 
     func testAReplacementTakesThePlaceOfTheOldLayer() throws {

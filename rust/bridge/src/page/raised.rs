@@ -18,6 +18,7 @@ pub(super) const HOSTED_FOLLOWS: u64 = 8;
 #[derive(Default)]
 pub(super) struct State {
     marks: Set<InstanceId>,
+    pub(super) unraised: Set<InstanceId>,
     host: u64,
 }
 
@@ -374,6 +375,7 @@ pub(super) fn hosted(page: &mut Page<'_>, state: &mut State, host: u64, media: &
         let behind: Vec<u32> = hosted.iter().copied().filter(|view| order.get(view).is_some_and(|rank| rank < over)).collect();
         if !behind.is_empty() { scrolls.push((scroll, behind)); }
     }
+    state.unraised = unraised.iter().copied().collect();
     Some(Hosted {
         scrolls: scrolls.into_iter().filter_map(|(scroll, views)| Some((identity(scroll)?, views.into_iter().filter_map(identity).collect()))).collect(),
         parts: parts.into_iter().filter_map(|(view, part)| Some((identity(view)?, identity(part)?))).collect(),

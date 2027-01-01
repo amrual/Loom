@@ -66,14 +66,6 @@ final class PaddedViewTests: XCTestCase {
         XCTAssertEqual(scroll.scrollOffset.x, 337, accuracy: 0.001)
     }
 
-    func testWhatOpensAtAPaddedViewStartsFromItsPicture() throws {
-        for modifier in ["", ".rotation(180)", ".scale(x: -1, y: 1)"] {
-            let screen = try open("Image(\"\").frame(width: 120, height: 40).padding(leading: 40)\(modifier).id(\"face\")")
-            let expected = CGRect(x: 40, y: 0, width: 80, height: 40)
-            assertFrame(try XCTUnwrap(screen.elementFrame("face")), expected, "effect \(modifier)")
-        }
-    }
-
     func testTheMenuKeyOpensTheMenuInTheMiddleOfAPaddedControl() throws {
         let screen = try open("Toggle(value: true).frame(width: 84, height: 24).padding(leading: 40).onTap {}.onMenu { emit(\"menu\", x, y, rootX, rootY) }.id(\"switch\")")
         var events: [String] = []

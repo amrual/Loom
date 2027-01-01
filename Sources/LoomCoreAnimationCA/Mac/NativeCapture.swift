@@ -22,9 +22,7 @@ package enum LoomNativeCapture {
         window.colorSpace = .sRGB
         let glass = cls.init(frame: bounds)
         glass.setValue(cornerRadius, forKey: "cornerRadius")
-        if #available(macOS 10.14, *) {
-            glass.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        }
+        glass.appearance = NSAppearance.loom(dark: dark)
         let adaptive = Selector(("set_adaptiveAppearance:"))
         if glass.responds(to: adaptive) {
             glass.setValue(adaptiveAppearance, forKey: "_adaptiveAppearance")
@@ -51,8 +49,6 @@ package enum LoomNativeCapture {
 }
 
 package extension NSView {
-    var loomHostWindow: LoomHostWindow? { window }
-
     func loomWindowState<T>(_ read: (_ isKey: Bool, _ isMain: Bool, _ appActive: Bool, _ canBecomeKey: Bool) -> T) -> T? {
         window.map { read($0.isKeyWindow, $0.isMainWindow, NSApplication.shared.isActive, $0.canBecomeKey) }
     }

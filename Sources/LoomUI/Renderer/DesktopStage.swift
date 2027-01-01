@@ -398,7 +398,7 @@ extension Screen: LoomWordSurface {
     }
 
     public func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: String)? {
-        textActionHit(at: point).flatMap { hit in hit.element.map { (hit.id, hit.payload, view(hit.frame, of: $0), LoomPointerShape.textAction(hit.cursor) ?? LoomPointerShape.hand) } }
+        textActionHit(at: point).flatMap { hit in hit.element.map { (hit.id, hit.payload, view(hit.frame, of: $0), LoomCursorName(named: hit.cursor) == nil ? "pointingHand" : hit.cursor) } }
     }
 
     public func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? {

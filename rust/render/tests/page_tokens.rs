@@ -2,14 +2,15 @@
 use loom_compiler::{Options, libraries::Libraries};
 use loom_runtime::{
     access::AccessHost,
-    display::Rgba,
+    display::{Op, Rgba, Theme},
     layout::{
         box_model::Size,
         engine::TextAnswer,
         page::{TextHost, TextItem},
     },
-    model::Trust,
+    model::{SlotId, Trust},
     page::{Page, Surface},
+    session::{Event, Input},
 };
 
 struct Host;
@@ -28,7 +29,7 @@ impl TextHost for Host {
     }
 }
 
-fn worn(meta: &str, names: [&str; 2]) -> [Rgba; 2] {
+fn open(source: &str, initial: &[(SlotId, Input<'_>)], surface: Surface) -> Page<'static> {
     let options = Options {
         trust: loom_compiler::Trust::App,
         prelude: None,
@@ -38,12 +39,14 @@ fn worn(meta: &str, names: [&str; 2]) -> [Rgba; 2] {
         lints: false,
         pixels: false,
     };
-    let source = format!("{meta}\nText(\"page\")");
-    let compiled = loom_compiler::compile(&source, &options)
+    let compiled = loom_compiler::compile(source, &options)
         .unwrap_or_else(|error| panic!("{error:?}\n{source}"));
     let bytes = compiled.document.encoded().unwrap();
-    let page =
-        Page::open_owned(&bytes, Trust::App, &[], &[], Surface::default(), &mut Host).unwrap();
+    Page::open_owned(&bytes, Trust::App, initial, &[], surface, &mut Host).unwrap()
+}
+
+fn worn(meta: &str, names: [&str; 2]) -> [Rgba; 2] {
+    let page = open(&format!("{meta}\nText(\"page\")"), &[], Surface::default());
     names.map(|name| page.snapshot().unwrap().layout.theme.token(name))
 }
 
@@ -71,4 +74,109 @@ meta tokensState = "palette""##
         ),
         plain
     );
+}
+
+const PALETTE_PAGE: &str = r#"meta tokens = ["listGray": "secondary", "surface": "accent"]
+meta tokensState = "palette"
+state palette = [:]
+state kind = ""
+func tokensFor(k) = k == "call" ? ["surface": "background", "text": "white", "accentSelect": "mix(accent,black,0.15)"] : [:]
+on change(name) {
+    if name == "kind" { palette = tokensFor(kind) }
+}
+on paint(hex) { palette = ["card": hex] }
+VStack(spacing: 0) {
+    Rect().frame(width: 20, height: 20).fill(.listGray).id("gray")
+    Rect().frame(width: 20, height: 20).fill(.surface).id("surface")
+    Rect().frame(width: 20, height: 20).fill(.card).id("card")
+    Rect().frame(width: 20, height: 20).fill(.accentSelect).id("select")
+}"#;
+
+fn surface(dark: bool) -> Surface {
+    Surface { viewport: Size { width: 100., height: 100. }, dark, ..Surface::default() }
+}
+
+fn fill(page: &Page<'_>, id: &str) -> Rgba {
+    let shown = page.snapshot().unwrap();
+    let (at, _) = shown.display.layers.iter().enumerate()
+        .find(|(_, layer)| shown.layout.id(shown.session, layer.element) == id)
+        .unwrap_or_else(|| panic!("no layer for {id}"));
+    shown.display.ops(at).iter().find_map(|op| match op {
+        Op::Fill { color, .. } | Op::Corners { color, .. } => Some(*color),
+        _ => None,
+    }).unwrap_or_else(|| panic!("no fill for {id}"))
+}
+
+#[test]
+fn the_first_frame_uses_the_initial_palette_over_the_document_tokens() {
+    let initial = [(SlotId(0), Input::Record(&[("surface", Input::Text("red"))]))];
+    let page = open(PALETTE_PAGE, &initial, surface(true));
+    let dark = Theme::standard(true);
+    assert_eq!(fill(&page, "surface"), dark.token("red"));
+    assert_eq!(fill(&page, "gray"), dark.token("secondary"));
+    assert_eq!(page.snapshot().unwrap().session.theme(true).token("surface"), dark.token("surface"));
+}
+
+#[test]
+fn changing_the_palette_then_the_theme_recolours_the_same_page() {
+    let mut page = open(PALETTE_PAGE, &[], surface(false));
+    let day = Theme::standard(false);
+    let dark = Theme::standard(true);
+    let paint = |page: &mut Page<'_>, color, dark| {
+        page.step(&[Event::Handler("paint", &[Input::Text(color)])], &[], surface(dark), &mut Host).unwrap();
+    };
+    assert_eq!(fill(&page, "surface"), day.token("accent"));
+    assert_eq!(fill(&page, "card"), day.token("card"));
+    paint(&mut page, "#123456", false);
+    let literal = [0x12, 0x34, 0x56, 0xff].map(|b| f64::from(b) / 255.);
+    assert_eq!(fill(&page, "card"), literal);
+    assert_eq!(fill(&page, "surface"), day.token("accent"));
+    page.step(&[], &[], surface(true), &mut Host).unwrap();
+    assert_eq!(fill(&page, "card"), literal);
+    assert_eq!(fill(&page, "surface"), dark.token("accent"));
+    assert_eq!(page.snapshot().unwrap().session.theme(true).token("card"), dark.token("card"));
+    paint(&mut page, "nope@", true);
+    assert_eq!(fill(&page, "card"), dark.token("card"));
+}
+
+#[test]
+fn document_tokens_override_the_live_page_without_altering_the_host_theme() {
+    let source = r#"meta tokens = ["listGray": "secondary", "highlight": "background@0.25", "accent": "red", "broken": "nope@"]
+VStack(spacing: 0) {
+    Rect().frame(width: 20, height: 20).fill(.listGray).id("gray")
+    Rect().frame(width: 20, height: 20).fill(.highlight).id("highlight")
+    Rect().frame(width: 20, height: 20).fill(.accent).id("accent")
+}"#;
+    let day = Theme::standard(false);
+    let dark = Theme::standard(true);
+    let highlight = |theme: &Theme| {
+        let mut color = theme.token("background");
+        color[3] *= 0.25;
+        color
+    };
+    let mut page = open(source, &[], surface(false));
+    assert_eq!(fill(&page, "gray"), day.token("secondary"));
+    assert_eq!(fill(&page, "highlight"), highlight(&day));
+    assert_eq!(fill(&page, "accent"), day.token("red"));
+    let shown = page.snapshot().unwrap();
+    let host = shown.session.theme(false);
+    assert_eq!(host.resolve_color("listGray"), None);
+    assert_eq!(host.token("accent"), day.token("accent"));
+    assert_eq!(shown.layout.theme.resolve_color("broken"), None);
+
+    page.step(&[], &[], surface(true), &mut Host).unwrap();
+    assert_eq!(fill(&page, "gray"), dark.token("secondary"));
+    assert_eq!(fill(&page, "highlight"), highlight(&dark));
+    assert_eq!(fill(&page, "accent"), dark.token("red"));
+    assert_eq!(page.snapshot().unwrap().session.theme(true).token("accent"), dark.token("accent"));
+}
+
+#[test]
+fn document_token_values_use_the_host_theme_not_the_other_overrides() {
+    let source = r#"meta tokens = ["secondary": "red", "listGray": "secondary"]
+Rect().frame(width: 20, height: 20).fill(.listGray).id("gray")"#;
+    let day = Theme::standard(false);
+    let page = open(source, &[], surface(false));
+    assert_eq!(fill(&page, "gray"), day.token("secondary"));
+    assert_eq!(page.snapshot().unwrap().layout.theme.token("secondary"), day.token("red"));
 }

@@ -531,6 +531,24 @@ fn words_are_right_until_the_system_says_otherwise() {
 }
 
 #[test]
+fn the_system_checks_each_arabic_name_once_across_spellings_of_the_hamza() {
+    let folder = Folder::new(&[]);
+    let mut system = fake();
+    system.preferred = vec!["ar-EG"];
+    system.supported = Mutex::new(vec!["ar-EG"]);
+    system.right = Mutex::new(HashMap::from([("ar-EG", vec!["أحمد", "ا\u{654}حمد"])]));
+    let system = Arc::new(system);
+    let speller = folder.served(&system);
+    let line = "أحمد ا\u{654}حمد احمد";
+    assert_eq!(marked(&speller, line), ["احمد"]);
+    assert_eq!(system.asked(), ["أحمد", "احمد"]);
+    assert_eq!(ranges(&speller, "ا\u{654}حمد أحممد"), [6..11]);
+    assert_eq!(system.asked(), ["أحممد"]);
+    assert_eq!(ranges(&speller, "ا\u{654}حممد"), [0..6]);
+    assert!(system.asked().is_empty());
+}
+
+#[test]
 fn right_words_announce_nothing() {
     let (folder, system) = (Folder::new(&[]), Arc::new(fake()));
     let speller = folder.served(&system);

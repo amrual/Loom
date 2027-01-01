@@ -155,7 +155,10 @@ final class PortableHostPartsTests: HeldMotionTestCase {
     }
 
     func testTheLayerOfAViewIsTheViewItself() {
-        let view = LoomHostView(frame: CGRect(x: 10, y: 20, width: 40, height: 20)), layer = view.layer
+        let view = LoomHostView(frame: CGRect(x: 10, y: 20, width: 40, height: 20))
+        XCTAssertFalse(view.isAppearing)
+        XCTAssertNil(view.backing)
+        let layer = view.layer
         XCTAssertTrue(view.layer === layer)
         layer?.opacity = 0.5
         layer?.cornerRadius = 4
@@ -221,7 +224,11 @@ final class PortableHostPartsTests: HeldMotionTestCase {
             let slot = LoomLayerSlot(), owned = Content()
             content = owned
             slot.onResize = { withExtendedLifetime(owned) {}; sizes.append($0) }
-            slot.onMove = { windows.append($0) }
+            slot.onMove = { [weak view = slot.view] changed in
+                XCTAssertEqual(view?.layer?.isInHierarchy, view?.window != nil)
+                windows.append(changed)
+            }
+            _ = slot.view.layer
             return slot.view
         }
         autoreleasepool {

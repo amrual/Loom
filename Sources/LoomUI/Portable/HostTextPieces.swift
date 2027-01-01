@@ -150,13 +150,6 @@ private extension LoomClusterStyle {
 #endif
 
 public extension LoomHostTextLayout {
-    func character(at point: CGPoint) -> (nearest: Int, under: Int, isInside: Bool) {
-        guard let index = lines.indices.first(where: { point.y <= origins[$0].y + lines[$0].metrics.descent }) ?? lines.indices.last else { return (0, 0, false) }
-        let line = lines[index], origin = origins[index], metrics = line.metrics, hit = line.hit(at: point.x - origin.x)
-        let nearest = max(0, hit.character)
-        return (nearest, hit.glyph ?? nearest, hit.glyph != nil && point.y >= origin.y - metrics.ascent && point.y <= origin.y + metrics.descent)
-    }
-
     func frames(of range: NSRange) -> [CGRect] { frames(of: [range])[0] }
 
     func frames(of ranges: [NSRange]) -> [[CGRect]] {

@@ -79,23 +79,12 @@ extension TextSystem {
         return height + LoomTextBaseline.spacing(lineHeight: height)
     }
 
-    public static func shapeSpans(_ request: LoomTextRequest, theme: LoomTheme) -> LoomHostTextLayout? {
-        LoomCoreTextBackend.shared.coreLayout(request, theme: theme)?.host
-    }
-
-    public static func shapeSpans(_ text: LoomRichText, font: FontSpec, color: ColorRef? = nil, theme: LoomTheme, maxWidth: CGFloat,
-                                  alignment: LoomTextAlignment = .natural, lineLimit: Int? = nil,
-                                  truncation: LoomTextTruncation = .end) -> LoomHostTextLayout? {
-        shapeSpans(text.runs.isEmpty ? LoomParsedSpans(plain: text.string) : LoomParsedSpans(text), font: font, color: color, theme: theme,
-                   maxWidth: maxWidth, alignment: alignment, lineLimit: lineLimit, truncation: truncation)
-    }
-
     public static func shapeSpans(_ text: LoomParsedSpans, font: FontSpec, color: ColorRef? = nil, theme: LoomTheme, maxWidth: CGFloat,
                                   alignment: LoomTextAlignment = .natural, lineLimit: Int? = nil,
                                   truncation: LoomTextTruncation = .end) -> LoomHostTextLayout? {
         let request = LoomTextRequest(text: text, font: font, color: color, maxWidth: maxWidth, lineLimit: lineLimit ?? 0,
                                       alignment: alignment, truncation: truncation)
-        return shapeSpans(request, theme: theme)
+        return LoomCoreTextBackend.shared.coreLayout(request, theme: theme)?.host
     }
 
     public static func shapeSpans(_ text: String, font: FontSpec, color: ColorRef? = nil, theme: LoomTheme, maxWidth: CGFloat,

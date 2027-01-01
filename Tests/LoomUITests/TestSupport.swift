@@ -735,7 +735,7 @@ final class TestSheet: PageEvents {
     private let document: Document, facts: LoomRecord, state: [String: Value]
     private(set) var events: [String] = []
     private(set) var page: Page?
-    private(set) weak var view: LoomView!
+    private(set) weak var view: (any LoomPageView)!
     private(set) weak var sheet: ModalSheet!
     var box: LoomPresentationHost { sheet.frame.box }
 
@@ -744,10 +744,11 @@ final class TestSheet: PageEvents {
     }
 
     func open(in window: NSWindow, covering parent: NSView? = nil) {
-        let destination = LoomView.destination(id: "sheet", document: document, context: .init(theme: .light, localize: { $0 }), frame: .zero, trust: .app, over: window, covering: parent) { [unowned self] (view: LoomView) in
-            self.view = view
-            view.media = { [content] element, _ in element.style.image == "modal:content" ? LoomHostedControl(content) : nil }
-            sheet = ModalSheet.live.first { $0.frame.page === view }
+        let destination = LoomView.destination(id: "sheet", document: document, context: .init(theme: .light, localize: { $0 }), frame: .zero, trust: .app, over: window, covering: parent) { [unowned self] (view: LoomPlatformView) in
+            guard let page = view as? any LoomPageView else { return }
+            self.view = page
+            page.media = { [content] element, _ in element.style.image == "modal:content" ? LoomHostedControl(content) : nil }
+            sheet = ModalSheet.live.first { $0.frame.page === page }
         }
         do { page = try LoomApp.open(document: "sheet", in: destination, values: state.merging(["modal": .record(facts)]) { $1 }, environment: .init(), events: self) } catch { XCTFail("\(error)") }
     }

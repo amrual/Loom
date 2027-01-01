@@ -1453,7 +1453,7 @@ pub(crate) fn event_param_type(event: &str, name: &str) -> Option<&'static str> 
     event_value_name(action_key(event), name)
 }
 
-pub(crate) fn event_names(event: &str, of: bool) -> &'static [&'static str] {
+pub fn event_names(event: &str, of: bool) -> &'static [&'static str] {
     if event == "onSwipeDrag" {
         return &SWIPE_DRAG_FIELDS;
     }

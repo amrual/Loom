@@ -91,12 +91,12 @@ extension PagerStage {
         let neighbor = delta > 0 ? e.selectedPage - 1 : e.selectedPage + 1
         guard neighbor >= 0, neighbor < e.pageCount, drawnContains(e, p) else { return false }
         if openRowHasEdge { return false }
-        if runtime.hasBlocksPaging, inputPage == nil,
-           LoomWheelGuard.holdsPages(under: hit(runtime.root, p) { _ in true }?.0) { return false }
+        if inputPage == nil, runtime.document.uses(.blocksPaging),
+           runtime.request([.string("hitPager"), .double(p.x), .double(p.y)], observing: true) == nil { return false }
         let blocker = hit(runtime.root, p) { x in
             (x.kind == .hscroll && !x.style.pager && x.contentSize.width > x.frame.width) || (!x.style.disabled && revealEdgeBlocksPaging(x, at: p)) || x.style.onSwipe != nil
         }?.0
-        return !LoomWheelGuard.guards(blocker) { $0 === e }
+        return blocker.map { $0 !== e && !$0.isDescendant(of: e) } ?? true
     }
 
     func revealEdgeClaims(_ row: Element, _ options: LoomRecord, at p: CGPoint) -> Bool {

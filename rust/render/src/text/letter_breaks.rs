@@ -187,6 +187,10 @@ impl<U: FnMut(isize) -> u16> Text<U> {
     }
 }
 
+pub fn reads(first: u16) -> bool {
+    matches!(first, 0..0x700 | 0x1E00..0x2E80 | 0xD800..0xE000)
+}
+
 pub fn length_of_line(
     unit: impl FnMut(isize) -> u16,
     length: isize,
@@ -219,6 +223,17 @@ mod tests {
     }
 
     #[test]
+    fn a_text_in_a_script_without_word_spaces_is_not_read() {
+        let first = |text: &str| reads(text.encode_utf16().next().unwrap());
+        for text in ["one two", "\u{5E9}\u{5DC}\u{5D5}\u{5DD}", "Vi\u{1EC7}t", "\u{2014} one", "\u{1F600} one"] {
+            assert!(first(text), "{text}");
+        }
+        for text in ["\u{8FD9}\u{662F}", "\u{E19}\u{E35}\u{E48}", "\u{304B}\u{306A}", "\u{D55C}\u{AD6D}"] {
+            assert!(!first(text), "{text}");
+        }
+    }
+
+    #[test]
     fn a_line_of_prose_ends_at_the_last_place_the_letters_leave_open() {
         assert_eq!(count("one two three four", 4, 7), Some(4));
         assert_eq!(count("one two three four", 4, 3), Some(4));
@@ -226,6 +241,35 @@ mod tests {
         assert_eq!(count("one two three four", 4, 14), Some(14));
         assert_eq!(count("one an e-mail done", 4, 6), Some(5));
         assert_eq!(count("one two\nthree four", 4, 4), Some(4));
+    }
+
+    #[test]
+    fn signs_stay_with_their_words() {
+        assert_eq!(count("as he said \u{201C}no\u{201D} to us", 3, 9), Some(8));
+        assert_eq!(count("as he said \u{201C}no\u{201D} to us", 3, 12), Some(13));
+        assert_eq!(count("it is don\u{2019}t and l\u{2019}avion", 3, 7), Some(3));
+        assert_eq!(count("at 12:30, 3.14 or 1,000 more", 3, 11), Some(12));
+        assert_eq!(count("see one (two) three", 4, 6), Some(4));
+        assert_eq!(count("a one, two three", 2, 4), Some(5));
+    }
+
+    #[test]
+    fn a_paragraph_ends_only_before_a_letter_or_a_sign() {
+        assert_eq!(count("one two\nthree", 4, 4), Some(4));
+        assert_eq!(count("one two  \nthree", 4, 3), Some(6));
+        assert_eq!(count("one two\n\nthree", 4, 4), None);
+        assert_eq!(count("one two\n three", 4, 4), None);
+        assert_eq!(count("one two\n", 4, 4), Some(4));
+    }
+
+    #[test]
+    fn an_unclear_joint_is_left_to_the_system() {
+        assert_eq!(count("one an \u{5D0}-mail done", 4, 6), None);
+        assert_eq!(count("one two \u{2014} \u{2014} three", 4, 6), None);
+        assert_eq!(count("one two ( three", 4, 7), None);
+        assert_eq!(count("one 24/7 three", 4, 3), None);
+        assert_eq!(count("one two\u{A0}three", 4, 6), None);
+        assert_eq!(count("one two \u{1F600} three", 4, 5), None);
     }
 
     #[test]

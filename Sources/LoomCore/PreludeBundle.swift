@@ -40,30 +40,8 @@ public struct LoomPreludeBundle: Equatable {
 }
 
 public enum LoomPreludeNames {
-    public static func declared(in text: String) -> [String] { names(#"{"operation":"preludeNames"}"#, text) }
-
-    package static func words(in text: String) -> [String] { names(#"{"operation":"preludeWords"}"#, text) }
-
-    private static func names(_ request: String, _ text: String) -> [String] {
-        var reply = LoomRustReader(LoomCompilerCall.answer(request, Array(text.utf8)))
+    public static func declared(in text: String) -> [String] {
+        var reply = LoomRustReader(LoomCompilerCall.answer(#"{"operation":"preludeNames"}"#, Array(text.utf8)))
         return reply.items(minimum: 4) { $0.text() } ?? []
-    }
-}
-
-public struct LoomPreludeChanges {
-    public let changed: Set<String>
-    private let reaching: Set<String>?
-
-    public init(base: String, prelude: String) {
-        var reply = LoomRustReader(LoomCompilerCall.answer(#"{"operation":"preludeChanges"}"#, Array("\(base.utf8.count)\n\(base)\(prelude)".utf8)))
-        changed = Set(reply.items(minimum: 4) { $0.text() } ?? [])
-        reaching = reply.items(minimum: 4) { $0.text() }.map(Set.init)
-    }
-
-    public var isEmpty: Bool { reaching != nil && changed.isEmpty }
-
-    public func affects(_ source: String) -> Bool {
-        guard let reaching else { return true }
-        return !reaching.isEmpty && LoomPreludeNames.words(in: source).contains(where: reaching.contains)
     }
 }

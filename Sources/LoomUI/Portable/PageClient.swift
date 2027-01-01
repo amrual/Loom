@@ -121,7 +121,6 @@ final class LoomPageScroll: LoomScrollMetrics {
 
 extension Element {
     public func placement(in view: LoomView) -> LoomPlacement { view.placement(of: self) }
-    public var canMoveRow: Bool { canMoveProjectedRow }
 }
 
 public struct LoomPlacement {

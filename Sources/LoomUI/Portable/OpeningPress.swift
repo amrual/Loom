@@ -123,8 +123,8 @@ extension LoomView: LoomOpeningPressSource {
     var openingPressInput: LoomInputHost { LoomPlatformView.input }
 }
 
-public extension LoomView {
-    var pressTapEvent: LoomInputEvent? { LoomOpeningPress.event(for: self) }
+public extension LoomPageView {
+    var pressTapEvent: LoomInputEvent? { (self as? any LoomOpeningPressSource).flatMap(LoomOpeningPress.event(for:)) }
 }
 
 public extension LoomPlatformView {

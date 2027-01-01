@@ -76,12 +76,39 @@ extension LoomAgentTools {
         case "loom_graph":
             let query = try string(args, "query")
             let screens = host.screens().map(\.id).filter { host.moduleImporters(of: $0) == nil }
-            lazy var prelude = fullPrelude
-            return try LoomProjectGraph.slice(query, screens: screens, contracts: contracts, offset: count(args, "offset") ?? 0,
-                                              limit: min(40, count(args, "limit") ?? 40), batch: 32) { id in
-                guard let source = host.source(of: id) else { throw LoomToolError("Missing " + id) }
-                return try compile(source, id: id, useCurrentSource: true, prelude: prelude)
+            let offset = try count(args, "offset") ?? 0
+            let limit = try min(40, count(args, "limit") ?? 40)
+            struct Plan: Decodable {
+                let forward: String?
+                let batch: [String]
             }
+            let plan = try JSONDecoder().decode(Plan.self, from: LoomToolRequest.run("graph", [
+                "action": "plan", "query": query, "screens": screens, "offset": offset, "limit": limit, "batch": 32,
+            ]))
+            lazy var prelude = fullPrelude
+            func encoded(_ id: String) throws -> [String: Any] {
+                guard let source = host.source(of: id) else { throw LoomToolError("Missing " + id) }
+                let doc = try compile(source, id: id, useCurrentSource: true, prelude: prelude)
+                let calls = doc.symbols?.calls ?? []
+                return [
+                    "document": doc.encoded().base64EncodedString(),
+                    "components": calls.filter { $0.kind == .component }.map(\.name),
+                    "symbols": !calls.isEmpty,
+                ]
+            }
+            var request: [String: Any] = ["query": query, "screens": screens, "contracts": Array(contracts), "offset": offset, "limit": limit]
+            if let screen = plan.forward {
+                request["entry"] = try encoded(screen)
+            } else {
+                request["entries"] = plan.batch.map { id -> [String: Any] in
+                    var item: [String: Any] = ["id": id]
+                    if let data = autoreleasepool(invoking: { try? encoded(id) }) { item.merge(data) { $1 } }
+                    return item
+                }
+            }
+            let reply = try LoomToolRequest.run("graph", request)
+            guard let response = try JSONSerialization.jsonObject(with: reply) as? [String: Any] else { throw LoomToolError("invalid graph response") }
+            return response
         default:
             throw try LoomToolError(String(decoding: LoomToolRequest.run("toolSpecs", ["unknown": name]), as: UTF8.self))
         }

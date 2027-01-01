@@ -57,7 +57,7 @@ impl Drop for Root {
 }
 
 fn build() -> Build {
-    Build { version: 3, trust: 2, refuses_sensitive: false }
+    Build { abi: "abi-1".into(), version: 3, trust: 2, refuses_sensitive: false }
 }
 
 fn entry(served_key: &str, key: &str, compiled: Compiled) -> Entry {
@@ -169,7 +169,7 @@ fn an_index_of_another_build_skin_or_trust_is_not_taken() {
     root.cache().store_index(&written);
     let with = |abi: &str, trust, refuses_sensitive| {
         PreludeCache::new(
-            Build { version: 3, trust, refuses_sensitive },
+            Build { abi: abi.into(), version: 3, trust, refuses_sensitive },
             root.folder(abi, OWN_KEY),
             root.bundled(BUNDLED_ABI),
             None,
@@ -596,4 +596,98 @@ fn a_broken_own_index_lets_the_one_of_the_app_be_taken() {
     assert_eq!(rebuilt.restore("prelude", SKIN, true), Some(packed));
     let rebuilt = PreludeCache::new(build(), root.folder("abi-2", OWN_KEY), root.bundled("bundled 2 9"), None);
     assert_eq!(rebuilt.restore("prelude", SKIN, true), Some(own));
+}
+
+fn screen<'a>(id: &'a str, source: &'a str, folder: &'a str) -> Screen<'a> {
+    Screen { id, source, folder, prelude: "p", keeps_sensitive: false }
+}
+
+#[test]
+fn a_key_names_everything_a_copy_depends_on() {
+    let key = |version, abi: &str, trust, refuses_sensitive, screen: Screen| {
+        let build = Build { abi: "other".into(), version, trust, refuses_sensitive };
+        PreludeCache::new(build, None, None, None).key(abi, &screen, &sha256_hex(screen.source.as_bytes()))
+    };
+    let plain = || screen("a", "Text(1)", "/m/");
+    let refused = key(3, "abi-1", 1, true, plain());
+    assert_eq!(refused, "60a0ec6f3cb75e74d2ea34be917608cfcb1423e80bbbe126662a1ba55c82c0db");
+    let keeping = || Screen { keeps_sensitive: true, ..plain() };
+    assert_eq!(key(3, "abi-1", 1, false, plain()), key(3, "abi-1", 1, false, keeping()));
+    let keys = BTreeSet::from([
+        refused,
+        key(3, "abi-1", 1, true, keeping()),
+        key(3, "abi-1", 1, true, screen("b", "Text(1)", "/m/")),
+        key(3, "abi-1", 1, true, screen("a", "Text(2)", "/m/")),
+        key(3, "abi-1", 1, true, Screen { prelude: "q", ..plain() }),
+        key(3, "abi-2", 1, true, plain()),
+        key(3, "abi-1", 2, true, plain()),
+        key(4, "abi-1", 1, true, plain()),
+    ]);
+    assert_eq!(keys.len(), 8);
+}
+
+#[test]
+fn a_copy_is_found_only_while_its_modules_are_the_same() {
+    let root = Root::new();
+    let cache = root.cache();
+    let folder = format!("{}/", root.0.to_str().unwrap());
+    let outside = root.0.join("outside.loom");
+    let modules = [("rows/row.loom".to_owned(), sha256_hex(b"row")), (outside.to_str().unwrap().to_owned(), sha256_hex(b"far"))];
+    let asked = || cache.find(&screen("a", "import \"rows/row.loom\"", &folder), Changes::Unknown);
+    let Found::Nothing { key } = asked() else { panic!("nothing is stored yet") };
+    let stored = StoredCopy { entry: entry("", &key, Compiled::Memory), modules: modules.into() };
+    assert!(cache.store("a", &stored, b"compiled"));
+    let missing = Found::Nothing { key: key.clone() };
+    assert_eq!(asked(), missing);
+
+    fs::create_dir(root.0.join("rows")).unwrap();
+    fs::write(root.0.join("rows/row.loom"), "row").unwrap();
+    assert_eq!(asked(), missing);
+    fs::write(&outside, "far").unwrap();
+    assert_eq!(asked(), Found::Copy(entry("", &key, Compiled::File)));
+    fs::write(root.0.join("rows/row.loom"), "another row").unwrap();
+    assert_eq!(asked(), missing);
+}
+
+#[test]
+fn the_page_of_the_app_is_found_under_the_key_of_its_build() {
+    let root = Root::new();
+    let asked = |cache: &PreludeCache| cache.find(&screen("a", "Text(1)", ""), Changes::Unknown);
+    let pack = Build { abi: BUNDLED_ABI.into(), ..build() };
+    let folder = Folder { path: root.pages(), abi: BUNDLED_ABI.into(), key: BUNDLED_KEY };
+    let pack = PreludeCache::new(pack, Some(folder), None, None);
+    let Found::Nothing { key } = asked(&pack) else { panic!("nothing is stored yet") };
+    let stored = StoredCopy { entry: entry("", &key, Compiled::Memory), modules: BTreeMap::new() };
+    assert!(pack.store("a", &stored, b"page"));
+    assert_eq!(asked(&root.cache_with_pages()), Found::Copy(entry("", &key, Compiled::File)));
+    let Found::Nothing { key: own } = asked(&root.cache()) else { panic!("another build") };
+    assert_ne!(own, key);
+}
+
+#[test]
+fn only_a_screen_that_uses_or_imports_something_changed_is_compiled() {
+    let root = Root::new();
+    let cache = root.cache();
+    let base = "let pad = 8\nlet ink = 1\ncomponent Card() { Text(\"Hi\").padding(pad) }";
+    let prelude = base.replace('8', "9").replace("= 1", "= 2");
+    let asked = |prelude, source: &str, changes| cache.find(&Screen { prelude, ..screen("a", source, "") }, changes);
+    let between = || Changes::Between { base, prelude: &prelude };
+    assert_eq!(asked("p", "Card()", Changes::Kept), Found::NeedsChanges);
+    assert!(matches!(asked("p", "Card()", between()), Found::Nothing { .. }));
+    for (source, is_used) in [
+        ("Card()", true),
+        ("Text(\"Hi\")", false),
+        ("Text(ink)", true),
+        ("import \"other.loom\"", true),
+    ] {
+        assert_eq!(asked("p", source, Changes::Kept) != Found::Unaffected, is_used, "{source}");
+    }
+    assert!(matches!(asked("p", "Text(\"Hi\")", Changes::Unknown), Found::Nothing { .. }));
+
+    let same = || Changes::Between { base, prelude: base };
+    assert_eq!(asked("q", "Card()", same()), Found::Unaffected);
+    assert_eq!(asked("p", "Text(1)", Changes::Kept), Found::Unaffected);
+    assert_eq!(asked("r", "Card()", same()), Found::Unaffected);
+    assert_eq!(asked("p", "Text(1)", Changes::Kept), Found::NeedsChanges, "the last two are remembered");
+    assert_eq!(asked("q", "Card()", Changes::Kept), Found::Unaffected);
 }

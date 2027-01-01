@@ -29,11 +29,6 @@ extension LoomLayer {
     }
 }
 
-extension LoomSurfaceValues {
-    static func lineCap(_ s: String) -> CAShapeLayerLineCap { LoomStrokeCap(named: s).layerCap }
-    static func lineJoin(_ s: String) -> CAShapeLayerLineJoin { LoomStrokeJoin(named: s).layerJoin }
-}
-
 enum LoomLayerOrder {
     static func reaches(_ l: CALayer, _ top: CALayer) -> Bool { l === top || l.isDescendant(of: top) }
 

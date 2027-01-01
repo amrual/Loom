@@ -3,10 +3,37 @@ import LoomCore
 import LoomCompiler
 @_spi(LoomTools) import LoomUI
 
-extension LoomPreviewSheet {
+public struct LoomPreviewSheet {
+    public typealias Row = [String: Any]
+    public struct Candidate {
+        public let source: String
+        public let skin: String
+        public let scenario: LoomScenario
+        public let label: String
+        public let scale: CGFloat
+    }
+
     static func candidates(_ variants: [Row], source: String, file: URL?, skins: [String]) throws -> [Candidate] {
-        try candidates(variants, source: source, scenarios: file.map { try LoomScenarioFile.load(beside: $0) }, skins: skins) {
-            try LoomPortableAST.apply($0, to: $1)
+        struct Tile: Decodable {
+            let row: Int
+            let skin, theme, label: String
+            let width, height: Double?
+            let scale: Double
+        }
+        guard JSONSerialization.isValidJSONObject(variants) else { throw LoomToolError("Expected a JSON array of preview variants") }
+        let scenarios = try file.map { try LoomScenarioFile.load(beside: $0) }
+        var request: Row = ["variants": variants, "skins": skins]
+        request["scenarios"] = scenarios?.previewSettings
+        let data = try LoomToolRequest.run("sheet", request)
+        var sources: [Int: String] = [:]
+        return try JSONDecoder().decode([Tile].self, from: data).map { tile in
+            let item = variants[tile.row]
+            if sources[tile.row] == nil, let changes = item["edits"] as? [Row] { sources[tile.row] = try LoomPortableAST.apply(changes, to: source) }
+            var scenario = try scenarios?.resolve(item["scenario"] as? String) ?? LoomScenario()
+            scenario.width = tile.width
+            scenario.height = tile.height
+            scenario.theme = tile.theme
+            return Candidate(source: sources[tile.row] ?? source, skin: tile.skin, scenario: scenario, label: tile.label, scale: tile.scale)
         }
     }
 }

@@ -78,8 +78,7 @@ pub(crate) fn request(input: &[u8], ask: Ask<'_>) -> LoomBridgeAnswer {
             Some("scaling") => return crate::vectors::scaling(ask(3, Vec::new())),
             Some("drawing") => return crate::svg::compile(config.get("limits"), ask(3, Vec::new())),
             Some(
-                name @ ("digest" | "preludeSections" | "preludeNames" | "preludeWords"
-                | "preludeChanges"),
+                name @ ("digest" | "preludeSections" | "preludeNames"),
             ) => {
                 return bytes(|| {
                     screens::source(name, str::from_utf8(&ask(3, Vec::new())?).ok()?)
@@ -362,14 +361,9 @@ mod tests {
         assert_eq!(ask("preludeSections", base), "");
         assert!(ask("preludeSections", &format!("{base}\n//@family chat\nlet a = 1")).contains("chat"));
         assert!(ask("preludeNames", base).contains("Card"));
-        assert!(ask("preludeWords", "Card(inset)").contains("inset"));
-        let pair = format!("{}\n{base}{}", base.len(), base.replace('8', "9"));
-        let changes = ask("preludeChanges", &pair);
-        assert!(changes.contains("inset") && changes.contains("Card"), "{changes}");
-        for name in ["digest", "preludeSections", "preludeNames", "preludeWords", "preludeChanges"] {
+        for name in ["digest", "preludeSections", "preludeNames"] {
             let named = format!(r#"{{"operation":"{name}"}}"#);
             assert_ne!(run(&named, b"\xff").state, crate::DONE, "{name}");
         }
-        assert_ne!(run(r#"{"operation":"preludeChanges"}"#, b"9\nabc").state, crate::DONE);
     }
 }

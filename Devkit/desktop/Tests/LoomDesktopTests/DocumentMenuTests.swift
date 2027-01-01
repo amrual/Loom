@@ -64,7 +64,7 @@ class DocumentMenuCase: DocumentsCase {
     }
 
     func place(_ level: Int, _ id: String) throws -> CGRect {
-        let view = try XCTUnwrap(levels.indices.contains(level) ? levels[level] : nil, "level \(level)").content
+        let view = try XCTUnwrap(levels.indices.contains(level) ? levels[level].content as? LoomView : nil, "level \(level)")
         return view.convert(view.rect(of: try XCTUnwrap(view.element(id: id), id)), to: nil)
     }
 
@@ -327,7 +327,7 @@ final class DocumentMenuTests: DocumentMenuCase {
 final class DocumentMenuRowsTests: DocumentMenuCase {
     private func texts(_ level: Int = 0) -> [String] {
         var found: [String] = []
-        levels[level].content.runtime.root.forEachDescendant { if $0.kind == .text { found.append($0.style.text) } }
+        (levels[level].content as? LoomView)?.runtime.root.forEachDescendant { if $0.kind == .text { found.append($0.style.text) } }
         return found
     }
 

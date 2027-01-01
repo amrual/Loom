@@ -268,6 +268,7 @@ impl Page {
         let view = opening.view;
         let page = Self::new(loom_bridge::open_page(opening)?, view, own, false);
         page.with(|page| page.set_keeps_tooltip(true));
+        page.with(|page| page.set_heeds_focus_calls(true));
         page.tick();
         page.command(&[Input::Text("projectChanges"), Input::List(&[])]);
         page.command(&[Input::Text("resume")]);
@@ -319,6 +320,7 @@ impl Page {
         let replaced = self.0.inner.borrow().iter().find(|held| held.slot == slot).map(|held| held.page.clone());
         if let Some(replaced) = replaced {
             replaced.tree().iter().for_each(Self::silence);
+            replaced.release_held();
         }
         let mut inner = self.0.inner.borrow_mut();
         inner.retain(|held| held.slot != slot);
@@ -421,7 +423,10 @@ impl Page {
             held.closes_with_slot && !loom_bridge::holds_slot(self.0.id, &held.slot)
         };
         let left: Vec<_> = self.0.inner.borrow_mut().extract_if(.., has_left).collect();
-        left.iter().flat_map(|held| held.page.tree()).for_each(|page| page.silence());
+        for held in &left {
+            held.page.tree().iter().for_each(Self::silence);
+            held.page.release_held();
+        }
     }
 
     fn command(&self, command: &[Input<'_>]) -> bool {

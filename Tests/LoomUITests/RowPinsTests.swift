@@ -47,7 +47,7 @@ final class RowPinsTests: LoomUITestCase {
 
     private func y(_ id: String, in view: LoomView) throws -> CGFloat {
         let element = try XCTUnwrap(view.element(withId: id))
-        XCTAssertNotEqual(element.style.rowPin, .null, id)
+        XCTAssertTrue(element.style.hasRowPin, id)
         return try XCTUnwrap(view.rustPage?.frame(of: id), id).minY
     }
 

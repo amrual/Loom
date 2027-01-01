@@ -201,7 +201,7 @@ mod tests {
                 up(visual, key);
             }
             assert_eq!(KEYS.take(), "fföf\0ö");
-            field::paste_keyboard("f");
+            field::paste_keyboard("f", false);
             assert_eq!(KEYS.take(), "\0");
         });
     }

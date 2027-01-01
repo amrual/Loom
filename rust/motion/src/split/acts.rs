@@ -44,9 +44,9 @@ pub struct Removal {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ask {
     Look,
-    Insert { pane: u64, index: usize, proportion: Proportion, frame: Rect, is_fixed: bool },
+    Insert { pane: u64, index: usize, proportion: Proportion, frame: Rect },
     Remove(u64),
-    Pane { pane: u64, is_fixed: bool, proportion: Option<Proportion>, accessory: Option<Accessory> },
+    Pane { pane: u64, proportion: Option<Proportion>, accessory: Option<Accessory> },
     Mode(Mode),
     Range(Mode, Proportion),
     Fold,
@@ -73,10 +73,7 @@ impl Split {
     pub fn tell(&mut self, host: Host, ask: Ask, panes: &[Option<Insets>]) {
         self.set_host(host);
         match ask {
-            Ask::Insert { pane, index, proportion, frame, is_fixed } => {
-                self.insert(pane, index, proportion, frame);
-                self.set_fixed(pane, is_fixed);
-            }
+            Ask::Insert { pane, index, proportion, frame } => self.insert(pane, index, proportion, frame),
             Ask::Remove(pane) => self.remove(pane),
             _ => {}
         }
@@ -87,8 +84,7 @@ impl Split {
         match ask {
             Ask::Look => {}
             Ask::Insert { .. } | Ask::Remove(_) => self.draw_acts(),
-            Ask::Pane { pane, is_fixed, proportion, accessory } => {
-                self.set_fixed(pane, is_fixed);
+            Ask::Pane { pane, proportion, accessory } => {
                 if let Some(proportion) = proportion {
                     self.set_proportion(pane, proportion);
                 }
@@ -304,7 +300,7 @@ impl Split {
             let raw = dragged.point;
             match self.host.column_minimums {
                 Some(minimums) if !self.host.folds => {
-                    let fixed = self.fixed_leading_width();
+                    let fixed = self.current_accessory_width();
                     let maximum = self.host.size.width - minimums.content - fixed;
                     let width = min(max(raw.x - fixed, minimums.list), maximum);
                     self.acts.push(Act::Resize(Point { x: width.round(), y: raw.y }));

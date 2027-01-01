@@ -1547,8 +1547,9 @@ fn button(b: MouseButton) -> u32 {
 fn paste(plain: bool, cx: &mut App) {
     if let Some(paste) = PASTE.get() {
         paste(plain);
-    } else if let Some(text) = cx.read_clipboard(gpui::ClipboardKind::Standard).and_then(|item| item.text()) {
-        field::paste_keyboard(&text);
+    } else {
+        let text = cx.read_clipboard(gpui::ClipboardKind::Standard).and_then(|item| item.text());
+        field::paste_keyboard(&text.unwrap_or_default(), plain);
     }
 }
 

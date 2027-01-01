@@ -491,3 +491,19 @@ fn scroll_bars_report_and_step_from_the_leading_edge() {
         }
     }
 }
+
+#[test]
+fn a_name_given_by_the_page_is_told_whole_and_a_name_read_from_the_content_loses_its_chevron() {
+    let hex = include_str!("fixtures/folder-names.txt").trim();
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let surface = Surface {
+        viewport: Size { width: 320., height: 480. },
+        accessibility: true,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let area = loom_runtime::model::Frame { x: 0., y: 0., width: 320., height: 480. };
+    let rows = page.told(&Lines, area, &mut Lines).unwrap().unwrap();
+    let names: Vec<_> = rows.iter().map(|row| row.label.as_str()).collect();
+    assert_eq!(names, [">>", ">", "News ›", "Settings", ">"]);
+}

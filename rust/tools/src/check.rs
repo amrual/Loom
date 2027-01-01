@@ -1,5 +1,5 @@
 use crate::{cost::Cost, docs::quote, fixture, runner::Fonts};
-use loom_compiler::{CompileError, Options, Prelude, ThemeVocabulary, Trust, libraries::Libraries};
+use loom_compiler::{CompileError, Options, Prelude, SourceSite, ThemeVocabulary, Trust, libraries::Libraries};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
@@ -12,6 +12,7 @@ mod animated_layout;
 pub(crate) mod exemptions;
 mod fixed_text;
 mod frame_work;
+mod hidden_button;
 pub(crate) mod localization;
 use exemptions::Exemption;
 use crate::repair::{Change, Findings, Fix, repair};
@@ -120,6 +121,13 @@ impl Issue {
     }
 }
 
+fn is_library(file: Option<&str>) -> bool {
+    let Some(file) = file else {
+        return false;
+    };
+    file == "prelude" || file.starts_with("prelude/") || file.starts_with("loom:")
+}
+
 fn screen_issues(
     compiled: &mut loom_compiler::Compiled,
     file: &Path,
@@ -156,14 +164,17 @@ fn screen_issues(
             animated_layout::NAME,
         ),
     ];
+    let issue = |site: SourceSite, message: &str, name| Issue {
+        line: Some(site.line),
+        column: Some(site.column),
+        check: Some(name),
+        ..Issue::new(&place(site.file.as_deref()), "warning", message)
+    };
     for (sites, message, name) in checks {
-        found.extend(sites.into_iter().map(|site| Issue {
-            line: Some(site.line),
-            column: Some(site.column),
-            check: Some(name),
-            ..Issue::new(&place(site.file.as_deref()), "warning", message)
-        }));
+        found.extend(sites.into_iter().map(|site| issue(site, message, name)));
     }
+    let hidden = hidden_button::sites(&compiled.document, symbols);
+    found.extend(hidden.into_iter().map(|(site, message)| issue(site, &message, hidden_button::NAME)));
     exemptions::apply(found, file, text, imported)
 }
 

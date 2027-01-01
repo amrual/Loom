@@ -30,9 +30,11 @@ final class LoomBridgeTests: XCTestCase {
         }
     }
 
-    func testARefusalAndAPanicAreErrors() {
+    func testARefusalAndAPanicAreErrors() throws {
+        XCTAssertEqual(try LoomBridgeAnswer(id: 0, length: 0, state: LOOM_BRIDGE_DONE).bytes(), [])
         for (state, error) in [(LOOM_BRIDGE_REFUSED, LoomBridgeError.refused), (LOOM_BRIDGE_FAILED, .failed)] {
             XCTAssertThrowsError(try LoomBridgeObject(LoomBridgeAnswer(id: 0, length: 0, state: state))) { XCTAssertEqual($0 as? LoomBridgeError, error) }
+            XCTAssertThrowsError(try LoomBridgeAnswer(id: 0, length: 0, state: state).bytes()) { XCTAssertEqual($0 as? LoomBridgeError, error) }
         }
     }
 }

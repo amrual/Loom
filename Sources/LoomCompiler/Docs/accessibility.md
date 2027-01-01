@@ -11,6 +11,7 @@ What VoiceOver reads and does: labels, values, roles, custom actions and rows. R
 3. Give a value that changes (a slider, a progress bar) an `accessibilityValue` in words.
 4. Actions that need a gesture (swipe actions, reorder, a menu) need a VoiceOver path too: `onMenu` is "show menu", `.reveal` and `.onMove` add their own actions, anything else takes `accessibilityAction`.
 5. `accessibility(role: "none")` hides decoration from VoiceOver.
+6. A view with a tap or a role is read without the views inside it. When it holds a button of its own, give it `role: "groupWithChildren"`, or offer the same action on it with `accessibilityAction`.
 
 ```loom
 state alerts = true

@@ -14,9 +14,9 @@ public enum LoomFocusTraversal {
         !(parent.kind == .fits || parent.isPager) || selectedChild(of: parent) === child
     }
 
-    public static func isVisible(_ element: Element, in runtime: LoomRustSession, forTab: Bool) -> Bool {
+    public static func isVisible(_ element: Element, in runtime: LoomRustSession) -> Bool {
         for child in sequence(first: element, next: \.parent) {
-            if child.style.hidden || forTab && child.style.skipsTab { return false }
+            if child.style.hidden { return false }
             if child === runtime.root { return true }
             if !child.kind.isTransparent, let container = child.layoutParent, !includes(child, in: container) { return false }
         }
@@ -52,22 +52,5 @@ public enum LoomFocusTraversal {
             if start < 0 { scroll(scrollView, start - revealMargin) }
             else if end > 0 { scroll(scrollView, end + revealMargin) }
         }
-    }
-
-    public static func ring(around e: Element, in runtime: LoomRustSession, drawn: ((Element) -> CGRect)? = nil) -> (frame: CGRect, radius: CGFloat)? {
-        let place = drawn ?? absoluteFrame
-        let frame = place(e)
-        var ring = frame.insetBy(dx: -3, dy: -3)
-        let radius = max(4, min(e.style.cornerRadius + 3, ring.height / 2))
-        var top = e
-        while !top.style.hidden, let ancestor = top.parent {
-            if ancestor.kind.isScroll {
-                let viewport = place(ancestor)
-                guard viewport.intersects(frame) else { return nil }
-                ring = ring.intersection(viewport.insetBy(dx: -3, dy: -3))
-            }
-            top = ancestor
-        }
-        return top === runtime.root && !top.style.hidden ? (ring, radius) : nil
     }
 }

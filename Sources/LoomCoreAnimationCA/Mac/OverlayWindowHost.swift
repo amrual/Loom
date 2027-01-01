@@ -25,7 +25,6 @@ package enum LoomScreens {
 
 open class LoomOverlayPanel {
     public typealias Level = NSWindow.Level
-    public static let standardLevel = Level.normal
 
     public let window: NSWindow
     private let presentation: OverlayPresentation<NSView, NSWindow>
@@ -151,13 +150,6 @@ package extension LoomHost {
     var hostLayer: CALayer? { appKitView?.layer }
     var hostScale: CGFloat? { appKitView?.window?.loomRasterScale }
     var isPlaced: Bool { appKitView?.superview != nil }
-
-    func place(at origin: CGPoint) {
-        guard frame.origin != origin else { return }
-        guard let view = appKitView else { return frame.origin = origin }
-        view.setFrameOrigin(origin)
-    }
-
     var hostIsFlipped: Bool { appKitView?.isFlipped ?? false }
 
     func displayedImage() -> CGImage? {
@@ -172,18 +164,56 @@ extension NSWindow: LoomScaledWindow {
     package var scaledRoot: LoomScaledRoot? { contentView }
 }
 
-public extension LoomWindowScale {
-    internal static let activation = NSWindow.didBecomeKeyNotification
-    internal static let resizing = NSWindow.didResizeNotification
-    internal static let screenChanges = [NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification]
+package protocol LoomScaledDocument: LoomRescaledDocument {
+    var scaleController: LoomWindowScale? { get set }
+}
 
-    func install(on window: NSWindow, percent: Int, display: @escaping (NSWindow) -> CGRect?) {
+public final class LoomWindowScale: NSObject {
+    public static let shared = LoomWindowScale()
+    public static let didChange = Notification.Name("LoomWindowScaleDidChange")
+    public static let didLayout = Notification.Name("LoomWindowScaleDidLayout")
+
+    let windows = LoomScaledWindows(instantly: LoomLayerTransaction.instantly) { step, window in
+        NotificationCenter.default.post(name: step == .changed ? LoomWindowScale.didChange : LoomWindowScale.didLayout, object: window)
+    }
+
+    public var percent: Int { windows.percent }
+
+    package override init() {
+        super.init()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(activated), name: NSWindow.didBecomeKeyNotification, object: nil)
+        center.addObserver(self, selector: #selector(resized), name: NSWindow.didResizeNotification, object: nil)
+        for event in [NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification] {
+            center.addObserver(self, selector: #selector(changedScreen), name: event, object: nil)
+        }
+    }
+
+    public func setPercent(_ value: Int) { windows.setPercent(value) }
+    public func refresh() { windows.refresh() }
+
+    package func attach(_ view: LoomScaledDocument, to window: LoomScaledWindow) {
+        windows.attach(view, to: window) { view.scaleController = self }
+    }
+
+    public func install(on window: NSWindow, percent: Int, display: @escaping (NSWindow) -> CGRect?) {
         windows.install(on: window, percent: percent) { ($0 as? NSWindow).flatMap(display) }
     }
 
-    func metrics(for window: NSWindow) -> LoomInterfaceScale { windows.metrics(for: window) }
+    public func metrics(for window: NSWindow) -> LoomInterfaceScale { windows.metrics(for: window) }
+    public func setMinimum(_ size: CGSize, for window: NSWindow) { windows.setMinimum(size, for: window) }
 
-    func setMinimum(_ size: CGSize, for window: NSWindow) { windows.setMinimum(size, for: window) }
+    @objc private func activated(_ notification: Notification) {
+        if let window = notification.object as? LoomScaledWindow { windows.activated(window) }
+    }
+
+    @objc private func resized(_ notification: Notification) {
+        if let window = notification.object as? LoomScaledWindow { windows.resized(window) }
+    }
+
+    @objc private func changedScreen(_ notification: Notification) {
+        if let window = notification.object as? LoomScaledWindow { windows.changedScreen(window) }
+    }
 }
 
 public extension LoomHostWindow {
@@ -198,18 +228,10 @@ package extension NSWindow {
 }
 
 package enum LoomLayerWindow {
-    package static func of(_ layer: CALayer?) -> NSWindow? {
-        var current = layer
-        while let layer = current {
-            if let view = layer.delegate as? NSView { return view.window }
-            current = layer.superlayer
-        }
-        return nil
-    }
+    private static func of(_ layer: CALayer?) -> NSWindow? { layer?.owningHost?.owningWindow as? NSWindow }
 
     package static func displaySpace(of layer: CALayer?) -> CGColorSpace? {
-        let window = of(layer)
-        return window?.colorSpace?.cgColorSpace ?? (window?.screen ?? NSScreen.main)?.colorSpace?.cgColorSpace
+        of(layer)?.displayColorSpace ?? NSScreen.main?.colorSpace?.cgColorSpace
     }
 
     package static func isShown(_ layer: CALayer?) -> Bool {

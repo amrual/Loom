@@ -1,6 +1,7 @@
 use crate::Value;
 use std::collections::BTreeMap;
 
+pub use crate::codegen::event_names;
 pub mod cursor;
 
 #[path = "../../tools/src/lsp/completion.rs"]

@@ -278,10 +278,6 @@ crate::border! {
     answer loom_editor_frames = crate::text_editor::frames;
 }
 
-crate::border! {
-    fill loom_cli_run = crate::language_server::run;
-}
-
 use loom_wire_bytes::sha256;
 
 #[unsafe(no_mangle)]

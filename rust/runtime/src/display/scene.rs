@@ -2287,6 +2287,7 @@ impl PageLayout {
         {
             *wake = Some(again);
         }
+        shown.frame.x += moved.before;
         Some(shown)
     }
 

@@ -216,6 +216,14 @@ impl Slider {
             return None;
         }
         let mut next = swift_max(self.min, swift_min(self.max, target));
+        if relative {
+            let slack = swift_min((self.max - self.min) * f64::from(f32::EPSILON), self.increment() * 1e-3);
+            if next - self.min <= slack {
+                next = self.min;
+            } else if self.max - next <= slack {
+                next = self.max;
+            }
+        }
         if next > self.min
             && next < self.max
             && let Some(step) = self.step.filter(|s| *s > 0.)

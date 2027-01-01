@@ -186,29 +186,3 @@ public final class LoomHostText {
         return id
     }
 }
-
-public struct LoomHostTextPublication {
-    public let size: CGSize
-    public let spans: Value
-}
-
-extension LoomHostText {
-    @discardableResult
-    public func publish(_ id: String, spans: Value, font: FontSpec, color: ColorRef? = nil, theme: LoomTheme, maxWidth: CGFloat,
-                        alignment: LoomTextAlignment = .natural, lineLimit: Int? = nil, fixedColors: Bool = true) -> LoomHostTextPublication? {
-        let parsed: LoomParsedSpans
-        if case let .spans(value) = spans, !value.isEmpty || value.string.isEmpty {
-            parsed = value
-        } else {
-            let rich = LoomSpans.parse(spans)
-            parsed = rich.runs.isEmpty ? LoomParsedSpans(plain: rich.string) : LoomParsedSpans(rich)
-        }
-        guard !parsed.string.isEmpty, let layout = TextSystem.shapeSpans(parsed, font: font, color: color, theme: theme, maxWidth: maxWidth,
-                                                                   alignment: alignment, lineLimit: lineLimit) else {
-            unregister(id)
-            return nil
-        }
-        let generation = register(id, fixedColors ? layout.withFixedColors() : layout)
-        return LoomHostTextPublication(size: layout.size, spans: LoomHostText.spans(id: id, generation: generation, text: parsed.string))
-    }
-}

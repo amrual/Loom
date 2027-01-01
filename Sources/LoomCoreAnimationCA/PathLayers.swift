@@ -1,72 +1,34 @@
+import Foundation
 import LoomCore
 import QuartzCore
 
-extension CGMutablePath: LoomPathSink {
-    public func pathMove(_ point: CGPoint) { move(to: point) }
-    public func pathLine(_ point: CGPoint) { addLine(to: point) }
-    public func pathCurve(_ point: CGPoint, control1: CGPoint, control2: CGPoint) { addCurve(to: point, control1: control1, control2: control2) }
-    public func pathQuad(_ point: CGPoint, control: CGPoint) { addQuadCurve(to: point, control: control) }
-    public func pathClose() { closeSubpath() }
-}
+public struct LoomCornerRadii: Hashable {
+    public var topLeading: CGFloat = 0, topTrailing: CGFloat = 0, bottomLeading: CGFloat = 0, bottomTrailing: CGFloat = 0
+    public var continuous = false
+    public var drawn = false
+    public var masked = false
 
-public extension LoomPathData {
-    public static let parsedPathsLimit = 64
-    public static let parsedPathMaxBytes = 4096
+    public init() {}
 
-    public static func path(_ data: String) -> CGPath? {
-        guard data.utf8.count <= parsedPathMaxBytes else { return parsePath(data) }
-        parsedPathsLock.lock()
-        let cached = parsedPaths[data]
-        parsedPathsLock.unlock()
-        if let cached { return cached }
-        guard let parsed = parsePath(data)?.copy() else { return nil }
-        parsedPathsLock.lock()
-        if parsedPaths.count >= parsedPathsLimit { parsedPaths.removeAll(keepingCapacity: true) }
-        parsedPaths[data] = parsed
-        parsedPathsLock.unlock()
-        return parsed
+    public init?(_ v: Value, fallback: CGFloat) {
+        guard case let .record(r) = v, let corners = LoomCornerGeometry(v, fallback: fallback) else { return nil }
+        continuous = r["curve"]?.text == "continuous"
+        drawn = r["curve"]?.text == "drawn"
+        masked = r["curve"]?.text == "path"
+        topLeading = corners.topLeading
+        topTrailing = corners.topTrailing
+        bottomLeading = corners.bottomLeading
+        bottomTrailing = corners.bottomTrailing
     }
 
-    static func parsePath(_ data: String) -> CGPath? {
-        let path = CGMutablePath()
-        return parse(data, into: path) ? path : nil
-    }
-}
-
-private let parsedPathsLock = NSLock()
-private var parsedPaths: [String: CGPath] = [:]
-
-public struct LoomPathOutline: Equatable {
-    let widths: [CGFloat]
-    let cap: CGLineCap
-    let join: CGLineJoin
-
-    public init(widths: [CGFloat], cap: CGLineCap, join: CGLineJoin) {
-        self.widths = widths
-        self.cap = cap
-        self.join = join
-    }
-
-    public func path(around path: CGPath) -> CGPath {
-        let combined = CGMutablePath()
-        for width in widths { combined.addPath(path.copy(strokingWithWidth: width, lineCap: cap, lineJoin: join, miterLimit: 10)) }
-        return combined
-    }
-}
-
-public final class LoomPathMask: LoomActionlessShape {
-}
-
-extension LoomCornerRadii {
+    private var geometry: LoomCornerGeometry { LoomCornerGeometry(topLeading: topLeading, topTrailing: topTrailing, bottomLeading: bottomLeading, bottomTrailing: bottomTrailing) }
+    public var uniform: CGFloat? { geometry.uniform }
     public static let all: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-
-    public var maskedCorners: CACornerMask {
-        CACornerMask(rawValue: LoomCornerGeometry(topLeading: topLeading, topTrailing: topTrailing, bottomLeading: bottomLeading, bottomTrailing: bottomTrailing).mask)
-    }
+    public var maskedCorners: CACornerMask { CACornerMask(rawValue: geometry.mask) }
 
     public func path(_ rect: CGRect, inset d: CGFloat = 0) -> CGPath {
         let r = rect.insetBy(dx: d, dy: d)
-        let corners = fitted(to: r.size, inset: d)
+        let corners = geometry.fitted(to: r.size, inset: d, proportional: masked)
         let tl = corners.topLeading, tr = corners.topTrailing
         let bl = corners.bottomLeading, br = corners.bottomTrailing
         let p = CGMutablePath()
@@ -82,4 +44,51 @@ extension LoomCornerRadii {
         p.closeSubpath()
         return p
     }
+}
+
+extension CGMutablePath: LoomPathSink {
+    public func pathMove(_ point: CGPoint) { move(to: point) }
+    public func pathLine(_ point: CGPoint) { addLine(to: point) }
+    public func pathCurve(_ point: CGPoint, control1: CGPoint, control2: CGPoint) { addCurve(to: point, control1: control1, control2: control2) }
+    public func pathQuad(_ point: CGPoint, control: CGPoint) { addQuadCurve(to: point, control: control) }
+    public func pathClose() { closeSubpath() }
+}
+
+public extension LoomPathData {
+    static let parsedPathMaxBytes = 4096
+
+    static func path(_ data: String) -> CGPath? {
+        guard data.utf8.count <= parsedPathMaxBytes else { return parsePath(data) }
+        parsedPathsLock.lock()
+        let cached = parsedPaths[data]
+        parsedPathsLock.unlock()
+        if let cached { return cached }
+        guard let parsed = parsePath(data)?.copy() else { return nil }
+        parsedPathsLock.lock()
+        if parsedPaths.count >= 64 { parsedPaths.removeAll(keepingCapacity: true) }
+        parsedPaths[data] = parsed
+        parsedPathsLock.unlock()
+        return parsed
+    }
+
+    static func parsePath(_ data: String) -> CGPath? {
+        let path = CGMutablePath()
+        return parse(data, into: path) ? path : nil
+    }
+}
+
+private let parsedPathsLock = NSLock()
+private var parsedPaths: [String: CGPath] = [:]
+
+package extension LoomPathOutlineSpec {
+    func path(around path: CGPath) -> CGPath {
+        let cap: CGLineCap = self.cap == .round ? .round : self.cap == .square ? .square : .butt
+        let join: CGLineJoin = self.join == .round ? .round : self.join == .bevel ? .bevel : .miter
+        let combined = CGMutablePath()
+        for width in widths { combined.addPath(path.copy(strokingWithWidth: width, lineCap: cap, lineJoin: join, miterLimit: 10)) }
+        return combined
+    }
+}
+
+public final class LoomPathMask: LoomActionlessShape {
 }

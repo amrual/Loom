@@ -30,6 +30,7 @@ pub(super) struct Edit<'a> {
     pub(super) range: Option<Range<usize>>,
     pub(super) text: &'a str,
     pub(super) selected: Option<Range<usize>>,
+    pub(super) is_plain: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -41,7 +42,7 @@ enum Edits {
 impl Edits {
     fn give(self, session: u32, edit: Edit<'_>, physical: u32) {
         let host = match self {
-            Self::Program(give) => return give(edit),
+            Self::Program(give) => return give(Edit { is_plain: physical != 0, ..edit }),
             Self::Host(host) => host,
         };
         let ((start, end), (from, to)) = (ends(edit.range), ends(edit.selected));
@@ -152,7 +153,7 @@ pub(super) fn sanitized_c_box(text: &str) -> Option<char_p::Box> {
 
 fn edit(kind: u32, session: u32, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>) {
     let Some(hooks) = HOOKS.get().filter(|_| session != 0) else { return };
-    hooks.edit.give(session, Edit { kind, range, text, selected }, 0);
+    hooks.edit.give(session, Edit { kind, range, text, selected, is_plain: false }, 0);
 }
 
 pub fn slice(text: &str, range: Range<usize>) -> (Range<usize>, String) {
@@ -213,17 +214,17 @@ pub fn type_without_field(text: &str, is_held: bool, physical: u32) {
     without_session(if is_held { REPEATED_TEXT } else { 0 }, text, physical);
 }
 
-pub fn paste_keyboard(text: &str) {
-    if active() {
-        paste(text);
+pub fn paste_keyboard(text: &str, is_plain: bool) {
+    if !active() {
+        without_session(4, text, is_plain.into());
     } else if !text.is_empty() {
-        without_session(4, text, 0);
+        paste(text);
     }
 }
 
 fn without_session(kind: u32, text: &str, physical: u32) {
     if let Some(hooks) = HOOKS.get() {
-        hooks.edit.give(0, Edit { kind, range: None, text, selected: None }, physical);
+        hooks.edit.give(0, Edit { kind, range: None, text, selected: None, is_plain: false }, physical);
     }
 }
 

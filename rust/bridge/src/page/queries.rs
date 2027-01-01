@@ -161,6 +161,7 @@ const SHOWN_RECTS: usize = 32;
 pub(super) struct ShownRect {
     name: String,
     skips_hidden: bool,
+    drawn: bool,
     id: loom_runtime::identity::InstanceId,
     frame: Frame,
 }
@@ -171,7 +172,7 @@ impl ShownRect {
         let [Some(at), None] = snapshot.layout.unique_instance(snapshot.session, &self.name, None).ok()? else { return None };
         if snapshot.session.instances().get(at as usize)?.identity != self.id { return None }
         if self.skips_hidden && is_hidden(page, at)? { return None }
-        self.frame = page.scroll_frame(at, None).ok()??;
+        self.frame = if self.drawn { page.drawn_frame(at).ok()? } else { page.scroll_frame(at, None).ok()?? };
         Some(())
     }
 }
@@ -343,17 +344,51 @@ fn mark_boxes(boxes: &[Input<'_>]) -> Option<Vec<loom_runtime::model::Frame>> {
     }).collect()
 }
 
-fn effect_rect(id: u64, live: &mut LivePage, place: Input<'_>, reason: &mut Reason) -> Option<Frame> {
+fn effect_rect(live: &mut LivePage, place: Input<'_>, reason: &mut Reason) -> Option<Frame> {
     let name = match Place::from_host(place) {
         Place::Named(name) if !name.is_empty() => name,
         Place::Rect(rect) => return Some(rect),
         _ => return None,
     };
-    let reply = answer(id, live, &[Input::Text("rect"), Input::Text(&name), Input::Bool(true), Input::Null, Input::Double(0.)], reason)?;
-    let (sides, _) = reply.as_chunks::<8>();
-    let &[x, y, width, height] = sides else { return None };
-    let [x, y, width, height] = [x, y, width, height].map(f64::from_le_bytes);
-    Some(Frame { x, y, width, height })
+    named_rect(live, &name, true, Some(None), true, reason)
+}
+
+fn named_rect(
+    live: &mut LivePage,
+    name: &str,
+    skip_hidden: bool,
+    slide: Option<Option<loom_runtime::page::Scroll>>,
+    drawn: bool,
+    reason: &mut Reason,
+) -> Option<Frame> {
+    let page = &mut live.page;
+    let stays = matches!(slide, Some(None));
+    let known = live.shown_rects.iter().position(|shown| stays && shown.name == name && shown.skips_hidden == skip_hidden && shown.drawn == drawn);
+    let undrawn = slide.is_some() && Some(page.revision().ok()?) != live.presented;
+    if undrawn {
+        *reason = Reason::Pending;
+        live.presented?;
+        if let Some(known) = known {
+            return Some(live.shown_rects.get(known)?.frame);
+        }
+        if !stays { return None; }
+    }
+    if let Some(known) = known { live.shown_rects.remove(known); }
+    let at = if slide.is_none() { page.named_instance(name)? } else { unique(&page.snapshot().ok()?, name, None, reason)? };
+    let snapshot = page.snapshot().ok()?;
+    let laid = snapshot.layout.laid_instance(snapshot.session, at)?;
+    if skip_hidden && is_hidden(page, laid)? { return None; }
+    let f = match slide {
+        None => page.inspected_frame(laid).ok()?,
+        Some(None) if drawn => page.drawn_frame(laid).ok()?,
+        Some(slide) => page.scroll_frame(laid, slide).ok()??,
+    };
+    if stays && !undrawn {
+        let id = page.snapshot().ok()?.session.instances().get(at as usize)?.identity;
+        if live.shown_rects.len() == SHOWN_RECTS { live.shown_rects.remove(0); }
+        live.shown_rects.push(ShownRect { name: name.to_owned(), skips_hidden: skip_hidden, drawn, id, frame: f });
+    }
+    Some(f)
 }
 
 fn effect_plan(plan: Plan) -> Option<Vec<u8>> {
@@ -490,14 +525,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
     if let [Input::Text("scrollJump"), args @ ..] = request {
         return super::navigation::query(id, &mut live.page, args);
     }
-    if let [Input::Text("effectPlay"), target, options, Input::Bool(right_to_left)] = *request {
-        let target = effect_rect(id, live, target, reason)?;
-        return effect_plan(Plan::play(target, &Options::from_host(options)?, right_to_left)?);
-    }
-    if let [Input::Text("effectFly"), start, target, options] = *request {
-        let (start, target) = (effect_rect(id, live, start, reason)?, effect_rect(id, live, target, reason)?);
-        return effect_plan(Plan::fly(start, target, &Options::from_host(options)?)?);
-    }
     if let [Input::Text("scope"), args @ ..] = request {
         let snapshot = live.page.snapshot().ok()?;
         let revision = snapshot.revision;
@@ -586,7 +613,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         let texts = super::shown_texts(shown)?;
         return super::recited_tree_live(live, sensitive, surface, coord(px)?, coord(py)?, focus, &words, texts);
     }
-    if matches!(request.first(), Some(Input::Text("hitIDs" | "hitRows" | "hitTargets" | "hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap" | "control" | "takesClick" | "tap" | "menu" | "menuText" | "inlineAction" | "concealed" | "fieldAt" | "fieldTakesPress" | "textDrop" | "tokenAt" | "wheelTargets" | "hostTargets" | "horizontalSwipe" | "cursor" | "pointer" | "text"))) {
+    if matches!(request.first(), Some(Input::Text("hitIDs" | "hitRows" | "hitTargets" | "hitUncovered" | "stopsBefore" | "reachesBody" | "hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap" | "control" | "takesClick" | "tap" | "menu" | "menuText" | "inlineAction" | "concealed" | "fieldAt" | "fieldTakesPress" | "textDrop" | "tokenAt" | "wheelTargets" | "hostTargets" | "horizontalSwipe" | "cursor" | "pointer" | "text"))) {
         live.page.follow_session(live.surface, &mut live.metrics).ok()?;
     }
     let page = &mut live.page;
@@ -594,10 +621,19 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         && let Some(end) = page.motion_end()
         && let Ok(time) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         && time.as_secs_f64() >= live.surface.now
-        && (time.as_secs_f64() <= end || matches!(request.first(), Some(Input::Text("rect"))))
+        && (time.as_secs_f64() <= end || matches!(request.first(), Some(Input::Text("rect" | "effectPlay" | "effectFly"))))
     {
         page.sample_motion(time.as_secs_f64());
     }
+    if let [Input::Text("effectPlay"), target, options, Input::Bool(right_to_left)] = *request {
+        let target = effect_rect(live, target, reason)?;
+        return effect_plan(Plan::play(target, &Options::from_host(options)?, right_to_left)?);
+    }
+    if let [Input::Text("effectFly"), start, target, options] = *request {
+        let (start, target) = (effect_rect(live, start, reason)?, effect_rect(live, target, reason)?);
+        return effect_plan(Plan::fly(start, target, &Options::from_host(options)?)?);
+    }
+    let page = &mut live.page;
     let mut w = Writer(Vec::new());
     match *request {
         [Input::Text("protectedAccess"), x, y, width, height] => {
@@ -1875,14 +1911,19 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 if let Some(wake) = wake { w.floats(&[wake])? }
             }
         }
-        [Input::Text("turnScrollBar"), Input::Int(id), target, now] => {
+        [Input::Text("turnScrollBar"), Input::Int(id), target, now, ref rest @ ..] => {
             use loom_runtime::page::AccessAction;
+            let animated = match rest {
+                [] => true,
+                [Input::Bool(animated)] => *animated,
+                _ => return None,
+            };
             let action = match target {
                 Input::Text("increment") => AccessAction::Increment,
                 Input::Text("decrement") => AccessAction::Decrement,
                 value => AccessAction::ScrollTo(number(value).filter(|v| v.is_finite())?),
             };
-            if !page.turn_told(id as u64, action, number(now)?, &mut live.metrics).ok()? { return None }
+            if !page.turn_told(id as u64, action, number(now)?, animated, &mut live.metrics).ok()? { return None }
             w.byte(1)?;
         }
         [Input::Text("searchState"), way, x, y] => {
@@ -2480,6 +2521,24 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.byte(u8::from(child.wheel) | u8::from(child.blocks) << 1 | u8::from(child.busy) << 2 | u8::from(pinned) << 3)?;
                 if pinned { w.floats(&[child.hit.point.x, child.hit.point.y])?; }
             }
+        }
+        [Input::Text("hitUncovered"), x, y] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            let unraised = &live.raised.unraised;
+            page.visit_uncovered_hits(point, |id| !unraised.contains(&id), |hit, session, _| {
+                let item = session.instances().get(hit.instance as usize)?;
+                w.u64(item.identity.0)?;
+                w.u32(item.node.0)?;
+                w.floats(&[hit.point.x, hit.point.y])?;
+                Some(())
+            }).ok()?;
+        }
+        [Input::Text("stopsBefore"), x, y, Input::List(hosts)] => {
+            let hosts = super::interaction::missed_layers(hosts)?;
+            w.byte(page.stops_click_before(Point { x: number(x)?, y: number(y)? }, &hosts).ok()?.into())?;
+        }
+        [Input::Text("reachesBody"), x, y] => {
+            w.byte(page.reaches_body(Point { x: number(x)?, y: number(y)? }).ok()?.into())?;
         }
         [Input::Text(kind @ ("hitIDs" | "hitRows" | "hitTargets")), x, y, ref rest @ ..] => {
             let transforms = hit_poses(page, rest)?;
@@ -3548,33 +3607,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 [scroll, distance] => Some(slide(*scroll, *distance)?),
                 _ => return None,
             };
-            let stays = matches!(slide, Some(None));
-            let known = live.shown_rects.iter().position(|shown| stays && shown.name == name && shown.skips_hidden == skip_hidden);
-            let undrawn = slide.is_some() && Some(page.revision().ok()?) != live.presented;
-            if undrawn {
-                *reason = Reason::Pending;
-                live.presented?;
-                if let Some(known) = known {
-                    let f = live.shown_rects.get(known)?.frame;
-                    w.floats(&[f.x, f.y, f.width, f.height])?;
-                    return Some(w.0);
-                }
-                if !stays { return None; }
-            }
-            if let Some(known) = known { live.shown_rects.remove(known); }
-            let at = if slide.is_none() { page.named_instance(name)? } else { unique(&page.snapshot().ok()?, name, None, reason)? };
-            let snapshot = page.snapshot().ok()?;
-            let laid = snapshot.layout.laid_instance(snapshot.session, at)?;
-            if skip_hidden && is_hidden(page, laid)? { return None; }
-            let f = match slide {
-                None => page.inspected_frame(laid).ok()?,
-                Some(slide) => page.scroll_frame(laid, slide).ok()??,
-            };
-            if stays && !undrawn {
-                let id = page.snapshot().ok()?.session.instances().get(at as usize)?.identity;
-                if live.shown_rects.len() == SHOWN_RECTS { live.shown_rects.remove(0); }
-                live.shown_rects.push(ShownRect { name: name.to_owned(), skips_hidden: skip_hidden, id, frame: f });
-            }
+            let f = named_rect(live, name, skip_hidden, slide, false, reason)?;
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
         [Input::Text("style"), Input::Text(name)] => {
@@ -5325,6 +5358,25 @@ VStack { Rect().frame(width: 40, height: 30).id("row").disabled(locked) }.disabl
         assert!(crate::free(id));
     }
 
+    #[test]
+    fn an_effect_at_a_padded_or_turned_view_starts_from_its_picture() {
+        use Input::{Bool, Null, Text};
+        for modifier in ["", ".rotation(180)", ".scale(x: -1, y: 1)"] {
+            let source = format!(
+                r#"ZStack(alignment: .topLeading) {{ Image("").frame(width: 120, height: 40).padding(leading: 40){modifier}.id("face") }}"#
+            );
+            let mut stage = super::super::stage::Stage::open(&source);
+            stage.size = [260., 400.];
+            assert_eq!(stage.draw(0., &[]), None);
+            assert!(crate::page_presented(stage.id, crate::with_page_snapshot(stage.id, |s| s.revision).unwrap()));
+            let reply = query(stage.id, &[Text("effectPlay"), Text("face"), Null, Bool(false)]).unwrap();
+            let values: Vec<f64> = reply.as_chunks::<8>().0.iter().map(|n| f64::from_le_bytes(*n)).collect();
+            for (got, expected) in values[..4].iter().zip([40., 0., 80., 40.]) {
+                assert!((got - expected).abs() < 0.001, "{modifier}: got {values:?}");
+            }
+        }
+    }
+
     fn anchor_the_app_asks_for(source: &str, name: &str, forget: Option<Input<'static>>) -> Option<[f64; 4]> {
         use loom_runtime::{model::SlotId, session::Event};
         let id = test_page(source);
@@ -6482,6 +6534,49 @@ fn a_press_is_the_raised_views_where_they_are_painted() {
     assert_eq!(press(id, 50., 150., Press { shaped: &shaped[..1], ..Press::default() }), [1], "once asked, it is not named again");
     assert_eq!(press(id, 220., 120., Press { shaped: &shaped, ..Press::default() }), [1], "another view decides without any shape");
     assert!(crate::free(id));
+}
+
+#[test]
+fn hit_uncovered_stops_before_and_reaches_body_queries() {
+    let (id, _) = raised_page(r##"
+        state name = ""
+        ZStack(alignment: .topLeading) {
+            TextField("Name", text: $name).frame(width: 100, height: 40).id("field")
+            Rect().fill("#ff0000").frame(width: 60, height: 40).aboveNatives().id("cover")
+            Media("slot").frame(width: 80, height: 40).margin(leading: 120).id("slot")
+            Rect().fill("#00ff00").frame(width: 40, height: 40).margin(leading: 120).id("front")
+        }.frame(width: 300, height: 200)
+    "##);
+    let field = called(id, "field") as u64;
+    let slot = called(id, "slot");
+    let has_field = |x| {
+        let bytes = query(id, &[Input::Text("hitUncovered"), Input::Double(x), Input::Double(20.)]).unwrap();
+        bytes.chunks_exact(28).any(|chunk| u64::from_le_bytes(chunk[..8].try_into().unwrap()) == field)
+    };
+    assert!(!has_field(30.), "raised cover hides input behind it");
+    assert!(has_field(80.), "uncovered part of input remains hit");
+    let stops = |x| query(id, &[Input::Text("stopsBefore"), Input::Double(x), Input::Double(20.), Input::List(&[Input::Int(slot)])]).unwrap();
+    assert_eq!(stops(140.), [1], "painted view stops click before native host");
+    assert_eq!(stops(180.), [0], "native host reached first");
+    assert!(crate::free(id));
+
+    let (phys, _) = raised_page(r##"
+        state q = ""
+        ZStack(alignment: .topLeading) {
+            Physics(gravity: [0, 0]) {
+                VStack(spacing: 0) {
+                    TextField("Search", text: $q).frame(width: 80, height: 30)
+                    Rect().fill("#ff0000").frame(width: 80, height: 40).body(.dynamic, drag: true)
+                }
+            }.frame(width: 200, height: 100)
+            Rect().fill("#0000ff").frame(width: 40, height: 30).margin(leading: 100, top: 40).onTap {}
+        }.frame(width: 200, height: 100)
+    "##);
+    let reaches = |x, y| query(phys, &[Input::Text("reachesBody"), Input::Double(x), Input::Double(y)]).unwrap();
+    assert_eq!(reaches(40., 15.), [0], "field inside physics declines body grab");
+    assert_eq!(reaches(40., 50.), [1], "body inside physics is reached");
+    assert_eq!(reaches(120., 55.), [0], "button over physics blocks body grab");
+    assert!(crate::free(phys));
 }
 
 #[test]

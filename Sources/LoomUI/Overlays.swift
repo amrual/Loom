@@ -17,7 +17,7 @@ public final class LoomOverlayWindow: LoomOverlayPanel {
 
     public static func beforeNextWait(_ body: @escaping () -> Void) { LoomHostCommit.after(order: 1_999_999, body) }
 
-    public init(document: Document, screenFrame: CGRect, level: Level = LoomOverlayPanel.standardLevel, theme: LoomTheme = .light,
+    public init(document: Document, screenFrame: CGRect, level: Level = .normal, theme: LoomTheme = .light,
                 initialState: [String: Value] = [:], images: LoomImageSource? = nil, media: LoomNativeControlFactory? = nil,
                 layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .user) {
         view = LoomView(document: document, theme: theme, initialState: initialState, frame: CGRect(origin: .zero, size: screenFrame.size),

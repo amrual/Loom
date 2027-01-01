@@ -14,6 +14,7 @@ pub(crate) const NAMES: &[&str] = &[
     "frame-padding",
     "dropped-modifiers",
     "invisible-button",
+    "hidden-button",
     "text-transition",
     "idle-clock",
     "timeline-end",

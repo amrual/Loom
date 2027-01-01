@@ -1,3 +1,4 @@
+use super::is_library;
 use loom_compiler::{
     Action, ActionOp, DebugSymbols, Document, Expr, Node, NodeKind, PropKey, PropValue, SourceSite,
 };
@@ -37,13 +38,6 @@ pub(crate) fn sites(document: &Document, symbols: Option<&DebugSymbols>) -> Vec<
         }
     }
     found
-}
-
-fn is_library(file: Option<&str>) -> bool {
-    let Some(file) = file else {
-        return false;
-    };
-    file == "prelude" || file.starts_with("prelude/") || file.starts_with("loom:")
 }
 
 fn written_slot(op: &ActionOp) -> Option<i32> {

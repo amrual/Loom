@@ -148,12 +148,10 @@ impl From<LoomSplitAsk> for Ask {
                 index: ask.index,
                 proportion,
                 frame: Rect::new(frame.x, frame.y, frame.width, frame.height),
-                is_fixed: ask.is_on,
             },
             2 => Self::Remove(pane),
             3 => Self::Pane {
                 pane,
-                is_fixed: ask.is_on,
                 proportion: ask.sizes.then_some(proportion),
                 accessory: ask.is_accessory.then_some(Accessory {
                     pane,
@@ -259,12 +257,9 @@ pub struct LoomSplitPlan {
     pub(crate) backdrop: ControlRect,
     pub(crate) state: LoomBridgeAnswer,
     pub(crate) acts: LoomBridgeAnswer,
-    pub(crate) fixed_width: f64,
-    pub(crate) corner: f64,
     pub(crate) resize_x: f64,
     pub(crate) resize_y: f64,
     pub(crate) available: f64,
-    pub(crate) fixed_count: usize,
     pub(crate) current: u64,
     pub(crate) docked: u64,
     pub(crate) mode: i64,
@@ -275,6 +270,7 @@ pub struct LoomSplitPlan {
     pub(crate) has_handle: bool,
     pub(crate) has_slot: bool,
     pub(crate) has_backdrop: bool,
+    pub(crate) has_accessory: bool,
     pub(crate) asks_cursor: bool,
     pub(crate) cursor_left: bool,
 }
@@ -456,12 +452,9 @@ fn plan(split: &mut Split) -> LoomSplitPlan {
         backdrop: backdrop.map(rect).unwrap_or_default(),
         state: LoomBridgeAnswer::default(),
         acts: encode_acts(split),
-        fixed_width: split.fixed_leading_width(),
-        corner: split.tokens().corner,
         resize_x: resize.x,
         resize_y: resize.y,
         available: split.available(),
-        fixed_count: split.fixed_count(),
         current: split.current().unwrap_or(0),
         docked: split.docked().unwrap_or(0),
         mode: split.mode() as i64 - 1,
@@ -472,6 +465,7 @@ fn plan(split: &mut Split) -> LoomSplitPlan {
         has_handle: split.mode().has_handle(),
         has_slot: slot.is_some(),
         has_backdrop: backdrop.is_some(),
+        has_accessory: split.has_accessory(),
         asks_cursor,
         cursor_left,
     }
@@ -525,7 +519,7 @@ pub(crate) mod tests {
         let _ = decode_acts(first.acts);
         let id = first.state.id;
         assert_ne!(id, 0);
-        assert_eq!(first.corner, 16.);
+        assert_eq!(tokens(id).corner, 16.);
         let update = |tokens| decode_acts(tell(id, 0, host(false), LoomSplitAsk::default(), None, tokens).acts);
         update(None);
         assert_eq!(tokens(id), Tokens { corner: 16., handle_width: 12., ..Tokens::default() });
@@ -609,13 +603,13 @@ pub(crate) mod tests {
     #[test]
     fn a_lost_pane_gives_its_width_back_before_the_answer() {
         let id = two_panes();
-        let fix = || LoomSplitAsk { kind: 3, pane: 1, is_on: true, ..Default::default() };
+        let fix = || LoomSplitAsk { kind: 3, pane: 1, is_accessory: true, ..Default::default() };
         let first = tell(id, 0, host(false), fix(), Some(&[LIVE; 2]), None);
         let _ = decode_acts(first.acts);
-        assert_eq!(first.fixed_count, 1);
+        assert!(first.has_accessory);
         let gone = LoomSplitInsets { is_live: false, ..LIVE };
         let second = tell(id, 0, host(false), LoomSplitAsk::default(), Some(&[gone, LIVE]), None);
         let _ = decode_acts(second.acts);
-        assert_eq!(second.fixed_count, 0);
+        assert!(!second.has_accessory);
     }
 }

@@ -51,7 +51,7 @@ final class SecretFlightTests: DesktopTextTestCase {
             if mode == "route" {
                 let publicView = try element(screen, "public")
                 screen.painter.presentedElements = { [publicView] }
-                screen.frame(size, scale: 1, time: screen.clock.advanced, on: Canvas().moved(.scale(2, 1)))
+                screen.frame(size, scale: 1, time: screen.clock.advanced, on: Canvas(t: .scale(2, 1)))
                 XCTAssertFalse(screen.drawsRustPage)
                 XCTAssertTrue(screen.showsGuarded && !screen.permitsCapture)
                 permitted.removeAll()

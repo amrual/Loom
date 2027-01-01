@@ -48,7 +48,8 @@ use crate::syntax::{
 
 pub use modules::{ModuleSource, builtin_module};
 pub(crate) use modules::{ModuleGraph, is_module};
-pub(crate) use modifiers::{event_names, event_param_type, event_point_names};
+pub use modifiers::event_names;
+pub(crate) use modifiers::{event_param_type, event_point_names};
 use modules::PRELUDE_MODULE;
 
 pub(crate) type Result<T> = std::result::Result<T, CompileError>;

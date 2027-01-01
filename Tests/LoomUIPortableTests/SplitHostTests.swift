@@ -11,7 +11,7 @@ final class SplitHostTests: XCTestCase {
         var slot: (CGFloat, CGFloat) = (0, 0) { didSet { layouts += 1 } }
         var layouts = 0, events: [String] = []
         init(width: CGFloat = 100) { splitPaneView = LoomHostView(frame: CGRect(x: 0, y: 0, width: width, height: 300)) }
-        func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat) { slot = (leading, trailing) }
+        func splitPaneSetSlot(leading: CGFloat, trailing: CGFloat, relayout: Bool) { slot = (leading, trailing) }
         func splitPaneDidAppear(_ animated: Bool) { events.append("shown") }
         func splitPaneDidDisappear(_ animated: Bool) { events.append("hidden") }
     }
@@ -181,7 +181,7 @@ final class SplitHostTests: XCTestCase {
         }
         XCTAssertEqual(columns.split.state, .dual)
         XCTAssertFalse(columns.split.isAnimating)
-        columns.drag(by: -400) { _ = [0, 0, 0.1].map { columns.seam(after: $0) }; columns.split.applySidebarSide(.trailing, animated: true) }
+        columns.drag(by: -400) { _ = [0, 0, 0.1].map { columns.seam(after: $0) }; columns.split.updateSidebarLayout(animated: true) { columns.split.sidebarSide = .trailing } }
         XCTAssertTrue(columns.split.isFolding && !columns.folded, "the list goes on folding while it changes its side")
         columns.split.setFrameSize(CGSize(width: 900, height: 300))
         XCTAssertTrue(columns.folded && columns.seam(after: 0, right: true) == 90, "a slide that a resize ends is told too")
@@ -204,14 +204,13 @@ final class SplitHostTests: XCTestCase {
         let split = LoomSplit(frame: CGRect(x: 0, y: 0, width: 700, height: 300))
         split.setProportion(LoomSplitProportion(min: 650, max: 1250), state: .dual)
         split.insert(pane: panel, proportion: LoomSplitProportion(min: 90, max: 90), at: 0)
-        split.setFixed(pane: panel, fixed: true)
+        split.setSidebarAccessory(pane: panel, side: .leading, width: 90, collapsedWidth: 90)
         split.layout()
         return split
     }
 
     private func checkFixed(_ split: LoomSplit, _ panels: Int, line: UInt = #line) {
         XCTAssertEqual(split.fixedPaneCount, panels, line: line)
-        XCTAssertEqual(split.fixedLeadingWidth, CGFloat(90 * panels), line: line)
         split.layout()
         XCTAssertEqual(split.state, panels == 0 ? .dual : .minimisize, line: line)
     }
@@ -226,22 +225,13 @@ final class SplitHostTests: XCTestCase {
         checkFixed(split, 0)
     }
 
-    func testAPanelStaysFixedWhenItIsRemovedAndComesBack() {
-        let panel = Pane(), split = narrow(panel), comeBack = {
-            split.remove(pane: panel)
-            self.checkFixed(split, 0)
-            split.insert(pane: panel, proportion: LoomSplitProportion(min: 90, max: 90), at: 0)
-        }
-        comeBack()
-        checkFixed(split, 1)
+    func testAPanelThatIsRemovedIsFixedOnlyWhenItIsPlacedAgain() {
+        let panel = Pane(), split = narrow(panel)
         split.remove(pane: panel)
-        split.setFixed(pane: panel, fixed: false)
+        checkFixed(split, 0)
         split.insert(pane: panel, proportion: LoomSplitProportion(min: 90, max: 90), at: 0)
         checkFixed(split, 0)
         split.setSidebarAccessory(pane: panel, side: .leading, width: 90, collapsedWidth: 40)
-        split.layout()
-        XCTAssertEqual(split.fixedLeadingWidth, 40)
-        comeBack()
         checkFixed(split, 1)
     }
 
@@ -251,7 +241,7 @@ final class SplitHostTests: XCTestCase {
         XCTAssertFalse(split.inHandle(CGPoint(x: 500, y: 100)))
         for (side, folds, x, cursor) in [(.leading, true, 90, "resizeRight"), (.trailing, true, 910, "resizeLeft"), (.trailing, false, 700, "resizeRight")] as [(LoomSplitSidebarSide, Bool, CGFloat, LoomSplitCursor)] {
             split.sidebarSide = side
-            folds ? split.needMinimisize() : split.needFullsize()
+            split.fold(folds)
             split.layout()
             XCTAssertEqual(split.hoverCursor(at: CGPoint(x: x, y: 100)), cursor, "\(side) \(folds)")
         }

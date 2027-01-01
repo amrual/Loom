@@ -5,16 +5,16 @@ import LoomCore
 import XCTest
 
 final class PaintTests: ScreenTestCase {
-    private func label(_ source: String) throws -> (LoomTestPage, Element, Typesetter, Painter) {
+    private func label(_ source: String) throws -> (LoomTestPage, Element, Typesetter) {
         let runtime = LoomTestPage(document: try LoomCompiler.compile(source))
         var found: Element?
         runtime.root.forEachDescendant { if $0.style.id == "label" { found = $0 } }
         let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
-        return (runtime, try XCTUnwrap(found), type, Painter(type: type, images: type.images, document: runtime.document))
+        return (runtime, try XCTUnwrap(found), type)
     }
 
     func testARevealedSpoilerIsNotKept() throws {
-        let (_, label, type, _) = try label("VStack { Text(spans: [[\"text\": \"open \"], [\"text\": \"secret\", \"spoiler\": true]]).id(\"label\") }")
+        let (_, label, type) = try label("VStack { Text(spans: [[\"text\": \"open \"], [\"text\": \"secret\", \"spoiler\": true]]).id(\"label\") }")
         func shown() -> [Double] { type.content(label, drawing: true).marks.map(\.shown) }
         XCTAssertEqual(shown(), [0])
         type.spoilers.reveal(label)
@@ -23,7 +23,7 @@ final class PaintTests: ScreenTestCase {
     }
 
     func testTextFollowsItsContainerAndTheTheme() throws {
-        let (runtime, label, type, _) = try label("""
+        let (runtime, label, type) = try label("""
         state loud = false
         VStack { HStack { Text("Hi").id("label") } }.font(size: loud ? 30 : 12).color(loud ? .red : .accent)
         """)

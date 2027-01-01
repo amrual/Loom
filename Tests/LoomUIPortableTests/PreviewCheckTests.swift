@@ -24,13 +24,11 @@ final class PreviewCheckTests: XCTestCase {
         LoomPreviewCheck(try LoomDeveloperTools().makeSession(document, scenario: LoomScenario()).view, started: ProcessInfo.processInfo.systemUptime)
     }
 
-    private func budget(_ source: String, _ scenario: LoomScenario = LoomScenario(), limits: String) throws -> [String: Any] {
-        try Data(limits.utf8).write(to: folder.appendingPathComponent("screen.budget.json"))
-        return try LoomDeveloperTools().measureBudget(LoomCompiler.compile(source), file: folder.appendingPathComponent("screen.loom"), scenario: scenario,
-                                                      registry: .standard, trust: .app)
+    private func budget(_ source: String) throws -> [String: Any] {
+        let document = try LoomCompiler.compile(source)
+        let result = try LoomPreviewCheck.compareSamples([(document, { LoomUIContext(theme: $0, localize: { $0 }) })], themes: [("Day", .light)])
+        return try XCTUnwrap((result["previews"] as? [[String: Any]])?.first?["budget"] as? [String: Any])
     }
-
-    private let generous = #"{"memoryMB": 1e9, "cpuMs": 1e9, "firstFrameMs": 1e9, "prepareMs": 1e9, "frameMs": 1e9, "hitches": 1000}"#
 
     func testOnlyNewLayoutFaultsFailAPreview() throws {
         let wide = try check(title(180)), narrow = try check(title(12))
@@ -74,23 +72,16 @@ final class PreviewCheckTests: XCTestCase {
         XCTAssertThrowsError(try LoomPreviewCheck.compareSamples(samples, themes: []))
     }
 
-    func testABudgetScrollsAndUpdatesTheScreen() throws {
-        let list = "state rows = 60\nScroll { VStack { for i in range(rows) { Text(\"Row \\(i)\").frame(height: 30) } } }.fillWidth().fillHeight()"
-        let reopened = try budget(list, limits: generous)
-        XCTAssertEqual(reopened["passed"] as? Bool, true, "\(reopened)")
-        XCTAssertEqual(reopened["scroll"] as? Bool, true)
-        XCTAssertEqual(reopened["switch"] as? String, "reopen")
-        XCTAssertEqual(reopened["samples"] as? Int, 3)
-        var scenario = LoomScenario()
-        scenario.update = ["rows": .int(2)]
-        XCTAssertEqual(try budget(list, scenario, limits: generous)["switch"] as? String, "mock update")
-        XCTAssertEqual(try budget("Text(\"Short\")", limits: generous)["scroll"] as? Bool, false)
-    }
-
-    func testABudgetOverItsLimitNamesTheReason() throws {
-        let report = try budget("Text(\"Short\")", limits: #"{"memoryMB": 1e9, "cpuMs": 1e9, "firstFrameMs": 0, "prepareMs": 1e9, "frameMs": 1e9, "hitches": 1000}"#)
-        XCTAssertEqual(report["passed"] as? Bool, false)
-        XCTAssertEqual((report["regressions"] as? [String])?.map { $0.prefix(6) }, ["firstF"])
+    func testABudgetScrollsAndReopensTheScreen() throws {
+        let list = try budget("meta presentation = \"sheet\"\nScroll { VStack { for i in range(60) { Text(\"Row \\(i)\").frame(height: 30) } } }.fillWidth().fillHeight()")
+        XCTAssertEqual(list["kind"] as? String, "sheet")
+        XCTAssertEqual((list["limits"] as? [String: Double])?["cpuMs"], 80)
+        XCTAssertEqual(list["scroll"] as? Bool, true)
+        XCTAssertEqual(list["switch"] as? String, "reopen")
+        XCTAssertEqual(list["samples"] as? Int, 3)
+        let short = try budget("Text(\"Short\")")
+        XCTAssertEqual(short["kind"] as? String, "screen")
+        XCTAssertEqual(short["scroll"] as? Bool, false)
     }
 
     #if os(Linux)

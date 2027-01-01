@@ -701,7 +701,7 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
             let bytes = (0 ..< 1024).flatMap { value($0 % 256).map { UInt8($0) } }
             let image = try XCTUnwrap(LoomBitmap.image(bytes, width: 256, height: 4, bytesPerRow: 1024, space: LoomRasterSpace.sRGB))
             let canvas = try XCTUnwrap(LoomLayerCanvas(covering: area))
-            LoomLayerRaster.draw(image, in: area, into: canvas, .identity, nearest: true, tint: nil, clip: nil)
+            LoomLayerRaster.draw(image, in: area, into: canvas, .identity, nearest: true)
             XCTAssertEqual(try XCTUnwrap(LoomPixelGrid(try XCTUnwrap(canvas.image()))).pixels, bytes)
         }
         try check { [255 - $0, $0 / 2, 0, 255] }
@@ -750,6 +750,12 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         filling.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         cornered.autoresizingMask = [.layerMinXMargin, .layerMinYMargin]
         [filling, cornered, still].forEach(own.addSublayer)
+        let slot = LoomLayerSlot(content: view), child = LoomHostView(frame: view.bounds)
+        XCTAssertTrue(slot.view === view)
+        view.autoresizesSubviews = true
+        child.autoresizingMask = [.width, .height]
+        view.addSubview(child)
+        slot.onResize = { size in XCTAssertEqual([child.frame.size, filling.frame.size], [size, size]) }
         let changes: [(CGSize) -> Void] = [{ view.frame = CGRect(origin: .zero, size: $0) }, view.setFrameSize, { own.bounds.size = $0 }]
         for (change, size) in zip(changes, [CGSize(width: 150, height: 60), CGSize(width: 40, height: 30), CGSize(width: 200, height: 90)]) {
             change(size)

@@ -33,16 +33,16 @@ final class PointerCensusTests: LoomUITestCase {
     func testLookupsFollowWhatTheDocumentHolds() throws {
         let view = try makeView(Self.fixture("pointer-live-content"))
         XCTAssertEqual(view.pointerCensus, [], Self.behaviors[0])
-        XCTAssertNil(view.elementCursor(at: CGPoint(x: 120, y: 110)), Self.behaviors[0])
+        XCTAssertNil(view.resolvedCursor(at: CGPoint(x: 120, y: 110)), Self.behaviors[0])
         view.runtime.set("extras", .bool(true))
         view.updateNow()
         XCTAssertEqual(view.pointerCensus, [.cursor, .hoverColor, .selectableText], Self.behaviors[0])
-        XCTAssertEqual(view.elementCursor(at: CGPoint(x: 120, y: 110)), .pointingHand, Self.behaviors[0])
-        XCTAssertNil(view.elementCursor(at: CGPoint(x: 20, y: 20)), Self.behaviors[0])
+        XCTAssertEqual(view.resolvedCursor(at: CGPoint(x: 120, y: 110)), .pointingHand, Self.behaviors[0])
+        XCTAssertNil(view.resolvedCursor(at: CGPoint(x: 20, y: 20)), Self.behaviors[0])
         view.runtime.set("extras", .bool(false))
         view.updateNow()
         XCTAssertEqual(view.pointerCensus, [], Self.behaviors[0])
-        XCTAssertNil(view.elementCursor(at: CGPoint(x: 120, y: 110)), Self.behaviors[0])
+        XCTAssertNil(view.resolvedCursor(at: CGPoint(x: 120, y: 110)), Self.behaviors[0])
     }
 
     func testPointerAndBusyChecksFollowRealizedRows() throws {
@@ -73,7 +73,7 @@ final class PointerCensusTests: LoomUITestCase {
         let reused = try XCTUnwrap(list.lazyRows?[400])
         XCTAssertTrue(reused === row)
         XCTAssertEqual(view.pointerCensus, [.cursor])
-        XCTAssertNil(view.elementCursor(at: CGPoint(x: 20, y: 20)), "a busy row takes no pointer")
+        XCTAssertNil(view.resolvedCursor(at: CGPoint(x: 20, y: 20)), "a busy row takes no pointer")
         XCTAssertTrue(view.hasBusyElement)
     }
 

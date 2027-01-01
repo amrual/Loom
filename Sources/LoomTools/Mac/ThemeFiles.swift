@@ -3,37 +3,72 @@ import LoomCore
 @_spi(LoomTools) import LoomUI
 
 extension LoomPreviewSheet {
+    private struct Layout: Decodable {
+        struct Cell: Decodable { let label, picture: [Double] }
+        let width, height: Int
+        let cells: [Cell]
+        let labels: [String]
+        func rect(_ values: [Double]) -> CGRect { values.count == 4 ? CGRect(x: values[0], y: values[1], width: values[2], height: values[3]) : .zero }
+    }
+
     static func render(_ candidates: [Candidate], output: URL? = nil, make: (Candidate) throws -> LoomDeveloperSession) throws -> Row {
-        try assemble(candidates, output: output, capture: { _, candidate, pixels in
-            try LoomPlatformView.withSoftwareSnapshot {
-                let session = try make(candidate)
-                try session.playScenario()
-                let view = session.view, size = view.bounds.size
-                guard PreviewSheetLayout.fits(size, scale: candidate.scale, after: pixels),
-                      let image = view.snapshotImage(scale: candidate.scale, drawsNativeControls: true) else {
-                    throw LoomToolError("Preview exceeds 16 megapixels or cannot render")
+        var tiles = [(image: CGImage, size: CGSize, candidate: Candidate, rows: [Row])]()
+        for candidate in candidates {
+            let prior = tiles.map { [$0.image.width, $0.image.height] }
+            let tile = try autoreleasepool {
+                try LoomPlatformView.withSoftwareSnapshot {
+                    let session = try make(candidate)
+                    try session.playScenario()
+                    let view = session.view, size = view.bounds.size
+                    guard size.width.isFinite, size.height.isFinite, candidate.scale.isFinite else {
+                        throw LoomToolError("Preview exceeds 16 megapixels or cannot render")
+                    }
+                    let fitsRequest: Row = ["action": "fits", "width": Double(size.width), "height": Double(size.height),
+                                            "scale": Double(candidate.scale), "tiles": prior]
+                    guard (try? JSONDecoder().decode(Bool.self, from: LoomToolRequest.run("sheet", fitsRequest))) == true,
+                          let image = view.snapshotImage(scale: candidate.scale, drawsNativeControls: true) else {
+                        throw LoomToolError("Preview exceeds 16 megapixels or cannot render")
+                    }
+                    return (image: image, size: size, candidate: candidate, rows: view.inspectionRows())
                 }
-                return CapturedTile(image: image, pixels: .init(width: image.width, height: image.height), label: tileLabel(for: candidate, size: size), rows: view.inspectionRows())
             }
-        }, compose: { tiles, layout in
-            guard let canvas = CGContext(data: nil, width: layout.width, height: layout.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-                throw LoomToolError("Could not allocate preview sheet")
-            }
-            canvas.setFillColor(CGColor(gray: 0.14, alpha: 1))
-            canvas.fill(CGRect(x: 0, y: 0, width: layout.width, height: layout.height))
-            NSGraphicsContext.saveGraphicsState()
-            defer { NSGraphicsContext.restoreGraphicsState() }
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: canvas, flipped: false)
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineBreakMode = .byTruncatingTail
-            let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white, .paragraphStyle: paragraph]
-            for (index, tile) in tiles.enumerated() {
-                (tile.label as NSString).draw(in: layout.label(index), withAttributes: attributes)
-                canvas.draw(tile.image, in: layout.picture(index))
-            }
-            return canvas.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
-        })
+            tiles.append(tile)
+        }
+        let layout = try JSONDecoder().decode(Layout.self, from: LoomToolRequest.run("sheet", [
+            "action": "layout",
+            "tiles": tiles.map { [$0.image.width, $0.image.height] },
+            "labels": tiles.map { ["label": $0.candidate.label, "width": Double($0.size.width), "height": Double($0.size.height), "scale": Double($0.candidate.scale)] as Row },
+        ]))
+        guard let canvas = CGContext(data: nil, width: layout.width, height: layout.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw LoomToolError("Could not allocate preview sheet")
+        }
+        canvas.setFillColor(CGColor(gray: 0.14, alpha: 1))
+        canvas.fill(CGRect(x: 0, y: 0, width: layout.width, height: layout.height))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: canvas, flipped: false)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white, .paragraphStyle: paragraph]
+        for (index, tile) in tiles.enumerated() {
+            (layout.labels[index] as NSString).draw(in: layout.rect(layout.cells[index].label), withAttributes: attributes)
+            canvas.draw(tile.image, in: layout.rect(layout.cells[index].picture))
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        guard let pngData = canvas.makeImage().flatMap({ NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }), !pngData.isEmpty else {
+            throw LoomToolError("Failed to encode the contact sheet")
+        }
+        let reportData = try LoomToolRequest.run("sheet", ["action": "reports", "tiles": zip(layout.labels, tiles).map { ["label": $0, "rows": $1.rows] as Row }])
+        let reports = try JSONSerialization.jsonObject(with: reportData) as? [Row] ?? []
+        var result: Row = ["variants": reports, "width": layout.width, "height": layout.height]
+        if let output {
+            try pngData.write(to: output, options: .atomic)
+            result["png"] = output.path
+        } else {
+            guard pngData.count <= 2 << 20 else { throw LoomToolError("Reduce the preview size or number of variants") }
+            result["images"] = [["base64": pngData.base64EncodedString()]]
+        }
+        return result
     }
 }
 

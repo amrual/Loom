@@ -2,6 +2,10 @@
 
 use super::record::FILE_EXTENSION;
 
+pub fn may_import_modules(source: &str) -> bool {
+    source.contains(".loom") && source.contains("import")
+}
+
 pub fn is_template(name: &str) -> bool {
     name.ends_with(".default.loom") || name.ends_with(".default.loom.sig")
 }

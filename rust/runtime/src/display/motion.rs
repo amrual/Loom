@@ -604,6 +604,7 @@ pub(crate) struct Motion {
     anchor: [f64; 2],
     center: Track<[f64; 2]>,
     size: Track<Lengths<2>>,
+    holder_width: Option<Box<Track<f64>>>,
     opacity: Track<f64>,
     radii: Track<Radii>,
     fill: Track<Tone>,
@@ -706,7 +707,7 @@ struct GlideDress {
 struct Glide {
     is_owner: bool,
     is_right_to_left: bool,
-    center: FlatTrack<[f64; 2]>,
+    center: ExitCenter,
     size: FlatTrack<Lengths<2>>,
     radii: FlatTrack<Radii>,
     dress: u32,
@@ -747,10 +748,6 @@ impl Glide {
             held(center[axis] - size[axis] / 2., size[axis], shown, keyed.kept[axis])
         });
         ([x + width / 2., y + height / 2.], [width, height])
-    }
-
-    fn grown(&self, keyed: &[Keyed], now: f64) -> f64 {
-        self.frame(keyed, now).1[0] - self.size.value(now).0[0]
     }
 
     fn radii(&self, keyed: &[Keyed], now: f64) -> [f64; 4] {
@@ -1179,7 +1176,7 @@ impl ExitSlides {
         for &glide in &self.above[first as usize..last as usize] {
             let glide = &self.glides[glide as usize].1;
             let mut above = glide.since(keyed, since, now);
-            if glide.is_right_to_left { above.by[0] += glide.grown(keyed, now) - glide.grown(keyed, since); }
+            if glide.is_right_to_left { above.by[0] += above.growth[0]; }
             let above = glide.placed(dresses, keyed, above, since, now);
             match &mut slid.turn {
                 Some(turn) => *turn = turn.then(Affine::moved(above.by[0], above.by[1])),
@@ -1334,7 +1331,7 @@ impl ExitSlides {
         let mut glide = Glide {
             is_owner: e == owner,
             is_right_to_left: page.layout.tree.n(e).has(bit::RTL),
-            center: FlatTrack::from_track(&motion.center),
+            center: motion.exit_center(),
             size: FlatTrack::from_track(&motion.size),
             radii: FlatTrack::from_track(&motion.radii),
             dress,
@@ -1391,7 +1388,7 @@ impl ExitSlides {
             self.is_turned = motion.leans() || scratch.turns.last().is_some_and(|Lean { whole: Affine { a, b, c, d, .. }, .. }| [*a, *b, *c, *d] != [1., 0., 0., 1.]);
         }
         if is_carried && e == owner {
-            glide.center = FlatTrack::new(glide.center.target);
+            glide.center = ExitCenter { center: FlatTrack::new(motion.center.target), holder_width: None };
         }
         self.glides.push((e, glide));
         self.glides.len() as u32 - 1
@@ -1439,6 +1436,7 @@ impl Motion {
             track.start.as_deref().is_some_and(|(_, pace)| pace.start == now)
         }
         starts(&self.center, now)
+            || self.holder_width.as_deref().is_some_and(|width| starts(width, now))
             || starts(&self.size, now)
             || starts(&self.radii, now)
             || self.dress.as_deref().is_some_and(|dress| {
@@ -1451,8 +1449,23 @@ impl Motion {
             || self.sides.as_ref().is_some_and(|sides| sides.starts(now))
     }
 
+    fn follows_width(&self) -> bool {
+        self.holder_width.as_deref().is_some_and(Track::runs)
+    }
+
+    fn slides(&self) -> bool {
+        self.center.runs() || self.follows_width()
+    }
+
+    fn exit_center(&self) -> ExitCenter {
+        ExitCenter {
+            center: FlatTrack::from_track(&self.center),
+            holder_width: self.holder_width.as_deref().map(FlatTrack::from_track),
+        }
+    }
+
     fn glides(&self) -> bool {
-        self.center.runs()
+        self.slides()
             || self.size.runs()
             || self.radii.runs()
             || self.dress.as_deref().is_some_and(|dress| {
@@ -1526,6 +1539,7 @@ impl Motion {
             anchor: traits.anchor,
             center: Track::new([x + width / 2.0, y + height / 2.0]),
             size: Track::new(Lengths([width, height])),
+            holder_width: None,
             opacity: Track::new(shown.opacity),
             radii: Track::new(shown.corners()),
             fill: Track::new(shown.fill),
@@ -1635,7 +1649,7 @@ impl Motion {
 
     #[inline(always)]
     fn runs(&self) -> bool {
-        self.trim_runs() || self.runs_besides_trim()
+        self.trim_runs() || self.runs_besides_trim() || self.follows_width()
     }
 
     #[inline(always)]
@@ -1671,6 +1685,9 @@ impl Motion {
     fn move_on(&mut self, by: f64) {
         self.center.move_on(by);
         self.size.move_on(by);
+        if let Some(width) = &mut self.holder_width {
+            width.move_on(by);
+        }
         self.opacity.move_on(by);
         if let Some(depth) = &mut self.depth {
             depth.move_on(by);
@@ -1928,8 +1945,15 @@ struct AimTraits<'a> {
     depth: Option<&'a Depth>,
 }
 
+impl FlatTrack<f64> {
+    fn before_content(&self, now: f64) -> f64 {
+        self.target - self.value(now)
+    }
+}
+
 pub(crate) struct Moved {
     pub active: bool,
+    pub before: f64,
     pub running: bool,
     pub wake: Option<f64>,
     pub rests: bool,
@@ -2284,12 +2308,12 @@ impl Movers {
     }
 
     #[inline]
-    pub(super) fn moving_center(&self, tree: &Tree, e: u32) -> Option<Track<[f64; 2]>> {
+    pub(super) fn moving_center(&self, tree: &Tree, e: u32) -> Option<ExitCenter> {
         if !self.has_motion(e) {
             return None;
         }
         let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
-        (motion.center.runs() && !self.clocks.above(tree, e)).then(|| motion.center.clone())
+        (motion.slides() && !self.clocks.above(tree, e)).then(|| motion.exit_center())
     }
 
     pub(super) fn exit_geometry(&self, tree: &Tree, e: u32, traits: &Traits<'_>) -> Option<ExitGeometry> {
@@ -2315,8 +2339,8 @@ impl Movers {
         }
         let keyed = playing.is_some_and(|track| track.has_any_mask(KEYED_MASK));
         let turn_runs = motion.dress.as_deref().is_some_and(|dress| dress.turn.runs());
-        (keyed || motion.size.runs() || motion.center.runs() || turn_runs).then(|| ExitGeometry {
-            center: motion.center.clone(),
+        (keyed || motion.size.runs() || motion.slides() || turn_runs).then(|| ExitGeometry {
+            center: motion.exit_center(),
             size: motion.size.clone(),
             turn: motion.dress.as_deref().map_or_else(|| Track::new(Turn::STILL), |dress| dress.turn.clone()),
             playing: playing.cloned(),
@@ -2349,7 +2373,7 @@ impl Movers {
             .get(&e)
             .filter(|motion| motion.paint == self.paint)
             .is_some_and(|motion| {
-                motion.center.runs()
+                motion.slides()
                     || motion.size.runs()
                     || motion.dress.as_deref().is_some_and(|dress| dress.turn.runs())
             })
@@ -2379,7 +2403,7 @@ impl Movers {
             return false;
         };
         if motion.size.runs()
-            || motion.center.runs()
+            || motion.slides()
             || motion.dress.as_deref().is_some_and(|dress| dress.turn.runs())
         {
             return true;
@@ -2494,8 +2518,24 @@ impl Movers {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ExitCenter {
+    center: FlatTrack<[f64; 2]>,
+    holder_width: Option<FlatTrack<f64>>,
+}
+
+impl ExitCenter {
+    pub(super) fn value(&self, now: f64) -> [f64; 2] {
+        let mut center = self.center.value(now);
+        if let Some(width) = &self.holder_width {
+            center[0] += width.before_content(now);
+        }
+        center
+    }
+}
+
 pub(super) struct ExitGeometry {
-    center: Track<[f64; 2]>,
+    center: ExitCenter,
     size: Track<Lengths<2>>,
     turn: Track<Turn>,
     playing: Option<Playing>,
@@ -2913,12 +2953,12 @@ impl PageLayout {
         let motions = fx_opt.and_then(|effects| effects.motions.as_ref());
         let owns = motions.is_some();
         if !owns && !self.movers.covers(e) {
-            return Moved { active: false, running: false, wake: None, rests: false, only_repeats: false };
+            return Moved { active: false, before: 0., running: false, wake: None, rests: false, only_repeats: false };
         }
         if stage.rests && motions.and_then(|motions| motions.scrub).is_none() {
             let now = self.movers.time.unwrap_or(f64::NEG_INFINITY);
             let rests = self.movers.motions.get(&e).is_some_and(|motion| motion.rests(now));
-            return Moved { active: false, running: false, wake: None, rests, only_repeats: false };
+            return Moved { active: false, before: 0., running: false, wake: None, rests, only_repeats: false };
         }
         self.advance_with(e, kind, fx_opt, shown, stage)
     }
@@ -2933,6 +2973,13 @@ impl PageLayout {
             PauseLoops::All => true,
             PauseLoops::Below(root) => root != NIL && (e == root || self.is_inside(e, root)),
         }
+    }
+
+    fn right_to_left_holder(&self, e: u32) -> Option<(u32, f64)> {
+        let tree = &self.layout.tree;
+        if !tree.n(e).has(bit::MIRRORED) { return None; }
+        let holder = tree.host(e)?;
+        Some((holder, self.layer(holder, tree.n(holder).frame).width))
     }
 
     fn has_paused_loop_ancestor(&self, mut e: u32) -> bool {
@@ -2989,6 +3036,12 @@ impl PageLayout {
         let owns = effects.motions.is_some();
         let motions = effects.motions.as_ref().unwrap_or(&EMPTY_MOTIONS);
 
+        let holder = self.right_to_left_holder(e);
+        let previous_width = holder.filter(|_| self.movers.lending).and_then(|(holder, _)| {
+            let parent = self.movers.motions.get(&holder)?;
+            let time = self.movers.clocks.local(&self.layout.tree, holder, now - lag);
+            Some(parent.size.value(time).0[0])
+        });
         let (is_new, mut entry) = match self.movers.motions.entry(e) {
             Entry::Occupied(entry) => (false, entry),
             Entry::Vacant(vacant) => {
@@ -3005,7 +3058,7 @@ impl PageLayout {
                 match self.movers.motions.entry(e) {
                     Entry::Occupied(entry) => (is_new, entry),
                     Entry::Vacant(_) => {
-                        return Moved { active: false, running: false, wake: None, rests: false, only_repeats: false };
+                        return Moved { active: false, before: 0., running: false, wake: None, rests: false, only_repeats: false };
                     }
                 }
             }
@@ -3053,6 +3106,11 @@ impl PageLayout {
             *motion = Motion { keyed, ..Motion::new(shown, traits) };
         }
         motion.paint = paint;
+        if let Some((_, width)) = holder {
+            motion.holder_width.get_or_insert_with(|| Box::new(Track::new(previous_width.filter(|_| !is_new).unwrap_or(width))));
+        } else if motion.holder_width.is_some() {
+            motion.holder_width = None;
+        }
 
         let mut is_turned = is_new;
         if lag == 0.0
@@ -3167,6 +3225,10 @@ impl PageLayout {
                 };
                 let prev_size = motion.size.target.0;
                 motion.aim_in_place(shown, aim_traits, &by, track_time, trail);
+                if let (Some((_, width)), Some(track)) = (holder, &mut motion.holder_width) {
+                    let pace = Paces::of(curve.filter(|_| !is_rigid), track_time);
+                    track.aim_after(width, pace, by.keeps, track_time, trail);
+                }
                 if let Some(data) = fx_opt.and_then(Effects::path) {
                     let path = motion.path.get_or_insert_with(|| path_motion::Outline::new(data));
                     path.aim_after(data, !effects.original_size, shown.frame, by.dress, by.keeps, track_time, trail);
@@ -3205,6 +3267,7 @@ impl PageLayout {
             keyed.trim_loop = None;
             keyed.goes_on &= lag != 0.0;
         }
+        let follows = motion.follows_width();
         let moving = motion.runs_besides_trim();
         let runs = moving || motion.trim_runs();
         let mut wake = runs.then(|| match motion.dress.as_deref() {
@@ -3217,7 +3280,7 @@ impl PageLayout {
             }),
             _ => FRAME,
         });
-        if moving {
+        if moving || follows {
             self.movers.fades |= motion.opacity.runs();
             if motion.fill.runs() {
                 self.movers.exit_channels |= EXIT_FILL;
@@ -3501,6 +3564,13 @@ impl PageLayout {
             )
         };
 
+        let active = active || follows;
+        let before = if let Some(width) = motion.holder_width.as_deref().filter(|_| follows) {
+            wake = Some(FRAME);
+            FlatTrack::from_track(width).before_content(track_time)
+        } else {
+            0.
+        };
         if self.movers.is_timed && active {
             wake = self.movers.clocks.paced(&self.layout.tree, e, wake);
         }
@@ -3512,7 +3582,7 @@ impl PageLayout {
             Movers::clear_bit(&mut self.movers.motion_bits, e);
             Movers::trim_bits(&mut self.movers.motion_bits, self.movers.motions.is_empty());
             self.layout.tree.forget_reach(e);
-            return Moved { active: false, running: false, wake: None, rests: false, only_repeats: false };
+            return Moved { active: false, before: 0., running: false, wake: None, rests: false, only_repeats: false };
         }
         if lag == 0.0 {
             if let Some(keyed) = motion.keyed.as_deref_mut()
@@ -3521,10 +3591,12 @@ impl PageLayout {
                 keyed.playback = None;
             }
             if active {
+                let mut placed = *shown;
+                placed.frame.x += before;
                 if let Some(slot) = &mut motion.shown {
-                    **slot = *shown;
+                    **slot = placed;
                 } else {
-                    motion.shown = Some(Box::new(*shown));
+                    motion.shown = Some(Box::new(placed));
                 }
             } else if motion.shown.is_some() {
                 motion.shown = None;
@@ -3540,11 +3612,12 @@ impl PageLayout {
             }
             self.movers.runs += 1;
         } else {
-            self.movers.runs += usize::from(runs);
+            self.movers.runs += usize::from(runs || follows);
         }
         let rest_now = self.movers.time.unwrap_or(f64::NEG_INFINITY);
         let rests = !motion.lent
             && !motion.unseen
+            && !follows
             && !runs
             && motion.shader.is_none()
             && motion.keyed.as_deref().is_none_or(|keyed| {
@@ -3553,8 +3626,8 @@ impl PageLayout {
                     && keyed.matrix.is_none()
                     && (keyed.looped.is_some() || keyed.playing.as_ref().is_none_or(|playing| playing.is_past(rest_now)))
             });
-        let only_repeats = wake.is_some() && !runs && motion.settling().is_none() && motion.repeating().is_some();
-        Moved { active, running, wake, rests, only_repeats }
+        let only_repeats = wake.is_some() && !follows && !runs && motion.settling().is_none() && motion.repeating().is_some();
+        Moved { active, before, running, wake, rests, only_repeats }
     }
 
     pub(crate) fn land_motions(&mut self, ids: impl IntoIterator<Item = InstanceId>) -> bool {

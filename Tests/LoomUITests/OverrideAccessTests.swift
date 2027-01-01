@@ -178,7 +178,7 @@ final class OverrideAccessTests: XCTestCase {
         bases["player"] = base.replacingOccurrences(of: "Text(\"Artist\")", with: "Text(\"Performer\")")
         build = "101"
         refreshVersioning()
-        XCTAssertEqual(reconciler.reconcile(id: "player"), .reapplied)
+        XCTAssertEqual(reconciler.reconcile(id: "player"), "reapplied")
         let merged = try XCTUnwrap(resolver.activeOverrideSource(id: "player"))
         XCTAssertTrue(merged.contains("Performer") && merged.contains("host.share"), merged)
 
@@ -187,8 +187,8 @@ final class OverrideAccessTests: XCTestCase {
         bases["player"] = bases["player"]!.replacingOccurrences(of: "Text(\"Performer\")", with: "Text(\"Singer\")")
         build = "102"
         refreshVersioning()
-        guard case let .pending(reason) = reconciler.reconcile(id: "player") else { return XCTFail() }
-        XCTAssertTrue(reason.contains("host.logout signs in or out"), reason)
+        let outcome = reconciler.reconcile(id: "player")
+        XCTAssertTrue(outcome.hasPrefix("pending: ") && outcome.contains("host.logout signs in or out"), outcome)
     }
 
     func host(_ dir: URL, screens: URL) throws -> LoomDirectoryHost {

@@ -84,7 +84,7 @@ fn return_selection(
         return (!repeat).then_some(row);
     }
     selected.filter(|&i| {
-        prefix.is_empty() && entries.get(i).is_some_and(|e| e.selectable() && e.enabled)
+        prefix.is_empty() && !repeat && entries.get(i).is_some_and(|e| e.selectable() && e.enabled)
     })
 }
 

@@ -66,11 +66,11 @@ final class TooltipTests: LoomUITestCase {
         XCTAssertTrue(view.tooltipRegions.isEmpty)
 
         var edited = plain
-        XCTAssertNil(edited.tooltipNodes)
+        XCTAssertFalse(edited.uses(.tooltip))
         edited.nodes = helped.nodes
         edited.root = helped.root
-        XCTAssertNotNil(edited.tooltipNodes)
-        XCTAssertNil(plain.tooltipNodes)
+        XCTAssertTrue(edited.uses(.tooltip))
+        XCTAssertFalse(plain.uses(.tooltip))
     }
 
     func testReplacingDocumentRefreshesTooltipRegions() throws {
@@ -147,22 +147,20 @@ final class TooltipTests: LoomUITestCase {
         let source = try Self.list.replacingOccurrences(of: #".tooltip("row \(r)")"#, with: #".tooltip(r == active ? "active" : "")"#)
         let view = try makeView("state active = 1\n" + source, rows: 1_000)
         let scroll = try XCTUnwrap(view.firstScroll())
-        XCTAssertEqual(view.runtime.realizedTooltipCount, 1)
-        XCTAssertNotNil(region(view, "active"))
+        XCTAssertEqual(view.tooltipRegions.map(\.text), ["active"])
         view.scroll(scroll, by: 20_000)
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
         view.runtime.unrealize(list, row: 0)
-        XCTAssertEqual(view.runtime.realizedTooltipCount, 0)
         XCTAssertTrue(view.tooltipRegions.isEmpty)
         view.scroll(scroll, by: -20_000)
-        XCTAssertEqual(view.runtime.realizedTooltipCount, 1)
+        XCTAssertEqual(view.tooltipRegions.map(\.text), ["active"])
         view.runtime.set("active", .int(0))
         view.updateNow()
-        XCTAssertEqual(view.runtime.realizedTooltipCount, 0)
+        XCTAssertTrue(view.tooltipRegions.isEmpty)
         view.runtime.set("active", .int(2))
         view.updateNow()
         XCTAssertEqual(region(view, "active")?.minY, 50)
-        XCTAssertEqual(view.runtime.realizedTooltipCount, 1)
+        XCTAssertEqual(view.tooltipRegions.map(\.text), ["active"])
     }
 
     func testOwnerAnswersWithTheRegionText() throws {

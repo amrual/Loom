@@ -651,6 +651,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         if !self.drawn_controls || !Role::exposes_children(name) {
             self.gather(e, &mut content)?;
         }
+        let is_given_name = !view.label.is_empty();
         let (label, mut details) = content.named(std::mem::take(&mut view.label));
         while details.last().is_some_and(|last| last.chars().all(content::is_chevron)) {
             details.pop();
@@ -670,7 +671,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         } else {
             values.text(explicit)?
         });
-        view.label = content::trimmed(&label);
+        view.label = if is_given_name { label } else { content::trimmed(&label) };
         let value = view.value.take().map(|value| content::trimmed(&value));
         view.value = value.filter(|value| !value.is_empty());
         if view.help.is_empty() {

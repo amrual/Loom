@@ -89,16 +89,6 @@ public final class LoomCoreTextBackend {
         self.widthLimit = widthLimit
     }
 
-    public func removeAll() {
-        lock.withLock {
-            layouts.removeAll()
-            previousLayouts.removeAll()
-            widths.removeAll()
-            previousWidths.removeAll()
-            layoutCost = 0
-        }
-    }
-
     public func width(_ text: String, font: FontSpec, trailingWhitespace: Bool, palette: LoomTheme) -> CGFloat {
         guard !text.isEmpty else { return 0 }
         let key = WidthKey(text: text, font: font, trailingWhitespace: trailingWhitespace, palette: palette.identity,
@@ -441,10 +431,6 @@ public final class LoomCoreTextBackend {
                                spoilerColor: spoilerColor, emojis: emojis, lineFills: lineFills, onSpoilerReveal: onSpoilerReveal)
         }
 
-        public func paragraph(width: CGFloat, lineLimit: Int? = nil, truncationReserve: CGFloat = 0, topLeadingCutout: CGSize? = nil) -> TextSystem.AttributedParagraphShape {
-            TextSystem.shapeAttributedParagraph(self, width: width, lineLimit: lineLimit, truncationReserve: truncationReserve, topLeadingCutout: topLeadingCutout)
-        }
-
         func removingStrikethrough() -> Self {
             #if LOOM_PORTABLE && !canImport(CoreText)
             var copy = source
@@ -490,17 +476,6 @@ public final class LoomCoreTextBackend {
         }
 
         public var numberOfLines: Int { lines.count }
-
-        public var firstLine: (line: LoomShapedLine, frame: CGRect)? {
-            guard let line = lines.first, let origin = origins.first else { return nil }
-            return (line, CGRect(x: 0, y: origin.y, width: ceil(LoomTypesetter.lineWidth(line)), height: lineHeight))
-        }
-
-        public var firstLineWidth: CGFloat { firstLine?.frame.width ?? 0 }
-
-        public func penOffset(_ line: LoomShapedLine, width: CGFloat) -> CGFloat {
-            line.pen(flush: alignment == .center ? 0.5 : 0, width: width)
-        }
     }
 }
 

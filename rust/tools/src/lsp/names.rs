@@ -70,6 +70,7 @@ pub struct Import {
 pub(super) enum Qualification {
     Bare,
     Event,
+    EventTarget,
     Field,
     Call,
     ViewOrType,
@@ -468,6 +469,56 @@ impl Scan {
         }
         false
     }
+    fn event_inputs(&self, open: usize) -> Option<(&'static [&'static str], bool)> {
+        use loom_compiler::language::event_names;
+        let head = self.block_head(open)?;
+        let name = if matches!(self.symbol(head), Some("(" | "," | ":")) {
+            if self.symbol(head) == Some(":") {
+                let label = self.word(head.checked_sub(1)?)?;
+                let key = if label == "onSwipeDrag" {
+                    "reveal"
+                } else {
+                    label
+                };
+                let inputs = event_names(key, false);
+                if !inputs.is_empty() {
+                    return Some((inputs, false));
+                }
+            }
+            let call = self.callee(open)?;
+            if self.symbol(call.wrapping_sub(1)) != Some(".") {
+                return None;
+            }
+            call
+        } else if self.symbol(head.wrapping_sub(1)) == Some(".") {
+            head
+        } else {
+            return None;
+        };
+        let event = self.word(name)?;
+        let of = event == "onChange"
+            && self.symbol(name + 1) == Some("(")
+            && (name + 2..self.close(name + 1)).any(|i| {
+                self.depth[i] == self.depth[name] + 1
+                    && self.word(i) == Some("of")
+                    && self.symbol(i + 1) == Some(":")
+            });
+        let inputs = event_names(event, of);
+        (!inputs.is_empty()).then_some((inputs, event == "onSwipeDrag"))
+    }
+    fn writes(&self, i: usize) -> bool {
+        let mut next = i + 1;
+        if self.symbol(next) == Some("[") {
+            next = self.close(next) + 1;
+        }
+        if self.symbol(next) == Some(".") && self.symbol(next + 2) != Some("(") {
+            next += 2;
+        }
+        matches!(self.symbol(next), Some("=" | "+=" | "-=" | "*="))
+            || self.symbol(next) == Some(".")
+                && matches!(self.word(next + 1), Some("toggle" | "append" | "remove"))
+                && self.symbol(next + 2) == Some("(")
+    }
     fn event_statement(&self, i: usize) -> bool {
         let Some(&(open, _)) = self.blocks.last() else {
             return false;
@@ -528,7 +579,7 @@ impl Scan {
             match self.symbol(i) {
                 Some("(") => {
                     let name = i.checked_sub(1)?;
-                    return self.word(name).map(|_| self.pieces[name].range.start);
+                    return self.word(name).map(|_| name);
                 }
                 Some("[" | "{") => return None,
                 Some(")" | "]" | "}") => i = self.partners[i]?.min(i),
@@ -568,7 +619,7 @@ impl Scan {
             self.declare(i, kind, self.pieces[i].range.clone(), Some(scope.clone()))
         }
     }
-    fn qualification(&self, i: usize) -> Qualification {
+    fn qualification(&self, i: usize, type_annotation: bool) -> Qualification {
         match self.symbol(i + 1) {
             Some(".") if self.word(i + 2).is_some() => {}
             Some("?.") if self.word(i + 2).is_some() => return Qualification::Field,
@@ -577,24 +628,17 @@ impl Scan {
         if self.symbol(i + 3) == Some("(") {
             return Qualification::Call;
         }
-        let first = if self.symbol(i + 3) == Some("]") {
-            self.partners[i + 3].unwrap_or(i)
-        } else {
-            i
-        };
-        let annotation = match self.symbol(first.wrapping_sub(1)) {
-            Some("->") => true,
-            Some(":") if first >= 2 => self.declared.contains(&self.pieces[first - 2].range.start),
-            _ => false,
-        };
         let view = match self.symbol(i.wrapping_sub(1)) {
             Some("{" | "}" | ")" | "]") => true,
             None if i > 0 => {
-                self.word(i - 1).is_none() || self.symbol(i.wrapping_sub(2)) == Some(".")
+                !matches!(
+                    self.word(i - 1),
+                    Some("return" | "if" | "in" | "key" | "id" | "await")
+                ) || self.symbol(i.wrapping_sub(2)) == Some(".")
             }
             _ => false,
         };
-        if annotation || view {
+        if type_annotation || view {
             Qualification::ViewOrType
         } else {
             Qualification::Field
@@ -622,7 +666,9 @@ impl Scan {
         let pure_calls = self.pure_calls(source);
         let mut bodies = HashSet::new();
         let mut aliases = HashSet::new();
+        let mut view_body = None;
         let mut action_end = 0;
+        let mut events = Vec::new();
         self.components = (1..self.pieces.len())
             .filter(|&i| self.word(i - 1) == Some("component"))
             .filter_map(|i| self.word(i).map(str::to_owned))
@@ -633,8 +679,14 @@ impl Scan {
             }
             if self.symbol(i) == Some("{") {
                 let close = self.close(i);
-                if i >= action_end && (bodies.contains(&i) || self.action_block(i, &aliases)) {
+                if i >= action_end
+                    && Some(i) != view_body
+                    && (bodies.contains(&i) || self.action_block(i, &aliases))
+                {
                     action_end = close;
+                    if let Some((inputs, drag)) = self.event_inputs(i) {
+                        events.push((i..close + 1, inputs, drag));
+                    }
                 }
                 self.blocks.push((i, close));
                 let found = self.row(i + 1);
@@ -643,6 +695,16 @@ impl Scan {
                     self.scoped(found, Kind::Parameter, i, close)
                 }
                 continue;
+            }
+            if self.symbol(i) == Some(",")
+                && (self.symbol(i + 2) == Some(".") || self.symbol(i + 1) == Some("("))
+                && self.callee(i).and_then(|at| self.word(at)) == Some("jsonDecode")
+            {
+                let mut start = i + 1;
+                while self.symbol(start) == Some("(") {
+                    start += 1;
+                }
+                self.type_annotation(start);
             }
             if i > 0 && self.symbol(i) == Some("=>") {
                 let open = self.partners[i - 1].filter(|_| self.symbol(i - 1) == Some(")"));
@@ -707,6 +769,9 @@ impl Scan {
                 Some("meta" | "from") if self.depth[i] == 0 && self.word(i + 1).is_some() => {
                     self.grammar.extend([i, i + 1]);
                 }
+                Some("if") if i >= action_end => {
+                    view_body = Some(self.after(i + 1, self.pieces.len() - 1));
+                }
                 Some("for" | "ForEach") => {
                     let found = self.row(i + 1);
                     let at = found.last().unwrap_or(&i) + 1;
@@ -724,6 +789,7 @@ impl Scan {
                             continue;
                         }
                         self.grammar.insert(start);
+                        view_body = Some(open);
                         let close = self.close(open);
                         let end = self.loop_end(*item, close);
                         self.scoped(vec![*item], Kind::Local, start, end);
@@ -855,10 +921,22 @@ impl Scan {
                 _ => {}
             }
         }
+        self.names.declarations.sort_by_key(|d| d.range.start);
+        for (i, d) in self.names.declarations.iter().enumerate() {
+            self.names
+                .indices
+                .entry(canonical(&d.name).into_owned())
+                .or_default()
+                .push(i, d)
+        }
+        let mut events = events.into_iter().peekable();
         let mut field = 0;
         for i in 0..self.pieces.len() {
             while self.fields.get(field).is_some_and(|f| f.end <= i) {
                 field += 1
+            }
+            if events.peek().is_some_and(|(span, ..)| i >= span.end) {
+                events.next();
             }
             let Some(word) = self.word(i) else { continue };
             let range = self.pieces[i].range.clone();
@@ -890,7 +968,7 @@ impl Scan {
                         && let Some(callee) = self.callee(i)
                     {
                         self.names.labels.push((
-                            callee,
+                            self.pieces[callee].range.start,
                             Reference {
                                 name: word.into(),
                                 range,
@@ -909,28 +987,41 @@ impl Scan {
                     {
                         continue;
                     }
-                    let Some(w) = self.word(i.wrapping_sub(2)) else {
+                    let Some(base) = self.names.references.last() else {
                         continue;
                     };
-                    owner = Some(w.into())
+                    if i < 2 || base.range != self.pieces[i - 2].range {
+                        continue;
+                    }
+                    owner = Some(base.name.clone())
                 }
+            }
+            let mut qualification = self.qualification(i, type_annotation);
+            let next = self.symbol(i + 1);
+            if let Some((span, inputs, drag)) = events.peek()
+                && span.contains(&i)
+                && (inputs.contains(&word) || *drag && word == "action")
+                && owner.is_none()
+                && !type_annotation
+                && next != Some("(")
+                && !(qualification == Qualification::Call && aliases.contains(word))
+                && !self
+                    .names
+                    .local_in(word, self.pieces[span.start].range.start, range.start)
+            {
+                if !self.writes(i) && prev != Some("$") {
+                    continue;
+                }
+                qualification = Qualification::EventTarget;
             }
             self.names.references.push(Reference {
                 name: word.into(),
                 range,
                 owner,
-                qualification: self.qualification(i),
-                next: self.symbol(i + 1),
+                qualification,
+                next,
                 type_annotation,
             });
-        }
-        self.names.declarations.sort_by_key(|d| d.range.start);
-        for (i, d) in self.names.declarations.iter().enumerate() {
-            self.names
-                .indices
-                .entry(canonical(&d.name).into_owned())
-                .or_default()
-                .push(i, d)
         }
         self.names
     }
@@ -1005,9 +1096,26 @@ impl Names {
             })
             .or_else(|| self.exported(&r.name))
     }
+    fn local_in(&self, word: &str, start: usize, at: usize) -> bool {
+        let Some(bindings) = self.indices.get(word) else {
+            return false;
+        };
+        let to = bindings
+            .scoped
+            .partition_point(|&(i, _)| self.declarations[i].range.start <= at);
+        bindings.scoped[..to]
+            .iter()
+            .rev()
+            .map(|&(i, _)| &self.declarations[i])
+            .take_while(|d| d.range.start > start)
+            .any(|d| d.range.start == at || d.scope.contains(&at))
+    }
     pub fn resolve(&self, r: &Reference) -> Option<&Declaration> {
         if r.qualification == Qualification::Event {
             return self.named(&r.name).find(|d| d.kind == Kind::Handler);
+        }
+        if r.qualification == Qualification::EventTarget {
+            return self.named(&r.name).find(|d| d.kind == Kind::State);
         }
         if r.owner.is_some() {
             return None;

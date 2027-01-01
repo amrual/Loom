@@ -370,7 +370,7 @@ extension LoomView {
 
 enum LoomWindowActivity {
     static let shared = LoomWindowActivityObserver<AnyObject, LoomPlatformView>(
-        windowOfView: { $0.loomHostWindow },
+        windowOfView: { $0.owningWindow },
         changes: LoomNativeWindowChanges.names(key: .key, main: .main, application: .application, display: .display, occlusion: .occlusion)
     ) { host, change in
         guard let view = host as? LoomView else {

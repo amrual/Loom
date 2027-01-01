@@ -26,24 +26,20 @@ pub fn handles(args: &[String]) -> bool {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
-    ExitCode::from(run_host(args, None, None))
-}
-
-pub fn run_host(args: &[String], directory: Option<&str>, prelude: Option<&str>) -> u8 {
-    let corpus = match host(args, directory, prelude) {
+    let corpus = match host(args) {
         Ok(corpus) => corpus,
         Err(error) => {
             eprintln!("{error}");
-            return 2;
+            return ExitCode::from(2);
         }
     };
     let previous = super::HOST.replace(corpus);
     let result = run_code(args);
     super::HOST.set(previous);
-    result
+    ExitCode::from(result)
 }
 
-pub(super) fn host(args: &[String], directory: Option<&str>, prelude: Option<&str>) -> Result<HostCorpus, String> {
+pub(super) fn host(args: &[String]) -> Result<HostCorpus, String> {
     let Some((command, rest)) = args.split_first() else { return Ok(HostCorpus::default()) };
     let options = ["--targets", "--seconds", "--seed", "--out", "--repo", "--profile"];
     let parsed = Arguments::parse(command, rest, &options, &["--describe"])?;
@@ -58,14 +54,14 @@ pub(super) fn host(args: &[String], directory: Option<&str>, prelude: Option<&st
     }
     let root = parsed.values.get("--repo").map(Path::new);
     let Some(&folder) = parsed.values.get("--profile") else {
-        return HostCorpus::load(&targets, root, directory, prelude);
+        return HostCorpus::load(&targets, root, None, None);
     };
     let profile = Profile::load(Path::new(folder)).map_err(|error| format!("{folder}: {error}"))?;
     let own = profile.fuzz_corpus_directory.as_deref();
     if own.is_some() && root.is_none() {
         return Err(format!("{folder}: fuzzCorpusDirectory needs --repo"));
     }
-    HostCorpus::load(&targets, root, own.or(directory), profile.prelude.as_deref())
+    HostCorpus::load(&targets, root, own, profile.prelude.as_deref())
 }
 
 fn run_code(args: &[String]) -> u8 {

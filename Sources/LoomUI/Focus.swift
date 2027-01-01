@@ -7,7 +7,7 @@ extension LoomView {
     }
 
     func clearFocusOutsideSelection() {
-        if let focused, !LoomFocusTraversal.isVisible(focused, in: runtime, forTab: false) { focus(nil) }
+        if let focused, !LoomFocusTraversal.isVisible(focused, in: runtime) { focus(nil) }
     }
 
     public func absoluteFrame(_ e: Element) -> CGRect { LoomFocusTraversal.absoluteFrame(e) }
@@ -56,7 +56,11 @@ extension LoomView {
 
     func placeFocusRing(show: Bool = false) {
         guard let e = focused, show || focusRing.superlayer != nil else { return }
-        let ring = rustPage?.tabTarget === e ? rustPage?.tabRing() : LoomFocusTraversal.ring(around: e, in: runtime, drawn: projectedFrame)
+        let ring = rustPage?.tabRing(for: e) ?? runtime.projectedInstance(of: e).flatMap { id -> (frame: CGRect, radius: CGFloat)? in
+            guard var r = runtime.request([.string("tabRing"), .int(Int(truncatingIfNeeded: id))], observing: true),
+                  let index = r.count(), index != UInt32.max, let frame = r.rect(), let radius = r.double() else { return nil }
+            return (frame, CGFloat(radius))
+        }
         let plane = rustPage?.shownContent ?? content
         LoomLayerTransaction.begin(animated: false)
         if show {

@@ -134,7 +134,7 @@ final class PortableMenuTests: HeldMotionTestCase {
         XCTAssertEqual(menu.levels[0].hovered, 2)
         XCTAssertFalse(window.send(HostEvent(.primaryDown, in: window, at: point)), "the row's document gets the press")
         XCTAssertFalse(menu.isClosed)
-        menu.levels[0].content.click(at: menu.levels[0].content.convert(point, from: nil))
+        try XCTUnwrap(menu.levels[0].content as? LoomView).click(at: menu.levels[0].content.convert(point, from: nil))
         XCTAssertEqual(picked, [[2]])
     }
 
@@ -268,7 +268,7 @@ final class PortableMenuTests: HeldMotionTestCase {
     func testASubmenuGrowsOutOfItsRow() throws {
         let menu = try open([LoomMenuEntry(title: "Pin"), LoomMenuEntry(title: "Mute", submenu: three)]), content = menu.levels[0].content
         menu.presentSubmenu(from: menu.levels[0], row: 1)
-        let panel = menu.levels[1].surface.panel, row = content.convert(content.rect(of: try XCTUnwrap(content.element(id: "menu.1"))), to: nil)
+        let panel = menu.levels[1].surface.panel, row = content.convert(try XCTUnwrap(content.pageRect(id: "menu.1")), to: nil)
         check(panel, grewTo: 0.55, from: CGPoint(x: 0, y: row.midY))
         pass(0.1)
         check(panel, grewTo: 0.55 + 0.45 * (0.8705548566841832 - 0.42) / 0.58, from: CGPoint(x: 0, y: row.midY))
@@ -329,7 +329,7 @@ final class PortableMenuTests: HeldMotionTestCase {
         menu.presentSubmenu(from: menu.levels[0], row: 0)
         XCTAssertLessThan(shown(menu).midX, 500)
         XCTAssertLessThan(shown(menu, 1).maxX, shown(menu).midX)
-        XCTAssertEqual(menu.levels.map(\.content.userInterfaceLayoutDirection), [.rightToLeft, .rightToLeft])
+        XCTAssertEqual(menu.levels.compactMap { ($0.content as? LoomView)?.userInterfaceLayoutDirection }, [.rightToLeft, .rightToLeft])
     }
 
     func testLosingTheWindowClosesTheMenu() throws {

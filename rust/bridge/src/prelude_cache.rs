@@ -2,7 +2,9 @@ use crate::{DONE, LoomBridgeAnswer, REFUSED_ANSWER, bytes, find, keep, with};
 use loom_compiler::{
     Record, Value,
     changes::{
-        prelude_cache::{Build, Entry, Folder, PreludeCache, StoredCopy, Table, texts},
+        prelude_cache::{
+            Build, Changes, Entry, Folder, Found, PreludeCache, Screen, StoredCopy, Table, texts,
+        },
         record::object,
     },
     json,
@@ -60,6 +62,7 @@ fn opened(
 ) -> Option<(PreludeCache, Option<Table>)> {
     let request = record(request)?;
     let build = Build {
+        abi: text(&request, "abi")?.into(),
         version: whole(&request, "v")?,
         trust: whole(&request, "trust")?,
         refuses_sensitive: flag(&request, "sensitive")?,
@@ -88,19 +91,17 @@ pub fn store(cache: u64, request: &[u8], document: &[u8]) -> LoomBridgeAnswer {
     }
     with(cache, |cache: &PreludeCache| {
         if let Some(id) = text(&request, "read") {
-            let (Some(key), Some(with_document)) = (text(&request, "key"), flag(&request, "document")) else {
-                return REFUSED_ANSWER;
-            };
-            if with_document {
-                return bytes(|| cache.document(id, key));
-            }
-            return cache.load(id, key).map_or(REFUSED_ANSWER, |copy| {
-                let modules = copy.modules.iter();
-                let modules = modules.map(|(path, hash)| (path.as_str(), Value::string(hash)));
-                answer(object(vec![
-                    ("entry", copy.entry.value()),
-                    ("modules", Value::Record(object(modules.collect()))),
-                ]))
+            return bytes(|| cache.document(id, text(&request, "key")?));
+        }
+        if request.get("find").is_some() {
+            return bytes(|| {
+                let fields = match found(cache, &request, document)? {
+                    Found::Copy(entry) => entry.value(),
+                    Found::Unaffected => strings(["served", "", ""]),
+                    Found::NeedsChanges => strings(["changes", "", ""]),
+                    Found::Nothing { key } => strings(["", "", &key]),
+                };
+                Some(json::printed(&fields).into_bytes())
             });
         }
         if let Some(entry) = request.get("entry") {
@@ -126,6 +127,31 @@ pub fn store(cache: u64, request: &[u8], document: &[u8]) -> LoomBridgeAnswer {
         REFUSED_ANSWER
     })
     .unwrap_or(REFUSED_ANSWER)
+}
+
+fn found(cache: &PreludeCache, request: &Record, document: &[u8]) -> Option<Found> {
+    let size = |name| usize::try_from(whole(request, name)?).ok();
+    let (source, rest) = str::from_utf8(document).ok()?.split_at_checked(size("source")?)?;
+    let changes = if !flag(request, "compares")? {
+        Changes::Unknown
+    } else if request.get("base").is_none() {
+        Changes::Kept
+    } else {
+        let (base, prelude) = rest.split_at_checked(size("base")?)?;
+        Changes::Between { base, prelude }
+    };
+    let screen = Screen {
+        id: text(request, "find")?,
+        source,
+        folder: text(request, "folder")?,
+        prelude: text(request, "prelude")?,
+        keeps_sensitive: flag(request, "keepsSensitive")?,
+    };
+    Some(cache.find(&screen, changes))
+}
+
+fn strings(fields: [&str; 3]) -> Value {
+    Value::list(fields.map(Value::string).into())
 }
 
 fn status(ok: bool) -> LoomBridgeAnswer {

@@ -377,6 +377,49 @@ mod tests {
     }
 
     #[test]
+    fn a_host_id_requires_a_nonempty_string() {
+        use crate::{binary::Constants, session::Input, values::Arena};
+
+        fn check(spans: Input<'_>, expected: Option<(&str, i64)>) {
+            let constants = Constants::default();
+            let mut arena = Arena::default();
+            let value = spans.value(&constants, &mut arena).unwrap();
+            let values = Values { constants: &constants, arena: &arena };
+            assert_eq!(host_text_ref_from_spans(value, values), expected, "{spans:?}");
+        }
+
+        check(
+            Input::List(&[Input::Record(&[
+                ("text", Input::Text("Fallback")),
+                ("host", Input::Text("chat/m1")),
+            ])]),
+            Some(("chat/m1", 0)),
+        );
+        check(
+            Input::List(&[Input::Record(&[
+                ("host", Input::Text("chat/m1")),
+                ("gen", Input::Int(42)),
+            ])]),
+            Some(("chat/m1", 42)),
+        );
+        for host in [
+            Input::Bool(false),
+            Input::Bool(true),
+            Input::Int(1),
+            Input::Double(1.5),
+            Input::List(&[Input::Text("chat/m1")]),
+            Input::Record(&[]),
+            Input::Null,
+            Input::Text(""),
+        ] {
+            check(
+                Input::List(&[Input::Record(&[("text", Input::Text("Fallback")), ("host", host)])]),
+                None,
+            );
+        }
+    }
+
+    #[test]
     fn cache_drops_replaced_generations_removed_names_and_evicts_least_recently_seen() {
         let mut cache = HostTextCache::with_limit(3);
         cache.insert("a".into(), 1, HostTextEntry::Ready(sample("a1")));

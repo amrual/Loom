@@ -23,7 +23,7 @@ public struct LoomElementIndex {
     }
 
     public func validate(safeArea: CGRect, dark: Bool = false, spacing: Set<Int> = [0, 4, 6, 8, 10, 12, 14, 16, 20, 30]) -> [Row] {
-        let area = [safeArea.minX, safeArea.minY, safeArea.width, safeArea.height]
+        let area = [safeArea.minX, safeArea.minY, safeArea.width, safeArea.height].map(Double.init)
         let request: [String: Any] = ["operation": "validate", "rows": rows, "safeArea": area, "dark": dark, "spacing": Array(spacing)]
         return (try? Self.call(request)) as? [Row] ?? []
     }

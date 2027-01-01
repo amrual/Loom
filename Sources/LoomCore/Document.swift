@@ -817,6 +817,8 @@ public struct Document: Hashable {
 
     public var actionCount: Int { nodeFacts.actions }
 
+    public var expressionCount: Int { nodeFacts.expressions }
+
     public var hostCalls: [(function: Int, text: String?)] { names.calls }
 
     public var sourceCalls: [(function: Int, text: String?)] { names.sourceCalls }
@@ -837,11 +839,6 @@ public struct Document: Hashable {
 
     package func nodes(flagged fact: Int) -> Set<Int32> {
         Set(nodeFacts.flags.enumerated().lazy.filter { $0.element & UInt32(fact) != 0 }.map { Int32($0.offset) })
-    }
-
-    package var tooltipNodes: Set<Int32>? {
-        let found = uses(.tooltip) ? memoized("tooltipNodes") { nodes(flagged: LOOM_NODE_HOLDS_TOOLTIP) } : []
-        return found.isEmpty ? nil : found
     }
 
     package var hasAppearanceHandlers: Bool { uses(.onAppear, .onDisappear) }

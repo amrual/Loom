@@ -35,7 +35,7 @@ final class ModalSheet {
     private var isWaiting = false
     private var isOpen: Bool { Self.sheets[owner] != nil }
 
-    init(_ page: Page, _ view: LoomView, over window: LoomPlatformWindow, covering parent: LoomPlatformView?) {
+    init(_ page: Page, _ view: any LoomPageView, over window: LoomPlatformWindow, covering parent: LoomPlatformView?) {
         Self.count += 1
         (self.page, self.window, parentView, owner) = (page, window, parent, Self.count)
         region = LoomModalMorphContext.currentRegion
@@ -55,8 +55,8 @@ final class ModalSheet {
         if opening["pointer"] == .bool(true) { passPointer() }
         view.onEmit = { [weak self] in _ = self?.route($0, $1) }
         view.onFrameSizeChange = { [weak self] _, size in
-            self?.frame.resize(to: size)
-            self?.tell("resized", .double(size.width), .double(size.height))
+            guard let self, self.frame.resize(to: size) else { return }
+            self.tell("resized", .double(size.width), .double(size.height))
         }
         #if !LOOM_PORTABLE
         view.onUnconsumedScrollWheel = { [weak view] _ in view?.hostHitTest == nil }
@@ -172,7 +172,7 @@ final class ModalSheet {
         return nil
     }
 
-    private static func keyboard(_ host: LoomFocusHost?) -> AnyObject? { (host as? LoomView)?.documentTextInput ?? host }
+    private static func keyboard(_ host: LoomFocusHost?) -> AnyObject? { (host as? any LoomPageView)?.documentTextInput ?? host }
 
     func contains(_ host: LoomFocusHost) -> Bool { host.isInside(frame.page) }
 

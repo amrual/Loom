@@ -70,7 +70,7 @@ final class DocumentMenu {
         let state: [String: Value] = ["room": .double(Double(max(60, (host.stage?.window.root.bounds.width ?? 0) - 150))), "least": .double(Double(least))]
         presenter = LoomMenuPresenter(entries: rows, style: Self.style(theme)) { Self.list(chrome, theme, state.merging(["items": $0]) { $1 }) }
         presenter.blocksParentInput = true
-        presenter.onLevel = { [weak self] view, _ in self?.level = view }
+        presenter.onLevel = { [weak self] view, _ in self?.level = view as? LoomView }
         presenter.onPick = { [weak self] _ in self?.finish(self?.presenter.pickedRow?.entry.id.asInt) }
         presenter.onClose = { [weak self, weak host] in
             guard let self else { return }

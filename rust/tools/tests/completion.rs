@@ -686,42 +686,14 @@ fn a_completed_try_or_catch_keeps_its_block() {
 #[test]
 fn wrong_arguments_end_the_server_with_code_2() {
     for arguments in [
-        ["--unknown", "a"],
-        ["--trust", "nobody"],
-        ["--prelude", "/no/such.loom"],
+        &["--unknown", "a"][..],
+        &["--trust", "nobody"],
+        &["--prelude", "/no/such.loom"],
+        &["extra"],
     ] {
-        assert_eq!(
-            Launch::new(&arguments.map(String::from)).run(),
-            2,
-            "{arguments:?}"
-        );
+        let words: Vec<String> = arguments.iter().map(|word| word.to_string()).collect();
+        assert_eq!(Launch::new(&words).run(), 2, "{arguments:?}");
     }
-    let launch = br#"{"arguments":["extra"],"command":"loomc","host":{"name":"Loom"}}"#;
-    assert_eq!(Launch::read(launch).unwrap().run(), 2);
-    assert!(Launch::read(b"{}").is_none());
-}
-
-#[test]
-fn a_profile_without_completion_keeps_the_hints_of_the_host() {
-    let folder = std::env::temp_dir().join(format!("loom-lsp-hints-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("profile.json"), r#"{"name":"Shop","libraries":[]}"#).unwrap();
-    let launch = format!(
-        r#"{{"arguments":["--profile",{}],"command":"loomc","host":{{"completion":{{"libraryOrder":["time","text"]}}}}}}"#,
-        encode(&folder.to_string_lossy().as_ref().into())
-    );
-    let messages = [
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}"#,
-        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///a.loom","languageId":"loom","version":1,"text":"import "}}}"#,
-        r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"file:///a.loom"},"position":{"line":0,"character":7}}}"#,
-    ];
-    let input: String = messages.iter().map(|text| format!("Content-Length: {}\r\n\r\n{text}", text.len())).collect();
-    let mut output = Vec::new();
-    Launch::read(launch.as_bytes()).unwrap().serve(std::io::Cursor::new(input), &mut output);
-    std::fs::remove_dir_all(&folder).unwrap();
-    let output = String::from_utf8(output).unwrap();
-    let labels: Vec<_> = output.split("\"label\":\"").skip(1).map(|rest| rest.split('"').next().unwrap()).collect();
-    assert_eq!(labels[..3], ["time", "text", "audio"], "{output}");
 }
 
 #[test]

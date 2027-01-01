@@ -8,7 +8,7 @@ package enum LoomToolRequest {
         var request = fields
         request["operation"] = operation
         let input = try [UInt8](JSONSerialization.data(withJSONObject: request))
-        return try send(["step", "contracts", "profile", "live", "mockup", "toolSpecs"].contains(operation) ? 1 : 0, input)
+        return try send(["step", "contracts", "profile", "live", "mockup", "toolSpecs", "readBytes"].contains(operation) ? 1 : 0, input)
     }
 
     package final class DemoTransfer {

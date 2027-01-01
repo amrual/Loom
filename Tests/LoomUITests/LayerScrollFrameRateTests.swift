@@ -204,12 +204,12 @@ final class LayerScrollFrameRateTests: LoomUITestCase {
         XCTAssertTrue(motion.wheel(try continuousWheel(phase: 1), at: .zero, scrolling: e))
         XCTAssertTrue(motion.wheel(try continuousWheel(phase: 2, y: 60), at: .zero, scrolling: e))
         motion.tick(1.0 / 120)
-        XCTAssertLessThan(e.overscrollY, 0)
+        XCTAssertLessThan(e.overscroll, 0)
         XCTAssertTrue(motion.wheel(try continuousWheel(phase: 4), at: .zero, scrolling: e))
-        for _ in 0..<240 where e.overscrollY != 0 {
+        for _ in 0..<240 where e.overscroll != 0 {
             clock += 1.0 / 120
             motion.tick(1.0 / 120)
         }
-        XCTAssertEqual(e.overscrollY, 0)
+        XCTAssertEqual(e.overscroll, 0)
     }
 }

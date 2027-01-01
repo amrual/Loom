@@ -57,27 +57,31 @@ final class LetterLineBreaksTests: XCTestCase {
         return text
     }
 
-    func testTheLinesOfALongParagraphReadEachLetterAFewTimes() {
+    private func firstLine(_ breaker: LoomTypesetter.Breaker, from start: Int, width: CGFloat) -> Int? {
+        breaker.lay(.wrapped(from: start, width: width, limit: 1, truncation: 4))?.rows.first?.length
+    }
+
+    private func coreTextCount(_ typesetter: CTTypesetter, from start: Int, width: CGFloat) -> Int {
+        let count = CTTypesetterSuggestLineBreak(typesetter, start, Double(width))
+        return count > 0 ? count : max(1, CTTypesetterSuggestClusterBreak(typesetter, start, Double(width)))
+    }
+
+    func testTheLinesOfALongParagraphReadEachLetterAFewTimes() throws {
         for sentence in ["The quick brown fox jumps over the lazy dog, ", "Съешь же ещё этих мягких французских булок, "] {
             let counted = CountedText()
             counted.units = Array(String(repeating: sentence, count: 100).utf16)
             let text = NSAttributedString(string: counted as String, attributes: [.font: NSFont.systemFont(ofSize: 13)])
             let breaker = LoomTypesetter.Breaker(text)
-            var start = 0, lines = 0
             counted.reads = 0
-            while start < text.length {
-                start += breaker.count(at: start, width: 360)
-                lines += 1
-            }
-            XCTAssertGreaterThan(lines, 60)
+            XCTAssertGreaterThan(try XCTUnwrap(breaker.lay(.wrapped(width: 360))).lines.count, 60)
             XCTAssertLessThan(counted.reads, 20 * text.length)
         }
     }
 
     func testRandomTextsBreakWhereCoreTextBreaksThem() {
-        var random = Random(state: 7), places = 0, decided = 0
+        var random = Random(state: 7)
         for _ in 0 ..< 300 {
-            let text = text(&random), length = text.length, breaker = LoomTypesetter.Breaker(text), letters = LetterLineBreaks(text), typesetter = CTTypesetterCreateWithAttributedString(text)
+            let text = text(&random), length = text.length, breaker = LoomTypesetter.Breaker(text), typesetter = CTTypesetterCreateWithAttributedString(text)
             let starts = (1 ..< length).filter { text.mutableString.character(at: $0 - 1) == 0x20 }
             for _ in 0 ..< 150 {
                 let start = random.below(4) == 0 ? random.below(length) : random.pick(starts)
@@ -86,15 +90,12 @@ final class LetterLineBreaksTests: XCTestCase {
                     let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: 1 + random.below(min(60, length - start))))
                     width = CTLineGetTypographicBounds(line, nil, nil, nil) + random.pick([0, -0.0001, 0.0001, -0.0003, 0.0003])
                 }
-                let count = CTTypesetterSuggestLineBreak(typesetter, start, width)
-                places += 1
-                if letters?.count(at: start, width: width, in: typesetter) != nil { decided += 1 }
-                guard breaker.suggestedCount(at: start, width: width) == count else {
-                    return XCTFail("\(text.string.debugDescription) from \(start) at \(width): \(breaker.suggestedCount(at: start, width: width)), Core Text \(count)")
+                let count = coreTextCount(typesetter, from: start, width: width), laid = firstLine(breaker, from: start, width: width)
+                guard laid == count else {
+                    return XCTFail("\(text.string.debugDescription) from \(start) at \(width): \(String(describing: laid)), Core Text \(count)")
                 }
             }
         }
-        XCTAssertGreaterThan(decided, places / 4)
     }
 
     func testStackedRandomTextsBreakWhereCoreTextBreaksThem() {
@@ -120,20 +121,22 @@ final class LetterLineBreaksTests: XCTestCase {
         let string = String(repeating: "The quick brown fox jumps over the lazy dog, ", count: 20), from = 45 * 7
         let text = NSAttributedString(string: string, attributes: [.font: NSFont.systemFont(ofSize: 13)])
         let tail = LoomTypesetter.Breaker(tailOf: text, from: from), whole = CTTypesetterCreateWithAttributedString(text)
-        for start in from ... text.length {
-            XCTAssertEqual(tail.suggestedCount(at: start, width: 200), CTTypesetterSuggestLineBreak(whole, start, 200))
+        for start in from ..< text.length {
+            XCTAssertEqual(firstLine(tail, from: start, width: 200), coreTextCount(whole, from: start, width: 200))
         }
+        XCTAssertEqual(tail.lay(.wrapped(from: text.length, width: 200))?.lines.count, 0)
     }
 
     func testUnusualPlacesAndWidthsStayWithCoreText() {
         let text = NSAttributedString(string: String(repeating: "one two three ", count: 12), attributes: [.font: NSFont.systemFont(ofSize: 13)])
         let breaker = LoomTypesetter.Breaker(text), typesetter = CTTypesetterCreateWithAttributedString(text)
-        for start in [0, 1, 3, 4, 100, text.length - 1, text.length] {
-            for width in [-1, 0, 0.5, 1, 1.5, 7, 100, 1e6, .greatestFiniteMagnitude, .infinity, .nan] as [CGFloat] {
-                XCTAssertEqual(breaker.suggestedCount(at: start, width: width), CTTypesetterSuggestLineBreak(typesetter, start, Double(width)), "\(start) \(width)")
+        for start in [0, 1, 3, 4, 100, text.length - 1] {
+            for width in [-1, 0, 0.5, 1, 1.5, 7, 100, 1e6, .greatestFiniteMagnitude, .infinity] as [CGFloat] {
+                XCTAssertEqual(firstLine(breaker, from: start, width: width), coreTextCount(typesetter, from: start, width: width), "\(start) \(width)")
             }
         }
-        XCTAssertEqual(breaker.suggestedCount(at: text.length, width: 100), 0)
+        XCTAssertNil(breaker.lay(.wrapped(width: .nan)))
+        XCTAssertEqual(breaker.lay(.wrapped(from: text.length, width: 100))?.lines.count, 0)
     }
 
     func testParagraphStylesKeepTheLinesOfCoreText() {
@@ -144,20 +147,11 @@ final class LetterLineBreaksTests: XCTestCase {
             style.alignment = .right
             let text = NSMutableAttributedString(string: string, attributes: [.font: NSFont.systemFont(ofSize: 13)])
             text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 40, length: 100))
-            XCTAssertEqual(LetterLineBreaks(text) != nil, mode == .byWordWrapping)
             let breaker = LoomTypesetter.Breaker(text), typesetter = CTTypesetterCreateWithAttributedString(text)
             for start in 0 ..< text.length {
-                XCTAssertEqual(breaker.suggestedCount(at: start, width: 90), CTTypesetterSuggestLineBreak(typesetter, start, 90), "\(start) \(mode.rawValue)")
+                XCTAssertEqual(firstLine(breaker, from: start, width: 90), coreTextCount(typesetter, from: start, width: 90), "\(start) \(mode.rawValue)")
             }
         }
-    }
-
-    func testShortTextsAndOtherScriptsStayWithCoreText() {
-        func isRead(_ string: String) -> Bool { LetterLineBreaks(NSAttributedString(string: string)) != nil }
-        XCTAssertTrue(isRead(String(repeating: "one two three ", count: 12)))
-        XCTAssertFalse(isRead("one two three"))
-        XCTAssertFalse(isRead(String(repeating: "这是一条很长的消息，", count: 20)))
-        XCTAssertFalse(isRead(String(repeating: "นี่คือข้อความ", count: 20)))
     }
 }
 #endif

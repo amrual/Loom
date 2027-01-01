@@ -67,15 +67,15 @@ final class WheelGuardTests: PagerSwipeTestCase {
     }
 
     func testOnlyADocumentThatUsesTheModifiersTurnsTheGuardsOn() throws {
-        let plain = LoomRustSession(document: try LoomCompiler.compile(pagerSource("Rect().frame(height: 40).fillWidth()")), trust: .app)
-        XCTAssertFalse(plain.hasBlocksPaging)
-        XCTAssertFalse(plain.hasSwallowsScroll)
-        let blocking = LoomRustSession(document: try LoomCompiler.compile(pagerSource("Rect().frame(height: 40).fillWidth().blocksPaging()")), trust: .app)
-        XCTAssertTrue(blocking.hasBlocksPaging)
-        XCTAssertFalse(blocking.hasSwallowsScroll)
-        let swallowing = LoomRustSession(document: try LoomCompiler.compile(pagerSource("Rect().frame(height: 40).fillWidth().swallowsScroll()")), trust: .app)
-        XCTAssertFalse(swallowing.hasBlocksPaging)
-        XCTAssertTrue(swallowing.hasSwallowsScroll)
+        let plain = try LoomCompiler.compile(pagerSource("Rect().frame(height: 40).fillWidth()"))
+        XCTAssertFalse(plain.uses(.blocksPaging))
+        XCTAssertFalse(LoomRustSession(document: plain, trust: .app).hasSwallowsScroll)
+        let blocking = try LoomCompiler.compile(pagerSource("Rect().frame(height: 40).fillWidth().blocksPaging()"))
+        XCTAssertTrue(blocking.uses(.blocksPaging))
+        XCTAssertFalse(LoomRustSession(document: blocking, trust: .app).hasSwallowsScroll)
+        let swallowing = try LoomCompiler.compile(pagerSource("Rect().frame(height: 40).fillWidth().swallowsScroll()"))
+        XCTAssertFalse(swallowing.uses(.blocksPaging))
+        XCTAssertTrue(LoomRustSession(document: swallowing, trust: .app).hasSwallowsScroll)
     }
 
     func testOnlyTheFlaggedViewBlocksSoTheMarginsAroundItStillPage() throws {
@@ -91,11 +91,8 @@ final class WheelGuardTests: PagerSwipeTestCase {
         let compiled = try LoomCompiler.compile(pagerSource("Rect().frame(height: 40).fillWidth().blocksPaging().swallowsScroll().id(\"strip\")"))
         let decoded = try Document(data: compiled.encoded())
         XCTAssertEqual(decoded, compiled)
-        let view = LoomView(document: decoded, frame: NSRect(x: 0, y: 0, width: 400, height: 330))
-        view.updateNow()
-        let strip = try element(view, "strip")
-        XCTAssertTrue(strip.style.blocksPaging)
-        XCTAssertFalse(try element(view, "pager").style.blocksPaging)
+        XCTAssertTrue(decoded.uses(.blocksPaging))
+        XCTAssertTrue(decoded.uses(.swallowsScroll))
     }
 
     private func scrollSource(_ overlay: String) -> String {

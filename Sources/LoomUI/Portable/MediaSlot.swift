@@ -134,8 +134,6 @@ public extension LoomMountedControl {
 }
 
 public protocol LoomInputAttributes {
-    var minValue: Double { get }
-    var maxValue: Double { get }
     var value: Double { get }
     var tint: ColorRef? { get }
     var accessibilityLabel: String { get }

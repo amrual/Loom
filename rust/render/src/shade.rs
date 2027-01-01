@@ -1642,6 +1642,23 @@ mod tests {
     }
 
     #[test]
+    fn a_mosaic_keeps_the_shape_of_rectangular_cells_as_it_sharpens() {
+        let pixels: Vec<_> = (0..16).flat_map(|y| (0..48).map(move |x| [4 * x + 2, 8 * y + 4, 0, 255])).collect();
+        let content = Content { pixels: &pixels, columns: 48, rows: 16, origin: [0., 0.], density: [1., 1.] };
+        let args = arguments(&[[4., 2., 0., 0.], [0.1, 0., 0., 0.]]);
+        for (time, width, height) in [(0.05, 6, 4), (0.15, 3, 2), (0.25, 1, 1)] {
+            let shade = BuiltinShade { kind: Builtin::Mosaic, time, size: [48., 16.], arguments: args, starts: &[], columns: 0, passes: &[] };
+            let shown = shade.draw(&content).unwrap();
+            assert_eq!(shown.len(), 48 * 16 * 4);
+            for (i, pixel) in shown.chunks_exact(4).enumerate() {
+                let x = (i % 48) as u8 / width * width;
+                let y = (i / 48) as u8 / height * height;
+                assert_eq!(pixel, [4 * x + 2 * width, 8 * y + 4 * height, 0, 255], "stage {time}, pixel {i}");
+            }
+        }
+    }
+
+    #[test]
     fn a_mosaic_reveals_each_cell_from_its_own_start() {
         let given = [[2., 1., 0., 0.], [1., 0., 0., 0.]];
         let stripes = |x, _| if x % 4 < 2 { RED } else { BLUE };

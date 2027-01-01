@@ -448,13 +448,13 @@ public final class LoomContextInk {
             if let data = r["path"]?.asString {
                 guard let source = LoomPathData.path(data) else { return content }
                 var transform = CGAffineTransform(translationX: bounds.minX, y: bounds.minY)
-                let outline = LoomEffects.outline(r)
+                let outline = LoomPathOutlineSpec(r)
                 guard let path = (outline?.path(around: source) ?? source).copy(using: &transform) else { return nil }
                 let width = outline == nil ? max(0, r["stroke"]?.asCoordinate ?? 0) : 0
-                let cap = LoomSurfaceValues.lineCap(r["cap"]?.asString ?? "")
-                let join = LoomSurfaceValues.lineJoin(r["join"]?.asString ?? "")
-                let lineCap: CGLineCap = cap == .round ? .round : cap == .square ? .square : .butt
-                let lineJoin: CGLineJoin = join == .round ? .round : join == .bevel ? .bevel : .miter
+                let cap = r["cap"]?.asString
+                let join = r["join"]?.asString
+                let lineCap: CGLineCap = cap == "round" ? .round : cap == "square" ? .square : .butt
+                let lineJoin: CGLineJoin = join == "round" ? .round : join == "bevel" ? .bevel : .miter
                 return apply([.item(.vector(Vector(path: path, fill: width > 0 ? nil : black, stroke: width > 0 ? black : nil,
                                        width: width, lineCap: lineCap, lineJoin: lineJoin,
                                        fillRule: r["fillRule"]?.asString == "evenOdd" ? .evenOdd : .winding)), bounds)])
@@ -533,7 +533,7 @@ public final class LoomContextInk {
             }
         }
         if style.borderWidth > 0 {
-            guard element.kind == .rect, style.borderSides == .null, style.dash == .null,
+            guard element.kind == .rect, !style.hasBorderSides, !style.hasDash,
                   let stroke = border(frame, style: style, theme: theme) else { return nil }
             operations.append(stroke)
         }
@@ -588,7 +588,7 @@ public final class LoomContextInk {
     }
 
     private static func vector(_ frame: CGRect, style: ElementStyle, theme: LoomTheme) -> [Paint]? {
-        guard style.stroke == .null, style.dash == .null,
+        guard !style.hasStroke, !style.hasDash,
               let source = LoomPathData.path(style.pathData) else { return nil }
         var transform = LoomEffects.pathTransform(source, in: CGRect(origin: .zero, size: frame.size), style: style)
         transform.tx += frame.minX

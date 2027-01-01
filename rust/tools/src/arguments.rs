@@ -288,7 +288,7 @@ impl<'a> Arguments<'a> {
         &self,
         observe: impl FnMut(&loom_compiler::libraries::Library, &crate::Value),
     ) -> Result<Configured, String> {
-        let mut configured = self.environment_from(Environment::default(), observe)?;
+        let mut configured = self.environment_from(observe)?;
         if let Some((_, source)) = &configured.prelude {
             configured.env.prelude = Some(Prelude::parse(source).map_err(|e| e.to_string())?)
         }
@@ -296,11 +296,10 @@ impl<'a> Arguments<'a> {
     }
     pub(crate) fn environment_from(
         &self,
-        base: Environment,
         mut observe: impl FnMut(&loom_compiler::libraries::Library, &crate::Value),
     ) -> Result<Configured, String> {
         let trust = self.trust()?;
-        let mut env = Environment { trust, ..base };
+        let mut env = Environment { trust, ..Default::default() };
         let mut profile = None;
         let mut profile_inputs = Vec::new();
         let mut prelude = None;

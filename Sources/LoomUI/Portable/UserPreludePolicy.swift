@@ -71,11 +71,30 @@ extension LoomUserPrelude {
         let servedKey: String
         let key: String
         let compiled: Compiled
-    }
 
-    struct StoredCopy: Decodable {
-        let entry: [String]
-        let modules: [String: String]
+        var fields: [String] {
+            switch compiled {
+            case .memory: return ["memory", servedKey, key]
+            case .file: return ["file", servedKey, key]
+            case .served: return ["served", servedKey, key]
+            case let .failure(reason): return ["failure", servedKey, key, reason]
+            }
+        }
+
+        init(servedKey: String, key: String, compiled: Compiled) {
+            (self.servedKey, self.key, self.compiled) = (servedKey, key, compiled)
+        }
+
+        init?(fields: [String]) {
+            guard fields.count >= 3 else { return nil }
+            switch fields[0] {
+            case "file": compiled = .file
+            case "served": compiled = .served
+            case "failure" where fields.count == 4: compiled = .failure(fields[3])
+            default: return nil
+            }
+            (servedKey, key) = (fields[1], fields[2])
+        }
     }
 
     struct StoredTable: Decodable {
@@ -148,23 +167,5 @@ extension LoomUserPrelude {
         guard entry.servedKey == servedKey() else { return .waiting(Self.changedReason) }
         if case let .failure(reason) = entry.compiled { return .fallback(reason) }
         return .applied
-    }
-
-    struct Analyses {
-        private var recent: [(key: String, changes: LoomPreludeChanges)] = []
-
-        func cached(_ key: String) -> LoomPreludeChanges? {
-            recent.first { $0.key == key }?.changes
-        }
-
-        mutating func record(_ changes: LoomPreludeChanges, key: String) {
-            recent.removeAll { $0.key == key }
-            recent.insert((key, changes), at: 0)
-            if recent.count > 2 { recent.removeLast() }
-        }
-    }
-
-    static func unaffected(_ source: String, changes: @autoclosure () -> LoomPreludeChanges) -> Bool {
-        !LoomCompilation.mayImportModules(source) && !changes().affects(source)
     }
 }

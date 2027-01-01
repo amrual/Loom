@@ -2,23 +2,7 @@ import Foundation
 import LoomGeometry
 
 public struct Area: Equatable {
-    static let everywhere = Area(left: -.infinity, top: -.infinity, right: .infinity, bottom: .infinity)
-
-    var left: Double, top: Double, right: Double, bottom: Double
-
-    public init(left: Double, top: Double, right: Double, bottom: Double) {
-        (self.left, self.top, self.right, self.bottom) = (left, top, right, bottom)
-    }
-
-    public init(_ r: CGRect) {
-        let x = r.origin.x.native, y = r.origin.y.native, w = r.size.width.native, h = r.size.height.native
-        (left, right) = w < 0 ? (x + w, x) : (x, x + w)
-        (top, bottom) = h < 0 ? (y + h, y) : (y, y + h)
-    }
-
-    var width: Double { right - left }
-    var height: Double { bottom - top }
-    var rect: CGRect { CGRect(x: left, y: top, width: width, height: height) }
+    static let everywhere = Area()
 }
 
 public struct Affine: Equatable {
@@ -55,14 +39,18 @@ public struct Affine: Equatable {
         return Affine(a: d / k, b: -b / k, c: -c / k, d: a / k, tx: (c * ty - d * tx) / k, ty: (b * tx - a * ty) / k)
     }
 
-    func area(_ r: CGRect) -> Area {
-        let r = Area(r)
-        if b == 0, c == 0, a >= 0, d >= 0 { return Area(left: a * r.left + tx, top: d * r.top + ty, right: a * r.right + tx, bottom: d * r.bottom + ty) }
-        let p = apply(r.left, r.top), q = apply(r.right, r.top), u = apply(r.left, r.bottom), v = apply(r.right, r.bottom)
-        return Area(left: min(p.x, q.x, u.x, v.x), top: min(p.y, q.y, u.y, v.y), right: max(p.x, q.x, u.x, v.x), bottom: max(p.y, q.y, u.y, v.y))
+    public func bounds(_ r: CGRect) -> CGRect {
+        let x = r.origin.x.native, y = r.origin.y.native, w = r.size.width.native, h = r.size.height.native
+        let (left, right) = w < 0 ? (x + w, x) : (x, x + w)
+        let (top, bottom) = h < 0 ? (y + h, y) : (y, y + h)
+        if b == 0, c == 0, a >= 0, d >= 0 {
+            let l = a * left + tx, t = d * top + ty
+            return CGRect(x: l, y: t, width: a * right + tx - l, height: d * bottom + ty - t)
+        }
+        let p = apply(left, top), q = apply(right, top), u = apply(left, bottom), v = apply(right, bottom)
+        let l = min(p.x, q.x, u.x, v.x), t = min(p.y, q.y, u.y, v.y)
+        return CGRect(x: l, y: t, width: max(p.x, q.x, u.x, v.x) - l, height: max(p.y, q.y, u.y, v.y) - t)
     }
-
-    public func bounds(_ r: CGRect) -> CGRect { area(r).rect }
 }
 
 extension Affine {

@@ -46,15 +46,15 @@ final class RippleTests: LoomUITestCase {
         let view = try pressableRow(".accessibility(\"Row\", role: \"button\")", window: window)
         let row = try XCTUnwrap(view.element(id: "row"))
         LoomView.buttonPointer = true
-        XCTAssertEqual(view.elementCursor(at: p), .pointingHand)
+        XCTAssertEqual(view.resolvedCursor(at: p), .pointingHand)
         XCTAssertFalse(row.defaultFeedback)
         LoomView.buttonPointer = false
         LoomView.buttonFeedback = true
-        XCTAssertNil(view.elementCursor(at: p))
+        XCTAssertNil(view.resolvedCursor(at: p))
         XCTAssertTrue(row.defaultFeedback)
         let disabled = try pressableRow(".disabled(true)", window: window)
         LoomView.buttonPointer = true
-        XCTAssertNil(disabled.elementCursor(at: p))
+        XCTAssertNil(disabled.resolvedCursor(at: p))
         XCTAssertFalse(try XCTUnwrap(disabled.element(id: "row")).defaultFeedback)
     }
 

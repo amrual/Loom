@@ -502,7 +502,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var aboveNativesInScrolls = false { didSet { if aboveNativesInScrolls != oldValue { raisesAgain() } } }
     public var mediaFollowsScroll = false { didSet { if mediaFollowsScroll != oldValue { raisesAgain() } } }
     public var liftsContentOverMedia = false { didSet { if liftsContentOverMedia != oldValue { raisesAgain() } } }
-    var asksRaised = false, unraised: Set<ObjectIdentifier> = []
+    var asksRaised = false
     @_spi(LoomDesktop) public internal(set) var scrollRaises: [LoomScrollRaise] = []
     @_spi(LoomDesktop) public internal(set) var viewsInRaisedParts: [(part: Int, view: LoomHostView)] = []
     public var copyText: LoomTextCopier? { didSet { surface.textRules.copies = copyText } }
@@ -1577,14 +1577,18 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     @_spi(LoomDesktop) public func isReached(at local: CGPoint) -> Bool {
         guard !opensOutsideThePointer, let hit = reachedHit(at: convert(local, to: nil)) else { return false }
-        let hosts = { [self] (e: Element) in nativeView(for: e).map(hit.isDescendant) == true }
-        return contentLayer.zPosition <= 0 || sequence(first: hit, next: \.superview).first { $0 is LoomView } === self
-            || deepestElement(at: local) { hosts($0) || $0.stopsClick(interactive: isInteractive) }.map(hosts) == false
+        if contentLayer.zPosition <= 0 || sequence(first: hit, next: \.superview).first(where: { $0 is LoomView }) === self { return true }
+        let hosts = sequence(first: hit, next: \.superview).compactMap { view -> Value? in
+            guard let e = element(mounting: view),
+                  let id = runtime.projectedInstance(of: e) ?? pageSlots.mounts.first(where: { $0.value.element === e })?.key else { return nil }
+            return .int(Int(truncatingIfNeeded: id))
+        }
+        return runtime.request([.string("stopsBefore"), .double(local.x), .double(local.y), .list(hosts)], observing: true)?.firstFlag == true
     }
 
     private var opensOutsideThePointer: Bool {
         guard let pointer = window?.mouseLocationOutsideOfEventStream else { return false }
-        return sequence(first: self as LoomHostView, next: \.superview).contains { $0.layer?.animationKeys()?.contains("popoverScale") == true && !$0.bounds.contains($0.convert(pointer, from: nil)) }
+        return sequence(first: self as LoomHostView, next: \.superview).contains { $0.madeLayer?.runs?.id(for: "popoverScale") != nil && !$0.bounds.contains($0.convert(pointer, from: nil)) }
     }
 
     func acceptsNativeHit(_ child: LoomHostView, _ hit: LoomHostView, in root: LoomHostView) -> Bool {

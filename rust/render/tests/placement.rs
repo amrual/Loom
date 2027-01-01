@@ -466,3 +466,82 @@ VStack {
     assert_eq!(resources.hosted_sampling(modes[1].0), Sampling::Trilinear);
     assert_eq!(resources.hosted_sampling(modes[2].0), Sampling::Linear);
 }
+
+#[test]
+fn a_wide_photo_changes_placement_on_the_same_page_and_returns_to_fit() {
+    use loom_render::{
+        TableRange,
+        bindings::{PageScene, Prepared},
+        list::{Command, DisplayList, Revision, Surface},
+        page_images::{ImageAsset, PageImages},
+        software::{Bitmap, PaintError, PictureSource, paint_with_pictures},
+    };
+    use loom_runtime::{
+        access::AccessHost,
+        layout::{engine::TextAnswer, page::{TextHost, TextItem}},
+        model::{SlotId, Trust},
+        page::{Page, Surface as PageSurface},
+        session::{Event, Input},
+    };
+
+    struct Photo;
+    impl AccessHost for Photo {}
+    impl TextHost for Photo {
+        fn image(&mut self, _: &str) -> Size { Size { width: 40., height: 20. } }
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer { panic!("no text in the page") }
+    }
+    impl PictureSource for Photo {
+        fn pixels(&self, handle: u32, draw: &mut dyn FnMut(Bitmap<'_>) -> Result<(), PaintError>) -> Result<(), PaintError> {
+            assert_eq!(handle, 19);
+            draw(Bitmap::new(&[0, 0, 255, 255].repeat(40 * 20), 40, 20, 160).unwrap())
+        }
+    }
+
+    let source = r##"state photo = ""
+state mode = "fit"
+ZStack {
+    Rect().fill("#0000FF").frame(width: 80, height: 80)
+    Image(photo).contentMode(mode).frame(width: 80, height: 80).id("image")
+}.frame(width: 80, height: 80)"##;
+    let options = loom_compiler::Options {
+        trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+        resolver: None, source_id: None, lints: false, pixels: false,
+    };
+    let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+    let screen = PageSurface { viewport: Size { width: 80., height: 80. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[(SlotId(0), Input::Text("picked:wide"))], &[], screen, &mut Photo).unwrap();
+    let mut images = PageImages::default();
+    let red = [0, 0, 255, 255];
+    let blue = [255, 0, 0, 255];
+    let fit = [0., 20., 80., 40.];
+    for (mode, top, rect) in [
+        (None, blue, fit), (Some("fill"), red, [-40., 0., 160., 80.]),
+        (Some("center"), blue, [20., 30., 40., 20.]), (Some("stretch"), red, [0., 0., 80., 80.]), (Some("fit"), blue, fit),
+    ] {
+        let snapshot = match mode {
+            None => page.snapshot().unwrap(),
+            Some(mode) => page.step(&[Event::Set(SlotId(1), Input::Text(mode))], &[], screen, &mut Photo).unwrap(),
+        };
+        images.prepare(&snapshot, Affine::IDENTITY, |request| {
+            assert_eq!(request.name.as_ref(), "picked:wide");
+            Ok(Some(ImageAsset { handle: 19, size: Photo.image("picked:wide"), tint: None, time: 0., grows: 1., viewport: None }))
+        }).unwrap();
+        let mut placed = images.placed_pictures().flatten();
+        let image = placed.next().unwrap();
+        assert_eq!([image.image.x, image.image.y, image.image.width, image.image.height], rect, "{mode:?}");
+        assert!(placed.next().is_none());
+        let scene = PageScene::new(&snapshot, Prepared {
+            image_rows: Some((&images, Revision::from(&snapshot))), ..Prepared::default()
+        });
+        let frame = scene.frame();
+        let list = DisplayList { commands: &[Command::Layers(TableRange {
+            start: 0, count: frame.display.layers.len() as u32,
+        })], ..DisplayList::default() };
+        let surface = Surface { width: 80., height: 80., scale: 1., effects: true };
+        let painted = paint_with_pictures(surface, list, frame, None, &Photo).unwrap();
+        for (x, y, expected) in [(40, 8, top), (40, 40, red)] {
+            let at = (y * 80 + x) * 4;
+            assert_eq!(&painted.bgra()[at..at + 4], expected, "{mode:?} at {x},{y}");
+        }
+    }
+}

@@ -506,6 +506,222 @@ fn animated_layout_only_check_reports_it() {
     );
 }
 
+fn hidden_buttons(declarations: &str, element: &str, inside: &str) -> Vec<String> {
+    let parsed = check_json(&format!("{declarations}VStack {{\n{inside}\n}}{element}\n"));
+    parsed
+        .get_field("issues")
+        .unwrap()
+        .iter()
+        .map(|issue| {
+            assert_eq!(issue.string("check"), Some("hidden-button"), "{}", issue.string("message").unwrap());
+            assert_eq!(issue.string("severity"), Some("warning"));
+            let message = issue.string("message").unwrap().strip_prefix("Screen readers can't reach ").unwrap();
+            message.split_once(" here: ").unwrap().0.to_owned()
+        })
+        .collect()
+}
+
+const SAVE: &str = r#"Button("Save") { emit("save") }"#;
+
+#[test]
+fn hidden_button_names_what_is_lost_where_it_is_and_what_to_do() {
+    let parsed = check_json(
+        "state open = false\nVStack {\n    Text(\"Ana\")\n    Button(\"More\") { open = true; emit(\"more\") }\n}.accessibility(\"Ana\", role: \"button\")\n",
+    );
+    let issues = parsed.get_field("issues").unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].string("check"), Some("hidden-button"));
+    assert_eq!((issues[0].integer("line"), issues[0].integer("column")), (Some(4), Some(5)));
+    assert_eq!(
+        issues[0].string("message"),
+        Some(
+            "Screen readers can't reach more, open here: the view on line 2 is read as one element, without the views inside it. Give that view role: \"groupWithChildren\", or offer the same action on it with .accessibilityAction (loom docs accessibility)"
+        )
+    );
+}
+
+#[test]
+fn hidden_button_is_found_inside_every_role_that_is_read_as_one_element() {
+    for role in [
+        "button", "checkBox", "checkbox", "radioButton", "radio", "switch", "staticText", "staticTextValue", "text", "sensitive",
+        "link", "slider", "levelIndicator", "progressIndicator", "group", "row", "menuItem",
+    ] {
+        assert_eq!(hidden_buttons("", &format!(".accessibility(\"Ana\", role: \"{role}\")"), SAVE), ["save"], "{role}");
+    }
+}
+
+#[test]
+fn hidden_button_is_quiet_where_the_children_are_read() {
+    for role in ["groupWithChildren", "buttonWithChildren", "menu", "tabGroup"] {
+        assert!(hidden_buttons("", &format!(".accessibility(\"Ana\", role: \"{role}\")"), SAVE).is_empty(), "{role}");
+    }
+    assert!(hidden_buttons("", "", SAVE).is_empty());
+    assert!(hidden_buttons("", ".accessibility(\"Ana\")", SAVE).is_empty());
+    let nested = format!("VStack {{ {SAVE} }}.accessibility(\"Ana\", role: \"button\")");
+    assert_eq!(hidden_buttons("", ".accessibility(\"Ana\", role: \"groupWithChildren\")", &nested), ["save"]);
+}
+
+#[test]
+fn hidden_button_looks_inside_a_view_whose_tap_only_closes() {
+    for name in ["close", "cancelEdit", "hideMenu", "dismiss", "onClose", "CLOSE"] {
+        assert_eq!(hidden_buttons("", &format!(".onTap {{ emit(\"{name}\") }}"), SAVE), ["save"], "{name}");
+    }
+    assert_eq!(hidden_buttons("", ".onTap { }", SAVE), ["save"]);
+    assert_eq!(hidden_buttons("", ".onAccessibilityPress { emit(\"close\") }", SAVE), ["save"]);
+    assert!(hidden_buttons("", ".onTap { emit(\"open\") }", SAVE).is_empty());
+    assert!(hidden_buttons("", ".onTap { emit(\"close\"); emit(\"open\") }", SAVE).is_empty());
+    assert!(hidden_buttons("", ".onAccessibilityPress { emit(\"open\") }", SAVE).is_empty());
+}
+
+#[test]
+fn hidden_button_is_quiet_when_the_element_offers_the_same() {
+    let element = ".accessibility(\"Ana\", role: \"row\")";
+    for offer in [
+        ".accessibilityAction(\"Save\") { emit(\"save\") }",
+        ".accessibilityAdjustable(increment: { emit(\"save\") }, decrement: { })",
+        ".onMenu { emit(\"save\") }",
+    ] {
+        assert!(hidden_buttons("", &format!("{element}{offer}"), SAVE).is_empty(), "{offer}");
+    }
+    assert_eq!(hidden_buttons("", &format!("{element}.accessibilityAction(\"Share\") {{ emit(\"share\") }}"), SAVE), ["save"]);
+    assert_eq!(hidden_buttons("", &format!("{element}.onDrag {{ emit(\"save\") }}"), SAVE), ["save"]);
+    assert!(hidden_buttons("", ".onTap { emit(\"close\") }", "Button(\"Close\") { emit(\"close\") }").is_empty());
+    let scroll = format!("ScrollView(offset: $y) {{ VStack {{ {SAVE} }} }}{element}");
+    assert_eq!(hidden_buttons("state y = 0\n", "", &scroll), ["save"]);
+    assert!(hidden_buttons("state y = 0\n", "", &format!("{scroll}.onChange {{ emit(\"save\") }}")).is_empty());
+}
+
+#[test]
+fn hidden_button_of_a_component_is_checked_in_every_element() {
+    let declarations = "component Save() { Button(\"Save\") { emit(\"save\") } }\n";
+    let element = "VStack { Save() }.accessibility(\"Ana\", role: \"row\")";
+    let offers = format!("{element}.onMenu {{ emit(\"save\") }}");
+    assert!(hidden_buttons(declarations, "", &format!("{offers}\n{offers}")).is_empty());
+    assert_eq!(hidden_buttons(declarations, "", &format!("{offers}\n{element}")), ["save"]);
+    assert_eq!(hidden_buttons(declarations, "", &format!("{element}\n{offers}")), ["save"]);
+}
+
+#[test]
+fn hidden_button_counts_a_field_and_its_change() {
+    let field = "TextField(value: \"\", placeholder: \"Name\").onChange { emit(\"rename\") }";
+    assert_eq!(hidden_buttons("", ".accessibility(\"Ana\", role: \"group\")", field), ["rename"]);
+    let outside = format!(
+        "VStack {{ TextField(value: \"\", placeholder: \"Name\").accessibility(\"Name\", role: \"group\").onChange {{ emit(\"save\") }}; {SAVE} }}"
+    );
+    assert!(hidden_buttons("", "", &outside).is_empty());
+    assert_eq!(
+        hidden_buttons("", ".accessibility(\"Ana\", role: \"group\")", "Rect().onAccessibilityPress { emit(\"save\") }"),
+        ["save"]
+    );
+    assert!(hidden_buttons("", ".accessibility(\"Ana\", role: \"group\")", "Rect().onMenu { emit(\"save\") }").is_empty());
+}
+
+#[test]
+fn hidden_button_skips_what_nobody_sees_or_hears() {
+    let element = ".accessibility(\"Ana\", role: \"group\")";
+    for outer in ["image", "none"] {
+        assert!(hidden_buttons("", &format!(".accessibility(\"Ana\", role: \"{outer}\")"), SAVE).is_empty(), "{outer}");
+    }
+    assert!(hidden_buttons("", element, &format!("VStack {{ {SAVE} }}.accessibility(role: \"none\")")).is_empty());
+    assert!(hidden_buttons("", element, &format!("VStack {{ {SAVE} }}.hidden(true)")).is_empty());
+    assert_eq!(hidden_buttons("", element, &format!("VStack {{ {SAVE} }}.hidden(false)")), ["save"]);
+    assert_eq!(hidden_buttons("state away = true\n", element, &format!("VStack {{ {SAVE} }}.hidden(away)")), ["save"]);
+}
+
+#[test]
+fn hidden_button_reads_every_kind_of_action() {
+    let declarations = "import time\nstate on = false\nstate rows = [[\"name\": \"a\"]]\nstate names = [\"a\"]\nstate later = \"\"\nfunc step(n) { emit(\"step\", n) }\n";
+    for (action, hidden) in [
+        ("on = true", "on"),
+        ("on.toggle()", "on"),
+        ("names.append(\"b\")", "names"),
+        ("names.remove(at: 0)", "names"),
+        ("names[0] = \"c\"", "names"),
+        ("rows[0].name = \"c\"", "rows"),
+        ("withAnimation(0.2) { on = true }", "on"),
+        ("after(200) { emit(\"late\") }", "late"),
+        ("if on { emit(\"yes\") } else { emit(\"no\") }", "no, yes"),
+        ("step(3)", "step"),
+        ("time.cancelAwaits()", "time.cancelAwaits"),
+        ("later = await time.sleep(100)", "later, time.sleep"),
+        ("if on { later = await time.sleep(1) }; emit(\"after\")", "after, later, time.sleep"),
+    ] {
+        assert_eq!(
+            hidden_buttons(declarations, ".accessibility(\"Ana\", role: \"button\")", &format!("Button(\"Go\") {{ {action} }}")),
+            [hidden],
+            "{action}"
+        );
+    }
+}
+
+#[test]
+fn hidden_button_follows_the_roles_of_the_engine() {
+    for role in ["tab", "heading", "busyIndicator"] {
+        assert_eq!(hidden_buttons("", &format!(".accessibility(\"Ana\", role: \"{role}\")"), SAVE), ["save"], "{role}");
+    }
+    for offer in ["", ".onTap { emit(\"close\") }"] {
+        assert!(hidden_buttons("", &format!(".accessibility(\"Ana\", role: \"radioGroup\"){offer}"), SAVE).is_empty(), "{offer}");
+    }
+}
+
+#[test]
+fn hidden_button_reads_calls_that_wait_together() {
+    for group in ["all", "race"] {
+        let button = format!("Button(\"Go\") {{ let done = await {group}(time.sleep(1), time.sleep(2)); emit(\"done\") }}");
+        assert_eq!(hidden_buttons("import time\n", ".accessibility(\"Ana\", role: \"button\")", &button), ["done, time.sleep"], "{group}");
+    }
+}
+
+#[test]
+fn hidden_button_in_a_component_is_reported_once_and_can_be_exempted() {
+    let source = "component Save() {\n    Button(\"Save\") { emit(\"save\") }\n}\nVStack { Save(); Save() }.accessibility(\"Ana\", role: \"button\")\n";
+    assert_eq!(places(source), ["2 hidden-button"]);
+    let exempted = source.replacen(
+        "{ emit(\"save\") }",
+        "{ emit(\"save\") } // loom check: allow hidden-button: the same button is in the menu",
+        1,
+    );
+    assert_eq!(places(&exempted), Vec::<String>::new());
+}
+
+#[test]
+fn hidden_button_of_the_prelude_is_reported_where_the_page_uses_it() {
+    let folder = support::Folder::new();
+    fs::write(
+        folder.join("prelude.loom"),
+        "component Save() {\n    HStack { Button(\"Save\") { emit(\"save\") } }\n}\ncomponent Card() {\n    VStack { Save() }.accessibility(\"Ana\", role: \"button\")\n}\ncomponent Tools() {\n    HStack { Save() }\n}\n",
+    )
+    .unwrap();
+    let screen = folder.join("screen.loom");
+    fs::write(&screen, "VStack {\n    Save()\n    Card()\n    VStack {\n        Save()\n    }.accessibility(\"Ana\", role: \"button\")\n    VStack {\n        Tools()\n    }.accessibility(\"Ana\", role: \"button\")\n}\n").unwrap();
+    let report = Environment::default().check(&screen).unwrap();
+    let parsed = json::parse(&report.json()).unwrap();
+    let found: Vec<_> = parsed
+        .get_field("issues")
+        .unwrap()
+        .iter()
+        .map(|issue| {
+            let (_, around) = issue.string("message").unwrap().split_once("the view on line ").unwrap();
+            (issue.integer("line").unwrap(), around.split_once(' ').unwrap().0)
+        })
+        .collect();
+    assert_eq!(found, [(3, "3"), (5, "4"), (8, "7")]);
+}
+
+#[test]
+fn hidden_button_of_an_imported_file_points_into_that_file() {
+    let folder = support::Folder::new();
+    fs::write(folder.join("parts.loom"), "component Save() {\n    Button(\"Save\") { emit(\"save\") }\n}\n").unwrap();
+    let screen = folder.join("screen.loom");
+    fs::write(&screen, "import \"./parts.loom\"\nVStack { Save() }.accessibility(\"Ana\", role: \"button\")\n").unwrap();
+    let parsed = json::parse(&Environment::default().check(&screen).unwrap().json()).unwrap();
+    let issues = parsed.get_field("issues").unwrap();
+    assert_eq!(issues.len(), 1);
+    assert!(issues[0].string("file").unwrap().ends_with("parts.loom"));
+    assert_eq!(issues[0].integer("line"), Some(2));
+    assert!(issues[0].string("message").unwrap().contains(" here: a view around it is read as one element"));
+}
+
 const CHIP: &str = "Text(l10n(\"Badge.Count\")).frame(width: 24, height: 24)";
 
 #[test]

@@ -54,33 +54,15 @@ final class LoomTooltips {
     }
 }
 
-extension LoomTooltipRegion {
-    static func question(_ clip: CGRect) -> [Value] { [.string("tooltips"), .double(clip.minX), .double(clip.minY), .double(clip.width), .double(clip.height)] }
-
-    static func read(_ answer: LoomRustReader) -> [LoomTooltipRegion]? {
-        var reader = answer
-        guard let count = reader.count() else { return nil }
-        var regions: [LoomTooltipRegion] = []
-        for _ in 0..<count {
-            guard let rect = reader.rect(), let text = reader.text() else { return nil }
-            regions.append(LoomTooltipRegion(rect: rect, text: text))
-        }
-        return regions
-    }
-}
-
 extension LoomView {
     public var tooltipRegions: [(rect: CGRect, text: String)] { tooltips.regions.map { ($0.rect, $0.text) } }
-
-    func refreshTooltipDocument() {
-        tooltipNodes = runtime.document.tooltipNodes
-        tooltips.show([])
-    }
 
     func syncTooltips(includingProjection: Bool = false) {
         guard includingProjection || renderLayerHost == nil && !tooltips.isWaiting else { return }
         let clip = projectedRect(fromView: bounds)
-        var found = rustPage?.tooltipRegions(in: clip) ?? (runtime.realizedTooltipCount > 0 ? Self.tooltipRegions(under: runtime.root, clip: clip, nodes: tooltipNodes ?? []) : [])
+        var found = rustPage?.tooltipRegions(in: clip)
+            ?? (hasTooltips ? runtime.request(LoomTooltipRegion.question(clip) + [.null, .double(0)], observing: true).flatMap(LoomTooltipRegion.read) : nil)
+            ?? []
         if renderLayerHost != nil {
             for i in found.indices { found[i].rect = viewRect(fromProjection: found[i].rect) }
         }

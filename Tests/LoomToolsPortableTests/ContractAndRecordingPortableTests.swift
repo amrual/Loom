@@ -23,7 +23,8 @@ final class ContractAndRecordingPortableTests: XCTestCase {
 
         var now = 0.0
         let trace = try LoomRecordingTrace<Int>(document: document, seconds: 1, live: false, clock: { now })
-        let session = try StubTestScreen(document, scenario: LoomScenario(), size: CGSize(width: 320, height: 240))
+        let session = try LoomDeveloperSession(document, context: LoomDeveloperTools().context(for: LoomScenario()), registry: .standard, scenario: LoomScenario(),
+                                              diagnostics: nil, recordCalls: false, frame: CGRect(x: 0, y: 0, width: 320, height: 240))
         let runtime = session.runtime
         try trace.attach(to: runtime)
         XCTAssertTrue(trace.isAttached(to: runtime))
@@ -101,7 +102,8 @@ final class ContractAndRecordingPortableTests: XCTestCase {
         XCTAssertFalse(fired)
 
         let trace = try LoomRecordingTrace<Int>(document: doc, seconds: 30, live: false)
-        let recSession = try StubTestScreen(doc, scenario: LoomScenario())
+        let recSession = try LoomDeveloperSession(doc, context: LoomDeveloperTools().context(for: LoomScenario()), registry: .standard, scenario: LoomScenario(),
+                                                 diagnostics: nil, recordCalls: false, frame: CGRect(x: 0, y: 0, width: 240, height: 120))
         try trace.attach(to: recSession.runtime)
         trace.capture(size: CGSize(width: 200, height: 100), slots: recSession.runtime.slots, scroll: nil, scrollKey: nil, rows: [["kind": "text", "id": "count", "text": "0", "depth": 0, "frame": [0, 0, 40, 20]]])
         trace.detach()
@@ -109,17 +111,5 @@ final class ContractAndRecordingPortableTests: XCTestCase {
             ([["kind": "text", "id": "count", "text": "0", "depth": 0, "frame": [0, 0, 40, 20]]], [["kind": "text", "id": "count", "frame": [0, 0, 40, 20], "depth": 0]])
         }
         XCTAssertEqual(replayed["matched"] as? Bool, true)
-
-        XCTAssertThrowsError(try LoomPreviewSheet.assemble([LoomPreviewSheet.Candidate](), capture: { _, _, _ in
-            LoomPreviewSheet.CapturedTile(image: 0, pixels: .init(width: 10, height: 10), label: "a", rows: [])
-        }, compose: { _, _ in Data([1]) }))
-        let candidate = LoomPreviewSheet.Candidate(source: "", skin: "builtin", scenario: LoomScenario(), label: "a", scale: 1)
-        XCTAssertThrowsError(try LoomPreviewSheet.assemble([candidate], capture: { _, c, _ in
-            LoomPreviewSheet.CapturedTile(image: 0, pixels: .init(width: 10, height: 10), label: c.label, rows: [])
-        }, compose: { _, _ in nil }))
-        let assembled = try LoomPreviewSheet.assemble([candidate], capture: { _, c, _ in
-            LoomPreviewSheet.CapturedTile(image: 0, pixels: .init(width: 10, height: 10), label: c.label, rows: [])
-        }, compose: { _, _ in Data([1, 2, 3]) })
-        XCTAssertEqual((assembled["variants"] as? [[String: Any]])?.count, 1)
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import LoomCompiler
 import LoomCore
 import LoomUI
 import XCTest
@@ -80,6 +81,20 @@ final class HostedAccessibilityChildrenTests: XCTestCase {
         XCTAssertNotNil(released)
         view.companions = [:]
         XCTAssertNil(released)
+        var emitted: [String] = []
+        let doc = try? LoomCompiler.compile(#"Text("x").onLink { target in emit("opened", [target]) }.id("shell")"#)
+        if let doc {
+            let direct = LoomView.openPage(id: "direct.test", document: doc, frame: CGRect(x: 0, y: 0, width: 120, height: 40), trust: .app)
+            XCTAssertFalse(direct is LoomView)
+            direct.onEmit = { name, args in if name == "opened", let s = args.first?.asString { emitted.append(s) } }
+            XCTAssertTrue(direct.dispatchLink("https://t.me", id: "shell", directInput: true))
+            XCTAssertEqual(emitted, ["https://t.me"])
+            let child = NSButton(frame: CGRect(x: 0, y: 0, width: 60, height: 24)); child.title = "Native"; direct.addSubview(child)
+            direct.usesAppKitAccessibility = true
+            XCTAssertEqual(labels(direct.accessibilityChildren()), ["Native"])
+            direct.hostAccessibilityChildren = { _ in nil }; XCTAssertNil(direct.accessibilityChildren())
+            direct.hostAccessibilityChildren = { $0() }; XCTAssertEqual(labels(direct.accessibilityChildren()), ["Native"])
+        }
     }
 
     func testDirectHostCanExposeItsRowAndGiveNativeChildrenAccessibilityHitPriority() throws {

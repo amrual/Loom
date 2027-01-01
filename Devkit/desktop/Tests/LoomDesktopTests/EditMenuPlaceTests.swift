@@ -348,7 +348,7 @@ final class EditMenuPlaceTests: ScreenTestCase {
         }
         let window = try window("VStack { Media(\"field\").frame(width: 100, height: 18) }", around: text)
         XCTAssertEqual(text.viewport, CGSize(width: 100, height: 18))
-        let area = try XCTUnwrap(text.elementFrame("text")), p = text.placement.apply(CGPoint(x: area.midX, y: area.midY))
+        let area = try XCTUnwrap(text.element(withId: "text")).frame, p = text.placement.apply(CGPoint(x: area.midX, y: area.midY))
         click(window, p, button: 1)
         let all = try middle(.copy, of: text)
         XCTAssertTrue(CGRect(origin: .zero, size: size).contains(try XCTUnwrap(text.openMenu).frame))

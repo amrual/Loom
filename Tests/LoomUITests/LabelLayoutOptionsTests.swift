@@ -38,8 +38,8 @@ final class LabelLayoutOptionsTests: XCTestCase {
 
     func testParagraphTruncationReserveLeavesRoomOnLastLine() {
         let label = Label(body, font: font, color: .black)
-        let plain = label.paragraph(width: 200, lineLimit: 2)
-        let reserved = label.paragraph(width: 200, lineLimit: 2, truncationReserve: 60)
+        let plain = TextSystem.shapeAttributedParagraph(label, width: 200, lineLimit: 2)
+        let reserved = TextSystem.shapeAttributedParagraph(label, width: 200, lineLimit: 2, truncationReserve: 60)
         XCTAssertTrue(plain.truncated)
         XCTAssertTrue(reserved.truncated)
         XCTAssertEqual(reserved.lines.count, 2)
@@ -50,7 +50,7 @@ final class LabelLayoutOptionsTests: XCTestCase {
 
     func testParagraphMatchesAttributedParagraphShape() {
         let label = Label(body, font: font, color: .black)
-        let ours = label.paragraph(width: 240, lineLimit: 3, truncationReserve: 40, topLeadingCutout: CGSize(width: 50, height: 20))
+        let ours = TextSystem.shapeAttributedParagraph(label, width: 240, lineLimit: 3, truncationReserve: 40, topLeadingCutout: CGSize(width: 50, height: 20))
         let reference = TextSystem.shapeAttributedParagraph(label.bridged, width: 240, lineLimit: 3, truncationReserve: 40, topLeadingCutout: CGSize(width: 50, height: 20))
         XCTAssertEqual(ours.size, reference.size)
         XCTAssertEqual(ours.lines.map(\.frame), reference.lines.map(\.frame))
@@ -59,8 +59,8 @@ final class LabelLayoutOptionsTests: XCTestCase {
 
     func testParagraphTopLeadingCutoutNarrowsFirstLineOnly() {
         let label = Label(body, font: font, color: .black)
-        let plain = label.paragraph(width: 240)
-        let cut = label.paragraph(width: 240, topLeadingCutout: CGSize(width: 80, height: 20))
+        let plain = TextSystem.shapeAttributedParagraph(label, width: 240)
+        let cut = TextSystem.shapeAttributedParagraph(label, width: 240, topLeadingCutout: CGSize(width: 80, height: 20))
         XCTAssertLessThan(CTLineGetStringRange(cut.lines[0].line).length, CTLineGetStringRange(plain.lines[0].line).length)
         XCTAssertGreaterThanOrEqual(cut.lines[0].frame.minX, 80)
         XCTAssertEqual(cut.lines[cut.lines.count - 1].frame.minX, 0)

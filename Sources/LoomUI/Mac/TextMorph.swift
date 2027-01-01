@@ -174,7 +174,7 @@ final class TextMorph {
             case let .spring(mass, stiffness, damping, settle):
                 (settings.kind, settings.mass, settings.stiffness, settings.damping, settings.settle) = (2, Double(mass), Double(stiffness), Double(damping), Double(settle))
                 return settings
-            case let .timing(name): timing = curve.timingFunction(name)
+            case let .timing(name): timing = LoomTiming.named(name).function
             case let .bezier(x1, y1, x2, y2): timing = LoomTiming.bezier(x1, y1, x2, y2).function
             }
             var first: [Float] = [0, 0], second: [Float] = [0, 0]

@@ -184,12 +184,12 @@ final class MenuRecordingTests: DocumentsCase {
         if let note = page?.runtime.value(of: "note")?.asString, !note.isEmpty { values.append(("note", EventRecording.quoted(note))) }
         if let offset = element("list")?.scrollOffset.y, offset != 0 { values.append(("list", EventRecording.number(Double(offset)))) }
         for (index, level) in (menu?.levels ?? []).enumerated() {
-            let view = level.content, panel = level.surface.panel, box = panel.convert(panel.bounds, to: nil), count = level.entries.count
+            let view = level.content as? LoomView, panel = level.surface.panel, box = panel.convert(panel.bounds, to: nil), count = level.entries.count
             values.append(("menu.\(index)", written(box)))
-            let lit = (0..<count).filter { view.element(id: "lit.\($0)") != nil }
+            let lit = (0..<count).filter { view?.element(id: "lit.\($0)") != nil }
             if !lit.isEmpty { values.append(("menu.\(index).lit", lit.map(String.init).joined(separator: " "))) }
             for row in 0..<count {
-                guard let element = view.element(id: (level.entries[row].separator ? "line." : "menu.") + "\(row)") else { continue }
+                guard let view, let element = view.element(id: (level.entries[row].separator ? "line." : "menu.") + "\(row)") else { continue }
                 let shown = view.convert(view.rect(of: element), to: nil).intersection(box)
                 if !shown.isNull, shown.width > 0, shown.height > 0 { values.append(("menu.\(index).row.\(row)", written(shown))) }
             }

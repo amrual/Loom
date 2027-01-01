@@ -29,7 +29,6 @@
     "DesktopStage.swift": "shows the windows of LoomUI",
     "DragPicture.swift": "picture of a view that is dragged out",
     "ElementLayer.swift": "layers of an element",
-    "ElementPictures.swift": "BGRA conversion for stored picture pixels",
     "ElementTap.swift": "--tap and --element",
     "ElementTree.swift": "--tree",
     "Environment.swift": "strings and sizes for a document",

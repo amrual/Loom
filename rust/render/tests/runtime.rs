@@ -3652,6 +3652,80 @@ fn compiled(source: &str) -> Vec<u8> {
 }
 
 #[test]
+fn hsl_uses_the_css_hue_saturation_and_lightness_boundaries() {
+    for (h, s, l, a, expected) in [
+        (210., 60., 45., 1., 0x2e73_b8ff),
+        (0., 100., 50., 1., 0xff00_00ff),
+        (120., 100., 25., 1., 0x0080_00ff),
+        (-120., 100., 50., 0.5, 0x0000_ff80),
+        (f64::NAN, f64::INFINITY, 50., 1., 0x8080_80ff),
+    ] {
+        assert_eq!(loom_compiler::ColorRef::hsl(h, s, l, a), expected);
+        assert_eq!(loom_runtime::environment::hsl(h, s, l, a), expected);
+    }
+}
+
+#[test]
+fn colour_modifiers_fold_and_leave_state_values_dynamic() {
+    use loom_compiler::{Options, PropKey, PropValue, Value, libraries::Libraries};
+    use PropKey::{Background, BorderColor, BorderWidth, Foreground};
+    let libraries = Libraries::standard();
+    let options = Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let prop = |source, key| {
+        loom_compiler::compile(source, &options).unwrap().document.nodes.iter()
+            .find_map(|node| node.prop(key).cloned()).unwrap()
+    };
+    for (source, key, expected) in [
+        (r#"Text("a").color(.accent, opacity: 0.12)"#, Foreground, "accent@0.12"),
+        (r##"Rect().background(light: "#fff", dark: "#1c1c1e")"##, Background, "#ffffffff|#1c1c1eff"),
+        (r#"Rect().fill(color(dark: .white, light: .black, opacity: 0.5))"#, Background, "black@0.5|white@0.5"),
+        ("Rect().fill(hsl(210, 60, 45))", Background, "#2e73b8ff"),
+        ("Rect().border(.red, 2, opacity: 0.3)", BorderColor, "red@0.3"),
+    ] {
+        assert_eq!(prop(source, key), PropValue::Constant(Value::string(expected)), "{source}");
+    }
+    assert_eq!(prop("Rect().border(.red, 2, opacity: 0.3)", BorderWidth), PropValue::Constant(Value::Int(2)));
+    assert!(matches!(prop("state on = true\nText(\"a\").color(on ? .accent : .muted, opacity: 0.4)", Foreground), PropValue::Expr(_)));
+    for source in [r##"Text("a").color(.accent, light: "#fff")"##, r#"Text("a").color(color(.accent, tint: 0.3))"#] {
+        assert!(loom_compiler::compile(source, &options).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn a_conditional_foreground_keeps_its_token_and_opacity() {
+    use loom_compiler::{NodeKind, PropKey};
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let bytes = compiled("state on = true\nVStack { Text(\"a\").color(on ? .accent : .muted, opacity: 0.4) }");
+    let surface = Surface { viewport: Size { width: 200., height: 100. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let on = page.session().document().slots.iter().position(|slot| page.session().values().string(slot.name).unwrap() == "on").unwrap();
+    for (events, token) in [
+        (&[][..], "accent"),
+        (&[Event::Set(SlotId(on as u32), Input::Bool(false))][..], "muted"),
+    ] {
+        let shown = page.step(events, &[], surface, &mut Lines).unwrap();
+        let (at, text) = shown.session.instances().iter().enumerate()
+            .find(|(_, instance)| instance.kind == NodeKind::Text as u8).unwrap();
+        let prop = text.properties.slice(shown.session.properties()).unwrap().iter()
+            .find(|prop| prop.key == PropKey::Foreground as u16).unwrap();
+        assert_eq!(shown.session.values().text(prop.value).unwrap(), format!("{token}@0.4"));
+        let element = shown.layout.element(at).unwrap();
+        let ink = shown.layout.paint(element).foreground;
+        let mut expected = shown.layout.theme.token(token);
+        expected[3] *= 0.4;
+        assert_eq!(shown.layout.theme.rgba(ink), expected, "{token}");
+    }
+}
+
+#[test]
 fn a_scrolling_picture_is_requested_as_soon_as_its_edge_enters_the_clip() {
     use loom_runtime::page::{Page, Scroll, Surface};
     use loom_render::{geometry::Affine, page_images::PageImages};
@@ -7316,6 +7390,39 @@ LOOM_INSTANCE(letters) { return half4(inputs.sample0(instance.uv).a * u.args[0].
     assert_eq!([99, 20].map(&mut show), [(7, 8), (7, 8)]);
     for points in 30..60 {
         assert!(show(points).1 <= 8);
+    }
+}
+
+#[test]
+fn a_shader_mounted_later_joins_the_running_named_clock() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let source = r#"
+state second = false
+ZStack {
+    MetalView("meshGradient", "red", "green", "blue", "white", animated: true, clock: ["speed": 0.5, "name": "call"]).frame(width: 20, height: 20).id("a")
+    if second {
+        MetalView("meshGradient", "red", "green", "blue", "white", 0, [0.9, 1.1, 0.2], animated: true, clock: ["speed": 0.5, "name": "call"]).frame(width: 20, height: 20).id("b")
+    }
+}
+"#;
+    let bytes = loom_compiler::compile(source, &Options {
+        trust: loom_compiler::Trust::User, prelude: None, libraries: &Libraries::standard(),
+        resolver: None, source_id: None, lints: false, pixels: false,
+    }).unwrap().document.encoded().unwrap();
+    let surface = Surface { viewport: Size { width: 20., height: 20. }, now: 10., ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::User, &[], &[], surface, &mut Room).unwrap();
+    for frame in 1..=33 {
+        let events: &[Event<'_>] = if frame == 31 { &[Event::Set(SlotId(0), Input::Bool(true))] } else { &[] };
+        let shot = page.step(events, &[], Surface { now: 10. + f64::from(frame) / 30., ..surface }, &mut Room).unwrap();
+        let shaders = &shot.display.drawing().unwrap().shaders;
+        if frame <= 30 {
+            assert_eq!(shaders.len(), 1);
+        } else {
+            assert_eq!(shaders.len(), 2);
+            assert!(shaders[0].seconds > 0.5);
+            assert_eq!(shaders[0].seconds, shaders[1].seconds);
+        }
     }
 }
 

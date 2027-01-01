@@ -8,18 +8,17 @@ use loom_render::context::{
 use std::sync::Mutex;
 
 pub(crate) fn render(packet: &[u8]) -> LoomBridgeAnswer {
-    bytes(|| dispatch(packet))
-}
-
-fn dispatch(packet: &[u8]) -> Option<Vec<u8>> {
     let mut reader = Reader::new(packet);
-    match reader.u8()? {
-        0 => bitmap::render_packet(&mut reader),
-        1 => query_state(&mut reader),
-        2 => crate::picture_layer::context::batch(&mut reader),
-        3 => crate::picture_layer::draw_packet(&mut reader),
-        4 => crate::picture_layer::host::finish(&mut reader),
-        _ => None,
+    match reader.u8() {
+        Some(0) => bytes(|| bitmap::render_packet(&mut reader)),
+        Some(1) => bytes(|| query_state(&mut reader)),
+        Some(2) => bytes(|| crate::picture_layer::context::batch(&mut reader)),
+        Some(3) => match crate::picture_layer::draw_packet(&mut reader) {
+            Some(()) => LoomBridgeAnswer::empty(crate::DONE),
+            None => crate::REFUSED_ANSWER,
+        },
+        Some(4) => bytes(|| crate::picture_layer::host::finish(&mut reader)),
+        _ => crate::REFUSED_ANSWER,
     }
 }
 

@@ -51,9 +51,4 @@ extension Screen: LoomEffectSurface {
     package func refreshEffectFactory() {
         if OverlayEffects.uses(document) { overlayEffects.refreshFactory() }
     }
-
-    public func elementFrame(_ id: String) -> CGRect? {
-        guard let found = element(withId: id), !sequence(first: found, next: \.parent).contains(where: \.style.hidden) else { return nil }
-        return layer(found).bounds(CGRect(origin: .zero, size: found.layerFrame.size))
-    }
 }

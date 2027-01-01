@@ -39,33 +39,30 @@ public final class LoomViewLayer: SimpleLayer {
 
     private var parts: [Part] = []
 
-    private func arranged(without skipped: SimpleLayer? = nil) -> [AnyObject] {
-        let views = view.subviews, shown = Set((views as [AnyObject] + (sublayers ?? []).filter { $0 !== skipped }).map(ObjectIdentifier.init))
-        var items = parts.compactMap(\.item).filter { $0 === self || shown.contains(ObjectIdentifier($0)) }
-        if view is LoomView, !items.contains(where: { $0 === self }) { items.insert(self, at: 0) }
-        let placed = Set(items.map(ObjectIdentifier.init))
-        var kept = views.filter { placed.contains(ObjectIdentifier($0)) }.makeIterator()
-        items = items.map { $0 is LoomHostView ? kept.next() ?? $0 : $0 }
-        for (index, view) in views.enumerated().reversed() where !placed.contains(ObjectIdentifier(view)) {
-            let next = index + 1 < views.count ? items.firstIndex { $0 === views[index + 1] } : nil
-            items.insert(view, at: next ?? items.count)
+    private func arranged() -> [AnyObject] {
+        let placed = Set(parts.compactMap { ($0.item as? LoomHostView).map(ObjectIdentifier.init) })
+        var views = view.subviews[...]
+        var items: [AnyObject] = parts.isEmpty && view is LoomView ? [self] : []
+        for part in parts {
+            if let child = part.item as? LoomHostView, child.superview === view {
+                while let next = views.popFirst() {
+                    items.append(next)
+                    if placed.contains(ObjectIdentifier(next)) { break }
+                }
+            } else if let layer = part.item as? SimpleLayer, layer === self || layer.superlayer === self {
+                items.append(layer)
+            }
         }
+        for child in views { items.append(child) }
         return items
     }
 
     override func stand(_ layer: SimpleLayer, at spot: Spot) {
-        var items = arranged(without: layer)
-        func place(of sibling: SimpleLayer) -> Int? {
-            items.firstIndex { $0 === sibling || ($0 as? LoomLayerView)?.hosted === sibling || $0 !== self && ($0 as? LoomHostView)?.backing === sibling }
+        var items = arranged()
+        let index = spot.index(count: items.count) { sibling in
+            items.firstIndex { $0 === sibling || ($0 as? LoomHostView)?.madeLayer === sibling }
         }
-        let index: Int?
-        switch spot {
-        case .top: index = nil
-        case let .index(number): index = number
-        case let .above(sibling): index = place(of: sibling).map { $0 + 1 }
-        case let .below(sibling): index = place(of: sibling)
-        }
-        items.insert(layer, at: min(index ?? items.count, items.count))
+        items.insert(layer, at: index)
         parts = items.map(Part.init)
     }
 
@@ -162,15 +159,14 @@ public enum LoomPaintedPart {
 
 public extension LoomHostView {
     var layer: SimpleLayer? {
-        if let hosted = (self as? LoomLayerView)?.hosted { return hosted }
-        if let known = backing as? LoomViewLayer { return known }
+        if let known = madeLayer { return known }
         let layer = LoomViewLayer(self)
         backing = layer
         return layer
     }
 
     var wantsLayer: Bool {
-        get { self is LoomView || backing is LoomViewLayer || (self as? LoomLayerView)?.hosted != nil }
+        get { self is LoomView || madeLayer != nil }
         set { if newValue { _ = layer } }
     }
 
@@ -190,8 +186,7 @@ public extension LoomHostView {
 
     var contentsFade: LoomContentsFade? { (backing as? LoomViewLayer)?.contentsFade }
 
-
-    var isAppearing: Bool { alphaValue > 0 && (isFading || (backing as? LoomViewLayer)?.keyframes?.isOver == false || layer?.animationKeys()?.contains("popoverOpacity") == true) }
+    var isAppearing: Bool { alphaValue > 0 && (isFading || (backing as? LoomViewLayer)?.keyframes?.isOver == false || madeLayer?.runs?.id(for: "popoverOpacity") != nil) }
 
     var shownClips: (viewport: CGRect?, rounded: [LoomRoundedClip]) {
         let clips = placedClips

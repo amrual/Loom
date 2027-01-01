@@ -43,7 +43,7 @@ public final class HostedText {
     let splitsLetters: Bool
     let steps: [Step]
     private let editor: LoomHostTextLayout.Editor?
-    let tiles: Tiles?, pictureTiles: Tiles
+    let tiles: Tiles?
     let links: [(text: String, target: String, range: Range<Int>, frames: [CGRect])]
     let actions: [Action]
     let spoilers: [CGRect], spoilerInk: Ink?
@@ -74,11 +74,12 @@ public final class HostedText {
                 }
             }
         }
-        let pictures = LoomHostTextTiles(layout) { FlightPicture($0) }
-        pictureTiles = { visible, scale, ink in
-            pictures.tiles(in: visible, scale: CGFloat(scale), color: .loomSRGB(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a))
+        if layout.splitsLetters || layout.decoration == nil && layout.backgroundFills.isEmpty && layout.fills.isEmpty && layout.lineFills.allSatisfy(\.isEmpty) {
+            tiles = nil
+        } else {
+            let pictures = LoomHostTextTiles(layout) { FlightPicture($0) }
+            tiles = { pictures.tiles(in: $0, scale: CGFloat($1), color: .loomSRGB(red: $2.r, green: $2.g, blue: $2.b, alpha: $2.a)) }
         }
-        tiles = layout.splitsLetters || layout.decoration == nil && layout.backgroundFills.isEmpty && layout.fills.isEmpty && layout.lineFills.allSatisfy(\.isEmpty) ? nil : pictureTiles
         let drawn = layout.frames(of: layout.links.map(\.range) + layout.actions.compactMap(\.range))
         links = zip(layout.links, drawn).compactMap { link, frames in
             guard let range = string.bytes(link.range) else { return nil }

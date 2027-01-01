@@ -168,8 +168,8 @@ public final class Flights {
         while let id = parked?.integer(4), let r = parked?.rect(), let radius = parked?.double(), let scale = parked?.double(), let duration = parked?.double(),
               let fade = parked?.double(), let elapsed = parked?.double(), let spring = parked?.byte(), let dropping = parked?.byte() {
             var pose = LoomImagePose(scale: scale, duration: duration, fade: fade, elapsed: elapsed, spring: spring != 0, dropping: dropping != 0)
-            let frame = canvas.t.area(r), radius = Float(radius * canvas.t.magnitude)
-            let x = Float(frame.left), y = Float(frame.top), w = Float(frame.width), h = Float(frame.height)
+            let frame = canvas.t.bounds(r), radius = Float(radius * canvas.t.magnitude)
+            let x = Float(frame.minX), y = Float(frame.minY), w = Float(frame.width), h = Float(frame.height)
             _ = loom_image_paint(UInt32(id), 0, x, y, w, h, x, y, w, h, radius, radius, radius, radius,
                                  0, Float(canvas.alpha), Float(max(1, 1 / canvas.t.magnitude)), &pose)
         }

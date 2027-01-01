@@ -110,7 +110,7 @@ final class OverrideVersioningTests: XCTestCase {
         build = "101"
         refreshVersioning()
         XCTAssertEqual(tools.call("loom_read_screen", ["id": "s"])["source"] as? String, v2, "a stale change is not what the agent reads")
-        guard case .pending = host.reconciler.reconcile(id: "s") else { return XCTFail() }
+        XCTAssertTrue(host.reconciler.reconcile(id: "s").hasPrefix("pending: "))
         XCTAssertEqual(host.screens().first?.origin, "bundled, change waiting to be redone")
         let pending = try XCTUnwrap(tools.call("loom_pending_changes", [:])["changes"] as? [[String: Any]])
         XCTAssertEqual(pending.first?["id"] as? String, "s")

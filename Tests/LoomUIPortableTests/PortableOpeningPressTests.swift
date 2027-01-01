@@ -70,7 +70,7 @@ final class PortableOpeningPressTests: XCTestCase {
     }
 
     private func row(_ index: Int, of menu: LoomMenuPresenter) throws -> CGPoint {
-        let content = try XCTUnwrap(menu.levels.first).content, rect = content.rect(of: try XCTUnwrap(content.element(id: "menu.\(index)")))
+        let content = try XCTUnwrap(menu.levels.first).content, rect = try XCTUnwrap(content.pageRect(id: "menu.\(index)"))
         return content.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
     }
 

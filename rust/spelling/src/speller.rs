@@ -5,6 +5,7 @@ use crate::{
 };
 use std::{
     array,
+    borrow::Cow,
     collections::{HashMap, HashSet, VecDeque},
     mem,
     ops::Range,
@@ -146,12 +147,12 @@ impl Speller {
         let words = words(text, range.clone());
         let typed = typed_at(&words, turn.caret);
         let mut known = HashMap::with_capacity(words.len().min(2048));
-        let (mut misspellings, mut asked) = (Vec::new(), Vec::new());
+        let mut misspellings = Vec::new();
         let listed = Listed {
             ignored: &state.ignored,
             learned: &state.learned,
         };
-        let (scripts, wrong) = (&state.scripts, &state.answers.wrong);
+        let scripts = &state.scripts;
         let mut checkers: [Vec<Lazy<'_>>; Script::COUNT] = array::from_fn(|script| {
             scripts[script]
                 .dictionaries()
@@ -182,8 +183,14 @@ impl Speller {
                             if listed.contains(&piece.letters) {
                                 return true;
                             }
-                            asked.push(piece);
-                            return !wrong.contains(&piece.letters);
+                            let key = answer_key(&piece.letters);
+                            if state.answers.needs(&key) {
+                                state.queue.check(
+                                    String::from_utf16_lossy(&piece.letters),
+                                    piece.script,
+                                );
+                            }
+                            return !state.answers.wrong.contains(key.as_ref());
                         }
                         let checkers = &mut checkers[piece.script as usize];
                         checkers.is_empty()
@@ -199,13 +206,6 @@ impl Speller {
             if Some(at) != typed && word.range.start < end && matches!(script, Loaded::No) {
                 *script = Loaded::Loading;
                 state.jobs.push_back(Job::Load(word.script));
-            }
-        }
-        for piece in asked {
-            if state.answers.needs(&piece.letters) {
-                state
-                    .queue
-                    .check(String::from_utf16_lossy(&piece.letters), piece.script);
             }
         }
         if state.queue.is_waiting() && !mem::replace(&mut state.is_asking, true) {
@@ -588,6 +588,19 @@ impl Loaded {
     }
 }
 
+fn answer_key(word: &[u16]) -> Cow<'_, [u16]> {
+    if word.iter().all(|&unit| {
+        unit < 0x300 || char::from_u32(unit.into()).is_some_and(loom_strings::stands_alone)
+    }) {
+        return Cow::Borrowed(word);
+    }
+    Cow::Owned(answer_units(&String::from_utf16_lossy(word)))
+}
+
+fn answer_units(word: &str) -> Vec<u16> {
+    units(&loom_strings::canonical(word))
+}
+
 #[derive(Default)]
 struct Answers {
     right: HashSet<Vec<u16>>,
@@ -611,12 +624,12 @@ impl Answers {
     fn take(&mut self, news: News) -> bool {
         match news {
             News::Checked { right, wrong } => {
-                for word in right.iter().map(|word| units(word)) {
+                for word in right.iter().map(|word| answer_units(word)) {
                     self.asked.remove(&word);
                     self.keep(word);
                 }
                 let known = self.wrong.len();
-                for word in wrong.iter().map(|word| units(word)) {
+                for word in wrong.iter().map(|word| answer_units(word)) {
                     self.asked.remove(&word);
                     if self.wrong.len() < MOST_ANSWERS {
                         self.wrong.insert(word);
@@ -626,7 +639,7 @@ impl Answers {
             }
             News::Failed(words) => {
                 for word in words {
-                    self.asked.remove(&units(&word));
+                    self.asked.remove(&answer_units(&word));
                 }
                 false
             }

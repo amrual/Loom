@@ -29,16 +29,6 @@ public enum LoomEffects {
     static func pathTransform(_ path: CGPath, in bounds: CGRect, style: ElementStyle) -> CGAffineTransform {
         LoomEffectGeometry.pathTransform(boundingBox: path.boundingBoxOfPath, in: bounds, contentMode: style.contentMode)
     }
-
-    static func outline(_ spec: LoomPathOutlineSpec) -> LoomPathOutline {
-        LoomPathOutline(
-            widths: spec.widths,
-            cap: spec.cap == .round ? .round : spec.cap == .square ? .square : .butt,
-            join: spec.join == .round ? .round : spec.join == .bevel ? .bevel : .miter
-        )
-    }
-
-    static func outline(_ r: LoomRecord) -> LoomPathOutline? { LoomPathOutlineSpec(r).map(outline) }
 }
 
 extension CAGradientLayer: LoomGradientSpaceLayer {

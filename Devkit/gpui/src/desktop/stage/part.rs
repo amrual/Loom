@@ -1273,11 +1273,12 @@ impl Scene {
         let frame = self.frame.as_ref()?;
         let mut found = false;
         let mut changed = false;
-        for (index, part) in self.parts.iter_mut().enumerate() {
-            if part.inline().is_none_or(|(_, id)| id != key) { continue; }
+        for index in 0..self.parts.len() {
+            let part = &self.parts[index];
+            let Draw::Inline(id, next) = &part.draw else { continue };
+            if *id != key { continue; }
             found = true;
             if frame.is_behind(&part.items) || !part.in_view(frame, self.scroll.as_ref()) { continue; }
-            let Draw::Inline(_, next) = &mut part.draw else { continue };
             let item = &frame.items[part.items.start];
             let Shape::Image(draw) = &item.shape else { return None };
             let current = next.as_ref().and_then(|f| f.items.first())
@@ -1287,7 +1288,8 @@ impl Scene {
             let mut picture = Frame::default();
             picture.items.push(Item { clip: item.clip, curve: item.curve, shape });
             picture.measure(part.clip, scale);
-            *next = Some(Rc::new(picture));
+            let part = &mut self.parts.edit()[index];
+            part.draw = Draw::Inline(key, Some(Rc::new(picture)));
             part.due = 0.;
             if queued { part.accept_inline(); }
             if self.overlays.as_ref().is_some_and(|page| !page.moves(index)) { self.overlays = None; }
@@ -1300,7 +1302,12 @@ impl Scene {
     }
 
     pub(in crate::desktop) fn accept_inline(&mut self) {
-        self.parts.iter_mut().filter(|part| part.due == 0.).for_each(Part::accept_inline);
+        for index in 0..self.parts.len() {
+            let part = &self.parts[index];
+            if part.due == 0. && matches!(part.draw, Draw::Inline(_, Some(_))) {
+                self.parts.edit()[index].accept_inline();
+            }
+        }
     }
 
     pub fn has_parts(&self) -> bool {

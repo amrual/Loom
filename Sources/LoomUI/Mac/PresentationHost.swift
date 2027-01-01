@@ -22,9 +22,12 @@ public final class LoomPresentationHost: NSView {
     public override var wantsUpdateLayer: Bool { true }
     public override func updateLayer() {}
     public override func hitTest(_ point: NSPoint) -> NSView? {
-        if page != nil {
-            guard let hit = super.hitTest(point) else { return nil }
-            return hit === self && !blocksMisses ? nil : hit
+        if let page {
+            let local = convert(point, from: superview)
+            guard !isHidden, bounds.contains(local) else { return nil }
+            if let hit = page.presentedHit(self, at: local) { return hit }
+            let hit = super.hitTest(point)
+            return hit === self ? (blocksMisses ? self : nil) : hit
         }
         return presentedHit(at: convert(point, from: superview)) { $0.resolveNativeHit(super.hitTest(point), point: point, root: self, rootHit: nil)?.appKitView }
     }

@@ -143,9 +143,10 @@ impl Rows {
         });
         let (mut wraps, height) = (wraps.peekable(), self.rows.first().map_or(1., |row| row.height));
         let (mut rows, mut letters, mut start, mut at) = (Vec::new(), Vec::<Letter>::new(), 0, 0);
+        let right_to_left = self.right_to_left(edit.caret().min(laid));
         let mut close = |units, letters: &mut Vec<Letter>, continued| {
             let (y, places) = (rows.len() as f64 * height, CaretPlaces::new(letters, false, continued));
-            rows.push(Row { units, y, height, places, ..Row::default() });
+            rows.push(Row { units, y, height, places, right_to_left, ..Row::default() });
             letters.clear();
         };
         for (text, cluster) in Clusters::new(rules, edit.text())? {
@@ -404,6 +405,7 @@ pub struct Typing {
     held_text: Option<HeldText>,
     pub synced: SyncedText,
     editing: Editing,
+    goal_is_rebroken: bool,
 }
 
 impl Typing {
@@ -432,6 +434,7 @@ impl Typing {
             send_command: None,
             held_text: None,
             synced: SyncedText { text: if secure { String::new() } else { text.to_owned() } },
+            goal_is_rebroken: false,
             editing,
         }
     }
@@ -611,6 +614,7 @@ impl Typing {
                 let line = line(text);
                 let edit = &mut self.editor.edit;
                 match marked {
+                    Some(_) if text.is_empty() && !secure && edit.preedit_replaces_selection() && range == edit.marked() => edit.undo(),
                     Some([start, end]) => edit.mark_range(range, text, Some(start..end)),
                     None => {
                         edit.replace_range(rules, range, &line, EditKind::Typing)?;
@@ -693,7 +697,7 @@ impl Typing {
                 let edit = &mut self.editor.edit;
                 match navigation(code) {
                     Some("escape") if edit.marked().is_some() => {
-                        if !secure && edit.preedit_replaces_selection() {
+                        if !secure && edit.preedit_replaces_text() {
                             edit.undo();
                         } else {
                             edit.cancel();
@@ -786,10 +790,10 @@ impl Typing {
                     session: self.editor.session,
                     revision: 0,
                 };
-                out.handled = self.editing.perform(edit, &context, command)? != Answer::Pass;
-                if is_rebroken {
+                if std::mem::replace(&mut self.goal_is_rebroken, is_rebroken) != is_rebroken {
                     self.editing.goal = None;
                 }
+                out.handled = self.editing.perform(edit, &context, command)? != Answer::Pass;
             }
         }
         Ok(out)
@@ -882,6 +886,81 @@ mod tests {
         assert_eq!(run(&one, "one", 3, &[key("backspace"), home, end]), ("on".to_owned(), vec![2, 0, 2]));
         assert_eq!(run(&wrapped, "one two ", 1, &[Typed::Text("X"), end, home]), ("oXne two ".to_owned(), vec![2, 5, 0]));
         assert_eq!(run(&wrapped, "one two ", 6, &[Typed::Text("X"), end, home]), ("one twXo ".to_owned(), vec![7, 9, 4]));
+    }
+
+    #[test]
+    fn the_command_arrows_right_after_typing_go_to_the_ends_of_the_typed_line() {
+        let rules = super::Segmented { clusters: |s| s.char_indices().map(|(i, c)| i + c.len_utf8()).collect(), words: |_| vec![] };
+        let run = |rows: &Rows, text: &str, caret, inputs: &[Typed<'static>]| {
+            let mut field = Typing::new(InstanceId(1), text, true, 0, System::Mac);
+            field.editor.edit.select(caret, caret);
+            let mut carets = Vec::new();
+            for &input in inputs {
+                field.apply(&rules, rows, System::Mac, input).unwrap();
+                carets.push(field.editor.edit.caret());
+            }
+            carets
+        };
+        let key = |code| Typed::Key { code, letter: None, flags: COMMAND };
+        let (left, right) = (key(123), key(124));
+        let one = Rows { rows: vec![row(0..3, 0.)], ..Rows::default() };
+        assert_eq!(run(&one, "one", 1, &[Typed::Text("XY"), right, right, left]), [3, 5, 5, 0]);
+        assert_eq!(run(&one, "one", 1, &[Typed::Text("\u{1f642}"), right]), [3, 5]);
+        assert_eq!(run(&Rows::default(), "one", 1, &[right, left]), [3, 0]);
+        assert_eq!(run(&one, "one", 1, &[right, left]), [3, 0]);
+        let two = Rows { rows: vec![row(0..2, 0.), row(3..5, 16.)], ..Rows::default() };
+        assert_eq!(run(&two, "ab\ncd", 1, &[Typed::Text("XY"), right, left]), [3, 4, 0]);
+        assert_eq!(run(&two, "ab\ncd", 4, &[Typed::Text("XY"), right, left]), [6, 7, 3]);
+        let hebrew = Rows { rows: vec![rtl_row(0..3, false)], ..Rows::default() };
+        assert_eq!(run(&hebrew, "\u{5d0}\u{5d1}\u{5d2}", 3, &[Typed::Text("\u{5d3}"), left, right]), [4, 4, 0]);
+    }
+
+    #[test]
+    fn up_and_down_pressed_before_the_next_frame_keep_their_column_over_a_short_line() {
+        let run = |rows: &Rows, text: &str, caret, inputs: &[Typed<'static>]| {
+            let mut field = Typing::new(InstanceId(1), text, true, 0, System::Windows);
+            field.editor.edit.select(caret, caret);
+            let mut carets = Vec::new();
+            for &input in inputs {
+                field.apply(&AsciiCharacters, rows, System::Windows, input).unwrap();
+                carets.push(field.editor.edit.caret());
+            }
+            carets
+        };
+        let key = |code| Typed::Key { code, letter: None, flags: 0 };
+        let (up, down, left) = (key(126), key(125), key(123));
+        let none = Rows::default();
+        assert_eq!(run(&none, "abcd\nx\n1234", 11, &[up, up, down, down]), [6, 4, 6, 11]);
+        assert_eq!(run(&none, "abcd\nx\n1234", 11, &[up, left, up]), [6, 5, 0]);
+        assert_eq!(run(&none, "abcd\n\n1234", 10, &[up, up, up]), [5, 4, 0]);
+        assert_eq!(run(&none, "ab\ncd", 1, &[up, down]), [0, 4]);
+        let laid = Rows { rows: vec![row(0..4, 0.), row(5..6, 16.), row(7..11, 32.)], ..Rows::default() };
+        assert_eq!(run(&laid, "abcd\nx\n1234", 11, &[up, up]), [6, 4]);
+        assert_eq!(run(&laid, "abcd\nx\n1234", 11, &[up, Typed::Text("y"), up]), [6, 7, 2]);
+    }
+
+    #[test]
+    fn an_arrow_right_after_a_replacement_does_not_stop_inside_a_character() {
+        let whole = super::Segmented { clusters: |s| vec![s.len()], words: |_| vec![] };
+        let each = super::Segmented { clusters: |s| s.char_indices().map(|(i, c)| i + c.len_utf8()).collect(), words: |_| vec![] };
+        let run = |rules: &super::Segmented, text: &'static str, inputs: &[Typed<'static>]| {
+            let rows = Rows { rows: vec![row(0..2, 0.)], ..Rows::default() };
+            let mut field = Typing::new(InstanceId(1), "ab", false, 0, System::Linux);
+            let first = [Typed::Select([0, 2]), Typed::Paste(text)];
+            for &input in first.iter().chain(inputs) {
+                field.apply(rules, &rows, System::Linux, input).unwrap();
+            }
+            (field.editor.edit.anchor(), field.editor.edit.caret())
+        };
+        let key = |code, flags| Typed::Key { code, letter: None, flags };
+        let (left, right, select_left) = (key(123, 0), key(124, 0), key(123, SHIFT));
+        for text in ["e\u{301}", "\u{5d1}\u{5b0}"] {
+            assert_eq!(run(&whole, text, &[left]), (0, 0));
+            assert_eq!(run(&whole, text, &[left, left]), (0, 0));
+            assert_eq!(run(&whole, text, &[left, right]), (2, 2));
+            assert_eq!(run(&whole, text, &[select_left]), (2, 0));
+        }
+        assert_eq!(run(&each, "cd", &[left]), (1, 1));
     }
 
     #[test]

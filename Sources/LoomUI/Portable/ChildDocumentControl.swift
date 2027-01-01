@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 final class LoomChildDocumentControl: LoomHostProvider {
-    let child: LoomView
+    let child: any LoomPageView
     let nativeHost: LoomHost
     let followsAncestorOpacity: Bool
     let followsAncestorMotion: Bool
@@ -12,7 +12,7 @@ final class LoomChildDocumentControl: LoomHostProvider {
     private var state: Value
     private var themeIdentity: Int?
 
-    init(child: LoomView, state: Value, spec: LoomChildDocument) {
+    init(child: any LoomPageView, state: Value, spec: LoomChildDocument) {
         self.child = child
         self.state = state
         followsAncestorOpacity = spec.followsAncestorOpacity
@@ -24,7 +24,7 @@ final class LoomChildDocumentControl: LoomHostProvider {
     }
 
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-        if LoomChildDocumentPolicy.shouldApplyTheme(previous: themeIdentity, next: theme.identity) { child.theme = theme }
+        if LoomChildDocumentPolicy.shouldApplyTheme(previous: themeIdentity, next: theme.identity) { child.replaceTheme(theme) }
         themeIdentity = theme.identity
         write(element.style.embedState)
     }
@@ -60,7 +60,7 @@ protocol LoomChildHost: AnyObject {
 }
 
 extension LoomView: LoomChildHost {
-    public func childView(id: String) -> LoomView? {
+    public func childView(id: String) -> (any LoomPageView)? {
         let matches = childSlots.filter { $0.style.id == id }
         return matches.count == 1 ? childDocumentControl(of: matches[0])?.child : nil
     }

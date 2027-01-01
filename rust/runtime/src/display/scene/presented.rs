@@ -52,7 +52,8 @@ impl PageLayout {
             let local = shown.map_or(layer, |shown| shown.frame);
             let entrance = self.entrances.pose(e).map_or(1., |pose| pose.opacity);
             inside.opacity *= shown.map_or(self.paints[e as usize].opacity, |shown| shown.opacity) * entrance;
-            let frame = self.matching.arriving_frame(e).unwrap_or(Frame {
+            let arrival = self.matching.arriving_frame(e);
+            let frame = arrival.unwrap_or(Frame {
                 x: place.origin[0] + local.x,
                 y: place.origin[1] + local.y,
                 ..local
@@ -73,7 +74,7 @@ impl PageLayout {
             }
             let (offset, slide) = (tree.offset(e), self.movers.updates.slide(e));
             inside.origin = [
-                frame.x + node.frame.x - layer.x - offset.x - slide[0],
+                frame.x + node.frame.x - layer.x - offset.x - slide[0] + self.grown_before_content(e, shown.filter(|_| arrival.is_none()).map(|s| s.frame)),
                 frame.y + node.frame.y - layer.y - offset.y - slide[1],
             ];
         }

@@ -294,20 +294,6 @@ extension LoomView {
 
     public func concealsSpoiler(at point: CGPoint) -> Bool { rustDeferredLayout ? rustPage?.hits("concealed", at: point) != nil : spoiler(at: point) != nil }
 
-    func textCursorName(at p: CGPoint) -> String? {
-        LoomPointerShape.overText(isConcealed: spoiler(at: p) != nil, action: textActionCursorName(at: p), isLink: link(at: p) != nil,
-                                  isField: lazyField(at: p) != nil, isSelectable: pointerCensus.contains(.selectableText) && selectableText(at: p) != nil)
-    }
-
-    func textActionCursorName(at p: CGPoint) -> String? { LoomPointerShape.textAction(textActionHit(at: p)?.cursor) }
-
-    func elementCursorName(at p: CGPoint) -> String? {
-        guard Self.buttonPointer || pointerCensus.contains(.cursor), let (e, _) = hit(runtime.root, p, {
-            LoomPointerShape.belongs(to: $0, pointsAtButtons: Self.buttonPointer, isInteractive: isInteractive)
-        }) else { return nil }
-        return LoomPointerShape.name(of: e, isOverStep: false)
-    }
-
     var selectedPart: (element: Element, range: NSRange, text: LoomCopiedText)? {
         guard let range = selectedTextRange, let element = textSelection.element, let box = textBox(element), LoomTextSelectionRules.holds(range, length: box.string.length) else { return nil }
         return (element, range, box.copied)

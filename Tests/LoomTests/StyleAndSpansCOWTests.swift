@@ -30,8 +30,8 @@ final class StyleAndSpansCOWTests: XCTestCase {
         var style = Style()
         XCTAssertNil(style.rare)
         XCTAssertEqual(style.borderWidth, 0)
-        XCTAssertEqual(style.minValue, 0)
-        XCTAssertEqual(style.maxValue, 1)
+        XCTAssertEqual(style.columns, 2)
+        XCTAssertEqual(style.glassGroup, -1)
         XCTAssertEqual(style.placeholder, "")
         XCTAssertEqual(style.chartType, "line")
         XCTAssertEqual(style.accessibilityLabel, "")
@@ -57,9 +57,9 @@ final class StyleAndSpansCOWTests: XCTestCase {
         XCTAssertEqual(style.rare.map(ObjectIdentifier.init), rare)
         XCTAssertEqual(style.rare?.v.text.map(ObjectIdentifier.init), text)
 
-        style.minValue = 10
+        style.columns = 4
         let control = ObjectIdentifier(try XCTUnwrap(style.rare?.v.control))
-        style.maxValue = 50
+        style.glassGroup = 12
         XCTAssertEqual(style.rare.map(ObjectIdentifier.init), rare)
         XCTAssertEqual(style.rare?.v.control.map(ObjectIdentifier.init), control)
 
@@ -84,7 +84,7 @@ final class StyleAndSpansCOWTests: XCTestCase {
 
         style.pressScale = 0.95
         let interact = ObjectIdentifier(try XCTUnwrap(style.rare?.v.interact))
-        style.tooltip = "tip"
+        style.hoverColor = .token("accent")
         XCTAssertEqual(style.rare.map(ObjectIdentifier.init), rare)
         XCTAssertEqual(style.rare?.v.interact.map(ObjectIdentifier.init), interact)
 
@@ -100,8 +100,8 @@ final class StyleAndSpansCOWTests: XCTestCase {
         XCTAssertEqual(style.blend, "multiply")
         XCTAssertEqual(style.placeholder, "first")
         XCTAssertEqual(style.markdown, "bold")
-        XCTAssertEqual(style.minValue, 10)
-        XCTAssertEqual(style.maxValue, 50)
+        XCTAssertEqual(style.columns, 4)
+        XCTAssertEqual(style.glassGroup, 12)
         XCTAssertEqual(style.chartType, "bar")
         XCTAssertEqual(style.chartOptions, .int(7))
         XCTAssertEqual(style.accessibilityLabel, "label")
@@ -109,7 +109,7 @@ final class StyleAndSpansCOWTests: XCTestCase {
         XCTAssertEqual(style.zIndex, 3)
         XCTAssertEqual(style.transition, "fade")
         XCTAssertEqual(style.pressScale, 0.95)
-        XCTAssertEqual(style.tooltip, "tip")
+        XCTAssertEqual(style.hoverColor, .token("accent"))
         XCTAssertEqual(style.aspect, 2)
         XCTAssertEqual(style.minHeight, 44)
         XCTAssertTrue(style.hasSurface)
@@ -121,11 +121,11 @@ final class StyleAndSpansCOWTests: XCTestCase {
         original.borderWidth = 1
         original.blur = 2
         original.placeholder = "orig"
-        original.minValue = 5
+        original.columns = 5
         original.chartType = "area"
         original.accessibilityLabel = "origLabel"
         original.zIndex = 1
-        original.tooltip = "origTip"
+        original.hoverColor = .token("accent")
         original.aspect = 1
 
         var copy = original
@@ -151,27 +151,27 @@ final class StyleAndSpansCOWTests: XCTestCase {
         copy.placeholder = "copy"
         copy.accessibilityLabel = "copyLabel"
         copy.zIndex = 9
-        copy.tooltip = "copyTip"
+        copy.hoverColor = .token("highlight")
         copy.aspect = 4
         copy.borderWidth = 3
 
         XCTAssertEqual(original.borderWidth, 1)
         XCTAssertEqual(original.blur, 2)
         XCTAssertEqual(original.placeholder, "orig")
-        XCTAssertEqual(original.minValue, 5)
+        XCTAssertEqual(original.columns, 5)
         XCTAssertEqual(original.chartType, "area")
         XCTAssertEqual(original.accessibilityLabel, "origLabel")
         XCTAssertEqual(original.zIndex, 1)
-        XCTAssertEqual(original.tooltip, "origTip")
+        XCTAssertEqual(original.hoverColor, .token("accent"))
         XCTAssertEqual(original.aspect, 1)
 
         var rebuilt = Style()
         rebuilt.aspect = 4
-        rebuilt.tooltip = "copyTip"
+        rebuilt.hoverColor = .token("highlight")
         rebuilt.zIndex = 9
         rebuilt.accessibilityLabel = "copyLabel"
         rebuilt.chartType = "stacked"
-        rebuilt.minValue = 5
+        rebuilt.columns = 5
         rebuilt.placeholder = "copy"
         rebuilt.blur = 8
         rebuilt.borderWidth = 3

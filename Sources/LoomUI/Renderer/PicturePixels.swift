@@ -63,9 +63,8 @@ final class PicturePixels: LoomEditorPictureBackend, LoomInkBackend, LoomContext
     private func textPicture(_ steps: [Value], _ width: Int, _ height: Int, _ scale: CGFloat) -> LoomPixelImage? {
         guard width > 0, height > 0, scale.isFinite, scale > 0 else { return nil }
         let size = CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale), w = Value.double(Double(size.width)), h = Value.double(Double(size.height))
-        let node = Node(kind: .text, props: [Prop(.text, .constant(" ")), Prop(.id, .constant("label")), Prop(.width, .constant(w)), Prop(.height, .constant(h))])
-        let page = LoomContextInk(document: Document(nodes: [node]))
-        page.prepare(state: [:], size: size, theme: .light)
+        let page = LoomContextInk(document: LoomPlans.textPicture)
+        page.prepare(state: ["width": w, "height": h], size: size, theme: .light)
         let packet = Value.list([.string("ink:label"), .int(0), .int(0), w, h, .null, .int(1), .list(steps)])
         guard page.scene.session?.handle?.observe([.string("hostTextLayouts"), .list([packet])]) != nil else { return nil }
         return draw(page.scene, region: CGRect(origin: .zero, size: size), scale: Double(scale)).image(width: width, height: height)
@@ -130,14 +129,14 @@ extension LoomPixelImage {
 
 extension PictureSheet {
     static func image(_ size: CGSize, scale: CGFloat, with painter: Painter? = nil, _ paint: (Canvas) -> Void) -> LoomPixelImage? {
-        PictureSheet().draw(size, scale: Double(scale), with: painter, paint).image
+        PictureSheet().draw(size, scale: Double(scale), paint).image
     }
 }
 
 extension PictureSheet.Result {
     var image: LoomPixelImage? {
-        guard case let .drawn(width, height, texels) = self else { return nil }
-        return LoomBitmap.image(PictureSheet.bgra(texels), width: width, height: height, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
+        guard case let .drawn(width, height, rgba) = self else { return nil }
+        return LoomPixelImage.of(rgba: rgba, width: width, height: height)
     }
 
     fileprivate func image(width: Int, height: Int, over previous: LoomPixelImage? = nil, space: LoomColorSpace? = nil, fits: Bool = false) -> LoomPixelImage? {

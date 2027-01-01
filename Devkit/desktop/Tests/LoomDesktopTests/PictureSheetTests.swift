@@ -1,6 +1,7 @@
 @testable import LoomDesktop
 @_spi(LoomDesktop) @testable import LoomRenderer
 import CLoomHost
+import LoomApp
 import LoomCompiler
 import LoomCore
 import LoomUI
@@ -12,23 +13,17 @@ final class PictureSheetTests: XCTestCase {
         XCTAssertTrue(loom_host_capture(file.path, 1, 1, 1, { _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _ in }, { _ in false }), "The drawing list still holds what earlier tests painted")
     }
 
-    func testPictureBytesAreBlueGreenRedAlphaOfEveryTexel() {
-        for count: Int in [0, 1, 2, 3, 5, 31, 640, 4_097] {
-            var texels: [SIMD4<UInt8>] = []
-            var expected: [UInt8] = []
-            for index: Int in 0 ..< count {
-                let red: UInt8 = UInt8(index % 251)
-                let green: UInt8 = UInt8(index % 241)
-                let blue: UInt8 = UInt8(index % 239)
-                let alpha: UInt8 = UInt8(index % 256)
-                texels.append(SIMD4<UInt8>(red, green, blue, alpha))
-                expected.append(blue)
-                expected.append(green)
-                expected.append(red)
-                expected.append(alpha)
+    func testPictureBytesAreBlueGreenRedAlphaOfEveryTexel() throws {
+        XCTAssertNil(LoomPixelImage.of(rgba: [], width: 0, height: 0))
+        for count in [1, 2, 3, 5, 31, 640, 4_097] {
+            var rgba: [UInt8] = [], expected: [UInt8] = []
+            for index in 0 ..< count {
+                let red = UInt8(index % 251), green = UInt8(index % 241), blue = UInt8(index % 239), alpha = max(max(red, green), max(blue, UInt8(index % 256)))
+                rgba += [red, green, blue, alpha]
+                expected += [blue, green, red, alpha]
             }
-            let bytes: [UInt8] = PictureSheet.bgra(texels)
-            XCTAssertEqual(bytes, expected, "\(count) texels")
+            let image = try XCTUnwrap(LoomPixelImage.of(rgba: rgba, width: count, height: 1))
+            XCTAssertEqual(try XCTUnwrap(LoomBitmap.packedRows(image)), expected, "\(count) texels")
         }
     }
 
@@ -56,7 +51,6 @@ final class PictureSheetTests: XCTestCase {
     }
 
     func testAShapeCutsWhatIsUnderItAlsoInsideACondition() throws {
-        XCTAssertEqual(PictureSheet.bgra([SIMD4(1, 2, 3, 4), SIMD4(5, 6, 7, 0)]), [3, 2, 1, 4, 7, 6, 5, 0])
         let size = CGSize(width: 38, height: 32)
         func view(_ body: String) -> String { "ZStack(alignment: .topLeading) { \(body) }.frame(width: 38, height: 32)" }
         let plain = try alpha(bubble(view), size)

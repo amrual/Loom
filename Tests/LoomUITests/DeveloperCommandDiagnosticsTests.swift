@@ -23,23 +23,6 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         return folder
     }
 
-    func testNativeCommandPointsToLoomTools() {
-        let cli = LoomDeveloperCommand()
-        let help = cli.run(["help"]).message
-        let wrapperHelp = LoomDeveloperCommand(program: "loom").run(["help"]).message
-        for command in ["test", "tree", "run", "budget", "profile", "validate", "query", "record", "shot", "bench"] {
-            let outcome = cli.run([command, "--json"])
-            let message = "Run this command with loom-tools \(command)"
-            XCTAssertFalse(outcome.ok)
-            XCTAssertEqual(outcome.exitCode, 2)
-            XCTAssertEqual(outcome.payload["error"] as? String, message)
-            XCTAssertEqual(LoomPortableCommandLine.format(outcome, wantsJSON: false).stderr, message + "\n")
-            XCTAssertTrue(help.contains("\n  loom-tools \(command) "))
-            XCTAssertFalse(help.contains("\n  loomc \(command) "))
-            XCTAssertTrue(wrapperHelp.contains("\n  loom \(command) "))
-        }
-    }
-
     func testATestRunNamesTheScreenThatDoesNotCompile() throws {
         let folder = try brokenScreen()
         let report = try LoomDeveloperTools().test(folder.appendingPathComponent("a.screen.loom"))

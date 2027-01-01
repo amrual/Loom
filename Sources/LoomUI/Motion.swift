@@ -8,7 +8,9 @@ final class LoomRevealMask: LoomActionlessShape {}
 
 enum LoomSharedMove {
     static var additivePosition = LoomMoveTemplate(
-        "position", make: LoomCellAnimations.additiveMove, reuse: LoomCellAnimations.reuse)
+        "position",
+        make: { key, from, curve in curve.animation(keyPath: key, from: from, to: NSValue(point: .zero), additive: true) },
+        reuse: { (animation: CABasicAnimation, from: Any?) -> CAAnimation in animation.fromValue = from; return animation })
 }
 
 extension CALayer {

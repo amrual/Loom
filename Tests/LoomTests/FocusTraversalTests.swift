@@ -29,10 +29,10 @@ final class FocusTraversalTests: XCTestCase {
         """)
         let runtime = session.runtime
         let field = try XCTUnwrap(runtime.root.descendant(id: "field0"))
-        XCTAssertTrue(LoomFocusTraversal.isVisible(field, in: runtime, forTab: true))
+        XCTAssertTrue(LoomFocusTraversal.isVisible(field, in: runtime))
         runtime.set("page", .int(1))
         _ = session.layout(in: size)
-        XCTAssertFalse(LoomFocusTraversal.isVisible(field, in: runtime, forTab: false))
+        XCTAssertFalse(LoomFocusTraversal.isVisible(field, in: runtime))
     }
 
     func testFocusedFieldUsesItsOwnIdOrTheNearestNamedAncestor() throws {
@@ -48,57 +48,18 @@ final class FocusTraversalTests: XCTestCase {
         XCTAssertEqual(fields.map { LoomFocusTraversal.fieldId($0) }, ["group", "input"])
     }
 
-    func testAlternativeSelectionAndTabOptOutAreIndependent() throws {
+    func testAlternativeSelectionTracksVisibility() throws {
         let session = try session("""
-        state include = true
         ViewThatFits {
             VStack { TextField("Wide").id("wide") }.frame(minWidth: 500)
-            VStack { TextField("Narrow").id("narrow") }.focusable(include)
+            VStack { TextField("Narrow").id("narrow") }
         }
         """)
         let runtime = session.runtime
         let narrow = try XCTUnwrap(runtime.root.descendant(id: "narrow"))
-        runtime.set("include", .bool(false))
-        _ = session.layout(in: size)
-        XCTAssertFalse(LoomFocusTraversal.isVisible(narrow, in: runtime, forTab: true))
-        XCTAssertTrue(LoomFocusTraversal.isVisible(narrow, in: runtime, forTab: false))
+        XCTAssertTrue(LoomFocusTraversal.isVisible(narrow, in: runtime))
         _ = session.layout(in: CGSize(width: 600, height: 200))
-        XCTAssertFalse(LoomFocusTraversal.isVisible(narrow, in: runtime, forTab: false))
-    }
-
-    func testTheRingFollowsTheFramesAHostDraws() throws {
-        let session = try session("ScrollView { VStack(spacing: 0) { Button(\"Close\") {}.frame(width: 40, height: 20) } }")
-        let runtime = session.runtime
-        let button = try XCTUnwrap(button(in: runtime.root))
-        let moved = { (e: Element) in LoomFocusTraversal.absoluteFrame(e).offsetBy(dx: 10, dy: 30) }
-        let ring = try XCTUnwrap(LoomFocusTraversal.ring(around: button, in: runtime, drawn: moved))
-        XCTAssertEqual(ring.frame, moved(button).insetBy(dx: -3, dy: -3).intersection(moved(runtime.root).insetBy(dx: -3, dy: -3)))
-        let away = { (e: Element) in LoomFocusTraversal.absoluteFrame(e).offsetBy(dx: 0, dy: e === button ? 500 : 0) }
-        XCTAssertNil(LoomFocusTraversal.ring(around: button, in: runtime, drawn: away))
-    }
-
-    func testAHiddenOrRemovedViewHasNoRing() throws {
-        let session = try session("""
-        state own = false
-        state outer = false
-        state shown = true
-        ScrollView { VStack(spacing: 0) { if shown { HStack { Button("Close") {}.hidden(own) }.hidden(outer) } } }
-        """)
-        let runtime = session.runtime
-        let button = try XCTUnwrap(button(in: runtime.root))
-        func ring() -> CGRect? {
-            _ = session.layout(in: size)
-            return LoomFocusTraversal.ring(around: button, in: runtime)?.frame
-        }
-        XCTAssertNotNil(ring())
-        for name in ["own", "outer"] {
-            runtime.set(name, .bool(true))
-            XCTAssertNil(ring(), name)
-            runtime.set(name, .bool(false))
-            XCTAssertNotNil(ring(), name)
-        }
-        runtime.set("shown", .bool(false))
-        XCTAssertNil(ring())
+        XCTAssertFalse(LoomFocusTraversal.isVisible(narrow, in: runtime))
     }
 
     func testRevealUsesTheUpdatedInnerOffsetBeforeScrollingTheParent() throws {
@@ -119,16 +80,13 @@ final class FocusTraversalTests: XCTestCase {
         """)
         let runtime = session.runtime
         let button = try XCTUnwrap(button(in: runtime.root))
-        XCTAssertNil(LoomFocusTraversal.ring(around: button, in: runtime))
+        XCTAssertFalse(LoomFocusTraversal.absoluteFrame(runtime.root).intersects(LoomFocusTraversal.absoluteFrame(button)))
         var moved: [String] = []
         LoomFocusTraversal.reveal(button) { parent, delta in
             moved.append(parent.style.id)
             parent.scrollOffset.y += delta
         }
         XCTAssertEqual(moved, ["inner", "outer"])
-        let ring = try XCTUnwrap(LoomFocusTraversal.ring(around: button, in: runtime))
-        XCTAssertEqual(ring.frame.maxY, LoomFocusTraversal.absoluteFrame(runtime.root).maxY - 5)
-        XCTAssertEqual(ring.frame.height, 38)
-        XCTAssertGreaterThanOrEqual(ring.radius, 4)
+        XCTAssertEqual(LoomFocusTraversal.absoluteFrame(button).maxY, LoomFocusTraversal.absoluteFrame(runtime.root).maxY - 8)
     }
 }

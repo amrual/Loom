@@ -250,7 +250,11 @@ impl PageLayout {
     }
 
     pub(super) fn grown_before_content(&self, e: u32, shown: Option<Frame>) -> f64 {
-        shown.filter(|_| self.layout.tree.n(e).has(bit::RTL)).and_then(|_| self.movers.shown(e)).map_or(0., |shown| shown.grown)
+        let Some(frame) = shown else { return 0. };
+        let tree = &self.layout.tree;
+        let node = tree.n(e);
+        if !node.has(bit::RTL) || tree.is_pager(e) { return 0.; }
+        frame.width - self.layer(e, node.frame).width
     }
 
     pub fn asked_size(&self, e: u32) -> Option<[f64; 2]> {
@@ -361,7 +365,7 @@ impl PageLayout {
     pub(crate) fn announce_update(&mut self, session: &Session<'_>) {
         self.movers.updates.announced = session.revision();
         self.movers.updates.records = false;
-        let Some(places) = self.layout.left_places.take() else { return };
+        let Some(mut places) = self.layout.left_places.take() else { return };
         let asked = self.movers.updates.asked.take();
         let grows = |&(e, old): &(u32, Frame)| {
             let node = self.layout.tree.n(e);
@@ -378,6 +382,9 @@ impl PageLayout {
         if update.is_none() && (!self.movers.shows_exits || self.layout.left_offsets.is_empty()) { return; }
         self.shift_scrolls(update.is_some(), &places);
         if update.is_none() && self.movers.updates.shifts.is_empty() { return; }
+        if update.is_some() && self.layout.right_to_left {
+            places.extend(self.kept_by_resized_right_to_left(&places));
+        }
         for (e, old) in places {
             let node = self.layout.tree.n(e);
             if !self.layout.tree.is_live(e) || node.kind.transparent() || !self.was_shown(e)
@@ -401,6 +408,28 @@ impl PageLayout {
         if let Some(update) = update {
             self.movers.updates.lend(update);
         }
+    }
+
+    fn kept_by_resized_right_to_left(&self, places: &[(u32, Frame)]) -> Vec<(u32, Frame)> {
+        let tree = &self.layout.tree;
+        let mut holders: Vec<u32> = places
+            .iter()
+            .filter(|&&(e, old)| tree.is_live(e) && tree.n(e).has(bit::RTL) && !tree.is_pager(e) && old.width != tree.n(e).frame.width)
+            .map(|&(e, _)| e)
+            .collect();
+        if holders.is_empty() { return Vec::new(); }
+        let moved: Map<u32, ()> = places.iter().map(|&(e, _)| (e, ())).collect();
+        let mut kept = Vec::new();
+        while let Some(holder) = holders.pop() {
+            for &e in tree.children(holder) {
+                if tree.n(e).kind.transparent() {
+                    holders.push(e);
+                } else if !moved.contains_key(&e) && tree.n(e).has(bit::REACHED) {
+                    kept.push((e, tree.n(e).frame));
+                }
+            }
+        }
+        kept
     }
 
     fn drift_of_views(&self, scroll: u32, offset: f64, places: &[(u32, Frame)]) -> Option<f64> {
