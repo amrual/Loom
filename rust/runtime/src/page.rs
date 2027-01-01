@@ -3837,6 +3837,10 @@ impl<'doc> Page<'doc> {
             self.speech.said.clear();
             return Ok(access::Speech::default());
         }
+        self.asked_speech(frame, time, is_covered)
+    }
+
+    pub fn asked_speech(&mut self, frame: u32, time: f64, is_covered: bool) -> Result<access::Speech> {
         self.speech.told(&self.session, frame, time, is_covered)
     }
 

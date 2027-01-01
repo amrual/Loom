@@ -555,7 +555,6 @@ pub(super) fn told(rows: &[loom_runtime::access::Told], nodes: &[loom_runtime::a
     Some(w.0)
 }
 
-#[cfg(test)]
 pub(super) fn speech(speech: &loom_runtime::access::Speech) -> Option<Vec<u8>> {
     let mut w = Writer(b"LPA1".to_vec());
     w.count(speech.lines.len())?;

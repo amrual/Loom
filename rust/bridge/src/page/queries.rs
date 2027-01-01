@@ -483,7 +483,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         live.page.follow_session(live.surface, &mut live.metrics).ok()?;
     }
     let page = &mut live.page;
-    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "menuRows" | "menuGrowth" | "motionRow" | "renderedRows" | "keyboardRow" | "frame" | "revision" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow" | "scrollView" | "scrollInstance" | "scrollFrame" | "scrollEnqueue" | "segmentTurn" | "revealLocation" | "revealReady" | "wheelHandler" | "pinchHandler" | "wheelBlocked" | "wheelHit" | "measure" | "measureHost" | "offscreen" | "physicsBudget")))
+    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "menuRows" | "menuGrowth" | "motionRow" | "renderedRows" | "keyboardRow" | "frame" | "revision" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow" | "scrollView" | "scrollInstance" | "scrollFrame" | "scrollEnqueue" | "segmentTurn" | "revealLocation" | "revealReady" | "wheelHandler" | "pinchHandler" | "wheelBlocked" | "wheelHit" | "measure" | "measureHost" | "offscreen" | "physicsBudget" | "speech")))
         && let Some(end) = page.motion_end()
         && let Ok(time) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         && time.as_secs_f64() >= live.surface.now
@@ -503,6 +503,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             page.ensure_display().ok()?;
             let rows = page.told(&Protected, area, &mut live.metrics).ok()??;
             return super::frame::told(&rows, &[], page.snapshot().ok()?, true, &mut Vec::new());
+        }
+        [Input::Text("speech"), Input::Int(frame), time, Input::Bool(is_covered)] => {
+            let said = page.asked_speech(u32::try_from(frame).ok()?, super::interaction::scalar(time)?, is_covered).ok()?;
+            return super::frame::speech(&said);
         }
         [Input::Text("hostedAccess"), Input::List(parts)] => {
             use loom_runtime::access::{Allowed, HostedPart, HostedValue, ToldRole};
@@ -6599,6 +6603,27 @@ fn a_page_words_what_a_hosted_view_says_about_its_parts() {
     assert_eq!(told, expected);
     let short = &mute[..6];
     assert!(query(id, &[Input::Text("hostedAccess"), Input::List(&[Input::List(short)])]).is_none());
+    assert!(crate::free(id));
+}
+
+#[test]
+fn a_page_says_loading_and_done_to_a_host_that_asks() {
+    let id = host::tests::hosted_document(&super::motion_tests::test_document("state waiting = true\nRect().busy(waiting).onTap { waiting = false }"), 1);
+    let ask = |time, is_covered| query(id, &[Input::Text("speech"), Input::Int(1), Input::Int(time), Input::Bool(is_covered)]).unwrap();
+    let said = |lines: &[&str], next: Option<f64>| {
+        let mut reply = b"LPA1".to_vec();
+        reply.extend((lines.len() as u32).to_le_bytes());
+        for line in lines {
+            reply.extend(u32::MAX.to_le_bytes());
+            reply.extend((line.len() as u32).to_le_bytes());
+            reply.extend(line.as_bytes());
+        }
+        reply.push(next.is_some().into());
+        reply.extend(next.into_iter().flat_map(f64::to_le_bytes));
+        reply
+    };
+    assert_eq!(ask(1, false), said(&[], Some(1.25)));
+    assert_eq!(ask(2, false), said(&["Loading"], None));
     assert!(crate::free(id));
 }
 
