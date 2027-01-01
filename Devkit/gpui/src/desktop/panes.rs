@@ -1564,7 +1564,7 @@ mod tests {
                 assert!(!seen.contains("qz7"));
                 press_key(cx, window, "cmd-c");
                 press_key(cx, window, "ctrl-c");
-                assert!(cx.read_from_clipboard().and_then(|item| item.text()).is_none_or(|text| !text.contains("qz7")));
+                assert!(cx.update(|cx| cx.read_clipboard(gpui::ClipboardKind::Standard)).and_then(|item| item.text()).is_none_or(|text| !text.contains("qz7")));
                 click_at(cx, window, 75.);
                 let stroke = Keystroke { key_char: Some("a".to_owned()), ..Keystroke::parse("a").unwrap() };
                 cx.update_window(window, |_, window, cx| window.dispatch_keystroke(stroke, cx)).unwrap();
