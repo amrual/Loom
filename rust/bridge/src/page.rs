@@ -121,6 +121,7 @@ struct LivePage {
     code_told: (usize, Vec<u8>),
     calls: Option<Vec<program::PageCall>>,
     seat: Option<program::Seat>,
+    stirs: u64,
     art: queries::Art,
     presented: Option<u64>,
     shown_rects: Vec<queries::ShownRect>,
@@ -310,6 +311,7 @@ impl LivePage {
             modal_stack: None,
             shown: (f64::NAN, 0.),
             carried: None,
+            stirs: 0,
         })
     }
 

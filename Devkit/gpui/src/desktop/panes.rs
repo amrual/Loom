@@ -1328,6 +1328,47 @@ mod tests {
         });
     }
 
+    fn stir_host(page: u64) {
+        assert!(loom_bridge::command_page(page, &[Input::Text("mediaChanged"), Input::List(&[]), Input::Bool(true)]).is_some());
+    }
+
+    #[test]
+    fn a_host_that_moved_its_views_is_asked_once_and_a_playing_view_never() {
+        two(|cx, _, _| {
+            let outer = page_of(7, OUTER);
+            open_pages(cx, &[(7, outer)]);
+            let window = handle(7).unwrap();
+            let frames = |cx: &mut TestAppContext, count: usize| {
+                ASKED.set(0);
+                super::super::program::RENDERS.take();
+                let before = loom_bridge::with_page_snapshot(outer, |page| page.session.revision());
+                (0..count).for_each(|_| draw(cx, window));
+                let is_same = before == loom_bridge::with_page_snapshot(outer, |page| page.session.revision());
+                (ASKED.get(), super::super::program::RENDERS.take()[&outer], is_same)
+            };
+            draw(cx, window);
+            assert_eq!(frames(cx, 60), (0, 60, true), "a window without views");
+            stir(outer);
+            assert_eq!(frames(cx, 1).0, 0, "an ordinary change asks nothing");
+            VIEWS.set(vec![(7, views(1005))]);
+            stir_host(outer);
+            assert_eq!(frames(cx, 1), (1, 2, false), "the first view is seen and drawn in the same frame");
+            assert_eq!(frames(cx, 60), (0, 60, true), "a video in a view");
+            stir_host(outer);
+            stir_host(outer);
+            assert_eq!(frames(cx, 3), (1, 3, true), "the same views build nothing");
+            VIEWS.set(vec![(7, views(1006))]);
+            stir_host(outer);
+            assert_eq!(frames(cx, 3), (1, 4, false), "moved views build the page once");
+            VIEWS.take();
+            stir_host(outer);
+            assert_eq!(frames(cx, 3).0, 1, "the last view has gone");
+            stir(outer);
+            assert_eq!(frames(cx, 1).0, 0);
+            assert!(loom_bridge::loom_bridge_free(outer));
+        });
+    }
+
     #[test]
     fn a_host_with_views_and_no_pages_is_asked_when_its_page_changes() {
         two(|cx, _, _| {

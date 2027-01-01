@@ -1070,6 +1070,10 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     super::media_slots::changed(&mut live.page, names)?;
                     return Some(vec![1]);
                 }
+                [Input::Text("mediaChanged"), Input::List([]), Input::Bool(true)] => {
+                    live.stirs += 1;
+                    return Some(vec![1]);
+                }
                 [Input::Text("rowHeights"), Input::List(hints)] => {
                     live.page.set_host_heights(row_heights(hints)?);
                     return Some(vec![1]);
