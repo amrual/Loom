@@ -11,7 +11,7 @@ import LoomNavigation
 package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, LoomFlightPage, LoomChildHost, LoomRowPinSource, LoomPageViewing {
     package weak var page: Page?
     package var session: LoomRustSession
-    package let state = LoomPageViewState()
+    package let state: LoomPageViewState
     package var windowAttachment: UInt64 = 0, windowOverlays: [LoomWindowOverlay] = []
     package var onUpdate: ((LoomMetrics) -> Void)?, onWindowChange: ((LoomWindowChange) -> Void)?
     package var onFrameSizeChange: ((CGSize, CGSize) -> Void)?
@@ -35,7 +35,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
     private var guardsTyping = false
     private(set) var holdsSecureEntry = false
     package var secretInputs: [String: (field: LoomSecretField, input: LoomFieldSecretInput)] = [:]
-    private var base: LoomTheme, tokens: LoomDocumentTokenState
     package var makeRevealIcon: LoomRevealIconFactory?
     package var allowsRevealDirection: ((CGFloat) -> Bool)?
     package var onRevealChange: ((String?) -> Void)?
@@ -59,7 +58,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
     package var runtime: LoomRustSession { session }
     package var loomIsVisible: Bool { showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible) }
     private var playing: Set<ObjectIdentifier> = []
-    private var shaderGeneration = 0
     private var shaders: [UInt64: LoomLayer] = [:]
     private var finishShaders: () -> Void = {}
     package var sounds: LoomAudioAssetSource? {
@@ -91,7 +89,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
     private var focusWatch: NSKeyValueObservation?
     private let releasedNatives = NSHashTable<Element>.weakObjects()
     private var tracking: [NSTrackingArea] = [], hovers = false
-    private var owesAppearance = false
     package override var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection {
         didSet {
             guard userInterfaceLayoutDirection != oldValue else { return }
@@ -119,8 +116,8 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         mediaFactory = document.has(.media) ? media ?? context.makeNativeControl : nil
         acceptsFocus = document.meta["acceptsFocus"]?.isTruthy ?? true
         backgroundToken = document.meta["background"]?.asString ?? "background"
-        (base, tokens) = (context.theme, LoomDocumentTokenState(document: document, initialState: values))
-        let theme = base.applyingDocumentTokens(document.meta, state: tokens.value)
+        state = LoomPageViewState(theme: context.theme, tokens: LoomDocumentTokenState(document: document, initialState: values))
+        let theme = state.base.applyingDocumentTokens(document.meta, state: state.tokens.value)
         text = TextSystem(theme: theme, hostTextRegistry: texts)
         (text.hostTextTrust, text.images) = (trust, source)
         text.measureMedia = mediaMeasure
@@ -332,7 +329,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         spokenParts.values.forEach { $0.silence() }
         (spokenParts, spokenRevision) = ([:], nil)
         renderer.loadShaders(of: document) { [weak self] in
-            self?.shaderGeneration &+= 1
+            self?.state.shaderGeneration &+= 1
             self?.needsLayout = true
         }
         if document.uses(.scene3d) {
@@ -364,7 +361,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         state.awaited = nil
         change(to: next, opening)
         (deliveredImages, opened) = (images, false)
-        tokens = LoomDocumentTokenState(document: document, initialState: values)
+        state.tokens = LoomDocumentTokenState(document: document, initialState: values)
         show(document, on: next, context)
         mediaFactory = document.has(.media) ? mediaFactory ?? hostMedia ?? context.makeNativeControl : mediaFactory
         if let name = document.meta["background"]?.asString { backgroundToken = name }
@@ -372,7 +369,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         if scrollElasticity != .automatic { sendElasticity() }
         dress(context.theme)
         paintBackground()
-        (owesAppearance, needsLayout) = (true, true)
+        (state.owesAppearance, needsLayout) = (true, true)
         watchFocus()
     }
 
@@ -429,14 +426,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
     package override weak var documentTextInput: LoomDocumentTextInput? {
         didSet { layerContentsRedrawPolicy = documentTextInput == nil ? .never : .duringViewResize }
     }
-    package var loomCallOrigin: AnyObject { self }
-    package func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [LoomApp.Value]) { page?.emit(name, args) }
-    package func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) {
-        needsLayout = true
-        if window == nil { DispatchQueue.main.async { [weak self] in self?.updateNow() } }
-    }
-    package func loomRuntimeWillScheduleActions(_ runtime: LoomRustSession) {}
-
     func apply(_ environment: LoomApp.Environment, context: LoomUIContext?) {
         userInterfaceLayoutDirection = environment.direction == .rightToLeft ? .rightToLeft : .leftToRight
         reducedMotion = environment.reducedMotion
@@ -457,32 +446,10 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         get { display.raisesInScrolls }
         set { if display.raisesInScrolls != newValue { display.raisesInScrolls = newValue; needsLayout = true } }
     }
-    package var theme: LoomTheme { base }
-    package func replaceTheme(_ next: LoomTheme) {
-        dress(next)
-        owesAppearance = true
-        resourcesChanged()
-    }
     package var backgroundToken: String { didSet { paintBackground() } }
     private func paintBackground() { display.backgroundColor = text.theme.colorOrNil(.token(backgroundToken)) }
 
-    private let themeListeners = LoomThemeListeners()
-    package var loomBackingScale: LoomApp.Value { .double(text.scale) }
-    package func loomObserveTheme(_ changed: @escaping () -> Void) -> () -> Void { themeListeners.add(changed) }
-    private func dress(_ theme: LoomTheme) {
-        let changes = base.identity != theme.identity || base.isDark != theme.isDark
-        defer { if changes { themeListeners.notify() } }
-        base = theme
-        tokens.read(from: session)
-        text.theme = theme.applyingDocumentTokens(session.document.meta, state: tokens.value)
-        renderer.theme = text.theme
-    }
-
     package var liftsContentOverMedia = false { didSet { if liftsContentOverMedia != oldValue { needsLayout = true } } }
-    package var pagerBlocksSwipeBack: Bool {
-        updateNow()
-        return session.handle?.observe([.string("pagerBlocksSwipeBack")])?.firstFlag == true
-    }
     package var pausesWhenInactive = false { didSet { if pausesWhenInactive != oldValue { syncInactivePause() } } }
     private weak var followedWindow: NSWindow?
     let thumbLenses = LoomThumbLenses()
@@ -681,11 +648,11 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
     }
     package var surface: [LoomApp.Value] {
         surface(flags: LoomRustPage.hostFlags(session.document, reducedMotion, frozen: renderer.dustFrozen) | (liftsContentOverMedia && media != nil ? 2097152 : 0),
-                isRightToLeft: isRightToLeftLayout, insets: state.scrollInsets, resources: shaderGeneration, hostsFields: makeHostField != nil, showsFields: display.providesTextFields, fieldInset: textFieldInset)
+                isRightToLeft: isRightToLeftLayout, insets: state.scrollInsets, resources: state.shaderGeneration, hostsFields: makeHostField != nil, showsFields: display.providesTextFields, fieldInset: textFieldInset)
     }
 
     package func present(appearance changed: Bool = false) {
-        owesAppearance = owesAppearance || changed
+        state.owesAppearance = state.owesAppearance || changed
         guard let handle = session.handle, page?.closed == false else { return }
         if bounds.isEmpty {
             if session.hasPendingChanges { session.deferFlushForRust(); onUpdate?(LoomMetrics()) }
@@ -694,7 +661,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         if let window, text.scale != window.backingScaleFactor {
             text.scale = window.backingScaleFactor
             renderer.scale = text.scale
-            themeListeners.notify()
+            state.themeListeners.notify()
         }
         if content.bounds.size != bounds.size {
             let previous = content.bounds.size
@@ -704,12 +671,12 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         }
         let changed = session.hasPendingChanges || session.dirty
         session.deferFlushForRust()
-        if tokens.isStale(in: session) { dress(base) }
-        var theme = base
-        let appearance = owesAppearance
+        if state.tokens.isStale(in: session) { dress(state.base) }
+        var theme = state.base
+        let appearance = state.owesAppearance
         let applied = session.render(surface, [], theme: appearance ? (LoomRustSession.colors(theme), LoomWallpaperMode.packet((theme.wallpaper, theme.wallpaperPhase))) : nil, pins: pins?.prepare())
         guard applied, session.handle === handle else { session.onPagePresentation?(false); return }
-        owesAppearance = false
+        state.owesAppearance = false
         if let provider = theme.wallpaperProvider, session.document.uses(.gradient), handle.observe([.string("needsWallpaper")])?.firstFlag == true {
             let wallpaper = provider()
             (theme.wallpaper, theme.wallpaperPhase, theme.wallpaperProvider) = (wallpaper.mode, wallpaper.phase, nil)
@@ -928,25 +895,6 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         get { text.measureMedia }
         set { text.measureMedia = newValue; resourcesChanged() }
     }
-    func resourcesChanged() {
-        guard page?.closed == false, session.request([.string("mediaChanged"), .null]) != nil else { return }
-        session.dirty = true
-        needsLayout = true
-    }
-
-    package func setSecretText(_ text: String?, for name: String) {
-        guard !name.isEmpty, self.text.setSecretText(text, for: name) else { return }
-        shaderGeneration &+= 1
-        resourcesChanged()
-    }
-
-    package func invalidateMedia(_ matching: (String) -> Bool) {
-        let names = slots.mounts.values.compactMap { matching($0.element.style.image) ? LoomApp.Value.string($0.element.style.image) : nil }
-        guard !names.isEmpty, session.request([.string("mediaChanged"), .list(names)]) != nil else { return }
-        session.dirty = true
-        present()
-    }
-
     private func native(id: String) -> (element: Element, control: LoomNativeControl)? {
         guard !id.isEmpty, let element = slots.mounts.values.first(where: { $0.element.style.id == id })?.element else { return nil }
         return (element.renderObject as? LoomNativeControl).map { (element, $0) }
@@ -1102,6 +1050,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         guardTyping()
     }
     package func beep() { LoomModalMorph.beep() }
+    package func themeChanged() { renderer.theme = text.theme }
     package func flashReveal(_ frame: CGRect) { _ = LoomRevealMotion.flash(frame: frame, color: LoomRevealRuntimePlan.lightColor(text.theme), delay: 0, in: content) }
     package func putText(_ text: String) { LoomHostPasteboard.copy(text) }
     package func showCursor(_ name: String, at point: CGPoint) {

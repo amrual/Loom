@@ -4,12 +4,15 @@ import LoomBridge
 import LoomCore
 
 package final class LoomPageViewState {
+    var base: LoomTheme, tokens: LoomDocumentTokenState
+    var owesAppearance = false, shaderGeneration = 0
+    let themeListeners = LoomThemeListeners()
     var awaited: (id: String, flash: Bool)?
     var scrollInsets: (top: CGFloat, bottom: CGFloat)?
     var onPageScroll: ((any LoomScrollMetrics) -> Void)?, shownScroll: CGPoint?
     var landing: (goal: CGFloat?, reply: (Bool) -> Void)?
     let scrollFollowers = LoomThemeListeners()
-    package init() {}
+    init(theme: LoomTheme, tokens: LoomDocumentTokenState) { (base, self.tokens) = (theme, tokens) }
 }
 
 package protocol LoomPageViewing: LoomPageHolder, LoomRuntimeDelegate {
@@ -18,10 +21,55 @@ package protocol LoomPageViewing: LoomPageHolder, LoomRuntimeDelegate {
     func present(appearance changed: Bool)
     func updateNow()
     func flashReveal(_ frame: CGRect)
+    func themeChanged()
     var scrollElasticity: LoomScrollElasticity { get }
 }
 
 package extension LoomPageViewing {
+    func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [LoomApp.Value]) { page?.emit(name, args) }
+    func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) {
+        needsLayout = true
+        if window == nil { DispatchQueue.main.async { [weak self] in self?.updateNow() } }
+    }
+
+    var theme: LoomTheme { state.base }
+    func replaceTheme(_ next: LoomTheme) {
+        dress(next)
+        state.owesAppearance = true
+        resourcesChanged()
+    }
+    var loomBackingScale: LoomApp.Value { .double(text.scale) }
+    func loomObserveTheme(_ changed: @escaping () -> Void) -> () -> Void { state.themeListeners.add(changed) }
+    func dress(_ theme: LoomTheme) {
+        let changes = state.base.identity != theme.identity || state.base.isDark != theme.isDark
+        defer { if changes { state.themeListeners.notify() } }
+        state.base = theme
+        state.tokens.read(from: session)
+        text.theme = theme.applyingDocumentTokens(session.document.meta, state: state.tokens.value)
+        themeChanged()
+    }
+
+    var pagerBlocksSwipeBack: Bool {
+        updateNow()
+        return session.handle?.observe([.string("pagerBlocksSwipeBack")])?.firstFlag == true
+    }
+    func resourcesChanged() {
+        guard page?.closed == false, session.request([.string("mediaChanged"), .null]) != nil else { return }
+        session.dirty = true
+        needsLayout = true
+    }
+    func setSecretText(_ text: String?, for name: String) {
+        guard !name.isEmpty, self.text.setSecretText(text, for: name) else { return }
+        state.shaderGeneration &+= 1
+        resourcesChanged()
+    }
+    func invalidateMedia(_ matching: (String) -> Bool) {
+        let names = slots.mounts.values.compactMap { matching($0.element.style.image) ? LoomApp.Value.string($0.element.style.image) : nil }
+        guard !names.isEmpty, session.request([.string("mediaChanged"), .list(names)]) != nil else { return }
+        session.dirty = true
+        present(appearance: false)
+    }
+
     func interactiveRegion(at point: CGPoint) -> (id: String, frame: CGRect)? {
         guard self.page?.closed == false, let page = session.handle, var hit = page.observe([.string("tap"), .double(point.x), .double(point.y)]),
               let key = hit.integer(8), hit.integer(4) != nil, hit.double() != nil, hit.double() != nil, let frame = hit.rect(),
@@ -74,7 +122,7 @@ package extension LoomPageViewing {
         state.scrollInsets = (top, bottom)
         needsLayout = true
     }
-    func sendElasticity() { session.pointer([.int(23), .bool(scrollElasticity != .none)], window: .zero, flags: 0, time: Date().timeIntervalSince1970) }
+    func sendElasticity() { _ = session.pointer([.int(23), .bool(scrollElasticity != .none)], window: .zero, flags: 0, time: Date().timeIntervalSince1970) }
     func followPageScroll(_ report: @escaping (any LoomScrollMetrics) -> Void) { (state.onPageScroll, state.shownScroll) = (report, LoomPageScroll(session.handle)?.scrollOffset) }
     func awaitScroll(_ reply: ((Bool) -> Void)?) {
         let replaced = state.landing
