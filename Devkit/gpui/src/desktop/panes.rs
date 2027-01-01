@@ -453,6 +453,7 @@ pub fn loom_host_open_window(id: u32, title: char_p::Ref<'_>, width: f32, height
     if page != 0 && !program::invite(id, page, [width, height]) {
         return failed(id);
     }
+    if id == 0 && page != 0 { return; }
     if floats { place::make_floating(id); }
     if borderless { wm::make_borderless(id); }
     ASKED.with_borrow_mut(|asked| asked.push(Asked { id, title: title.to_str().to_owned(), width, height }));
@@ -1193,6 +1194,23 @@ mod tests {
 
     const SECRET: &str = r#"TextField("Password").secure(true).secretField("password").frame(width: 90, height: 30).fillWidth().fillHeight()"#;
     const TAPS: &str = "state taps = 0\nRect().fillWidth().fillHeight().onTap { taps = taps + 1; emit(\"tapped\", taps) }";
+
+    #[test]
+    fn a_page_for_the_first_window_waits_for_it_and_opens_no_other() {
+        let asked = || ASKED.with_borrow(|asked| asked.iter().map(|asked| asked.id).collect::<Vec<_>>());
+        let page = page_of(7, TAPS);
+        loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
+        assert!(asked().is_empty());
+        assert!(loom_bridge::seat_page(page).is_none(), "the page waits for the window");
+        program::enter(0);
+        assert!(loom_bridge::seat_page(page).is_none(), "the first window holds the page");
+        program::leave();
+        assert!(loom_bridge::seat_page(page).is_some(), "the page is free when the window goes");
+        loom_bridge::unseat_page(page);
+        loom_host_open_window(0, c"Empty".into(), 200., 100., false, false, 0);
+        assert_eq!(asked(), [0]);
+        ASKED.take();
+    }
 
     #[test]
     fn a_window_with_a_page_keeps_its_input_and_the_host_keeps_the_rest() {
