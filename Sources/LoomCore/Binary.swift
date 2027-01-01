@@ -60,7 +60,6 @@ struct Writer {
     private var shapes: [ObjectIdentifier: Int] = [:]
     private var lastShape: (ObjectIdentifier, Int)?
     var shapeKeyIndices: [[Int]] = []
-    var shaped = true
     var features: UInt16 = 0
 
     mutating func u8(_ v: UInt8) { bytes.append(v) }
@@ -137,9 +136,8 @@ struct Writer {
             u8(6); uint(l.count)
             for e in l { value(e) }
         case let .record(r):
-            if r.isEmpty || !shaped {
-                u8(7); uint(r.count)
-                for (k, v) in r { string(k); value(v) }
+            if r.isEmpty {
+                u8(7); uint(0)
             } else {
                 u8(8); shape(r.shape)
                 for v in r.values { value(v) }
@@ -151,20 +149,14 @@ struct Writer {
 }
 
 extension Document {
-    public func encoded() -> Data { encoded(formatVersion: Document.formatVersion) }
-
-    func encoded(formatVersion requested: UInt16) -> Data {
+    public func encoded() -> Data {
         var body = Writer()
-        let version = requested
-        body.shaped = version >= 6
         body.bytes.reserveCapacity(actions.count * 16 + nodes.count * 8)
         body.string(title)
         body.uint(state.count)
         for s in state { body.string(s.name); body.value(s.initial) }
-        if version >= 2 {
-            body.uint(functions.count)
-            for f in functions { body.string(f) }
-        }
+        body.uint(functions.count)
+        for f in functions { body.string(f) }
         Self.encode(exprs, &body)
         body.uint(actions.count)
         for a in actions { body.features |= (a.wireTags & (1 << 16) != 0 ? 1 << 8 : 0) | (a.wireTags & ((1 << 12) | (1 << 13)) != 0 ? 1 << 7 : 0); Self.encode(a.ops, &body) }
@@ -186,20 +178,16 @@ extension Document {
             for c in n.children { body.uint(Int(c)) }
         }
         body.uint(Int(root))
-        if version >= 3 {
-            body.uint(handlers.count)
-            for h in handlers { body.string(h.name); body.uint(h.parameters); body.uint(Int(h.action)) }
+        body.uint(handlers.count)
+        for h in handlers { body.string(h.name); body.uint(h.parameters); body.uint(Int(h.action)) }
+        body.uint(sources.count)
+        for s in sources {
+            body.uint(Int(s.slot)); body.uint(Int(s.function)); body.uint(s.args.count)
+            for a in s.args { body.uint(Int(a)) }
         }
-        if version >= 4 {
-            body.uint(sources.count)
-            for s in sources {
-                body.uint(Int(s.slot)); body.uint(Int(s.function)); body.uint(s.args.count)
-                for a in s.args { body.uint(Int(a)) }
-            }
-            body.value(.record(meta))
-        }
+        body.value(.record(meta))
         body.features |= (hasAsyncActions ? 1 << 7 : 0) | (body.shapeKeyIndices.isEmpty ? 0 : 1 << 6)
-        var written = version
+        var written = Document.formatVersion
         while written >= 6, written <= 10, body.features & (1 << written) == 0 {
             written -= 1
             if written == 5, vectors.isEmpty { written = 4 }

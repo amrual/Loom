@@ -129,7 +129,6 @@ typedef struct {
     uint32_t lines;
     double width;
     double height;
-    double line_height;
     double advance;
     double ascent;
     double descent;
@@ -139,7 +138,6 @@ typedef struct {
     uint32_t boxes;
     bool truncated;
     bool runs_right_to_left;
-    double middle;
 } LoomLaidText;
 typedef struct { const LoomLayQuote *_Nonnull data; size_t length; } LoomLayQuotes;
 typedef struct { LoomLaidLine *_Nonnull data; size_t length; } LoomLaidLines;
@@ -829,7 +827,7 @@ typedef enum : uint32_t {
 typedef struct { double x, y, width, height; } LoomWebkitArea;
 typedef struct { double red, green, blue, alpha; } LoomWebkitColor;
 typedef struct { double size; LoomWebkitColor ink, paper; bool secret; } LoomWebkitField;
-typedef struct { const char *_Nonnull title, *_Nullable command; bool enabled, header, checked; } LoomWebkitOption;
+typedef struct { const char *_Nonnull title, *_Nullable command, *_Nullable key; bool enabled, header, checked; } LoomWebkitOption;
 typedef struct { const LoomWebkitOption *_Nullable data; size_t length; } LoomWebkitOptions;
 typedef struct { const int64_t *_Nullable data; size_t back, forward; } LoomWebkitHistory;
 typedef struct {

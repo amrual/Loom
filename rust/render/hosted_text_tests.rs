@@ -215,6 +215,7 @@ fn a_private_label_never_becomes_a_shared_text_or_a_host_diagnostic() {
     let c = open(true);
     assert_ne!(loom_text_private_block(c.id, 0), first);
     assert_eq!(places(&a), places(&c));
+    assert!(observed(&c, &[text("textAt"), way_to(&c, loom_render::Kind::Text, 0), num(6.), num(6.)]).is_none());
     assert_eq!(asked_texts(), 0);
     assert!(!LEAKED.get());
     loom_text_private_forget(a.id);
@@ -754,6 +755,123 @@ fn a_double_click_takes_the_link_that_the_app_names() {
     let link = select(&mut page, [x + width / 2., row], 2, Some(4..17), None).unwrap();
     assert_eq!(link.part(), "one two three");
     assert_eq!(select(&mut page, [x + width + 30., row], DRAG, None, None).unwrap().part(), "one two three now");
+}
+
+#[test]
+fn a_double_click_takes_the_whole_link_of_the_page() {
+    let _guard = exclusive();
+    let (mut page, [x, y, width, height]) = words_page(r#"Text("see [one **two** three](https://example.com) now").markdown().selectable()"#);
+    assert_eq!(clicked(&mut page, [x + width / 2., y + height / 2.], 2), "one two three");
+    assert_eq!(clicked(&mut page, [x + 3., y + height / 2.], 2), "see");
+}
+
+#[test]
+fn a_double_click_beside_the_letters_of_a_link_takes_the_word() {
+    let _guard = exclusive();
+    let (mut page, [x, y, width, height]) =
+        words_page(r#"Text("see [one two three](https://a.b) now").markdown().selectable().font(size: 13).lineHeight(points: 80)"#);
+    assert_eq!(clicked(&mut page, [x + width / 2., y + 2.], 2), "two");
+    let rows = (1..height as i32).map(|row| [x + width / 2., y + f64::from(row)]);
+    let (on_link, beside): (Vec<_>, Vec<_>) = rows.partition(|&at| pointed(&mut page, 0, at).link.is_some());
+    assert!(on_link.len() > 10 && beside.len() > 40, "{on_link:?}");
+    assert!(on_link.into_iter().all(|at| clicked(&mut page, at, 2) == "one two three"));
+    assert!(beside.into_iter().all(|at| clicked(&mut page, at, 2) == "two"));
+}
+
+struct Pointed {
+    text: String,
+    facts: u8,
+    link: Option<(String, String, std::ops::Range<usize>, [f64; 4])>,
+}
+
+fn pointed(page: &mut Page, index: usize, [x, y]: [f64; 2]) -> Pointed {
+    let [left, top, ..] = places(page)[index];
+    let way = way_to(page, loom_render::Kind::Text, index);
+    let reply = observed(page, &[text("textAt"), way, num(x - left), num(y - top)]).unwrap();
+    let mut reader = Reader(&reply);
+    let (text, facts) = (reader.text(), reader.byte());
+    let link = (!reader.0.is_empty()).then(|| {
+        let (target, title, start, end) = (reader.text(), reader.text(), reader.count(), reader.count());
+        let frame: Vec<_> = reader.0.chunks(8).map(|part| f64::from_le_bytes(part.try_into().unwrap())).collect();
+        (target, title, start..end, frame.try_into().unwrap())
+    });
+    Pointed { text, facts, link }
+}
+
+#[test]
+fn a_page_tells_what_stands_at_a_point_of_its_text() {
+    const LETTER: u8 = 1;
+    const INSIDE: u8 = 2;
+    const COVERED: u8 = 4;
+    const LINKS: u8 = 8;
+    const TOUCHED: u8 = 16;
+    let _guard = exclusive();
+    let (mut page, [x, y, width, height]) = words_page(
+        r#"Text("see [one **two** three](https://a.b) or [four](https://a.b)").markdown()
+        Text(spans: [["text": "hidden", "spoiler": true, "link": "under"]])
+        Text(spans: [["text": "let one = 1", "quote": ["id": "a", "header": "Swift", "link": "copy"]]])
+        Text("plain")"#,
+    );
+    let first = pointed(&mut page, 0, [x + 2., y + height / 2.]);
+    assert_eq!((first.text.as_str(), first.facts), ("see one two three or four", LETTER | INSIDE | LINKS));
+    assert!(first.link.is_none());
+    for (at, range) in [(0.35, 4..17), (0.6, 4..17), (0.97, 21..25)] {
+        let (target, title, found, [left, top, wide, high]) = pointed(&mut page, 0, [x + width * at, y + height / 2.]).link.unwrap();
+        assert_eq!((target.as_str(), title.as_str(), found), ("https://a.b", "", range));
+        assert!((left..left + wide).contains(&(width * at)) && top >= 0. && top + high <= height + 1., "{left} {top} {wide} {high}");
+    }
+    let beside = pointed(&mut page, 0, [x + width + 20., y + height / 2.]);
+    assert!(beside.facts == LINKS && beside.link.is_none());
+    let at = inside(&mut page, 1, 0.5);
+    let covered = pointed(&mut page, 1, at);
+    assert_eq!(covered.facts, LETTER | INSIDE | COVERED | LINKS | TOUCHED);
+    assert!(covered.link.is_none());
+    let [left, top, ..] = places(&page)[2];
+    let header = pointed(&mut page, 2, [left + 20., top + 10.]);
+    assert_eq!((header.text.as_str(), header.facts), ("let one = 1", INSIDE | LINKS));
+    let (target, title, range, [_, _, _, bar]) = header.link.unwrap();
+    assert_eq!((target.as_str(), title.as_str(), range), ("copy", "Swift", 0..0));
+    assert!(bar > 10.);
+    let at = inside(&mut page, 3, 0.5);
+    let plain = pointed(&mut page, 3, at);
+    assert!(plain.text == "plain" && plain.facts == LETTER | INSIDE && plain.link.is_none());
+    assert_eq!(asked_texts(), 0);
+}
+
+#[test]
+fn a_closed_spoiler_is_touched_one_point_above_and_below() {
+    let _guard = exclusive();
+    let (mut page, [x, y, width, height]) =
+        words_page(r#"Text(spans: [["text": "hidden", "spoiler": true]]).font(size: 13).lineHeight(points: 40)"#);
+    let mut reached = |fact: u8| {
+        let rows = (-400..height as i32 * 10 + 400).map(|row| f64::from(row) / 10.);
+        let rows: Vec<_> = rows.filter(|row| pointed(&mut page, 0, [x + width / 2., y + row]).facts & fact != 0).collect();
+        [rows[0], rows[rows.len() - 1]]
+    };
+    let ([top, bottom], [above, below]) = (reached(4), reached(16));
+    assert!(top > -39. && (top - above - 1.).abs() < 0.11 && (below - bottom - 1.).abs() < 0.11, "{above} {top} {bottom} {below}");
+}
+
+#[test]
+fn a_cut_a_right_to_left_and_a_protected_text_are_found_at_their_painted_letters() {
+    let _guard = exclusive();
+    let mut page = opened(r#"VStack(alignment: .leading) {
+        Text("one two three four").lineLimit(1).frame(width: 80)
+        Text("see [one](https://a.b)").markdown()
+        VStack { Text("see [one](https://a.b)").markdown() }.preventsCapture()
+        Text("ראה [שלום](https://a.b)").markdown()
+    }"#, vec![0]);
+    let found = [[0.1, 0.9], [0.1, 0.9], [0.1, 0.9], [0.9, 0.1]].into_iter().enumerate().map(|(index, sides)| {
+        let [left, top, width, height] = places(&page)[index];
+        let mut at = |part| pointed(&mut page, index, [left + width * part, top + height / 2.]);
+        let [first, last, beside] = [sides[0], sides[1], 1.1].map(&mut at);
+        assert_eq!([first.facts & 3, last.facts & 3, beside.facts & 3], [3, 3, 0], "{index}");
+        assert!(first.link.is_none() && beside.link.is_none(), "{index}");
+        (last.text, last.link.map(|(target, _, range, _)| (target, range)))
+    });
+    let link = |range| Some(("https://a.b".to_owned(), range));
+    let wanted = [("one two three four", None), ("see one", link(4..7)), ("see one", link(4..7)), ("ראה שלום", link(7..15))];
+    assert_eq!(found.collect::<Vec<_>>(), wanted.map(|(text, link)| (text.to_owned(), link)));
 }
 
 fn host_letters(shown: &str, rows: &[&[(i64, i64, f64, f64, bool)]]) -> Vec<u8> {

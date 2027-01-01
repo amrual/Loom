@@ -34,6 +34,16 @@ A direct page of the Mac takes the element by its id, `present(_ id:, in: host)`
 
 ### Navigation stack and swipe back
 
+On a `LoomApp.Page` with an installed Rust screen stack, set skin motion on the owning page, not on its contents or on a global stage:
+
+```swift
+try page.set(.section(duration: 0.24, shift: 100, curve: "easeOutCirc"))
+try page.set(.header(duration: 0.15, curve: "easeOut"))
+```
+
+Durations are in seconds; a nil section shift selects the stack's usual depth. Pass a nil duration to clear that override; the section returns to the normal stack motion and the header to its standard timing.
+Settings do not carry over to another window. An ordinary content page or a closed page rejects the request; setting motion does not open a screen stack or migrate a legacy navigation controller.
+
 Use `LoomNavigationController(root:)` for a stack of screen objects. `push(_:)` promotes an existing instance without duplicating it, `pop()` keeps the last page, and `popToRoot()` returns the removed pages. The stage hosts the page and its backdrop. Build a `LoomTransitionPlan` with the stage geometry and page metrics, then run `stage.transition` for push or pop.
 
 For a preloaded stack, use `navigation.push(contentsOf: [parent, detail]) { top in … }`. The stack applies normal push identity rules in order, then calls the closure once with the final page and implicit actions disabled. Attach only that page using the host’s immediate display path.

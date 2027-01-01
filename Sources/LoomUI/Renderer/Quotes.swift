@@ -9,7 +9,6 @@ struct Quoted: Hashable {
 
 struct QuoteBox {
     let frame: CGRect
-    let quote: LoomQuote
     let title: TextBlock?
 
     var header: CGRect? { TextQuoteMetrics.headerFrame(in: frame, hasHeader: title != nil) }
@@ -22,23 +21,6 @@ extension TextBlock {
         case .center: return smooth ? free / 2 : (free / 2).rounded()
         case .end: return free
         default: return 0
-        }
-    }
-}
-
-extension Typesetter.Content {
-    var hasLinks: Bool { marks.contains { $0.link != nil } || quotes.contains { $0.title != nil && $0.quote.link != nil } }
-}
-
-extension Typesetter.Placed {
-    var corner: CGPoint { CGPoint(x: Double(origin.x) + block.shift(width: width, align: align), y: Double(origin.y)) }
-
-    func isHeader(_ p: CGPoint) -> Bool { block.quotes.contains { $0.header?.offsetBy(dx: corner.x, dy: corner.y).contains(p) ?? false } }
-
-    var headers: [(text: String, target: String, frame: CGRect)] {
-        block.quotes.compactMap { box in
-            guard let target = box.quote.link, let frame = box.header else { return nil }
-            return (box.quote.header ?? "", target, frame.offsetBy(dx: corner.x, dy: corner.y))
         }
     }
 }

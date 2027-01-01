@@ -317,7 +317,7 @@ struct Rare: StylePart {
     var longPressDelay: Double? = nil
     var onAppear: Int32? = nil
     var onDisappear: Int32? = nil
-    var flightTarget: Value = .null
+    var flightTargetId: String? = nil
     var rowPin: Value = .null
     var scrollPath: Value = .null
     var embedState: Value = .null
@@ -336,7 +336,6 @@ struct Rare: StylePart {
     var stripWheel: Bool = false
     var stripPassesWheel: Bool = false
     var blocksPaging: Bool = false
-    var swallowsScroll: Bool = false
     var controlled: Bool = false
     var hardEdges: Bool = false
     var hold: Bool = false
@@ -435,15 +434,12 @@ struct RareControl: StylePart {
     var steps: Value = .null
     var markers: Value = .null
     var pager: Bool = false
-    var elastic: LoomElastic? = nil
+    var inelastic: Bool = false
     var lineWidth: CGFloat? = nil
     var vertical: Bool = false
     var reveal: Value = .null
-    var scrollBinding: Int32? = nil
-    var geometryBinding: Int32? = nil
     var menuPoint: Bool = false
     var tapPoint: Bool = false
-    var hoverPoint: Bool = false
     var onReveal: Int32? = nil
     var checkmark: String = ""
     var offTint: ColorRef? = nil
@@ -451,7 +447,6 @@ struct RareControl: StylePart {
     var glassGroup: CGFloat = -1
     var linear: Value = .null
     var playback: Value = .null
-    var knob: CGFloat? = nil
     var chart: StyleBox<RareChart>?
     static let defaults = RareControl()
 }
@@ -501,9 +496,7 @@ struct RareInteract: StylePart {
     var onScrub: Int32? = nil
     var onPage: Int32? = nil
     var hoverImage: String = ""
-    var pressImage: String = ""
-    var hoverTint: ColorRef? = nil
-    var pressTint: ColorRef? = nil
+    var stateFlags: UInt8 = 0
     var cursor: String = ""
     var tooltip: String = ""
     var onDrop: Int32? = nil
@@ -596,7 +589,7 @@ struct RareLayout: StylePart {
         if let f = b.v.fx, f.v.mask != .null || hasNonShapeEffects { return false }
         if let c = b.v.control, c.v.glassGroup >= 0 || c.v.reveal != .null { return false }
         if let k = b.v.motion?.v.keyframes, !k.onlyMovesLayer { return false }
-        if let i = b.v.interact, i.v.hoverColor != nil || i.v.pressColor != nil || i.v.ripple != nil || !i.v.hoverImage.isEmpty || !i.v.pressImage.isEmpty || i.v.hoverTint != nil || i.v.pressTint != nil { return false }
+        if let i = b.v.interact, i.v.hoverColor != nil || i.v.pressColor != nil || i.v.ripple != nil || !i.v.hoverImage.isEmpty || i.v.stateFlags != 0 { return false }
         return true
     }
     package var pageTextFlow: (align: Align, indentsFromRight: Bool) {
@@ -637,10 +630,16 @@ struct RareLayout: StylePart {
         if on { own(\.motion).v.layerFlags |= bit } else if rare?.v.motion != nil { own(\.motion).v.layerFlags &= ~bit }
     }
 
+    private mutating func setStateLook(_ bit: UInt8, _ on: Bool) {
+        if on { own(\.interact).v.stateFlags |= bit } else if rare?.v.interact != nil { own(\.interact).v.stateFlags &= ~bit }
+    }
+    package var hasStateLook: Bool { rare?.v.interact.map { !$0.v.hoverImage.isEmpty || $0.v.stateFlags != 0 } ?? false }
+
     public var morphsText: Bool { (rare?.v.fx?.v.textTransitionFlags ?? 0) & 2 != 0 }
     public var keepsShownText: Bool { (rare?.v.fx?.v.textTransitionFlags ?? 0) & 1 != 0 }
     public var motionCurve: LoomCurve? { self[dynamicMember: \Rare.animation] > 0 ? self[dynamicMember: \RareMotion.animationCurve] : nil }
     public var pushesContent: Bool { rare?.v.fx?.v.contentTransition.hasPrefix("push") == true }
+    public var flightTargetId: String? { get { self[dynamicMember: \Rare.flightTargetId] } set { self[dynamicMember: \Rare.flightTargetId] = newValue } }
     public static let rightToLeftDirection: UInt8 = 2
     private var hasBoxShape: Bool {
         guard let b = rare else { return false }
@@ -648,13 +647,7 @@ struct RareLayout: StylePart {
         guard b.v.borderWidth > 0, let f = b.v.fx else { return false }
         return f.v.dash != .null && f.v.pathData.isEmpty
     }
-    public var elastic: LoomElastic {
-        get { rare?.v.control?.v.elastic ?? .both }
-        set { own(\.control).v.elastic = newValue }
-    }
-    public var hasEffects: Bool { rare != nil && (hasNonShapeEffects || hasBoxShape) }
-
-    public var hasNonShapeEffects: Bool {
+    private var hasNonShapeEffects: Bool {
         guard let f = rare?.v.fx else { return false }
         return f.v.preventsCapture || f.v.flags & 256 != 0 || Style.paints(f)
     }
@@ -667,25 +660,16 @@ struct RareLayout: StylePart {
         f.v.flags & 255 != 0 || f.v.particles != .null || f.v.transform != .null || f.v.anchor != .null || !f.v.blend.isEmpty || f.v.backdrop != .null
             || f.v.stroke != .null || f.v.dash != .null || !f.v.lineCap.isEmpty || !f.v.lineJoin.isEmpty || !f.v.fillRule.isEmpty || f.v.maskContent
     }
-    public var flightTargetId: String? {
-        let id: String?
-        switch self.flightTarget {
-        case let .string(name): id = name
-        case let .record(fields): id = fields["id"]?.asString
-        default: id = nil
-        }
-        return id?.isEmpty == false ? id : nil
-    }
     public var needsLayer: Bool {
         if background != nil || opacity < 1 || clip { return true }
         guard let b = rare else { return false }
-        if flightTargetId != nil || b.v.rowPin != .null || b.v.scrollPath != .null { return true }
+        if b.v.flightTargetId != nil || b.v.rowPin != .null || b.v.scrollPath != .null { return true }
         if b.v.borderWidth > 0 || b.v.shadow > 0 || b.v.scale != 1 || b.v.scaleX != 1 || b.v.scaleY != 1 || b.v.rotation != 0 || b.v.offsetX != 0 || b.v.offsetY != 0 || b.v.animation > 0 { return true }
         if let i = b.v.interact, i.v.pressColor != nil || i.v.hoverColor != nil || i.v.ripple != nil || i.v.pressScale != 1 { return true }
         if let m = b.v.motion, m.v.layerFlags != 0 || (!m.v.transition.isEmpty && m.v.transition != "none") || m.v.keyframes != nil || m.v.zIndex != 0 { return true }
         if let f = b.v.fx, !f.v.contentTransition.isEmpty || f.v.flags & 512 != 0 || f.v.body != .null || f.v.physics != .null || f.v.joint != .null || f.v.panel3d != .null { return true }
         if let c = b.v.control, c.v.glassGroup >= 0 || c.v.onReveal != nil && c.v.reveal != .null { return true }
-        return hasEffects
+        return hasNonShapeEffects || hasBoxShape
     }
     public var stepCount: Int { self.steps.asList?.count ?? 0 }
     public var stepsTitled: Bool {
@@ -775,16 +759,13 @@ struct RareLayout: StylePart {
         v.isFinite ? CGFloat(min(max(v, -1e7), 1e7)) : length && !v.isNaN ? (v > 0 ? .infinity : -1e7) : nil
     }
 
-    private static func extent(_ v: Value) -> (CGFloat?, CGFloat?) {
+    static func length(_ v: Value) -> CGFloat? {
         if case let .string(text) = v {
-            if text.hasSuffix("%"), let n = Double(text.dropLast()), n.isFinite, n >= 0 { return (nil, CGFloat(min(n, 1000) / 100)) }
-            if text == "infinity" || text == "fill" || text == "inf" { return (.infinity, nil) }
+            if text.hasSuffix("%"), let n = Double(text.dropLast()), n.isFinite, n >= 0 { return nil }
+            if text == "infinity" || text == "fill" || text == "inf" { return .infinity }
         }
-        return (v.asDouble.flatMap { coordinate($0, length: true) }, nil)
+        return v.asDouble.flatMap { coordinate($0, length: true) }
     }
-
-    static func percent(_ v: Value) -> CGFloat? { extent(v).1 }
-    static func length(_ v: Value) -> CGFloat? { extent(v).0 }
 
     static func number(_ v: Value) -> Double? { v.asDouble.flatMap { $0.isNaN ? nil : $0 } }
     static func finite(_ v: Value) -> CGFloat? { v.asDouble.flatMap { coordinate($0, length: false) } }
@@ -922,9 +903,10 @@ struct RareLayout: StylePart {
         case .fit: self.fit = v.isTruthy
         case .glassSize: self.glassSize = v.asString ?? ""
         case .pager: self.pager = v.isTruthy
-        case .elastic: elastic = LoomElastic(v)
+        case .elastic:
+            let s = v.text
+            self.inelastic = s == "none" || s == "off" || s == "false"
         case .lineWidth: self.lineWidth = v.asCoordinate
-        case .knob: self.knob = Style.finite(v).flatMap { $0 > 0 ? $0 : nil }
         case .accessibilityAction: self.accessibilityAction = v.asList.map { $0.first?.text ?? "" } ?? v.text
         case .vertical: self.vertical = v.isTruthy
         case .aboveNatives:
@@ -962,13 +944,9 @@ struct RareLayout: StylePart {
             self.stripWheel = v.isTruthy
             self.stripPassesWheel = v.asString == "pass"
         case .blocksPaging: self.blocksPaging = v.isTruthy
-        case .swallowsScroll: self.swallowsScroll = v.isTruthy
         case .controlled: self.controlled = v.isTruthy
-        case .scrollBinding: self.scrollBinding = v.asInt.flatMap { Int32(exactly: $0) }
-        case .geometryBinding: self.geometryBinding = v.asInt.flatMap { Int32(exactly: $0) }
         case .menuPoint: self.menuPoint = v.isTruthy
         case .tapPoint: self.tapPoint = v.isTruthy
-        case .hoverPoint: self.hoverPoint = v.isTruthy
         case .corners: self.corners = v
         case .borderSides: self.borderSides = v
         case .contentInsets: self.contentInsets = v
@@ -1016,9 +994,9 @@ struct RareLayout: StylePart {
             let t = v.text; self.truncation = t == "middle" ? 1 : t == "head" || t == "start" ? 2 : t == "balance" ? 3 : t == "clip" ? 4 : 0
         case .checkmark: self.checkmark = v.asString ?? ""
         case .hoverImage: self.hoverImage = v.text
-        case .pressImage: self.pressImage = v.text
-        case .hoverTint: self.hoverTint = ColorRef(v)
-        case .pressTint: self.pressTint = ColorRef(v)
+        case .pressImage: setStateLook(1, !v.text.isEmpty)
+        case .hoverTint: setStateLook(2, ColorRef(v) != nil)
+        case .pressTint: setStateLook(4, ColorRef(v) != nil)
         case .cursor: self.cursor = v.text
         case .tooltip: self.tooltip = v.text
         case .secure: self.secure = v.isTruthy
@@ -1039,8 +1017,10 @@ struct RareLayout: StylePart {
         case .chartType: self.chartType = v.text
         case .chartOptions: self.chartOptions = v
         case .onAppear, .onDisappear, .onFlight, .rowSpacing: break
-        case .minWidth, .minCellWidth, .cellHeight, .blobs, .glassWave, .priority, .justify, .position, .twist, .clockwise, .cancelIcon, .inset, .cutout, .animated, .force, .ceilShares, .alignsOverflow, .pixelCenter, .counterKerned, .counterReversed, .counterCount, .compact, .origin, .step, .loading, .rasterize, .svg, .loadMore, .series, .axisX, .chartRange, .chartVisible, .flightSource, .progress, .iconOffset, .badge, .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing: break
-        case .flightTarget: self.flightTarget = v
+        case .minWidth, .minCellWidth, .cellHeight, .blobs, .glassWave, .priority, .justify, .position, .twist, .clockwise, .cancelIcon, .inset, .cutout, .animated, .force, .ceilShares, .alignsOverflow, .pixelCenter, .counterKerned, .counterReversed, .counterCount, .compact, .origin, .step, .loading, .rasterize, .svg, .knob, .swallowsScroll, .scrollBinding, .geometryBinding, .hoverPoint, .loadMore, .series, .axisX, .chartRange, .chartVisible, .flightSource, .progress, .iconOffset, .badge, .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing: break
+        case .flightTarget:
+            let id: String? = switch v { case let .string(name): name; case let .record(fields): fields["id"]?.asString; default: nil }
+            self.flightTargetId = id?.isEmpty == false ? id : nil
         case .rowPin: self.rowPin = v
         case .scrollPath: self.scrollPath = v
         case .embedState: self.embedState = v
@@ -1072,13 +1052,5 @@ public enum DropKinds {
 
     public static func list(_ mask: UInt8) -> Value {
         .list(names.filter { mask & $0.1 != 0 }.map { .string($0.0) })
-    }
-}
-
-public enum LoomElastic: UInt8, Hashable {
-    case both, top, bottom, none
-
-    public init(_ v: Value) {
-        let s = v.text; self = s == "none" || s == "off" || s == "false" ? .none : s == "top" || s == "leading" ? .top : s == "bottom" || s == "trailing" ? .bottom : .both
     }
 }

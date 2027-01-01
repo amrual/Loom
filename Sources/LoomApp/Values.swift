@@ -1,5 +1,7 @@
 import Foundation
 import LoomCore
+@_exported import func CLoomBridge.loom_nav_advance
+@_exported import struct CLoomBridge.LoomSwipeUpdate
 @_exported import func LoomCore.detectedTextLinks
 @_exported import enum LoomCore.ColorRef
 @_exported import struct LoomCore.Document

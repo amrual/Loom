@@ -16,15 +16,6 @@ public final class HostedText {
     typealias Tile = (picture: FlightPicture, frame: CGRect)
     typealias Tiles = (_ visible: CGRect, _ scale: Double, _ ink: Ink) -> [Tile]?
 
-    struct Placed: SelectableText {
-        let hosted: HostedText
-        let origin: CGPoint
-
-        var text: String { hosted.text }
-        var area: CGRect { CGRect(origin: origin, size: hosted.size) }
-        func span(of link: Mark) -> Range<Int> { link.start..<link.end }
-    }
-
     struct Action {
         let id: String
         let payload: Value
@@ -149,10 +140,16 @@ public final class HostedText {
                                                    height: e.frame.height - s.padding.top - s.padding.bottom))
     }
 
-    func marks(at point: CGPoint, slop: CGFloat) -> [Mark] {
-        func holds(_ rect: CGRect) -> Bool { rect.insetBy(dx: 0, dy: -slop).contains(point) }
-        return links.filter { $0.frames.contains(where: holds) }.map { Mark(start: $0.range.lowerBound, end: $0.range.upperBound, link: $0.target) }
-            + (spoilers.contains(where: holds) ? [Mark(start: 0, end: 0, spoiler: true, shown: 0)] : [])
+    func linkFrame(_ frames: [CGRect], in e: Element) -> CGRect {
+        let origin = origin(in: e)
+        return frames.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: origin.x, dy: origin.y)
+    }
+
+    func text(at p: CGPoint, in e: Element) -> PointedText {
+        let origin = origin(in: e), p = CGPoint(x: p.x - origin.x, y: p.y - origin.y)
+        let link = links.first { $0.frames.contains { $0.insetBy(dx: 0, dy: -1).contains(p) } }
+        return PointedText(text: text, isInside: p.x >= 0 && p.y >= 0 && p.x <= size.width && p.y <= size.height, isConcealed: spoilers.contains { $0.contains(p) },
+                           touchesSpoiler: spoilers.contains { $0.insetBy(dx: 0, dy: -1).contains(p) }, link: link.map { ($0.target, nil, $0.range, linkFrame($0.frames, in: e)) })
     }
 }
 

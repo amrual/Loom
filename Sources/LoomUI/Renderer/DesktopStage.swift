@@ -67,7 +67,7 @@ private extension Face {
 }
 
 extension LoomView: ScreenTextHost {
-    func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool? { (surface as? Screen).flatMap { openTextMenu($0.text(element, at: local, word: $0.word(in: element, at: local)), anywhere: anywhere) } }
+    func opensTextMenu(_ element: Element, at local: CGPoint, _ pointed: PointedText, anywhere: Bool) -> Bool? { (surface as? Screen).flatMap { openTextMenu($0.text(element, pointed, word: $0.word(in: element, at: local)), anywhere: anywhere) } }
 }
 
 extension Screen {
@@ -361,16 +361,16 @@ extension Screen: LoomWordSurface {
         }
         set {
             painter.selection = newValue.flatMap { wanted in
-                type.selectable(wanted.element).text.bytes(wanted.range).flatMap { hostedPage?.select(wanted.element, at: .zero, TextSelection.set, $0)?.text }
+                text(of: wanted.element)?.bytes(wanted.range).flatMap { hostedPage?.select(wanted.element, at: .zero, TextSelection.set, $0)?.text }
             }
             if newValue == nil { _ = hostedPage?.observe([.string("markText")]) }
             requestHostFrame(158)
         }
     }
 
-    public func text(of element: Element) -> String? { element.kind == .text ? type.selectable(element).text : nil }
+    public func text(of element: Element) -> String? { element.kind == .text ? hostedPage?.text(element)?.text : nil }
     public func text(at point: CGPoint) -> LoomSurfaceText? {
-        hit(point) { $0.kind == .text }.map { text($0.element, at: $0.local) }
+        hit(point) { $0.kind == .text }.map { text($0.element, hostedPage?.text($0.element, at: $0.local)) }
     }
 
     public func word(at point: CGPoint) -> NSRange? { hit(point) { $0.kind == .text }.flatMap { word(in: $0.element, at: $0.local) } }
@@ -379,13 +379,10 @@ extension Screen: LoomWordSurface {
         hostedPage?.select(element, at: local, TextSelection.look).map { $0.text.text.units($0.text.range) }
     }
 
-    func text(_ element: Element, at local: CGPoint, word: NSRange? = nil) -> LoomSurfaceText {
-        let placed = type.selectable(element), marks = type.marks(element, at: local, slop: 1), link = marks.first { $0.link != nil && $0.shown > 0 }
-        let found = link.flatMap { link in type.links(element).first { $0.target == link.link && $0.frame.insetBy(dx: 0, dy: -1).contains(local) } }
-        let range = link.flatMap { $0.start < $0.end ? placed.text.units(placed.span(of: $0)) : nil }
-        return LoomSurfaceText(element, word: word ?? NSRange(location: 0, length: 0),
-                               link: link?.link.map { ($0, view(found?.frame ?? placed.area, of: element)) }, linkRange: range,
-                               linkHeader: link != nil && range == nil ? found?.text : nil, isConcealed: marks.contains { $0.spoiler && $0.shown == 0 })
+    func text(_ element: Element, _ pointed: PointedText?, word: NSRange? = nil) -> LoomSurfaceText {
+        let link = pointed?.link
+        return LoomSurfaceText(element, word: word ?? NSRange(location: 0, length: 0), link: link.map { ($0.target, view($0.frame, of: element)) },
+                               linkRange: link?.range.flatMap { pointed?.text.units($0) }, linkHeader: link?.header, isConcealed: pointed?.touchesSpoiler == true)
     }
 
     public func textStyles(of element: Element) -> [LoomSurfaceTextStyle] {

@@ -33,13 +33,23 @@ final class ScenePanelTests: ScreenTestCase {
         return Int(loom_panel_draws() &- initialDraws)
     }
 
-    private let view: Homography = {
-        var view = Homography()
-        (view.a, view.b, view.p) = (4.512544691562653, 0.054422251880168915, 0.0026736557483673096)
-        (view.c, view.d, view.q) = (0.696310636587441, 4.71698981244117, 0.0069631063379347324)
-        (view.tx, view.ty, view.r) = (314.0134599413723, 335.88556209765375, 5.2627240447327495)
-        return view
-    }()
+    private static let viewMatrix = (
+        a: 4.512544691562653, b: 0.054422251880168915, p: 0.0026736557483673096,
+        c: 0.696310636587441, d: 4.71698981244117, q: 0.0069631063379347324,
+        tx: 314.0134599413723, ty: 335.88556209765375, r: 5.2627240447327495
+    )
+
+    private func unprojected(_ x: Double, _ y: Double) -> (x: Double, y: Double)? {
+        let m = Self.viewMatrix
+        let k = m.a * (m.d * m.r - m.q * m.ty) - m.b * (m.c * m.r - m.q * m.tx) + m.p * (m.c * m.ty - m.d * m.tx)
+        guard k.isFinite, k != 0 else { return nil }
+        let (ia, ib, ip) = ((m.d * m.r - m.q * m.ty) / k, (m.p * m.ty - m.b * m.r) / k, (m.b * m.q - m.p * m.d) / k)
+        let (ic, id, iq) = ((m.q * m.tx - m.c * m.r) / k, (m.a * m.r - m.p * m.tx) / k, (m.p * m.c - m.a * m.q) / k)
+        let (itx, ity, ir) = ((m.c * m.ty - m.d * m.tx) / k, (m.b * m.tx - m.a * m.ty) / k, (m.a * m.d - m.b * m.c) / k)
+        let w = x * ip + y * iq + ir
+        guard w > 0 else { return nil }
+        return ((x * ia + y * ic + itx) / w, (x * ib + y * id + ity) / w)
+    }
 
     func testFocusAndAccessibilityFramesStayStillWhenThePointerMovesOverAPerspectivePanel() throws {
         let camera = ".perspective(fov: 50, position: [2, 2, 5], target: [0, 0, 0])"
@@ -108,7 +118,7 @@ final class ScenePanelTests: ScreenTestCase {
         XCTAssertGreaterThan(abs(expected.x - element.frame.width / 2) + abs(expected.y - element.frame.height / 2), 20)
         func checkCenter(_ rect: CGRect, file: StaticString = #filePath, line: UInt = #line) throws {
             XCTAssertFalse(rect.isEmpty, file: file, line: line)
-            let local = try XCTUnwrap(self.view.back(rect.midX, rect.midY), file: file, line: line)
+            let local = try XCTUnwrap(self.unprojected(rect.midX, rect.midY), file: file, line: line)
             XCTAssertEqual(local.x, expected.x, accuracy: 1e-5, file: file, line: line)
             XCTAssertEqual(local.y, expected.y, accuracy: 1e-5, file: file, line: line)
         }
@@ -147,7 +157,7 @@ final class ScenePanelTests: ScreenTestCase {
         XCTAssertEqual(initial.minY, expected.minY, accuracy: 1e-6)
         XCTAssertEqual(initial.width, expected.width, accuracy: 1e-6)
         XCTAssertEqual(initial.height, expected.height, accuracy: 1e-6)
-        let localCenter = try XCTUnwrap(self.view.back(initial.midX, initial.midY))
+        let localCenter = try XCTUnwrap(self.unprojected(initial.midX, initial.midY))
         XCTAssertEqual(localCenter.x, middle.x, accuracy: 1e-5)
         XCTAssertEqual(localCenter.y, middle.y, accuracy: 1e-5)
         for point in [CGPoint(x: 15, y: 25), CGPoint(x: 85, y: 75)] {
@@ -215,7 +225,9 @@ final class ScenePanelTests: ScreenTestCase {
     }
 
     private func projected(_ point: CGPoint) throws -> CGPoint {
-        let (x, y) = try XCTUnwrap(view.apply(point.x, point.y))
-        return CGPoint(x: x, y: y)
+        let m = Self.viewMatrix
+        let w = point.x * m.p + point.y * m.q + m.r
+        guard w >= 1e-6 else { XCTFail("behind eye"); return .zero }
+        return CGPoint(x: (point.x * m.a + point.y * m.c + m.tx) / w, y: (point.x * m.b + point.y * m.d + m.ty) / w)
     }
 }

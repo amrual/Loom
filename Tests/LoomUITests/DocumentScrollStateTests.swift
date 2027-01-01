@@ -13,8 +13,6 @@ final class DocumentScrollStateTests: XCTestCase {
         """)
         XCTAssertFalse(view.runtime.hasGeometryBindings)
         let scroll = try XCTUnwrap(view.element(id: "s"))
-        XCTAssertNil(scroll.style.scrollBinding)
-        XCTAssertNil(scroll.style.geometryBinding)
         view.scroll(scroll, toOffset: 120, animated: false)
         XCTAssertEqual(scroll.scrollOffset.y, 120)
         XCTAssertEqual(slot(view, "y").asDouble, 0)

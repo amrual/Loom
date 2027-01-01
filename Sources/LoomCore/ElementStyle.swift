@@ -70,11 +70,8 @@ public struct ElementStyle {
     public var offTint: ColorRef? { element.storedStyle.offTint }
     public var disabledTint: ColorRef? { element.storedStyle.disabledTint }
     public var reveal: Value { element.storedStyle.reveal }
-    public var scrollBinding: Int32? { element.storedStyle.scrollBinding }
-    public var geometryBinding: Int32? { element.storedStyle.geometryBinding }
     public var menuPoint: Bool { element.storedStyle.menuPoint }
     public var tapPoint: Bool { element.storedStyle.tapPoint }
-    public var hoverPoint: Bool { element.storedStyle.hoverPoint }
     public var onReveal: Int32? { element.storedStyle.onReveal }
     public var onMove: Int32? { element.storedStyle.onMove }
     public var transition: String { element.storedStyle.transition }
@@ -98,9 +95,7 @@ public struct ElementStyle {
     public var onRemove: Int32? { element.storedStyle.onRemove }
     public var onPage: Int32? { element.storedStyle.onPage }
     public var hoverImage: String { element.storedStyle.hoverImage }
-    public var pressImage: String { element.storedStyle.pressImage }
-    public var hoverTint: ColorRef? { element.storedStyle.hoverTint }
-    public var pressTint: ColorRef? { element.storedStyle.pressTint }
+    package var hasStateLook: Bool { element.storedStyle.hasStateLook }
     public var cursor: String { element.storedStyle.cursor }
     public var tooltip: String { element.storedStyle.tooltip }
     public var onDrop: Int32? { element.storedStyle.onDrop }
@@ -180,7 +175,6 @@ public struct ElementStyle {
     public var stripWheel: Bool { element.storedStyle.stripWheel }
     public var stripPassesWheel: Bool { element.storedStyle.stripPassesWheel }
     public var blocksPaging: Bool { element.storedStyle.blocksPaging }
-    public var swallowsScroll: Bool { element.storedStyle.swallowsScroll }
     public var controlled: Bool { element.storedStyle.controlled }
     public var overlapping: Bool { element.storedStyle.overlapping }
     public var fit: Bool { element.storedStyle.fit }
@@ -201,9 +195,8 @@ public struct ElementStyle {
     public var contentInsets: Value { element.storedStyle.contentInsets }
     public var scrollerInsets: Value { element.storedStyle.scrollerInsets }
     public var pager: Bool { element.storedStyle.pager }
-    public var elastic: LoomElastic { element.storedStyle.elastic }
+    package var inelastic: Bool { element.storedStyle.inelastic }
     public var lineWidth: CGFloat? { element.storedStyle.lineWidth }
-    public var knob: CGFloat? { element.storedStyle.knob }
     public var accessibilityAction: String { element.storedStyle.accessibilityAction }
     public var onAccessibilityPress: Int32? { element.storedStyle.onAccessibilityPress }
     public var vertical: Bool { element.storedStyle.vertical }

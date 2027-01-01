@@ -26,6 +26,7 @@ pub(crate) fn answer_pages() {
     loom_bridge::set_page_spots(loom_bridge::PageSpots {
         letters: super::desktop_measure::page_letters,
         shown: super::desktop_measure::page_shown,
+        point: super::desktop_measure::page_point,
         press: super::desktop_measure::page_press,
         links: super::desktop_measure::page_links,
         field: super::desktop_measure::page_field,

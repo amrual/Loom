@@ -1349,6 +1349,29 @@ fn changing_a_header_does_not_restart_the_page_slide() {
 }
 
 #[test]
+fn skin_motion_changes_only_the_addressed_stack_and_can_return_to_its_defaults() {
+    let first = open(400., false, false);
+    let mut other = navigation_stage(400., false);
+    ask(&other, &[Text("open"), Int(2), Int('B' as i64), Int(1), Double(0.4), Bool(false)]);
+    other.draw(0., &[]);
+    let motion = |s: &Stage| s.page(|live| {
+        let n = live.screen_stack.as_ref().unwrap();
+        (n.section, n.curve.clone(), n.header_duration, n.header_curve.clone())
+    });
+    let standard = motion(&other);
+    ask(&first, &[Text("section"), Double(0.24), Int(100), Text("easeOutCirc")]);
+    ask(&first, &[Text("headerMotion"), Double(0.15), Text("linear")]);
+    assert_eq!(
+        motion(&first),
+        (Some((0.24, Some(100.))), "cubic-bezier(0, 0.55, 0.45, 1)".into(), 0.15, "linear".into())
+    );
+    assert_eq!(motion(&other), standard);
+    ask(&first, &[Text("section"), Input::Null]);
+    ask(&first, &[Text("headerMotion"), Input::Null]);
+    assert_eq!(motion(&first), standard);
+}
+
+#[test]
 fn section_values_clamp_to_zero_and_reset_to_the_stage_motion() {
     let mut stage = open(400., false, false);
     ask(&stage, &[Text("section"), Int(-1), Int(-40), Text("linear")]);

@@ -9,7 +9,7 @@ use loom_render::{
     },
 };
 use crate::desktop::text::{loom_ink_begin, loom_ink_end};
-use loom_bridge::{PageLetters, PageText};
+use loom_bridge::{PageLetters, PagePoint, PageText};
 use std::{cell::RefCell, collections::HashMap};
 
 const KEPT: usize = 1 << 16;
@@ -222,6 +222,11 @@ pub(super) fn page_shown(host: &loom_bridge::Hosted, spot: TextSpot, session: &S
 
 pub(super) fn page_letters(host: &loom_bridge::Hosted, spot: TextSpot, session: &Session<'_>) -> Option<PageLetters> {
     on_page(host, spot, session, |laid, request| laid.page_letters(request))
+}
+
+pub(super) fn page_point(host: &loom_bridge::Hosted, spot: TextSpot, session: &Session<'_>) -> Option<PagePoint> {
+    let at = [spot.point.x, spot.point.y];
+    on_page(host, spot, session, |laid, request| laid.point_at(request, at))
 }
 
 pub(super) fn page_press(host: &loom_bridge::Hosted, spot: TextSpot, session: &Session<'_>) -> Option<TextPress> {

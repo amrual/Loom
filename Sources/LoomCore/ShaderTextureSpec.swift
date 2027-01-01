@@ -73,7 +73,7 @@ public struct LoomShaderTextureSpec: Equatable {
     }
 
     public static func valid(_ width: Int, _ height: Int) -> Bool {
-        LoomTexturePixels.validShaderSize(width, height)
+        (1...2048).contains(width) && (1...2048).contains(height) && width * height <= 1_048_576
     }
 
     public static func noise(seed: UInt32, count: Int) -> [UInt8] {

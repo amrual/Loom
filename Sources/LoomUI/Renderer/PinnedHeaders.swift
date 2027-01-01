@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 extension Painter {
-    func paints(_ e: Element, at p: CGPoint, in row: Element) -> Bool {
+    func paints(_ e: Element, at p: CGPoint, in row: Element, of page: RustHostedPage?) -> Bool {
         let covered = covers(e, at: p)
         guard covered || look(e).draws else { return false }
         var node: Element? = e
@@ -10,7 +10,7 @@ extension Painter {
             if x.style.opacity <= 0.001 { return false }
             node = x.parent
         }
-        return covered || e.kind != .text || type.placed(e).covers(p)
+        return covered || e.kind != .text || page?.text(e, at: p)?.isOnLetters == true
     }
 
     private func covers(_ e: Element, at p: CGPoint) -> Bool {

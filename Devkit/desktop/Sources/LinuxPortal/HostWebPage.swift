@@ -5,11 +5,11 @@ import PlatformServices
 
 public struct HostWebOption {
     public let title: String
-    public let command: String?
+    public let command, key: String?
     public let isEnabled, isHeader, isChecked: Bool
 
     init(_ option: LoomWebkitOption) {
-        (title, command) = (String(cString: option.title), option.command.map { String(cString: $0) })
+        (title, command, key) = (String(cString: option.title), option.command.map { String(cString: $0) }, option.key.map { String(cString: $0) })
         (isEnabled, isHeader, isChecked) = (option.enabled, option.header, option.checked)
     }
 }

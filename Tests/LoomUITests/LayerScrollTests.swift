@@ -98,7 +98,6 @@ final class LayerScrollTests: VisibleWindowTestCase {
     func testElasticPicksTheEdgesThatStretch() throws {
         let (view, _) = try make(source(".elastic(\"bottom\")"))
         let scroll = try XCTUnwrap(view.firstScroll())
-        XCTAssertEqual(scroll.style.elastic, .bottom)
         let p = CGPoint(x: 100, y: 100)
         wheel(view, try gesture(0, phase: 1), at: p)
         wheel(view, try gesture(80), at: p)

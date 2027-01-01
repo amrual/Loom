@@ -12,27 +12,34 @@ final class RightToLeftTests: TypesetterTestCase {
         return try XCTUnwrap(find(session.layout(in: CGSize(width: 400, height: 200))))
     }
 
+    private func shown(_ source: String) throws -> (placed: Typesetter.Placed, pointed: (CGRect) -> PointedText?) {
+        let size = CGSize(width: 400, height: 200), screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        let line = try XCTUnwrap(screen.runtime.root)
+        return (screen.type.placed(line), { screen.hostedPage?.text(line, at: CGPoint(x: $0.midX, y: $0.midY)) })
+    }
+
     func testLinksOfAHebrewLineReadFromRightToLeft() throws {
-        let line = try text("Text(spans: [[\"text\": \"אחד \", \"link\": \"1\"], [\"text\": \"שתיים\", \"size\": 17, \"link\": \"2\"], [\"text\": \" שלוש\", \"link\": \"3\"]])")
-        let frames = type.links(line).map(\.frame)
+        let (placed, pointed) = try shown("Text(spans: [[\"text\": \"אחד \", \"link\": \"1\"], [\"text\": \"שתיים\", \"size\": 17, \"link\": \"2\"], [\"text\": \" שלוש\", \"link\": \"3\"]])")
+        let frames = placed.content.marks.compactMap { mark in placed.rects(mark.start..<mark.end).first.flatMap { pointed($0)?.link?.frame } }
         guard frames.count == 3 else { return XCTFail("\(frames)") }
         XCTAssertGreaterThan(frames[0].minX, frames[1].maxX - 1)
         XCTAssertGreaterThan(frames[1].minX, frames[2].maxX - 1)
     }
 
     func testAPictureAndASpoilerFollowTheDisplayedWords() throws {
-        let line = try text(#"Text(spans: [["text": "ראשון ", "link": "open"], ["text": "*", "image": "check"], ["text": " שני", "spoiler": true]])"#)
-        let placed = type.placed(line), marks = placed.content.marks
+        let (placed, pointed) = try shown(#"Text(spans: [["text": "ראשון ", "link": "open"], ["text": "*", "image": "check"], ["text": " שני", "spoiler": true]])"#)
+        let marks = placed.content.marks
         let hidden = try XCTUnwrap(marks.first { $0.spoiler })
         let spoiler = try XCTUnwrap(placed.rects(hidden.start..<hidden.end).first)
-        let link = try XCTUnwrap(type.links(line).first).frame
+        let word = try XCTUnwrap(marks.first { $0.link != nil }), link = try XCTUnwrap(pointed(XCTUnwrap(placed.rects(word.start..<word.end).first))?.link).frame
         let image = try XCTUnwrap(marks.first { $0.image == "check" })
         let picture = try XCTUnwrap(placed.rects(image.start..<image.end).first)
         XCTAssertFalse(picture.isEmpty)
         XCTAssertLessThanOrEqual(spoiler.maxX, picture.minX + 0.01)
         XCTAssertLessThanOrEqual(picture.maxX, link.minX + 2.01)
-        XCTAssertTrue(type.marks(line, at: CGPoint(x: spoiler.midX, y: spoiler.midY)).contains { $0.spoiler })
-        XCTAssertFalse(type.marks(line, at: CGPoint(x: link.midX, y: link.midY)).contains { $0.spoiler })
+        XCTAssertEqual(pointed(spoiler)?.isConcealed, true)
+        XCTAssertEqual(pointed(link)?.isConcealed, false)
     }
 
     func testNaturalAlignmentCountsAnyRun() throws {

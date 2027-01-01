@@ -8,6 +8,8 @@ use loom_motion::pages::{
 use loom_motion::stack::{Change, Command, Plan, Push, ScreenStack, Style};
 use std::collections::VecDeque;
 
+const STANDARD_HEADER: (f64, &str) = (0.2, "easeOut");
+
 mod events;
 #[cfg(test)]
 mod navigation_replay;
@@ -666,6 +668,10 @@ impl Navigation {
                 (self.header_duration, self.header_curve) = (finite(duration)?.max(0.), curve_name(curve)?);
                 return Some(Vec::new());
             }
+            [Text("headerMotion"), Input::Null] => {
+                (self.header_duration, self.header_curve) = (STANDARD_HEADER.0, STANDARD_HEADER.1.to_owned());
+                return Some(Vec::new());
+            }
             [Text("section"), duration, shift, Text(curve)] => {
                 let shift = if matches!(shift, Input::Null) { None } else { Some(finite(shift)?.max(0.)) };
                 (self.section, self.curve) = (Some((finite(duration)?.max(0.), shift)), curve_name(curve)?);
@@ -940,8 +946,8 @@ pub(super) fn request(live: &mut LivePage, args: &[Input<'_>]) -> Option<Vec<u8>
             installation: live.screen_stack.as_ref().map_or(0, |n| n.installation + 1),
             snap_headers: false,
             resized: false,
-            header_duration: 0.2,
-            header_curve: "easeOut".to_owned(),
+            header_duration: STANDARD_HEADER.0,
+            header_curve: STANDARD_HEADER.1.to_owned(),
             section: None,
             curve: "spring".to_owned(),
             serial: live.screen_stack.as_ref().map_or(0, |n| n.serial),

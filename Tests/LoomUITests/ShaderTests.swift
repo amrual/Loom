@@ -56,7 +56,7 @@ final class ShaderTests: XCTestCase {
         XCTAssertEqual(wave["args"]?.asList?.count, 4)
         guard case let .record(fill) = styles[2].shader else { return XCTFail() }
         XCTAssertEqual(fill["fill"], .bool(true))
-        XCTAssertTrue(styles[0].hasEffects)
+        XCTAssertTrue(styles[0].paintsEffects)
         XCTAssertThrowsError(try LoomCompiler.compile("Text(\"a\").shader()"))
         XCTAssertThrowsError(try LoomCompiler.compile("Text(\"a\").shader(\"x\", speed: 2)"))
     }

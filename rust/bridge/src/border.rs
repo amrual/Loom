@@ -2746,38 +2746,6 @@ mod page_tests {
     }
 
     #[test]
-    fn host_observations_share_the_frame_revision_and_preserve_page_state() {
-        let doc = document();
-        let cfg = packet(list(&[]), list(&[list(&[int(0), int(40)])]));
-        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
-        let observe = |slots: &[Vec<u8>]| {
-            let mut request = b"LPI1".to_vec();
-            request.extend(list(&[vec![2], list(slots)]));
-            loom_page_observe(page.id, request.as_ptr(), request.len())
-        };
-        let read = || {
-            let ans = observe(&[int(0)]);
-            assert_eq!(ans.state, DONE);
-            let mut data = vec![0; ans.length];
-            assert!(loom_bridge_read(ans.id, data.as_mut_ptr(), data.len()));
-            assert!(loom_bridge_free(ans.id));
-            data
-        };
-        let first = read();
-        assert!(first.starts_with(b"LPO1"));
-        assert!(first.ends_with(&int(40)));
-        assert_eq!(observe(&[int(-1)]).state, REFUSED);
-        assert_eq!(read(), first);
-        let update = packet(list(&[list(&[int(0), int(0), int(51)])]), list(&[]));
-        frame(crate::page::step(page.id, Some(&update), crate::page::Output::Display));
-        let next = read();
-        assert!(next.ends_with(&int(51)));
-        assert_ne!(first[4..12], next[4..12]);
-        assert!(loom_bridge_free(page.id));
-        assert_eq!(observe(&[]).state, REFUSED);
-    }
-
-    #[test]
     fn pages_share_a_language_table_and_can_switch_independently() {
         let doc = [
             76, 79, 79, 77, 4, 0, 3, 0, 4, 110, 97, 109, 101, 5, 84, 105, 116, 108, 101, 0, 1, 1,

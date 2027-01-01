@@ -321,6 +321,7 @@ struct Paint {
     secondary: Option<Rgba>,
     tertiary: Option<Rgba>,
     icon: Option<Box<str>>,
+    header: Option<Box<str>>,
     link: Option<Box<str>>,
 }
 
@@ -332,6 +333,7 @@ impl From<Quote<'_>> for Paint {
             secondary: quote.secondary,
             tertiary: quote.tertiary,
             icon: quote.icon.map(Into::into),
+            header: quote.header.map(Into::into),
             link: quote.link.map(Into::into),
         }
     }
@@ -375,16 +377,14 @@ impl Layout {
     }
 
     pub(super) fn link_headers(&self, request: &TextRequest<'_>) -> impl Iterator<Item = (&str, Frame)> + Clone {
-        self.headers(request).filter_map(|(link, frame)| Some((link?, frame)))
+        self.headers(request).filter_map(|(_, link, frame)| Some((link?, frame)))
     }
 
-    pub(super) fn headers(
-        &self,
-        request: &TextRequest<'_>,
-    ) -> impl Iterator<Item = (Option<&str>, Frame)> + Clone {
+    pub(super) fn headers(&self, request: &TextRequest<'_>) -> impl Iterator<Item = (&str, Option<&str>, Frame)> + Clone {
         let [x, y] = request.block_origin(self.size);
         self.boxes.iter().filter(|part| part.title.is_some()).map(move |part| {
-            (part.quote.link.as_deref(), Frame { x: part.frame.x + x, y: part.frame.y + y, height: HEADER_BAR, ..part.frame })
+            let frame = Frame { x: part.frame.x + x, y: part.frame.y + y, height: HEADER_BAR, ..part.frame };
+            (part.quote.header.as_deref().unwrap_or_default(), part.quote.link.as_deref(), frame)
         })
     }
 

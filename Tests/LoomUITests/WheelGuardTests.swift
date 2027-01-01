@@ -95,7 +95,6 @@ final class WheelGuardTests: PagerSwipeTestCase {
         view.updateNow()
         let strip = try element(view, "strip")
         XCTAssertTrue(strip.style.blocksPaging)
-        XCTAssertTrue(strip.style.swallowsScroll)
         XCTAssertFalse(try element(view, "pager").style.blocksPaging)
     }
 

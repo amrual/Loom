@@ -37,7 +37,6 @@
     "FrameSource.swift": "asks the app for the pictures behind a key and hands them to the Rust engine",
     "Glass.swift": "glass of GPUI",
     "GrayImages.swift": "gray pictures",
-    "Homography.swift": "perspective",
     "HostedAccess.swift": "what the host says about its rows and views to screen readers",
     "HostedText.swift": "text laid out by an app",
     "HostingView.swift": "what a document asks the view that holds it",

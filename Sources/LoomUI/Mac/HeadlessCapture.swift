@@ -64,7 +64,6 @@ public enum LoomHeadless {
         stagingDescriptor.storageMode = .managed
         let rowBytes = LoomBitmap.rowBytes(side.width)
         guard let staging = device.makeTexture(descriptor: stagingDescriptor),
-              let total = LoomTexturePixels.bufferSize(height: side.height, bytesPerRow: rowBytes),
               let drained = queue.makeCommandBuffer(),
               let blit = drained.makeBlitCommandEncoder() else { return nil }
         blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
@@ -75,10 +74,10 @@ public enum LoomHeadless {
         drained.commit()
         drained.waitUntilCompleted()
         guard drained.status == .completed else { return nil }
-        var pixels = [UInt8](repeating: 0, count: total)
+        var pixels = [UInt8](repeating: 0, count: rowBytes * side.height)
         staging.getBytes(&pixels, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, side.width, side.height), mipmapLevel: 0)
-        LoomTexturePixels.flipRowsVertically(&pixels, width: side.width, height: side.height, bytesPerRow: rowBytes)
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        let upright = (0 ..< side.height).reversed().reduce(into: Data(capacity: pixels.count)) { $0.append(contentsOf: pixels[$1 * rowBytes ..< ($1 + 1) * rowBytes]) }
+        guard let provider = CGDataProvider(data: upright as CFData) else { return nil }
         return CGImage(width: side.width, height: side.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
                        space: LoomRasterSpace.sRGB, bitmapInfo: CGBitmapInfo(rawValue: LoomBitmap.bgra),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)

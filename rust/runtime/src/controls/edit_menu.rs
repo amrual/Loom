@@ -62,21 +62,25 @@ impl EditCommand {
     }
 
     pub fn title(&self, localized: impl Fn(&str) -> Option<String>) -> String {
-        let (key, english) = match self {
-            Self::Undo => ("VoiceOver.Common.Undo", "Undo"),
-            Self::Redo => ("VoiceOver.Common.Redo", "Redo"),
-            Self::Cut => ("uRl-iY-unG.title", "Cut"),
-            Self::Copy => ("x3v-GG-iWU.title", "Copy"),
-            Self::Paste => ("gVA-U4-sdL.title", "Paste"),
-            Self::Delete => ("pa3-QI-u2k.title", "Delete"),
-            Self::SelectAll => ("Ruw-6m-B2m.title", "Select All"),
-            Self::CopyLink => ("Text.Context.Copy.Link", "Copy Link"),
-            Self::Guess(word) => return word.clone(),
-            Self::NoGuesses => return "No Guesses Found".into(),
-            Self::IgnoreSpelling => return "Ignore Spelling".into(),
-            Self::LearnSpelling => return "Learn Spelling".into(),
-        };
-        localized(key).filter(|text| text != key).unwrap_or_else(|| english.into())
+        let (key, english) = self.text();
+        key.and_then(|key| localized(key).filter(|text| text != key)).unwrap_or_else(|| english.into())
+    }
+
+    pub fn text(&self) -> (Option<&'static str>, &str) {
+        match self {
+            Self::Undo => (Some("VoiceOver.Common.Undo"), "Undo"),
+            Self::Redo => (Some("VoiceOver.Common.Redo"), "Redo"),
+            Self::Cut => (Some("uRl-iY-unG.title"), "Cut"),
+            Self::Copy => (Some("x3v-GG-iWU.title"), "Copy"),
+            Self::Paste => (Some("gVA-U4-sdL.title"), "Paste"),
+            Self::Delete => (Some("pa3-QI-u2k.title"), "Delete"),
+            Self::SelectAll => (Some("Ruw-6m-B2m.title"), "Select All"),
+            Self::CopyLink => (Some("Text.Context.Copy.Link"), "Copy Link"),
+            Self::Guess(word) => (None, word),
+            Self::NoGuesses => (None, "No Guesses Found"),
+            Self::IgnoreSpelling => (None, "Ignore Spelling"),
+            Self::LearnSpelling => (None, "Learn Spelling"),
+        }
     }
 }
 
@@ -698,5 +702,28 @@ mod tests {
         let words = |key: &str| Some(if key == "uRl-iY-unG.title" { "Ausschneiden".into() } else { key.into() });
         let titles = EditCommand::EDITING.map(|command| command.title(words));
         assert_eq!(titles, ["Undo", "Redo", "Ausschneiden", "Copy", "Paste", "Delete", "Select All"]);
+    }
+
+    #[test]
+    fn every_command_has_its_own_text_of_the_app_and_the_lines_of_the_spelling_have_none() {
+        let texts = [
+            ("VoiceOver.Common.Undo", "Отменить", "Undo"),
+            ("VoiceOver.Common.Redo", "Повторить", "Redo"),
+            ("uRl-iY-unG.title", "Вырезать", "Cut"),
+            ("x3v-GG-iWU.title", "Копировать", "Copy"),
+            ("gVA-U4-sdL.title", "Вставить", "Paste"),
+            ("pa3-QI-u2k.title", "Удалить", "Delete"),
+            ("Ruw-6m-B2m.title", "Выбрать все", "Select All"),
+            ("Text.Context.Copy.Link", "Копировать ссылку", "Copy Link"),
+        ];
+        let russian = |key: &str| texts.iter().find(|text| text.0 == key).map(|text| text.1.to_owned());
+        for (command, (_, own, english)) in EditCommand::EDITING.into_iter().chain([EditCommand::CopyLink]).zip(texts) {
+            assert_eq!(command.title(russian), own);
+            assert_eq!(command.title(|_| None), english);
+            assert_eq!(command.title(|key| Some(key.into())), english);
+            assert_eq!(command.title(|_| Some(String::new())), "");
+        }
+        let spelling = [EditCommand::Guess("world".into()), EditCommand::NoGuesses, EditCommand::IgnoreSpelling, EditCommand::LearnSpelling];
+        assert_eq!(spelling.map(|command| command.title(|key| panic!("{key}"))), ["world", "No Guesses Found", "Ignore Spelling", "Learn Spelling"]);
     }
 }

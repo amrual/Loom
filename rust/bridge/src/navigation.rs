@@ -385,6 +385,24 @@ mod swipe_update_tests {
     }
 
     #[test]
+    fn gallery_swipes_start_at_zero_and_keep_the_last_velocity_at_release() {
+        for (delta, velocity) in [(-40., -1875.), (40., 1875.)] {
+            let began = start(delta, 0.);
+            assert!(began.starts);
+            assert_eq!((began.back, began.distance, began.velocity), (delta > 0., 0., 0.));
+            let first = event(began, Phase::CHANGED, delta, 0.02);
+            assert_eq!(first.distance, 0.);
+            let second = event(first, Phase::CHANGED, delta, 0.04);
+            let third = event(second, Phase::CHANGED, delta, 0.06);
+            let last = event(third, Phase::CHANGED, delta, 0.08);
+            assert!((last.velocity - velocity).abs() < 1e-9);
+            let released = advance(last, Phase::ENDED.0, 0., 0., 0.09, true, false, 1000., true);
+            assert_eq!((released.phase, released.distance, released.time), (3, 120., 0.08));
+            assert_eq!(released.velocity, last.velocity);
+        }
+    }
+
+    #[test]
     fn a_finished_swipe_keeps_its_travel_and_the_time_of_its_last_move() {
         let moved = event(event(start(5., 0.), Phase::CHANGED, 5., 0.01), Phase::CHANGED, 140., 0.02);
         let ended = advance(moved, Phase::ENDED.0, 0., 0., 0.03, true, false, 400., true);

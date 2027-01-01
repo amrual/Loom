@@ -291,10 +291,10 @@ final class FlightTests: LoomUITestCase {
 
     func testOnlyANamedTargetAsksForALayer() {
         var style = Style()
-        style.flightTarget = .record(LoomRecord(["id": .string(""), "hold": .double(0.5)]))
+        style.apply(.flightTarget, .record(LoomRecord(["id": .string(""), "hold": .double(0.5)])))
         XCTAssertNil(style.flightTargetId)
         XCTAssertFalse(style.needsLayer, "rows outside a flight stay without a layer of their own")
-        style.flightTarget = .record(LoomRecord(["id": .string("send")]))
+        style.apply(.flightTarget, .record(LoomRecord(["id": .string("send")])))
         XCTAssertEqual(style.flightTargetId, "send")
         XCTAssertTrue(style.needsLayer)
     }

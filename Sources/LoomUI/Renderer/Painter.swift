@@ -1,4 +1,3 @@
-import CLoomBridge
 import CLoomHost
 import Foundation
 import LoomApp; import LoomCore; import LoomUI
@@ -114,33 +113,24 @@ public final class Painter {
         return made
     }
 
-    static func pose(_ e: Element, _ bodies: ElementBodies?) -> Affine {
-        let turned = e.clickTurnFrame, own = pose(e, in: turned, bodies)
-        return turned.origin == e.frame.origin ? own : Affine.translation(Double(e.frame.minX - turned.minX), Double(e.frame.minY - turned.minY)).then(own)
-    }
-
-    private static func pose(_ e: Element, in rect: CGRect, _ bodies: ElementBodies?) -> Affine {
+    private func ownPose(_ e: Element, in rect: CGRect) -> Affine {
         if let placed = bodies?.placement(of: e) { return placed.pose(Turn(e), rect) }
         return Cubes.Face(e)?.pose(rect) ?? Turn(e).pose(rect)
     }
 
-    func pose(_ e: Element) -> Affine { shifted(e, Self.pose(e, bodies), in: e.frame) }
-
-    func layer(_ e: Element) -> Affine {
-        let frame = e.layerFrame
-        return shifted(e, Self.pose(e, in: frame, bodies), in: frame)
+    func pose(_ e: Element) -> Affine {
+        let turned = e.clickTurnFrame, own = ownPose(e, in: turned)
+        return shifted(e, turned.origin == e.frame.origin ? own : Affine.translation(Double(e.frame.minX - turned.minX), Double(e.frame.minY - turned.minY)).then(own), in: e.frame)
     }
 
-    static func tilt(_ e: Element, _ look: Look, _ bodies: ElementBodies?) -> Homography? {
-        let face = Cubes.Face(e)
-        guard face != nil || look.hasMatrix || e.style.rotation3D != .null, bodies?.placement(of: e) == nil else { return nil }
-        let rect = e.clickTurnFrame
-        guard let whole = face.map({ $0.whole(rect) }) ?? Turn(e).whole(rect) else { return nil }
-        return Homography(.translation(Double(e.frame.minX - rect.minX), Double(e.frame.minY - rect.minY))).then(whole)
-    }
+    func layer(_ e: Element) -> Affine { shifted(e, ownPose(e, in: e.layerFrame), in: e.layerFrame) }
 
     func isTilted(_ e: Element) -> Bool {
-        sequence(first: e, next: \.parent).contains { !$0.kind.isTransparent && Self.tilt($0, look($0), bodies) != nil }
+        sequence(first: e, next: \.parent).contains {
+            guard !$0.kind.isTransparent, bodies?.placement(of: $0) == nil else { return false }
+            if let face = Cubes.Face($0) { return face.isTilted($0.clickTurnFrame) }
+            return (look($0).hasMatrix || $0.style.rotation3D != .null) && Turn($0).isTilted
+        }
     }
 
     func shifted(_ e: Element, _ pose: Affine, in frame: CGRect) -> Affine {
@@ -151,7 +141,6 @@ public final class Painter {
     func below(_ target: Element?, _ e: Element) -> Bool {
         target.map { e === $0 || e.isDescendant(of: $0) } ?? false
     }
-
 
     func follow(_ session: LoomLayoutSession) {
         followed = session
@@ -211,7 +200,6 @@ public final class Painter {
     }
 
     static func source(_ e: Element) -> String { e.style.image.isEmpty ? e.style.text : e.style.image }
-
 
     func indicator(_ e: Element) -> Double { bar.shown === e ? 1 : 0 }
 }

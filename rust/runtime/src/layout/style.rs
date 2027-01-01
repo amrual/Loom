@@ -832,4 +832,13 @@ mod tests {
         }
         assert_ne!(table.intern_default(), initial);
     }
+
+    #[test]
+    fn input_percent_length_and_finite_match_page_limits() {
+        assert_eq!(Input::Text("1100%").percent(), 10.);
+        assert!(Input::Text("-1%").percent().is_nan());
+        assert_eq!(Input::Text("fill").length(), f64::INFINITY);
+        assert_eq!(Input::Double(f64::NEG_INFINITY).length(), -COORDINATE);
+        assert!(Input::Double(f64::INFINITY).finite().is_nan());
+    }
 }

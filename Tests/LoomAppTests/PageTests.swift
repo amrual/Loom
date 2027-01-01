@@ -36,6 +36,19 @@ final class PageTests: XCTestCase, PageEvents {
         return try LoomApp.open(document: "test", in: destination, values: values, environment: .init(), events: self)
     }
 
+    func testSettingSkinMotionRequiresThisPagesOwnScreenStack() throws {
+        let page = try start("state navigation = nil\nstate reserved = nil\nstate tokens = nil\nSpacer()")
+        XCTAssertNotNil(page.session?.request(["navigation", "open", 1, 65, 1, 0.4, false]))
+        let other = try start("Spacer()")
+        defer { page.close(); other.close() }
+        fails(.invalid, try other.set(.section(duration: nil)))
+        try page.set(.section(duration: 0.24, shift: 100, curve: "easeOutCirc"))
+        try page.set(.header(duration: 0.15, curve: "linear"))
+        fails(.invalid, try page.set(.header(duration: 0.3, curve: "not-a-curve")))
+        try page.set(.header(duration: nil))
+        try page.set(.section(duration: nil))
+    }
+
     private func drain() {
         let done = expectation(description: "window queue")
         DispatchQueue.main.async { done.fulfill() }
@@ -103,6 +116,7 @@ final class PageTests: XCTestCase, PageEvents {
         page.close()
         page.close()
         fails(.stale, try page.set([:]))
+        fails(.stale, try page.set(.header(duration: nil)))
         fails(.stale, try page.update(.init()))
         fails(.stale, try page.replaceRows("rows", after: nil, removing: [], inserting: []))
     }

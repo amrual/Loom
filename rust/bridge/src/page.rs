@@ -47,7 +47,7 @@ pub use interaction::{TypingHost, set_dictionary, set_typing_host};
 pub(crate) mod library;
 pub use library::{
     PageFonts, PageStyle, PageText, PageTexts, letters_arrived, letters_measured, page_fonts,
-    PageLetter, PageLetters, PageLine, PageSpots, set_page_spots, set_page_texts, set_text_queries,
+    PageLetter, PageLetters, PageLine, PagePoint, PageSpots, PointedLink, set_page_spots, set_page_texts, set_text_queries,
 };
 mod list_moves;
 mod measurements;
@@ -1328,6 +1328,17 @@ impl Measurements {
         let host = self.hosted.as_ref()?;
         let (spots, _fonts) = host.own_spots(host.measures(spot.instance, session))?;
         Some((spots.press)(host, spot.clone(), session))
+    }
+
+    fn own_point(&self, spot: &TextSpot, session: &Session<'_>) -> Option<Option<PagePoint>> {
+        let host = self.hosted.as_ref()?;
+        let (spots, _fonts) = host.own_spots(host.measures(spot.instance, session))?;
+        Some((spots.point)(host, spot.clone(), session))
+    }
+
+    fn own_link(&self, spot: &TextSpot, session: &Session<'_>) -> Option<Option<std::ops::Range<usize>>> {
+        let found = self.own_point(spot, session)?;
+        Some(found.and_then(|found| found.link).map(|link| link.bytes).filter(|bytes| !bytes.is_empty()))
     }
 
     fn covered(&mut self, spot: &TextSpot, session: &Session<'_>) -> bool {
@@ -3098,22 +3109,7 @@ pub(crate) fn observe(id: u64, request: Option<&[u8]>) -> LoomBridgeAnswer {
                     _ => None,
                 };
             }
-            let &[Input::Bool(metadata), slots] = request else {
-                return queries::answer(id, live, request, reason);
-            };
-            let slots = list(slots)?;
-            let snapshot = live.page.snapshot().ok()?;
-            let session = snapshot.session;
-            let values = session.values();
-            let mut w = frame::Writer(b"LPO1".to_vec());
-            w.put(&snapshot.revision.to_le_bytes())?;
-            let meta = metadata.then_some(session.document().meta).flatten();
-            w.value(values, meta.unwrap_or(loom_runtime::model::Value::Null), 0)?;
-            w.count(slots.len())?;
-            for &slot in slots {
-                w.value(values, *session.state().get(integer::<usize>(slot)?)?, 0)?;
-            }
-            Some(w.0)
+            queries::answer(id, live, request, reason)
         })
     })
 }

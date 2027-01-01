@@ -21,9 +21,9 @@ enum Cubes {
             LoomCubeGeometry.transform(state: cube, face: index, at: CGFloat(turn), around: cube.box ?? frame, in: cube.box ?? CGRect(origin: .zero, size: container))
         }
 
-        func whole(_ frame: CGRect) -> Homography? {
-            let frame = frame.offsetBy(dx: offset.x, dy: offset.y)
-            return Homography(tilted: transform(frame)).map { Homography(.translation(Double(frame.minX), Double(frame.minY))).then($0) }
+        func isTilted(_ frame: CGRect) -> Bool {
+            let m = transform(frame.offsetBy(dx: offset.x, dy: offset.y))
+            return m.m14 != 0 || m.m24 != 0 || m.m44 <= 0
         }
 
         func pose(_ frame: CGRect) -> Affine {

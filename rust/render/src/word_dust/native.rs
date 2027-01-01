@@ -203,6 +203,17 @@ mod tests {
     }
 
     #[test]
+    fn a_frozen_clock_goes_on_from_where_it_stopped() {
+        let mut clock = Clock::default();
+        let steps = [(10., false, 10.), (12.5, true, 12.5), (20., true, 12.5), (20., false, 12.5), (21., false, 13.5)];
+        for (now, frozen, local) in steps {
+            clock = clock.sample(now, frozen);
+            assert_eq!((clock.local, clock.frozen), (local, frozen));
+        }
+        assert_eq!(clock.offset, 7.5);
+    }
+
+    #[test]
     fn a_frozen_layer_covers_new_words_at_once() {
         let mut dust = Dust::default();
         dust.clock = dust.clock.sample(10., true);

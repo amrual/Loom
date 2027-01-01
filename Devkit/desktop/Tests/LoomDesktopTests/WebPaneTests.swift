@@ -1,6 +1,7 @@
 #if os(Linux) && LOOM_PLATFORM_SERVICES
 import CLoomHost
 @testable import LinuxPortal
+import LoomCompiler
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomNavigation
@@ -45,7 +46,7 @@ final class WebPaneTests: XCTestCase {
         window.mouseLocationOutsideOfEventStream = CGPoint(x: 90, y: 55)
         var answers: [Int?] = []
         for (area, selected, chosen) in [(nil, nil, nil), (CGRect(x: 60, y: 40, width: 90, height: 20), 0, 0)] as [(CGRect?, Int?, Int?)] {
-            let option = "One".withCString { HostWebOption(LoomWebkitOption(title: $0, command: nil, enabled: true, header: false, checked: false)) }
+            let option = "One".withCString { HostWebOption(LoomWebkitOption(title: $0, command: nil, key: nil, enabled: true, header: false, checked: false)) }
             pane.offer([option], over: area) { answers.append($0) }
             let level = try XCTUnwrap(Desktop.window.menu?.presenter.levels.first)
             XCTAssertEqual(level.selected, selected)
@@ -57,6 +58,22 @@ final class WebPaneTests: XCTestCase {
             XCTAssertEqual(answers.last, chosen)
             XCTAssertNil(Desktop.window.menu)
         }
+    }
+
+    func testACommandOfAPageHasTheWordOfTheAppAndStaysEnglishWithoutOne() throws {
+        DesktopStage.install()
+        let window = Window(size: CGSize(width: 300, height: 200)), pane = WebPane(), stage = try DesktopStage(window, title: "")
+        stage.show()
+        defer { Desktop.endDocuments() }
+        let context = LoomUIContext(theme: .light, localize: { ["uRl-iY-unG.title": "Ausschneiden"][$0] ?? $0 })
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: context, frame: window.root.bounds)
+        window.root.addSubview(view)
+        view.addSubview(pane)
+        let options = [("Cut", "uRl-iY-unG.title"), ("Copy Link", "Text.Context.Copy.Link")].map { title, key in
+            title.withCString { title in key.withCString { HostWebOption(LoomWebkitOption(title: title, command: nil, key: $0, enabled: true, header: false, checked: false)) } }
+        }
+        pane.offer(options, over: nil) { _ in }
+        XCTAssertEqual(Desktop.window.menu?.presenter.levels.first?.entries.map(\.title), ["Ausschneiden", "Copy Link"])
     }
 }
 #elseif os(Windows) && LOOM_PLATFORM_SERVICES

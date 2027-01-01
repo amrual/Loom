@@ -6,7 +6,8 @@ import LoomUI
 /// The rows the page reports, read back as commands.
 extension PageMenu.Row {
     var command: LoomEditCommand {
-        (LoomEditCommand.editing + [.copyLink, .noGuesses, .ignoreSpelling, .learnSpelling]).first { $0.title { _ in nil } == title } ?? .guess(title)
+        let titles = ["Undo", "Redo", "Cut", "Copy", "Paste", "Delete", "Select All", "Copy Link", "No Guesses Found", "Ignore Spelling", "Learn Spelling"]
+        return titles.firstIndex(of: title).map { (LoomEditCommand.editing + [.copyLink, .noGuesses, .ignoreSpelling, .learnSpelling])[$0] } ?? .guess(title)
     }
 }
 

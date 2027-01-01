@@ -174,9 +174,6 @@ public final class LoomNavigationController<Screen: AnyObject> {
     }
 }
 
-extension LoomNavigationController {
-}
-
 package enum LoomStackDeparture: UInt8 {
     case release, detach, stay
 }

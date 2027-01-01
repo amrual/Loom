@@ -122,8 +122,16 @@ pub(crate) fn answers_pointer(session: &Session<'_>, page: &PageLayout, instance
                 }
             }
         }
-        Ok(!inline_links(values, spans)?.is_empty() || !headers(values, spans)?.is_empty())
+        holds_links(values, spans)
     })
+}
+
+fn holds_links(values: Values<'_>, spans: Value) -> Result<bool> {
+    Ok(!inline_links(values, spans)?.is_empty() || !headers(values, spans)?.is_empty())
+}
+
+pub fn has_links(session: &Session<'_>, page: &PageLayout, instance: u32) -> Result<bool> {
+    styled(session, page, instance, |_, spans, values| holds_links(values, spans))
 }
 
 pub fn text_links(session: &Session<'_>, page: &PageLayout, node: &AccessNode) -> Result<Vec<TextLink>> {

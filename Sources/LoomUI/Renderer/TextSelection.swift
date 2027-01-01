@@ -19,13 +19,13 @@ protocol ScreenTextHost: AnyObject {
     func keepsTextSelection(in selected: Element, pressing element: Element) -> Bool
     func pressed(onText: Bool, extending: Bool)
     func takePointerFocus()
-    func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool?
+    func opensTextMenu(_ element: Element, at local: CGPoint, _ pointed: PointedText, anywhere: Bool) -> Bool?
 }
 
-protocol SelectableText {
-    var text: String { get }
-    var area: CGRect { get }
-    func span(of link: Mark) -> Range<Int>
+struct PointedText {
+    let text: String
+    var isOnLetters = false, isInside = false, isConcealed = false, hasLinks = false, touchesSpoiler = false
+    var link: (target: String, header: String?, range: Range<Int>?, frame: CGRect)?
 }
 
 extension String {
@@ -42,9 +42,7 @@ extension String {
 }
 
 extension Typesetter {
-    func selectable(_ e: Element) -> SelectableText { hosted(e).map { HostedText.Placed(hosted: $0, origin: $0.origin(in: e)) } ?? placed(e) }
-
-    public struct Placed: SelectableText {
+    public struct Placed {
         let content: Content
         let block: TextBlock
         let align: Align
@@ -53,19 +51,6 @@ extension Typesetter {
 
         var text: String { content.spans.map(\.text).joined() }
         var string: String { text == "\u{200b}" ? "" : text }
-        var area: CGRect { CGRect(x: origin.x, y: origin.y, width: width, height: block.size.height) }
-
-        func covers(_ p: CGPoint) -> Bool {
-            guard block.lines > 0, p.y >= origin.y, p.y <= origin.y + block.size.height, !isHeader(p) else { return false }
-            let line = block.line(at: Double(p.y - origin.y)), lead = Double(origin.x) + block.lead(line, width: width, align: align)
-            return Double(p.x) >= lead && Double(p.x) <= lead + block.widths[line]
-        }
-
-        func span(of link: Mark) -> Range<Int> {
-            let parts = link.start < link.end ? content.marks.filter { $0.link == link.link } : []
-            let end = parts.reduce(link.end) { $1.start == $0 ? $1.end : $0 }
-            return parts.reversed().reduce(link.start) { $1.end == $0 ? $1.start : $0 }..<end
-        }
 
         private var lineHeight: CGFloat { CGFloat(content.lineHeight ?? (block.ascent + block.descent).rounded(.down)) }
 
@@ -80,8 +65,8 @@ extension Typesetter {
             }
         }
 
-        func rects(_ range: Range<Int>, for region: TextBlock.Region = .text) -> [CGRect] {
-            block.rects(range.lowerBound, range.upperBound, for: region) { CGPoint(x: Double(origin.x) + block.lead($0, width: width, align: align), y: Double(origin.y)) }
+        func rects(_ range: Range<Int>) -> [CGRect] {
+            block.rects(range.lowerBound, range.upperBound) { CGPoint(x: Double(origin.x) + block.lead($0, width: width, align: align), y: Double(origin.y)) }
         }
     }
 

@@ -163,7 +163,7 @@ public extension LoomView {
         let bounces = event.hasPreciseScrollingDeltas && !event.eventPhase.isEmpty && scrollElasticity != .none
         return hosted.hit(convert(event.locationInWindow, from: nil)) { element in
             switch element.kind {
-            case .scroll: element.contentSize.height > element.frame.height || (bounces && element.style.elastic != .none)
+            case .scroll: element.contentSize.height > element.frame.height || (bounces && !element.style.inelastic)
             case .hscroll: !element.isPager && element.contentSize.width > element.frame.width
                 && element.takesStripWheel(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, phaseIsEmpty: event.eventPhase.isEmpty)
             default: false

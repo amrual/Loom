@@ -1,8 +1,8 @@
 use super::Input;
 use super::packed::{Rows, WireShapes};
 use crate::values::lazy::{
-    HUNDREDTHS, TAG_EMPTY_LIST, TAG_EMPTY_STRING, TAG_INT_I16, TAG_INT_U8, TAG_PACKED_F32,
-    TAG_PACKED_F64, TAG_PACKED_HUNDREDTHS, TAG_SHORT_STRING,
+    HUNDREDTHS, TAG_EMPTY_LIST, TAG_EMPTY_STRING, TAG_INT_I16, TAG_INT_U8, TAG_PACKED_F64,
+    TAG_PACKED_HUNDREDTHS, TAG_SHORT_STRING,
 };
 
 const MAX_VALUES: usize = 2_000_000 - 2;
@@ -157,14 +157,6 @@ impl<'a> Reader<'_, 'a> {
                 *data = self.packed_numbers(data, n, 8, level, depth, parent)?;
                 Input::Null
             }
-            TAG_PACKED_F32 if self.v2 => {
-                let n = count(data)?;
-                if n == 0 {
-                    return Some(Input::List(&[]));
-                }
-                *data = self.packed_numbers(data, n, 4, level, depth, parent)?;
-                Input::Null
-            }
             TAG_PACKED_HUNDREDTHS if self.v2 => {
                 let n = count(data)?;
                 if n == 0 {
@@ -283,12 +275,6 @@ impl<'a> Reader<'_, 'a> {
                 for chunk in body.chunks_exact(8) {
                     let bytes: [u8; 8] = chunk.try_into().unwrap();
                     items.push(Input::Double(f64::from_le_bytes(bytes)));
-                }
-            }
-            4 => {
-                for chunk in body.chunks_exact(4) {
-                    let bytes: [u8; 4] = chunk.try_into().unwrap();
-                    items.push(Input::Double(f32::from_le_bytes(bytes) as f64));
                 }
             }
             _ => {

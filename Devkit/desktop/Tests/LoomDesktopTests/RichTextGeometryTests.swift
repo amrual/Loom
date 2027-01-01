@@ -1,68 +1,83 @@
+@testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
 
 final class RichTextGeometryTests: TypesetterTestCase {
+    private let size = CGSize(width: 400, height: 240)
 
     private func text(_ source: String) throws -> Element {
         let session = LoomLayoutSession(document: try LoomCompiler.compile("VStack { \(source) }"), measurer: type)
-        let root = session.layout(in: CGSize(width: 400, height: 240))
+        let root = session.layout(in: size)
         var label: Element?
         root.forEachDescendant { if $0.kind == .text { label = $0 } }
         return try XCTUnwrap(label)
     }
 
+    private func shown(_ source: String, _ state: [String: Value] = [:]) throws -> (screen: Screen, label: Element, placed: Typesetter.Placed) {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state)
+        screen.frame(size, scale: 1, time: 0)
+        let label = try XCTUnwrap(screen.runtime.root.kind == .text ? screen.runtime.root : screen.runtime.root.children.first { $0.kind == .text })
+        return (screen, label, screen.type.placed(label))
+    }
+
     func testSpoilerUsesTheLineBoxUntilItsLinkIsRevealed() throws {
-        let label = try text(#"Text(spans: [["text": "Public\n"], ["text": "Secret", "link": "open", "spoiler": true]]).font(size: 13).lineHeight(points: 40).textAlign(.center).frame(width: 240)"#)
-        let placed = type.placed(label), block = placed.block
-        let link = try XCTUnwrap(type.links(label).first)
-        guard block.lines == 2 else { return XCTFail("Expected two lines") }
-        let baseline = placed.origin.y + CGFloat(block.baselines[1])
-        let point = CGPoint(x: link.frame.midX, y: baseline - 35)
-        XCTAssertFalse(link.frame.contains(point))
-        XCTAssertEqual(type.marks(label, at: point).first?.shown, 0)
-        XCTAssertTrue(type.marks(label, at: CGPoint(x: point.x, y: baseline - 39)).isEmpty)
-        type.spoilers.reveal(label)
-        type.spoilers.time = Spoilers.duration
-        XCTAssertTrue(type.marks(label, at: point).isEmpty)
-        XCTAssertEqual(type.marks(label, at: CGPoint(x: point.x, y: link.frame.midY)).first?.link, "open")
+        let source = #"Text(spans: [["text": "Public\n"], ["text": "Secret", "link": "open", "spoiler": true]]).font(size: 13).lineHeight(points: 40).textAlign(.center).frame(width: 240)"#
+        let (screen, label, placed) = try shown(source)
+        guard placed.block.lines == 2 else { return XCTFail("Expected two lines") }
+        let baseline = placed.origin.y + CGFloat(placed.block.baselines[1]), word = try XCTUnwrap(placed.rects(7..<13).first)
+        func pointed(_ y: CGFloat) throws -> PointedText { try XCTUnwrap(screen.hostedPage?.text(label, at: CGPoint(x: word.midX, y: y))) }
+        XCTAssertTrue(try pointed(baseline - 35).isConcealed)
+        XCTAssertFalse(try pointed(baseline - 39).isConcealed)
+        var time = 1.0
+        screen.clock.uptime = { time }
+        screen.click(screen.window(label).bounds(word).origin)
+        screen.frame(size, scale: 1, time: time)
+        time += Spoilers.duration
+        screen.frame(size, scale: 1, time: time)
+        let above = try pointed(baseline - 35), link = try XCTUnwrap(pointed(word.midY).link)
+        XCTAssertFalse(above.isConcealed)
+        XCTAssertNil(above.link)
+        XCTAssertEqual(link.target, "open")
+        XCTAssertFalse(link.frame.contains(CGPoint(x: word.midX, y: baseline - 35)))
     }
 
     func testSpoilerExcludesLineSpacingAndUsesEachLinesDescent() throws {
-        let label = try text(#"Text(spans: [["text": "First\n", "spoiler": true], ["text": "Second", "spoiler": true, "size": 24]]).font(size: 16)"#)
-        let placed = type.placed(label), block = placed.block
-        let height = CGFloat((block.ascent + block.descent).rounded(.down))
-        let rects = placed.content.marks.flatMap { type.rects(block, $0) { _ in .zero } }
-        guard rects.count == 2, block.lines == 2 else { return XCTFail("Expected two spoiler rectangles") }
-        for (line, rect) in rects.enumerated() {
-            let metrics = block.lineMetrics[line]
-            XCTAssertEqual(rect.minY, CGFloat(block.baselines[line]) - height + 2, accuracy: 0.001)
-            XCTAssertEqual(rect.height, height + ceil(metrics.descent - metrics.leading), accuracy: 0.001)
+        let (screen, label, placed) = try shown(#"Text(spans: [["text": "First\n", "spoiler": true], ["text": "Second", "spoiler": true, "size": 24]]).font(size: 16)"#)
+        let block = placed.block, height = CGFloat((block.ascent + block.descent).rounded(.down))
+        guard block.lines == 2 else { return XCTFail("Expected two lines") }
+        let covers = zip(block.baselines, block.lineMetrics).map { baseline, metrics in
+            let top = placed.origin.y + CGFloat(baseline) - height + 2
+            return top...top + height + ceil(metrics.descent - metrics.leading)
+        }
+        for edge in covers.flatMap({ [$0.lowerBound, $0.upperBound] }) {
+            for y in [edge - 0.1, edge + 0.1] {
+                let pointed = try XCTUnwrap(screen.hostedPage?.text(label, at: CGPoint(x: placed.origin.x + 5, y: y)))
+                XCTAssertEqual(pointed.isConcealed, covers.contains { $0.contains(y) }, "\(y) \(covers)")
+            }
         }
     }
 
     func testLinksFollowTheFontsOnTheirOwnLines() throws {
         for (title, note) in [("Title", "Note"), ("כותרת", "הערה"), ("Title שלום", "Note שלום")] {
-            let label = try text("""
+            let (screen, label, placed) = try shown("""
             Text(spans: [["text": "\(title)\\n", "size": 32, "link": "large"], ["text": "\(note)", "size": 10, "link": "small"]])
                 .font(size: 18).lineHeight(points: 56).padding(6).textAlign(.center).frame(width: 240)
             """)
-            let placed = type.placed(label), block = placed.block, links = placed.content.marks
+            let block = placed.block, links = placed.content.marks
             guard links.count == 2, block.lines == 2 else { return XCTFail("Expected two linked lines") }
             XCTAssertGreaterThan(block.lineMetrics[0].ascent, block.lineMetrics[1].ascent)
             for (line, link) in links.enumerated() {
-                let frame = try XCTUnwrap(type.rects(block, link) {
-                    CGPoint(x: placed.origin.x + CGFloat(block.lead($0, width: placed.width, align: placed.align)), y: placed.origin.y)
-                }.first)
-                let metrics = block.lineMetrics[line], baseline = placed.origin.y + CGFloat(block.baselines[line])
-                XCTAssertEqual(frame.minY, baseline - metrics.ascent, accuracy: 0.001)
-                XCTAssertEqual(frame.maxY, baseline + metrics.descent, accuracy: 0.001)
-                for y in [frame.minY + 0.5, frame.maxY - 0.5] {
-                    XCTAssertEqual(type.marks(label, at: CGPoint(x: frame.midX, y: y)).first?.link, link.link)
-                }
-                XCTAssertTrue(type.marks(label, at: CGPoint(x: frame.midX, y: frame.minY - 2)).isEmpty)
                 let letters = try XCTUnwrap(placed.rects(link.start..<link.end).first)
+                func pointed(_ y: CGFloat) -> (target: String, header: String?, range: Range<Int>?, frame: CGRect)? { screen.hostedPage?.text(label, at: CGPoint(x: letters.midX, y: y))?.link }
+                let metrics = block.lineMetrics[line], baseline = placed.origin.y + CGFloat(block.baselines[line])
+                let edges = (baseline - metrics.ascent - 1, baseline + metrics.descent + 1)
+                XCTAssertEqual([edges.0 + 0.1, edges.1 - 0.1].map { pointed($0)?.target }, [link.link, link.link])
+                XCTAssertNil(pointed(edges.0 - 0.1))
+                let frame = try XCTUnwrap(pointed(baseline - 1)).frame
+                XCTAssertEqual(frame.minY, letters.minY, accuracy: 0.001)
+                XCTAssertEqual(frame.maxY, letters.maxY, accuracy: 0.001)
                 XCTAssertEqual(letters.minY, baseline - CGFloat(block.ascent), accuracy: 0.001)
                 XCTAssertEqual(letters.height, CGFloat(block.ascent + block.descent), accuracy: 0.001)
             }
@@ -70,16 +85,22 @@ final class RichTextGeometryTests: TypesetterTestCase {
     }
 
     func testThousandsOfLinksAreFoundQuickly() throws {
-        let document = try LoomCompiler.compile("state source = \"\"\nVStack { Text(source).markdown(.rich) }")
-        let source = Value.string(String(repeating: "[a](https://a.b)\n", count: 20_000))
-        let label = try XCTUnwrap(LoomLayoutSession(document: document, state: ["source": source], measurer: type).layout(in: CGSize(width: 400, height: 400)).children.first)
-        let placed = type.placed(label), marks = placed.content.marks
+        let source = Value.string(String(repeating: "[a](https://a.b)\n", count: 20_000)), lines = [0, 9_999, 19_999]
+        let (screen, label, placed) = try shown("state source = \"\"\nVStack { Text(source).markdown(.rich) }", ["source": source])
+        let marks = placed.content.marks
         XCTAssertEqual(marks.count, 20_000)
+        let points = lines.map { CGPoint(x: placed.origin.x + 2, y: placed.origin.y + CGFloat(placed.block.baselines[$0]) - 2) }
         let begun = ContinuousClock.now
-        let rects = marks.flatMap { type.rects(placed.block, $0) { _ in .zero } }
+        let rects = marks.flatMap { placed.rects($0.start..<$0.end) }, links = points.map { screen.hostedPage?.text(label, at: $0)?.link }
         XCTAssertLessThan(ContinuousClock.now - begun, .seconds(1))
+        XCTAssertEqual(links.map { $0?.range }, lines.map { $0 * 2..<$0 * 2 + 1 })
         XCTAssertEqual(rects.count, 20_000)
         XCTAssertEqual(rects.map(\.minY), rects.map(\.minY).sorted())
+        for line in stride(from: 0, to: rects.count, by: 97) {
+            let frame = rects[line], link = try XCTUnwrap(screen.hostedPage?.text(label, at: CGPoint(x: frame.midX, y: frame.midY))?.link)
+            XCTAssertEqual(link.range, line * 2..<line * 2 + 1)
+            XCTAssertEqual(link.frame.minY, frame.minY, accuracy: 0.01)
+        }
     }
 
     func testALetterWiderThanItsLineStillAlignsInsideTheBox() throws {

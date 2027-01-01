@@ -1,4 +1,5 @@
 use crate::desktop::page_json::{Json, Parts};
+use loom_bridge::edit_menu::EditCommand;
 use safer_ffi::prelude::*;
 use std::{
     ptr,
@@ -77,6 +78,7 @@ pub struct LoomWebkitField {
 pub struct LoomWebkitOption {
     title: char_p::Raw,
     command: Option<char_p::Raw>,
+    key: Option<char_p::Raw>,
     enabled: bool,
     header: bool,
     checked: bool,
@@ -148,10 +150,29 @@ impl Event {
     pub fn send(self, receive: extern "C" fn(LoomWebkitEvent) -> bool) -> bool {
         let string = |text: String| char_p::Box::try_from(text.replace('\0', "")).ok();
         let (text, detail) = (self.text.and_then(string), self.detail.and_then(string));
-        let titles: Vec<_> = self.options.into_iter().filter_map(|choice| Some((string(choice.title)?, choice.command.and_then(string), [choice.enabled, choice.header, choice.checked]))).collect();
+        let titles: Vec<_> = self
+            .options
+            .into_iter()
+            .filter_map(|choice| {
+                let (key, title) = text_of(choice.command.as_deref(), choice.title);
+                Some((
+                    string(title)?,
+                    key.and_then(|key| string(key.to_owned())),
+                    choice.command.and_then(string),
+                    [choice.enabled, choice.header, choice.checked],
+                ))
+            })
+            .collect();
         let options: Vec<_> = titles
             .iter()
-            .map(|(title, command, [enabled, header, checked])| LoomWebkitOption { title: title.as_ref().into(), command: raw(command), enabled: *enabled, header: *header, checked: *checked })
+            .map(|(title, key, command, [enabled, header, checked])| LoomWebkitOption {
+                title: title.as_ref().into(),
+                command: raw(command),
+                key: raw(key),
+                enabled: *enabled,
+                header: *header,
+                checked: *checked,
+            })
             .collect();
         let history = [self.back.as_slice(), &self.forward].concat();
         receive(LoomWebkitEvent {
@@ -169,6 +190,19 @@ impl Event {
             history: LoomWebkitHistory { data: if history.is_empty() { ptr::null() } else { history.as_ptr() }, back: self.back.len(), forward: self.forward.len() },
         })
     }
+}
+
+fn text_of(command: Option<&str>, title: String) -> (Option<&'static str>, String) {
+    let command = match command {
+        Some("cut") => EditCommand::Cut,
+        Some("copy") => EditCommand::Copy,
+        Some("paste") => EditCommand::Paste,
+        Some("selectAll") => EditCommand::SelectAll,
+        Some("copyLink") => EditCommand::CopyLink,
+        _ => return (None, title),
+    };
+    let (key, english) = command.text();
+    (key, english.to_owned())
 }
 
 fn raw(text: &Option<char_p::Box>) -> Option<char_p::Raw> {
@@ -311,6 +345,23 @@ mod tests {
         assert_eq!(["cancelled", "fileNotFound", "other"].map(|reason| read("failed", &format!(r#"{{"reason":"{reason}"}}"#)).unwrap().code), [1, 4, 0]);
         assert_eq!(["link", "text", "wait"].map(|shape| read("cursor", &format!(r#"{{"shape":"{shape}"}}"#)).unwrap().code), [1, 2, 0]);
         assert_eq!((read("progress", "{}"), read("copied", "{}"), read("ready", "{}")), (None, None, None));
+    }
+
+    #[test]
+    fn a_command_has_the_text_of_our_own_menu_and_an_option_of_the_page_its_title() {
+        let commands = [
+            ("cut", "uRl-iY-unG.title", "Cut"),
+            ("copy", "x3v-GG-iWU.title", "Copy"),
+            ("paste", "gVA-U4-sdL.title", "Paste"),
+            ("selectAll", "Ruw-6m-B2m.title", "Select All"),
+            ("copyLink", "Text.Context.Copy.Link", "Copy Link"),
+        ];
+        for (command, key, english) in commands {
+            assert_eq!(text_of(Some(command), "Own".into()), (Some(key), english.into()));
+        }
+        for command in [Some("reload"), None] {
+            assert_eq!(text_of(command, "Own".into()), (None, "Own".into()));
+        }
     }
 
     #[test]

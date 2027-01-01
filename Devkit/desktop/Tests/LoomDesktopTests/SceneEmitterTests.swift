@@ -26,7 +26,7 @@ final class SceneEmitterTests: XCTestCase {
         defer { loom_image_close(id) }
         screen.images.host = { name, _ in
             guard name == "resource:particles.png" else { return nil }
-            return HostPicture(id: id, next: loom_image_width(id) == 0 ? 0.1 : nil)
+            return HostPicture(id: id)
         }
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(screen.painter.wake, 0.1)

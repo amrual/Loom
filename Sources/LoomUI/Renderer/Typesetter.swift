@@ -35,7 +35,6 @@ final class TextLayout {
     let size: CGSize
     let truncated: Bool
     let baselines: [Double]
-    let lineHeight: CGFloat
     let height: Double
     let ascent: Double
     let descent: Double
@@ -44,7 +43,6 @@ final class TextLayout {
     let face: Face
     let insets: [Double]
     let indent: LoomFirstLineIndent
-    let middles: [Double]
     let ranges: [LoomTextRow]
     var bounds: [Range<Int>] { ranges.map { Int($0.start)..<Int($0.end) } }
     let cuts: [Range<Int>?]
@@ -76,13 +74,12 @@ final class TextLayout {
         } while true
         let lines = rows[..<Int(answer.lines)]
         size = CGSize(width: answer.width, height: answer.height)
-        (truncated, lineHeight, height, ascent, descent) = (answer.truncated, CGFloat(answer.line_height), answer.advance, answer.ascent, answer.descent)
+        (truncated, height, ascent, descent) = (answer.truncated, answer.advance, answer.ascent, answer.descent)
         lineMetrics = lines.map { LoomLineMetrics(width: CGFloat($0.advance), trailingWhitespace: CGFloat($0.trailing), ascent: CGFloat($0.ascent), descent: CGFloat($0.descent), leading: 0) }
         ranges = lines.map(\.row)
         cuts = ranges.map { $0.cut ? Int($0.head)..<Int($0.tail) : nil }
         baselines = lines.map(\.baseline)
         insets = lines.map(\.x)
-        middles = lines.map { $0.baseline - answer.middle }
         rightToLeft = key.editing || key.natural ? lines.map(\.right_to_left) : []
         runsRightToLeft = answer.runs_right_to_left
         ellipsisAt = answer.ellipsis == UInt32.max ? nil : Int(answer.ellipsis)
@@ -117,13 +114,12 @@ public final class TextBlock {
     var cut: Range<Int>? { layout.cuts.last ?? nil }
     var isOutdated: Bool { loom_text_is_outdated(id) || quotes.contains { $0.title?.isOutdated == true } }
     private var insets: [Double] { layout.insets }
-    private var middles: [Double] { layout.middles }
     private var rightToLeft: [Bool] { layout.rightToLeft }
     private var fillsWidth: Bool { layout.fillsWidth }
 
     fileprivate init(_ key: Typesetter.Key, titles: [TextBlock?] = [], layout: TextLayout) {
         (self.layout, smooth) = (layout, key.smooth)
-        quotes = layout.boxes.map { QuoteBox(frame: $0.frame, quote: key.quotes[$0.quote].quote, title: titles[$0.quote]) }
+        quotes = layout.boxes.map { QuoteBox(frame: $0.frame, title: titles[$0.quote]) }
         let borrowed = loom_ink_begin()
         defer { if borrowed { loom_ink_end() } }
         Self.push(key, face: layout.face, ellipsis: layout.ellipsisAt)
@@ -157,8 +153,6 @@ public final class TextBlock {
     func start(_ line: Int) -> Int { rows.indices.contains(line) ? Int(rows[line].start) : 0 }
     func end(_ line: Int) -> Int { rows.indices.contains(line) ? Int(rows[line].end) : 0 }
 
-    func line(at y: Double) -> Int { (1..<max(1, lines)).last { middles[$0 - 1] + middles[$0] <= y * 2 } ?? 0 }
-
     func lead(_ line: Int, width: Double, align: Align) -> Double {
         guard widths.indices.contains(line) else { return 0 }
         let start = insets[line], shift = shift(width: width, align: align)
@@ -175,12 +169,10 @@ public final class TextBlock {
 
     func isRightToLeft(_ line: Int) -> Bool { rightToLeft.indices.contains(line) && rightToLeft[line] }
 
-    enum Region { case text, link, spoiler }
-
-    func rects(_ from: Int, _ to: Int, for region: Region = .text, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
+    func rects(_ from: Int, _ to: Int, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
         rows(from, to).flatMap { line -> [CGRect] in
-            let at = origin(line), (above, below) = reach(line, region), y = at.y + CGFloat(baselines[line]) - above
-            return extents(line, from, to).map { CGRect(x: at.x + CGFloat($0.lowerBound), y: y, width: CGFloat($0.upperBound - $0.lowerBound), height: above + below) }
+            let at = origin(line), y = at.y + CGFloat(baselines[line] - ascent)
+            return extents(line, from, to).map { CGRect(x: at.x + CGFloat($0.lowerBound), y: y, width: CGFloat($0.upperBound - $0.lowerBound), height: CGFloat(ascent + descent)) }
         }
     }
 
@@ -190,14 +182,6 @@ public final class TextBlock {
 
     private func rows(_ from: Int, _ to: Int) -> Range<Int> {
         rows[line(of: from - 1)...].prefix { Int($0.start) < to }.indices
-    }
-
-    private func reach(_ line: Int, _ region: Region) -> (above: CGFloat, below: CGFloat) {
-        switch region {
-        case .text: return (CGFloat(ascent), CGFloat(descent))
-        case .link: return (lineMetrics[line].ascent, lineMetrics[line].descent)
-        case .spoiler: return (layout.lineHeight - 2, 2 + ceil(lineMetrics[line].descent - lineMetrics[line].leading))
-        }
     }
 
     private func extents(_ line: Int, _ from: Int, _ to: Int) -> ArraySlice<LoomTextInterval> {
@@ -289,10 +273,6 @@ public final class Typesetter: LoomHostLinkMeasurer {
     var alignsTextFieldsByWritingDirection = false
     var measureChild: ((Element, CGSize) -> CGSize?)?
     var measureNative: ((Element, CGFloat) -> CGSize?)?
-    var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { block, mark, origin in
-        let region: TextBlock.Region = mark.spoiler && mark.shown == 0 ? .spoiler : .link
-        return block.rects(mark.start, mark.end, for: region, origin: origin)
-    }
     var grown: [(field: Element, untouched: Bool, end: CGFloat)] = []
     private(set) var blocks: [Key: TextBlock] = [:]
     var recorded: [TextBlock]?
@@ -486,20 +466,6 @@ public final class Typesetter: LoomHostLinkMeasurer {
         block(Key(e.style, content, width: width.isFinite ? Double(width) : .infinity))
     }
 
-    func marks(_ e: Element, at local: CGPoint, slop: CGFloat = 0) -> [Mark] {
-        if let hosted = hosted(e) {
-            let origin = hosted.origin(in: e)
-            return hosted.marks(at: CGPoint(x: local.x - origin.x, y: local.y - origin.y), slop: slop)
-        }
-        let text = text(e), content = text.content
-        guard !content.marks.isEmpty || !content.quotes.isEmpty else { return [] }
-        let placed = placed(e, text), block = placed.block
-        let point = CGPoint(x: local.x - placed.origin.x, y: local.y - placed.origin.y)
-        return placed.headers.filter { $0.frame.contains(local) }.map { Mark(start: 0, end: 0, link: $0.target) } + content.marks.filter { mark in
-            rects(block, mark) { CGPoint(x: block.lead($0, width: placed.width, align: placed.align), y: 0) }.contains { $0.insetBy(dx: 0, dy: -slop).contains(point) }
-        }
-    }
-
     public func block(_ e: Element, width: CGFloat) -> TextBlock { block(e, text(e), width: width) }
 
     public func block(_ e: Element, _ text: ElementText, width: CGFloat) -> TextBlock {
@@ -509,42 +475,20 @@ public final class Typesetter: LoomHostLinkMeasurer {
     }
 
     package func hostedParts(_ e: Element, in area: CGRect, actions: Bool) -> [Value] {
-        func part(_ data: [Value], _ f: CGRect) -> Value {
-            f.isNull ? .null : .list(data + [f.minX + area.minX, f.minY + area.minY, f.width, f.height].map { .double(Double($0)) })
-        }
-        if !actions { return links(e).map { part([.string($0.text), .string($0.target)], $0.frame) } }
         guard let hosted = hosted(e) else { return [] }
-        let origin = hosted.origin(in: e)
-        return hosted.actions.map { part([.string($0.label()), .string($0.id), $0.payload], $0.frames.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: origin.x, dy: origin.y)) }
+        func part(_ data: [Value], _ frames: [CGRect]) -> Value {
+            let f = hosted.linkFrame(frames, in: e)
+            return f.isNull ? .null : .list(data + [f.minX + area.minX, f.minY + area.minY, f.width, f.height].map { .double(Double($0)) })
+        }
+        if !actions { return hosted.links.filter { $0.frames.contains { !$0.isNull } }.map { part([.string($0.text), .string($0.target)], $0.frames) } }
+        return hosted.actions.map { part([.string($0.label()), .string($0.id), $0.payload], $0.frames) }
     }
 
     package func hostedHit(_ e: Element, at p: CGPoint) -> [Value] {
-        let marks = marks(e, at: p), action = hosted(e)?.hit(at: p, in: e)
-        return [.bool(marks.contains { $0.spoiler && $0.shown == 0 }), marks.lazy.compactMap(\.link).first.map(Value.string) ?? .null, action.map {
+        let hosted = hosted(e), pointed = hosted?.text(at: p, in: e), action = hosted?.hit(at: p, in: e)
+        return [.bool(pointed?.isConcealed == true), pointed?.link.map { .string($0.target) } ?? .null, action.map {
             .list([.int($0.index), .string($0.id), $0.payload, .string($0.cursor)] + [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height].map { .double(Double($0)) })
         } ?? .null]
-    }
-
-    func links(_ e: Element) -> [(text: String, target: String, frame: CGRect)] {
-        if let hosted = hosted(e) {
-            let origin = hosted.origin(in: e)
-            return hosted.links.compactMap { link in
-                let f = link.frames.reduce(CGRect.null) { $0.union($1) }
-                return f.isNull ? nil : (link.text, link.target, f.offsetBy(dx: origin.x, dy: origin.y))
-            }
-        }
-        let text = text(e), content = text.content
-        guard content.hasLinks else { return [] }
-        var links: [(range: NSRange, target: String)] = []
-        for mark in content.marks {
-            if let target = mark.link { LoomRichMarkdown.appendLink(target, range: NSRange(mark.start..<mark.end), to: &links) }
-        }
-        let layout = placed(e, text), bytes = Array(layout.text.utf8)
-        return layout.headers + links.compactMap { range, target in
-            guard range.upperBound <= bytes.count else { return nil }
-            let span = range.location..<range.upperBound, frame = layout.rects(span).reduce(CGRect.null) { $0.union($1) }
-            return frame.isNull ? nil : (String(decoding: bytes[span], as: UTF8.self), target, frame)
-        }
     }
 
     func hosted(_ e: Element) -> HostedText? {

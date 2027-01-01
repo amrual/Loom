@@ -4759,12 +4759,16 @@ final class DesktopStageTests: LayerWindowTestCase {
             if case let .letters(piece) = step { return piece.span.text }
             return "fill"
         }, ["open the ", "fill"])
-        XCTAssertEqual(screen.type.links(element).map(\.target), ["loom:open"])
-        XCTAssertEqual(screen.type.marks(element, at: CGPoint(x: 3, y: 6), slop: 2).compactMap(\.link), ["loom:open"])
-        XCTAssertEqual(screen.type.marks(element, at: CGPoint(x: 60, y: 6)).map(\.spoiler), [true])
+        XCTAssertEqual(text.links.map(\.target), ["loom:open"])
+        XCTAssertEqual(screen.hostedPage?.text(element, at: CGPoint(x: 3, y: 6))?.link?.target, "loom:open")
+        XCTAssertEqual(screen.hostedPage?.text(element, at: CGPoint(x: 60, y: 6))?.isConcealed, true)
+        let beside = [-0.5, -1.5].map { screen.hostedPage?.text(element, at: CGPoint(x: 60, y: $0)) }
+        XCTAssertEqual(beside.map { $0?.isConcealed }, [false, false])
+        XCTAssertEqual(beside.map { $0?.touchesSpoiler }, [true, false])
+        XCTAssertEqual([-0.5, -1.5].map { screen.text(element, screen.hostedPage?.text(element, at: CGPoint(x: 60, y: $0))).isConcealed }, [true, false])
         screen.click(view.rect(of: element).offsetBy(dx: 60, dy: 6).origin)
         XCTAssertEqual(revealed, 1)
-        XCTAssertEqual(screen.type.marks(element, at: CGPoint(x: 60, y: 6)).map(\.spoiler), [])
+        XCTAssertEqual(screen.hostedPage?.text(element, at: CGPoint(x: 60, y: 6))?.isConcealed, false)
         XCTAssertEqual(screen.type.hosted(element)?.steps.count, 2)
         registry.removeAll()
         XCTAssertNil(screen.type.hosted(element))
@@ -4790,7 +4794,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testADisabledTextGivesNoLink() throws {
         for (off, target) in [("", "loom:open"), (".disabled()", nil as String?)] {
             let (view, hosted, screen) = try showText("open", links: [(NSRange(location: 0, length: 4), "loom:open")], in: #"VStack { Text(spans: text).id("hosted")\#(off) }"#)
-            let place = view.rect(of: hosted), link = try XCTUnwrap(screen.type.links(hosted).first).frame
+            let place = view.rect(of: hosted), link = try XCTUnwrap(links(of: hosted, in: screen).first)
             XCTAssertEqual(view.link(at: CGPoint(x: place.minX + link.midX, y: place.minY + link.midY))?.target, target)
         }
     }
@@ -4813,7 +4817,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         view.clearTextSelection()
         XCTAssertNil(view.selectedTextRange)
 
-        let place = view.rect(of: hosted), link = try XCTUnwrap(screen.type.links(hosted).first).frame
+        let place = view.rect(of: hosted), link = try XCTUnwrap(links(of: hosted, in: screen).first)
         let middle = CGPoint(x: place.minX + link.midX, y: place.minY + link.midY)
         XCTAssertNil(view.nativeParagraphLink(at: middle))
         view.nativeParagraphText = LoomCoreTextBackend.Label("caf\u{e9} \u{1F600} open it", font: LoomFont.systemFont(ofSize: 20), color: .black)
@@ -4843,10 +4847,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         let source = #"VStack { Text(spans: text).id("hosted").selectable() }.onLink { emit("open", url) }"#
         let (view, hosted, screen) = try showText("we met דוד ורות today", links: [(NSRange(location: 0, length: 10), "loom:open")], in: source)
         view.setTextSelection(hosted, NSRange(location: 0, length: 9))
-        let text = screen.type.selectable(hosted), selection = try XCTUnwrap(screen.painter.selection)
-        XCTAssertTrue(text is HostedText.Placed)
+        let selection = try XCTUnwrap(screen.painter.selection)
+        XCTAssertNotNil(screen.type.hosted(hosted))
         XCTAssertEqual(view.selectedText, "we met דו")
-        XCTAssertEqual(rects(of: text, selection.range), rects(of: text, 0..<7) + rects(of: text, 7..<11))
+        XCTAssertEqual(rects(of: hosted, in: screen, selection.range), rects(of: hosted, in: screen, 0..<7) + rects(of: hosted, in: screen, 7..<11))
         view.clearTextSelection()
         for word in ["met", "ורות", "דוד"] {
             press(try self.word(word, of: hosted, in: view))
@@ -4863,9 +4867,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(nodes.map(\.label), ["read one and two now", "one", "two"])
         XCTAssertEqual(nodes.map(\.link), [nil, "loom:one", "loom:two"])
         XCTAssertEqual(nodes[0].frame, place)
-        for (node, link) in zip(nodes.dropFirst(), screen.type.links(hosted)) {
-            XCTAssertEqual(node.frame.midX, place.minX + link.frame.midX, accuracy: 0.01)
-            XCTAssertEqual(node.frame.width, link.frame.width, accuracy: 0.01)
+        for (node, link) in zip(nodes.dropFirst(), try self.links(of: hosted, in: screen)) {
+            XCTAssertEqual(node.frame.midX, place.minX + link.midX, accuracy: 0.01)
+            XCTAssertEqual(node.frame.width, link.width, accuracy: 0.01)
             XCTAssertTrue(place.insetBy(dx: -1, dy: -1).contains(node.frame))
         }
         XCTAssertLessThan(nodes[1].frame.maxX, nodes[2].frame.minX)
@@ -5959,14 +5963,20 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual((view.surface as? Screen)?.effectBudget, .plugin)
     }
 
-    private func rects(of text: SelectableText, _ range: Range<Int>) -> [CGRect] {
-        guard let hosted = text as? HostedText.Placed else { return (text as? Typesetter.Placed)?.rects(range) ?? [] }
-        return hosted.hosted.frames(hosted.text.units(range)).map { $0.offsetBy(dx: hosted.origin.x, dy: hosted.origin.y) }
+    private func links(of element: Element, in screen: Screen) throws -> [CGRect] {
+        let text = try XCTUnwrap(screen.type.hosted(element))
+        return text.links.map { text.linkFrame($0.frames, in: element) }
+    }
+
+    private func rects(of element: Element, in screen: Screen, _ range: Range<Int>) -> [CGRect] {
+        guard let text = screen.type.hosted(element) else { return screen.type.placed(element).rects(range) }
+        let origin = text.origin(in: element)
+        return text.frames(text.text.units(range)).map { $0.offsetBy(dx: origin.x, dy: origin.y) }
     }
 
     private func word(_ word: String, of element: Element, in view: LoomView) throws -> CGPoint {
-        let screen = try XCTUnwrap(view.surface as? Screen), text = screen.type.selectable(element), range = try XCTUnwrap(text.text.bytes((text.text as NSString).range(of: word)))
-        let rect = try XCTUnwrap(rects(of: text, range).first), origin = view.rect(of: element).origin
+        let screen = try XCTUnwrap(view.surface as? Screen), text = try XCTUnwrap(screen.text(of: element)), range = try XCTUnwrap(text.bytes((text as NSString).range(of: word)))
+        let rect = try XCTUnwrap(rects(of: element, in: screen, range).first), origin = view.rect(of: element).origin
         return view.convert(CGPoint(x: origin.x + rect.midX, y: origin.y + rect.midY), to: nil)
     }
 

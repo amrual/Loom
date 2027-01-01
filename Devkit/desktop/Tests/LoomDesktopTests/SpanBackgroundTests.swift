@@ -61,12 +61,16 @@ final class SpanBackgroundTests: XCTestCase {
 
     func testPaddingMovesTheTextWithItsLinksAndSelection() throws {
         func spans(_ background: String) -> String { "Text { Span(\"one \"); Span(\"two\")\(background).link(\"a\"); Span(\" three\") }" }
-        let bare = try laidOut(spans("")), plain = bare.placed.block, link = try XCTUnwrap(bare.screen.type.links(bare.label).first).frame
+        func linkFrame(_ made: (screen: Screen, label: Element, placed: Typesetter.Placed)) throws -> CGRect {
+            let word = try XCTUnwrap(made.placed.rects(4..<7).first)
+            return try XCTUnwrap(made.screen.hostedPage?.text(made.label, at: CGPoint(x: word.midX, y: word.midY))?.link).frame
+        }
+        let bare = try laidOut(spans("")), plain = bare.placed.block, link = try linkFrame(bare)
         for (background, padding) in [(".background(.red)", 4.0), (".background(.red, padding: 10)", 10), (".background(.red, padding: 0)", 0), (".badge(.red)", 0), (".pill(.red)", 0)] {
             let padded = try laidOut(spans(background)), block = padded.placed.block
             XCTAssertEqual(block.widths[0], plain.widths[0] + padding * 2, accuracy: 0.01, background)
             XCTAssertEqual(block.size.width, plain.size.width + padding * 2, accuracy: 1, background)
-            let moved = try XCTUnwrap(padded.screen.type.links(padded.label).first).frame
+            let moved = try linkFrame(padded)
             XCTAssertEqual(moved.minX, link.minX + padding, accuracy: 0.01, background)
             XCTAssertEqual(moved.maxX, link.maxX + padding * 2, accuracy: 0.01, background)
         }
@@ -109,7 +113,7 @@ final class SpanBackgroundTests: XCTestCase {
             for align in ["start", "center", "end"] {
                 let spans = ["[\"text\": \"before\\n\"]", span("one "), span("two", background), span("\\n"), span("three", background)].joined(separator: ", ")
                 let placed = try laidOut("Text(spans: [\(spans)]).textAlign(\"\(align)\").fillWidth()").placed, name = align + shape
-                let quote = try XCTUnwrap(placed.block.quotes.first).frame.offsetBy(dx: placed.corner.x, dy: placed.corner.y)
+                let quote = try XCTUnwrap(placed.block.quotes.first).frame.offsetBy(dx: placed.origin.x + CGFloat(placed.block.shift(width: placed.width, align: placed.align)), dy: placed.origin.y)
                 let boxes = placed.backgrounds.compactMap { if case let .rounded(rect, _) = $0.figure { rect.offsetBy(dx: placed.origin.x, dy: placed.origin.y) } else { nil } }
                 let letters = placed.rects(11..<14) + placed.rects(15..<20)
                 XCTAssertEqual(boxes.count, 2, name)

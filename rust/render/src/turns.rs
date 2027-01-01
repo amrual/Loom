@@ -234,7 +234,8 @@ impl Projection {
             [c * ty - d * tx, b * tx - a * ty, a * d - b * c],
         ];
         let det = a * rows[0][0] + b * rows[1][0] + p * rows[2][0];
-        if !det.is_finite() || det == 0. {
+        let largest = a.abs().max(b.abs()).max(c.abs()).max(d.abs());
+        if !det.is_finite() || det.abs() <= 1e-12 * largest * largest * r.abs() {
             return None;
         }
         let inv = rows.map(|row| row.map(|v| v / det));
@@ -352,5 +353,104 @@ mod tests {
         let size = |x, degrees| turned(degrees, Frame { x, y: 100., width: 200., height: 120. }, [0.; 2]).raster(window, 1.).0;
         assert_eq!([-100., 100., 300.].map(|x| size(x, 40.)), [1., 1.25, 1.25]);
         assert_eq!([-100., 100., 300.].map(|x| size(x, -40.)), [1.25, 1.25, 1.]);
+    }
+
+    fn spin_projection(degrees: f64, axis: [f64; 3], eye: f64, about: [f64; 2]) -> Projection {
+        let len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+        let [x, y, z] = axis.map(|v| v / len);
+        let (s, c) = (degrees * std::f64::consts::PI / 180.).sin_cos();
+        let t = 1. - c;
+        let rot = [
+            [t * x * x + c, t * x * y + s * z, t * x * z - s * y],
+            [t * x * y - s * z, t * y * y + c, t * y * z + s * x],
+            [t * x * z + s * y, t * y * z - s * x, t * z * z + c],
+        ];
+        let persp = -1. / eye;
+        let m = [
+            rot[0][0], rot[0][1], rot[0][2], rot[0][2] * persp,
+            rot[1][0], rot[1][1], rot[1][2], rot[1][2] * persp,
+            rot[2][0], rot[2][1], rot[2][2], rot[2][2] * persp,
+            0., 0., 0., 1.,
+        ];
+        Projection::around(m, about)
+    }
+
+    fn apply_projection(p: Projection, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
+        let [a, b, pw, c, d, qw, tx, ty, r] = p.0;
+        let w = x * pw + y * qw + r;
+        (w >= NEAR).then(|| [(x * a + y * c + tx) / w, (x * b + y * d + ty) / w])
+    }
+
+    fn unapply_projection(p: Projection, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
+        let inv = p.back()?;
+        let w = x * inv[0][2] + y * inv[1][2] + inv[2][2];
+        (w > 0. && w <= 1. / NEAR).then(|| [
+            (x * inv[0][0] + y * inv[1][0] + inv[2][0]) / w,
+            (x * inv[0][1] + y * inv[1][1] + inv[2][1]) / w,
+        ])
+    }
+
+    #[test]
+    fn nested_perspective_turns_land_where_core_animation_puts_them() {
+        let inner = spin_projection(-50., [0., 1., 0.], 300., [45., 25.]);
+        let outer = spin_projection(50., [0., 1., 0.], 300., [80., 50.]);
+        let whole = inner
+            .then(Projection::flat(moved(30., 20.)))
+            .then(outer)
+            .then(Projection::flat(moved(50., 50.)));
+        for (point, shown) in [
+            ([5., 5.], [110.37072578476574, 75.0485638951108]),
+            ([80., 40.], [142.05966607984485, 110.92254817324302]),
+            ([45., 25.], [126.74449762652122, 94.93533738917846]),
+        ] {
+            let place = apply_projection(whole, point).unwrap();
+            let back = unapply_projection(whole, shown).unwrap();
+            assert!((place[0] - shown[0]).abs() < 1e-9 && (place[1] - shown[1]).abs() < 1e-9);
+            assert!((back[0] - point[0]).abs() < 1e-9 && (back[1] - point[1]).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn an_affine_projection_is_scale_invariant() {
+        let flat = Affine { a: 0.5, b: 0.2, c: -0.1, d: 2., tx: 3., ty: 4. };
+        let whole = Projection::flat(flat);
+        let doubled = Projection(whole.0.map(|v| v * 2.));
+        let (ex, ey) = flat.apply(10., 20.);
+        for place in [whole, doubled] {
+            let shown = apply_projection(place, [10., 20.]).unwrap();
+            assert_eq!(shown, [ex, ey]);
+        }
+    }
+
+    #[test]
+    fn projection_inverse_round_trips_and_rejects_singular_turns() {
+        let some = [
+            spin_projection(50., [0., 1., 0.], 300., [80., 50.]),
+            spin_projection(-35., [1., 0.4, 0.2], 500., [0., 0.]),
+            spin_projection(130., [0., 1., 0.], 300., [80., 50.]),
+            spin_projection(20., [1., 0., 0.], 200., [0., 100.])
+                .then(Projection::flat(Affine { a: -2., b: 0.3, c: 0.1, d: 1.5, tx: 40., ty: -30. })),
+            Projection::flat(Affine { a: 0.6, b: 0.8, c: -0.8, d: 0.6, tx: 7., ty: 9. }),
+        ];
+        for place in some {
+            for point in [[0., 0.], [160., 0.], [31., 77.], [160., 100.]] {
+                let shown = apply_projection(place, point).unwrap();
+                let back = unapply_projection(place, shown).unwrap();
+                assert!((back[0] - point[0]).abs() < 1e-7 && (back[1] - point[1]).abs() < 1e-7);
+            }
+        }
+        assert!(spin_projection(90., [0., 1., 0.], 300., [0., 0.]).back().is_none());
+        assert!(Projection::flat(Affine { a: 0., b: 0., c: 0., d: 1., tx: 0., ty: 0. }).back().is_none());
+        assert!(Projection::flat(Affine { a: 1e-4, b: 0., c: 0., d: 1e-4, tx: 0., ty: 0. }).back().is_some());
+        assert!(spin_projection(89.9, [0., 1., 0.], 300., [0., 0.]).back().is_some());
+    }
+
+    #[test]
+    fn a_point_behind_the_eye_has_no_projected_place() {
+        let close = spin_projection(70., [0., 1., 0.], 60., [80., 50.]);
+        assert!(apply_projection(close, [0., 50.]).is_none());
+        assert!(apply_projection(close, [120., 50.]).is_some());
+        let horizon = apply_projection(close, [160., 50.]).unwrap();
+        assert!(unapply_projection(close, [horizon[0] + 400., 50.]).is_none());
     }
 }

@@ -158,7 +158,7 @@ final class PageMenuGuardTests: ScreenTestCase {
         func keepsTextSelection(in selected: Element, pressing element: Element) -> Bool { false }
         func pressed(onText: Bool, extending: Bool) {}
         func takePointerFocus() {}
-        func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool? { true }
+        func opensTextMenu(_ element: Element, at local: CGPoint, _ pointed: PointedText, anywhere: Bool) -> Bool? { true }
     }
 
     func testTheHostsOwnTextMenuIsAskedFirst() throws {

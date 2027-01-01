@@ -22,7 +22,7 @@ pub use fields::is_secret;
 pub(crate) use fields::{has_secret_name, is_masked, is_private, is_user_name};
 pub use fields::{SpokenField, private_content, spoken_field};
 pub use hosted::{HostedPart, HostedTold, HostedValue};
-pub use links::{TextLink, is_shown_link, shown_rows, text_links};
+pub use links::{TextLink, has_links, is_shown_link, shown_rows, text_links};
 pub(crate) use links::answers_pointer;
 pub use role::{Reading, Role};
 pub use segments::{Segment, Segments, segments};

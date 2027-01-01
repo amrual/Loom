@@ -38,7 +38,7 @@ extension LoomView {
 
 private extension Element {
     var showsItsPictureUnchanged: Bool {
-        kind == .image && style.checkmark.isEmpty && style.tint == nil && style.hoverTint == nil && style.hoverImage.isEmpty && style.pressTint == nil && style.pressImage.isEmpty
+        kind == .image && style.checkmark.isEmpty && style.tint == nil && !style.hasStateLook
             && !style.linearGray && LoomImageTransform.nine(style.contentMode) == nil
     }
 }

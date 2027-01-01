@@ -783,13 +783,27 @@ impl std::ops::DerefMut for Laid<'_> {
     }
 }
 
+enum Pressed<'a> {
+    Header(&'a str, &'a str, loom_render::Frame),
+    Hidden,
+    Link(usize, &'a str),
+}
+
+impl Pressed<'_> {
+    fn told(&self) -> TextPress {
+        match *self {
+            Self::Hidden => TextPress::Hidden,
+            Self::Header(_, target, _) | Self::Link(_, target) => TextPress::Link(target.to_owned()),
+        }
+    }
+}
+
 impl<'t> Laid<'t> {
     pub fn press_at(
         &self,
         request: &loom_render::page_text::TextRequest<'_>,
-        [x, y]: [f64; 2],
+        at: [f64; 2],
     ) -> Result<Option<TextPress>, Error> {
-        let link = |target: &str| Ok(Some(TextPress::Link(target.to_owned())));
         let covers = request.uncovered == 0. && !self.spoilers.is_empty();
         if self.links.is_empty() && self.quotes.is_none() && !covers {
             return Ok(None);
@@ -798,33 +812,126 @@ impl<'t> Laid<'t> {
         let measured = self.measured(&mut widths, request.inner.width)?;
         let origin = measured.origin(request);
         let bands = self.query_bands(origin, request, &measured)?;
+        let metrics = self.line_metrics()?;
+        let pressed = self.pressed(request, &self.query_lines(&metrics, &bands, origin), at)?;
+        Ok(pressed.map(|pressed| pressed.told()))
+    }
+
+    fn pressed(
+        &self,
+        request: &loom_render::page_text::TextRequest<'_>,
+        lines: &super::desktop_highlights::Lines<'_>,
+        [x, y]: [f64; 2],
+    ) -> Result<Option<Pressed<'_>>, Error> {
         let holds = |frame: loom_render::Frame| {
             (frame.x..frame.x + frame.width).contains(&x) && (frame.y..frame.y + frame.height).contains(&y)
         };
-        let header = self.quotes.as_ref().and_then(|quotes| quotes.link_headers(request).find(|(_, frame)| holds(*frame)));
-        if let Some((target, _)) = header {
-            return link(target);
+        let mut headers = self.quotes.iter().flat_map(|quotes| quotes.headers(request));
+        if let Some((title, target, frame)) = headers.find_map(|(title, target, frame)| Some((title, target.filter(|_| holds(frame))?, frame))) {
+            return Ok(Some(Pressed::Header(title, target, frame)));
         }
-        let metrics = self.line_metrics()?;
-        let lines = self.query_lines(&metrics, &bands, origin);
-        if covers {
-            let mut is_covered = false;
-            lines.spoilers(&self.spoilers, self.fixed.unwrap_or(self.height), |frame| {
-                is_covered |= holds(frame);
-                Ok(())
-            })?;
-            if is_covered {
-                return Ok(Some(TextPress::Hidden));
-            }
+        if self.is_hidden(request, lines, holds)? {
+            return Ok(Some(Pressed::Hidden));
         }
-        for shown in &self.links {
+        for (index, shown) in self.links.iter().enumerate() {
             let mut is_here = false;
             lines.link(shown.bytes, |frame| is_here |= holds(frame))?;
             if is_here {
-                return link(shown.target);
+                return Ok(Some(Pressed::Link(index, shown.target)));
             }
         }
         Ok(None)
+    }
+
+    pub fn point_at(
+        &self,
+        request: &loom_render::page_text::TextRequest<'_>,
+        [x, y]: [f64; 2],
+    ) -> Result<loom_bridge::PagePoint, Error> {
+        let mut widths = Vec::new();
+        let measured = self.measured(&mut widths, request.inner.width)?;
+        let origin = measured.origin(request);
+        let bands = self.query_bands(origin, request, &measured)?;
+        let metrics = self.line_metrics()?;
+        let lines = self.query_lines(&metrics, &bands, origin);
+        let holds = |left: f64, top: f64, width: f64, height: f64| {
+            (left..=left + width).contains(&x) && (top..=top + height).contains(&y)
+        };
+        let (top, height) = (origin[1], measured.size.height);
+        let mut headers = self.quotes.iter().flat_map(|quotes| quotes.headers(request));
+        let is_on_letters = match lines.nearest(y + self.middle()?)? {
+            Some([left, width]) => holds(left, top, width, height)
+                && !headers.any(|(_, _, frame)| holds(frame.x, frame.y, frame.width, frame.height)),
+            None => false,
+        };
+        let pressed = self.pressed(request, &lines, [x, y])?;
+        let link = match pressed {
+            Some(Pressed::Header(title, _, frame)) => Some(loom_bridge::PointedLink { title: title.to_owned(), bytes: 0..0, frame }),
+            Some(Pressed::Link(index, _)) => {
+                let bytes = self.whole_link(index);
+                let frame = self.link_frame(&bands, origin, TableRange { start: bytes.start, count: bytes.end - bytes.start })?;
+                frame.map(|frame| loom_bridge::PointedLink { title: String::new(), bytes: bytes.start as usize..bytes.end as usize, frame })
+            }
+            _ => None,
+        };
+        Ok(loom_bridge::PagePoint {
+            text: request.text.clone(),
+            is_on_letters,
+            is_inside: holds(request.inner.x, top, request.inner.width, height),
+            touches_spoiler: self.is_hidden(request, &lines, |frame| holds(frame.x, frame.y - 1., frame.width, frame.height + 2.))?,
+            press: pressed.map(|pressed| pressed.told()),
+            link,
+        })
+    }
+
+    fn is_hidden(
+        &self,
+        request: &loom_render::page_text::TextRequest<'_>,
+        lines: &super::desktop_highlights::Lines<'_>,
+        holds: impl Fn(loom_render::Frame) -> bool,
+    ) -> Result<bool, Error> {
+        let mut is_hidden = false;
+        if request.uncovered == 0. {
+            lines.spoilers(&self.spoilers, self.fixed.unwrap_or(self.height), |frame| {
+                is_hidden |= holds(frame);
+                Ok(())
+            })?;
+        }
+        Ok(is_hidden)
+    }
+
+    fn whole_link(&self, index: usize) -> std::ops::Range<u32> {
+        use super::desktop_highlights::Link;
+        let end = |link: &Link<'_>| link.bytes.start + link.bytes.count;
+        let joins = |pair: &[Link<'_>]| end(&pair[0]) == pair[1].bytes.start && pair[0].target == pair[1].target;
+        let before = self.links[..=index].windows(2).rev().take_while(|pair| joins(pair)).count();
+        let after = self.links[index..].windows(2).take_while(|pair| joins(pair)).count();
+        self.links[index - before].bytes.start..end(&self.links[index + after])
+    }
+
+    fn link_frame(
+        &self,
+        bands: &[loom_render::inline::Band],
+        origin: [f64; 2],
+        bytes: TableRange,
+    ) -> Result<Option<loom_render::Frame>, Error> {
+        let face = self.font.metrics()?;
+        let metrics = vec![(f64::from(face.ascent), f64::from(face.descent)); self.rows.len()];
+        let mut frame = None;
+        self.query_lines(&metrics, bands, origin).text(bytes, |part| {
+            if part.width > 0. {
+                frame = Some(joined(frame, part));
+            }
+        })?;
+        Ok(frame)
+    }
+
+    fn middle(&self) -> Result<f64, Error> {
+        if self.quotes.is_some() {
+            let font = self.font.metrics()?;
+            return Ok(f64::from(font.ascent - font.descent) / 2.);
+        }
+        Ok(self.grid.baseline(0) - self.grid.advance() / 2.)
     }
 
     pub fn link_frames(
@@ -899,15 +1006,10 @@ impl<'t> Laid<'t> {
         let origin = measured.origin(request);
         let bands = self.query_bands(origin, request, &measured)?;
         let metrics = self.line_metrics()?;
-        let middle = if self.quotes.is_some() {
-            let font = self.font.metrics()?;
-            f64::from(font.ascent - font.descent) / 2.
-        } else {
-            self.grid.baseline(0) - self.grid.advance() / 2.
-        };
+        let middle = self.middle()?;
         let height = self.fixed.unwrap_or(self.height);
         let lines = self.query_lines(&metrics, &bands, origin).page_lines(&request.text, height, middle)?;
-        let headers = self.quotes.iter().flat_map(|quotes| quotes.headers(request)).map(|(_, frame)| frame).collect();
+        let headers = self.quotes.iter().flat_map(|quotes| quotes.headers(request)).map(|(.., frame)| frame).collect();
         Ok(loom_bridge::PageLetters { text: request.text.clone(), headers, top: origin[1], height: measured.size.height, lines })
     }
 

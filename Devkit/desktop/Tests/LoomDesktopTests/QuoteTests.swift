@@ -68,6 +68,18 @@ final class QuoteTests: XCTestCase {
 
     private func boxes(_ block: TextBlock) -> [CGRect] { block.quotes.map(\.frame) }
 
+    private func words(_ spans: String, _ modifiers: String = "", at heights: @escaping (TextBlock) -> [Double]) throws -> [String] {
+        var words: [String] = []
+        _ = try run("ZStack { Text(spans: [\(spans)]).font(size: 13)\(modifiers).fillWidth() }") { screen in
+            guard let text = screen.hit(CGPoint(x: 100, y: 100), { $0.kind == .text })?.element else { return }
+            let placed = screen.type.placed(text)
+            words = heights(placed.block).compactMap {
+                screen.hostedPage?.select(text, at: CGPoint(x: placed.origin.x + 14, y: placed.origin.y + CGFloat($0)), TextSelection.look)?.text.selected
+            }
+        }
+        return words
+    }
+
     func testAQuoteMovesItsLinesInAndTakesRoomAroundThem() throws {
         func rows(_ quote: String) throws -> [CGPoint] {
             let pictures = try run(text("""
@@ -173,15 +185,15 @@ final class QuoteTests: XCTestCase {
     }
 
     func testAPointBelongsToTheNearestLine() throws {
-        let block = try layout([span("before\\n"), span("one\\ntwo", quote: "q"), span("\\nafter")].joined(separator: ", "))
+        let quoted = [span("before\\n"), span("one\\ntwo", quote: "q"), span("\\nafter")].joined(separator: ", "), block = try layout(quoted)
         let gaps = zip(block.baselines, block.baselines.dropFirst()).map { $1 - $0 }
         XCTAssertGreaterThan(gaps[0], gaps[1])
         XCTAssertGreaterThan(gaps[2], gaps[1])
-        XCTAssertEqual(block.baselines.map { block.line(at: $0 - block.ascent / 2) }, [0, 1, 2, 3])
-        XCTAssertEqual([-10, block.size.height + 10].map { block.line(at: $0) }, [0, 3])
-        let plain = try layout(span("one\\ntwo\\nthree"))
-        XCTAssertEqual([0, 1, 2].map { plain.line(at: $0 * plain.height) }, [0, 1, 2])
-        XCTAssertEqual([1, 2, 3].map { plain.line(at: $0 * plain.height - 0.01) }, [0, 1, 2])
+        XCTAssertEqual(try words(quoted) { block in block.baselines.map { $0 - block.ascent / 2 } }, ["before", "one", "two", "after"])
+        XCTAssertEqual(try words(quoted) { [-10, $0.size.height + 10] }, ["before", "after"])
+        let plain = span("one\\ntwo\\nthree")
+        XCTAssertEqual(try words(plain) { block in [0, 1, 2].map { $0 * block.height } }, ["one", "two", "three"])
+        XCTAssertEqual(try words(plain) { block in [1, 2, 3].map { $0 * block.height - 0.01 } }, ["one", "two", "three"])
     }
 
     func testAMeasuredQuoteMatchesTheLaidOutOne() throws {
@@ -202,9 +214,10 @@ final class QuoteTests: XCTestCase {
     }
 
     func testATallLineIsHitWhereItsLettersAre() throws {
-        let block = try layout([span("one\\ntwo\\n"), span("three\\nfour", quote: "q")].joined(separator: ", "), ".lineHeight(points: 80)")
-        XCTAssertEqual(block.baselines.map { block.line(at: $0 - block.ascent) }, [0, 1, 2, 3])
-        XCTAssertEqual(block.baselines.map { block.line(at: $0 + block.descent) }, [0, 1, 2, 3])
+        let spans = [span("one\\ntwo\\n"), span("three\\nfour", quote: "q")].joined(separator: ", ")
+        for heights in [{ block in block.baselines.map { $0 - block.ascent } }, { block in block.baselines.map { $0 + block.descent } }] as [(TextBlock) -> [Double]] {
+            XCTAssertEqual(try words(spans, ".lineHeight(points: 80)", at: heights), ["one", "two", "three", "four"])
+        }
     }
 
     func testAQuoteWithoutRoomForALineIsLaidOutAgainInAWiderPlace() throws {
@@ -287,7 +300,8 @@ final class QuoteTests: XCTestCase {
             guard let rect = box(in: png, matching: { $0 < 40 && $1 > 200 && $2 < 40 }),
                   let text = screen.hit(CGPoint(x: 100, y: 100), { $0.kind == .text })?.element else { return nil }
             let placed = screen.type.placed(text)
-            return placed.block.quotes.first.map { CGPoint(x: placed.corner.x + $0.frame.maxX - rect.maxX, y: rect.minY - placed.corner.y - $0.frame.minY) }
+            let left = placed.origin.x + CGFloat(placed.block.shift(width: placed.width, align: placed.align))
+            return placed.block.quotes.first.map { CGPoint(x: left + $0.frame.maxX - rect.maxX, y: rect.minY - placed.origin.y - $0.frame.minY) }
         }
         XCTAssertEqual(try place("\"icon\": \"glyph\""), CGPoint(x: 4, y: 4))
         XCTAssertEqual(try place("\"code\": true, \"header\": \"A title\", \"icon\": \"glyph\""), CGPoint(x: 3, y: 8))

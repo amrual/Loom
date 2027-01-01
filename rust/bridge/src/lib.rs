@@ -30,7 +30,7 @@ pub use loom_runtime::{
 pub use page::{
     Hosted, PageFonts, PageStyle, PageText, PageTexts, PlaybackPace, TypingHost, effect_seen, letters_arrived,
     letters_measured, media_played, page_fonts, page_presented, page_shown, page_wait, picture_shown, with_page_surface, shows_edit_menu,
-    PageLetter, PageLetters, PageLine, PageSpots, set_dictionary, set_page_spots, set_page_texts, set_text_queries, set_typing_host, wake_for_every_frame, window_finger, window_pointer, window_scroll,
+    PageLetter, PageLetters, PageLine, PagePoint, PageSpots, PointedLink, set_dictionary, set_page_spots, set_page_texts, set_text_queries, set_typing_host, wake_for_every_frame, window_finger, window_pointer, window_scroll,
     Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, holds_slot, inner_slots, place_spoken, scroll_places,
     with_detached_page, with_page_snapshot, with_painted_page, with_presented_page,
 };

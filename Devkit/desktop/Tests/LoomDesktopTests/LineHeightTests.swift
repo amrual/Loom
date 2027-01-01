@@ -86,7 +86,7 @@ final class LineHeightTests: DesktopTextTestCase {
             Text(spans: [["text": "a", "link": "first"], ["text": "\n"], ["text": "b", "link": "second"]]).font(size: 13).id("links")
         }
         """#
-        let screen = try open(source, size: CGSize(width: 336, height: 400)), type = screen.type
+        let screen = try open(source, size: CGSize(width: 336, height: 400))
         XCTAssertTrue(screen.focus(on: "draft"))
         screen.frame(screen.size, scale: 1, time: 0)
         let field = try XCTUnwrap(screen.typing), element = try XCTUnwrap(field.element)
@@ -94,8 +94,8 @@ final class LineHeightTests: DesktopTextTestCase {
         XCTAssertEqual(target.maxY - (try field.caret(0)).maxY, screen.fieldFont(element).line.advance)
         XCTAssertEqual(try field.caret(2..<3).minY, target.minY)
         XCTAssertEqual(screen.index(field.session, CGPoint(x: target.midX, y: target.midY)), 2)
-        let frames = type.links(try XCTUnwrap(screen.element(withId: "links"))).map(\.frame)
-        guard frames.count == 2 else { return XCTFail("\(frames)") }
-        XCTAssertEqual(frames[1].minY - frames[0].minY, 16)
+        let links = try XCTUnwrap(screen.element(withId: "links")), pointed = [8, 24].map { screen.hostedPage?.text(links, at: CGPoint(x: 3, y: $0))?.link }
+        XCTAssertEqual(pointed.map { $0?.target }, ["first", "second"])
+        XCTAssertEqual(try XCTUnwrap(pointed[1]).frame.minY - XCTUnwrap(pointed[0]).frame.minY, 16)
     }
 }

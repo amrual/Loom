@@ -22,7 +22,7 @@ pub(crate) const TAG_INT_I16: u8 = 11;
 pub(crate) const TAG_SHORT_STRING: u8 = 12;
 pub(crate) const TAG_SHAPED_RECORD: u8 = 13;
 pub(crate) const TAG_PACKED_F64: u8 = 14;
-pub(crate) const TAG_PACKED_F32: u8 = 15;
+const TAG_PACKED_F32: u8 = 15;
 pub(crate) const TAG_PACKED_HUNDREDTHS: u8 = 16;
 
 const MAX_HUNDREDTH_BITS: u64 = 0x4004_6666_6666_6666;

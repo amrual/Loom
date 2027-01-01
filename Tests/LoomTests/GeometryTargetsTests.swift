@@ -14,8 +14,7 @@ final class GeometryTargetsTests: XCTestCase {
         """)
 
         let element = try XCTUnwrap(runtime.root)
-        XCTAssertNotNil(element.style.scrollBinding)
-        XCTAssertNotNil(element.style.geometryBinding)
+        XCTAssertTrue(runtime.hasGeometryBindings)
         let engine = LoomHostLayout(measurer: FixedMeasurer())
         let size = CGSize(width: 100, height: 60)
         XCTAssertTrue(engine.placePage(runtime, in: size))
@@ -41,7 +40,6 @@ final class GeometryTargetsTests: XCTestCase {
         """)
         let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         let field = try XCTUnwrap(runtime.root)
-        let binding = try XCTUnwrap(field.style.geometryBinding)
         for draft in ["hello", ""] {
             runtime.set("draft", .string(draft))
             _ = runtime.flush()
@@ -50,7 +48,7 @@ final class GeometryTargetsTests: XCTestCase {
             XCTAssertEqual(field.style.text, draft)
             XCTAssertEqual(field.style.opacity, mounted.style.opacity)
             XCTAssertEqual(field.style.scale, mounted.style.scale)
-            XCTAssertEqual(field.style.geometryBinding, binding)
+            XCTAssertTrue(runtime.hasGeometryBindings)
             XCTAssertTrue(runtime.root === field)
         }
     }

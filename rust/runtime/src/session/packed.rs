@@ -11,8 +11,8 @@ use crate::values::{
     STRING_BYTES, VALUE_DEPTH,
     lazy::{
         BLOCK_ROWS, CompactData, CompactPacker, HUNDREDTHS, LazyWireShape, TAG_EMPTY_LIST,
-        TAG_EMPTY_STRING, TAG_INT_I16, TAG_INT_U8, TAG_PACKED_F32, TAG_PACKED_F64,
-        TAG_PACKED_HUNDREDTHS, TAG_SHORT_STRING,
+        TAG_EMPTY_STRING, TAG_INT_I16, TAG_INT_U8, TAG_PACKED_F64, TAG_PACKED_HUNDREDTHS,
+        TAG_SHORT_STRING,
     },
 };
 
@@ -692,7 +692,7 @@ pub(crate) fn import_streamed_list(
             (true, b)
         } else if let Some(b) = chunk_buf.strip_prefix(b"LPI1\x06") {
             (false, b)
-        } else if chunk_buf.starts_with(b"LPI2") && matches!(chunk_buf.get(4), Some(14..=16)) {
+        } else if chunk_buf.starts_with(b"LPI2") && matches!(chunk_buf.get(4), Some(14 | 16)) {
             lazy_ok = false;
             packer = None;
             break;
@@ -940,7 +940,7 @@ pub(crate) fn import_streamed_list(
                 let Some((&tag, rest)) = b.split_first() else {
                     return Err(MALFORMED);
                 };
-                if tag != 6 && !(14..=16).contains(&tag) {
+                if !matches!(tag, 6 | 14 | 16) {
                     return Err(MALFORMED);
                 }
                 (true, tag, rest)
@@ -988,18 +988,6 @@ pub(crate) fn import_streamed_list(
                             chunk_items.push(Value::Double(f64::from_le_bytes([
                                 c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
                             ])));
-                        }
-                    }
-                    15 => {
-                        let bytes = want.checked_mul(4).ok_or(MALFORMED)?;
-                        if tail.len() != bytes {
-                            return Err(MALFORMED);
-                        }
-                        left_input = left_input.checked_sub(16 * want).ok_or(LIMIT)?;
-                        for c in tail.chunks_exact(4) {
-                            chunk_items.push(Value::Double(f32::from_le_bytes([
-                                c[0], c[1], c[2], c[3],
-                            ]) as f64));
                         }
                     }
                     16 => {
@@ -1664,30 +1652,6 @@ impl<'a> Cursor<'a> {
                 }
                 Some(())
             }
-            [TAG_PACKED_F32, b0, b1, b2, b3, rest @ ..] if v2 && level < 64 => {
-                let n = u32::from_le_bytes([*b0, *b1, *b2, *b3]) as usize;
-                *left = left.checked_sub(n)?;
-                let total = n.checked_mul(4)?;
-                let raw = self.0.get(..5 + total)?;
-                self.0 = rest.get(total..)?;
-                stats.amounts.values += n;
-                stats.max_collection = stats.max_collection.max(n as u32);
-                stats.input_bytes = stats.input_bytes.saturating_add(16 + n * 16);
-                if n > 0 {
-                    if level == 63 {
-                        return None;
-                    }
-                    stats.max_rel_depth = stats.max_rel_depth.max(rel_depth.saturating_add(1));
-                }
-                if let Some(p) = packer {
-                    if n == 0 {
-                        p.emit_empty_list();
-                    } else {
-                        p.emit_raw(raw);
-                    }
-                }
-                Some(())
-            }
             _ => self.pass(level, rel_depth, left, stats, nested, shapes, v2, packer),
         }
     }
@@ -2043,12 +2007,8 @@ impl<'a> Cursor<'a> {
                     }
                 }
             }
-            tag @ (TAG_PACKED_F64 | TAG_PACKED_F32 | TAG_PACKED_HUNDREDTHS) if v2 => {
-                let stride = match tag {
-                    TAG_PACKED_F64 => 8,
-                    TAG_PACKED_F32 => 4,
-                    _ => 1,
-                };
+            tag @ (TAG_PACKED_F64 | TAG_PACKED_HUNDREDTHS) if v2 => {
+                let stride = if tag == TAG_PACKED_F64 { 8 } else { 1 };
                 let n = self.count()?;
                 *left = left.checked_sub(n)?;
                 let total = n.checked_mul(stride)?;
@@ -2288,7 +2248,7 @@ impl<'a> Cursor<'a> {
                 *left = left.checked_sub(n).ok_or(LIMIT)?;
                 arena.push_text(text)
             }
-            tag @ (TAG_PACKED_F64 | TAG_PACKED_F32 | TAG_PACKED_HUNDREDTHS) if v2 => {
+            tag @ (TAG_PACKED_F64 | TAG_PACKED_HUNDREDTHS) if v2 => {
                 let n = self.count().ok_or(MALFORMED)?;
                 if n == 0 {
                     return Ok(arena.empty_list());
@@ -2296,43 +2256,27 @@ impl<'a> Cursor<'a> {
                 if n > COLLECTION_LIMIT || depth + 1 > VALUE_DEPTH {
                     return Err(LIMIT);
                 }
-                let stride = match tag {
-                    TAG_PACKED_F64 => 8,
-                    TAG_PACKED_F32 => 4,
-                    _ => 1,
-                };
+                let stride = if tag == TAG_PACKED_F64 { 8 } else { 1 };
                 let total = n.checked_mul(stride).ok_or(MALFORMED)?;
                 let (body, rest) = self.0.split_at_checked(total).ok_or(MALFORMED)?;
                 self.0 = rest;
                 *left = left.checked_sub(16 * n).ok_or(LIMIT)?;
-                match stride {
-                    8 => {
-                        let mut chunks = body.chunks_exact(8);
-                        arena
-                            .import_plain(n, || {
-                                let c = chunks.next()?;
-                                Some(Value::Double(f64::from_le_bytes(c.try_into().unwrap())))
-                            })?
-                            .ok_or(MALFORMED)
-                    }
-                    4 => {
-                        let mut chunks = body.chunks_exact(4);
-                        arena
-                            .import_plain(n, || {
-                                let c = chunks.next()?;
-                                Some(Value::Double(f32::from_le_bytes(c.try_into().unwrap()) as f64))
-                            })?
-                            .ok_or(MALFORMED)
-                    }
-                    _ => {
-                        let mut iter = body.iter();
-                        arena
-                            .import_plain(n, || {
-                                let &b = iter.next()?;
-                                Some(Value::Double(f64::from_bits(HUNDREDTHS[b as usize])))
-                            })?
-                            .ok_or(MALFORMED)
-                    }
+                if stride == 8 {
+                    let mut chunks = body.chunks_exact(8);
+                    arena
+                        .import_plain(n, || {
+                            let c = chunks.next()?;
+                            Some(Value::Double(f64::from_le_bytes(c.try_into().unwrap())))
+                        })?
+                        .ok_or(MALFORMED)
+                } else {
+                    let mut iter = body.iter();
+                    arena
+                        .import_plain(n, || {
+                            let &b = iter.next()?;
+                            Some(Value::Double(f64::from_bits(HUNDREDTHS[b as usize])))
+                        })?
+                        .ok_or(MALFORMED)
                 }
             }
             17 | 18 if v2 => {
@@ -3019,35 +2963,22 @@ mod tests {
 
             w1.text("peaks");
             w1.head(6, 12);
-            match i % 3 {
-                0 => {
-                    w2.head(16, 12);
-                    for k in 0..12 {
-                        let b = ((i + k * 7) % 256) as u8;
-                        let d = b as f64 / 100.0;
-                        w1.0.push(4);
-                        w1.0.extend(d.to_le_bytes());
-                        w2.0.push(b);
-                    }
+            if i % 2 == 0 {
+                w2.head(16, 12);
+                for k in 0..12 {
+                    let b = ((i + k * 7) % 256) as u8;
+                    let d = b as f64 / 100.0;
+                    w1.0.push(4);
+                    w1.0.extend(d.to_le_bytes());
+                    w2.0.push(b);
                 }
-                1 => {
-                    w2.head(15, 12);
-                    for k in 0..12 {
-                        let f = (k as f32) * 0.25 - 1.5;
-                        let d = f as f64;
-                        w1.0.push(4);
-                        w1.0.extend(d.to_le_bytes());
-                        w2.0.extend(f.to_le_bytes());
-                    }
-                }
-                _ => {
-                    w2.head(14, 12);
-                    for k in 0..12 {
-                        let d = (k as f64) / 3.0 + (i as f64) * 0.001;
-                        w1.0.push(4);
-                        w1.0.extend(d.to_le_bytes());
-                        w2.0.extend(d.to_le_bytes());
-                    }
+            } else {
+                w2.head(14, 12);
+                for k in 0..12 {
+                    let d = (k as f64) / 3.0 + (i as f64) * 0.001;
+                    w1.0.push(4);
+                    w1.0.extend(d.to_le_bytes());
+                    w2.0.extend(d.to_le_bytes());
                 }
             }
 
@@ -3171,6 +3102,7 @@ mod tests {
         let mut bad_def = b"LPI2".to_vec();
         bad_def.extend([17, 1, 0, 0, 0, 0, 0, 0, 0]);
         assert!(packet::page(&bad_def, |_| ()).is_none());
+        assert!(packet::page(b"LPI2\x0f\0\0\0\0", |_| ()).is_none());
         let mut bad_utf8 = w2.0.clone();
         *bad_utf8.last_mut().unwrap() = 0xff;
         assert!(packet::page(&bad_utf8, |_| ()).is_none());

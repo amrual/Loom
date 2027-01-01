@@ -11,7 +11,10 @@ public enum SpoilerDust {
     package static let revealDuration = SpoilerDustPlan.fadeDuration
 
     package static let speckle: CGImage? = {
-        let data = SpoilerDustPlan.specklePixels()
+        let data: [UInt8] = [255, 73, 254, 230, 254, 230, 255, 73,
+                             254, 230, 255, 255, 255, 255, 254, 230,
+                             254, 230, 255, 255, 255, 255, 254, 231,
+                             255, 74, 254, 231, 255, 228, 255, 74]
         guard let space = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2), let provider = CGDataProvider(data: Data(data) as CFData) else { return nil }
         return CGImage(width: 4, height: 4, bitsPerComponent: 8, bitsPerPixel: 16, bytesPerRow: 8, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }()
@@ -64,10 +67,10 @@ public enum SpoilerDust {
     public static func update(_ layer: CAEmitterLayer, rect: CGRect, color: CGColor, wordRects: [CGRect], birthRate: Float) {
         if layer.frame != rect { layer.frame = rect }
         layer.setValue(wordRects.map(NSValue.init(rect:)), forKey: "emitterRects")
-        let attractor = SpoilerDustPlan.attractor(for: rect.size)
         if layer.value(forKey: "emitterBehaviors") != nil {
-            layer.setValue(attractor.radius, forKeyPath: "emitterBehaviors.fingerAttractor.radius")
-            layer.setValue(attractor.falloff, forKeyPath: "emitterBehaviors.fingerAttractor.falloff")
+            let radius = CGFloat.maximum(rect.size.width, rect.size.height)
+            layer.setValue(radius, forKeyPath: "emitterBehaviors.fingerAttractor.radius")
+            layer.setValue(radius * -0.5, forKeyPath: "emitterBehaviors.fingerAttractor.falloff")
         }
         if let cell = layer.emitterCells?.first {
             cell.color = color
@@ -77,24 +80,13 @@ public enum SpoilerDust {
     }
 
     public static func freeze(_ layer: CALayer, _ frozen: Bool) {
-        guard let step = SpoilerDustPlan.freezeStep(
-            frozen: frozen,
-            currentlyFrozen: layer.speed == 0,
-            currentLocalTime: layer.convertTime(CACurrentMediaTime(), from: nil),
-            currentOffset: layer.timeOffset
-        ) else { return }
-        switch step {
-        case let .pause(speed, timeOffset):
-            layer.speed = speed
-            layer.timeOffset = timeOffset
-        case let .resetBeforeResume(pausedOffset, speed, timeOffset, beginTime):
-            layer.speed = speed
-            layer.timeOffset = timeOffset
-            layer.beginTime = beginTime
-            layer.beginTime = SpoilerDustPlan.resumedBeginTime(
-                localTimeAfterReset: layer.convertTime(CACurrentMediaTime(), from: nil),
-                pausedOffset: pausedOffset
-            )
+        guard frozen != (layer.speed == 0) else { return }
+        if frozen {
+            (layer.speed, layer.timeOffset) = (0, layer.convertTime(CACurrentMediaTime(), from: nil))
+        } else {
+            let paused = layer.timeOffset
+            (layer.speed, layer.timeOffset, layer.beginTime) = (1, 0, 0)
+            layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - paused
         }
     }
 

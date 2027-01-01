@@ -21,10 +21,10 @@ final class WheelGuardTests: XCTestCase {
     }
 
     func testAGuardLooksOnlyUpwards() throws {
-        let (session, root, inner) = try views("ZStack { Rect().id(\"inner\").swallowsScroll() }")
+        let (session, root, inner) = try views("ZStack { Rect().id(\"inner\").blocksPaging() }")
         withExtendedLifetime(session) {
-            XCTAssertTrue(LoomWheelGuard.guards(inner) { $0.style.swallowsScroll })
-            XCTAssertFalse(LoomWheelGuard.guards(root) { $0.style.swallowsScroll })
+            XCTAssertTrue(LoomWheelGuard.guards(inner) { $0.style.blocksPaging })
+            XCTAssertFalse(LoomWheelGuard.guards(root) { $0.style.blocksPaging })
         }
     }
 

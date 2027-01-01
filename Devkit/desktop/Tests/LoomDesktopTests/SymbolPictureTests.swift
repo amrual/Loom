@@ -20,7 +20,7 @@ final class SymbolPictureTests: DesktopStageTestCase {
     func testAnImageExistsExactlyWhereADocumentCanDrawTheSymbol() throws {
         let images = try Images(icons: nil, media: nil)
         for name in ["lock.fill", "sparkles", "doc.on.clipboard", "exclamationmark.triangle.fill", "no.such.symbol"] {
-            XCTAssertEqual(LoomImage(symbol: name, size: 20, weight: .bold)?.size, images.systemSymbol(name, points: 20, weight: 700)?.size, name)
+            XCTAssertEqual(LoomImage(symbol: name, size: 20, weight: .bold)?.size, images.systemSymbol(name, points: 20, weight: 700), name)
         }
     }
 

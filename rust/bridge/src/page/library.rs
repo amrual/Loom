@@ -261,9 +261,25 @@ pub struct PageLetters {
     pub lines: Vec<PageLine>,
 }
 
+pub struct PointedLink {
+    pub title: String,
+    pub bytes: Range<usize>,
+    pub frame: Frame,
+}
+
+pub struct PagePoint {
+    pub text: String,
+    pub is_on_letters: bool,
+    pub is_inside: bool,
+    pub touches_spoiler: bool,
+    pub press: Option<TextPress>,
+    pub link: Option<PointedLink>,
+}
+
 pub struct PageSpots {
     pub letters: fn(&super::Hosted, TextSpot, &Session<'_>) -> Option<PageLetters>,
     pub shown: fn(&super::Hosted, TextSpot, &Session<'_>) -> Option<ShownText>,
+    pub point: fn(&super::Hosted, TextSpot, &Session<'_>) -> Option<PagePoint>,
     pub press: fn(&super::Hosted, TextSpot, &Session<'_>) -> Option<TextPress>,
     pub links: fn(&super::Hosted, TextSpot, &Session<'_>, &[TextLink]) -> Option<Vec<Option<Frame>>>,
     pub field: fn(TextItem<'_>, f64, &Session<'_>, &[EvaluatedProperty]) -> Option<TextAnswer>,

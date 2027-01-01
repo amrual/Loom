@@ -64,7 +64,6 @@ pub struct LoomLaidText {
     pub lines: u32,
     pub width: f64,
     pub height: f64,
-    pub line_height: f64,
     pub advance: f64,
     pub ascent: f64,
     pub descent: f64,
@@ -74,7 +73,6 @@ pub struct LoomLaidText {
     pub boxes: u32,
     pub truncated: bool,
     pub runs_right_to_left: bool,
-    pub middle: f64,
 }
 
 thread_local! {
@@ -175,7 +173,6 @@ fn lay<'a>(
     let count = rows + usize::from(opens_line);
     let mut answer = LoomLaidText {
         lines: count as u32,
-        line_height,
         advance: laid.grid.advance(),
         ascent,
         descent,
@@ -248,11 +245,6 @@ fn lay<'a>(
             ..Default::default()
         };
     }
-    answer.middle = if asked.is_empty() {
-        lines.first().map_or(0., |line| line.baseline) - answer.advance / 2.
-    } else {
-        (answer.ascent - answer.descent) / 2.
-    };
     if ask.editing {
         let starts: Vec<_> = lines.iter().map(|line| line.row.start).collect();
         for (line, rtl) in lines.iter_mut().zip(FieldLines::paragraph_directions(text, starts.into_iter())) {

@@ -27,7 +27,7 @@ final class PicturePixels: LoomEditorPictureBackend, LoomInkBackend, LoomContext
 
     func image(of symbol: LoomSymbolPicture) -> LoomImage? {
         guard Images.isSymbol(symbol.name), symbol.name.utf8.count <= 128,
-              let made = SystemSymbol(.init(name: symbol.name, points: Double(symbol.size), weight: symbol.weight.number, scale: Double(min(symbol.scale, 8)))) else { return nil }
+              let made = SystemSymbol(symbol.name, points: Double(symbol.size), weight: symbol.weight.number, scale: Double(min(symbol.scale, 8))) else { return nil }
         defer { loom_image_symbol_close(made.id) }
         let width = Int(loom_image_width(made.id)), height = Int(loom_image_height(made.id))
         var pixels = [UInt8](repeating: 0, count: width * height * 4)

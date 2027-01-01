@@ -18,8 +18,10 @@ final class LoomPortableSwipePolicyTests: XCTestCase {
         hit.parent = parent
         let point = CGPoint(x: 5, y: 1)
         XCTAssertFalse(LoomSwipeTracker.isConsumed(at: point, startingAt: hit, parent: \.parent))
+        XCTAssertFalse(LoomSwipeTracker.isConsumed(at: .zero, startingAt: parent.parent, parent: \.parent))
         parent.active = true
         XCTAssertTrue(LoomSwipeTracker.isConsumed(at: point, startingAt: hit, parent: \.parent))
+        XCTAssertTrue(LoomSwipeTracker.isConsumed(at: CGPoint(x: 1, y: 0), startingAt: hit, parent: \.parent))
         XCTAssertFalse(LoomSwipeTracker.isConsumed(at: .zero, startingAt: hit, parent: \.parent))
     }
 }

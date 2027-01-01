@@ -63,24 +63,6 @@ extension LoomNavigationStage {
     public static var sectionMotion: LoomSectionMotion?
 }
 
-extension LoomSwipeTracker {
-    public init?(_ event: LoomInputEvent, inverted: Bool) {
-        guard let scroll = Scroll(event) else { return nil }
-        self.init(scroll, inverted: inverted, rightToLeft: LoomNavigationStage.rightToLeft)
-    }
-
-    public func advanced(by event: LoomInputEvent?, inverted: Bool, width: CGFloat, flings: Bool) -> Self? {
-        advanced(by: event.flatMap(Scroll.init), inverted: inverted, rightToLeft: LoomNavigationStage.rightToLeft, width: width, flings: flings)
-    }
-}
-
-extension LoomSwipeTracker.Scroll {
-    init?(_ event: LoomInputEvent) {
-        guard event.eventKind == .scroll else { return nil }
-        self.init(phase: event.eventPhase, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, time: event.timestamp)
-    }
-}
-
 public extension LoomNavigationStage {
     static func installLayoutTokens(_ tokens: [String: Int]) { NavigationLayout.install(tokens) }
 }

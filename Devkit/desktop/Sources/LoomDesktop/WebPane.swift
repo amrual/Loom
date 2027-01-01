@@ -90,9 +90,8 @@ final class WebPane: LoomHostView, HostWebPane, NativePane, LoomFocusObserver {
 #if os(Linux)
 extension WebPane {
     func offer(_ options: [HostWebOption], over area: CGRect?, chosen: @escaping (Int?) -> Void) {
-        let commands = ["cut": LoomEditCommand.cut, "copy": .copy, "paste": .paste, "selectAll": .selectAll, "copyLink": .copyLink]
         let rows = options.map { option in
-            DocumentMenu.Row(title: option.command.flatMap { commands[$0]?.title { opener?.context.localize($0) } } ?? option.title, isEnabled: option.isEnabled, isHeader: option.isHeader, isChecked: option.isChecked)
+            DocumentMenu.Row(title: option.key.map { LoomAppText($0, option.title).text { opener?.context.localize($0) } } ?? option.title, isEnabled: option.isEnabled, isHeader: option.isHeader, isChecked: option.isChecked)
         }
         list = window.flatMap { window in
             let area = area.map { convert($0, to: nil) } ?? CGRect(origin: window.mouseLocationOutsideOfEventStream, size: .zero)

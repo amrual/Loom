@@ -370,4 +370,19 @@ mod tests {
             assert_eq!(fills.take(3).collect::<Vec<_>>(), [track, fill, knob], "{backing}");
         }
     }
+
+    #[test]
+    fn slider_knob_ignores_non_positive_diameters() {
+        let constants = crate::binary::Constants::default();
+        let arena = crate::values::Arena::default();
+        let values = Values { constants: &constants, arena: &arena };
+        let mut theme = Theme::standard(false);
+        let read = |value, theme: &mut Theme| {
+            let prop = EvaluatedProperty { key: 202, value, action: None, binding: None };
+            Slider::read(values, &[prop], Kind::Slider, theme).unwrap().unwrap().form
+        };
+        assert_eq!(read(crate::model::Value::Int(-1), &mut theme), Form::Plain);
+        assert_eq!(read(crate::model::Value::Double(f64::NAN), &mut theme), Form::Plain);
+        assert_eq!(read(crate::model::Value::Int(12), &mut theme), Form::Knob { diameter: 12., origin: None });
+    }
 }

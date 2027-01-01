@@ -113,7 +113,6 @@ final class StyleAndSpansCOWTests: XCTestCase {
         XCTAssertEqual(style.aspect, 2)
         XCTAssertEqual(style.minHeight, 44)
         XCTAssertTrue(style.hasSurface)
-        XCTAssertTrue(style.hasNonShapeEffects)
         XCTAssertTrue(style.needsLayer)
     }
 

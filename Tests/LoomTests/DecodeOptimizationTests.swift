@@ -92,12 +92,10 @@ final class DecodeOptimizationTests: XCTestCase {
         lists += (0..<40).map { [Prop(.text, .constant(.string("row \($0)")))] }
         lists += (0..<40).map { [Prop(.width, .constant(.int(70 + $0))), Prop(.height, .constant(.int(3))), Prop(.cornerRadius, .constant(.int(2)))] }
         let source = document((0..<1_500).map { lists[($0 &* 31) % lists.count] } + [[]])
-        for version in UInt16(4)...Document.formatVersion {
-            let data = source.encoded(formatVersion: version), decoded = try Document(data: data)
-            XCTAssertEqual(decoded, source)
-            XCTAssertEqual(decoded.encoded(formatVersion: version), data)
-            XCTAssertEqual(arrays(decoded), lists.count)
-        }
+        let data = source.encoded(), decoded = try Document(data: data)
+        XCTAssertEqual(decoded, source)
+        XCTAssertEqual(decoded.encoded(), data)
+        XCTAssertEqual(arrays(decoded), lists.count)
     }
 
     func testRecordsWithTheSameKeysShareOneLiteralAndKeepTheirSpelling() throws {
@@ -221,7 +219,7 @@ final class DecodeOptimizationTests: XCTestCase {
             ],
             nodes: [Node(kind: .spacer)]
         )
-        let decoded = try Document(data: document.encoded(formatVersion: 4))
+        let decoded = try Document(data: document.encoded())
         XCTAssertEqual(decoded.state.first?.initial, .list(ints.map(Value.int)))
         let doubles = try XCTUnwrap(decoded.state.dropFirst().first?.initial.asList)
         XCTAssertEqual(doubles.count, patterns.count)
@@ -234,12 +232,12 @@ final class DecodeOptimizationTests: XCTestCase {
     func testNegativeVectorBudgetsFailAfterTheFirstVector() throws {
         let empty = Document(nodes: [Node(kind: .spacer)])
         let image = try LoomSVG.compile("<svg width='1' height='1' viewBox='0 0 1 1'/>").vector
-        let single = Document(nodes: empty.nodes, vectors: [image]).encoded(formatVersion: 5)
-        let two = Document(nodes: empty.nodes, vectors: [image, image]).encoded(formatVersion: 5)
+        let single = Document(nodes: empty.nodes, vectors: [image]).encoded()
+        let two = Document(nodes: empty.nodes, vectors: [image, image]).encoded()
         for key: WritableKeyPath<VectorLimits, Int> in [\.maxNodes, \.maxPoints] {
             var limits = DecodeLimits()
             limits.vectors[keyPath: key] = -1
-            let noVectors = empty.encoded(formatVersion: 5)
+            let noVectors = empty.encoded()
             XCTAssertEqual(try Document(data: noVectors, limits: limits), empty)
             for data in [single, two] { assertFailure(data, "vectors over limit", at: single.count, limits: limits) }
         }

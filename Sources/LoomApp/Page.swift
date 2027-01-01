@@ -174,6 +174,24 @@ public final class Page {
 
     public func set(_ values: [String: Value]) throws { try setFields(values) }
 
+    public enum ScreenMotion {
+        case section(duration: TimeInterval?, shift: Double? = nil, curve: String = "easeOut")
+        case header(duration: TimeInterval?, curve: String = "easeOut")
+    }
+
+    /// Configures this page's installed screen stack, not other windows or the legacy Swift stage.
+    public func set(_ motion: ScreenMotion) throws {
+        let active = try current(.set)
+        let command: [Value] = switch motion {
+        case let .section(duration, shift, curve):
+            duration.map { ["section", .double($0), shift.map(Value.double) ?? .null, .string(curve)] } ?? ["section", .null]
+        case let .header(duration, curve):
+            duration.map { ["headerMotion", .double($0), .string(curve)] } ?? ["headerMotion", .null]
+        }
+        try Value.list(command).checked(.set)
+        guard active.request([.string("navigation")] + command)?.isAtEnd == true else { throw PageFailure(active.failure, operation: .set) }
+    }
+
     package func setFields(_ values: [String: Value], ignoringMissing: Bool = false) throws {
         let active = try current(.set)
         if !ignoringMissing { try Value.checkFields(values, .set) }

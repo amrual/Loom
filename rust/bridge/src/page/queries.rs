@@ -387,6 +387,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
     if let [Input::Text("markText"), way, Input::List(ask)] = request {
         return live.select_at(*way, ask);
     }
+    if let [Input::Text("textAt"), way, x, y] = request {
+        return live.text_at(*way, *x, *y);
+    }
     if let [Input::Text("textMenu"), args @ .., way @ Input::List(_)] = request {
         return live.menu_on(*way, args);
     }

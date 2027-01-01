@@ -539,6 +539,17 @@ impl Lines<'_> {
         Ok(letters)
     }
 
+    pub fn nearest(&self, y: f64) -> Result<Option<[f64; 2]>, Error> {
+        let origins = self.bands.iter().take(self.rows.len()).map(|band| band.origin[1] + self.offset[1]);
+        let passed = origins.clone().zip(origins.skip(1)).enumerate().filter(|(_, (above, below))| above + below <= 2. * y);
+        let line = passed.last().map_or(0, |(index, _)| index + 1);
+        if line >= self.rows.len() {
+            return Ok(None);
+        }
+        let width = crate::desktop::text::loom_text_line_width(self.block, line as u32);
+        Ok(Some([self.origin(line)?[0], width.into()]))
+    }
+
     pub fn page_lines(&self, text: &str, line_height: f64, middle: f64) -> Result<Vec<PageLine>, Error> {
         use crate::desktop::text as renderer;
         let mut lines = Vec::with_capacity(self.rows.len());

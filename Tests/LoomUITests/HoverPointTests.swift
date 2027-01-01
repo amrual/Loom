@@ -36,7 +36,6 @@ final class HoverPointTests: LoomUITestCase {
     func testHoverReadsThePointerOnEveryMove() throws {
         let view = try makeView(Self.fixture("hover-point-move"))
         let pad = try XCTUnwrap(view.element(id: "pad"))
-        XCTAssertTrue(pad.style.hoverPoint, Self.behaviors[0])
         let frame = view.absoluteFrame(pad)
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: frame.minX + x, y: frame.minY + y) }
         try move(view, point(20, 30))
@@ -54,8 +53,6 @@ final class HoverPointTests: LoomUITestCase {
         let view = try makeView(Self.fixture("hover-point-enter-leave"))
         let plain = try XCTUnwrap(view.element(id: "plain"))
         let named = try XCTUnwrap(view.element(id: "named"))
-        XCTAssertFalse(plain.style.hoverPoint, Self.behaviors[2])
-        XCTAssertFalse(named.style.hoverPoint, Self.behaviors[3])
         let frame = view.absoluteFrame(plain)
         try move(view, CGPoint(x: frame.minX + 10, y: frame.minY + 10))
         try move(view, CGPoint(x: frame.minX + 20, y: frame.minY + 20))
