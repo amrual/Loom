@@ -19,6 +19,18 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(DesktopStage.isSunk(view))
     }
 
+    func testAWindowTellsViewsOnlyWhileOneStandsOnIt() throws {
+        let size = CGSize(width: 60, height: 40)
+        let (_, view, stage) = try makeStage("Rect()", size: size, title: "Views")
+        func tellsViews(at time: Double) -> Bool? {
+            stage.arrange(in: size, scale: 1, time: time)
+            return stage.screen.runtime.answersWindow?([])?.last.map { $0 == 1 }
+        }
+        XCTAssertEqual(tellsViews(at: 1), true)
+        view.removeFromSuperview()
+        XCTAssertEqual(tellsViews(at: 2), false)
+    }
+
     func testPictureCacheReleasesDetachedSource() throws {
         let (_, view, stage) = try makeStage("Rect()", size: CGSize(width: 60, height: 40), title: "Picture")
         weak var marker: Pictures?
