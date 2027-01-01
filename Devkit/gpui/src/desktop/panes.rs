@@ -1437,7 +1437,7 @@ mod tests {
         });
     }
 
-    fn press_key(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+    fn press_key(cx: &mut TestAppContext, window: AnyWindowHandle, key: &'static str) {
         cx.update_window(window, |_, window, cx| window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx)).unwrap();
         cx.run_until_parked();
     }
