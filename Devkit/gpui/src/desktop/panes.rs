@@ -1255,7 +1255,7 @@ mod tests {
 
     #[test]
     fn a_page_of_a_window_scrolls_itself_and_its_host_hears_nothing_of_it() {
-        const ROWS: &str = "state taps = 0\nScroll { VStack(spacing: 0) {\n\
+        const ROWS: &str = "import scroll\nstate taps = 0\nScroll { VStack(spacing: 0) {\n\
             Rect().frame(width: 200, height: 300).onTap { scroll.to(\"low\", \"top\", false) }\n\
             Rect().frame(width: 200, height: 300).id(\"low\").onTap { taps = taps + 1 }\n} }";
         two(|cx, _, _| {
