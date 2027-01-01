@@ -1433,6 +1433,34 @@ mod tests {
     }
 
     #[test]
+    fn a_game_in_a_window_that_shows_no_notice_never_takes_the_pointer() {
+        use super::super::pointer_lock::{host_capture, trial};
+        const GAME: &str = "state taps = 0\nRect().fillWidth().fillHeight().onLook { emit(\"look\", dx, dy, locked) }.onTap { taps = taps + 1; emit(\"tapped\") }";
+        for hosted in [false, true] {
+            two(|cx, _, _| {
+                loom_bridge::set_pointer_capture(host_capture());
+                let pages = if hosted { vec![page_of(7, OUTER), page_of(8, GAME)] } else { vec![page_of(7, GAME)] };
+                HELD.set(if hosted { vec![(7, "inner", pages[1])] } else { Vec::new() });
+                open_pages(cx, &[(7, pages[0])]);
+                let window = handle(7).unwrap();
+                cx.update_window(window, |_, _, _| {
+                    loom_host_select_window(7);
+                    window::ACTIVE.set(true);
+                    loom_host_select_window(0);
+                }).unwrap();
+                click(cx, window);
+                let told = TOLD.take();
+                assert_eq!(trial::LOCKS.get(), 0, "{hosted}");
+                assert!(!told.iter().any(|(_, told)| told.windows(4).any(|part| part == b"look")));
+                assert!(told.iter().any(|(_, told)| told.windows(6).any(|part| part == b"tapped")), "the click is an ordinary one");
+                HELD.take();
+                close(cx, window);
+                assert!(pages.iter().all(|&page| loom_bridge::loom_bridge_free(page)));
+            });
+        }
+    }
+
+    #[test]
     fn a_page_of_a_window_is_closed_once_and_by_its_host() {
         two(|cx, first, _| {
             let [stays, goes] = [page_of(7, TAPS), page_of(8, TAPS)];

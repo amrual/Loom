@@ -140,6 +140,7 @@ mod desk {
     pub fn show(_: bool) {}
 }
 
+#[cfg(not(test))]
 pub(crate) fn host_capture() -> loom_bridge::PointerCaptureHost {
     loom_bridge::PointerCaptureHost {
         lock: loom_pointer_lock,
@@ -210,6 +211,32 @@ pub(crate) fn loom_pointer_unlock() {
         }
         Some(Lock::Held) => wayland::unlock(),
         None => {}
+    }
+}
+
+#[cfg(test)]
+pub(crate) use trial::host_capture;
+
+#[cfg(test)]
+pub(crate) mod trial {
+    use std::cell::Cell;
+
+    thread_local! {
+        static IS_LOCKED: Cell<bool> = const { Cell::new(false) };
+        pub static LOCKS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn host_capture() -> loom_bridge::PointerCaptureHost {
+        loom_bridge::PointerCaptureHost {
+            lock: || {
+                LOCKS.set(LOCKS.get() + 1);
+                IS_LOCKED.set(true);
+                true
+            },
+            is_locked: || IS_LOCKED.get(),
+            take_move: || (0., 0.),
+            unlock: || IS_LOCKED.set(false),
+        }
     }
 }
 
