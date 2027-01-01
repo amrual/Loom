@@ -1504,6 +1504,7 @@ mod tests {
         const PHRASE_PAGE: &str = "state spare = 0\nVStack { Text(\"\").secretText(\"word\")\nText(\"Write it down\") }";
         for hosted in [false, true] {
             two(|cx, _, _| {
+                text::tests::install_bundled();
                 let draws = [[&b"\x05\x0a\0\0\0"[..], b"drawsTexts"].concat()];
                 let (pages, at) = if hosted { (vec![page_of(7, OUTER), page_with(8, PHRASE_PAGE, &draws)], 1) } else { (vec![page_with(7, PHRASE_PAGE, &draws)], 0) };
                 let (page, host) = (pages[at], 7 + at as u64);
@@ -1522,7 +1523,7 @@ mod tests {
                 supply(page, host, Some(WORD));
                 draw(cx, window);
                 let first = loom_text_private_block(page, 0);
-                assert!(first != 0 && text::loom_text_ascent(first) > 0., "{hosted}");
+                assert!(first != 0 && text::loom_text_ascent(first) > 0., "{hosted} {first} {}", private::holds(page));
                 assert!(shielded(), "no picture of a window that shows it");
                 assert!(!has_word(&TOLD.take().into_iter().flat_map(|(_, told)| told).collect::<Vec<_>>()));
                 let told = loom_bridge::with_page_snapshot(page, |page| format!("{:?} {:?}", page.session.state(), page.session.effects())).unwrap();
