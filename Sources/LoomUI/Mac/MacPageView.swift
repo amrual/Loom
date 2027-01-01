@@ -568,7 +568,7 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
             stopFrames = frameClock.add(maxFps: 0) { [weak self] _ in
                 guard let self else { return }
                 if display.advance(to: Date().timeIntervalSince1970 + frameClock.frameTarget - CACurrentMediaTime()) { needsLayout = true }
-                if landing != nil || !scrollFollowers.isEmpty { reportScroll() }
+                if state.landing != nil || !state.scrollFollowers.isEmpty { reportScroll() }
             }
         }
     }
@@ -676,45 +676,12 @@ package final class LoomMacPageView: LoomTextInputView, LoomRuntimeDelegate, Loo
         return LoomLayerSnapshot.image(of: layers, in: plane.convert(frame, from: layer), relativeTo: plane, scale: scale)
     }
 
-    private var scrollInsets: (top: CGFloat, bottom: CGFloat)?
-    package func setScrollInsets(top: CGFloat, bottom: CGFloat) {
-        guard scrollInsets.map({ $0 == (top, bottom) }) != true else { return }
-        scrollInsets = (top, bottom)
-        needsLayout = true
-    }
     package var scrollElasticity = LoomScrollElasticity.automatic {
         didSet { if scrollElasticity != oldValue { sendElasticity() } }
     }
-    private func sendElasticity() { session.pointer([.int(23), .bool(scrollElasticity != .none)], window: .zero, flags: 0, time: Date().timeIntervalSince1970) }
-    private var onPageScroll: ((any LoomScrollMetrics) -> Void)?, shownScroll: CGPoint?
-    package func followPageScroll(_ report: @escaping (any LoomScrollMetrics) -> Void) { (onPageScroll, shownScroll) = (report, pageScroll?.scrollOffset) }
-    private var landing: (goal: CGFloat?, reply: (Bool) -> Void)?
-    func awaitScroll(_ reply: ((Bool) -> Void)?) {
-        let replaced = landing
-        landing = reply.map { (nil, $0) }
-        replaced?.reply(false)
-    }
-    private(set) var scrollFollowers = LoomThemeListeners()
-    private func reportScroll() {
-        scrollFollowers.notify()
-        guard onPageScroll != nil || landing != nil, page?.closed == false, let scroll = LoomPageScroll(session.handle) else { return }
-        defer { land(scroll) }
-        guard let onPageScroll, scroll.scrollOffset != shownScroll else { return }
-        let moved = shownScroll != nil
-        shownScroll = scroll.scrollOffset
-        if moved { onPageScroll(scroll) }
-    }
-
-    private func land(_ scroll: LoomPageScroll) {
-        guard let landing else { return }
-        if let goal = scroll.goal { self.landing?.goal = goal; return }
-        self.landing = nil
-        landing.reply(landing.goal.map { abs($0 - scroll.scrollOffset.y) < 0.5 } ?? true)
-    }
-
     package var surface: [LoomApp.Value] {
         surface(flags: LoomRustPage.hostFlags(session.document, reducedMotion, frozen: renderer.dustFrozen) | (liftsContentOverMedia && media != nil ? 2097152 : 0),
-                isRightToLeft: isRightToLeftLayout, insets: scrollInsets, resources: shaderGeneration, hostsFields: makeHostField != nil, showsFields: display.providesTextFields, fieldInset: textFieldInset)
+                isRightToLeft: isRightToLeftLayout, insets: state.scrollInsets, resources: shaderGeneration, hostsFields: makeHostField != nil, showsFields: display.providesTextFields, fieldInset: textFieldInset)
     }
 
     package func present(appearance changed: Bool = false) {

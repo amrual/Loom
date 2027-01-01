@@ -112,7 +112,7 @@ public extension LoomPageView {
 
     @discardableResult func followScrolls(_ report: @escaping () -> Void) -> () -> Void {
         #if os(macOS) && !LOOM_PORTABLE
-        if let page = self as? LoomMacPageView { return page.scrollFollowers.add(report) }
+        if let page = self as? LoomMacPageView { return page.state.scrollFollowers.add(report) }
         #endif
         guard let view = self as? LoomView else { return {} }
         let id = view.addScrollObserver(strips: true) { _ in report() }
