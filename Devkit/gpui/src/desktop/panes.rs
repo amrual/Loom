@@ -1526,15 +1526,16 @@ mod tests {
                 draw(cx, window);
             }
             let image = cx.update_window(window, |_, window, _| window.render_to_image().unwrap()).unwrap();
-            let scale = image.width() / 200;
+            let width = image.size().width.0 as u32;
+            let (scale, bytes) = (width / 200, image.into_bytes());
             test(&|x, y| {
-                let [red, green, blue, _] = image.get_pixel(x * scale, y * scale).0;
+                let [blue, green, red, _] = bytes.as_chunks::<4>().0[(y * scale * width + x * scale) as usize];
                 [red, green, blue]
             });
             HELD.take();
             PLANES.take();
             pages.push(outer);
-            assert!(pages.into_iter().all(loom_bridge::loom_bridge_free));
+            assert!(pages.into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
         });
     }
 
