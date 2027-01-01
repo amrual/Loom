@@ -597,7 +597,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
     var hostedOwners = HostedOwners()
-    var busySpeech = BusySpeech()
     let loadMore = LoomLoadMoreTracker()
     private var unrevealed: Element?
     private(set) weak var hostFocusTarget: Element? { didSet { if let hostFocusTarget { hostFocus?(hostFocusTarget) } } }

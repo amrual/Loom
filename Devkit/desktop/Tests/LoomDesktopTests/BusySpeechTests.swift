@@ -161,7 +161,7 @@ final class BusySpeechTests: ScreenTestCase {
         let screen = try open("state waiting = true\nVStack { Text(\"Send\").busy(waiting) }")
         for time in stride(from: 0.0, to: 2, by: 0.1) { screen.frame(size, scale: 1, time: time) }
         XCTAssertFalse(loom_access_active())
-        XCTAssertNil(screen.busySpeech.next)
-        XCTAssertNil(screen.busySpeech.word)
+        XCTAssertEqual(words(screen, at: 2), [])
+        XCTAssertEqual(screen.busyNodes(at: 2).next, 2.25)
     }
 }
