@@ -2147,6 +2147,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         clock.advance(to: time, resumingFrames: resumingFrames, with: clock, holdsTimers: clockHoldsTimers)
         followFlights(of: top)
         takeUpdates(in: room)
+        layoutChanges()
     }
 
     private func answerWindow(_ question: [UInt8]) -> [UInt8]? {
