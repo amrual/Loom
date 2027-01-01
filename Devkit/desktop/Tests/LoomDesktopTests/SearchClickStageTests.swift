@@ -48,6 +48,40 @@ final class SearchClickStageTests: FieldClickStageTestCase {
         }
     }
 
+    func testAPressOnAViewThatStopsWhileHeldDoesNothing() throws {
+        let (view, _) = try showFields(#"""
+        state query = "cat"
+        state sent = 0
+        state held = 0
+        state locked = false
+        state waiting = false
+        VStack(spacing: 0) {
+            SearchField("Search", text: $query).frame(width: 200, height: 40).disabled(locked).busy(waiting)
+            Button("Send") { sent = sent + 1 }.onLongPress { held = held + 1 }.frame(width: 200, height: 40).disabled(locked).busy(waiting)
+            Spacer()
+        }
+        """#)
+        for stops in ["locked", "waiting", nil] {
+            for (y, frames) in [(20.0, 1), (60, 1), (60, 3)] {
+                for name in ["locked", "waiting"] { view.runtime.set(name, .bool(false)) }
+                view.runtime.set("query", .string("cat"))
+                view.runtime.set("sent", .int(0))
+                view.runtime.set("held", .int(0))
+                stageFrames(size, 2, step: 0.5)
+                let point = CGPoint(x: y == 20 ? 183 : 100, y: y)
+                stage.screen.down(point, button: 0, clicks: 1, modifiers: 0)
+                if let stops { view.runtime.set(stops, .bool(true)) }
+                stageFrames(size, frames, step: frames == 1 ? 0.05 : 0.5)
+                stage.screen.up(point, button: 0, clicks: 1, modifiers: 0)
+                stageFrames(size, 2, step: 0.5)
+                let told = ["query", "sent", "held"].map { view.runtime.value(of: $0) }
+                let sent = y == 60 && frames == 1 ? 1 : 0, held = y == 60 && frames == 3 ? 1 : 0
+                let expected: [Value?] = stops == nil ? [.string(y == 20 ? "" : "cat"), .int(sent), .int(held)] : [.string("cat"), .int(0), .int(0)]
+                XCTAssertEqual(told, expected, "\(stops ?? "ready") at \(y), \(frames) frames")
+            }
+        }
+    }
+
     func testTheClearButtonOfASearchInsideAHeaderEmptiesIt() throws {
         let (view, page) = try showFields(#"""
         state query = ""
