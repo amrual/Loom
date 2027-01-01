@@ -636,6 +636,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private let children = ChildScreens()
     private weak var sizedBy: Screen?
     private var isOpen = false
+    var holdsViews = false
     var raised: [String: RaisedLayer] = [:], lifted: [String: Screen] = [:], inLayers: [String: Screen] = [:]
     var beganNumber: UInt64?
     public var embedded: ((String) -> Screen?)? {
@@ -662,6 +663,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var permitsCapture: Bool { !isSecret && !isShielded && !isHeldFromCapture() && !holdsSecretInput && type.secrets.isEmpty && !holdsOldSecrets }
     private var secretInputs: [String: DesktopSecretInput] = [:], refreshingInputs = false
     var arranged: ((CGSize, Double, Double) -> Void)?
+    private(set) var isLed = false
+    private var isAnswering = false
     public var title: String
     public let initialSize: CGSize
 
@@ -773,7 +776,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         (made.engine.rightToLeft, made.hostRules.buildsRowsAheadLater) = (rightToLeft, probe == nil)
         made.engine.holdsHiddenPages = made.runtime.hasPagers && !made.runtime.hasGeometryBindings
         if let publishedSize { _ = made.runtime.handle?.observe([.string("keepViewSize"), .double(publishedSize.width), .double(publishedSize.height)]) }
-        made.runtime.actionTimerClock = { [weak self] in self?.timer($0, $1, $2) }
+        made.runtime.actionTimerClock = { [weak self] in self?.isLed == true ? {} : self?.timer($0, $1, $2) }
         made.runtime.submitsSecret = { [weak self] in self?.submitSecret($0, $1) }
         made.runtime.answersWindow = { [weak self] in self?.answerWindow($0) }
         probe?.prepare(made.runtime)
@@ -887,10 +890,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             || raised.values.contains { layer in layer.presented.map { !$0.isForeground && layer.screen.protects(around: $0.element, subtree: true, upTo: self) } == true }
     }
 
-    private var holdsViews = false
-
     func updateLayers(_ next: Value, replacing previous: Value?) {
-        holdsViews = next.asList?.isEmpty == false
         guard next != previous else { return }
         if updates["views"] == nil { previousLayers = previous }
         updates["views"] = next
@@ -2126,13 +2126,35 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         runtime.perform(action: action, on: e, arguments: [change])
     }
 
+    public func leadPage() -> UInt64? {
+        isLed = updateHostedPage(size, scale: scale, time: clock.now) == nil
+        if isLed { _ = stirHostedPage() }
+        return isLed ? hostedPage?.handle : nil
+    }
+
+    func stirHostedPage() -> Bool { runtime.handle?.observe([.string("mediaChanged"), .list([]), .bool(true)]) != nil }
+
+    private func follow(window told: [UInt8]) {
+        let numbers = stride(from: 0, to: told.count, by: 8).map { at in Double(bitPattern: told[at ..< at + 8].reversed().reduce(0) { $0 << 8 | UInt64($1) }) }
+        let room = CGSize(width: numbers[0], height: numbers[1]), time = numbers[3]
+        clock.advance(to: time, resumingFrames: !shown, with: clock, holdsTimers: clockHoldsTimers)
+        arranged?(room, numbers[2], time)
+        (size, shown) = (room, true)
+        follow(scale: numbers[2])
+        takeUpdates(in: room)
+    }
+
     private func answerWindow(_ question: [UInt8]) -> [UInt8]? {
         if question == [3] { return Array((inputCaptureHint ?? PointerLock.hint ?? "").utf8) }
-        guard question.isEmpty else { return nil }
+        guard question.first == 4, question.count == 33, !isAnswering else { return nil }
+        isAnswering = true
+        defer { isAnswering = false }
+        follow(window: Array(question.dropFirst()))
         var pages: [(slot: String, page: UInt64, passes: Bool)] = []
         for item in runtime.projectedMedia {
             let slot = Painter.source(item)
             guard !pages.contains(where: { $0.slot == slot }), let child = inLayers[slot] ?? embedded?(slot) else { continue }
+            child.isLed = true
             _ = child.updateHostedPage(item.frame.size, scale: scale, time: clock.now)
             if let page = child.hostedPage?.handle { pages.append((slot, page, child.passesThroughNonInteractive)) }
         }

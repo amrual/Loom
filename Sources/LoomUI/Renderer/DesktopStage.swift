@@ -754,7 +754,10 @@ public final class DesktopStage: LoomWindowSystem {
                 guard let self, self.owner === layer, let painted = layer.paintedPicture, painted.tint == nil, layer.mask == nil else { return false }
                 let frame = painted.frame.offsetBy(dx: layer.frame.minX, dy: layer.frame.minY), by = CGRect(x: frame.minX - previous.minX, y: frame.minY - previous.minY, width: frame.width - previous.width, height: frame.height - previous.height)
                 guard by == .zero && layer.frame == place || moves && layer.affineTransform.isIdentity && !layer.masksToBounds && layer.sublayers?.isEmpty != false && layer.cornerRadius == 0 && layer.borderWidth == 0 && layer.backgroundColor == nil,
-                      PicturePixels.show(painted.image, as: self.id, change: by) else { return false }
+                      PicturePixels.show(painted.image, as: self.id, change: by) else {
+                    layer.updatePicture = nil
+                    return false
+                }
                 (self.shown, previous) = (painted.image, frame)
                 return true
             }
@@ -1347,6 +1350,32 @@ public final class DesktopStage: LoomWindowSystem {
         (window as? LoomPresentedWindow)?.resizeEnded(end)
     }
 
+    public func lead() -> UInt64? {
+        screen.arranged = { [weak self] in self?.arrange(in: $0, scale: $1, time: $2) }
+        stirs = { [weak self] in
+            guard self?.screen.stirHostedPage() == true, let window = self?.window else { return }
+            RenderWindows.redraw(window, reason: 61)
+        }
+        return screen.leadPage()
+    }
+
+    func followTree() {
+        guard stirs != nil, !followsTree else { return }
+        followsTree = true
+        DispatchQueue.main.async { [weak self] in
+            self?.followsTree = false
+            self?.stirIfMoved()
+        }
+    }
+
+    func stirIfMoved() {
+        guard let stirs else { return }
+        let tree = ViewTree(window.root).look
+        guard tree != toldTree else { return }
+        toldTree = tree
+        stirs()
+    }
+
     public func arrange(in size: CGSize, scale: Double, time: Double) {
         defer { arranged = true }
         window.backingScaleFactor = CGFloat(scale)
@@ -1398,6 +1427,7 @@ public final class DesktopStage: LoomWindowSystem {
             collect(window.root, at: .zero, clip: viewport, opacity: 1, into: &placed)
         }
         let all = placed.contains { $0.mask != nil } ? placed.flatMap(\.all) : placed
+        screen.holdsViews = all.contains { $0.id != Self.id(window.root) }
         place(all, scale: CGFloat(scale))
         let before = hosted
         (hosted, order) = ([:], [])
@@ -1436,7 +1466,7 @@ public final class DesktopStage: LoomWindowSystem {
                 let name = Painter.source(element), key = id + ".layer." + name
                 if let part = parts.first, let child = part.document, parts.count == 1, part.fills(element.frame.size) { surface.inLayers[name] = show(child, as: part.id); continue }
                 guard let slot = before[key] ?? (try? Screen(document: screen.runtime.document, title: "", size: element.frame.size, state: [:])) else { continue }
-                if before[key] == nil { (slot.embedded, slot.images.host, slot.paintsBackground, slot.passesThroughNonInteractive) = (screen.embedded, screen.images.host, false, true) }
+                if before[key] == nil { (slot.embedded, slot.images.host, slot.paintsBackground, slot.passesThroughNonInteractive, slot.holdsViews) = (screen.embedded, screen.images.host, false, true, true) }
                 let views = Value.list(parts.map(record))
                 slot.updateLayers(views, replacing: before[key] == nil ? nil : slots[key])
                 nextSlots[key] = views
@@ -1520,6 +1550,10 @@ public final class DesktopStage: LoomWindowSystem {
         screen.updateLayers(next, replacing: shown)
         shown = next
         resumeHandOver()
+        if stirs != nil {
+            toldTree = ViewTree(window.root).look
+            if LoomHostMotion.isRunning(in: window) { followTree() }
+        }
         if !carries, window.isOccluded != true, LoomHostMotion.isRunning(in: window) { RenderWindows.current.redraw(61) }
     }
 
@@ -1867,7 +1901,8 @@ public final class DesktopStage: LoomWindowSystem {
 
     private static let resizePause = 0.25
     private static let turningPause = 1.0
-    private var arranged = false
+    private var arranged = false, followsTree = false, toldTree: [Int]?
+    var stirs: (() -> Void)?
     private weak var host: LoomRenderWindow?
     private var ignoresMouse = false
     private var turning: (full: Bool, until: Double)?
