@@ -1860,7 +1860,7 @@ mod tests {
                     cx.simulate_mouse_down(point(px(100.), px(80.)), MouseButton::Right, Default::default());
                     cx.simulate_mouse_up(point(px(100.), px(80.)), MouseButton::Right, Default::default());
                 },
-                |cx: &mut TestAppContext, window| press_key(cx, window, if cfg!(target_os = "macos") { "cmd-j" } else { "ctrl-j" }),
+                |cx: &mut TestAppContext, window| press_key(cx, window, "cmd-left"),
                 |cx: &mut TestAppContext, window| {
                     trial::IS_LOCKED.set(false);
                     draw(cx, window);

@@ -141,10 +141,10 @@ impl Page {
     }
 
     pub(super) fn keep_private_text(&self) -> bool {
-        if !self.0.is_guest || !private::holds(self.0.id) {
+        if !self.0.is_guest {
             return false;
         }
-        let is_leaving = self.ask(&[Input::Text("leaving")]).is_some_and(|answer| answer.first() == Some(&1));
+        let is_leaving = private::holds(self.0.id) && self.ask(&[Input::Text("leaving")]).is_some_and(|answer| answer.first() == Some(&1));
         private::loom_text_private_end_frame(self.0.id, self.0.view.get().now, !self.0.is_inner, is_leaving)
     }
 

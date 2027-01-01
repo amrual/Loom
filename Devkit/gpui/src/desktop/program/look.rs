@@ -70,6 +70,7 @@ impl Page {
         if !root.draw_notice(&notice, 0.) {
             return false;
         }
+        root.cancel_rolling();
         let begin = [
             Input::Text("begin"), Input::Int(self.0.id as i64), ANY_WINDOW, Input::Double(x), Input::Double(y), Input::Double(view.now),
             Input::Double(view.scale), Input::Bool(true), Input::Bool(false),
