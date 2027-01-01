@@ -171,7 +171,7 @@ pub(super) fn outcome(live: &mut LivePage, before: u64, mut out: frame::Writer) 
     let at = out.0.len();
     match answered {
         Some(effects) => out.put(&effects)?,
-        None => frame::effects(&mut out, session, true)?,
+        None => frame::effects(&mut out, session, true, |effect| live.seat.is_some() && program::asked_scroll(session, effect).is_some())?,
     }
     live.page.hold_effects(false);
     let landed = live.page.take_landed_scrolls();

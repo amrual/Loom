@@ -9227,7 +9227,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             asked(id, event);
             crate::with_page_snapshot(id, |snap| {
                 let mut w = frame::Writer(Vec::new());
-                frame::effects(&mut w, snap.session, true).unwrap();
+                frame::effects(&mut w, snap.session, true, |_| false).unwrap();
                 let mut bytes = w.0.as_slice();
                 assert_eq!(count(&mut bytes), usize::from(expected.is_some()), "{event:?}");
                 if let Some((name, tag)) = expected {
@@ -9258,7 +9258,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             asked(id, &[Int(1), Int(10), Int(10), Null, Bool(cancelled), Int(clicks)]);
             crate::with_page_snapshot(id, |snap| {
                 let mut w = frame::Writer(Vec::new());
-                frame::effects(&mut w, snap.session, true).unwrap();
+                frame::effects(&mut w, snap.session, true, |_| false).unwrap();
                 let mut bytes = w.0.as_slice();
                 assert_eq!(count(&mut bytes), expected.len(), "{cancelled} {clicks}");
                 for name in expected {

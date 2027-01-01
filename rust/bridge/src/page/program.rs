@@ -226,23 +226,35 @@ impl PageCall {
     }
 }
 
+pub(super) fn asked_scroll<'a>(session: &'a Session<'_>, effect: &'a Effect) -> Option<(&'a str, &'a [Value])> {
+    let Effect::Action { function, args, .. } = effect else { return None };
+    let document = session.document();
+    let name = document.constants.string(*document.functions.get(*function as usize)?)?;
+    name.starts_with("scroll.").then_some((name, args))
+}
+
 pub(super) fn hear(live: &mut LivePage) {
-    let Some(calls) = &mut live.calls else { return };
+    if live.calls.is_none() && live.seat.is_none() {
+        return;
+    }
     let session = live.page.session();
+    let asked = session.effects().iter().filter_map(|effect| asked_scroll(session, effect));
+    let scrolls = asked.filter_map(|(name, args)| ScrollRequest::read(session.values(), name, args).ok()?).collect::<Vec<_>>();
+    if let Some(calls) = &mut live.calls {
+        collect(session, calls);
+    }
+    for scroll in scrolls {
+        live.page.request_scroll_after(scroll, None);
+    }
+}
+
+fn collect(session: &Session<'_>, calls: &mut Vec<PageCall>) {
     let (values, document) = (session.values(), session.document());
     let function = |id: u32| document.constants.string(*document.functions.get(id as usize)?);
-    let mut scrolls = Vec::new();
-    calls.extend(session.effects().iter().filter_map(|effect| {
+    calls.extend(session.effects().iter().filter(|effect| asked_scroll(session, effect).is_none()).filter_map(|effect| {
         let (kind, name, args) = match effect {
             Effect::Emit { name, args, .. } => (CallKind::Event, values.string(*name).ok()?, args),
-            Effect::Action { function: id, args, .. } => {
-                let name = function(*id)?;
-                if name.starts_with("scroll.") {
-                    scrolls.extend(ScrollRequest::read(values, name, args).ok()?);
-                    return None;
-                }
-                (CallKind::Action, name, args)
-            }
+            Effect::Action { function: id, args, .. } => (CallKind::Action, function(*id)?, args),
             Effect::Subscribe { slot, function: id, args, generation, .. } => {
                 (CallKind::Source { slot: slot.0.into(), generation: *generation }, function(*id)?, args)
             }
@@ -255,9 +267,6 @@ pub(super) fn hear(live: &mut LivePage) {
         arguments.args(values, args)?;
         Some(PageCall { kind, name: name.to_owned(), arguments: arguments.0 })
     }));
-    for scroll in scrolls {
-        live.page.request_scroll_after(scroll, None);
-    }
 }
 
 pub fn page_calls(id: u64) -> Vec<PageCall> {
@@ -332,6 +341,11 @@ pub fn tell_page_host(id: u64) {
     for mut outcome in outcomes {
         asker.ask_with(host::OUTCOME, &mut outcome, |_| Some(()));
     }
+}
+
+pub fn ask_children(id: u64) -> Option<Vec<u8>> {
+    let asker = with_live(id, |live| live.seat.as_ref().and(live.metrics.hosted.as_ref()).map(|hosted| hosted.asker))?;
+    asker.ask_with(host::CHILDREN, &mut Vec::new(), |answer| Some(answer.to_vec()))
 }
 
 fn lead<T>(id: u64, work: impl FnOnce() -> T) -> T {

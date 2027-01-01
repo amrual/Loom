@@ -38,7 +38,7 @@ pub use page::commands;
 pub use page::set_bare_fields;
 pub use page::spelling::{Spelled, spell_page};
 pub use page::program::{
-    CallKind, Opening, PageCall, SpokenItem, View, act_on_spoken, ask_page, command_page, input_page, menu_rows, open_page, page_calls, seat_page, selected_text, set_page_pictures, spoken_items, tell_page_host, unseat_page, with_page,
+    CallKind, Opening, PageCall, SpokenItem, View, act_on_spoken, ask_children, ask_page, command_page, input_page, menu_rows, open_page, page_calls, seat_page, selected_text, set_page_pictures, spoken_items, tell_page_host, unseat_page, with_page,
 };
 pub use loom_motion::{Point as MenuPoint, Rect as MenuRect, Size as MenuSize, menu as menu_places};
 pub use loom_runtime::controls::{edit_menu, field_speech, keyboard::{self, KeyChord}, menu::{MenuKey, UnicodeMenuText}, menu_stack as menu_levels, submenu};

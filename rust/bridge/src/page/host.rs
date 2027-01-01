@@ -56,6 +56,7 @@ pub(super) const PRIVATE_LABEL: u32 = 29;
 pub(super) const SHOWN_TEXT: u32 = 30;
 pub(super) const FOUND_TEXT: u32 = 31;
 pub(super) const OUTCOME: u32 = 32;
+pub(super) const CHILDREN: u32 = 33;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
 pub(super) const CONTROL_RESOURCE: u32 = 1 << 30;

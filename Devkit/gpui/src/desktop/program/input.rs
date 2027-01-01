@@ -49,7 +49,7 @@ impl Reader<'_> {
         self.take().map(u32::from_le_bytes)
     }
 
-    fn whole(&mut self) -> Option<i64> {
+    pub(super) fn whole(&mut self) -> Option<i64> {
         self.take().map(i64::from_le_bytes)
     }
 

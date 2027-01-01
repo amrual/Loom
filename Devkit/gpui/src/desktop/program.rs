@@ -153,6 +153,7 @@ struct Running {
     program: RefCell<Box<dyn Program>>,
     hands: input::Hands,
     inner: RefCell<Vec<Embedded>>,
+    gathered: Cell<Option<u64>>,
     holder: RefCell<Holder>,
     described: RefCell<access::Described>,
     menu: Option<MenuPage>,
@@ -267,6 +268,7 @@ impl Page {
             program: RefCell::new(program),
             hands: input::Hands::new(!is_inner),
             inner: RefCell::default(),
+            gathered: Cell::default(),
             holder: RefCell::new(Holder::new(id)),
             described: RefCell::default(),
             menu,
@@ -359,9 +361,13 @@ impl Page {
         for slot in &slots {
             let Some(page) = self.held_in(&slot.name).and_then(|held| self.held(held.page)) else { continue };
             page.0.view.set(View { size: slot.size, now: page.0.view.get().now, ..view });
+            if page.0.is_guest {
+                page.look_as_told();
+            }
             page.run_timers(view.now);
             page.move_clock(view.now);
             page.render();
+            page.gather();
             shown.extend(page.render_inner());
             let name = if self.0.is_inner { format!("\u{1f}{}:{}", self.0.id, slot.name) } else { slot.name.clone() };
             shown.push((name, page));
@@ -638,6 +644,7 @@ impl Page {
         self.move_clock(now);
         self.run_menu();
         self.render();
+        self.gather();
         let inner = self.render_inner();
         let typist = self.hand_keys().0;
         self.follow();
@@ -681,7 +688,7 @@ impl Page {
         if !view.is_capturing {
             window::loom_host_wake((soonest - now).max(0.));
         }
-        if self.0.is_changed.get() || inner.iter().any(|(_, page)| page.0.is_changed.get()) {
+        if self.is_stirred() || self.0.is_changed.get() || inner.iter().any(|(_, page)| page.0.is_changed.get()) {
             window::loom_host_redraw();
         }
     }
