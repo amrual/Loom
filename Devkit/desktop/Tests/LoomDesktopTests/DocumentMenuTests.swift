@@ -146,14 +146,16 @@ final class DocumentMenuTests: DocumentMenuCase {
         SystemTheme.isDark = false
         defer { SystemTheme.isDark = wasDark }
         try open(page(actions), showingMenu: true)
+        let opener = try XCTUnwrap(page.flatMap { Desktop.stage?.view(of: $0) })
         for dark in [true, false] {
             SystemTheme.isDark = dark
+            opener.theme = dark ? .dark : .light
             Desktop.window.followSystemTheme()
             draw()
             XCTAssertEqual(menu?.presenter.style.dark, dark)
             XCTAssertEqual(menu?.presenter.style.backdrop, .blur)
             XCTAssertEqual(menu.map { Double($0.presenter.style.fill.alpha) } ?? 0, dark ? 0.35 : 0.45, accuracy: 0.01)
-            XCTAssertEqual(levels.map { $0.content.screen?.type.palette.isDark }, [dark])
+            XCTAssertEqual(levels.map { $0.content.theme.isDark }, [dark])
         }
     }
 
@@ -336,7 +338,7 @@ final class DocumentMenuRowsTests: DocumentMenuCase {
         var picked: [Int?] = []
         for count in [3, 60] {
             let rows = (0..<count).map { DocumentMenu.Row(title: "Choice \($0)", isEnabled: true, isHeader: false, isChecked: $0 == count - 2) }
-            XCTAssertNotNil(DocumentMenu.show(rows, from: stage.screen, over: pane, covering: area, picked: { picked.append($0) }))
+            XCTAssertNotNil(DocumentMenu.show(rows, from: nil, over: pane, in: Desktop.window, covering: area, picked: { picked.append($0) }))
             draw()
             XCTAssertEqual(selected(), [count - 2])
             XCTAssertTrue(CGRect(origin: .zero, size: size).contains(try box()))

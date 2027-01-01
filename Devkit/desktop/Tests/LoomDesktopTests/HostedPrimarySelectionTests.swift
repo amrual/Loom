@@ -184,7 +184,7 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertTrue(page.focusField(id: "field"))
         settle()
         XCTAssertFalse(stage.isTyping)
-        let menu = try XCTUnwrap(DocumentMenu.show([.init(title: "One", isEnabled: true, isHeader: false, isChecked: false)], from: stage.screen, over: page,
+        let menu = try XCTUnwrap(DocumentMenu.show([.init(title: "One", isEnabled: true, isHeader: false, isChecked: false)], from: page, over: page, in: Desktop.window,
                                                   covering: CGRect(origin: stage.screen.placement.apply(stage.screen.menuPoint), size: .zero), picked: { _ in }))
         defer { menu.close() }
         press(point(18), button: 2)

@@ -706,11 +706,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         requestHostFrame(212)
     }
 
-    public func takeTheme(of other: Screen) {
-        (theme, chosenTheme) = (other.theme, other.chosenTheme)
-        dress(tokenState)
-    }
-
     public func repaint(dark: Bool) {
         guard let palette = try? Palette(file: nil, name: dark ? "Night" : "Day") else { return }
         wear(palette)
