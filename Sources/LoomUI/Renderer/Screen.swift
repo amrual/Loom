@@ -354,7 +354,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var rustRowHole: Int? { rustHoldsRow ? hostedPage?.rowHole : nil }
     func pathOpacity(_ e: Element) -> Double? { drawsRustPage ? hostedPage?.shownOpacity(of: e) ?? 0 : nil }
     func indicator(_ e: Element) -> Double { drawsRustPage ? hostedPage?.shownOpacity(of: e, indicator: true) ?? 0 : painter.indicator(e) }
-    func rustSide(of toggle: Element, turnedTo side: Bool? = nil) -> Bool? { hostedPage?.side(of: toggle, turnedTo: side) }
 
 
     private var rustWheelPoint: CGPoint?, rustTurnedAt = -Double.infinity
@@ -1354,7 +1353,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if held { gestures.pressedPoint = p }
         if bodyPointer(held ? .drag : .up, p) { return requestHostFrame(215) }
         if !held { cancelGlass() }
-        if held { dragToggle(p) }
         if held { dragRustEntry(p, modifiers: modifiers) }
         if held, selectingText, let e = painter.selection?.element, let local = inside(p, of: e),
            let selection = hostedPage?.select(e, at: local, TextSelection.drag)?.text {
@@ -1584,7 +1582,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         painter.pressed = e
-        _ = liftToggle(e, p)
         clearing = clears(e, at: local)
         if clearing { return }
         if Field.takes(e) {
@@ -1667,7 +1664,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             hover(p)
             return requestHostFrame(229)
         }
-        if button == 0, releaseGlass(p, modifiers: modifiers) { return requestHostFrame(230) }
+        if button == 0 { releaseGlass() }
         guard button == 0 else { return requestHostFrame(231) }
         offerSelection()
         selectingText = false

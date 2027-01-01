@@ -32,7 +32,7 @@ extension Screen: LoomScrollSurface {
         hostingView.flatMap { $0.windowPointerHit(e, in: $0.window, at: $0.convert(p, to: nil))?.local }
     }
     func pressOutsideGlass(_ e: Element, at p: CGPoint) { hostingView?.pressOutsideGlass(e, at: p) }
-    func dragOutsideGlass(to p: CGPoint) { if painter.toggleDrag == nil { hostingView?.dragOutsideGlass(to: p) } }
+    func dragOutsideGlass(to p: CGPoint) { hostingView?.dragOutsideGlass(to: p) }
     func releaseOutsideGlass() { hostingView?.releaseOutsideGlass() }
     var hostLoopPause: Value { hostingView.map { view in view.pausedLoops().map { $0(runtime.root) ? .bool(true) : view.inactivePauseRootId.map(Value.string) ?? .bool(false) } ?? .bool(false) } ?? .null }
     func cancelHostedRowEntrance(of element: Element) { hostingView.map { LoomRowMotion.cancelEntrance(of: element, in: $0) } }

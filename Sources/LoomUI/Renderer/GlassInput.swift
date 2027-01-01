@@ -26,7 +26,7 @@ extension Screen {
 
     func dragPress(_ e: Element, to p: CGPoint) {
         painter.leftPress = pressedHit(e, at: p) == nil ? e : nil
-        dragOutsideGlass(to: p)
+        if case .outside = LoomGlassTouchPlan.answer(to: e), !holdsSwitch { dragOutsideGlass(to: p) }
         glassPull?.drag(to: p)
     }
 
@@ -36,10 +36,9 @@ extension Screen {
         pull.end(animated: animated)
     }
 
-    func releaseGlass(_ p: CGPoint, modifiers: UInt32) -> Bool {
+    func releaseGlass() {
         releaseOutsideGlass()
         endGlassPull(animated: true)
-        return releaseToggle()
     }
 
     func cancelGlass() {
@@ -47,8 +46,6 @@ extension Screen {
         releaseOutsideGlass()
         let pulled = glassPull != nil
         endGlassPull(animated: true)
-        if painter.toggleDrag?.motion.isDragged == true { painter.pressed = nil }
-        let dropped = dropToggle()
-        if pulled || dropped { requestHostFrame(173) }
+        if pulled { requestHostFrame(173) }
     }
 }

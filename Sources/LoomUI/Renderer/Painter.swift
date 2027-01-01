@@ -67,7 +67,6 @@ public final class Painter {
     var reusesRows = true
     var reusesChildren = true
     public var watch: DrawingWatch?
-    var toggleDrag: LoomToggleDrag.Session?
     let texts = FieldTexts()
     var menu: PageMenu?
     weak var leftPress: Element?

@@ -36,6 +36,7 @@ public struct LoomPointerPress {
     }
 
     public var isDrag: Bool { travel.isDrag }
+    package var start: CGPoint { travel.start }
 
     public mutating func move(to point: CGPoint, threshold: CGFloat) {
         travel.move(to: point, threshold: threshold)

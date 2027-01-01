@@ -1612,8 +1612,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         let source = """
         state on = false
         state moves = 0
+        state taps = 0
         VStack(spacing: 0, alignment: .leading) {
             Toggle(isOn: $on).id("toggle")
+            HStack { Toggle(value: on).frame(width: 44, height: 24).id("inRow") }.frame(width: 200, height: 40).onTap { taps = taps + 1 }
             for row in ["a", "b", "c"] key row { Rect().frame(width: 200, height: 40).onTap {}.id(row) }.onMove { moves = moves + 1 }
         }
         """
@@ -1629,9 +1631,14 @@ final class DesktopStageTests: LayerWindowTestCase {
             settle()
             XCTAssertTrue(navigation.controller === page, id)
         }
-        try drag("toggle", 14, 0) { screen.painter.toggleDrag != nil }
+        for id in ["toggle", "inRow"] {
+            func knob() -> [UInt8]? { page.document.element(id: id).flatMap { screen.picture(of: $0, scale: 1)?.pixels } }
+            let rest = knob()
+            XCTAssertNotNil(rest, id)
+            try drag(id, 14, 0) { settle(); return knob() != rest }
+        }
         try drag("a", 0, 60) { screen.isReordering }
-        XCTAssertEqual([page.document.runtime.value(of: "on"), page.document.runtime.value(of: "moves")], [.bool(false), .int(0)])
+        XCTAssertEqual(["on", "moves", "taps"].map { page.document.runtime.value(of: $0) }, [.bool(false), .int(0), .int(0)])
         try pressAndSettle("escape")
         XCTAssertTrue(navigation.controller === root)
     }
