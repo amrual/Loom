@@ -103,13 +103,13 @@ extension Screen {
     }
 
     private func leaveRustDrop() {
-        if let contents = rustDropContents { _ = rustDropPage?.drop(contents, phase: "leave", at: .zero) }
-        (rustDropPage, rustDropContents) = (nil, nil)
+        _ = rustDropPage?.drop(carried, phase: "leave", at: .zero)
+        rustDropPage = nil
     }
 
     private func hoverRustDrop(_ page: RustHostedPage, _ contents: LoomDropContents, at p: CGPoint) -> Bool {
-        if rustDropPage !== page || rustDropContents != contents { leaveRustDrop() }
-        (rustDropPage, rustDropContents) = (page, contents)
+        if rustDropPage !== page { leaveRustDrop() }
+        rustDropPage = page
         return page.drop(contents, phase: "over", at: p)
     }
 
