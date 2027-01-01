@@ -12,7 +12,6 @@ class DocumentMenuCase: DocumentsCase {
     override func setUpWithError() throws {
         prepareDesktopText()
         try super.setUpWithError()
-        PressFades.areInstant = true
         size = CGSize(width: 480, height: 400)
         try "".write(to: folder.appendingPathComponent("prelude.loom"), atomically: true, encoding: .utf8)
         try """

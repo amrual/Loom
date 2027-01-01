@@ -36,7 +36,6 @@ final class MenuRecordingTests: DocumentsCase {
     override func setUpWithError() throws {
         prepareDesktopText()
         try super.setUpWithError()
-        PressFades.areInstant = true
     }
 
     override func tearDownWithError() throws {

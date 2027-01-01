@@ -42,7 +42,7 @@ class DocumentsCase: XCTestCase {
         LoomHostMotion.now = { self.time }
         time = HeldClock.start
         LoomHostMotion.advance(to: time)
-        (Log.record, LoomStandardLibrary.reduceMotionOverride, PressFades.areInstant) = (nil, nil, false)
+        (Log.record, LoomStandardLibrary.reduceMotionOverride) = (nil, nil)
         HeldClock.letGo()
         try FileManager.default.removeItem(at: folder)
     }

@@ -10,6 +10,5 @@ final class PressLeaveTests: XCTestCase {
             return try pictureData("Rect().fill(\"#FF0000\").fillWidth().fillHeight().onTap {}", size, steps)
         }
         XCTAssertEqual(try shot(["--click", "50,50"]), try shot([]))
-        XCTAssertFalse(PressFades.areInstant)
     }
 }

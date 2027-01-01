@@ -66,12 +66,10 @@ enum Desktop {
         listen()
         if options.shot != nil, Shot.start == nil { Shot.begin(at: LoomHostClock.now, date: Date().timeIntervalSince1970, drivesTimers: pause == nil) }
         GlassHost.capturing = options.shot != nil
-        PressFades.areInstant = options.shot != nil
         Screen.rollsWheel = options.shot == nil
         defer {
             Shot.end()
             Screen.rollsWheel = false
-            PressFades.areInstant = false
         }
         if let shot = options.shot {
             #if LOOM_CAPTURE
