@@ -138,12 +138,14 @@ extension RenderWindows {
     public static func redraw(_ window: LoomHostWindow, reason: UInt32 = 42) {
         if let host = all.first(where: { $0.stage?.window === window }) {
             _ = loom_host_redraw_window(host.id, .init(), reason)
+            host.stage?.followTree()
         } else if (window as? LoomViewWindow)?.system != nil {
             redraw(reason: reason)
         }
     }
 
     public static func redraw(reason: UInt32 = 43) {
+        all.forEach { $0.stage?.followTree() }
         guard all.count > 1 else { return current.redraw(reason) }
         for window in all { window.whenOpen { current.redraw(reason) } }
     }

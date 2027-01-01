@@ -1108,7 +1108,7 @@ mod tests {
             let mut bytes = vec![0; length];
             assert!(loom_bridge::loom_bridge_read(request, bytes.as_mut_ptr(), length));
             TOLD.with_borrow_mut(|told| told.push((host, bytes)));
-        } else if kind == 33 && length > 0 {
+        } else if kind == 33 && length != 33 {
             let mut about = vec![0; length];
             assert!(loom_bridge::loom_bridge_read(request, about.as_mut_ptr(), length));
             for (slot, id, label) in SPOKEN.with_borrow(Clone::clone) {

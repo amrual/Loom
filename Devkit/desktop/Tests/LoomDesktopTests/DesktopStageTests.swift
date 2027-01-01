@@ -23,12 +23,61 @@ final class DesktopStageTests: LayerWindowTestCase {
         let size = CGSize(width: 60, height: 40)
         let (_, view, stage) = try makeStage("Rect()", size: size, title: "Views")
         func tellsViews(at time: Double) -> Bool? {
-            stage.arrange(in: size, scale: 1, time: time)
-            return stage.screen.runtime.answersWindow?([])?.last.map { $0 == 1 }
+            stage.screen.runtime.answersWindow?(Self.question(size, time))?.last.map { $0 == 1 }
         }
+        XCTAssertNotNil(stage.lead())
         XCTAssertEqual(tellsViews(at: 1), true)
         view.removeFromSuperview()
         XCTAssertEqual(tellsViews(at: 2), false)
+    }
+
+    private static func question(_ size: CGSize, _ time: Double) -> [UInt8] {
+        [4] + [Double(size.width), Double(size.height), 1, time].flatMap { number in (0 ..< 8).map { UInt8(truncatingIfNeeded: number.bitPattern >> ($0 * 8)) } }
+    }
+
+    func testAStageStirsItsPageOnlyWhenItsViewsMoved() throws {
+        let size = CGSize(width: 60, height: 40)
+        let (window, view, stage) = try makeStage("Rect()", size: size, title: "Stirs")
+        XCTAssertNotNil(stage.lead())
+        var stirs = 0
+        stage.stirs = { stirs += 1 }
+        func ask(_ time: Double) { _ = stage.screen.runtime.answersWindow?(Self.question(size, time)) }
+        ask(1)
+        stage.stirIfMoved()
+        XCTAssertEqual(stirs, 0)
+        for frame in 0 ..< 60 {
+            view.setNeedsDisplay(view.bounds)
+            ask(1 + Double(frame) / 60)
+            stage.stirIfMoved()
+        }
+        XCTAssertEqual(stirs, 0)
+        let added = LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        let changes: [() -> Void] = [{ window.root.addSubview(added) }, { added.frame.origin.x = 5 }, { added.frame.size.width = 20 }, { added.isHidden = true }, { added.isHidden = false }, { added.removeFromSuperview() }]
+        for (index, change) in changes.enumerated() {
+            change()
+            stage.stirIfMoved()
+            stage.stirIfMoved()
+            XCTAssertEqual(stirs, index + 1)
+            ask(3 + Double(index))
+            stage.stirIfMoved()
+            XCTAssertEqual(stirs, index + 1)
+        }
+    }
+
+    func testAPageIsToldItsChildrenOnceWhileItsWindowAnswers() throws {
+        let size = CGSize(width: 60, height: 40)
+        let (_, _, stage) = try makeStage("Rect()", size: size, title: "Nested")
+        XCTAssertNotNil(stage.lead())
+        let arrange = try XCTUnwrap(stage.screen.arranged)
+        var nested: [[UInt8]?] = []
+        stage.screen.arranged = {
+            arrange($0, $1, $2)
+            nested.append(stage.screen.runtime.answersWindow?(Self.question($0, $2)))
+        }
+        let answer = try XCTUnwrap(stage.screen.runtime.answersWindow?(Self.question(size, 1)))
+        XCTAssertEqual(nested, [nil])
+        XCTAssertEqual(answer.prefix(4), [1, 0, 0, 0])
+        XCTAssertEqual(stage.screen.size, size)
     }
 
     func testPictureCacheReleasesDetachedSource() throws {

@@ -1366,6 +1366,7 @@ public final class DesktopStage: LoomWindowSystem {
             self?.followsTree = false
             self?.stirIfMoved()
         }
+        loom_host_signal()
     }
 
     func stirIfMoved() {

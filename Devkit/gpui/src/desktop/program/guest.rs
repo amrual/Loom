@@ -8,6 +8,7 @@ thread_local! {
 const DESCRIBE: u8 = 1;
 const ACT: u8 = 2;
 const NOTICE: u8 = 3;
+const GATHER: u8 = 4;
 
 struct Guest;
 
@@ -85,7 +86,9 @@ impl Page {
         }
         if was_stirred || self.0.has_views.get() || !self.0.inner.borrow().is_empty() || !loom_bridge::inner_slots(self.0.id).is_empty() {
             let drawn = self.revision();
-            if let Some(answer) = loom_bridge::ask_children(self.0.id, Vec::new()) {
+            let view = self.0.view.get();
+            let told = [view.size[0], view.size[1], view.scale, view.now].map(f64::to_le_bytes).concat();
+            if let Some(answer) = loom_bridge::ask_children(self.0.id, [&[GATHER][..], &told].concat()) {
                 self.take_children(Reader(&answer));
             }
             if self.revision() != drawn {
