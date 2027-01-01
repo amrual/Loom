@@ -80,7 +80,7 @@ impl Page {
 
     pub(super) fn gather(&self) {
         let stirs = loom_bridge::stirs(self.0.id);
-        let was_stirred = self.0.stirs.replace(stirs) != stirs;
+        let was_stirred = self.0.stirs.replace(stirs) != stirs || !self.0.is_inner && window::follows_link();
         if !self.0.is_guest || !was_stirred && self.0.gathered.get() == Some(self.stirred()) {
             return;
         }

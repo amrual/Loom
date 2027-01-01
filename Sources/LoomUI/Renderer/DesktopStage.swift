@@ -1353,8 +1353,8 @@ public final class DesktopStage: LoomWindowSystem {
         (window as? LoomPresentedWindow)?.resizeEnded(end)
     }
 
-    public func lead() -> UInt64? {
-        screen.arranged = { [weak self] in self?.arrange(in: $0, scale: $1, time: $2) }
+    public func lead(_ framed: @escaping (() -> Void) -> Void = { $0() }) -> UInt64? {
+        screen.arranged = { [weak self] size, scale, time in framed { self?.arrange(in: size, scale: scale, time: time) } }
         stirs = { [weak self] in
             guard self?.screen.stirHostedPage() == true, let window = self?.window else { return }
             RenderWindows.redraw(window, reason: 61)

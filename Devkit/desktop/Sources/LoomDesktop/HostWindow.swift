@@ -104,6 +104,15 @@ final class HostWindow: LoomRenderWindow {
         loom_host_open_window(id, title, Float(size.width), Float(size.height), floats, isBorderless, 0)
     }
 
+    func lead() -> UInt64? {
+        stage?.lead { [weak self] arrange in
+            self?.perform {
+                Desktop.stepFrames()
+                arrange()
+            }
+        }
+    }
+
     func close() {
         guard Desktop.windows[id] === self else { return }
         loom_host_close_window(id)
@@ -217,6 +226,7 @@ extension Desktop {
     }
 
     static func stepFrames() {
+        RenderWindows.followFocus()
         guard drivesFrames else { return }
         if front !== window, front == nil || Screen.isWindowActive() { front = window }
         if stepping !== stepped {

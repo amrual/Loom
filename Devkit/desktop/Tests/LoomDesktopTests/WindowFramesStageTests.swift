@@ -56,6 +56,41 @@ final class WindowFramesStageTests: LayerWindowTestCase {
         XCTAssertFalse(Desktop.main.frames.isRunning)
     }
 
+    func testALedWindowStepsTheFramesOfTheAppBeforeItsViewsAreArranged() throws {
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 50, height: 50))
+        try show(layer)
+        XCTAssertNotNil(Desktop.main.lead())
+        var order: [String] = [], asked: [Double] = []
+        let arrange = try XCTUnwrap(stage.screen.arranged)
+        Desktop.frameHost.link = { asked.append($0) }
+        Desktop.frameHost.drawing = { order.append("drawing") }
+        stage.screen.arranged = {
+            arrange($0, $1, $2)
+            order.append("arranged at \(layer.frame.minX)")
+        }
+        func ask(_ time: Double) { XCTAssertNotNil(windowAnswer(stage.screen, CGSize(width: 400, height: 300), time)) }
+        ask(1.01)
+        XCTAssertEqual(order, ["arranged at 0.0"])
+        XCTAssertEqual(asked, [])
+        var ticks = 0
+        let link = LoomScreenFrames.shared.link(maxFps: 0) { _ in
+            ticks += 1
+            layer.frame.origin.x = CGFloat(ticks)
+        }
+        XCTAssertEqual(asked.last, 0, "the window is asked for the first step")
+        for frame in 1 ... 60 {
+            (order, asked) = ([], [])
+            ask(1.02 + Double(frame) / 60)
+            XCTAssertEqual(order, ["drawing", "arranged at \(CGFloat(frame))"])
+            XCTAssertEqual(asked.last?.isFinite, true, "the next step is asked for while the link lives")
+        }
+        XCTAssertEqual(ticks, 60)
+        link.invalidate()
+        XCTAssertEqual(asked.last, .infinity)
+        ask(3)
+        XCTAssertEqual(ticks, 60)
+    }
+
     func testAFrameStepsAtTheRateOfTheHostAndEndsBeforeTheWheelAndTheDrawing() throws {
         var order: [String] = []
         Desktop.frameHost.refresh = { 1.0 / 144 }

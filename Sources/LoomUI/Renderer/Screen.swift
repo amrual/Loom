@@ -2143,10 +2143,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func follow(window told: [UInt8]) {
         let numbers = stride(from: 0, to: told.count, by: 8).map { at in Double(bitPattern: told[at ..< at + 8].reversed().reduce(0) { $0 << 8 | UInt64($1) }) }
         let room = CGSize(width: numbers[0], height: numbers[1]), time = numbers[3]
-        clock.advance(to: time, resumingFrames: !shown, with: clock, holdsTimers: clockHoldsTimers)
         arranged?(room, numbers[2], time)
+        let resumingFrames = !shown
         (size, shown) = (room, true)
         follow(scale: numbers[2])
+        clock.advance(to: time, resumingFrames: resumingFrames, with: clock, holdsTimers: clockHoldsTimers)
         followFlights(of: top)
         takeUpdates(in: room)
     }

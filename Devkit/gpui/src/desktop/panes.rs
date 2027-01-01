@@ -1097,6 +1097,7 @@ mod tests {
         static TOLD: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static HELD: RefCell<Vec<(u64, &'static str, u64)>> = RefCell::default();
         static ASKED: Cell<usize> = const { Cell::new(0) };
+        static LINKS: Cell<usize> = const { Cell::new(0) };
         static SHIELD: RefCell<Vec<(u64, Option<u8>)>> = RefCell::default();
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static SPOKEN: RefCell<Vec<(&'static str, u64, &'static str)>> = RefCell::default();
@@ -1126,6 +1127,10 @@ mod tests {
             ABOUT.with_borrow_mut(|told| told.push(about));
         } else if kind == 33 {
             ASKED.set(ASKED.get() + 1);
+            if LINKS.get() > 0 {
+                LINKS.set(LINKS.get() - 1);
+                window::loom_host_link(if LINKS.get() > 0 { 0. } else { f64::INFINITY });
+            }
             let held = HELD.with_borrow(|held| held.iter().filter(|(at, ..)| *at == host).map(|&(_, slot, page)| {
                 [&(slot.len() as u32).to_le_bytes(), slot.as_bytes(), &page.to_le_bytes(), &[0]].concat()
             }).collect::<Vec<_>>());
@@ -1453,6 +1458,35 @@ mod tests {
             stir(outer);
             assert_eq!(frames(cx, 1).0, 0);
             assert!(loom_bridge::loom_bridge_free(outer));
+        });
+    }
+
+    #[test]
+    fn a_host_is_asked_in_every_frame_its_app_follows_and_in_no_other() {
+        two(|cx, _, _| {
+            let [page, other] = [page_of(7, TAPS), page_of(8, TAPS)];
+            open_pages(cx, &[(7, page), (8, other)]);
+            let window = handle(7).unwrap();
+            let asks = |cx: &mut TestAppContext, frames: usize| {
+                ASKED.set(0);
+                (0..frames).for_each(|_| draw(cx, window));
+                ASKED.get()
+            };
+            assert_eq!(asks(cx, 2), 0);
+            loom_host_select_window(7);
+            window::loom_host_link(0.);
+            loom_host_select_window(0);
+            draw(cx, handle(8).unwrap());
+            LINKS.set(60);
+            assert_eq!(asks(cx, 70), 60, "a window without views steps its app, and rests after the last step");
+            for waits in [0., 0.5] {
+                loom_host_select_window(7);
+                window::loom_host_link(waits);
+                window::loom_host_link(f64::INFINITY);
+                loom_host_select_window(0);
+                assert_eq!(asks(cx, 3), 0, "a link that ended asks nothing");
+            }
+            assert!([page, other].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
         });
     }
 

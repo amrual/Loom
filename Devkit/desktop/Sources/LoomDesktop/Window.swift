@@ -122,7 +122,6 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     Desktop.drawsFrames = true
     let now = Desktop.now(at: time)
     Shot.advance(to: now)
-    RenderWindows.followFocus()
     Desktop.stepFrames()
     if Desktop.screen?.rollWheel() == true { loom_host_redraw(34) }
     PointerLock.frame(scale: Double(scale))

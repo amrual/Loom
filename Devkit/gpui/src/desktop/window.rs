@@ -129,6 +129,7 @@ thread_local! {
     static TURN_AT: Cell<Option<f64>> = const { Cell::new(None) };
     static PACED: Cell<Option<f64>> = const { Cell::new(None) };
     static LINKED: Cell<Option<f64>> = const { Cell::new(None) };
+    static FOLLOWS_LINK: Cell<bool> = const { Cell::new(false) };
     static FOLLOWING: Cell<bool> = const { Cell::new(false) };
     static AWAITED: Cell<Option<Instant>> = const { Cell::new(None) };
     static WATCH: RefCell<Option<Task<()>>> = const { RefCell::new(None) };
@@ -414,7 +415,8 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
                     stage::begin(viewport, window.scale_factor());
                 }
             }
-            LINKED.set(None);
+            let is_link_new = PENDING.with_borrow(|p| p.link.is_some_and(f64::is_finite));
+            FOLLOWS_LINK.set(LINKED.take().is_some() || is_link_new);
             LINK_TASK.take();
             #[cfg(feature = "desktop")]
             RUST_PAGE.with_borrow_mut(|page| page.frame());
@@ -3437,6 +3439,10 @@ fn loom_host_pace(seconds: f64) {
         frame_log::count(frame_log::Work::Pace);
         PENDING.with_borrow_mut(|p| p.pace = Some(p.pace.map_or(seconds, |pace| pace.min(seconds)).max(0.)));
     }
+}
+
+pub(super) fn follows_link() -> bool {
+    FOLLOWS_LINK.get()
 }
 
 #[ffi_export]
