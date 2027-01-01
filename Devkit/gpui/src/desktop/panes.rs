@@ -1857,7 +1857,7 @@ mod tests {
             two(|cx, _, _| {
                 let (spare, _) = lock_over(cx, SILENT, false);
                 let page = page_of(9, SILENT);
-                loom_host_open_window(9, c"Narrow".into(), width, 100., false, false, page);
+                loom_host_open_window(9, c"Narrow".into(), 100., 100., false, false, page);
                 cx.update(window::open_asked);
                 cx.run_until_parked();
                 let window = handle(9).unwrap();
@@ -1865,6 +1865,7 @@ mod tests {
                     enter(window);
                     window::ACTIVE.set(true);
                 }).unwrap();
+                VisualTestContext::from_window(window, cx).simulate_resize(size(px(width), px(100.)));
                 draw(cx, window);
                 VisualTestContext::from_window(window, cx).simulate_click(point(px(20.), px(50.)), Default::default());
                 cx.run_until_parked();
