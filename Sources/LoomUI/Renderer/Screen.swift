@@ -541,7 +541,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var isAccessibilityHidden = false
     var viewSpeech: (() -> (role: LoomAccessibilityRole?, label: String?))?
     var isShielded = false, pageGuarded = false, mediaPlayed = false
-    var isSecret = false { didSet { if isSecret != oldValue { followSecrecy() } } }
+    var isSecret = false { didSet { if isSecret != oldValue { askAgain() } } }
     public var dragThreshold = LoomPressTravel.dragThreshold
     var accessHost: () -> (isOutside: Bool, screen: Screen?) = { (false, nil) }
     var isWithheld: (_ readsSensitive: Bool) -> Bool = { _ in false }
@@ -662,7 +662,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var permitsRustDisplay: Bool { !painter.leavesOutProtected && (!GlassHost.capturing || permitsCapture) }
     private var permitsPresentation: Bool { !painter.leavesOutProtected && permitsCapture }
     var permitsCapture: Bool { !isSecret && !isShielded && !isHeldFromCapture() && !holdsSecretInput && type.secrets.isEmpty && !holdsOldSecrets }
-    private var secretInputs: [String: DesktopSecretInput] = [:] { didSet { if secretInputs.isEmpty != oldValue.isEmpty { followSecrecy() } } }
+    private var secretInputs: [String: DesktopSecretInput] = [:] { didSet { if secretInputs.isEmpty != oldValue.isEmpty { askAgain() } } }
     private var refreshingInputs = false
     var arranged: ((CGSize, Double, Double) -> Void)?
     public var offered: (([UInt8]) -> UInt8)?
@@ -2133,7 +2133,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return isLed ? hostedPage?.handle : nil
     }
 
-    private func followSecrecy() { if isLed, stirHostedPage() { redraw(61) } }
+    func askAgain() { if isLed, stirHostedPage() { redraw(61) } }
 
     func stirHostedPage() -> Bool { runtime.request([.string("mediaChanged"), .list([]), .bool(true)]) != nil }
 

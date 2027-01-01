@@ -99,7 +99,10 @@ public final class Flights {
         if concealed != nil, let page { pages.insert(page) }
         follow(reply)
         if source != nil && !screen.top.drawing { _ = screen.hostedPage?.conceal(in: screen, flights: self, onLaunch: true) }
-        RenderWindows.holding(screen.top).perform { requestHostFrame(169) }
+        RenderWindows.holding(screen.top).perform {
+            screen.top.askAgain()
+            requestHostFrame(169)
+        }
         return true
     }
 
