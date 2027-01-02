@@ -50,6 +50,16 @@ final class CodeFieldTests: DesktopTextTestCase {
         return LoomCodeCells(count: 4, in: field.frame.size).index(at: CGPoint(x: caret.midX - origin.x, y: caret.midY - origin.y))
     }
 
+    func testTheRightButtonTakesTheCellUnderIt() throws {
+        let (screen, field) = try open("1"), places = LoomCodeCells(count: 4, in: field.frame.size)
+        let frame = screen.absoluteFrame(field)
+        try pressLed(screen, [CGPoint(x: frame.minX + places.frame(2).midX, y: frame.midY)], size, secondary: true) {
+            XCTAssertEqual(screen.openMenu?.enabled, [.paste])
+            self.press("escape", in: screen)
+            XCTAssertEqual(self.focused(screen, field), 2)
+        }
+    }
+
     func testALockedFieldKeepsTheKeyboardAndItsDigits() throws {
         let (screen, field) = try open("12")
         XCTAssertTrue(screen.focus(on: "code"))

@@ -81,7 +81,7 @@ final class HiddenFieldRecordTests: DesktopTextTestCase {
                         }
                     }
                     if way == "click" {
-                        try pressLed(screen, screen.window(e).apply(CGPoint(x: 30, y: e.frame.height / 2)), size) { XCTAssertNoThrow(try act()) }
+                        try pressLed(screen, [screen.window(e).apply(CGPoint(x: 30, y: e.frame.height / 2))], size) { XCTAssertNoThrow(try act()) }
                     } else {
                         XCTAssertTrue(screen.focus(on: "field"))
                         try act()

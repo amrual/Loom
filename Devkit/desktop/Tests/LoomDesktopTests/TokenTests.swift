@@ -341,6 +341,15 @@ final class TokenTests: DesktopTextTestCase {
         XCTAssertEqual(tokens(screen).last?.frame.maxY, 104)
     }
 
+    func testAScreenThatDeclinesFocusSelectsNoToken() throws {
+        let (window, child) = try embedded(takesFocus: false)
+        try pressLed(window, [point(window, 1)], size) {
+            XCTAssertEqual(self.selected(window), [])
+            XCTAssertFalse(child.editing)
+            XCTAssertEqual(window.accessNodes().filter(\.focused).map(\.label), ["Outer"])
+        }
+    }
+
     func testAPressedTokenOfAnEmbeddedScreenTakesTheKeyboard() throws {
         let (window, _) = try embedded(takesFocus: true)
         let token = try XCTUnwrap(tokens(window).first)
