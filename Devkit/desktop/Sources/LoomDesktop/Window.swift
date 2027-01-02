@@ -201,7 +201,9 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
             taken = true
         case 4: Desktop.stage?.settlePress()
         case 5: Desktop.window.menu?.close()
-        default: taken = stageTakesMouse(kind, p, button: button, clicks: whole(9), modifiers: whole(13))
+        default:
+            taken = stageTakesMouse(kind, p, button: button, clicks: whole(9), modifiers: whole(13))
+            if kind == 1, button == 0, !taken { Desktop.stage?.focusesPressed(p) }
         }
         keeps = taken && (kind == 1 && button < 3 || kind == 0 && button > 0)
         if kind < 3 { cursor = namedCursor(at: p) }
