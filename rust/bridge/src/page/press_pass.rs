@@ -12,6 +12,10 @@ pub fn set_press_wake(wake: fn()) {
     let _ = WAKE.set(wake);
 }
 
+pub fn passed_press() -> Option<u64> {
+    ASKED.get()
+}
+
 pub fn take_passed_press() -> Option<u64> {
     ASKED.take()
 }

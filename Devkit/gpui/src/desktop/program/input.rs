@@ -601,6 +601,7 @@ impl Page {
     pub(super) fn pointer(&self, kind: u32, at: [f64; 2], button: u32, clicks: u32, modifiers: u32) {
         if !self.0.is_inner {
             self.hand_on_press();
+            loom_bridge::take_passed_press();
         }
         let hands = &self.0.hands;
         if matches!(kind, 1 | 2) || kind == 0 && hands.pointer.get() != Some(at) {
@@ -646,7 +647,9 @@ impl Page {
     }
 
     pub(super) fn hand_on_press(&self) {
-        let Some(from) = loom_bridge::take_passed_press() else { return };
+        let is_mine = |from: &u64| self.tree().iter().any(|page| page.0.id == *from);
+        let Some(from) = loom_bridge::passed_press().filter(is_mine) else { return };
+        loom_bridge::take_passed_press();
         if self.has_popup() || self.shows_menu() {
             return;
         }
