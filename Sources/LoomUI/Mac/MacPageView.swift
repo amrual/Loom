@@ -42,7 +42,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         get { super.needsLayout }
         set { super.needsLayout = newValue; if newValue, presenting { asked = true } }
     }
-    package var held: (work: DispatchWorkItem, point: CGPoint)?, windowPress: CGPoint?, pressesEntry = false
+    package var held: DispatchWorkItem?, windowPress: CGPoint?
     private var hoverPlace: NSPoint?
     static var switchSecureEntry: (Bool) -> Void = { _ = $0 ? EnableSecureEventInput() : DisableSecureEventInput() }
     static var primaryButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
@@ -267,9 +267,8 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
                     return renderer.applyEmitter(layer, &reader) ? layer : nil
                 }
                 if resource == .glass {
-                    guard let rows = reader.rows() else { return nil }
                     let key = NSNumber(value: identity << 8 | UInt64(resource.rawValue))
-                    let pane = renderer.pageSurface(rows, frame, group: (group as? LoomLayer)?.surface?.glassGroup, flags: textFlags, radius: radiusOrSpacing, strength: strengthOrWidth, tint: tint, scale: text.scale, reusing: panes.object(forKey: key))
+                    let pane = renderer.pageSurface(&reader, frame, group: (group as? LoomLayer)?.surface?.glassGroup, flags: textFlags, radius: radiusOrSpacing, strength: strengthOrWidth, tint: tint, scale: text.scale, reusing: panes.object(forKey: key))
                     panes.setObject(pane, forKey: key)
                     pane?.surface?.page = renderer
                     return pane
@@ -897,9 +896,8 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
 
     package func interactiveRegion(at point: CGPoint) -> (id: String, frame: CGRect)? {
-        guard self.page?.closed == false, let page = session.handle, var hit = page.observe([.string("tap"), .double(point.x), .double(point.y)]),
-              let key = hit.integer(8), hit.integer(4) != nil, hit.double() != nil, hit.double() != nil, let frame = hit.rect(),
-              var name = page.observe([.string("elementName"), .int(Int(truncatingIfNeeded: key))]), let id = name.text(), !id.isEmpty else { return nil }
+        guard isLive, var hit = session.handle?.observe([.string("tap"), .double(point.x), .double(point.y), .bool(true)]),
+              let id = hit.text(), let frame = hit.rect() else { return nil }
         return (id, frame)
     }
 
@@ -1577,7 +1575,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     package var preservesPointerFocus: ((CGPoint) -> Bool)?
     private var pressDropped = false
     func dropPress() {
-        held?.work.cancel()
+        held?.cancel()
         (held, windowPress, pressDropped) = (nil, nil, true)
         if session.pointer([.int(7)], window: .zero, flags: 0, time: Date().timeIntervalSince1970)?.changed == true { needsLayout = true }
     }
@@ -1646,13 +1644,13 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             pointerLockMouseDown(event, at: convert(event.locationInWindow, from: nil))
             if pointerLockState != nil { return }
         }
-        guard event.modifierFlags.contains(.control), fieldTaking(event) == nil else {
+        guard event.modifierFlags.contains(.control), !fieldTaking(event, edited: false) else {
             LoomOpeningPress.dispatch(event, from: self) { activationEvent = event; defer { activationEvent = nil }; pointer(0, event, [.int(event.clickCount)]) }
             return
         }
         releasePointerLock()
         pointer(7, event, [])
-        (windowPress, pressesEntry) = (nil, false)
+        windowPress = nil
         if event.clickCount == 1 { _ = opensMenu(event) }
     }
     package override func rightMouseDown(with event: NSEvent) {
@@ -1665,16 +1663,11 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         releasePointerLock()
         menuEvent = event
         defer { menuEvent = nil }
-        return opensTextMenu(event) || !isOverEditedField(event) && pointer(15, event, [])
+        return opensTextMenu(event) || !fieldTaking(event, edited: true) && pointer(15, event, [])
     }
-    private func isOverEditedField(_ event: NSEvent) -> Bool {
-        guard let field = editing?.field else { return false }
-        return field == fieldTaking(event)
-    }
-    private func fieldTaking(_ event: NSEvent) -> UInt64? {
+    private func fieldTaking(_ event: NSEvent, edited: Bool) -> Bool {
         let point = convert(event.locationInWindow, from: nil)
-        var reply = session.handle?.observe([.string("fieldTakesPress"), .double(point.x), .double(point.y)])
-        return reply?.integer(8)
+        return session.handle?.observe([.string("fieldTakesPress"), .double(point.x), .double(point.y), .bool(edited)])?.firstFlag == true
     }
     package override func rightMouseDragged(with event: NSEvent) {
         if pointerLockState != nil, routeCapturedPointer(event) { return }
@@ -1852,8 +1845,9 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
     package override func menu(for event: NSEvent) -> NSMenu? {
         guard documentTextInput == nil else { return super.menu(for: event) }
-        guard editing == nil || menuFromKeyboard || isOverEditedField(event) else { return nil }
-        guard var reply = session.handle?.observe([.string("selectionMenu")]), let count = reply.count(), count > 0 else { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        guard var reply = session.handle?.observe([.string("selectionMenu"), .double(point.x), .double(point.y), .bool(menuFromKeyboard)]),
+              let count = reply.count(), count > 0 else { return nil }
         let menu = NSMenu()
         spellingItems(at: event).forEach(menu.addItem)
         let stock = NSTextView.defaultMenu?.items ?? []
@@ -1882,17 +1876,14 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         defer { suppressed?.endSuppressingDirectInput() }
         if hostTakes(event) || pressDropped || LoomOpeningPress.consume(event, from: self) { return }
         activationEvent = event; defer { activationEvent = nil }
-        if windowPress != nil, event.modifierFlags.contains(.control) || !pressReachesWindow(event.locationInWindow) { pointer(7, event, []) }
-        else { pointer(1, event, [.null, .bool(false), .int(event.clickCount)]) }
+        let reached = windowPress.map { _ in Value.bool(pressReachesWindow(event.locationInWindow)) }
+        pointer(1, event, [reached ?? .null, .bool(false), .int(event.clickCount)])
         windowPress = nil
     }
     package override func mouseDragged(with event: NSEvent) {
         if hostTakes(event) || pressDropped || LoomOpeningPress.consume(event, from: self) { return }
         if pointerLockState != nil, routeCapturedPointer(event) { return }
-        pointer(6, event, [.double(dragThreshold * renderer.interfaceScale)])
-        let point = convert(event.locationInWindow, from: nil)
-        if pressesEntry { send([.int(21), .double(point.x), .double(point.y), .bool(event.modifierFlags.contains(.shift))]); return }
-        dragTextOut(event)
+        if !pointer(6, event, [.double(dragThreshold * renderer.interfaceScale)]) { dragTextOut(event) }
     }
     private var selectedText: String? { session.document.has(.textField) ? shownText(around: selectedRange())?.text : nil }
     private var draggedText: (field: UInt64, range: NSRange, text: String)?
@@ -1939,7 +1930,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         if showsHostCursor { NSCursor.arrow.set(); showsHostCursor = false }
         onHostPointerMove?(nil)
         guard page?.closed == false else { return }
-        for left: [LoomApp.Value] in [[.int(2)], [.int(2), .null]] where session.pointer(left, window: event.locationInWindow, flags: event.modifierFlags.rawValue, time: Date().timeIntervalSince1970)?.changed == true { needsLayout = true }
+        if session.pointer([.int(2), .null, .null], window: event.locationInWindow, flags: event.modifierFlags.rawValue, time: Date().timeIntervalSince1970)?.changed == true { needsLayout = true }
     }
     private(set) var fingersRest = false
     package override func scrollWheel(with event: NSEvent) {
@@ -2299,7 +2290,7 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextCon
 extension LoomMacPageView: LoomOpeningPressSource {
     var openingPressWindow: LoomHostWindow? { window }
     var openingPressInput: LoomInputHost { LoomPlatformView.input }
-    func openingPressDidPresent() { held?.work.cancel(); held = nil }
+    func openingPressDidPresent() { held?.cancel(); held = nil }
     func openingPressDidFinish(at screenPoint: CGPoint?) { dropPress() }
 }
 typealias LoomDustLayer = CAEmitterLayer

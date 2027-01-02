@@ -100,18 +100,22 @@ fn every_counted_modifier_has_the_answer_of_a_walk_over_the_nodes() {
         "Rect().pointerTransform() Text(\"c\") Image(\"d\").speed(2) }"
     ))
     .nodes;
-    let facts: [(u32, &[PropKey]); 5] = [
-        (ANIMATES, &[Animation, ColorAnimation, Keyframes, MatchedGeometry]),
-        (MATCHES_GEOMETRY, &[MatchedGeometry]),
-        (TIMED, &[Speed, TimeOffset, BeginTime]),
-        (CUBE, &[Cube]),
-        (TILTS, &[PointerTransform]),
+    let rows = compiled(ROWS);
+    let facts: [(u32, usize, &[PropKey]); 5] = [
+        (ANIMATES, 2, &[Animation, ColorAnimation, Keyframes, MatchedGeometry]),
+        (MATCHES_GEOMETRY, 1, &[MatchedGeometry]),
+        (TIMED, 1, &[Speed, TimeOffset, BeginTime]),
+        (CUBE, 1, &[Cube]),
+        (TILTS, 1, &[PointerTransform]),
     ];
-    for (fact, keys) in facts {
+    for (fact, count, keys) in facts {
         let expected: Vec<i32> = (0..nodes.len() as i32)
             .filter(|&at| keys.iter().any(|&key| nodes[at as usize].prop(key).is_some()))
             .collect();
-        assert_eq!(using(&nodes, fact), expected, "{keys:?}");
+        let actual = using(&nodes, fact);
+        assert_eq!(actual.len(), count, "{keys:?}");
+        assert_eq!(actual, expected, "{keys:?}");
+        assert!(using(&rows.nodes, fact).is_empty(), "{keys:?}");
     }
 }
 
@@ -227,7 +231,18 @@ fn tooltip_answers_match_a_walk() {
         found
     };
     let source = compiled(HANDLED);
-    assert_walked(&source.nodes, source.root);
+    let tooltips = assert_walked(&source.nodes, source.root).tooltips;
+    assert!(tooltips.contains(&(source.root as usize)));
+    assert!(tooltips.len() < source.nodes.len());
+    let bytes = source.encoded().unwrap();
+    let decoded = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let flags = super::node_facts::nodes(&decoded);
+    let restored: BTreeSet<_> = (0..flags.len())
+        .filter(|&at| flags[at] & super::node_facts::HOLDS_TOOLTIP != 0)
+        .collect();
+    assert_eq!(restored, tooltips);
+    let rows = compiled(ROWS);
+    assert!(answers(&rows.nodes, rows.root).tooltips.is_empty());
     let mut edited = source.nodes;
     for node in &mut edited {
         node.props
@@ -446,6 +461,66 @@ Text(routes[next] ?? "").onTap { next = "settings.main" } }
     let many: String = (0..80).map(|i| format!("Text(\"page.n{i}\")\n")).collect();
     assert_eq!(named(&format!("VStack {{\n{many}}}"), screens).len(), 64);
     assert!(named("VStack { Text(\"a..b\") Text(\".a\") Text(\"a b.c\") Text(\"x.default\") }", screens).is_empty());
+}
+
+#[test]
+fn each_use_of_a_hidden_component_keeps_its_ids_in_the_contract() {
+    use loom_runtime::model::{StringId, Value as WireValue};
+    let ids = |body: &str, uses: &str, other: &str| {
+        let source = format!("{other}component Row(name, shown = false) {{ {body} }}\nVStack {{ {uses} }}");
+        let page = compiled(&source);
+        let bytes = page.encoded().unwrap();
+        let decoded = decode(&bytes, DecodeProfile::Standard).unwrap();
+        assert!(page.meta.get("contractVersion").is_none());
+        if let Some(WireValue::Record(meta)) = decoded.meta {
+            let (keys, _) = decoded.constants.record(meta).unwrap();
+            assert!(!keys.iter().any(|&key| decoded.constants.string(key) == Some("contractVersion")));
+        }
+        assert!(page.handlers.is_empty() && decoded.handlers.is_empty());
+        assert!(page.actions.is_empty() && super::host_lists::events(&decoded).is_empty());
+        assert_eq!(page.state.len(), decoded.slots.len());
+        for (slot, read) in page.state.iter().zip(&decoded.slots) {
+            assert_eq!(decoded.constants.string(read.name), Some(slot.name.as_ref()));
+            assert!(slot.initial.as_list().is_some() && matches!(read.initial, WireValue::List(_)));
+        }
+        let mut ids: Vec<_> = super::host_lists::ids(&decoded).into_iter()
+            .map(|id| decoded.constants.string(StringId(id)).unwrap().to_owned())
+            .collect();
+        ids.sort();
+        let original: BTreeSet<_> = page.nodes.iter().filter_map(|node| match node.prop(PropKey::Id) {
+            Some(PropValue::Constant(Value::String(id))) => Some(id.to_string()),
+            _ => None,
+        }).collect();
+        assert_eq!(original.into_iter().collect::<Vec<_>>(), ids);
+        ids
+    };
+    let direct = r#"if shown { Text(name).id(name) } else { Text(name) }"#;
+    let rows = r#"Row("a") Row("b") Row("c")"#;
+    assert_eq!(ids(direct, rows, ""), ["a", "b", "c"]);
+    assert_eq!(ids(direct, r#"Row("a", shown: true) Row("b") Row("c", shown: true)"#, ""), ["a", "b", "c"]);
+    let nested = r#"if shown { VStack { if name == "b" { Text("x") } else { Text(name).id("row-" + name) } } } else { Text(name) }"#;
+    assert_eq!(ids(nested, rows, ""), ["row-a", "row-b", "row-c"]);
+    let fixed = r#"if shown { Text(name).id("title") } else { Text(name) }"#;
+    assert_eq!(ids(fixed, r#"Row("a") Row("b")"#, ""), ["title"]);
+    let inner = r#"if shown { Mark(name) Mark("fixed") } else { Text(name) }"#;
+    let mark = "component Mark(id, visible = false) { if visible { Text(id).id(id) } else { Text(id) } }\n";
+    assert_eq!(ids(inner, r#"Row("a") Mark("b") Row("b") Row("c") Row("c")"#, mark), ["a", "b", "c", "fixed"]);
+    assert_eq!(ids(inner, r#"Mark("a") Row("a") Row("b") Mark("d")"#, mark), ["a", "b", "d", "fixed"]);
+    for body in [
+        r#"let key = name + "!" if shown { Text(key).id(key) }"#,
+        r#"if shown { let key = name + "!" Text(key).id(key) }"#,
+        r#"let row = ["key": name + "!"] if shown { Text(name).id(row.key) }"#,
+    ] {
+        let stack = format!("VStack {{ {body} }}");
+        let repeated = r#"for item in rows { Row(item) } Row("a") Row("b") for item in rows { Row(item) }"#;
+        assert_eq!(ids(&stack, repeated, "state rows = [\"x\"]\n"), ["a!", "b!"]);
+        assert_eq!(ids(&stack, r#"Row("a") Row("b") Row("c", shown: true) Row("b")"#, ""), ["a!", "b!", "c!"]);
+        let outer = "component Outer(title, open = false) { VStack { if open { Row(title) Row(\"in-\" + title) } } }\n";
+        assert_eq!(ids(&stack, r#"Outer("a") Outer("b") Outer("a", open: true)"#, outer), ["a!", "b!", "in-a!", "in-b!"]);
+    }
+    let joined = r#"let key = name + "!" if shown { VStack { slot part(key) } } else { Text(name) }"#;
+    let slots = r#"Row("a") { slot part(key) { Text(key).id("s" + key) } } Row("b") { slot part(key) { Text(key).id("t" + key) } }"#;
+    assert_eq!(ids(joined, slots, ""), ["sa!", "tb!"]);
 }
 
 #[test]

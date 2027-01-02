@@ -88,6 +88,17 @@ mod tests {
     }
 
     #[test]
+    fn a_filtered_square_adds_its_steps_to_the_running_count() {
+        let source = "<svg viewBox='0 0 100 100'><rect width='9' height='9' filter='drop-shadow(1 2)'/></svg>";
+        let mut steps = 7;
+        compile_counting(source, &Limits::APP, &mut steps).unwrap();
+        assert_eq!(steps, 48);
+        let out = encode(source.as_bytes(), &APP).unwrap();
+        assert_eq!(out[0], DRAWN);
+        assert_eq!(7 + u64::from_le_bytes(out[1..9].try_into().unwrap()), 48);
+    }
+
+    #[test]
     fn a_picture_comes_back_with_its_steps_and_warnings() {
         let source =
             "<svg viewBox='0 0 10 10'><rect width='5' height='5' fill='red'/><text/></svg>";

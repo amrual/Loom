@@ -172,12 +172,12 @@ package enum LoomPointerLockBridge {
         return reader.integer(8)
     }
 
-    private static func readLook(_ reader: inout LoomRustReader) -> [Value]? {
+    package static func readLook(_ reader: inout LoomRustReader) -> [Value]? {
         guard let dx = reader.double(), let dy = reader.double(), let locked = reader.byte() else { return nil }
         return [.double(dx), .double(dy), .bool(locked != 0)]
     }
 
-    private static func kindCode(_ kind: LoomEventKind) -> Int {
+    package static func kindCode(_ kind: LoomEventKind) -> Int {
         switch kind {
         case .moved: 0
         case .primaryDown: 1
@@ -216,8 +216,10 @@ package enum LoomPointerLockBridge {
         return reader?.byte() == 1
     }
 
-    package static func begin(page: UInt64, window: UInt64, at p: CGPoint, time: Double, scale: Double, system: Bool, locked: Bool) -> (id: UInt64, look: [Value])? {
-        guard var reader = call([.string("begin"), u64(page), u64(window), .double(Double(p.x)), .double(Double(p.y)), .double(time), .double(scale), .bool(system), .bool(locked)]),
+    package static func begin(page: UInt64, window: UInt64, at p: CGPoint, time: Double, scale: Double, system: Bool, locked: Bool, target: UInt64? = nil) -> (id: UInt64, look: [Value])? {
+        var arguments: [Value] = [.string("begin"), u64(page), u64(window), .double(Double(p.x)), .double(Double(p.y)), .double(time), .double(scale), .bool(system), .bool(locked)]
+        if let target { arguments.append(u64(target)) }
+        guard var reader = call(arguments),
               reader.byte() == 1, let id = reader.integer(8), let look = readLook(&reader) else { return nil }
         return (id, look)
     }

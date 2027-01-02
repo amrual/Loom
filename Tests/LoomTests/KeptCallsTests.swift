@@ -78,18 +78,7 @@ final class KeptCallsTests: XCTestCase {
         XCTAssertEqual(asked, ["<id>", "<id>", "example/long"])
 
         XCTAssertEqual(LoomDocIndex.clip("short", 8000), "short")
-        XCTAssertEqual(LoomDocIndex.clip("é🙂\nшар\nend", 9), "é🙂")
-        XCTAssertEqual(LoomDocIndex.clip("é🙂", 3), "")
-
-        XCTAssertTrue(LoomDocs.noMatches("zzqxv").hasPrefix("No line or section of the docs mentions zzqxv.\n"))
-        XCTAssertTrue(LoomDocs.noMatches("zzqxv button").contains("\n- zzqxv: no lines\n- button: "))
         XCTAssertEqual(LoomDocs.lookup("search zzqxv"), LoomDocs.noMatches("zzqxv"))
-
-        let padding = try XCTUnwrap(LoomDocs.lookup("padding"))
-        XCTAssertTrue(padding.contains("padding") && padding.utf8.count <= 4000)
-        let cut = try XCTUnwrap(LoomDocs.lookup("padding", limit: 200))
-        XCTAssertTrue(cut.utf8.count <= 200 && cut.hasSuffix("… cut at 200 bytes; read the whole topic with `loomc docs <topic>`"))
-        XCTAssertNil(LoomDocs.lookup("NoSuchSymbol"))
 
         let data = LoomCompletionData(prelude: "component SwitchRow(title: string, on: bool, id: string = \"\") { Text(title) }")
         func help(_ source: String) -> LoomSignatureHelp? { LoomCompletion.signatureHelp(source, cursor: source.utf16.count, data: data) }

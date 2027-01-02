@@ -492,7 +492,7 @@ impl Scene {
                 let Step::Fill { shell, color } = command.step else { return false };
                 color[3] == 1. && shell.frame.x == row.content[0] + row.view[0] && shell.frame.width == row.view[2] - row.view[0]
             });
-            (spans || row.mask_first < row.mask_end).then_some((range, spans))
+            (spans || row.mask_first < row.mask_end || range.len() >= minimum && row.path_first == row.path_end).then_some((range, spans))
         })
     }
 

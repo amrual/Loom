@@ -22,20 +22,18 @@ package extension LoomMacPageView {
             page?.sourceFailed(PageFailure(.refused, .action))
             return true
         }
-        if kind < 2 { held?.work.cancel(); held = nil } else if kind == 6 { held?.point = p }
+        if kind < 2 || kind == 7 { held?.cancel(); held = nil }
         if answer.hold >= 0 {
             let work = DispatchWorkItem { [weak self] in
-                guard let self, let press = held?.point, window != nil else { return }
-                if session.pointer([.int(12), .double(press.x), .double(press.y), .bool(windowPress == nil || pressReachesWindow(nil))], window: point, flags: flags, time: Date().timeIntervalSince1970)?.changed == true { needsLayout = true }
+                guard let self, held != nil, window != nil else { return }
+                if session.pointer([.int(12), .bool(windowPress == nil || pressReachesWindow(nil))], window: point, flags: flags, time: Date().timeIntervalSince1970)?.changed == true { needsLayout = true }
             }
-            held = (work, p)
+            held = work
             LoomPlatformView.scheduleLongPressWork(answer.hold, work)
         }
-        if kind == 0 { pressesEntry = false }
         if kind == 0 { windowPress = answer.flags & 16 == 0 ? nil : window?.frame.origin }
         if answer.flags & 1 != 0 {
             if answer.flags & 32 != 0 {
-                pressesEntry = kind == 0 && session.document.has(.keyEntry)
                 send([.int(16), .null, .double(p.x), .double(p.y), kind == 0 ? extra.first ?? .int(1) : .int(1), .bool(LoomModifierFlags(rawValue: flags).contains(.shift))])
             }
             if preservesPointerFocus?(p) == true { guardTyping(focused: nil) } else { takeFocus() }
@@ -139,7 +137,7 @@ package extension LoomMacPageView {
 
     func change(to next: Page, _ opening: LoomRustSession) {
         opening.actionTimerClock = session.actionTimerClock
-        held?.work.cancel()
+        held?.cancel()
         (held, windowPress) = (nil, nil)
         for element in slots.mounts.values.map(\.element) where element.kind == .media {
             guard let control = element.renderObject as? LoomNativeControl, !(control is LoomChildDocumentControl) else { continue }

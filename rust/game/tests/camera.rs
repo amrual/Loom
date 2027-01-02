@@ -142,3 +142,26 @@ fn bounds_order_zeros_and_pass_over_nan() {
     let [x, y, z] = rig.clamp([-0.0, f32::NAN, f32::INFINITY]);
     assert_eq!([x.to_bits(), y.to_bits(), z.to_bits()], [0.0_f32, 0.0, 1.0].map(f32::to_bits));
 }
+
+#[test]
+fn step_shake_ignores_non_positive_and_non_finite_dt() {
+    let mut rig = still(0.0);
+    rig.seed(7);
+    rig.shake(0.8);
+    rig.step_shake(1.0 / 60.0);
+    let expected_trauma = rig.trauma();
+    let expected_offset = rig.shake_offset();
+    assert!(expected_trauma > 0.0);
+    assert_ne!(expected_offset, NONE);
+
+    for bad_dt in [0.0, -0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        rig.step_shake(bad_dt);
+        assert_eq!(rig.trauma(), expected_trauma, "dt={bad_dt}");
+        assert_eq!(rig.shake_offset(), expected_offset, "dt={bad_dt}");
+    }
+
+    rig.shake(0.5);
+    rig.step_shake(1.0 / 60.0);
+    assert!(rig.shake_offset().iter().all(|v| v.is_finite()));
+    assert_ne!(rig.shake_offset(), NONE);
+}

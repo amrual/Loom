@@ -33,6 +33,7 @@ const CONSUMED: u8 = 1;
 const REST: f64 = 0.25;
 const COPIED: u8 = 2;
 const RETURNED: u8 = 16;
+const REFUSED_KEY: u8 = 64;
 const HOVER_CHANGED: u8 = 1;
 const HOVERED_VIEW_LEFT: u8 = 4;
 const KEEPS_CURSOR: u8 = 2;
@@ -222,6 +223,9 @@ impl Page {
         self.open_link();
         self.changed();
         let reply = reply.filter(|reply| reply.len() > 4);
+        if reply.as_ref().is_some_and(|reply| reply[4] & REFUSED_KEY != 0) {
+            super::beep();
+        }
         if editor.is_none() && let Some(text) = reply.as_deref().and_then(offered_text) && let Some(text) = field::sanitized_c_box(&text) {
             super::super::drag_out::loom_host_drag_text(text.as_ref());
         }

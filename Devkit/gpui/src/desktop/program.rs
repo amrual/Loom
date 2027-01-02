@@ -26,7 +26,7 @@ pub use loom_bridge::menu_levels::Row as MenuRow;
 pub use stage::runtime_render::OwnModels;
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::PathBuf,
     rc::Rc,
 };
@@ -167,6 +167,7 @@ struct Running {
     forbids: Cell<bool>,
     system: Cell<System>,
     motion_sources: RefCell<BTreeMap<u32, u64>>,
+    beeps: RefCell<BTreeSet<String>>,
     orders: Cell<u64>,
     timers: RefCell<Vec<Timer>>,
     calls: RefCell<VecDeque<PageCall>>,
@@ -229,9 +230,19 @@ pub(super) fn checks_window() -> bool {
     running().is_some_and(|page| loom_bridge::with_page(page.0.id, |page| page.checks_window()) == Some(true))
 }
 
+fn beep() {
+    #[cfg(all(test, feature = "capture"))]
+    BEEPS.set(BEEPS.get() + 1);
+    #[cfg(all(not(test), target_os = "linux"))]
+    super::sound_theme::play_notification_sound("", "bell");
+    #[cfg(all(not(test), target_os = "windows"))]
+    super::sounds::loom_sound_beep();
+}
+
 #[cfg(all(test, feature = "capture"))]
 thread_local! {
     pub(super) static RENDERS: RefCell<BTreeMap<u64, usize>> = const { RefCell::new(BTreeMap::new()) };
+    pub(super) static BEEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 struct Shown;
@@ -307,6 +318,7 @@ impl Page {
             forbids: Cell::new(false),
             system: Cell::new(System { is_dark: view.is_dark, ..System::default() }),
             motion_sources: RefCell::default(),
+            beeps: RefCell::default(),
             orders: Cell::new(0),
             timers: RefCell::default(),
             calls: RefCell::default(),
@@ -649,8 +661,13 @@ impl Page {
         self.type_row(&[Input::Int(typing::FOCUS), Input::Null]);
     }
 
-    pub fn shake(&self, id: &str, is_whole: bool) {
+    pub fn shake(&self, id: &str, is_whole: bool, is_silent: bool) {
         loom_bridge::with_page(self.0.id, |page| page.point_out(id, Sign::Shake { whole: is_whole, start: None }));
+        if is_silent {
+            self.0.beeps.borrow_mut().remove(id);
+        } else {
+            self.0.beeps.borrow_mut().insert(id.to_owned());
+        }
         self.changed();
     }
 
@@ -795,6 +812,7 @@ impl Page {
             page.roll_frame();
         }
         self.drop_unseen_pinches(&inner);
+        self.tree().iter().flat_map(|page| page.0.beeps.take()).for_each(|_| beep());
         pointed.iter().rev().for_each(Self::quiet_tooltip);
         self.check_spelling();
         if let Ok(mut program) = self.0.program.try_borrow_mut() {

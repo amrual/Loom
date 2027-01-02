@@ -14,7 +14,6 @@ const ON_PAGE: u16 = 194;
 
 pub(super) struct HostedDrag {
     pager: InstanceId,
-    width: f64,
     due: f64,
     motion: crate::controls::paging::Paging,
 }
@@ -44,7 +43,7 @@ impl<'doc> Page<'doc> {
                 let offset = tree.pager_offset_showing(e, x).clamp(-width, width);
                 let previous = tree.own_scroll(e).pager_offset;
                 let index = page.hosted_pagers.iter().position(|drag| drag.pager == pager).unwrap_or_else(|| {
-                    page.hosted_pagers.push(HostedDrag { pager, width, due: surface.now, motion: Default::default() });
+                    page.hosted_pagers.push(HostedDrag { pager, due: surface.now, motion: Default::default() });
                     page.hosted_pagers.len() - 1
                 });
                 let drag = &mut page.hosted_pagers[index];
@@ -82,11 +81,12 @@ impl<'doc> Page<'doc> {
                 if !tree.is_pager(e) { continue }
                 let selected = tree.selected_page(e) as i64;
                 let count = tree.laid(e).len() as i64;
+                let width = tree.page_width(e);
                 let offset = tree.own_scroll(e).pager_offset;
                 let target = if cancelled == Some(true) { selected } else {
-                    drag.motion.release_target(selected, count, disabled, offset, drag.width, drag.motion.velocity(surface.now))
+                    drag.motion.release_target(selected, count, disabled, offset, width, drag.motion.velocity(surface.now))
                 };
-                let rest = tree.pager_scroll(e, selected as usize, 0., drag.width);
+                let rest = tree.pager_scroll(e, selected as usize, 0., width);
                 let state = tree.own_scroll(e);
                 state.reveal_from = state.offset.x;
                 state.pager_offset = 0.;

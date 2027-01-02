@@ -31,6 +31,7 @@ struct Row {
     clip: Bounds<Pixels>,
     stretch: LoomStretch,
     pictures: Range<usize>,
+    alphas: Range<usize>,
     age: u8,
     is_still: bool,
     has_path: bool,
@@ -45,6 +46,7 @@ pub(in super::super) struct Rows {
     rows: Vec<Row>,
     pictures: Vec<[u32; 3]>,
     seen: Vec<[u32; 3]>,
+    alphas: Vec<(u32, super::super::exit_groups::Alpha)>,
     kept: Vec<KeptRange>,
     children: Vec<Rows>,
 }
@@ -59,6 +61,7 @@ impl Rows {
         self.drawn = None;
         self.rows.clear();
         self.pictures.clear();
+        self.alphas.clear();
         self.children.clear();
     }
 
@@ -90,6 +93,7 @@ impl<'a> KeptWalk<'a> {
     pub(in super::super) fn new(scene: Option<&Scene>, resources: &dyn Bindings, last: &'a Rows, mut now: Rows, surface: Surface, session: u64, part: Option<Part<'_>>) -> Self {
         now.rows.clear();
         now.pictures.clear();
+        now.alphas.clear();
         now.kept.clear();
         now.drawn = Some((surface, session));
         let Some(scene) = scene else {
@@ -206,14 +210,13 @@ fn repeats(command: &Command) -> bool {
     }
 }
 
-fn extras(batch: &Batch<'_>) -> [usize; 12] {
+fn extras(batch: &Batch<'_>) -> [usize; 11] {
     [
         batch.sources.len(),
         batch.arrivals.len(),
         batch.exit_media.len(),
         batch.exit_blurs.len(),
         batch.exit_drops.len(),
-        batch.exit_alphas.len(),
         batch.lenses.len(),
         batch.joined.len(),
         batch.waves.len(),
@@ -304,23 +307,30 @@ impl Painter<'_> {
                 let [dx, dy] = [dx, dy].map(|d| (d.round() / scale) as f32);
                 let stretch = loom_replay(last.number, old.stretch.start, old.stretch.end, dx, dy);
                 if stretch.whole {
+                    let saved_alphas = &last.alphas[old.alphas.clone()];
+                    let first_alpha = batch.kept.as_ref().unwrap().now.alphas.len();
+                    for &(offset, alpha) in saved_alphas {
+                        batch.exit_alphas.insert(stretch.start as usize + offset as usize, alpha);
+                    }
                     let row = Row {
                         command: kept.first,
                         origin,
                         stretch,
                         pictures: first..first + pictures.len(),
+                        alphas: first_alpha..first_alpha + saved_alphas.len(),
                         age: old.age + 1,
                         ..old.clone()
                     };
                     let now = &mut batch.kept.as_mut().unwrap().now;
                     now.pictures.extend_from_slice(pictures);
+                    now.alphas.extend_from_slice(saved_alphas);
                     now.rows.push(row);
                     batch.spend(commands.len())?;
                     return Ok(Some(end));
                 }
             }
         }
-        let mut row = Row { command: kept.first, count: kept.count, look, origin, clip, stretch: LoomStretch::default(), pictures: 0..0, age: 0, is_still: false, has_path: false, is_refused: true };
+        let mut row = Row { command: kept.first, count: kept.count, look, origin, clip, stretch: LoomStretch::default(), pictures: 0..0, alphas: 0..0, age: 0, is_still: false, has_path: false, is_refused: true };
         if !commands.iter().all(repeats) || commands.iter().any(|c| matches!(c.step, Step::Group { end: until, .. } if until as usize > end)) {
             walk.now.rows.push(row);
             return Ok(None);
@@ -328,23 +338,47 @@ impl Painter<'_> {
         let seen = std::mem::take(&mut batch.kept.as_mut().unwrap().now.seen);
         batch.next_row = usize::MAX;
         SEEN.set(Some(seen));
+        let item_start = stage(|s| s.frame.items.len());
         let before = extras(batch);
         record(kept.count as usize >= MIN_ITEMS);
         let result = self.walk_steps(batch, at..end, canvas);
         let mut stretch = loom_record_end();
         let mut seen = SEEN.take().unwrap_or_default();
         let is_alone = extras(batch) == before;
-        let walk = batch.kept.as_mut().unwrap();
         batch.next_row = next;
         result?;
         if is_alone && stretch.whole && seen.iter().all(|picture| picture[2] != 0) {
-            walk.now.pictures.append(&mut seen);
-            let has_path = stage(|s| {
-                if batch.hosted_depth > 0 || self.scene.exits.sources.is_empty() { s.retain_row(&mut stretch); }
-                s.frame.items[stretch.start as usize..stretch.end as usize].iter().any(|item| matches!(item.shape, Shape::Path(..)))
+            let entries = batch.exit_alphas.entries();
+            let alpha_from = entries.partition_point(|e| e.1 < item_start);
+            let row_alphas = &entries[alpha_from..];
+            let pack = batch.hosted_depth > 0 || self.scene.exits.sources.is_empty();
+            let packed_alphas: Box<[(u32, f64)]> = if pack && !row_alphas.is_empty() {
+                row_alphas.iter().filter_map(|&(alpha, at)| match alpha {
+                    super::super::exit_groups::Alpha::Fill(value) => Some(((at - item_start) as u32, value)),
+                    super::super::exit_groups::Alpha::Shadow(_) => None,
+                }).collect()
+            } else {
+                Box::default()
+            };
+            let (retained, has_path) = stage(|s| {
+                let retained = pack && packed_alphas.len() == row_alphas.len() && s.retain_row_with_alphas(&mut stretch, packed_alphas);
+                let has_path = !retained && s.frame.items[stretch.start as usize..stretch.end as usize].iter().any(|item| matches!(item.shape, Shape::Path(..)));
+                (retained, has_path)
             });
-            row = Row { stretch, pictures: first..walk.now.pictures.len(), is_still: stretch.cut, has_path, is_refused: false, ..row };
+            let first_alpha = batch.kept.as_ref().unwrap().now.alphas.len();
+            if retained {
+                if !row_alphas.is_empty() {
+                    batch.exit_alphas.truncate(item_start);
+                }
+            } else if !row_alphas.is_empty() {
+                let stored: Vec<_> = row_alphas.iter().map(|&(alpha, at)| ((at - item_start) as u32, alpha)).collect();
+                batch.kept.as_mut().unwrap().now.alphas.extend(stored);
+            }
+            let walk = batch.kept.as_mut().unwrap();
+            walk.now.pictures.append(&mut seen);
+            row = Row { stretch, pictures: first..walk.now.pictures.len(), alphas: first_alpha..walk.now.alphas.len(), is_still: stretch.cut, has_path, is_refused: false, ..row };
         }
+        let walk = batch.kept.as_mut().unwrap();
         walk.now.rows.push(row);
         seen.clear();
         walk.now.seen = seen;

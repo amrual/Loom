@@ -1,5 +1,4 @@
 use super::{activation, bus, parent};
-use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
     io,
@@ -21,7 +20,13 @@ const PATH: &str = "/org/gnome/NautilusPreviewer";
 const INVALID: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 const PATIENCE: Duration = Duration::from_secs(10);
 
+enum Action {
+    Show(String, fn(bool), Box<dyn FnOnce(bool) + Send>),
+    Hide,
+}
+
 static PREVIEWER: Mutex<Option<Connection>> = Mutex::new(None);
+static WORKER: Mutex<Option<mpsc::Sender<Action>>> = Mutex::new(None);
 
 fn lock() -> MutexGuard<'static, Option<Connection>> {
     PREVIEWER.lock().unwrap_or_else(PoisonError::into_inner)
@@ -72,7 +77,7 @@ fn start<T>(
     Ok(())
 }
 
-fn connect(connection: Connection, changed: extern "C" fn(bool)) -> zbus::Result<()> {
+fn connect(connection: Connection, changed: fn(bool)) -> zbus::Result<()> {
     let messages = MessageIterator::from(&connection);
     let bus = DBusProxy::new(&connection)?;
     let rules = [
@@ -103,7 +108,16 @@ fn connect(connection: Connection, changed: extern "C" fn(bool)) -> zbus::Result
     Ok(())
 }
 
-fn show(connection: &Connection, uri: &str) -> bool {
+fn ensure_connected(changed: fn(bool)) -> Option<Connection> {
+    if let Some(connection) = lock().clone() {
+        return Some(connection);
+    }
+    let connection = Builder::session().and_then(|builder| builder.method_timeout(PATIENCE).build()).ok()?;
+    connect(connection, changed).ok()?;
+    lock().clone()
+}
+
+fn show_on(connection: &Connection, uri: &str) -> bool {
     let parent = parent::or_window("");
     let token = activation::token().unwrap_or_default();
     let recent = connection.call_method(Some(SERVICE), PATH, Some(INTERFACE), "ShowFile", &(uri, &parent, false, token));
@@ -115,27 +129,57 @@ fn show(connection: &Connection, uri: &str) -> bool {
     }
 }
 
-fn hide(connection: &Connection) -> zbus::Result<()> {
+fn hide_on(connection: &Connection) -> zbus::Result<()> {
     bus::tell(connection, SERVICE, PATH, INTERFACE, "Close")
 }
 
-#[ffi_export]
-pub fn loom_previewer_connect(changed: extern "C" fn(bool)) -> bool {
-    lock().is_none()
-        && Builder::session().and_then(|builder| builder.method_timeout(PATIENCE).build()).and_then(|connection| connect(connection, changed)).is_ok()
+fn worker() -> Option<mpsc::Sender<Action>> {
+    let mut slot = WORKER.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(sender) = slot.clone() {
+        return Some(sender);
+    }
+    let (sender, actions) = mpsc::channel();
+    thread::Builder::new()
+        .name("loom-previewer-calls".into())
+        .spawn(move || {
+            for action in actions {
+                match action {
+                    Action::Show(uri, changed, reply) => {
+                        let accepted = ensure_connected(changed).is_some_and(|connection| show_on(&connection, &uri));
+                        reply(accepted);
+                    }
+                    Action::Hide => {
+                        if let Some(connection) = lock().clone() {
+                            let _ = hide_on(&connection);
+                        }
+                    }
+                }
+            }
+        })
+        .ok()?;
+    *slot = Some(sender.clone());
+    Some(sender)
 }
 
-#[ffi_export]
-pub fn loom_previewer_show(uri: char_p::Ref<'_>) -> bool {
-    let connection = lock().clone();
-    connection.is_some_and(|connection| show(&connection, uri.to_str()))
+pub(super) fn show(uri: String, changed: fn(bool), reply: impl FnOnce(bool) + Send + 'static) {
+    let action = Action::Show(uri, changed, Box::new(reply));
+    if let Some(sender) = worker() {
+        if let Err(mpsc::SendError(Action::Show(_, _, reply))) = sender.send(action) {
+            reply(false);
+        }
+    } else if let Action::Show(_, _, reply) = action {
+        reply(false);
+    }
 }
 
-#[ffi_export]
-pub fn loom_previewer_hide() {
-    let connection = lock().clone();
-    if let Some(connection) = connection {
-        let _ = hide(&connection);
+pub(super) fn hide() {
+    if let Some(sender) = WORKER.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        && sender.send(Action::Hide).is_ok()
+    {
+        return;
+    }
+    if let Some(connection) = lock().clone() {
+        let _ = hide_on(&connection);
     }
 }
 
@@ -238,8 +282,8 @@ mod tests {
         let client = bus::testing::client(&address);
         let (send, answer) = std::sync::mpsc::channel();
         thread::spawn(move || {
-            let _ = hide(&client);
-            send.send(show(&client, "file:///tmp/next.pdf"))
+            let _ = hide_on(&client);
+            send.send(show_on(&client, "file:///tmp/next.pdf"))
         });
         assert_eq!(answer.recv_timeout(bus::PATIENCE * 3), Ok(true));
         assert_eq!(question.recv_timeout(bus::PATIENCE), Ok(()));
@@ -279,9 +323,9 @@ mod tests {
             .serve_at(PATH, Previewer(calls.clone())).unwrap().build().unwrap();
         let connection = Builder::session().unwrap().method_timeout(PATIENCE).build().unwrap();
         let uri = "file:///tmp/report.pdf";
-        assert!(show(&connection, uri));
+        assert!(show_on(&connection, uri));
         *lock() = Some(connection.clone());
-        loom_previewer_hide();
+        hide();
         lock().take();
         let deadline = std::time::Instant::now() + PATIENCE;
         while calls.lock().unwrap().len() < 2 && std::time::Instant::now() < deadline {
@@ -289,7 +333,7 @@ mod tests {
         }
         assert_eq!(*calls.lock().unwrap(), [format!("show:{uri}"), "close".into()]);
         service.release_name(SERVICE).unwrap();
-        assert!(hide(&connection).is_ok());
+        assert!(hide_on(&connection).is_ok());
         assert_eq!(calls.lock().unwrap().len(), 2);
     }
 

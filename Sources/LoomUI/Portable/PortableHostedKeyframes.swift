@@ -5,8 +5,7 @@ import LoomNavigation
 
 public enum LoomHostedKeyframes {
     fileprivate static func play(_ track: LoomLayerTrack, _ values: [LoomAnimatedValue]? = nil, _ content: LoomLayerRuns.Content? = nil, on layer: SimpleLayer, key: String, at now: Double = LoomHostMotion.now(), completion: (() -> Void)? = nil) {
-        var options: LoomLayerRuns.Options = []
-        for (isOn, option) in [(track.isAdditive, .additive), (track.isDiscrete, .discrete), (track.repeats, .repeats), (track.fillsBefore, .fillsBefore), (track.fillsAfter, .fillsAfter), (track.stays, .stays)] as [(Bool, LoomLayerRuns.Options)] where isOn { options.insert(option) }
+        let options = LoomLayerRuns.Options(rawValue: UInt64(track.options))
         layer.animationPlayer.add(track.path, values ?? track.values, begin: (track.since ?? now) + track.delay, duration: track.duration, options,
                                     track: track, content: content, forKey: track.key(key), completion: completion.map { done in { _ in done() } })
     }
@@ -14,17 +13,14 @@ public enum LoomHostedKeyframes {
     @discardableResult
     public static func run(_ value: Value, on layer: SimpleLayer, key: String, color: ((Double) -> LoomColor)? = nil, completion: (() -> Void)? = nil) -> Bool {
         let gradient = layer as? LoomGradientLayer
-        let tracks = LoomLayerTrack.read(value, colors: gradient?.colors?.count, isShape: layer is LoomShapeLayer, isGradient: gradient != nil, mixesColor: color != nil).tracks
-        for track in tracks {
-            if track.path == "endPoint", case let .point(end)? = track.values.last { gradient?.endPoint = end }
-            if track.path == "locations", case let .numbers(stops)? = track.values.last { gradient?.locations = stops.map { NSNumber(value: $0) } }
-        }
+        let tracks = LoomLayerTrack.read(value, colors: gradient?.colors?.count, isShape: layer is LoomShapeLayer, isGradient: gradient != nil, color: color).tracks
         let now = LoomHostMotion.now()
         for (index, track) in tracks.enumerated() {
-            let values = track.values.map { value -> LoomAnimatedValue in
-                if track.isColor, let color, case let .number(part) = value { .color(color(part)) } else { value }
+            if track.updatesGradient {
+                if case let .point(end)? = track.values.last { gradient?.endPoint = end }
+                if case let .numbers(stops)? = track.values.last { gradient?.locations = stops.map { NSNumber(value: $0) } }
             }
-            play(track, values, on: layer, key: key, at: now, completion: index == tracks.count - 1 ? completion : nil)
+            play(track, on: layer, key: key, at: now, completion: index == tracks.count - 1 ? completion : nil)
         }
         return !tracks.isEmpty
     }
@@ -33,7 +29,7 @@ public enum LoomHostedKeyframes {
 public extension LoomHostedKeyframes {
     static func transition(_ spec: LoomRecord, on layer: SimpleLayer, key: String) {
         guard let track = LoomLayerTrack.read(.record(spec), isContents: true).tracks.first else { return }
-        play(track, [.number(0), .number(1)], .still(LoomLayerRaster.snapshot(layer)), on: layer, key: key)
+        play(track, nil, .still(LoomLayerRaster.snapshot(layer)), on: layer, key: key)
     }
 
     static func sequence(_ spec: LoomRecord, frames: [LoomPixelImage], on layer: SimpleLayer, key: String) {

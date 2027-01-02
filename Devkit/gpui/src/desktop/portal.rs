@@ -35,6 +35,7 @@ mod screencast;
 pub mod settings;
 mod workspace;
 
+pub(super) use dialogs::file_path;
 #[cfg(test)]
 pub(super) use workspace::{loom_portal_open, loom_portal_reveal};
 

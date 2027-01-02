@@ -214,6 +214,12 @@ impl Map {
     }
 }
 
+fn cell_at(table: &Table, row: usize, visual: usize) -> (usize, usize) {
+    let row = row.min(table.rows.len().saturating_sub(1));
+    let column = visual.min(table.column_widths.len().saturating_sub(1));
+    Map::new(table).anchor(row, column).map_or((row, column), |anchor| anchor.at)
+}
+
 fn header(row: &Row) -> bool {
     !row.cells.is_empty() && row.cells.iter().all(|cell| cell.header)
 }
@@ -316,9 +322,11 @@ impl Editor {
 
     pub(crate) fn insert_table_row(&mut self, above: bool) {
         self.edit_table(|editor, table, caret| {
+            let visual = Map::new(table).column_of(caret.0, caret.1);
             let (first, last) = editor.structural(false).unwrap_or((caret.0, caret.0));
-            caret.0 = if above { first.max(1) } else { last + 1 };
-            editor.insert_row(table, caret.0);
+            let row = if above { first.max(1) } else { last + 1 };
+            editor.insert_row(table, row);
+            *caret = cell_at(table, row, visual);
         });
     }
 
@@ -328,12 +336,13 @@ impl Editor {
                 let column = Map::new(table).column_of(caret.0, caret.1);
                 (column, column)
             });
-            caret.1 = if left { first } else { last + 1 };
+            let visual = if left { first } else { last + 1 };
             let width = match table.column_widths.len() {
                 0 => DEFAULT_COLUMN,
                 count => table.column_widths.iter().sum::<f64>() / count as f64,
             };
-            editor.insert_column(table, caret.1, width);
+            editor.insert_column(table, visual, width);
+            *caret = cell_at(table, caret.0, visual);
         });
     }
 
@@ -341,8 +350,9 @@ impl Editor {
         let Some((index, row, column)) = self.active_table() else { return };
         let Some(table) = self.table_at(index) else { return };
         let selection = self.structural(columns);
+        let visual = Map::new(table).column_of(row, column);
         let (first, last) = selection.unwrap_or_else(|| {
-            let current = if columns { Map::new(table).column_of(row, column) } else { row };
+            let current = if columns { visual } else { row };
             (current, current)
         });
         let count = if columns { table.column_widths.len() } else { table.rows.len() };
@@ -374,12 +384,9 @@ impl Editor {
                     top.cells.iter_mut().for_each(|cell| cell.header = true);
                 }
             }
+            let target = if columns { cell_at(&table, row, first) } else { cell_at(&table, first, visual) };
             editor.document.blocks[index].kind = Kind::Table(table);
-            if columns {
-                editor.caret_to_cell(index, row, first);
-            } else {
-                editor.caret_to_cell(index, first, column);
-            }
+            editor.caret_to_cell(index, target.0, target.1);
         });
         self.table_selection = None;
     }

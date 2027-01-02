@@ -149,6 +149,74 @@ fn pixel_shares() {
 }
 
 #[test]
+fn the_whole_rest_of_a_row_keeps_its_points_at_every_interface_scale() {
+    use loom_runtime::layout::{engine::{Layout, Measurer}, style::LayoutStyle, tree::Tree};
+
+    struct Title;
+    impl Measurer for Title {
+        fn text(&mut self, _: &Tree, _: u32, limit: f64) -> TextAnswer {
+            TextAnswer { size: size(105.0_f64.min(limit), 17.0), reusable: false }
+        }
+
+        fn image(&mut self, _: &Tree, _: u32) -> Size {
+            unreachable!()
+        }
+    }
+
+    let filling = || LayoutStyle { spacing: 0.0, width: f64::INFINITY, ..Default::default() };
+    for factor in [0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0] {
+        for backing in [1.0, 2.0] {
+            for rtl in [false, true] {
+                let mut layout = Layout::default();
+                (layout.scale, layout.interface_scale, layout.right_to_left) = (backing * factor, factor, rtl);
+                let root = layout.create(Kind::HStack, filling());
+                let row = layout.create(Kind::HStack, filling());
+                let icon = layout.create(Kind::Rect, LayoutStyle { width: 24.0, height: 18.0, ..Default::default() });
+                let title = layout.create_default(Kind::Text);
+                let rest = layout.create(Kind::Spacer, LayoutStyle::default());
+                layout.set_children(row, &[icon, title, rest]);
+                layout.set_children(root, &[row]);
+                layout.layout(&mut Title, root, size(129.0, 26.0));
+                assert_eq!([row, title].map(|e| layout.n(e).frame.width), [129.0, 105.0], "{factor} {backing} {rtl}");
+                layout.layout(&mut Title, root, size(128.0, 26.0));
+                assert_eq!([row, title].map(|e| layout.n(e).frame.width), [128.0, 104.0], "{factor} {backing} {rtl}");
+            }
+        }
+    }
+}
+
+#[test]
+fn equal_shares_stay_on_device_pixels_at_an_interface_scale() {
+    use loom_runtime::layout::{engine::{Layout, Measurer}, style::LayoutStyle, tree::Tree};
+
+    struct Empty;
+    impl Measurer for Empty {
+        fn text(&mut self, _: &Tree, _: u32, _: f64) -> TextAnswer {
+            unreachable!()
+        }
+
+        fn image(&mut self, _: &Tree, _: u32) -> Size {
+            unreachable!()
+        }
+    }
+
+    let filling = || LayoutStyle { spacing: 0.0, width: f64::INFINITY, height: 10.0, ..Default::default() };
+    for (factor, width) in [(1.0, 145.0), (1.25, 144.8), (1.5, 145.0 + 1.0 / 3.0)] {
+        let mut layout = Layout::default();
+        (layout.scale, layout.interface_scale) = (factor, factor);
+        let root = layout.create(Kind::HStack, filling());
+        let parts = [(); 3].map(|_| layout.create(Kind::Rect, filling()));
+        layout.set_children(root, &parts);
+        layout.layout(&mut Empty, root, size(width, 10.0));
+        let frames = parts.map(|e| layout.n(e).frame);
+        for frame in frames {
+            assert!((frame.x * factor - (frame.x * factor).round()).abs() < 1e-9, "{factor} {frame:?}");
+        }
+        assert!((frames[2].x + frames[2].width - width).abs() < 1e-9, "{factor} {frames:?}");
+    }
+}
+
+#[test]
 fn first_baseline() {
     let data = bytes(FIRST_BASELINE_PAGE);
     let mut session = open(&data, &[], Trust::App);
