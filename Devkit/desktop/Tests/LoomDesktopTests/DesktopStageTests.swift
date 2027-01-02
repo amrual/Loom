@@ -5020,7 +5020,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         var reply = try XCTUnwrap(child.hostedPage?.observe([.string("editing")]))
         XCTAssertNotNil(reply.integer(8))
         _ = reply.count()
-        XCTAssertEqual(reply.integer(8), try XCTUnwrap(child.hostedPage?.handles([town]).first?.id))
+        XCTAssertEqual(reply.integer(8).map { Int($0) }, try XCTUnwrap(child.hostedPage?.handles([town]).first?.id))
         XCTAssertNil(Screen.rustTypist)
     }
 
