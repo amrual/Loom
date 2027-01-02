@@ -1348,6 +1348,7 @@ mod page_clock;
 mod page_rules;
 mod rest_wheel;
 mod row_keeps;
+mod row_moves;
 mod row_swipes;
 mod row_wheel;
 
