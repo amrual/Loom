@@ -948,6 +948,89 @@ café""", "ready") }"#,
 }
 
 #[test]
+fn handler_parameter_reads_and_state_writes_stay_separate_after_an_edit() {
+    let mut c = Client::new();
+    let page = "untitled:select";
+    c.open(
+        page,
+        r#"state selected = "A"
+on select(id) { selected = id }
+Text(selected).onTap { emit("select", "B") }"#,
+    );
+    assert_eq!(
+        local_references(&mut c, page, 0, 7, false),
+        [[1, 16, 1, 24], [2, 5, 2, 13]]
+    );
+    c.change(
+        page,
+        r#"{"range":{"start":{"line":1,"character":10},"end":{"line":1,"character":29}},"text":"selected) { selected = selected"}"#,
+    );
+    assert!(c.issues()[page].is_empty());
+    for (col, expected) in [(23, [0, 6, 0, 14]), (34, [1, 10, 1, 18])] {
+        let reply = c.ask("textDocument/definition", &at(page, 1, col));
+        assert_eq!(span(reply.field("result").field("range")), expected);
+    }
+    assert_eq!(
+        local_references(&mut c, page, 0, 7, false),
+        [[1, 22, 1, 30], [2, 5, 2, 13]]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 1, 11, false),
+        [[1, 33, 1, 41]]
+    );
+}
+
+#[test]
+fn handler_writes_respect_a_local_var_and_its_initializer() {
+    let mut c = Client::new();
+    let page = "untitled:move";
+    c.open(
+        page,
+        "state é = 0
+on move(é) {
+    e\u{301} += é
+    var é = é
+    e\u{301} += 1
+    emit(\"show\", é)
+}
+Text(é).onTap { emit(\"move\", 3) }",
+    );
+    let issues = c.issues();
+    assert!(issues[page].is_empty(), "{issues:?}");
+    assert_eq!(
+        local_references(&mut c, page, 0, 6, false),
+        [[2, 4, 2, 6], [7, 5, 7, 6]]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 1, 8, false),
+        [[2, 10, 2, 11], [3, 12, 3, 13]]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 3, 8, false),
+        [[4, 4, 4, 6], [5, 17, 5, 18]]
+    );
+}
+
+#[test]
+fn handler_input_leaves_qualified_calls_with_the_module() {
+    let root = Folder::new(&[("parts.loom", "func toggle() = true")]);
+    let mut c = Client::new();
+    let page = root.uri("page.loom");
+    c.open(
+        &page,
+        "import the\u{301} from \"./parts.loom\"
+on move(the\u{301}) { emit(\"hit\", the\u{301}.toggle()) }
+Text(\"Move\").onTap { emit(\"move\", true) }",
+    );
+    let issues = c.issues();
+    assert!(issues[&page].is_empty(), "{issues:?}");
+    let reply = c.ask("textDocument/definition", &at(&page, 1, 34));
+    let target = reply.field("result");
+    assert_eq!(target.string("uri"), Some(root.uri("parts.loom").as_str()));
+    assert_eq!(span(target.field("range")), [0, 5, 0, 11]);
+}
+
+#[test]
 fn event_values_hide_page_reads_but_leave_the_assignment_target() {
     let mut c = Client::new();
     let page = "untitled:arguments";

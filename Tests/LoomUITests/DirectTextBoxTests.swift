@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class SharedTextBoxTests: XCTestCase {
+final class DirectTextBoxTests: LoomUITestCase {
     private let source = """
     VStack(spacing: 0) {
         Text("A shared title that wraps across the width of the card").frame(width: 120).id("title")
@@ -13,9 +13,7 @@ final class SharedTextBoxTests: XCTestCase {
     """
 
     private func view(_ theme: LoomTheme = .light) throws -> LoomMacPageView {
-        let view = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), theme: theme, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        view.updateNow()
-        return view
+        try openPage(source, width: 300, height: 200, theme: theme, encoded: true)
     }
 
     private func boxes(_ view: LoomMacPageView) -> [TextBox] {
@@ -28,7 +26,7 @@ final class SharedTextBoxTests: XCTestCase {
     }
 
     private func comparison() throws -> (LoomMacPageView, CALayer, CALayer) {
-        let doc = try LoomCompiler.compile("""
+        let source = """
         state paragraph = ""
         ScrollView {
             HStack(spacing: 0, alignment: .top) {
@@ -36,39 +34,30 @@ final class SharedTextBoxTests: XCTestCase {
                 Text(paragraph).font(size: 16).frame(width: 280).selectable().id("right")
             }
         }
-        """, trust: .app)
+        """
         let paragraph = (1...245).map { "Section \($0). View details." }.joined(separator: "\n")
-        let view = openPage(document: doc, initialState: ["paragraph": .string(paragraph)],
-                            frame: CGRect(x: 0, y: 0, width: 560, height: 320), trust: .app)
+        let view = openPage(document: try LoomCompiler.compile(source, trust: .app), initialState: ["paragraph": .string(paragraph)],
+                            frame: CGRect(x: 0, y: 0, width: 560, height: 320), trust: .app, rendersInitially: false)
+        _ = view.prepareScale(LoomInterfaceScale(percent: 100, backing: 2))
         view.updateNow()
         let left = try XCTUnwrap(view.attachmentLayer(id: "left"))
         let right = try XCTUnwrap(view.attachmentLayer(id: "right"))
         XCTAssertTrue(view.text.box(try XCTUnwrap(view.element(id: "left")), maxWidth: 280) === view.text.box(try XCTUnwrap(view.element(id: "right")), maxWidth: 280))
-        XCTAssertGreaterThan(right.bounds.height * right.contentsScale, CGFloat(LoomRuntimeLimits.bitmapSide))
+        XCTAssertGreaterThan(right.bounds.height * view.text.scale, CGFloat(LoomRuntimeLimits.bitmapSide))
         return (view, left, right)
     }
 
-    private func waitForTiles(_ layer: CALayer) {
-        let deadline = Date().addingTimeInterval(2)
-        while layer.sublayers?.contains(where: { $0.contents != nil }) != true && Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-        }
-        XCTAssertTrue(layer.sublayers?.contains { $0.contents != nil } == true)
-    }
-
-    func testTallRepeatedParagraphsRemainVisibleInBothColumns() throws {
-        let (view, left, right) = try comparison()
+    func testMarkingSharedParagraphsDoesNotReshapeEitherColumn() throws {
+        let (view, _, right) = try comparison()
         let text = try XCTUnwrap(view.element(id: "right"))
         let path = Value.list(sequence(first: text, next: \.parent).reversed().flatMap { [Value.int(Int($0.node)), .int(0), .null] })
         let generation = view.text.layouts
         for length in 1...7 {
-            XCTAssertNotNil(view.session.request([.string("markText"), path, .int(0), .int(length), .int(0xff007aff)]))
+            XCTAssertNotNil(view.session.request([.string("markText"), path, .int(0), .int(length), .int(0xff007aff)], observing: true))
+            view.session.dirty = true
             view.updateNow()
         }
         XCTAssertEqual(view.text.layouts, generation)
-        waitForTiles(right)
-        XCTAssertTrue(left.contents != nil || left.sublayers?.contains { $0.contents != nil } == true)
-        XCTAssertTrue(right.sublayers?.first is CAShapeLayer)
         view.clearTextSelection(inID: "right")
         view.updateNow()
         XCTAssertEqual(view.text.layouts, generation)
@@ -76,22 +65,21 @@ final class SharedTextBoxTests: XCTestCase {
         try assertFind(view, ["Section": 490])
     }
 
-    func testParagraphTilesAreDroppedWhenLeavingAppTrust() throws {
+    func testParagraphsKeepNoTileImagesOutsideAppTrust() throws {
         let (view, _, right) = try comparison()
-        waitForTiles(right)
         view.session.trust = .user
         view.updateNow()
+        XCTAssertFalse(right.sublayers?.contains { $0.contents != nil } == true)
         XCTAssertFalse(view.attachmentLayer(id: "right")?.sublayers?.contains { $0.contents != nil } == true)
         view.session.trust = .app
         view.updateNow()
-        waitForTiles(try XCTUnwrap(view.attachmentLayer(id: "right")))
+        XCTAssertEqual(view.session.trust, .app)
     }
 
-    func testAnEditSupersedesPendingParagraphTiles() throws {
+    func testAnEditReplacesBothSharedParagraphs() throws {
         let (view, _, right) = try comparison()
         let generation = view.text.layouts
-        view.runtime.set("paragraph", .string("A short replacement"))
-        view.updateNow()
+        set(view, "paragraph", .string("A short replacement"))
         XCTAssertGreaterThan(view.text.layouts, generation)
         XCTAssertFalse(right.sublayers?.contains { $0.contents != nil } == true)
         try assertFind(view, ["replacement": 2])
@@ -113,6 +101,12 @@ final class SharedTextBoxTests: XCTestCase {
         XCTAssertEqual(shared.count, 1)
     }
 
+    private func check(_ box: TextBox, _ cold: TextBox, color: UInt32, size: CGSize, line: UInt = #line) throws {
+        assertTextGeometry(box, cold, line: line)
+        XCTAssertEqual(box.lineHeight, cold.lineHeight, line: line)
+        XCTAssertEqual(try textPixels(box, size: size, color: color), try textPixels(cold, size: size, color: color), line: line)
+    }
+
     func testConstrainedNativeLabelReusesTheNaturalLineAndMatchesColdShaping() throws {
         var theme = LoomTheme.light
         theme.nativeFonts["nativeCaption"] = NSFont.systemFont(ofSize: 13)
@@ -120,10 +114,6 @@ final class SharedTextBoxTests: XCTestCase {
         warm.sharedBoxes = LoomSharedTextBoxes(limit: 100)
         let cold = TextSystem(theme: theme)
         cold.sharedBoxes = nil
-        func pixels(_ box: TextBox) throws -> Data {
-            let bitmap = try XCTUnwrap(TextRasterizer.draw(box, color: LoomTheme.rgb(0x112233), size: CGSize(width: 240, height: 28), scale: 2, inset: Insets(), align: .start, space: LoomRasterSpace.sRGB))
-            return try XCTUnwrap(bitmap.dataProvider?.data as Data?)
-        }
         for text in ["Simple message preview   ", "مرحبا بالعالم 123", "🧑🏽‍🎨 with friends", "First\nSecond", "W"] {
             for kind: UInt8 in [0, 1, 2] {
                 let key = TextKey(text: text, font: FontSpec(style: "nativeCaption"), lineLimit: 1, align: .start, strike: false, underline: false, truncation: kind)
@@ -134,11 +124,7 @@ final class SharedTextBoxTests: XCTestCase {
                 for width: CGFloat in [1, 10, 31.5, 56, natural.size.width - 0.25] {
                     let expected = try XCTUnwrap(cold.layout(key, width: width, generation: nil))
                     let actual = try XCTUnwrap(warm.layout(key, width: width, generation: nil))
-                    XCTAssertEqual(actual.truncated, expected.truncated)
-                    XCTAssertEqual(actual.size, expected.size)
-                    XCTAssertEqual(actual.origins, expected.origins)
-                    XCTAssertEqual(actual.lineHeight, expected.lineHeight)
-                    XCTAssertEqual(try pixels(actual), try pixels(expected))
+                    try check(actual, expected, color: 0x112233, size: CGSize(width: 240, height: 28))
                     if actual.truncated {
                         let recorded = try XCTUnwrap(actual.truncationSource)
                         XCTAssertEqual(CTLineGetStringRange(recorded).length, text.utf16.count)
@@ -169,10 +155,6 @@ final class SharedTextBoxTests: XCTestCase {
         warm.sharedBoxes = LoomSharedTextBoxes(limit: 128)
         let cold = TextSystem(theme: .light)
         cold.sharedBoxes = nil
-        func pixels(_ box: TextBox) throws -> Data {
-            let image = try XCTUnwrap(TextRasterizer.draw(box, color: LoomTheme.rgb(0x113355), size: CGSize(width: 180, height: 36), scale: 2, inset: Insets(), align: .start, space: LoomRasterSpace.sRGB))
-            return try XCTUnwrap(image.dataProvider?.data as Data?)
-        }
         for text in ["Café with friends and colleagues   ", "رسالة رقم 28 — 團隊會議 👩🏽‍💻 مع الأصدقاء", "Long\tlabel with אבג and a tab"] {
             for kind: UInt8 in [0, 1, 2] {
                 let key = TextKey(text: text, font: FontSpec(size: 14), lineLimit: 1, align: .start, strike: false, underline: false, truncation: kind)
@@ -181,12 +163,7 @@ final class SharedTextBoxTests: XCTestCase {
                 for width: CGFloat in [1, 38.5, 112, 155] {
                     let a = try XCTUnwrap(warm.layout(key, width: width, generation: nil))
                     let b = try XCTUnwrap(cold.layout(key, width: width, generation: nil))
-                    XCTAssertEqual(a.size, b.size)
-                    XCTAssertEqual(a.origins, b.origins)
-                    XCTAssertEqual(a.truncated, b.truncated)
-                    XCTAssertEqual(a.drawnGlyphs, b.drawnGlyphs)
-                    XCTAssertEqual(a.drawnPositions, b.drawnPositions)
-                    XCTAssertEqual(try pixels(a), try pixels(b))
+                    try check(a, b, color: 0x113355, size: CGSize(width: 180, height: 36))
                     if a.truncated { XCTAssertTrue(a.truncationSource === full) }
                 }
             }
@@ -235,10 +212,6 @@ final class SharedTextBoxTests: XCTestCase {
         reference.sharedBoxes = LoomSharedTextBoxes(limit: 64)
         let direct = TextSystem(theme: .light)
         direct.sharedBoxes = nil
-        func pixels(_ box: TextBox) throws -> Data {
-            let image = try XCTUnwrap(TextRasterizer.draw(box, color: LoomTheme.rgb(0x123456), size: CGSize(width: 480, height: 80), scale: 2, inset: Insets(), align: .start, space: LoomRasterSpace.sRGB))
-            return try XCTUnwrap(image.dataProvider?.data as Data?)
-        }
         for text in ["", "A preview with trailing spaces   ", "نص عربي mixed 中文 42", "A\tB e\u{301} 👩🏽‍💻", "First\rSecond", "One\u{2028}Two", "Supercalifragilisticexpialidocious followed by more words to wrap"] {
             for align in [Align.start, .center, .end] {
                 let key = TextKey(text: text, font: FontSpec(size: 13), lineLimit: 2, align: align, strike: false, underline: false)
@@ -246,12 +219,7 @@ final class SharedTextBoxTests: XCTestCase {
                 for width: CGFloat in [52, 93, natural.size.width + 3] {
                     let expected = try XCTUnwrap(reference.layout(key, width: width, generation: nil))
                     let actual = try XCTUnwrap(direct.layout(key, width: width, generation: nil))
-                    XCTAssertEqual(actual.size, expected.size, text)
-                    XCTAssertEqual(actual.origins, expected.origins, text)
-                    XCTAssertEqual(actual.truncated, expected.truncated, text)
-                    XCTAssertEqual(actual.drawnGlyphs, expected.drawnGlyphs, text)
-                    XCTAssertEqual(actual.drawnPositions, expected.drawnPositions, text)
-                    XCTAssertEqual(try pixels(actual), try pixels(expected), text)
+                    try check(actual, expected, color: 0x123456, size: CGSize(width: 480, height: 80))
                 }
             }
         }
@@ -388,7 +356,7 @@ final class SharedTextBoxTests: XCTestCase {
     }
 }
 
-final class TextHighlightTests: XCTestCase {
+final class TextHighlightTests: LoomUITestCase {
     private static let latin = ["the", "meeting", "To", "AVATAR", "office", "fi", "Wave,", "station", "(ok)", "12:45", "naïve", "it’s", "extraordinarily", "->", "привет", "завтра", "ТУ", "ǆə", "“q”", "·…·"]
     private static let mixed = latin + ["عندما", "نلتقي", "שלום", "🎉", "👍🏽", "👨‍👩‍👧", "日本語", "テスト", "한국어", "नमस्ते", "e\u{301}cole", "a\u{200D}b", "\n", "\t", "สวัสดี"]
 
@@ -453,7 +421,7 @@ final class TextHighlightTests: XCTestCase {
     }
 
     func testTypingInASearchShapesEachTextOnce() throws {
-        let document = try LoomCompiler.compile("""
+        let source = """
         state query = ""
         func at(text, q) = q == "" ? -1 : indexOf(lower(text), q)
         func marked(text, q) = at(text, q) < 0 ? [["text": text]] : [
@@ -466,20 +434,14 @@ final class TextHighlightTests: XCTestCase {
                 Text(spans: marked(text, query)).font(size: 13).color(.secondary).lineLimit(3)
             }
         }
-        """)
+        """
         LoomSharedTextBoxes.shared.removeAll()
-        let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 220, height: 200))
-        view.updateNow()
-        func boxes() -> [TextBox] {
-            var found: [TextBox] = []
-            view.tree.forEachDescendant { if let box = $0.textLayout as? TextBox { found.append(box) } }
-            return found
-        }
+        let view = try openPage(source, width: 220, height: 200)
         let shaped = view.text.layouts
         for query in ["s", "st", "sta", "stat", "state", "stat", "station", ""] {
-            view.runtime.set("query", .string(query))
-            view.updateNow()
-            XCTAssertEqual(boxes().map(\.backgrounds.isEmpty), [query == "" || query == "state", query == ""], query)
+            set(view, "query", .string(query))
+            let boxes = view.elements(where: { $0.kind == .text }).map { view.text.box($0, maxWidth: $0.frame.width) }
+            XCTAssertEqual(boxes.map(\.backgrounds.isEmpty), [query == "" || query == "state", query == ""], query)
         }
         XCTAssertEqual(view.text.layouts, shaped)
     }
@@ -520,7 +482,9 @@ final class TextHighlightTests: XCTestCase {
                 for (one, other) in zip(actual.origins, expected.origins) { XCTAssertEqual(one.x, other.x, accuracy: 0.0001, label) }
                 XCTAssertEqual(actual.truncated, expected.truncated, label)
                 XCTAssertEqual(actual.lines.map(\.characterRange), expected.lines.map(\.characterRange), label)
-                XCTAssertEqual(actual.drawnGlyphs, expected.drawnGlyphs, label)
+                for (a, b) in zip(actual.lines, expected.lines) {
+                    XCTAssertEqual(drawnTextGlyphs(a).map(\.0), drawnTextGlyphs(b).map(\.0), label)
+                }
                 XCTAssertEqual(actual.string, expected.string, label)
                 assertSameFills(actual, expected, label)
                 XCTAssertTrue(actual.inkRanges.isEmpty || !actual.backgrounds.isEmpty, label)

@@ -88,15 +88,15 @@ package.targets = [
         .testTarget(name: "LoomUITests", dependencies: ["LoomApp", "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomCore", "LoomCompiler", "LoomUI", "LoomNavigation", "LoomTools", "CLoomBridge"],
                     exclude: [
                         "AccessibilityGroupRefreshTests.swift", "AnimatedScrollUpdateTests.swift", "AppKitTrackpadPipelineTests.swift",
-                        "ChatHistoryArrivalSlideTests.swift", "ChatSelectionRenderTests.swift", "CoreTextBackendTests.swift",
-                        "FlightTests.swift", "HostTextActionTests.swift", "HostTextTests.swift",
+                        "ChatHistoryArrivalSlideTests.swift", "ChatSelectionRenderTests.swift",
+                        "FlightTests.swift", "HostTextActionTests.swift",
                         "HostedPlaybackTests.swift", "HostedRowMotionTests.swift", "InteractionTests.swift",
                         "InterfaceScaleTests.swift", "KeyRoutingTests.swift", "LazyRowResourceTests.swift",
-                        "ListStabilityDebugTests.swift", "ListStabilityFuzzTests.swift", "ListStabilityHarness.swift", "ListStabilityRegressionTests.swift",
+                        "ListStabilityDebugTests.swift", "ListStabilityFuzzTests.swift", "ListStabilityRegressionTests.swift",
                         "LiveResizeTests.swift", "NativeFollowTests.swift", "NativeScrollFollowTests.swift", "OffMainLayoutTests.swift",
                         "PagerTests.swift", "RendererTests.swift", "RippleTests.swift",
                         "RustFirstBounceTests.swift", "RustPageChangeTests.swift", "ScrollPathTests.swift", "ScrollTargetsTests.swift",
-                        "ShapingBatchTests.swift", "SharedTextBoxTests.swift", "SharedTypesetterTests.swift",
+                        "ShapingBatchTests.swift", "SharedTypesetterTests.swift",
                         "SpoilerTests.swift", "SurfaceTests.swift", "ToggleLensTests.swift", "WindowTransitionTests.swift"
                     ]),
 ]

@@ -90,6 +90,7 @@ mod tests {
             has_rect: 1,
             extends_edges: 1,
             linear_light: 0,
+            grayscale: 0,
         };
         assert!(look.apply(&mut pixels, 3, 1));
         assert_eq!(pixels.as_chunks::<4>().0, [[0.5, 0.25, 0., 0.5]; 3]);
@@ -173,6 +174,7 @@ pub struct LoomPixelBlur {
     has_rect: u8,
     extends_edges: u8,
     linear_light: u8,
+    grayscale: u8,
 }
 
 impl LoomPixelBlur {
@@ -199,6 +201,10 @@ pub(crate) fn blur(
     stride: usize,
     passes: &[LoomPixelBlur],
 ) -> bool {
+    if let [pass] = passes && pass.grayscale == 1 {
+        return stride <= isize::MAX as usize
+            && loom_render::sampling::gray_bgra(bytes, [width, height], stride).is_ok();
+    }
     if height == 0
         || width > 4096 * 4096 / height
         || stride > isize::MAX as usize
@@ -210,7 +216,7 @@ pub(crate) fn blur(
         return false;
     };
     for pass in passes {
-        if !pass.apply(&mut pixels, width, height) {
+        if pass.grayscale != 0 || !pass.apply(&mut pixels, width, height) {
             return false;
         }
     }

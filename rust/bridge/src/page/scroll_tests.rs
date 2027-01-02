@@ -1684,3 +1684,37 @@ fn a_fast_lift_and_a_still_lift_return_from_the_edge_differently() {
     let (fast, still) = (release(-2500.), release(0.));
     assert!(fast < still, "{fast} is not further than {still}");
 }
+
+#[test]
+fn mac_page_scrolls_to_the_row_after_the_handler_changes_heights() {
+    use Input::Text;
+    let mut page = Stage::open(r#"
+        import scroll
+        state open = false
+        state early = ""
+        on early(v) { scroll.to(v, "top", false) }
+        on go(id) { open = true  scroll.to(id, "top", false, 7) }
+        on down() { scroll.by("list", 40, false) }
+        on top() { scroll.to("list", "top", false) }
+        on offset() { scroll.toOffset("list", 300, false) }
+        ScrollView {
+            VStack(spacing: 0) {
+                for row in range(0, 60) key row { Rect(.accent).frame(height: open && row < 10 ? 60 : 30).id("row_\(row)") }
+            }
+        }.id("list").fillWidth().fillHeight()
+    "#);
+    page.on_mac = true;
+    page.size = [220., 200.];
+    page.draw(0., &[]);
+    let row = [Text("row_20")];
+    for (name, args, expected) in [
+        ("early", &row[..], 600.),
+        ("go", &row[..], 907.),
+        ("down", &[], 947.),
+        ("offset", &[], 300.),
+        ("top", &[], 0.),
+    ] {
+        handle(&mut page, name, args);
+        assert_eq!(page.offset("list"), expected, "{name}");
+    }
+}

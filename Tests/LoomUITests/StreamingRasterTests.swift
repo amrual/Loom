@@ -19,7 +19,7 @@ final class StreamingRasterTests: XCTestCase {
         return try XCTUnwrap(system.layout(key, width: width, generation: nil))
     }
 
-    private func plan(_ box: TextBox, color: CGColor? = nil, scale: CGFloat = 2, align: Align = .start) -> TextRasterizer.Plan {
+    private func plan(_ box: TextBox, color: CGColor? = nil, scale: CGFloat = 2, align: Align = .start) -> TextRasterizer.Key {
         let size = CGSize(width: 360, height: box.size.height + 12)
         return TextRasterizer.plan(box, color: color ?? self.color, size: size, scale: scale, inset: Insets(top: 6, leading: 10, bottom: 6, trailing: 10), align: align, space: LoomRasterSpace.sRGB)
     }
@@ -34,9 +34,9 @@ final class StreamingRasterTests: XCTestCase {
         try images.reduce(into: Data()) { $0.append(try pixels($1)) }
     }
 
-    private func check(_ streamed: StreamedText, _ box: TextBox, _ plan: TextRasterizer.Plan) throws {
+    private func check(_ streamed: StreamedText, _ box: TextBox, _ plan: TextRasterizer.Key) throws {
         let kept = try XCTUnwrap(streamed.draw(box, plan))
-        let full = try XCTUnwrap(TextRasterizer.raster(plan, box: box, color: plan.key.color, scale: plan.key.scale))
+        let full = try XCTUnwrap(TextRasterizer.raster(plan, box: box))
         XCTAssertEqual(kept.width, full.width)
         XCTAssertEqual(kept.height, full.height)
         XCTAssertTrue(try pixels(kept) == pixels(full))
@@ -83,8 +83,8 @@ final class StreamingRasterTests: XCTestCase {
                 spans.append((String(repeating: "m", count: 16 + step / 4) + "gj ", styles[step % styles.count]))
                 let next = try box(system, spans), size = next.size
                 let made = TextRasterizer.plan(next, color: color, size: size, scale: scale, inset: Insets(), align: align, space: LoomRasterSpace.sRGB)
-                let kept = try XCTUnwrap(streamed.draw(next, made)), full = try XCTUnwrap(TextRasterizer.raster(made, box: next, color: made.key.color, scale: scale))
-                XCTAssertEqual([kept.width, kept.height, Int(made.key.mode)], [full.width, full.height, 0])
+                let kept = try XCTUnwrap(streamed.draw(next, made)), full = try XCTUnwrap(TextRasterizer.raster(made, box: next))
+                XCTAssertEqual([kept.width, kept.height, Int(made.mode)], [full.width, full.height, 0])
                 let shownPixels = try pixels(kept), expected = try pixels(full)
                 XCTAssertTrue(shownPixels == expected || zip(shownPixels, expected).allSatisfy { max($0, $1) - min($0, $1) <= 1 }, "scale \(scale) step \(step)")
                 shown = kept

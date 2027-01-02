@@ -60,6 +60,7 @@ pub(super) const CHILDREN: u32 = 33;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
 pub(super) const CONTROL_RESOURCE: u32 = 1 << 30;
+const SCROLL_STYLE: u32 = 1 << 29;
 const COPY_SHIFT: u32 = 24;
 const EFFECT: u32 = SHOWN_LETTERS | CONTROL_RESOURCE;
 const TEXT_KEY: u16 = 0;
@@ -74,6 +75,7 @@ pub(super) const KEYFRAMES_KEY: u16 = 72;
 const POSITION_KEY: u16 = 193;
 const ANIMATION_KEY: u16 = 43;
 const TRANSITION_KEY: u16 = 51;
+const HOST_EFFECTS_KEY: u16 = 0x3ffe;
 const HOSTED_MOTION_KEY: u16 = 0x3fff;
 const OWN_TEXT: [u16; 6] = [TEXT_KEY, 37, 67, 125, 244, 272];
 
@@ -773,8 +775,24 @@ pub(crate) fn shown_element_into(
         bytes.clone_from(labels.get((instance ^ CONTROL_RESOURCE) as usize)?);
         return Some(());
     }
-    if instance & SHOWN_LETTERS == 0 {
+    if instance & (SHOWN_LETTERS | SCROLL_STYLE) == 0 {
         return element_into(page, instance, handed_motion, bytes);
+    }
+    if instance & SHOWN_LETTERS == 0 {
+        let item = page.session.instances().get((instance ^ SCROLL_STYLE) as usize)?;
+        if item.kind != Kind::Scroll as u8 { return None; }
+        let mut props = item.properties.slice(page.session.properties())?.iter().filter(|p| {
+            p.action.is_none() && super::document::node_facts::SCROLL_STYLE.iter().any(|&key| key as u16 == p.key)
+        });
+        bytes.clear();
+        let mut w = Writer(std::mem::take(bytes));
+        w.count(props.clone().count())?;
+        for p in &mut props {
+            w.put(&p.key.to_le_bytes())?;
+            w.value(page.session.values(), p.value, 0)?;
+        }
+        *bytes = w.0;
+        return Some(());
     }
     let copy = (instance & !SHOWN_LETTERS) >> COPY_SHIFT;
     let instance = instance & ((1 << COPY_SHIFT) - 1);
@@ -1103,20 +1121,41 @@ fn append_rows(
                     w.put(&41u16.to_le_bytes())?;
                     w.value(page.values(), Value::Bool(held), 0)?;
                 }
+                let mut effects = [0; 6];
                 for p in slice {
                     if held.is_some() && p.key == 41 && p.value != Value::Bool(true) { continue; }
                     if counter && (matches!(p.key, 27 | 131..=134 | 145 | 216 | 271) || p.key == 28 && moved.is_some() || p.key == 53 && p.value != Value::Bool(true)) { continue; }
                     if let Rows::Label { wraps, every_line, .. } = rows && (matches!(p.key, ALIGN_KEY | DIRECTION_KEY) || wraps && p.key == LINE_LIMIT_KEY && (every_line || p.value == Value::Int(1))) { continue; }
-                    if matches!(p.key, ITEMS_KEY | 116 | 154 | 155 | 207..=210 | 222 | 260 | 280 | 291) {
+                    if matches!(p.key, ITEMS_KEY | 66 | 116 | 154 | 155 | 162 | 163 | 201 | 206..=211 | 221 | 222 | 260 | 280 | 291) {
                         continue;
                     }
                     if p.action.is_none() && !replaced(p.key) && (matches!(rows, Rows::Inspection { .. })
                         || !(is_text && p.key == DIRECTION_KEY || is_drawn_still && drawn_on_parent(p.key)))
                     {
+                        if p.key >= 73 && super::style::host_effect(page.values(), p.key, p.value, &mut effects)? {
+                            continue;
+                        }
                         count = count.checked_add(1)?;
                         w.put(&p.key.to_le_bytes())?;
-                        w.value(page.values(), p.value, 0)?;
+                        let value = match (p.key, p.value) {
+                            (65, Value::List(range)) => Value::Int(range.count.into()),
+                            (65, _) => Value::Int(0),
+                            (_, value) => value,
+                        };
+                        w.value(page.values(), value, 0)?;
                     }
+                }
+                if effects != [0; 6] {
+                    count = count.checked_add(1)?;
+                    w.put(&HOST_EFFECTS_KEY.to_le_bytes())?;
+                    let [surface, paint, layer, physics, body, state] = effects;
+                    let flags = u8::from(surface != 0)
+                        | u8::from(surface | paint | state != 0) << 1
+                        | u8::from(surface | paint | layer | physics | body != 0) << 2
+                        | u8::from(physics != 0) << 3
+                        | u8::from(body != 0) << 4
+                        | u8::from(state != 0) << 5;
+                    w.byte(flags)?;
                 }
                 if matches!(rows, Rows::Target(_) | Rows::Inspection { .. }) {
                     for p in slice {
@@ -1312,6 +1351,9 @@ pub(crate) fn panel(page: &Snapshot<'_, '_>, instance: u32, style: &mut Style, b
         let layer = flags & 8 != 0;
         let mask = field(prop(79), "image").and_then(text).filter(|_| flags & 16 == 0);
         w.byte(1)?;
+        for variants in crate::mac_display::glass::material_variants(flags) {
+            w.byte(variants)?;
+        }
         w.string(name.unwrap_or_default())?;
         w.floats(&[(if layer { radius } else { base }).clamp(0., limit)])?;
         w.byte(if layer { corners } else { 15 })?;
@@ -1651,6 +1693,23 @@ pub(crate) mod tests {
             drop(guard);
             assert!(crate::free(id));
         }
+    }
+
+    #[test]
+    fn a_scroll_style_request_returns_only_the_live_host_properties() {
+        let page = super::super::motion_tests::test_page(r#"
+            state shown = false
+            ScrollView { Rect().frame(height: 300) }.id("list").scrollIndicators(shown).contentInsets(top: 5, bottom: 10)
+        "#);
+        let mut bytes = [0; 128];
+        let answer = super::super::element_into(page, SCROLL_STYLE, &mut bytes);
+        assert_eq!(answer.state, crate::DONE);
+        assert_eq!(answer.id, 0);
+        assert_eq!(&bytes[..4], &2u32.to_le_bytes());
+        assert_eq!(&bytes[4..7], &[236, 0, 1]);
+        assert_eq!(&bytes[7..9], &245u16.to_le_bytes());
+        assert_eq!(super::super::element_into(page, SCROLL_STYLE | 1, &mut bytes).state, crate::REFUSED);
+        assert!(crate::free(page));
     }
 
     #[test]
@@ -2154,6 +2213,76 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn scene_and_physics_properties_keep_their_values_and_only_send_layer_requirements() {
+        use loom_compiler::PropKey::{Body, Joint, Node3d, Panel3d, Physics, Scene3d};
+        use loom_runtime::{binary::DecodeProfile, document::decode, model::Trust};
+
+        for sample in ["nil", "3", r#""x""#, "[1]", r#"["kind": 4]"#, r#"["type": 4, "shape": []]"#] {
+            let mut doc = crate::page::motion_tests::compiled(&format!("state sample = {sample}\nRect().opacity(sample)"));
+            for (key, bit) in [(Scene3d, 0), (Node3d, 0), (Panel3d, 4), (Body, 20), (Physics, 12), (Joint, 4)] {
+                doc.nodes[0].props[0].key = key;
+                let bytes = doc.encoded().unwrap();
+                let session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+                let property = &session.properties()[0];
+                assert_eq!(property.key, key as u16);
+                assert_eq!(property.value, session.state()[0], "{key:?} {sample}");
+                let mut row = Vec::new();
+                append_inspected(&session, 0, &mut row).unwrap();
+                if bit == 0 || sample == "nil" {
+                    assert_eq!(row, [Kind::Rect as u8, 0, 0, 0, 0]);
+                } else {
+                    assert_eq!(row, [Kind::Rect as u8, 1, 0, 0, 0, 0xfe, 0x3f, bit]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn effect_flags_respect_overrides_and_parent_paint() {
+        let page = crate::page::motion_tests::test_page(r#"
+            VStack {
+                Rect().speed(2).speed(1)
+                Rect().speed(2).timeOffset(1).speed(1)
+                Rect().backface(false).matchedGeometry("m").pressImage("other")
+            }
+        "#);
+        crate::page::with_page_snapshot(page, |s| {
+            let mut row = Vec::new();
+            append_inspected(s.session, 1, &mut row).unwrap();
+            assert_eq!(row, [Kind::Rect as u8, 0, 0, 0, 0]);
+            for (at, flag) in [(2, 7), (3, 2 | 4 | 32)] {
+                row.clear();
+                append_inspected(s.session, at, &mut row).unwrap();
+                assert_eq!(row, [Kind::Rect as u8, 1, 0, 0, 0, 0xfe, 0x3f, flag]);
+            }
+        }).unwrap();
+        assert!(crate::free(page));
+    }
+
+    #[test]
+    fn host_rows_leave_chart_data_and_step_labels_on_the_page() {
+        let page = crate::page::motion_tests::test_page(r#"
+            VStack {
+                Chart(type: .bars, series: [["id": "a", "name": "Joined", "values": [1, 2]]], title: "Members")
+                StepSlider(value: 0, steps: ["Short", "Long"], markers: []).id("duration")
+            }
+        "#);
+        crate::page::with_page_snapshot(page, |s| {
+            for append in [append_element, append_target, append_inspected] {
+                let mut chart = Vec::new();
+                append(s.session, 1, &mut chart).unwrap();
+                assert_eq!(chart, [Kind::Chart as u8, 0, 0, 0, 0]);
+                let mut steps = Vec::new();
+                append(s.session, 2, &mut steps).unwrap();
+                assert!(steps.windows(11).any(|w| w == [65, 0, 3, 2, 0, 0, 0, 0, 0, 0, 0]));
+                assert!(!steps.windows(5).any(|w| w == b"Short"));
+                assert!(steps.windows(8).any(|w| w == b"duration"));
+            }
+        }).unwrap();
+        assert!(crate::free(page));
+    }
+
+    #[test]
     fn the_host_receives_only_the_visible_image_and_no_parent_hover_paint() {
         let doc = crate::page::motion_tests::test_document(
             r#"Image("rest").hoverImage("over").pressImage("down").hoverColor(.accent).frame(width: 24, height: 24)"#,
@@ -2550,4 +2679,33 @@ pub(crate) mod tests {
         assert_eq!(says(0), [false, false, false]);
         assert_eq!(says(2), [true, false, true]);
     }
+}
+
+pub(super) fn letter_intervals(text: &str, out: &mut Vec<u8>) -> Option<Vec<std::ops::Range<usize>>> {
+    let count = out.len();
+    out.extend_from_slice(&0u32.to_le_bytes());
+    let mut unit = 0usize;
+    let mut intervals = Vec::new();
+    for ch in loom_runtime::letters::characters(text) {
+        let from = unit;
+        unit = unit.checked_add(ch.encode_utf16().count())?;
+        if ch.trim().is_empty() { continue; }
+        if intervals.len() == 4000 { return None; }
+        intervals.push(from..unit);
+        out.extend_from_slice(&u32::try_from(from).ok()?.to_le_bytes());
+        out.extend_from_slice(&u32::try_from(unit - from).ok()?.to_le_bytes());
+    }
+    out[count..count + 4].copy_from_slice(&(intervals.len() as u32).to_le_bytes());
+    Some(intervals)
+}
+
+#[test]
+fn letter_intervals_keep_utf16_offsets_across_spaces_accents_and_emoji() {
+    let mut packet = vec![0; 32];
+    let ranges = letter_intervals("é 😀 e\u{301}", &mut packet).unwrap();
+    assert_eq!(ranges, [0..1, 2..4, 5..7]);
+    let fields: Vec<_> = packet[32..].chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    assert_eq!(fields, [3, 0, 1, 2, 2, 5, 2]);
+    assert_eq!(letter_intervals(&"a".repeat(4000), &mut Vec::new()).unwrap().len(), 4000);
+    assert!(letter_intervals(&"a".repeat(4001), &mut Vec::new()).is_none());
 }

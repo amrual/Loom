@@ -9,7 +9,7 @@ uint32_t loom_pixels_draw(const double *_Nonnull program, size_t count, const ui
 typedef struct {
     float radius, radius_y, within[4];
     double width, height, scale;
-    uint8_t has_rect, extends_edges, linear_light;
+    uint8_t has_rect, extends_edges, linear_light, grayscale;
 } LoomPixelBlur;
 
 uint32_t loom_pixels_blur(uint8_t *_Nonnull pixels, size_t length, size_t width, size_t height, size_t stride,

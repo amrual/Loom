@@ -404,6 +404,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
     if let [Input::Text("focusRoute"), code, letter, flags, Input::Bool(repeat), Input::Bool(focused), Input::Bool(routes), Input::Bool(shortcuts)] = *request {
         use loom_runtime::controls::{input_keys, keyboard::{COMMAND, CONTROL, OPTION, SHIFT}};
         let mut w = Writer(Vec::new());
+        if integer::<u16>(code)? == 53 && live.page.holds_press() && !live.page.typing().is_some_and(|field| field.holds_text()) {
+            w.byte(1 << 6)?;
+            w.string("escape")?;
+            return Some(w.0);
+        }
         if let Some(field) = super::interaction::active_editor(live) {
             w.byte(1)?;
             super::library::input(&mut w, Input::List(&[Input::Int(id as i64), Input::Int(field.0 as i64), Input::Int(live.editing.1 as i64)]))?;
@@ -541,8 +546,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         return Some(vec![u8::from(moves), u8::from(jumped)]);
     }
     if let [Input::Text("scrollFlight"), Input::Int(owner), Input::List(jump)] = *request {
-        let motion = super::navigation::fly(id, &mut live.page, loom_runtime::identity::InstanceId(owner as u64), jump)?;
-        live.awaited_scroll = None;
+        let owner = loom_runtime::identity::InstanceId(owner as u64);
+        let motion = super::navigation::fly(id, &mut live.page, owner, jump)?;
+        live.awaited_scroll = live.page.scroll_landing(owner).map(|(goal, _)| goal);
         return Some(motion);
     }
     if let [Input::Text("scrollFlight"), Input::Null, target, Input::Bool(glides)] = *request {
@@ -553,7 +559,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         let rest = snap.layout.scroll_goal(element).or_else(|| Some(live.page.scroll_landing(owner)?.0))
             .unwrap_or_else(|| snap.layout.layout.tree.offset(element).y);
         live.page.scroll_by_key(owner, number(target)? - rest, glides)?;
-        live.awaited_scroll = None;
+        live.awaited_scroll = live.page.snapshot().ok()?.layout.scroll_goal(element);
         return Some(Vec::new());
     }
     if let [Input::Text("scrollFlight"), Input::Text(name), ref action @ ..] = *request {
@@ -584,7 +590,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     }
                     vec![2]
                 };
-                live.awaited_scroll = None;
+                live.awaited_scroll = live.page.scroll_landing(owner).map(|(goal, _)| goal);
                 return Some(result);
             }
             [Input::Bool(keyed)] => live.page.interrupt_scroll(owner, keyed)?,
@@ -2010,7 +2016,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.u32(item.node.0)?;
             w.u32(crate::mac_display::name(items, at))?;
         }
-        [Input::Text("flightKnown"), Input::Text(name)] => super::flights::known(&page.snapshot().ok()?, name, &mut w)?,
+        [Input::Text("flightKnown"), Input::Text(name)] |
+        [Input::Text("flightKnown"), Input::Text(name), Input::Text("mount")] => super::flights::known(&page.snapshot().ok()?, name, request.len() == 3, &mut w)?,
         [Input::Text("flightSource"), Input::Text(name)] |
         [Input::Text("flightSource"), Input::Text(name), Input::Text("mount")] => super::flights::source(&page.snapshot().ok()?, name, request.len() == 3, &mut w)?,
         [Input::Text("flightCovers"), Input::List(ids)] => super::flights::covers(&page.snapshot().ok()?, ids, &mut w)?,
@@ -3516,13 +3523,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let hint = super::optional_integer(hint)?;
             w.u32(page.with_session(|s| s.lazy_index_in(id, key, hint)).ok()??)?;
         }
-        [Input::Text("listRow"), Input::Int(id), Input::Text(name)] => {
-            let id = loom_runtime::identity::InstanceId(id as u64);
-            let (index, evaluations) = page.with_session(|s| {
-                s.row_with_id(id, name).map(|row| (row, s.evaluations()))
-            }).ok()?;
-            w.u64(evaluations)?;
-            if let Some(index) = index { w.u32(index)?; }
+        [Input::Text("listRow"), scope, Input::Text(name)] => {
+            let within = super::optional_integer::<i64>(scope)?.map(|id| loom_runtime::identity::InstanceId(id as u64));
+            let found = page.projected_row(within, name).ok()?;
+            w.u64(page.session().evaluations())?;
+            if let Some((list, index)) = found {
+                w.u64(list.0)?;
+                w.u32(index)?;
+            }
         }
         [Input::Text("rowIndex"), scope @ Input::List(_), key, hint] => {
             let snapshot = page.snapshot().ok()?;
@@ -3645,6 +3653,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
         }
         [Input::Text(mode @ ("openingFrames" | "hostFrames" | "placedFrames"))]
+        | [Input::Text(mode @ "openingFrames"), Input::Text("layers")]
         | [Input::Text(mode @ ("hostFrames" | "placedFrames")), Input::Text("revision") | Input::Int(_)] => {
             use loom_runtime::layout::tree::bit;
             let snapshot = page.snapshot().ok()?;
@@ -3657,7 +3666,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 } else {
                     w.byte(0)?;
                 }
-            } else if request.len() == 2 {
+            } else if request.len() == 2 && mode != "openingFrames" {
                 w.u64(snapshot.session.evaluations())?;
                 w.u64(snapshot.session.row_updates())?;
                 w.u64(snapshot.session.revision())?;
@@ -3785,6 +3794,30 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     let realized = rows.get(&(at as u32)).map_or(&[][..], Vec::as_slice);
                     w.count(realized.len())?;
                     for index in realized { w.u32(*index)?; }
+                }
+            }
+            if mode == "openingFrames" && request.len() == 2 {
+                use loom_runtime::model::Value;
+                let values = snapshot.session.values();
+                for (at, item) in instances.iter().enumerate() {
+                    let properties = item.properties.slice(snapshot.session.properties())?;
+                    let mut named = None;
+                    let mut animated = None;
+                    for property in properties.iter().rev() {
+                        match property.key {
+                            48 if named.is_none() => named = Some(match property.value {
+                                Value::String(id) => !values.string(id).ok()?.is_empty(),
+                                value => !values.text(value).ok()?.is_empty(),
+                            }),
+                            43 if animated.is_none() => animated = Some(loom_runtime::display::curve(values, property.value).0 > 0.),
+                            _ => continue,
+                        }
+                        if named == Some(true) || animated == Some(true) {
+                            w.u64(item.identity.0)?;
+                            w.count(at)?;
+                            break;
+                        }
+                    }
                 }
             }
             for report in placed {
@@ -6316,6 +6349,35 @@ ScrollView { List { for i in range(100) key i { SearchField("Name", text: $query
     }
 
     #[test]
+    fn opening_frames_resolve_named_and_animated_layers_in_repeated_rows() {
+        let id = test_page(r#"VStack {
+            for i in range(3) key i {
+                HStack {
+                    Rect().frame(width: 10, height: 10).id("mark" + str(i))
+                    Rect().frame(width: 12, height: 12).animation(i == 1 ? 0.25 : 0)
+                    Rect().frame(width: 14, height: 14).id("")
+                }
+            }
+        }"#);
+        let frames = query(id, &[Input::Text("openingFrames")]).unwrap();
+        let reply = query(id, &[Input::Text("openingFrames"), Input::Text("layers")]).unwrap();
+        let selected = reply.strip_prefix(frames.as_slice()).unwrap();
+        assert_eq!(selected.len(), 4 * 12);
+        let entries: Vec<_> = selected.chunks_exact(12).map(|entry| {
+            (u64::from_le_bytes(entry[..8].try_into().unwrap()), u32::from_le_bytes(entry[8..].try_into().unwrap()) as usize)
+        }).collect();
+        for (index, name) in [(0, "mark0"), (1, "mark1"), (3, "mark2")] {
+            let expected = query(id, &[Input::Text("namedLayer"), Input::Text(name)]).unwrap();
+            assert_eq!(entries[index].0.to_le_bytes(), expected[..8]);
+        }
+        assert_eq!(entries[2].1, entries[1].1 + 1);
+        crate::with_page_snapshot(id, |s| {
+            for (key, at) in entries { assert_eq!(s.session.instances()[at].identity.0, key); }
+        }).unwrap();
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn opening_frames_leave_out_lazy_rows_and_keep_following_siblings() {
         let id = test_page("VStack { ScrollView { List { for i in range(200) key i { Rect().frame(height: 30) } } }.frame(height: 90)\nRect().frame(width: 20, height: 10) }");
         let frames = query(id, &[Input::Text("openingFrames")]).unwrap();
@@ -6758,6 +6820,33 @@ fn scroll_reports_skip_resting_frames_and_distinguish_interruption_from_landing(
     assert_eq!(jump(Int(1), false, false), [2]);
     assert!(query(id, &[Text("scrollFlight"), Text("missing"), Bool(false)]).is_none());
     assert!(crate::free(id));
+}
+
+#[test]
+fn a_wheel_before_the_first_scroll_report_does_not_count_as_landing() {
+    use super::stage::Stage;
+    use Input::{Bool, Int, List, Null, Text};
+    for named in [false, true] {
+        let mut stage = Stage::ready_raw(r#"ScrollView { Rect().frame(width: 200, height: 2400) }.id("feed")"#);
+        stage.on_mac = true;
+        stage.draw(0., &[]);
+        let report = [Text("scrollView"), Null, Bool(true)];
+        if named {
+            let jump = [Int(400), Int(1), Int(1), Null, Null];
+            assert_eq!(query(stage.id, &[Text("scrollFlight"), Text("feed"), List(&jump), Bool(true), Bool(false)]).unwrap(), [1]);
+        } else {
+            query(stage.id, &[Text("scrollFlight"), Null, Int(400), Bool(true)]).unwrap();
+        }
+        super::drawn_press_tests::pointer(&stage, 3, [100., 100.], &[Int(0), Int(-25), Int(0), Int(0), Bool(true), Int(0), Bool(true)], 0);
+        stage.draw(0.01, &[]);
+        let stopped = query(stage.id, &report).unwrap();
+        let y = f64::from_le_bytes(stopped[17..25].try_into().unwrap());
+        assert_eq!(y, 25.);
+        assert_eq!(stopped[0] & 6, 2, "named={named}");
+        query(stage.id, &[Text("scrollFlight"), Null, Int(400), Bool(true)]).unwrap();
+        query(stage.id, &[Text("scrollFlight"), Null, Int(100), Bool(false)]).unwrap();
+        assert_eq!(query(stage.id, &report).unwrap()[0] & 6, 6);
+    }
 }
 
 #[test]

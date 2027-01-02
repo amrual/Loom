@@ -2713,6 +2713,10 @@ impl<'doc> Page<'doc> {
             })
     }
 
+    pub fn holds_press(&self) -> bool {
+        self.interaction.as_ref().is_some_and(|state| state.controls.presses())
+    }
+
     pub fn select_on_press(&mut self, selected: Option<(u32, InstanceId)>) {
         self.layout.begin_presses();
         self.layout.text_selection = selected;
@@ -2924,6 +2928,11 @@ impl<'doc> Page<'doc> {
         }
         self.layout.reveal_row(name, scale, animated, flash);
         true
+    }
+
+    pub fn projected_row(&mut self, within: Option<InstanceId>, name: &str) -> Result<Option<(InstanceId, u32)>> {
+        if self.failed { return Err(Error::PageFault); }
+        Ok(self.session.projected_row(&self.layout, within, name))
     }
 
     pub fn reveal_ready(&mut self, name: &str) -> bool {

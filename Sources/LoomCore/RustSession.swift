@@ -136,6 +136,8 @@ public final class LoomRustSession {
     public private(set) var diagnostics = LoomDiagnostics.current
     #endif
     private var facts: UInt32 = 0
+    var lazyMargin: CGFloat?
+    public var keepsTimers: Bool { handle != nil && facts & UInt32(LOOM_FACT_KEEPS_TIMERS) != 0 }
     public var hasPagers: Bool { facts & UInt32(LOOM_FACT_PAGES) != 0 }
     public var declinesFocus: Bool { facts & UInt32(LOOM_FACT_DECLINES_FOCUS) != 0 }
     public var hasLoadMore: Bool { facts & UInt32(LOOM_FACT_LOADS_MORE) != 0 }
@@ -409,19 +411,21 @@ public final class LoomRustSession {
     public private(set) var lazyListGeneration = 0
     private(set) var listStyleGeneration = 0
     package var hasLazyRowResources: Bool { lazyRowResources?.isActive == true }
-    package func hasLazyRowResources(for list: Element) -> Bool { lazyRowResources?.bindings[ObjectIdentifier(list)] != nil }
     package var hasPendingLazyRowRemovals: Bool { lazyRowResources?.awaitsRetirement == true }
-    package var pageResourceLists: [Int32]? {
-        guard let resources = lazyRowResources else { return [] }
-        if !resources.pageLists.isEmpty { return Array(resources.pageLists.keys) }
-        let bound = lazyForEaches.filter { resources.bindings[ObjectIdentifier($0)] != nil }
-        let nodes = bound.map(\.node)
-        let wanted = Set(nodes)
-        return wanted.count == resources.bindings.count && lazyForEaches.lazy.filter { wanted.contains($0.node) }.count == wanted.count ? nodes : nil
+    private var hasBoundLists: Bool {
+        guard let resources = lazyRowResources, !resources.bindings.isEmpty else { return false }
+        var found = 0
+        for list in lazyForEaches {
+            guard let binding = resources.bindings[list.node] else { continue }
+            guard binding.owner == ObjectIdentifier(list) else { return false }
+            found += 1
+        }
+        return found == resources.bindings.count
     }
     package func preparePageRow(_ id: UInt64, node: Int32, key: Value, item: Value) -> Bool {
         guard let resources = lazyRowResources, !resources.preparing,
-              let binding = resources.pageLists[node] ?? lazyForEaches.first(where: { $0.node == node }).flatMap({ resources.bindings[ObjectIdentifier($0)] }) else { return false }
+              let binding = resources.direct ?? resources.bindings[node] else { return false }
+        if let owner = binding.owner, !lazyForEaches.contains(where: { ObjectIdentifier($0) == owner }) { return false }
         resources.prepare(id, binding: binding, key: key, item: item)
         return true
     }
@@ -442,14 +446,12 @@ public final class LoomRustSession {
         precondition(Thread.isMainThread)
         guard !isPreparingLazyRowResource, trust == .app, lazyAllowed, list.isLazy, list.children.isEmpty,
               lazyForEaches.contains(where: { $0 === list }) else { return false }
-        guard document.node(list.node, is: LOOM_NODE_ROW_KEY_IS_LOCAL) else { return false }
         let resources = lazyRowResources ?? LazyRowResources()
-        let id = ObjectIdentifier(list)
-        guard resources.bindings[id] == nil else { return false }
-        resources.bindings[id] = LazyRowResources.Binding(prepare: prepare, retire: retire)
+        guard resources.bindings[list.node] == nil else { return false }
+        resources.bindings[list.node] = .init(owner: ObjectIdentifier(list), prepare: prepare, retire: retire)
         lazyRowResources = resources
-        guard let nodes = pageResourceLists, leasePageRows(nodes) else {
-            resources.bindings[id] = nil
+        guard leasePageRows(required: true, adding: true) else {
+            resources.bindings[list.node] = nil
             return false
         }
         return true
@@ -457,12 +459,11 @@ public final class LoomRustSession {
 
     package func bindPageRows(prepare: @escaping (LoomLazyRowLifetime, Value) -> Void, retire: @escaping (LoomLazyRowLifetime) -> Void) -> Bool {
         precondition(Thread.isMainThread)
-        guard opening == .direct, trust == .app, lazyRowResources == nil, case let .list(lists) = value([.string("rowLists")]), lists.count == 1,
-              let node = lists[0].asInt.flatMap(Int32.init(exactly:)), document.node(node, is: LOOM_NODE_ROW_KEY_IS_LOCAL) else { return false }
+        guard opening == .direct, trust == .app, lazyRowResources == nil else { return false }
         let resources = LazyRowResources()
-        resources.pageLists[node] = .init(prepare: prepare, retire: retire)
+        resources.direct = .init(owner: nil, prepare: prepare, retire: retire)
         lazyRowResources = resources
-        if leasePageRows([node]) { return true }
+        if leasePageRows(required: true) { return true }
         lazyRowResources = nil
         return false
     }
@@ -476,15 +477,15 @@ public final class LoomRustSession {
             resources.retiringBatches -= 1
             if lazyRowResources === resources, !resources.isActive { lazyRowResources = nil }
         }
-        for lease in retiring { lease.end() }
+        for (row, retire) in retiring { retire(row) }
     }
 
     package func endLazyRowResources() {
         guard let resources = lazyRowResources, resources.isActive, !resources.preparing else { return }
         precondition(Thread.isMainThread)
         lazyRowResources = nil
-        for lease in resources.takeRetiring() { lease.end() }
-        for lease in resources.pageRows.values { lease.end() }
+        for (row, retire) in resources.takeRetiring() { retire(row) }
+        for (row, retire) in resources.pageRows.values { retire(row) }
     }
 
     private var pending = UpdateResult()
@@ -755,24 +756,21 @@ public final class LoomRustSession {
     }
 
     public func realizeRow(withId name: String, in only: Element? = nil) -> Element? {
-        guard !isPreparingLazyRowResource else { return nil }
-        let lists = only.map { scope in
-            scope.isLazy ? [scope] : lazyForEaches.filter { sequence(first: $0, next: { $0.parent }).contains { $0 === scope } }
-        } ?? lazyForEaches
-        for inactive in [false, true] {
-            for list in lists where list.rowCount > 0 && list.isInactiveAlternative == inactive {
-                guard let id = list.scrollInstance else { continue }
-                var reply = handle?.observe([.string("listRow"), .int(Int(truncatingIfNeeded: id)), .string(name)])
-                if let count = reply?.integer(8) { stats.evaluations = Int(clamping: count) }
-                if let index = reply?.count(), !list.isLazyRowRealized(index), let row = realize(list, row: index) { return row }
-            }
-        }
-        return nil
+        guard !isPreparingLazyRowResource, !lazyForEaches.isEmpty else { return nil }
+        let scope = only.flatMap { $0.scrollInstance ?? projectedInstance(of: $0) }
+        if let only, scope.flatMap({ instances[$0] }) !== only { return nil }
+        var reply = handle?.observe([.string("listRow"), scope.map { .int(Int(truncatingIfNeeded: $0)) } ?? .null, .string(name)])
+        if let count = reply?.integer(8) { stats.evaluations = Int(clamping: count) }
+        guard let id = reply?.integer(8), let list = instances[id], let index = reply?.count() else { return nil }
+        return realize(list, row: index)
     }
 
-    func show(_ list: Element, row: Int? = nil, including index: Int? = nil) {
-        guard !isPreparingLazyRowResource, let id = list.scrollInstance else { return }
-        if accept([.string("projectChanges"), .int(Int(truncatingIfNeeded: id)), row.map(Value.int) ?? .null, index.map(Value.int) ?? .null]) != nil {
+    func show(_ list: Element? = nil, row: Int = 0, including index: Int? = nil) {
+        guard !isPreparingLazyRowResource, list == nil || list?.scrollInstance != nil else { return }
+        let command: [Value] = list?.scrollInstance.map { id in
+            [.string("projectChanges"), .int(Int(truncatingIfNeeded: id)), .int(row), index.map(Value.int) ?? .null]
+        } ?? [.string("projectChanges"), .string("fields")]
+        if accept(command) != nil {
             projectsChanges = facts & UInt32(LOOM_FACT_WATCHES_CHANGES) != 0
             readElements(projectingRows: true)
             retirePageRows(afterProjection: true)
@@ -1234,6 +1232,7 @@ public final class LoomRustSession {
         catch LoomPageFailure.timeLimit { failure = LoomPageFailure.timeLimit; runtime?.exceeded = "evaluation ran longer than \(LoomRuntimeLimits.evaluationSeconds) s"; return false }
         catch { failure = error; return false }
         facts = answered.facts
+        if !reopening, answered.lazy_margin >= 0 { lazyMargin = CGFloat(answered.lazy_margin) }
         if opening == .borrowed {
             facts &= ~UInt32(LOOM_FACT_HEARS_HOVER | LOOM_FACT_HEARS_PRESS | LOOM_FACT_HEARS_PINCH | LOOM_FACT_HEARS_SCROLL | LOOM_FACT_HEARS_LOOK)
         } else {
@@ -1441,25 +1440,28 @@ public final class LoomRustSession {
         return (head, tail ?? rest)
     }
     func setAwaitTimeout(_ seconds: Double) -> Bool { request([.string("awaitTimeout"), .double(seconds)]) != nil }
-    private var leasedLists: [Int32] = [], rowMotion: Double?, usesHeightHints = false
+    private var leasingRows = false, rowMotion: Double?, usesHeightHints = false
     package func moveRows(_ duration: Double) { rowMotion = duration; dirty = true }
     package func stopPageRows() {
-        guard let runtime, !leasedLists.isEmpty else { return }
-        leasedLists = []
-        _ = request([.string("leaseLists"), .list([])])
-        _ = request([.string("retireRows"), .list([])])
+        guard let runtime, leasingRows else { return }
+        leasingRows = false
+        _ = request([.string("retireRows"), .bool(true)])
         runtime.releasePageRows()
         runtime.finishLazyRowRemovals()
     }
     package func retirePageRows(afterProjection: Bool = false) {
-        guard let runtime, runtime.hasLazyRowResources, var reply = request([.string("retireRows"), .list(leasedLists.map { .int(Int($0)) })]) else { return }
+        guard let runtime, runtime.hasLazyRowResources, var reply = request([.string("retireRows")]) else { return }
         while let id = reply.integer(8) { runtime.releasePageRow(id) }
         if !afterProjection { runtime.finishLazyRowRemovals() }
     }
-    package func leasePageRows(_ nodes: [Int32]) -> Bool {
-        guard nodes != leasedLists else { return true }
-        guard request([.string("leaseLists"), .list(nodes.map { .int(Int($0)) })]) != nil else { return false }
-        leasedLists = nodes
+    package func leasePageRows(required: Bool = false, adding: Bool = false) -> Bool {
+        let direct = lazyRowResources?.direct != nil
+        let wants = direct || hasBoundLists
+        if required && !wants { return false }
+        guard adding || wants != leasingRows else { return true }
+        let nodes = wants ? lazyRowResources?.bindings.keys.map { Value.int(Int($0)) } : nil
+        guard request([.string("leaseLists"), direct ? .null : .list(nodes ?? [])]) != nil else { return false }
+        leasingRows = wants
         return true
     }
     private func hostHeights(_ list: Element, _ hint: (Element, Value) -> CGFloat?) -> [CGFloat]? {

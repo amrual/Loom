@@ -13,7 +13,7 @@ enum LoomSoftwarePasses {
             let rect = pass.within ?? .zero
             return LoomPixelBlur(radius: pass.radius, radius_y: pass.radiusY, within: (rect.x, rect.y, rect.z, rect.w),
                                  width: Double(size.width), height: Double(size.height), scale: Double(scale),
-                                 has_rect: pass.within == nil ? 0 : 1, extends_edges: pass.extendsEdges ? 1 : 0, linear_light: pass.linearLight ? 1 : 0)
+                                 has_rect: pass.within == nil ? 0 : 1, extends_edges: pass.extendsEdges ? 1 : 0, linear_light: pass.linearLight ? 1 : 0, grayscale: 0)
         }
         var pixels = [UInt8](data)
         guard loom_pixels_blur(&pixels, pixels.count, width, height, stride, looks, looks.count) == LOOM_BRIDGE_DONE else { return nil }

@@ -161,7 +161,7 @@ impl Drop for Stage {
         }
         if kind == host::LETTER_FRAMES {
             let question = find::<Vec<u8>>(request).unwrap();
-            let count = u32::from_le_bytes(question[32..36].try_into().unwrap()) / 2;
+            let count = u32::from_le_bytes(question[32..36].try_into().unwrap());
             let frames: Vec<_> = (0..count).map(|at| [Input::Int(0), Input::Double(f64::from(at) * 10.), Input::Double(0.), Input::Double(9.), Input::Double(16.)]).collect();
             let frames: Vec<_> = frames.iter().map(|frame| Input::List(frame)).collect();
             assert!(host::answer(request, Some(&packet(b"LPI1", &frames))));

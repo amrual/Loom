@@ -701,11 +701,15 @@ struct SplitMix(u64);
 
 impl SplitMix {
     fn below(&mut self, bound: usize) -> usize {
+        (self.next() % bound as u64) as usize
+    }
+
+    fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        ((z ^ (z >> 31)) % bound as u64) as usize
+        z ^ (z >> 31)
     }
 }
 
@@ -1046,3 +1050,6 @@ ScrollView {
     assert_eq!(view.offset(view.named("feed"))[1], 120.);
     assert_eq!(view.value("phases"), Value::list(vec![]));
 }
+
+#[path = "stability.rs"]
+mod stability;

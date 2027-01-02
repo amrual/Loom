@@ -200,17 +200,8 @@ final class HostedGlassSlotTests: XCTestCase {
     @MainActor func testReusingAPaneOnAnotherBackdropReplacesItsTintAndRadius() throws {
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.makeGlass = { _ in Surface() }
-        let view = openPage(document: try LoomCompiler.compile("""
-        state page = 0
-        ZStack {
-            if page == 0 {
-                Rect().frame(width: 80, height: 40).glass(radius: 8, tint: "#ff0000").id("first")
-            }
-            if page == 2 {
-                Rect().frame(width: 120, height: 50).glass(radius: 20, tint: "#0000ff").id("second")
-            }
-        }
-        """), context: context, frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+        let document = try LoomCompiler.compile(Self.fixture("rust-page-floating-glass"))
+        let view = openPage(document: document, context: context, initialState: ["page": .int(0)], frame: CGRect(x: 0, y: 0, width: 300, height: 200))
         let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
@@ -219,15 +210,22 @@ final class HostedGlassSlotTests: XCTestCase {
         let red = try XCTUnwrap(surface.applied?.tint)
         XCTAssertEqual(surface.applied?.radius, 8)
         set(view, "page", .int(1))
-        view.updateNow()
         XCTAssertNil(first.layer)
         set(view, "page", .int(2))
-        view.updateNow()
         let second = try layer(view, id: "second")
         XCTAssertIdentical(second.surface?.hostedGlass, first)
         XCTAssertIdentical(first.layer?.superlayer, second)
         XCTAssertEqual(surface.applied?.radius, 20)
         XCTAssertNotEqual(try XCTUnwrap(surface.applied?.tint), red)
+        set(view, "page", .int(3))
+        XCTAssertNil(view.mountedLayer("pill"))
+        set(view, "shown", .bool(true))
+        let pill = try layer(view, id: "pill")
+        let host = try XCTUnwrap(pill.surface?.hostedGlass?.layer)
+        XCTAssertEqual(host.bounds.height, 36)
+        XCTAssertEqual(host.convert(host.bounds, to: view.layer), view.pageRect(id: "pill"))
+        XCTAssertEqual(pill.superlayer?.cornerRadius, 0)
+        XCTAssertFalse(try XCTUnwrap(pill.superlayer).masksToBounds)
     }
 
     @MainActor func testMissingOrIncompatibleRootDoesNotAttachGlass() {

@@ -68,7 +68,7 @@ extension LoomFlights {
         let key = ObjectIdentifier(window)
         guard let overlay = overlays[key] else { return }
         guard LoomPresentationHostPlan.shouldReleaseOverlay(
-            usesOverlay: registry.usesOverlay(of: window),
+            usesOverlay: registry?.observe([.string("parked"), .string("window"), .int(Int(bitPattern: key))])?.firstFlag == true,
             hasDropAnimation: overlay.layer?.sublayers?.contains(where: { $0.animation(forKey: LoomPresentationHostPlan.dropKey) != nil }) == true
         ) else { return }
         overlay.removeFromSuperview()

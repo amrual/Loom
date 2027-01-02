@@ -676,8 +676,17 @@ impl Default for LaunchOptions {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowFlight {
+    pub window: u64,
+    pub snapshot: bool,
+    pub parked: bool,
+    pub source: Option<u64>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingFlight {
+    pub host: Option<WindowFlight>,
     pub serial: u64,
     pub launch: FlightLaunch,
     pub concealed: Option<(u64, InstanceId)>,
@@ -685,8 +694,40 @@ pub struct PendingFlight {
     pub deadline: f64,
 }
 
+impl PendingFlight {
+    fn deliver(
+        &self,
+        page: &mut Page<'_>,
+        since: f64,
+        source: Frame,
+        snapshot: Frame,
+        anchors: &[(&str, [f64; 2])],
+        visible: Frame,
+        reduces_motion: bool,
+    ) -> Result<FlightDelivery> {
+        let empty = HashSet::new();
+        let pictured = self.launch.picture.is_some() || self.host.is_some_and(|host| host.snapshot);
+        let ghost = pictured.then(|| ghost_name(self.serial));
+        page.deliver_flight(&FlightDeliveryRequest {
+            name: &self.launch.id,
+            since,
+            source,
+            snapshot,
+            corner_radius: self.launch.corner_radius,
+            ghost: ghost.as_deref(),
+            anchors,
+            visible,
+            known: self.known.get(&page.id()).unwrap_or(&empty),
+            deadline: self.host.map(|_| self.deadline),
+            reduces_motion,
+            limit: MOST_ROUTES,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActiveLanding {
+    pub host: Option<WindowFlight>,
     pub serial: u64,
     pub id: String,
     pub page_id: u64,
@@ -883,18 +924,71 @@ impl Flights {
             return None;
         }
         self.cancel_pending(&launch.id, None);
+        Some(self.register(launch, concealed, now, None))
+    }
+
+    pub fn register(&mut self, launch: FlightLaunch, concealed: Option<(u64, InstanceId)>, now: f64, host: Option<WindowFlight>) -> u64 {
         self.serial = self.serial.wrapping_add(1);
         let serial = self.serial;
         let deadline = now + launch.wait();
         self.pending.push(PendingFlight {
+            host,
             serial,
             launch,
             concealed,
             known: HashMap::new(),
             deadline,
         });
-        self.park(serial);
-        Some(serial)
+        if host.is_none() {
+            self.park(serial);
+        }
+        serial
+    }
+
+    pub fn deliver_in_window(
+        &mut self,
+        serial: u64,
+        window: u64,
+        page: &mut Page<'_>,
+        since: f64,
+        source: Frame,
+        snapshot: Frame,
+        anchors: &[(&str, [f64; 2])],
+        visible: Frame,
+        reduces_motion: bool,
+    ) -> Result<(FlightDelivery, f64)> {
+        let index = self.pending.iter().position(|e| e.serial == serial && e.host.is_some_and(|h| h.window == window)).ok_or(Error::InvalidReference)?;
+        let entry = &self.pending[index];
+        let timeout = entry.launch.timeout;
+        let result = entry.deliver(page, since, source, snapshot, anchors, visible, reduces_motion)?;
+        if let FlightDelivery::Landed { spots, .. } = &result {
+            let entry = self.pending.remove(index);
+            self.land(page.id(), &entry, spots, Vec::new(), since);
+        }
+        Ok((result, timeout))
+    }
+
+    pub fn finish_in_window(&mut self, serial: u64, target: Option<InstanceId>) -> Option<bool> {
+        let host = if let Some(target) = target {
+            let index = self.landings.iter().position(|e| e.serial == serial && e.host.is_some() && e.element == target)?;
+            self.landings.remove(index).host?
+        } else {
+            let host = self.window_flight(serial)?;
+            self.pending.retain(|e| e.serial != serial);
+            self.landings.retain(|e| e.serial != serial);
+            host
+        };
+        let Some(source) = host.source else { return Some(false) };
+        Some(!self.window_flights().any(|(_, host)| host.source == Some(source)))
+    }
+
+    fn window_flights(&self) -> impl Iterator<Item = (u64, WindowFlight)> + '_ {
+        let pending = self.pending.iter().filter_map(|e| Some((e.serial, e.host?)));
+        pending.chain(self.landings.iter().filter_map(|e| Some((e.serial, e.host?))))
+    }
+
+    pub fn window_flight(&self, serial: u64) -> Option<WindowFlight> {
+        self.window_flights().find(|&(id, _)| id == serial).map(|(_, host)| host)
     }
 
     pub fn remember_targets(&mut self, serial: u64, page: &Page<'_>) {
@@ -1032,7 +1126,6 @@ impl Flights {
             width: viewport.width,
             height: viewport.height,
         });
-        let empty_known = HashSet::new();
         let mut caught = Vec::new();
         let mut index = 0;
         while index < self.pending.len() {
@@ -1043,21 +1136,15 @@ impl Flights {
                 .iter()
                 .map(|(key, at)| (key.as_str(), back.applied(*at)))
                 .collect();
-            let ghost = entry.launch.picture.map(|_| ghost_name(entry.serial));
-            let delivery = target.deliver_flight(&FlightDeliveryRequest {
-                name: &entry.launch.id,
+            let delivery = entry.deliver(
+                target,
                 since,
-                source: back.bounds(entry.launch.frame),
-                snapshot: back.bounds(entry.launch.parked_frame()),
-                corner_radius: entry.launch.corner_radius,
-                ghost: ghost.as_deref(),
-                anchors: &anchors,
-                visible: visible_rect,
-                known: entry.known.get(&page_id).unwrap_or(&empty_known),
-                deadline: None,
-                reduces_motion: false,
-                limit: MOST_ROUTES,
-            });
+                back.bounds(entry.launch.frame),
+                back.bounds(entry.launch.parked_frame()),
+                &anchors,
+                visible_rect,
+                false,
+            );
             match delivery {
                 Ok(FlightDelivery::Landed { mut spots, union }) => {
                     let entry = self.pending.remove(index);
@@ -1083,6 +1170,7 @@ impl Flights {
 
     fn land(&mut self, page_id: u64, entry: &PendingFlight, spots: &[FlightSpot], images: Vec<StandInImage>, now: f64) {
         self.landings.extend(spots.iter().map(|spot| ActiveLanding {
+            host: entry.host,
             serial: entry.serial,
             id: entry.launch.id.clone(),
             page_id,

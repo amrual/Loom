@@ -1971,6 +1971,94 @@ impl Effects {
 mod tests {
     use super::*;
 
+    fn gradient_record(fields: &[(&str, crate::session::Input<'_>)]) -> Shades {
+        let constants = crate::binary::Constants::default();
+        let mut arena = crate::values::Arena::default();
+        let record = crate::session::Input::Record(fields).value(&constants, &mut arena).unwrap();
+        let fields = Fields { values: Values { constants: &constants, arena: &arena }, record };
+        gradient(&fields, &mut Theme::standard(false)).unwrap().unwrap()
+    }
+
+    #[test]
+    fn gradient_axial_points_and_stop_fallbacks() {
+        use crate::session::Input::{Double, List, Text};
+        let pair = ("colors", List(&[Text("red"), Text("blue")]));
+        let triple = ("colors", List(&[Text("red"), Text("green"), Text("blue")]));
+        let plain = gradient_record(&[pair]);
+        let Shape::Axial { start, end } = plain.shape else { panic!() };
+        assert!((start[0] - 0.5).abs() < 1e-6 && start[1].abs() < 1e-6);
+        assert!((end[0] - 0.5).abs() < 1e-6 && (end[1] - 1.).abs() < 1e-6);
+        let places = |shades: &Shades| shades.stops.iter().map(|stop| stop.0).collect::<Vec<_>>();
+        assert_eq!(places(&plain), [0., 1.]);
+        let explicit = gradient_record(&[
+            triple,
+            ("start", List(&[Double(0.), Double(0.25)])),
+            ("end", List(&[Double(1.), Double(0.75)])),
+            ("stops", List(&[Double(0.), Double(0.4), Double(1.)])),
+        ]);
+        assert_eq!(explicit.shape, Shape::Axial { start: [0., 0.25], end: [1., 0.75] });
+        assert_eq!(places(&explicit), [0., 0.4, 1.]);
+        let mismatch = gradient_record(&[triple, ("locations", List(&[Double(0.), Double(1.)]))]);
+        assert_eq!(places(&mismatch), [0., 0.5, 1.]);
+        let invalid = gradient_record(&[pair, ("stops", List(&[Double(0.), Double(f64::NAN)]))]);
+        assert_eq!(invalid, plain);
+    }
+
+    #[test]
+    fn gradient_points_require_two_finite_float_coordinates() {
+        use crate::session::Input::{Double, Int, List, Record};
+        let constants = crate::binary::Constants::default();
+        let mut arena = crate::values::Arena::default();
+        let record = Record(&[
+            ("short", List(&[Double(0.5)])),
+            ("nan", List(&[Double(f64::NAN), Double(0.5)])),
+            ("infinite", List(&[Double(f64::INFINITY), Double(0.5)])),
+            ("overflow", List(&[Double(1e300), Double(0.5)])),
+            ("point", List(&[Int(0), Double(1.)])),
+        ]).value(&constants, &mut arena).unwrap();
+        let fields = Fields { values: Values { constants: &constants, arena: &arena }, record };
+        for name in ["short", "nan", "infinite", "overflow"] {
+            assert_eq!(fields.point(name).unwrap(), None);
+        }
+        assert_eq!(fields.point("point").unwrap(), Some([0., 1.]));
+    }
+
+    #[test]
+    fn gradient_radial_defaults_and_conic_directions() {
+        use crate::session::Input::{Double, Int, List, Text};
+        use std::f64::consts::FRAC_PI_2;
+        let colors = ("colors", List(&[Text("#ff000000"), Text("#0000ff")]));
+        let radial = gradient_record(&[colors, ("type", Text("radial"))]);
+        assert_eq!(radial.shape, Shape::Radial { start: [0.5; 2], end: [1.; 2] });
+        let conic = ("type", Text("conic"));
+        let middle = List(&[Double(0.5), Double(0.5)]);
+        let diagonal = gradient_record(&[
+            colors, conic, ("center", List(&[Double(0.2), Double(0.3)])), ("end", List(&[Double(0.8), Double(0.9)])),
+        ]);
+        assert_eq!(diagonal.shape, Shape::Conic { center: [0.2, 0.3], angle: (0.9_f64 - 0.3).atan2(0.8 - 0.2) });
+        let down = gradient_record(&[colors, conic, ("center", middle), ("end", List(&[Double(0.5), Double(1.)]))]);
+        let explicit = gradient_record(&[
+            colors, conic, ("start", middle), ("startAngle", Double(FRAC_PI_2)), ("end", List(&[Double(0.), Double(0.)])),
+        ]);
+        for shades in [down, explicit] {
+            let Shape::Conic { center, angle } = shades.shape else { panic!() };
+            assert_eq!(center, [0.5; 2]);
+            assert!((angle - FRAC_PI_2).abs() < 1e-9);
+        }
+        let large = gradient_record(&[colors, conic, ("startAngle", Double(1e18))]);
+        let Shape::Conic { angle, .. } = large.shape else { panic!() };
+        assert!((angle.cos() - 1e18_f64.cos()).abs() < 1e-12);
+        assert!((angle.sin() - 1e18_f64.sin()).abs() < 1e-12);
+        let nan = gradient_record(&[colors, conic, ("startAngle", Double(f64::NAN))]);
+        assert_eq!(nan.shape, Shape::Conic { center: [0.5; 2], angle: 0. });
+        for invalid in [f64::NAN, f64::INFINITY, f64::MAX] {
+            let shades = gradient_record(&[colors, conic, ("center", List(&[Double(invalid), Int(0)])), ("startAngle", Double(invalid))]);
+            let Shape::Conic { center, angle } = shades.shape else { panic!() };
+            assert_eq!(center, [0.5; 2]);
+            assert!(angle.is_finite());
+        }
+    }
+
     #[test]
     fn conic_angles_wrap_at_a_full_turn() {
         use std::f64::consts::PI;

@@ -4,40 +4,10 @@ struct LoomMaterialKey: Hashable {
     let material: Int
     let dark: Bool
     let reduced: Bool
-    let inactive: Bool
-    let behindWindow: Bool
-
-    init(material: Int, dark: Bool, reduced: Bool, inactive: Bool = false, behindWindow: Bool = false) {
-        self.material = material
-        self.dark = dark
-        self.reduced = reduced
-        self.inactive = inactive
-        self.behindWindow = behindWindow
-    }
+    var inactive = false
+    var behindWindow = false
 
     var keepsWholeView: Bool { LoomMaterialTemplatePlan.keepsWholeView(inactive: inactive, behindWindow: behindWindow, isFull: LoomMaterialTemplates.isFull(material)) }
-
-    func with(inactive: Bool) -> LoomMaterialKey {
-        LoomMaterialKey(material: material, dark: dark, reduced: reduced, inactive: inactive, behindWindow: behindWindow)
-    }
-
-    var withinWindow: LoomMaterialKey {
-        LoomMaterialKey(material: material, dark: dark, reduced: reduced, inactive: inactive)
-    }
-
-    func firstAvailable<Template>(_ template: (LoomMaterialKey) -> Template?) -> Template? {
-        for attempt in LoomMaterialTemplatePlan.cloneAttempts(inactive: inactive, behindWindow: behindWindow) {
-            switch attempt {
-            case .exact:
-                if let found = template(self) { return found }
-            case .activeVariant:
-                if let found = template(with(inactive: false)) { return found }
-            case .withinWindowVariant:
-                return withinWindow.firstAvailable(template)
-            }
-        }
-        return nil
-    }
 
     func captured(hasBackdrop: Bool) -> LoomMaterialCapture? {
         if inactive { return .flatSublayers }

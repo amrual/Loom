@@ -162,17 +162,12 @@ impl Pass {
         }
     }
 
-    pub fn batch(&mut self, first: bool, limit: usize) -> usize {
-        self.batch = if first { self.first.len() } else { BATCH.min(self.later.len()) };
-        self.batch.min(limit.max(1))
-    }
-
-    pub fn next(&mut self, first: bool) -> Option<usize> {
+    pub fn next_item(&mut self) -> Option<usize> {
+        if let Some(index) = self.first.pop_front() {
+            return Some(index);
+        }
         while self.batch > 0 {
             self.batch -= 1;
-            if first {
-                return self.first.pop_front();
-            }
             let (index, id) = self.later.pop_front()?;
             if self.wanted.is_some() {
                 return Some(index);
@@ -371,9 +366,10 @@ impl Plan {
         self.passes.get_mut(&serial).filter(|p| p.seed.is_some() || p.generation == self.generation)
     }
 
-    pub fn list(&mut self, serial: usize, screens: &[String], open: Ids) -> Option<bool> {
+    pub fn list(&mut self, serial: usize, screens: &[String], open: Ids, limit: usize) -> Option<(bool, usize)> {
         let pass = self.pass(serial)?;
         pass.list(screens, open);
+        let workers = pass.first.len().min(limit.max(1));
         let full = pass.wanted.is_none();
         if pass.seed.is_none() {
             self.sources_unavailable = false;
@@ -381,7 +377,20 @@ impl Plan {
         if full {
             self.queue = Some(serial);
         }
-        Some(full)
+        Some((full, workers))
+    }
+
+    pub fn batch(&mut self, serial: usize, limit: usize) -> Option<usize> {
+        let pass = self.pass(serial)?;
+        if !pass.first.is_empty() {
+            return None;
+        }
+        pass.batch = BATCH.min(pass.later.len());
+        let workers = pass.batch.min(limit.max(1));
+        if workers == 0 {
+            self.close_queue(serial);
+        }
+        Some(workers)
     }
 
     pub fn opening(&mut self, id: &str) -> Option<(usize, usize)> {
@@ -389,7 +398,7 @@ impl Plan {
         Some((serial, self.pass(serial)?.queued.remove(id)?))
     }
 
-    pub fn close_queue(&mut self, serial: usize) {
+    fn close_queue(&mut self, serial: usize) {
         if self.queue == Some(serial) {
             self.queue = None;
         }

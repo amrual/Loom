@@ -156,7 +156,7 @@ public final class Flights {
     func airborne(in screen: Screen) -> [Element] { screen.hostedPage?.airborne.compactMap(screen.runtime.projectedElement(instance:)) ?? [] }
 
     func picture(named name: String) -> HostPicture? {
-        guard name.hasPrefix(LoomFlightRecord.ghostPrefix), var reply = ask("picture", .string(name)), let id = reply.integer(4), held[id] != nil else { return nil }
+        guard name.hasPrefix(LoomFlights.ghostPrefix), var reply = ask("picture", .string(name)), let id = reply.integer(4), held[id] != nil else { return nil }
         return HostPicture(id: UInt32(id))
     }
 
@@ -251,7 +251,7 @@ extension Screen {
     @discardableResult
     public func launchFlight(_ id: String, snapshotFrame: CGRect? = nil, anchors: [String: CGPoint] = [:], parks: Bool = false, timeout: Double = 1,
                       drop: LoomFlightDrop = .fade, conceals: Bool = false) -> Bool {
-        guard isInWindow, let (source, local) = runtime.pageSession?.flightPart("flightSource", .string(id), in: runtime.root) else { return false }
+        guard isInWindow, let (source, local) = runtime.pageSession?.flightSource(id, in: runtime.root) else { return false }
         cancelFlight(id, animated: false)
         guard !reducesMotion else { return false }
         let launch = LoomFlightLaunch(id: id, frame: placement.bounds(local), cornerRadius: source.style.cornerRadius, snapshotFrame: snapshotFrame.map(placement.bounds),

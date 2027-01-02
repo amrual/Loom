@@ -20,6 +20,21 @@ fn run(
 }
 
 #[test]
+fn grayscale_preserves_padding_and_rejects_incomplete_rows_before_writing() {
+    let gray = LoomPixelBlur { grayscale: 1, ..Default::default() };
+    let input = [0, 0, 128, 128, 1, 2, 3, 4, 0, 255, 0, 255];
+    let mut bytes = input;
+    for (w, h, stride) in [(2, 2, 8), (2, 1, 4), (0, 1, 4), (1, 0, 4), (1, 1, usize::MAX), (usize::MAX, 1, 4)] {
+        assert_eq!(run(&mut bytes, w, h, stride, &[gray]), REFUSED);
+        assert_eq!(bytes, input);
+    }
+    assert_eq!(run(&mut bytes, 1, 2, 8, &[gray, gray]), REFUSED);
+    assert_eq!(bytes, input);
+    assert_eq!(run(&mut bytes, 1, 2, 8, &[gray]), DONE);
+    assert_eq!(bytes, [65, 65, 65, 128, 1, 2, 3, 4, 220, 220, 220, 255]);
+}
+
+#[test]
 fn padded_rows_become_tight_rgba_without_needing_last_row_padding() {
     let source = [64, 32, 16, 128, 255, 255, 255, 255, 0, 8, 4, 32];
     let mut bytes = source;

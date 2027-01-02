@@ -255,8 +255,12 @@ final class LoomMorphingText: LoomInlineEmoji {
         } else if let build, let letters = build.letters(drawn) ?? build.window() ?? build.bands() {
             next = letters
         } else {
-            if plan.fallback, let swap = LoomContentTransition.text("textMorph", from: old.side.box.string as String, to: side.box.string as String, reducesMotion: request.reduced) {
-                layer.add(CATransition(swap), forKey: kCATransition)
+            if plan.fallback, old.side.box.string as String != side.box.string as String {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = plan.duration
+                fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                layer.add(fade, forKey: kCATransition)
             }
             return
         }

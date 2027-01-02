@@ -24,7 +24,9 @@ typedef struct {
     uint64_t generation;
     double used;
     bool storable, purged, prepared, rejected, park, release;
+    uint8_t region, padding;
 } LoomImageProbe;
+static const uint8_t LoomIndividualImage = 0, LoomFirstSlice = 1, LoomNextSlice = 2;
 
 typedef struct {
     size_t slot, removed, count, parkedCount, capacity;

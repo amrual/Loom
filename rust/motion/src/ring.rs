@@ -367,14 +367,14 @@ fn around(center: Point, angle: f64, radius: f64) -> Point {
 
 #[derive(Clone, Debug, Default)]
 pub struct FlowCache {
-    paths: Vec<([f64; 3], FlowPath)>,
+    paths: Vec<([f64; 4], FlowPath)>,
 }
 
 impl FlowCache {
     const LIMIT: usize = 8;
 
     pub fn path(&mut self, diameter: f64, center: Point, radius: f64) -> &FlowPath {
-        let key = [diameter, center.y, radius];
+        let key = [diameter, center.x, center.y, radius];
         let index = self.paths.iter().position(|(known, _)| *known == key).unwrap_or_else(|| {
             if self.paths.len() >= Self::LIMIT {
                 self.paths.clear();

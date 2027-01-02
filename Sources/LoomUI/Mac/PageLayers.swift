@@ -270,7 +270,7 @@ extension LoomPageLayers {
                 return attached(paint(concealed ? nil : TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: Insets(), align: align, space: space, spoiler: revealed ? .shown : .hidden), .center))
             }
             let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: Insets(), align: align, space: space, fitWrapped: PaintedText.canFit(box))
-            let gravity = TextRasterizer.Plan.gravity(plan.mode), cached = TextRasterizer.shared.hit(plan.key, box: box)
+            let gravity = plan.gravity, cached = TextRasterizer.shared.hit(plan, box: box)
             let host = box.key.host != nil, small = plan.size.width * plan.size.height <= 2048
             let grows = box.emojis.isEmpty && StreamedText.fillsBands(box, plan), keeps = host || !grows && !small && plan.mode != 0
             let nativeInk = liveSpoiler || TextLayer.drawsLive(box, color: color, space: space)
@@ -279,8 +279,8 @@ extension LoomPageLayers {
                     let old = (kept as? (LiveTextLayer, TextBox))?.0
                     let spec = LiveTextLayer.spec(box, bounds: CGRect(origin: .zero, size: size), inset: Insets(), align: align, color: color, scale: scale, space: space)
                     if !nativeInk, let first = box.pageInk, first !== old, first.superlayer != nil, first.key == spec.key {
-                        if let hit = TextRasterizer.shared.hit(plan.key, box: box) { layer.contents = hit }
-                        else { TextRasterizer.shared.draw(plan, box: box, color: color, scale: scale, async: false) { if case let .image(image) = $0 { layer.contents = image } } }
+                        if let hit = TextRasterizer.shared.hit(plan, box: box) { layer.contents = hit }
+                        else { TextRasterizer.shared.draw(plan, box: box, async: false) { if case let .image(image) = $0 { layer.contents = image } } }
                         return box
                     }
                     let ink = old ?? LiveTextLayer()
@@ -295,11 +295,11 @@ extension LoomPageLayers {
             if keeps || grows {
                 return attached(LoomMacPaintGrown(scale, gravity, false) { [palette = theme.identity] layer, kept in
                     let old = kept as? PaintedText
-                    let grown = PaintedText(box, plan.key, palette: palette, after: keeps ? nil : old)
+                    let grown = PaintedText(box, plan, palette: palette, after: keeps ? nil : old)
                     if keeps, old?.matches(grown) == true, layer.contents != nil { return grown }
                     if let cached { grown.bands = []; layer.contents = cached; return grown }
                     let origin = grown.streamed == nil ? nil : StreamedText.origin(box, plan, in: size)
-                    TextRasterizer.shared.draw(plan, box: box, color: color, scale: scale, async: false, streamed: origin == nil ? nil : grown.streamed, banded: origin != nil, store: host && small || !TextLayer.storable(box), direct: keeps) { drawing in
+                    TextRasterizer.shared.draw(plan, box: box, async: false, streamed: origin == nil ? nil : grown.streamed, banded: origin != nil, store: host && small || !TextLayer.storable(box), direct: keeps) { drawing in
                         if case let .bands(bands) = drawing, let origin { StreamedText.show(bands, on: layer, layers: &grown.bands, at: origin, scale: scale); return }
                         grown.bands = []
                         if case let .image(image) = drawing { layer.contents = image } else { layer.contents = nil }
@@ -309,8 +309,8 @@ extension LoomPageLayers {
             }
             if let cached { return attached(paint(cached, gravity)) }
             let store = small || !TextLayer.storable(box)
-            let image = TextRasterizer.raster(plan, box: box, color: color, scale: scale, direct: true)
-            if store, let image { TextRasterizer.shared.store(plan.key, image, box: box) }
+            let image = TextRasterizer.raster(plan, box: box, direct: true)
+            if store, let image { TextRasterizer.shared.store(plan, image, box: box) }
             return attached(paint(image, gravity))
         }
         guard kind == .picture, s.isPlainLeaf else { return nil }
@@ -335,7 +335,7 @@ extension LoomPageLayers {
         }
         let symbolFallback = LoomSymbolStyle.fallback(img.symbol, name: s.image), name = symbolFallback ?? s.image
         guard theme.symbolsOnly || LoomImageNames.watched.isEmpty || LoomImageNames.watched[name] == nil else { return nil }
-        let r = name.isEmpty ? nil : ImageLayer.resolvePlain(s, font: font, foreground: foreground, name: name, symbolFallback: symbolFallback, size: size, scale: scale, theme: theme, space: nil, tint: ImageLayer.ownTint(s, theme: theme))
+        let r = name.isEmpty ? nil : ImageLayer.resolvePlain(s, font: font, foreground: foreground, name: name, symbolFallback: symbolFallback, size: size, scale: scale, theme: theme)
         return LoomMacPaintImage(r?.image, scale, ImageLayer.gravity(mode), clips, r?.center ?? ImageLayer.fullCenter, false)
     }
 
@@ -364,8 +364,9 @@ extension LoomPageLayers {
         if kind != 3 { removeDisplacement(layer) }
         switch kind {
         case 1:
-            guard let name = reader.text(), let radius = reader.double(), let mask = reader.byte(), let image = reader.text() else { return false }
-            applyMaterial(layer, name, flags: flags, tint: tint, radius: radius, corners: CACornerMask(rawValue: UInt(mask)), image: image)
+            guard let active = reader.byte(), let inactive = reader.byte(), let name = reader.text(),
+                  let radius = reader.double(), let mask = reader.byte(), let image = reader.text() else { return false }
+            applyMaterial(layer, name, variants: (active, inactive), flags: flags, tint: tint, radius: radius, corners: CACornerMask(rawValue: UInt(mask)), image: image)
         case 2:
             guard applyVariableBlur(layer, &reader) else { return false }
         case 3:

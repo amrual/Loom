@@ -467,14 +467,6 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     }
                     return Some(out.0);
                 }
-                [Input::Text("rowLists")] => {
-                    let nodes = session.row_lists();
-                    let mut out = frame::Writer(Vec::new());
-                    out.byte(6)?;
-                    out.count(nodes.len())?;
-                    for node in nodes { out.value(session.values(), Value::Int(i64::from(node)), 0)?; }
-                    return Some(out.0);
-                }
                 [Input::Text("rowItems"), node] => {
                     let mut out = frame::Writer(Vec::new());
                     out.value(session.values(), session.lazy_items(integer(node)?).unwrap_or(Value::Null), 0)?;
@@ -936,6 +928,9 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         _ => return None,
                     });
                 }
+                [Input::Text("projectChanges"), Input::Text("fields")] => {
+                    live.page.with_session(|s| s.project_field_rows()).ok()?;
+                }
                 [Input::Text("projectChanges"), rows] => {
                     live.page.project_changes(projected_rows(rows)?, None).ok()?;
                 }
@@ -962,8 +957,18 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     };
                     live.page.project_changes(vec![rows], Some(id)).ok()?;
                 }
-                [Input::Text("leaseLists"), Input::List(nodes)] => {
-                    let nodes = nodes.iter().copied().map(integer).collect::<Option<Vec<u32>>>()?;
+                [Input::Text("leaseLists"), target] => {
+                    use super::document::node_facts::{ROW_KEY_IS_LOCAL, rows_and_scrolling};
+                    let nodes = match target {
+                        Input::Null => vec![session.single_row_list()?],
+                        Input::List(nodes) => nodes.iter().copied().map(integer).collect::<Option<Vec<u32>>>()?,
+                        _ => return None,
+                    };
+                    let document = session.document();
+                    for &node in &nodes {
+                        let item = document.tree.nodes.get(node as usize)?;
+                        if rows_and_scrolling(document, item) & ROW_KEY_IS_LOCAL == 0 { return None; }
+                    }
                     live.page.with_session(|s| s.lease_lists(nodes)).ok()?;
                     return Some(vec![1]);
                 }
@@ -973,9 +978,12 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     }).ok()?;
                     return Some(vec![u8::from(changed)]);
                 }
-                [Input::Text("retireRows"), Input::List(nodes)] => {
-                    let nodes = nodes.iter().copied().map(integer).collect::<Option<Vec<u32>>>()?;
-                    let gone = live.library.released_rows(session, &nodes)?;
+                [Input::Text("retireRows"), Input::Bool(true)] => {
+                    live.page.with_session(|s| s.lease_lists(Vec::new())).ok()?;
+                    return live.library.released_rows(None).map(|_| vec![1]);
+                }
+                [Input::Text("retireRows")] => {
+                    let gone = live.library.released_rows(Some(session))?;
                     let mut w = frame::Writer(Vec::new());
                     for row in gone { w.put(&row.to_le_bytes())?; }
                     return Some(w.0);

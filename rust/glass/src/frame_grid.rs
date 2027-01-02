@@ -183,17 +183,45 @@ impl FrameGrid {
         if lo >= self.known.len() || self.known[lo] - u0 >= self.period / 2.0 {
             return self.target(t, frames);
         }
-        let at = lo as i64 + frames;
+        let at = lo as i128 + i128::from(frames);
+        if at < 0 {
+            return self.known[0] + at as f64 * self.period + self.start_offset;
+        }
         if let Some(&known) = usize::try_from(at).ok().and_then(|i| self.known.get(i)) {
             return known + self.start_offset;
         }
         self.known[self.known.len() - 1]
-            + (at - self.known.len() as i64 + 1) as f64 * self.period
+            + (at - self.known.len() as i128 + 1) as f64 * self.period
             + self.start_offset
     }
 
     pub fn last_target(&self, not_after: f64) -> Option<f64> {
         let lo = prefix_end(self.known.len(), |i| self.known[i] <= not_after);
         (lo > 0).then(|| self.known[lo - 1])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FrameGrid;
+
+    #[test]
+    fn delivered_target_extrapolates_before_first_known_frame() {
+        let mut grid = FrameGrid::new(1.0, 0.01);
+        grid.known = vec![1.0, 1.01, 1.03, 1.04];
+        grid.start_offset = 0.002;
+
+        let t = 0.9905;
+        let before = grid.delivered_target(t, -1);
+        assert!((before - 0.992).abs() < 1e-9, "got {before}");
+
+        let earlier = grid.delivered_target(t, -3);
+        assert!((earlier - 0.972).abs() < 1e-9, "got {earlier}");
+
+        let inside = grid.delivered_target(t, 2);
+        assert!((inside - 1.032).abs() < 1e-9, "got {inside}");
+
+        let after = grid.delivered_target(t, 5);
+        assert!((after - 1.062).abs() < 1e-9, "got {after}");
     }
 }

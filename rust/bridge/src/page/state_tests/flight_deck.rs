@@ -569,3 +569,115 @@ fn the_app_hears_a_call_once_while_a_view_flies() {
     assert_eq!((tell(0.2), caught(0.2)), ([1, 0], [0, 0]));
     assert!(crate::free(page));
 }
+
+#[test]
+fn window_flights_keep_their_targets_snapshots_and_source_until_the_last_landing() {
+    let page = open_page(HISTORY);
+    draw(page, 7.);
+    let deck = Deck::open();
+    let rect = list(&[0, 0, 10, 10].map(int));
+    let visible = list(&[0, 0, 400, 300].map(int));
+    let launch = |window, name: &str, source: Vec<u8>, parked: &[u8]| {
+        let mut reply = deck.tell(&[
+            text("launch"), num(7.), int(window), text(name), rect.clone(), num(0.), num(1.),
+            YES.to_vec(), parked.to_vec(), source, list(&[int(page as usize)]),
+        ]).unwrap();
+        let serial = reply.u64();
+        assert_eq!(reply.f64(), 1.);
+        let ghost = format!("loom.flight:{serial}");
+        assert_eq!(reply.u32() as usize, ghost.len());
+        assert_eq!(&reply.0[reply.1..], ghost.as_bytes());
+        serial
+    };
+    let has = |phase: &str, window, name: &str| seen(deck.0, &[text(phase), int(window), text(name)]).unwrap().take() == [1];
+    let overlay = |window| seen(deck.0, &[text("parked"), text("window"), int(window)]).unwrap().take() == [1];
+    let picture = |name: &str| seen(deck.0, &[text("picture"), text("window"), text(name)]).map(|mut r| r.u64());
+    let finish = |serial, target| deck.tell(&[text("cancel"), int(serial as usize), target]).map(|mut r| r.take() == [1]);
+    let deliver = |serial, window, now| ask(page, &[
+        text("flight"), int(deck.0 as usize), int(window), int(serial as usize), num(now),
+        rect.clone(), rect.clone(), list(&[]), visible.clone(),
+    ]);
+    let first = launch(10, "send", int(303), NO);
+    let ghost = format!("loom.flight:{first}");
+    assert!(has("pending", 10, "send") && !has("pending", 11, "send") && !has("pending", 10, "other"));
+    assert!(!overlay(10) && !has("landing", 10, "send"));
+    assert_eq!(picture(&ghost), Some(first));
+    for invalid in ["loom.flight:99", "loom.flight:", "1"] {
+        assert_eq!(picture(invalid), None);
+    }
+    let other = launch(11, "send", int(303), YES);
+    assert_ne!(first, other);
+    let plain = launch(10, "plain", NULL.to_vec(), NO);
+    assert!(overlay(11) && !overlay(10));
+    assert_eq!(finish(plain, NULL.to_vec()), Some(false));
+    assert!(deliver(first, 11, 7.).is_none());
+    assert_eq!(deliver(first, 10, 7.).unwrap().last(), Some(&0));
+    assert_eq!(deliver(other, 11, 8.).unwrap().last(), Some(&2));
+    assert_eq!(finish(other, NULL.to_vec()), Some(false));
+    assert!(!overlay(11));
+    send(page, 7.1, "append");
+    let row = named(page, "row2");
+    let mut receipt = Writer(vec![3]);
+    receipt.count(1).unwrap();
+    receipt.u64(row).unwrap();
+    receipt.floats(&[0.2, 1.2]).unwrap();
+    assert!(deliver(first, 10, 7.1).unwrap().ends_with(&receipt.0));
+    assert!(has("landing", 10, "send") && overlay(10) && !has("pending", 10, "send") && !has("landing", 11, "send"));
+    assert!(deliver(first, 10, 7.2).is_none());
+    assert_eq!(picture(&ghost), Some(first));
+    assert_eq!(finish(first, int(row as usize)), Some(true));
+    assert_eq!(finish(first, int(row as usize)), None);
+    assert_eq!(picture(&ghost), None);
+    assert_eq!(deck.summary(), REST);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_window_flight_does_not_export_a_hidden_or_protected_target() {
+    let page = open_page(r#"
+        VStack {
+            Rect().frame(height: 20).flightTarget("send").id("shown")
+            Rect().frame(height: 20).flightTarget("send").hidden(true)
+            Rect().frame(height: 20).flightTarget("send").preventsCapture(true)
+        }
+    "#);
+    draw(page, 7.);
+    let mut mounted = seen(page, &[text("flightKnown"), text("send"), text("mount")]).unwrap();
+    assert_eq!(mounted.u64(), named(page, "shown"));
+    assert!(mounted.is_over());
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_concealed_source_shows_after_its_last_window_flight_and_target() {
+    let page = open_page(r#"
+        VStack {
+            Rect().frame(width: 5, height: 5).flightTarget("send").id("left")
+            Rect().frame(width: 5, height: 5).flightTarget("send").id("right")
+        }
+    "#);
+    draw(page, 7.);
+    let deck = Deck::open();
+    let rect = list(&[0, 0, 10, 10].map(int));
+    let launch = |id: &str, source| {
+        deck.tell(&[
+            text("launch"), num(7.), int(10), text(id), rect.clone(), num(0.), num(1.),
+            NO.to_vec(), NO.to_vec(), source, list(&[]),
+        ]).unwrap().u64() as usize
+    };
+    let finish = |serial, target| deck.tell(&[text("cancel"), int(serial), target]).unwrap().take() == [1];
+    let first = launch("send", int(303));
+    let second = launch("copy", int(303));
+    let plain = launch("plain", NULL.to_vec());
+    assert!(!finish(plain, NULL.to_vec()));
+    assert!(!finish(second, NULL.to_vec()));
+    ask(page, &[
+        text("flight"), int(deck.0 as usize), int(10), int(first), num(7.),
+        rect.clone(), rect, list(&[]), list(&[0, 0, 400, 300].map(int)),
+    ]).unwrap();
+    assert_eq!(deck.summary().landed, vec![first as u64]);
+    assert!(!finish(first, int(named(page, "left") as usize)));
+    assert!(finish(first, int(named(page, "right") as usize)));
+    assert_eq!(deck.summary(), REST);
+    assert!(crate::free(page));
+}

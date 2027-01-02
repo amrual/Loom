@@ -55,7 +55,7 @@ struct Pending {
     paste_selection: bool,
     wake: Option<f64>,
     hosted_wake: Option<f64>,
-    rust_placed: bool,
+    begun_wake: Option<f64>,
     pace: Option<f64>,
     pace_wait: bool,
     paces_shader: bool,
@@ -456,7 +456,7 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
         PENDING.with_borrow_mut(|p| {
             p.drawing = true;
             p.hosted_wake = None;
-            p.rust_placed = false;
+            p.begun_wake = None;
         });
         hooks(|hooks| {
             #[cfg(feature = "desktop")]
@@ -490,12 +490,11 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
             frame_log::swift(retry);
             collecting_rows(rows, || (hooks.frame)(w, h, window.scale_factor(), time));
         });
-        let fallback_wake = PENDING.with_borrow_mut(|p| {
+        let unplaced_wake = PENDING.with_borrow_mut(|p| {
             p.drawing = false;
-            let wake = p.hosted_wake.take();
-            (!std::mem::take(&mut p.rust_placed)).then_some(wake).flatten()
+            p.hosted_wake.take().into_iter().chain(p.begun_wake.take()).reduce(f64::min)
         });
-        if let Some(wait) = fallback_wake {
+        if let Some(wait) = unplaced_wake {
             loom_host_wake(wait);
         }
         media::read_asked();
@@ -555,6 +554,8 @@ pub fn loom_host_page_begin_at(time: f64, content: bool, view: bool, raised_scro
     if scenes { SCENE_PARTS.set(plays); }
     let raised = (1u32 << raised_scrolls.min(28)) - 1;
     let holds = (u32::from(content) << 1) | (u32::from(view) << 2) | (raised << 3);
+    let unplaced_wake = PENDING.with_borrow_mut(|p| std::mem::replace(&mut p.begun_wake, p.hosted_wake.take()));
+    if let Some(wait) = unplaced_wake { loom_host_wake(wait); }
     RUST_PAGE.with_borrow_mut(|page| {
         page.begin_at(time);
         if holds != 0 { page.split(stage::runtime_render::Split { part: 0, holds }); }
@@ -832,7 +833,7 @@ fn show_rust_page(
     };
     let placement = LoomHostPagePlacement { success: true, guarded, played: false, menu: loom_bridge::shows_edit_menu(handle) };
     PENDING.with_borrow_mut(|p| {
-        p.rust_placed = true;
+        p.begun_wake = None;
         p.paces_shader |= paces_shader && wait <= SOON;
     });
     note_rust_page_shield(guarded);

@@ -28,6 +28,5 @@ extension ImageLayer {
             cache.remove { names.contains($0.name) }
             placeholders.remove { names.contains($0.name) }
         }
-        for name in names { themedNames[name] = nil }
     }
 }

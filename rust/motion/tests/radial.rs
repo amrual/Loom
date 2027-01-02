@@ -189,6 +189,19 @@ fn the_flow_path_leads_through_the_stem_into_the_ring() {
 }
 
 #[test]
+fn the_flow_cache_distinguishes_center_x() {
+    let mut cache = FlowCache::default();
+    let first = Point { x: 20.0, y: 20.0 };
+    let second = Point { x: 25.0, y: 20.0 };
+    let radius = 17.0;
+    let first_path = cache.path(40.0, first, radius).clone();
+    let second_path = cache.path(40.0, second, radius).clone();
+    assert_eq!(first_path, FlowPath::new(40.0, first, radius));
+    assert_eq!(second_path, FlowPath::new(40.0, second, radius));
+    assert_ne!(first_path, second_path);
+}
+
+#[test]
 fn frames_stop_at_the_end_of_every_track() {
     let mut model = fetching();
     model.set(state(Glyph::Play, 0.0), true, 1.0, false);
@@ -299,4 +312,36 @@ fn the_ring_turns_once_until_it_stops_and_again_when_its_layer_lost_the_turn() {
     assert_eq!(state.change(None, true), SpinChange::Stop);
     assert_eq!(state.shown(), None);
     assert_eq!(state.change(None, true), SpinChange::Keep);
+}
+
+#[test]
+fn changing_scale_recomputes_the_cached_flow_measure() {
+    let mut model = RadialProgress::default();
+    model.diameter = 41.0;
+    model.scale = 1.0;
+    let first = model.flow();
+    assert_eq!(first, FlowMeasure::new(41.0, Point { x: 20.5, y: 20.0 }, model.ring_radius()));
+
+    model.scale = 2.0;
+    let expected = FlowMeasure::new(41.0, model.ring_center(), model.ring_radius());
+    assert_ne!(first, expected);
+    assert_eq!(model.flow(), expected);
+
+    model.scale = 1.0;
+    let mut restored = RadialProgress::from_numbers(&model.numbers()).unwrap();
+    restored.scale = 1.0;
+    assert_eq!(restored.flow(), first);
+    restored.scale = 2.0;
+    assert_eq!(restored.flow(), expected);
+
+    let mut animated = RadialProgress::default();
+    animated.diameter = 41.0;
+    animated.scale = 1.0;
+    animated.set(state(Glyph::Remote, 0.0), false, 0.0, false);
+    animated.set(state(Glyph::Fetching, 0.4), true, 1.0, false);
+    animated.set(state(Glyph::Remote, 0.0), false, 2.0, false);
+    animated.scale = 2.0;
+    animated.set(state(Glyph::Fetching, 0.4), true, 3.0, false);
+    let spin = Spin::new(&animated.frames(3.0)).unwrap();
+    assert_near(spin.from, expected.entry_angle + FRAC_PI_2, 1e-9);
 }

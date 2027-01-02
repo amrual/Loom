@@ -55,14 +55,13 @@ package struct LoomRustScroll {
         }
         return (flags, deadline, revision, scrolls, needsHostTexts, hasLiftedRow, tab, holdsPagers)
     }
-    private static let scrollStyle: Set<PropKey> = [.scrollIndicators, .contentInsets, .scrollerInsets]
 
     package func applyStyle(to element: Element, in runtime: LoomRustSession) {
         var unused: UInt8 = 0
-        guard element.kind == .scroll, runtime.document.node(node, is: LOOM_NODE_LIVE_SCROLL_STYLE), let page = runtime.pageSession?.handle, let bytes = try? page.use({ loom_page_element_into($0, UInt32(instance), &unused, 0) }).bytes() else { return }
+        guard runtime.document.node(node, is: LOOM_NODE_LIVE_SCROLL_STYLE), let page = runtime.pageSession?.handle, let bytes = try? page.use({ loom_page_element_into($0, UInt32(instance) | UInt32(LOOM_ELEMENT_SCROLL_STYLE), &unused, 0) }).bytes() else { return }
         var reader = LoomRustReader(bytes)
-        guard reader.byte() == NodeKind.scroll.rawValue, let props = reader.properties() else { return }
-        element.updateStyle { style in for (key, value) in props where Self.scrollStyle.contains(key) { style.apply(key, value) } }
+        guard let props = reader.properties(), reader.isAtEnd else { return }
+        element.updateStyle { style in for (key, value) in props { style.apply(key, value) } }
     }
 
     package func request(for element: Element, rows: Element?) -> Value? {

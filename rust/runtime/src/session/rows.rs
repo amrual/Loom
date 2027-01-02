@@ -571,8 +571,14 @@ impl Session<'_> {
         lists.next().is_none().then_some(items)
     }
 
-    pub fn row_lists(&self) -> std::collections::BTreeSet<u32> {
-        self.frame.lists.values().filter_map(|list| self.frame.instances.get(list.instance as usize)).map(|item| item.node.0).collect()
+    pub fn single_row_list(&self) -> Option<u32> {
+        let mut nodes = self.frame.lists.values().filter_map(|list| self.frame.instances.get(list.instance as usize)).map(|item| item.node.0);
+        let node = nodes.next()?;
+        nodes.all(|other| other == node).then_some(node)
+    }
+
+    pub fn leased_lists(&self) -> &[u32] {
+        &self.hosts.leased_lists
     }
 
     pub fn lazy_rows(&self, id: InstanceId) -> Option<(u32, Range<u32>)> {

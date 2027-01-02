@@ -26,6 +26,20 @@ const LAYER_CORNERS: u32 = 8;
 const LAYER_MASK: u32 = 16;
 const STANDARD_TINT: u32 = 32;
 
+pub(crate) fn material_variants(flags: u32) -> [u8; 2] {
+    const INACTIVE: u8 = 1;
+    const BEHIND: u8 = 2;
+    let active = if flags & BEHIND_WINDOW != 0 { BEHIND } else { 0 };
+    let inactive = if flags & FOLLOWS_WINDOW == 0 {
+        active
+    } else if active == BEHIND {
+        INACTIVE | BEHIND | (BEHIND << 2) | (INACTIVE << 4)
+    } else {
+        INACTIVE
+    };
+    [active, inactive]
+}
+
 pub(super) fn material(style: &mut Style, backdrop: Value, values: Values<'_>, theme_dark: bool, tint: [f64; 4]) {
     style.flags |= MATERIAL;
     let Value::Record(id) = backdrop else { return };
@@ -226,6 +240,32 @@ impl Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_templates_try_active_then_within_window_in_the_original_order() {
+        let attempts = |mut plan: u8| {
+            let mut keys = Vec::new();
+            loop {
+                keys.push((plan & 1 != 0, plan & 2 != 0));
+                if plan == 0 { return keys; }
+                plan >>= 2;
+            }
+        };
+        let active = (false, false);
+        let inactive = (true, false);
+        let behind = (false, true);
+        let both = (true, true);
+        let within = material_variants(FOLLOWS_WINDOW);
+        assert_eq!(attempts(within[0]), [active]);
+        assert_eq!(attempts(within[1]), [inactive, active]);
+        let window = material_variants(FOLLOWS_WINDOW | BEHIND_WINDOW);
+        assert_eq!(attempts(window[0]), [behind, active]);
+        let order = attempts(window[1]);
+        assert_eq!(order, [both, behind, inactive, active]);
+        assert_eq!(order.iter().find_map(|&key| (key == inactive).then_some(1)), Some(1));
+        assert_eq!(material_variants(0), [within[0]; 2]);
+        assert_eq!(material_variants(BEHIND_WINDOW), [window[0]; 2]);
+    }
 
     fn pane(flags: u32, red: f64, radius: f64) -> Node {
         let mut node = Node::default();

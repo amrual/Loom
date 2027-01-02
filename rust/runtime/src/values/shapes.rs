@@ -3,6 +3,8 @@ use super::*;
 const RECENT: usize = 8;
 const PLACES: usize = 64;
 const WIDTH: usize = 32;
+const PARTS: usize = 8;
+const _: () = assert!(PARTS * WIDTH <= u8::MAX as usize + 1);
 
 #[derive(Default)]
 pub(super) struct Shapes {
@@ -48,8 +50,8 @@ struct Literal {
 }
 
 struct Merge {
-    left: Vec<StringId>,
-    right: Vec<StringId>,
+    counts: [u8; PARTS],
+    inputs: Vec<StringId>,
     keys: Vec<StringId>,
     from: Vec<u8>,
 }
@@ -126,26 +128,33 @@ impl Arena {
         Ok(Value::Record(id))
     }
 
-    pub(crate) fn merged(
-        &mut self,
-        constants: &Constants<'_>,
-        left: u32,
-        right: u32,
-    ) -> Result<Option<Value>> {
+    pub(crate) fn merged(&mut self, constants: &Constants<'_>, records: &[Value]) -> Result<Option<Value>> {
+        let Some(cache) = &self.shapes.merges else { return Ok(None) };
         let view = Values {
             constants,
             arena: self,
         };
-        let ((left, first), (right, second)) = (view.record(left)?, view.record(right)?);
-        let Some(cache) = &self.shapes.merges else { return Ok(None) };
-        let Some(known) = cache.get(Self::merge_place(left, right)) else { return Ok(None) };
-        if left.is_empty() || right.is_empty() || known.left != left || known.right != right {
+        let Some(parts) = view.parts(records)? else { return Ok(None) };
+        let parts = &parts[..records.len()];
+        let Some(known) = cache.get(Self::merge_place(parts)) else { return Ok(None) };
+        let mut inputs = known.inputs.as_slice();
+        for (&(keys, _), &count) in parts.iter().zip(&known.counts) {
+            if keys.len() != count as usize {
+                return Ok(None);
+            }
+            let Some((names, rest)) = inputs.split_at_checked(keys.len()) else { return Ok(None) };
+            if names != keys {
+                return Ok(None);
+            }
+            inputs = rest;
+        }
+        if !inputs.is_empty() {
             return Ok(None);
         }
         let mut items = [Value::Null; WIDTH];
         for (item, &from) in items.iter_mut().zip(&known.from) {
             let from = from as usize;
-            *item = if from < WIDTH { first[from] } else { second[from - WIDTH] };
+            *item = parts[from / WIDTH].1[from % WIDTH];
         }
         let items = &items[..known.from.len()];
         if let Some(shape) = self.recent_shape(&known.keys) {
@@ -155,18 +164,15 @@ impl Arena {
         self.record_ordered(constants, &keys, items).map(Some)
     }
 
-    fn merge_place(left: &[StringId], right: &[StringId]) -> usize {
-        let first = |keys: &[StringId]| keys.first().map_or(0, |key| key.0 as usize);
-        (left.len() * 7 + right.len() * 31 + first(left) + first(right) * 3) % PLACES
+    fn merge_place(parts: &[(&[StringId], &[Value])]) -> usize {
+        let place = parts.iter().fold(parts.len(), |place, (keys, _)| {
+            let first = keys.first().map_or(0, |key| key.0 as usize);
+            place.wrapping_mul(31).wrapping_add(keys.len() * 7 + first)
+        });
+        place % PLACES
     }
 
-    pub(crate) fn learn_merge(
-        &mut self,
-        constants: &Constants<'_>,
-        left: u32,
-        right: u32,
-        result: Value,
-    ) -> Result<()> {
+    pub(crate) fn learn_merge(&mut self, constants: &Constants<'_>, records: &[Value], result: Value) -> Result<()> {
         let Value::Record(result) = result else {
             return Ok(());
         };
@@ -174,33 +180,57 @@ impl Arena {
             constants,
             arena: self,
         };
-        let (left, right) = (view.record(left)?.0, view.record(right)?.0);
+        let Some(parts) = view.parts(records)? else { return Ok(()) };
+        let parts = &parts[..records.len()];
         let keys = view.record(result)?.0;
-        if left.is_empty()
-            || right.is_empty()
-            || left.len().max(right.len()).max(keys.len()) > WIDTH
-            || left.iter().chain(right).chain(keys).any(|key| key.0 >= DYNAMIC)
-            || !right.iter().all(|key| keys.contains(key))
+        if keys.len() > WIDTH
+            || keys.iter().any(|key| key.0 >= DYNAMIC)
+            || parts.iter().flat_map(|part| part.0).any(|key| key.0 >= DYNAMIC || !keys.contains(key))
         {
             return Ok(());
         }
         let mut from = Vec::with_capacity(keys.len());
         for key in keys {
-            let found = right.iter().position(|k| k == key).map(|at| at + WIDTH);
-            let Some(at) = found.or_else(|| left.iter().position(|k| k == key)) else {
+            let found = parts.iter().enumerate().rev().find_map(|(part, (names, _))| {
+                names.iter().position(|name| name == key).map(|at| part * WIDTH + at)
+            });
+            let Some(at) = found else {
                 return Ok(());
             };
             from.push(at as u8);
         }
-        let place = Self::merge_place(left, right);
+        let mut counts = [0; PARTS];
+        for (count, part) in counts.iter_mut().zip(parts) {
+            *count = part.0.len() as u8;
+        }
+        let place = Self::merge_place(parts);
         let merge = Merge {
-            left: left.to_vec(),
-            right: right.to_vec(),
+            counts,
+            inputs: parts.iter().flat_map(|part| part.0).copied().collect(),
             keys: keys.to_vec(),
             from,
         };
         self.shapes.merges.get_or_insert_default().insert(place, merge);
         Ok(())
+    }
+}
+
+type Part<'a> = (&'a [StringId], &'a [Value]);
+
+impl<'a> Values<'a> {
+    fn parts(self, records: &[Value]) -> Result<Option<[Part<'a>; PARTS]>> {
+        if !(2..=PARTS).contains(&records.len()) {
+            return Ok(None);
+        }
+        let mut parts: [Part<'a>; PARTS] = [(&[], &[]); PARTS];
+        for (part, &record) in parts.iter_mut().zip(records) {
+            let Value::Record(id) = record else { return Ok(None) };
+            *part = self.record(id)?;
+            if part.0.is_empty() || part.0.len() > WIDTH {
+                return Ok(None);
+            }
+        }
+        Ok(Some(parts))
     }
 }
 
@@ -296,8 +326,7 @@ mod tests {
             for i in 0..4 {
                 let left = numbered(&mut arena, &constants, &[0, 1, 2], i);
                 let other = numbered(&mut arena, &constants, right, i + 100);
-                let (Value::Record(l), Value::Record(r)) = (left, other) else { panic!() };
-                let known = arena.merged(&constants, l, r).unwrap();
+                let known = arena.merged(&constants, &[left, other]).unwrap();
                 assert_eq!(known.is_some(), i > 0 && !right.contains(&4));
                 let call = |arena: &mut Arena| {
                     crate::builtins::call(&constants, arena, 68, &[left, other])
@@ -307,7 +336,37 @@ mod tests {
                     let known = fields(&arena, &constants, known);
                     assert_eq!(known, fields(&arena, &constants, slow));
                 }
-                arena.learn_merge(&constants, l, r, slow).unwrap();
+                arena.learn_merge(&constants, &[left, other], slow).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_known_merge_of_several_records_gives_what_the_first_one_gave() {
+        let constants = Constants::of_texts(&["a", "b", "c", "d", "e"]);
+        let mut arena = Arena::default();
+        let shapes: [&[&[u32]]; 4] = [
+            &[&[0, 1], &[2], &[1, 3]],
+            &[&[0], &[1], &[2], &[3], &[4], &[0], &[1], &[2]],
+            &[&[0, 1], &[2, 3], &[1, 3]],
+            &[&[0, 1], &[2], &[1, 3]],
+        ];
+        for keys in shapes {
+            for i in 0..4 {
+                let records: Vec<_> = keys
+                    .iter()
+                    .enumerate()
+                    .map(|(part, keys)| numbered(&mut arena, &constants, keys, i * 100 + part as i64 * 10))
+                    .collect();
+                let known = arena.merged(&constants, &records).unwrap();
+                assert!(i == 0 || known.is_some());
+                let forms = Default::default();
+                let slow = crate::builtins::collection::with_forms(&constants, &mut arena, 68, &records, &forms).unwrap();
+                if let Some(known) = known {
+                    let known = fields(&arena, &constants, known);
+                    assert_eq!(known, fields(&arena, &constants, slow));
+                }
+                arena.learn_merge(&constants, &records, slow).unwrap();
             }
         }
     }

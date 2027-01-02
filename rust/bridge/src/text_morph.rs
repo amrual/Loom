@@ -103,6 +103,7 @@ impl LoomTextMorphRequest {
             build: clear && !self.reduced && self.attached && visible(self.source) && visible(self.target),
             shift: resting(self.source, self.target, self.slides),
             fallback: true,
+            duration: loom_runtime::display::TEXT_SWAP_DURATION,
             ..Default::default()
         }
     }
@@ -669,6 +670,7 @@ mod tests {
         for change in [LoomTextMorphRequest { reduced: true, ..change }, LoomTextMorphRequest { attached: false, ..change },
             LoomTextMorphRequest { source: [0.; 4], ..change }, LoomTextMorphRequest { empty: false, ..change }] {
             assert!(!change.plan().build && change.plan().fallback);
+            assert_eq!(change.plan().duration, 0.22);
         }
     }
 
