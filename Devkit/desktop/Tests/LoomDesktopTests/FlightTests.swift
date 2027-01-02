@@ -292,6 +292,8 @@ final class FlightTests: XCTestCase {
             launch(scene)
             scene.frame(0.11)
             XCTAssertTrue(list.isFlightLanding("send"))
+            XCTAssertTrue(scene.window.showsGuarded, "a changed page is unknown until it is drawn")
+            try scene.showAsDrawn()
             XCTAssertFalse(scene.window.showsGuarded)
             if isLed {
                 XCTAssertNotNil(scene.window.leadPage())
