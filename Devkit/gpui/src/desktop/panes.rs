@@ -2127,7 +2127,7 @@ mod tests {
                     shown.unwrap()
                 };
                 assert_eq!(typed(cx), (is_secret, 0));
-                press_key(cx, window, "c->c");
+                type_letter(cx, window, "c");
                 assert_eq!(typed(cx), (is_secret, usize::from(is_secret)));
                 ends_waiting(cx, page, window, 0);
                 assert_eq!(typed(cx), (is_secret, 1));
