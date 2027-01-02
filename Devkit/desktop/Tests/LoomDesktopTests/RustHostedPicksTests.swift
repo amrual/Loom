@@ -63,8 +63,8 @@ final class RustHostedPicksTests: XCTestCase {
         }
         let screen = try open(line, rtl: rtl), y = line.hasPrefix("Step") ? 60.0 : 50.0
         let from = CGPoint(x: 160, y: y), to = CGPoint(x: 236, y: y)
-        var steps: [(pause: Double, act: () -> Void)] = [(0, {}), (0, { screen.down(from, button: 0, clicks: 1, modifiers: 0) }), (0.1, {}), (0.4, {})]
-        steps += [(0.05, { screen.move(to, held: true) }), (0.4, {}), (0, { screen.up(to, button: 0, clicks: 1, modifiers: 0) })]
+        var steps: [(pause: Double, act: () -> Void)] = [(0, {}), (0, { screen.pagePress(0, from) }), (0.1, {}), (0.4, {})]
+        steps += [(0.05, { screen.hostedPointer([[.int(6), .double(to.x), .double(to.y), .double(Double(screen.dragThreshold))]], at: to, modifiers: 0) }), (0.4, {}), (0, { screen.pagePress(1, to) })]
         steps += [0.1, 0.1, 0.3, 0.8].map { ($0, {}) }
         var shots = try steps.map { step in
             step.act()
@@ -94,9 +94,9 @@ final class RustHostedPicksTests: XCTestCase {
     private func tap(_ source: String, at point: CGPoint, wait: Double) throws -> Screen {
         let screen = try open(source)
         _ = try shot(screen)
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.pagePress(0, point)
         _ = try shot(screen, after: 0.05)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.pagePress(1, point)
         _ = try shot(screen, after: wait)
         return screen
     }
