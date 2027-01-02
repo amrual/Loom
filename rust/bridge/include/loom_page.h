@@ -10,7 +10,7 @@ typedef void (*LoomPageAsk)(uint64_t host, uint32_t kind, uint64_t request, size
 LoomBridgeAnswer loom_color_transform(uint64_t reserved, const uint8_t *_Nonnull input, size_t length);
 typedef struct { size_t offset; bool failed; LoomBridgeAnswer output; } LoomBinaryRead;
 typedef struct { size_t bytes; int64_t nodes, expressions, strings, collection, shapes; size_t depth; } LoomReadLimits;
-LoomBinaryRead loom_document_validate(const uint8_t *_Nonnull bytes, size_t length, LoomReadLimits limits, LoomVectorLimits vectors, bool names);
+LoomBinaryRead loom_document_validate(const uint8_t *_Nonnull bytes, size_t length, LoomReadLimits limits, LoomVectorLimits vectors, bool names, const uint8_t *_Nullable edits, size_t edits_length);
 /* One word for each node, after the tables of `loom_document_validate`; then one word for each state slot, then the calls of functions:
  * their number (or all bits set) and, for each, the function and how it is called. */
 /* Last, two words with one bit for each kind that a node of the document has, and `LOOM_PROPERTY_WORDS` words with
@@ -39,8 +39,10 @@ enum {
     LOOM_NODE_HIDES_TEXT = 1u << 14,
     LOOM_NODE_HOLDS_MODEL = 1u << 15,
     LOOM_NODE_HIDES_LOOSE_TEXT = 1u << 16,
+    LOOM_NODE_HOLDS_FIELDS = 1u << 24,
     LOOM_PROPERTY_WORDS = 16,
     LOOM_PAGE_READS_IMAGE_SIZES = 1u << 0,
+    LOOM_PAGE_WAITS = 1u << 1,
 };
 size_t loom_list_merge(intptr_t *_Nonnull matched, size_t count, intptr_t *_Nonnull removed, size_t old_count);
 uint16_t loom_style_kind_flags(uint8_t id);

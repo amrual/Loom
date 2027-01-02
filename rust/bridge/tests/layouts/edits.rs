@@ -408,3 +408,175 @@ ScrollView {
         assert_eq!(view.geometry().offsets, [0., heights[0], heights[0] + heights[1]]);
     }
 }
+
+#[test]
+fn ai_chat_traces_replay_one_list_update_per_timestamp() {
+    use loom_compiler::Record;
+    use std::{collections::HashSet, fs, path::Path};
+
+    fn number(value: &Value) -> f64 {
+        assert!(matches!(value, Value::Int(_) | Value::Double(_)));
+        value.as_finite_double().unwrap()
+    }
+
+    fn integer(value: &Value) -> i64 {
+        let n = number(value);
+        assert_eq!(n.fract(), 0.);
+        value.as_int().unwrap()
+    }
+
+    fn row(fields: &Record) -> Value {
+        let key = fields.get("key").unwrap().as_str().unwrap();
+        let height = number(fields.get("height").unwrap());
+        record([("id", key.into()), ("height", height.into())])
+    }
+
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Tests/Fixtures");
+    let mut paths: Vec<_> = fs::read_dir(fixtures).unwrap().map(|file| file.unwrap().path()).filter(|path| {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        name.starts_with("ai-chat-") && name.ends_with(".json")
+    }).collect();
+    paths.sort();
+    assert!(paths.len() >= 16);
+    let mut glitches = HashSet::new();
+    let source = r#"state rows = []
+ScrollView { List(spacing: 0) {
+    for row in rows key row.id { Rect().frame(height: row.height).id(row.id) }
+} }.anchor(.bottom).fillHeight()"#;
+    for path in paths {
+        let trace = loom_compiler::json::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let trace = trace.as_record().unwrap();
+        let get = |key| trace.get(key).unwrap();
+        let name = get("name").as_str().unwrap();
+        get("description").as_str().unwrap();
+        assert_eq!(get("format").as_str(), Some("loom-list-trace/1"), "{name}");
+        glitches.extend(get("glitches").as_list().unwrap().iter().map(|g| g.as_str().unwrap().to_owned()));
+        let list = get("list").as_record().unwrap();
+        assert_eq!(list.get("anchor").unwrap().as_str(), Some("bottom"), "{name}");
+        list.get("initial_scroll").unwrap().as_str().unwrap();
+        let size = ["width", "viewport_height"].map(|key| number(list.get(key).unwrap()));
+        let mut rows: Vec<_> = get("initial").as_list().unwrap().iter().map(|v| row(v.as_record().unwrap())).collect();
+        assert!(!rows.is_empty(), "{name}");
+        let expectations = get("expect").as_list().unwrap();
+        assert!(!expectations.is_empty(), "{name}");
+        for expected in expectations {
+            let fields = expected.as_record().unwrap();
+            assert!(matches!(fields.get("mode").unwrap().as_str().unwrap(), "pinned_bottom" | "stable" | "reading_anchor"), "{name}");
+            assert!(integer(fields.get("from_ms").unwrap()) < integer(fields.get("to_ms").unwrap()), "{name}");
+            fields.get("key").filter(|v| !v.is_null()).map(|v| v.as_str().unwrap());
+        }
+        let mut view = View::new(source, &[("rows", Value::list(rows.clone()))], Opening { size, ..CHAT });
+        let events = get("events").as_list().unwrap();
+        let time = |event: &Value| integer(event.as_record().unwrap().get("t_ms").unwrap());
+        let mut previous = -1;
+        let mut updates = 0;
+        for batch in events.chunk_by(|a, b| time(a) == time(b)) {
+            let mut edits = Vec::new();
+            for event in batch {
+                let t = time(event);
+                assert!(t >= previous, "{name} events out of order");
+                previous = t;
+                let event = event.as_record().unwrap();
+                let optional = |key| event.get(key).filter(|v| !v.is_null());
+                let text = |key| optional(key).map(|v| v.as_str().unwrap());
+                for key in ["key", "at", "after", "before", "style", "path", "kind", "note"] {
+                    text(key);
+                }
+                assert!(matches!(optional("anim"), None | Some(Value::Bool(_))));
+                optional("duration_ms").map(integer);
+                optional("dy").map(number);
+                if let Some(height) = optional("height") {
+                    assert!(number(height) >= 0., "{name}");
+                }
+                let added = optional("rows").map(|items| {
+                    items.as_list().unwrap().iter().map(|v| row(v.as_record().unwrap())).collect::<Vec<_>>()
+                });
+                let heights = optional("heights").map(|v| v.as_record().unwrap());
+                if let Some(values) = heights {
+                    for (_, value) in values.iter() {
+                        number(value);
+                    }
+                }
+                let size = ["width", "viewport_height"].map(|key| optional(key).map(number));
+                let key = || Value::string(text("key").unwrap());
+                let top = text("at") == Some("top");
+                let start = edits.len();
+                match text("op").unwrap() {
+                    "insert" => {
+                        assert!(!rows.iter().any(|r| field(r, "id") == key()), "{name}");
+                        let at = if let Some(after) = text("after") {
+                            place(&rows, &after.into(), None) + 1
+                        } else if let Some(before) = text("before") {
+                            place(&rows, &before.into(), None)
+                        } else if top { 0 } else { rows.len() };
+                        edits.push(Edit::Insert(at, row(event)));
+                    }
+                    "insert_many" => {
+                        let at = if top { 0 } else { rows.len() };
+                        edits.extend(added.unwrap().into_iter().enumerate().map(|(i, row)| Edit::Insert(at + i, row)));
+                    }
+                    "remove" => edits.push(Edit::Remove(key(), None)),
+                    "resize" | "reload" => edits.push(Edit::Patch(key(), "height", number(optional("height").unwrap()).into(), None)),
+                    "viewport" => {
+                        for (axis, value) in view.size.iter_mut().zip(size) {
+                            if let Some(value) = value {
+                                *axis = value;
+                            }
+                        }
+                        if let Some(values) = heights {
+                            for (id, value) in values.iter() {
+                                edits.push(Edit::Patch(Value::string(id), "height", number(value).into(), None));
+                            }
+                        }
+                    }
+                    "scroll" | "scroll_to_bottom" => {}
+                    other => panic!("{name} unknown op {other}"),
+                }
+                rows = applied(&rows, &edits[start..]);
+            }
+            let keys: HashSet<_> = rows.iter().map(|r| field(r, "id")).collect();
+            assert_eq!(keys.len(), rows.len(), "{name} duplicate keys");
+            if !edits.is_empty() {
+                send(&mut view, "rows", None, &edits);
+            }
+            view.layout();
+            assert_eq!(view.value("rows"), Value::list(rows.clone()), "{name} at {previous}");
+            updates += 1;
+        }
+        assert_eq!(updates, events.iter().map(time).collect::<HashSet<_>>().len(), "{name}");
+    }
+    assert_eq!(glitches.len(), 18);
+}
+
+#[test]
+fn list_ops_only_reevaluate_the_badge_and_muted_bindings() {
+    let rows = list((0..20).map(|i| record([
+        ("id", Value::string(&format!("r{i}"))),
+        ("title", Value::string(&format!("Title {i}"))),
+        ("date", Value::string(&format!("12:0{}", i % 10))),
+        ("preview", Value::string(&format!("Preview {i}"))),
+        ("sender", Value::string(&format!("Sender {i}"))),
+        ("badge", "1".into()),
+        ("muted", false.into()),
+        ("extra1", "a".into()),
+        ("extra2", "b".into()),
+        ("extra3", "c".into()),
+    ])));
+    let source = include_str!("../../../../Tests/Fixtures/list-ops-local-field.loom");
+    let opening = Opening { trust: loom_runtime::model::Trust::Untrusted, size: [400., 600.], ..CHAT };
+    let mut view = View::new(source, &[("rows", rows)], opening);
+    let patch = |view: &mut View, name, value| {
+        let op = ListOp::Patch { key: loom_runtime::session::Input::Text("r0"), fields: &[(name, value)], at: Some(0) };
+        assert!(view.page.with_session(|s| s.apply_list_ops(loom_runtime::model::SlotId(0), None, &[op])).unwrap());
+    };
+    let before = view.session().evaluations();
+    patch(&mut view, "badge", loom_runtime::session::Input::Text("42"));
+    assert!(view.session().evaluations() - before <= 3);
+    view.tap("r0");
+    assert_eq!(view.value("tapped"), "42".into());
+    let before = view.session().evaluations();
+    patch(&mut view, "muted", loom_runtime::session::Input::Bool(true));
+    assert!(view.session().evaluations() - before <= 5);
+    view.layout();
+    assert_eq!(view.value_of("r0", PropKey::Opacity), Some(0.5.into()));
+}

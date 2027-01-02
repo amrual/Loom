@@ -19,19 +19,7 @@ public enum LoomRowMotionRuntimePlan {
         isFlipped ? 1 : -1
     }
 
-    public static func shiftedFrame(_ frame: CGRect, held: CGFloat) -> CGRect {
-        held == 0 ? frame : frame.offsetBy(dx: 0, dy: held)
-    }
-
     public static func shouldCaptureDrawnLayer(isLayerless: Bool, isFirst: Bool) -> Bool {
         isLayerless || !isFirst
-    }
-
-    public static func shouldHoldInner(reshaped: Bool, entering: Bool, hasInner: Bool) -> Bool {
-        reshaped && !entering && hasInner
-    }
-
-    public static func shouldRunEnd(hasMotion: Bool, hasFading: Bool, rescaling: Bool) -> Bool {
-        (hasMotion || hasFading) && !rescaling
     }
 }

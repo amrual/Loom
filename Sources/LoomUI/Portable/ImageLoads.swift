@@ -25,11 +25,6 @@ final class LoomImageLoads {
     typealias Start = (_ key: LoomImageKey, _ deliver: @escaping Deliver) -> (() -> Void)?
     typealias Render = (_ image: LoomPixelImage, _ key: LoomImageKey) -> LoomPixelImage?
 
-    struct Stores {
-        let ready: LoomImageCache<LoomImageKey>
-        let partial: LoomImageCache<LoomImageKey>
-    }
-
     struct Loader {
         let prefix: String
         let start: Start
@@ -39,7 +34,6 @@ final class LoomImageLoads {
     private final class Subscriber {
         let update: Update
         var shown: Bool
-        var visible = true
         var cancelled = false
 
         init(update: @escaping Update, shown: Bool) {
@@ -48,43 +42,74 @@ final class LoomImageLoads {
         }
     }
 
+    private typealias Stage = (number: Int, image: LoomPixelImage?, final: Bool)
+
     private final class Job {
         let key: LoomImageKey
-        let work: LoomImageWork
-        let start: (Job) -> (() -> Void)?
         var subscribers: [Subscriber] = []
         var cancelLoad: (() -> Void)?
+        private let lock = NSLock()
+        private var waiting: Stage?
+        private var ready: Stage?
+        private var last = 0
+        private var drawn = 0
+        private var closed = false
 
-        init(key: LoomImageKey, work: LoomImageWork, start: @escaping (Job) -> (() -> Void)?) {
-            self.key = key
-            self.work = work
-            self.start = start
+        init(_ key: LoomImageKey) { self.key = key }
+
+        func offer(_ image: LoomPixelImage?, final: Bool) -> Bool {
+            lock.withLock {
+                guard !closed else { return false }
+                defer { waiting = (last, image, final) }
+                (last, closed) = (last + 1, final)
+                return waiting == nil
+            }
         }
 
-        func updatePriority() { work.setVisible(subscribers.contains { $0.visible }) }
+        func takeWaiting() -> Stage? {
+            lock.withLock {
+                defer { waiting = nil }
+                return waiting
+            }
+        }
+
+        func finished(_ stage: Stage) -> Bool {
+            lock.withLock {
+                guard stage.number > drawn else { return false }
+                defer { ready = stage }
+                drawn = stage.number
+                return ready == nil
+            }
+        }
+
+        func takeReady() -> Stage? {
+            lock.withLock {
+                defer { ready = nil }
+                return ready
+            }
+        }
 
         func stop() {
-            work.cancel()
+            lock.withLock { (waiting, ready, closed) = (nil, nil, true) }
             let cancel = cancelLoad
             cancelLoad = nil
             cancel?()
         }
     }
 
-    private let stores: Stores
+    private let cache: LoomImageCache<LoomImageKey>
     private let queue: OperationQueue
     private let deliveries: LoomImageDeliveries
     private let schedule: (@escaping () -> Void) -> Void
     private var loaders: [Loader] = []
     private var jobs: [LoomImageKey: Job] = [:]
-    private var pending: [Job] = []
+    private var pending: [(job: Job, loader: Loader)] = []
 
-    private(set) var started = 0
     var active: Int { jobs.count }
 
-    init(stores: Stores, queue: OperationQueue, deliveries: LoomImageDeliveries,
+    init(cache: LoomImageCache<LoomImageKey>, queue: OperationQueue, deliveries: LoomImageDeliveries,
          schedule: @escaping (@escaping () -> Void) -> Void = { action in DispatchQueue.main.async { action() } }) {
-        self.stores = stores
+        self.cache = cache
         self.queue = queue
         self.deliveries = deliveries
         self.schedule = schedule
@@ -100,61 +125,34 @@ final class LoomImageLoads {
 
     private func loader(for name: String) -> Loader? { loaders.first { name.hasPrefix($0.prefix) } }
 
-    func hasReadyImage(_ key: LoomImageKey) -> Bool { (stores.ready.get(key) ?? stores.partial.get(key) ?? nil) != nil }
+    func hasReadyImage(_ key: LoomImageKey) -> Bool { cache.delivery(key) != nil }
 
     func load(_ key: LoomImageKey, update: @escaping Update) -> LoomImageRequest? {
-        if let ready = stores.ready.get(key) {
-            update(ready, false)
+        let cached = cache.delivery(key)
+        if let cached, cached.final {
+            update(cached.image, false)
             return nil
         }
         guard let loader = loader(for: key.name) else { return nil }
-        var shown = false
-        if let stage = stores.partial.get(key), let image = stage {
-            update(image, false)
-            shown = true
-        }
+        if let cached { update(cached.image, false) }
         let job = jobs[key] ?? makeJob(key, loader)
-        let subscriber = Subscriber(update: update, shown: shown)
+        let subscriber = Subscriber(update: update, shown: cached != nil)
         job.subscribers.append(subscriber)
-        job.updatePriority()
-        return LoomImageRequest(priority: { [weak self, weak job, weak subscriber] visible in
-            guard let self, let job, let subscriber, self.jobs[key] === job, !subscriber.cancelled else { return false }
-            if subscriber.visible != visible {
-                subscriber.visible = visible
-                job.updatePriority()
-            }
-            return true
-        }, cancel: { [weak self, weak job, weak subscriber] in
+        return LoomImageRequest { [weak self, weak job, weak subscriber] in
             subscriber?.cancelled = true
             guard let self, let job, self.jobs[key] === job else { return }
             job.subscribers.removeAll { $0.cancelled }
             if job.subscribers.isEmpty {
                 self.jobs[key] = nil
                 job.stop()
-            } else {
-                job.updatePriority()
             }
-        })
+        }
     }
 
     private func makeJob(_ key: LoomImageKey, _ loader: Loader) -> Job {
-        let job = Job(key: key, work: LoomImageWork(queue: queue, deliveries: deliveries)) { [weak self] job in
-            loader.start(key) { [weak self, weak job] image, final in
-                guard let job, final || image != nil else { return }
-                job.work.submit(final: final) { [weak self, weak job] in
-                    guard let job, !job.work.cancelled else { return }
-                    let ready = image.flatMap { loader.render($0, key) }
-                    guard final || ready != nil else { return }
-                    job.work.deliver { [weak self, weak job] in
-                        guard let job else { return }
-                        self?.finish(job, ready, final: final)
-                    }
-                }
-            }
-        }
+        let job = Job(key)
         jobs[key] = job
-        started += 1
-        pending.append(job)
+        pending.append((job, loader))
         if pending.count == 1 { schedule { [weak self] in self?.startPending() } }
         return job
     }
@@ -162,27 +160,71 @@ final class LoomImageLoads {
     private func startPending() {
         let batch = pending
         pending.removeAll()
-        let visible = batch.filter { $0.work.isVisible }, speculative = batch.filter { !$0.work.isVisible }
-        for job in visible + speculative where !job.work.cancelled {
-            let cancel = job.start(job)
-            if job.work.cancelled { cancel?() } else { job.cancelLoad = cancel }
+        for (job, loader) in batch where jobs[job.key] === job {
+            let cancel = loader.start(job.key) { [weak self, weak job, queue, deliveries] image, final in
+                guard final || image != nil, job?.offer(image, final: final) == true else { return }
+                let operation = BlockOperation { [weak self, weak job] in
+                    guard let job, let stage = job.takeWaiting() else { return }
+                    let image = stage.image.flatMap { loader.render($0, job.key) }
+                    guard stage.final || image != nil, job.finished((stage.number, image, stage.final)) else { return }
+                    deliveries.add { [weak self, weak job] in
+                        if let job { self?.finish(job) }
+                    }
+                }
+                operation.queuePriority = .veryHigh
+                queue.addOperation(operation)
+            }
+            if jobs[job.key] === job { job.cancelLoad = cancel } else { cancel?() }
         }
     }
 
-    private func finish(_ job: Job, _ image: LoomPixelImage?, final: Bool) {
-        guard jobs[job.key] === job, image != nil || final else { return }
-        if final {
-            if image != nil { stores.ready.set(job.key, image) }
-            if stores.partial.get(job.key) != nil { stores.partial.set(job.key, nil) }
+    private func finish(_ job: Job) {
+        guard jobs[job.key] === job, let stage = job.takeReady() else { return }
+        if stage.final, let image = stage.image { cache.set(job.key, image) }
+        else { cache.stage(job.key, stage.image) }
+        if stage.final {
             jobs[job.key] = nil
             job.cancelLoad = nil
-        } else {
-            stores.partial.set(job.key, image)
         }
         for subscriber in job.subscribers where !subscriber.cancelled {
-            subscriber.update(image, subscriber.shown)
-            if image != nil { subscriber.shown = true }
+            subscriber.update(stage.image, subscriber.shown)
+            if stage.image != nil { subscriber.shown = true }
         }
-        if final { job.subscribers.removeAll() }
+        if stage.final { job.subscribers.removeAll() }
+    }
+}
+
+final class LoomImageDeliveries {
+    private let limit: Int
+    private let schedule: (@escaping () -> Void) -> Void
+    private let commit: (@escaping () -> Void) -> Void
+    private let lock = NSLock()
+    private var waiting: [() -> Void] = []
+
+    init(limit: Int, schedule: @escaping (@escaping () -> Void) -> Void = { action in DispatchQueue.main.async { action() } },
+         commit: @escaping (@escaping () -> Void) -> Void) {
+        self.limit = limit
+        self.schedule = schedule
+        self.commit = commit
+    }
+
+    func add(_ action: @escaping () -> Void) {
+        let first = lock.withLock {
+            waiting.append(action)
+            return waiting.count == 1
+        }
+        if first { schedule { self.drain() } }
+    }
+
+    private func drain() {
+        let (batch, more) = lock.withLock {
+            let batch = waiting.prefix(limit)
+            waiting.removeFirst(batch.count)
+            return (batch, !waiting.isEmpty)
+        }
+        if more { schedule { self.drain() } }
+        commit {
+            for action in batch { action() }
+        }
     }
 }

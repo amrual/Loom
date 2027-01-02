@@ -12,9 +12,12 @@ const SCREENS: usize = 64;
 const DEPTH: usize = 4;
 
 pub(crate) const READS_IMAGE_SIZES: u32 = 1 << 0;
+pub(crate) const WAITS: u32 = 1 << 1;
 
 pub(super) fn flags(document: &Document<'_>) -> u32 {
-    if asks_image_sizes(document) { READS_IMAGE_SIZES } else { 0 }
+    let waits = document.program.actions.iter().any(|action| action.exclusive)
+        || document.program.operations.iter().any(|op| matches!(op, ActionOp::AwaitHost(..) | ActionOp::AwaitGroup(..) | ActionOp::Jump(_)));
+    (if asks_image_sizes(document) { READS_IMAGE_SIZES } else { 0 }) | if waits { WAITS } else { 0 }
 }
 
 pub(super) fn exclusive(document: &Document<'_>) -> Vec<u32> {

@@ -25,7 +25,8 @@ public extension LoomPageView {
 
     func element(withId id: String) -> Element? {
         #if os(macOS) && !LOOM_PORTABLE
-        return automationElements.flatMap { automationElement(id, in: $0) }
+        let found = elements(where: { $0.style.id == id }, limit: 64)
+        return found.first { !$0.frame.isEmpty } ?? found.first
         #else
         return (self as? LoomView)?.element(withId: id)
         #endif
@@ -33,19 +34,19 @@ public extension LoomPageView {
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
         #if os(macOS) && !LOOM_PORTABLE
-        return automationElements.map { RenderedInspection.elements(in: $0, limit: limit, where: match) } ?? []
+        guard limit > 0 else { return [] }
+        var found: [Element] = []
+        inspectElements { _, element in
+            if match(element) { found.append(element) }
+            return found.count < limit
+        }
+        return found
         #else
         return (self as? LoomView)?.elements(where: match, limit: limit) ?? []
         #endif
     }
 
-    func rect(of element: Element) -> CGRect {
-        #if LOOM_PORTABLE
-        (self as? LoomView)?.rect(of: element) ?? element.frame
-        #else
-        element.frame
-        #endif
-    }
+    func rect(of element: Element) -> CGRect { rowRect(of: element) }
 
     func absoluteFrame(_ element: Element) -> CGRect {
         #if LOOM_PORTABLE
@@ -67,22 +68,19 @@ public extension LoomPageView {
 
     func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
         #if os(macOS) && !LOOM_PORTABLE
-        guard let root = automationElements else { return nil }
-        if var hits = hitQuery("hitTargets", point) {
-            var byId: [UInt64: Element] = [:]
-            func collect(_ e: Element) {
-                if let ref = e.renderObject as? LoomRowReference, let id = ref.handle.last?.asInt {
-                    byId[UInt64(bitPattern: Int64(id))] = e
-                }
-                for child in e.children { collect(child) }
-            }
-            collect(root)
-            while let id = hits.integer(8), hits.count() != nil, hits.double() != nil, hits.double() != nil {
-                if let element = byId[id], !element.style.hidden, match(element) { return element }
-            }
-            return nil
+        if hasPendingUpdate { updateNow() }
+        guard var hits = hitQuery("hitTargets", point) else {
+            return elements(where: { $0.frame.contains(point) && match($0) }, limit: .max).last
         }
-        return RenderedInspection.elements(in: root, limit: .max) { $0.frame.contains(point) && match($0) }.last
+        var byId: [UInt64: Element] = [:]
+        inspectElements { identity, element in
+            byId[identity] = element
+            return true
+        }
+        while let id = hits.integer(8), hits.count() != nil, hits.double() != nil, hits.double() != nil {
+            if let element = byId[id], match(element) { return element }
+        }
+        return nil
         #else
         return (self as? LoomView)?.deepestElement(at: point, where: match)
         #endif

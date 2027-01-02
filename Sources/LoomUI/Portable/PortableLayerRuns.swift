@@ -17,6 +17,13 @@ struct LoomRunPose {
             (a.id, a.overModel, a.run) == (b.id, b.overModel, b.run) && a.numbers.elementsEqual(b.numbers) { $0.bitPattern == $1.bitPattern }
         }
 
+        func color(at i: Int, over model: @autoclosure () -> LoomColor?) -> LoomColor {
+            let sample = SIMD4(numbers[i], numbers[i + 1], numbers[i + 2], numbers[i + 3])
+            guard overModel != 0, let model = model() else { return .loomSRGB(sample) }
+            let base = LoomAnimatedValue.channels(model)
+            return .loomSRGB(sample + SIMD4(Double(base[0]), Double(base[1]), Double(base[2]), Double(base[3])))
+        }
+
         func callAsFunction(_ index: Int, over model: CGFloat = 0) -> CGFloat { CGFloat(numbers[index]) + (overModel >> index & 1 == 1 ? model : 0) }
     }
 
@@ -50,26 +57,23 @@ struct LoomRunPose {
         part(property, uncovered: uncovered).map { min(range.upperBound, max(range.lowerBound, $0(0, over: model))) }
     }
 
-    private func numbers(_ property: LoomRunProperty, over model: () -> [CGFloat]) -> [CGFloat]? {
-        guard let part = part(property) else { return nil }
-        guard part.overModel != 0 else { return part.numbers.map { CGFloat($0) } }
-        let model = model()
-        return model.count == part.numbers.count ? zip(part.numbers, model).map { CGFloat($0) + $1 } : model
-    }
-
-    private static func color(_ n: ArraySlice<CGFloat>) -> LoomColor {
-        .loomSRGB(red: n[n.startIndex], green: n[n.startIndex + 1], blue: n[n.startIndex + 2], alpha: n[n.startIndex + 3])
-    }
-
     func color(_ property: LoomRunProperty, over model: LoomColor?) -> LoomColor? {
-        numbers(property) { LoomAnimatedValue.channels(model ?? .clear) }.map { Self.color($0[...]) }
+        part(property).map { $0.color(at: 0, over: model) }
     }
 
     func colors(over model: [LoomColor]?) -> [LoomColor]? {
-        numbers(.colors) { (model ?? []).flatMap(LoomAnimatedValue.channels) }.map { n in stride(from: 0, to: n.count, by: 4).map { Self.color(n[$0 ..< $0 + 4]) } }
+        guard let part = part(.colors) else { return nil }
+        let count = part.numbers.count / 4
+        if part.overModel != 0, model?.count != count { return model ?? [] }
+        return (0 ..< count).map { part.color(at: $0 * 4, over: model?[$0]) }
     }
 
-    func locations(over model: [NSNumber]?) -> [Double]? { numbers(.locations) { (model ?? []).map { CGFloat($0.doubleValue) } }?.map { Double($0) } }
+    func locations(over model: [NSNumber]?) -> [Double]? {
+        guard let part = part(.locations) else { return nil }
+        guard part.overModel != 0 else { return part.numbers }
+        guard let model, model.count == part.numbers.count else { return model?.map(\.doubleValue) ?? [] }
+        return zip(part.numbers, model).map { $0 + $1.doubleValue }
+    }
 
     func point(_ property: LoomRunProperty, over model: CGPoint) -> CGPoint? { part(property).map { CGPoint(x: $0(0, over: model.x), y: $0(1, over: model.y)) } }
 

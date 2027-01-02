@@ -52,13 +52,13 @@ final class PortableSlotFadeTests: HeldMotionTestCase {
         let view = try screen(stops(0.25, 0.75)), element = try XCTUnwrap(view.element(id: "slot"))
         XCTAssertEqual(child.shownMask, LoomShownMask(frame: child.bounds, radius: 0, isInverted: false, fade: [0, 0.25, 0.75, 1]), "the first stops are there at once")
         child.frame.size = CGSize(width: 100, height: 90)
-        slot.applySlot(element)
+        slot.applySlot(element.slot)
         XCTAssertEqual(child.shownMask?.frame, CGRect(x: 0, y: 0, width: 100, height: 90))
         set(view, .null)
         XCTAssertNil(child.layer?.mask)
         let other = SimpleLayer()
         child.layer?.mask = other
-        slot.applySlot(element)
+        slot.applySlot(element.slot)
         XCTAssertTrue(child.layer?.mask === other, "another mask of the child stays")
     }
 
@@ -68,7 +68,7 @@ final class PortableSlotFadeTests: HeldMotionTestCase {
         set(view, stops(0.5, 1))
         XCTAssertNil(child.shownMask, "the move starts from the open slot")
         pass(0.05)
-        slot.applySlot(element)
+        slot.applySlot(element.slot)
         pass(0.05)
         check([0, 0.25, 1, 1], "an update in between doesn't start the move again")
         set(view, stops(0, 0.5))
@@ -110,7 +110,7 @@ final class PortableSlotFadeTests: HeldMotionTestCase {
         XCTAssertFalse(child.wantsLayer)
         child.removeFromSuperview()
         set(view, stops(0.5, 1))
-        slot.applySlot(try XCTUnwrap(view.element(id: "slot")))
+        slot.applySlot(try XCTUnwrap(view.element(id: "slot")).slot)
         XCTAssertFalse(child.wantsLayer, "a view that left the slot")
     }
 

@@ -86,9 +86,4 @@ final class RenderBugTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(wait))
         }
     }
-
-    func white(in layer: CALayer) -> Int {
-        let p = [UInt8]((try? picture(of: layer, layer.bounds)) ?? Data())
-        return stride(from: 0, to: p.count, by: 4).filter { i in (0 ..< 4).allSatisfy { p[i + $0] > 230 } }.count
-    }
 }

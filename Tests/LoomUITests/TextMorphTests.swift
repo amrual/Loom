@@ -522,50 +522,30 @@ final class TextMorphTests: XCTestCase {
         let original = String(repeating: sentence, count: 32)
 
         let startRange = try XCTUnwrap(original.range(of: "quick"))
-        let startEdited = original.replacingCharacters(in: startRange, with: "quack")
-        let vStart = try view(original, width: 320)
-        let lStart = try layer(vStart)
-        vStart.runtime.set("t", .string(startEdited))
-        vStart.updateNow()
-        let startMorph = try XCTUnwrap(lStart.morph)
-        let startCounts = try XCTUnwrap(lStart.morph).counts
-        XCTAssertEqual(startCounts.removed, 1)
-        XCTAssertEqual(startCounts.inserted, 1)
-        XCTAssertGreaterThan(startCounts.moved, 0)
-        XCTAssertLessThanOrEqual(startCounts.moved, 20)
-        XCTAssertLessThan(morphSublayerCount(startMorph), 30)
-        lStart.endMorph()
-        XCTAssertEqual(try XCTUnwrap(pixels(lStart.layer)), try XCTUnwrap(pixels(try layer(try view(startEdited, width: 320)).layer)))
-
-        let reflowEdited = original.replacingCharacters(in: startRange, with: "quicks")
-        let vReflow = try view(original, width: 290)
-        let lReflow = try layer(vReflow)
-        vReflow.runtime.set("t", .string(reflowEdited))
-        vReflow.updateNow()
-        let reflowMorph = try XCTUnwrap(lReflow.morph)
-        let reflowCounts = try XCTUnwrap(lReflow.morph).counts
-        XCTAssertEqual(reflowCounts.removed, 0)
-        XCTAssertEqual(reflowCounts.inserted, 1)
-        XCTAssertGreaterThan(reflowCounts.moved, 0)
-        XCTAssertLessThan(morphSublayerCount(reflowMorph), TextMorph.maxGlyphs + 20)
-        lReflow.endMorph()
-        XCTAssertEqual(try XCTUnwrap(pixels(lReflow.layer)), try XCTUnwrap(pixels(try layer(try view(reflowEdited, width: 290)).layer)))
-
         let endRange = try XCTUnwrap(original.range(of: "morning", options: .backwards))
-        let endEdited = original.replacingCharacters(in: endRange, with: "marning")
-        let vEnd = try view(original, width: 320)
-        let lEnd = try layer(vEnd)
-        vEnd.runtime.set("t", .string(endEdited))
-        vEnd.updateNow()
-        let endMorph = try XCTUnwrap(lEnd.morph)
-        let endCounts = try XCTUnwrap(lEnd.morph).counts
-        XCTAssertEqual(endCounts.removed, 1)
-        XCTAssertEqual(endCounts.inserted, 1)
-        XCTAssertGreaterThan(endCounts.moved, 0)
-        XCTAssertLessThanOrEqual(endCounts.moved, 12)
-        XCTAssertLessThan(morphSublayerCount(endMorph), 25)
-        lEnd.endMorph()
-        XCTAssertEqual(try XCTUnwrap(pixels(lEnd.layer)), try XCTUnwrap(pixels(try layer(try view(endEdited, width: 320)).layer)))
+        let edits: [(Range<String.Index>, String, Int, Int, Int?, Int)] = [
+            (startRange, "quack", 320, 1, 20, 30),
+            (startRange, "quicks", 290, 0, nil, TextMorph.maxGlyphs + 20),
+            (endRange, "marning", 320, 1, 12, 25)
+        ]
+        for (range, replacement, width, removed, maxMoved, layerLimit) in edits {
+            let edited = original.replacingCharacters(in: range, with: replacement)
+            let page = try view(original, width: width)
+            let text = try layer(page)
+            page.runtime.set("t", .string(edited))
+            page.updateNow()
+
+            let morph = try XCTUnwrap(text.morph, replacement)
+            let counts = morph.counts
+            XCTAssertEqual(counts.removed, removed, replacement)
+            XCTAssertEqual(counts.inserted, 1, replacement)
+            XCTAssertGreaterThan(counts.moved, 0, replacement)
+            if let maxMoved { XCTAssertLessThanOrEqual(counts.moved, maxMoved, replacement) }
+            XCTAssertLessThan(morphSublayerCount(morph), layerLimit, replacement)
+            text.endMorph()
+            let fresh = try view(edited, width: width)
+            XCTAssertEqual(try XCTUnwrap(pixels(text.layer)), try XCTUnwrap(pixels(try layer(fresh).layer)), replacement)
+        }
     }
 
     func testWholeTextRewriteOfLongTextStillMorphsFully() throws {

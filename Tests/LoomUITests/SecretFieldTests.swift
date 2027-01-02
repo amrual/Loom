@@ -17,8 +17,8 @@ private final class SecretInput: LoomSecretInput {
         self.changed = changed
     }
 
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-        if element.style.secretField.isEmpty, field.stringValue != element.style.text { field.stringValue = element.style.text }
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {
+        if element.secretField.isEmpty, field.stringValue != element.text { field.stringValue = element.text }
     }
 
     func frame(for rect: CGRect) -> CGRect { rect }
@@ -387,13 +387,6 @@ final class SecretFieldTests: LoomUITestCase {
         XCTAssertEqual(afterInsert?.text(), "1234")
         XCTAssertEqual(view.runtime.value(of: "pin"), .string("1234"))
         XCTAssertEqual(view.selectedRange(), NSRange(location: 1, length: 0))
-        w.close()
-    }
-
-    func testTheModifierIsAStyleProperty() throws {
-        let (w, view) = try make(Self.fixture("secret-code"), native: false)
-        XCTAssertEqual(try XCTUnwrap(view.element(id: "code")).style.secretField, "code")
-        XCTAssertEqual(try XCTUnwrap(view.element(id: "shown")).style.secretField, "")
         w.close()
     }
 

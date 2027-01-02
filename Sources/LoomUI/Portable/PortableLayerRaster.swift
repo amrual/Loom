@@ -37,7 +37,7 @@ struct LoomLayerCanvas {
 
 extension LoomLayerCanvas {
     init?(covering frame: CGRect, scale: CGFloat? = nil) {
-        layout = loom_picture_layer_open(LoomPictureRect(frame), scale ?? 1, scale != nil)
+        layout = loom_picture_layer_open(LoomPictureRect(frame), scale ?? 1, scale != nil, nil)
         guard let opened = try? LoomBridgeObject(layout.answer) else { return nil }
         layer = opened
     }
@@ -239,7 +239,7 @@ final class LoomLayerRaster {
 
     static func magnified(_ picture: LoomPixelImage, size: CGSize, scale: CGFloat) -> LoomPixelImage? {
         let bounds = CGRect(origin: .zero, size: size)
-        guard size.width * scale != CGFloat(picture.width), let canvas = LoomLayerCanvas(covering: bounds, scale: scale) else { return nil }
+        guard let canvas = LoomLayerCanvas(covering: bounds, scale: scale) else { return nil }
         draw(picture, in: bounds, into: canvas, canvas.device, nearest: true)
         return canvas.image()
     }

@@ -13,7 +13,7 @@ final class CoveredPlaybackTests: HeldMotionTestCase {
         var isPlaying = false
 
         init(background: Bool = false, ancestor: String? = nil) { (playsInBackgroundWindow, playbackVisibleAncestorID) = (background, ancestor) }
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
+        func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
         func setPlayable(_ playable: Bool) { isPlaying = playable }
     }
 
@@ -27,7 +27,7 @@ final class CoveredPlaybackTests: HeldMotionTestCase {
     private func players(in parent: LoomHostView) throws -> [String: Player] {
         let players = ["clip": Player(), "row": Player(ancestor: "tile"), "call": Player(background: true)]
         let view = LoomView(document: try LoomCompiler.compile("HStack { for name in [\"clip\", \"row\", \"call\"] { Media(name).frame(width: 20, height: 20) } }.id(\"tile\")"),
-                            frame: parent.bounds, layers: { players[$0.style.image] }, trust: .app)
+                            frame: parent.bounds, layers: { players[$0.image] }, trust: .app)
         parent.addSubview(view)
         view.updateNow()
         return players

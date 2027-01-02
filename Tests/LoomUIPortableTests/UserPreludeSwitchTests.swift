@@ -41,7 +41,7 @@ extension UserPreludeTests {
             XCTAssertEqual(store.compiles, attempts)
         }
         check(transient: true, recovers: true, chosen: true, attempts: 2)
-        check(transient: true, chosen: false, attempts: LoomUserPrelude.maxRetries + 1)
+        check(transient: true, chosen: false, attempts: 4)
         check(transient: false, chosen: true, attempts: 1)
     }
 

@@ -214,9 +214,9 @@ pub(crate) fn extrema(series: Option<&Series>, values: &[f64], range: Range<usiz
         let found = scan(run, range.start);
         return (found.low_at, found.high_at);
     }
-    let (mut low, mut high) = (run[0], run[0]);
+    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
     let (mut low_at, mut high_at) = (0, 0);
-    for (index, &value) in run.iter().enumerate().skip(1) {
+    for (index, &value) in run.iter().enumerate() {
         if value < low {
             (low, low_at) = (value, index);
         }

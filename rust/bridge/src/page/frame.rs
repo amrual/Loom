@@ -141,14 +141,45 @@ impl Writer {
             Value::Record(id) => self.record(values, id, depth, &[]),
             Value::Spans(id) => {
                 let spans = values.spans(id).ok()?;
-                self.byte(8)?;
-                self.string(values.string(spans.text).ok()?)?;
-                self.byte(spans.plain as u8)?;
+                let source = values.string(spans.text).ok()?;
+                if spans.runs.is_empty() {
+                    self.byte(5)?;
+                    return self.string(source);
+                }
+                if depth >= 64 {
+                    return None;
+                }
+                self.byte(6)?;
                 self.count(spans.runs.len())?;
+                let mut units = None;
+                let mut ranges = loom_runtime::span_storage::utf8_run_ranges(source, spans.runs);
                 for run in spans.runs {
-                    self.u32(run.location)?;
-                    self.u32(run.length)?;
-                    self.value(values, run.attributes, depth + 1)?;
+                    let (keys, items) = match run.attributes {
+                        Value::Null => (&[][..], &[][..]),
+                        Value::Record(id) => values.record(id).ok()?,
+                        _ => return None,
+                    };
+                    let record = self.0.len();
+                    self.fields(keys.len() + 1)?;
+                    self.string("text")?;
+                    self.byte(5)?;
+                    if units.is_none() && let Some(Ok(Some((start, end)))) = ranges.next() {
+                        self.string(source.get(start..end)?)?;
+                    } else {
+                        let units = units.get_or_insert_with(|| source.encode_utf16().collect::<Vec<_>>());
+                        let start = run.location as usize;
+                        let end = start.checked_add(run.length as usize)?;
+                        self.string(&String::from_utf16_lossy(units.get(start..end)?))?;
+                    }
+                    for (&key, &item) in keys.iter().zip(items) {
+                        let name = values.string(key).ok()?;
+                        if name == "text" {
+                            self.0[record + 1..record + 5].copy_from_slice(&u32::try_from(keys.len()).ok()?.to_le_bytes());
+                            continue;
+                        }
+                        self.string(name)?;
+                        self.value(values, item, depth + 2)?;
+                    }
                 }
                 Some(())
             }

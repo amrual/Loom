@@ -49,7 +49,7 @@ class PlainShaper: LoomTextShaper {
 }
 
 func root<Result>(_ source: String, _ read: (Element) throws -> Result) throws -> Result {
-    let runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
+    let runtime = LoomRustSession(document: try LoomCompiler.compile(source), trust: .app)
     return try withExtendedLifetime(runtime) { try read(XCTUnwrap(runtime.root)) }
 }
 
@@ -124,7 +124,7 @@ final class TestPlaybackControl: LoomHostProvider, LoomNativePlaybackControl {
     let nativeHost: LoomHost = LoomHostView(frame: .zero)
 
     init(clipsToScrollViewport: Bool = false) { self.clipsToScrollViewport = clipsToScrollViewport }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     func setPlayable(_ playable: Bool) { changes.append(playable) }
 }
 
@@ -160,7 +160,7 @@ final class TestSheet: PageEvents {
     func open(in window: LoomPlatformWindow, covering parent: LoomPlatformView? = nil) {
         let destination = LoomView.destination(id: "sheet", document: document, context: LoomUIContext(theme: .light, localize: { $0 }), frame: .zero, trust: .app, over: window, covering: parent) { [unowned self] (view: LoomView) in
             self.view = view
-            view.media = { [slot] element, _ in element.style.image == "modal:content" ? slot : nil }
+            view.media = { [slot] element, _ in element.image == "modal:content" ? slot : nil }
             sheet = ModalSheet.live.first { $0.frame.page === view }
         }
         let values: [String: Value] = ["requested": LoomDocumentModal.requested(content.frame.size), "modal": .record(facts)]
@@ -233,5 +233,5 @@ extension XCTestCase {
 }
 
 func pageForSelection() throws -> LoomBridgeObject {
-    try XCTUnwrap(LoomHeadlessPage.start(document: LoomCompiler.compile("Text(\"\")"), trust: .app)?.pageSession?.handle)
+    try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("Text(\"\")"), trust: .app)?.pageSession?.handle)
 }

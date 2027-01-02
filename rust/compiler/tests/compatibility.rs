@@ -326,6 +326,28 @@ fn a_tap_without_coordinates_needs_no_point_and_a_long_press_has_no_root_x() {
 }
 
 #[test]
+fn a_local_timer_binding_shadows_tap_and_hover_coordinates() {
+    let has_prop = |source: &str, key: PropKey| {
+        compile_page(source)
+            .unwrap()
+            .nodes
+            .iter()
+            .flat_map(|node| &node.props)
+            .any(|prop| prop.key == key)
+    };
+    let in_body = r#"Text("a").onTap { let x = after(0.1) { emit("done", x) } }"#;
+    assert!(!has_prop(in_body, PropKey::TapPoint), "TapPoint set for timer local in body");
+    let after_timer = "Text(\"a\").onTap { let x = after(0.1) { emit(\"tick\") }\n emit(\"started\", x) }";
+    assert!(!has_prop(after_timer, PropKey::TapPoint), "TapPoint set for timer local after body");
+    let in_hover = r#"Text("a").onHover { let x = after(0.1) { emit("done", x) } }"#;
+    assert!(!has_prop(in_hover, PropKey::HoverPoint), "HoverPoint set for timer local in body");
+    let in_delay = r#"Text("a").onTap { let x = after(x) { emit("done", x) } }"#;
+    assert!(has_prop(in_delay, PropKey::TapPoint), "TapPoint missing for outer coordinate in timer delay");
+    let in_key = r#"Text("a").onTap { let x = debounce(x, 0.1) { emit("done", x) } }"#;
+    assert!(has_prop(in_key, PropKey::TapPoint), "TapPoint missing for outer coordinate in timer key");
+}
+
+#[test]
 fn a_tap_does_not_bind_the_menu_segment() {
     let source = r#"state picked = 0
 VStack { Rect().frame(width: 10, height: 10).onTap { picked = segment } }"#;

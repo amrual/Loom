@@ -227,7 +227,7 @@ final class PortableScrollMembersTests: XCTestCase {
         let playsMedia = true
         var isPlaying = false
         func mount(in host: LoomHost?) {}
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
+        func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
         func setPlayable(_ playable: Bool) { isPlaying = playable }
     }
 

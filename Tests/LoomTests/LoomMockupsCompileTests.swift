@@ -23,7 +23,7 @@ final class LoomMockupsCompileTests: XCTestCase {
         ])
 
         let document = try folder.compile("hello", prelude: "")
-        XCTAssertGreaterThan(document.nodes.count, 0)
+        XCTAssertGreaterThan(document.nodeCount, 0)
         XCTAssertNotNil(try folder.compile("stale", prelude: ""))
     }
 

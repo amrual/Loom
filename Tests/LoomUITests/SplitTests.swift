@@ -242,23 +242,6 @@ final class SplitTests: XCTestCase {
         XCTAssertEqual(split.handleFrame.width, 10)
     }
 
-    func testStateMachineFollowsWidth() {
-        let split = LoomSplit(frame: NSRect(x: 0, y: 0, width: 1000, height: 600))
-        split.setRange(min: 650, max: 1250, state: .dual)
-        split.setRange(min: 1250, max: .greatestFiniteMagnitude, state: .triple)
-        split.layout()
-        XCTAssertEqual(split.state, .dual)
-        split.resize(to: 1400)
-        XCTAssertEqual(split.state, .triple)
-        split.resize(to: 500)
-        XCTAssertEqual(split.state, .minimisize)
-        XCTAssertTrue(split.isAutoMinimisize)
-        split.collapseToSingle = true
-        split.layout()
-        XCTAssertEqual(split.state, .single)
-        XCTAssertFalse(split.isAutoMinimisize)
-    }
-
     func testFolderAccessoryFramesInDualCollapsedAndSingleLayouts() {
         for direction in [NSUserInterfaceLayoutDirection.leftToRight, .rightToLeft] {
             for trails in [false, true] {

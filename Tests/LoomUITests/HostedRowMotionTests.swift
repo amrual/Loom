@@ -13,10 +13,9 @@ final class HostedRowMotionTests: LoomUITestCase {
         return box
     }
 
-    private func open(_ content: String) throws -> LoomView {
+    private func open(_ content: String) throws -> LoomMacPageView {
         let frame = NSRect(x: 0, y: 0, width: 300, height: 400)
-        let view = LoomView(document: try Document(data: LoomCompiler.compile("state on = false\n" + content).encoded()), frame: frame, trust: .app)
-        view.hostedViewsFollowScroll = true
+        let view = openPage(document: try Document(data: LoomCompiler.compile("state on = false\n" + content).encoded()), frame: frame, trust: .app)
         view.media = { [unowned self] _, _ in
             if hidden { return nil }
             if let kept { return kept }
@@ -31,13 +30,13 @@ final class HostedRowMotionTests: LoomUITestCase {
         return view
     }
 
-    private func change(_ view: LoomView, _ name: String, _ value: Value = .bool(true)) {
+    private func change(_ view: LoomMacPageView, _ name: String, _ value: Value = .bool(true)) {
         view.runtime.set(name, value)
         view.updateNow()
         CATransaction.flush()
     }
 
-    private func at<T>(_ seconds: Double, _ view: LoomView, _ body: () throws -> T) throws -> T {
+    private func at<T>(_ seconds: Double, _ view: LoomMacPageView, _ body: () throws -> T) throws -> T {
         let layer = try XCTUnwrap(view.layer)
         (layer.speed, layer.timeOffset) = (0, started + seconds)
         defer { (layer.speed, layer.timeOffset) = (1, 0) }
@@ -45,7 +44,7 @@ final class HostedRowMotionTests: LoomUITestCase {
         return try body()
     }
 
-    private func columns(_ view: LoomView) throws -> (hosted: [Int], drawn: [Int]) {
+    private func columns(_ view: LoomMacPageView) throws -> (hosted: [Int], drawn: [Int]) {
         let context = try XCTUnwrap(CGContext(data: nil, width: 300, height: 400, bitsPerComponent: 8, bytesPerRow: 1200, space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         try XCTUnwrap(view.layer?.presentation() ?? view.layer).render(in: context)
         let pixels = [UInt8](try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?))
@@ -55,7 +54,7 @@ final class HostedRowMotionTests: LoomUITestCase {
 
     private let row = ##"HStack(spacing: 0) { Media("m").frame(width: 100, height: 50); Spacer(); Rect().frame(width: 100, height: 50).fill("#ff0000") }.fillWidth()"##
 
-    private func check(_ view: LoomView, _ name: String, limit: Int = 1) throws {
+    private func check(_ view: LoomMacPageView, _ name: String, limit: Int = 1) throws {
         let (hosted, drawn) = try columns(view)
         let differing = zip(hosted, drawn).filter { abs($0 - $1) > 8 }
         XCTAssertLessThanOrEqual(differing.count, limit, "\(name): hosted \(Set(hosted).sorted().prefix(4)), drawn \(Set(drawn).sorted().prefix(4))")
@@ -74,7 +73,7 @@ final class HostedRowMotionTests: LoomUITestCase {
 
     private struct Box { let frame: CGRect, opacity: Float }
 
-    private func boxes(_ view: LoomView) throws -> [Box] {
+    private func boxes(_ view: LoomMacPageView) throws -> [Box] {
         let top = try XCTUnwrap(view.layer?.presentation())
         var found: [Box] = []
         func visit(_ layer: CALayer, _ level: Float) {
@@ -100,7 +99,7 @@ final class HostedRowMotionTests: LoomUITestCase {
     private func lazy(_ row: String, rows: String = "range(3)") -> String { "ScrollView { List(spacing: 0) { for i in \(rows) key i { \(row) } } }" }
 
     @discardableResult
-    private func compare(_ view: LoomView, at seconds: Double, _ text: String, count: Int? = nil) throws -> [Box] {
+    private func compare(_ view: LoomMacPageView, at seconds: Double, _ text: String, count: Int? = nil) throws -> [Box] {
         let found = try at(seconds, view) { try boxes(view) }.filter { $0.frame.minY > -30 && $0.frame.minY < 400 }, hosted = found.filter { $0.frame.midX < 150 }, drawn = found.filter { $0.frame.midX > 150 }
         if let count { XCTAssertEqual(hosted.count, count, text) }
         XCTAssertFalse(drawn.isEmpty, text)
@@ -115,9 +114,9 @@ final class HostedRowMotionTests: LoomUITestCase {
         return drawn
     }
 
-    private func begins(_ view: LoomView) -> [[Double]] {
-        view.natives.values.map { control in
-            let layer = control.view.layer
+    private func begins(_ view: LoomMacPageView) -> [[Double]] {
+        natives(view).map { control in
+            let layer = control.layer
             return (layer?.animationKeys() ?? []).compactMap { layer?.animation(forKey: $0)?.beginTime }.sorted()
         }.sorted { $0.lexicographicallyPrecedes($1) }
     }
@@ -188,10 +187,10 @@ final class HostedRowMotionTests: LoomUITestCase {
         }
     }
 
-    private func scroll(_ view: LoomView, to offset: CGFloat) throws {
-        let scroll = try XCTUnwrap(view.runtime.elements { $0.kind == .scroll }.values.joined().first)
-        scroll.scrollOffset.y = offset
-        view.applyScroll(scroll)
+    private func scroll(_ view: LoomMacPageView, to offset: CGFloat) throws {
+        let scroll = try XCTUnwrap(view.firstScroll())
+        view.scroll(scroll, toOffset: offset, animated: false)
+        view.updateNow()
     }
 
     func testAMovingHostedRowStaysWithDrawnContentWhileTheListScrolls() throws {
@@ -203,7 +202,7 @@ final class HostedRowMotionTests: LoomUITestCase {
                 for box in try compare(view, at: Double(step) * 2.4, "\(keys) \(step)") { rows.insert(Int(box.frame.midY + CGFloat(step) * 37) / 60) }
             }
             XCTAssertGreaterThan(rows.count, 8)
-            let moving = try XCTUnwrap(view.rustPage).movingMedia.elements.count
+            let moving = view.slots.mounts.values.filter { !$0.tracks.isEmpty }.count
             XCTAssertTrue((1..<20).contains(moving), "\(moving)")
             try compare(view, at: 40, "\(keys) settled")
         }
@@ -242,11 +241,11 @@ final class HostedRowMotionTests: LoomUITestCase {
     func testAHostedViewMadeLateJoinsItsMovingRow() throws {
         hidden = true
         let view = try open(lazy(pair(row: motion(falling))))
-        XCTAssertEqual(view.natives.count, 0)
+        XCTAssertEqual(natives(view).count, 0)
         wait(1)
         hidden = false
         view.updateNow()
-        XCTAssertEqual(view.natives.count, 3)
+        XCTAssertEqual(natives(view).count, 3)
         for seconds in [2.0, 10, 20] { try compare(view, at: seconds, "late \(seconds)", count: 3) }
     }
 
@@ -254,11 +253,11 @@ final class HostedRowMotionTests: LoomUITestCase {
         let since = Date().timeIntervalSince1970
         let view = try open("state shown = true\n" + "ZStack { if shown { " + lazy(pair(own: motion("scale: [0.3, 1]", "duration: 30, since: \(since)")), rows: "range(1)") + " } }")
         try compare(view, at: 1, "before", count: 1)
-        kept = try XCTUnwrap(view.natives.values.first as? EmptyControl)
+        kept = try XCTUnwrap(view.slots.elements.first?.renderObject as? EmptyControl)
         change(view, "shown", .bool(false))
-        XCTAssertEqual(view.natives.count, 0)
+        XCTAssertEqual(natives(view).count, 0)
         change(view, "shown")
-        XCTAssertTrue(view.natives.values.first === kept)
+        XCTAssertTrue(view.slots.elements.first?.renderObject === kept)
         for seconds in [1.0, 10, 20] { try compare(view, at: seconds, "back \(seconds)", count: 1) }
     }
 
@@ -268,25 +267,25 @@ final class HostedRowMotionTests: LoomUITestCase {
             kept = nil
             let view = try open(page(motion("scale: [1, 0.2]", "duration: 30, repeat: 1000, autoreverse: true")))
             try compare(view, at: 10, name, count: 1)
-            kept = try XCTUnwrap(view.natives.values.first as? EmptyControl)
+            kept = try XCTUnwrap(view.slots.elements.first?.renderObject as? EmptyControl)
             let document = try Document(data: LoomCompiler.compile("state on = false\n" + page(next)).encoded())
             view.reload(context: LoomUIContext(theme: .dark, localize: { $0 }), document: document)
             CATransaction.flush()
             started = CACurrentMediaTime()
-            XCTAssertTrue(view.natives.values.first === kept, name)
+            XCTAssertTrue(view.slots.elements.first?.renderObject === kept, name)
             for seconds in [1.0, 10, 20] { try compare(view, at: seconds, "\(name) \(seconds)", count: 1) }
         }
     }
 
     private func places(_ row: String) -> [(name: String, content: String)] { [("lazy", lazy(row)), ("stack", "VStack(spacing: 0) { \(row); Spacer() }")] }
 
-    private func play(_ view: LoomView, _ seconds: Double) {
+    private func play(_ view: LoomMacPageView, _ seconds: Double) {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end { wait(0.02); view.updateNow() }
         CATransaction.flush()
     }
 
-    @discardableResult private func checkPhase(_ text: String, line: UInt = #line, setUp: () throws -> LoomView) throws -> LoomView {
+    @discardableResult private func checkPhase(_ text: String, line: UInt = #line, setUp: () throws -> LoomMacPageView) throws -> LoomMacPageView {
         var view = try setUp(), gaps = [try phaseGap(view, text, line: line)]
         while gaps[gaps.count - 1] >= 0.012, gaps.count < 3 {
             view = try setUp()
@@ -296,7 +295,7 @@ final class HostedRowMotionTests: LoomUITestCase {
         return view
     }
 
-    private func phaseGap(_ view: LoomView, _ text: String, line: UInt) throws -> Double {
+    private func phaseGap(_ view: LoomMacPageView, _ text: String, line: UInt) throws -> Double {
         var drawn: [CAAnimation] = [], hosted: [CAAnimation] = []
         func visit(_ layer: CALayer) {
             for key in layer.animationKeys() ?? [] {
@@ -312,7 +311,7 @@ final class HostedRowMotionTests: LoomUITestCase {
         }.max() ?? .infinity
     }
 
-    private func compareNow(_ view: LoomView, _ text: String, after seconds: [Double] = [0.1, 0.35, 0.6, 0.85]) throws {
+    private func compareNow(_ view: LoomMacPageView, _ text: String, after seconds: [Double] = [0.1, 0.35, 0.6, 0.85]) throws {
         started = CACurrentMediaTime()
         for seconds in seconds { try compare(view, at: seconds, "\(text) \(seconds)") }
     }
@@ -382,19 +381,18 @@ final class HostedRowMotionTests: LoomUITestCase {
     func testAHostedViewKeepsItsPivotWhileItsListIsPulledPastItsEnd() throws {
         for own in [motion("scale: [1, 0.4]"), motion("scale: [0.4, 0.4], x: [0, 9]")] {
             let view = try open("ScrollView { VStack(spacing: 0) { \(pair(own: own)); Media(\"other\").frame(width: 9, height: 9).id(\"other\"); Rect().frame(width: 9, height: 900) } }")
-            let scroll = try XCTUnwrap(view.runtime.root)
+            let scroll = try XCTUnwrap(view.tree)
             XCTAssertEqual(scroll.kind, .scroll)
             func pull(_ distance: CGFloat, _ text: String) throws {
-                scroll.elasticOffsets = true
-                scroll.settleScroll(at: -distance)
-                view.applyScroll(scroll)
+                view.scrollElasticity = .automatic
+                view.scroll(scroll, by: -distance - scroll.scrollOffset.y)
                 view.updateNow()
                 CATransaction.flush()
                 XCTAssertEqual(try compare(view, at: 20, "\(own) \(text)", count: 1).first?.frame.midY ?? 0, 25 + distance, accuracy: 0.5, text)
             }
             try pull(0, "rest")
             try pull(80, "pulled")
-            view.releaseNativeControl(id: "other")?.view.removeFromSuperview()
+            view.releaseNative(id: "other")?.removeFromSuperview()
             try pull(80, "released")
             try pull(0, "back")
         }
@@ -404,11 +402,12 @@ final class HostedRowMotionTests: LoomUITestCase {
         for (name, content) in places(pair(row: motion(falling)).replacingOccurrences(of: "Media(\"m\")", with: "Media(\"m\").id(\"m\")")) {
             let view = try open(content.replacingOccurrences(of: "range(3)", with: "range(1)"))
             wait(0.5)
-            let first = try XCTUnwrap(view.releaseNativeControl(id: "m"), name)
-            first.view.removeFromSuperview()
-            XCTAssertEqual(first.view.layer?.animationKeys() ?? [], [], name)
+            let first = try XCTUnwrap(view.releaseNative(id: "m"), name)
+            first.removeFromSuperview()
+            XCTAssertEqual(first.layer?.animationKeys() ?? [], [], name)
             for text in ["back", "swapped"] {
-                view.adoptNative(box(), forElementId: "m")
+                view.media = { [unowned self] _, _ in box() }
+                view.updateNow()
                 CATransaction.flush()
                 for seconds in [1.0, 10, 20] { try compare(view, at: seconds, "\(name) \(text) \(seconds)", count: 1) }
             }
@@ -418,7 +417,7 @@ final class HostedRowMotionTests: LoomUITestCase {
     func testAHostedViewFollowsARowThatGrowsWithoutAStateChange() throws {
         var height: CGFloat = 40
         let cell = { (box: String) in "VStack(spacing: 0) { \(box).frame(width: 60, height: 30); Media(\"tall\") }.frame(width: 150)" + self.motion("scale: on ? [0.5, 1] : []") }
-        measure = { element, _ in element.style.image == "tall" ? CGSize(width: 40, height: height) : nil }
+        measure = { element, _ in element.image == "tall" ? CGSize(width: 40, height: height) : nil }
         let view = try open(lazy(##"HStack(spacing: 0) { \##(cell(##"Media("m")"##)); \##(cell(##"Rect().fill("#ff0000")"##)) }.fillWidth()"##, rows: "range(1)"))
         try compare(view, at: 1, "low", count: 1)
         height = 140
@@ -443,7 +442,8 @@ final class HostedRowMotionTests: LoomUITestCase {
         for seconds in [2.0, 6] {
             view.childDocuments = view.childDocuments.isEmpty ? ["child": LoomChildDocument(document: child)] : [:]
             view.updateNow(); CATransaction.flush()
-            XCTAssertEqual(view.hostsPageMedia, seconds == 6)
+            XCTAssertEqual(view.childDocuments.isEmpty, seconds == 6)
+            XCTAssertFalse(view.slots.mounts.isEmpty)
             for later in [0.0, 1, 3] { try compare(view, at: seconds + later, "\(seconds) \(later)") }
         }
     }
@@ -462,8 +462,8 @@ final class HostedRowMotionTests: LoomUITestCase {
     func testAHostedViewJoinsItsRowOnAPageWithItsOwnClock() throws {
         for (name, content) in places(pair(row: motion(falling), when: "extra")) {
             let view = try open("state extra = false\n" + content)
-            let page = try XCTUnwrap(view.rustPage)
-            page.clock = { Date().timeIntervalSince1970 + 1000 }
+            view.frameClock.useManualTime(period: 1.0 / 60)
+            view.frameClock.advanceManual(to: CACurrentMediaTime() + 1000)
             change(view, "on", .bool(false)); change(view, "on")
             started = CACurrentMediaTime()
             wait(1)
@@ -474,14 +474,14 @@ final class HostedRowMotionTests: LoomUITestCase {
 
     func testAMovingRowWithoutAControlHandsNothingOver() throws {
         let view = try open(lazy(pair(row: motion(falling)).replacingOccurrences(of: #"Media("m")"#, with: #"Media("layer:m")"#)))
-        XCTAssertEqual(view.rustPage?.movingMedia.elements.count, 0)
+        XCTAssertEqual(view.slots.mounts.values.filter { !$0.tracks.isEmpty }.count, 0)
     }
 
     func testAHostedViewStopsWhenItsRowStopsOrLeavesEarly() throws {
         let view = try open("state count = 3\n" + lazy(pair(row: motion("opacity: on ? [0.2, 1] : [], x: on ? [40, 0] : []")), rows: "range(count)"))
         change(view, "count", .int(1))
         try compare(view, at: 5, "removed", count: 1)
-        XCTAssertEqual(view.natives.count, 1)
+        XCTAssertEqual(natives(view).count, 1)
         change(view, "on", .bool(false))
         let still = try XCTUnwrap(compare(view, at: 5, "stopped", count: 1).first)
         XCTAssertEqual(still.opacity, 1)
@@ -495,9 +495,9 @@ final class HostedRowMotionTests: LoomUITestCase {
             for step in 0..<10 {
                 try scroll(view, to: CGFloat(step) * 90)
                 view.updateNow()
-                XCTAssertEqual(view.rustPage?.movingMedia.elements.count, 0)
+                XCTAssertEqual(view.slots.mounts.values.filter { !$0.tracks.isEmpty }.count, 0)
                 XCTAssertEqual(Set(begins(view)), [[]])
-                XCTAssertLessThan(view.natives.count, 40)
+                XCTAssertLessThan(natives(view).count, 40)
             }
             try compare(view, at: 0, "scrolled")
         }

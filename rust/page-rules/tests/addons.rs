@@ -547,3 +547,512 @@ fn sprite_pixel_dimensions_must_be_positive() {
         );
     }
 }
+
+#[test]
+fn sprite_expressions_validate_actual_fields() {
+    let expr = |code: Vec<Instr>| {
+        let mut document = page(vec![
+            physics(&[("continuous", Value::Bool(true))]),
+            Node::new(NodeKind::Rect, vec![Prop::new(PropKey::Game, PropValue::Expr(0))], vec![]),
+        ]);
+        document.state = vec![loom_compiler::StateSlot { name: "flag".into(), initial: Value::Bool(false) }];
+        document.exprs = vec![Expr::new(code)];
+        document
+    };
+    let sheet = |w: i64, h: i64, frames: usize| {
+        record(&[
+            ("fw", Value::Int(w)),
+            ("pixels", record(&[("w", Value::Int(w)), ("h", Value::Int(h))])),
+            ("clips", list(vec![list(vec![Value::string("a"), list(vec![Value::Int(0); frames])])])),
+        ])
+    };
+    let tiny = sheet(16, 16, 1);
+    let huge = sheet(257, 256, 1);
+    let many_frames = sheet(16, 16, 65);
+    let atlas = record(&[("fw", Value::Int(16)), ("clips", list(vec![])), ("pixels", Value::Int(1))]);
+
+    starts(
+        "plugin",
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(huge.clone()),
+            Instr::Push(tiny.clone()),
+            Instr::MakeRecord(["kind".into(), "sheet".into(), "extra".into()].into()),
+        ]),
+        "Add-on sprites draw pixels art declared in the document, at most 65536 pixels",
+    );
+    starts(
+        "plugin",
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(many_frames),
+            Instr::Push(tiny.clone()),
+            Instr::MakeRecord(["kind".into(), "sheet".into(), "extra".into()].into()),
+        ]),
+        "Add-on sprite sheets play at most 64 frames",
+    );
+    starts(
+        "plugin",
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(atlas),
+            Instr::Push(tiny.clone()),
+            Instr::MakeRecord(["kind".into(), "sheet".into(), "extra".into()].into()),
+        ]),
+        "Add-on sprites draw pixels art",
+    );
+    starts(
+        "plugin",
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(huge.clone()),
+            Instr::Slot(0),
+            Instr::JumpIfFalse(6),
+            Instr::Push(tiny.clone()),
+            Instr::Jump(7),
+            Instr::Push(Value::Int(0)),
+            Instr::MakeRecord(["kind".into(), "sheet".into(), "clip".into()].into()),
+        ]),
+        "Add-on sprites draw pixels art declared in the document, at most 65536 pixels",
+    );
+    starts(
+        "plugin",
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Slot(0),
+            Instr::Push(tiny.clone()),
+            Instr::MakeRecord(["kind".into(), "sheet".into(), "extra".into()].into()),
+        ]),
+        "Add-on sprites name a spritesheet declaration",
+    );
+    starts(
+        "plugin",
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(huge.clone()),
+            Instr::Push(tiny.clone()),
+            Instr::MakeRecord(["kind".into(), "sheet".into(), "sheet".into()].into()),
+        ]),
+        "Add-on sprites draw pixels art declared in the document, at most 65536 pixels",
+    );
+    starts(
+        "plugin",
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(Value::Int(257)),
+            Instr::Push(Value::Int(256)),
+            Instr::MakeRecord(["w".into(), "h".into()].into()),
+            Instr::MakeRecord(["pixels".into()].into()),
+            Instr::Push(tiny.clone()),
+            Instr::MakeRecord(["kind".into(), "sheet".into(), "extra".into()].into()),
+        ]),
+        "Add-on sprites name a spritesheet declaration",
+    );
+    starts(
+        "plugin",
+        &expr(vec![
+            Instr::Push(Value::string("tilemap")),
+            Instr::Push(tiny.clone()),
+            Instr::MakeRecord(["kind".into(), "sheet".into()].into()),
+        ]),
+        "Tilemap is one of the unsupported views",
+    );
+    for key in ["layers", "tilesets", "map"] {
+        starts(
+            "plugin",
+            &expr(vec![
+                Instr::Push(Value::Null),
+                Instr::Push(tiny.clone()),
+                Instr::MakeRecord([key.into(), "sheet".into()].into()),
+            ]),
+            "Tilemap is one of the unsupported views",
+        );
+    }
+    starts(
+        "plugin",
+        &expr(vec![
+            Instr::Slot(0),
+            Instr::Push(Value::Int(1)),
+            Instr::Push(record(&[("w", Value::Int(16)), ("h", Value::Int(16))])),
+            Instr::MakeRecord(["clips".into(), "fw".into(), "pixels".into()].into()),
+        ]),
+        "Add-on sprite sheets play at most 64 frames",
+    );
+    starts(
+        "plugin",
+        &expr(vec![
+            Instr::Push(list(vec![])),
+            Instr::Push(Value::Int(1)),
+            Instr::Push(record(&[("w", Value::Int(257)), ("h", Value::Int(256))])),
+            Instr::MakeRecord(["clips".into(), "fw".into(), "pixels".into()].into()),
+        ]),
+        "Add-on sprites draw pixels art declared in the document, at most 65536 pixels",
+    );
+    starts(
+        "plugin",
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(Value::string("tilemap")),
+            Instr::Push(tiny.clone()),
+            Instr::MakeRecord(["kind".into(), "kind".into(), "sheet".into()].into()),
+        ]),
+        "Tilemap is one of the unsupported views",
+    );
+    starts(
+        "plugin",
+        &expr(vec![
+            Instr::Push(Value::string("tilemap")),
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(tiny.clone()),
+            Instr::MakeRecord(["kind".into(), "kind".into(), "sheet".into()].into()),
+        ]),
+        "Tilemap is one of the unsupported views",
+    );
+
+    passes(
+        "plugin",
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Slot(0),
+            Instr::JumpIfFalse(5),
+            Instr::Push(Value::string("run")),
+            Instr::Jump(6),
+            Instr::Push(Value::string("idle")),
+            Instr::Push(tiny.clone()),
+            Instr::MakeRecord(["kind".into(), "clip".into(), "sheet".into()].into()),
+        ]),
+    );
+    passes(
+        "plugin",
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(tiny),
+            Instr::Slot(0),
+            Instr::MakeRecord(["kind".into(), "sheet".into(), "clip".into()].into()),
+        ]),
+    );
+    passes(
+        "plugin",
+        &expr(vec![
+            Instr::Push(list(vec![])),
+            Instr::Push(Value::Int(1)),
+            Instr::Push(record(&[("w", Value::Int(256)), ("h", Value::Int(256))])),
+            Instr::MakeRecord(["clips".into(), "fw".into(), "pixels".into()].into()),
+        ]),
+    );
+}
+
+#[test]
+fn non_literal_and_duplicate_physics_properties_are_validated() {
+    let with_physics = |props: Vec<Prop>| {
+        let mut document = one(Node::new(NodeKind::Zstack, props, vec![]));
+        document.state = vec![loom_compiler::StateSlot {
+            name: "cfg".into(),
+            initial: record(&[
+                ("continuous", Value::Bool(true)),
+                ("maxBodies", Value::Int(4000)),
+                ("hz", Value::Int(240)),
+                ("substeps", Value::Int(8)),
+                ("world", Value::Int(1)),
+            ]),
+        }];
+        document.actions = vec![loom_compiler::Action { ops: vec![], overlap: Default::default() }];
+        document
+    };
+    let constant = |fields: &[(&str, Value)]| Prop::new(PropKey::Physics, PropValue::Constant(record(fields)));
+
+    starts(
+        "plugin",
+        &with_physics(vec![Prop::new(PropKey::Physics, PropValue::Binding(0))]),
+        "Add-on Physics option dynamic must be a literal value",
+    );
+    starts(
+        "plugin",
+        &with_physics(vec![Prop::new(PropKey::Physics, PropValue::Action(0))]),
+        "Add-on Physics option dynamic must be a literal value",
+    );
+    for (fields, expected) in [
+        (&[("maxBodies", Value::Int(301))][..], "Add-on Physics holds at most 300"),
+        (&[("hz", Value::Int(121))][..], "Add-on Physics steps at most 120"),
+        (&[("substeps", Value::Int(5))][..], "Add-on Physics uses at most 4 substeps"),
+        (&[("world", Value::Int(1))][..], "Physics(world:) belongs to games"),
+    ] {
+        starts(
+            "plugin",
+            &with_physics(vec![constant(&[("maxBodies", Value::Int(10))]), constant(fields)]),
+            expected,
+        );
+    }
+    starts(
+        "plugin",
+        &with_physics(vec![constant(&[("maxBodies", Value::Int(10))]), Prop::new(PropKey::Physics, PropValue::Binding(0))]),
+        "Add-on Physics option dynamic must be a literal value",
+    );
+    starts(
+        "plugin",
+        &with_physics(vec![
+            constant(&[("maxBodies", Value::Int(301))]),
+            Prop::new(PropKey::Physics, PropValue::Constant(Value::Null)),
+        ]),
+        "Add-on Physics holds at most 300",
+    );
+    let mut ticked = with_physics(vec![
+        constant(&[("continuous", Value::Bool(true))]),
+        constant(&[("continuous", Value::Bool(false))]),
+    ]);
+    ticked.handlers = vec![Handler { name: "tick".into(), parameters: 1, action: 0 }];
+    starts("plugin", &ticked, "on tick is a continuous game loop");
+    ticked.nodes[1] = Node::new(
+        NodeKind::Zstack,
+        vec![constant(&[("continuous", Value::Bool(false))]), constant(&[("continuous", Value::Bool(true))])],
+        vec![],
+    );
+    passes("plugin", &ticked);
+    let mut sprite_doc = with_physics(vec![
+        constant(&[("continuous", Value::Bool(true))]),
+        constant(&[("continuous", Value::Bool(false))]),
+    ]);
+    sprite_doc.nodes.push(with(NodeKind::Rect, PropKey::Game, record(&[("sheet", art(16, 16, 1))])));
+    sprite_doc.nodes[0].children.push(2);
+    starts("plugin", &sprite_doc, "Sprite runs on a continuous game clock");
+    passes(
+        "plugin",
+        &with_physics(vec![
+            constant(&[("maxBodies", Value::Int(10))]),
+            constant(&[("maxBodies", Value::Int(20)), ("hz", Value::Int(60))]),
+        ]),
+    );
+    passes(
+        "plugin",
+        &with_physics(vec![
+            constant(&[("continuous", Value::Bool(true))]),
+            constant(&[("continuous", Value::Bool(true)), ("maxBodies", Value::Int(320)), ("hz", Value::Int(60))]),
+        ]),
+    );
+}
+
+#[test]
+fn duplicate_particle_and_image_properties_are_validated() {
+    let with_particles = |props: Vec<Prop>| {
+        let mut document = one(Node::new(NodeKind::Particles, props, vec![]));
+        document.state = vec![loom_compiler::StateSlot {
+            name: "cfg".into(),
+            initial: record(&[("birthRate", Value::Int(500))]),
+        }];
+        document.actions = vec![loom_compiler::Action { ops: vec![], overlap: Default::default() }];
+        document
+    };
+    let constant = |fields: &[(&str, Value)]| Prop::new(PropKey::Particles, PropValue::Constant(record(fields)));
+
+    starts(
+        "plugin",
+        &with_particles(vec![
+            constant(&[("birthRate", Value::Int(1)), ("duration", Value::Double(0.1))]),
+            constant(&[("engine", Value::string("spritekit"))]),
+        ]),
+        "Add-on particles don't support engine",
+    );
+    starts(
+        "plugin",
+        &with_particles(vec![
+            constant(&[("birthRate", Value::Int(1)), ("duration", Value::Double(0.1))]),
+            Prop::new(PropKey::Particles, PropValue::Binding(0)),
+        ]),
+        "Add-on particles take literal",
+    );
+    starts(
+        "plugin",
+        &with_particles(vec![
+            constant(&[("birthRate", Value::Int(1)), ("duration", Value::Double(0.1))]),
+            Prop::new(PropKey::Particles, PropValue::Action(0)),
+        ]),
+        "Add-on particles take literal",
+    );
+    starts(
+        "plugin",
+        &with_particles(vec![
+            constant(&[("birthRate", Value::Int(1)), ("duration", Value::Double(0.1))]),
+            Prop::new(PropKey::Particles, PropValue::Constant(Value::Null)),
+        ]),
+        "Add-on particles take literal",
+    );
+    starts(
+        "plugin",
+        &with_particles(vec![
+            constant(&[("birthRate", Value::Int(1)), ("duration", Value::Double(0.1))]),
+            constant(&[("birthRate", Value::Int(1)), ("duration", Value::Int(2))]),
+        ]),
+        "Add-on particle option duration must be a number of at most 0.5",
+    );
+    starts(
+        "plugin",
+        &with_particles(vec![
+            constant(&[("birthRate", Value::Int(1)), ("duration", Value::Double(0.1))]),
+            constant(&[("birthRate", Value::Int(1200)), ("duration", Value::Double(0.5))]),
+        ]),
+        "Add-on particles would emit about 600 in one burst",
+    );
+    starts(
+        "plugin",
+        &page(vec![
+            Node::new(
+                NodeKind::Particles,
+                vec![
+                    constant(&[("birthRate", Value::Int(1)), ("duration", Value::Double(0.1))]),
+                    constant(&[("birthRate", Value::Int(600)), ("duration", Value::Double(0.5))]),
+                ],
+                vec![],
+            ),
+            particles(&[("birthRate", Value::Int(600)), ("duration", Value::Double(0.5))]),
+        ]),
+        "Add-on particles would emit about 600 in one burst",
+    );
+    passes(
+        "plugin",
+        &with_particles(vec![
+            constant(&[("birthRate", Value::Int(1200)), ("duration", Value::Double(0.5))]),
+            constant(&[("birthRate", Value::Int(1)), ("duration", Value::Double(0.1))]),
+        ]),
+    );
+    passes(
+        "plugin",
+        &page(vec![
+            Node::new(
+                NodeKind::Particles,
+                vec![
+                    constant(&[("birthRate", Value::Int(1)), ("duration", Value::Double(0.1))]),
+                    constant(&[("birthRate", Value::Int(1)), ("duration", Value::Double(0.1))]),
+                ],
+                vec![],
+            );
+            4
+        ]),
+    );
+    starts(
+        "plugin",
+        &with_particles(vec![
+            Prop::new(PropKey::Image, PropValue::Constant(Value::string("star"))),
+            Prop::new(PropKey::Image, PropValue::Constant(Value::string("nope"))),
+        ]),
+        "Add-on particles draw a soft dot",
+    );
+    starts(
+        "plugin",
+        &with_particles(vec![
+            Prop::new(PropKey::Image, PropValue::Constant(Value::string("star"))),
+            Prop::new(PropKey::Image, PropValue::Binding(0)),
+        ]),
+        "Add-on particles draw a soft dot",
+    );
+    starts(
+        "plugin",
+        &with_particles(vec![
+            Prop::new(PropKey::Image, PropValue::Constant(Value::string("nope"))),
+            Prop::new(PropKey::Image, PropValue::Action(0)),
+        ]),
+        "Add-on particles draw a soft dot",
+    );
+    passes(
+        "plugin",
+        &with_particles(vec![
+            Prop::new(PropKey::Image, PropValue::Constant(Value::string("nope"))),
+            Prop::new(PropKey::Image, PropValue::Constant(Value::string("star"))),
+        ]),
+    );
+    passes(
+        "plugin",
+        &with_particles(vec![
+            Prop::new(PropKey::Image, PropValue::Constant(Value::string("star"))),
+            Prop::new(PropKey::Image, PropValue::Action(0)),
+        ]),
+    );
+    let libraries = loom_compiler::libraries::Libraries::standard();
+    let options = loom_compiler::Options {
+        trust: loom_compiler::Trust::Untrusted,
+        libraries: &libraries,
+        prelude: None,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let compiled = loom_compiler::compile(
+        "Particles(\"star\", birthRate: 1, duration: 0.1).particles(birthRate: 1200, duration: 0.5)",
+        &options,
+    )
+    .unwrap()
+    .document;
+    starts("plugin", &compiled, "Add-on particles would emit about 600 in one burst");
+}
+
+#[test]
+fn duplicate_game_properties_are_validated() {
+    let with_games = |props: Vec<Prop>| {
+        let mut document = page(vec![
+            physics(&[("continuous", Value::Bool(true))]),
+            Node::new(NodeKind::Rect, props, vec![]),
+        ]);
+        document.state = vec![loom_compiler::StateSlot {
+            name: "cfg".into(),
+            initial: record(&[("kind", Value::string("sprite"))]),
+        }];
+        document.actions = vec![loom_compiler::Action { ops: vec![], overlap: Default::default() }];
+        document
+    };
+    let constant = |value: Value| Prop::new(PropKey::Game, PropValue::Constant(value));
+    let valid = constant(record(&[("sheet", art(16, 16, 1))]));
+
+    for tilemap in [
+        record(&[("layers", Value::Null)]),
+        record(&[("tilesets", Value::Null)]),
+        record(&[("map", Value::Null)]),
+        record(&[("kind", Value::string("tilemap"))]),
+    ] {
+        starts(
+            "plugin",
+            &with_games(vec![valid.clone(), constant(tilemap)]),
+            "Tilemap is one of the unsupported views",
+        );
+    }
+    starts(
+        "plugin",
+        &with_games(vec![valid.clone(), constant(record(&[("sheet", art(257, 256, 1))]))]),
+        "Add-on sprites draw pixels art declared in the document, at most 65536 pixels",
+    );
+    starts(
+        "plugin",
+        &with_games(vec![valid.clone(), constant(record(&[("sheet", art(1, 1, 65))]))]),
+        "Add-on sprite sheets play at most 64 frames",
+    );
+    starts(
+        "plugin",
+        &with_games(vec![valid.clone(), constant(record(&[("sheet", record(&[("pixels", Value::Int(1))]))]))]),
+        "Add-on sprites draw pixels art",
+    );
+    starts(
+        "plugin",
+        &with_games(vec![valid.clone(), Prop::new(PropKey::Game, PropValue::Binding(0))]),
+        "Add-on sprites name a spritesheet declaration",
+    );
+    starts(
+        "plugin",
+        &with_games(vec![valid.clone(), Prop::new(PropKey::Game, PropValue::Action(0))]),
+        "Add-on sprites name a spritesheet declaration",
+    );
+    starts(
+        "plugin",
+        &with_games(vec![valid.clone(), constant(Value::Null)]),
+        "Add-on sprites name a spritesheet declaration",
+    );
+    let mut expr_doc = with_games(vec![valid.clone(), Prop::new(PropKey::Game, PropValue::Expr(0))]);
+    expr_doc.exprs = vec![Expr::new(vec![
+        Instr::Push(art(257, 256, 1)),
+        Instr::MakeRecord(["sheet".into()].into()),
+    ])];
+    starts(
+        "plugin",
+        &expr_doc,
+        "Add-on sprites draw pixels art declared in the document, at most 65536 pixels",
+    );
+    passes("plugin", &with_games(vec![valid.clone(), valid]));
+}

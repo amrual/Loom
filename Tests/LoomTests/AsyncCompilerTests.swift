@@ -15,8 +15,8 @@ final class AsyncCompilerTests: XCTestCase {
 
     private func compile(_ source: String) throws -> Document { try LoomCompiler.compile(source, libraries: testLibraries()) }
 
-    func testFunctionUsesDistinguishOverloadsAndTrackEdits() throws {
-        var doc = try compile("""
+    func testFunctionUsesDistinguishOverloads() throws {
+        let doc = try compile("""
         import api
         on confirmed(ok) { api.ping() }
         on go() {
@@ -31,37 +31,21 @@ final class AsyncCompilerTests: XCTestCase {
         XCTAssertEqual(Set(uses.filter { $0.0 == "api.confirm" }.compactMap { $0.1 }), [.async, .action])
         let libs = testLibraries()
         XCTAssertNil(libs.violation(doc, trust: .user))
-        doc.functions.append("api.secret")
-        XCTAssertTrue(try XCTUnwrap(libs.violation(doc, trust: .user)).contains("api.secret needs app access"))
-        doc.functions.removeLast()
-        let index = try XCTUnwrap(doc.functions.firstIndex(of: "api.confirm"))
-        doc.functions[index] = "api.secret"
-        XCTAssertTrue(try XCTUnwrap(libs.violation(doc, trust: .user)).contains("api.secret"))
+        for call in ["await api.secret()", "if false { await api.secret() }"] {
+            let secret = try compile("import api\non go() { api.ping() \(call) }\nText(\"test\")")
+            XCTAssertTrue(try XCTUnwrap(libs.violation(secret, trust: .user)).contains("api.secret needs app access"), call)
+        }
     }
 
-    func testDocumentCachesAsyncFlagAcrossActionEditsAndDecode() throws {
+    func testAPageSaysWhetherItsActionsWait() throws {
         let libs = testLibraries()
-        var doc = try compile("""
-        import api
-        on go() { api.ping() }
-        Text("ok")
-        """)
-        XCTAssertEqual(Mirror(reflecting: doc).descendant("hasAsyncActions") as? Bool, false)
-        XCTAssertTrue(libs.resolve(doc, trust: .user).asyncAllowed.isEmpty)
-        let sync = doc
-        let index = Int(try XCTUnwrap(doc.handlers.first?.action))
-        doc.actions[index].ops = [.awaitHost(function: 0, args: [], timeout: -1, resultLocal: -1, resume: -1, catchLocal: -1, onError: -1)]
-        doc.functions[0] = "api.secret"
-        XCTAssertTrue(doc.hasAsyncActions)
+        func page(_ call: String) throws -> Document { try compile("import api\non go() { \(call) }\nText(\"ok\")") }
+        let sync = try page("api.ping()"), waits = try page("await api.secret()")
         XCTAssertFalse(sync.hasAsyncActions)
-        XCTAssertEqual(libs.resolve(doc, trust: .user).asyncAllowed, [false])
-        XCTAssertTrue(try Document(data: doc.encoded()).hasAsyncActions)
-        XCTAssertTrue(try XCTUnwrap(libs.violation(doc, trust: .user)).contains("needs app access"))
-        doc.actions[index] = Action(ops: [])
-        XCTAssertFalse(doc.hasAsyncActions)
-        doc.actions[index].exclusive = true
-        XCTAssertTrue(doc.hasAsyncActions)
-        doc.actions.removeAll()
-        XCTAssertFalse(doc.hasAsyncActions)
+        XCTAssertTrue(libs.resolve(sync, trust: .user).asyncAllowed.isEmpty)
+        XCTAssertTrue(waits.hasAsyncActions)
+        XCTAssertTrue(try Document(data: waits.encoded()).hasAsyncActions)
+        XCTAssertEqual(libs.resolve(waits, trust: .user).asyncAllowed, [false])
+        XCTAssertTrue(try XCTUnwrap(libs.violation(waits, trust: .user)).contains("needs app access"))
     }
 }

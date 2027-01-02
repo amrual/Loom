@@ -42,6 +42,37 @@ fn source_bytes_are_checked_before_lexing() {
 }
 
 #[test]
+fn blur_passes_check_axes_edges_bounds_and_linear_light() {
+    for (fields, trust, valid) in [
+        (r#""blur": [4, 0], "edge": "extend", "scale": [1, 0.5]"#, Trust::User, true),
+        (r#""blur": [1, 2, 3]"#, Trust::App, false),
+        (r#""blur": 2, "edge": "wrap""#, Trust::App, false),
+        (r#""shader": "grayscale", "edge": "extend""#, Trust::App, false),
+        (r#""blur": [4, 2], "within": [10, 0, 20, 30], "linear": true"#, Trust::User, true),
+        (r#""blur": 2, "within": [1, 2]"#, Trust::App, false),
+        (r#""blur": 2, "linear": 1"#, Trust::App, false),
+        (r#""shader": "grayscale", "within": [0, 0, 1, 1]"#, Trust::App, false),
+    ] {
+        let source = format!(r#"Rect().layerEffect("identity", passes: [[{fields}]])"#);
+        assert_eq!(check(&source, trust).is_ok(), valid, "{source}");
+    }
+}
+
+#[test]
+fn user_documents_can_fly_and_play_effects() {
+    check(r#"
+        import effects
+        state origin = [0, 0, 10, 10]
+        on go() {
+            effects.fly("sticker:1", origin, "status", ["then": "landed", "duration": 0.2])
+            effects.play("effect:1", "status", ["size": 80, "anchor": "trailing", "inset": 14])
+        }
+        on landed() {}
+        Text("x").id("status")
+    "#, Trust::User).unwrap();
+}
+
+#[test]
 fn access_follows_the_manifest() {
     let user = "import custom\nText(custom.open())";
     let app = "import custom\nText(custom.read())";
@@ -236,4 +267,16 @@ fn closures_cannot_escape_into_state_events_or_host_calls() {
     for source in sources {
         assert!(check(source, Trust::User).is_err(), "{source}");
     }
+}
+
+#[test]
+fn a_user_document_can_play_and_fly_standard_overlay_effects() {
+    check(r#"import effects
+        state origin = [0, 0, 10, 10]
+        on go() {
+            effects.fly("sticker:1", origin, "status", ["then": "landed", "duration": 0.2])
+            effects.play("effect:1", "status", ["size": 80, "anchor": "trailing", "inset": 14])
+        }
+        on landed() {}
+        Text("x").id("status")"#, Trust::User).unwrap();
 }

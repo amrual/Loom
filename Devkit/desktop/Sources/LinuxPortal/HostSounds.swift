@@ -24,11 +24,6 @@ final class HostSounds: LinuxSoundHost {
     }
 }
 
-extension HostSounds: LinuxCursorHost {
-    func applyCursor(_ cursor: LinuxCursorName) {}
-    func setCursorVisible(_ visible: Bool) {}
-}
-
 final class HostSound: LinuxSoundPlayback {
     private let file: [UInt8]
     private let repeats: Int32

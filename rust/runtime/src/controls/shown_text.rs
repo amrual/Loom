@@ -157,13 +157,9 @@ fn fold(cluster: &str, out: &mut String) {
     let start = out.len();
     for c in canonical(cluster).chars() {
         match c {
-            'ß' | 'ẞ' => out.push_str("ss"),
-            'ς' => out.push('σ'),
-            'µ' => out.push('μ'),
-            'և' | '\u{fb00}'..='\u{fb06}' | '\u{fb13}'..='\u{fb17}' => {
-                out.extend(c.to_uppercase().flat_map(char::to_lowercase));
-            }
-            _ => out.extend(c.to_lowercase()),
+            'ẞ' => out.push_str("ss"),
+            'ı' => out.push(c),
+            _ => out.extend(c.to_uppercase().flat_map(char::to_lowercase)),
         }
     }
     if let std::borrow::Cow::Owned(normalized) = canonical(&out[start..]) {

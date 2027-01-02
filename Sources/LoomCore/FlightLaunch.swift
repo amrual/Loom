@@ -29,10 +29,10 @@ public struct LoomFlightDrop {
 extension Element {
     public var layoutFrameInRoot: CGRect { frameInRoot(from: frame) }
 
-    package func frameInRoot(from start: CGRect, pose: (Element) -> CGAffineTransform? = { _ in nil }) -> CGRect {
+    package func frameInRoot(from start: CGRect, in root: Element? = nil, pose: (Element) -> CGAffineTransform? = { _ in nil }) -> CGRect {
         var r = start
         var child = self
-        while let x = child.parent {
+        while child !== root, let x = child.parent {
             child = x
             if !x.kind.isTransparent {
                 r.origin.x += x.frame.minX - (x.kind.isScroll ? x.scrollOffset.x : 0)

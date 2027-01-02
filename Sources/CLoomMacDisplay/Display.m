@@ -100,7 +100,7 @@ static CGImageRef bgraImage(NSData *data, size_t width, size_t height) {
 static CALayer *imageLayer(CGImageRef image, PictureFit fit, CGFloat assetScale) {
     CALayer *layer = CALayer.layer;
     layer.contents = (__bridge id)image;
-    if (fit.stretches) layer.contentsScale = assetScale;
+    if (fit.stretches) { layer.contentsScale = assetScale; layer.anchorPoint = CGPointZero; }
     layer.contentsGravity = fit.stretches ? kCAGravityResize : kCAGravityResizeAspect;
     layer.contentsCenter = CGRectMake(fit.place[0],fit.place[1],fit.place[2],fit.place[3]);
     return layer;
@@ -448,6 +448,7 @@ static inline void dlSetBorderRgba(LoomDisplayLayer *dl, double width, BOOL hasC
 
 static inline void dlClearMask(LoomDisplayLayer *dl) {
     if (dl->_dirty & LoomDirtyMask) {
+        if (dl.isGeometryFlipped) dl.geometryFlipped = NO;
         retireObject(dl.mask);
         dl.mask = nil;
         dl->_dirty &= ~LoomDirtyMask;
@@ -472,7 +473,7 @@ static inline void dlClearContents(LoomDisplayLayer *dl) {
 static void resetDisplayLayer(LoomDisplayLayer *dl) {
     uint32_t d = dl->_dirty;
     if (d & LoomDirtySublayers) dl.sublayers = nil;
-    if (d & LoomDirtyMask) { retireObject(dl.mask); dl.mask = nil; }
+    dlClearMask(dl);
     if (d & LoomDirtyOpacity) { dl->_mOpacity = 1.0f; dl.opacity = 1.0f; }
     if (d & LoomDirtyBg) { dl->_mHasBg = NO; dl.backgroundColor = NULL; }
     if (d & LoomDirtyBorder) {
@@ -1309,6 +1310,50 @@ static void morphReveal(CALayer *container, CGFloat from, const LoomMacMorphCurv
     id start = [NSValue valueWithRect:NSMakeRect(0, 0, size.width * 3, from + slack)], end = [NSValue valueWithRect:reveal.bounds];
     [reveal addAnimation:curve->kind ? morphViewCurve(curve, @"bounds", start, end) : morphTween(@"bounds", start, end, 0.2, 0, easeOut) forKey:@"bounds"];
     container.mask = reveal;
+}
+
+CALayer *LoomMacPlayStream(CALayer *layer, CALayer *mask, CGImageRef old, LoomTextMorphEdit plan) {
+    CAMediaTimingFunction *ease = [CAMediaTimingFunction functionWithControlPoints:plan.x1 :plan.y1 :plan.x2 :plan.y2];
+    mask.frame = layer.bounds;
+    CGFloat height = mask.bounds.size.height;
+    CALayer *solid = [LoomLetterLayer layer];
+    solid.anchorPoint = CGPointZero;
+    solid.bounds = CGRectMake(0, 0, plan.end, height);
+    solid.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+    [mask addSublayer:solid];
+    CABasicAnimation *grow = [CABasicAnimation animationWithKeyPath:@"bounds.size.width"];
+    grow.fromValue = @(plan.start);
+    grow.toValue = @(plan.end);
+    grow.duration = plan.duration;
+    grow.timingFunction = ease;
+    grow.beginTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil] + plan.delay;
+    grow.fillMode = kCAFillModeBackwards;
+    [solid addAnimation:grow forKey:@"loom.stream.grow"];
+    CAGradientLayer *edge = [CAGradientLayer layer];
+    edge.anchorPoint = CGPointZero;
+    edge.bounds = CGRectMake(0, 0, plan.edge, height);
+    edge.position = CGPointMake(plan.end, 0);
+    edge.colors = @[(__bridge id)CGColorGetConstantColor(kCGColorBlack), (__bridge id)CGColorGetConstantColor(kCGColorClear)];
+    edge.startPoint = CGPointMake(0, 0.5);
+    edge.endPoint = CGPointMake(1, 0.5);
+    [mask addSublayer:edge];
+    grow.keyPath = @"position.x";
+    [edge addAnimation:grow forKey:@"loom.stream.move"];
+    if (plan.show > 0) [edge addAnimation:morphTween(@"opacity", @0, @1, plan.show, plan.delay, [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear]) forKey:@"loom.stream.show"];
+    layer.mask = mask;
+    if (!old) return nil;
+    CALayer *suffix = [LoomLetterLayer layer];
+    suffix.name = @"loom.stream.outgoing";
+    suffix.frame = layer.frame;
+    suffix.contents = (__bridge id)old;
+    suffix.contentsScale = layer.contentsScale;
+    suffix.mask = [LoomLetterLayer layer];
+    suffix.mask.frame = CGRectMake(plan.start, 0, MAX(0, layer.bounds.size.width - plan.start), height);
+    suffix.mask.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+    suffix.opacity = 0;
+    [layer.superlayer insertSublayer:suffix above:layer];
+    [suffix addAnimation:morphTween(@"opacity", @1, @0, plan.leave, 0, [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]) forKey:@"loom.stream.leave"];
+    return suffix;
 }
 
 void LoomMacPlayMorph(CALayer *container, const LoomTextMorphLayer *layers, LoomTextMorphPlan plan, CGFloat revealFrom,
@@ -2210,6 +2255,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         panel.resourceContent = display.resourceContent;
         panel.mediaOpacity = display.mediaOpacity;
         panel.resourceLayer = display.resourceLayer;
+        panel.glassPress = display.glassPress;
         panel.shaderSource = display.shaderSource;
         panel.blurLayer = display.blurLayer;
         panel.shaderLayer = display.shaderLayer;
@@ -2341,7 +2387,13 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 BOOL surface = !display.resourceContent && (resource == LoomMacResourceGlass || resource == LoomMacResourceGlassGroup || resource == LoomMacResourceControl);
                 if ((surface || picture || label || (resource == LoomMacResourcePicture && instance == UINT32_MAX && [name hasPrefix:@"swipe:"])) && display.resourceLayer) {
                     BOOL paint = (label || resource == LoomMacResourcePicture) && (s->flags & 128);
-                    prepared = display.resourceLayer(resource,identity,instance,name ?: @"",frame,paint,label ? ((s->flags >> 8) & 1) | ((s->flags >> 10) & 30) | ((s->flags >> 13) & 32) : 0);
+                    uint64_t group = s->kind == LoomMacResourceGlass ? (uint64_t)s->radii[3] : 0;
+                    CALayer *host = group ? getLayer(display->_prepared, group) ?: getLayer(display->_layers, group).sublayers.firstObject : nil;
+                    uint32_t flags = label ? ((s->flags >> 8) & 1) | ((s->flags >> 10) & 30) | ((s->flags >> 13) & 32) | ((s->flags & (1 << 20)) ? (uint32_t)s->radii[1] << 6 : 0) : (s->kind == LoomMacResourceGlass || s->kind == LoomMacResourceGlassGroup) ? s->flags : s->kind == displacementGroup ? 1 << 14 : 0;
+                    BOOL container = resource == LoomMacResourceGlassGroup;
+                    CGColorRef tint = s->kind == LoomMacResourceGlass && (flags & (256 | 512)) ? srgb(s->color) : NULL;
+                    prepared = display.resourceLayer(resource,identity,instance,name ?: @"",frame,paint,flags,host,
+                        container ? s->args[0] : s->radii[0],container ? s->args[1] : s->args[5],tint);
                     if ((surface || label) && !prepared) return false;
                     if (paint && prepared) {
                         setObj(display->_prepared, identifier, prepared);
@@ -2452,6 +2504,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             removeObj(display->_inputs, identifier);
             CALayer *removed = getLayer(display->_layers, identifier);
+            if (s->flags && display.glassPress && removed.sublayers.firstObject) {
+                display.glassPress(removed.sublayers.firstObject, CGRectZero, (CGAffineTransform){0}, 0, s->flags);
+            }
             removeObj(display->_layers, identifier);
             if (s->kind == captureGroup && [removed isKindOfClass:LoomDisplayLayer.class]) {
                 ((LoomDisplayLayer *)removed)->_poolKind = 0;
@@ -2533,6 +2588,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         } else {
             layer.position = frame.origin;
             if (group) layer.bounds = bounds;
+        }
+        if (s->kind == LoomMacResourceGlass && s->radii[3] && display.glassPress) {
+            display.glassPress(layer.sublayers.firstObject, frame, (CGAffineTransform){0}, 0, 0);
         }
         if (s->kind == captureGroup) {
             [(LoomProtectedLayer *)layer verifyMask];
@@ -3294,6 +3352,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         }
         case 18: {
             CALayer *mask = getLayer(display->_prepared, identifier);
+            layer.geometryFlipped = (s->flags & 1) && [mask.contentsGravity isEqual:kCAGravityResize] && mask.contents != nil;
             mask.frame = bounds;
             if (dl) {
                 if (dl->_dirty & LoomDirtyMask) retireObject(dl.mask);
@@ -3512,7 +3571,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 content.opacity = 1 - s->args[3];
                 content.position = CGPointMake(bounds.size.width * content.anchorPoint.x, bounds.size.height * content.anchorPoint.y);
                 if (oldSize.height) resizeFromBottom(content, oldSize, *s);
-                if (s->args[0] != 0 && display.glassPress) display.glassPress(content, CGAffineTransformMake(s->args[0], 0, 0, s->args[4], s->args[1], s->args[2]), (NSInteger)s->radii[2]);
+                if ((s->radii[3] || s->args[0]) && display.glassPress) display.glassPress(content, frame, CGAffineTransformMake(s->args[0], 0, 0, s->args[4], s->args[1], s->args[2]), (NSInteger)s->radii[2], 0);
             } else {
                 content.frame = bounds;
             }

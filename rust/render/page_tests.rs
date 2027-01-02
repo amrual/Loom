@@ -542,7 +542,7 @@ fn a_tinted_picture_has_the_pixels_of_the_window_inside_its_clip() {
     let bytes = kept_page(hex);
     let _guard = media::tests::exclusive();
     let tile: Vec<_> = (0..=255u8).flat_map(|at| [at / 3, 10, 0, 255 - at / 2]).collect();
-    let shared = media::loom_image_derive(tile.as_slice().into(), 16).id;
+    let shared = media::loom_image_derive(tile.as_slice().into(), 16, None).id;
     HOST_IMAGES.set(HostImages { shared, ..Default::default() });
     media::named_pictures::loom_host_page_image_source(Some(host_image));
     for scale in [1f32, 2.] {
@@ -593,7 +593,7 @@ fn pictures_of_several_pieces_have_the_pixels_of_the_window() {
         let (x, y) = (at % 16, at / 16);
         if (x + y) % 5 < 3 { [x * 16, y * 16, 90, 255] } else { [y, 20, x * 2, 40] }
     }).collect();
-    let shared = media::loom_image_derive(tile.as_slice().into(), 16).id;
+    let shared = media::loom_image_derive(tile.as_slice().into(), 16, None).id;
     HOST_IMAGES.set(HostImages { shared, ..Default::default() });
     media::named_pictures::loom_host_page_image_source(Some(host_image));
     for scale in [1f32, 2.] {
@@ -679,7 +679,7 @@ fn pictures_between_pixels_and_with_a_place_of_their_own_have_the_pixels_of_the_
         let (x, y) = (at % 16, at / 16);
         if (x + y) % 5 < 3 { [x * 16, y * 16, 90, 255] } else { [y, 20, x * 2, 40] }
     }).collect();
-    let shared = media::loom_image_derive(tile.as_slice().into(), 16).id;
+    let shared = media::loom_image_derive(tile.as_slice().into(), 16, None).id;
     HOST_IMAGES.set(HostImages { shared, ..Default::default() });
     media::named_pictures::loom_host_page_image_source(Some(host_image));
     for (hex, scale) in [(between, 1u8), (between, 2), (placed, 1), (placed, 2)] {
@@ -2731,7 +2731,7 @@ fn closing_a_registered_lottie_invalidates_its_media_player_and_replaces_it() {
         .into_bytes()
     };
     let red_bytes = lottie("#FF0000");
-    let first = media::loom_image_open_lottie(Some(red_bytes.as_slice().into()));
+    let first = media::loom_image_open_lottie(Some(red_bytes.as_slice().into()), [].as_slice().into(), None);
     media::tests::wait_until(|| media::loom_image_state(first.id) == 1);
     let mut players = resources::MediaPlayers::default();
     players.begin(0., true, [7].into_iter());
@@ -2743,7 +2743,7 @@ fn closing_a_registered_lottie_invalidates_its_media_player_and_replaces_it() {
     assert!(!players.waits(true));
 
     let blue_bytes = lottie("#0000FF");
-    let second = media::loom_image_open_lottie(Some(blue_bytes.as_slice().into()));
+    let second = media::loom_image_open_lottie(Some(blue_bytes.as_slice().into()), [].as_slice().into(), None);
     media::tests::wait_until(|| media::loom_image_state(second.id) == 1);
     assert_eq!(second.id, first.id);
     assert_ne!(second.ticket, first.ticket);
@@ -2967,7 +2967,7 @@ extern "C" fn host_image(_: safer_ffi::prelude::char_p::Raw, _: safer_ffi::prelu
             return media::named_pictures::HostPicture { id: host.shared, width: 16., height: 16., ..Default::default() };
         }
         let pixels = [host.shade, 0, 0, 255].repeat(16 * 16);
-        let made = media::loom_image_derive(pixels.as_slice().into(), 16);
+        let made = media::loom_image_derive(pixels.as_slice().into(), 16, None);
         host.made.push(made);
         media::named_pictures::HostPicture { id: made.id, width: 16., height: 16., ticket: made.ticket, ..Default::default() }
     })
@@ -3027,7 +3027,7 @@ fn kept_page(hex: &str) -> Vec<u8> {
 
 fn shared_image(shade: u8) -> u32 {
     let pixels: Vec<_> = (0..16 * 16_u32).flat_map(|i| [shade, 0, 0, if (i / 16 + i % 16) % 5 < 3 { 255 } else { 60 }]).collect();
-    media::loom_image_derive(pixels.as_slice().into(), 16).id
+    media::loom_image_derive(pixels.as_slice().into(), 16, None).id
 }
 
 #[test]

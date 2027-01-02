@@ -12,7 +12,8 @@ use super::{
 use super::lint::nearest_name;
 use crate::features::Kind;
 use crate::syntax::{
-    Arg, ArgValue, Component, Expr as Ast, Location, LoomType, Modifier, PureBinding, Stmt, TypeShape, View,
+    Arg, ArgValue, Component, Expr as Ast, Location, LoomType, Modifier, PureBinding, Stmt, TimerBinding, TypeShape,
+    View,
 };
 
 const SPAN_MODIFIERS: [&str; 20] = [
@@ -277,11 +278,14 @@ fn collect_free(names: &[&str], stmts: &[Stmt], bound: &HashSet<String>, found: 
                 }
             }
             Stmt::Animate(_, body) => collect_free(names, body, &bound, found),
-            Stmt::Timer { key, delay, body, .. } => {
+            Stmt::Timer { key, delay, binding, body, .. } => {
                 if let Some(k) = key {
                     collect_free_expr(names, k, &bound, found);
                 }
                 collect_free_expr(names, delay, &bound, found);
+                if let TimerBinding::Local { name, .. } = binding {
+                    bound.insert(name.clone());
+                }
                 collect_free(names, body, &bound, found);
             }
             Stmt::IfElse(c, a, b) => {
@@ -1568,6 +1572,12 @@ impl Codegen<'_> {
                     props.push(Prop::new(PropKey::StripWheel, PropValue::Constant(value)));
                 }
                 (K::Media, "state") => put(self, PropKey::EmbedState)?,
+                (K::Image, "marker") if loc.offset / PRELUDE_BASE == 1 => {
+                    let Ast::Literal(Value::String(marker)) = e else {
+                        return Err(error("marker requires a string literal", Some(loc)));
+                    };
+                    props.push(Prop::new(PropKey::EmbedState, PropValue::Constant(Value::String(marker.clone()))));
+                }
                 (K::SearchField | K::TokenField | K::CodeField, "chrome") => {
                     let Ast::Literal(Value::Bool(drawn)) = e else {
                         return Err(error("chrome: takes true or false", Some(loc)));

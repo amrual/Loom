@@ -23,19 +23,6 @@ package struct LoomRowCapture {
         }
         return nil
     }
-
-    package func innerStart(of layer: AnyObject, from old: CGRect, to target: CGRect, settled: CGRect) -> CGFloat {
-        drawnFrames[ObjectIdentifier(layer)]?.minY ?? (old.minY + settled.minY - target.minY)
-    }
-
-    package static func drawnPath(from old: CGRect, to new: CGRect, resizes: Bool, grows: Bool) -> (from: CGPoint, to: CGPoint) {
-        (CGPoint(x: resizes ? old.midX : new.midX, y: grows ? old.midY : old.minY), CGPoint(x: new.midX, y: grows ? new.midY : new.minY))
-    }
-
-    package static func clipRegion(of row: CGRect, height: CGFloat, down: CGFloat) -> CGRect {
-        let wide = row.insetBy(dx: -row.width, dy: 0)
-        return CGRect(x: wide.minX, y: down > 0 ? row.minY : row.maxY - height, width: wide.width, height: height)
-    }
 }
 
 package struct LoomRowInnerMotion<Layer: AnyObject> {

@@ -174,3 +174,31 @@ fn a_stack_with_a_flat_top_keeps_the_edges_inside() {
     assert_eq!(bands[1], [50.0; 40]);
     assert_eq!(bands[0].iter().filter(|edge| **edge == 30.0).count(), 10);
 }
+
+#[test]
+fn a_column_starting_with_not_a_number_keeps_its_real_extrema() {
+    let short = [f64::NAN, 5.0, -2.0, 1.0];
+    let mut room = [0; 8];
+    let count = sample_runs(None, &short, [0..short.len()].into_iter(), false, &mut room);
+    assert_eq!(&room[..count], [0, 1, 2, 3]);
+
+    let mut long = vec![1.0; 30];
+    (long[0], long[10], long[20]) = (f64::NAN, -2.0, 5.0);
+    let mut long_room = [0; 8];
+    let count = sample_runs(None, &long, [0..long.len()].into_iter(), false, &mut long_room);
+    assert_eq!(&long_room[..count], [0, 10, 20, 29]);
+
+    let series = Series::new("", long.clone());
+    let mut series_room = [0; 8];
+    let count = sample_runs(Some(&series), &[], [0..long.len()].into_iter(), false, &mut series_room);
+    assert_eq!(&series_room[..count], [0, 10, 20, 29]);
+
+    let x = timeline(long.len());
+    let shown = column_samples(&data(&x, &[&long]), 0, 0..long.len(), 0.0, 30.0, 1, false);
+    assert_eq!(shown, [0, 10, 20, 29]);
+
+    let missing = [f64::NAN; 24];
+    let mut missing_room = [0; 8];
+    let count = sample_runs(None, &missing, [0..missing.len()].into_iter(), false, &mut missing_room);
+    assert_eq!(&missing_room[..count], [0, 23]);
+}

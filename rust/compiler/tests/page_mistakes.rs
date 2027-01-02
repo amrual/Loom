@@ -403,3 +403,27 @@ fn a_built_in_view_one_letter_away_wins_over_a_component_two_letters_away() {
 fn equally_close_view_names_keep_the_alphabetical_tiebreaker() {
     expect(&[("component Buxton() { Text(\"a\") }\nButon()", "2:1: unknown view Buton (did you mean Button?)")]);
 }
+
+#[test]
+fn spelling_hints_slice_non_ascii_lines_accurately() {
+    assert_eq!(
+        refusal("type Row { id: string, n: int }\nstate rows: [Row] = []\nButton(\"b\") { rows.append({ \"😀\": 1 }) }"),
+        Some("3:27: a record has square brackets: write [\"😀\": ...] instead of { \"😀\": ... }".into()),
+    );
+    assert_eq!(
+        refusal("type Row { id: string, n: int }\nstate rows: [Row] = []\nButton(\"👩🏽‍💻\") { rows.append({ id: 1 }) }"),
+        Some("3:27: a record has square brackets: write [id: ...] instead of { id: ... }".into()),
+    );
+    assert_eq!(
+        refusal("state name: \"👩🏽‍💻\" Text(name)"),
+        Some("1:13: a type follows : and a value follows =: write state name = \"👩🏽‍💻\"".into()),
+    );
+    assert_eq!(
+        refusal("state nai\u{0308}ve: Array<string> = []\nText(\"a\")"),
+        Some("1:19: write [string] instead of Array<string>".into()),
+    );
+    assert_eq!(
+        refusal("type Row { a: string /* 👩🏽‍💻 */; b: string }\nText(\"a\")"),
+        Some("1:31: a type has a comma between its fields: write , instead of ;".into()),
+    );
+}

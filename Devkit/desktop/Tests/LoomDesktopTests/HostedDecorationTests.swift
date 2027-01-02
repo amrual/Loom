@@ -149,7 +149,7 @@ final class HostedDecorationTests: DesktopStageTextTestCase {
     }
 
     func testAClipAndASceneOfADecorationKeepTheirPlace() throws {
-        let ink = LoomContextInk(document: try LoomCompiler.compile("VStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 30, height: 6) Rect().fill(\"#0000ff\").frame(width: 30, height: 6) }"))
+        let ink = LoomPictureDrawing.Page(document: try LoomCompiler.compile("VStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 30, height: 6) Rect().fill(\"#0000ff\").frame(width: 30, height: 6) }"))
         ink.prepare(state: [:], size: CGSize(width: 30, height: 12), theme: .light)
         let size = try layout().size, half = CGRect(x: 0, y: 0, width: 30, height: size.height)
         let text = try layout(LoomHostTextDecoration(bounds: .zero) { context, _, letters in

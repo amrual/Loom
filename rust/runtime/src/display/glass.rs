@@ -92,7 +92,7 @@ pub fn glass_fill(
 }
 
 impl GlassStyle {
-    pub(super) fn baked_fill(self, theme: &Theme) -> Rgba {
+    pub fn baked_fill(self, theme: &Theme) -> Rgba {
         let color = if self.dark && self.tint.is_none() {
             [0., 0., 0., 0.12 + self.strength * 0.6]
         } else {

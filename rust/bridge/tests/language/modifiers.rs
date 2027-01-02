@@ -155,6 +155,7 @@ fn a_view_with_a_name_of_its_own_becomes_the_kind_it_stands_for() {
         ("LazyVGrid(minCellWidth: 80) { Text(\"a\") }", NodeKind::List, &[MinCellWidth]),
         ("MetalView(\"tint\", \"#ff0000\")", NodeKind::Rect, &[Shader]),
         ("state page = 0\nPager(selection: $page) { Text(\"a\"); Text(\"b\") }", NodeKind::Hscroll, &[Pager, Binding]),
+        ("state page = 0\nPager(selection: page) { Text(\"a\"); Text(\"b\") }.onChange { page = newValue }", NodeKind::Hscroll, &[Pager, PropKey::Value, OnChange]),
         ("Physics(gravity: 9.8) { Rect() }", NodeKind::Zstack, &[Physics, Align]),
         ("tilemap ground(tileset: \"tiles.png\", tile: [8, 8], columns: 2, legend: [\"#\": 0], data: \"##\")\nTilemap(\"ground\")", NodeKind::Rect, &[Game]),
         ("spritesheet hero(image: \"hero.png\", frame: [8, 8], columns: 2, clips: [\"idle\": [\"frames\": [0]]])\nSprite(\"hero\")", NodeKind::Rect, &[Game]),

@@ -172,7 +172,7 @@ pub fn place_lines(
 }
 
 pub use loom_runtime::{
-    host::{DrawsSymbol, NamedPicture, PictureLook, PictureSource, PlateCorner, TextCluster, TextFacts, TextFont, TextFrame, TextQueries, TextQuery, TextRow, TextStyles},
+    host::{DrawsSymbol, NamedPicture, PictureLook, PicturePlate, PictureSource, PlateCorner, TextCluster, TextFacts, TextFont, TextFrame, TextQueries, TextQuery, TextRow, TextStyles},
     access::{AccessHost, TextLink, text_links},
     identity::InstanceId,
     letters::characters,

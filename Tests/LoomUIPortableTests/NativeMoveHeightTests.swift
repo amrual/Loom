@@ -11,7 +11,7 @@ final class NativeMoveHeightTests: HeldMotionTestCase {
 
         init(frame: CGRect) { nativeHost = LoomHostView(frame: frame) }
 
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     }
 
     private let start = CGRect(x: 20, y: 10, width: 300, height: 200)

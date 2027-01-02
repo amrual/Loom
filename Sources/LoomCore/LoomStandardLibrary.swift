@@ -3,10 +3,16 @@ import Foundation
 import LoomBridge
 
 public enum LoomStandardLibrary {
-    static let all: [LoomLibrary] = {
+    static let manifest: (libraries: [LoomLibrary], unknown: String, decisions: [UInt8], reasons: [String]) = {
         var input = LoomRustReader((try? loom_cli_request(2, [], 0).bytes()) ?? [])
-        return input.byte() == 0 ? input.items(minimum: 16, LoomLibrary.init) ?? [] : []
+        guard input.byte() == 0, let libraries = input.items(minimum: 16, LoomLibrary.init),
+              let unknown = input.text(), let count = input.count(), let decisions = input.take(count),
+              count == LoomTrust.allCases.count * LoomAccess.allCases.count * (LoomSensitivity.allCases.count + 1),
+              let reasons = input.items({ $0.text() }), reasons.first == "", input.isAtEnd,
+              decisions.allSatisfy({ Int($0) < reasons.count }) else { fatalError("Invalid Loom library manifest") }
+        return (libraries, unknown, decisions, reasons)
     }()
+    static let all = manifest.libraries
     static func declared(_ name: String) -> LoomLibrary { all.first { $0.name == name } ?? LoomLibrary(name: name, summary: "", functions: []) }
 
     public static let format = declared("format")

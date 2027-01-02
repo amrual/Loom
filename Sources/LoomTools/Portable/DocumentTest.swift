@@ -65,16 +65,6 @@ extension LoomDeveloperSession {
         Set((runtime.document.symbols?.documentFunctions ?? [:]).keys)
     }
 
-    private func expectationValue(_ expression: LoomFixtureExpression) throws -> Value {
-        let functions = functionNames
-        let value = try expression.evaluate(functions: functions, resolve: resolve)
-        if !value.isTruthy {
-            let reason = (try? expression.failure(functions: functions, resolve: resolve)) ?? "\(expression.source) is \(value.text)"
-            throw LoomToolError("expectation failed: \(reason)")
-        }
-        return value
-    }
-
     func execute(_ action: Value) throws {
         let data = try LoomToolRequest.send(3, LoomRustPacket(.list([.string("action"), action])).bytes)
         guard case let .record(plan)? = LoomJSON.decodeUTF8(data, maxBytes: 1 << 24, maxNodes: 1 << 20, maxDepth: 48),
@@ -145,7 +135,10 @@ extension LoomDeveloperSession {
         case "advance":
             try test.mocks.advance(number, settle: settle)
         case "expect":
-            if let source = plan["expression"]?.asString { _ = try expectationValue(LoomFixtureExpression.parse(source)) }
+            if let source = plan["expression"]?.asString,
+               let failure = try LoomCompiler.expectationFailure(source, functions: functionNames, resolve: resolve) {
+                throw LoomToolError(failure)
+            }
         case "expectEvent", "expectCall":
             let source = command == "expectEvent" ? test.events : test.mocks.calls
             let arguments = plan["expectArgs"]?.asList

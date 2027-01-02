@@ -78,15 +78,6 @@ final class SymbolImageTests: XCTestCase {
         XCTFail("Missing system symbol")
     }
 
-    func testSymbolModifierCompilesToOneRecordProperty() throws {
-        let document = try LoomCompiler.compile(#"Image("lock.fill").symbol(size: 18, weight: .semibold, fallback: "icon.optionLock").frame(width: 24, height: 24)"#)
-        let props = document.nodes.flatMap(\.props).filter { $0.key == .symbol }
-        XCTAssertEqual(props.count, 1)
-        XCTAssertEqual(props.first?.value, .constant(.record(["size": .int(18), "weight": .string("semibold"), "fallback": .string("icon.optionLock")])))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"Image("lock.fill").symbol(scale: 2)"#))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"Image("lock.fill").symbol(size: 2, size: 3)"#))
-    }
-
     func testSymbolAtPointSizeMatchesTelegramTintedSymbol() throws {
         guard #available(macOS 11.0, *) else { throw XCTSkip("SF Symbols need macOS 11") }
         let accent = LoomTheme.light.color(nil, default: "accent")

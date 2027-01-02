@@ -4,14 +4,19 @@ import LoomCore
 
 extension Document {
     func inspect(_ details: Bool, _ ask: ([Value]) -> LoomRustReader?, keeping previous: (UInt64) -> Element? = { _ in nil }, _ visit: (UInt64, Element, Int, String) -> Bool) {
-        var skip = 0
+        var skip = 0, branch: [(element: Element, level: Int)] = []
         while var r = ask([.string("inspect"), .int(skip), .int(128), .bool(details)]), let next = r.count() {
             while !r.isAtEnd {
                 guard let length = r.count(), var record = r.slice(length), let depth = record.count(), let path = record.text(),
                       let identity = record.integer(8), let node = record.count(), let direction = record.byte(), let frame = record.rect() else { return }
                 guard let element = record.target(self, node, previous(identity), true) else { return }
                 element.adoptRustFrame(frame, direction: direction, rendered: true, measured: direction & 4 != 0)
-                if !visit(identity, element, depth, path) { return }
+                guard depth <= branch.count else { return }
+                branch.removeLast(branch.count - depth)
+                let level = branch.last?.level ?? 0
+                element.adoptSlot(frame, under: branch.last?.element)
+                branch.append((element, element.kind.isTransparent ? level : level + 1))
+                if !visit(identity, element, level, path) { return }
             }
             guard next > skip else { return }
             skip = next
@@ -35,42 +40,39 @@ extension Document {
     }
 
     public func automationTap(_ query: String) -> Bool {
-        guard let root = automationElements else { return false }
-        return withExtendedLifetime(root) { AutomationInspectionPolicy.findTappable(in: root, query: query, isInteractive: takesTap).map { automationTap($0) } == true }
+        findTappable(query).map { automationTap($0) } == true
     }
 
     public func automationType(_ text: String, into id: String) -> Bool {
-        guard let root = automationElements else { return false }
-        return withExtendedLifetime(root) { automationElement(id, in: root).map { automationType(text, into: $0) } == true }
+        element(withId: id).map { automationType(text, into: $0) } == true
     }
 
     package var automationElements: Element? { automationElements { _, _ in } }
 
-    package func automationElements(_ visit: (UInt64, Element) -> Void) -> Element? {
-        guard let session = rowSession else { return nil }
-        if hasPendingUpdate { updateNow() }
-        let page = session.handle
-        var reply = page?.observe([.string("revision")])
-        let revision = reply?.integer(8)
-        var branch: [Element] = []
-        session.document.inspect(true, { session.handle?.observe($0) }) { identity, element, depth, _ in
-            readScroll(of: element, identity)
-            if let page, let revision {
-                element.renderObject = LoomRowReference([page.id, revision, identity].map { .int(Int(truncatingIfNeeded: $0)) })
-            }
+    package func automationElements(keeping previous: (UInt64) -> Element? = { _ in nil }, _ visit: (UInt64, Element) -> Void) -> Element? {
+        var root: Element?
+        inspectElements(tree: true, keeping: previous) { identity, element in
+            element.children = []
+            if let parent = element.parent { parent.children.append(element) } else { root = element }
             visit(identity, element)
-            branch.removeLast(max(0, branch.count - depth))
-            element.adoptSlot(element.frame, under: branch.last)
-            branch.last?.children.append(element)
-            branch.append(element)
             return true
         }
-        return branch.first
+        return root
     }
 
-    package func readScroll(of element: Element, _ identity: UInt64) {
-        guard element.kind.isScroll, let scroll = LoomPageScroll(rowSession?.handle, named: element.style.id), scroll.identity == identity else { return }
-        (element.scrollOffset, element.contentSize) = (scroll.scrollOffset, scroll.contentSize)
+    func inspectElements(tree: Bool = false, keeping previous: (UInt64) -> Element? = { _ in nil }, _ visit: (UInt64, Element) -> Bool) {
+        guard let session = rowSession else { return }
+        if hasPendingUpdate { updateNow() }
+        guard let page = session.handle, var reply = page.observe([.string("revision")]), let revision = reply.integer(8) else { return }
+        session.document.inspect(tree, { page.observe($0) }, keeping: previous) { identity, element, _, _ in
+            if element.kind.isScroll, let scroll = LoomPageScroll(page, named: element.style.id), scroll.identity == identity {
+                (element.scrollOffset, element.contentSize) = (scroll.scrollOffset, scroll.contentSize)
+            }
+            let ref = LoomRowReference([page.id, revision, identity].map { .int(Int(truncatingIfNeeded: $0)) })
+            if !tree { ref.parent = element.parent }
+            element.renderObject = ref
+            return visit(identity, element)
+        }
     }
 
     package func automationElement(_ id: String, in root: Element) -> Element? {

@@ -281,7 +281,7 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
 final class EditorUndoManager: UndoManager, TextEditorHistory {
     weak var editor: LoomTextEditor?
 
-    override var canUndo: Bool { editor?.allowsHistoryChanges?() != false && (editor?.openGroup != nil || super.canUndo) }
+    override var canUndo: Bool { editor?.allowsHistoryChanges?() != false && (editor?.hasOpenGroup == true || super.canUndo) }
 
     override var canRedo: Bool { editor?.allowsHistoryChanges?() != false && super.canRedo }
 

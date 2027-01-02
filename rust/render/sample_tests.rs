@@ -59,13 +59,13 @@ fn grayscale_follows_new_pixels_in_a_reused_image_slot() {
     let mut samples = Samples::default();
     let gray = |samples: &mut Samples, id| copy(samples.gray(id).unwrap(), [1, 1]).unwrap();
     let black = [0, 0, 0, 255];
-    let first = still::loom_image_derive(black.as_slice().into(), 1);
+    let first = still::loom_image_derive(black.as_slice().into(), 1, None);
     assert_eq!(gray(&mut samples, first.id), black);
     still::loom_image_close_derived(first);
 
     samples.begin_frame();
     let white = [255; 4];
-    let second = still::loom_image_derive(white.as_slice().into(), 1);
+    let second = still::loom_image_derive(white.as_slice().into(), 1, None);
     assert_eq!(second.id, first.id);
     assert_eq!(gray(&mut samples, second.id), white);
     still::loom_image_close_derived(second);
@@ -188,10 +188,44 @@ fn dropping_the_cache_closes_pending_evictions_without_closing_the_source() {
 }
 
 #[test]
+fn registered_lottie_is_requested_once_per_owner_and_revision() {
+    use super::super::{LottieRequest, loom_image_lottie_exists};
+    let _guard = exclusive();
+    let json = br#"{"v":"5.7.4","fr":24,"ip":0,"op":1,"w":8,"h":8,"layers":[]}"#;
+    let key = b"preview".as_slice();
+    let mut request = LottieRequest { owner: 1, action: 1, ..LottieRequest::default() };
+    assert_eq!(loom_image_open_lottie(None, key.into(), Some(&mut request)).id, 0);
+    assert!(!request.upload);
+    request.revision = 1;
+    request.length = json.len();
+    assert_eq!(loom_image_open_lottie(None, key.into(), Some(&mut request)).id, 0);
+    assert!(request.upload);
+    let first = loom_image_open_lottie(Some(json.as_slice().into()), key.into(), Some(&mut request));
+    assert!(loom_image_lottie_exists(first));
+    assert_eq!(loom_image_open_lottie(None, key.into(), Some(&mut request)).ticket, first.ticket);
+    assert!(!request.upload);
+    request.owner = 2;
+    let other = loom_image_open_lottie(Some(json.as_slice().into()), key.into(), Some(&mut request));
+    assert_ne!(other.ticket, first.ticket);
+    request.revision = 2;
+    assert_eq!(loom_image_open_lottie(None, key.into(), Some(&mut request)).id, 0);
+    assert!(request.upload);
+    assert!(!loom_image_lottie_exists(other));
+    assert!(loom_image_lottie_exists(first));
+    request.owner = 1;
+    request.action = 2;
+    loom_image_open_lottie(None, key.into(), Some(&mut request));
+    assert!(request.removed);
+    assert!(!loom_image_lottie_exists(first));
+    loom_image_open_lottie(None, key.into(), Some(&mut request));
+    assert!(!request.removed);
+}
+
+#[test]
 fn a_sample_passes_its_pixels_to_the_store_without_copying_them() {
     let _guard = exclusive();
     let json = br#"{"v":"5.7.4","fr":24,"ip":0,"op":1,"w":8,"h":8,"layers":[]}"#;
-    let source = loom_image_open_lottie(Some(json.as_slice().into()));
+    let source = loom_image_open_lottie(Some(json.as_slice().into()), [].as_slice().into(), None);
     assert_ne!(source.id, 0);
     for ticket in [None, Some(source)] {
         let pair = [17, 35, 64, 128, 0, 0, 0, 0];
@@ -213,7 +247,7 @@ fn a_sample_passes_its_pixels_to_the_store_without_copying_them() {
 fn closed_sample_does_not_close_the_next_registration_in_that_slot() {
     let _guard = exclusive();
     let json = br#"{"v":"5.7.4","fr":24,"ip":0,"op":1,"w":8,"h":8,"layers":[]}"#;
-    let open = || loom_image_open_lottie(Some(json.as_slice().into()));
+    let open = || loom_image_open_lottie(Some(json.as_slice().into()), [].as_slice().into(), None);
     let a = open();
     let b = open();
     assert_ne!(a.id, b.id);

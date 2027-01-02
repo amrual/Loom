@@ -14,7 +14,7 @@ private final class ShownWindow: NSWindow {
 private final class FilmControl: LoomNativePlaybackControl {
     let view = NSView()
     var playable: [Bool] = []
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     func setPlayable(_ playable: Bool) { self.playable.append(playable) }
 }
 
@@ -22,7 +22,7 @@ private final class FilmLayer: LoomHostedLayer {
     let layer = CALayer()
     var playable: [Bool] = []
     var playsMedia: Bool { true }
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
+    func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
     func setPlayable(_ playable: Bool) { self.playable.append(playable) }
 }
 
@@ -215,7 +215,7 @@ final class WindowReturnTests: XCTestCase {
         }.frame(width: 200, height: 100)
         """, trust: .untrusted)
         let native = FilmControl(), layer = FilmLayer()
-        let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 200, height: 100), media: { _, _ in native }, layers: { $0.style.image.hasPrefix("layer:") ? layer : nil }, trust: .untrusted, rendersInitially: false)
+        let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 200, height: 100), media: { _, _ in native }, layers: { $0.image.hasPrefix("layer:") ? layer : nil }, trust: .untrusted, rendersInitially: false)
         let hostWindow = window(view)
         view.updateNow()
         XCTAssertEqual(native.playable.last, true)

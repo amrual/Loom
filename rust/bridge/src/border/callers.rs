@@ -4,9 +4,12 @@ use super::*;
 fn a_retained_drawing_leaves_the_wheel_with_the_live_editor() {
     use loom_motion::Phase;
     let old = crate::text_editor::open(0, &[]).id;
-    assert!(loom_editor_wheel(old, 0., 20., -5., Phase::BEGAN.0, 0, false).handled);
+    let event = |value, phase, momentum| scroll::EditorViewport {
+        content: 40., height: 20., value, phase, momentum, ..Default::default()
+    };
+    assert!(loom_editor_wheel(old, event(-5., Phase::BEGAN.0, 0)).handled);
     let live = crate::text_editor::open(old, &[]).id;
-    let coast = |id| loom_editor_wheel(id, 5., 20., -2., 0, Phase::CHANGED.0, false);
+    let coast = |id| loom_editor_wheel(id, event(-2., 0, Phase::CHANGED.0));
     assert!(!coast(old).handled);
     assert_eq!(coast(live).offset, 7.);
     assert!(loom_bridge_free(old));

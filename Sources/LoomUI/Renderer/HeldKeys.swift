@@ -1,7 +1,6 @@
 import LoomCore
 
 extension Screen {
-    public func keyUp(_ name: String) { releaseKey(Self.documented[name] ?? name.lowercased()) }
 
     public var playsGame: Bool {
         runtime.pageSession?.handle?.observe([.string("gameRunning")])?.firstFlag == true || nestedScreens.contains(where: \.playsGame)

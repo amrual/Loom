@@ -36,7 +36,7 @@ final class HostedPointerTests: HostedStageTestCase {
             view.onEmit = { [weak self] event, values in self?.heard.append(([name, event] + values.map(\.text)).joined(separator: " ")) }
             hosted[name] = view
         }
-        for view in hosted.values { view.media = { [weak self] element, _ in self?.hosted[element.style.image].map { LoomViewSlot($0) } } }
+        for view in hosted.values { view.media = { [weak self] element, _ in self?.hosted[element.image].map { LoomViewSlot($0) } } }
         let view = try XCTUnwrap(hosted["page"])
         window.root.addSubview(view)
         view.updateNow()
@@ -64,7 +64,7 @@ final class HostedPointerTests: HostedStageTestCase {
     private final class Gift: LoomHostedHitShape {
         let mountLayer: LoomHostLayer = SimpleLayer(frame: .zero)
         func mount(in host: LoomHost?) {}
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
+        func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
         func takesPointer(at point: CGPoint) -> Bool { point.x < 40 }
     }
 
@@ -77,7 +77,7 @@ final class HostedPointerTests: HostedStageTestCase {
             }.fillWidth().fillHeight().aboveNatives().hitThrough()
         }.fillWidth().fillHeight()
         """, hosted)
-        page.hostedLayers = { $0.style.image == "gifts" ? Gift() : nil }
+        page.hostedLayers = { $0.image == "gifts" ? Gift() : nil }
         draw(3)
     }
 

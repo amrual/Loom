@@ -13,7 +13,7 @@ final class CubeTests: XCTestCase {
         let view = LoomHostView(frame: .zero)
         var mountHost: LoomHost { view }
         init(_ color: LoomColor) { view.backgroundColor = color }
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
         func slotChanged(_ frame: CGRect) { view.frame = frame }
     }
 
@@ -36,7 +36,7 @@ final class CubeTests: XCTestCase {
         }.frame(width: 900, height: 700).cube(["progress": progress, "direction": "left", "settle": settle, "box": [270, 20, 360, 640]])
         """)
         let view = LoomView(document: doc, frame: window.root.bounds, media: { element, _ in
-            HostedPage(element.style.image == "page:a" ? .loomSRGB(red: 1, green: 0, blue: 0, alpha: 1) : .loomSRGB(red: 0, green: 0, blue: 1, alpha: 1))
+            HostedPage(element.image == "page:a" ? .loomSRGB(red: 1, green: 0, blue: 0, alpha: 1) : .loomSRGB(red: 0, green: 0, blue: 1, alpha: 1))
         }, trust: .app)
         window.root.addSubview(view)
         let stage = try DesktopStage(window, title: "Stories")

@@ -126,6 +126,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_first_tool_lists_the_host_title_with_either_line_ending() {
+        for page in ["# Checkout guide\n\nShow the currency.\n", "# Checkout guide\r\n\r\nShow the currency.\r\n"] {
+            let topic = Value::list(vec![Value::string("checkout"), Value::string(page)]);
+            let request = object([("topics", Value::list(vec![topic]))]);
+            let result = json::parse(&bind(&request)).unwrap();
+            let tools = result.as_list().unwrap();
+            assert_eq!(tools.len(), 33);
+            assert!(tools[0].string("description").unwrap().ends_with(" Host topics: checkout (Checkout guide)."));
+        }
+    }
+
+    #[test]
     fn schema_uses_host_topic_titles_and_quoted_example_id() {
         let request = object([
             ("example", Value::string("a\"b")),

@@ -9,7 +9,7 @@ private final class TestNativePlayer: LoomMediaPlaybackControl, LoomNativePlayba
     let view = NSView(frame: .zero)
     var playable: [Bool] = []
 
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     func setPlayable(_ playable: Bool) { self.playable.append(playable) }
 }
 
@@ -23,7 +23,6 @@ extension TestNativePlayer: Playing {}
 final class HostedPlaybackTests: XCTestCase {
     private let assumed = LoomFrameClock.assumeVisible
     private var players: [String: Playing] = [:]
-    private var now: CFTimeInterval = 1000
 
     override func tearDown() {
         LoomFrameClock.assumeVisible = assumed
@@ -31,21 +30,21 @@ final class HostedPlaybackTests: XCTestCase {
         super.tearDown()
     }
 
-    private func pacedCells(_ count: Int, native: Bool = false) throws -> (LoomView, NSWindow) {
+    private func scrollingCells(_ count: Int, native: Bool = false) throws -> (LoomMacPageView, NSWindow) {
         let rows = (0 ..< count).map { "Media(\"cell\($0)\").frame(width: 30, height: 30).id(\"cell\($0)\")" }.joined(separator: "\n")
         let document = try Document(data: LoomCompiler.compile("ScrollView { VStack(spacing: 10) {\n\(rows)\n}.fillWidth() }.fillHeight()").encoded())
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 200), rendersInitially: false)
-        view.pacesHostedStartsWhileScrolling = true
-        func played<P: Playing>(_ player: P, _ element: Element) -> P {
-            players[element.style.image] = player
+        let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 200), rendersInitially: false)
+
+        func played<P: Playing>(_ player: P, _ element: LoomMediaSlot) -> P {
+            players[element.image] = player
             return player
         }
         if native {
             view.media = { element, _ in played(TestNativePlayer(), element) }
         } else {
-            view.hostedLayers = { element in played(TestPlayer(key: element.style.image), element) }
+            view.hostedLayers = { element in played(TestPlayer(key: element.image), element) }
         }
-        view.renderer.hostedStartClock = { [unowned self] in now }
+
         LoomFrameClock.assumeVisible = true
         let window = makeWindow(view)
         view.updateNow()
@@ -53,34 +52,27 @@ final class HostedPlaybackTests: XCTestCase {
         return (view, window)
     }
 
-    private func isVisible(_ key: String, in view: LoomView) -> Bool {
+    private func isVisible(_ key: String, in view: LoomMacPageView) -> Bool {
         view.element(id: key).map { view.rect(of: $0).intersects(view.visibleRect) } == true
     }
 
-    private func scrolled(_ view: LoomView) throws -> (maxStartsPerPass: Int, firstVisible: [String: CFTimeInterval]) {
+    private func scrolled(_ view: LoomMacPageView, by distance: CGFloat) throws -> [String] {
         let scroller = try XCTUnwrap(view.firstScroll())
-        var maxStartsPerPass = 0
-        var firstVisible: [String: CFTimeInterval] = [:]
         for _ in 0 ..< 82 {
-            now += 1.0 / 120
-            let before = players.values.reduce(0) { $0 + $1.playable.filter { $0 }.count }
-            view.scroll(scroller, by: 2)
+            view.scroll(scroller, by: distance)
             view.refreshInlinePlayback()
-            let after = players.values.reduce(0) { $0 + $1.playable.filter { $0 }.count }
-            maxStartsPerPass = max(maxStartsPerPass, after - before)
-            for key in (0 ..< 60).map({ "cell\($0)" }) { firstVisible[key] = isVisible(key, in: view) ? firstVisible[key] ?? now : nil }
         }
-        return (maxStartsPerPass, firstVisible)
+        return players.keys.filter { isVisible($0, in: view) }
     }
 
     func testHostedPlayersFollowTheVisibleRectAndStopWhenReplaced() throws {
         var made: [TestPlayer] = []
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         try autoreleasepool {
             let doc = try Document(data: LoomCompiler.compile("state k = \"peerStatus:1\"\nVStack(spacing: 0) { Spacer().frame(height: 100); Media(k).frame(width: 16, height: 16) }").encoded())
-            let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), rendersInitially: false)
+            let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), rendersInitially: false)
             view.hostedLayers = { element in
-                let player = TestPlayer(key: element.style.image)
+                let player = TestPlayer(key: element.image)
                 made.append(player)
                 return player
             }
@@ -139,11 +131,10 @@ final class HostedPlaybackTests: XCTestCase {
         """
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let frame = CGRect(x: 0, y: 0, width: 360, height: 100)
-        let view = LoomView(document: document, frame: frame, rendersInitially: false)
-        view.hostedViewsFollowScroll = true
+        let view = openPage(document: document, frame: frame, rendersInitially: false)
         var player: TestPlayer?
         view.hostedLayers = { element in
-            let next = TestPlayer(key: element.style.image, playbackVisibleAncestorID: "row")
+            let next = TestPlayer(key: element.image, playbackVisibleAncestorID: "row")
             player = next
             return next
         }
@@ -193,7 +184,7 @@ final class HostedPlaybackTests: XCTestCase {
         """
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let frame = CGRect(x: 0, y: 0, width: 360, height: 100)
-        let view = LoomView(document: document, frame: frame, rendersInitially: false)
+        let view = openPage(document: document, frame: frame, rendersInitially: false)
         let player = TestPlayer(key: "first", playbackVisibleAncestorID: "row")
         view.hostedLayers = { _ in player }
         view.updateNow()
@@ -202,48 +193,45 @@ final class HostedPlaybackTests: XCTestCase {
         let strip = try XCTUnwrap(view.element(id: "strip"))
         view.refreshInlinePlayback()
         XCTAssertTrue(player.playable.isEmpty)
-        view.scroll(strip, byX: 1)
+        let point = CGPoint(x: strip.frame.midX, y: strip.frame.midY)
+        let clock = CACurrentMediaTime()
+        view.scrollWheel(with: try event(0, dx: -1, phase: 1, at: clock), at: point)
         view.refreshInlinePlayback()
         XCTAssertEqual(player.playable.last, true)
-        view.scroll(strip, byX: -1)
+        view.scrollWheel(with: try event(0, dx: 1, phase: 2, at: clock + 0.01), at: point)
         view.refreshInlinePlayback()
         XCTAssertEqual(player.playable.last, false)
     }
 
     func testHostedPlayersStartWhileScrollingWithinTheStartBudget() throws {
-        let (view, window) = try pacedCells(60)
+        let (view, window) = try scrollingCells(60)
         defer { window.close() }
-        let (maxStartsPerPass, firstVisible) = try scrolled(view)
-        let settled = firstVisible.filter { now - $0.value > LoomHostedPace.dwell + 0.05 }.map { $0.key }
-        assertPlayback(settled, true, "stayed visible while scrolling and starts before the scroll ends")
-        XCTAssertLessThanOrEqual(maxStartsPerPass, LoomHostedPace.startsPerPass, "starts while scrolling stay within the per-pass budget")
-        let fresh = firstVisible.filter { now - $0.value < LoomHostedPace.dwell * 0.5 }.map { $0.key }
-        XCTAssertFalse(fresh.isEmpty)
-        for key in fresh { XCTAssertNotEqual(players[key]?.playable.last, true, "\(key) just scrolled in and waits for the dwell") }
-        checkPlaybackAfterScrolling(view, keys: Array(firstVisible.keys))
+        let pace = LoomHostedPace()
+        pace.isOn = true
+        pace.note(.zero, at: 1)
+        var starts = pace.starts(in: view.visibleRect, at: 1)
+        var since = 0.0
+        XCTAssertFalse(starts.admits(since: &since, leaves: false))
+        starts = pace.starts(in: view.visibleRect, at: 1 + LoomHostedPace.dwell + 0.01)
+        for _ in 0 ..< LoomHostedPace.startsPerPass {
+            XCTAssertTrue(starts.admits(since: &since, leaves: false))
+        }
+        XCTAssertFalse(starts.admits(since: &since, leaves: false))
+        assertPlayback(try scrolled(view, by: 2), true, "plays once scrolling stops")
     }
 
     func testHostedPlayersWaitWhileTheScrollOutrunsAStart() throws {
-        let (view, window) = try pacedCells(200)
+        let (view, window) = try scrollingCells(200)
         defer { window.close() }
-        let scroller = try XCTUnwrap(view.firstScroll())
-        let initial = Set(players.filter { $0.value.playable.last == true }.map { $0.key })
-        var startsWhileFast = 0
-        for _ in 0 ..< 72 {
-            now += 1.0 / 120
-            view.scroll(scroller, by: 12)
-            view.refreshInlinePlayback()
-            startsWhileFast += players.filter { !initial.contains($0.key) && $0.value.playable.last == true }.count
-            RunLoop.current.run(until: Date())
+        let pace = LoomHostedPace()
+        pace.isOn = true
+        for frame in 0 ..< 72 {
+            let now = 1 + Double(frame) / 120
+            pace.note(CGPoint(x: 0, y: frame * 12), at: now)
+            if frame > 0 { XCTAssertEqual(pace.starts(in: view.visibleRect, at: now).budget, 0) }
         }
-        XCTAssertEqual(startsWhileFast, 0, "a scroll that carries a cell out before it could start starts nothing")
-        checkPlaybackAfterScrolling(view, keys: (0 ..< 200).map { "cell\($0)" }.filter { isVisible($0, in: view) })
-    }
-
-    private func checkPlaybackAfterScrolling(_ view: LoomView, keys: @autoclosure () -> [String]) {
-        now += LoomHostedPace.hold + 0.2
-        view.refreshInlinePlayback()
-        assertPlayback(keys(), true, "plays once scrolling stops")
+        XCTAssertEqual(pace.starts(in: view.visibleRect, at: 2).dwell, 0)
+        assertPlayback(try scrolled(view, by: 12), true, "plays once scrolling stops")
     }
 
     private func assertPlayback(_ keys: some Collection<String>, _ playing: Bool, _ reason: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -251,8 +239,8 @@ final class HostedPlaybackTests: XCTestCase {
         for key in keys { XCTAssertEqual(players[key]?.playable.last, playing, "\(key) \(reason)", file: file, line: line) }
     }
 
-    func testNativePlaybackControlsPlayOnlyInTheViewportAndPaceStartsWhileScrolling() throws {
-        let (view, window) = try pacedCells(60, native: true)
+    func testNativePlaybackControlsPlayOnlyInTheViewportWhileScrolling() throws {
+        let (view, window) = try scrollingCells(60, native: true)
         defer { window.close() }
         XCTAssertGreaterThan(players.count, 10)
 
@@ -262,33 +250,31 @@ final class HostedPlaybackTests: XCTestCase {
             XCTAssertNotEqual(player.playable.last, true, "\(key) is mounted below the viewport and does not play")
         }
 
-        let (maxStartsPerPass, firstVisible) = try scrolled(view)
-        XCTAssertLessThanOrEqual(maxStartsPerPass, LoomHostedPace.startsPerPass, "native starts while scrolling stay within the per-pass budget")
+        let visible = try scrolled(view, by: 2)
         let leftViewport = shown.filter { !isVisible($0, in: view) }
         assertPlayback(leftViewport, false, "left the viewport and stops")
-        checkPlaybackAfterScrolling(view, keys: Array(firstVisible.keys))
+        assertPlayback(visible, true, "plays once scrolling stops")
         window.contentView = nil
         view.refreshInlinePlayback()
-        assertPlayback(firstVisible.keys, false, "stops when its view leaves the window")
+        assertPlayback(visible, false, "stops when its view leaves the window")
     }
 
     func testHostedStartsSkipCellsThatLeaveBeforeTheirFirstFrame() {
-        let renderer = LoomPipelineHost(theme: .light, root: CALayer())
         let visible = CGRect(x: 0, y: 0, width: 200, height: 400)
         let top = CGRect(x: 0, y: 10, width: 30, height: 30)
         let bottom = CGRect(x: 0, y: 340, width: 30, height: 30)
-        renderer.hostedScrollVelocity = .zero
-        XCTAssertFalse(renderer.leavesBeforeFirstFrame(top, visible: visible))
-        renderer.hostedScrollVelocity = CGPoint(x: 0, y: 400)
-        XCTAssertTrue(renderer.leavesBeforeFirstFrame(top, visible: visible), "a cell about to scroll out at the top is not started")
-        XCTAssertFalse(renderer.leavesBeforeFirstFrame(bottom, visible: visible), "a cell that just entered at the bottom starts")
-        renderer.hostedScrollVelocity = CGPoint(x: 0, y: -400)
-        XCTAssertFalse(renderer.leavesBeforeFirstFrame(top, visible: visible))
-        XCTAssertTrue(renderer.leavesBeforeFirstFrame(bottom, visible: visible), "scrolling up, a cell at the bottom edge is about to leave")
+        var velocity = CGPoint.zero
+        XCTAssertFalse(LoomHostedStarts.leaves(top, visible: visible, velocity: velocity))
+        velocity.y = 400
+        XCTAssertTrue(LoomHostedStarts.leaves(top, visible: visible, velocity: velocity), "a cell about to scroll out at the top is not started")
+        XCTAssertFalse(LoomHostedStarts.leaves(bottom, visible: visible, velocity: velocity), "a cell that just entered at the bottom starts")
+        velocity.y = -400
+        XCTAssertFalse(LoomHostedStarts.leaves(top, visible: visible, velocity: velocity))
+        XCTAssertTrue(LoomHostedStarts.leaves(bottom, visible: visible, velocity: velocity), "scrolling up, a cell at the bottom edge is about to leave")
     }
 
     func testHostedPlayersInAnAboveNativesSubtreePlayWhileTheirRaisedFrameIsVisible() throws {
-        let (view, players) = try hostedView("VStack(spacing: 0) { Spacer().frame(height: 100); ZStack(alignment: .topLeading) { Media(\"x\").frame(width: 16, height: 16) }.frame(width: 16, height: 16).aboveNatives() }", height: 200)
+        let (view, players) = try hostedPage("VStack(spacing: 0) { Spacer().frame(height: 100); ZStack(alignment: .topLeading) { Media(\"x\").frame(width: 16, height: 16) }.frame(width: 16, height: 16).aboveNatives() }", height: 200)
         view.updateNow()
         let player = try XCTUnwrap(players()["x"])
         view.renderer.updateInlinePlayback(visible: view.bounds)
@@ -297,13 +283,13 @@ final class HostedPlaybackTests: XCTestCase {
         XCTAssertEqual(player.playable, [true, false])
     }
 
-    private func hostedView(_ source: String, height: CGFloat, deferred: Bool = false) throws -> (view: LoomView, players: () -> [String: TestPlayer]) {
+    private func hostedPage(_ source: String, height: CGFloat, deferred: Bool = false) throws -> (view: LoomMacPageView, players: () -> [String: TestPlayer]) {
         var made: [String: TestPlayer] = [:]
         let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: height), rendersInitially: false)
+        let view = openPage(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: height), rendersInitially: false)
         view.hostedLayers = { element in
-            let player = TestPlayer(key: element.style.image)
-            made[element.style.image] = player
+            let player = TestPlayer(key: element.image)
+            made[element.image] = player
             return player
         }
         let window = makeWindow(view, style: deferred ? .borderless : [.titled], deferred: deferred)
@@ -312,7 +298,7 @@ final class HostedPlaybackTests: XCTestCase {
     }
 
     func testHostedPlayersFollowScaledAndOffsetContainers() throws {
-        let (view, players) = try hostedView("""
+        let (view, players) = try hostedPage("""
         state shift = 0
         state zoom = 1
         state own = 0
@@ -357,8 +343,8 @@ final class HostedPlaybackTests: XCTestCase {
             state rows = [1, 2, 3]
             VStack(spacing: 0) { for r in rows key r { Media("p\\(r)").frame(width: 16, height: 16) } }
             """).encoded())
-            let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 400), rendersInitially: false)
-            view.hostedLayers = { TestPlayer(key: $0.style.image) }
+            let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 400), rendersInitially: false)
+            view.hostedLayers = { TestPlayer(key: $0.image) }
             for rows in [[1, 2, 3], [2, 3], [3, 2, 4, 5], [5], [], [6, 1], [1, 7, 6, 8], [8, 1]] {
                 autoreleasepool {
                     set(view, "rows", .list(rows.map { .int($0) }))
@@ -374,7 +360,7 @@ final class HostedPlaybackTests: XCTestCase {
     }
 
     func testHostsRemovedWithAnExitTransitionLeaveTheListAndPause() throws {
-        let (view, players) = try hostedView("""
+        let (view, players) = try hostedPage("""
         state rows = [1, 2]
         VStack(spacing: 0) { for r in rows key r { Media("p\\(r)").frame(width: 16, height: 16).transition("|fade") } }
         """, height: 400, deferred: true)
@@ -393,7 +379,7 @@ final class HostedPlaybackTests: XCTestCase {
     }
 
     func testHostedPlayersFollowRowEditsAndMovedContainers() throws {
-        let (view, players) = try hostedView("""
+        let (view, players) = try hostedPage("""
         state rows = [1, 2, 3]
         state gap = 0
         state size = 16
@@ -412,11 +398,11 @@ final class HostedPlaybackTests: XCTestCase {
             return rows.filter { players()["p\($0)"]?.playable.last == true }
         }
         XCTAssertEqual(playing([1, 2, 3], y: 90, height: 60), [2])
-        let generation = LoomLayer.geometryGeneration
+        let frame = try XCTUnwrap(view.renderer.playingHosts.first { ($0.hosted as? TestPlayer)?.key == "p2" }?.hostedRect)
         XCTAssertEqual(playing([1, 2, 3, 4], y: 290, height: 60), [4])
         XCTAssertEqual(playing([1, 2, 3], y: 290, height: 60), [])
         XCTAssertEqual(players()["p4"]?.playable.last, false)
-        XCTAssertEqual(LoomLayer.geometryGeneration, generation)
+        XCTAssertEqual(view.renderer.playingHosts.first { ($0.hosted as? TestPlayer)?.key == "p2" }?.hostedRect, frame)
         XCTAssertEqual(playing([5, 1, 2, 3], y: 190, height: 60), [2])
         XCTAssertEqual(playing([1, 2, 3], y: 190, height: 60), [3])
         XCTAssertEqual(playing([3, 1, 2], y: 0, height: 60), [3])
@@ -429,8 +415,11 @@ final class HostedPlaybackTests: XCTestCase {
     }
 
     func testPlayingHostsMatchTheVisibleCellsWhileALazyGridScrollsAndChanges() throws {
-        for paced in [false, true] {
-            let view = LoomView(document: try Document(data: LoomCompiler.compile("""
+        let skips = LoomPageLayers.skipsStableHostedPlayback
+        defer { LoomPageLayers.skipsStableHostedPlayback = skips }
+        for stable in [false, true] {
+            LoomPageLayers.skipsStableHostedPlayback = stable
+            let view = openPage(document: try Document(data: LoomCompiler.compile("""
             state rows = []
             state big = 0
             ScrollView {
@@ -439,15 +428,14 @@ final class HostedPlaybackTests: XCTestCase {
                 }
             }.fillHeight()
             """).encoded()), frame: CGRect(x: 0, y: 0, width: 220, height: 200), rendersInitially: false)
-            view.pacesHostedStartsWhileScrolling = paced
+
             let players = NSMapTable<NSString, TestPlayer>.strongToWeakObjects()
             view.hostedLayers = { element in
-                let player = TestPlayer(key: element.style.image)
-                players.setObject(player, forKey: element.style.image as NSString)
+                let player = TestPlayer(key: element.image)
+                players.setObject(player, forKey: element.image as NSString)
                 return player
             }
-            var now: CFTimeInterval = 1000
-            view.renderer.hostedStartClock = { now }
+
             let assumed = LoomFrameClock.assumeVisible
             LoomFrameClock.assumeVisible = true
             defer { LoomFrameClock.assumeVisible = assumed }
@@ -460,7 +448,6 @@ final class HostedPlaybackTests: XCTestCase {
             var random = SystemRandomNumberGenerator()
             var playing: Set<Int> = []
             for step in 0 ..< 400 {
-                now += 1.0 / 120
                 if step % 23 == 22 {
                     rows.remove(at: Int.random(in: 0 ..< rows.count, using: &random))
                     set(view, "rows", .list(rows.map { .int($0) }))
@@ -478,16 +465,12 @@ final class HostedPlaybackTests: XCTestCase {
                     let rect = host.convert(host.bounds, to: layer)
                     if host.hostedPlaying { current.insert(row) }
                     XCTAssertEqual(player.playable.last ?? false, host.hostedPlaying)
-                    if paced {
-                        if !rect.intersects(visible) { XCTAssertFalse(host.hostedPlaying, "step \(step) row \(row)") }
-                    } else {
-                        XCTAssertEqual(host.hostedPlaying, rect.intersects(playing.contains(row) ? near : visible), "step \(step) row \(row)")
-                    }
+                    XCTAssertEqual(host.hostedPlaying, rect.intersects(playing.contains(row) ? near : visible), "step \(step) row \(row)")
                 }
                 playing = current
             }
-            XCTAssertTrue(view.rustPage?.isLive == true); XCTAssertNil(view.renderer.activeSlack)
-            now += LoomHostedPace.hold + 0.2
+            XCTAssertNotNil(view.session.handle)
+            XCTAssertEqual(view.renderer.activeHosts.count, playing.count)
             view.refreshInlinePlayback()
             for host in view.renderer.playingHosts where host.convert(host.bounds, to: view.layer).intersects(view.visibleRect) {
                 XCTAssertTrue(host.hostedPlaying)
@@ -505,9 +488,9 @@ final class HostedPlaybackTests: XCTestCase {
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.platform.directPage = "players"
         let app = LoomApplicationPage(id: "players", document: document, context: context, initialState: [:], frame: CGRect(x: 0, y: 0, width: 100, height: 100),
-                                      media: { element, _ in let player = TestNativePlayer(); made[element.style.image] = player; return player }, trust: .app)
+                                      media: { element, _ in let player = TestNativePlayer(); made[element.image] = player; return player }, trust: .app)
         defer { app.page?.close() }
-        XCTAssertNil(app.view)
+        XCTAssertNotNil(app.page)
         let window = makeWindow(app.platformView)
         defer { window.close() }
         func settle() { app.platformView.updateNow(); RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
@@ -531,10 +514,10 @@ final class HostedPlaybackTests: XCTestCase {
     func testStillHostedLayersRegisterNoPlayback() throws {
         final class Still: LoomHostedLayer {
             let layer = CALayer()
-            func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
+            func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
         }
         let doc = try Document(data: LoomCompiler.compile("VStack { Media(\"x\").frame(width: 16, height: 16) }").encoded())
-        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         view.hostedLayers = { _ in Still() }
         view.updateNow()
         XCTAssertEqual(view.renderer.playingHosts.count, 0)
@@ -550,7 +533,7 @@ final class MovingPicturePageTests: LoomUITestCase, LoomFrameSource {
         private(set) var playable: [Bool] = []
         init() { Player.live += 1 }
         deinit { Player.live -= 1 }
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
+        func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
         func setPlayable(_ playable: Bool) {
             self.playable.append(playable)
             guard self.playable == [true] else { return }
@@ -572,16 +555,17 @@ final class MovingPicturePageTests: LoomUITestCase, LoomFrameSource {
     }
     func close(_ key: String) {}
 
-    private func open(_ source: String, direct: Bool, state: [String: Value] = [:], made: @escaping (Player) -> Void = { _ in }) throws -> LoomApplicationPage {
+    private func open(_ source: String, encoded: Bool, state: [String: Value] = [:], made: @escaping (Player) -> Void = { _ in }) throws -> LoomApplicationPage {
         hold(LoomFrames.source, self) { LoomFrames.source = $0 }
         hold(LoomFramesLayer.reducesMotion, { false }) { LoomFramesLayer.reducesMotion = $0 }
         hold(LoomFrameClock.assumeVisible, true) { LoomFrameClock.assumeVisible = $0 }
         var context = LoomUIContext(theme: .light, localize: { $0 })
-        context.platform.directPage = direct ? "pictures" : "off"
-        let app = LoomApplicationPage(id: "pictures", document: try LoomCompiler.compile(source, trust: .app), context: context, initialState: state,
+        context.platform.directPage = "pictures"
+        let document = try LoomCompiler.compile(source, trust: .app)
+        let app = LoomApplicationPage(id: "pictures", document: encoded ? try Document(data: document.encoded()) : document, context: context, initialState: state,
                                       frame: CGRect(x: 0, y: 0, width: 200, height: 200), layers: { _ in let player = Player(); made(player); return player }, trust: .app)
         app.onFailure = { XCTFail(String(describing: $0)) }
-        XCTAssertEqual(app.view == nil, direct)
+        XCTAssertNotNil(app.page)
         addTeardownBlock { app.page?.close() }
         app.startSources()
         return app
@@ -615,12 +599,12 @@ final class MovingPicturePageTests: LoomUITestCase, LoomFrameSource {
         }
         """
         var logs: [[[String]]] = []
-        for direct in [false, true] {
-            let app = try open(source.replacingOccurrences(of: "NAME", with: direct ? "direct" : "old"), direct: direct)
+        for encoded in [false, true] {
+            let app = try open(source.replacingOccurrences(of: "NAME", with: encoded ? "encoded" : "compiled"), encoded: encoded)
             keepWindow(app.platformView)
-            settle(app, 3) { told(app, "once").count == 2 && !told(app, "loops").isEmpty && !told(app, "gone").isEmpty && told(app, "drawn").count == 5 && lock.withLock { asked.filter { $0.contains("ink ") }.count == (direct ? 8 : 4) } }
-            XCTAssertEqual(pictures(in: app.platformView.layer).count, 3, "two pictures and the one in the text, direct: \(direct)")
-            XCTAssertEqual(lock.withLock { asked.filter { $0.contains("ink ") }.count }, direct ? 8 : 4, "the picture in the text plays all its frames, direct: \(direct)")
+            settle(app, 3) { told(app, "once").count == 2 && !told(app, "loops").isEmpty && !told(app, "gone").isEmpty && told(app, "drawn").count == 5 && lock.withLock { asked.filter { $0.contains("ink ") }.count == (encoded ? 8 : 4) } }
+            XCTAssertEqual(pictures(in: app.platformView.layer).count, 3, "two pictures and the one in the text, encoded: \(encoded)")
+            XCTAssertEqual(lock.withLock { asked.filter { $0.contains("ink ") }.count }, encoded ? 8 : 4, "the picture in the text plays all its frames, encoded: \(encoded)")
             logs.append(["once", "loops", "gone", "drawn"].map { told(app, $0) })
         }
         XCTAssertEqual(logs[0], [["load 4", "end 3"], ["load 4"], ["failed "], ["load 4", "frame 2", "loop 3", "end 3", "failed "]])
@@ -642,21 +626,21 @@ final class MovingPicturePageTests: LoomUITestCase, LoomFrameSource {
         }
         """
         rate = 5
-        for direct in [false, true] {
+        for encoded in [false, true] {
             let before = Player.live
             weak var player: Player?
-            let app = try open(source.replacingOccurrences(of: "NAME", with: direct ? "direct" : "old"), direct: direct) { player = $0 }
+            let app = try open(source.replacingOccurrences(of: "NAME", with: encoded ? "encoded" : "compiled"), encoded: encoded) { player = $0 }
             let window = keepWindow(app.platformView), root = try XCTUnwrap(app.platformView)
             func plays(_ expected: Bool, _ why: String) {
                 settle(app, 2) { player?.playable.last == expected }
-                XCTAssertEqual(player?.playable.last, expected, "\(why), direct: \(direct)")
+                XCTAssertEqual(player?.playable.last, expected, "\(why), encoded: \(encoded)")
             }
             plays(true, "shown")
             settle(app, 2) { told(app, "plays") == ["load"] }
             root.isHidden = true
             plays(false, "hidden")
             settle(app, 1)
-            XCTAssertEqual(told(app, "plays"), ["load"], "a hidden picture rests, direct: \(direct)")
+            XCTAssertEqual(told(app, "plays"), ["load"], "a hidden picture rests, encoded: \(encoded)")
             root.isHidden = false
             plays(true, "shown again")
             window.contentView = NSView()
@@ -665,24 +649,24 @@ final class MovingPicturePageTests: LoomUITestCase, LoomFrameSource {
             plays(true, "back in the window")
             app.set(["above": .int(3), "taps": .list([])])
             settle(app, 2) { told(app, "plays").count == 2 }
-            XCTAssertEqual(told(app, "plays"), ["load", "end"], "after rows came above it, direct: \(direct)")
+            XCTAssertEqual(told(app, "plays"), ["load", "end"], "after rows came above it, encoded: \(encoded)")
             player?.onPlaybackEvent?(LoomMediaPlaybackEvent.looped(frame: 3))
             player?.onPlaybackEvent?(LoomMediaPlaybackEvent.ended(frame: 3))
-            XCTAssertEqual(told(app, "taps"), ["loop", "end"], "after rows came above it, direct: \(direct)")
+            XCTAssertEqual(told(app, "taps"), ["loop", "end"], "after rows came above it, encoded: \(encoded)")
             settle(app)
             let count = player?.playable.count
             settle(app, 0.3)
-            XCTAssertEqual(player?.playable.count, count, "at rest, direct: \(direct)")
+            XCTAssertEqual(player?.playable.count, count, "at rest, encoded: \(encoded)")
             XCTAssertFalse(app.platformView.hasPendingUpdate)
             let last = player?.onPlaybackEvent
             app.set(["shows": .bool(false)])
             settle(app, 2) { player == nil }
-            XCTAssertNil(player, "direct: \(direct)")
+            XCTAssertNil(player, "encoded: \(encoded)")
             XCTAssertEqual(Player.live, before)
             XCTAssertTrue(pictures(in: root.layer).isEmpty)
             last?(LoomMediaPlaybackEvent.looped(frame: 3))
             app.set(["above": .int(1)])
-            XCTAssertEqual(app.value(of: "above"), 1, "a late word of a picture that is gone, direct: \(direct)")
+            XCTAssertEqual(app.value(of: "above"), 1, "a late word of a picture that is gone, encoded: \(encoded)")
         }
     }
 
@@ -701,9 +685,9 @@ final class MovingPicturePageTests: LoomUITestCase, LoomFrameSource {
         """
         for look in ["cornerRadius(25).clip()", "cornerRadius(80)", "cornerRadius(12, curve: \"continuous\").clip()", "cornerRadius(topLeading: 9, topTrailing: 9).clip()", "clip()", "opacity(1)"] {
             var cuts: [[String]] = []
-            for direct in [false, true] {
+            for encoded in [false, true] {
                 var player: Player?
-                let app = try open(source.replacingOccurrences(of: "LOOK", with: look), direct: direct) { player = $0 }
+                let app = try open(source.replacingOccurrences(of: "LOOK", with: look), encoded: encoded) { player = $0 }
                 keepWindow(app.platformView)
                 func cut(_ step: String) throws -> String {
                     settle(app)
@@ -739,14 +723,14 @@ final class MovingPicturePageTests: LoomUITestCase, LoomFrameSource {
             Rect().frame(width: 8, height: 8).id("low")
         } }.frame(width: 200, height: 200)
         """
-        for direct in [false, true] {
+        for encoded in [false, true] {
             var player: Player?
-            let app = try open(source, direct: direct) { player = $0 }
+            let app = try open(source, encoded: encoded) { player = $0 }
             keepWindow(app.platformView)
             for (id, plays) in [("art", true), ("low", false), ("art", true)] {
                 XCTAssertTrue(app.platformView.reveal(id: id, animated: false, flash: false))
                 settle(app, 1) { player?.playable.last == plays }
-                XCTAssertEqual(player?.playable.last, plays, "\(id), direct: \(direct)")
+                XCTAssertEqual(player?.playable.last, plays, "\(id), encoded: \(encoded)")
             }
         }
     }
@@ -844,9 +828,8 @@ final class FrameOutlineTests: LoomUITestCase, LoomFrameSource {
             }.fillHeight()
         }.padding(12).background(.background)
         """, trust: .app)
-        let view = LoomView(document: document, initialState: ["rows": .list((0..<300).map { .int($0) })],
+        let view = openPage(document: document, initialState: ["rows": .list((0..<300).map { .int($0) })],
                             frame: CGRect(x: 0, y: 0, width: 360, height: 264), trust: .app, rendersInitially: false)
-        view.pacesHostedStartsWhileScrolling = false
         keepWindow(view)
         view.updateNow()
         let scroller = try XCTUnwrap(view.firstScroll())
@@ -856,10 +839,10 @@ final class FrameOutlineTests: LoomUITestCase, LoomFrameSource {
                      "M14 0 L2 14 L10 14 L8 24 L22 9 L14 9 Z"]
         var seen = Set<String>()
         for step in 0...32 {
-            if step == 1 { view.theme = .dark; view.updateNow() }
+            if step == 1 { view.replaceTheme(.dark); view.updateNow() }
             if step > 1 { view.scroll(scroller, by: 28) }
             view.refreshInlinePlayback()
-            let counts = [view.renderPasses, view.layoutMeasures]
+            let counts = [view.renderPasses, view.text.layouts]
             let ink = view.theme.color(nil, default: "text")
             let batch = pending
             pending.removeAll()
@@ -876,7 +859,7 @@ final class FrameOutlineTests: LoomUITestCase, LoomFrameSource {
                 shape.fill(shape.bounds, ink)
                 deliver(try XCTUnwrap(shape.image()))
             }
-            XCTAssertEqual([view.renderPasses, view.layoutMeasures], counts)
+            XCTAssertEqual([view.renderPasses, view.text.layouts], counts)
             if step < 2, let folder = ProcessInfo.processInfo.environment["LOOM_FRAME_OUTLINE_SHOTS"] {
                 let image = try XCTUnwrap(LoomLayerSnapshot.image(of: try XCTUnwrap(view.layer)))
                 let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))

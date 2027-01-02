@@ -106,7 +106,14 @@ impl<'a> Parts<'a> {
                 }
                 Instr::ShortCircuit(_, target) => {
                     stack.pop()?;
-                    joins.insert(*target as usize, 0);
+                    joins
+                        .entry(*target as usize)
+                        .and_modify(|v| {
+                            if !self.choices(v).contains(&0) {
+                                *v = self.either(*v, 0);
+                            }
+                        })
+                        .or_insert(0);
                     continue;
                 }
                 Instr::JumpIfFalse(_) => {

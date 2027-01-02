@@ -11,8 +11,8 @@ private final class ShakeInput: LoomNativeTextInput {
     var view: NSView { field }
     var responder: NSResponder? { field }
 
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-        if field.stringValue != element.style.text { field.stringValue = element.style.text }
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {
+        if field.stringValue != element.text { field.stringValue = element.text }
     }
 
     func frame(for rect: CGRect) -> CGRect { rect }
@@ -46,7 +46,7 @@ final class ShakeWholeTests: LoomUITestCase {
         context.makeNativeControl = { [weak self] element, _ in
             guard element.kind == .textField else { return nil }
             let input = ShakeInput()
-            self?.inputs[element.style.placeholder] = input
+            self?.inputs[element.placeholder] = input
             return input
         }
         let view = openPage(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))

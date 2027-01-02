@@ -216,12 +216,6 @@ extension Screen {
         return Self.pressesRustField
     }
 
-    func dragRustEntry(_ p: CGPoint, modifiers: UInt32) {
-        let typing = typing
-        guard Self.pressesRustField, typing.typesEntry, typing.typist === self else { return }
-        sendRust([[.int(21), .double(Double(p.x)), .double(Double(p.y)), .bool(modifiers & 1 != 0)]])
-    }
-
     private func leaveRustField() {
         let typing = typing, prior = typing.page
         typing.page = nil

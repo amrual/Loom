@@ -4,13 +4,6 @@ import LoomCore
 @_spi(LoomTools) import LoomUI
 
 extension LoomAgentTools {
-    public static var schemas: String {
-        let topics = LoomDocs.hostTopics.map { [$0, LoomHostProfile.current.doc($0) ?? ""] }
-        guard let raw = try? LoomToolRequest.run("toolSpecs", ["example": LoomHostProfile.current.tooling.exampleScreenID, "topics": topics]), let values = try? JSONSerialization.jsonObject(with: raw),
-              let data = try? JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys]) else { return "" }
-        return String(decoding: data, as: UTF8.self)
-    }
-
     public func callJSON(_ name: String, _ arguments: String) -> String {
         let args = LoomJSON.decodeUTF8(Data(arguments.utf8), maxBytes: 1 << 20, maxNodes: 32_768)?.json as? [String: Any]
         let result = args.map { call(name, $0) } ?? ["ok": false, "error": "arguments must be a JSON object"]
@@ -149,7 +142,7 @@ extension LoomAgentTools {
             let (doc, found) = try LoomCompilation.capturingWarnings { try compile(source, id: id, useCurrentSource: false) }
             out["findings"] = found.map { LoomCheckIssue($0, file: (id ?? "screen") + ".loom", severity: "warning").dictionary }
             out["compileMs"] = round((ProcessInfo.processInfo.systemUptime - t0) * 10000) / 10
-            out["nodes"] = doc.nodes.count
+            out["nodes"] = doc.nodeCount
             out["bytes"] = doc.encoded().count
             out["state"] = doc.state.map { $0.name }
             if let id = id {

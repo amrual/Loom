@@ -302,14 +302,14 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private final class Film: LoomHostedArtwork {
         var placements = 0
-        override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) { placements += 1 }
+        override func arrange(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, theme: LoomTheme) { placements += 1 }
     }
 
     private func showFilm(_ next: Film? = nil) throws -> (DesktopStage, LoomView, Screen, Film) {
         let film = Film()
         film.layer.backgroundColor = .white
         let item = "Media(\"film\").frame(width: 40, height: 40)"
-        let (stage, view, _) = try slotted(next == nil ? item : "state more = false\nZStack { \(item); if more { Media(\"next\").frame(width: 10, height: 10) } }") { $0.style.image == "film" ? film : next }
+        let (stage, view, _) = try slotted(next == nil ? item : "state more = false\nZStack { \(item); if more { Media(\"next\").frame(width: 10, height: 10) } }") { $0.image == "film" ? film : next }
         drawFrames(of: stage)
         return (stage, view, try XCTUnwrap((view.surface as? Screen)?.inLayers.values.first), film)
     }
@@ -403,7 +403,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
             prepareDesktopText()
             let pages = (0..<3).map { _ in LoomHostView(frame: .zero) }
-            let (_, view, stage) = try makeStage(source, size: size, title: "Pager", media: { e, _ in LoomViewSlot(pages[["a", "b", "c"].firstIndex(of: e.style.image) ?? 0]) })
+            let (_, view, stage) = try makeStage(source, size: size, title: "Pager", media: { e, _ in LoomViewSlot(pages[["a", "b", "c"].firstIndex(of: e.image) ?? 0]) })
             func turn(_ page: Int, _ times: [Double]) {
                 view.runtime.set("page", .int(page))
                 for time in times { stage.draw(in: size, at: time) }
@@ -435,7 +435,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         for inRust in [false, true] {
             let (stage, view, slot) = try slotted("import time\nstate late = false\nstate told = false\nstate drawn = 0 from time.frame()\non run { after(1) { late = true } }\nMedia(late ? \"after\" : \"before\").frame(width: 20, height: 10)")
             var heard: [Value?] = [], shown: [String] = []
-            slot.onUpdate = { shown.append($0.style.image) }
+            slot.onUpdate = { shown.append($0.image) }
             view.onUpdate = { _ in
                 heard.append(view.runtime.value(of: "late"))
                 view.runtime.set("told", .bool(true))
@@ -1832,7 +1832,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             let moves: Value = .list(isBack ? [] : ["02"]), name = "in Rust: \(inRust), back: \(isBack)"
             let view = try shownView(source, media: { element, _ in
                 let host = LoomHostView(frame: .zero)
-                hosts[element.style.image] = host
+                hosts[element.image] = host
                 return LoomViewSlot(host)
             })
             let start = view.convert(view.rect(of: try XCTUnwrap(view.element(id: "a"))).origin, to: nil)
@@ -2162,7 +2162,7 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func document(_ source: String, _ slots: [String: LoomHostView] = [:], height: CGFloat = 40) throws -> LoomView {
         LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: height),
-                 media: { element, _ in slots[element.style.image].map { LoomViewSlot($0) } }, trust: .app)
+                 media: { element, _ in slots[element.image].map { LoomViewSlot($0) } }, trust: .app)
     }
 
     func testNestedSlotsFollowTheRolesOfEveryElementAroundThem() throws {
@@ -3225,7 +3225,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
         var heard: [String] = []
         for each in [sunk, field, view] { each.onEmit = { name, _ in heard.append(name) } }
-        view.media = { slot, _ in LoomViewSlot(slot.style.image == "sunk" ? sunk : field) }
+        view.media = { slot, _ in LoomViewSlot(slot.image == "sunk" ? sunk : field) }
         try show(view)
         let points = [(10, 10), (10, 40), (70, 40), (70, 65), (10, 75)]
         let red: [UInt8] = [0, 0, 255, 255], blue: [UInt8] = [255, 0, 0, 255], yellow: [UInt8] = [0, 255, 255, 255], green: [UInt8] = [0, 255, 0, 255], cyan: [UInt8] = [255, 255, 0, 255]
@@ -3345,7 +3345,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         view.onEmit = { name, _ in heard(name) }
         let context = context(.standard)
         view.media = { slot, _ in
-            let name = slot.style.image
+            let name = slot.image
             guard let document = try? LoomCompiler.compile("Rect().fill(\"\(inks[name] ?? "")\").fillWidth().fillHeight().onTap { emit(\"\(name)\") }") else { return nil }
             let content = LoomView(document: document, context: context, trust: .app)
             content.onEmit = { name, _ in heard(name) }
@@ -3543,7 +3543,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         """
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let content = LoomView(document: try LoomCompiler.compile("Rect().fill(\"#0000ff\").fillWidth().fillHeight()"), context: context(.standard), trust: .app)
-        let view = try showPresentation(source, media: { element, _ in element.style.image == "slot" ? LoomViewSlot(content) : nil })
+        let view = try showPresentation(source, media: { element, _ in element.image == "slot" ? LoomViewSlot(content) : nil })
         return (view, content, try XCTUnwrap(view.element(id: "part")))
     }
 
@@ -4444,7 +4444,7 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func slotView(_ source: String) throws -> LoomView {
         let slot = Self.blackView()
-        return try shownView(source, CGRect(x: 0, y: 0, width: 80, height: 200), media: { e, _ in e.style.image == "slot" ? LoomHostedControl(slot) : nil })
+        return try shownView(source, CGRect(x: 0, y: 0, width: 80, height: 200), media: { e, _ in e.image == "slot" ? LoomHostedControl(slot) : nil })
     }
 
     func testAttachedMediaDoNotRequestAnotherPicture() throws {
@@ -4629,9 +4629,9 @@ final class DesktopStageTests: LayerWindowTestCase {
             slot.backgroundColor = LoomColor(red: 0, green: 0, blue: 1, alpha: 1)
             video.contents = LoomPixelImage.made(width: 2, height: 2, bytesPerRow: 8, pixels: (0..<4).flatMap { _ in [0, 255, 0, 255] as [UInt8] })
             let source = "HStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 20, height: 60) Media(\"view\").frame(width: 30, height: 60)\(protection) Media(\"layer\").frame(width: 30, height: 60)\(protection) }"
-            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: page.bounds, media: { element, _ in element.style.image == "view" ? LoomViewSlot(slot) : nil },
-                                layers: { $0.style.image == "layer" ? LoomHostedArtwork(video) : nil }, trust: .app, rendersInitially: false)
-            view.hostedLayerFilter = { $0.style.image == "layer" }
+            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: page.bounds, media: { element, _ in element.image == "view" ? LoomViewSlot(slot) : nil },
+                                layers: { $0.image == "layer" ? LoomHostedArtwork(video) : nil }, trust: .app, rendersInitially: false)
+            view.hostedLayerFilter = { $0.image == "layer" }
             view.backgroundToken = "clear"
             page.addSubview(view)
             try show(page)
@@ -5951,8 +5951,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         let child = try hosted("state filled = false\nif filled { Rect().fill(\"#ffffff\").opacity(0.5).fillWidth().fillHeight() }")
         child.backgroundToken = "clear"
         let pane = TestSheet(), layer = LoomHostedArtwork()
-        view.media = { slot, _ in slot.style.image == "plain" ? LoomViewSlot(child) : slot.style.image == "raised" ? LoomViewSlot(pane) : nil }
-        view.hostedLayers = { $0.style.image == "layer" ? layer : nil }
+        view.media = { slot, _ in slot.image == "plain" ? LoomViewSlot(child) : slot.image == "raised" ? LoomViewSlot(pane) : nil }
+        view.hostedLayers = { $0.image == "layer" ? layer : nil }
         try show(view)
         let screen = try XCTUnwrap(view.surface as? Screen), id = loom_image_create(), part = try XCTUnwrap(view.element(id: "part")), badge = try XCTUnwrap(view.element(id: "badge"))
         defer { loom_image_close(id) }
@@ -5979,7 +5979,7 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAPartFilledByTheHostHasNoGreyStandInBehindIt() throws {
         let source = "VStack(spacing: 0) { Media(\"card\").frame(width: 80, height: 40); Media(\"none\").frame(width: 80, height: 40) }"
-        let view = try shownView(source, CGRect(x: 0, y: 0, width: 80, height: 80), media: { element, _ in element.style.image == "card" ? LoomHostedControl(LoomHostView()) : nil })
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 80, height: 80), media: { element, _ in element.image == "card" ? LoomHostedControl(LoomHostView()) : nil })
         func ink() throws -> [UInt8] {
             let image = try XCTUnwrap(view.snapshotImage(scale: 1))
             return [20, 60].map { image.pixels[$0 * image.bytesPerRow + 40 * 4 + 3] }
@@ -8068,7 +8068,7 @@ final class SheetCard: PageEvents {
         (self.content, self.window, self.facts, fills, self.heard) = (content, window, facts, filling, heard)
         let destination = LoomView.destination(id: "card", document: try LoomCompiler.compile(chrome), context: content.context, frame: .zero, trust: .app, over: window) { [unowned self] (view: LoomView) in
             self.view = view
-            view.media = { [content] element, _ in element.style.image == "modal:content" ? LoomHostedControl(content) : nil }
+            view.media = { [content] element, _ in element.image == "modal:content" ? LoomHostedControl(content) : nil }
         }
         page = try LoomApp.open(document: "card", in: destination, values: ["requested": [200, 120], "modal": .record(facts)], environment: .init(), events: self)
     }

@@ -39,7 +39,6 @@ public protocol LoomRenderWindow: AnyObject {
     var isOccluded: Bool { get }
     var isFullScreen: Bool? { get }
     var visibleScreenFrame: CGRect? { get }
-    var pointer: PointerCapture { get }
     var frameScreen: LoomFrameScreen? { get }
     var announcements: Announcements { get set }
     var typing: LoomTyping { get }
@@ -68,7 +67,6 @@ public extension LoomRenderWindow {
     var isOccluded: Bool { loom_window_hidden(id) }
     var isFullScreen: Bool? { nil }
     var visibleScreenFrame: CGRect? { nil }
-    var pointer: PointerCapture { .system }
     var frameScreen: LoomFrameScreen? { nil }
     var interfaceScale: CGFloat { 1 }
     internal func grid(density: CGFloat) -> LoomInterfaceScale { LoomInterfaceScale(factor: interfaceScale, density: density) }

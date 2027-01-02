@@ -100,7 +100,7 @@ fn slot(name: &str) -> Option<usize> {
 
 fn simple(items: &[Input<'_>], mode: &str) -> Option<Vec<u8>> {
     use loom_runtime::span_storage::{
-        inline_color, inline_marked, inline_style, rich_markdown, span_limits,
+        inline_color, inline_marked, rich_markdown, span_limits,
     };
     let (max_runs, max_bytes) = span_limits();
     if items.len() > max_runs {
@@ -142,13 +142,11 @@ fn simple(items: &[Input<'_>], mode: &str) -> Option<Vec<u8>> {
             if length == 0 {
                 return Some(());
             }
-            let (bold, italic, strike, spoiler, code) = inline_style(style);
+            let inline = u32::from(crate::markdown::run_flags(style));
+            let code = inline & (1 << 7) != 0;
+            let bold = inline & (1 << 14) != 0;
             let flags = bits
-                | u32::from(italic)
-                | u32::from(strike) << 5
-                | u32::from(spoiler) << 8
-                | u32::from(code) << 1
-                | u32::from(code) << 7
+                | (inline & 0xfff)
                 | u32::from(code) << 19
                 | u32::from(bold) << 12
                 | u32::from(link.is_some()) << 13
@@ -201,6 +199,82 @@ fn simple(items: &[Input<'_>], mode: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use Input::{Bool, List, Null, Record, Text};
+
+    #[test]
+    fn bold_and_link_runs_are_maximal_and_cover_each_utf16_unit() {
+        let pieces = [
+            "a", "é", "👍", " ", "**", "**", "**", "*", "[", "](", ")", "[b](u)", "[b](u)",
+            "[c **d** e](v)", "[**](w)", "\\", "text",
+        ];
+        let mut seed = 7u64;
+        let mut marked = 0;
+        for _ in 0..3_000 {
+            let mut source = String::new();
+            for _ in 0..9 {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                source.push_str(pieces[(seed >> 33) as usize % pieces.len()]);
+            }
+            for mode in ["medium", "links"] {
+                let parsed = loom_text_tools::parse(&source, mode != "links");
+                for weight in ["", "medium", "bold"] {
+                    composed(List(&[Text(&source)]), mode, Null, weight, |values, spans| {
+                        assert_eq!(values.string(spans.text).unwrap(), parsed.text, "{source}");
+                        let mut end = 0;
+                        let mut previous = None;
+                        for run in spans.runs {
+                            let attribute = |name| match values.lookup(run.attributes, name).unwrap() {
+                                Value::Null => None,
+                                Value::String(id) => Some(values.string(id).unwrap()),
+                                _ => panic!("invalid {name}"),
+                            };
+                            let mark = (attribute("weight"), attribute("link"));
+                            assert_eq!(run.location, end, "{source}");
+                            assert_ne!(previous, Some(mark), "{source}");
+                            previous = Some(mark);
+                            end += run.length;
+                            for unit in run.location..end {
+                                let unit = unit as usize;
+                                let link = parsed.links.iter().find(|l| l.range.contains(&unit)).map(|l| l.target.as_ref());
+                                let expected = if link.is_some() && !weight.is_empty() {
+                                    Some(weight)
+                                } else {
+                                    parsed.bold.iter().any(|range| range.contains(&unit)).then_some(mode)
+                                };
+                                assert_eq!(mark, (expected, link), "{source}");
+                            }
+                        }
+                        if spans.runs.is_empty() {
+                            assert!(parsed.links.is_empty() && parsed.bold.is_empty(), "{source}");
+                        } else {
+                            assert_eq!(end as usize, parsed.text.encode_utf16().count(), "{source}");
+                        }
+                        marked += usize::from(spans.runs.len() > 1);
+                        Some(())
+                    }).unwrap();
+                }
+            }
+        }
+        assert!(marked > 5_000);
+    }
+
+    #[test]
+    fn marked_spans_keep_unmarked_runs_and_obey_links_only() {
+        let span = |text| [("text", Text(text)), ("weight", Text("medium"))];
+        let plain = [Record(&span("One ~ two | three ")), Record(&span("привет ⭐ e\u{301}"))];
+        let original = composed(List(&plain), "", Null, "", encode).unwrap();
+        assert_eq!(composed(List(&plain), "rich", Null, "", encode).unwrap(), original);
+        let marked = [Record(&span("Plain ")), Record(&span("a **bold** word")), Record(&span(" and `code`"))];
+        composed(List(&marked), "rich", Null, "", |values, spans| {
+            assert_eq!(values.string(spans.text).unwrap(), "Plain a bold word and code");
+            assert!(spans.runs.iter().any(|run| values.lookup(run.attributes, "code").unwrap() == Value::Bool(true)));
+            Some(())
+        }).unwrap();
+        let links = [Record(&span("a **b** ")), Record(&span("[c](d)"))];
+        composed(List(&links), "links", Null, "", |values, spans| {
+            assert_eq!(values.string(spans.text).unwrap(), "a **b** c");
+            Some(())
+        }).unwrap();
+    }
 
     #[test]
     fn direct_and_stored_styles_agree_on_inline_attributes() {
@@ -295,6 +369,36 @@ mod tests {
         )];
         let found = composed(List(&[Record(&styled)]), "", Null, "", encode);
         assert_eq!(found, Some(expected("abc", runs)));
+
+        let title = [("text", Text("Title\n")), ("size", Input::Int(18))];
+        let body = [("text", Text("a **b** [c](u) d")), ("size", Input::Int(13))];
+        let spans = [Record(&title), Record(&body)];
+        let size = 1 << 20;
+        let runs = vec![
+            (0, 6, size, vec![number(18.)]),
+            (6, 2, size, vec![number(13.)]),
+            (8, 1, size | 1 << 12, vec![string("medium"), number(13.)]),
+            (9, 1, size, vec![number(13.)]),
+            (10, 1, size | 1 << 13, vec![string("u"), number(13.)]),
+            (11, 2, size, vec![number(13.)]),
+        ];
+        assert_eq!(composed(List(&spans), "medium", Null, "", encode), Some(expected("Title\na b c d", runs)));
+
+        let plain = [Record(&[("text", Text("a **b**"))])];
+        assert_eq!(simple(&plain, ""), Some(expected("a **b**", vec![(0, 7, 0, vec![])])));
+        let links = [Record(&[("text", Text("t***@g.com [x](y)"))])];
+        let runs = vec![(0, 11, 0, vec![]), (11, 1, 1 << 13, vec![string("y")])];
+        assert_eq!(composed(List(&links), "links", Null, "", encode), Some(expected("t***@g.com x", runs)));
+
+        let rich = [Record(&[("text", Text("a `b` ~~c~~")), ("color", Text("red"))])];
+        let color = 1 << 18;
+        let runs = vec![
+            (0, 2, color, vec![string("red")]),
+            (2, 1, color | 1 << 1 | 1 << 7 | 1 << 19, vec![string("red"), string("secondary@0.12")]),
+            (3, 1, color, vec![string("red")]),
+            (4, 1, color | 1 << 5, vec![string("red")]),
+        ];
+        assert_eq!(simple(&rich, "rich"), Some(expected("a b c", runs)));
     }
 
     #[test]
@@ -303,5 +407,29 @@ mod tests {
         let (max_runs, _) = loom_runtime::span_storage::span_limits();
         let items: Vec<_> = (0..=max_runs).map(|_| Record(&fields)).collect();
         assert!(simple(&items, "").is_none());
+    }
+
+    #[test]
+    fn direct_and_inline_quotes_normalize_the_same_header_icon_and_space() {
+        let title = "a👨‍👦".repeat(140);
+        let fields = [
+            ("id", Text("x")), ("space", Input::Int(81)), ("icon", Text("")),
+            ("header", Text(&title)), ("link", Text("copy:0")), ("collapsible", Bool(true)),
+        ];
+        let check = |values: Values<'_>, quote| {
+            let header = values.lookup(quote, "header").unwrap();
+            assert_eq!(values.text(header).unwrap(), "a👨‍👦".repeat(128));
+            assert_eq!(values.lookup(quote, "space").unwrap(), Value::Double(40.));
+            assert_eq!(values.lookup(quote, "icon").unwrap(), Value::Null);
+            let mut writer = Writer(Vec::new());
+            writer.value(values, quote, 0)?;
+            Some(writer.0)
+        };
+        let direct = loom_runtime::span_storage::normalized_quote(Record(&fields), check).unwrap();
+        let span = [("text", Text("x")), ("quote", Record(&fields))];
+        let inline = composed(List(&[Record(&span)]), "", Null, "", |values, spans| {
+            check(values, values.lookup(spans.runs[0].attributes, "quote").unwrap())
+        }).unwrap();
+        assert_eq!(direct, inline);
     }
 }

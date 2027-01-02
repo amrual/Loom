@@ -1,3 +1,4 @@
+import LoomCompiler
 import LoomCore
 @testable import LoomUI
 import XCTest
@@ -9,15 +10,14 @@ final class LoomPipelinePolicyTests: XCTestCase {
         XCTAssertTrue(LoomPipelinePolicy.usesFractionalFrames(requested: false, document: Document(meta: ["pixelSnap": .bool(false)])))
     }
 
-    func testPreparationRequiresTextAndChecksOnlyTextFonts() {
-        let font = Prop(.font, .constant(.string("body")))
-        var document = Document(nodes: [Node(kind: .rect, props: [font])])
-        XCTAssertNil(LoomPipelinePolicy.textPreparationPlan(alreadyStarted: false, document: document))
-        document.nodes.append(Node(kind: .text))
-        XCTAssertEqual(LoomPipelinePolicy.textPreparationPlan(alreadyStarted: false, document: document), false)
-        document.nodes.append(Node(kind: .text, props: [font]))
-        XCTAssertEqual(LoomPipelinePolicy.textPreparationPlan(alreadyStarted: false, document: document), true)
-        XCTAssertNil(LoomPipelinePolicy.textPreparationPlan(alreadyStarted: true, document: document))
+    func testPreparationRequiresTextAndChecksOnlyTextFonts() throws {
+        func plan(_ views: String, started: Bool = false) throws -> Bool? {
+            LoomPipelinePolicy.textPreparationPlan(alreadyStarted: started, document: try LoomCompiler.compile("VStack { \(views) }"))
+        }
+        XCTAssertNil(try plan("Rect().font(\"body\")"))
+        XCTAssertEqual(try plan("Rect().font(\"body\") Text(\"a\")"), false)
+        XCTAssertEqual(try plan("Rect().font(\"body\") Text(\"a\") Text(\"b\").font(\"body\")"), true)
+        XCTAssertNil(try plan("Text(\"b\").font(\"body\")", started: true))
     }
 
     func testTheScaleIsSetOnlyWhenItChanges() {

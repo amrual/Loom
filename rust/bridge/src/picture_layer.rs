@@ -2,6 +2,7 @@
 
 pub(crate) mod host;
 pub(crate) mod tiles;
+pub(crate) mod targets;
 pub(crate) mod context;
 
 use crate::{LoomBridgeAnswer, find, keep};

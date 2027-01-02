@@ -1,4 +1,4 @@
-use super::{super::{access, door::lead_to_page, field::{self, Edit, LoomHostRect}, text::private, window}, Call, Embedded, Input, Own, input::{COMMAND, CONTROL, OPTION, PASTE, PLATFORM, Reader}, Page, Program, RUNNING, View, hooks, panels, system::System, waiting::Waiting};
+use super::{super::{access, door::lead_to_page, drag_out, field::{self, Edit, LoomHostRect}, text::private, window}, Call, Embedded, Input, Own, input::{COMMAND, CONTROL, OPTION, PASTE, PLATFORM, Reader}, Page, Program, RUNNING, View, hooks, panels, system::System, waiting::Waiting};
 use loom_render::word_dust::HostedWord;
 use std::{cell::{Cell, RefCell}, collections::HashMap};
 
@@ -55,6 +55,7 @@ pub(super) struct Host {
     keeps: Cell<bool>,
     types: Cell<bool>,
     scrolls: Cell<bool>,
+    pub(super) finger: Cell<bool>,
     pub(super) cursor: Cell<Option<u32>>,
     pub(super) place: Cell<[f64; 2]>,
     pub(super) holds_cursor: Cell<bool>,
@@ -366,6 +367,8 @@ impl Page {
         if !host.keeps.get() && (self.has_popup() || self.shows_menu()) || button == 3 && field::composes() {
             return false;
         }
+        let carries = kind == 0 && drag_out::holds_text();
+        let kind = if carries { 3 } else { kind };
         let told = [kind, button, clicks, modifiers].map(u32::to_le_bytes).concat();
         let is_taken = self.ask_host(POINTER, &[told, at.map(f64::to_le_bytes).concat()].concat());
         host.place.set(at);
@@ -373,24 +376,25 @@ impl Page {
         if host.cursor.get() != before {
             window::loom_host_redraw();
         }
-        if is_taken && self.0.hands.pointer.get().is_some() && !self.0.hands.is_pressed.get() {
+        if is_taken && !carries && self.0.hands.pointer.get().is_some() && !self.0.hands.is_pressed.get() {
             self.leave_all(None);
         }
         if is_taken && let Some(typist) = self.hand_keys().0 {
             typist.publish();
         }
-        is_taken
+        is_taken && !carries
     }
 
     pub(super) fn host_takes_wheel(&self, turn: Turn, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) -> bool {
         let is_end = matches!(turn, Turn::Ended | Turn::Cancelled);
+        let is_finger = is_precise && if is_end { self.0.host.finger.take() } else { self.0.host.finger.get() };
         if is_end && !self.0.host.scrolls.take() || self.has_popup() || self.shows_menu() {
             return false;
         }
-        let told = [&[turn as u8, is_precise.into()][..], &modifiers.to_le_bytes(), &[at, by].concat().into_iter().flat_map(f64::to_le_bytes).collect::<Vec<_>>()].concat();
+        let told = [&[turn as u8, u8::from(is_precise) | u8::from(is_finger && turn == Turn::First) << 1][..], &modifiers.to_le_bytes(), &[at, by].concat().into_iter().flat_map(f64::to_le_bytes).collect::<Vec<_>>()].concat();
         let is_taken = self.ask_host(WHEEL, &told);
         if !is_end && is_precise {
-            self.0.host.scrolls.set(is_taken);
+            self.0.host.scrolls.set(is_taken || is_finger);
         }
         is_taken
     }

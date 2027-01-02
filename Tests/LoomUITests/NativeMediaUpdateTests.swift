@@ -8,9 +8,9 @@ private final class CountingMedia: EmptyControl {
     var updates = 0
     var lastName = ""
     init() { super.init(layerBacked: true) }
-    override func update(_ element: Element, theme: LoomTheme, animated: Bool) {
+    override func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {
         updates += 1
-        lastName = element.style.image
+        lastName = element.image
     }
 }
 

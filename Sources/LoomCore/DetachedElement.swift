@@ -186,16 +186,6 @@ extension Element {
     }
 }
 
-extension Document {
-    package func withoutBehaviour() -> Document {
-        var copy = self
-        copy.actions = actions.map { _ in Action(ops: []) }
-        (copy.handlers, copy.sources) = ([], [])
-        for name in ["widthState", "heightState"] where meta[name] != nil { copy.meta[name] = nil }
-        return copy
-    }
-}
-
 extension Style {
     mutating func action(_ key: PropKey, _ action: Int32) {
         switch key {
@@ -279,7 +269,7 @@ extension LoomRustReader {
             guard let code = integer(2) else { return nil }
             if code >= 0x4000 {
                 guard let slot = value()?.asInt, let key = PropKey(rawValue: UInt16(code & 0x3fff)) else { return nil }
-                wire?(Prop(key, code >= 0x8000 ? .action(Int32(slot)) : .binding(Int32(slot))))
+                wire?(Prop(key: key, value: code >= 0x8000 ? .action(Int32(slot)) : .binding(Int32(slot))))
                 continue
             }
             guard let key = PropKey(rawValue: UInt16(code)), inspecting || kind == .searchField || kind == .textField || !Element.isBoxKey(key) || (keepsRounding && key == .cornerRadius) || (kind == .media && (key == .mask || key == .scaleX || key == .scaleY)) || (kind == .radialProgress && key == .background) else {

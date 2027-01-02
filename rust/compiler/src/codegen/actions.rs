@@ -102,7 +102,7 @@ impl Codegen<'_> {
 
     pub(super) fn target_type(&self, name: &str, loc: Location, scope: &Scope) -> Result<Option<&LoomType>> {
         if scope.lookup_param(name).is_none() {
-            if scope.module() != 0 || scope.declares_let(name) {
+            if scope.module() != 0 || scope.declares_let(name) || scope.lookup_mutable(name).is_some() {
                 return Ok(None);
             }
             return Ok(self.state_type(name));

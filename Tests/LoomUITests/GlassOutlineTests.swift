@@ -191,13 +191,49 @@ extension LoomHostedControl: LoomHostedGlass {
 final class HostedGlassSlotTests: XCTestCase {
     private final class Surface: LoomLayerSlot, LoomHostedGlass {
         var providesHost = false
-        func update(_ spec: LoomGlassSpec, size: CGSize, transition: LoomGlassTransition?) {}
+        var applied: LoomGlassSpec?
+        func update(_ spec: LoomGlassSpec, size: CGSize, transition: LoomGlassTransition?) {
+            applied = spec
+        }
+    }
+
+    @MainActor func testReusingAPaneOnAnotherBackdropReplacesItsTintAndRadius() throws {
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        context.makeGlass = { _ in Surface() }
+        let view = openPage(document: try LoomCompiler.compile("""
+        state page = 0
+        ZStack {
+            if page == 0 {
+                Rect().frame(width: 80, height: 40).glass(radius: 8, tint: "#ff0000").id("first")
+            }
+            if page == 2 {
+                Rect().frame(width: 120, height: 50).glass(radius: 20, tint: "#0000ff").id("second")
+            }
+        }
+        """), context: context, frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+        let window = makeWindow(view)
+        defer { window.close() }
+        view.updateNow()
+        let first = try XCTUnwrap(try layer(view, id: "first").surface?.hostedGlass)
+        let surface = try XCTUnwrap(first.glass as? Surface)
+        let red = try XCTUnwrap(surface.applied?.tint)
+        XCTAssertEqual(surface.applied?.radius, 8)
+        set(view, "page", .int(1))
+        view.updateNow()
+        XCTAssertNil(first.layer)
+        set(view, "page", .int(2))
+        view.updateNow()
+        let second = try layer(view, id: "second")
+        XCTAssertIdentical(second.surface?.hostedGlass, first)
+        XCTAssertIdentical(first.layer?.superlayer, second)
+        XCTAssertEqual(surface.applied?.radius, 20)
+        XCTAssertNotEqual(try XCTUnwrap(surface.applied?.tint), red)
     }
 
     @MainActor func testMissingOrIncompatibleRootDoesNotAttachGlass() {
         let surface = Surface(), owner = LoomLayer()
         let renderer = LoomPageLayers(theme: .light, root: CALayer())
-        let slot = LoomHostedGlassSlot(surface, poolKey: "test")
+        let slot = LoomHostedGlassSlot(surface)
         XCTAssertNil(slot.mount(in: renderer, owner: owner))
         let container = LoomLayerSlot()
         renderer.hostView = container.view
@@ -212,7 +248,7 @@ final class HostedGlassSlotTests: XCTestCase {
         let root = try XCTUnwrap(view.layer as? LoomRootLayer)
         let surface = Surface()
         surface.providesHost = true
-        let slot = LoomHostedGlassSlot(surface, poolKey: "test")
+        let slot = LoomHostedGlassSlot(surface)
         let first = LoomLayer(), second = LoomLayer()
         let layer = try XCTUnwrap(slot.mount(in: view.renderer, owner: first))
         XCTAssertTrue(layer === surface.view.layer)
@@ -245,7 +281,7 @@ final class HostedGlassSlotTests: XCTestCase {
         let view = openPage(document: try LoomCompiler.compile("Rect()"), rendersInitially: false)
         let root = try XCTUnwrap(view.layer as? LoomRootLayer)
         let surface = Surface(), owner = LoomLayer()
-        let slot = LoomHostedGlassSlot(surface, poolKey: "test")
+        let slot = LoomHostedGlassSlot(surface)
         let layer = try XCTUnwrap(slot.mount(in: view.renderer, owner: owner))
         let wrapper = try XCTUnwrap(surface.view.superview)
         XCTAssertTrue(wrapper.superview === view)

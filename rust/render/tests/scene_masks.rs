@@ -481,6 +481,7 @@ fn image_masks_stencil_from_asset_or_fall_back_to_shape() {
         name: "mask".into(),
         slice: Some("stretch".into()),
         asset_scale: None,
+        flip_owner: false,
         fallback: Some(MaskKind::Circle),
     });
     scene.commands = [
@@ -528,6 +529,7 @@ fn image_masks_stencil_from_asset_or_fall_back_to_shape() {
         name: "mask".into(),
         slice: None,
         asset_scale: None,
+        flip_owner: false,
         fallback: None,
     };
     let open = SceneDrawing::new(&scene, frame, &Resources, &Display::default()).unwrap();

@@ -46,10 +46,6 @@ final class RowSwipes {
     weak var runtime: LoomRustSession?
     weak var page: RustHostedPage?
     var allows: ((CGFloat) -> Bool)?
-    var needsHorizontalStart = false
-    var isInverted: () -> Bool = { true }
-    private var wheel = ScrollRouter()
-    private var isFirst = true
     var makeIcon: LoomRevealIconFactory?
     var onChange: ((String?) -> Void)?
     private var shownId: String?
@@ -63,18 +59,6 @@ final class RowSwipes {
     private var shown: [RowSwipe] { (open.map { [$0] } ?? []) + closing }
     var elements: [Element] { shown.compactMap { runtime?.projectedElement(instance: UInt64(truncatingIfNeeded: $0.instance)) } }
     var isEmpty: Bool { open == nil && closing.isEmpty }
-
-    func noteWheel(at time: Double) {
-        isFirst = !wheel.isLocked(at: time)
-        wheel.claim(at: time)
-    }
-
-    func endWheel() {
-        wheel.reset()
-        isFirst = true
-    }
-
-    func mayBeginRow(dx: Double, dy: Double) -> Bool { !needsHorizontalStart || isFirst && dy == 0 && dx != 0 }
 
     private func noteChange() {
         let id = (open ?? closing.last)?.id
@@ -100,11 +84,6 @@ final class RowSwipes {
 }
 
 extension RowSwipes {
-    func refusals(dx: Double, dy: Double, precise: Bool) -> (late: Bool, leading: Bool, trailing: Bool) {
-        guard precise, abs(dx) > abs(dy), !tracks else { return (false, false, false) }
-        return (!mayBeginRow(dx: dx, dy: dy), allows?(1) == false, allows?(-1) == false)
-    }
-
     func take(_ rows: [LoomRustSwipe], held: LoomRustSwipe.Held?) -> [Value]? {
         let old = shown
         var icons: [Value]?

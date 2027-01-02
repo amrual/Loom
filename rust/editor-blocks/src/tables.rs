@@ -117,8 +117,15 @@ struct Anchor {
     at: (usize, usize),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ClippedCell {
+    pub(crate) source: (usize, usize),
+    pub(crate) row_span: u32,
+    pub(crate) column_span: u32,
+}
+
 /// Which cell covers each slot of a table whose cells may span rows and columns.
-struct Map {
+pub(crate) struct Map {
     rows: usize,
     columns: usize,
     anchors: Vec<Anchor>,
@@ -126,7 +133,7 @@ struct Map {
 }
 
 impl Map {
-    fn new(table: &Table) -> Self {
+    pub(crate) fn new(table: &Table) -> Self {
         let (rows, columns) = (table.rows.len(), table.column_widths.len());
         let mut owners = vec![None; rows * columns];
         let mut anchors: Vec<Anchor> = Vec::new();
@@ -171,6 +178,39 @@ impl Map {
 
     fn covering(&self, mut wanted: impl FnMut(&Anchor) -> bool) -> impl Iterator<Item = &Anchor> {
         self.anchors.iter().filter(move |anchor| wanted(anchor))
+    }
+
+    pub(crate) fn clip_rows(
+        &self,
+        rows: std::ops::RangeInclusive<usize>,
+        columns: std::ops::RangeInclusive<usize>,
+    ) -> Vec<Vec<ClippedCell>> {
+        let (&first_row, &last_row) = (rows.start(), rows.end());
+        let (&first_col, &last_col) = (columns.start(), columns.end());
+        let mut clipped: Vec<Vec<(usize, ClippedCell)>> = vec![Vec::new(); last_row - first_row + 1];
+        for anchor in &self.anchors {
+            let row_start = anchor.row.max(first_row);
+            let row_end = (anchor.row + anchor.row_span).min(last_row + 1);
+            let col_start = anchor.column.max(first_col);
+            let col_end = (anchor.column + anchor.column_span).min(last_col + 1);
+            if row_start < row_end && col_start < col_end {
+                clipped[row_start - first_row].push((
+                    col_start,
+                    ClippedCell {
+                        source: anchor.at,
+                        row_span: (row_end - row_start) as u32,
+                        column_span: (col_end - col_start) as u32,
+                    },
+                ));
+            }
+        }
+        clipped
+            .into_iter()
+            .map(|mut row| {
+                row.sort_unstable_by_key(|(column, _)| *column);
+                row.into_iter().map(|(_, cell)| cell).collect()
+            })
+            .collect()
     }
 }
 
@@ -284,7 +324,10 @@ impl Editor {
 
     pub(crate) fn insert_table_column(&mut self, left: bool) {
         self.edit_table(|editor, table, caret| {
-            let (first, last) = editor.structural(true).unwrap_or((caret.1, caret.1));
+            let (first, last) = editor.structural(true).unwrap_or_else(|| {
+                let column = Map::new(table).column_of(caret.0, caret.1);
+                (column, column)
+            });
             caret.1 = if left { first } else { last + 1 };
             let width = match table.column_widths.len() {
                 0 => DEFAULT_COLUMN,
@@ -298,8 +341,10 @@ impl Editor {
         let Some((index, row, column)) = self.active_table() else { return };
         let Some(table) = self.table_at(index) else { return };
         let selection = self.structural(columns);
-        let current = if columns { column } else { row };
-        let (first, last) = selection.unwrap_or((current, current));
+        let (first, last) = selection.unwrap_or_else(|| {
+            let current = if columns { Map::new(table).column_of(row, column) } else { row };
+            (current, current)
+        });
         let count = if columns { table.column_widths.len() } else { table.rows.len() };
         let drops_table = first == 0 && last + 1 >= count;
         if columns && drops_table && selection.is_none() {

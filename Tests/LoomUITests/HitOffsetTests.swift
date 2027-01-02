@@ -26,7 +26,7 @@ final class HitOffsetTests: LoomUITestCase {
         configure(view)
         view.media = { [weak self] e, _ in
             let box = EmptyControl()
-            self?.boxes[e.style.image] = box.view
+            self?.boxes[e.image] = box.view
             return box
         }
         container.addSubview(view)

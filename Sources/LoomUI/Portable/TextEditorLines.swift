@@ -185,11 +185,6 @@ class TextEditorLines {
     var characters: NSString { storage.mutableString }
     var whole: NSRange { NSRange(location: 0, length: storage.length) }
 
-    var endsWithBreak: Bool {
-        let length = storage.length
-        return length > 0 && Unicode.Scalar(characters.character(at: length - 1)).map(Self.lineBreaks.contains) == true
-    }
-
     private func ask(_ call: (UInt64) -> LoomBridgeAnswer) -> LoomRustReader? {
         guard let editor, let bytes = try? editor.use(call).bytes() else { return nil }
         return LoomRustReader(bytes)
@@ -402,16 +397,16 @@ class TextEditorLines {
 
     func hit(_ point: CGPoint) -> LoomEditorHit {
         settle()
-        return loom_editor_hit(session, TextEditorPacket.finite(point.x), TextEditorPacket.finite(point.y))
+        return loom_editor_hit(session, TextEditorPacket.finite(point.x), TextEditorPacket.finite(point.y), .init()).hit
     }
 
-    func words(around index: Int) -> (cuts: [Int], edges: NSRange?) { ([], nil) }
+    func wordEdges(around index: Int) -> NSRange? { nil }
 
     func target(_ name: String, from pose: LoomEditorPose, height: CGFloat? = nil) -> LoomEditorPose? {
         settle()
-        let edges = name.contains("Word") ? words(around: pose.head).edges : nil
+        let edges = name.contains("Word") ? wordEdges(around: pose.head) : nil
         let next = loom_editor_target(session, name, name.utf8.count, pose, height != nil, TextEditorPacket.finite(height ?? 0),
-                                      system == .windows, system == .mac, edges?.location ?? -1, edges?.length ?? 0)
+                                      system == .windows, system == .mac, edges?.location ?? -1, edges?.length ?? 0, .init()).pose
         return next.anchor == NSNotFound ? nil : next
     }
 

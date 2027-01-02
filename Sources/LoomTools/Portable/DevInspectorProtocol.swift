@@ -25,7 +25,6 @@ public struct DevInspectorError: Error, Equatable {
     public static let unauthorized = DevInspectorError("unauthorized", "Missing or wrong token.")
     public static let inputDisabled = DevInspectorError("input_disabled", "Input commands are off. Enable Developer > Dev Inspector > Allow Input.")
     public static let hiddenChat = DevInspectorError("hidden_chat", "A hidden chat is on screen.")
-    public static func unknownCommand(_ name: String) -> DevInspectorError { DevInspectorError("unknown_command", "Unknown command \"\(name)\".") }
     public static func badArgument(_ name: String) -> DevInspectorError { DevInspectorError("bad_argument", "Missing or invalid \"\(name)\".") }
     public static func notFound(_ what: String) -> DevInspectorError { DevInspectorError("not_found", "\(what) not found.") }
 }

@@ -708,6 +708,11 @@ pub fn count() -> u32 {
     STATE.with_borrow(|s| s.blocks.len() as u32)
 }
 
+#[cfg(test)]
+pub fn shaped_blocks() -> u32 {
+    STATE.with_borrow(|s| s.next)
+}
+
 pub fn reset() {
     STATE.with_borrow_mut(|s| {
         let generation = next_generation();

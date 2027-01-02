@@ -240,9 +240,10 @@ impl File {
                 .map(|(_, n)| n)
                 .sum::<usize>();
             if matches!(word(offset), 0x4c414d45 | 0x4c617666 | 0x4c617663)
-                && offset + 24 <= packet.len()
+                && let Some(&[a, b, c]) =
+                    packet.get(offset + 21..).and_then(|s| s.first_chunk::<3>())
             {
-                let gaps = word(offset + 21) >> 8;
+                let gaps = u32::from_be_bytes([0, a, b, c]);
                 skipped = (gaps >> 12) as usize + 529;
                 if flags & 1 != 0 && frames > 0 {
                     end = (frames as usize * header.granules() * 576 + 529)

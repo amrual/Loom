@@ -6,7 +6,7 @@ import XCTest
 extension PaintStage {
     func nativePageStep() throws -> (Double) -> Double? {
         let page = try XCTUnwrap(screen.hostedPage), surface = try XCTUnwrap(page.surface), handle = try XCTUnwrap(page.handle)
-        let start = page.now, number = screen.frameNumber, timer = screen.document.nodes.contains { $0.kind == .fireTimer }
+        let start = page.now, number = screen.frameNumber, timer = screen.document.has(.fireTimer)
         return { [screen] elapsed in
             let time = start + elapsed
             if timer { _ = page.observe([.string("timerWall"), .double(screen.painter.wall())]) }

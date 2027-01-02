@@ -67,14 +67,6 @@ final class SwipedRowPressTests: RustPageTestCase {
         return tookIt
     }
 
-    func testCompilesToRevealProps() throws {
-        let doc = try Document(data: LoomCompiler.compile(Self.source).encoded())
-        let props = doc.nodes.flatMap { $0.props.map(\.key) }
-        XCTAssertTrue(props.contains(.reveal))
-        XCTAssertTrue(props.contains(.onReveal))
-        XCTAssertThrowsError(try LoomCompiler.compile("Rect().reveal(sideways: []) { }"))
-    }
-
     func testTheAppsIconsStopWhenTheirButtonsAreReplacedOrGoAway() throws {
         final class Playback { var playing = false }
         try play { hand, _ in

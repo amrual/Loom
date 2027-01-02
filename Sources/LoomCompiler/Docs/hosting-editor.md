@@ -2,7 +2,7 @@
 
 `LoomTextKitEditor` is the stock `LoomDocumentTextInput`. It runs on macOS 10.13 and later on `NSTextStorage`, `NSLayoutManager` and `NSTextContainer`. A host that has its own TextKit 2 editor picks it with `if #available(macOS 12, *)` and falls back to this one.
 ```swift
-let page = LoomApplicationPage(id: nil, document: Document(nodes: [Node(kind: .spacer)]), context: context, initialState: [:], frame: .zero, trust: .app)
+let page = LoomApplicationPage(id: nil, document: Document(), context: context, initialState: [:], frame: .zero, trust: .app)
 guard let view = page.platformView else { return }
 let editor = LoomTextKitEditor(attributes: [.font: font, .foregroundColor: color])
 editor.textInset = CGSize(width: 8, height: 6)

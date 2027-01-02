@@ -11,7 +11,7 @@ extension LoomTextEditor {
     }
 
     func beginTextDrag(range: NSRange, event: LoomInputEvent) {
-        guard viewport != nil else { return }
+        guard !isSecret, viewport != nil else { return }
         draggedRange = range
         startDrag(range, event: event)
     }
@@ -62,11 +62,13 @@ extension LoomTextEditor {
     }
 
     public func plainString(in range: NSRange) -> String {
+        guard !isSecret else { return "" }
         let clamped = clamp(range)
         return InlineAttachmentRun.plain(string, in: clamped, attachmentRuns(in: clamped))
     }
 
     func exportedText(in range: NSRange) -> NSAttributedString {
+        guard !isSecret else { return NSAttributedString(string: "") }
         let text = NSMutableAttributedString(attributedString: lines.text.attributedSubstring(from: range))
         InlineAttachmentRun.replacing(attachmentRuns(in: range), from: range.location) { range, string in
             var attributes = text.attributes(at: range.location, effectiveRange: nil)

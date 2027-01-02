@@ -3,7 +3,7 @@ import LoomCompiler
 @testable import LoomCore
 @testable import LoomDesktop
 @testable import LoomRenderer
-@_spi(LoomDesktop) import LoomUI
+@_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
 final class ElementTextureTests: XCTestCase {
@@ -39,13 +39,15 @@ final class ElementTextureTests: XCTestCase {
         }.id("page")
         """, CGSize(width: 40, height: 40), paper: .clear, trust: .app)
         made.draw()
-        let root = try XCTUnwrap(made.session.runtime.root), reader = try XCTUnwrap(LoomElementTexture.source("reader", for: nil, in: root))
-        func given(_ id: String) -> Bool { LoomElementTexture.source(id, for: reader, in: root) != nil }
-        XCTAssertEqual(["plain", "around"].map(given), [true, true])
-        XCTAssertEqual(["hidden", "inHidden"].map(given), [false, false])
-        XCTAssertEqual(["guarded", "inGuarded", "holdsGuarded"].map(given), [false, false, false])
-        XCTAssertEqual(["reader", "holdsReader", "page", "nobody"].map(given), [false, false, false, false])
-        XCTAssertNotNil(LoomElementTexture.source("holdsReader", for: nil, in: root))
+        let reader = try element(made.screen, "reader")
+        XCTAssertTrue(LoomElementTexture.permits(reader, for: nil))
+        for (id, allowed) in [("plain", true), ("around", true), ("hidden", false), ("inHidden", false),
+                              ("guarded", false), ("inGuarded", false), ("holdsGuarded", false),
+                              ("reader", false), ("holdsReader", false), ("page", false)] {
+            XCTAssertEqual(LoomElementTexture.permits(try element(made.screen, id), for: reader), allowed, id)
+        }
+        XCTAssertNil(find(made.screen, "nobody"))
+        XCTAssertTrue(LoomElementTexture.permits(try element(made.screen, "holdsReader"), for: nil))
         let sizes = [CGSize(width: 10.2, height: 5), CGSize(width: 1024, height: 256), CGSize(width: 1025, height: 1), CGSize(width: 1024, height: 256.5), .zero]
         XCTAssertEqual(sizes.map { LoomElementTexture.pixels($0, scale: 2)?.width }, [21, 2048, nil, nil, nil])
     }

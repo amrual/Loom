@@ -484,7 +484,6 @@ impl Simulations {
             self.order.clear();
             self.primary = None;
             self.drawn = 0;
-            self.pending_tick = None;
             self.surface = limits.map(|limits| {
                 Box::new(Surface {
                     limits,

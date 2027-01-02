@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomGeometry
 @testable import LoomCore
 @testable import LoomUI
 import LoomCompiler
@@ -10,21 +12,23 @@ final class MenuSubtreeTests: XCTestCase {
         var uncapped = item
         uncapped.menuHeightLimit = 0
         let natural = CGSize(width: 50, height: 100)
-        let sizing = LoomMenuSizing(natural: natural, minWidth: 100, maxHeight: 120, screenHeight: 300, screenWidth: 400, entries: [item, uncapped])
+        let limits = [item, uncapped].compactMap { $0.menuHeightLimit.map(Double.init) }
+        let sizing = loom_menu_place(LoomMenuPlace(natural), 100, 120, 400, 300, false, limits, limits.count)
         XCTAssertTrue(sizing.scrolls)
-        XCTAssertEqual(sizing.size, CGSize(width: 100, height: 80))
-        let wide = LoomMenuSizing(natural: CGSize(width: 500, height: 40), minWidth: 100, maxHeight: 600, screenHeight: 900, screenWidth: 350, entries: [])
-        XCTAssertEqual(wide.size.width, 150)
-        let unbounded = LoomMenuSizing(natural: CGSize(width: 500, height: 40), minWidth: 100, maxHeight: 600, screenHeight: 900, screenWidth: .infinity, entries: [])
-        XCTAssertEqual(unbounded.size.width, 500)
-        XCTAssertNil(LoomMenuSizing.widthLimit(screenWidth: .infinity, minWidth: 100))
-        XCTAssertNil(LoomMenuSizing.widthLimit(screenWidth: 0, minWidth: 100))
-        XCTAssertEqual(LoomMenuSizing.widthLimit(screenWidth: 350, minWidth: 100), 150)
+        XCTAssertEqual(CGSize(width: sizing.width, height: sizing.height), CGSize(width: 100, height: 80))
+        XCTAssertEqual(sizing.frame.tokenRect.size, CGSize(width: 140, height: 120))
+        let wide = LoomMenuPlace(CGSize(width: 500, height: 40))
+        XCTAssertEqual(loom_menu_place(wide, 100, 600, 350, 900, false, nil, 0).width, 150)
+        for width in [Double.infinity, 0] {
+            XCTAssertEqual(loom_menu_place(wide, 100, 600, width, 900, false, nil, 0).width, 500)
+        }
         let document = try LoomCompiler.compile(#"Rect().fillWidth().fillHeight().id("menu.0")"#)
         let app = LoomApplicationPage(id: "menu", document: document, context: .init(theme: .light, localize: { $0 }), initialState: [:], frame: CGRect(origin: .zero, size: natural), trust: .app)
         let view = try XCTUnwrap(app.platformView)
         view.updateNow()
-        let rows = LoomMenuPresenter.pointerRows(in: view, entries: [item], at: CGPoint(x: 4, y: 10), includingHighlight: true)
+        let presenter = LoomMenuPresenter(entries: [item], style: .init(backdrop: .veil, dark: false, fill: LoomTheme.rgb(0))) { _ in view }
+        _ = presenter.hand([item], at: 0, parentRow: nil)
+        let rows = presenter.pointerRows(in: view, level: 0, at: CGPoint(x: 4, y: 10), includingHighlight: true)
         XCTAssertEqual(rows.hovered, 0)
         XCTAssertNil(rows.highlighted)
     }

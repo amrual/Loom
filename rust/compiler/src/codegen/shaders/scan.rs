@@ -113,26 +113,30 @@ pub(super) fn analyze(name: &str, source: &str) -> Option<Info> {
     let scanner = Scanner { text: source.as_bytes(), closes: OnceCell::new() };
     let mut info = Info::default();
     let mut bytes = scanner.text;
-    while let Some(first) = bytes.first() {
+    let mut prev = 0u8;
+    let boundary = |b: u8| !b.is_ascii_alphanumeric() && b != b'_' && b != b'.';
+    while let Some(&first) = bytes.first() {
         let index = match first {
             b'/' if bytes.starts_with(b"//") => {
                 let Some(next) = bytes.iter().position(|&b| b == b'\n') else { break };
-                bytes = &bytes[next..];
+                prev = b'\n';
+                bytes = &bytes[next + 1..];
                 continue;
             }
             b'/' if bytes.starts_with(b"/*") => {
                 let Some(next) = bytes[2..].windows(2).position(|s| s == b"*/") else { break };
+                prev = b' ';
                 bytes = &bytes[next + 4..];
                 continue;
             }
-            b'L' => {
+            b'L' if boundary(prev) => {
                 if let Some(kind) = declaration(bytes, name) {
                     info.kind = kind;
                 }
                 None
             }
-            b'u' => scanner.subscript(bytes).map(|(n, _)| n.unwrap_or(7)),
-            b'l' => {
+            b'u' if boundary(prev) => scanner.subscript(bytes).map(|(n, _)| n.unwrap_or(7)),
+            b'l' if boundary(prev) => {
                 if let Some(color) = scanner.color(bytes) {
                     if let Some(n) = color {
                         info.colors.insert(n);
@@ -149,6 +153,7 @@ pub(super) fn analyze(name: &str, source: &str) -> Option<Info> {
         if let Some(n) = index {
             info.count = info.count.max(n.min(7) as usize + 1);
         }
+        prev = first;
         bytes = &bytes[1..];
     }
     (!info.kind.is_empty()).then_some(info)
@@ -178,5 +183,21 @@ mod tests {
         assert!(info.computed_color);
         assert_eq!(analyze("x", "LOOM_LAYER_EFFECT(x) u.args[9223372036854775808]").unwrap().count, 1);
         assert_eq!(analyze("x", "LOOM_FILL(x) u.args[i;] u.args[]").unwrap().count, 0);
+    }
+
+    #[test]
+    fn ignores_matches_inside_longer_identifiers_and_members() {
+        let source = "LOOM_FILL(x) float a = menu.args[5]; float b = foo.u.args[4]; float c = my_loom_arg(u, 6, 0); float4 d = my_loom_color(u.args[1]); float4 e = helper.loom_color(u.args[0]); float f = helper_LOOM_PLACE(x); float g = /*c*/u.args[2];";
+        let info = analyze("x", source).unwrap();
+        assert_eq!(info.kind, "fill");
+        assert_eq!(info.count, 3);
+        assert!(info.colors.is_empty());
+        assert!(!info.computed_color);
+        let at_start = analyze("x", "LOOM_COLOR_EFFECT(x) loom_color(u.args[0])").unwrap();
+        assert_eq!(at_start.kind, "color");
+        assert_eq!(at_start.count, 1);
+        assert_eq!(at_start.colors, BTreeSet::from([0]));
+        let after_angle = analyze("x", "LOOM_FILL(x) float a = b>u.args[3].x;").unwrap();
+        assert_eq!(after_angle.count, 4);
     }
 }

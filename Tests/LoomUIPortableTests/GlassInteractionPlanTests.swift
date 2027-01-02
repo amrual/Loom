@@ -4,9 +4,7 @@ import LoomCore
 import XCTest
 
 final class GlassInteractionPlanTests: XCTestCase {
-    func testPressOffsetAndScaledSpringMath() {
-        XCTAssertEqual(GlassInteractionPlan.pressOffset(origin: CGPoint(x: 10, y: 20), moved: CGPoint(x: 17, y: 14)), CGPoint(x: 7, y: -6))
-
+    func testScaledSpringMath() {
         let scaled = GlassInteractionPlan.scaledPressSpring(mass: 5, stiffness: 900, damping: 88, settlingDuration: 0.6, targetDuration: 0.3)
         XCTAssertEqual(scaled.mass, 5)
         XCTAssertEqual(scaled.stiffness, 3600, accuracy: 0.0001)

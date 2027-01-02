@@ -19,12 +19,12 @@ private final class MotionLayer: LoomHostedMotionLayer {
     }
 
     func setShown(_ shown: Bool) { self.shown.append(shown) }
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
+    func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
 }
 
 private final class PlainLayer: LoomHostedLayer {
     let layer = CALayer()
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
+    func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
 }
 
 final class HostedMotionLayerTests: XCTestCase {
@@ -45,7 +45,7 @@ final class HostedMotionLayerTests: XCTestCase {
         var motion: [MotionLayer] = [], plain: [PlainLayer] = []
         let view = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app, rendersInitially: false)
         view.hostedLayers = { element in
-            if element.style.image == "video" {
+            if element.image == "video" {
                 motion.append(MotionLayer())
                 return motion[motion.count - 1]
             }

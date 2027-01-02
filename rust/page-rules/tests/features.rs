@@ -83,6 +83,44 @@ fn physics_particles_and_games() {
 }
 
 #[test]
+fn duplicate_physics_properties_are_all_checked_without_double_counting() {
+    let base = ("1.2.0", "Physics or p2d".to_owned());
+    let game = |name: &str| ("1.5.0", name.to_owned());
+    let node_with = |props: Vec<Prop>| page(vec![Node::new(NodeKind::Rect, props, vec![])]);
+    let prop = |value: Value| Prop::new(PropKey::Physics, PropValue::Constant(value));
+    let mut expr_override = node_with(vec![prop(record(&[])), Prop::new(PropKey::Physics, PropValue::Expr(0))]);
+    expr_override.exprs = vec![Expr::new(vec![Instr::Push(Value::Bool(true)), Instr::MakeRecord(["continuous".into()].into())])];
+    let mut null_expr_after =
+        node_with(vec![prop(record(&[("continuous", Value::Bool(true))])), Prop::new(PropKey::Physics, PropValue::Expr(0))]);
+    null_expr_after.exprs = vec![Expr::new(vec![Instr::Push(Value::Null)])];
+    for doc in [
+        node_with(vec![prop(Value::Null), prop(record(&[("continuous", Value::Bool(true))]))]),
+        node_with(vec![prop(record(&[("continuous", Value::Bool(false))])), prop(record(&[("continuous", Value::Bool(true))]))]),
+        expr_override,
+        node_with(vec![prop(record(&[("continuous", Value::Bool(true))])), prop(Value::Null)]),
+        null_expr_after,
+    ] {
+        assert_eq!(found(&doc), [base.clone(), game("Physics(continuous: true)")]);
+    }
+    let two_nodes = page(vec![
+        Node::new(NodeKind::Rect, vec![prop(Value::Null), prop(record(&[("continuous", Value::Bool(true))]))], vec![]),
+        with(NodeKind::Rect, PropKey::Physics, record(&[])),
+    ]);
+    assert_eq!(
+        found(&two_nodes),
+        [base.clone(), game("Physics(continuous: true)"), game("several Physics containers")]
+    );
+    let ticked = handling(
+        &["tick"],
+        node_with(vec![prop(Value::Null), prop(record(&[("continuous", Value::Bool(true))]))]),
+    );
+    assert_eq!(
+        found(&ticked),
+        [base, game("Physics(continuous: true)"), game("on tick next to Physics")]
+    );
+}
+
+#[test]
 fn handlers_and_calls() {
     for name in ["composerInput", "composerCommand"] {
         only(&handling(&[name], page(vec![])), "1.3.0", "on composerInput or on composerCommand");

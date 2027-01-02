@@ -68,7 +68,7 @@ final class SVGTests: XCTestCase {
         let pictures = try ["<rect width='9' height='9' fill='red'/>", "<circle r='3' filter='drop-shadow(1 2)'/><path d='M0 0h9' stroke='blue'/>"].map {
             try LoomSVG.compile("<svg viewBox='0 0 9 9'>\($0)</svg>").vector
         }
-        let bytes = Document(nodes: [Node(kind: .spacer)], vectors: pictures).encoded()
+        let bytes = encodedPage(vectors: pictures.map { $0.encoded() })
         let read = try Document(data: bytes)
         XCTAssertEqual(read.vectors, pictures)
         XCTAssertEqual(read.encoded(), bytes)
@@ -79,7 +79,7 @@ final class SVGTests: XCTestCase {
         var picture = try LoomSVG.compile("<svg viewBox='0 0 9 9' preserveAspectRatio='xMidYMid slice'><rect width='9' height='9'/></svg>").vector.encoded()
         XCTAssertEqual(picture[sliceOffset], 1)
         picture[sliceOffset] = 2
-        let bytes = Document(nodes: [Node(kind: .spacer)], vectors: [try LoomVector.decode(picture)]).encoded()
+        let bytes = encodedPage(vectors: [picture])
         let read = try Document(data: bytes)
         XCTAssertEqual(read.vectors.map { $0.encoded() }, [picture])
         XCTAssertEqual(read.encoded(), bytes)

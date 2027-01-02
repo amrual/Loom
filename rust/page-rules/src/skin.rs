@@ -33,9 +33,16 @@ fn refuse(reason: &str) -> Verdict {
 fn status_pictures(page: &Page) -> Result<Vec<usize>, Refusal> {
     let media = page.nodes().filter(|(_, node)| Page::is(node, NodeKind::Media));
     media
-        .map(|(index, node)| match page.prop(node, PropKey::Image) {
-            Some(PropertyValue::Constant(value)) if page.text(value) == Some(STATUS) => Ok(index),
-            _ => Err(Refusal::at(Place::Node(index), "A skin screen shows media only as skin.status")),
+        .map(|(index, node)| {
+            let mut images = page
+                .props(node)
+                .filter_map(|(key, value)| (key == PropKey::Image as u16).then_some(value));
+            let is_status = |value| matches!(value, PropertyValue::Constant(value) if page.text(value) == Some(STATUS));
+            if images.next().is_some_and(is_status) && images.all(is_status) {
+                Ok(index)
+            } else {
+                Err(Refusal::at(Place::Node(index), "A skin screen shows media only as skin.status"))
+            }
         })
         .collect()
 }

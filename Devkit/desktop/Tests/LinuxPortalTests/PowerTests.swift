@@ -8,11 +8,11 @@ final class PowerTests: XCTestCase {
     func testPowerOnAPrivateBus() throws {
         guard ProcessInfo.processInfo.environment["LOOM_POWER_SMOKE"] != nil else { throw XCTSkip("LOOM_POWER_SMOKE is not set") }
         let power = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: LinuxPlatform.systemIdleTime()).power
-        let wake = HostPowerBus.wake
-        defer { HostPowerBus.wake = wake }
+        let wake = HostMainQueue.wake
+        defer { HostMainQueue.wake = wake }
         var events: [Int?] = []
         var received = expectation(description: "initial battery")
-        HostPowerBus.wake = { DispatchQueue.main.async { received.fulfill() } }
+        HostMainQueue.wake = { DispatchQueue.main.async { received.fulfill() } }
         let observation = power.observeBattery(on: .main) { battery in
             XCTAssertTrue(Thread.isMainThread)
             events.append(battery.percent)

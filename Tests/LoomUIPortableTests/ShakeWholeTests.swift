@@ -21,7 +21,7 @@ final class ShakeWholeTests: HeldMotionTestCase {
         var onSubmit: ((String) -> Void)?
         var shakes: [Bool] = []
 
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
         func shake() { shakes.append(false) }
         func shake(silent: Bool) { shakes.append(silent) }
     }
@@ -76,13 +76,13 @@ final class ShakeWholeTests: HeldMotionTestCase {
         let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { [weak self] element, _ in
             guard element.kind == .textField else { return nil }
             let input = ShakeInput()
-            self?.inputs[element.style.placeholder] = input
+            self?.inputs[element.placeholder] = input
             return input
         })
         let window = LoomViewWindow(size: CGSize(width: 300, height: 200))
         let view = LoomView(document: doc, context: context, frame: window.root.bounds, media: { [weak self] element, _ in
             let input = ShakeInput()
-            self?.inputs[element.style.image] = input
+            self?.inputs[element.image] = input
             return input
         }, trust: .app)
         window.root.addSubview(view)

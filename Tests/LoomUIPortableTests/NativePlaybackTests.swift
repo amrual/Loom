@@ -14,7 +14,7 @@ final class NativePlaybackTests: XCTestCase {
         var changes: [Bool] = []
 
         let nativeHost: LoomHost = LoomHostView(frame: .zero)
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
         func setPlayable(_ playable: Bool) { changes.append(playable) }
     }
 
@@ -78,7 +78,7 @@ final class NativePlaybackTests: XCTestCase {
             VStack { Media("one").frame(width: 40, height: 30) }.id("panel")
             Media("two").frame(width: 40, height: 30)
         }
-        """) { element, _ in element.style.image == "one" ? first : second }
+        """) { element, _ in element.image == "one" ? first : second }
         XCTAssertFalse(first.changes.contains(true))
         window.root.addSubview(view)
         view.updateNow()
@@ -189,16 +189,16 @@ final class NativePlaybackTests: XCTestCase {
             Media("b").frame(width: 40, height: 30)
             Media("c").frame(width: 40, height: 30)
         }
-        """) { element, _ in ["a": a, "b": b, "c": c][element.style.image] }
+        """) { element, _ in ["a": a, "b": b, "c": c][element.image] }
         window.root.addSubview(view)
-        view.hostedLayerFilter = { $0.style.image == "a" }
-        view.hostedLayers = { $0.style.image == "a" ? first : second }
+        view.hostedLayerFilter = { $0.image == "a" }
+        view.hostedLayers = { $0.image == "a" ? first : second }
         XCTAssertTrue(first.isPlayable)
         XCTAssertEqual(a.changes, [true, false])
         var visits: [String] = []
         view.hostedLayerFilter = {
-            visits.append($0.style.image)
-            return $0.style.image == "b"
+            visits.append($0.image)
+            return $0.image == "b"
         }
         XCTAssertEqual(visits, ["a", "b", "c"])
         XCTAssertNil(first.attachedHost)
@@ -222,8 +222,8 @@ final class NativePlaybackTests: XCTestCase {
             for row in rows key row { Media(row).frame(width: 40, height: 30).id(row) }
         }
         """) { element, _ in
-            made.append(element.style.image)
-            return players[element.style.image]
+            made.append(element.image)
+            return players[element.image]
         }
         window.root.addSubview(view)
         let removed = try XCTUnwrap(view.element(id: "b"))

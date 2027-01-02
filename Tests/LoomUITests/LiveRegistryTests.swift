@@ -55,18 +55,19 @@ final class LiveRegistryTests: XCTestCase {
         try Data(text.utf8).write(to: (folder ?? directory).appendingPathComponent(name))
     }
 
-    private func start(_ id: String, source: String) throws -> (LoomLiveRegistry, Publishes) {
-        try write(source, "\(id).loom")
-        try write("Text(\"bundled\")", "\(id).loom", in: bundled)
+    private func watch(_ id: String) -> (LoomLiveRegistry, Publishes) {
         let registry = LoomLiveRegistry(root: root, prelude: "", libraries: .standard, tooling: LoomHostTooling(sourceDirectories: ["packages"]))
         self.registry = registry
         let publishes = Publishes()
         subscriptions.append(registry.revisions.subscribe(id: id) { publishes.record() })
-        let first = expectation(description: "first publish")
-        publishes.onPublish = { first.fulfill() }
-        registry.register(id: id, bundledSource: bundled.appendingPathComponent("\(id).loom"))
-        wait(for: [first], timeout: 10)
-        publishes.onPublish = nil
+        return (registry, publishes)
+    }
+
+    private func start(_ id: String, source: String) throws -> (LoomLiveRegistry, Publishes) {
+        try write(source, "\(id).loom")
+        try write("Text(\"bundled\")", "\(id).loom", in: bundled)
+        let (registry, publishes) = watch(id)
+        next(publishes) { registry.register(id: id, bundledSource: bundled.appendingPathComponent("\(id).loom")) }
         XCTAssertEqual(registry.compilations(of: id), 1)
         return (registry, publishes)
     }
@@ -184,13 +185,10 @@ final class LiveRegistryTests: XCTestCase {
         let source = "import parts from \"./parts.loom\"\nText(parts.label)", parts = "import \"./words.loom\"\nlet label = word"
         for folder in [nil, bundled] {
             for (name, text) in [("screen", source), ("parts", parts), ("words", "let word = \"one\"")] {
-                if let folder { try write(text, "\(name).loom", in: folder) } else { try write(text, "\(name).loom") }
+                try write(text, "\(name).loom", in: folder)
             }
         }
-        let registry = LoomLiveRegistry(root: root, prelude: "", libraries: .standard, tooling: LoomHostTooling(sourceDirectories: ["packages"]))
-        self.registry = registry
-        let publishes = Publishes()
-        subscriptions.append(registry.revisions.subscribe(id: "screen") { publishes.record() })
+        let (registry, publishes) = watch("screen")
         registry.register(id: "screen", bundledSource: bundled.appendingPathComponent("screen.loom"))
         settle(publishes)
         XCTAssertEqual(registry.compilations(of: "screen"), 0)
@@ -210,10 +208,7 @@ final class LiveRegistryTests: XCTestCase {
         """
         try write(source, "screen.loom")
         try write("Text(\"bundled\")", "screen.loom", in: bundled)
-        let registry = LoomLiveRegistry(root: root, prelude: "", libraries: .standard, tooling: LoomHostTooling(sourceDirectories: ["packages"]))
-        self.registry = registry
-        let publishes = Publishes()
-        subscriptions.append(registry.revisions.subscribe(id: "screen") { publishes.record() })
+        let (registry, publishes) = watch("screen")
         registry.register(id: "screen", bundledSource: bundled.appendingPathComponent("screen.loom"))
         settle(publishes, seconds: 1)
         XCTAssertEqual(publishes.total, 0)

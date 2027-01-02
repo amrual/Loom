@@ -63,7 +63,6 @@ protocol LoomOverlayEffectHost: LoomPageView {
     var overlayState: LoomOverlayEffects? { get set }
     var effectsHost: LoomPlatformLayer? { get }
     var isRightToLeftLayout: Bool { get }
-    func finishOverlay(after duration: Double, _ work: @escaping () -> Void)
 }
 
 #if LOOM_PORTABLE
@@ -74,20 +73,16 @@ extension LoomOverlayEffects {
     static let installed: Void = {
         LoomStandardLibrary.pluginActions["effects.play"] = { args, call in
             guard let view = call.origin as? any LoomOverlayEffectHost, args.count >= 2, let name = args[0].asString, let at = args[1].asString else { return }
-            view.playOverlayEffect(name, at: at, options: args.count > 2 ? args[2] : .null, call: call)
+            view.runOverlayEffect(name, to: at, options: args.count > 2 ? args[2] : .null, call: call)
         }
         LoomStandardLibrary.pluginActions["effects.fly"] = { args, call in
             guard let view = call.origin as? any LoomOverlayEffectHost, args.count >= 3, let to = args[2].asString else { return }
-            view.flyOverlayEffect(args[0].asString ?? "", from: args[1], to: to, options: args.count > 3 ? args[3] : .null, call: call)
+            view.runOverlayEffect(args[0].asString ?? "", from: args[1], to: to, options: args.count > 3 ? args[3] : .null, call: call)
         }
     }()
 }
 
 extension LoomOverlayEffectHost {
-    func finishOverlay(after duration: Double, _ work: @escaping () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
-    }
-
     private var overlayLayer: LoomOverlayEffects? {
         if let overlayState { return overlayState }
         guard let host = effectsHost else { return nil }
@@ -104,28 +99,23 @@ extension LoomOverlayEffectHost {
         return { send(then, []) }
     }
 
-    private func runOverlayEffect(_ name: String, _ plan: OverlayEffectPlan, then: @escaping () -> Void) -> Bool {
-        guard let host = layer, let overlay = overlayLayer, overlay.count < OverlayEffectPlan.limit(for: trust), let effect = overlayEffects?(name, plan.frame.size) else { return false }
+    fileprivate func runOverlayEffect(_ name: String, from: Value? = nil, to id: String, options: Value, call: LoomCall) {
+        let then = Self.handler(options, call: call)
+        updateNow()
+        let request: [Value]
+        if let from {
+            guard !(LoomStandardLibrary.reduceMotionOverride ?? LoomPlatformView.input.reducesMotion) else { return then() }
+            request = [.string("effectFly"), from, .string(id), options]
+        } else {
+            request = [.string("effectPlay"), .string(id), options, .bool(isRightToLeftLayout)]
+        }
+        guard let plan = OverlayEffectPlan(presentedPage?.observe(request)), let host = layer, let overlay = overlayLayer,
+              overlay.count < OverlayEffectPlan.limit(for: trust), let effect = overlayEffects?(name, plan.frame.size) else { return then() }
         let key = overlay.add(effect, plan, in: host.bounds, finish: then)
         effect.play { [weak overlay] in
             if plan.flight == nil { DispatchQueue.main.async { overlay?.remove(key) } }
         }
-        finishOverlay(after: plan.duration) { [weak overlay] in overlay?.remove(key) }
-        return true
-    }
-
-    func playOverlayEffect(_ name: String, at id: String, options: Value, call: LoomCall) {
-        let then = Self.handler(options, call: call)
-        updateNow()
-        guard let plan = OverlayEffectPlan(presentedPage?.observe([.string("effectPlay"), .string(id), options, .bool(isRightToLeftLayout)])),
-              runOverlayEffect(name, plan, then: then) else { then(); return }
-    }
-
-    func flyOverlayEffect(_ name: String, from: Value, to id: String, options: Value, call: LoomCall) {
-        let then = Self.handler(options, call: call)
-        updateNow()
-        guard !(LoomStandardLibrary.reduceMotionOverride ?? LoomPlatformView.input.reducesMotion),
-              let plan = OverlayEffectPlan(presentedPage?.observe([.string("effectFly"), from, .string(id), options])), runOverlayEffect(name, plan, then: then) else { then(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + plan.duration) { [weak overlay] in overlay?.remove(key) }
     }
 }
 

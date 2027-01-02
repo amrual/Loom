@@ -1831,6 +1831,7 @@ fn picture_mask_tints_a_bare_fill_without_a_group_like_swift() {
             name: "bubble.out".into(),
             slice: None,
             asset_scale: None,
+            flip_owner: false,
             fallback: None,
         });
         let start = u32::from(clips);

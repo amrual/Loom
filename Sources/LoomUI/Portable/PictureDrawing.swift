@@ -6,6 +6,9 @@ public struct LoomPictureDrawing {
     public enum Quality { case automatic, none, low, medium, high }
     public enum Blend { case normal, copy, softLight, sourceIn, destinationIn, destinationOut, difference }
 
+    static let qualities: [Quality] = [.automatic, .none, .low, .medium, .high]
+    static let blends: [Blend] = [.normal, .copy, .softLight, .sourceIn, .destinationIn, .destinationOut, .difference]
+
     public struct Mask: Equatable {
         public enum Shape: Equatable {
             case image(LoomPixelImage, Quality)
@@ -26,6 +29,22 @@ public struct LoomPictureDrawing {
         case image(LoomPixelImage, CGRect, Quality)
         case gradient([LoomColor], locations: [CGFloat]?, from: CGPoint, to: CGPoint)
         case line(LoomCoreTextBackend.Label, CGRect)
+        #if !LOOM_PORTABLE
+        case push(CGAffineTransform)
+        case pop
+        case clip(LoomContextShape, Bool)
+        case layer(CGRect)
+        case mask
+        case endMask
+        case endShadow
+        indirect case shadow(CGRect, CGPath?, CGSize, CGFloat, LoomColor)
+        indirect case shape(CGRect, LoomContextShape, LoomColor, UInt8)
+        indirect case shading(CGRect, LoomContextShape, CGGradient, CGPoint, CGPoint, Bool, Bool)
+        indirect case path(CGPath, LoomColor?, LoomColor?, CGFloat, CGLineCap, CGLineJoin, CGPathFillRule, Bool, Bool)
+        case label(LoomCoreTextBackend.Label, CGPoint)
+        case glyphs(LoomInkTextLine, CGRect, Bool)
+        indirect case asset(Element, CGRect, LoomTheme)
+        #endif
     }
 
     public struct Step {
@@ -118,7 +137,7 @@ public struct LoomPictureDrawing {
         transform = outer
     }
 
-    private mutating func add(_ content: Content, _ blend: Blend, _ opacity: CGFloat) {
+    mutating func add(_ content: Content, _ blend: Blend = .normal, _ opacity: CGFloat = 1) {
         steps.append(Step(content: content, blend: blend, opacity: opacity, transform: transform, masks: masks))
     }
 

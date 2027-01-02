@@ -117,7 +117,7 @@ public struct LoomContextCanvas: LoomPaintCanvas {
         }
     }
 
-    public func draw(ink: LoomContextInk, dirtyRect: CGRect) {
+    public func draw(ink: LoomPictureDrawing.Page, dirtyRect: CGRect) {
         let bounds = batch.flush(true)
         guard bounds.scale > 0, let picture = ink.picture(in: dirtyRect.intersection(bounds.frame).intersection(ink.drawnFrame), scale: bounds.scale) else { return }
         draw(picture.image, picture.frame, 2)

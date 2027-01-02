@@ -66,7 +66,16 @@ extension LoomView {
 @_spi(LoomTools) public extension LoomPageView {
     func findTappable(_ query: String) -> Element? {
         #if os(macOS) && !LOOM_PORTABLE
-        return automationElements.flatMap { AutomationInspectionPolicy.findTappable(in: $0, query: query) { $0.isInteractive(nativeKinds: []) } }
+        guard let root = automationElements else { return nil }
+        return withExtendedLifetime(root) {
+            guard let found = AutomationInspectionPolicy.findTappable(in: root, query: query, isInteractive: takesTap) else { return nil }
+            for child in sequence(first: found, next: \.parent) {
+                guard let parent = child.parent else { break }
+                parent.children = []
+                (child.renderObject as? LoomRowReference)?.parent = parent
+            }
+            return found
+        }
         #else
         return (self as? LoomView)?.findTappable(query)
         #endif
@@ -90,10 +99,6 @@ extension LoomView {
         #else
         return (self as? LoomView)?.automationVisible(element) == true
         #endif
-    }
-
-    func agentProbe(element: String?, question: String?, tokens: Int) -> [Value] {
-        inspectionValues(agentTree(limit: 400, details: true, element: element, question: question, tokens: tokens))
     }
 
     #if LOOM_PORTABLE

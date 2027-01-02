@@ -10,6 +10,7 @@ protocol LoomImageLoadDisplay: AnyObject {
 }
 
 public final class LoomImageLoad {
+    static let arrivalFade = 0.2
     private let display: any LoomImageLoadDisplay
     private let request = LoomImageRequestSlot<LoomPixelImage?>()
     public var layer: LoomPlatformLayer { display.displayLayer }
@@ -62,7 +63,6 @@ public final class LoomImageLoad {
 #if LOOM_PORTABLE
 private final class PortableImageLoadDisplay: LoomImageLoadDisplay {
     let displayLayer = SimpleLayer()
-    private var arrivals = LoomSourceImageState<LoomPixelImage>()
 
     init() { displayLayer.anchorPoint = .zero }
 
@@ -76,15 +76,10 @@ private final class PortableImageLoadDisplay: LoomImageLoadDisplay {
     func setPreventsCapture(_ preventsCapture: Bool) { displayLayer.isHeldFromCapture = preventsCapture }
 
     func applyLoadedImage(_ image: LoomPixelImage?, animated: Bool) {
-        switch arrivals.arrive(image, animated: animated && displayLayer.contents != nil, holdsFirst: false) {
-        case .held: return
-        case .cleared: displayLayer.removeAnimation(forKey: "contents")
-        case let .shown(fade):
-            if let fade {
-                LoomHostedKeyframes.transition(["transition": "fade", "duration": .double(fade)], on: displayLayer, key: "contents")
-            } else {
-                displayLayer.removeAnimation(forKey: "contents")
-            }
+        if image != nil, animated, displayLayer.contents != nil {
+            LoomHostedKeyframes.transition(["transition": "fade", "duration": .double(LoomImageLoad.arrivalFade)], on: displayLayer, key: "contents")
+        } else {
+            displayLayer.removeAnimation(forKey: "contents")
         }
         displayLayer.contents = image
     }

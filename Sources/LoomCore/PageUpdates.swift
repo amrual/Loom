@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 
@@ -118,27 +119,16 @@ public final class LoomLayoutSession {
         moveCurve = LoomUpdateChange.curve(asked, duration: change.duration)
     }
 
-    public func realizeAllRows(containing kinds: Set<NodeKind>) {
+    public func realizeFieldRows() {
         var visited = Set<ObjectIdentifier>()
         while true {
             let pending = runtime.lazyForEaches.filter { visited.insert(ObjectIdentifier($0)).inserted }
             guard !pending.isEmpty else { return }
-            for rows in pending where template(rows, contains: kinds) {
+            for rows in pending where runtime.document.node(rows.node, is: LOOM_NODE_HOLDS_FIELDS) {
                 runtime.show(rows)
                 rows.orderRealizedRows()
             }
         }
-    }
-
-    private func template(_ rows: Element, contains kinds: Set<NodeKind>) -> Bool {
-        let nodes = runtime.document.nodes
-        var visited = Set<Int32>()
-        func contains(_ index: Int32) -> Bool {
-            guard visited.insert(index).inserted else { return false }
-            let node = nodes[Int(index)]
-            return kinds.contains(node.kind) || node.children.contains(where: contains)
-        }
-        return contains(rows.node)
     }
 
     @discardableResult

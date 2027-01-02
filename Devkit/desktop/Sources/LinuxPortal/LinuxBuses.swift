@@ -25,7 +25,6 @@ public final class HostPortalBus: PortalScreenCastBus, @unchecked Sendable {
 
     public var uniqueName: String { lock.withLock { name } }
     public var observationCount: Int { replies.count }
-    var pendingReplyCount: Int { replies.count }
 
     func watchNetwork(_ handler: @escaping (LoomPortalNetwork?) -> Void) -> PlatformObservation {
         guard let id = lock.withLock({ isConnected ? replies.add { _ in } : nil }) else {
@@ -35,7 +34,7 @@ public final class HostPortalBus: PortalScreenCastBus, @unchecked Sendable {
         }
         replies.remove(id)
         let listening = settings.add { event in
-            guard event.kind == .networkChanged, event.id == id else { return }
+            guard event.id == id else { return }
             handler(event.code == 0 ? event.network : nil)
             HostMainQueue.wake()
         }
@@ -276,27 +275,18 @@ public final class HostNotifications: PlatformNotifications {
     private var quitting: PlatformObservation?
     private var hasQuit = false
     private let sendPost: ((LoomNotificationPost, [UInt8], [UInt8]) -> LoomNotificationSendResult)?
-    private let removePendingHook: (([UInt8]) -> Void)?
-    private let removeDeliveredHook: (([UInt8]) -> Void)?
-    private let removeShownHook: (() -> Void)?
 
     public weak var delegate: PlatformNotificationsDelegate?
 
     init(
         connection: UInt32 = 0,
         state: ServerState = .connecting,
-        sendPost: ((LoomNotificationPost, [UInt8], [UInt8]) -> LoomNotificationSendResult)? = nil,
-        removePending: (([UInt8]) -> Void)? = nil,
-        removeDelivered: (([UInt8]) -> Void)? = nil,
-        removeShown: (() -> Void)? = nil
+        sendPost: ((LoomNotificationPost, [UInt8], [UInt8]) -> LoomNotificationSendResult)? = nil
     ) {
         self.connection = connection
         self.state = state
         self.supported = state != .unavailable
         self.sendPost = sendPost
-        self.removePendingHook = removePending
-        self.removeDeliveredHook = removeDelivered
-        self.removeShownHook = removeShown
     }
 
     deinit {
@@ -435,12 +425,8 @@ public final class HostNotifications: PlatformNotifications {
                 records[result.ticket] = PlatformDeliveredNotification(identifier: request.identifier, userInfo: request.userInfo)
                 if let completion { completions[result.ticket] = completion }
                 return nil
-            case .unavailable:
-                return .unavailable
-            case .cancelled:
-                return .cancelled
             default:
-                return .rejected
+                return Self.error(for: result.status) ?? .rejected
             }
         }
         if let immediateError, let completion {
@@ -462,9 +448,8 @@ public final class HostNotifications: PlatformNotifications {
         guard !identifiers.isEmpty else { return }
         let bytes = Self.encodeIdentifiers(identifiers)
         Self.lock.withLock {
-            guard !hasQuit else { return }
-            if let hook = removeDeliveredHook { hook(bytes) }
-            else if connection != 0 { loom_notifications_remove(loom_notifications_remove_delivered, connection, bytes, bytes.count) }
+            guard !hasQuit, connection != 0 else { return }
+            loom_notifications_remove(loom_notifications_remove_delivered, connection, bytes, bytes.count)
         }
     }
 
@@ -472,9 +457,8 @@ public final class HostNotifications: PlatformNotifications {
         guard !identifiers.isEmpty else { return }
         let bytes = Self.encodeIdentifiers(identifiers)
         Self.lock.withLock {
-            guard !hasQuit else { return }
-            if let hook = removePendingHook { hook(bytes) }
-            else if connection != 0 { loom_notifications_remove(loom_notifications_remove_pending, connection, bytes, bytes.count) }
+            guard !hasQuit, connection != 0 else { return }
+            loom_notifications_remove(loom_notifications_remove_pending, connection, bytes, bytes.count)
         }
     }
 
@@ -486,8 +470,7 @@ public final class HostNotifications: PlatformNotifications {
         }
         guard active else { return }
         Self.lock.withLock {
-            if let hook = removeShownHook { hook() }
-            else if connection != 0 { loom_notifications_remove_shown(connection) }
+            if connection != 0 { loom_notifications_remove_shown(connection) }
         }
     }
 

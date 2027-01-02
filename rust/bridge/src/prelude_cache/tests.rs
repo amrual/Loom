@@ -193,3 +193,38 @@ fn a_prefix_request_reads_only_header_functions_and_reports_errors() {
     let bad = taken(store(0, br#"{"prefix":true}"#, &header[..12]));
     assert_eq!(String::from_utf8(bad).unwrap(), r#"{"error":"string past end","offset":10}"#);
 }
+
+#[test]
+fn a_worker_uses_its_own_plan_and_rejects_an_unsolicited_copy() {
+    let worker = open(0, br#"{"worker":true}"#, &[], &[]).cache;
+    let other = open(0, br#"{"worker":true}"#, &[], &[]).cache;
+    let setup = br#"{"abi":"test","v":3,"trust":1,"sensitive":true}"#;
+    assert!(is_done(open(worker.id, setup, &[], &[]).cache));
+    assert!(is_done(open(other.id, setup, &[], &[]).cache));
+    let ask = |request: &str, data: &[u8]| store(worker.id, request.as_bytes(), data);
+    let begin = r#"{"op":"begin","path":"/skin","key":"p"}"#;
+    let list = r#"{"op":"list","pass":1,"names":["home"],"open":[]}"#;
+    let compiled = r#"{"op":"compiled","pass":1,"item":0,"id":"home","served":"v"}"#;
+    let source = r#"{"op":"find","pass":1,"item":0,"id":"home","served":"v","folder":"","prelude":"p","source":7,"compares":false,"keepsSensitive":false}"#;
+    let read = |cache, key: &str| {
+        let request = format!(r#"{{"op":"read","id":"home","key":"{key}"}}"#);
+        store(cache, request.as_bytes(), &[])
+    };
+    assert!(is_refused(ask(compiled, b"outside")));
+    taken(ask(begin, &[]));
+    taken(ask(list, &[]));
+    assert!(is_refused(ask(compiled, b"outside")));
+    assert_eq!(taken(ask(source, b"Text(1)")), br#"{"compile":true}"#);
+    taken(ask(compiled, b"local"));
+    assert!(is_refused(ask(compiled, b"outside")));
+    let selected = record(&taken(store(worker.id, b"\x01home", b"v"))).unwrap();
+    let key = text(&selected, "key").unwrap();
+    assert_eq!(taken(read(worker.id, key)), b"local");
+    assert!(is_refused(read(other.id, key)));
+    assert!(is_refused(read(worker.id, "different")));
+    let changed = || record(&taken(store(worker.id, b"\x01home", b"v2"))).unwrap();
+    assert_eq!(flag(&changed(), "refresh"), Some(true));
+    assert_eq!(flag(&changed(), "refresh"), Some(false));
+    assert!(free(other.id));
+    assert!(free(worker.id));
+}

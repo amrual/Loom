@@ -176,11 +176,15 @@ impl Cost {
                         | PropKey::OnRotate => animated = true,
                         _ => {}
                     }
-                    if let PropValue::Expr(id) | PropValue::Binding(id) | PropValue::Action(id) =
-                        prop.value
-                    {
-                        expressions += 1;
-                        animated |= frames.get(id as usize).copied().unwrap_or(false);
+                    match prop.value {
+                        PropValue::Expr(id) => {
+                            expressions += 1;
+                            animated |= frames.get(id as usize).copied().unwrap_or(false);
+                        }
+                        PropValue::Binding(_) | PropValue::Action(_) => {
+                            expressions += 1;
+                        }
+                        PropValue::Constant(_) => {}
                     }
                 }
                 let materialized = !node.kind.is_transparent();
@@ -333,6 +337,23 @@ mod tests {
             let doc = document(vec![text(vec![Prop::new(key, PropValue::Action(0))])]);
             assert_eq!(Cost::estimate(&doc, |_| None).frame, 0, "{key:?}");
         }
+    }
+
+    #[test]
+    fn bindings_and_actions_do_not_index_expr_frames() {
+        let mut doc = document(vec![text(vec![
+            Prop::new(PropKey::Binding, PropValue::Binding(0)),
+            Prop::new(PropKey::OnPress, PropValue::Action(0)),
+        ])]);
+        doc.exprs = vec![Expr::new(vec![Instr::Frame(1)])];
+        assert_eq!(Cost::estimate(&doc, |_| None).frame, 0);
+
+        let expr_doc = Document {
+            exprs: vec![Expr::new(vec![Instr::Frame(1)])],
+            nodes: vec![text(vec![Prop::new(PropKey::Text, PropValue::Expr(0))])],
+            ..doc
+        };
+        assert_eq!(Cost::estimate(&expr_doc, |_| None).frame, 2);
     }
 
     #[test]

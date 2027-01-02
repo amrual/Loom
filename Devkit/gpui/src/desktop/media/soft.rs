@@ -276,7 +276,7 @@ mod tests {
         let _guard = exclusive();
         reset();
         let pixels = [50, 100, 200, 255];
-        let image = loom_image_derive(pixels.as_slice().into(), 1);
+        let image = loom_image_derive(pixels.as_slice().into(), 1, None);
         assert!(loom_image_blur(
             image.id, 0., 0., 0., 64., 32., 0., 0., 64., 32., 0., 0., 64., 32., 0., 0., 0., 0., 5.,
             0, 1.,
@@ -303,7 +303,7 @@ mod tests {
         reset();
         stage::reset();
         let pixels = [50, 100, 200, 255];
-        let image = loom_image_derive(pixels.as_slice().into(), 1);
+        let image = loom_image_derive(pixels.as_slice().into(), 1, None);
         assert_unit_opacity_scene(|opacity| {
             loom_image_blur(image.id, 0., 0., 0., 64., 32., 0., 0., 64., 32., 0., 0., 64., 32., 0., 0., 0., 0., 5., 0, opacity)
         });

@@ -9,7 +9,7 @@ final class TexturePoolModelTests: XCTestCase {
     }
 
     func testOnlyTheSameSizeIsReused() {
-        var pool = pool(tiles: 4, idle: 4)
+        let pool = pool(tiles: 4, idle: 4)
         XCTAssertEqual(pool.acquire(width: 10, height: 10) { "a" }, "a")
         pool.release([("a", 10, 10)])
         XCTAssertEqual(pool.acquire(width: 20, height: 5) { "b" }, "b")
@@ -20,7 +20,7 @@ final class TexturePoolModelTests: XCTestCase {
     }
 
     func testTheOldestIdleTexturesMakeRoomForANewSize() {
-        var pool = pool(tiles: 3, idle: 3)
+        let pool = pool(tiles: 3, idle: 3)
         for name in ["a", "b", "c"] { _ = pool.acquire(width: 10, height: 10) { name } }
         XCTAssertNil(pool.acquire(width: 10, height: 10) { "d" })
         pool.release([("a", 10, 10), ("b", 10, 10)])
@@ -30,7 +30,7 @@ final class TexturePoolModelTests: XCTestCase {
     }
 
     func testTheIdleLimitDropsTheOldestTextures() {
-        var pool = pool(tiles: 8, idle: 2)
+        let pool = pool(tiles: 8, idle: 2)
         for name in ["a", "b", "c", "d"] { _ = pool.acquire(width: 10, height: 10) { name } }
         pool.release([("a", 10, 10), ("b", 10, 10), ("c", 10, 10)])
         XCTAssertEqual(pool.idleCount, 2)
@@ -39,7 +39,7 @@ final class TexturePoolModelTests: XCTestCase {
     }
 
     func testAFailedOrRejectedTextureCostsNothing() {
-        var pool = pool(tiles: 2, idle: 2)
+        let pool = pool(tiles: 2, idle: 2)
         XCTAssertNil(pool.acquire(width: 10, height: 10) { nil })
         XCTAssertNil(pool.acquire(width: 0, height: 4) { "empty" })
         XCTAssertNil(pool.acquire(width: 4, height: 8193) { "tall" })
@@ -49,7 +49,7 @@ final class TexturePoolModelTests: XCTestCase {
     }
 
     func testDrainKeepsTheBytesOfTexturesInUse() {
-        var pool = pool(tiles: 4, idle: 4)
+        let pool = pool(tiles: 4, idle: 4)
         _ = pool.acquire(width: 10, height: 10) { "a" }
         _ = pool.acquire(width: 10, height: 10) { "b" }
         pool.release([("a", 10, 10)])

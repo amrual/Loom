@@ -239,6 +239,29 @@ fn linked_words_are_selected_together() {
 }
 
 #[test]
+fn a_word_drag_out_of_a_link_selects_the_same_words_in_both_directions() {
+    let text = "one two six";
+    for way in ["selectable()", r#"selectable("page")"#] {
+        let source = format!(r#"VStack(alignment: .leading, spacing: 0) {{ Text("one two six").{way}.frame(height: 20) Spacer() }}.fillWidth().fillHeight()"#);
+        let page = Direct::open(&source, &[plain(text)]);
+        MEASUREMENTS.with_borrow_mut(|rows| {
+            let link = list(&[int(0), int(7), wire(&Value::String("route"))]);
+            rows.iter_mut().find(|row| row.kind == 30).unwrap().answer = packed(&[vec![1], wire(&Value::String(text)), list(&[link]), list(&[])]);
+        });
+        for (start, end, expected) in [(41, 41, "one two"), (41, 9, "one two"), (73, 41, "two six"), (41, 73, "two six")] {
+            page.press([start, 10], 2, 0);
+            if start != end { page.pointer("pointer", [end, 10], 0, &[int(6), int(2)]); }
+            page.release([end, 10]);
+            assert_eq!(page.copy().as_deref(), Some(expected), "{way} {start} to {end}");
+        }
+        if way.contains("page") {
+            assert_eq!(page.keys("<"), [true]);
+            assert_eq!(page.copy().as_deref(), Some("two si"));
+        }
+    }
+}
+
+#[test]
 fn a_new_width_moves_the_highlight_and_shift_hit() {
     let page = double_click(r#"Text("more about links").selectable().fillWidth().frame(height: 80)"#, "more about links");
     letters("more about links", 8);
@@ -714,6 +737,23 @@ fn shift_drag(page: &Direct, from: [i64; 2], to: [i64; 2]) {
 }
 
 #[test]
+fn a_shift_click_after_selecting_a_word_stops_at_the_clicked_letter() {
+    for way in ["selectable()", r#"selectable("page")"#] {
+        let page = Direct::open(&TWO.replace(r#"selectable("page")"#, way), &WORDS);
+        page.press([9, 10], 2, 0);
+        page.pointer("pointer", [41, 10], 0, &[int(6), int(2)]);
+        page.release([41, 10]);
+        assert_eq!(page.copy().as_deref(), Some("one two"));
+        page.press([9, 10], 2, 0);
+        page.release([9, 10]);
+        assert_eq!(page.copy().as_deref(), Some("one"));
+        page.press([41, 10], 1, SHIFT);
+        page.release([41, 10]);
+        assert_eq!(page.copy().as_deref(), Some("one t"), "{way}");
+    }
+}
+
+#[test]
 fn a_shift_drag_extends_the_selection_it_started_from() {
     for (text, first, second) in [("one two", "one", "one two"), ("אב 12 גד", "אב", "אב 12 גד"), ("a🙂b cd e", "a🙂b", "a🙂b cd e")] {
         let source = format!(r#"VStack(alignment: .leading, spacing: 0) {{ Text("{text}").selectable().frame(height: 20) Spacer() }}.fillWidth().fillHeight()"#);
@@ -739,6 +779,26 @@ fn a_shift_drag_keeps_the_first_selection_when_it_turns_back_past_its_start() {
         assert_eq!(page.copy().as_deref(), Some(turned), "{way}");
         page.pointer("pointer", [20, 10], 0, &[int(6), int(2)]);
         assert_eq!(page.copy().as_deref(), Some(turned), "{way}");
+    }
+}
+
+#[test]
+fn shift_clicking_show_more_does_not_select_the_text_beneath_it() {
+    let page = Direct::open(r#"
+        meta textInteractionOccluder = "more"
+        state covered = true
+        ZStack(alignment: .topLeading) {
+            Text("one two six").selectable().frame(height: 20)
+            if covered { Rect().frame(width: 32, height: 20).offset(x: 56).id("more").onTap {} }
+        }.fillWidth().fillHeight()
+    "#, &[plain("one two six")]);
+    page.drag([1, 10], [25, 10]);
+    assert_eq!(page.copy().as_deref(), Some("one"));
+    for covered in [true, true, false] {
+        page.set(0, Value::Bool(covered));
+        page.press([87, 10], 1, SHIFT);
+        page.release([87, 10]);
+        assert_eq!(page.copy().as_deref(), Some(if covered { "one" } else { "one two six" }));
     }
 }
 

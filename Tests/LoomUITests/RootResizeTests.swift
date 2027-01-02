@@ -6,7 +6,7 @@ import XCTest
 
 private final class FramedMedia: LoomHostFramedControl {
     let view = NSView(frame: NSRect(x: 10, y: 20, width: 30, height: 40))
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 final class RootResizeTests: XCTestCase {

@@ -106,6 +106,10 @@ final class ShaderTextureTests: XCTestCase {
         let view = openPage(document: document, theme: theme, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app)
         let shader = try XCTUnwrap(view.mountedLayer("target")?.shader)
         let inputs = try XCTUnwrap(shader.inputs)
+        let clock = view.frameClock
+        clock.useManualTime(period: 1.0 / 60)
+        shader.useManualTime(clock)
+        inputs.refresh()
         func pixels() throws -> [[UInt8]] {
             let picture = try shader.picture(), scale = picture.width / 4, all = bytes(picture)
             return [(0, 0), (3, 0), (0, 3)].map { x, y in Array(all[(y * picture.width + x) * scale * 4 ..< (y * picture.width + x) * scale * 4 + 4]) }
@@ -159,7 +163,7 @@ final class ShaderTextureTests: XCTestCase {
                 ctx.fill(CGRect(x: x, y: y, width: 1, height: 1))
             }
         }
-        let checker = try XCTUnwrap(ctx.makeImage())
+        var checker: CGImage? = try XCTUnwrap(ctx.makeImage())
         var theme = LoomTheme.light
         theme.images = { $0 == "checker" ? checker : nil }
         let view = openPage(document: document, theme: theme, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app)
@@ -184,10 +188,21 @@ final class ShaderTextureTests: XCTestCase {
         view.updateNow()
         XCTAssertNil(binding("first"))
         XCTAssertNotNil(held)
-        XCTAssertTrue(held?.source === checker, "a kept texture holds its image, so a new image cannot reuse its identity")
+        XCTAssertTrue(held?.source === checker, "the kept texture still identifies the live source")
         view.runtime.set("first", .bool(true))
         view.updateNow()
         XCTAssertTrue(binding("first") === held)
+        weak var uploaded = checker
+        view.runtime.set("first", .bool(false))
+        view.updateNow()
+        checker = nil
+        XCTAssertNil(uploaded)
+        XCTAssertNil(held?.source)
+        checker = try XCTUnwrap(ctx.makeImage())
+        view.runtime.set("first", .bool(true))
+        view.updateNow()
+        XCTAssertTrue(binding("first")?.source === checker)
+        XCTAssertFalse(binding("first") === held)
     }
     #endif
 }

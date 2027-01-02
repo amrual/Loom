@@ -27,7 +27,7 @@ extension LoomMenuPanelLayout {
 package typealias LoomMenuPlace = CLoomBridge.LoomMenuPlace
 
 extension LoomMenuPlace {
-    package init(_ content: CGSize, shown: CGRect? = nil, row: CGRect? = nil, button: CGRect? = nil, source: CGRect? = nil,
+    package init(_ content: CGSize = .zero, shown: CGRect? = nil, row: CGRect? = nil, button: CGRect? = nil, source: CGRect? = nil,
                  parent: CGRect? = nil, owner: CGRect? = nil, screen: CGRect? = nil) {
         self.init()
         (self.shown, self.row, self.button, self.source) = (.init(shown), .init(row), .init(button), .init(source))
@@ -35,5 +35,5 @@ extension LoomMenuPlace {
         (width, height) = (content.width, content.height)
     }
 
-    package var placed: LoomMenuPlaced { loom_menu_place(self) }
+    package var placed: LoomMenuPlaced { loom_menu_place(self, .nan, 0, 0, 0, false, nil, 0) }
 }

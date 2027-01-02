@@ -6,7 +6,7 @@ import XCTest
 final class FormatBuiltinTests: XCTestCase {
     private func eval(_ expression: String, locale: String = "en_US", zone: String = "UTC", state: [String: Value] = [:]) throws -> Value {
         let doc = try LoomCompiler.compile("state out = nil\non run { out = \(expression) }\nText(\"\")")
-        let runtime = LoomTestPage(document: doc, environment: FixedEnvironment(locale: locale, zone: zone), initialState: state)
+        let runtime = LoomRustSession(document: doc, environment: FixedEnvironment(locale: locale, zone: zone), initialState: state)
         _ = runtime.handle("run")
         return runtime.value(of: "out") ?? .null
     }
@@ -21,14 +21,14 @@ final class FormatBuiltinTests: XCTestCase {
 
     func testStandaloneExpressionsUsePageLocaleAndTranslations() throws {
         let env = FixedEnvironment(locale: "de_DE", zone: "Asia/Kolkata")
-        XCTAssertEqual(VM.call(.formatUnits, [123456, 2], env), "1.234,56")
-        XCTAssertEqual(VM.call(.formatCompactNumber, [1234], env), "1,2K")
-        XCTAssertEqual(VM.call(.uses12HourClock, [], env), .bool(false))
-        XCTAssertEqual(VM.call(.formatDatePattern, [0, "HH:mm"], env), "05:30")
+        XCTAssertEqual(builtin("formatUnits", [123456, 2], env), "1.234,56")
+        XCTAssertEqual(builtin("formatCompactNumber", [1234], env), "1,2K")
+        XCTAssertEqual(builtin("uses12HourClock", [], env), .bool(false))
+        XCTAssertEqual(builtin("formatDatePattern", [0, "HH:mm"], env), "05:30")
         let translations = DefaultEnvironment(strings: ["hello": "Hi, %@!", "files_one": "%d file", "files_other": "%d files"])
-        XCTAssertEqual(VM.call(.l10n, ["hello", "Ada"], translations), "Hi, Ada!")
-        XCTAssertEqual(VM.call(.l10nPlural, ["files", -1], translations), "-1 file")
-        XCTAssertEqual(VM.call(.l10nPlural, ["files", 3], translations), "3 files")
+        XCTAssertEqual(builtin("l10n", ["hello", "Ada"], translations), "Hi, Ada!")
+        XCTAssertEqual(builtin("l10nPlural", ["files", -1], translations), "-1 file")
+        XCTAssertEqual(builtin("l10nPlural", ["files", 3], translations), "3 files")
     }
 
     func testDatesNameTheirZoneInEverySeason() throws {
@@ -66,7 +66,7 @@ final class FormatBuiltinTests: XCTestCase {
                     system.timeZone = zone
                     system.dateFormat = pattern
                     let expected = system.string(from: date)
-                    let shown = VM.call(.formatDatePattern, [.double(date.timeIntervalSince1970), .string(pattern), .string(locale.identifier), .string(zone.identifier)], nil)
+                    let shown = builtin("formatDatePattern", [.double(date.timeIntervalSince1970), .string(pattern), .string(locale.identifier), .string(zone.identifier)], nil)
                     XCTAssertEqual(shown, .string(expected), "\(locale.identifier) \(pattern)")
                     #if !canImport(Darwin)
                     if let field = fields[pattern] { XCTAssertEqual(LoomFormatters.zoneName(field, of: zone, at: date, locale: locale), expected, pattern) }
@@ -223,7 +223,7 @@ final class FormatBuiltinTests: XCTestCase {
                 let now = 1_700_000_000 + generator.next(60_000_000)
                 let offsets = [0, 3_600, 86_400, 2 * 86_400, 5 * 86_400, 6 * 86_400, 7 * 86_400, 40 * 86_400, 400 * 86_400, -86_400, -30 * 86_400]
                 let seconds = now - offsets[generator.next(offsets.count)] - generator.next(80_000)
-                let runtime = LoomTestPage(document: doc, environment: environment, initialState: ["ts": .int(seconds), "now": .int(now)])
+                let runtime = LoomRustSession(document: doc, environment: environment, initialState: ["ts": .int(seconds), "now": .int(now)])
                 _ = runtime.handle("run")
                 XCTAssertEqual(runtime.value(of: "out"), .string(reference.string(seconds, now: now)), "\(locale) \(seconds) \(now)")
                 checked += 1
@@ -284,7 +284,7 @@ final class FormatBuiltinTests: XCTestCase {
     func testProcessEnvironmentVariablesSetTheDefaultLocaleAndZone() throws {
         setVariables(locale: "ru", zone: "Asia/Tokyo")
         let doc = try LoomCompiler.compile("state out = nil\nstate hour = nil\non run { out = formatPercent(0.5)\nhour = dateParts(1710498030).hour }\nText(\"\")")
-        let runtime = LoomTestPage(document: doc, environment: DefaultEnvironment())
+        let runtime = LoomRustSession(document: doc, environment: DefaultEnvironment())
         _ = runtime.handle("run")
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "ru")
@@ -311,7 +311,7 @@ final class FormatBuiltinTests: XCTestCase {
 
     func testProcessEnvironmentVariablesApplyWithoutAnEnvironmentObject() throws {
         setVariables(locale: "de", zone: "Asia/Tokyo")
-        let runtime = try testPage("state out = nil\nstate hour = nil\non run { out = formatUnits(1234567, 3)\nhour = dateParts(1710498030).hour }\nText(\"\")")
+        let runtime = try loomRuntime("state out = nil\nstate hour = nil\non run { out = formatUnits(1234567, 3)\nhour = dateParts(1710498030).hour }\nText(\"\")")
         _ = runtime.handle("run")
         XCTAssertEqual(runtime.value(of: "out"), .string("1.234,567"))
         XCTAssertEqual(runtime.value(of: "hour"), .int(19))
@@ -333,8 +333,8 @@ final class FormatBuiltinTests: XCTestCase {
             return [1_704_067_200.0, 1_719_792_000, now].flatMap { seconds in
                 let clocks = ["format.time", "format.dateTime"].map { LoomLibraries.standard.callPure($0, [.double(seconds)]).asString ?? "" }
                 let pattern = (try? eval("formatDatePattern(\(Int(seconds)), \"HH:mm\", \"en_US\", \"Asia/Tokyo\", \"current\")"))?.asString ?? ""
-                let local = VM.call(.formatDatePattern, [.double(seconds), "HH:mm", "en_US"], nil).asString ?? ""
-                let labels = ["MMMd", "medium", "full"].map { VM.call(.formatDate, [.double(seconds), .string($0), "en_US"], nil).asString ?? "" }
+                let local = builtin("formatDatePattern", [.double(seconds), "HH:mm", "en_US"], nil).asString ?? ""
+                let labels = ["MMMd", "medium", "full"].map { builtin("formatDate", [.double(seconds), .string($0), "en_US"], nil).asString ?? "" }
                 return clocks + [pattern, local] + labels
             }
         }

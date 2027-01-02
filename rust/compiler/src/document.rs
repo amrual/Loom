@@ -534,6 +534,7 @@ impl PropKey {
                         | OnChangeOf
                         | GreyTint
                         | SecretFormat
+                        | EmbedState
                         | AppModifier
                 )
         })

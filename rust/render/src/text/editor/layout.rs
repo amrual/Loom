@@ -1080,7 +1080,7 @@ impl Layout {
     }
 
     pub fn hit(&mut self, point: Point) -> (usize, f64) {
-        if self.entries.is_empty() || point.y < 0. {
+        if self.entries.is_empty() || point.x.is_nan() || !(point.y >= 0.) {
             return (0, 0.);
         }
         while self.tops.len() <= self.entries.len() && self.tops[self.tops.len() - 1] <= point.y {

@@ -3,100 +3,42 @@ import Foundation
 import LoomBridge
 import LoomCore
 
-public final class LoomUserPrelude {
-    static let maxRetries = 3
-    static let decodedCostFactor = 2
-    static let workerStackSize = 16 << 20
+public final class LoomUserPrelude: LoomPreludeLookup {
+    private typealias Fields = [String: Any]
+    private typealias Components = (url: URL, text: LoomPreludeText, key: String, skin: LoomScreenResolver.Skin?)
 
-    private final class Preparation {
-        private let lock = NSLock()
-        private var table: Table
-        private var completion: (() -> Void)?
-
-        init(key: String, url: URL, seed: Table? = nil, completion: @escaping () -> Void) {
-            table = seed ?? Table(key: key, url: url, entries: [:], ineligible: [])
-            self.completion = completion
-        }
-
-        func record(_ id: String, _ entry: Entry?) {
-            lock.withLock { table.record(id, entry) }
-        }
-
-        var result: Table { lock.withLock { table } }
-
-        func finish() {
-            if let call = lock.withLock({ completion.take() }) { DispatchQueue.main.async(execute: call) }
-        }
-    }
-
-    private final class Cache {
-        let previous: LoomBridgeObject?
-        var opened: LoomBridgeObject?
-
-        init(previous: LoomBridgeObject?) {
-            self.previous = previous
-        }
-    }
-
-    private struct Host {
-        let cache: Cache
+    private final class Host {
         let resolver: LoomScreenResolver
         let abi: () -> String
         let cacheDirectory: () -> URL?
         let servedKey: (String) -> String
         let screens: (@escaping ([Screen]?) -> Void) -> Void
-        let bundled: (folder: URL, abi: String)?
-    }
+        let bundled: (folder: URL, build: String)?
+        var configured = false
 
-    public static func bundledABI(build: String) -> String { "bundled \(build) \(Document.formatVersion)" }
-
-    private final class ModuleRecorder {
-        private let lock = NSLock()
-        private var hashes: [String: String] = [:]
-
-        func wrap(_ base: LoomModuleResolver?, folder: String) -> LoomModuleResolver? {
-            guard let base else { return nil }
-            return { path, importer in
-                let module = try base(path, importer), hash = LoomOverrideRecord.sha256(module.text)
-                self.lock.withLock { self.hashes[module.id.hasPrefix(folder) ? String(module.id.dropFirst(folder.count)) : module.id] = hash }
-                return module
-            }
+        init(resolver: LoomScreenResolver, abi: @escaping () -> String, cacheDirectory: @escaping () -> URL?, servedKey: @escaping (String) -> String, screens: @escaping (@escaping ([Screen]?) -> Void) -> Void, bundled: (folder: URL, build: String)?) {
+            self.resolver = resolver
+            self.abi = abi
+            self.cacheDirectory = cacheDirectory
+            self.servedKey = servedKey
+            self.screens = screens
+            self.bundled = bundled
         }
-
-        var recorded: [String: String] { lock.withLock { hashes } }
     }
 
-    private static func run(_ screens: [Screen], name: String, priority: QualityOfService, concurrency: Int, cancelled: @escaping () -> Bool, process: @escaping (Screen) -> Void) {
-        let lock = NSLock()
-        var work = screens.makeIterator()
-        let workers = DispatchGroup()
-        for _ in 0..<min(max(1, concurrency), screens.count) {
-            workers.enter()
-            start(name, priority: priority) {
-                defer { workers.leave() }
-                while !cancelled(), let screen = lock.withLock({ work.next() }) {
-                    autoreleasepool { process(screen) }
-                }
-            }
-        }
-        workers.wait()
-    }
-
-    private static func start(_ name: String, priority: QualityOfService, _ body: @escaping () -> Void) {
-        let worker = Thread(block: body)
-        worker.name = "loom.user-prelude." + name
-        worker.stackSize = workerStackSize
-        worker.qualityOfService = priority
-        worker.start()
-    }
-
-    private final class WarmPass {
-        let open: Set<String>
+    private final class Work {
+        let pass: Int
+        let list: [Screen]
+        let user: Components
+        let host: Host
         private let lock = NSLock()
         private var texts: [ObjectIdentifier: String] = [:]
 
-        init(open: Set<String>) {
-            self.open = open
+        init(_ pass: Int, _ list: [Screen], _ user: Components, _ host: Host) {
+            self.pass = pass
+            self.list = list
+            self.user = user
+            self.host = host
         }
 
         func text(_ prelude: LoomPreludeText) -> String {
@@ -118,143 +60,170 @@ public final class LoomUserPrelude {
     var deliver: ((Set<String>) -> Void)?
     var subscribedIDs: (() -> Set<String>)?
 
+    public static func bundledABI(build: String) -> String { "bundled \(build) \(Document.formatVersion)" }
+
+    public var maxPreparing = 4
+    public var stashedCount: Int {
+        get { stats["stashLimit"] as? Int ?? 0 }
+        set { ask("limits", ["stashed": max(0, newValue)]) }
+    }
+
     private let lock = NSLock()
+    private let worker: LoomBridgeObject?
     private let queue = DispatchQueue(label: "loom.user-prelude", qos: .utility)
+    private let pending = DispatchGroup()
+    private let openings = DispatchGroup(), openers = DispatchSemaphore(value: 2)
     private var host: Host?
     private var components: URL?
-    private var currentTable: Table?
-    private var sourcesUnavailable = false
-    private var generation = 0
-    private var entries: [String: Entry] { currentTable?.entries ?? [:] }
-    private var stashed: [Table] = []
-    private var staged: (table: Table?, documents: [String: Resolved])?
-    public var stashedCount = 3
-    private var rewarming: Set<String> = []
-    private var queued: (generation: Int, screens: [String: Screen], compile: (Screen) -> Void)?
+    private var queued: Work?
     private var openingDeadline: DispatchTime?
     private var late: Set<String> = []
-    private let openings = DispatchGroup(), openers = DispatchSemaphore(value: 2)
-    private var unreadable: Set<String> = []
-    private var retries = 0
-    private var compileCount = 0
-    private var sourceRequestCount = 0
-    private var pending = 0
     private var counts = Counters()
-    private var resolved = RetainedDocuments()
-    private var childScans = 0
-    var retainedCount: Int {
-        get { locked { resolved.maxCount } }
-        set { locked { resolved.maxCount = newValue } }
-    }
-    var retainedBytes: Int {
-        get { locked { resolved.maxCost } }
-        set { locked { resolved.maxCost = newValue } }
-    }
+    private var documents: [String: Resolved] = [:]
+    private var staged: [String: Resolved] = [:]
+    private var scans: [String: Scan] = [:]
     private let sessionKey = Data((0..<LoomOverrideSigner.keyLength).map { _ in UInt8.random(in: 0...255) })
-    private var environment: (abi: String, cacheDirectory: URL?)?
-
     private static let instancesLock = NSLock()
     private static var instances = LoomWeakSet<LoomUserPrelude>()
 
     public init() {
+        let request = Array(#"{"worker":true}"#.utf8)
+        worker = try? LoomBridgeObject(loom_prelude_cache_open(0, request, request.count, [], 0, [], 0).cache)
         Self.instancesLock.withLock { Self.instances.insert(self) }
     }
 
     static func purgeRetained() {
-        let all = instancesLock.withLock { instances.live }
-        for prelude in all { prelude.locked { prelude.resolved.dropAll() } }
+        for prelude in instancesLock.withLock({ instances.live }) {
+            prelude.lock.withLock {
+                prelude.ask("purge")
+                prelude.documents.removeAll()
+                prelude.scans.removeAll()
+            }
+        }
     }
 
-    private func locked<T>(_ body: () -> T) -> T { lock.withLock(body) }
-
-    public var compiles: Int { locked { compileCount } }
-
-    public var sourceRequests: Int { locked { sourceRequestCount } }
-
-    public var counters: Counters { locked { counts } }
-
-    private func count(_ change: (inout Counters) -> Void) {
-        locked { change(&counts) }
+    private func send(_ input: [UInt8], _ data: [UInt8] = []) -> LoomBridgeAnswer? {
+        worker?.use { loom_prelude_cache_store($0, input, input.count, data, data.count) }
     }
 
-    public var isActive: Bool { locked { components != nil } }
+    private func fields(_ answer: LoomBridgeAnswer?) -> Fields? {
+        guard let bytes = try? answer?.bytes() else { return nil }
+        return bytes.isEmpty ? [:] : (try? JSONSerialization.jsonObject(with: Data(bytes))) as? Fields
+    }
 
-    public var isInstalled: Bool { locked { host != nil } }
+    @discardableResult
+    private func ask(_ op: String, _ values: Fields = [:], _ data: [UInt8] = []) -> Fields? {
+        var request = values
+        request["op"] = op
+        return Self.input(request).flatMap { fields(send($0, data)) }
+    }
 
-    var retainedScreens: Int { locked { entries.count + (currentTable?.ineligible.count ?? 0) + rewarming.count } }
+    private func configure(_ host: Host, restoring user: Components? = nil) -> Bool {
+        if lock.withLock({ self.host === host && host.configured }) { return true }
+        let abi = host.abi(), directory = host.cacheDirectory(), resolver = host.resolver
+        var request: Fields = ["v": Self.cacheVersion, "abi": abi, "trust": Int(resolver.documentTrust.rawValue), "sensitive": resolver.refusesSensitive]
+        request["own"] = directory.map { ["path": $0.path, "abi": abi] }
+        request["bundled"] = host.bundled.map { ["path": $0.folder.path, "abi": Self.bundledABI(build: $0.build)] }
+        request["index"] = user.map { ["prelude": $0.key, "components": $0.url.path, "stale": restoresStaleLaunchIndex] }
+        guard let input = Self.input(request), let worker else { return false }
+        let ownKey = directory == nil ? [] : [UInt8](resolver.signer?.signingKey ?? sessionKey)
+        let bundledKey = host.bundled == nil ? [] : [UInt8](Self.bundledSigner.signingKey ?? Data())
+        return lock.withLock {
+            guard self.host === host else { return false }
+            if host.configured { return true }
+            let opening = worker.use { loom_prelude_cache_open($0, input, input.count, ownKey, ownKey.count, bundledKey, bundledKey.count) }
+            if opening.table.state == LOOM_BRIDGE_DONE { components = user?.url }
+            host.configured = opening.cache.state == LOOM_BRIDGE_DONE
+            return host.configured
+        }
+    }
 
-    var retainedDocuments: (count: Int, cost: Int) { locked { (resolved.count, resolved.cost) } }
+    private static func input(_ request: [String: Any]) -> [UInt8]? {
+        (try? JSONSerialization.data(withJSONObject: request)).map { [UInt8]($0) }
+    }
 
-    var childScanCount: Int { locked { childScans } }
+    static func prefixFunctions(of bytes: [UInt8]) throws -> [String] {
+        struct Reply: Decodable { let functions: [String]?; let error: String?; let offset: Int? }
+        let request = Array(#"{"prefix":true}"#.utf8)
+        let reply = try JSONDecoder().decode(Reply.self, from: Data(try loom_prelude_cache_store(0, request, request.count, bytes, bytes.count).bytes()))
+        if let functions = reply.functions { return functions }
+        throw DecodeError(message: reply.error ?? "invalid document", offset: reply.offset ?? 0)
+    }
+
+    private var stats: Fields { ask("stats") ?? [:] }
+
+    public var compiles: Int { stats["compiles"] as? Int ?? 0 }
+    public var sourceRequests: Int { stats["requests"] as? Int ?? 0 }
+    public var counters: Counters { lock.withLock { counts } }
+    public var isActive: Bool { lock.withLock { components != nil } }
+    public var isInstalled: Bool { lock.withLock { host != nil } }
+    public var isPrimed: Bool { stats["primed"] as? Bool == true }
+    var retainedScreens: Int { stats["screens"] as? Int ?? 0 }
+    var retainedDocuments: (count: Int, cost: Int) {
+        let values = stats
+        return (values["count"] as? Int ?? 0, values["cost"] as? Int ?? 0)
+    }
+    var childScanCount: Int { stats["scans"] as? Int ?? 0 }
+    var stashedKeys: [String] { stats["stashed"] as? [String] ?? [] }
+    var retainedCount: Int {
+        get { stats["maxCount"] as? Int ?? 0 }
+        set { ask("limits", ["maxCount": max(0, newValue)]) }
+    }
+    var retainedBytes: Int {
+        get { stats["maxCost"] as? Int ?? 0 }
+        set { ask("limits", ["maxCost": max(0, newValue)]) }
+    }
 
     public func install(resolver: LoomScreenResolver, abi: @escaping @autoclosure () -> String, cacheDirectory: @escaping @autoclosure () -> URL?, servedKey: @escaping (String) -> String, screens: @escaping (@escaping ([Screen]?) -> Void) -> Void, warm: Bool = true, bundled: (folder: URL, build: String)? = nil) {
         var resolver = resolver
         resolver.preludeLookup = nil
-        locked {
-            let cache = Cache(previous: host?.cache.opened ?? host?.cache.previous)
-            host = Host(cache: cache, resolver: resolver, abi: abi, cacheDirectory: cacheDirectory, servedKey: servedKey, screens: screens, bundled: bundled.map { ($0.folder, Self.bundledABI(build: $0.build)) })
-            environment = nil
-        }
+        let installed = Host(resolver: resolver, abi: abi, cacheDirectory: cacheDirectory, servedKey: servedKey, screens: screens, bundled: bundled)
+        lock.withLock { host = installed }
         if warm {
             refresh()
-        } else {
-            restoreLaunchIndex()
+        } else if !isActive, let user = activeComponents(installed) {
+            _ = configure(installed, restoring: user)
         }
     }
 
-    public var isPrimed: Bool { locked { components != nil && !entries.isEmpty } }
+    private func skinComponents(_ skin: LoomScreenResolver.Skin) -> Components? {
+        skin.preludeText.map { (skin.source, $0, $0.digest(after: "skin-v2\n"), skin) }
+    }
 
-    private func activeComponents(_ host: Host) -> (url: URL, text: LoomPreludeText, key: String, skin: LoomScreenResolver.Skin?)? {
+    private func activeComponents(_ host: Host) -> Components? {
         if let components = host.resolver.userComponents() {
             let text = LoomPreludeText(components.prelude)
             return (components.url, text, text.digest(after: ""), nil)
         }
-        if let skin = LoomScreenResolver.activeSkin?(), let text = skin.preludeText {
-            return (skin.source, text, text.digest(after: "skin-v2\n"), skin)
-        }
-        return nil
-    }
-
-    public func refresh(ids: Set<String>? = nil) {
-        guard ids?.isEmpty != true else { return }
-        let requested: Int? = locked {
-            pending += 1
-            guard ids == nil else { return nil }
-            generation += 1
-            return generation
-        }
-        queue.async { [weak self] in self?.begin(ids, generation: requested) }
+        return LoomScreenResolver.activeSkin?().flatMap(skinComponents)
     }
 
     public func waitUntilIdle(timeout: TimeInterval = 30) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
-        while locked({ pending }) > 0 {
+        while pending.wait(timeout: .now()) != .success {
             guard Date() < deadline else { return false }
             if Thread.isMainThread {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.01))
             } else {
-                Thread.sleep(forTimeInterval: 0.01)
+                return pending.wait(timeout: .now() + timeout) == .success
             }
         }
         return true
     }
 
-    private func finish() {
-        locked { pending -= 1 }
-    }
-
     public func status(id: String) -> Status {
-        let known = locked { components == nil || currentTable?.ineligible.contains(id) == true ? nil : host.map { (host: $0, entry: entries[id], unavailable: sourcesUnavailable, url: components) } }
-        guard let known, refusal(id: id, bundled: nil, resolver: known.host.resolver, source: known.url) == nil else { return .inactive }
-        return Self.status(known.entry, unavailable: known.unavailable, servedKey: known.host.servedKey(id))
+        let (host, url) = lock.withLock { (self.host, components) }
+        guard let host, let url, refusal(id: id, bundled: nil, resolver: host.resolver, source: url) == nil,
+              let fields = ask("status", ["id": id, "served": host.servedKey(id)]) else { return .inactive }
+        return Self.status(fields)
     }
 
     #if DEBUG
     fileprivate func lookupIssue(_ id: String, resolver: LoomScreenResolver, source: URL) -> (String, String)? {
-        locked {
+        lock.withLock {
             guard let host, components == source else { return ("not warmed", "inactive skin prelude") }
             guard resolver.documentTrust == host.resolver.documentTrust, resolver.refusesSensitive == host.resolver.refusesSensitive else { return ("refusal", "resolver trust mismatch") }
-            if entries[id]?.compiled == .served { return ("unchanged", "same as bundled") }
+            if ask("unchanged", ["id": id]) != nil { return ("unchanged", "same as bundled") }
             return nil
         }
     }
@@ -275,40 +244,51 @@ public final class LoomUserPrelude {
     }
 
     func lookup(id: String, bundled: Document, resolver: LoomScreenResolver, opening: Bool) -> (Document, LoomScreenOrigin)? {
-        guard let (url, host, entry, unavailable) = locked({ () -> (URL, Host, Entry?, Bool)? in
-            guard let components, let host else { return nil }
-            counts.lookups += 1
-            return (components, host, entries[id], sourcesUnavailable)
-        }) else { return nil }
+        let (host, url) = lock.withLock {
+            if components != nil { counts.lookups += 1 }
+            return (self.host, components)
+        }
+        guard let host, let url else { return nil }
         guard resolver.documentTrust == host.resolver.documentTrust, resolver.refusesSensitive == host.resolver.refusesSensitive else { return nil }
-        defer { prewarmChildren(of: bundled, opening: id, host: host) }
         guard refusal(id: id, bundled: bundled, resolver: resolver, source: url) == nil else {
-            if entry != nil { refuse(id) }
+            refuse(id)
+            prewarmChildren(of: bundled, opening: id)
             return nil
         }
-        let selected = entry ?? compileOpening(id, opening: opening)
-        switch Self.status(selected, unavailable: unavailable, servedKey: host.servedKey(id)) {
-        case let .waiting(reason):
-            if selected != nil { rewarm(id) }
-            return (bundled, .userPreludeFallback(url, reason))
-        case let .fallback(reason): return (bundled, .userPreludeFallback(url, reason))
-        case .inactive: return nil
-        case .applied: break
+        func select() -> Fields {
+            let served = Array(host.servedKey(id).utf8)
+            let same = lock.withLock { scans[id]?.document === bundled.identityToken }
+            let input: [UInt8] = [same ? 2 : 1] + id.utf8
+            return fields(send(input, served)) ?? ["state": "inactive"]
         }
-        guard let selected, selected.compiled.hasDocument else { return nil }
-        guard let memo = retained(id: id, entry: selected, host: host) else {
-            locked { _ = unreadable.insert(id) }
-            rewarm(id)
+        var selected = select()
+        if selected["state"] as? String == "waiting", compileOpening(id, opening: opening) {
+            selected = select()
+            if selected["state"] as? String != "waiting" { late.remove(id) }
+        }
+        defer {
+            if selected["scan"] as? Bool == true { prewarmChildren(of: bundled, opening: id) }
+        }
+        if selected["refresh"] as? Bool == true { refresh(ids: [id]) }
+        if !selected.isEmpty {
+            switch Self.status(selected) {
+            case let .waiting(reason), let .fallback(reason): return (bundled, .userPreludeFallback(url, reason))
+            case .inactive: return nil
+            case .applied: if selected["key"] == nil { return nil }
+            }
+        }
+        guard let memo = document(id, selected: selected) else {
+            if ask("missing", ["id": id]) != nil { refresh(ids: [id]) }
             return (bundled, .userPreludeFallback(url, Self.missingReason))
         }
         let trust = resolver.documentTrust
         let active = skin(from: url)
         let refusesSensitive = resolver.refusesSensitive && active?.official != true
         let checksSkin = active != nil
-        if let verdict = locked({ memo.verdict }), verdict.matches(bundled, trust: trust, refusesSensitive: refusesSensitive, checksSkin: checksSkin) {
+        if let verdict = lock.withLock({ memo.verdict }), verdict.matches(bundled, trust: trust, refusesSensitive: refusesSensitive, checksSkin: checksSkin) {
             return verdict.problem.map { (bundled, .userPreludeFallback(url, $0)) } ?? (memo.document, .userPrelude(url))
         }
-        count { $0.contractChecks += 1 }
+        lock.withLock { counts.contractChecks += 1 }
         let document = memo.document
         var problem = Self.libraries(for: id, skin: active, resolver: resolver).violation(document, trust: trust) ?? LoomScreenResolver.contractViolation(document, against: bundled)
         if problem == nil, active?.official == true, document.functions != bundled.functions {
@@ -319,578 +299,402 @@ public final class LoomUserPrelude {
             problem = "screen contract changed"
         }
         let verdict = Verdict(bundled: bundled.identityToken, trust: trust, states: bundled.state.count, refusesSensitive: refusesSensitive, checksSkin: checksSkin, problem: problem)
-        locked { memo.verdict = verdict }
+        lock.withLock { memo.verdict = verdict }
         return problem.map { (bundled, .userPreludeFallback(url, $0)) } ?? (document, .userPrelude(url))
     }
 
-    private func takeQueued(_ id: String, entering group: DispatchGroup? = nil) -> (() -> Void)? {
-        locked {
-            guard queued?.generation == generation, let compile = queued?.compile, let screen = queued?.screens.removeValue(forKey: id) else { return nil }
-            group?.enter()
-            return { autoreleasepool { compile(screen) } }
+    func refuse(_ id: String) {
+        lock.withLock {
+            if components != nil, ask("refuse", ["id": id]) != nil { documents[id] = nil }
         }
     }
 
-    private func compileOpening(_ id: String, opening: Bool) -> Entry? {
-        guard Thread.isMainThread, opening || openingDeadline != nil, let compile = takeQueued(id, entering: openings) else { return nil }
+    private func compileOpening(_ id: String, opening: Bool) -> Bool {
+        guard Thread.isMainThread, opening || openingDeadline != nil else { return false }
+        let claim: (Work, Int)? = lock.withLock {
+            guard let queued, let next = ask("opening", ["id": id]), next["pass"] as? Int == queued.pass,
+                  let index = next["index"] as? Int else { return nil }
+            openings.enter()
+            return (queued, index)
+        }
+        guard let (work, index) = claim else { return false }
         let deadline = openingDeadline ?? .now() + openingBudget, done = DispatchSemaphore(value: 0)
         if openingDeadline == nil { DispatchQueue.main.async { self.openingDeadline = nil } }
         openingDeadline = deadline
         late.insert(id)
         Self.start("opening", priority: .userInteractive) { [self] in
             openers.wait()
-            compile()
+            autoreleasepool { process(work, index, cancelled: { false }) }
             openers.signal()
             openings.leave()
             done.signal()
             DispatchQueue.main.async { if self.late.remove(id) != nil { self.deliver?([id]) } }
         }
         _ = done.wait(timeout: deadline)
-        let entry = locked { entries[id] }
-        if entry != nil { late.remove(id) }
-        return entry
+        return true
     }
 
-    private func retained(id: String, entry: Entry, host: Host, use: Use = .open) -> Resolved? {
-        let hit: Resolved? = locked {
-            if let memo = staged?.documents[id], memo.key == entry.key { return memo }
-            return resolved.find(id, key: entry.key, use: use)
+    private func document(_ id: String, selected: Fields? = nil, child: Bool = false, switching: Int? = nil) -> Resolved? {
+        var request: Fields = ["id": id]
+        request["switch"] = switching
+        guard let info = selected ?? ask("document", request) else { return nil }
+        let key = info["key"] as? String
+        if switching == nil {
+            let hit: Resolved? = lock.withLock {
+                if let memo = staged[id], memo.key == key { return memo }
+                guard info.isEmpty || info["retained"] as? Bool == true, let memo = documents[id], key == nil || memo.key == key else { return nil }
+                return memo
+            }
+            if let hit { return hit }
         }
-        if let hit { return hit }
-        guard let memo = document(for: entry, id: id, host: host, counting: !use.isPrewarm) else { return nil }
-        return locked { entries[id] == entry ? resolved.keep(memo, id: id, use: use) : memo }
+        guard let key else { return nil }
+        let file = info["file"] as? Bool == true
+        if selected != nil && file {
+            lock.withLock {
+                counts.reads += 1
+                counts.verifications += 1
+            }
+        }
+        request["op"] = "read"
+        request["key"] = key
+        guard let input = Self.input(request), let bytes = try? send(input)?.bytes() else { return nil }
+        lock.withLock {
+            if selected == nil { counts.prewarms += 1 } else { counts.decodes += 1 }
+        }
+        guard let document = try? Document(data: Data(bytes), limits: .bundled) else {
+            if file { ask("broken", ["key": key]) }
+            return nil
+        }
+        let memo = Resolved(key: key, document: document)
+        guard switching == nil else { return memo }
+        return lock.withLock {
+            let retention = ask("keep", ["id": id, "key": key, "bytes": bytes.count, "child": child])
+            for old in retention?["remove"] as? [String] ?? [] { documents[old] = nil }
+            if retention?["keep"] as? Bool == true { documents[id] = memo }
+            return documents[id]?.key == key ? documents[id] : memo
+        }
     }
 
-    private func prewarmChildren(of document: Document, opening id: String, host: Host) {
-        let token = document.identityToken
-        guard locked({ components != nil && !resolved.isSettled(id, document: token) }) else { return }
-        let wanted: [String] = locked {
-            guard components != nil else { return [] }
-            childScans += 1
-            return resolved.startPrewarming(document.screenNames, of: id, document: token, entries: entries)
+    private func prewarmChildren(of document: Document, opening id: String) {
+        let wanted: [String] = lock.withLock {
+            let children = ask("children", ["id": id, "names": document.screenNames])?["wanted"] as? [String] ?? []
+            if children.isEmpty { scans[id] = Scan(document: document.identityToken) }
+            return children
         }
         guard !wanted.isEmpty else { return }
-        locked { pending += 1 }
-        queue.async { [weak self] in
+        queue.async(group: pending) { [weak self] in
             guard let self else { return }
-            for child in wanted { self.prewarm(child, host: host) }
-            self.finish()
+            for child in wanted {
+                autoreleasepool { _ = self.document(child, child: true) }
+                self.ask("finished", ["id": child])
+            }
         }
     }
 
-    private func prewarm(_ id: String, host: Host) {
-        defer { locked { resolved.finishPrewarming(id) } }
-        guard let entry = locked({ entries[id] }) else { return }
-        autoreleasepool { _ = retained(id: id, entry: entry, host: host, use: .prewarm(evicting: false)) }
-    }
-
-    private func clear() {
-        if let currentTable, !currentTable.entries.isEmpty || !currentTable.ineligible.isEmpty { stash(currentTable) }
-        (currentTable, rewarming, retries, queued) = (nil, [], 0, nil)
-        resolved.dropAll()
+    private func clear(_ url: URL?) -> Fields {
+        components = url
+        queued = nil
+        documents.removeAll()
+        scans.removeAll()
+        return ask("clear", ["notify": url == nil]) ?? [:]
     }
 
     public func componentsChanged() {
-        lock.lock()
-        guard let host else { return lock.unlock() }
-        generation += 1
-        let changing = generation
-        clear()
-        let wasActive = components != nil
-        components = host.resolver.componentsURL.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
-        lock.unlock()
-        let user = activeComponents(host)
-        let released: Bool = locked {
-            if generation == changing, let user, let table = takeStashed(key: user.key, url: user.url) {
-                restore(table)
+        guard let host = lock.withLock({ self.host }) else { return }
+        let file = host.resolver.componentsURL.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        let (wasActive, change) = lock.withLock { (components != nil, clear(file)) }
+        if let user = activeComponents(host), let generation = change["index"] as? Int {
+            lock.withLock {
+                if ask("restore", ["key": user.key, "path": user.url.path, "generation": generation]) != nil { components = user.url }
             }
-            return wasActive && components == nil
         }
-        if released { relieveAllocator() }
+        if wasActive && !isActive { relieveAllocator() }
         refresh()
     }
 
-    private func stash(_ table: Table) {
-        stashed.removeAll { $0.key == table.key && $0.url == table.url }
-        guard stashedCount > 0, !table.entries.isEmpty || !table.ineligible.isEmpty else { return }
-        stashed.insert(table, at: 0)
-        if stashed.count > stashedCount { stashed.removeLast(stashed.count - stashedCount) }
+    private func selection(_ user: Components, _ host: Host?, ids: Set<String>? = nil) -> Fields {
+        let open = ids ?? subscribedIDs?() ?? []
+        return ["key": user.key, "path": user.url.path, "open": Dictionary(uniqueKeysWithValues: open.map { ($0, host?.servedKey($0) ?? "") })]
     }
-
-    private func takeStashed(key: String, url: URL) -> Table? {
-        if let table = staged?.table, table.key == key, table.url == url {
-            stashed.removeAll { $0.key == key && $0.url == url }
-            return table
-        }
-        guard let index = stashed.firstIndex(where: { $0.key == key && $0.url == url }) else { return nil }
-        return stashed.remove(at: index)
-    }
-
-    private func restore(_ table: Table) {
-        components = table.url
-        currentTable = table
-        resolved.epoch &+= 1
-    }
-
-    var stashedKeys: [String] { locked { stashed.map(\.key) } }
 
     public func isPrepared(_ skin: LoomScreenResolver.Skin) -> Bool {
-        guard let text = skin.preludeText else { return true }
-        let key = text.digest(after: "skin-v2\n")
-        let open = subscribedIDs?() ?? []
-        return missing(open, in: locked { known(key: key, url: skin.source) }).isEmpty
-    }
-
-    private func known(key: String, url: URL) -> Table? {
-        if currentTable?.key == key, components == url { return currentTable }
-        return stashed.first { $0.key == key && $0.url == url }
-    }
-
-    private func missing(_ open: Set<String>, in table: Table?) -> Set<String> {
-        guard let table else { return open }
-        let host = locked { self.host }
-        return table.missing(open) { host?.servedKey($0) }
+        guard let user = skinComponents(skin) else { return true }
+        return ask("prepared", selection(user, lock.withLock { host })) != nil
     }
 
     public func prepareSwitch(_ skin: LoomScreenResolver.Skin, cancelled: @escaping () -> Bool, completion: @escaping (Bool) -> Void) {
         guard !cancelled() else { return }
-        guard let host = locked({ self.host }), let text = skin.preludeText, host.resolver.userComponents() == nil else {
+        guard let host = lock.withLock({ self.host }), let user = skinComponents(skin), host.resolver.userComponents() == nil else {
             return DispatchQueue.main.async { completion(true) }
         }
-        let key = text.digest(after: "skin-v2\n")
         let open = subscribedIDs?() ?? []
         prepare(skin, within: nil, cancelled: cancelled) { [self] in
             guard !cancelled() else { return }
-            let table = locked { known(key: key, url: skin.source) }
-            guard missing(open, in: table).isEmpty else { return completion(false) }
+            guard let stage = ask("stage", selection(user, host, ids: open)), let serial = stage["index"] as? Int,
+                  let names = stage["decode"] as? [String] else { return completion(false) }
             DispatchQueue.global(qos: .userInitiated).async { [self] in
                 var decoded = [String: Resolved]()
-                for id in open {
-                    guard !cancelled() else { return }
-                    guard let entry = table?.entries[id], entry.compiled.hasDocument else { continue }
-                    decoded[id] = document(for: entry, id: id, host: host, counting: false)
-                    if decoded[id] == nil {
-                        locked { stashed.removeAll { $0.key == key && $0.url == skin.source } }
+                for id in names {
+                    if cancelled() {
+                        ask("cancel", ["pass": serial])
+                        return
+                    }
+                    guard let memo = document(id, switching: serial) else {
+                        ask("cancel", ["pass": serial, "broken": true])
                         return DispatchQueue.main.async { completion(false) }
                     }
+                    decoded[id] = memo
                 }
                 DispatchQueue.main.async { [self, decoded] in
-                    guard !cancelled() else { return }
-                    let latest = subscribedIDs?() ?? []
-                    guard latest.isSubset(of: open), missing(latest, in: table).isEmpty else {
+                    if cancelled() {
+                        ask("cancel", ["pass": serial])
+                        return
+                    }
+                    var latest = selection(user, host)
+                    latest["pass"] = serial
+                    guard ask("confirm", latest) != nil else {
                         return prepareSwitch(skin, cancelled: cancelled, completion: completion)
                     }
-                    locked { staged = (table, decoded) }
+                    lock.withLock { staged = decoded }
                     completion(true)
-                    locked { staged = nil }
+                    lock.withLock {
+                        staged.removeAll()
+                        ask("unstage")
+                    }
                 }
             }
         }
     }
 
     public func prepare(_ skin: LoomScreenResolver.Skin, within timeout: TimeInterval?, priority: QualityOfService = .userInitiated, cancelled: @escaping () -> Bool = { false }, completion: @escaping () -> Void) {
-        guard let host = locked({ self.host }), let text = skin.preludeText, host.resolver.userComponents() == nil else {
+        guard let host = lock.withLock({ self.host }), let user = skinComponents(skin), host.resolver.userComponents() == nil,
+              configure(host), let pass = ask("prepare", selection(user, host))?["index"] as? Int else {
             return DispatchQueue.main.async(execute: completion)
         }
-        let key = text.digest(after: "skin-v2\n")
-        let open = subscribedIDs?() ?? []
-        let seed = locked { known(key: key, url: skin.source) }
-        let wanted = missing(open, in: seed)
-        guard !wanted.isEmpty else { return DispatchQueue.main.async(execute: completion) }
         let worker = DispatchQueue.global(qos: priority == .utility ? .utility : .userInitiated)
-        let preparation = Preparation(key: key, url: skin.source, seed: seed, completion: completion)
-        if let timeout {
-            worker.asyncAfter(deadline: .now() + timeout) { preparation.finish() }
+        let once = NSLock()
+        var callback: (() -> Void)? = completion
+        func finish() {
+            if let call = once.withLock({ callback.take() }) { DispatchQueue.main.async(execute: call) }
         }
-        locked { pending += 1 }
-        host.screens { [weak self] list in
-            guard let self else { return preparation.finish() }
+        if let timeout { worker.asyncAfter(deadline: .now() + timeout) { finish() } }
+        pending.enter()
+        host.screens { [weak self, pending] list in
+            guard let self else {
+                pending.leave()
+                return finish()
+            }
             worker.async {
                 defer {
-                    preparation.finish()
-                    self.finish()
+                    finish()
+                    self.pending.leave()
                 }
-                guard let list else { return }
-                let screens = list.filter { wanted.contains($0.id) }
-                for id in wanted.subtracting(screens.map(\.id)) { preparation.record(id, nil) }
-                let pass = WarmPass(open: [])
-                Self.run(screens, name: "prepare", priority: priority, concurrency: self.maxPreparing, cancelled: cancelled) { screen in
-                    for _ in 0...Self.maxRetries {
-                        guard !cancelled() else { break }
-                        let outcome = self.process(screen, skin: skin, prelude: text, preludeKey: key, generation: 0, host: host, pass: pass, into: preparation)
-                        guard case .transient = outcome else { break }
-                    }
-                }
-                let table = preparation.result
-                let merged: Set<String> = self.locked {
-                    guard self.currentTable?.key == key, self.components == skin.source else {
-                        guard var combined = self.known(key: key, url: skin.source) else {
-                            self.stash(table)
-                            return []
-                        }
-                        for id in wanted where table.entries[id] != nil || table.ineligible.contains(id) {
-                            combined.record(id, table.entries[id])
-                        }
-                        self.stash(combined)
-                        return []
-                    }
-                    var added = Set<String>()
-                    for (id, entry) in table.entries where self.entries[id] == nil && self.currentTable?.ineligible.contains(id) == false {
-                        self.currentTable?.entries[id] = entry
-                        added.insert(id)
-                    }
-                    return added
-                }
-                if !merged.isEmpty { self.deliver?(merged) }
+                guard let work = self.list(pass, list, user, host, open: []) else { return }
+                _ = self.run(work, first: true, priority: priority, concurrency: self.maxPreparing, cancelled: cancelled)
+                if let added = self.ask("merge", ["pass": pass])?["added"] as? [String], !added.isEmpty { self.deliver?(Set(added)) }
             }
         }
     }
 
-    public var maxPreparing = 4
-
-    private func isCurrent(_ generation: Int) -> Bool {
-        locked { self.generation == generation }
+    public func refresh(ids: Set<String>? = nil) {
+        guard ids?.isEmpty != true else { return }
+        let generation = ids == nil ? ask("refresh")?["index"] as? Int : nil
+        pending.enter()
+        queue.async { [weak self, pending] in
+            guard let self else { return pending.leave() }
+            self.begin(ids, generation: generation)
+        }
     }
 
-    func refuse(_ id: String) {
-        locked { if entries[id] != nil { forget(id) } }
-    }
-
-    private func forget(_ id: String) {
-        resolved.drop(id)
-        currentTable?.record(id, nil)
-        rewarming.remove(id)
-    }
-
-    private func rewarm(_ id: String) {
-        if locked({ rewarming.insert(id).inserted }) { refresh(ids: [id]) }
-    }
-
-    private func begin(_ requested: Set<String>?, generation requestedGeneration: Int?) {
-        guard let host = locked({ self.host }) else { return finish() }
-        if let requestedGeneration, !isCurrent(requestedGeneration) { return finish() }
+    private func begin(_ ids: Set<String>?, generation: Int?) {
+        guard let host = lock.withLock({ self.host }) else { return pending.leave() }
+        if let generation, ask("current", ["generation": generation]) == nil { return pending.leave() }
         guard let user = activeComponents(host) else {
-            deactivate()
-            return finish()
-        }
-        let key = user.key
-        var ids = requested
-        var restored: Set<String> = []
-        let generation: Int = locked {
-            if currentTable?.key != key || components != user.url {
-                if requestedGeneration == nil { self.generation += 1 }
-                clear()
-                ids = nil
-                let table = takeStashed(key: key, url: user.url) ?? Table(key: key, url: user.url, entries: [:], ineligible: [])
-                restore(table)
-                restored = Set(table.entries.keys)
+            let previous = lock.withLock { clear(nil)["previous"] as? [String] ?? [] }
+            if !previous.isEmpty {
+                deliver?(Set(previous))
+                relieveAllocator()
             }
-            sourceRequestCount += 1
-            return self.generation
+            return pending.leave()
         }
-        if !restored.isEmpty { deliver?(restored) }
+        guard configure(host) else { return pending.leave() }
+        var request: Fields = ["key": user.key, "path": user.url.path]
+        request["ids"] = ids.map(Array.init)
+        request["generation"] = generation
+        let start = lock.withLock {
+            let start = ask("begin", request)
+            if start?["changed"] as? Bool == true {
+                documents.removeAll()
+                scans.removeAll()
+                queued = nil
+                components = user.url
+            }
+            return start
+        }
+        guard let pass = start?["index"] as? Int else { return pending.leave() }
+        if let restored = start?["restored"] as? [String], !restored.isEmpty { deliver?(Set(restored)) }
         let started = Date()
-        host.screens { [weak self] list in
-            guard let self else { return }
+        host.screens { [weak self, pending] list in
+            guard let self else { return pending.leave() }
             self.queue.async {
-                self.warm(list, skin: user.skin, ids: ids, prelude: user.text, preludeKey: key, generation: generation, host: host, started: started)
+                guard let work = self.list(pass, list, user, host, open: self.subscribedIDs?() ?? []) else { return self.pending.leave() }
+                _ = self.run(work, first: true, priority: .utility, concurrency: self.maxConcurrent)
+                self.advance(work, started: started)
             }
         }
     }
 
-    private func deactivate() {
-        let previous: Set<String> = locked {
-            let ids = Set(entries.keys)
-            clear()
-            components = nil
-            generation += 1
-            return ids
+    private func list(_ pass: Int, _ screens: [Screen]?, _ user: Components, _ host: Host, open: Set<String>) -> Work? {
+        guard let screens, let response = ask("list", ["pass": pass, "names": screens.map(\.id), "open": Array(open)]) else {
+            ask("abandon", ["pass": pass])
+            return nil
         }
-        if !previous.isEmpty {
-            deliver?(previous)
-            relieveAllocator()
+        let work = Work(pass, screens, user, host)
+        if response["full"] as? Bool == true { lock.withLock { queued = work } }
+        return work
+    }
+
+    private func advance(_ work: Work, started: Date) {
+        if run(work, first: false, priority: maxBackground > 1 ? .utility : .background, concurrency: maxBackground) {
+            return queue.async { self.advance(work, started: started) }
         }
+        defer { pending.leave() }
+        lock.withLock {
+            ask("close", ["pass": work.pass])
+            if queued === work { queued = nil }
+        }
+        openings.wait()
+        work.user.skin?.preludeText?.pack()
+        work.user.skin?.protectedPreludeText?.pack()
+        var request: Fields = ["pass": work.pass]
+        request["skin"] = LoomScreenResolver.activeSkin?()?.source.path
+        guard let result = ask("complete", request) else { return }
+        if let retry = result["retry"] as? [String], !retry.isEmpty {
+            pending.enter()
+            queue.asyncAfter(deadline: .now() + retryDelay) { [weak self, pending] in
+                guard let self else { return pending.leave() }
+                self.begin(Set(retry), generation: nil)
+            }
+        }
+        func total(_ name: String) -> Int { result[name] as? Int ?? 0 }
+        onWarm?(Summary(screens: total("screens"), compiled: total("compiled"), cached: total("cached"), failed: total("failed"), skipped: total("skipped"), unaffected: total("unaffected"), seconds: Date().timeIntervalSince(started)))
+        if result["relieve"] as? Bool == true { relieveAllocator() }
     }
 
     private func relieveAllocator() {
         DispatchQueue.main.async { LoomCaches.relieveAllocatorSoon(after: 1) }
     }
 
-    private func warm(_ list: [Screen]?, skin: LoomScreenResolver.Skin?, ids: Set<String>?, prelude: LoomPreludeText, preludeKey: String, generation: Int, host: Host, started: Date) {
-        guard isCurrent(generation) else { return finish() }
-        guard let list else {
-            locked {
-                sourcesUnavailable = true
-                if let ids { rewarming.subtract(ids) }
-            }
-            return finish()
-        }
-        locked { sourcesUnavailable = false }
-        let open = subscribedIDs?() ?? []
-        let wanted = list.filter { ids?.contains($0.id) ?? true }
-        let pass = WarmPass(open: open)
-        let tally = Tally()
-        func compile(_ screen: Screen) {
-            tally.add(process(screen, skin: skin, prelude: prelude, preludeKey: preludeKey, generation: generation, host: host, pass: pass))
-        }
-        func run(_ screens: [Screen], priority: QualityOfService, concurrency: Int, process: @escaping (Screen) -> Void) {
-            Self.run(screens, name: "compile", priority: priority, concurrency: concurrency, cancelled: { !self.isCurrent(generation) }, process: process)
-        }
-        func advance(_ remaining: ArraySlice<Screen>) {
-            if !remaining.isEmpty, self.isCurrent(generation) {
-                let batch = remaining.prefix(8)
-                run(Array(batch), priority: maxBackground > 1 ? .utility : .background, concurrency: maxBackground) { ids == nil ? self.takeQueued($0.id)?() : compile($0) }
-                return self.queue.async { advance(remaining.dropFirst(batch.count)) }
-            }
-            defer { self.finish() }
-            locked { if ids == nil, queued?.generation == generation { queued = nil } }
-            openings.wait()
-            skin?.preludeText?.pack()
-            skin?.protectedPreludeText?.pack()
-            guard self.isCurrent(generation) else { return }
-            self.completeWarm(tally, count: wanted.count, host: host, full: ids == nil, started: started)
-        }
-        let later = wanted.filter { !open.contains($0.id) }
-        if ids == nil {
-            let screens = Dictionary(later.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-            locked { if self.generation == generation { queued = (generation, screens, compile) } }
-        }
-        run(wanted.filter { open.contains($0.id) }, priority: .utility, concurrency: maxConcurrent, process: compile)
-        advance(later[...])
+    private static func start(_ name: String, priority: QualityOfService, _ body: @escaping () -> Void) {
+        let worker = Thread(block: body)
+        worker.name = "loom.user-prelude." + name
+        worker.stackSize = 16 << 20
+        worker.qualityOfService = priority
+        worker.start()
     }
 
-    private func completeWarm(_ tally: Tally, count: Int, host: Host, full: Bool, started: Date) {
-        settleCache(host, full: full)
-        let transient = tally.transient
-        let retry = locked {
-            if transient.isEmpty { retries = 0 }
-            guard !transient.isEmpty, retries < Self.maxRetries else { return false }
-            retries += 1
-            pending += 1
-            return true
+    private func run(_ work: Work, first: Bool, priority: QualityOfService, concurrency: Int, cancelled: @escaping () -> Bool = { false }) -> Bool {
+        let request: Fields = ["pass": work.pass, "first": first, "limit": max(1, concurrency)]
+        guard let count = ask("batch", request)?["index"] as? Int, count > 0,
+              let next = Self.input(["op": "next", "pass": work.pass, "first": first]) else { return false }
+        let workers = DispatchGroup()
+        for _ in 0..<count {
+            workers.enter()
+            Self.start("compile", priority: priority) { [self] in
+                defer { workers.leave() }
+                while !cancelled(), let index = fields(send(next))?["index"] as? Int {
+                    autoreleasepool { process(work, index, cancelled: cancelled) }
+                }
+            }
         }
-        if retry { queue.asyncAfter(deadline: .now() + retryDelay) { [weak self] in self?.begin(transient, generation: nil) } }
-        onWarm?(Summary(screens: count, compiled: tally.compiled, cached: tally.cached, failed: tally.failed, skipped: tally.skipped, unaffected: tally.unaffected, seconds: Date().timeIntervalSince(started)))
-        if tally.compiled + tally.cached + tally.unaffected > 0 { relieveAllocator() }
+        workers.wait()
+        return true
     }
 
-    private func process(_ screen: Screen, skin: LoomScreenResolver.Skin?, prelude: LoomPreludeText, preludeKey: String, generation: Int, host: Host, pass: WarmPass, into preparation: Preparation? = nil) -> Outcome {
-        guard preparation != nil || isCurrent(generation) else { return .stale }
-        let resolver = host.resolver
-        func skip() -> Outcome {
-            record(screen, key: "", nil, generation: generation, into: preparation)
-            return .skipped
+    private func process(_ work: Work, _ index: Int, cancelled: () -> Bool) {
+        let screen = work.list[index]
+        let resolver = work.host.resolver, skin = work.user.skin
+        let task: Fields = ["pass": work.pass, "item": index, "id": screen.id, "served": screen.servedKey]
+        func publish(_ result: Fields?) {
+            if result?["drop"] as? Bool == true {
+                lock.withLock {
+                    if let old = documents[screen.id], ask("retained", ["id": screen.id, "key": old.key]) == nil {
+                        documents[screen.id] = nil
+                    }
+                }
+            }
+            guard result?["notify"] as? Bool == true else { return }
+            if result?["prewarm"] as? Bool == true, document(screen.id) == nil, result?["repair"] as? Bool == true { return }
+            deliver?([screen.id])
         }
-        guard LoomScreenResolver.isValidScreenId(screen.id) else { return skip() }
-        var prelude = prelude
-        var preludeKey = preludeKey
+        func fail(_ reason: String) {
+            var request = task
+            request["failure"] = reason
+            publish(ask("failure", request))
+        }
+        var prelude = work.user.text, key = work.user.key
+        guard LoomScreenResolver.isValidScreenId(screen.id) else { return publish(ask("skip", task)) }
         if let skin {
             guard resolver.skinRefusal(id: screen.id, bundled: nil, skin: skin) == nil,
-                  let chosen = skin.preludeText(for: screen.id) else { return skip() }
+                  let chosen = skin.preludeText(for: screen.id) else { return publish(ask("skip", task)) }
             if chosen.protected, chosen.text !== prelude {
-                preludeKey = chosen.text.digest(after: "skin-protected\n" + preludeKey + "\n")
+                key = chosen.text.digest(after: "skin-protected\n" + key + "\n")
                 prelude = chosen.text
             }
         } else if resolver.isLocked(screen.id) {
-            return skip()
+            return publish(ask("skip", task))
         }
-        guard let data = screen.source() else {
-            record(screen, key: "", .failure(Self.noSourceReason), generation: generation, into: preparation)
-            return .failed
-        }
-        let source: String
-        do { source = try LoomFile.source(data, fileName: screen.id + ".loom") } catch {
-            record(screen, key: "", .failure("\(error)"), generation: generation, into: preparation)
-            return .failed
-        }
-        if skin != nil, source.contains("sensitive"), LoomSourceCatalog.isSensitive(source) { return skip() }
-        let base = resolver.prelude
-        var question: [String: Any] = ["find": screen.id, "folder": screen.folder, "prelude": preludeKey, "source": source.utf8.count, "compares": base != nil,
-                                       "keepsSensitive": skin?.keepsSensitiveActions(screen.id) == true]
-        var found = find(question, source, host: host)
-        if found.first == "changes", let base {
-            question["base"] = base.utf8.count
-            found = find(question, source + base + pass.text(prelude), host: host)
-        }
-        let key = found.count > 2 ? found[2] : UUID().uuidString
-        if let known = Entry(fields: found) {
-            record(screen, key: key, known.compiled, generation: generation, prewarm: pass.open.contains(screen.id) ? host : nil, into: preparation)
-            return key.isEmpty ? .unaffected : .cached
-        }
-        guard preparation != nil || isCurrent(generation) else { return .stale }
-        let recorder = ModuleRecorder()
-        let compiled: Compiled
-        do {
-            let libraries = Self.libraries(for: screen.id, skin: skin, resolver: resolver)
-            let trust = resolver.documentTrust
-            let bytes = try LoomCompilation.encoded(source, prelude: pass.text(prelude), libraries: libraries, trust: trust, modules: recorder.wrap(screen.modules, folder: screen.folder), sourceID: screen.sourceID)
-            let functions = try Self.prefixFunctions(of: bytes)
-            if let problem = libraries.violation(functionNames: functions, trust: trust) {
-                compiled = .failure(problem)
-            } else if skin != nil, screen.page() == bytes {
-                compiled = .served
-            } else {
-                compiled = .memory(bytes)
-            }
-        } catch let failure as LoomCompilation.Failure where failure.transient {
-            locked { compileCount += 1 }
-            return .transient(screen.id)
-        } catch {
-            compiled = .failure("\(error)")
-        }
-        locked { compileCount += 1 }
-        let modules = recorder.recorded
-        let stored = store(compiled, key: key, id: screen.id, modules: modules, host: host)
-        record(screen, key: key, stored, rebuilt: !modules.isEmpty, generation: generation, prewarm: pass.open.contains(screen.id) ? host : nil, into: preparation)
-        if case .failure = stored { return .failed }
-        return .compiled
-    }
-
-    private func record(_ screen: Screen, key: String, _ compiled: Compiled?, rebuilt: Bool = false, generation: Int, prewarm host: Host? = nil, into preparation: Preparation? = nil) {
-        let entry = compiled.map { Entry(servedKey: screen.servedKey, key: key, compiled: $0) }
-        if let preparation { return preparation.record(screen.id, entry) }
-        let (changed, repaired): (Bool, Bool) = locked {
-            guard self.generation == generation else { return (false, false) }
-            guard let entry else {
-                let removed = entries[screen.id] != nil
-                forget(screen.id)
-                return (removed, false)
-            }
-            guard components != nil else { return (false, false) }
-            rewarming.remove(screen.id)
-            let repaired = unreadable.remove(screen.id) != nil
-            guard rebuilt || entries[screen.id] != entry else { return (false, repaired) }
-            currentTable?.record(screen.id, entry)
-            resolved.epoch &+= 1
-            if rebuilt || resolved[screen.id]?.key != key { resolved.drop(screen.id) }
-            return (true, repaired)
-        }
-        guard changed || repaired else { return }
-        if let host, let entry, entry.compiled.hasDocument {
-            let readable = retained(id: screen.id, entry: entry, host: host, use: .prewarm(evicting: true)) != nil
-            guard changed || readable else { return }
-        }
-        deliver?([screen.id])
-    }
-
-    private func resolved(_ host: Host) -> (abi: String, cacheDirectory: URL?) {
-        if let known = locked({ environment }) { return known }
-        let made = (abi: host.abi(), cacheDirectory: host.cacheDirectory())
-        locked { environment = made }
-        return made
-    }
-
-    private func openCache(_ host: Host, index: [String: Any]? = nil) -> (cache: LoomBridgeObject, table: LoomBridgeAnswer)? {
-        let own = resolved(host), resolver = host.resolver, bundled = host.bundled
-        var request: [String: Any] = ["v": Self.cacheVersion, "abi": own.abi, "trust": Int(resolver.documentTrust.rawValue), "sensitive": resolver.refusesSensitive]
-        request["own"] = own.cacheDirectory.map { ["path": $0.path, "abi": own.abi] }
-        request["bundled"] = bundled.map { ["path": $0.folder.path, "abi": $0.abi] }
-        request["index"] = index
-        guard let input = Self.input(request) else { return nil }
-        let ownKey = own.cacheDirectory == nil ? [] : [UInt8](resolver.signer?.signingKey ?? sessionKey)
-        let bundledKey = bundled == nil ? [] : [UInt8](Self.bundledSigner.signingKey ?? Data())
-        func open(_ previous: UInt64) -> LoomPreludeCacheOpening {
-            loom_prelude_cache_open(previous, input, input.count, ownKey, ownKey.count, bundledKey, bundledKey.count)
-        }
-        let opening = host.cache.previous?.use(open) ?? open(0)
-        guard let opened = try? LoomBridgeObject(opening.cache) else { return nil }
-        return (opened, opening.table)
-    }
-
-    private func cache(_ host: Host) -> LoomBridgeObject? {
-        if let known = locked({ host.cache.opened }) { return known }
-        guard let made = openCache(host)?.cache else { return nil }
-        return locked {
-            let opened = host.cache.opened ?? made
-            host.cache.opened = opened
-            return opened
-        }
-    }
-
-    private static func input(_ request: [String: Any]) -> [UInt8]? {
-        (try? JSONSerialization.data(withJSONObject: request)).map { [UInt8]($0) }
-    }
-
-    static func prefixFunctions(of data: Data) throws -> [String] {
-        struct Reply: Decodable { let functions: [String]?; let error: String?; let offset: Int? }
-        let request = Array(#"{"prefix":true}"#.utf8), bytes = [UInt8](data)
-        let reply = try JSONDecoder().decode(Reply.self, from: Data(try loom_prelude_cache_store(0, request, request.count, bytes, bytes.count).bytes()))
-        if let functions = reply.functions { return functions }
-        throw DecodeError(message: reply.error ?? "invalid document", offset: reply.offset ?? 0)
-    }
-
-    private func ask(_ request: [String: Any], _ document: [UInt8] = [], host: Host) -> Data? {
-        guard let input = Self.input(request) else { return nil }
-        let answer = cache(host)?.use { loom_prelude_cache_store($0, input, input.count, document, document.count) }
-        return (try? answer?.bytes()).map { Data($0) }
-    }
-
-    private func find(_ question: [String: Any], _ texts: String, host: Host) -> [String] {
-        ask(question, Array(texts.utf8), host: host).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
-    }
-
-    private func store(_ compiled: Compiled, key: String, id: String, modules: [String: String], host: Host) -> Compiled {
-        let entry = Entry(servedKey: "", key: key, compiled: compiled)
-        guard let input = Self.input(["id": id, "modules": modules, "entry": entry.fields]) else { return compiled }
-        var document: [UInt8] = []
-        if case let .memory(data) = compiled { document = [UInt8](data) }
-        let isStored = cache(host)?.use { loom_prelude_cache_store($0, input, input.count, document, document.count) }.state == LOOM_BRIDGE_DONE
-        return isStored && compiled.isMemory ? .file : compiled
-    }
-
-    private func document(for entry: Entry, id: String, host: Host, counting: Bool) -> Resolved? {
-        let data: Data
-        switch entry.compiled {
-        case let .memory(bytes):
-            data = bytes
-        case .file:
-            if counting {
-                count {
-                    $0.reads += 1
-                    $0.verifications += 1
+        let modules: LoomModuleResolver? = screen.modules.map { base in
+            { [self] path, importer in
+                let module = try base(path, importer)
+                guard ask("module", ["pass": work.pass, "item": index, "path": module.id], Array(module.text.utf8)) != nil else {
+                    throw LoomCompilation.Failure(message: "module recording interrupted", transient: true)
                 }
+                return module
             }
-            guard let body = ask(["read": id, "key": entry.key], host: host) else { return nil }
-            data = body
-        case .failure, .served:
-            return nil
         }
-        count {
-            if counting { $0.decodes += 1 } else { $0.prewarms += 1 }
-        }
-        guard let document = try? Document(data: data, limits: .bundled) else {
-            if entry.compiled == .file { _ = ask(["broken": entry.key], host: host) }
-            return nil
-        }
-        return Resolved(key: entry.key, document: document, cost: data.count * Self.decodedCostFactor)
-    }
-
-    private func settleCache(_ host: Host, full: Bool) {
-        guard resolved(host).cacheDirectory != nil else { return }
-        let skin = LoomScreenResolver.activeSkin?()
-        let (table, isSkin, older) = locked { (currentTable, skin != nil && skin?.source == components, stashed.map { $0.entries.values.map(\.key) }) }
-        guard let table else { return }
-        var request: [String: Any] = [
-            "prelude": table.key, "components": table.url.path, "entries": table.entries.mapValues(\.fields),
-            "ineligible": Array(table.ineligible), "skin": isSkin,
-        ]
-        if full { request["older"] = older }
-        _ = ask(request, host: host)
-    }
-
-    private func restoreLaunchIndex() {
-        guard let host = locked({ components == nil ? self.host : nil }), let user = activeComponents(host),
-              let opened = openCache(host, index: ["prelude": user.key, "components": user.url.path, "stale": restoresStaleLaunchIndex]) else { return }
-        let stored = (try? opened.table.bytes()).flatMap { try? JSONDecoder().decode(StoredTable.self, from: Data($0)) }
-        locked {
-            host.cache.opened = opened.cache
-            guard components == nil, let stored else { return }
-            restore(Table(key: user.key, url: user.url, entries: stored.entries.compactMapValues { Entry(fields: $0) }, ineligible: stored.ineligible))
-        }
+        repeat {
+            guard let data = screen.source() else { return fail(Self.noSourceReason) }
+            let source: String
+            do { source = try LoomFile.source(data, fileName: screen.id + ".loom") } catch { return fail("\(error)") }
+            if skin != nil, source.contains("sensitive"), LoomSourceCatalog.isSensitive(source) { return publish(ask("skip", task)) }
+            let base = resolver.prelude
+            var query = task
+            query["folder"] = screen.folder
+            query["prelude"] = key
+            query["source"] = source.utf8.count
+            query["compares"] = base != nil
+            query["keepsSensitive"] = skin?.keepsSensitiveActions(screen.id) == true
+            var found = ask("find", query, Array(source.utf8))
+            if found?["changes"] as? Bool == true, let base {
+                query["base"] = base.utf8.count
+                found = ask("find", query, Array((source + base + work.text(prelude)).utf8))
+            }
+            guard found?["compile"] as? Bool == true else { return publish(found) }
+            var result = task
+            do {
+                let libraries = Self.libraries(for: screen.id, skin: skin, resolver: resolver)
+                let trust = resolver.documentTrust
+                let bytes = try LoomCompilation.encoded(source, prelude: work.text(prelude), libraries: libraries, trust: trust, modules: modules, sourceID: screen.sourceID)
+                let output = [UInt8](bytes)
+                let functions = try Self.prefixFunctions(of: output)
+                if let problem = libraries.violation(functionNames: functions, trust: trust) {
+                    result["failure"] = problem
+                } else if skin != nil, screen.page() == bytes {
+                    result["unchanged"] = true
+                } else {
+                    return publish(ask("compiled", result, output))
+                }
+            } catch let failure as LoomCompilation.Failure where failure.transient {
+                if ask("transient", task) != nil { continue }
+                return
+            } catch {
+                result["failure"] = "\(error)"
+            }
+            return publish(ask("compiled", result))
+        } while !cancelled()
     }
 }
-
-extension LoomUserPrelude: LoomPreludeLookup {}
 
 extension LoomScreenResolver {
     public var userPrelude: LoomUserPrelude? {

@@ -151,6 +151,24 @@ fn an_unbalanced_stack_gives_null() {
 }
 
 #[test]
+fn a_record_literal_keeps_the_last_value_of_a_repeated_key() {
+    for count in [0, 1, 2, 8, 9, 40] {
+        let ordered: Vec<String> = (0..count).map(|n| format!("key{}", 100 + n)).collect();
+        let reversed: Vec<String> = ordered.iter().rev().cloned().collect();
+        let repeated = [&["z".to_string(), "a".into(), "z".into()], &reversed[..], &ordered[..], &["a".into()]].concat();
+        for keys in [ordered, reversed, repeated] {
+            let values = keys.iter().zip(0..).map(|(key, n)| (key.as_str(), Value::Int(n)));
+            let mut expected = std::collections::BTreeMap::new();
+            expected.extend(values);
+            let pairs: Vec<_> = expected.into_iter().collect();
+            let mut code: Vec<Instr> = (0..=keys.len() as i64).map(|n| push(n - 1)).collect();
+            code.extend([MakeRecord(keys.iter().map(|key| key.as_str().into()).collect()), MakeList(2)]);
+            assert_eq!(run(&code, &[]), list([Value::Int(-1), record(&pairs)]), "{keys:?}");
+        }
+    }
+}
+
+#[test]
 fn operands_out_of_range_give_null() {
     for code in [
         vec![Local(-1)],
@@ -165,10 +183,15 @@ fn operands_out_of_range_give_null() {
         vec![Apply(-1, 3)],
         vec![Apply(i32::MAX, 0)],
         vec![Push(ints(&[1])), Each(Map, -1, 0)],
-        vec![Instr::Host(-1, 0)],
     ] {
         assert_eq!(run(&code, &[]), Value::Null, "{code:?}");
     }
+    let host = Host::default();
+    let call = |function| Program::new(&[Expr::new(vec![Instr::Host(function, 0)])]).inputs(0, &[], &[], &host);
+    assert_eq!(call(-1), None);
+    assert_eq!(host.0.load(Relaxed), 0);
+    assert_eq!(call(0).unwrap().0, Value::Null);
+    assert_eq!(host.0.load(Relaxed), 1);
 }
 
 #[test]

@@ -547,7 +547,7 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testANativeSlotHoldsAHostViewWhereItsElementIs() {
         let hosted = LoomHostView()
-        root.document.media = { element, _ in element.style.image == "slot" ? LoomViewSlot(hosted) : nil }
+        root.document.media = { element, _ in element.image == "slot" ? LoomViewSlot(hosted) : nil }
         XCTAssertTrue(hosted.superview === root.document)
         XCTAssertEqual(hosted.frame, root.document.element(id: "slot").map { root.document.rect(of: $0) })
         XCTAssertTrue(hosted.window === window)

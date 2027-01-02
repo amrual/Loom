@@ -25,10 +25,6 @@ enum LoomMenuEventPolicy {
         static let scrollWheel = Self(code: 8), other = Self(code: 9)
     }
 
-    static func outsideClickMonitor(sameButton: Bool, isDrag: Bool, isUp: Bool) -> (swallows: Bool, removesMonitor: Bool) {
-        !sameButton ? (false, false) : isDrag ? (true, false) : (isUp, true)
-    }
-
     static func route(_ event: EventKind, stack: UInt64 = 0, context: LoomMenuContext, interacted: inout Bool, wake: (Double) -> Void = { _ in }, consumeKeepOpen: () -> Bool = { false }) -> (action: Int, swallow: Bool) {
         var asked = LoomMenuEvent()
         asked.kind = LoomMenuEventRoute

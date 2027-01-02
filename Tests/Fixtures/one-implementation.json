@@ -1,6 +1,6 @@
 {
   "rule": "The rules, state and timing of a control are written once for every platform, in LoomCore or LoomUI (docs/architecture.md, One implementation, thin shells). A new file needs a line in Tests/Fixtures/one-implementation.json. In LoomDesktop: under shell with its reason; pages, cards and popovers are the hosts of LoomUI. In Sources/LoomUI/Renderer: under drawing with its reason, or under controls when it only draws a control or passes its input on.",
-  "mostLinesOfScreen": 2749,
+  "mostLinesOfScreen": 2548,
   "shell": {
     "Android.swift": "the Android activity",
     "CameraLayer.swift": "camera picture of the platform",
@@ -60,8 +60,7 @@
     "Theme.swift": "reads --theme, fonts and colours for drawing",
     "Typesetter.swift": "text runs for GPUI",
     "ValueFields.swift": "fields of a record",
-    "VectorPicture.swift": "SVG pictures",
-    "WindowInput.swift": "mouse buttons and modifiers of the host"
+    "VectorPicture.swift": "SVG pictures"
   },
   "controls": [
     "Access.swift",
@@ -86,7 +85,6 @@
     "HeldKeys.swift",
     "HostedPointer.swift",
     "KeyboardFocus.swift",
-    "LiveScroll.swift",
     "Look.swift",
     "MediaPlayers.swift",
     "OpeningPress.swift",
@@ -110,7 +108,6 @@
     "ScrollActions.swift",
     "ScrollBar.swift",
     "ScrollPaths.swift",
-    "ScrollRouter.swift",
     "Shakes.swift",
     "Spoilers.swift",
     "StepSlider.swift",

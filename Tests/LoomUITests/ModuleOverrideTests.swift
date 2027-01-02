@@ -179,7 +179,7 @@ final class ModuleOverrideTests: XCTestCase {
             let text = id == "news.post" ? self.post.replacingOccurrences(of: "Text(\"AVATAR\")\n", with: "") : self.list.replacingOccurrences(of: "./post.loom", with: "./news.post.loom")
             return LoomModuleSource(id: "/expected/" + id, text: text)
         }, sourceID: "/expected/news.home.loom")
-        XCTAssertEqual(changed.document.nodes.count, expected.nodes.count, "the screen shows the edited module")
+        XCTAssertEqual(changed.document.nodeCount, expected.nodeCount, "the screen shows the edited module")
 
         let undone = tools.call("loom_undo", ["id": "news.post"])
         XCTAssertEqual(undone["version"] as? Int, 0, "\(undone)")
@@ -236,7 +236,7 @@ final class ModuleOverrideTests: XCTestCase {
             .write(to: url, atomically: true, encoding: .utf8)
         let after = resolver.resolve(id: "news.home", bundled: bundled)
         XCTAssertEqual(after.1, before.1)
-        XCTAssertGreaterThan(after.0.nodes.count, before.0.nodes.count)
+        XCTAssertGreaterThan(after.0.nodeCount, before.0.nodeCount)
     }
 
     func testAModuleEditThatBreaksAnImporterIsRefused() throws {

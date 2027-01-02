@@ -357,6 +357,24 @@ ScrollView(offset: $y) { VStack { Row(); Row() } }"#,
 }
 
 #[test]
+fn frame_work_binding_slot_does_not_own_expression() {
+    assert_eq!(
+        check_lines(
+            r#"state flag = false
+state y = 0
+state items = [3, 1, 2]
+VStack {
+    Text("tap").onTap { y = sort(items)[0] + y }
+    Toggle(isOn: $flag)
+    ScrollView(offset: $y) { Text("s") }
+}"#,
+            "frame-work"
+        ),
+        Vec::<i64>::new()
+    );
+}
+
+#[test]
 fn frame_work_only_check_reports_it() {
     let source = "state y = 0\nstate items = [3, 1, 2]\nScrollView(offset: $y) {\n    Text(str(sort(items)[0] + y))\n}\n";
     let folder = support::Folder::new();

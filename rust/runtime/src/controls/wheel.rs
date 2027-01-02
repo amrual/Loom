@@ -22,6 +22,8 @@ pub struct WheelAxis {
 impl WheelAxis {
     #[inline]
     pub fn advance(&mut self, dx: f64, dy: f64, ended: bool) -> Option<Move> {
+        let dx = if dx.is_finite() { dx } else { 0. };
+        let dy = if dy.is_finite() { dy } else { 0. };
         if let Some(axis) = self.axis {
             return Some(Move {
                 axis,
@@ -153,6 +155,76 @@ mod tests {
         assert_eq!(
             WheelAxis::default().advance(0., 0., true).unwrap().axis,
             Vertical
+        );
+    }
+
+    #[test]
+    fn non_finite_deltas_do_not_poison_wheel_axis() {
+        let mut wheel = WheelAxis::default();
+        assert_eq!(wheel.advance(f64::NAN, 0., false), None);
+        assert_eq!(
+            wheel.advance(0., 10., false),
+            Some(Move {
+                axis: Vertical,
+                distance: 10.
+            })
+        );
+        assert_eq!(
+            wheel.advance(f64::NAN, -2., false),
+            Some(Move {
+                axis: Vertical,
+                distance: -2.
+            })
+        );
+        assert_eq!(
+            wheel.advance(0., f64::NAN, false),
+            Some(Move {
+                axis: Vertical,
+                distance: 0.
+            })
+        );
+
+        let mut horizontal = WheelAxis::default();
+        assert_eq!(horizontal.advance(3., 0., false), None);
+        assert_eq!(horizontal.advance(f64::NAN, f64::NAN, false), None);
+        assert_eq!(
+            horizontal.advance(2., 0., false),
+            Some(Move {
+                axis: Horizontal,
+                distance: 5.
+            })
+        );
+        assert_eq!(
+            horizontal.advance(f64::INFINITY, 0., false),
+            Some(Move {
+                axis: Horizontal,
+                distance: 0.
+            })
+        );
+
+        let mut infinite = WheelAxis::default();
+        assert_eq!(infinite.advance(f64::INFINITY, 0., false), None);
+        assert_eq!(
+            infinite.advance(0., 6., false),
+            Some(Move {
+                axis: Vertical,
+                distance: 6.
+            })
+        );
+
+        assert_eq!(
+            WheelAxis::default().advance(f64::NAN, f64::NEG_INFINITY, true),
+            Some(Move {
+                axis: Vertical,
+                distance: 0.
+            })
+        );
+        assert_eq!(
+            WheelAxis::default().advance(f64::NAN, 5., false),
+            Some(Move {
+                axis: Vertical,
+                distance: 5.
+            })
         );
     }
 }

@@ -4,18 +4,17 @@ import XCTest
 @testable import LoomCoreAnimation
 @testable import LoomUI
 
-private class StubPausableLayer: LoomPausableLayer {
+private final class StubPausableLayer: LoomPausableLayer {
     var frame = CGRect.zero
     var bounds = CGRect.zero
     var isHidden = false
     var holdsAnimations = false
     var pauses = 0
-    var visits = 0
-    var animations: [String: LoomPausableAnimation] = [:]
-    var children: [LoomPausableLayer] = []
+    let animations: [String: Bool]
+    let children: [LoomPausableLayer]
     var animationNames: [String] { animations.keys.sorted() }
 
-    init(_ animations: [String: LoomPausableAnimation] = [:], children: [LoomPausableLayer] = []) {
+    init(_ animations: [String: Bool] = [:], children: [LoomPausableLayer] = []) {
         self.animations = animations
         self.children = children
     }
@@ -27,16 +26,10 @@ private class StubPausableLayer: LoomPausableLayer {
     }
     func resumeAnimations() { holdsAnimations = false }
     func timingTracks(for keys: [String]) -> [LoomAnimationTimingTrack] { [] }
-    func pausableAnimation(named name: String) -> LoomPausableAnimation? { animations[name] }
-    func removeAnimation(named name: String) { animations[name] = nil }
+    func repeatsForever(_ name: String) -> Bool { animations[name] == true }
     func forEachPausableChild(_ body: (LoomPausableLayer) -> Void) {
-        visits += 1
         children.forEach(body)
     }
-}
-
-private final class StubMarkedLayer: StubPausableLayer, LoomPauseMarkedLayer {
-    var inactivePauseMark: UInt32 = 0
 }
 
 private final class StubStore: LoomPausedLayerStore {
@@ -47,14 +40,10 @@ private final class StubStore: LoomPausedLayerStore {
 }
 
 final class InactivePauseTreeTests: XCTestCase {
-    private let forever = LoomPausableAnimation(repeatsForever: true, isRemovedOnCompletion: false)
-    private let once = LoomPausableAnimation(repeatsForever: false, isRemovedOnCompletion: true)
-    private let kept = LoomPausableAnimation(repeatsForever: false, isRemovedOnCompletion: false)
-
     func testPausesTheTopmostRepeatingLayersOnce() {
-        let inner = StubPausableLayer(["pulse": forever])
-        let outer = StubPausableLayer(["spin": forever], children: [inner])
-        let still = StubPausableLayer(["fade": once])
+        let inner = StubPausableLayer(["pulse": true])
+        let outer = StubPausableLayer(["spin": true], children: [inner])
+        let still = StubPausableLayer(["fade": false])
         let root = StubPausableLayer(children: [outer, still])
         let store = StubStore()
         LoomInactivePauseTree.pauseRepeating(in: root, store: store)
@@ -66,8 +55,8 @@ final class InactivePauseTreeTests: XCTestCase {
     }
 
     func testWalksPastALayerHeldBySomeoneElse() {
-        let inner = StubPausableLayer(["pulse": forever])
-        let held = StubPausableLayer(["spin": forever], children: [inner])
+        let inner = StubPausableLayer(["pulse": true])
+        let held = StubPausableLayer(["spin": true], children: [inner])
         held.holdsAnimations = true
         let store = StubStore()
         LoomInactivePauseTree.pauseRepeating(in: held, store: store)
@@ -76,29 +65,11 @@ final class InactivePauseTreeTests: XCTestCase {
         XCTAssertFalse(store.holdsPaused(held))
     }
 
-    func testAMarkVisitsEachMarkedLayerOnce() {
-        let layer = StubMarkedLayer()
-        let store = StubStore()
-        LoomInactivePauseTree.pauseRepeating(in: layer, mark: 1, store: store)
-        LoomInactivePauseTree.pauseRepeating(in: layer, mark: 1, store: store)
-        XCTAssertEqual(layer.visits, 1)
-        LoomInactivePauseTree.pauseRepeating(in: layer, mark: 2, store: store)
-        LoomInactivePauseTree.pauseRepeating(in: layer, store: store)
-        XCTAssertEqual(layer.visits, 3)
-        XCTAssertEqual(layer.inactivePauseMark, 2)
-    }
-
-    func testRemovesOnlyAnimationsThatWouldStall() {
-        let child = StubPausableLayer(["appear": kept, "custom": kept])
-        let root = StubPausableLayer(["spin": forever, "opacity": once], children: [child])
-        LoomInactivePauseTree.removeStalledAnimations(in: root)
-        XCTAssertEqual(root.animationNames, ["spin"])
-        XCTAssertEqual(child.animationNames, ["custom"])
-    }
-
     func testRepeatsForeverLooksAtEveryAnimation() {
-        XCTAssertTrue(LoomInactivePauseTree.repeatsForever(StubPausableLayer(["a": once, "b": forever])))
-        XCTAssertFalse(LoomInactivePauseTree.repeatsForever(StubPausableLayer(["a": once])))
-        XCTAssertFalse(LoomInactivePauseTree.repeatsForever(StubPausableLayer()))
+        for (animations, pauses) in [(["a": false, "b": true], 1), (["a": false], 0), ([:], 0)] {
+            let layer = StubPausableLayer(animations)
+            LoomInactivePauseTree.pauseRepeating(in: layer, store: StubStore())
+            XCTAssertEqual(layer.pauses, pauses)
+        }
     }
 }

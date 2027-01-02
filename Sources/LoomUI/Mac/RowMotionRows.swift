@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 import LoomCoreAnimationCA
 
-typealias LoomMovingScroll = (id: AnyHashable, element: Element, layers: [CALayer], natives: [CALayer], origin: CGFloat)
+typealias LoomMovingScroll = (id: AnyHashable, frame: CGRect, layers: [CALayer], natives: [CALayer], origin: CGFloat)
 
 extension LoomMacPageView: LoomRowMotionHost {
     package func rect(of element: Element) -> CGRect { element.frame }
@@ -19,11 +19,9 @@ extension LoomMacPageView: LoomRowMotionHost {
         return layers
     }
     var movingScroll: LoomMovingScroll? {
-        guard let page = session.handle, let scroll = LoomPageScroll(page), var reply = page.observe([.string("scrollInstance"), .null]), let instance = reply.count(),
-              var place = page.observe([.string("scrollFrame"), .int(instance), .null, .double(0)]), let frame = place.rect() else { return nil }
-        let element = Element.hostedLeaf(kind: .scroll, style: Style(), font: FontSpec(), foreground: nil, size: frame.size)
-        element.adoptSlot(frame, under: nil)
-        return (scroll.identity, element, display.layers(page: page.id, node: .max, ordinal: UInt32(instance)), natives(in: .int(Int(truncatingIfNeeded: scroll.identity))), scroll.rowMotionOrigin)
+        guard let page = session.handle, var reply = page.observe([.string("scrollView"), .null, .string("rowMotion")]),
+              let id = reply.integer(8), let instance = reply.integer(4), let frame = reply.rect(), let origin = reply.double() else { return nil }
+        return (id, frame, display.layers(page: page.id, node: .max, ordinal: UInt32(instance)), natives(in: .int(Int(truncatingIfNeeded: id))), CGFloat(origin))
     }
     func layers(of element: Element) -> (drawn: [CALayer], natives: [CALayer])? {
         guard let page = session.handle, let row = element.renderObject as? LoomRowReference, var target = page.observe([.string("namedLayer"), .list(row.handle)]),
@@ -35,21 +33,13 @@ extension LoomMacPageView: LoomRowMotionHost {
 
 public extension LoomRowMotion {
     func begin(view: (any LoomPageView)?, removing: Set<AnyHashable> = [], reshaping: Set<AnyHashable> = [], rows: () -> [AnyHashable: Element]) {
-        guard let view = view as? LoomMacPageView else { return begin(view: LoomMacPageView?.none, removing: removing, reshaping: reshaping) { _, _ in [:] } }
-        begin(view, removing, reshaping, rows)
-    }
-    private func begin(_ view: LoomMacPageView, _ removing: Set<AnyHashable>, _ reshaping: Set<AnyHashable>, _ rows: () -> [AnyHashable: Element]) {
-        begin(view: view, removing: removing, reshaping: reshaping) { view, root in
+        begin(view: view as? LoomMacPageView, removing: removing, reshaping: reshaping) { view, root in
             Self.targets(rows, in: view, root: root, presented: true, keys: reshaping.isEmpty ? removing : nil)
         }
     }
 
     func end(_ motion: LoomRowMotionPlan, view: (any LoomPageView)?, rows: () -> [AnyHashable: Element]) {
-        guard let view = view as? LoomMacPageView else { return end(motion, view: LoomMacPageView?.none) { _, _ in [:] } }
-        end(motion, view, rows)
-    }
-    private func end(_ motion: LoomRowMotionPlan, _ view: LoomMacPageView, _ rows: () -> [AnyHashable: Element]) {
-        end(motion, view: view) { view, root in
+        end(motion, view: view as? LoomMacPageView) { view, root in
             Self.targets(rows, in: view, root: root, presented: false, keys: motion.resizes ? nil : motion.fadeIn.union(motion.enterOffset.keys),
                          slide: motion.slides && !motion.resizes && !motion.follows)
         }
@@ -59,7 +49,7 @@ public extension LoomRowMotion {
         var targets: [AnyHashable: Target] = [:]
         var wanted: Set<AnyHashable>?
         if slide, let (id, scroll, layers, natives, origin) = view.movingScroll,
-           var content = drawnTarget(of: scroll, view: view, root: root, presented: presented, shownBy: layers, natives: natives) {
+           var content = drawnTarget(frame: scroll, layerless: true, root: root, presented: presented, shownBy: layers, natives: natives) {
             (wanted, content.holdsRows) = (keys(), true)
             content.movesTogether = presented && wanted?.isEmpty == true
             content.frame.origin.y += origin
@@ -74,7 +64,7 @@ public extension LoomRowMotion {
         let selected = wanted.map { keys in rows().filter { keys.contains($0.key) } } ?? rows()
         for (key, element) in selected {
             guard let shown = view.layers(of: element) else { continue }
-            targets[key] = drawnTarget(of: element, view: view, root: root, presented: presented, shownBy: shown.drawn, natives: shown.natives)
+            targets[key] = drawnTarget(frame: element.frame, layerless: element.kind == .scroll || !element.needsLayer, root: root, presented: presented, shownBy: shown.drawn, natives: shown.natives)
         }
         return targets
     }

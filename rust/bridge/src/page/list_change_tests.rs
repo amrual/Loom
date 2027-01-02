@@ -290,3 +290,96 @@ fn a_row_held_over_a_taller_row_of_a_list_trades_places_once() {
     drag(&mut past, 62, "p2");
     assert_eq!(past.release([50., 62.]), ["moved 0 1"]);
 }
+
+#[test]
+fn sticky_rows_and_height_hints_follow_separated_snapshot_edits() {
+    let bytes = test_document(r#"
+        state items = []
+        ScrollView {
+            List(spacing: 0) {
+                for item in items key item.id {
+                    Rect().frame(height: item.h).sticky(item.head).section(item.id == 42)
+                }
+            }
+        }
+    "#);
+    let cell = |id, head| vec![
+        ("id", Input::Int(id)),
+        ("h", Input::Double(if head { 24. } else { 50. })),
+        ("head", Input::Bool(head)),
+    ];
+    for hints in [false, true] {
+        let mut view = Screen::host(&bytes, Trust::App, &[]);
+        let mut update = |items: &[Row<'_>], headers: &[usize], section| {
+            view.set(ROWS, Input::List(&records(items)));
+            let mut heights = Vec::new();
+            if hints {
+                let id = view.list();
+                let node = view.0.page.session().instances().iter().find(|i| i.identity == id).unwrap().node;
+                heights.push((node.0, items.iter().map(|row| match row[1].1 {
+                    Input::Double(h) => h,
+                    _ => unreachable!(),
+                }).collect()));
+            }
+            let options = loom_runtime::page::HostPlacement {
+                heights, curve: None, holds_hidden_pages: false, resize: false, reflow: false,
+                fractional: false, margin: 250., least_pass_limit: 16384, measures_per_view: 64,
+            };
+            view.0.page.place_host_frames(&mut super::Measurements::default(), view.0.surface, options, &[], vec![], (false, 0, None)).unwrap();
+            let mut sections = headers.to_vec();
+            sections.push(section);
+            sections.sort_unstable();
+            let facts = view.current();
+            assert_eq!(facts.sticky, headers);
+            assert_eq!(facts.sections, sections);
+            if hints {
+                let expected: Vec<_> = (0..items.len()).map(|i| if headers.contains(&i) { 24. } else { 50. }).collect();
+                let snapshot = view.0.page.snapshot().unwrap();
+                let at = snapshot.session.instances().iter().position(|i| i.identity == view.list()).unwrap();
+                let rows = snapshot.layout.element(at).unwrap();
+                assert_eq!(snapshot.layout.layout.tree.rows(rows).heights, expected);
+            }
+        };
+        let mut items: Vec<_> = (0..100).map(|i| cell(i, false)).collect();
+        update(&items, &[], 42);
+        items[0] = cell(0, true);
+        items[5] = cell(5, true);
+        update(&items, &[0, 5], 42);
+        items[5] = cell(5, false);
+        items.insert(1, cell(100, true));
+        update(&items, &[0, 1], 43);
+        items[81] = cell(80, true);
+        items.remove(99);
+        update(&items, &[0, 1, 81], 43);
+        items[48] = cell(47, true);
+        items[51] = cell(50, true);
+        update(&items, &[0, 1, 48, 51, 81], 43);
+    }
+}
+
+#[test]
+fn scattered_insertions_stop_at_the_collection_limit() {
+    use loom_runtime::values::COLLECTION_LIMIT;
+    assert_eq!(COLLECTION_LIMIT, 100_000);
+    let row = |id: i64| [("h", Input::Int(20 + id.abs() % 7)), ("id", Input::Int(id))];
+    let items: Vec<_> = (1..=COLLECTION_LIMIT as i64 - 2).map(row).collect();
+    let mut expected: Vec<_> = items.iter().map(|r| Input::Record(r)).collect();
+    let mut view = list(r#"
+        state rows = []
+        ScrollView {
+            List(spacing: 0) {
+                for row in rows key row.id { Text(row.id).frame(height: row.h) }.rowHeight(row.h)
+            }
+        }
+    "#, &expected);
+    let extra = [0, -1, -2, -3].map(row);
+    let ops: Vec<_> = extra.iter().zip(0..).map(|(r, i)| ListOp::Insert {
+        at: 10 + i * 3,
+        record: Input::Record(r),
+    }).collect();
+    view.edit(&ops);
+    expected.insert(10, Input::Record(&extra[0]));
+    expected.insert(13, Input::Record(&extra[1]));
+    assert_eq!(view.0.page.session().lazy_rows(view.list()).unwrap().0 as usize, COLLECTION_LIMIT);
+    view.holds(&expected);
+}

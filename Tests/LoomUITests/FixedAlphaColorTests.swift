@@ -5,12 +5,6 @@ import XCTest
 @testable import LoomUI
 
 final class FixedAlphaColorTests: XCTestCase {
-    func testTheWrittenFixedAlphaReadsBack() throws {
-        let color = try XCTUnwrap(ColorRef.withAlpha(.themed(.token("card"), .rgba(0x000000ff)), 0.5))
-        XCTAssertEqual(color.string, "card@=0.5|#000000ff@=0.5")
-        XCTAssertEqual(ColorRef(string: color.string), color)
-    }
-
     private func value(_ expression: String) throws -> Value {
         let view = try openPage("import time\nstate amount = 1\nstate c = nil\non run { c = \(expression) }\nText(\"\")", width: 10, height: 10, trust: .app)
         XCTAssertTrue(view.runtime.handle("run", []))

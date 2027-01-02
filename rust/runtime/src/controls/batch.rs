@@ -742,6 +742,7 @@ pub struct Controls {
     pub(super) wheel_owner: Option<u32>,
     pub(super) trackpad: Option<loom_motion::GestureVelocity>,
     wheel_field: Option<crate::identity::InstanceId>,
+    pub(crate) wheel_list: Option<u32>,
     pub(crate) editor_wheel: Option<super::chain::Target>,
     rolls_wheel: bool,
     wheel_in_child: bool,
@@ -1216,6 +1217,7 @@ impl Controls {
         }
         self.live_scrolls.clear();
         self.live_scroll_cancelled = false;
+        self.wheel_list = None;
         self.pager_step = None;
         self.holds_shift = false;
         self.keeps_page = false;
@@ -3763,6 +3765,9 @@ impl Controls {
             self.changes.push(Change::Consumed);
         }
         if pulls {
+            if (!precise || self.host_stops_bounce) && axis == Axis::Vertical && delta.y != 0. {
+                self.wheel_list = chain.iter().find(|t| t.axis == axis && t.limit > 0.).map(|t| t.instance);
+            }
             let owner = turned.map(|step| step.instance).or(moved).or_else(|| {
                 let id = router.owner?;
                 chain.iter().find(|t| t.id == id).map(|t| t.instance)

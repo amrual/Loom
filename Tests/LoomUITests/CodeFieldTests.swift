@@ -4,18 +4,16 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class CodeFieldTests: XCTestCase {
+final class CodeFieldTests: LoomUITestCase {
     func make(count: Int = 5, code: String = "", locked: Bool = false) throws -> (NSWindow, LoomMacPageView) {
-        let doc = try LoomCompiler.compile("""
+        let view = try openPage("""
         state code = "\(code)"
         state locked = \(locked)
         state edits = []
         state submits = []
         VStack(spacing: 0) { CodeField(count: \(count), code: $code).frame(width: \(count * 48 + 12), height: 40).disabled(locked).id("code").accessibility("Code").onChange { edits = edits + [newValue] }.onTap { submits = submits + [code] } }.padding(20)
-        """)
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
-        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 100), trust: .app)
-        window.contentView = view
+        """, width: 400, height: 100, trust: .app)
+        let window = keepWindow(view)
         view.updateNow()
         return (window, view)
     }
@@ -30,13 +28,8 @@ final class CodeFieldTests: XCTestCase {
         }
     }
 
-    func key(_ code: UInt16, _ field: LoomMacPageView, _ characters: String = "", modifiers: NSEvent.ModifierFlags = []) {
-        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: field.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
-        field.keyDown(with: event)
-    }
-
     func digit(_ d: Int, _ field: LoomMacPageView) {
-        key([29, 18, 19, 20, 21, 23, 22, 26, 28, 25][d], field, "\(d)")
+        fieldKey([29, 18, 19, 20, 21, 23, 22, 26, 28, 25][d], field, "\(d)")
     }
 
     func kinds(_ view: LoomMacPageView) -> [String] {
@@ -63,7 +56,7 @@ final class CodeFieldTests: XCTestCase {
     }
 
     func testCellsUseTheLegacyGeometry() throws {
-        let (w, view) = try make(count: 6, code: "12")
+        let (_, view) = try make(count: 6, code: "12")
         XCTAssertEqual(view.element(id: "code")?.kind, .codeField)
         XCTAssertEqual(try XCTUnwrap(view.pageRect(id: "code")).size, CGSize(width: 300, height: 40))
         let c = cells(view)
@@ -78,16 +71,14 @@ final class CodeFieldTests: XCTestCase {
         XCTAssertNil(c[2].sublayers?.first)
         XCTAssertTrue(view.session.document.has(.codeField))
         XCTAssertTrue(view.firstTextInputResponder() === view)
-        w.close()
     }
 
     func testABoundCodePutsOneDecimalDigitInEachCell() throws {
-        let (w, view) = try make(code: "十2345")
-        defer { w.close() }
+        let (_, view) = try make(code: "十2345")
         XCTAssertEqual(try digits(view).compactMap { $0.map(String.init) }.joined(), "2345")
         XCTAssertEqual(try digits(view), [2, 3, 4, 5, nil])
         view.focusField(id: "code")
-        key(36, view, "\r")
+        fieldKey(36, view, "\r")
         XCTAssertEqual(submits(view), [])
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 4, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
         digit(6, view)
@@ -96,18 +87,17 @@ final class CodeFieldTests: XCTestCase {
     }
 
     func testFocusBordersTheFirstEmptyCellAndLockingClearsIt() throws {
-        let (w, view) = try make(code: "12")
+        let (_, view) = try make(code: "12")
         XCTAssertTrue(view.focusField(id: "code"))
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 2)
         XCTAssertEqual(cells(view).map(\.borderWidth), [0, 0, 1, 0, 0])
         view.runtime.set("locked", .bool(true))
         view.updateNow()
         XCTAssertEqual(cells(view).map(\.borderWidth), [0, 0, 0, 0, 0])
-        w.close()
     }
 
     func testTypingFillsCellsMovesRightAndSubmitsOnTheLastCell() throws {
-        let (w, view) = try make(count: 4)
+        let (_, view) = try make(count: 4)
         XCTAssertTrue(view.focusField(id: "code"))
         digit(1, view)
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 1)
@@ -124,70 +114,64 @@ final class CodeFieldTests: XCTestCase {
         digit(7, view)
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 2)
         XCTAssertEqual(submits(view), ["1234"])
-        w.close()
     }
 
     func testLastCellMovesToTheFirstEmptyCell() throws {
-        let (w, view) = try make(count: 4)
+        let (_, view) = try make(count: 4)
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 3, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
         digit(9, view)
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 0)
         XCTAssertEqual(submits(view), [])
-        w.close()
     }
 
     func testDeleteClearsAndMovesLeft() throws {
-        let (w, view) = try make(count: 4, code: "123")
+        let (_, view) = try make(count: 4, code: "123")
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 2, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        key(51, view)
+        fieldKey(51, view)
         view.updateNow()
         XCTAssertEqual(slot(view, "code"), .string("12"))
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 1)
         XCTAssertEqual(kinds(view), ["delete"])
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        key(51, view)
-        key(51, view)
+        fieldKey(51, view)
+        fieldKey(51, view)
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 0)
         view.updateNow()
         XCTAssertEqual(slot(view, "code"), .string("2"))
-        w.close()
     }
 
     func testTabAndArrowsWrapAndTabFromTheLastFullCellSubmits() throws {
-        let (w, view) = try make(count: 3, code: "12")
+        let (_, view) = try make(count: 3, code: "12")
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        key(123, view)
+        fieldKey(123, view)
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 2)
-        key(124, view)
+        fieldKey(124, view)
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 0)
-        key(48, view)
+        fieldKey(48, view)
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 1)
         XCTAssertEqual(submits(view), [])
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 2, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
         digit(3, view)
         XCTAssertEqual(submits(view), ["123"])
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 2, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        key(48, view)
+        fieldKey(48, view)
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 0)
         XCTAssertEqual(submits(view), ["123", "123"])
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 2, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        let shiftTab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift], timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!
-        view.keyDown(with: shiftTab)
+        fieldKey(48, view, "\t", .shift)
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 1)
         XCTAssertEqual(submits(view), ["123", "123"])
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        view.keyDown(with: shiftTab)
+        fieldKey(48, view, "\t", .shift)
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 2)
         XCTAssertEqual(submits(view), ["123", "123"])
-        w.close()
     }
 
     func testShiftTabMovesLeftWithoutSubmitting() throws {
-        let (w, view) = try make(count: 4, code: "1234")
-        defer { w.close() }
+        let (_, view) = try make(count: 4, code: "1234")
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 3, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
         for expected in [2, 1, 0, 3] {
-            key(48, view, modifiers: .shift)
+            fieldKey(48, view, "", .shift)
             XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, expected)
         }
         view.updateNow()
@@ -195,38 +179,35 @@ final class CodeFieldTests: XCTestCase {
     }
 
     func testReturnSubmitsOrShakesTheFirstEmptyCell() throws {
-        let (w, view) = try make(count: 4, code: "12")
+        let (_, view) = try make(count: 4, code: "12")
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        key(36, view)
+        fieldKey(36, view)
         XCTAssertEqual(submits(view), [])
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 2)
         XCTAssertEqual(shaken(view), [2])
         XCTAssertNil(view.attachmentLayers(id: "code").first?.animation(forKey: "position"))
         view.runtime.set("code", .string("1234"))
         view.updateNow()
-        key(36, view)
+        fieldKey(36, view)
         XCTAssertEqual(submits(view), ["1234"])
-        w.close()
     }
 
     func testNonDigitShakesTheCell() throws {
-        let (w, view) = try make()
+        let (_, view) = try make()
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        key(0, view, "a")
+        fieldKey(0, view, "a")
         XCTAssertEqual(shaken(view), [0])
         XCTAssertEqual(kinds(view), [])
-        w.close()
     }
 
     func testLockedIgnoresKeys() throws {
-        let (w, view) = try make(locked: true)
+        let (_, view) = try make(locked: true)
         view.focusField(id: "code")
         digit(5, view)
-        key(36, view)
+        fieldKey(36, view)
         view.updateNow()
         XCTAssertEqual(slot(view, "code"), .string(""))
         XCTAssertEqual(submits(view), [])
-        w.close()
     }
 
     func testTabLeavesALockedField() throws {
@@ -239,13 +220,13 @@ final class CodeFieldTests: XCTestCase {
         view.updateNow()
         view.focusField(id: "code")
         XCTAssertTrue(w.firstResponder === view && view.isEditable)
-        key(48, view)
+        fieldKey(48, view)
         XCTAssertFalse(w.firstResponder === view && view.isEditable)
         w.close()
     }
 
     func testPasteFillsAndSubmitsOnce() throws {
-        let (w, view) = try make(count: 5)
+        let (_, view) = try make(count: 5)
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
         _ = view.command("paste:") { "123" }
         XCTAssertEqual(try digits(view).compactMap { $0.map(String.init) }.joined(), "")
@@ -255,18 +236,16 @@ final class CodeFieldTests: XCTestCase {
         XCTAssertEqual(kinds(view), ["paste"])
         XCTAssertEqual(submits(view), ["54321"])
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 4)
-        w.close()
     }
 
     func testPasteTakesTheCodeFromAMessageWithChineseNumerals() throws {
-        let (w, view) = try make(count: 5)
+        let (_, view) = try make(count: 5)
         let pasteboard = fieldPasteboard(self)
         pasteboard.clearContents()
         pasteboard.setString("验证码 12345，一分钟内有效", forType: .string)
         click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
         NSApp.sendAction(#selector(NSText.paste(_:)), to: view, from: nil)
         XCTAssertEqual(try digits(view).compactMap { $0.map(String.init) }.joined(), "12345")
-        w.close()
     }
 
     private func paste(_ items: [NSPasteboardItem], in field: LoomMacPageView) {
@@ -283,8 +262,8 @@ final class CodeFieldTests: XCTestCase {
 
     func testPasteTakesTheFirstItemWithDigitsOnlyWhenTheyFillTheCells() throws {
         for (texts, code) in [(["no code", "12345"], "12345"), (["12", "12345"], ""), (["123456"], ""), (["1-2-3-4-5"], "12345"), ([], "")] {
-            let (w, view) = try make(count: 5)
-            defer { w.close() }
+            let (_, view) = try make(count: 5)
+            defer { windows.removeLast().close() }
             click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
             paste(texts.map { text in
                 let item = NSPasteboardItem()
@@ -407,7 +386,7 @@ final class CodeFieldTests: XCTestCase {
     }
 
     func testTheBindingClearsAndFillsTheCells() throws {
-        let (w, view) = try make(count: 4, code: "1234")
+        let (_, view) = try make(count: 4, code: "1234")
         XCTAssertTrue(view.focusField(id: "code"))
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 3)
         view.runtime.set("code", .string(""))
@@ -419,11 +398,10 @@ final class CodeFieldTests: XCTestCase {
         XCTAssertEqual(try digits(view).compactMap { $0.map(String.init) }.joined(), "98")
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 2)
         XCTAssertEqual(kinds(view), [])
-        w.close()
     }
 
     func testShakeMovesTheWholeField() throws {
-        let (w, view) = try make()
+        let (_, view) = try make()
         view.shake(id: "code", silent: false)
         let a = try XCTUnwrap(view.attachmentLayers(id: "code").first?.animation(forKey: "position") as? CABasicAnimation)
         XCTAssertEqual(a.duration, 0.04)
@@ -432,11 +410,10 @@ final class CodeFieldTests: XCTestCase {
         view.shake(id: "code", silent: true)
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 0)
         XCTAssertEqual(shaken(view), [0])
-        w.close()
     }
 
     func testVoiceOverCells() throws {
-        let (w, view) = try make(count: 3, code: "7")
+        let (_, view) = try make(count: 3, code: "7")
         let group = try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? LoomAccessibilityElement }.first { $0.accessibilityRole() == .group })
         XCTAssertEqual(group.accessibilityLabel(), "Code")
         XCTAssertEqual(group.accessibilityRole(), .group)
@@ -448,7 +425,6 @@ final class CodeFieldTests: XCTestCase {
         XCTAssertEqual(children[0].accessibilityLabel(), "Digit 1 of 3")
         XCTAssertEqual(children[0].accessibilityValue() as? String, "7")
         XCTAssertEqual(children[1].accessibilityValue() as? String, "")
-        w.close()
     }
 
 
@@ -472,7 +448,6 @@ final class CodeFieldTests: XCTestCase {
         XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 1)
         XCTAssertEqual(cells(view).map(\.borderWidth), [0, 1, 0, 0])
         XCTAssertTrue(view.acceptsFirstMouse(for: NSEvent.mouseEvent(with: .leftMouseDown, location: view.convert(CGPoint(x: frames[0].midX, y: frames[0].midY), to: nil), modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
-        w.close()
     }
 
     func testTheFocusedCellTakesPasteAndPassesCommandKeysOn() throws {
@@ -480,10 +455,9 @@ final class CodeFieldTests: XCTestCase {
         XCTAssertTrue(view.focusField(id: "code"))
         XCTAssertTrue(view.responds(to: #selector(NSText.paste(_:))))
         XCTAssertTrue(w.firstResponder === view)
-        key(9, view, "v", modifiers: .command)
+        fieldKey(9, view, "v", .command)
         digit(4, view)
         XCTAssertEqual(try digits(view).compactMap { $0.map(String.init) }.joined(), "4")
-        w.close()
     }
 
     func testRemovingTheFieldDropsItsFocusAndItsSecretBinding() throws {

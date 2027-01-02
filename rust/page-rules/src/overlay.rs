@@ -8,68 +8,89 @@ use crate::{
 
 pub(crate) fn check<'p>(page: &'p Page<'p>) -> Verdict {
     let repeated = page.repeated();
-    let mut found = Vec::new();
-    let (mut shaders, mut scenes) = (0, 0);
+    let (mut shaders, mut scenes, mut emitters, mut live, mut any_repeated) = (0, 0, 0, 0., false);
     for (index, node) in page.nodes() {
         scenes += usize::from(Page::is(node, NodeKind::Scene3D));
         shaders += usize::from(page.prop(node, PropKey::Shader).is_some());
-        let spec = page.prop(node, PropKey::Particles);
         let draws = Page::is(node, NodeKind::Particles);
-        if !draws && spec.is_none() {
+        let mut specs = Vec::new();
+        let mut images = Vec::new();
+        for (key, value) in page.props(node) {
+            if key == PropKey::Particles as u16 {
+                specs.push(value);
+            } else if draws && key == PropKey::Image as u16 {
+                images.push(value);
+            }
+        }
+        if !draws && specs.is_empty() {
             continue;
         }
-        let record = match spec {
-            Some(PropertyValue::Constant(value)) => page.record(value),
-            _ => None,
-        };
-        let image = page.prop(node, PropKey::Image).filter(|_| draws).map(|image| match image {
-            PropertyValue::Constant(value) => page.text(value),
-            _ => None,
-        });
-        found.push((spec.is_none(), record, image, repeated[index]));
+        emitters += 1;
+        any_repeated |= repeated[index];
+        let mut records = Vec::with_capacity(specs.len());
+        for spec in specs {
+            let record = match spec {
+                PropertyValue::Constant(value) => page.record(value),
+                _ => None,
+            };
+            records.push(record.ok_or_else(|| fail(Refusal::Literal))?);
+        }
+        for image in images {
+            let text = match image {
+                PropertyValue::Constant(value) => page.text(value),
+                _ => None,
+            };
+            if !text.is_some_and(|s| s.is_empty() || listed(SYMBOLS, s)) {
+                return Err(fail(Refusal::Image));
+            }
+        }
+        let mut node_live = 0.;
+        if records.is_empty() {
+            node_live = load(&[]).map_err(fail)?;
+        } else {
+            for record in records {
+                node_live = node_live.max(check_spec(page, record)?);
+            }
+        }
+        live += node_live;
     }
-    let cells: Vec<Vec<Option<Vec<_>>>> = found
+    let refusal = if emitters > 4 {
+        Refusal::Emitters
+    } else if live > 500. {
+        Refusal::Particles(live.round() as u32)
+    } else if shaders > 2 {
+        Refusal::Shaders
+    } else if scenes > 1 {
+        Refusal::Scenes
+    } else if any_repeated {
+        Refusal::Repeated
+    } else {
+        return Ok(());
+    };
+    Err(fail(refusal))
+}
+
+fn check_spec<'p>(page: &'p Page<'p>, record: Record<'p>) -> Result<f64, Broken> {
+    let list = record.get("cells").and_then(|cells| page.list(cells));
+    let cells: Vec<Option<Vec<_>>> =
+        list.unwrap_or_default().iter().map(|&cell| page.record(cell).map(|cell| plain(page, cell))).collect();
+    let borrowed: Vec<Option<Fields>> = cells.iter().map(|cell| cell.as_deref()).collect();
+    let fields: Vec<_> = record
         .iter()
-        .map(|&(_, record, ..)| {
-            let list = record.and_then(|record| record.get("cells")).and_then(|cells| page.list(cells));
-            let cell = |&cell| page.record(cell).map(|cell| plain(page, cell));
-            list.unwrap_or_default().iter().map(cell).collect()
+        .map(|(key, value)| match page.list(value) {
+            Some(_) if key == "cells" => (key, Value::Cells(&borrowed)),
+            _ => (key, read(page, value)),
         })
         .collect();
-    let borrowed: Vec<Vec<Option<Fields>>> =
-        cells.iter().map(|cells| cells.iter().map(|cell| cell.as_deref()).collect()).collect();
-    let fields: Vec<Option<Vec<_>>> = found
-        .iter()
-        .zip(&borrowed)
-        .map(|(&(bare, record, ..), cells)| match record {
-            Some(record) => Some(
-                record
-                    .iter()
-                    .map(|(key, value)| match page.list(value) {
-                        Some(_) if key == "cells" => (key, Value::Cells(cells)),
-                        _ => (key, read(page, value)),
-                    })
-                    .collect(),
-            ),
-            None => bare.then(Vec::new),
-        })
-        .collect();
-    let emitters: Vec<_> = found
-        .iter()
-        .zip(&fields)
-        .map(|(&(_, _, particle_image, repeated), fields)| Emitter {
-            fields: fields.as_deref(),
-            particle_image,
-            repeated,
-        })
-        .collect();
-    validate(&emitters, shaders, scenes).map_err(|refusal| {
-        let over_budget = matches!(
-            refusal,
-            Refusal::Number(..) | Refusal::Emitters | Refusal::Particles(_) | Refusal::Shaders | Refusal::Scenes | Refusal::Repeated
-        );
-        Broken { over_budget, ..Broken::page(reason(refusal)) }
-    })
+    load(&fields).map_err(fail)
+}
+
+fn fail(refusal: Refusal) -> Broken {
+    let over_budget = matches!(
+        refusal,
+        Refusal::Number(..) | Refusal::Emitters | Refusal::Particles(_) | Refusal::Shaders | Refusal::Scenes | Refusal::Repeated
+    );
+    Broken { over_budget, ..Broken::page(reason(refusal)) }
 }
 
 fn read<'p>(page: &'p Page<'p>, value: Held) -> Value<'p> {
@@ -116,12 +137,6 @@ enum Value<'a> {
     Record,
     Cells(&'a [Option<Fields<'a>>]),
     Other,
-}
-
-struct Emitter<'a> {
-    fields: Option<Fields<'a>>,
-    particle_image: Option<Option<&'a str>>,
-    repeated: bool,
 }
 
 enum Refusal<'a> {
@@ -207,31 +222,5 @@ fn options<'a>(fields: Fields<'a>, inherited: Option<Rates>) -> Result<f64, Refu
     } else {
         let birth = if rates.birth < 0. { 0. } else { rates.birth };
         Ok(birth * (rates.lifetime + rates.range.max(0.)).max(0.01))
-    }
-}
-
-fn validate<'a>(emitters: &[Emitter<'a>], shaders: usize, scenes: usize) -> Result<(), Refusal<'a>> {
-    let mut live = 0.;
-    for emitter in emitters {
-        let fields = emitter.fields.ok_or(Refusal::Literal)?;
-        if let Some(image) = emitter.particle_image
-            && !image.is_some_and(|s| s.is_empty() || listed(SYMBOLS, s))
-        {
-            return Err(Refusal::Image);
-        }
-        live += load(fields)?;
-    }
-    if emitters.len() > 4 {
-        Err(Refusal::Emitters)
-    } else if live > 500. {
-        Err(Refusal::Particles(live.round() as u32))
-    } else if shaders > 2 {
-        Err(Refusal::Shaders)
-    } else if scenes > 1 {
-        Err(Refusal::Scenes)
-    } else if emitters.iter().any(|e| e.repeated) {
-        Err(Refusal::Repeated)
-    } else {
-        Ok(())
     }
 }

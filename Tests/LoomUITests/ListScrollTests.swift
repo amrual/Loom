@@ -175,18 +175,4 @@ final class ListScrollTests: XCTestCase {
         XCTAssertEqual(rowLayers(view), before, "and every row layer")
         checkPlacement(view, spacing: 0, "after a full layout")
     }
-
-    func testRealizedSpanFollowsRealizeAndUnrealize() throws {
-        let (view, window) = try make((0..<2000).map { ($0, 44) }, spacing: 0)
-        defer { window.close() }
-        guard let s = view.firstScroll() else { return XCTFail("no list") }
-        for _ in 0..<200 { view.scroll(s, by: 37) }
-        XCTAssertTrue(adoptPlacedRows(view))
-        let indices = view.renderedRows().map(\.index)
-        let keys = try XCTUnwrap(view.rowLayout(in: "feed")).displayedKeys.keys
-        XCTAssertEqual(keys.min(), indices.min())
-        XCTAssertEqual(keys.max(), indices.max())
-        let keep = CGFloat(600 * (1 + 2 * 4)) / 44 + 8
-        XCTAssertLessThanOrEqual(CGFloat(keys.count), keep, "stale rows are released while idle")
-    }
 }

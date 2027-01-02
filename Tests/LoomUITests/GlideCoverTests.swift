@@ -7,7 +7,7 @@ import XCTest
 final class GlideCoverTests: XCTestCase {
     func testAHostedDrawingIsVisibleAheadOfAGlideAndGoesBackWhenItEnds() throws {
         hold(LoomFrameClock.assumeVisible, true) { LoomFrameClock.assumeVisible = $0 }
-        let hosted = openPage(document: Document(nodes: [Node(kind: .spacer)]), trust: .app, usesContextInk: true)
+        let hosted = openPage(document: Document(), trust: .app, usesContextInk: true)
         let view = openPage(document: try LoomCompiler.compile("""
         ScrollView { Media("tall").fillWidth().frame(height: 3000) }.fillWidth().fillHeight().id("scroll")
         """), frame: NSRect(x: 0, y: 0, width: 200, height: 300), media: { _, _ in LoomHostedControl(hosted) })

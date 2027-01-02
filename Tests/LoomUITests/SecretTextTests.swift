@@ -17,12 +17,14 @@ final class SecretTextTests: LoomUITestCase {
     on paste(id, text) { pasted = pasted + [text] }
     """
 
-    private func make(_ source: String) throws -> (NSWindow, LoomMacPageView) {
-        let doc = try LoomCompiler.compile(source)
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .app)
-        window.contentView = view
-        return (window, view)
+    private func make(_ source: String, secret: String? = nil) throws -> LoomMacPageView {
+        let view = try openPage(source, width: 400, height: 200, trust: .app)
+        keepWindow(view)
+        if let secret {
+            view.setSecretText(secret, for: "phrase.0")
+            view.updateNow()
+        }
+        return view
     }
 
     private func box(_ view: LoomMacPageView, _ id: String) throws -> TextBox? {
@@ -30,9 +32,7 @@ final class SecretTextTests: LoomUITestCase {
     }
 
     func testTheHostTextLaysOutAndRedrawsWithoutEnteringTheDocument() throws {
-        let (w, view) = try make(source)
-        view.setSecretText("abandon", for: "phrase.0")
-        view.updateNow()
+        let view = try make(source, secret: "abandon")
         XCTAssertEqual(try box(view, "word")?.string as String?, "abandon")
         let width = try XCTUnwrap(view.element(id: "word")).frame.width
         XCTAssertGreaterThan(width, 0)
@@ -43,56 +43,45 @@ final class SecretTextTests: LoomUITestCase {
         view.updateNow()
         XCTAssertEqual(try box(view, "word")?.string as String?, "")
         XCTAssertLessThan(try XCTUnwrap(view.element(id: "word")).frame.width, width)
-        w.close()
     }
 
     func testTheTextSetAfterTheViewShowedReplacesAnEmptyOne() throws {
-        let (w, view) = try make(source)
+        let view = try make(source)
         view.updateNow()
         let empty = try XCTUnwrap(view.element(id: "word")).frame.width
         view.setSecretText("zoo", for: "phrase.0")
         view.updateNow()
         XCTAssertEqual(try box(view, "word")?.string as String?, "zoo")
         XCTAssertGreaterThan(try XCTUnwrap(view.element(id: "word")).frame.width, empty)
-        w.close()
     }
 
     func testNoStateValueNorTheEncodedDocumentHoldsTheText() throws {
-        let (w, view) = try make(source)
-        view.setSecretText("abandon", for: "phrase.0")
-        view.updateNow()
+        let view = try make(source, secret: "abandon")
         let state = view.runtime.document.state.map { "\($0.name)=\(String(describing: view.runtime.value(of: $0.name)))" }.joined(separator: "\n")
         XCTAssertFalse(state.contains("abandon"))
         XCTAssertEqual(try XCTUnwrap(view.element(id: "word")).style.text, "")
         XCTAssertNil(view.runtime.document.encoded().range(of: Data("abandon".utf8)))
-        w.close()
     }
 
     func testTheAgentTreeShowsASecureViewWithoutText() throws {
-        let (w, view) = try make(source)
-        view.setSecretText("abandon", for: "phrase.0")
-        view.updateNow()
+        let view = try make(source, secret: "abandon")
         let items = view.agentTree(limit: 40)
         let word = items.first { ($0["id"] as? String) == "word" }
         XCTAssertEqual(word?["secure"] as? Bool, true)
         XCTAssertNil(word?["text"])
         XCTAssertFalse(items.contains { ($0["text"] as? String)?.contains("abandon") == true })
         XCTAssertNil(view.findTappable("abandon"))
-        w.close()
     }
 
     func testAViewsWithoutTheModifierKeepTheirText() throws {
-        let (w, view) = try make(source)
-        view.setSecretText("abandon", for: "phrase.0")
-        view.updateNow()
+        let view = try make(source, secret: "abandon")
         XCTAssertEqual(try box(view, "plain")?.string as String?, "plain")
         XCTAssertEqual(try XCTUnwrap(view.element(id: "plain")).style.secretText, "")
         XCTAssertEqual(try XCTUnwrap(view.element(id: "word")).style.secretText, "phrase.0")
-        w.close()
     }
 
     func testTheSecretTextIsKeptOutOfTheSharedTextCache() throws {
-        let (w, view) = try make("Text(\"\").secretText(\"phrase.0\").id(\"word\")")
+        let view = try make("Text(\"\").secretText(\"phrase.0\").id(\"word\")")
         let before = LoomSharedTextBoxes.shared.count
         view.setSecretText("abandon-secret-word", for: "phrase.0")
         view.updateNow()
@@ -100,22 +89,20 @@ final class SecretTextTests: LoomUITestCase {
         XCTAssertTrue(key.secret)
         XCTAssertTrue(view.text.cachedBoxes(key, \.isEmpty))
         XCTAssertEqual(LoomSharedTextBoxes.shared.count, before)
-        w.close()
     }
 
     func testThePasteHandlerGetsNoTextWhileASecretFieldHasTheKeyboard() throws {
-        let (w, view) = try make(source)
+        let view = try make(source)
         view.updateNow()
         XCTAssertTrue(view.focusField(id: "secretField"))
         XCTAssertTrue(view.paste("abandon ability"))
         XCTAssertTrue(view.focusField(id: "openField"))
         XCTAssertTrue(view.paste("able"))
         XCTAssertEqual(view.runtime.value(of: "pasted"), .list([.string(""), .string("able")]))
-        w.close()
     }
 
     func testAFormatDrawsVisibleDocumentTextAroundTheSecret() throws {
-        let (w, view) = try make("""
+        let view = try make("""
         state position = 2
         VStack(alignment: .leading) {
             Text("").secretText("phrase.0", format: str(position) + ". %@").id("chip")
@@ -145,6 +132,5 @@ final class SecretTextTests: LoomUITestCase {
             _ = try XCTUnwrap(view.accessibilityChildren())
             XCTAssertFalse(view.spokenParts.values.contains { $0.rustItem?.identity == identity && $0.rustInfo?.label.isEmpty == false })
         }
-        w.close()
     }
 }

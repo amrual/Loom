@@ -32,9 +32,9 @@ public final class LoomSections {
         self.hostsContent = hostsContent
         let source = LoomSectionSlotSource()
 #if LOOM_PORTABLE
-        view = LoomView(document: LoomPlans.sections, frame: frame, media: { element, _ in source.sections.flatMap { $0.pages.index(ofSlot: element.style.image).flatMap($0.host.slot) } }, trust: .app)
+        view = LoomView(document: LoomPlans.sections, frame: frame, media: { element, _ in source.sections.flatMap { $0.pages.index(ofSlot: element.image).flatMap($0.host.slot) } }, trust: .app)
 #else
-        view = LoomMacPageView.chrome(LoomPlans.sections, context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame, media: { element, _ in source.sections.flatMap { $0.pages.index(ofSlot: element.style.image).flatMap($0.host.slot) } })
+        view = LoomMacPageView.chrome(LoomPlans.sections, context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame, media: { element, _ in source.sections.flatMap { $0.pages.index(ofSlot: element.image).flatMap($0.host.slot) } })
 #endif
         source.sections = self
         view.adoptLayer(true)

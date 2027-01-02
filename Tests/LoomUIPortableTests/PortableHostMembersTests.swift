@@ -135,7 +135,7 @@ final class PortableHostMembersTests: XCTestCase {
     func testHostedMediaRestsInAWindowThatIsNotKey() throws {
         let popup = LoomPresentedWindow(size: CGSize(width: 200, height: 200)), inside = Artwork(), outside = Artwork()
         popup._canBecomeKey = false
-        let view = try view("VStack { VStack { Media(\"inside\").frame(width: 10, height: 10) }.id(\"calm\") Media(\"outside\").frame(width: 10, height: 10) }") { $0.style.image == "inside" ? inside : outside }
+        let view = try view("VStack { VStack { Media(\"inside\").frame(width: 10, height: 10) }.id(\"calm\") Media(\"outside\").frame(width: 10, height: 10) }") { $0.image == "inside" ? inside : outside }
         view.pausesWhenInactive = true
         view.inactivePauseRootId = "calm"
         for window in [window, popup] {

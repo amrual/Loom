@@ -120,27 +120,6 @@ public extension LoomTransform3D {
 package enum LoomCubeTurn {
     package static let key = LoomCubeTurnPlan.key
     package static let fadeKey = LoomCubeTurnPlan.fadeKey
-    package static let duration = LoomCubeTurnPlan.duration
-
-    package static func settle(_ layer: CALayer, from: CGFloat, to: CGFloat, fade: (from: Float, to: Float), pose: (CGFloat) -> LoomTransform3D) {
-        layer.add(turn(from: from, to: to, pose: pose), forKey: key)
-        if fade.from != fade.to {
-            layer.add(LoomCurve.timed(.named("easeOut"), duration: duration, delay: 0).animation(keyPath: "opacity", from: fade.from, to: fade.to), forKey: fadeKey)
-        } else {
-            layer.removeAnimation(forKey: fadeKey)
-        }
-    }
-
-    private static func turn(from: CGFloat, to: CGFloat, pose: (CGFloat) -> LoomTransform3D) -> CAKeyframeAnimation {
-        let turn = CAKeyframeAnimation(keyPath: "transform")
-        turn.values = LoomCubeTurnPlan.frames(from: from, to: to) { progress in
-            NSValue(caTransform3D: CATransform3D(pose(progress)))
-        }
-        turn.keyTimes = LoomCubeTurnPlan.keyTimes.map { NSNumber(value: $0) }
-        turn.calculationMode = .discrete
-        turn.duration = duration
-        return turn
-    }
 }
 
 public extension LoomRevealMotion {

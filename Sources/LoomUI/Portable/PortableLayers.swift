@@ -1,4 +1,5 @@
 #if LOOM_PORTABLE
+import CLoomBridge
 import Foundation
 import LoomApp; import LoomCore
 import LoomCoreAnimation
@@ -63,7 +64,7 @@ open class SimpleLayer: LoomHostLayer {
         didSet {
             if runs == nil, let picture, picture === oldValue as AnyObject? { return }
             defer { didChangeContents?() }
-            if contents == nil { enlarged = nil }
+            enlarged = nil
             bump()
             guard !holders.contains(where: { $0.isHidden || ($0.superlayer?.isInlinePlane == true && $0.shownOpacity == 0) }) else { return }
             if isInHierarchy, let slot = holders.first(where: { $0.superlayer?.isInlinePlane == true }), slot.inlineTexture?.update(slot) == true || slot.superlayer?.inlineVisible == false { return }
@@ -184,10 +185,11 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     private func placement(_ picture: LoomPixelImage) -> (frame: CGRect, nearest: Bool) {
-        let size = runFrame.size, unit = contentsScale > 0 ? contentsScale : 1, w = CGFloat(picture.width) / unit, h = CGFloat(picture.height) / unit
-        let k = contentsGravity == .center ? 1 : contentsGravity == .resizeAspect ? CGFloat.minimum(size.width / w, size.height / h) : CGFloat.maximum(size.width / w, size.height / h)
-        let frame = !(w > 0 && h > 0) || contentsGravity == .resize ? CGRect(origin: .zero, size: size) : CGRect(x: (size.width - w * k) / 2, y: (size.height - h * k) / 2, width: w * k, height: h * k)
-        return (frame, CGFloat(picture.width) > frame.size.width * Self.screenScale ? minificationFilter == .nearest : magnificationFilter == .nearest)
+        var target = LoomPictureTarget()
+        target.action = LOOM_TARGET_PLACE
+        target.picture = LoomLayerImage(width: Double(picture.width), height: Double(picture.height), scale: contentsScale, gravity: contentsGravity.rawValue, minifyNearest: minificationFilter == .nearest, magnifyNearest: magnificationFilter == .nearest)
+        let placed = loom_picture_layer_open(LoomPictureRect(runFrame), Self.screenScale, false, &target)
+        return (placed.frame.rect, target.nearest)
     }
 
     public var pictureFrame: CGRect? { picture.map { placement($0).frame } }
@@ -207,20 +209,19 @@ open class SimpleLayer: LoomHostLayer {
         }
         guard let picture else { return nil }
         let place = placement(picture), frame = place.frame
-        if place.nearest, let sharp = sharpened(picture, to: frame.size) { return (sharp, frame, contentsTint) }
+        if place.nearest {
+            let scale = Self.screenScale
+            if enlarged?.source !== picture || enlarged?.size != frame.size || enlarged?.scale != scale {
+                enlarged = LoomLayerRaster.magnified(picture, size: frame.size, scale: scale).map { (picture, frame.size, scale, $0) }
+            }
+            if let enlarged { return (enlarged.image, frame, contentsTint) }
+        }
         return (picture, frame, contentsTint)
     }
 
     public var paintedFill: LoomColor? { stencil == nil ? shownBackground : nil }
 
     private func filterChanged() { enlarged = nil; changed(300) }
-
-    private func sharpened(_ picture: LoomPixelImage, to size: CGSize) -> LoomPixelImage? {
-        let scale = Self.screenScale
-        if let known = enlarged, known.source === picture, known.size == size, known.scale == scale { return known.image }
-        enlarged = LoomLayerRaster.magnified(picture, size: size, scale: scale).map { (picture, size, scale, $0) }
-        return enlarged?.image
-    }
 
     var keyframes: LoomLayerRuns? { didSet { bump() } }
     var concealed: [String: TimeInterval] = [:] { didSet { if concealed != oldValue { changed(301) } } }

@@ -8,7 +8,7 @@ final class HostedEditorPageTests: XCTestCase {
     private final class Slot: LoomNativeControl {
         let view: NSView
         init(_ view: NSView) { self.view = view }
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     }
 
     private func editor(_ text: String, _ size: CGSize) -> (editor: LoomTextKitEditor, view: LoomMacPageView) {
@@ -119,7 +119,7 @@ final class HostedEditorPageTests: XCTestCase {
 
     func testABlankApplicationPageHostsAnEditor() throws {
         let context = LoomUIContext(theme: .light, localize: { $0 })
-        let app = LoomApplicationPage(id: nil, document: Document(nodes: [Node(kind: .spacer)]), context: context, initialState: [:], frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
+        let app = LoomApplicationPage(id: nil, document: Document(), context: context, initialState: [:], frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
         let view = try XCTUnwrap(app.platformView), window = makeWindow(view, frame: view.frame, deferred: true)
         defer { window.close() }
         let editor = LoomTextKitEditor(attributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.black])

@@ -940,12 +940,29 @@ pub(super) struct Handed {
 }
 
 impl Handed {
-    pub(super) fn write(&self, w: &mut Writer) -> Option<()> {
-        w.byte(self.kind)?;
+    pub(super) fn hosted(tracks: &[Self], leaves: bool, w: &mut Writer) -> Option<()> {
+        let pose = tracks.iter().find(|t| t.kind == 6);
+        let scale = pose.filter(|t| t.rows.iter().any(|(_, v)| v[0] != 1.));
+        let position = pose.filter(|t| t.rows.iter().any(|(_, v)| v[12] != 0. || v[13] != 0.));
+        let opacity = tracks.iter().find(|t| t.kind == 9);
+        let slide = if leaves || scale.is_some() { 11 } else { 10 };
+        w.count(usize::from(scale.is_some()) + usize::from(position.is_some()) + usize::from(opacity.is_some()))?;
+        if let Some(track) = scale { track.write_columns(6, 0..1, w)?; }
+        if let Some(track) = position { track.write_columns(slide, 12..14, w)?; }
+        if let Some(track) = opacity { track.write_columns(9, 0..1, w)?; }
+        Some(())
+    }
+
+    fn write(&self, w: &mut Writer) -> Option<()> {
+        self.write_columns(self.kind, 0..self.rows.first()?.1.len(), w)
+    }
+
+    fn write_columns(&self, kind: u8, columns: std::ops::Range<usize>, w: &mut Writer) -> Option<()> {
+        w.byte(kind)?;
         w.floats(&self.span)?;
         w.count(self.rows.len())?;
-        w.count(self.rows.first()?.1.len())?;
-        for (time, values) in &self.rows { w.floats(&[*time])?; w.floats(values)?; }
+        w.count(columns.len())?;
+        for (time, values) in &self.rows { w.floats(&[*time])?; w.floats(values.get(columns.clone())?)?; }
         Some(())
     }
 }
@@ -3659,8 +3676,13 @@ fn slots(id: u64, since: i64, controls: bool) -> Slots {
 #[cfg(test)]
 fn pose_of(tracks: &[Track], time: f64) -> [f64; 4] {
     let at = |kind: u8| tracks.iter().find(|track| track.0 == kind).map(|(_, span, rows)| moment(rows, ((time - span[0]) / span[1]).clamp(0., 1.)));
-    let turn = at(6).unwrap_or_else(|| Matrix::IDENTITY.0.to_vec());
-    [turn[0], turn[12], turn[13], at(9).map_or(1., |level| level[0])]
+    let transform = at(6);
+    let position = at(10).or_else(|| at(11));
+    let [x, y] = match transform.as_deref() {
+        Some(matrix) if matrix.len() == 16 => [matrix[12], matrix[13]],
+        _ => position.map_or([0., 0.], |p| [p[0], p[1]]),
+    };
+    [transform.map_or(1., |scale| scale[0]), x, y, at(9).map_or(1., |level| level[0])]
 }
 
 #[cfg(test)]
@@ -3691,6 +3713,14 @@ fn a_hosted_view_enters_and_leaves_with_every_view_above_it_that_does() {
             let shown = slots(id, first.cursor, controls);
             let [tracks] = &shown.enters[..] else { panic!("{view}") };
             assert!(tracks.iter().all(|(_, [start, duration, rest @ ..], _)| *start == 1. && (duration - 0.4).abs() < 1e-9 && *rest == [0., 1., -1.]), "{view}");
+            for (kind, _, rows) in tracks {
+                assert_eq!(rows[0].len(), match *kind {
+                    6 | 9 => 2,
+                    10 if enters[0] == 1. => 3,
+                    11 if enters[0] != 1. => 3,
+                    _ => panic!("unexpected entrance {kind} for {view}"),
+                });
+            }
             assert_pose(tracks, 1.2, enters);
             assert_pose(tracks, 1.4, [1., 0., 0., 1.]);
             let mut followed = Default::default();
@@ -3700,6 +3730,7 @@ fn a_hosted_view_enters_and_leaves_with_every_view_above_it_that_does() {
             let gone = slots(id, shown.cursor, controls);
             let [tracks] = &gone.removed[..] else { panic!("{view}") };
             assert_pose(tracks, 2., [1., 0., 0., 1.]);
+            assert!(tracks.iter().all(|t| matches!(t.0, 6 | 9 | 11)));
             assert_pose(tracks, 2.1, leaves);
             assert!(crate::free(id));
         }

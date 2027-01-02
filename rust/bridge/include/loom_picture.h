@@ -46,6 +46,21 @@ enum { LOOM_TILE_PAINT = 1, LOOM_TILE_RETIRE, LOOM_TILE_CLEAR, LOOM_TILE_UPDATE,
 bool loom_picture_tiles_invalidate(uint64_t id, bool whole, LoomPictureRect rect);
 LoomBridgeAnswer loom_picture_tiles_prepare(uint64_t id, double width, double height, double scale, bool planned, LoomPictureRect view);
 LoomPictureTile loom_picture_tiles_next(uint64_t id, bool painted, uint64_t canvas);
-LoomPictureCanvas loom_picture_layer_open(LoomPictureRect frame, double requested, bool fit);
+#define LOOM_TARGET_ACQUIRE 1u
+#define LOOM_TARGET_RETURN 2u
+#define LOOM_TARGET_CANCEL 3u
+#define LOOM_TARGET_DRAIN 4u
+#define LOOM_TARGET_RESERVE 5u
+#define LOOM_TARGET_MIPMAP 6u
+#define LOOM_TARGET_USAGE 7u
+#define LOOM_TARGET_PLACE 8u
+typedef struct {
+    uint64_t pool;
+    size_t limit, idleLimit, width, height, bytes, created, discard, reuse;
+    uint32_t action;
+    bool accepted, nearest;
+    LoomLayerImage picture;
+} LoomPictureTarget;
+LoomPictureCanvas loom_picture_layer_open(LoomPictureRect frame, double requested, bool fit, LoomPictureTarget *_Nullable target);
 LoomBridgeAnswer loom_picture_context_render(const uint8_t *_Nullable packet, size_t length);
 #endif

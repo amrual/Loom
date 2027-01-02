@@ -51,6 +51,7 @@ extension LoomMenuGrowth {
             frames = .init(repeating: .init(), count: max(128, grown.count))
             grown = loom_menu_reveal(self, reveal, reveal.count, &frames, frames.count)
         } while grown.count > frames.count
-        return (grown, Array(frames.prefix(grown.count)))
+        frames.removeLast(frames.count - grown.count)
+        return (grown, frames)
     }
 }

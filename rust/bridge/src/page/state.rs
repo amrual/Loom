@@ -356,6 +356,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
         if let Some(answer) = super::pointer_lock::request(data) {
             return answer;
         }
+        if let Some(answer) = super::press_pass::request(data) {
+            return answer;
+        }
         return root_command(data);
     }
     let Some(handle) = find::<PageHandle>(id) else {
@@ -411,6 +414,29 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         out.value(session.values(), count, 0)?;
                     } else {
                         shared(&mut out, session.values(), value)?;
+                    }
+                    return Some(out.0);
+                }
+                [Input::Text("stateChanges"), Input::Text(mode @ ("reload" | "reopen"))] => {
+                    let hidden = (mode == "reload").then(|| super::document::node_facts::secrets(session.document()));
+                    let mut out = frame::Writer(Vec::new());
+                    out.u32(0)?;
+                    for index in 0..session.state().len() {
+                        if hidden.as_ref().is_some_and(|secret| secret[index]) { continue }
+                        let slot = SlotId(index.try_into().ok()?);
+                        if live.supplied_slots.get(index) == Some(&true) || session.slot_revision(slot)? > 1 {
+                            out.u32(slot.0)?;
+                        }
+                    }
+                    let count = u32::try_from(out.0.len() / 4 - 1).ok()?;
+                    out.0[..4].copy_from_slice(&count.to_le_bytes());
+                    for at in (4..out.0.len()).step_by(4) {
+                        let index = u32::from_le_bytes(out.0[at..at + 4].try_into().ok()?);
+                        let start = out.0.len();
+                        if out.value(session.values(), session.state()[index as usize], 0).is_none() {
+                            out.0.truncate(start);
+                            break;
+                        }
                     }
                     return Some(out.0);
                 }
@@ -881,6 +907,26 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                 [Input::Text("projectChanges"), rows, Input::Int(id)] => {
                     live.page.project_changes(projected_rows(rows)?, Some(loom_runtime::identity::InstanceId(id as u64))).ok()?;
                 }
+                [Input::Text("projectChanges"), Input::Int(id), row, target] => {
+                    let id = loom_runtime::identity::InstanceId(id as u64);
+                    let node = session.list_node(id)?;
+                    let (count, window) = session.lazy_rows(id)?;
+                    let rows = match (optional_integer::<u32>(row)?, optional_integer::<u32>(target)?) {
+                        (None, None) => HostRows { node, range: 0..count, retained: Vec::new() },
+                        (Some(index), target) if index < count && target.is_none_or(|to| to < count) => {
+                            let retained = session.retained_rows(id)?;
+                            let mut indices = Vec::with_capacity(window.len() + retained.len() + 2);
+                            indices.extend(window.chain(retained.iter().copied()).filter(|&i| i != index && Some(i) != target));
+                            if let Some(to) = target {
+                                indices.push(index);
+                                if to != index { indices.push(to); }
+                            }
+                            HostRows::sparse(node, indices)?
+                        }
+                        _ => return None,
+                    };
+                    live.page.project_changes(vec![rows], Some(id)).ok()?;
+                }
                 [Input::Text("leaseLists"), Input::List(nodes)] => {
                     let nodes = nodes.iter().copied().map(integer).collect::<Option<Vec<u32>>>()?;
                     live.page.with_session(|s| s.lease_lists(nodes)).ok()?;
@@ -899,7 +945,7 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     for row in gone { w.put(&row.to_le_bytes())?; }
                     return Some(w.0);
                 }
-                [Input::Text("placedTree"), settings, Input::List(changes)] => {
+                [Input::Text("placedTree"), settings, Input::List(changes), ref mode @ ..] => {
                     let mut surface = surface(settings)?;
                     let events = changes.iter().map(|&entry| {
                         let &[slot, value] = list(entry)? else { return None };
@@ -912,7 +958,11 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     perform(live, surface, &[], &[], Output::Advance)?;
                     let snapshot = live.page.snapshot().ok()?;
                     let mut w = frame::Writer(Vec::new());
-                    super::queries::write_row_tree(snapshot.session, snapshot.layout, 0, &mut w)?;
+                    match mode {
+                        [] => super::queries::write_row_tree(snapshot.session, snapshot.layout, 0, &mut w)?,
+                        [Input::Bool(native)] => picture::write(&snapshot, *native, &mut w)?,
+                        _ => return None,
+                    }
                     return Some(w.0);
                 }
                 [Input::Text("place"), settings, Input::List(options), Input::List(previous), Input::List(kept), Input::Bool(later), step, margin] => {
@@ -993,18 +1043,27 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                             let instance = integer::<u32>(instance)?;
                             let distance = match origin {
                                 [] => number(delta)?,
-                                &[start] => {
+                                &[start] | &[start, _] => {
                                     let view = live.page.snapshot().ok()?.layout;
                                     let e = view.element(instance as usize)?;
                                     let current = view.layout.tree.scroll(e)?;
                                     let start = number(start)?;
-                                    if start == current.offset.y && live.page.was_told(view.identity(e), start + number(delta)?) {
+                                    let anchor = live.scrolls.anchors.get(&view.identity(e));
+                                    let distance = if let Some(&row) = origin.get(1) {
+                                        let anchor = anchor?;
+                                        let (_, index, place) = anchor.row?;
+                                        if anchor.origin != start || index != integer::<usize>(row)? { return None }
+                                        place - number(delta)?
+                                    } else {
+                                        number(delta)?
+                                    };
+                                    if start == current.offset.y && live.page.was_told(view.identity(e), start + distance) {
                                         return Some(Scroll { instance, distance: 0. });
                                     }
-                                    let before = live.scrolls.anchors.get(&view.identity(e)).map_or(0., |anchor| {
+                                    let before = anchor.map_or(0., |anchor| {
                                         if start == anchor.origin { anchor.placed.unwrap_or(anchor.shift) } else { anchor.shift }
                                     });
-                                    number(delta)? + (start - current.offset.y) + (current.anchor_shift - before)
+                                    distance + (start - current.offset.y) + (current.anchor_shift - before)
                                 }
                                 _ => return None,
                             };

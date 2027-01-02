@@ -5,6 +5,7 @@ use crate::editor::Joins;
 use crate::positions::length;
 use crate::repair::Mend;
 use crate::runs::{join, slice};
+use crate::tables::{Map, TableSelection};
 use crate::tree::{Stack, starts};
 use crate::{Block, Editor, Field, Group, Kind, Media, Paragraph, Run, Table};
 
@@ -114,6 +115,22 @@ fn unquoted(blocks: &[Block]) -> Vec<Block> {
             _ => vec![block.clone()],
         })
         .collect()
+}
+
+fn selection_range(
+    table: &Table,
+    selection: &TableSelection,
+) -> Option<(std::ops::RangeInclusive<usize>, std::ops::RangeInclusive<usize>)> {
+    if table.rows.is_empty() || table.column_widths.is_empty() {
+        return None;
+    }
+    if selection.columns {
+        let last = selection.last.min(table.column_widths.len() - 1);
+        (selection.first <= last).then_some((0..=table.rows.len() - 1, selection.first..=last))
+    } else {
+        let last = selection.last.min(table.rows.len() - 1);
+        Some((selection.first.min(last)..=last, 0..=table.column_widths.len() - 1))
+    }
 }
 
 impl Editor {
@@ -227,24 +244,30 @@ impl Editor {
         let (index, ..) = self.active_table()?;
         let block = &self.document.blocks[index];
         let Kind::Table(table) = &block.kind else { return None };
-        if block.id != selection.table || table.rows.is_empty() || table.column_widths.is_empty() {
+        if block.id != selection.table {
             return None;
         }
-        let range = selection.first..=selection.last;
+        let (rows, columns) = selection_range(table, &selection)?;
+        let clipped = Map::new(table).clip_rows(rows.clone(), columns.clone());
         let mut selected = table.clone();
-        if selection.columns {
-            let columns: Vec<usize> = range.filter(|column| *column < table.column_widths.len()).collect();
-            if columns.is_empty() {
-                return None;
-            }
-            selected.column_widths = columns.iter().map(|column| table.column_widths[*column]).collect();
-            for row in &mut selected.rows {
-                row.cells = columns.iter().filter_map(|column| row.cells.get(*column).cloned()).collect();
-            }
-        } else {
-            let last = selection.last.min(table.rows.len() - 1);
-            selected.rows = table.rows[selection.first.min(last)..=last].to_vec();
-        }
+        selected.column_widths = table.column_widths[columns].to_vec();
+        selected.rows = table.rows[rows]
+            .iter()
+            .zip(clipped)
+            .map(|(row, cells)| {
+                let mut row = row.clone();
+                row.cells = cells
+                    .into_iter()
+                    .map(|clipped| {
+                        let mut cell = table.rows[clipped.source.0].cells[clipped.source.1].clone();
+                        cell.row_span = clipped.row_span;
+                        cell.column_span = clipped.column_span;
+                        cell
+                    })
+                    .collect();
+                row
+            })
+            .collect();
         let mut table = Block { id: block.id.clone(), kind: Kind::Table(selected) };
         self.renew(&mut table);
         Some(table)
@@ -258,22 +281,20 @@ impl Editor {
         if block.id != selection.table {
             return None;
         }
-        let range = selection.first..=selection.last;
-        let mut rows = Vec::new();
-        for (at, row) in table.rows.iter().enumerate() {
-            if !selection.columns && !range.contains(&at) {
-                continue;
-            }
-            let cells = row.cells.iter().enumerate().filter(|(column, _)| !selection.columns || range.contains(column));
-            let texts = cells.map(|(_, cell)| {
-                cell.blocks.iter().filter_map(|block| match &block.kind {
+        let (rows, columns) = selection_range(table, selection)?;
+        let clipped = Map::new(table).clip_rows(rows, columns);
+        let rows = clipped.into_iter().map(|row| {
+            let texts = row.into_iter().map(|clipped| {
+                let cell = &table.rows[clipped.source.0].cells[clipped.source.1];
+                let paragraphs = cell.blocks.iter().filter_map(|block| match &block.kind {
                     Kind::Paragraph(paragraph) => Some(string(&paragraph.runs)),
                     _ => None,
-                })
+                });
+                paragraphs.collect::<Vec<_>>().join("\n")
             });
-            rows.push(texts.map(|cell| cell.collect::<Vec<_>>().join("\n")).collect::<Vec<_>>().join("\t"));
-        }
-        Some(rows.join("\n"))
+            texts.collect::<Vec<_>>().join("\t")
+        });
+        Some(rows.collect::<Vec<_>>().join("\n"))
     }
 
     /// The plain text between two places: cells of a row are apart by tabs.
@@ -411,18 +432,57 @@ impl Editor {
     fn merge_table(&mut self, pasted: &Table) -> bool {
         let Some((index, row, column)) = self.active_table() else { return false };
         let Kind::Table(mut table) = self.document.blocks[index].kind.clone() else { return false };
-        let caret = if pasted.column_widths.len() == table.column_widths.len() && !pasted.rows.is_empty() {
-            let at = (row + 1).min(table.rows.len());
-            table.rows.splice(at..at, pasted.rows.iter().cloned());
-            (row + 1, column)
-        } else if pasted.rows.len() == table.rows.len() && !pasted.column_widths.is_empty() {
-            let at = (column + 1).min(table.column_widths.len());
-            table.column_widths.splice(at..at, pasted.column_widths.iter().copied());
-            for (held, added) in table.rows.iter_mut().zip(&pasted.rows) {
-                let at = (column + 1).min(held.cells.len());
-                held.cells.splice(at..at, added.cells.iter().cloned());
+        let (rows, columns) = (table.rows.len(), table.column_widths.len());
+        let mut owners = vec![None; rows * columns];
+        let mut anchors = Vec::new();
+        for (r, cells) in table.rows.iter().enumerate() {
+            let mut c = 0;
+            for (i, cell) in cells.cells.iter().enumerate() {
+                while c < columns && owners[r * columns + c].is_some() {
+                    c += 1;
+                }
+                if c >= columns {
+                    continue;
+                }
+                let column_span = (cell.column_span.max(1) as usize).min(columns - c);
+                let row_span = (cell.row_span.max(1) as usize).min(rows - r);
+                for down in r..r + row_span {
+                    for across in c..c + column_span {
+                        owners[down * columns + across] = Some(anchors.len());
+                    }
+                }
+                anchors.push((r, c, column_span, row_span, i));
+                c += column_span;
             }
-            (row, column + 1)
+        }
+        let Some(&(_, anchor_col, col_span, row_span, _)) =
+            anchors.iter().find(|&&(r, _, _, _, i)| r == row && i == column)
+        else {
+            return false;
+        };
+        let caret = if pasted.column_widths.len() == columns && !pasted.rows.is_empty() {
+            let at = (row + row_span).min(rows);
+            if anchors.iter().any(|&(r, _, _, span, _)| r < at && at < r + span) {
+                return false;
+            }
+            table.rows.splice(at..at, pasted.rows.iter().cloned());
+            (at, anchor_col)
+        } else if pasted.rows.len() == rows && !pasted.column_widths.is_empty() {
+            let at = (anchor_col + col_span).min(columns);
+            if anchors.iter().any(|&(_, c, span, _, _)| c < at && at < c + span) {
+                return false;
+            }
+            table.column_widths.splice(at..at, pasted.column_widths.iter().copied());
+            for (r, (held, added)) in table.rows.iter_mut().zip(&pasted.rows).enumerate() {
+                let insert_at = anchors
+                    .iter()
+                    .filter(|&&(ar, ac, _, _, _)| ar == r && ac < at)
+                    .count()
+                    .min(held.cells.len());
+                held.cells.splice(insert_at..insert_at, added.cells.iter().cloned());
+            }
+            let caret_column = anchors.iter().filter(|&&(ar, ac, _, _, _)| ar == row && ac < at).count();
+            (row, caret_column)
         } else {
             return false;
         };

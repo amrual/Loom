@@ -18,7 +18,7 @@ final class PortableNativeHitTests: XCTestCase {
         }
         """)
         let view = LoomView(document: doc, frame: CGRect(x: 20, y: 30, width: 100, height: 60),
-                            media: { element, _ in element.style.image == "top" ? top : bottom }, trust: .app)
+                            media: { element, _ in element.image == "top" ? top : bottom }, trust: .app)
         window.root.addSubview(view)
         return view
     }
@@ -95,7 +95,7 @@ final class PortableNativeHitTests: XCTestCase {
         }
         """)
         let low = LoomHostView(), high = LoomHostView()
-        let view = LoomView(document: doc, frame: CGRect(x: 20, y: 30, width: 100, height: 60), media: { element, _ in LoomViewSlot(element.style.image == "low" ? low : high) }, trust: .app)
+        let view = LoomView(document: doc, frame: CGRect(x: 20, y: 30, width: 100, height: 60), media: { element, _ in LoomViewSlot(element.image == "low" ? low : high) }, trust: .app)
         window.root.addSubview(view)
         view.updateNow()
         XCTAssertIdentical(window.root.hitTest(CGPoint(x: 30, y: 50)), low)
@@ -123,7 +123,7 @@ final class PortableNativeHitTests: XCTestCase {
             }
             """)
             let film = LoomHostView(), bar = LoomHostView()
-            let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 100, height: 60), media: { element, _ in LoomViewSlot(element.style.image == "film" ? film : bar) }, trust: .app)
+            let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 100, height: 60), media: { element, _ in LoomViewSlot(element.image == "film" ? film : bar) }, trust: .app)
             window.root.subviews.forEach { $0.removeFromSuperview() }
             window.root.addSubview(view)
             view.updateNow()

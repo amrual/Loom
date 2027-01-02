@@ -8,7 +8,7 @@ import XCTest
 
 final class PortableChildDocumentTests: XCTestCase {
     private final class Measurer: TextMeasurer {
-        var media: LoomNativeControlMeasure?
+        var media: ((Element, CGFloat) -> CGSize?)?
         func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
         func imageSize(_ element: Element) -> CGSize { .zero }
         func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? { element.kind == .media ? media?(element, maxWidth) : nil }
@@ -16,7 +16,7 @@ final class PortableChildDocumentTests: XCTestCase {
 
     private final class Surface: TestSurface, LoomViewSurface {
         private let measurer = Measurer()
-        var measuresMedia: LoomNativeControlMeasure? {
+        var measuresMedia: ((Element, CGFloat) -> CGSize?)? {
             get { measurer.media }
             set { measurer.media = newValue }
         }
@@ -192,7 +192,7 @@ final class PortableChildDocumentTests: XCTestCase {
         let editor = LoomHostView()
         var cards: [LoomHostView] = [], ready = false
         view.media = { e, _ in
-            if e.style.image == "composer:field" { return LoomViewSlot(editor) }
+            if e.image == "composer:field" { return LoomViewSlot(editor) }
             guard ready else { return nil }
             let child = LoomHostView(); cards.append(child); return LoomViewSlot(child)
         }
@@ -214,7 +214,7 @@ final class PortableChildDocumentTests: XCTestCase {
             Media("slot").id("slot")
         }
         """, [:])
-        view.media = { element, _ in element.style.image == "slot" ? LoomViewSlot(hosted) : nil }
+        view.media = { element, _ in element.image == "slot" ? LoomViewSlot(hosted) : nil }
         view.mediaMeasure = { _, _ in CGSize(width: 40, height: 20) }
         XCTAssertNil(view.childView(id: "card"))
         view.childDocuments["wallet.card"] = try card()

@@ -7,55 +7,7 @@ use loom_compiler::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// `LoomSensitivity`: what a function does that a screen change may not.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sensitivity {
-    SignIn,
-    Security,
-    Sessions,
-    Account,
-    Secrets,
-    Money,
-    Developer,
-    Connection,
-}
-
-impl Sensitivity {
-    pub fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "signIn" => Self::SignIn,
-            "security" => Self::Security,
-            "sessions" => Self::Sessions,
-            "account" => Self::Account,
-            "secrets" => Self::Secrets,
-            "money" => Self::Money,
-            "developer" => Self::Developer,
-            "connection" => Self::Connection,
-            _ => return None,
-        })
-    }
-
-    pub fn reason(self) -> &'static str {
-        match self {
-            Self::SignIn => "signs in or out",
-            Self::Security => {
-                "changes the passcode, two-step verification or other sign-in protection"
-            }
-            Self::Sessions => "ends sessions or signs other devices out",
-            Self::Account => "deletes or resets the account",
-            Self::Secrets => "reveals secret keys or sign-in data",
-            Self::Money => "moves money (payments, Stars, TON or gifts)",
-            Self::Developer => {
-                "changes developer settings, opens developer tools, crashes the app or resets its data"
-            }
-            Self::Connection => "changes how the app connects (proxy servers)",
-        }
-    }
-
-    pub fn refusal(self, name: &str) -> String {
-        format!("{name} {}, so a screen change can't use it", self.reason())
-    }
-}
+pub use loom_compiler::libraries::Sensitivity;
 
 pub fn sensitive_functions(libraries: &Libraries) -> BTreeMap<String, Sensitivity> {
     let mut sensitive = BTreeMap::new();
@@ -69,22 +21,6 @@ pub fn sensitive_functions(libraries: &Libraries) -> BTreeMap<String, Sensitivit
     sensitive
 }
 
-fn trust_name(trust: Trust) -> &'static str {
-    match trust {
-        Trust::Untrusted => "untrusted",
-        Trust::User => "user",
-        Trust::App => "app",
-    }
-}
-
-fn access_name(access: Trust) -> &'static str {
-    match access {
-        Trust::Untrusted => "public",
-        Trust::User => "user",
-        Trust::App => "app",
-    }
-}
-
 /// The libraries an override is checked against, with the sensitive functions the host marked
 /// (the compiler keeps no such mark) and whether a screen change refuses them.
 #[derive(Clone, Copy)]
@@ -95,22 +31,9 @@ pub struct LibraryCheck<'a> {
 }
 
 impl LibraryCheck<'_> {
-    fn refusal(&self, name: &str) -> Option<String> {
-        if !self.refuses_sensitive {
-            return None;
-        }
-        self.sensitive.get(name).map(|s| s.refusal(name))
-    }
-
     fn judge(&self, name: &str, access: Trust, trust: Trust) -> Option<String> {
-        if access > trust {
-            return Some(format!(
-                "{name} needs {} access; this screen is {}",
-                access_name(access),
-                trust_name(trust)
-            ));
-        }
-        self.refusal(name)
+        let sensitive = self.refuses_sensitive.then(|| self.sensitive.get(name).copied()).flatten();
+        loom_compiler::libraries::refusal(name, access, trust, sensitive)
     }
 
     fn named(&self, name: &str) -> Option<Trust> {
@@ -210,7 +133,7 @@ fn check_ops(
             ActionOp::AwaitGroup { branches, .. } => branches
                 .iter()
                 .find_map(|branch| check(branch.function, FunctionKind::Async)),
-            ActionOp::Animate { ops, .. } => check_ops(ops, check),
+            ActionOp::Animate { ops, .. } | ActionOp::Timer { ops, .. } => check_ops(ops, check),
             ActionOp::IfElse {
                 then, otherwise, ..
             } => check_ops(then, check).or_else(|| check_ops(otherwise, check)),

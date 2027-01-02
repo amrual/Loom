@@ -302,7 +302,7 @@ public extension NavigationBarStyle {
         view.hostHitTest = { [unowned view] point, routed in routed().flatMap { $0 === view && !view.hitsControl(at: view.convert(point, from: view.superview)) ? nil : $0 } }
         bars.append(Bar(view: view, owner: owner))
         view.media = { element, _ in
-            switch element.style.image {
+            switch element.image {
             case "navigation:center": return slots()?.center
             case "navigation:trailing": return slots()?.trailing
             default: return nil

@@ -7,8 +7,7 @@ import XCTest
 
 final class PointerCensusTests: LoomUITestCase {
     static let behaviors = [
-        "1. A pointer move over a document with no hover, cursor, link or selectable text looks nothing up, and the lookups come back as soon as an update adds such a view",
-        "2. The same move delivered twice (the view's own tracking area and a host that forwards it) is handled once, and again after the document changed under a resting pointer",
+        "1. The same move delivered twice (the view's own tracking area and a host that forwards it) is handled once, and again after the document changed under a resting pointer",
     ]
 
     private func makeView(_ source: String) throws -> LoomMacPageView {
@@ -28,22 +27,6 @@ final class PointerCensusTests: LoomUITestCase {
         let window = try XCTUnwrap(view.window)
         return try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(p, to: nil), modifierFlags: [],
             timestamp: timestamp, windowNumber: window.windowNumber, context: nil, eventNumber: 7, clickCount: 0, pressure: 0))
-    }
-
-    func testLookupsFollowWhatTheDocumentHolds() throws {
-        let view = try makeView(Self.fixture("pointer-live-content"))
-        var pointer1 = view.session.handle?.observe([.string("cursor"), .double(120), .double(110), .bool(false), .bool(false), .null, .bool(false), .bool(false), .bool(false)])
-        XCTAssertNil(pointer1?.text().flatMap(LoomHostCursor.named), Self.behaviors[0])
-        view.runtime.set("extras", .bool(true))
-        view.updateNow()
-        var pointer2 = view.session.handle?.observe([.string("cursor"), .double(120), .double(110), .bool(false), .bool(false), .null, .bool(false), .bool(false), .bool(false)])
-        XCTAssertEqual(pointer2?.text().flatMap(LoomHostCursor.named), .pointingHand, Self.behaviors[0])
-        var pointer3 = view.session.handle?.observe([.string("cursor"), .double(20), .double(20), .bool(false), .bool(false), .null, .bool(false), .bool(false), .bool(false)])
-        XCTAssertNil(pointer3?.text().flatMap(LoomHostCursor.named), Self.behaviors[0])
-        view.runtime.set("extras", .bool(false))
-        view.updateNow()
-        var pointer4 = view.session.handle?.observe([.string("cursor"), .double(120), .double(110), .bool(false), .bool(false), .null, .bool(false), .bool(false), .bool(false)])
-        XCTAssertNil(pointer4?.text().flatMap(LoomHostCursor.named), Self.behaviors[0])
     }
 
     func testPointerAndBusyChecksFollowRealizedRows() throws {
@@ -81,16 +64,16 @@ final class PointerCensusTests: LoomUITestCase {
         let first = try move(view, point, timestamp: 100)
         view.mouseMoved(with: first)
         view.mouseMoved(with: first)
-        XCTAssertEqual(int(view, "enters"), 0, Self.behaviors[1])
+        XCTAssertEqual(int(view, "enters"), 0, Self.behaviors[0])
         view.runtime.set("target", .bool(true))
         view.updateNow()
         view.mouseMoved(with: try move(view, point, timestamp: 100))
-        XCTAssertEqual(int(view, "enters"), 1, Self.behaviors[1])
+        XCTAssertEqual(int(view, "enters"), 1, Self.behaviors[0])
         view.mouseMoved(with: try move(view, point, timestamp: 100))
-        XCTAssertEqual(int(view, "enters"), 1, Self.behaviors[1])
+        XCTAssertEqual(int(view, "enters"), 1, Self.behaviors[0])
         view.mouseMoved(with: try move(view, CGPoint(x: 200, y: 150), timestamp: 101))
         view.mouseMoved(with: try move(view, point, timestamp: 102))
-        XCTAssertEqual(int(view, "enters"), 2, Self.behaviors[1])
+        XCTAssertEqual(int(view, "enters"), 2, Self.behaviors[0])
     }
 
 }

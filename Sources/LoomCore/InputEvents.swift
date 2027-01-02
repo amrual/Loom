@@ -158,10 +158,18 @@ public enum LoomDeveloperInput {
 }
 
 package enum LoomPointerLockBridge {
-    private static func call(_ args: [Value]) -> LoomRustReader? {
+    package static func call(_ args: [Value]) -> LoomRustReader? {
         let packet = [UInt8]("LPS1".utf8) + LoomRustPacket(.list([.string("pointerLock")] + args), compact: true).bytes
         guard let bytes = try? loom_page_input(0, packet, packet.count).bytes() else { return nil }
         return LoomRustReader(bytes)
+    }
+
+    @discardableResult
+    package static func passPress(_ page: UInt64) -> UInt64? {
+        let packet = [UInt8]("LPS1".utf8) + LoomRustPacket(.list([.string("passesPress"), u64(page)]), compact: true).bytes
+        guard let bytes = try? loom_page_input(0, packet, packet.count).bytes() else { return nil }
+        var reader = LoomRustReader(bytes)
+        return reader.integer(8)
     }
 
     private static func readLook(_ reader: inout LoomRustReader) -> [Value]? {

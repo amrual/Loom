@@ -1538,6 +1538,26 @@ fn a_view_moves_to_its_match_beside_a_light_the_window_plays() {
 }
 
 #[test]
+fn a_bounce_keeps_the_wake_of_a_tile_due_before_landing() {
+    use loom_runtime::session::Input::{Bool, Double, Int};
+    for delay in [None, Some(0.08), Some(2.)] {
+        let motion = delay.map_or_else(String::new, |delay| format!(".keyframes(scale: [0.5, 1], duration: 0.2, delay: {delay})"));
+        let mut page = Stage::open(&format!(r#"ScrollView {{ VStack(spacing: 0) {{
+            Rect().fill("accent").frame(width: 80, height: 80){motion}
+            Rect().frame(height: 600)
+        }} }}.scrollIndicators(false)"#));
+        assert_eq!(page.draw(0., &[]), delay);
+        let wheel = |dy, phase| [Int(3), Double(60.), Double(45.), Double(0.), Double(dy), Int(phase), Int(0), Bool(true), Int(0), Bool(false)];
+        page.events([60., 45.], &[&[Int(23), Bool(true)], &wheel(160., 1)]);
+        page.time = 0.02;
+        page.events([60., 45.], &[&wheel(0., 8)]);
+        let (_, _, plan, _, sole) = super::settling_edge(page.id).unwrap();
+        assert_eq!(sole, delay.is_none_or(|at| at >= plan.finish()), "{delay:?}");
+        assert_eq!(super::settling_edge(page.id).unwrap().4, sole);
+    }
+}
+
+#[test]
 fn what_a_page_waits_for_comes_with_the_frames_it_asks_for() {
     use loom_runtime::session::Input::{self, Bool, Double, Int, List, Null, Text};
     fn play(stage: &mut Stage, until: f64, even: bool) -> Vec<f64> {

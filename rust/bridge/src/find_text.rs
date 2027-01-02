@@ -148,7 +148,7 @@ pub fn block_corners(rects: &[ControlRect], outer: f64, inner: f64) -> Vec<Mark>
             let (inside, point_y, center_x, center_y) = if let Some(n) = adjacent
                 .filter(|n| probe >= n.x && probe < n.x + n.width && y >= n.y && y < n.y + n.height)
             {
-                let difference = if left && top {
+                let difference = if left {
                     r.x - n.x
                 } else {
                     r.x + r.width - (n.x + n.width)
@@ -240,6 +240,33 @@ fn selection_block_uses_neighbor_for_the_inside_turn() {
     assert_eq!(
         (left.rect.x, left.rect.y, left.rect.width, left.rect.height),
         (10., 20., 6., 24.)
+    );
+}
+
+#[test]
+fn bottom_left_inner_corner_uses_left_edge_difference() {
+    let left_aligned = [
+        ControlRect { x: 10., y: 0., width: 30., height: 20. },
+        ControlRect { x: 10., y: 16., width: 80., height: 20. },
+    ];
+    let left_marks = block_corners(&left_aligned, 8., 4.);
+    assert!(
+        !left_marks.iter().any(|m| m.kind & 7 == 5),
+        "unexpected bottom-left inner corner on flush-left block"
+    );
+
+    let right_aligned = [
+        ControlRect { x: 20., y: 0., width: 60., height: 20. },
+        ControlRect { x: 0., y: 16., width: 80., height: 20. },
+    ];
+    let right_marks = block_corners(&right_aligned, 8., 4.);
+    let bottom_left = right_marks
+        .iter()
+        .find(|m| m.kind == 5)
+        .expect("missing bottom-left inner corner on flush-right block");
+    assert_eq!(
+        (bottom_left.rect.x, bottom_left.rect.y, bottom_left.rect.width, bottom_left.rect.height),
+        (20., 16., 16., 12.)
     );
 }
 

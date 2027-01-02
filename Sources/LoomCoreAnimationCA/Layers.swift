@@ -185,10 +185,8 @@ public enum LoomVectorLayerTools {
 }
 
 public final class LoomCaptureHintPill {
-    public static var visibleDuration: TimeInterval = LoomCaptureHintPlan.visibleDuration
     public let layer = CALayer()
     private let label = CALayer()
-    private var hideWork: DispatchWorkItem?
     private var rendered: (text: String, scale: CGFloat, color: CGColor)?
 
     public init() {
@@ -209,34 +207,18 @@ public final class LoomCaptureHintPill {
         layer.frame = host.convert(frame, from: reference)
         label.frame = place
         if layer.superlayer !== host { host.addSublayer(layer) }
+        let opacity = layer.presentation()?.opacity ?? 0
+        layer.opacity = 0
+        LoomHostedKeyframes.run(.list([.string("captureHint"), .double(Double(opacity))]), on: layer, key: "fade") { [weak self] in
+            guard let self, self.layer.animation(forKey: "fade") == nil else { return }
+            self.layer.removeFromSuperlayer()
+        }
         LoomLayerTransaction.commit()
-        let fade = CABasicAnimation("opacity", from: layer.presentation()?.opacity ?? 0, to: 1, seconds: 0.15)
-        layer.opacity = 1
-        layer.add(fade, forKey: "fade")
-        hideWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.fadeOut() }
-        hideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + LoomCaptureHintPill.visibleDuration, execute: work)
     }
 
     public func hide() {
-        hideWork?.cancel()
-        hideWork = nil
         layer.removeAnimation(forKey: "fade")
         layer.removeFromSuperlayer()
-    }
-
-    private func fadeOut() {
-        hideWork = nil
-        LoomLayerTransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in
-            guard let self, self.hideWork == nil, self.layer.opacity == 0 else { return }
-            self.layer.removeFromSuperlayer()
-        }
-        let fade = CABasicAnimation("opacity", from: 1, to: 0, seconds: 0.3)
-        layer.opacity = 0
-        layer.add(fade, forKey: "fade")
-        LoomLayerTransaction.commit()
     }
 
     private func render(_ text: String, size: CGSize, scale: CGFloat, ink: CGColor, draw: (CGContext) -> Void) {

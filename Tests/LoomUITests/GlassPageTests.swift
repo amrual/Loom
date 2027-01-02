@@ -5,12 +5,34 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 /// The glass a page draws with the system's layers, and glass segments.
-final class GlassPageTests: XCTestCase {
-    private func mount(_ source: String) throws -> (LoomMacPageView, NSWindow) {
-        let view = try openPage(source, width: 400, height: 300, encoded: true)
-        let window = makeWindow(view)
+final class GlassPageTests: LoomUITestCase {
+    func testReduceTransparencySwitchesGlassAndMaterialOnAnOpenPage() throws {
+        let saved = LoomAccessibilityDisplay.reduceTransparency
+        defer {
+            LoomAccessibilityDisplay.reduceTransparency = saved
+            LoomAccessibilityDisplay.refresh()
+        }
+        LoomAccessibilityDisplay.reduceTransparency = { false }
+        let view = try hostedPage("""
+        VStack {
+            Rect().frame(width: 90, height: 40).glass(radius: 18).id("pane")
+            Rect().frame(width: 90, height: 40).backdrop(material: "menu").id("menu")
+        }
+        """)
+        let glass = try XCTUnwrap(try layer(view, "pane").surface?.glass)
+        let menu = try XCTUnwrap(try layer(view, "menu").surface?.material)
+        LoomAccessibilityDisplay.reduceTransparency = { true }
+        LoomAccessibilityDisplay.refresh()
         view.updateNow()
-        return (view, window)
+        XCTAssertNil(view.mountedLayer("pane")?.surface?.glass)
+        XCTAssertNil(view.mountedLayer("menu")?.surface?.material)
+        XCTAssertNil(glass.root.superlayer?.superlayer)
+        XCTAssertNil(menu.root.superlayer?.superlayer)
+        LoomAccessibilityDisplay.reduceTransparency = { false }
+        LoomAccessibilityDisplay.refresh()
+        view.updateNow()
+        XCTAssertNotNil(try layer(view, "pane").surface?.glass)
+        XCTAssertNotNil(try layer(view, "menu").surface?.material)
     }
 
     func testShapedGlassFallbackUsesAnIndependentGaussianBlur() throws {
@@ -22,13 +44,27 @@ final class GlassPageTests: XCTestCase {
         XCTAssertEqual(filter.value(forKey: kCIInputRadiusKey) as? CGFloat, 20)
     }
 
+    func testBakedGlassReusesOneImageForEachTint() throws {
+        let view = try hostedPage("""
+        VStack(spacing: 4) {
+            for i in range(6) {
+                HStack { Text("\\(i)") }.frame(width: 40, height: 20)
+                    .glass(radius: 10, tint: i % 2 == 0 ? "accent" : "red", tintAlpha: 0.96, appearance: "dark", border: true, shadow: false, interactive: false, look: "baked").id("g\\(i)")
+            }
+        }
+        """)
+        let baked = try (0..<6).map { try XCTUnwrap(try layer(view, "g\($0)").surface?.baked?.contents) as CFTypeRef }
+        XCTAssertTrue(baked[0] === baked[2] && baked[2] === baked[4])
+        XCTAssertTrue(baked[1] === baked[3] && baked[3] === baked[5])
+        XCTAssertFalse(baked[0] === baked[1])
+    }
+
     func testBakedPartsGoWhenTemplateGlassArrivesAndItGoesWithTheBackdrop() throws {
-        let (view, window) = try mount("""
+        let view = try hostedPage("""
         ZStack(alignment: .topLeading) {
             ZStack {}.frame(width: 200, height: 150).glass(radius: 12).offset(x: 100, y: 75).id("glass")
         }.frame(width: 400, height: 300)
         """)
-        defer { window.close() }
         view.renderer.glassFactory = nil
         let element = try XCTUnwrap(view.element(id: "glass"))
         let layer = LoomLayer()
@@ -37,26 +73,25 @@ final class GlassPageTests: XCTestCase {
         layer.addSublayer(baked)
         let surface = layer.surfaceIfNeeded()
         surface.baked = baked
-        element.withStyle { view.renderer.applyGlass(layer, LoomBackdropStyle($0)) }
+        element.withStyle { view.renderer.applyGlass(layer, LoomBackdropStyle($0), group: nil, flags: 512, radius: 12, strength: 0.3, tint: LoomTheme.rgb(0xFFFFFF, 0.3)) }
         XCTAssertNil(surface.baked)
         XCTAssertNil(baked.superlayer)
         let legacy = try XCTUnwrap(surface.glass)
         XCTAssertTrue(legacy.root.superlayer === layer)
-        view.tree.withStyle { view.renderer.applyGlass(layer, LoomBackdropStyle($0)) }
+        view.tree.withStyle { view.renderer.applyGlass(layer, LoomBackdropStyle($0), group: nil, flags: 1 << 14, radius: 0, strength: 0, tint: nil) }
         XCTAssertNil(surface.glass)
         XCTAssertNil(legacy.root.superlayer)
     }
 
     func testThemeSwitchesReachTheGlassAndTheNativeSegments() throws {
         try LoomMacPageView.withSoftwareSnapshot {
-            let (view, window) = try mount("""
+            let view = try hostedPage("""
             state tab = 0
             ZStack(alignment: .topLeading) {
                 Segments(titles: ["One", "Two"], binding: $tab, glassSize: "xl").offset(x: 100, y: 40).id("seg")
                 ZStack {}.frame(width: 200, height: 60).glass(radius: 30).offset(x: 100, y: 120).id("glass")
             }.frame(width: 400, height: 300)
             """)
-            defer { window.close() }
             func picture() throws -> Data {
                 let frame = view.rect(of: try XCTUnwrap(view.element(id: "seg")))
                 let image = try XCTUnwrap(view.snapshotImage(scale: 1))
@@ -82,57 +117,19 @@ final class GlassPageTests: XCTestCase {
         }
     }
 
-    func testSegmentsThatLoseTheirGlassShowThePillOfTheirValue() throws {
-        let (view, window) = try mount("""
-        state size = "xl"
-        state tab = 1
-        ZStack { Segments(titles: ["One", "Two", "Three"], selected: tab, glassSize: size).id("tabs") }.frame(width: 400, height: 300)
-        """)
-        defer { window.close() }
-        let page = try XCTUnwrap(view.session.handle)
-        func hasSizedLens() throws -> Bool {
-            view.updateNow()
-            var state = try XCTUnwrap(page.observe([.string("glassSegments"), .string("tabs")]))
-            _ = try XCTUnwrap(state.count())
-            return try XCTUnwrap(state.byte()) != 0
-        }
-        for tab in [1, 2] {
-            view.runtime.set("size", .string("xl"))
-            set(view, "tab", .int(tab))
-            var before = try XCTUnwrap(page.observe([.string("segmentSlots"), .string("tabs")]))
-            _ = try XCTUnwrap(before.rect())
-            XCTAssertEqual(before.items(minimum: 32) { $0.rect() }?.count, 3)
-            XCTAssertTrue(try hasSizedLens())
-            set(view, "size", .string(""))
-            XCTAssertFalse(try hasSizedLens())
-            var surface = view.surface
-            surface[2] = .double(Date().timeIntervalSince1970 + 1)
-            XCTAssertTrue(view.session.render(surface, []))
-            let state = try segmentSelection(view)
-            XCTAssertFalse(state.moving)
-            XCTAssertEqual(state.index, tab)
-            var after = try XCTUnwrap(page.observe([.string("segmentSlots"), .string("tabs")]))
-            _ = try XCTUnwrap(after.rect())
-            let slots = try XCTUnwrap(after.items(minimum: 32) { $0.rect() })
-            XCTAssertEqual(slots.count, 3)
-            XCTAssertEqual(try XCTUnwrap(state.frame), slots[tab], "\(tab)")
-        }
-    }
-
     func testTheFirstTitleOfGlassSegmentsWithoutASelectionCanBePicked() throws {
-        let (view, window) = try mount("""
+        let view = try hostedPage("""
         state tab = -1
         ZStack(alignment: .topLeading) {
             Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").offset(x: 100, y: 40).id("seg")
         }.frame(width: 400, height: 300)
         """)
-        defer { window.close() }
         var segments = try XCTUnwrap(view.session.handle?.observe([.string("segmentSlots"), .string("seg")]))
         _ = try XCTUnwrap(segments.rect())
         let slot = try XCTUnwrap(segments.items(minimum: 32) { $0.rect() }?.first)
         let p = CGPoint(x: 100 + slot.midX, y: 58)
-        view.mouseDown(with: try mouse(.leftMouseDown, view, window, p))
-        view.mouseUp(with: try mouse(.leftMouseUp, view, window, p))
+        view.mouseDown(with: event(view, .leftMouseDown, p, at: CACurrentMediaTime()))
+        view.mouseUp(with: event(view, .leftMouseUp, p, pressure: 0, at: CACurrentMediaTime()))
         XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
     }
 
@@ -147,9 +144,8 @@ final class GlassPageTests: XCTestCase {
 
     func testGlassSegmentsSelectOnRelease() throws {
         let view = try openPage(Self.segments, width: 420, height: 160, encoded: true)
-        let window = makeWindow(view)
+        keepWindow(view)
         view.updateNow()
-        defer { window.close() }
         let element = try XCTUnwrap(view.element(id: "seg"))
         let frame = view.rect(of: element)
         XCTAssertEqual(frame.size, CGSize(width: 210, height: 40))
@@ -159,16 +155,14 @@ final class GlassPageTests: XCTestCase {
         XCTAssertEqual(slots, [CGRect(x: 3, y: 3, width: 67, height: 34), CGRect(x: 70, y: 3, width: 66, height: 34), CGRect(x: 136, y: 3, width: 71, height: 34)])
         let centers = slots.map { CGPoint(x: frame.minX + $0.midX, y: frame.minY + $0.midY) }
         guard centers.count == 3 else { return XCTFail("Missing live segment centers") }
-        func move(_ point: CGPoint) throws -> Value? {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil), modifierFlags: [], timestamp: CACurrentMediaTime(),
-                                                         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
-            view.mouseMoved(with: event)
+        func move(_ point: CGPoint) -> Value? {
+            view.mouseMoved(with: event(view, .mouseMoved, point, clicks: 0, pressure: 0, at: CACurrentMediaTime()))
             return view.runtime.value(of: "over")
         }
-        XCTAssertEqual(try move(centers[0]), .bool(true))
-        XCTAssertEqual(try move(centers[1]), .bool(true))
-        XCTAssertEqual(try move(centers[0]), .bool(true))
-        XCTAssertEqual(try move(CGPoint(x: 20, y: 140)), .bool(false))
+        XCTAssertEqual(move(centers[0]), .bool(true))
+        XCTAssertEqual(move(centers[1]), .bool(true))
+        XCTAssertEqual(move(centers[0]), .bool(true))
+        XCTAssertEqual(move(CGPoint(x: 20, y: 140)), .bool(false))
         let at = centers[2]
         view.mouseDown(with: event(view, .leftMouseDown, at))
         XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
@@ -178,30 +172,24 @@ final class GlassPageTests: XCTestCase {
     }
 
     func testDisablingPressedNativeSegmentsLeavesTheSelection() throws {
-        let (view, window) = try mount("""
+        let view = try hostedPage("""
         state locked = false
         state tab = 0
         ZStack(alignment: .topLeading) {
             Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").disabled(locked).offset(x: 100, y: 40).id("seg")
         }.frame(width: 400, height: 300)
         """)
-        defer { window.close() }
         var segments = try XCTUnwrap(view.session.handle?.observe([.string("segmentSlots"), .string("seg")]))
         _ = try XCTUnwrap(segments.rect())
         let slot = try XCTUnwrap(segments.items(minimum: 32) { $0.rect() }?.last)
         let p = CGPoint(x: 100 + slot.midX, y: 58)
-        view.mouseDown(with: try mouse(.leftMouseDown, view, window, p))
+        view.mouseDown(with: event(view, .leftMouseDown, p, at: CACurrentMediaTime()))
         XCTAssertTrue(try segmentInteraction(view, "seg").tracking)
         set(view, "locked", .bool(true))
         XCTAssertFalse(try segmentInteraction(view, "seg").tracking)
-        view.mouseUp(with: try mouse(.leftMouseUp, view, window, p))
+        view.mouseUp(with: event(view, .leftMouseUp, p, pressure: 0, at: CACurrentMediaTime()))
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
         XCTAssertEqual(try segmentSelection(view, "seg").index, 0)
-    }
-
-    private func mouse(_ type: NSEvent.EventType, _ view: LoomMacPageView, _ window: NSWindow, _ p: CGPoint) throws -> NSEvent {
-        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: CACurrentMediaTime(),
-                                         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
     }
 }

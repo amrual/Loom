@@ -355,3 +355,11 @@ fn a_page_hears_what_was_picked_in_its_menu_and_that_the_menu_opened_and_closed(
     let rows = room.tree(&steps);
     assert_eq!(texts(&rows, "text"), ["opened, pick delete, closed, opened, pick 0, closed, opened, closed, got 1, got none, "]);
 }
+
+#[test]
+fn a_picture_after_a_click_does_not_catch_the_fade() {
+    let room = Room::new("press-leave");
+    room.write("page.loom", r##"Rect().fill("#FF0000").fillWidth().fillHeight().onTap {}"##);
+    let shot = |steps: &[&str]| room.shot(&[&["--size", "200x100"], steps].concat()).unwrap();
+    assert_eq!(shot(&["--click", "50,50"]), shot(&[]));
+}
