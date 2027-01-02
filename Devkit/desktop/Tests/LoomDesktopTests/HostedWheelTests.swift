@@ -1,5 +1,4 @@
 #if os(Linux) || os(Windows)
-import CLoomHost
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -18,15 +17,6 @@ class HostedStageTestCase: WindowStageTestCase {
     }
 
     func click(_ x: Float, _ y: Float, button: UInt32 = 0, clicks: UInt32 = 1) { for kind: UInt32 in 1...2 { mouse(kind, x, y, button, clicks, 0) } }
-
-    func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _: UInt32) {
-        sendLed {
-            guard kind != 3 else { return loom_host_send_mouse(0, -10, -10, false, 0) }
-            loom_host_send_mouse(kind == 0 && button > 0 ? 3 : kind, x, y, kind > 0 && button == 1, clicks)
-        }
-    }
-
-    func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _: Bool) { sendLed { loom_host_send_scroll(x, y, dx, dy) } }
 }
 
 final class HostedWheelTests: HostedStageTestCase {
