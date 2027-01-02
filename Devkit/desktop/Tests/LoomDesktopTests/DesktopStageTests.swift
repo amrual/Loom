@@ -3919,6 +3919,36 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
     }
 
+    private func capturedLedStage(_ inside: String = "", protected: Bool = false, secret: String? = nil) throws -> [UInt8] {
+        let (view, _, part) = try presented(inside: inside)
+        secret.map { view.setSecretText($0, for: "phrase.0") }
+        view.runtime.set("protects", .bool(protected))
+        view.updateNow()
+        draw()
+        _ = try present(part, in: view)
+        draw()
+        let file = temporaryFile(".png")
+        XCTAssertTrue(try Desktop.run(try XCTUnwrap(stage).screen, Options(["part.loom", "--scale", "1", "--shot", file.path])))
+        return try capturedPixels(Data(contentsOf: file), byteCount: 400 * 600 * 4) { read in _ = try paintedData(CGSize(width: 1, height: 1)) { _ in read() } }
+    }
+
+    func testACaptureOfALedStageDrawsAPresentedElement() throws {
+        let bytes = try capturedLedStage()
+        func color(_ x: Int, _ y: Int) -> [UInt8] { Array(bytes[(y * 400 + x) * 4 ..< (y * 400 + x) * 4 + 4]) }
+        XCTAssertEqual(color(105, 240), [0, 255, 0, 255])
+        XCTAssertTrue([[255, 0, 0, 255], [0, 0, 255, 255]].contains(color(105, 215)), "\(color(105, 215))")
+    }
+
+    func testACaptureOfALedStageHoldsNothingOfAProtectedPresentedElement() throws {
+        let bytes = try capturedLedStage(protected: true)
+        XCTAssertEqual(Set(stride(from: 0, to: bytes.count, by: 4).map { Array(bytes[$0 ..< $0 + 4]) }).count, 1)
+    }
+
+    func testACaptureOfALedStageHoldsNothingOfASecretInAPresentedElement() throws {
+        let bytes = try capturedLedStage(#"Text("").secretText("phrase.0").frame(width: 40, height: 20)"#, secret: "abandon")
+        XCTAssertEqual(Set(stride(from: 0, to: bytes.count, by: 4).map { Array(bytes[$0 ..< $0 + 4]) }).count, 1)
+    }
+
     func testALedStageNamesTheMediaOfAPresentedSourceThatMayBeShown() throws {
         let (view, _, part) = try presented()
         draw()
