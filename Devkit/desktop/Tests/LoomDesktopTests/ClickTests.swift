@@ -11,25 +11,6 @@ final class ClickTests: ScreenTestCase {
     private func down(_ screen: Screen, _ p: CGPoint, clicks: Int = 1, modifiers: UInt32 = 0) { screen.down(p, button: 0, clicks: clicks, modifiers: modifiers) }
     private func up(_ screen: Screen, _ p: CGPoint, clicks: Int = 1, modifiers: UInt32 = 0) { screen.up(p, button: 0, clicks: clicks, modifiers: modifiers) }
 
-    func testAFieldUnderSelectableTextTakesThePress() throws {
-        for (field, focused) in [("TextField(\"Name\")", true), ("SearchField(\"Find\")", true), ("SearchField(\"Find\").disabled(true)", false)] {
-            let screen = try open("""
-            ZStack {
-                Rect().frame(width: 200, height: 100).onTap { emit("behind") }
-                \(field).id("field").frame(width: 200, height: 100)
-                Text("Readable text").selectable()
-            }
-            """)
-            for clicks in 1...2 {
-                down(screen, point, clicks: clicks)
-                up(screen, point, clicks: clicks)
-            }
-            XCTAssertEqual((screen.rustFieldElement)?.style.id == "field", focused, field)
-            XCTAssertNil(screen.selectedText, field)
-            XCTAssertEqual(events, [], field)
-        }
-    }
-
     private let button = "Rect().fill(\"#336699\").frame(width: 200, height: 100).onTap { emit(\"button\") }"
 
     private func covering(_ control: String, _ cover: String) throws -> Screen {

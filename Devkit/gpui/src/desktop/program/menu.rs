@@ -104,7 +104,12 @@ impl Page {
             let focused = page.focused_identity()?;
             let instance = page.snapshot().ok()?.session.instances().iter().position(|instance| instance.identity == focused)?;
             let frame = page.visible_frame(instance as u32, None, Some(0.)).ok()??;
-            Some([frame.x + frame.width / 2., frame.y + frame.height / 2.])
+            let (drawn, whole) = (page.drawn_frame(instance as u32).ok()?, page.inspected_frame_in(instance as u32, None).ok()?);
+            let middle = |start: f64, length: f64| start + length / 2.;
+            Some([
+                middle(frame.x, frame.width) + middle(drawn.x, drawn.width) - middle(whole.x, whole.width),
+                middle(frame.y, frame.height) + middle(drawn.y, drawn.height) - middle(whole.y, whole.height),
+            ])
         });
         middle.flatten()
     }
