@@ -7741,3 +7741,20 @@ fn a_part_that_lifts_out_of_its_block_leaves_from_where_the_path_put_it() {
     }
     assert_eq!(places, [Frame { x: 30., y: 100., width: 40., height: 40. }; 3]);
 }
+
+#[test]
+fn a_request_to_pass_a_press_is_kept_until_taken_once() {
+    let ask = |args: &[Vec<u8>]| {
+        let packet = [b"LPS1LPI1".to_vec(), list(args)].concat();
+        let answer = crate::loom_page_input(0, packet.as_ptr(), packet.len());
+        let is_done = answer.state == crate::DONE;
+        crate::loom_bridge_free(answer.id);
+        is_done
+    };
+    crate::take_passed_press();
+    ask(&[text("passesPress")]);
+    assert_eq!(crate::take_passed_press(), None);
+    assert!(ask(&[text("passesPress"), int(42)]));
+    assert_eq!(crate::take_passed_press(), Some(42));
+    assert_eq!(crate::take_passed_press(), None);
+}

@@ -124,6 +124,7 @@ pub(super) struct Hands {
     pub(super) dropped: RefCell<super::drops::Dropped>,
     pub(super) copied: RefCell<Option<(u64, Vec<u64>, String)>>,
     before_press: RefCell<Option<String>>,
+    pressed_with: Cell<[u32; 2]>,
     session: Cell<u32>,
     pub(super) types: Cell<bool>,
     led: Cell<Option<InstanceId>>,
@@ -598,6 +599,9 @@ impl Page {
     }
 
     pub(super) fn pointer(&self, kind: u32, at: [f64; 2], button: u32, clicks: u32, modifiers: u32) {
+        if !self.0.is_inner {
+            self.hand_on_press();
+        }
         let hands = &self.0.hands;
         if matches!(kind, 1 | 2) || kind == 0 && hands.pointer.get() != Some(at) {
             hands.keyed.set(None);
@@ -634,8 +638,30 @@ impl Page {
 
     fn held_pointer(&self, pointer: Pointer, at: [f64; 2], clicks: u32, modifiers: u32) -> bool {
         let [x, y] = at;
-        let hands = &self.0.hands;
+        if pointer == Pointer::Press {
+            self.0.hands.pressed_with.set([clicks, modifiers]);
+        }
         let steps = self.0.holder.borrow_mut().pointer(pointer, Point { x, y }, |slot, at| self.held_at(slot, at));
+        self.follow_steps(pointer, steps, at, clicks, modifiers)
+    }
+
+    pub(super) fn hand_on_press(&self) {
+        let Some(from) = loom_bridge::take_passed_press() else { return };
+        if self.has_popup() || self.shows_menu() {
+            return;
+        }
+        for page in self.tree() {
+            let steps = page.0.holder.borrow_mut().hand_on(from);
+            if let Some(at) = steps.last().and_then(|step| step.at) {
+                let [clicks, modifiers] = page.0.hands.pressed_with.get();
+                page.follow_steps(Pointer::Press, steps, [at.x, at.y], clicks, modifiers);
+                return;
+            }
+        }
+    }
+
+    fn follow_steps(&self, pointer: Pointer, steps: Vec<Step>, at: [f64; 2], clicks: u32, modifiers: u32) -> bool {
+        let hands = &self.0.hands;
         let keys_to = self.0.holder.borrow().keys_to();
         if let Some(took) = keys_to {
             let others = self.0.inner.borrow().iter().filter(|held| held.page.0.id != took).map(|held| held.page.clone()).collect::<Vec<_>>();

@@ -64,6 +64,7 @@ mod pins;
 mod pointer;
 pub(crate) mod holder;
 pub(crate) mod pointer_lock;
+pub(crate) mod press_pass;
 mod popovers;
 mod row_ways;
 pub(crate) mod navigation;

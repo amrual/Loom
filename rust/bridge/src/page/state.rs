@@ -356,6 +356,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
         if let Some(answer) = super::pointer_lock::request(data) {
             return answer;
         }
+        if let Some(answer) = super::press_pass::request(data) {
+            return answer;
+        }
         return root_command(data);
     }
     let Some(handle) = find::<PageHandle>(id) else {
