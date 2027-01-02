@@ -22,7 +22,7 @@ final class ImageShotTests: XCTestCase {
         try "{\"stencil\": \"photo.png\"}".write(to: media, atomically: true, encoding: .utf8)
         let page = folder.appendingPathComponent("page.loom"), file = folder.appendingPathComponent("shot.png")
         try "ZStack { \(body) }".write(to: page, atomically: true, encoding: .utf8)
-        let options = try Options([page.path, "--icons", folder.path, "--media", media.path, "--size", "60x60", "--shot", file.path] + steps)
+        let options = try Options([page.path, "--icons", folder.path, "--media", media.path, "--size", "60x60", "--shot", file.path] + steps + ["--wait", "0.5"])
         let screen = try Screen(options)
         if offset > 0 {
             screen.frame(CGSize(width: 60, height: 60), scale: 1, time: 0)
