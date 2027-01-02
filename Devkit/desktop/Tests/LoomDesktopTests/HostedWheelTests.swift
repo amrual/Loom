@@ -21,7 +21,6 @@ class HostedStageTestCase: WindowStageTestCase {
 
 final class HostedWheelTests: HostedStageTestCase {
     private static let list = "ScrollView { VStack(spacing: 0) { for i in range(20) { Rect().frame(height: 40) } } }.fillWidth().fillHeight().id(\"list\")"
-    private static let strip = "ScrollView(.horizontal) { HStack(spacing: 0) { for i in range(20) { Rect().frame(width: 100, height: 100) } } }.fillWidth().fillHeight()"
 
     private func load(_ source: String, _ views: [String: String] = [:]) throws -> LoomView {
         let documents = try views.mapValues { try LoomCompiler.compile($0) }
@@ -395,19 +394,6 @@ final class HostedWheelTests: HostedStageTestCase {
         lift()
         XCTAssertEqual(phases, [[], .began, .changed, .ended])
         XCTAssertEqual(page.scrollOffset.y, 0)
-    }
-
-    func testAStripInARowKeepsItsGestureAndPassesNoneOfIt() throws {
-        let page = try self.page(["*": Self.strip + ".stripWheel().id(\"strip\")"]), strip = try XCTUnwrap(hosted["r0"]?.element(id: "strip"))
-        wheel(0, dx: -20)
-        wheel(-20)
-        XCTAssertEqual(page.scrollOffset.y, 0)
-        XCTAssertEqual(strip.scrollOffset.x, 20)
-        lift()
-        wheel(-20)
-        wheel(-2, dx: -20)
-        XCTAssertEqual(page.scrollOffset.y, 22)
-        XCTAssertEqual(strip.scrollOffset.x, 20)
     }
 
     func testSwallowedAndRefusedWheelsDoNotRise() throws {

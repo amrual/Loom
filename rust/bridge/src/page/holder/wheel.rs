@@ -67,6 +67,7 @@ impl Holder {
                 if self.gesture.outer_took || offers.is_empty() {
                     offers.push(outer);
                 }
+                self.gesture.last = None;
                 offers
             }
             Roll::Notch | Roll::Finger => {
