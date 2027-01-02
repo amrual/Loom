@@ -194,6 +194,7 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
     case (0, 33):
         let (kind, button, p) = (whole(1), whole(5), CGPoint(x: number(17), y: number(25)))
         LoomHostPointerButtons.followMouse(kind: kind, button: button)
+        Desktop.screen?.scrollingByTouch = false
         switch kind {
         case 1 where button > 2, 2 where button > 2:
             if kind == 1, button == 3 { goBack() }
@@ -207,9 +208,13 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
     case (1, 39):
         let (p, dx, dy, precise, modifiers) = (CGPoint(x: number(7), y: number(15)), number(23), number(31), told[2] != 0, whole(3))
         switch told[1] {
-        case 0: taken = stageTakesWheel(p, dx: dx, dy: dy, precise: precise, modifiers: modifiers)
+        case 0:
+            Desktop.screen?.scrollingByTouch = told[2] == 3
+            taken = stageTakesWheel(p, dx: dx, dy: dy, precise: precise, modifiers: modifiers)
         case 1: taken = stageTurnsPicture(p, dx: dx, dy: dy, precise: precise, modifiers: modifiers, zooms: false)
-        default: taken = Desktop.stage?.endScroll(told[1] == 2 ? .ended : .cancelled) == true
+        default:
+            taken = Desktop.stage?.endScroll(told[1] == 2 ? .ended : .cancelled) == true
+            Desktop.screen?.scrollingByTouch = false
         }
     case (2, 6...):
         guard let name = String(bytes: told[6...], encoding: .utf8) else { break }

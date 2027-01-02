@@ -152,4 +152,43 @@ final class LedPageHostTests: XCTestCase {
         XCTAssertTrue(row.isTrackingReveal)
         XCTAssertEqual([asked, claimed], [1, 1])
     }
+
+    func testAFingerScrollIsKnownAsOneUntilItEndsAndNeitherRestsNorHovers() throws {
+        let row = try page()
+        try show(row)
+        let endsAtRest = Screen.endsScrollAtRest
+        defer { Screen.endsScrollAtRest = endsAtRest }
+        Screen.endsScrollAtRest = true
+        var phases: [LoomEventPhase] = []
+        row.onHostScrollWheel = { phases.append($0.eventPhase); return true }
+        let screen = stage.screen
+        func turn(_ turn: UInt8, _ source: UInt8) { _ = offer(1, [turn, source], [0], [40, 20, 0, turn < 2 ? -10 : 0]) }
+        func rests(_ source: UInt8) -> Bool {
+            screen.clock.advance(to: screen.clock.now + 1)
+            turn(0, source)
+            return phases.last == .began
+        }
+        func hovers() -> Bool {
+            screen.stirred = true
+            screen.hoverAfterScroll(CGPoint(x: 40, y: 20))
+            return !screen.stirred
+        }
+        for (source, isFinger) in [(UInt8(3), true), (1, false), (2, false), (7, false), (0, false)] {
+            turn(0, source)
+            XCTAssertEqual(screen.scrollingByTouch, isFinger, "\(source)")
+            XCTAssertEqual(hovers(), !isFinger, "\(source)")
+            if source != 0 && source != 2 { XCTAssertEqual(rests(source), !isFinger, "\(source)") }
+            turn(2, 1)
+            XCTAssertFalse(screen.scrollingByTouch)
+        }
+        turn(0, 3)
+        turn(3, 1)
+        XCTAssertFalse(screen.scrollingByTouch)
+        turn(0, 3)
+        _ = offer(0, [], [0, 0, 0, 0], [40, 20])
+        XCTAssertFalse(screen.scrollingByTouch)
+        turn(3, 1)
+        _ = offer(1, [0, 3], [0], [40, 20, 0])
+        XCTAssertFalse(screen.scrollingByTouch)
+    }
 }

@@ -1111,6 +1111,7 @@ extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifie
             SHOWN_PRESS => 1,
             kind => kind,
         };
+        page.0.host.finger.set(false);
         let was_looking = page.is_looking();
         let Some(at) = page.lead_pointer(told, [x.into(), y.into()], button) else { return };
         let drags = told == 1 && button == 0 && super::super::wm::is_bare(super::super::panes::current()) && page.is_background(at);
@@ -1153,12 +1154,13 @@ extern "C" fn lift(x: f64, y: f64, _: window::LoomScrollState) -> bool {
     touched().is_some_and(|page| !page.is_looking() && (page.host_takes_wheel(Turn::Ended, [0.; 2], [x, y], true, 0) || page.lift([x, y])))
 }
 
-extern "C" fn reset_scroll(is_started: bool, _: bool, _: window::LoomScrollState) {
+extern "C" fn reset_scroll(is_started: bool, is_finger: bool, _: window::LoomScrollState) {
     if let Some(page) = touched() {
         if !page.host_takes_wheel(Turn::Cancelled, [0.; 2], [0.; 2], true, 0) {
             page.cancel_rolling();
         }
         page.begin_sweep(is_started);
+        page.0.host.finger.set(is_started && is_finger);
     }
 }
 
