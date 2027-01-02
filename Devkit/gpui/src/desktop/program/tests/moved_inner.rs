@@ -246,3 +246,39 @@ fn an_edit_menu_of_an_inner_page_takes_its_own_presses() {
     ]);
     assert_eq!(tidy(heard.take()), ["child typed x"]);
 }
+
+#[test]
+fn the_second_button_keeps_a_slider_drag_in_an_inner_page() {
+    let child = r#"state volume = 0
+        Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 60).onChange { emit("changed", newValue) }"#;
+    let inner = r#"VStack(spacing: 0) { Rect().frame(width: 200, height: 40)
+        Media("child").frame(width: 200, height: 60) }"#;
+    let outer = r#"state volume = 0
+        VStack(spacing: 0) { Rect().frame(width: 200, height: 40)
+        Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 60).onChange { emit("changed", newValue) } }"#;
+    let mut seen = Vec::new();
+    for (source, is_inner) in [(outer, false), (inner, true)] {
+        for second in [[100., 20.], [100., 70.]] {
+            let heard = Heard::default();
+            let events = watched(source, [200., 100.], |index, page, _| {
+                page.wait(1. / 60.);
+                match index {
+                    0 => {
+                        if is_inner {
+                            embed(page, "child", child, &heard, false);
+                        }
+                    }
+                    1 => (),
+                    2 => hold(page, 8., 70.),
+                    3 => right(page, second[0], second[1]),
+                    4 => mouse_at(page, 150., 70., true),
+                    5 => let_go(page, 150., 70.),
+                    _ => return false,
+                }
+                true
+            });
+            seen.push(tidy([events, heard.take()].concat()).len());
+        }
+    }
+    assert_eq!(seen, [2, 2, 2, 2], "window then inner page, second press outside and inside the slider");
+}
