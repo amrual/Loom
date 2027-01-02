@@ -294,65 +294,112 @@ fn a_shift_press_past_a_short_line_keeps_the_selection_and_more_clicks_take_word
     assert_eq!(seen, ["one", "one two three", "one two three", "one", "one"].map(|text| Some(text.to_owned())));
 }
 
+type Act = Box<dyn Fn(&Page)>;
+type Bands = &'static [[u32; 4]];
+
+fn marks(source: &str, scale: f32, is_left: bool, acts: &[Act]) -> (Option<String>, Vec<[u32; 4]>) {
+    let _guard = exclusive();
+    let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
+    let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+    let environment = Environment::new(&[], &[]).unwrap().with_palette([("selection", [178. / 255., 206. / 255., 232. / 255., 1.]), ("text", RED)]).unwrap();
+    let document = Document { bytes: &bytes, trust: Trust::App, is_dark: false, is_right_to_left: false, is_fixture: false, background: None, glass: None, state: &[], functions: &[], environment, pictures: Rc::new(|_| None), models: Vec::new(), sounds: None, fonts: None, menu: None, checks_words: false };
+    let mut text = None;
+    let shown = picture(document, [400., 240.], scale, Told(Heard::default()), |index, page| {
+        page.wait(1. / 60.);
+        let index = index as usize;
+        if let Some(act) = index.checked_sub(1).and_then(|step| acts.get(step)) {
+            act(page);
+        }
+        if index == acts.len() + 1 {
+            text = chosen(page);
+            super::super::super::window::set_test_left(is_left);
+        }
+        index < acts.len() + 4
+    })
+    .unwrap();
+    super::super::super::window::set_test_left(false);
+    let fill = if is_left { [170, 170, 170] } else { [178, 206, 232] };
+    let mut bands: Vec<[u32; 4]> = Vec::new();
+    for y in 0..shown.height() {
+        let mut row = (0..shown.width()).filter(|&x| shown.get_pixel(x, y).0[..3] == fill);
+        let Some(first) = row.next() else { continue };
+        let end = row.last().unwrap_or(first) + 1;
+        match bands.last_mut().filter(|band| band[3] == y) {
+            Some(band) => *band = [band[0].min(first), band[1], band[2].max(end), y + 1],
+            None => bands.push([first, y, end, y + 1]),
+        }
+    }
+    (text, bands)
+}
+
 #[test]
 fn presses_drags_and_shift_presses_take_words_and_lines_of_selectable_text() {
     let page = |content: &str| format!("VStack(alignment: .leading, spacing: 0) {{ {content}; Spacer() }}.padding(12).frame(width: 400, height: 240)");
-    let words = page(r#"Text("Words that can be marked").font(size: 15).selectable()"#);
-    let presses: [([f32; 2], usize, bool); 4] = [([40., 20.], 2, false), ([150., 20.], 1, true), ([40., 20.], 3, false), ([300., 200.], 1, false)];
-    let mut seen = Vec::new();
-    film(&words, [400., 240.], |index, page| {
-        page.wait(1. / 60.);
-        if index > 1 {
-            seen.push(chosen(page));
-        }
-        let Some(&(point, count, shift)) = (index as usize).checked_sub(1).and_then(|step| presses.get(step)) else { return index == 0 };
-        pressed(page, MouseButton::Left, point, count, shift);
-        true
-    });
-    assert_eq!(seen, [Some("Words"), Some("Words that can be m"), Some("Words that can be marked"), None].map(|text| text.map(str::to_owned)));
-    for (look, text, expected) in [
-        (".textAlign(.leading)", "One line and then another one that is longer than its box", ["en another one that is longe", "en another one that is longer than its box"]),
-        (".textAlign(.trailing)", "Some first line\\n\\nand after an empty line", ["me first line\n", "me first line\n\nand afte"]),
-        (".textAlign(.center).lineHeight(24)", "מילים שאפשר לסמן כאן and some Latin words", ["ש", "ר ל"]),
-        (".lineLimit(2)", "Words that go on for much longer than the two lines they are given here", ["on for much longer than the t", "on for much longer than"]),
-        (".markdown()", "A [link](a), **bold** and `code` over more than one line of the text", ["d `code` over more than o", "d `code` over more than one line of the text"]),
-    ] {
-        let source = page(&format!("Text(\"{text}\").font(size: 15).frame(width: 180){look}.selectable()"));
-        let mut seen = Vec::new();
-        film(&source, [400., 240.], |index, page| {
-            page.wait(1. / 60.);
-            if index > 1 {
-                seen.push(chosen(page).unwrap_or_default());
-            }
-            let Some(&[x, y]) = (index as usize).checked_sub(1).and_then(|step| [[125., 40.], [90., 56.]].get(step)) else { return index == 0 };
+    let click = |point: [f32; 2], count: usize, shift: bool| -> Act { Box::new(move |page| pressed(page, MouseButton::Left, point, count, shift)) };
+    let drag = |[x, y]: [f32; 2]| -> Act {
+        Box::new(move |page| {
             mouse_at(page, 110., 20., false);
             hold(page, 110., 20.);
             mouse_at(page, x, y, true);
             let_go(page, x, y);
-            true
-        });
-        assert_eq!(seen, expected, "{look}");
+        })
+    };
+    let scroll: Act = Box::new(|page| page.input(PlatformInput::Scroll(gpui::ScrollEvent { position: at(150., 100.), delta: gpui::ScrollDelta::Pixels(at(0., -20.)), ..Default::default() })));
+    let mut wrong = Vec::new();
+    let mut check = |name: &str, source: &str, acts: &[Act], is_left: bool, expected: &[(Option<&str>, [Bands; 2])]| {
+        for (step, &(text, bands)) in expected.iter().enumerate() {
+            for (scale, bands) in [1., 2.].into_iter().zip(bands) {
+                let seen = marks(source, scale, is_left, &acts[..=step]);
+                if seen != (text.map(str::to_owned), bands.to_vec()) {
+                    wrong.push(format!("{name} {scale}x left {is_left} step {step}: {seen:?}"));
+                }
+            }
+        }
+    };
+    let words = page(r#"Text("Words that can be marked").font(size: 15).selectable()"#);
+    let presses = [click([40., 20.], 2, false), click([150., 20.], 1, true), click([40., 20.], 3, false), click([300., 200.], 1, false)];
+    for is_left in [false, true] {
+        check("words", &words, &presses, is_left, &[
+            (Some("Words"), [&[[12, 11, 54, 31]], &[[24, 21, 109, 62]]]),
+            (Some("Words that can be m"), [&[[12, 11, 150, 31]], &[[24, 21, 300, 62]]]),
+            (Some("Words that can be marked"), [&[[12, 11, 188, 31]], &[[24, 21, 376, 62]]]),
+            (None, [&[], &[]]),
+        ]);
+    }
+    let drags = [drag([125., 40.]), drag([90., 56.])];
+    let looks: [(&str, &str, [(Option<&str>, [Bands; 2]); 2]); 5] = [
+        (".textAlign(.leading)", "One line and then another one that is longer than its box", [
+            (Some("en another one that is longe"), [&[[12, 11, 186, 50]], &[[24, 21, 372, 100]]]),
+            (Some("en another one that is longer than its box"), [&[[12, 11, 186, 69]], &[[24, 21, 372, 138]]]),
+        ]),
+        (".textAlign(.trailing)", "Some first line\\n\\nand after an empty line", [
+            (Some("me first line\n"), [&[[113, 11, 192, 31]], &[[226, 21, 384, 62]]]),
+            (Some("me first line\n\nand afte"), [&[[37, 11, 194, 69]], &[[74, 21, 388, 138]]]),
+        ]),
+        (".textAlign(.center).lineHeight(24)", "מילים שאפשר לסמן כאן and some Latin words", [
+            (Some("ש"), [&[[111, 0, 121, 240]], &[[222, 0, 243, 480]]]),
+            (Some("ר ל"), [&[[92, 0, 110, 240]], &[[184, 0, 221, 480]]]),
+        ]),
+        (".lineLimit(2)", "Words that go on for much longer than the two lines they are given here", [
+            (Some("on for much longer than the t"), [&[[12, 11, 189, 50]], &[[24, 21, 378, 100]]]),
+            (Some("on for much longer than"), [&[[12, 11, 189, 50]], &[[24, 21, 378, 100]]]),
+        ]),
+        (".markdown()", "A [link](a), **bold** and `code` over more than one line of the text", [
+            (Some("d `code` over more than o"), [&[[12, 11, 170, 50]], &[[24, 21, 341, 100]]]),
+            (Some("d `code` over more than one line of the text"), [&[[12, 11, 187, 69]], &[[24, 21, 374, 138]]]),
+        ]),
+    ];
+    for (look, text, expected) in looks {
+        check(look, &page(&format!("Text(\"{text}\").font(size: 15).frame(width: 180){look}.selectable()")), &drags, false, &expected);
     }
     let list = page(r#"ScrollView { LazyVStack(spacing: 6) { for i in range(30) key i { Text("Row \(i) with words").font(size: 15).textAlign(.leading).frame(width: 260, height: 24).selectable() } } }.frame(width: 300, height: 200)"#);
-    let mut seen = Vec::new();
-    film(&list, [400., 240.], |index, page| {
-        page.wait(1. / 60.);
-        match index {
-            1 => pressed(page, MouseButton::Left, [45., 54.], 2, false),
-            2 => {
-                seen.push(chosen(page));
-                page.input(PlatformInput::Scroll(gpui::ScrollEvent { position: at(150., 100.), delta: gpui::ScrollDelta::Pixels(at(0., -20.)), ..Default::default() }));
-            }
-            3 => {
-                seen.push(chosen(page));
-                pressed(page, MouseButton::Left, [45., 100.], 3, false);
-            }
-            4 => seen.push(chosen(page)),
-            _ => (),
-        }
-        index < 4
-    });
-    assert_eq!(seen, ["1", "1", "Row 3 with words"].map(|text| Some(text.to_owned())));
+    let acts = [click([45., 54.], 2, false), scroll, click([45., 100.], 3, false)];
+    check("list", &list, &acts, false, &[
+        (Some("1"), [&[[45, 44, 53, 64]], &[[90, 87, 107, 128]]]),
+        (Some("1"), [&[[45, 24, 53, 44]], &[[90, 47, 107, 88]]]),
+        (Some("Row 3 with words"), [&[[12, 84, 131, 104]], &[[24, 167, 262, 208]]]),
+    ]);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 const RED: [f64; 4] = [1., 0., 0., 1.];
