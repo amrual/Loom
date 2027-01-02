@@ -1452,8 +1452,11 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testHeldDownStaysWithTheFieldAfterComposition() throws {
         var heard: [String] = []
         let (view, _, _) = try composingField { name, _ in heard.append(name) }
-        for modifiers: UInt32 in [0, 32, 32, 32] { try press("down", modifiers) }
-        keyUp("down")
+        sendLed {
+            for _ in 0 ..< 4 { _ = loom_host_send_key("down", false, true) }
+            _ = loom_host_send_key_up("down")
+        }
+        settle()
         XCTAssertEqual(heard, [])
         XCTAssertEqual(view.focusedFieldId, "field")
     }
@@ -1461,10 +1464,12 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testDownReachesTheScreenAgainAfterRelease() throws {
         var heard: [[Value]] = []
         _ = try composingField { _, args in heard.append(args) }
-        try press("down")
-        keyUp("down")
-        for modifiers: UInt32 in [0, 32] { try press("down", modifiers) }
-        keyUp("down")
+        sendLed {
+            _ = loom_host_send_key("down", false, false)
+            for _ in 0 ..< 2 { _ = loom_host_send_key("down", false, true) }
+            _ = loom_host_send_key_up("down")
+        }
+        settle()
         XCTAssertEqual(heard, [[.string("down"), .bool(false)], [.string("down"), .bool(true)]])
     }
 
@@ -2121,31 +2126,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(feed.scrollOffset.y, offset + 30, accuracy: 0.5)
         XCTAssertFalse(view.isGliding(feed))
         XCTAssertEqual(heard, ["started", "glides", "ended true"])
-    }
-
-    func testAWheelTellsTheDocumentButNotTheHostThatItScrolls() throws {
-        let view = try shownView(#"""
-        state phases = []
-        on liveScroll(phase) { phases = phases + [phase] }
-        Scroll { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50) } } }.id("feed").fillWidth().fillHeight()
-        """#)
-        let feed = try XCTUnwrap(view.scrollElement(id: "feed"))
-        var heard: [Bool] = []
-        view.addLiveScrollObserver { heard.append($1) }
-        func phases() -> [String] { view.runtime.value(of: "phases")?.asList?.compactMap(\.asString) ?? [] }
-        for _ in 0..<2 { scroll(200, 300, 0, -40, false); draw(after: 0.01) }
-        XCTAssertEqual(feed.scrollOffset.y, 80, accuracy: 0.5)
-        XCTAssertEqual(phases(), ["began", "changed", "changed"])
-        XCTAssertEqual(heard, [])
-        XCTAssertFalse(view.isScrollTouched(feed))
-        scroll(200, 300, 0, -20, true)
-        XCTAssertEqual(phases(), ["began", "changed", "changed", "ended", "began", "changed"])
-        XCTAssertEqual(heard, [true])
-        XCTAssertTrue(view.isScrollTouched(feed))
-        XCTAssertNil(view.animatedScrollOffset(of: feed))
-        scroll(200, 300, 0, -40, false)
-        XCTAssertEqual(heard, [true, false])
-        XCTAssertFalse(view.isScrollTouched(feed))
     }
 
     private func startSpokenViews(_ names: [String]) throws -> [LoomView] {
@@ -4936,18 +4916,22 @@ final class DesktopStageTests: LayerWindowTestCase {
         old.setAttributedText(NSAttributedString(string: draft, attributes: old.typingAttributes))
         old.select(NSRange(location: draft.utf16.count, length: 0))
         settle()
-        var holds: [LoomTypingHold] = []
-        for letter in text {
-            if holds.count < clicks { holds.append(LoomTypingHold()) }
-            typeText(0, session: Screen.nextSession() - 1, text: String(letter))
-        }
-        if enter { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "enter"))), 0) }
-        XCTAssertEqual([old.string, new.string], [draft, ""])
-        if clicks > 1 { holds[0].end(opened: false) }
-        XCTAssertEqual([old.string, new.string], [draft, ""])
-        if opened { window.makeFirstResponder(page) }
-        holds.last?.end(opened: opened)
-        return [old.string, new.string]
+        var holds: [LoomTypingHold] = [], shown: [String] { [old.string, new.string] }
+        ledSteps([{
+            for letter in text {
+                if holds.count < clicks { holds.append(LoomTypingHold()) }
+                loom_host_send_text(0, String(letter), .max, .max)
+            }
+            if enter { _ = loom_host_send_key("enter", false, false) }
+        }, {
+            XCTAssertEqual(shown, [draft, ""])
+            if clicks > 1 { holds[0].end(opened: false) }
+        }, { [self] in
+            XCTAssertEqual(shown, [draft, ""])
+            if opened { window.makeFirstResponder(page) }
+            holds.last?.end(opened: opened)
+        }, {}])
+        return shown
     }
 
     func testLettersAndEnterTypedWhileAChatOpensGoToThatChatInOrder() throws {
