@@ -1,3 +1,4 @@
+import CLoomHost
 @testable import LoomDesktop
 @testable import LoomRenderer
 @testable import LoomCore
@@ -85,8 +86,21 @@ class DocumentsCase: XCTestCase {
 
     func rest() { draw(); draw(after: 0.5); draw() }
 
+    func send(_ events: @escaping () -> Void) {
+        let window = Desktop.window
+        guard let page = window.perform({ window.lead() }) else { return XCTFail("the window leads no page") }
+        loom_host_open_window(window.id, "Loom", Float(size.width), Float(size.height), false, false, page)
+        var isSent = false
+        XCTAssertNoThrow(try captureData(size, step: { _ in
+            guard !isSent else { return false }
+            isSent = true
+            events()
+            return true
+        }))
+    }
+
     func move(to p: CGPoint, held: Bool = false) {
-        mouse(0, Float(p.x), Float(p.y), held ? 1 : 0, 1, 0)
+        send { loom_host_send_mouse(held ? 3 : 0, Float(p.x), Float(p.y), false, 1) }
         draw()
     }
 
@@ -95,19 +109,22 @@ class DocumentsCase: XCTestCase {
             clock.uptime = { 0 }
             draw()
         }
-        scroll(Float(p.x), Float(p.y), dx, dy, true)
+        send { loom_host_send_scroll(Float(p.x), Float(p.y), dx, dy) }
         draw(after: 0.01)
     }
 
     func click(_ p: CGPoint, button: UInt32 = 0, clicks: UInt32 = 1) {
-        for kind: UInt32 in 0...2 { mouse(kind, Float(p.x), Float(p.y), kind == 0 ? 0 : button, clicks, 0) }
+        send { for kind: UInt32 in 0...2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), button == 1, clicks) } }
         draw()
     }
 
     func tap(_ id: String) throws { click(try XCTUnwrap(Desktop.holder(of: id)).tapPoint(id)) }
 
     func press(_ name: String, _ modifiers: UInt32 = 0, after seconds: Double = 0) throws {
-        key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers)
+        _ = try XCTUnwrap(Screen.keys.firstIndex(of: name), name)
+        let held: [(UInt32, String)] = [(1, "shift-"), (2, "ctrl-"), (4, "alt-"), (8, "cmd-")]
+        let stroke = held.filter { modifiers & $0.0 != 0 }.map(\.1).joined() + name
+        send { XCTAssertTrue(loom_host_send_key(HostKeystroke.name(stroke), false, false), stroke) }
         draw(after: seconds)
     }
 
