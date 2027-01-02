@@ -3668,7 +3668,7 @@ mod tests {
             VIEWS.set(vec![(7, views(1011))]);
             stir_host(page);
             draw(cx, window);
-            use gpui::{ScrollSource::{Touch, Wheel}, TouchPhase::{Cancelled, Ended, Moved, Started}};
+            use gpui::{ScrollSource::Touch, TouchPhase::{Cancelled, Ended, Moved, Started}};
             let told = |cx: &mut TestAppContext, source: gpui::ScrollSource, phases: &[gpui::TouchPhase]| {
                 for &touch_phase in phases {
                     let y = if matches!(touch_phase, Ended | Cancelled) { 0. } else { -10. };
@@ -3683,10 +3683,10 @@ mod tests {
                 offers();
                 let end = |turn| if answer == 1 { vec![(turn, 1)] } else { vec![] };
                 assert_eq!(told(cx, Touch, &[Started, Moved, Moved, Ended]), [vec![(0, 3), (0, 3), (0, 3)], vec![(2, 1)]].concat(), "{answer}");
-                assert_eq!(told(cx, Wheel, &[Started, Moved, Ended]), [vec![(0, 1), (0, 1)], end(2)].concat(), "{answer}");
+                assert_eq!(told(cx, gpui::ScrollSource::default(), &[Started, Moved, Ended]), [vec![(0, 1), (0, 1)], end(2)].concat(), "{answer}");
                 assert_eq!(told(cx, Touch, &[Started, Cancelled]), [(0, 3), (3, 1)], "{answer}");
-                assert_eq!(told(cx, Wheel, &[Moved]), [(0, 1)], "{answer}");
-                told(cx, Wheel, &[Cancelled]);
+                assert_eq!(told(cx, gpui::ScrollSource::default(), &[Moved]), [(0, 1)], "{answer}");
+                told(cx, gpui::ScrollSource::default(), &[Cancelled]);
                 assert_eq!(told(cx, Touch, &[Started]), [(0, 3)], "{answer}");
                 VisualTestContext::from_window(window, cx).simulate_mouse_move(point(px(120.), px(60.)), None, Default::default());
                 assert_eq!(told(cx, Touch, &[Moved]), [(0, 1)], "{answer}");
