@@ -155,7 +155,7 @@ fn a_paste_handler_of_a_secret_field_sees_no_text_and_can_pass_it_in() {
     let mut libraries = Libraries::standard();
     libraries.declare(Library::from_json(r#"{"name":"ui","functions":[{"name":"ui.pass","kind":"action","access":"app"}]}"#).unwrap());
     let options = loom_compiler::Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
-    let source = "import ui\nstate told = \"\"\nTextField(\"Code\").secretField(\"code\").frame(height: 80)\non paste(id, text) { told = \"\\(id):\\(text)\"; if text != \"take\" { ui.pass() } }";
+    let source = "import ui\nstate told = \"\"\nTextField(\"Code\").secretField(\"code\").id(\"code\").frame(height: 80)\non paste(id, text) { told = \"\\(id):\\(text)\"; if text != \"take\" { ui.pass() } }";
     let document = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
     let id = crate::page::host::tests::hosted(&document.iter().map(|byte| format!("{byte:02x}")).collect::<String>(), 1);
     type_field(id, Typed::Focus(Some(0), None));
