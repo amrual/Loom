@@ -109,7 +109,14 @@ extension Screen: LoomWordSurface {
         if drawsRustPage { return hostedPage?.handles([element]).first.map { findRustField(.int($0.id), selectAll ? 1 : 0) } == true }
         return focus(element, selectAll: selectAll)
     }
-    public func leaveInput(_ element: Element) { if rustFieldElement === element { unfocus() } }
+    public func leaveInput(_ element: Element) {
+        if !isLed {
+            if rustFieldElement === element { unfocus() }
+        } else if !pageLeftInput, hostedPage?.target([.string("keyboardFocus")]).map({ $0 === element }) != false {
+            hostedPage?.focus(nil)
+            askAgain()
+        }
+    }
 
     public var showsInputCaptureHint: Bool { LoomPointerLockBridge.shownHint(id: 0, screenHint: inputCaptureHint, fallback: nil, start: captureHintStart, time: clock.now) != nil }
 
@@ -2305,7 +2312,8 @@ public final class DesktopStage: LoomWindowSystem {
             if kind == 2, button == 0 { offerSelection(in: pressed, unless: untouchedSelection) }
             if hadMenu, LoomMenuWindow.accessibilityChildren(of: window.root) == nil { dismissedMenu.insert(button) }
         }
-        let isBesideMenu = LoomMenuPresenter.isShown, isOverPane = isBesideMenu && window.root.hitTest(p) is PlacedPane, isTaken = window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers))
+        let isBesideMenu = LoomMenuPresenter.isShown, isOverPane = isBesideMenu && window.root.hitTest(p) is PlacedPane, event = input(kind, p, button: button, clicks: clicks, modifiers: modifiers), isTaken = window.send(event)
+        if !isTaken, kind == 1 || kind == 2 { LoomPortableInput.shared.passedPress = event }
         if isBesideMenu || !isTaken { pointerBesideMenu = isTaken && !isOverPane && kind < 3 ? p : nil }
         return isOverPane || isTaken && kind < 3 && !showsMenu
     }

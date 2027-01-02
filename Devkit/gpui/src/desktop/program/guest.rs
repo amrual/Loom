@@ -21,6 +21,7 @@ const RELEASE: u8 = 3;
 const TEXT: u8 = 4;
 const MOVES_TEXT: u8 = 5;
 const PAGE_TYPES: u8 = 6;
+const PRESS_ANSWERED: u8 = 7;
 
 const FIELD_IS_FOCUSED: u8 = 16;
 const FIELD_HOLDS_TEXT: u8 = 32;
@@ -383,6 +384,10 @@ impl Page {
             typist.publish();
         }
         is_taken && !carries
+    }
+
+    pub(super) fn end_passed_press(&self) {
+        self.ask_app(PRESS_ANSWERED, &[]);
     }
 
     pub(super) fn host_takes_wheel(&self, turn: Turn, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) -> bool {

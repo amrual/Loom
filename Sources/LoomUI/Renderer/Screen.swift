@@ -544,7 +544,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var arranged: ((CGSize, Double, Double) -> Void)?
     public var offered: (([UInt8]) -> (flags: UInt8, cursor: String?))?
     public var located: (([UInt8]) -> [UInt8]?)?
-    private(set) var isLed = false, toldPage: UInt64?
+    private(set) var isLed = false, toldPage: UInt64?, pageLeftInput = false
     public var keyTurn: UInt8 = 0
     private var isAnswering = false
     public var title: String
@@ -1574,7 +1574,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var told = LoomRustReader(told, start: 1)
         guard let page = told.integer(8), let child = nested.values.first(where: { $0.toldPage == page }) else { return }
         let editor = told.integer(8).flatMap { field in told.integer(8).map { Value.list([page, field, $0].map { .int(Int(truncatingIfNeeded: $0)) }) } }
-        child.hostFocus?(editor.flatMap(child.runtime.editingField))
+        let field = editor.flatMap(child.runtime.editingField)
+        child.pageLeftInput = field == nil
+        child.hostFocus?(field)
+        child.pageLeftInput = false
     }
 
     func stirHostedPage() -> Bool { runtime.request([.string("mediaChanged"), .list([]), .bool(true)]) != nil }
