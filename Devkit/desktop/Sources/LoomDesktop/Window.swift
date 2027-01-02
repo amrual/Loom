@@ -191,6 +191,7 @@ func located(_ asked: [UInt8]) -> [UInt8]? {
 func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
     defer { RunLoopAlarm.follow() }
     defer { Desktop.stage?.tellTyping() }
+    LoomPortableInput.shared.passedPress = nil
     let (whole, number) = (told.whole, told.number)
     var taken = false, keeps = false, cursor: String?
     switch (told.first, told.count) {

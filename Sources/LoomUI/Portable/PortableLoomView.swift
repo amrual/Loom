@@ -956,7 +956,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func handledEvent(_ kinds: Set<LoomEventKind>) -> LoomInputEvent? {
-        LoomPortableInput.shared.currentEvent.flatMap { kinds.contains($0.eventKind) ? $0 : nil }
+        (LoomPortableInput.shared.currentEvent ?? LoomPortableInput.shared.passedPress).flatMap { kinds.contains($0.eventKind) ? $0 : nil }
     }
 
     public func bindSecretField(_ name: String, _ field: LoomSecretField) {

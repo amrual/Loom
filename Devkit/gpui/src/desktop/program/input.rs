@@ -1089,6 +1089,9 @@ extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifie
             return;
         }
         page.pointer(told, at, button, clicks, modifiers);
+        if matches!(told, 1 | 2) {
+            page.end_passed_press();
+        }
         if !was_looking {
             page.begun_look(at);
         }

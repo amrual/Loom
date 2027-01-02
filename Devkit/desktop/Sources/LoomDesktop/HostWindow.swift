@@ -126,6 +126,7 @@ final class HostWindow: LoomRenderWindow {
 
     func close() {
         guard Desktop.windows[id] === self else { return }
+        LoomPortableInput.shared.passedPress = nil
         loom_host_close_window(id)
     }
 

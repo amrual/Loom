@@ -6630,16 +6630,33 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(menus.count, 3)
     }
 
-    func testAPressHasItsEventUntilTheDocumentHasAnswered() throws {
+    private func pressEvents() throws -> (view: LoomView, point: CGPoint, kinds: () -> [[LoomEventKind?]]) {
         let view = try shownView("Rect().frame(width: 100, height: 40).onTap { emit(\"tap\") }.onMenu { emit(\"menu\") }.id(\"button\")")
         var kinds: [[LoomEventKind?]] = []
         view.onEmit = { [unowned view] _, _ in kinds.append([view.activationEvent?.eventKind, view.menuEvent?.eventKind]) }
-        let frame = view.renderedFrame(try XCTUnwrap(view.element(id: "button"))), point = view.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil)
-        try ledKey("tab")
-        try ledKey("menu")
+        let frame = view.renderedFrame(try XCTUnwrap(view.element(id: "button")))
+        return (view, view.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil), { kinds })
+    }
+
+    func testAPressHasItsEventUntilTheDocumentHasAnswered() throws {
+        let (view, point, kinds) = try pressEvents()
         try ledPress(point)
         try ledPress(point, secondary: true)
-        XCTAssertEqual(kinds, [[.secondaryDown, .secondaryDown], [.primaryUp, nil], [.secondaryDown, .secondaryDown]])
+        XCTAssertEqual(kinds(), [[.primaryUp, nil], [.secondaryDown, .secondaryDown]])
+        XCTAssertNil(view.activationEvent)
+        XCTAssertNil(view.menuEvent)
+        view.onEmit = { [unowned view] _, _ in view.removeFromSuperview() }
+        try ledPress(point)
+        XCTAssertNil(view.superview)
+        XCTAssertNil(view.activationEvent)
+        XCTAssertNil(view.menuEvent)
+    }
+
+    func testAMenuKeyHasItsEventUntilTheDocumentHasAnswered() throws {
+        let (view, _, kinds) = try pressEvents()
+        try ledKey("tab")
+        try ledKey("menu")
+        XCTAssertEqual(kinds(), [[.secondaryDown, .secondaryDown]])
         XCTAssertNil(view.activationEvent)
         XCTAssertNil(view.menuEvent)
     }

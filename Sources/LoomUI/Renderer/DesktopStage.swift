@@ -2424,7 +2424,8 @@ public final class DesktopStage: LoomWindowSystem {
             if kind == 2, button == 0 { offerSelection(in: pressed, unless: untouchedSelection) }
             if hadMenu, LoomMenuWindow.accessibilityChildren(of: window.root) == nil { dismissedMenu.insert(button) }
         }
-        let isBesideMenu = LoomMenuPresenter.isShown, isOverPane = isBesideMenu && window.root.hitTest(p) is PlacedPane, isTaken = window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers))
+        let isBesideMenu = LoomMenuPresenter.isShown, isOverPane = isBesideMenu && window.root.hitTest(p) is PlacedPane, event = input(kind, p, button: button, clicks: clicks, modifiers: modifiers), isTaken = window.send(event)
+        if !isTaken, kind == 1 || kind == 2 { LoomPortableInput.shared.passedPress = event }
         if isBesideMenu || !isTaken { pointerBesideMenu = isTaken && !isOverPane && kind < 3 ? p : nil }
         if isOverPane { screen.exit() }
         return isOverPane || isTaken && kind < 3 && !showsMenu
