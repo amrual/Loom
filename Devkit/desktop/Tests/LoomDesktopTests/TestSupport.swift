@@ -363,6 +363,10 @@ func windowQuestion(_ size: CGSize, _ time: Double) -> [UInt8] {
 
 func windowAnswer(_ screen: Screen, _ size: CGSize, _ time: Double) -> UInt8? { screen.runtime.answersWindow?(windowQuestion(size, time))?.last }
 
+func showAsDrawn(_ screens: [Screen]) throws {
+    for page in screens.compactMap(\.runtime.pageSession?.handle) { _ = try page.present(page.scope(), success: true) }
+}
+
 func texts(_ element: Element) -> [String] {
     (element.kind == .text ? [element.style.text] : []) + element.children.flatMap(texts)
 }

@@ -2324,6 +2324,7 @@ public final class DesktopStage: LoomWindowSystem {
         if kind == 4, !text.isEmpty, let target = pasteTarget, window.makeFirstResponder(target), publishText(on: screen) {
             return takesText(kind, session: session, text: text)
         }
+        let asked = kind == 4 && asked == 0 && !isOffered ? session : asked
         if isOffered(asked) {
             guard !text.isEmpty, [0, 1, Screen.repeatedText].contains(kind) else { return true }
             takeOffer()

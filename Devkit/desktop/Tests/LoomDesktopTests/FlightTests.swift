@@ -59,6 +59,8 @@ final class FlightTests: XCTestCase {
             XCTAssertNoThrow(try captureData(size, scale, frame: { self.window.frame(self.size, scale: $0, time: time) }))
         }
 
+        func showAsDrawn() throws { try LoomDesktopTests.showAsDrawn([window] + documents.values) }
+
         var due: Double? { window.flights?.next }
         var painterWake: Double? { ([window] + Array(documents.values)).compactMap { $0.hostedPage?.nextWake ?? $0.painter.wake }.min() }
         var isAtRest: Bool { due == nil && painterWake == nil && window.flights?.isIdle != false }
@@ -288,11 +290,14 @@ final class FlightTests: XCTestCase {
         for isLed in [false, true] {
             let scene = try open("state locked = false\n" + Self.list("ZStack { \(Self.target) }.frame(width: 50, height: 40).preventsCapture(locked)")), list = scene["list"]
             launch(scene)
+            scene.frame(0.11)
             XCTAssertTrue(list.isFlightLanding("send"))
             XCTAssertFalse(scene.window.showsGuarded)
             if isLed {
                 XCTAssertNotNil(scene.window.leadPage())
-                XCTAssertEqual(windowAnswer(scene.window, scene.size, 0.1).map { $0 & 2 }, 0)
+                _ = windowAnswer(scene.window, scene.size, 0.11)
+                try scene.showAsDrawn()
+                XCTAssertEqual(windowAnswer(scene.window, scene.size, 0.11).map { $0 & 2 }, 0)
             }
             list.runtime.set("locked", .bool(true))
             if isLed {
@@ -310,6 +315,11 @@ final class FlightTests: XCTestCase {
         var reasons: [UInt32] = []
         override func redraw(_ reason: UInt32) { reasons.append(reason) }
 
+        func take(_ scene: Scene) {
+            Desktop.screen = nil
+            screen = scene.window
+        }
+
         func answer(_ scene: Scene, at time: Double) -> (isShielded: Bool?, asksAgain: Bool) {
             reasons = []
             let flags = windowAnswer(scene.window, scene.size, time)
@@ -319,7 +329,7 @@ final class FlightTests: XCTestCase {
 
     func testALedWindowLandsItsFlightsAndRestsAfterwards() throws {
         let scene = try open(), window = Window(), list = scene["list"]
-        window.screen = scene.window
+        window.take(scene)
         window.perform {
             XCTAssertNotNil(scene.window.leadPage())
             XCTAssertFalse(window.answer(scene, at: 0.05).asksAgain)
@@ -337,15 +347,18 @@ final class FlightTests: XCTestCase {
 
     func testAnUnprotectedFlightIsOpenOneFrameAfterItsPageChanged() throws {
         let scene = try open("state title = 1\n" + Self.list("Rect().frame(width: title, height: 1)\n\(Self.target)")), window = Window(), list = scene["list"]
-        window.screen = scene.window
-        window.perform {
+        window.take(scene)
+        try window.perform {
             XCTAssertNotNil(scene.window.leadPage())
             XCTAssertTrue(scene["input"].launchFlight("send"))
             list.runtime.set("rows", rows(1...2))
             _ = window.answer(scene, at: 0.1)
             XCTAssertTrue(list.isFlightLanding("send"))
             list.runtime.set("title", .int(2))
-            _ = window.answer(scene, at: 0.11)
+            let changed = window.answer(scene, at: 0.11)
+            XCTAssertEqual(changed.isShielded, true, "a changed page is unknown until it is drawn")
+            XCTAssertTrue(changed.asksAgain)
+            try scene.showAsDrawn()
             XCTAssertTrue(list.isFlightLanding("send"))
             XCTAssertEqual(window.answer(scene, at: 0.12).isShielded, false)
         }
@@ -354,7 +367,7 @@ final class FlightTests: XCTestCase {
     func testAFlightThatStartsAsksALedWindowAgain() throws {
         for isLed in [false, true] {
             let scene = try open(), window = Window()
-            window.screen = scene.window
+            window.take(scene)
             window.perform {
                 if isLed { XCTAssertNotNil(scene.window.leadPage()) }
                 window.reasons = []

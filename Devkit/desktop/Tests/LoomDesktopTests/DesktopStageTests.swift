@@ -3830,7 +3830,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         for order in [LoomHostView.Order.above, .below] {
             let host = try present(part, in: view, order)
             func isShielded() -> Bool? { windowAnswer(stage.screen, size, LoomHostMotion.now()).map { $0 & 2 == 2 } }
-            XCTAssertEqual(isShielded(), false)
+            _ = isShielded()
+            XCTAssertEqual(isShielded(), false, "open at the latest in the second frame")
             for protects in [true, false, true] {
                 var stirs = 0
                 stage.stirs = { stirs += 1 }
@@ -3838,9 +3839,11 @@ final class DesktopStageTests: LayerWindowTestCase {
                 view.updateNow()
                 stage.stirIfMoved()
                 XCTAssertGreaterThan(stirs, 0, "\(order) \(protects)")
+                if protects { XCTAssertEqual(isShielded(), true, "\(order) at once") } else { _ = isShielded() }
                 XCTAssertEqual(isShielded(), protects, "\(order) \(protects)")
             }
             host.isHidden = true
+            _ = isShielded()
             XCTAssertEqual(isShielded(), false)
             view.runtime.set("protects", .bool(false))
             view.updateNow()
