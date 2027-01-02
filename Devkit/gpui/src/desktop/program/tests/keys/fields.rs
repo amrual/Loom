@@ -117,8 +117,8 @@ fn a_screen_reader_finds_the_text_of_a_token_field_in_its_row() {
         };
         run_sized(&field_of(&people(40), ""), 108., &[
             &|page, _| {
-                let (position, delta) = (at(100., 50.), gpui::ScrollDelta::Lines(gpui::point(0., 300.)));
-                page.input(PlatformInput::ScrollWheel(gpui::ScrollWheelEvent { position, delta, modifiers: Modifiers::default(), touch_phase: gpui::TouchPhase::Moved }));
+                let delta = gpui::ScrollDelta::Lines(gpui::point(0., 300.));
+                page.input(PlatformInput::Scroll(gpui::ScrollEvent { position: at(100., 50.), delta, ..Default::default() }));
             },
             &|page, _| look(page),
             &|page, _| act(page, row(&read_aloud(page), "Find"), action, f64::NAN, ""),
