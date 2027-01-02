@@ -85,7 +85,7 @@ fn shortcuts_stay_out_of_a_game() {
     let (_, resting) = played(&source, &[&|_| {}, &|page| page.wait(0.2), &|_| {}]);
     assert!(moved == resting);
     for game in [PLATFORMER, SCENE] {
-        let (heard, _) = played(&format!("on key(code, down) {{ emit(\"key\", code) }}\n{game}"), &[&|page| {
+        let (heard, _) = played(&format!("on key(code, down) {{ emit(\"key\", code, down) }}\n{game}"), &[&|page| {
             for name in ["ctrl-f", "ctrl-right", "shift-right"] {
                 page.press_key(name, true);
             }
