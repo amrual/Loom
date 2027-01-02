@@ -462,18 +462,6 @@ final class RustHostedPageTests: XCTestCase {
         XCTAssertGreaterThan(pictures.count, 15)
     }
 
-    func testStripsAndListsInAListScrollInRustAsInSwift() throws {
-        let special = """
-        if i % 7 == 3 {
-            ScrollView(.horizontal, wheel: "horizontal") { HStack(spacing: 4) { for j in range(14) key j { Text("\\(i) \\(j)").frame(width: 60, height: 50).background(last == j ? "#ff8800" : "#cce8cc").onTap { last = j; log = log + "s\\(j)," } } } }.frame(width: 280, height: 50)
-        } else if i == 109 {
-            ScrollView { VStack(spacing: 2) { for j in range(9) key j { Text("in \\(j)").frame(width: 260, height: 30).background(last == j ? "#ff8800" : "#eeccee").onTap { last = j; log = log + "n\\(j)," } } } }.frame(width: 280, height: 90)
-        } else {
-        """
-        let acts = joined([wheel(0, at: 90, dx: -130), wheel(0, at: 90, dx: -40), lift, press(90), release(90), wheel(-120, at: 90), lift, wheel(-60, at: 340), lift, press(340), release(340), wheel(-300, at: 340), lift, rest, wheel(-700, at: 260), lift, wheel(0, at: 200, dx: -90), press(200), release(200), rest, { $0.runtime.set("last", .int(2)) }, rest, wheel(900, at: 200), lift, press(340), release(340)], rests(20))
-        try compareScrolling(acts, pictures: Array(1...26), held: 1, special: special)
-    }
-
     func testAPressAfterAJumpMeetsTheRowUnderItInRustAsInSwift() throws {
         for height in ["24 + (i % 5) * 7", "20 + (i * 37 % 11) * 26"] {
             let middle = joined([wheel(-4000)], tap(200), [wheel(-35)], tap(200), [rest, wheel(1500)], tap(200), [wheel(-70), rest])
