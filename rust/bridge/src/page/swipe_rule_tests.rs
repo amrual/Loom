@@ -1,5 +1,5 @@
 use super::{commands::control, stage::Stage};
-use loom_runtime::{display::{Effect, Step}, session::Input::*};
+use loom_runtime::{display::{Affine, Effect, Step}, session::Input::*};
 
 const OPTIONS: &str = r#"leading: [["id": "read", "title": "Read"]], trailing: [["id": "pin", "title": "Pin"], ["id": "archive", "title": "Archive", "color": .red]]"#;
 
