@@ -33,6 +33,10 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         return CGPoint(x: caret.minX, y: caret.midY)
     }
 
+    private func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
+        _ = offered([0] + [kind, button, clicks, modifiers].flatMap { number in (0 ..< 4).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) } } + [x, y].flatMap { number in (0 ..< 8).map { UInt8(truncatingIfNeeded: Double(number).bitPattern >> ($0 * 8)) } })
+    }
+
     private func press(_ start: CGPoint, to end: CGPoint? = nil, button: UInt32 = 0, clicks: UInt32 = 1, modifiers: UInt32 = 0) {
         let end = end ?? start
         mouse(1, Float(start.x), Float(start.y), button, clicks, modifiers)

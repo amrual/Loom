@@ -105,6 +105,8 @@ fn secret_text_is_never_offered_or_copied() {
         r#"TextField("Password", text: $shown).secure().frame(width: 300, height: 40)"#,
         r#"TextField("Password").secretField("password").frame(width: 300, height: 40)"#,
         r#"KeyEntry(text: shown, selection: [0, 5]).frame(width: 300, height: 40).onChange { emit("edit", newValue) }"#,
+        r#"CodeField(count: 6, code: $shown).frame(width: 300, height: 40)"#,
+        r#"TextField("Code", text: $shown).contentType("oneTimeCode").frame(width: 300, height: 40)"#,
         r#"Text(shown).secretText("phrase").frame(width: 300, height: 40).onLink { }"#,
         r#"Text(shown).selectable().frame(width: 300, height: 40).preventsCapture()"#,
         r#"VStack { TextField("Name", text: $shown).frame(width: 300, height: 40) }.preventsCapture()"#,
@@ -694,6 +696,23 @@ fn a_mouse_selection_in_text_is_offered() {
             let offered = asked();
             assert!(offered.len() == 2 && offered[0] == "offer Hello" && offered[1].starts_with("offer Hello brave w"), "{offered:?}");
         },
+    ]);
+}
+
+#[test]
+fn a_new_selection_of_a_page_takes_the_typing_from_a_view_of_the_app() {
+    let [end, _] = spot(WORDS, [300., 120.], 20., "world");
+    play(WORDS, [300., 120.], &[
+        &|page| page.0.host.types.set(true),
+        &|page| left(page, LEFT, 1),
+        &|_| assert_eq!(asked(), NOTHING),
+        &|page| drag(page, [1., 20.], &[[end, 20.]], 1, Modifiers::default()),
+        &|_| assert!(asked().contains(&"yield".to_owned())),
+        &|page| mouse_at(page, end, 20., false),
+        &|_| assert_eq!(asked(), NOTHING),
+        &|page| page.0.host.types.set(false),
+        &|page| left(page, LEFT, 2),
+        &|_| assert_eq!(asked(), ["offer Hello"]),
     ]);
 }
 

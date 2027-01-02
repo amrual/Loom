@@ -284,6 +284,12 @@ impl Page {
         self.ask_app(PAGE_TYPES, &[&page.to_le_bytes()[..], &editor.map_or(Vec::new(), |editor| editor.map(i64::to_le_bytes).concat())].concat());
     }
 
+    pub(super) fn yield_typing(&self) {
+        #[cfg(test)]
+        window::note_asked("yield");
+        self.ask_app(PAGE_TYPES, &[0; 24]);
+    }
+
     pub(super) fn host_place(&self, session: u32, start: u32, end: u32) -> Option<LoomHostRect> {
         let told = [session, start, end].map(u32::to_le_bytes).concat();
         let answer = loom_bridge::ask_children(self.0.id, [&[PLACE][..], &told].concat()).filter(|_| self.is_led())?;

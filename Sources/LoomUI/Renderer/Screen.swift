@@ -918,7 +918,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return ([(.shift, 1), (.control, 2), (.option, 4), (.command, command)] as [(LoomModifierFlags, UInt32)]).reduce(0) { flags.contains($1.0) ? $0 | $1.1 : $0 }
     }
 
-    public static func draggable(_ e: Element) -> Bool { e.style.onDrag != nil && !e.style.disabled }
 
     private static func enabledText(_ e: Element) -> Bool { e.kind == .text && !e.style.disabled }
 
@@ -1065,12 +1064,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return (child, flags & 1 != 0)
         }
         return nil
-    }
-
-    public func isBackground(at p: CGPoint) -> Bool {
-        if let child = child(p) { return child.isBackground(at: child.local(p)) }
-        return top.painter.menu == nil && barHits(at: p) == nil
-            && hit(p) { Self.interactive($0) || Self.draggable($0) || $0.scrollsContent || Field.takes($0) } == nil
     }
 
     private func pagePart(_ plane: RaisedPlane?) -> UInt32? {

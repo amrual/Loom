@@ -660,7 +660,7 @@ impl Page {
         }
     }
 
-    fn is_background(&self, [x, y]: [f64; 2]) -> bool {
+    pub(super) fn is_background(&self, [x, y]: [f64; 2]) -> bool {
         if self.has_popup() || self.shows_menu() {
             return false;
         }
@@ -1159,6 +1159,9 @@ impl Page {
             }
         }
         let is_for_host = field::is_of_host(edit.session) || field::host_writes();
+        if is_for_host && field::is_offered() && edit.kind == 0 && !edit.text.is_empty() && edit.text.chars().all(char::is_whitespace) {
+            return self.press("space", 0, true);
+        }
         if is_for_host && (self.host_takes_text(&edit) || !field::is_offered()) {
             return;
         }
@@ -1245,7 +1248,11 @@ extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifie
         if is_taken {
             return;
         }
+        let typed_over = page.host_types().then(|| page.selected_in_tree());
         page.pointer(told, at, button, clicks, modifiers);
+        if typed_over.is_some_and(|before| page.selected_in_tree().is_some_and(|now| before.as_ref() != Some(&now))) {
+            page.yield_typing();
+        }
         if matches!(told, 1 | 2) {
             page.end_passed_press();
         }
