@@ -1,4 +1,5 @@
 use super::*;
+use gpui::{ScrollDelta, ScrollEvent, TouchPhase};
 use std::cell::RefCell;
 
 const FULL_LIST: &str = r#"ScrollView { Rect().frame(width: 200, height: 900) }.fillWidth().fillHeight()"#;
@@ -365,4 +366,93 @@ fn typing_with_an_open_edit_menu_selects_a_command_and_leaves_the_text_alone() {
         true
     });
     assert_eq!(tidy(events), ["typed w", "typed wo", "typed wor", "typed word", "typed !"]);
+}
+
+enum Cue {
+    At(f32, f32, Vec<String>),
+    Through,
+    Hide,
+}
+
+#[test]
+fn an_overlay_leaves_to_the_page_below_what_its_controls_do_not_take() {
+    let inputs = r#".onTap { emit("tap") }.onHover { emit("hover", hovering) }.onMenu { emit("menu") }.onMagnify { emit("pinch") }.onDrop { emit("drop") }"#;
+    let source = r#"state shown = true
+        ZStack(alignment: .topLeading) { Media("below").fillWidth().fillHeight()
+        Media("above").fillWidth().fillHeight() }.fillWidth().fillHeight()"#;
+    let below = format!("ScrollView {{ Rect().frame(width: 200, height: 900){inputs} }}.fillWidth().fillHeight()");
+    let above = format!(r##"state shown = true
+        on hide() {{ shown = false }}
+        ZStack(alignment: .topLeading) {{
+            Rect().frame(width: 40, height: 40).background("#FF0000").margin(leading: 10, top: 10)
+            Media("unclaimed").frame(width: 40, height: 40).margin(leading: 60, top: 10)
+            if shown {{ ZStack {{ Media("claimed").frame(width: 40, height: 40) }}.frame(width: 40, height: 40).margin(leading: 120, top: 10){inputs} }}
+        }}.fillWidth().fillHeight()"##);
+    let all = |name: &str, scrolls: bool| {
+        let mut events: Vec<String> = ["hover true", "tap", "menu", "pinch", "pinch", "drop"].iter().map(|event| format!("{name} {event}")).collect();
+        events.extend(scrolls.then(|| "below scrolls".to_owned()));
+        events.push(format!("{name} hover false"));
+        events
+    };
+    let heard = Heard::default();
+    let pages = RefCell::new(Vec::<Page>::new());
+    let nothing = Vec::new();
+    let points = [(30., 30.), (80., 30.), (28., 178.)];
+    let mut cues: Vec<Cue> = points.iter().map(|&(x, y)| Cue::At(x, y, nothing.clone())).collect();
+    cues.extend([Cue::At(140., 30., all("above", false)), Cue::Through]);
+    cues.extend(points.iter().map(|&(x, y)| Cue::At(x, y, all("below", true))));
+    cues.extend([Cue::At(140., 30., all("above", true)), Cue::Hide, Cue::At(140., 30., all("below", true))]);
+    let mut seen = Vec::new();
+    let mut scrolled = false;
+    watched(source, [200., 200.], |index, page, _| {
+        page.wait(1. / 60.);
+        if index == 0 {
+            *pages.borrow_mut() = vec![embed(page, "below", &below, &heard, false), embed(page, "above", &above, &heard, false)];
+            return true;
+        }
+        let (number, part) = ((index as usize).saturating_sub(3) / 4, (index as usize).saturating_sub(3) % 4);
+        if index < 3 {
+            return true;
+        }
+        let Some(cue) = cues.get(number) else { return false };
+        match (cue, part) {
+            (&Cue::At(x, y, _), 0) => {
+                heard.take();
+                mouse_at(page, x, y, false);
+                click(page, x, y);
+                right(page, x, y);
+                for phase in [TouchPhase::Started, TouchPhase::Cancelled] {
+                    page.input(PlatformInput::Pinch(gpui::PinchEvent { position: at(x, y), delta: 0., phase, ..Default::default() }));
+                }
+                carry_file(page, x, y);
+                let_file_go(page, x, y);
+                page.input(PlatformInput::Scroll(ScrollEvent { position: at(x, y), delta: ScrollDelta::Pixels(at(0., -30.)), ..Default::default() }));
+            }
+            (&Cue::At(x, y, _), 1) => {
+                let below = pages.borrow()[0].clone();
+                scrolled = offset(&below, f64::from(x), f64::from(y)) != 0.;
+                if scrolled {
+                    page.scroll([x.into(), y.into()], [0., 30.], true, 0);
+                }
+                mouse_at(page, -10., -10., false);
+            }
+            (Cue::At(x, y, expected), 2) => {
+                let mut events = tidy(heard.take());
+                if scrolled {
+                    events.insert(events.len().saturating_sub(1), "below scrolls".to_owned());
+                }
+                if events != *expected {
+                    seen.push(format!("cue {number} at {x} {y}: {events:?}"));
+                }
+            }
+            (Cue::Through, 0) => {
+                let shown = embed(page, "above", &above, &heard, true);
+                pages.borrow_mut()[1] = shown;
+            }
+            (Cue::Hide, 0) => assert!(pages.borrow()[1].handle("hide", &[])),
+            _ => (),
+        }
+        true
+    });
+    assert_eq!(seen, Vec::<String>::new());
 }
