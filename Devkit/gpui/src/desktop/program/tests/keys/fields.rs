@@ -138,9 +138,10 @@ fn a_screen_reader_does_not_scroll_to_a_removed_person() {
 
 #[test]
 fn the_text_moves_back_when_a_removed_person_makes_room() {
-    let query = "m".repeat(18);
+    let query = "m".repeat(9);
+    let two = r#"[["id": 1, "title": "P1"], ["id": 2, "title": "P2"]]"#;
     for (removes, starts_there) in [(false, false), (true, true)] {
-        let heard = run_sized(&field_of(PEOPLE, &query), 60., &[
+        let heard = run_sized(&field_of(two, &query), 90., &[
             &|page, _| page.focus_field("t", false),
             &|page, _| press(page, "end"),
             &|page, _| {
