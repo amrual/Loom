@@ -347,16 +347,16 @@ final class HostedPointerTests: HostedStageTestCase {
                 return false
             }
         }
-        stage.screen.pinch(point, by: 0, .began)
+        _ = stage.offersPinch(.magnify, point, by: 0, .began)
         XCTAssertEqual(Array(heard.prefix(2)), ["kid", "page"])
         XCTAssertLessThanOrEqual(heard.count, 4)
-        stage.screen.pinch(point, by: 0, .ended)
+        _ = stage.offersPinch(.magnify, point, by: 0, .ended)
         XCTAssertLessThanOrEqual(heard.count, 8)
     }
 
     func testViewsThatNameEachOtherEndTheTurn() throws {
         let point = try showACircle()
-        for phase in [Screen.Pinch.began, .changed, .ended] { stage.screen.twist(point, by: 1, phase) }
+        for phase in [Screen.Pinch.began, .changed, .ended] { _ = stage.offersPinch(.rotate, point, by: 1, phase) }
     }
 
     func testViewsThatNameEachOtherEndTheRightClick() throws {
