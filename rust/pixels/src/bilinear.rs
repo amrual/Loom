@@ -72,15 +72,84 @@ fn weights(across: &[Lane; 2], [d0, d1]: [f32; 2]) -> [Lane; 4] {
 }
 
 #[inline(always)]
+fn pack_into(mixed: &mut [u32; LANES], values: &Lane, shift: u32) {
+    for i in 0..LANES {
+        let color = values[i].max(0.).min(1.);
+        mixed[i] |= ((color * 255. + WHOLE_FLOATS).to_bits() & 255) << shift;
+    }
+}
+
+#[inline(always)]
+fn blend_channel(mixed: &mut [u32; LANES], over: &Lane, under: &[u32; LANES], clear: &Lane, channel: usize) {
+    let base = color(under, channel);
+    let shift = (channel * 8) as u32;
+    for i in 0..LANES {
+        let color = (base[i] * clear[i] + over[i]).max(0.).min(1.);
+        mixed[i] |= ((color * 255. + WHOLE_FLOATS).to_bits() & 255) << shift;
+    }
+}
+
+#[inline(always)]
+fn finish_blend(pixels: &mut [[u8; 4]; LANES], mut sample: impl FnMut(usize) -> Lane) {
+    let under = array::from_fn(|i| u32::from_le_bytes(pixels[i]));
+    let is_clear = under.iter().fold(0u32, |acc, &v| acc | v) == 0;
+    let mut mixed = [0; LANES];
+    if is_clear {
+        for channel in 0..4 {
+            let over = sample(channel);
+            pack_into(&mut mixed, &over, (channel * 8) as u32);
+        }
+    } else {
+        let alpha = sample(3);
+        let clear: Lane = array::from_fn(|i| 1. - alpha[i]);
+        blend_channel(&mut mixed, &alpha, &under, &clear, 3);
+        for channel in 0..3 {
+            let over = sample(channel);
+            blend_channel(&mut mixed, &over, &under, &clear, channel);
+        }
+    }
+    *pixels = array::from_fn(|i| mixed[i].to_le_bytes());
+}
+
+#[inline(always)]
+fn scale_over(mut over: Lane, opacity: f32, cover: Option<&Lane>) -> Lane {
+    if opacity != 1. {
+        over = array::from_fn(|i| over[i] * opacity);
+    }
+    if let Some(cover) = cover {
+        over = array::from_fn(|i| over[i] * cover[i]);
+    }
+    over
+}
+
+#[inline(always)]
+fn blend_opaque_row(pixels: &mut [[u8; 4]; LANES], above: &[Colors; 2], across: &[Lane; 2], d0: f32) {
+    let w00: Lane = array::from_fn(|i| across[0][i] * d0);
+    let w10: Lane = array::from_fn(|i| across[1][i] * d0);
+    if (0..LANES).fold(false, |leaves, i| leaves | (w00[i] + w10[i] != 1.)) {
+        return blend_row_unit(pixels, above, across, d0);
+    }
+    let mut mixed = [0xff00_0000; LANES];
+    for channel in 0..3 {
+        let over: Lane = array::from_fn(|i| w00[i] * above[0][channel][i] + w10[i] * above[1][channel][i]);
+        pack_into(&mut mixed, &over, (channel * 8) as u32);
+    }
+    *pixels = array::from_fn(|i| mixed[i].to_le_bytes());
+}
+
+#[inline(always)]
 pub fn blend_opaque(
     pixels: &mut [[u8; 4]; LANES],
     [above, below]: [&[Colors; 2]; 2],
     across: &[Lane; 2],
     down: [f32; 2],
 ) {
+    if down[1] == 0. {
+        return blend_opaque_row(pixels, above, across, down[0]);
+    }
     let [w00, w10, w01, w11] = weights(across, down);
     if (0..LANES).fold(false, |leaves, i| leaves | (w00[i] + w10[i] + w01[i] + w11[i] != 1.)) {
-        return blend(pixels, [above, below], across, down, 1., None);
+        return blend_unit(pixels, [above, below], across, down);
     }
     let mut mixed = [0xff00_0000; LANES];
     for channel in 0..3 {
@@ -97,6 +166,43 @@ pub fn blend_opaque(
 }
 
 #[inline(always)]
+fn blend_row_unit(pixels: &mut [[u8; 4]; LANES], above: &[Colors; 2], across: &[Lane; 2], d0: f32) {
+    let w00: Lane = array::from_fn(|i| across[0][i] * d0);
+    let w10: Lane = array::from_fn(|i| across[1][i] * d0);
+    finish_blend(pixels, |channel| array::from_fn(|i| w00[i] * above[0][channel][i] + w10[i] * above[1][channel][i]));
+}
+
+#[inline(always)]
+fn blend_unit(pixels: &mut [[u8; 4]; LANES], [above, below]: [&[Colors; 2]; 2], across: &[Lane; 2], down: [f32; 2]) {
+    let [w00, w10, w01, w11] = weights(across, down);
+    finish_blend(pixels, |channel| {
+        array::from_fn(|i| {
+            w00[i] * above[0][channel][i]
+                + w10[i] * above[1][channel][i]
+                + w01[i] * below[0][channel][i]
+                + w11[i] * below[1][channel][i]
+        })
+    });
+}
+
+#[inline(always)]
+fn blend_row(
+    pixels: &mut [[u8; 4]; LANES],
+    above: &[Colors; 2],
+    across: &[Lane; 2],
+    d0: f32,
+    opacity: f32,
+    cover: Option<&Lane>,
+) {
+    let w00: Lane = array::from_fn(|i| across[0][i] * d0);
+    let w10: Lane = array::from_fn(|i| across[1][i] * d0);
+    finish_blend(pixels, |channel| {
+        let over: Lane = array::from_fn(|i| w00[i] * above[0][channel][i] + w10[i] * above[1][channel][i]);
+        scale_over(over, opacity, cover)
+    });
+}
+
+#[inline(always)]
 fn blend(
     pixels: &mut [[u8; 4]; LANES],
     [above, below]: [&[Colors; 2]; 2],
@@ -105,51 +211,16 @@ fn blend(
     opacity: f32,
     cover: Option<&Lane>,
 ) {
-    let under = array::from_fn(|i| u32::from_le_bytes(pixels[i]));
-    let is_clear = under.iter().fold(0u32, |acc, &v| acc | v) == 0;
-    let (mut mixed, mut clear) = ([0; LANES], [0.; LANES]);
     let [w00, w10, w01, w11] = weights(across, down);
-    if is_clear {
-        for channel in 0..4 {
-            let mut over: Lane = array::from_fn(|i| {
-                (w00[i] * above[0][channel][i]
-                    + w10[i] * above[1][channel][i]
-                    + w01[i] * below[0][channel][i]
-                    + w11[i] * below[1][channel][i])
-                    * opacity
-            });
-            if let Some(cover) = cover {
-                over = array::from_fn(|i| over[i] * cover[i]);
-            }
-            for i in 0..LANES {
-                let color = over[i].max(0.).min(1.);
-                mixed[i] |= ((color * 255. + WHOLE_FLOATS).to_bits() & 255) << (channel * 8);
-            }
-        }
-        *pixels = array::from_fn(|i| mixed[i].to_le_bytes());
-        return;
-    }
-    for channel in [3, 0, 1, 2] {
-        let mut over: Lane = array::from_fn(|i| {
-            (w00[i] * above[0][channel][i]
+    finish_blend(pixels, |channel| {
+        let over: Lane = array::from_fn(|i| {
+            w00[i] * above[0][channel][i]
                 + w10[i] * above[1][channel][i]
                 + w01[i] * below[0][channel][i]
-                + w11[i] * below[1][channel][i])
-                * opacity
+                + w11[i] * below[1][channel][i]
         });
-        if let Some(cover) = cover {
-            over = array::from_fn(|i| over[i] * cover[i]);
-        }
-        if channel == 3 {
-            clear = array::from_fn(|i| 1. - over[i]);
-        }
-        let under = color(&under, channel);
-        for i in 0..LANES {
-            let color = (under[i] * clear[i] + over[i]).max(0.).min(1.);
-            mixed[i] |= ((color * 255. + WHOLE_FLOATS).to_bits() & 255) << (channel * 8);
-        }
-    }
-    *pixels = array::from_fn(|i| mixed[i].to_le_bytes());
+        scale_over(over, opacity, cover)
+    });
 }
 
 pub(super) fn put_over(out: &mut [[u8; 4]], sources: &[[u8; 4]], filled: u8) {
@@ -253,17 +324,40 @@ impl Bilinear {
             mem::swap(above, below);
         }
         above.read(top, cells[0], &self.columns);
-        let same_row = cells[0] == cells[1];
+        let single_tap_y = down[1] == 0.;
+        let same_row = single_tap_y || cells[0] == cells[1];
         if !same_row {
             below.read(source(cells[1]), cells[1], &self.columns);
         }
         let covers = covers.filter(|covers| covers.iter().any(|cover| *cover < 255));
-        let opaque_row = opacity == 1. && covers.is_none() && above.opaque && (same_row || below.opaque);
+        let unit = opacity == 1. && covers.is_none();
+        let opaque_row = unit && above.opaque && (same_row || below.opaque);
         let (full, rest) = target.as_chunks_mut::<LANES>();
-        if opaque_row {
+        if opaque_row && single_tap_y {
+            for (i, chunk) in full.iter_mut().enumerate() {
+                blend_opaque_row(chunk, &above.colors[i], &self.weights[i], down[0]);
+            }
+        } else if opaque_row {
             for (i, chunk) in full.iter_mut().enumerate() {
                 let below = if same_row { &above.colors[i] } else { &below.colors[i] };
                 blend_opaque(chunk, [&above.colors[i], below], &self.weights[i], *down);
+            }
+        } else if unit && single_tap_y {
+            for (i, chunk) in full.iter_mut().enumerate() {
+                blend_row_unit(chunk, &above.colors[i], &self.weights[i], down[0]);
+            }
+        } else if unit {
+            for (i, chunk) in full.iter_mut().enumerate() {
+                let below = if same_row { &above.colors[i] } else { &below.colors[i] };
+                blend_unit(chunk, [&above.colors[i], below], &self.weights[i], *down);
+            }
+        } else if single_tap_y {
+            for (i, chunk) in full.iter_mut().enumerate() {
+                let cover: Option<Lane> = covers.map(|covers| {
+                    let covers = &covers[i * LANES..];
+                    array::from_fn(|i| f32::from(covers[i]) / 255.)
+                });
+                blend_row(chunk, &above.colors[i], &self.weights[i], down[0], opacity, cover.as_ref());
             }
         } else {
             for (i, chunk) in full.iter_mut().enumerate() {
@@ -284,8 +378,16 @@ impl Bilinear {
             });
             let mut whole = [[0; 4]; LANES];
             whole[..rest.len()].copy_from_slice(rest);
-            if opaque_row {
+            if opaque_row && single_tap_y {
+                blend_opaque_row(&mut whole, &above.colors[i], &self.weights[i], down[0]);
+            } else if opaque_row {
                 blend_opaque(&mut whole, [&above.colors[i], below], &self.weights[i], *down);
+            } else if unit && single_tap_y {
+                blend_row_unit(&mut whole, &above.colors[i], &self.weights[i], down[0]);
+            } else if unit {
+                blend_unit(&mut whole, [&above.colors[i], below], &self.weights[i], *down);
+            } else if single_tap_y {
+                blend_row(&mut whole, &above.colors[i], &self.weights[i], down[0], opacity, cover.as_ref());
             } else {
                 blend(&mut whole, [&above.colors[i], below], &self.weights[i], *down, opacity, cover.as_ref());
             }
@@ -419,5 +521,132 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn single_tap_y_skips_second_row_read_and_matches_full_blend() {
+        let src: Vec<[u8; 4]> = (0..16 * 8)
+            .map(|i| {
+                let a = if i % 4 == 0 { 255 } else { ((i * 29) % 256) as u8 };
+                [
+                    (((i * 17) % 256) as u16 * a as u16 / 255) as u8,
+                    (((i * 31) % 256) as u16 * a as u16 / 255) as u8,
+                    (((i * 43) % 256) as u16 * a as u16 / 255) as u8,
+                    a,
+                ]
+            })
+            .collect();
+        let src_opaque: Vec<[u8; 4]> = src.iter().map(|p| [p[0], p[1], p[2], 255]).collect();
+        for width in [1, 3, 7, 8, 9, 17] {
+            let plan = Bilinear::new(0..width, 0..4, [16, 8], [0.8, 1.0], [0.25, 0.0]);
+            let cover: Vec<u8> = (0..width as usize).map(|i| ((i * 53) % 256) as u8).collect();
+            for (source_buf, opacity, use_cover) in [
+                (&src_opaque, 1.0f32, false),
+                (&src_opaque, 0.6, false),
+                (&src_opaque, 1.0, true),
+                (&src, 1.0, false),
+                (&src, 0.5, true),
+                (&src, 0.0, false),
+            ] {
+                let mut lines = Lines::default();
+                let reads = std::cell::Cell::new(0);
+                for row in 0..4 {
+                    let mut actual = vec![[11u8, 22, 33, 200]; width as usize];
+                    if row % 2 == 0 {
+                        actual.fill([0; 4]);
+                    }
+                    let mut expected = actual.clone();
+                    plan.paint(
+                        &mut lines,
+                        row,
+                        |r| {
+                            reads.set(reads.get() + 1);
+                            &source_buf[r * 16..][..16]
+                        },
+                        &mut actual,
+                        opacity,
+                        use_cover.then_some(&cover[..]),
+                    );
+                    let mut ref_lines = Lines::default();
+                    let down = &plan.down.weights[row as usize];
+                    let cells = &plan.down.cells[row as usize];
+                    ref_lines.0[0].read(&source_buf[cells[0] * 16..][..16], cells[0], &plan.columns);
+                    let (full, rest) = expected.as_chunks_mut::<{ super::LANES }>();
+                    let eff_cover = use_cover.then_some(&cover[..]).filter(|c| c.iter().any(|&v| v < 255));
+                    for (i, chunk) in full.iter_mut().enumerate() {
+                        let cov = eff_cover.map(|c| {
+                            let c = &c[i * super::LANES..];
+                            std::array::from_fn(|j| f32::from(c[j]) / 255.)
+                        });
+                        super::blend(
+                            chunk,
+                            [&ref_lines.0[0].colors[i], &ref_lines.0[0].colors[i]],
+                            &plan.weights[i],
+                            *down,
+                            opacity,
+                            cov.as_ref(),
+                        );
+                    }
+                    if !rest.is_empty() {
+                        let i = full.len();
+                        let cov = eff_cover.map(|c| {
+                            let c = &c[i * super::LANES..];
+                            std::array::from_fn(|j| c.get(j).map_or(0., |&v| f32::from(v) / 255.))
+                        });
+                        let mut whole = [[0; 4]; super::LANES];
+                        whole[..rest.len()].copy_from_slice(rest);
+                        super::blend(
+                            &mut whole,
+                            [&ref_lines.0[0].colors[i], &ref_lines.0[0].colors[i]],
+                            &plan.weights[i],
+                            *down,
+                            opacity,
+                            cov.as_ref(),
+                        );
+                        rest.copy_from_slice(&whole[..rest.len()]);
+                    }
+                    assert_eq!(actual, expected, "w={width} r={row} op={opacity} cov={use_cover}");
+                }
+                assert_eq!(reads.get(), 4, "w={width} op={opacity} cov={use_cover}");
+            }
+        }
+    }
+
+    #[test]
+    fn unit_weight_sum_guard_and_nan_opacity_stay_exact() {
+        let mut lines = Lines::default();
+        let src: Vec<[u8; 4]> = (0..16).map(|i| [(i * 15) as u8, (i * 9) as u8, (i * 5) as u8, 255]).collect();
+        let plan = Bilinear::new(0..16, 0..1, [16, 1], [0.8, 1.0], [0.1, 0.0]);
+        lines.0[0].read(&src, 0, &plan.columns);
+        let mut out = [[10u8, 20, 30, 128]; 8];
+        let mut expected = out;
+        super::blend_opaque(
+            &mut out,
+            [&lines.0[0].colors[0], &lines.0[0].colors[0]],
+            &plan.weights[0],
+            [1.0, 0.0],
+        );
+        super::blend(
+            &mut expected,
+            [&lines.0[0].colors[0], &lines.0[0].colors[0]],
+            &plan.weights[0],
+            [1.0, 0.0],
+            1.0,
+            None,
+        );
+        assert_eq!(out, expected);
+
+        let mut nan_out = [[10u8, 20, 30, 128]; 8];
+        let mut nan_exp = nan_out;
+        plan.paint(&mut Lines::default(), 0, |_| &src, &mut nan_out, f32::NAN, None);
+        super::blend(
+            &mut nan_exp,
+            [&lines.0[0].colors[0], &lines.0[0].colors[0]],
+            &plan.weights[0],
+            [1.0, 0.0],
+            f32::NAN,
+            None,
+        );
+        assert_eq!(nan_out, nan_exp);
     }
 }

@@ -14,7 +14,7 @@ private final class WindowCountingView: NSView {
 
 private final class PlainProbe: LoomNativeControl {
     let view: NSView = WindowCountingView()
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 @MainActor

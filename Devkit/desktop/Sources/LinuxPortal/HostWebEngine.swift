@@ -7,9 +7,6 @@ final class HostWebEngine {
     private struct Open { weak var page: HostWebPage? }
 
     private var pages: [UInt32: Open] = [:]
-    private var lastPage: UInt32 = 0
-
-    var latest: HostWebPage? { pages[lastPage]?.page }
 
     func start(_ helper: String) -> Bool {
         loom_webkit_start(helper) { event in
@@ -20,7 +17,7 @@ final class HostWebEngine {
 
     func open(_ page: HostWebPage, _ options: [String: Any]) -> UInt32 {
         let id = HostWebText.json(options).map { loom_webkit_open($0) } ?? 0
-        if id != 0 { (pages[id], lastPage) = (Open(page: page), id) }
+        if id != 0 { pages[id] = Open(page: page) }
         return id
     }
 

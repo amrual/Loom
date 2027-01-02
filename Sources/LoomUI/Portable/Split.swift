@@ -92,9 +92,9 @@ public final class LoomSplit {
 
     public init(frame frameRect: CGRect) {
 #if LOOM_PORTABLE
-        view = LoomView(document: LoomPlans.split, frame: frameRect, media: { [weak host] element, _ in host?.split?.slot(element.style.image) }, trust: .app)
+        view = LoomView(document: LoomPlans.split, frame: frameRect, media: { [weak host] element, _ in host?.split?.slot(element.image) }, trust: .app)
 #else
-        view = LoomMacPageView.chrome(LoomPlans.split, context: LoomUIContext(theme: .light, localize: { $0 }), frame: frameRect, media: { [weak host] element, _ in host?.split?.slot(element.style.image) })
+        view = LoomMacPageView.chrome(LoomPlans.split, context: LoomUIContext(theme: .light, localize: { $0 }), frame: frameRect, media: { [weak host] element, _ in host?.split?.slot(element.image) })
 #endif
         host.split = self
         _ = look()

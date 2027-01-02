@@ -6,9 +6,9 @@ import LoomNavigation
 enum LoomSlotSurface {
     static let maskName = "loom.slotFade"
 
-    static func apply(_ style: ElementStyle, to host: LoomHost) {
+    static func apply(_ plan: LoomSlotSurfacePlan, to host: LoomHost) {
         guard let view = host.childHosts.first?.hostView else { return }
-        guard let fade = LoomSlotSurfacePlan(style).fade else {
+        guard let fade = plan.fade else {
             if let content = view.madeLayer, content.slotFade != nil { content.mask = nil }
             return
         }
@@ -20,10 +20,9 @@ enum LoomSlotSurface {
             content.mask = mask
         }
         mask.frame = CGRect(origin: .zero, size: content.bounds.size)
-        let step = fade.step(from: mask.locations?.map(\.doubleValue), shown: mask.shownLocations)
-        guard step != .stay else { return }
-        mask.locations = fade.locations.map { NSNumber(value: $0) }
-        if case let .move(from, curve) = step { mask.apply(curve, keyPath: "locations", from: from, to: fade.locations) }
+        guard let track = fade.step(from: mask.locations?.map(\.doubleValue), shown: mask.shownLocations) else { return }
+        mask.locations = track.to.map { NSNumber(value: $0) }
+        if let from = track.from, let curve = fade.curve { mask.apply(curve, keyPath: "locations", from: from, to: track.to) }
     }
 }
 

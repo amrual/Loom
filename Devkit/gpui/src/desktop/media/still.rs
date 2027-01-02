@@ -107,8 +107,11 @@ impl DerivedImage {
 }
 
 #[ffi_export]
-pub fn loom_image_derive(bgra: c_slice::Ref<'_, u8>, width: u32) -> DerivedImage {
-    derived(Cow::Borrowed(&bgra), width)
+pub fn loom_image_derive(source: c_slice::Ref<'_, u8>, width: u32, vector: Option<&mut super::named_pictures::VectorRequest>) -> DerivedImage {
+    match vector {
+        Some(request) => request.derive(&source).unwrap_or_default(),
+        None => derived(Cow::Borrowed(&source), width),
+    }
 }
 
 pub(super) fn derived(bgra: Cow<'_, [u8]>, width: u32) -> DerivedImage {
@@ -282,10 +285,10 @@ mod tests {
     fn closed_derived_pictures_reuse_slots_without_retaining_pixels() {
         let _guard = exclusive();
         reset();
-        let invalid = loom_image_derive(PIXELS.as_slice().into(), 3);
+        let invalid = loom_image_derive(PIXELS.as_slice().into(), 3, None);
         assert_eq!((invalid.id, invalid.ticket, count()), (0, 0, 0));
         for _ in 0..64 {
-            let image = loom_image_derive(PIXELS.as_slice().into(), 2);
+            let image = loom_image_derive(PIXELS.as_slice().into(), 2, None);
             assert!(loom_image_derived_exists(image));
             assert_eq!(
                 read(image.id, PIXELS.len()).as_deref(),
@@ -305,12 +308,12 @@ mod tests {
     fn stale_derived_tickets_cannot_close_reused_ids() {
         let _guard = exclusive();
         reset();
-        let before_close = loom_image_derive(PIXELS.as_slice().into(), 2);
+        let before_close = loom_image_derive(PIXELS.as_slice().into(), 2, None);
         let stamp = loom_image_keep(before_close.id, 0);
         assert_ne!(stamp, 0);
         loom_image_close_derived(before_close);
         assert_ne!(loom_image_keep(before_close.id, 0), stamp);
-        let before_reset = loom_image_derive(PIXELS.as_slice().into(), 2);
+        let before_reset = loom_image_derive(PIXELS.as_slice().into(), 2, None);
         assert_eq!(before_close.id, before_reset.id);
         assert_ne!(loom_image_keep(before_reset.id, 0), stamp);
         assert!(!loom_image_derived_exists(before_close));
@@ -318,7 +321,7 @@ mod tests {
         assert!(loom_image_derived_exists(before_reset));
 
         reset();
-        let current = loom_image_derive(PIXELS.as_slice().into(), 2);
+        let current = loom_image_derive(PIXELS.as_slice().into(), 2, None);
         assert_eq!(before_reset.id, current.id);
         assert!(!loom_image_derived_exists(before_reset));
         loom_image_close_derived(before_reset);
@@ -332,7 +335,7 @@ mod tests {
         reset();
         let closed = hosted::loom_image_create();
         hosted::loom_image_close(closed);
-        let derived = loom_image_derive(PIXELS.as_slice().into(), 2);
+        let derived = loom_image_derive(PIXELS.as_slice().into(), 2, None);
         assert_eq!(closed, derived.id);
         hosted::loom_image_close(closed);
         assert!(loom_image_derived_exists(derived));
@@ -388,7 +391,7 @@ mod tests {
         let sample = lottie_sample(lottie, PIXELS.to_vec(), 2);
         assert_ne!(sample, 0);
         loom_image_close_lottie(LottieImage { id: sample, ticket });
-        let derived = loom_image_derive(PIXELS.as_slice().into(), 2);
+        let derived = loom_image_derive(PIXELS.as_slice().into(), 2, None);
         assert_eq!(sample, derived.id);
         loom_image_close_lottie(lottie);
         assert!(loom_image_derived_exists(derived));
@@ -399,9 +402,9 @@ mod tests {
     fn derived_tickets_do_not_cross_thread_local_stores() {
         let _guard = exclusive();
         reset();
-        let original = loom_image_derive(PIXELS.as_slice().into(), 2);
+        let original = loom_image_derive(PIXELS.as_slice().into(), 2, None);
         std::thread::spawn(move || {
-            let other = loom_image_derive(PIXELS.as_slice().into(), 2);
+            let other = loom_image_derive(PIXELS.as_slice().into(), 2, None);
             assert_eq!(original.id, other.id);
             assert!(!loom_image_derived_exists(original));
             loom_image_close_derived(original);

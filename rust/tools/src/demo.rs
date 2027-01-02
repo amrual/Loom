@@ -270,6 +270,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn demo_paths_are_relative_and_have_no_empty_or_hidden_parts() {
+        assert!(safe("engine/layout/layout.loom"));
+        for path in ["/etc/passwd", "engine/../../secret", "engine//x.loom", "./x.loom", ""] {
+            assert!(!safe(path), "{path:?}");
+        }
+    }
+
+    #[test]
     fn stored_revisions_require_every_file_in_order_with_no_extra_digests() {
         let root = std::env::temp_dir().join(format!(
             "demo-transfer-{}-{:?}",

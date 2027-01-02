@@ -7,7 +7,7 @@ import XCTest
 final class SamplingAndSnapTests: LoomUITestCase {
     private final class LayerHost: LoomHostedLayer {
         let layer = CALayer()
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
+        func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
     }
 
     private func ramp() throws -> CGImage {

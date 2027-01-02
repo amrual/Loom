@@ -73,9 +73,8 @@ final class AgentToolsTests: XCTestCase {
 
     func testTheSwiftHostAnswersTheTools() throws {
         let repo = try makeRepository()
-        let schemas = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(LoomAgentTools.schemas.utf8)) as? [[String: Any]])
-        XCTAssertEqual(schemas.count, 33)
-        XCTAssertTrue(try XCTUnwrap(schemas[0]["description"] as? String).hasSuffix("Host topics: checkout (Checkout guide)."))
+        let specs = try LoomToolRequest.run("toolSpecs", [:])
+        let schemas = try XCTUnwrap(JSONSerialization.jsonObject(with: specs) as? [[String: Any]])
         XCTAssertEqual(try failure("loom_other", "{}", in: repo), "unknown tool loom_other; tools: " + schemas.compactMap { $0["name"] as? String }.joined(separator: ", "))
         XCTAssertEqual(try tool("loom_docs", "{\"topic\": \"prelude\"}", in: repo)["text"] as? String, "# Shop prelude\n")
         XCTAssertEqual(try tool("loom_docs", "{\"topic\": \"checkout\"}", in: repo)["text"] as? String, "# Checkout guide\n\nShow the currency.\n")
@@ -169,11 +168,6 @@ final class AgentToolsTests: XCTestCase {
         let errors = tools.compileErrors(LoomCompilation.Failure(message: "bad", line: 2, column: 1), source: source)["errors"] as? [[String: Any]]
         XCTAssertEqual((errors?.first?["text"] as? String).map { Array($0.utf8) }, Array("shop.buy(\"tea\")".utf8))
         XCTAssertEqual(LoomAgentTools.firstLine(mentioning: "shop.buy is not allowed", in: source), 2)
-
-        let saved = LoomHostProfile.current
-        LoomHostProfile.current = LoomHostProfile(name: "Shop", prelude: { "" }, docs: ["checkout": { "# Checkout guide\r\n\r\nShow the currency.\r\n" }], libraries: { .standard })
-        defer { LoomHostProfile.current = saved }
-        XCTAssertTrue(LoomAgentTools.schemas.contains(" Host topics: checkout (Checkout guide).\""))
     }
 
     func testAModuleErrorQuotesOneLineOfAWindowsSource() throws {

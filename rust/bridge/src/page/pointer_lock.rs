@@ -242,6 +242,17 @@ fn dispatch(args: &[Input<'_>]) -> Option<Vec<u8>> {
                 }
             }
         }
+        [Input::Text("holds"), page, Input::Bool(release)] => {
+            let page: u64 = integer(page)?;
+            let mut guard = active();
+            let held = guard
+                .as_mut()
+                .filter(|held| (page == 0 || held.page == page) && held.lock.is_held() && held.lock.capture.is_locked());
+            w.byte(u8::from(held.is_some()))?;
+            if let Some(held) = held.filter(|_| release) {
+                held.lock.capture.unlock();
+            }
+        }
         [Input::Text("isLocked"), id, window] => {
             let id: u64 = integer(id)?;
             let window: u64 = integer(window)?;
@@ -587,6 +598,42 @@ mod tests {
         assert_eq!(send(&[Input::Text("isLocked"), Input::Int(id as i64), Input::Int(7)]), vec![1]);
         release_page(42);
         assert_eq!(send(&[Input::Text("isLocked"), Input::Int(id as i64), Input::Int(7)]), vec![0]);
+    }
+
+    #[test]
+    fn a_page_lets_go_of_its_own_lock_and_the_next_frame_reports_it() {
+        let _guard = TEST_GUARD.lock().unwrap_or_else(PoisonError::into_inner);
+        clear_active();
+        let reply = send(&[
+            Input::Text("begin"),
+            Input::Int(42),
+            Input::Int(7),
+            Input::Double(50.),
+            Input::Double(50.),
+            Input::Double(1.),
+            Input::Double(2.),
+            Input::Bool(false),
+            Input::Bool(true),
+        ]);
+        let id = read_u64(&reply[1..9]);
+        let holds = |page: i64, release: bool| send(&[Input::Text("holds"), Input::Int(page), Input::Bool(release)]);
+        assert_eq!(holds(41, true), vec![0]);
+        assert_eq!(holds(42, false), vec![1]);
+        assert_eq!(holds(0, true), vec![1]);
+        assert_eq!(holds(42, false), vec![0]);
+        let ended = send(&[
+            Input::Text("frame"),
+            Input::Int(id as i64),
+            Input::Int(7),
+            Input::Double(2.),
+            Input::Bool(true),
+            Input::Bool(false),
+            Input::Double(0.),
+            Input::Double(0.),
+            Input::Bool(false),
+        ]);
+        assert_eq!(ended[0] & 7, 1 | 2 | 4);
+        assert_eq!(ended[ended.len() - 1], 0);
     }
 
     #[test]

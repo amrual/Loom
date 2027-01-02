@@ -1,4 +1,5 @@
 import XCTest
+import LoomCompiler
 import LoomCore
 @testable import LoomUI
 
@@ -36,8 +37,8 @@ final class ScrollObserverRegistryTests: XCTestCase {
     }
 
     #if LOOM_PORTABLE
-    func testLiveAndOffsetObserversShareIDsAndDispatchSnapshots() {
-        let view = LoomView(document: Document(nodes: [Node(kind: .scroll)]))
+    func testLiveAndOffsetObserversShareIDsAndDispatchSnapshots() throws {
+        let view = LoomView(document: try LoomCompiler.compile("ScrollView { Rect() }"))
         let scroll = view.runtime.root!
         var events: [Int] = []
         var last = 0

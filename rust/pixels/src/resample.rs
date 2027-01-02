@@ -163,10 +163,21 @@ impl<'a> Resampler<'a> {
                 groups => {
                     for ((sum, &first), shares) in sums.iter_mut().zip(columns).zip(across.values.chunks_exact(groups))
                     {
-                        *sum = [0.0; 4];
-                        for (colors, shares) in band.source[first..].as_chunks().0.iter().zip(shares) {
-                            add(sum, colors, shares);
+                        let mut total = [0.0; 4];
+                        if let Some((first_shares, rest_shares)) = shares.split_first()
+                            && let Some((first_colors, rest_colors)) =
+                                band.source[first..].as_chunks::<TAPS>().0.split_first()
+                        {
+                            total = combine(first_colors, first_shares);
+                            for (colors, shares) in rest_colors.iter().zip(rest_shares) {
+                                let part = combine(colors, shares);
+                                total[0] += part[0];
+                                total[1] += part[1];
+                                total[2] += part[2];
+                                total[3] += part[3];
+                            }
                         }
+                        *sum = total;
                     }
                 }
             }
@@ -274,6 +285,29 @@ fn four(colors: [f32; TAPS], shares: &[f32; TAPS]) -> f32 {
         }
     };
     pair(0) + pair(2)
+}
+
+#[inline(always)]
+fn combine([a, b, c, d]: &[Sum; TAPS], &[s0, s1, s2, s3]: &[f32; TAPS]) -> Sum {
+    let p0 = pair_sum(a, s0, b, s1);
+    let p1 = pair_sum(c, s2, d, s3);
+    [p0[0] + p1[0], p0[1] + p1[1], p0[2] + p1[2], p0[3] + p1[3]]
+}
+
+#[inline(always)]
+fn pair_sum(a: &Sum, wa: f32, b: &Sum, wb: f32) -> Sum {
+    let first = [a[0] * wa, a[1] * wa, a[2] * wa, a[3] * wa];
+    if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
+        [
+            b[0].mul_add(wb, first[0]),
+            b[1].mul_add(wb, first[1]),
+            b[2].mul_add(wb, first[2]),
+            b[3].mul_add(wb, first[3]),
+        ]
+    } else {
+        let second = [b[0] * wb, b[1] * wb, b[2] * wb, b[3] * wb];
+        [first[0] + second[0], first[1] + second[1], first[2] + second[2], first[3] + second[3]]
+    }
 }
 
 #[inline(always)]
@@ -405,6 +439,39 @@ mod tests {
                     }
                 }
                 assert_eq!(Resampler::new(image, columns, rows).whole(), expected, "{width} {height} {quality:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn heavily_reduced_pictures_match_exact_weighted_sums() {
+        let (sw, sh) = (180, 120);
+        let pixels = noise(sw, sh, 16, 42);
+        let image = Image::new(&pixels, sw, sh, sw * 4 + 16).unwrap();
+        for quality in SCALED {
+            for (width, height) in [(35, 23), (22, 15), (17, 11), (11, 7), (1, 1)] {
+                let (columns, rows) = (taps(width, sw, quality), taps(height, sh, quality));
+                let mut expected = Vec::new();
+                for y in 0..height {
+                    for x in 0..width {
+                        let mut sums = [0.0; 4];
+                        for (column, across) in (columns.first[x]..).zip(columns.weights(x)) {
+                            let mut parts = [0.0; 4];
+                            for (row, share) in (rows.first[y]..).zip(rows.weights(y)) {
+                                let level = image.row(row)[column];
+                                parts.iter_mut().zip(level).for_each(|(part, level)| *part += f64::from(level) * share);
+                            }
+                            sums.iter_mut().zip(parts).for_each(|(sum, part)| *sum += part * across);
+                        }
+                        let levels = sums.map(|sum: f64| sum.round().clamp(0.0, 255.0) as u8);
+                        expected.extend(levels.map(|level| level.min(levels[3])));
+                    }
+                }
+                let resampler = Resampler::new(image, columns, rows);
+                if quality == Quality::High {
+                    assert!(matches!(&resampler.way, Way::Summed { across, .. } if across.groups >= 5));
+                }
+                assert_eq!(resampler.whole(), expected, "{width} {height} {quality:?}");
             }
         }
     }

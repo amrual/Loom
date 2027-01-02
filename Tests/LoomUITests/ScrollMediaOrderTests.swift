@@ -43,7 +43,7 @@ final class ScrollMediaOrderTests: LoomUITestCase {
             view.media = { [weak self] e, _ in
                 let control = EmptyControl(layerBacked: true, followsMotion: follow, followsTransforms: native)
                 control.view.layer?.backgroundColor = CGColor(red: 0, green: 0, blue: 1, alpha: 1)
-                self?.media[e.style.image] = control
+                self?.media[e.image] = control
                 return control
             }
         }

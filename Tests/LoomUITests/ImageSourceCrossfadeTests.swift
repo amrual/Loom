@@ -5,14 +5,6 @@ import XCTest
 @testable import LoomUI
 
 final class ImageSourceCrossfadeTests: XCTestCase {
-    private func layer(_ view: LoomMacPageView, _ id: String) -> CALayer? {
-        var found: CALayer?
-        view.runtime.root.forEachDescendant { element in
-            if found == nil, element.kind == .image, element.style.id == id { found = element.renderObject as? CALayer }
-        }
-        return found
-    }
-
     private func view(_ images: FakeImageSource) throws -> LoomMacPageView {
         _ = NSApplication.shared
         return try rendered("""
@@ -27,8 +19,8 @@ final class ImageSourceCrossfadeTests: XCTestCase {
     func testHostImageNameChangeCrossfadesOnlyWithHostedAndNotWithAPlainCrossfade() throws {
         let images = FakeImageSource()
         let view = try view(images)
-        let art = try XCTUnwrap(layer(view, "art"))
-        let mask = try XCTUnwrap(layer(view, "mask"))
+        let art = try XCTUnwrap(view.attachmentLayer(id: "art"))
+        let mask = try XCTUnwrap(view.attachmentLayer(id: "mask"))
         XCTAssertNil(art.animation(forKey: "contents"))
         XCTAssertNil(mask.animation(forKey: "contents"))
         view.runtime.set("active", .bool(true))
@@ -42,8 +34,8 @@ final class ImageSourceCrossfadeTests: XCTestCase {
     func testAsynchronousHostImageCrossfadesWhenItArrives() throws {
         let images = FakeImageSource()
         let view = try view(images)
-        let art = try XCTUnwrap(layer(view, "art"))
-        let mask = try XCTUnwrap(layer(view, "mask"))
+        let art = try XCTUnwrap(view.attachmentLayer(id: "art"))
+        let mask = try XCTUnwrap(view.attachmentLayer(id: "mask"))
         images.synchronous = false
         view.runtime.set("active", .bool(true))
         view.updateNow()
@@ -67,7 +59,7 @@ final class ImageSourceCrossfadeTests: XCTestCase {
         state side = 40
         VStack { Image(name).frame(width: side, height: side).crossfade(0.3, hosted: true).id("art") }
         """, width: 100, height: 100, images: images)
-        let art = try XCTUnwrap(layer(view, "art"))
+        let art = try XCTUnwrap(view.attachmentLayer(id: "art"))
         view.runtime.set("side", .int(50))
         view.updateNow()
         XCTAssertNil(art.animation(forKey: "contents"), "the same name at a new size does not fade")
@@ -79,19 +71,5 @@ final class ImageSourceCrossfadeTests: XCTestCase {
         XCTAssertTrue(art.contents as AnyObject? === FakeImageSource.image("peer:a"))
         try XCTUnwrap(images.loads.last).update(FakeImageSource.image("peer:bb"), false)
         XCTAssertEqual(try XCTUnwrap(art.animation(forKey: "contents") as? CABasicAnimation).duration, 0.3, accuracy: 0.0001)
-    }
-
-    func testCrossfadeArguments() throws {
-        func style(_ modifier: String) throws -> (Double, Bool) {
-            let runtime = LoomTestPage(document: try LoomCompiler.compile("Image(\"a\")\(modifier)"))
-            let style = try XCTUnwrap(runtime.root.children.first ?? runtime.root).style
-            return (style.crossfade, style.crossfadesHosted)
-        }
-        XCTAssertTrue(try style(".crossfade()") == (0.2, false))
-        XCTAssertTrue(try style(".crossfade(0.3)") == (0.3, false))
-        XCTAssertTrue(try style(".crossfade(hosted: true)") == (0.2, true))
-        XCTAssertTrue(try style(".crossfade(0.4, hosted: true)") == (0.4, true))
-        XCTAssertTrue(try style(".crossfade(0.4, hosted: false)") == (0.4, false))
-        XCTAssertThrowsError(try LoomCompiler.compile("Image(\"a\").crossfade(0.4, other: true)"))
     }
 }

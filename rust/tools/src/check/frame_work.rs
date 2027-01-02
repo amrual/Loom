@@ -108,11 +108,8 @@ pub(crate) fn sites(document: &Document, symbols: Option<&DebugSymbols>, source:
     let mut owners = HashMap::new();
     for (index, node) in document.nodes.iter().enumerate() {
         for prop in &node.props {
-            match prop.value {
-                PropValue::Expr(e) | PropValue::Binding(e) => {
-                    owners.entry(e).or_insert(index as i32);
-                }
-                _ => {}
+            if let PropValue::Expr(e) = prop.value {
+                owners.entry(e).or_insert(index as i32);
             }
         }
     }

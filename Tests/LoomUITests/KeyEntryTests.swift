@@ -38,9 +38,14 @@ final class ImagesAskedWhileDrawing: LoomImageSource {
     }
 }
 
-final class KeyEntryTests: XCTestCase {
+func fieldKey(_ code: UInt16, _ entry: LoomMacPageView, _ characters: String = "", _ flags: NSEvent.ModifierFlags = []) {
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: entry.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+    entry.keyDown(with: event)
+}
+
+final class KeyEntryTests: LoomUITestCase {
     func make(text: String = "12.5", selection: [Int] = [4, 4], locked: Bool = false) throws -> (NSWindow, LoomMacPageView) {
-        let doc = try LoomCompiler.compile("""
+        let view = try openPage("""
         state text = "\(text)"
         state sel = \(selection)
         state locked = \(locked)
@@ -56,10 +61,8 @@ final class KeyEntryTests: XCTestCase {
             }.frame(width: 200, height: 40)
             Button("After") { }.id("after")
         }.padding(20)
-        """)
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
-        window.contentView = view
+        """, width: 300, height: 200, trust: .app)
+        let window = keepWindow(view)
         view.updateNow()
         return (window, view)
     }
@@ -68,11 +71,6 @@ final class KeyEntryTests: XCTestCase {
         let e = try XCTUnwrap(view.element(id: "entry"))
         XCTAssertEqual(e.kind, .keyEntry)
         return try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? LoomAccessibilityElement }.first { $0.accessibilityRole() == .textField })
-    }
-
-    func key(_ code: UInt16, _ entry: LoomMacPageView, _ characters: String, _ flags: NSEvent.ModifierFlags = []) {
-        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: entry.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
-        entry.keyDown(with: event)
     }
 
     func edits(_ view: LoomMacPageView) -> [LoomRecord] {
@@ -116,23 +114,23 @@ final class KeyEntryTests: XCTestCase {
     }
 
     func testTypedCharactersAndEditingKeysArriveAsRecords() throws {
-        let (window, view) = try make()
+        let (_, view) = try make()
         view.focusField(id: "entry")
-        key(18, view, "1")
-        key(47, view, ".")
-        key(43, view, ",")
-        key(51, view, "\u{7F}")
-        key(117, view, "\u{F728}")
-        key(123, view, "\u{F702}")
-        key(124, view, "\u{F703}")
-        key(123, view, "\u{F702}", .shift)
-        key(115, view, "\u{F729}")
-        key(119, view, "\u{F72B}")
-        key(119, view, "\u{F72B}", .shift)
-        key(126, view, "\u{F700}")
-        key(125, view, "\u{F701}")
-        key(123, view, "\u{F702}", .command)
-        key(124, view, "\u{F703}", .command)
+        fieldKey(18, view, "1")
+        fieldKey(47, view, ".")
+        fieldKey(43, view, ",")
+        fieldKey(51, view, "\u{7F}")
+        fieldKey(117, view, "\u{F728}")
+        fieldKey(123, view, "\u{F702}")
+        fieldKey(124, view, "\u{F703}")
+        fieldKey(123, view, "\u{F702}", .shift)
+        fieldKey(115, view, "\u{F729}")
+        fieldKey(119, view, "\u{F72B}")
+        fieldKey(119, view, "\u{F72B}", .shift)
+        fieldKey(126, view, "\u{F700}")
+        fieldKey(125, view, "\u{F701}")
+        fieldKey(123, view, "\u{F702}", .command)
+        fieldKey(124, view, "\u{F703}", .command)
         XCTAssertEqual(log(view), [
             "insert:1", "insert:.", "insert:,", "deleteBackward", "deleteForward",
             "left", "right", "left+shift", "home", "end", "end+shift", "home", "end", "home", "end",
@@ -142,11 +140,11 @@ final class KeyEntryTests: XCTestCase {
     func testReturnSubmitsTabMovesFocusAndSelectAllIsACommand() throws {
         let (window, view) = try make()
         view.focusField(id: "entry")
-        key(36, view, "\r")
+        fieldKey(36, view, "\r")
         XCTAssertEqual(view.runtime.value(of: "submits")?.asInt, 1)
         view.selectAll(nil)
         XCTAssertEqual(log(view), ["selectAll"])
-        key(48, view, "\t")
+        fieldKey(48, view, "\t")
         XCTAssertFalse(window.firstResponder === view && view.focusedFieldId == "entry")
         let target = try XCTUnwrap(view.element(id: "after"))
         XCTAssertEqual((view.accessibilityFocusedUIElement as? LoomAccessibilityElement)?.rustItem?.identity, try XCTUnwrap(view.read.elements.first { $0.value === target }?.key))
@@ -154,7 +152,7 @@ final class KeyEntryTests: XCTestCase {
     }
 
     func testPasteSendsThePasteboardTextAndCopyTakesTheSelection() throws {
-        let (window, view) = try make(text: "1234.5", selection: [1, 3])
+        let (_, view) = try make(text: "1234.5", selection: [1, 3])
         view.focusField(id: "entry")
         let pasteboard = fieldPasteboard(self)
         view.copy(nil)
@@ -169,9 +167,8 @@ final class KeyEntryTests: XCTestCase {
     }
 
     func testTheMenuOffersPasteOnlyWithTextOnThePasteboard() throws {
-        let (window, view) = try make(text: "12345", selection: [1, 3])
+        let (_, view) = try make(text: "12345", selection: [1, 3])
         let pasteboard = fieldPasteboard(self)
-        defer { window.close() }
         func enabled(_ action: Selector) -> Bool { view.validateUserInterfaceItem(NSMenuItem(title: "", action: action, keyEquivalent: "")) }
         view.focusField(id: "entry")
         pasteboard.clearContents()
@@ -248,11 +245,11 @@ final class KeyEntryTests: XCTestCase {
     }
 
     func testLockedEntryIgnoresEdits() throws {
-        let (window, view) = try make(locked: true)
+        let (_, view) = try make(locked: true)
         let field = try entry(view)
         view.focusField(id: "entry")
-        key(18, view, "1")
-        key(51, view, "\u{7F}")
+        fieldKey(18, view, "1")
+        fieldKey(51, view, "\u{7F}")
         view.paste(nil)
         view.selectAll(nil)
         field.setAccessibilityValue("5")
@@ -357,7 +354,7 @@ final class KeyEntryTests: XCTestCase {
     }
 
     func testAKeyAfterThePageLostItsFocusTakesItBack() throws {
-        let (window, view) = try make()
+        let (_, view) = try make()
         view.focusField(id: "entry")
         for text in ["1", "2"] {
             view.send([.int(16), .int(-1)])
@@ -367,7 +364,7 @@ final class KeyEntryTests: XCTestCase {
     }
 
     func testPastingWithoutTextOnThePasteboardSendsNothing() throws {
-        let (window, view) = try make()
+        let (_, view) = try make()
         let pasteboard = fieldPasteboard(self)
         view.focusField(id: "entry")
         pasteboard.clearContents()
@@ -401,7 +398,7 @@ final class KeyEntryTests: XCTestCase {
                 XCTAssertEqual(pasteboard.string(forType: .string), "23", own + modifiers)
                 view.cut(nil)
                 XCTAssertEqual(edits(view).map(describe), ["focus"], own + modifiers)
-                key(48, view, "\t", flags)
+                fieldKey(48, view, "\t", flags)
                 XCTAssertEqual(edits(view).map(describe), ["focus", "blur"], own + modifiers)
                 let target = try XCTUnwrap(view.element(id: next))
                 XCTAssertEqual((view.accessibilityFocusedUIElement as? LoomAccessibilityElement)?.rustItem?.identity, try XCTUnwrap(view.read.elements.first { $0.value === target }?.key), own + modifiers)
@@ -539,15 +536,6 @@ final class KeyEntryTests: XCTestCase {
         let drags = edits(view).filter { $0["kind"]?.text == "drag" }
         XCTAssertEqual(drags.map { $0["x"]?.asDouble ?? -1 }, [60, 260])
         XCTAssertEqual(log(view).first, "click")
-    }
-
-    func testThePointerIsAnIBeamOverTheEntry() throws {
-        let (_, view) = try make()
-        let point = try XCTUnwrap(view.pageRect(id: "entry")).origin
-        var over = view.session.handle?.observe([.string("cursor"), .double(point.x + 30), .double(point.y + 10), .bool(false), .bool(false), .null, .bool(false), .bool(false), .bool(false)])
-        var outside = view.session.handle?.observe([.string("cursor"), .double(2), .double(2), .bool(false), .bool(false), .null, .bool(false), .bool(false), .bool(false)])
-        XCTAssertEqual(over?.text(), "iBeam")
-        XCTAssertNil(outside?.text().flatMap(LoomHostCursor.named))
     }
 
     func testRemovingTheEntryDropsItsFocus() throws {

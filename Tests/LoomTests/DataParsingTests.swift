@@ -20,7 +20,7 @@ final class DataParsingTests: XCTestCase {
     func testDateHelpersAreThreadSafeUnderConcurrentCalls() throws {
         let instant = Value.record(["seconds": .double(1_710_498_030.25)])
         func range(_ zone: String) -> [Value]? {
-            VM.call(.dateDayRange, [instant, .string(zone)], nil).asList
+            builtin("dateDayRange", [instant, .string(zone)], nil).asList
         }
         let expectedNYRange = try XCTUnwrap(range("America/New_York"))
         let expectedTokyoRange = try XCTUnwrap(range("Asia/Tokyo"))

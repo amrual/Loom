@@ -412,8 +412,8 @@ fn reduce_plane<T: Copy + Sync>(
 static BYTE_COLORS: LazyLock<[f32; 256]> =
     LazyLock::new(|| std::array::from_fn(|value| crate::grid::color([value as u8; 4])[0]));
 
-static LINEAR_POWER: LazyLock<Power> = LazyLock::new(|| Power::new(2.4));
-static GAMMA_POWER: LazyLock<Power> = LazyLock::new(|| Power::new(1.0 / 2.4));
+static LINEAR_POWER: LazyLock<Power> = LazyLock::new(|| Power::new(2.4, 1.0, 0.0));
+static GAMMA_POWER: LazyLock<Power> = LazyLock::new(|| Power::new(1.0 / 2.4, 1.055, -0.055));
 static LINEAR_STEPS: LazyLock<[f32; 256]> = LazyLock::new(|| {
     let power = &*LINEAR_POWER;
     std::array::from_fn(|step| {
@@ -421,7 +421,7 @@ static LINEAR_STEPS: LazyLock<[f32; 256]> = LazyLock::new(|| {
         if value <= 0.04045 {
             value / 12.92
         } else {
-            power.of(f64::from((value + 0.055) / 1.055), |power| power)
+            power.of((value + 0.055) / 1.055)
         }
     })
 });
@@ -429,15 +429,16 @@ static LINEAR_STEPS: LazyLock<[f32; 256]> = LazyLock::new(|| {
 fn to_linear(pixels: &mut [f32]) {
     let power = &*LINEAR_POWER;
     let steps = &*LINEAR_STEPS;
+    let bytes = &*BYTE_COLORS;
     each_color(pixels, |value| {
         let value = least(1.0, value);
-        let step = (most(0.0, value) * 255.0).round() as usize;
-        if step as f32 / 255.0 == value {
+        let step = (most(0.0, value) * 255.0 + 0.5) as usize;
+        if bytes[step] == value {
             steps[step]
         } else if value <= 0.04045 {
             value / 12.92
         } else {
-            power.of(f64::from((value + 0.055) / 1.055), |power| power)
+            power.of((value + 0.055) / 1.055)
         }
     });
 }
@@ -446,7 +447,7 @@ fn to_gamma(pixels: &mut [f32]) {
     let power = &*GAMMA_POWER;
     each_color(pixels, |value| {
         let value = most(0.0, least(1.0, value));
-        if value <= 0.0031308 { value * 12.92 } else { power.of(f64::from(value), |power| 1.055 * power - 0.055) }
+        if value <= 0.0031308 { value * 12.92 } else { power.of(value) }
     });
 }
 

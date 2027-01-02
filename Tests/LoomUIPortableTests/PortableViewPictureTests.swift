@@ -35,7 +35,7 @@ final class PortableViewPictureTests: HeldMotionTestCase {
         let mountLayer: LoomHostLayer
         init(_ layer: SimpleLayer) { mountLayer = layer }
         func mount(in host: LoomHost?) {}
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
+        func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
     }
 
     private let white: [UInt8] = [255, 255, 255, 255], green: [UInt8] = [0, 200, 0, 255], red: [UInt8] = [0, 0, 255, 255], black: [UInt8] = [0, 0, 0, 255]
@@ -640,7 +640,7 @@ final class PortableViewPictureTests: HeldMotionTestCase {
 
     func testAVideoOfAWindowOverlayIsInThePictureBeforeAndAfterItsHandOff() throws {
         window.root.backgroundColor = .white
-        let slot = LoomHostView(frame: .zero), media: LoomNativeControlFactory = { element, _ in element.style.id == "video" ? LoomViewSlot(slot) : nil }
+        let slot = LoomHostView(frame: .zero), media: LoomNativeControlFactory = { element, _ in element.id == "video" ? LoomViewSlot(slot) : nil }
         slot.backgroundColor = LoomColor(red: 0, green: 200 / 255, blue: 0, alpha: 1)
         let page = try document("Media(\"place\").id(\"place\").frame(width: 60, height: 60)", CGRect(x: 0, y: 0, width: 60, height: 60), media: { _, _ in nil })
         page.updateNow()

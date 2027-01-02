@@ -233,6 +233,21 @@ class OpenStageTestCase: DesktopStageTextTestCase {
         }))
     }
 
+    func sendLed(_ events: @escaping () -> Void) { ledSteps([events]) }
+
+    func ledSteps(_ steps: [() -> Void]) {
+        let size = window.root.bounds.size
+        guard let page = Desktop.main.lead() else { return XCTFail("the stage leads no page") }
+        loom_host_open_window(0, "Loom", Float(size.width), Float(size.height), false, false, page)
+        var next = 0
+        XCTAssertNoThrow(try captureData(size, step: { _ in
+            guard next < steps.count else { return false }
+            steps[next]()
+            next += 1
+            return true
+        }))
+    }
+
     func press(_ name: String, _ modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers) }
 
     func makeMenu(_ entries: [LoomMenuEntry], context: LoomUIContext = LoomUIContext(theme: .light, localize: { $0 }), consumeOutsideClick: Bool = false) throws -> LoomMenuPresenter {

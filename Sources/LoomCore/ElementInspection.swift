@@ -35,10 +35,6 @@ public struct LoomElementInspector {
     }
 
     public func inspect(_ e: Element, frame: CGRect, path: String, question: String?, redactor: LoomRedactor? = nil, item: inout [String: Any]) {
-        inspect(e, ancestors: sequence(first: e, next: \.parent).dropFirst(), frame: frame, path: path, question: question, redactor: redactor, item: &item)
-    }
-
-    func inspect(_ e: Element, ancestors: some Sequence<Element>, frame: CGRect, path: String, question: String?, redactor: LoomRedactor?, item: inout [String: Any]) {
         let s = e.style.snapshot
         let q = question?.lowercased() ?? ""
         let color = q.contains("color") || q.contains("colour")
@@ -64,7 +60,7 @@ public struct LoomElementInspector {
         var hidden = LoomElementReach.isHidden(e)
         var containers = [[String: Any]]()
         func insets(_ i: Insets) -> [Double] { [i.top, i.leading, i.bottom, i.trailing].map { Double($0) } }
-        for p in ancestors {
+        for p in sequence(first: e, next: \.parent).dropFirst() {
             let ps = p.style.snapshot
             hidden = hidden || LoomElementReach.isHidden(p)
             if LoomElementReach.clips(p) {

@@ -518,7 +518,11 @@ fn resolved_value(raw: &str, root: &Attributes) -> Option<String> {
         && matches!(function, "hsl" | "hsla" | "rgb" | "rgba")
         && relative.starts_with("var(")
     {
-        let (origin, channels) = relative.split_once(' ')?;
+        let sep = end_of(relative.as_bytes(), 0, relative.len(), is_space);
+        if sep >= relative.len() {
+            return None;
+        }
+        let (origin, channels) = (&relative[..sep], relative[sep..].trim_ascii_start());
         let base = color(variable(origin, root)?, None)?;
         Some(format!("{function}(from #{base:08x} {channels}"))
     } else {

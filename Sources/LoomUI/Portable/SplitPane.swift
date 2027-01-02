@@ -38,7 +38,7 @@ public extension LoomPageView {
     var splitPaneView: LoomPlatformView { self }
     var view: LoomPlatformView { self }
     var mountHost: LoomHost { self }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 public final class LoomSplitSlot: LoomHostFramedControl {
@@ -50,5 +50,5 @@ public final class LoomSplitSlot: LoomHostFramedControl {
         self.view = view
     }
 
-    public func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    public func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }

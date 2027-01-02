@@ -189,13 +189,6 @@ final class PortableRowMembersTests: HeldMotionTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, 0)
     }
 
-    func testTheOffsetOfARowIsFoundBeforeItWasEverShown() throws {
-        let (view, scroll) = try list()
-        XCTAssertEqual(view.contentOffset(of: "row3", in: scroll), 60)
-        XCTAssertEqual(view.contentOffset(of: "row30", in: scroll), 600)
-        XCTAssertNil(view.contentOffset(of: "nothing", in: scroll))
-    }
-
     func testAStripMovesSideways() throws {
         let view = try view("state length = 300\nScrollView(.horizontal) { HStack(spacing: 0) { Rect().frame(width: length, height: 20) } }.id(\"strip\")")
         let strip = try XCTUnwrap(view.element(id: "strip"))

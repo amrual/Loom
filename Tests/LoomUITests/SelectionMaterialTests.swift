@@ -27,7 +27,7 @@ final class SelectionMaterialTests: LoomUITestCase {
         let view = try openPage(source, width: 60, height: 60, trust: .app)
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 60, height: 60), deferred: true)
         view.updateNow()
-        let layer = try XCTUnwrap(view.element(id: "m")?.renderObject as? LoomLayer)
+        let layer = try XCTUnwrap(view.mountedLayer("m"))
         let material = try XCTUnwrap(layer.surface?.material)
         let backdrop = try XCTUnwrap(material.backdrop)
         XCTAssertTrue(backdrop.superlayer === material.root)

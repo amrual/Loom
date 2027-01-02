@@ -79,10 +79,18 @@ impl LivePage {
 
     pub(super) fn find_next(&mut self, most: Input<'_>) -> Option<Vec<u8>> {
         let most = integer(most)?;
-        self.finder.as_ref()?;
-        let at = self.held_search().or_else(|| self.begin_search());
+        let previous = self.finder.as_ref()?.search;
+        let held = self.held_search();
+        let restarting = previous.is_some() && held.is_none();
+        let most = if restarting { 0 } else { most };
+        let at = held.or_else(|| self.begin_search());
         if let Some(at) = at {
+            let searching = self.find.searches[at].status == Status::Searching;
             self.search_rows(at, most)?;
+            let search = &self.find.searches[at];
+            if searching && search.status == Status::Complete && !search.pending.is_empty() {
+                self.read_shown()?;
+            }
         }
         let finder = self.finder.as_ref()?;
         let mut w = Writer(Vec::new());

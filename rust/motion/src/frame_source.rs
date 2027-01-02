@@ -948,6 +948,10 @@ impl<P> FrameStore<P> {
         })
     }
 
+    pub fn is_tintable(&self, owner: u64, element: u64) -> bool {
+        self.elements.get(&(owner, element)).and_then(|item| self.info(&item.frame.key)).is_some_and(|info| info.tintable)
+    }
+
     pub fn starts_with_page(&self, owner: u64, element: u64) -> bool {
         self.elements.get(&(owner, element)).is_some_and(|item| {
             !self.clocks.contains_key(&item.clock) && self.sources.get(&item.frame.key).is_none_or(|source| match &source.state {

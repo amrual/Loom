@@ -1134,3 +1134,30 @@ fn a_direct_spot_answers_before_a_palette_without_seeding_the_page() {
     assert_eq!(first, 1);
     assert_eq!(LAYOUTS.get(), 2);
 }
+
+#[test]
+fn measuring_page_texts_and_fields_skips_shaping_blocks() {
+    let _guard = crate::desktop::media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let before = crate::desktop::text::shaped_blocks();
+    let page = Page::open(
+        r#"VStack(spacing: 4) {
+        Text("short title").frame(width: 120)
+        Text("alpha bravo gamma delta epsilon zeta").lineLimit(2).frame(width: 80)
+        Text("indented preview text that wraps over two lines").firstLineIndent(16).lineLimit(2).frame(width: 90)
+        Text("").frame(width: 60)
+        TextField("placeholder").frame(width: 120)
+    }"#,
+    );
+    assert_eq!(crate::desktop::text::shaped_blocks(), before);
+    let quoted_before = crate::desktop::text::shaped_blocks();
+    let quoted = Page::open(
+        r#"VStack { Text(spans: [["text": "one", "quote": ["id": "a", "header": "First"]]]).frame(width: 140) }"#,
+    );
+    assert!(crate::desktop::text::shaped_blocks() > quoted_before);
+    let mut page = page;
+    page.paint();
+    assert!(crate::desktop::text::shaped_blocks() > quoted_before);
+    let mut quoted = quoted;
+    quoted.paint();
+}

@@ -12,9 +12,6 @@ final class GlassPressDispatchPolicyTests: XCTestCase {
             let playback = Press.playback(settlingDuration: 0.6, pressed: pressed)
             XCTAssertEqual(playback.speed, 2)
             XCTAssertEqual(playback.remove, !pressed)
-            let values = Press.endpoints(pressed: pressed, identity: 0, target: 7)
-            XCTAssertEqual(values.from, pressed ? 0 : 7)
-            XCTAssertEqual(values.to, pressed ? 7 : 0)
         }
     }
 }

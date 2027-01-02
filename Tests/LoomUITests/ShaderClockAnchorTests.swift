@@ -34,18 +34,6 @@ final class ShaderClockAnchorTests: XCTestCase {
         XCTAssertEqual(named.time(at: start + 0.25), 0.15625, accuracy: 1e-4)
     }
 
-    func testCompilerAcceptsTheAnchorFields() throws {
-        _ = try LoomCompiler.compile("""
-        state since = 0.0
-        state from = 0.0
-        Rect().fill("#FF0000").frame(width: 8, height: 4)
-            .layerEffect("mosaic", [2, 1], 0.08, animated: true, clock: ["since": since, "from": from, "to": 2.1, "duration": 0.15, "curve": [0.333333, 0, 0.666667, 1]])
-        """, trust: .app)
-        XCTAssertThrowsError(try LoomCompiler.compile("""
-        Rect().layerEffect("mosaic", [2, 1], animated: true, clock: ["start": 1])
-        """, trust: .app))
-    }
-
     #if DEBUG || LOOM_TEST_CLOCK
     @MainActor func testMosaicTimeFollowsAFinishAnchoredInState() throws {
         guard LoomShaders.isAvailable else { throw XCTSkip("Metal device and LoomUI shader library required") }

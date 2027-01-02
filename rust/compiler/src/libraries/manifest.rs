@@ -34,6 +34,12 @@ impl Library {
         let name = text(required(&manifest, "name")?)?;
         let summary = text(required(&manifest, "summary")?)?.into();
         let binding = optional(&manifest, "binding")?.map(String::from);
+        let whole = optional(&manifest, "sensitive")?.map(str::to_owned);
+        if let Some(s) = whole.as_deref()
+            && !super::SENSITIVE.contains(&s)
+        {
+            return Err(format!("invalid library sensitivity {s}"));
+        }
         let list = required(&manifest, "functions")?.as_list().ok_or("Expected an array")?;
         if name.is_empty() || name.contains('.') {
             return Err(format!("invalid library name {name}"));
@@ -97,7 +103,7 @@ impl Library {
                 access,
                 waits: false,
                 refusal: None,
-                sensitive,
+                sensitive: sensitive.or_else(|| whole.clone()),
                 return_type,
             });
         }

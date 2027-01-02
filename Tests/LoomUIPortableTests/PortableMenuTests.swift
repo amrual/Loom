@@ -705,6 +705,15 @@ final class PortableDocumentModalTests: HeldMotionTestCase {
         XCTAssertTrue(sheet.view.window === window)
     }
 
+    func testAccessibilityKeepsTheLockAboveStackedSheets() {
+        let lower = present(), upper = present()
+        let lock = LoomHostView(frame: window.root.bounds)
+        window.root.addSubview(lock)
+        XCTAssertEqual(LoomDocumentModal.accessibilityChildren(of: window.root), [upper.view, lock])
+        upper.view.isHidden = true
+        XCTAssertEqual(LoomDocumentModal.accessibilityChildren(of: window.root), [lower.view, upper.view, lock])
+    }
+
     func testAccessibilityFollowsVisibleSiblings() {
         let modal = present(), root: LoomHostView = modal.view
         let bar = LoomHostView(frame: window.root.bounds)

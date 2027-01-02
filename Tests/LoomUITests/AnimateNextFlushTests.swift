@@ -4,115 +4,112 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class AnimateNextFlushTests: XCTestCase {
-    private func make() throws -> LoomMacPageView {
-        let view = try openPage(#"""
+final class AnimateNextFlushTests: LoomUITestCase {
+    private let spring = LoomCurve(kind: .spring(mass: 1, stiffness: 555.027, damping: 47.118, springDuration: 0.5), duration: 0.5, delay: 0)
+
+    private func make(_ probe: EmptyControl? = nil) throws -> LoomMacPageView {
+        hold(LoomFrameClock.assumeVisible, true) { LoomFrameClock.assumeVisible = $0 }
+        let second = probe == nil ? "Rect().fill(.accent)" : "Media(\"probe\")"
+        let document = try LoomCompiler.compile("""
         state first = 40
         ScrollView {
             VStack(spacing: 0) {
-                Rect().frame(height: first).fillWidth().id("first")
-                Rect().frame(height: 40).fillWidth().id("second")
+                Rect().fill(.accent).frame(height: first).fillWidth().id("first")
+                \(second).frame(width: 100, height: 40).id("second")
             }
         }
-        """#, width: 300, height: 400, encoded: true)
-        view.structuralAnimation = 0
+        """)
+        let view = openPage(document: try Document(data: document.encoded()), frame: CGRect(x: 0, y: 0, width: 300, height: 400),
+                        media: { _, _ in probe }, trust: .app)
+        keepWindow(view)
         view.updateNow()
         return view
     }
 
     func testTheNextFlushAnimatesWithTheGivenDurationOnly() throws {
         let view = try make()
-        view.runtime.set("first", .int(80))
-        XCTAssertEqual((view.session.askedCurve?.duration ?? 0), 0)
-        view.updateNow()
-        view.runtime.animateNextFlush(0.3)
-        view.runtime.set("first", .int(120))
-        XCTAssertEqual((view.session.askedCurve?.duration ?? 0), 0.3)
-        view.updateNow()
-        XCTAssertNotNil(view.attachmentLayer(id: "second")?.animationKeys())
-        view.runtime.set("first", .int(40))
-        XCTAssertEqual((view.session.askedCurve?.duration ?? 0), 0)
-        view.updateNow()
+        set(view, "first", .int(80))
+        func top() throws -> CGFloat { try XCTUnwrap(view.pageRect(id: "second")).minY }
+        XCTAssertEqual(try top(), 80)
+        view.session.animateNextFlush(0.3)
+        set(view, "first", .int(120))
+        let start = Date().timeIntervalSince1970
+        _ = view.display.advance(to: start + 0.15)
+        let halfway = try top()
+        XCTAssertGreaterThan(halfway, 80)
+        XCTAssertLessThan(halfway, 120)
+        _ = view.display.advance(to: start + 0.301)
+        XCTAssertEqual(try top(), 120)
+        set(view, "first", .int(40))
+        _ = view.display.advance(to: start + 0.502)
+        XCTAssertEqual(try top(), 40)
     }
 
     func testTheNextFlushSlidesSiblingsOnTheGivenSpring() throws {
         let view = try make()
-        let spring = LoomCurve(kind: .spring(mass: 1, stiffness: 555.027, damping: 47.118, springDuration: 0.5), duration: 0.5, delay: 0)
-        view.runtime.animateNextFlush(0.5, curve: spring)
-        view.runtime.set("first", .int(120))
-        XCTAssertEqual(view.session.askedCurve, spring)
-        view.updateNow()
-        let layer = try XCTUnwrap(view.attachmentLayer(id: "second"))
-        let slides = (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
-        XCTAssertTrue(slides.contains { $0 is CASpringAnimation }, "keys \(layer.animationKeys() ?? [])")
-        view.runtime.set("first", .int(40))
-        XCTAssertNil(view.session.askedCurve)
-        view.updateNow()
+        view.session.animateNextFlush(0.5, curve: spring)
+        set(view, "first", .int(120))
+        func top() throws -> CGFloat { try XCTUnwrap(view.pageRect(id: "second")).minY }
+        XCTAssertEqual(try top(), 40, accuracy: 1)
+        let start = Date().timeIntervalSince1970
+        _ = view.display.advance(to: start + 0.04)
+        let midway = try top()
+        XCTAssertGreaterThan(midway, 40)
+        XCTAssertLessThan(midway, 120)
+        _ = view.display.advance(to: start + 0.501)
+        XCTAssertEqual(try top(), 120)
+        set(view, "first", .int(40))
+        _ = view.display.advance(to: start + 0.502)
+        XCTAssertEqual(try top(), 40)
     }
 
     func testTheNextFlushMovesHostedViewsOnTheGivenSpring() throws {
-        let probe = EmptyControl(layerBacked: true)
-        let view = try openPage(#"""
-        state first = 40
-        ScrollView {
-            VStack(spacing: 0) {
-                Rect().frame(height: first).fillWidth().id("first")
-                Media("probe").frame(width: 100, height: 40).id("second")
-            }
-        }
-        """#, width: 300, height: 400, trust: .app, encoded: true)
-        view.media = { _, _ in probe }
-        view.structuralAnimation = 0
-        view.updateNow()
-        let spring = LoomCurve(kind: .spring(mass: 1, stiffness: 555.027, damping: 47.118, springDuration: 0.5), duration: 0.5, delay: 0)
-        view.runtime.animateNextFlush(0.5, curve: spring)
-        view.runtime.set("first", .int(120))
-        view.updateNow()
-        let layer = try XCTUnwrap(probe.view.layer)
-        let animations = (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) }
-        XCTAssertTrue(animations.contains { $0 is CASpringAnimation }, "keys \(layer.animationKeys() ?? [])")
+        let probe = EmptyControl(layerBacked: true, followsMotion: true)
+        let view = try make(probe)
+        view.session.animateNextFlush(0.5, curve: spring)
+        set(view, "first", .int(120))
+        _ = view.display.advance(to: Date().timeIntervalSince1970 + 0.04)
+        let shown = try XCTUnwrap(view.pageRect(id: "second"))
+        XCTAssertGreaterThan(shown.minY, 40)
+        XCTAssertLessThan(shown.minY, 120)
+        XCTAssertTrue(probe.view.isDescendant(of: view))
+        _ = view.display.advance(to: Date().timeIntervalSince1970 + 0.5)
+        XCTAssertEqual(probe.view.frame.minY, 120)
     }
 
     func testTheCurveFollowsTheLongestDurationRequestedForTheFlush() throws {
         let view = try make()
-        let spring = LoomCurve(kind: .spring(mass: 1, stiffness: 555.027, damping: 47.118, springDuration: 0.5), duration: 0.5, delay: 0)
-        view.runtime.animateNextFlush(0.5, curve: spring)
-        view.runtime.animateNextFlush(0.8)
-        view.runtime.set("first", .int(120))
-        XCTAssertEqual((view.session.askedCurve?.duration ?? 0), 0.8)
-        XCTAssertEqual(view.session.askedCurve?.duration, 0.8)
-        XCTAssertEqual(view.session.askedCurve?.kind, spring.kind)
-        view.updateNow()
+        view.session.animateNextFlush(0.5, curve: spring)
+        view.session.animateNextFlush(0.8)
+        let request = view.session.takeAnimation()
+        XCTAssertEqual(request.duration, 0.8)
+        XCTAssertEqual(request.curve?.duration, 0.8)
+        XCTAssertEqual(request.curve?.kind, spring.kind)
     }
 
     func testAFlushWithoutACurveSlidesOnEaseOut() throws {
         let view = try make()
-        view.runtime.animateNextFlush(0.3)
-        view.runtime.set("first", .int(120))
-        XCTAssertNil(view.session.pendingAnimationCurve)
-        view.updateNow()
-        let layer = try XCTUnwrap(view.attachmentLayer(id: "second"))
-        let slides = (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
-        XCTAssertFalse(slides.isEmpty)
-        XCTAssertFalse(slides.contains { $0 is CASpringAnimation })
+        view.session.animateNextFlush(0.3)
+        let request = view.session.takeAnimation()
+        XCTAssertNil(request.curve)
+        XCTAssertEqual(request.duration, 0.3)
+        XCTAssertEqual(view.session.takeRustCurve()?.kind, .timing("easeOut"))
     }
 
     func testNonPositiveDurationsAreIgnored() throws {
         let view = try make()
-        view.runtime.animateNextFlush(0)
-        view.runtime.animateNextFlush(-1)
-        view.runtime.animateNextFlush(.nan)
-        view.runtime.set("first", .int(80))
-        XCTAssertEqual((view.session.askedCurve?.duration ?? 0), 0)
-        view.updateNow()
+        view.session.animateNextFlush(0)
+        view.session.animateNextFlush(-1)
+        view.session.animateNextFlush(.nan)
+        set(view, "first", .int(80))
+        XCTAssertEqual(try XCTUnwrap(view.pageRect(id: "second")).minY, 80)
     }
 
     func testAFlushWithoutChangesClearsIt() throws {
         let view = try make()
-        view.runtime.animateNextFlush(0.3)
-        view.updateNow()
-        view.runtime.set("first", .int(80))
-        XCTAssertEqual((view.session.askedCurve?.duration ?? 0), 0)
-        view.updateNow()
+        view.session.animateNextFlush(0.3)
+        _ = view.session.flush()
+        set(view, "first", .int(80))
+        XCTAssertEqual(try XCTUnwrap(view.pageRect(id: "second")).minY, 80)
     }
 }

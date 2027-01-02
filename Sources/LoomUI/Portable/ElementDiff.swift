@@ -3,16 +3,6 @@ import Foundation
 public enum LoomElementDiff {
     public typealias Row = [String: Any]
 
-    public static func snapshot(_ rows: [Row]) -> [Row] {
-        rows.map { row in
-            var result = row.filter { ["id", "kind", "path", "frame", "text", "visible", "label", "role", "more"].contains($0.key) }
-            if let style = row["style"] as? Row {
-                result["style"] = style.filter { !$0.key.hasSuffix("From") }
-            }
-            return result
-        }
-    }
-
     public static func compare(_ before: [Row], _ after: [Row], points: Double = 0, color: Int = 0, limit: Int = 80) -> [Row] {
         func keyed(_ rows: [Row]) -> [(String, Row)] {
             var seen = [String: Int]()

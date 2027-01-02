@@ -16,9 +16,24 @@ pub(crate) fn evaluate(
         packet(input?, |values| {
             let values = list(values)?;
             let names = values.iter().skip(2).map(|&name| super::input::text(name)).collect::<Option<Vec<_>>>()?;
-            run(&Expressions::decode(code?, &names).ok()?, expr, app, values, asker)
+            let call;
+            let code = match code? {
+                [] if names.len() == 1 => {
+                    call = call_with_locals(list(*values.get(1)?)?.len())?;
+                    &call
+                }
+                code => code,
+            };
+            run(&Expressions::decode(code, &names).ok()?, expr, app, values, asker)
         })
     })
+}
+
+fn call_with_locals(count: usize) -> Option<Vec<u8>> {
+    use loom_compiler::{Expr, Instr};
+    let count = u8::try_from(count).ok()?;
+    let locals = (0..count.into()).map(Instr::Local);
+    Expr::encoded_program(&[Expr::new(locals.chain([Instr::Host(0, count)]).collect())]).ok()
 }
 
 fn run(
@@ -254,6 +269,22 @@ mod tests {
         );
         let bytes = take(evaluate(Some(&source), 0, true, Some(&args), asker));
         assert_eq!(&bytes[4..], &input(&rows)[4..]);
+    }
+
+    #[test]
+    fn without_a_program_the_only_named_function_gets_every_local() {
+        use loom_compiler::{Expr, Instr::*};
+        let asker = Asker::new(0, ask);
+        let code = Expr::encoded_program(&[Expr::new(vec![Local(0), Local(1), Host(0, 2)])]).unwrap();
+        let values = [List(&[]), List(&[Int(3), Text("a")]), Text("own.name")];
+        let args = input(&values);
+        let bytes = take(evaluate(Some(&[]), 0, false, Some(&args), asker));
+        assert_eq!(bytes, take(evaluate(Some(&code), 0, false, Some(&args), asker)));
+        assert_eq!(&bytes[4..], &input(&[Text("translated")])[9..]);
+        for refused in [&values[..2], &[List(&[]), List(&[Null; 256]), values[2]]] {
+            assert_eq!(evaluate(Some(&[]), 0, false, Some(&input(refused)), asker).state, REFUSED_ANSWER.state);
+        }
+        assert_eq!(evaluate(Some(&[]), 1, false, Some(&args), asker).state, REFUSED_ANSWER.state);
     }
 
     #[test]

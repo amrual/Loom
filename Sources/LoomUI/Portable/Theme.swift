@@ -354,10 +354,6 @@ public final class LoomThemeStyle {
 }
 
 extension LoomTheme {
-    public static func usesDocumentTokens(_ meta: LoomRecord) -> Bool {
-        meta["tokens"] != nil || meta["tokensState"]?.asString != nil
-    }
-
     public func applyingDocumentTokens(_ meta: LoomRecord, state: Value? = nil) -> LoomTheme {
         let overrides = ColorRef.tokenOverrides(in: [meta["tokens"], state])
         guard !overrides.isEmpty else { return self }

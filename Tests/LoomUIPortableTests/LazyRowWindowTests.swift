@@ -8,11 +8,8 @@ final class LazyRowWindowTests: XCTestCase {
 
     private func list(_ source: String, without removed: [Int] = []) throws -> Element {
         session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
-        session.runtime.restoreDeferredFlush()
+        _ = session.layout(in: CGSize(width: 200, height: 2400))
         let list = try XCTUnwrap(session.runtime.lazyForEaches.first)
-        for index in 0..<list.rowCount { session.runtime.realize(list, row: index) }
-        _ = session.runtime.flush()
-        session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 200), realizedRowsOnly: true)
         for index in removed { session.runtime.unrealize(list, row: index) }
         return list
     }
@@ -26,23 +23,16 @@ final class LazyRowWindowTests: XCTestCase {
         XCTAssertEqual(LoomRowSearch.first(atOrAfter: 4, in: []), 0)
     }
 
-    func testAWindowStartsOneRowEarlyAndAGridAtTheFirstCellOfItsRow() throws {
-        let column = try list("ScrollView { List(spacing: 0) { for n in range(100) key n { Rect().frame(width: 200, height: 20) } } }")
-        XCTAssertEqual(column.row(before: 410), 20)
-        XCTAssertEqual(column.row(before: 400), 19)
-        XCTAssertEqual(column.row(before: -50), 0)
+    func testTheSearchFindsTheFirstCellOfAGridRow() throws {
         let grid = try list("ScrollView { LazyGrid(columns: 4, spacing: 0) { for n in range(80) key n { Rect().frame(height: 20) } } }")
         XCTAssertEqual(LoomRowSearch.first(atOrAfter: 110, in: grid.rowOffsets), 24)
-        XCTAssertEqual(grid.row(before: 110), 20)
-        let sections = try list("ScrollView { LazyGrid(columns: 4, spacing: 0, rowSpacing: 0) { for n in range(12) key n { Rect().frame(height: 20).section(n == 2 || n == 8) } } }")
-        XCTAssertEqual([10, 30, 50, 70, 90, 110].map { sections.row(before: $0) }, [0, 2, 3, 7, 8, 9])
     }
 
     func testTheFirstRowOnScreenIsTheOneThatHoldsTheScrollPosition() throws {
         let list = try list("ScrollView { List(spacing: 0) { for n in range(40) key n { Rect().frame(width: 200, height: n % 5 == 0 ? 0 : 20) } } }", without: [12])
         func shown(_ y: CGFloat, skipping skipped: Int = -1) -> Value? {
             LoomRowSearch.firstShown(in: list, from: y, height: 200) { row in
-                let index = row.locals.last?.asInt ?? -1
+                let index = self.session.runtime.rowKey(of: row)?.asInt ?? -1
                 return index == skipped ? nil : .int(index)
             }?.key
         }
@@ -56,6 +46,6 @@ final class LazyRowWindowTests: XCTestCase {
         XCTAssertNil(shown(-300))
         XCTAssertNil(shown(9000))
         let spaced = try self.list("ScrollView { List(spacing: 10) { for n in range(9) key n { Rect().frame(width: 200, height: n % 2 == 0 ? 20 : 0) } } }")
-        XCTAssertEqual(LoomRowSearch.firstShown(in: spaced, from: 19.8, height: 200) { $0.locals.last }?.offset, 40, "a row without a height is not on screen")
+        XCTAssertEqual(LoomRowSearch.firstShown(in: spaced, from: 19.8, height: 200) { self.session.runtime.rowKey(of: $0) }?.offset, 40, "a row without a height is not on screen")
     }
 }

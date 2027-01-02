@@ -308,7 +308,7 @@ pub(crate) fn merged(known: &LoomType, found: LoomType) -> LoomType {
         (a, b) if *a == b => b,
         (LoomType::Unknown, _) | (_, LoomType::Unknown) => LoomType::Unknown,
         (a, b) if number(a) && number(&b) => LoomType::Named("double".into()),
-        (LoomType::Null, b) => LoomType::Optional(b.into()),
+        (LoomType::Null, b) => LoomType::Optional(b.unwrapped().clone().into()),
         (a, LoomType::Null) => LoomType::Optional(a.unwrapped().clone().into()),
         (LoomType::Optional(a), b) if **a == b => known.clone(),
         (a, LoomType::Optional(b)) if *a == *b => LoomType::Optional(b),
@@ -336,4 +336,31 @@ fn ty(t: &LoomType) -> Value {
 
 fn written(value: &Value) -> String {
     json::encode(value).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Options, Trust, contract, libraries::Libraries};
+
+    #[test]
+    fn merging_null_with_optional_stays_single_optional() {
+        let libraries = Libraries::standard();
+        let options = Options {
+            trust: Trust::App,
+            prelude: None,
+            libraries: &libraries,
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        let null_first = "state s: string? = null\nVStack {\n    Text(\"a\").onTap { emit(\"pick\", null) }\n    Text(\"b\").onTap { emit(\"pick\", s) }\n}";
+        let optional_first = "state s: string? = null\nVStack {\n    Text(\"a\").onTap { emit(\"pick\", s) }\n    Text(\"b\").onTap { emit(\"pick\", null) }\n}";
+        let a = contract(null_first, &options).unwrap();
+        let b = contract(optional_first, &options).unwrap();
+        assert_eq!(a.events[0].arguments, b.events[0].arguments);
+        assert_eq!(a.events[0].arguments[0].to_string(), "string?");
+        let text = a.json("sample");
+        assert!(text.contains(r#"{"optional":"string"}"#), "{text}");
+    }
 }

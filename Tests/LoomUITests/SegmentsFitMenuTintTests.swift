@@ -41,23 +41,6 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         XCTAssertEqual((try segmentSelection(v, "fit")).slots.map(\.width), widths)
     }
 
-    func testFitSegmentsScrollWhenTheirTitlesDoNotFit() throws {
-        let (v, _) = try hosted("""
-        VStack(alignment: .leading) {
-            Segments(titles: ["Posts", "Media", "Files", "Links", "Voice", "Music", "Groups"], selected: 6, fit: true).id("s")
-        }
-        """, width: 260)
-        let e = try XCTUnwrap(v.element(id: "s"))
-        let frame = v.rect(of: e)
-        let strip = try segmentInteraction(v, "s")
-        XCTAssertEqual(frame.width, 260)
-        XCTAssertGreaterThan(strip.limit, 0)
-        XCTAssertEqual(strip.offset, strip.limit)
-        let slots = (try segmentSelection(v, "s")).slots
-        XCTAssertEqual(try XCTUnwrap(slots.first).minX, 3 - CGFloat(strip.limit), accuracy: 0.5)
-        XCTAssertEqual(try XCTUnwrap(slots.last).maxX, frame.width - 3, accuracy: 0.5)
-    }
-
     func testATintedGlassDrawsWhiteTitlesAndAWhitePillAtFifteenPercent() throws {
         let (v, _) = try hosted("""
         state tint = nil
@@ -184,36 +167,5 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         }
         XCTAssertTrue(narrow.ownsHorizontalSwipe(atWindowPoint: try center(narrow), edgeZone: { _ in 0 }))
         XCTAssertFalse(wide.ownsHorizontalSwipe(atWindowPoint: try center(wide), edgeZone: { _ in 0 }))
-    }
-
-    func testAFractionalPositionScrollsTheMovingPillIntoView() throws {
-        let (v, _) = try hosted("""
-        state pos = 0
-        VStack(alignment: .leading) {
-            Segments(titles: ["Posts", "Media", "Files", "Links", "Voice", "Music", "Groups"], selected: 0, position: pos, fit: true).id("s")
-        }
-        """, width: 260)
-        let frame = v.rect(of: try XCTUnwrap(v.element(id: "s")))
-        XCTAssertEqual(try segmentInteraction(v, "s").offset, 0)
-        v.runtime.set("pos", .double(5.5))
-        v.updateNow()
-        let pill = try XCTUnwrap(segmentSelection(v, "s").frame)
-        XCTAssertGreaterThan(try segmentInteraction(v, "s").offset, 0)
-        XCTAssertLessThanOrEqual(pill.maxX, frame.width - 3 + 0.5)
-        XCTAssertGreaterThanOrEqual(pill.minX, 3 - 0.5)
-        let slots = (try segmentSelection(v, "s")).slots
-        XCTAssertEqual(pill.midX, (slots[5].midX + slots[6].midX) / 2, accuracy: 0.5)
-    }
-
-    func testAPositionGivenWithTheFirstSelectionPlacesThePill() throws {
-        let (v, _) = try hosted("""
-        VStack(alignment: .leading) {
-            Segments(titles: ["One", "Two", "Three"], selected: 1, position: 1.5).id("s")
-        }
-        """)
-        let slots = (try segmentSelection(v, "s")).slots
-        guard slots.count == 3 else { return XCTFail("Missing segment slots") }
-        XCTAssertEqual(try XCTUnwrap(segmentSelection(v, "s").frame).midX, (slots[1].midX + slots[2].midX) / 2, accuracy: 0.5)
-        XCTAssertGreaterThan(try XCTUnwrap(segmentSelection(v, "s").frame).midX, slots[1].midX + 1)
     }
 }

@@ -1306,6 +1306,145 @@ pub(crate) fn over_table_conic(
     }
 }
 
+#[cold]
+#[inline(never)]
+fn radial_step_exact(x: f64, y: f64, down_sq: f64, safe: bool, last: usize) -> usize {
+    let part = if safe { (x * x + down_sq).sqrt() } else { x.hypot(y) };
+    let at = most(0.0, least(1.0, part)) * last as f64;
+    let whole = at as usize;
+    whole + usize::from(at - whole as f64 >= 0.5)
+}
+
+#[inline(always)]
+fn radial_ids(
+    xs: &[f32; LANES],
+    xs64: &[f64; LANES],
+    down: f64,
+    down_sq: f64,
+    safe: bool,
+    last: usize,
+) -> [usize; LANES] {
+    if !safe {
+        return std::array::from_fn(|i| radial_step_exact(xs64[i], down, down_sq, false, last));
+    }
+    let last_f = last as f32;
+    let d2 = down_sq as f32;
+    let half_guard = 0.0006_f32.max(last_f * 1.0e-6);
+    let r_guard = 1e-5_f32.max(half_guard / last_f);
+    let inner = 1.0 - r_guard;
+    let mut rs = [0.0f32; LANES];
+    for i in 0..LANES {
+        let a = xs[i];
+        rs[i] = (a * a + d2).sqrt();
+    }
+    let mut fracs = [0.0f32; LANES];
+    let mut raw = [0u32; LANES];
+    for i in 0..LANES {
+        let at = rs[i] * last_f;
+        let whole = at as u32;
+        let f = at - whole as f32;
+        fracs[i] = f;
+        raw[i] = whole + u32::from(f >= 0.5);
+    }
+    let mut bad_mask = 0u16;
+    for i in 0..LANES {
+        let ok = rs[i] >= 1e-6_f32 && rs[i] < inner && (fracs[i] - 0.5).abs() > half_guard;
+        bad_mask |= u16::from(!ok) << i;
+    }
+    let mut ids = raw.map(|id| id as usize);
+    while bad_mask != 0 {
+        let i = bad_mask.trailing_zeros() as usize;
+        bad_mask &= bad_mask - 1;
+        ids[i] = radial_step_exact(xs64[i], down, down_sq, true, last);
+    }
+    ids
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn over_table_radial(
+    out: &mut [Level],
+    value: f32,
+    table: &[Color],
+    precomputed: Option<&[Level]>,
+    all_opaque: bool,
+    mut lut: Option<&mut Table>,
+    across_f32: &[f32],
+    across: &[f64],
+    down: f64,
+    safe_across: bool,
+) {
+    if table.is_empty() {
+        return;
+    }
+    let last = table.len() - 1;
+    let down_ok = down.is_finite() && down.abs() < 1e100;
+    let down_sq = if down_ok { down * down } else { f64::NAN };
+    let safe = safe_across && down_ok;
+    if down_sq >= 1.0 {
+        if all_opaque && value == 1.0 && let Some(solid) = precomputed {
+            out.fill(solid[last]);
+        } else {
+            let c = if value == 1.0 { table[last] } else { times(table[last], value) };
+            if c[3] > 0.0 {
+                over_color(out, c, lut);
+            }
+        }
+        return;
+    }
+    let (blocks, rest) = out.as_chunks_mut::<LANES>();
+    let (xs_blocks, _) = across_f32.as_chunks::<LANES>();
+    let (xs64_blocks, xs64_rest) = across.as_chunks::<LANES>();
+    let is_block_outside = |p0: f64, p1: f64| {
+        safe && ((p0 >= 0.0 && p1 >= 0.0) || (p0 <= 0.0 && p1 <= 0.0)) && {
+            let m = p0.abs().min(p1.abs());
+            m * m + down_sq >= 1.0
+        }
+    };
+    if all_opaque && value == 1.0 && let Some(solid) = precomputed {
+        let last_px = solid[last];
+        for ((block, xs), xs64) in blocks.iter_mut().zip(xs_blocks).zip(xs64_blocks) {
+            if is_block_outside(xs64[0], xs64[LANES - 1]) {
+                block.fill(last_px);
+                continue;
+            }
+            let ids = radial_ids(xs, xs64, down, down_sq, safe, last);
+            for (level, id) in block.iter_mut().zip(ids) {
+                *level = solid[id];
+            }
+        }
+        for (out, &x) in rest.iter_mut().zip(xs64_rest) {
+            *out = solid[radial_step_exact(x, down, down_sq, safe, last)];
+        }
+        return;
+    }
+    for ((block, xs), xs64) in blocks.iter_mut().zip(xs_blocks).zip(xs64_blocks) {
+        if is_block_outside(xs64[0], xs64[LANES - 1]) {
+            let c = if value == 1.0 { table[last] } else { times(table[last], value) };
+            if c[3] > 0.0 {
+                over_color(block, c, lut.as_deref_mut());
+            }
+            continue;
+        }
+        let ids = radial_ids(xs, xs64, down, down_sq, safe, last);
+        blend_table_block(block, ids, value, table, precomputed, all_opaque, lut.as_deref_mut());
+    }
+    for (out, &x) in rest.iter_mut().zip(xs64_rest) {
+        let id = radial_step_exact(x, down, down_sq, safe, last);
+        let source = if value == 1.0 { table[id] } else { times(table[id], value) };
+        if source[3] > 0.0 {
+            *out = if source[3] == 1.0 || *out == [0; 4] {
+                if value == 1.0 && let Some(solid) = precomputed {
+                    solid[id]
+                } else {
+                    levels(times(source, 255.0))
+                }
+            } else {
+                over(source, *out)
+            };
+        }
+    }
+}
+
 pub(crate) fn over_table(
     out: &mut [Level],
     value: f32,
@@ -2144,6 +2283,80 @@ mod tests {
                 assert_eq!(sub.pixels()[i], expected, "sub apply ({x}, {y})");
                 assert_eq!(sub_kept.pixels()[i], expected, "sub keep ({x}, {y})");
             }
+        }
+    }
+
+    #[test]
+    fn over_table_radial_matches_scalar_reference_bit_for_bit() {
+        use super::{over_table_radial, Table};
+        use crate::grid::{Color, Level, levels, times};
+        use crate::number::{least, most};
+
+        let table: Vec<Color> = (0..1024)
+            .map(|i| {
+                let t = i as f32 / 1023.0;
+                [t * 0.8, (1.0 - t) * 0.9, ((i * 17) % 256) as f32 / 255.0 * 0.7, 0.3 + 0.7 * t]
+            })
+            .collect();
+        let opaque_table: Vec<Color> = table.iter().map(|c| [c[0], c[1], c[2], 1.0]).collect();
+        let opaque_solid: Vec<Level> = opaque_table.iter().map(|&c| levels(times(c, 255.0))).collect();
+        let trans_solid: Vec<Level> = table.iter().map(|&c| levels(times(c, 255.0))).collect();
+        let step_ref = |x: f64, y: f64, safe: bool, last: usize| {
+            let part = if safe && y.abs() < 1e100 { (x * x + y * y).sqrt() } else { x.hypot(y) };
+            let at = most(0.0, least(1.0, part)) * last as f64;
+            let whole = at as usize;
+            whole + usize::from(at - whole as f64 >= 0.5)
+        };
+
+        let mut empty_out = [[11, 22, 33, 44]; 16];
+        over_table_radial(&mut empty_out, 1.0, &[], None, true, None, &[0.0; 16], &[0.0; 16], 0.0, true);
+        assert_eq!(empty_out, [[11, 22, 33, 44]; 16]);
+
+        let one = [[0.2f32, 0.4, 0.6, 1.0]];
+        let one_solid = [levels(times(one[0], 255.0))];
+        let mut one_out = [[0; 4]; 19];
+        let one_xs: Vec<f64> = (0..19).map(|i| (i as f64 - 9.0) * 0.2).collect();
+        let one_xs32: Vec<f32> = one_xs.iter().map(|&v| v as f32).collect();
+        over_table_radial(&mut one_out, 1.0, &one, Some(&one_solid), true, None, &one_xs32, &one_xs, 0.0, true);
+        assert_eq!(one_out, [one_solid[0]; 19]);
+
+        for len in [1usize, 15, 16, 17, 33, 129] {
+            for &down in &[0.0, -0.0, 1e-10, 0.00048875855, 0.5, 0.70710678, 0.9999999, 1.0, 1.5, -2.0] {
+                for &(start, step) in &[(-1.4, 2.8 / len as f64), (1.4, -2.8 / len as f64), (0.99, 0.01), (-1.5, 0.005)] {
+                    let xs: Vec<f64> = (0..len).map(|i| start + i as f64 * step).collect();
+                    let xs32: Vec<f32> = xs.iter().map(|&v| v as f32).collect();
+                    for &(all_opaque, value, use_pre) in &[
+                        (true, 1.0f32, true),
+                        (true, 1.0, false),
+                        (true, 0.5, true),
+                        (false, 1.0, true),
+                        (false, 0.65, false),
+                    ] {
+                        let tbl = if all_opaque { &opaque_table } else { &table };
+                        let pre = use_pre.then_some(if all_opaque { &opaque_solid[..] } else { &trans_solid[..] });
+                        let bg: Vec<Level> = (0..len).map(|i| [(i * 7) as u8, (i * 13) as u8, (i * 29) as u8, 180]).collect();
+                        let mut got = bg.clone();
+                        let mut want = bg;
+                        let mut lut = Table::default();
+                        over_table_radial(&mut got, value, tbl, pre, all_opaque, Some(&mut lut), &xs32, &xs, down, true);
+                        scalar_over_table(&mut want, value, tbl, |i| step_ref(xs[i], down, true, tbl.len() - 1));
+                        assert_eq!(got, want, "len={len} down={down} start={start} opq={all_opaque} val={value}");
+                    }
+                }
+            }
+        }
+
+        let special_xs = [
+            0.0, -0.0, 1e-40, 1e-12, 1e-6, 0.5 / 1023.0, (0.5 / 1023.0_f64).next_down(), (0.5 / 1023.0_f64).next_up(),
+            0.999, 1.0_f64.next_down(), 1.0, 1.0_f64.next_up(), 1e19, 1e100, f64::INFINITY, f64::NAN,
+        ];
+        let special_xs32 = special_xs.map(|v| v as f32);
+        for &down in &[0.0, 0.25, 1.0, 1e100, f64::INFINITY, f64::NAN] {
+            let mut got = [[20, 40, 60, 200]; 16];
+            let mut want = got;
+            over_table_radial(&mut got, 1.0, &opaque_table, Some(&opaque_solid), true, None, &special_xs32, &special_xs, down, false);
+            scalar_over_table(&mut want, 1.0, &opaque_table, |i| step_ref(special_xs[i], down, false, opaque_table.len() - 1));
+            assert_eq!(got, want, "special down={down}");
         }
     }
 }

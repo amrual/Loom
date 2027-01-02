@@ -5,28 +5,17 @@ import XCTest
 @testable import LoomCore
 @_spi(LoomDesktop) @_spi(LoomTools) @testable import LoomUI
 
-private final class OpenedPage {
-    var page: Page
-    let events: PageEvents
+private final class OpenedPage: PageEvents {
+    var page: Page?
 
-    init(_ page: Page, _ events: PageEvents) { (self.page, self.events) = (page, events) }
-}
-
-private final class SilentEvents: PageEvents {
-    func ready(_ page: Page) {}
     func action(_ page: Page, name: String, arguments: [Value]) {}
-    func needRows(_ page: Page, list: String, after: RowID?, limit: Int) {}
     func call(_ page: Page, request: Request, library: String, function: String, arguments: [Value]) {}
-    func cancel(_ page: Page, request: Request) {}
-    func mediaNeeded(_ page: Page, ticket: Ticket, source: String, request: MediaRequest) {}
-    func mediaReleased(_ page: Page, ticket: Ticket) {}
-    func failed(_ page: Page, failure: PageFailure) {}
 }
 
 func openPage(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], frame: CGRect = .zero, images: LoomImageSource? = nil,
               media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true,
               hostTextRegistry: LoomHostText? = nil, usesContextInk: Bool = false) -> LoomMacPageView {
-    let events = SilentEvents()
+    let opened = OpenedPage()
     var made: LoomMacPageView?
     let destination = Destination { page, _, values, _ in
         let view = LoomMacPageView(page: page, document: document, context: context, values: values, frame: frame, images: nil, media: media, layers: layers, source: images, trust: trust, texts: hostTextRegistry, usesContextInk: usesContextInk)
@@ -34,10 +23,11 @@ func openPage(document: Document, context: LoomUIContext, initialState: [String:
         made = view
     }
     let direction: LoomApp.Environment.Direction = LoomPlatformView.interfaceRightToLeft ? .rightToLeft : .leftToRight
-    guard let page = try? Page("test", destination, initialState, .init(direction: direction, reducedMotion: LoomAccessibilityDisplay.reduceMotion()), events), let made else {
+    guard let page = try? Page("test", destination, initialState, .init(direction: direction, reducedMotion: LoomAccessibilityDisplay.reduceMotion()), opened), let made else {
         preconditionFailure("the document of the test does not open")
     }
-    made.companions[ObjectIdentifier(OpenedPage.self)] = OpenedPage(page, events)
+    opened.page = page
+    made.companions[ObjectIdentifier(OpenedPage.self)] = opened
     if startsSources { made.session.activateSources() }
     if rendersInitially { made.updateNow() }
     return made
@@ -57,10 +47,7 @@ func openPage(_ source: String, width: CGFloat = 400, height: CGFloat = 600, the
 
 extension LoomUITestCase {
     @nonobjc func hostedPage(_ source: String) throws -> LoomMacPageView {
-        let view = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: CGRect(x: 0, y: 0, width: 400, height: 300))
-        keepWindow(view)
-        view.updateNow()
-        return view
+        try shown(openPage(source, height: 300, encoded: true))
     }
 
     @nonobjc func hostedPage(_ source: String, configure: (LoomMacPageView) -> Void = { _ in }, media: @escaping LoomNativeControlFactory) throws -> LoomMacPageView {
@@ -83,18 +70,9 @@ final class ReadPage {
     var elements: [UInt64: Element] = [:], root: Element?
 
     func read(_ view: LoomMacPageView) {
-        var branch: [Element] = [], next: [UInt64: Element] = [:]
-        view.session.document.inspect(true, { view.session.handle?.observe($0) }, keeping: { elements[$0] }) { identity, element, depth, _ in
-            view.readScroll(of: element, identity)
-            branch.removeLast(max(0, branch.count - depth))
-            element.children = []
-            element.adoptSlot(element.frame, under: branch.last)
-            branch.last?.children.append(element)
-            branch.append(element)
-            next[identity] = element
-            return true
-        }
-        withExtendedLifetime(elements) { (elements, root) = (next, branch.first) }
+        var next: [UInt64: Element] = [:]
+        root = view.automationElements(keeping: { self.elements[$0] }) { next[$0] = $1 }
+        elements = next
     }
 }
 
@@ -120,8 +98,6 @@ extension LoomMacPageView {
 
     func element(id: String) -> Element? { readElements().flatMap { automationElement(id, in: $0) } }
     func elements(where matches: (Element) -> Bool, limit: Int = .max) -> [Element] { readElements().map { RenderedInspection.elements(in: $0, limit: limit, where: matches) } ?? [] }
-    func rect(of element: Element) -> CGRect { element.frame }
-    func absoluteFrame(_ element: Element) -> CGRect { element.frame }
     func findTappable(_ query: String) -> Element? { readElements().flatMap { AutomationInspectionPolicy.findTappable(in: $0, query: query) { $0.isInteractive(nativeKinds: []) } } }
     func tap(_ element: Element, at local: CGPoint? = nil) { _ = automationTap(element, at: local) }
     func firstScroll() -> Element? { elements(where: { $0.kind == .scroll }, limit: 1).first }
@@ -154,11 +130,6 @@ extension LoomMacPageView {
         updateNow()
     }
 
-    @discardableResult func handle(_ name: String, _ arguments: [Value] = []) -> Bool {
-        defer { updateNow() }
-        return session.handle(name, arguments)
-    }
-
     @discardableResult func focusField(id: String) -> Bool { focusField(id: id, selectAll: false) }
 
     @discardableResult func automationKey(_ name: String) -> Bool {
@@ -180,7 +151,7 @@ extension LoomMacPageView {
             try replace(document, on: page, context: context, values: values, images: nil)
             try page.attach(session) { [weak self] in self?.apply($0, context: context) }
         }
-        guard let next = try? Page("test", destination, LoomReloadState.slots(of: session), settings, opened.events) else { return }
+        guard let next = try? Page("test", destination, session.carriedSlots(), settings, opened) else { return }
         opened.page = next
         session.activateSources()
         updateNow()
@@ -223,7 +194,7 @@ final class TestPlayer: LoomHostedLayer {
 
     deinit { TestPlayer.live -= 1 }
 
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
+    func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
     var playsMedia: Bool { true }
     func setPlayable(_ playable: Bool) { self.playable.append(playable) }
 }

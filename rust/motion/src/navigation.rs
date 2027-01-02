@@ -236,6 +236,9 @@ mod tests {
     #[test]
     fn a_flight_moves_with_its_page_and_bends_to_a_new_end() {
         let curve = NavigationPlan::spring(REVEAL_DURATION);
+        let CurveKind::Spring { mass, stiffness, damping, .. } = curve.kind else { panic!() };
+        assert!((damping - 2. * (stiffness * mass).sqrt()).abs() <= 0.01);
+        assert!((curve.progress(curve.duration * 0.999) - 1.).abs() <= 0.002);
         let mut flight = Flight::new(100.0, 400.0, 100.0, false, curve, 1.0);
         assert_eq!((flight.place(1.0), flight.place(2.0)), (100.0, 400.0));
         let half = flight.place(1.1);

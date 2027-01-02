@@ -119,10 +119,9 @@ final class TextKitLayout: TextEditorLines {
 
     override func word(at index: Int) -> NSRange { attributed.doubleClick(at: index) }
 
-    override func words(around index: Int) -> (cuts: [Int], edges: NSRange?) {
-        let length = storage.length
-        let start = index == 0 ? 0 : attributed.nextWord(from: index, forward: false), end = index == length ? length : attributed.nextWord(from: index, forward: true)
-        return ([], NSRange(min(start, index)..<max(end, index)))
+    override func wordEdges(around index: Int) -> NSRange? {
+        let start = index == 0 ? 0 : attributed.nextWord(from: index, forward: false), end = index == storage.length ? index : attributed.nextWord(from: index, forward: true)
+        return NSRange(min(start, index)..<max(end, index))
     }
 
     override func underline(_ range: NSRange, _ underline: TextEditorUnderline) {

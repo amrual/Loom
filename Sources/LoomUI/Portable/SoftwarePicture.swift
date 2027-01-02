@@ -21,30 +21,6 @@ struct LoomPixelGrid {
 }
 
 struct LoomPixelProgram {
-    enum Shape {
-        case rect(CGRect)
-        case ellipse(CGRect)
-        case roundedRect(CGRect, CGFloat)
-        case path([Double])
-
-        init?(_ data: String, box: CGSize, in rect: CGRect) {
-            let target = LoomPathTarget(kind: UInt32(LOOM_PATH_MASK), x: rect.minX, y: rect.maxY, width: rect.width, height: rect.height, box_width: box.width, box_height: box.height)
-            let result = LoomPathData.read(data, target: target)
-            guard result.whole else { return nil }
-            self = .path(result.values)
-        }
-
-        var bounds: CGRect {
-            switch self {
-            case let .rect(rect), let .ellipse(rect), let .roundedRect(rect, _): return rect
-            case .path: return .null
-            }
-        }
-    }
-
-    private static let blends: [LoomPictureDrawing.Blend] = [.normal, .copy, .softLight, .sourceIn, .destinationIn, .destinationOut, .difference]
-    private static let qualities: [LoomPictureDrawing.Quality] = [.high, .none, .low, .medium]
-
     private var numbers: [Double]
     private var images: [(image: LoomPixelImage, grid: LoomPixelGrid)] = []
     private var masks: [LoomPictureDrawing.Mask] = []
@@ -68,7 +44,7 @@ struct LoomPixelProgram {
         return false
     }
 
-    mutating func add(_ step: LoomPictureDrawing.Step, _ transform: CGAffineTransform, base: CGAffineTransform, width: Int, height: Int, grid: (LoomPixelImage) -> LoomPixelGrid?) {
+    mutating func add(_ step: LoomPictureDrawing.Step, _ transform: CGAffineTransform, base: CGAffineTransform, width: Int, height: Int, grid: (LoomPixelImage) -> LoomPixelGrid?) -> Bool {
         if step.masks != masks {
             masks = step.masks
             let start = numbers.count
@@ -76,20 +52,22 @@ struct LoomPixelProgram {
             isHidden = !masks.allSatisfy { add($0, $0.transform.concatenating(base), width: width, height: height, grid: grid) }
             if isHidden { numbers.removeSubrange(start...) }
         }
-        guard !isHidden else { return }
+        guard !isHidden else { return true }
         let start = numbers.count
-        add(0, CGFloat(Self.blends.firstIndex(of: step.blend) ?? 0), step.opacity)
+        add(0, CGFloat(LoomPictureDrawing.blends.firstIndex(of: step.blend) ?? 0), step.opacity)
         switch step.content {
         case let .clear(rect):
             numbers.append(0)
             add(transform)
-            add(.rect(rect))
+            numbers.append(0)
+            add(bounds: rect)
         case let .fill(color, rect), let .ellipse(color, rect):
             numbers.append(1)
             add(color)
             add(transform)
-            if case .ellipse = step.content { add(.ellipse(rect)) }
-            else { add(.rect(rect)) }
+            if case .ellipse = step.content { numbers.append(1) }
+            else { numbers.append(0) }
+            add(bounds: rect)
         case let .ellipseStroke(color, rect, width):
             numbers.append(2)
             add(color)
@@ -106,23 +84,33 @@ struct LoomPixelProgram {
             add(CGFloat(locations?.count ?? 0))
             locations?.forEach { add($0) }
         case .line: numbers.removeSubrange(start...)
+        #if !LOOM_PORTABLE
+        default: return false
+        #endif
         }
+        return true
     }
 
     private mutating func add(_ mask: LoomPictureDrawing.Mask, _ transform: CGAffineTransform, width: Int, height: Int, grid: (LoomPixelImage) -> LoomPixelGrid?) -> Bool {
-        let shape: Shape
+        let rect = mask.rect
         switch mask.shape {
         case let .image(image, quality):
             numbers.append(1)
-            return add(image, in: mask.rect, quality, transform, width: width, height: height, grid: grid)
-        case let .roundedRect(radius): shape = .roundedRect(mask.rect, radius)
+            return add(image, in: rect, quality, transform, width: width, height: height, grid: grid)
+        case let .roundedRect(radius):
+            numbers.append(0)
+            add(transform)
+            add(2, radius)
+            add(bounds: rect)
         case let .path(data, box):
-            guard let path = Shape(data, box: box, in: mask.rect) else { return false }
-            shape = path
+            let target = LoomPathTarget(kind: UInt32(LOOM_PATH_MASK), x: rect.minX, y: rect.maxY, width: rect.width, height: rect.height, box_width: box.width, box_height: box.height)
+            let result = LoomPathData.read(data, target: target)
+            guard result.whole else { return false }
+            numbers.append(0)
+            add(transform)
+            numbers.append(3)
+            numbers += result.values
         }
-        numbers.append(0)
-        add(transform)
-        add(shape)
         return true
     }
 
@@ -137,26 +125,13 @@ struct LoomPixelProgram {
         add(transform)
         add(bounds: rect)
         add(frame.minX, frame.minY, frame.maxX, frame.maxY)
-        numbers.append(Double(Self.qualities.firstIndex(of: quality) ?? 0))
+        numbers.append(Double(LoomPictureDrawing.qualities.firstIndex(of: quality == .high ? .automatic : quality) ?? 0))
         numbers.append(Double(images.firstIndex { $0.image == image } ?? 0))
         return true
     }
 
     private mutating func add(_ transform: CGAffineTransform) {
         for place in [transform, transform.inverted()] { add(place.a, place.b, place.c, place.d, place.tx, place.ty) }
-    }
-
-    private mutating func add(_ shape: Shape) {
-        switch shape {
-        case .rect: numbers.append(0)
-        case .ellipse: numbers.append(1)
-        case let .roundedRect(_, radius): add(2, radius)
-        case let .path(program):
-            numbers.append(3)
-            numbers += program
-            return
-        }
-        add(bounds: shape.bounds)
     }
 
     private mutating func add(bounds rect: CGRect) {
@@ -205,7 +180,7 @@ struct LoomSoftwarePicture {
                 guard program.draw(into: &pixels) else { return nil }
                 program = start()
             }
-            program.add(step, transform, base: base, width: width, height: height, grid: grid)
+            guard program.add(step, transform, base: base, width: width, height: height, grid: grid) else { return nil }
         }
         guard program.draw(into: &pixels) else { return nil }
         if let corners, corners.hasCorners {

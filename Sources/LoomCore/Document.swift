@@ -373,205 +373,18 @@ public enum PropKey: UInt16, CaseIterable {
     case onLimit = 294
     case submitKey = 295
     case dragButton = 296, preservesTextSelectionOnPress = 297, selectionOnlyTextMenu = 298
-
-    static let valueTagBits: UInt8 = 2
 }
 
-public enum PropValue: Hashable {
-    case constant(Value)
-    case expr(Int32)
-    case binding(Int32)
-    case action(Int32)
-}
-
-public struct Prop: Hashable {
-    public var value: PropValue
-    public var key: PropKey
-    public init(_ key: PropKey, _ value: PropValue) { self.key = key; self.value = value }
-}
-
-public struct NodeChildren: RandomAccessCollection, MutableCollection, RangeReplaceableCollection, Hashable, ExpressibleByArrayLiteral, CustomStringConvertible {
-    @usableFromInline var list: [Int32]?
-    @usableFromInline var base: Int32 = 0
-    @usableFromInline var run: UInt16 = 0
-
-    public init() {}
-
-    public init(_ list: [Int32]) { self.list = list.isEmpty ? nil : list }
-
-    init(run first: Int32, count: Int) {
-        base = first
-        run = UInt16(count)
-    }
-
-    public init<S: Sequence>(_ elements: S) where S.Element == Int32 {
-        self.init(Array(elements))
-    }
-
-    public init(arrayLiteral elements: Int32...) {
-        self.init(elements)
-    }
-
-    public typealias Index = Int
-    public typealias Indices = Range<Int>
-
-    @inline(__always)
-    public var startIndex: Int { 0 }
-
-    @inline(__always)
-    public var endIndex: Int { count }
-
-    @inlinable public var count: Int { list?.count ?? Int(run) }
-
-    @inline(__always)
-    public var isEmpty: Bool { count == 0 }
-
-    @inline(__always)
-    public func index(after i: Int) -> Int { i + 1 }
-
-    @inline(__always)
-    public func index(before i: Int) -> Int { i - 1 }
-
-    public subscript(position: Int) -> Int32 {
-        @inline(__always) get {
-            if let list { return list[position] }
-            precondition(position >= 0 && position < Int(run), "Index out of range")
-            return base + Int32(position)
-        }
-        set {
-            materialize()
-            list![position] = newValue
-        }
-    }
-
-    public var array: [Int32] {
-        list ?? (0..<Int(run)).map { base + Int32($0) }
-    }
-
-    private mutating func materialize() {
-        guard list == nil else { return }
-        list = array
-        base = 0
-        run = 0
-    }
-
-    public mutating func append(_ newElement: Int32) {
-        materialize()
-        list!.append(newElement)
-    }
-
-    public mutating func replaceSubrange<C: Collection>(_ subrange: Range<Int>, with newElements: C) where C.Element == Int32 {
-        materialize()
-        list!.replaceSubrange(subrange, with: newElements)
-    }
-
-    public mutating func reserveCapacity(_ n: Int) {}
-
-    public static func == (a: NodeChildren, b: NodeChildren) -> Bool {
-        if a.list == nil && b.list == nil { return a.run == b.run && (a.run == 0 || a.base == b.base) }
-        return a.elementsEqual(b)
-    }
-
-    public func hash(into h: inout Hasher) {
-        h.combine(count)
-        for c in self { h.combine(c) }
-    }
-
-    public var description: String { array.description }
-}
-
-public struct Node: Hashable {
-    public var props: [Prop]
-    public var children: NodeChildren
-    public var kind: NodeKind
-    public var locals: UInt8
-    public init(kind: NodeKind, props: [Prop] = [], children: [Int32] = [], locals: UInt8 = 0) {
-        self.kind = kind
-        self.props = props
-        self.children = NodeChildren(children)
-        self.locals = locals
-    }
-
-    public init(kind: NodeKind, props: [Prop] = [], children: NodeChildren, locals: UInt8 = 0) {
-        self.kind = kind
-        self.props = props
-        self.children = children
-        self.locals = locals
-    }
-
-    public func prop(_ key: PropKey) -> PropValue? {
-        for p in props where p.key == key { return p.value }
-        return nil
-    }
+package struct Prop {
+    package enum Value { case binding(Int32), action(Int32) }
+    package let key: PropKey
+    package let value: Value
 }
 
 public struct StateSlot: Hashable {
     public var name: String
     public var initial: Value
     public init(name: String, initial: Value) { self.name = name; self.initial = initial }
-}
-
-public struct LoomAwaitBranch: Hashable {
-    public let function: Int32
-    public let args: [Int32]
-
-    public init(function: Int32, args: [Int32]) {
-        self.function = function
-        self.args = args
-    }
-}
-
-public enum ActionOp: Hashable {
-    case set(slot: Int32, expr: Int32)
-    case append(slot: Int32, expr: Int32)
-    case remove(slot: Int32, index: Int32)
-    case toggle(slot: Int32)
-    case emit(name: String, args: [Int32])
-    case setField(slot: Int32, index: Int32, field: String, expr: Int32)
-    case animate(duration: Int32, ops: [ActionOp])
-    case timer(kind: LoomTimerKind, key: Int32?, delay: Int32, target: LoomTimerTarget, ops: [ActionOp])
-    case cancelTimer(expr: Int32)
-    case ifElse(cond: Int32, then: [ActionOp], otherwise: [ActionOp])
-    case host(function: Int32, args: [Int32])
-    case bind(expr: Int32)
-    case setLocal(index: Int32, expr: Int32)
-    case setIndex(slot: Int32, index: Int32, expr: Int32)
-    indirect case awaitHost(function: Int32, args: [Int32], timeout: Int32, resultLocal: Int32, resume: Int32, catchLocal: Int32, onError: Int32)
-    case awaitGroup(race: Bool, branches: [LoomAwaitBranch], timeout: Int32, resultLocal: Int32, resume: Int32, catchLocal: Int32, onError: Int32)
-    case jump(action: Int32)
-
-    @inline(__always) var wireTag: UInt8 {
-        switch self {
-        case .set: return 0
-        case .append: return 1
-        case .remove: return 2
-        case .toggle: return 3
-        case .emit: return 4
-        case .setField: return 5
-        case .animate: return 6
-        case .ifElse: return 7
-        case .host: return 8
-        case .bind: return 9
-        case .setLocal: return 10
-        case .setIndex: return 11
-        case .timer: return 12
-        case .cancelTimer: return 13
-        case .awaitHost: return 14
-        case .jump: return 15
-        case .awaitGroup: return 16
-        }
-    }
-
-    package func visit(_ body: (ActionOp) -> Void) {
-        body(self)
-        switch self {
-        case let .animate(_, ops), let .timer(_, _, _, _, ops): for op in ops { op.visit(body) }
-        case let .ifElse(_, left, right):
-            for op in left { op.visit(body) }
-            for op in right { op.visit(body) }
-        default: break
-        }
-    }
 }
 
 public struct Handler: Hashable {
@@ -602,45 +415,6 @@ public struct Source: Hashable {
     }
 }
 
-public struct Action: Hashable {
-    public var ops: [ActionOp] { didSet { wireTags = Action.tags(ops) } }
-    public var exclusive: Bool
-    private(set) var wireTags: UInt32
-    public var isAsync: Bool { exclusive || wireTags & ((1 << 14) | (1 << 15) | (1 << 16)) != 0 }
-
-    public init(ops: [ActionOp], exclusive: Bool = false) {
-        self.init(ops: ops, tags: Action.tags(ops))
-        self.exclusive = exclusive
-    }
-
-    init(ops: [ActionOp], tags: UInt32) {
-        self.ops = ops
-        self.exclusive = false
-        self.wireTags = tags
-    }
-
-    private static func tags(_ ops: [ActionOp]) -> UInt32 {
-        var mask: UInt32 = 0
-        for op in ops { op.visit { mask |= 1 << $0.wireTag } }
-        return mask
-    }
-}
-
-struct LoomSlotIndex: Hashable {
-    let names: [String: Int]?
-
-    init(_ state: [StateSlot]) {
-        guard state.count > 12 else { names = nil; return }
-        var d: [String: Int] = [:]
-        d.reserveCapacity(state.count)
-        for (i, s) in state.enumerated() where d[s.name] == nil { d[s.name] = i }
-        names = d
-    }
-
-    static func == (a: LoomSlotIndex, b: LoomSlotIndex) -> Bool { true }
-    func hash(into h: inout Hasher) {}
-}
-
 final class LoomDocumentFacts {
     private let lock = NSLock()
     private var memos: [String: Any] = [:]
@@ -667,20 +441,18 @@ public struct LoomEngineFeature: Hashable, Sendable {
 }
 
 final class LoomNodeFacts {
-    let flags: [UInt32]
-    let secrets: Set<Int>
+    var flags: [UInt32] = []
+    var secrets: Set<Int> = []
     var uses: [(Int, UInt8)]? = nil
     var kinds: UInt64 = 0
     var properties: [UInt32] = []
     var features: [LoomEngineFeature] = []
-    var readsImageSizes = false
+    var readsImageSizes = false, waits = false
     var expressions = 0, actions = 0
     var exclusive: [Int] = []
     var opening: [(String, Int)] = []
     var plan: Int?
     var program: [UInt8] = []
-
-    init(flags: [UInt32], secrets: Set<Int>) { (self.flags, self.secrets) = (flags, secrets) }
 }
 
 struct LoomPageNames {
@@ -688,19 +460,6 @@ struct LoomPageNames {
     var events: [(String, Int)] = []
     var calls: [(function: Int, text: String?)] = [], sourceCalls: [(function: Int, text: String?)] = []
     var fields: [String] = [], soleEvents: [String?] = []
-}
-
-struct LoomNodeFactsBox: Hashable {
-    var facts: LoomNodeFacts?
-    static func == (a: LoomNodeFactsBox, b: LoomNodeFactsBox) -> Bool { true }
-    func hash(into h: inout Hasher) {}
-}
-
-struct LoomDocumentFactsBox: Hashable {
-    let facts = LoomDocumentFacts()
-    var bundledBytes: [UInt8]?
-    static func == (a: LoomDocumentFactsBox, b: LoomDocumentFactsBox) -> Bool { true }
-    func hash(into h: inout Hasher) {}
 }
 
 package enum LoomSwiftTrial {
@@ -726,23 +485,19 @@ public struct Document: Hashable {
     public static let magic: [UInt8] = Array("LOOM".utf8)
     public static let formatVersion: UInt16 = 10
 
-    public var title: String { didSet { facts = LoomDocumentFactsBox() } }
-    public var state: [StateSlot] { didSet { slotIndex = LoomSlotIndex(state); decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
-    private var slotIndex: LoomSlotIndex
-    public var exprs: [Expr] { didSet { decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
-    public var actions: [Action] {
-        didSet { hasAsyncActions = actions.contains(where: \.isAsync); decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() }
-    }
-    private(set) var hasAsyncActions: Bool
-    public var nodes: [Node] { didSet { decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
-    public var root: Int32 { didSet { decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
-    private var facts: LoomDocumentFactsBox
-    private var decoded: LoomNodeFactsBox
-    public var functions: [String] { didSet { decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
-    public var handlers: [Handler] { didSet { decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
-    public var sources: [Source] { didSet { decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
-    public var meta: LoomRecord { didSet { facts = LoomDocumentFactsBox() } }
-    public var vectors: [LoomVector] { didSet { facts = LoomDocumentFactsBox() } }
+    let bytes: [UInt8]
+    public var title: String { didSet { if title != oldValue { (facts, isEdited) = (LoomDocumentFacts(), true) } } }
+    public let state: [StateSlot]
+    let slotIndex: [String: Int]?
+    public let root: Int32
+    public let functions: [String]
+    public let handlers: [Handler]
+    public let sources: [Source]
+    public var meta: LoomRecord { didSet { if meta != oldValue { (facts, isEdited) = (LoomDocumentFacts(), true) } } }
+    private(set) var isEdited = false
+    public let vectors: [LoomVector]
+    let nodeFacts: LoomNodeFacts
+    private var facts = LoomDocumentFacts()
     private var symbolSlot = LoomDebugSymbolSlot()
     package var pageID: String {
         get { symbolSlot.pageID ?? rustSignature }
@@ -751,38 +506,27 @@ public struct Document: Hashable {
     package func refused(_ reason: String, _ caller: StaticString, _ id: String) {
         _ = LoomSwiftTrial.write("refused." + reason, pageID, String(describing: caller), id.isEmpty ? "-" : id)
     }
-    package var rustSignature: String { "\(nodes.count).\(exprs.count).\(actions.count).\(state.count).\(handlers.count)." + state.prefix(6).map(\.name).joined(separator: ",") }
+    package var rustSignature: String { "\(nodeCount).\(expressionCount).\(actionCount).\(state.count).\(handlers.count)." + state.prefix(6).map(\.name).joined(separator: ",") }
     public var symbols: LoomDebugSymbols? {
         get { symbolSlot.symbols }
         set { symbolSlot.symbols = newValue }
     }
 
-    public init(title: String = "", state: [StateSlot] = [], exprs: [Expr] = [], actions: [Action] = [], nodes: [Node] = [Node(kind: .spacer)], root: Int32 = 0, functions: [String] = [], handlers: [Handler] = [], sources: [Source] = [], meta: LoomRecord = LoomRecord(), vectors: [LoomVector] = []) {
-        self.init(title: title, state: state, linked: exprs, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
+    public init(meta: LoomRecord = LoomRecord()) {
+        self = Self.blank
+        (self.meta, isEdited) = (meta, !meta.isEmpty)
+        facts = LoomDocumentFacts()
     }
 
-    init(title: String, state: [StateSlot], linked exprs: [Expr], actions: [Action], nodes: [Node], root: Int32, functions: [String], handlers: [Handler], sources: [Source], meta: LoomRecord, vectors: [LoomVector], bundledBytes: [UInt8]? = nil, nodeFacts: LoomNodeFacts? = nil) {
-        decoded = LoomNodeFactsBox(facts: nodeFacts)
-        facts = LoomDocumentFactsBox(bundledBytes: bundledBytes)
-        self.vectors = vectors
-        self.sources = sources
-        self.meta = meta
-        self.functions = functions
-        self.handlers = handlers
-        self.title = title
-        self.state = state
-        self.slotIndex = LoomSlotIndex(state)
-        self.exprs = exprs
-        self.actions = actions
-        self.hasAsyncActions = actions.contains(where: \.isAsync)
-        self.nodes = nodes
-        self.root = root
-    }
+    private static let blank = try! Document(data: Data(magic + [6, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, NodeKind.spacer.rawValue, 0, 0, 0, 0, 0, 0, 7, 0, 0]))
 
-    var bundledBytes: [UInt8]? { facts.bundledBytes }
-    package var identityToken: AnyObject { facts.facts }
+    public static func == (a: Document, b: Document) -> Bool { a.bytes == b.bytes && a.title == b.title && a.meta == b.meta }
 
-    public func memoized<T>(_ key: String, _ make: () -> T) -> T { facts.facts.memo(key, make) }
+    public func hash(into h: inout Hasher) { h.combine(bytes) }
+
+    package var identityToken: AnyObject { facts }
+
+    public func memoized<T>(_ key: String, _ make: () -> T) -> T { facts.memo(key, make) }
 
     public func uses(_ keys: PropKey...) -> Bool {
         let set = nodeFacts.properties
@@ -792,14 +536,10 @@ public struct Document: Hashable {
     func hasNode(_ fact: Int) -> Bool { nodeFacts.flags.contains { $0 & UInt32(fact) != 0 } }
     package var hasStyledText: Bool { hasNode(LOOM_NODE_STYLED_TEXT) }
 
-    /// From the decoder when the document was read from bytes, one word for each node.
-    public var nodeCount: Int { decoded.facts?.flags.count ?? nodes.count }
+    public var nodeCount: Int { nodeFacts.flags.count }
 
-    /// Whether a `node3d` names a model file. A document whose facts can't be read counts as one that does.
-    public var usesModelAssets: Bool {
-        let flags = nodeFacts.flags
-        return flags.count != nodeCount || flags.contains { $0 & UInt32(LOOM_NODE_HOLDS_MODEL) != 0 }
-    }
+    /// Whether a `node3d` names a model file.
+    public var usesModelAssets: Bool { hasNode(LOOM_NODE_HOLDS_MODEL) }
 
     /// In the order in which an add-on's author is told about them.
     public var engineFeatures: [LoomEngineFeature] { nodeFacts.features }
@@ -809,6 +549,8 @@ public struct Document: Hashable {
     package var screenNames: [String] { names.screens }
 
     public var actionCount: Int { nodeFacts.actions }
+
+    var hasAsyncActions: Bool { nodeFacts.waits }
 
     public var expressionCount: Int { nodeFacts.expressions }
 
@@ -824,11 +566,7 @@ public struct Document: Hashable {
 
     public func has(_ kind: NodeKind) -> Bool { nodeFacts.kinds & 1 << kind.rawValue != 0 }
 
-    var nodeFacts: LoomNodeFacts {
-        decoded.facts ?? memoized("nodeFacts") {
-            (try? Document(data: encoded(), limits: .bundled))?.decoded.facts ?? LoomNodeFacts(flags: [], secrets: nodes.isEmpty ? [] : Set(state.indices))
-        }
-    }
+    package var isBlank: Bool { nodeFacts.kinds == 1 << NodeKind.spacer.rawValue }
 
     package func nodes(flagged fact: Int) -> Set<Int32> {
         Set(nodeFacts.flags.enumerated().lazy.filter { $0.element & UInt32(fact) != 0 }.map { Int32($0.offset) })
@@ -854,7 +592,7 @@ public struct Document: Hashable {
 
 
     public func slot(named name: String) -> Int? {
-        if let names = slotIndex.names { return names[name] }
+        if let slotIndex { return slotIndex[name] }
         return state.firstIndex { $0.name == name }
     }
 

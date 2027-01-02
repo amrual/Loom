@@ -9,7 +9,7 @@ private final class RecordingArtwork: LoomHostedArtwork {
     var hosts = 0
     var playback: [Bool] = []
 
-    override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) { sizes.append(size) }
+    override func arrange(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, theme: LoomTheme) { sizes.append(size) }
     override func hostChanged() { hosts += 1 }
     override func playbackChanged() { playback.append(isPlayable) }
 }

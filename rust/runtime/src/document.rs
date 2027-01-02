@@ -1,5 +1,7 @@
 mod expressions;
 pub(crate) use expressions::decode_expressions;
+mod metadata;
+pub use metadata::with_facts;
 mod property_lists;
 mod shared;
 use crate::binary::{
@@ -10,7 +12,7 @@ pub use loom_vectors::vector::{
     Clip as VectorClip, Gradient as VectorGradient, Limits as VectorLimits, Node as VectorNode,
     Paint as VectorPaint, Picture,
 };
-pub(crate) use shared::cached;
+pub(crate) use shared::{Part, cached};
 
 pub fn instruction_version(tag: u8, operand: u8) -> u16 {
     match (tag, operand) {
@@ -370,6 +372,18 @@ impl Document<'_> {
         self.sources.clear();
         self.meta = None;
         self.constants.vectors.clear();
+    }
+
+    pub(crate) fn drop_behaviour(&mut self) {
+        self.handlers.clear();
+        self.sources.clear();
+        self.program.operations.clear();
+        for action in &mut self.program.actions {
+            (action.ops, action.exclusive) = (TableRange::default(), false);
+        }
+        if let Some(Value::Record(meta)) = self.meta {
+            self.constants.forget(meta, &["widthState", "heightState"]);
+        }
     }
 
     pub(crate) fn clear_root(&mut self, keys: &[u16]) {
@@ -944,6 +958,7 @@ pub fn decode_with_vector_limits(
 pub struct Places {
     pub tables: usize,
     pub vectors: usize,
+    pub metadata: std::ops::Range<usize>,
     pub expressions: std::ops::Range<usize>,
 }
 
@@ -978,6 +993,7 @@ pub fn decode_body(
     }
     let mut sources = Vec::new();
     let mut meta = None;
+    let mut metadata = r.position..r.position;
     if r.version >= 4 {
         let count = r.uint(64)?;
         for _ in 0..count {
@@ -986,7 +1002,9 @@ pub fn decode_body(
                 call: r.host(&mut program, &c)?,
             });
         }
+        let start = r.position;
         let value = r.value(0)?;
+        metadata = start..r.position;
         let Value::Record(id) = value else {
             return Err(r.error("bad meta"));
         };
@@ -1050,7 +1068,7 @@ pub fn decode_body(
         sources,
         meta,
     };
-    Ok((document, Places { tables, vectors: vector_start, expressions }))
+    Ok((document, Places { tables, vectors: vector_start, metadata, expressions }))
 }
 
 #[cfg(test)]

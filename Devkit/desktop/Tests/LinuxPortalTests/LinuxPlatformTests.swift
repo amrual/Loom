@@ -123,7 +123,7 @@ final class LinuxPlatformTests: XCTestCase {
 
     func testWithoutAPortalTheMicrophoneIsGrantedAndTheCameraAsksTheServiceUnderIt() {
         for camera in [PlatformPermissionStatus.granted, .denied] {
-            let permissions = LinuxPlatform.capturePermissions(portal: nil, base: HeadlessCapturePermissions(statuses: [.video: camera]))
+            let permissions = HostCapturePermissions(bus: nil, base: HeadlessCapturePermissions(statuses: [.video: camera]))
             for (device, status) in [(PlatformCaptureDevice.audio, PlatformPermissionStatus.granted), (.video, camera)] {
                 XCTAssertEqual(permissions.status(of: device), status)
                 let answered = expectation(description: "answer")

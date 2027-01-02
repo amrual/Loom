@@ -7,7 +7,7 @@ import XCTest
 private final class VisibilityPlayer: LoomHostedLayer {
     let layer = CALayer()
     var owners: [NSView?] = []
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
+    func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
     func hosted(in view: NSView?) { owners.append(view) }
 }
 
@@ -280,7 +280,7 @@ final class LoomLayerHostTests: XCTestCase {
         ZStack { if shows { Media("orbit:gift").frame(width: 20, height: 20).id("gift") } }
         """)
         let shared = TestPlayer(key: "orbit:gift")
-        let layers: LoomHostedLayerFactory = { $0.style.image == shared.key ? shared : nil }
+        let layers: LoomHostedLayerFactory = { $0.image == shared.key ? shared : nil }
         let back = LoomLayerHost(document: doc, initialState: ["shows": .bool(true)], size: CGSize(width: 40, height: 40), layers: layers, scale: 2)
         let front = LoomLayerHost(document: doc, size: CGSize(width: 40, height: 40), layers: layers, scale: 2)
         let backSlot = try XCTUnwrap(back.element(id: "gift")?.renderObject as? CALayer)

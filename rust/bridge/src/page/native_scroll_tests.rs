@@ -636,8 +636,12 @@ fn a_wheel_turn_rebounds_a_stretched_glide_at_the_rate_of_its_row_and_none_witho
 #[test]
 fn a_touch_stops_a_glide_where_it_is() {
     let mut host = list(200);
+    let handle = find::<PageHandle>(host.id).unwrap();
+    let running = || handle.lock().unwrap().as_ref().unwrap().page.running_glide();
+    assert!(running().is_none());
     host.flick(-60.);
     assert!(host.glide().is_some());
+    assert!(running().is_some());
     for _ in 0..6 {
         host.advance();
     }
@@ -645,6 +649,7 @@ fn a_touch_stops_a_glide_where_it_is() {
     host.now += FRAME / 2.;
     host.wheel(0., MAY_BEGIN);
     assert!(host.glide().is_none());
+    assert!(running().is_none());
     assert_eq!(host.offset(), plan(&values).offset(host.now));
     let caught = host.offset();
     for _ in 0..30 {
@@ -796,6 +801,16 @@ fn a_lift_without_a_fling_ends_the_live_scroll_after_50_milliseconds() {
     host.now += 0.0011;
     host.frame();
     assert_eq!(host.events, [(host.list, 3), (host.list, 2)]);
+    host.wheel(0., BEGAN);
+    host.wheel(-20., CHANGED);
+    host.wheel(0., ENDED);
+    let end = host.now + 0.05;
+    assert_eq!(host.last.due, end);
+    host.momentum(-30., BEGAN);
+    assert_eq!(host.last.due, end);
+    host.now = end;
+    host.frame();
+    assert_eq!(host.events, [(host.list, 3), (host.list, 2), (host.list, 3), (host.list, 2)]);
 }
 
 #[test]

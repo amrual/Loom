@@ -913,6 +913,7 @@ fn mask(fields: &Fields<'_>) -> Result<Option<MaskOperand>> {
                 MaskOperand::Image {
                     name: fields.values.text(image)?.into(),
                     slice: fields.input("slice")?.text().map(Into::into),
+                    flip_owner: fields.input("flipOwner")?.truthy(),
                     asset_scale: match fields.find("assetScale")? {
                         Some(v @ (Value::Int(_) | Value::Double(_))) => fields.values.double(v).filter(|n| n.is_finite() && *n > 0.),
                         _ => None,

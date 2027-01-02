@@ -219,10 +219,7 @@ fn new_scene(session: &Session<'_>) -> Live {
         lively: false,
         raster_motion: false,
         more: false,
-        host_ticks: false,
         draw_seconds: None,
-        pending: None,
-        fixed: None,
         origin: [0.; 2],
         press: None,
         is_touched: false,
@@ -866,8 +863,7 @@ impl ScenePictures {
                     *current = Some(pictures);
                 }
                 let independent = !has_material_inputs && index >= composed_until
-                    && panels.is_empty() && state.sprites.is_empty() && state.models == 0
-                    && world.fixed.is_none() && !world.host_ticks;
+                    && panels.is_empty() && state.sprites.is_empty() && state.models == 0;
                 for (id, element, scale) in panels {
                     let driver = &mut world.document.driver;
                     let image = panel(element, scale, driver.panel_image(id))?;

@@ -106,13 +106,6 @@ impl<'a> Page<'a> {
         self.document.handlers.iter().map(|handler| self.string(handler.name))
     }
 
-    pub(crate) fn pushed(&self, expr: ExprId) -> impl Iterator<Item = Value> {
-        self.code(expr).unwrap_or_default().iter().filter_map(|instruction| match instruction {
-            Instruction::Push(value) => Some(*value),
-            _ => None,
-        })
-    }
-
     pub(crate) fn truthy(&'a self, value: Value) -> bool {
         match value {
             Value::Null => false,

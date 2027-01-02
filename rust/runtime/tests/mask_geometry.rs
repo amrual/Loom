@@ -8,6 +8,7 @@ fn geometry(mode: Option<&str>, scale: Option<f64>, width: usize, height: usize)
         name: "image".into(),
         slice: mode.map(Into::into),
         asset_scale: scale,
+        flip_owner: false,
         fallback: None,
     }
     .slice_center(width, height)

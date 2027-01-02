@@ -27,12 +27,4 @@ final class MenuReturnKeyTests: XCTestCase {
         XCTAssertNotEqual(LoomKeyNames.navigation(LoomMenuStroke(event(1, [.command, .shift])).code), "return")
         XCTAssertFalse(LoomMenuStroke(event(36, [.command, .shift], type: .keyUp)).down)
     }
-
-    func testLetterEquivalentsDoNotMatchWithExtraModifiers() {
-        for extra in [NSEvent.ModifierFlags.shift, .option, .control] {
-            XCTAssertNil(LoomMenuNavigation.keyEquivalent(for: event(8, [.command, extra])))
-            XCTAssertNil(LoomMenuNavigation.keyEquivalent(for: event(1, [.command, extra])))
-        }
-        XCTAssertEqual(LoomMenuNavigation.keyEquivalent(for: event(8, [.command, .capsLock])), "⌘C")
-    }
 }

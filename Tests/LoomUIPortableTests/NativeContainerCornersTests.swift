@@ -8,7 +8,7 @@ import XCTest
 final class NativeContainerCornersTests: XCTestCase {
     private final class Library: LoomHostProvider {
         let nativeHost: LoomHost = LoomPlatformView(frame: .zero)
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     }
 
     func testOnlyTheCornersWithARadiusAreRound() throws {

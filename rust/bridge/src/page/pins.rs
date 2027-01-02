@@ -1,9 +1,9 @@
 use super::{LivePage, PageHandle, Surface, find, frame::Writer, input::number};
 use loom_motion::TimingCurve;
-use loom_runtime::{page::row_pins::{Follow, Transition}, session::Input};
+use loom_runtime::{page::row_pins::{Follow, Transition, HOP_CURVE}, session::Input};
 pub(super) use loom_runtime::page::row_pins::RowPins as Pins;
 
-fn write(pins: &mut Pins, page: &loom_runtime::page::Page<'_>, native: bool, scroll_changed: bool, w: &mut Writer) -> Option<()> {
+fn write(pins: &mut Pins, page: &loom_runtime::page::Page<'_>, native: bool, slide: Option<f64>, scroll_changed: bool, w: &mut Writer) -> Option<()> {
     let previous = pins.previous_tracks.take().filter(|old| old != &pins.tracks);
     let due = pins.schedule().1;
     let motions = native && !pins.motions.is_empty();
@@ -21,13 +21,20 @@ fn write(pins: &mut Pins, page: &loom_runtime::page::Page<'_>, native: bool, scr
             w.u64(id.0)?;
             if let Some((distance, duration)) = motion.hop {
                 w.floats(&[distance, duration])?;
+                w.floats(&HOP_CURVE)?;
             } else {
                 w.floats(&[0.])?;
             }
-            for path in [&motion.release, &motion.glide] {
-                w.count(path.len())?;
-                for &(time, y) in path { w.floats(&[time, y])?; }
+            let shared = motion.begin_offset == 0. && matches!(motion.release.as_slice(),
+                [(0., y), _] if slide.is_some_and(|distance| (y - distance).abs() < 0.01));
+            w.byte(shared as u8)?;
+            if !shared {
+                w.floats(&[motion.begin_offset])?;
+                w.count(motion.release.len())?;
+                for &(time, y) in &motion.release { w.floats(&[time, y])?; }
             }
+            w.count(motion.glide.len())?;
+            for &(time, y) in &motion.glide { w.floats(&[time, y])?; }
         }
     }
     if let Some(old) = previous {
@@ -89,11 +96,15 @@ pub(super) fn render(live: &mut LivePage, surface: Surface, settings: &[Input<'_
         suppress_hop: false, keep_departing: false, path: Vec::new(), flight_end: None,
     };
     let mut times = Vec::new();
-    if let Input::List(&[Input::Int(instance), offset, Input::Bool(suppress_hop), Input::Bool(keep), Input::List(glide_times), Input::List(glide_offsets)]) = presentation {
+    let mut slide = None;
+    if let Input::List(&[Input::Int(instance), offset, Input::Bool(suppress_hop), keep, Input::List(glide_times), Input::List(glide_offsets)]) = presentation {
         if glide_times.len() != glide_offsets.len() || glide_offsets.len() > 4096 { return None }
         follow.native_offset = Some((u32::try_from(instance).ok()?, finite(offset)?));
         follow.suppress_hop = suppress_hop;
-        follow.keep_departing = keep;
+        follow.keep_departing = match keep {
+            Input::Bool(flag) => flag,
+            _ => { slide = Some(finite(keep)?); true }
+        };
         times = glide_times.iter().copied().map(finite).collect::<Option<Vec<_>>>()?;
         follow.flight_end = times.last().copied();
         follow.path = glide_offsets.iter().copied().map(finite).collect::<Option<Vec<_>>>()?;
@@ -111,5 +122,5 @@ pub(super) fn render(live: &mut LivePage, surface: Surface, settings: &[Input<'_
     }).ok()?;
     super::effects::sync(&mut live.page);
     let scroll_changed = previous != pins.scroll;
-    write(pins, &live.page, follow.native, scroll_changed, w)
+    write(pins, &live.page, follow.native, slide, scroll_changed, w)
 }

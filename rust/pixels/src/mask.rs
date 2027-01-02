@@ -57,16 +57,7 @@ impl AlphaMask {
                     0 => {}
                     255 => dst_row[start..end].fill(255),
                     cov => {
-                        let s = u16::from(cov);
-                        let inv = 255 - s;
-                        for dst in &mut dst_row[start..end] {
-                            let d = *dst;
-                            if d == 0 {
-                                *dst = cov;
-                            } else if d < 255 {
-                                *dst = (s + (u16::from(d) * inv + 127) / 255) as u8;
-                            }
-                        }
+                        over_slice(&mut dst_row[start..end], cov, 255 - cov);
                     }
                 }
             }
@@ -78,7 +69,12 @@ impl AlphaMask {
             return;
         }
         let width_i = self.width as i64;
-        for y in 0..self.height {
+        let rows = runs.rows();
+        let row_start = rows.start.clamp(0, self.height as i64) as usize;
+        let row_end = rows.end.clamp(row_start as i64, self.height as i64) as usize;
+        self.data[..row_start * self.width].fill(0);
+        self.data[row_end * self.width..].fill(0);
+        for y in row_start..row_end {
             let dst_row = &mut self.data[y * self.width..][..self.width];
             let row_runs = runs.row(y as i64);
             if row_runs.is_empty() {
@@ -99,12 +95,7 @@ impl AlphaMask {
                     0 => dst_row[start..end].fill(0),
                     255 => {}
                     cov => {
-                        let c = u16::from(cov);
-                        for dst in &mut dst_row[start..end] {
-                            if *dst != 0 {
-                                *dst = ((u16::from(*dst) * c + 127) / 255) as u8;
-                            }
-                        }
+                        scale_slice(&mut dst_row[start..end], cov);
                     }
                 }
                 next = next.max(end);
@@ -154,12 +145,7 @@ impl AlphaMask {
                 0 => dst_row[col_start + 1..col_end - 1].fill(0),
                 255 => {}
                 c => {
-                    let c = u16::from(c);
-                    for dst in &mut dst_row[col_start + 1..col_end - 1] {
-                        if *dst != 0 {
-                            *dst = ((u16::from(*dst) * c + 127) / 255) as u8;
-                        }
-                    }
+                    scale_slice(&mut dst_row[col_start + 1..col_end - 1], c);
                 }
             }
             let cov_r = (right - (col_end - 1) as f32).clamp(0.0, 1.0) * cov_y;
@@ -180,11 +166,101 @@ fn to_alpha(value: f32) -> u8 {
 }
 
 #[inline(always)]
+fn scale_byte(a: u8, b: u8) -> u8 {
+    let product = u16::from(a) * u16::from(b) + 128;
+    ((product + (product >> 8)) >> 8) as u8
+}
+
+#[inline(always)]
+fn over_slice(dst: &mut [u8], cov: u8, inv: u8) {
+    if dst.len() >= 16 {
+        over_blocks(dst, cov, inv);
+        return;
+    }
+    let s = u16::from(cov);
+    let inv = u16::from(inv);
+    for byte in dst {
+        let d = *byte;
+        if d == 0 {
+            *byte = cov;
+        } else if d < 255 {
+            *byte = (s + (u16::from(d) * inv + 127) / 255) as u8;
+        }
+    }
+}
+
+#[inline(never)]
+fn over_blocks(dst: &mut [u8], cov: u8, inv: u8) {
+    let (blocks, rest) = dst.as_chunks_mut::<16>();
+    for block in blocks {
+        let (chunks, _) = block.as_chunks::<8>();
+        let lo = u64::from_ne_bytes(chunks[0]);
+        let hi = u64::from_ne_bytes(chunks[1]);
+        if (lo & hi) == u64::MAX {
+            continue;
+        }
+        if (lo | hi) == 0 {
+            block.fill(cov);
+            continue;
+        }
+        for byte in block {
+            *byte = cov + scale_byte(*byte, inv);
+        }
+    }
+    for byte in rest {
+        let d = *byte;
+        if d == 0 {
+            *byte = cov;
+        } else if d < 255 {
+            *byte = cov + scale_byte(d, inv);
+        }
+    }
+}
+
+#[inline(always)]
+fn scale_slice(dst: &mut [u8], factor: u8) {
+    if dst.len() >= 16 {
+        scale_blocks(dst, factor);
+        return;
+    }
+    for byte in dst {
+        if *byte != 0 {
+            *byte = scale_byte(*byte, factor);
+        }
+    }
+}
+
+#[inline(never)]
+fn scale_blocks(dst: &mut [u8], factor: u8) {
+    let (blocks, rest) = dst.as_chunks_mut::<16>();
+    for block in blocks {
+        let (chunks, _) = block.as_chunks::<8>();
+        let lo = u64::from_ne_bytes(chunks[0]);
+        let hi = u64::from_ne_bytes(chunks[1]);
+        if (lo | hi) == 0 {
+            continue;
+        }
+        if (lo & hi) == u64::MAX {
+            block.fill(factor);
+            continue;
+        }
+        for byte in block {
+            *byte = scale_byte(*byte, factor);
+        }
+    }
+    for byte in rest {
+        if *byte != 0 {
+            *byte = scale_byte(*byte, factor);
+        }
+    }
+}
+
+#[inline(always)]
 fn mul_alpha(dst: &mut u8, cov: u8) {
     match cov {
         0 => *dst = 0,
         255 => {}
-        c if *dst != 0 => *dst = ((u16::from(*dst) * u16::from(c) + 127) / 255) as u8,
+        c if *dst != 0 => *dst = scale_byte(*dst, c),
         _ => {}
     }
 }
@@ -274,6 +350,83 @@ mod tests {
             for x in 0..10 {
                 let expected = if (3..7).contains(&x) && (3..7).contains(&y) { 255 } else { 0 };
                 assert_eq!(with_poly.data()[y * 10 + x], expected, "poly at ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn exact_shift_scaling_matches_division_and_handles_edge_widths_and_offsets() {
+        for a in 0..=255u8 {
+            for b in 0..=255u8 {
+                let expected = ((u16::from(a) * u16::from(b) + 127) / 255) as u8;
+                assert_eq!(super::scale_byte(a, b), expected, "a={a} b={b}");
+            }
+        }
+
+        for width in [1usize, 15, 16, 17, 33, 64] {
+            let height = 8usize;
+            let init: Vec<u8> = (0..width * height)
+                .map(|i| match i / width {
+                    0 => 0,
+                    1 => 255,
+                    2 => if i % width == 7 { 128 } else { 0 },
+                    3 => if i % width == 11 { 128 } else { 255 },
+                    _ => ((i * 37 + 13) & 255) as u8,
+                })
+                .collect();
+            let mut m_fill = AlphaMask::new(width, height).unwrap();
+            let mut m_inter = AlphaMask::new(width, height).unwrap();
+            let mut m_rect = AlphaMask::new(width, height).unwrap();
+            m_fill.data_mut().copy_from_slice(&init);
+            m_inter.data_mut().copy_from_slice(&init);
+            m_rect.data_mut().copy_from_slice(&init);
+
+            let mut ref_fill = init.clone();
+            let mut ref_inter = init.clone();
+            let mut ref_rect = init.clone();
+
+            let mut runs = Runs::new(1);
+            for _ in 1..7 {
+                runs.add(0, width as i64, 0.4);
+                runs.end_row();
+            }
+            let cov = super::to_alpha(0.4);
+            let inv = 255 - u16::from(cov);
+            for y in 1..7 {
+                for x in 0..width {
+                    let i = y * width + x;
+                    let d = ref_fill[i];
+                    ref_fill[i] = (u16::from(cov) + (u16::from(d) * inv + 127) / 255) as u8;
+                    ref_inter[i] = ((u16::from(ref_inter[i]) * u16::from(cov) + 127) / 255) as u8;
+                }
+            }
+            ref_inter[..width].fill(0);
+            ref_inter[7 * width..].fill(0);
+
+            m_fill.fill_runs(&runs);
+            m_inter.intersect_runs(&runs);
+            assert_eq!(m_fill.data(), &ref_fill[..], "fill width={width}");
+            assert_eq!(m_inter.data(), &ref_inter[..], "inter width={width}");
+
+            m_rect.intersect_rect(0.0, 1.25, width as f32, 6.75);
+            for y in 0..height {
+                let cy = (((y + 1) as f32).min(6.75) - (y as f32).max(1.25)).clamp(0.0, 1.0);
+                let c = u16::from(super::to_alpha(cy));
+                for x in 0..width {
+                    let i = y * width + x;
+                    ref_rect[i] = ((u16::from(ref_rect[i]) * c + 127) / 255) as u8;
+                }
+            }
+            assert_eq!(m_rect.data(), &ref_rect[..], "rect width={width}");
+
+            for top in [-20i64, 20] {
+                let mut m_out = AlphaMask::new(width, height).unwrap();
+                m_out.data_mut().copy_from_slice(&init);
+                let mut out_runs = Runs::new(top);
+                out_runs.add(0, width as i64, 1.0);
+                out_runs.end_row();
+                m_out.intersect_runs(&out_runs);
+                assert!(m_out.data().iter().all(|&b| b == 0), "top={top}");
             }
         }
     }

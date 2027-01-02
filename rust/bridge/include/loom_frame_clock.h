@@ -35,10 +35,13 @@ typedef struct {
     uint8_t corners;
     bool hasControl;
 } LoomModalStyle;
+typedef struct { double bottomLeft, bottomRight, topRight, topLeft; } LoomModalCorners;
 typedef struct {
     double fraction;
     LoomControlRect box;
-    double radius, corners[4], shadowOpacity, borderWidth, backgroundOpacity, dimOpacity;
+    double radius;
+    LoomModalCorners radii;
+    double shadowOpacity, borderWidth, backgroundOpacity, dimOpacity;
     LoomModalSize control;
     double controlOpacity;
     LoomModalPoint position;

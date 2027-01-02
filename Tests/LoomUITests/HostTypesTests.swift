@@ -7,14 +7,14 @@ import XCTest
 private final class HostedBox: LoomHostProvider {
     let box = NSView(frame: NSRect(x: 0, y: 0, width: 20, height: 10))
     var nativeHost: LoomHost { box }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
 private final class HostedDot: LoomLayerProvider {
     let dot = CALayer()
     weak var attachedHost: LoomHost?
     var nativeContent: LoomHostLayer { dot }
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
+    func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
     func attached(to host: LoomHost?) { attachedHost = host }
 }
 
@@ -70,7 +70,7 @@ final class HostTypesTests: XCTestCase {
 
     func testAnEditableDocumentEditorCountsAsATextResponder() {
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 100, height: 40), deferred: true)
-        let view = openPage(document: Document(nodes: [Node(kind: .spacer)]), trust: .app)
+        let view = openPage(document: Document(), trust: .app)
         let editor = LoomTextKitEditor()
         window.contentView?.addSubview(view)
         window.makeFirstResponder(view)

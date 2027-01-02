@@ -11,7 +11,6 @@ final class PagerStageTests: XCTestCase {
         let runtime: LoomRustSession
         let engine = LoomHostLayout(measurer: ZeroTextMeasurer())
         var size = CGSize(width: 200, height: 100)
-        var held: [Element] = []
         var log: [String] = []
         var whileLayingOut: () -> Void = {}
         var whileScrolling: () -> Void = {}
@@ -38,11 +37,8 @@ final class PagerStageTests: XCTestCase {
 
         func isRendered(_ element: Element) -> Bool { element.rendered }
 
-        func holdsLayout(in page: Element) -> Bool { held.contains { $0 === page } }
-
         func layOutHeldChanges() {
             log.append("layout")
-            held = []
             whileLayingOut()
             layOut()
         }
@@ -104,7 +100,10 @@ final class PagerStageTests: XCTestCase {
     func testAnEdgeZoneClaimsBothEndsOfTheRow() throws {
         let stage = try stage(), row = Element(node: 0, kind: .rect)
         row.frame = CGRect(x: 0, y: 0, width: 100, height: 50)
-        func claims(_ options: LoomRecord, _ x: CGFloat) -> Bool { stage.revealEdgeClaims(row, options, at: CGPoint(x: x, y: 25)) }
+        func claims(_ options: LoomRecord, _ x: CGFloat) -> Bool {
+            row.storedStyle.reveal = .record(options)
+            return stage.revealEdgeBlocksPaging(row, at: CGPoint(x: x, y: 25))
+        }
         XCTAssertEqual([0, 20, 20.5, 79.5, 80, 100].map { claims(LoomRecord(["edge": 20]), $0) }, [true, true, false, false, true, true])
         for open in [LoomRecord(), LoomRecord(["edge": 0]), LoomRecord(["edge": -5])] { XCTAssertTrue(claims(open, 50)) }
     }
@@ -308,7 +307,7 @@ final class PagerStageTests: XCTestCase {
 
     func testAChangedNeighbourIsLaidOutBeforeItMoves() throws {
         let stage = try stage()
-        stage.held = [stage.pages[1]]
+        stage.pages[1].awaitsMeasure = true
         stage.trackPager(stage.pager, -30)
         XCTAssertEqual(stage.takeLog(), ["layout", "scroll 0"])
         XCTAssertEqual(stage.pager.pagerOffset, -30)
@@ -319,7 +318,7 @@ final class PagerStageTests: XCTestCase {
     func testANeighbourThatIsAlreadyShownWaitsForItsLayoutWithoutScrolling() throws {
         let stage = try stage()
         stage.pages[1].rendered = true
-        stage.held = [stage.pages[1]]
+        stage.pages[1].awaitsMeasure = true
         stage.trackPager(stage.pager, -30)
         XCTAssertEqual(stage.takeLog(), ["layout"])
         XCTAssertEqual(stage.pager.pagerOffset, -30)
@@ -341,7 +340,7 @@ final class PagerStageTests: XCTestCase {
 
     func testASelectionThatChangesDuringTheLayoutDropsTheStep() throws {
         let stage = try stage()
-        stage.held = [stage.pages[1]]
+        stage.pages[1].awaitsMeasure = true
         stage.whileLayingOut = { stage.runtime.set("page", .int(1)) }
         stage.trackPager(stage.pager, -30)
         XCTAssertEqual(stage.pager.selectedPage, 1)
@@ -350,7 +349,7 @@ final class PagerStageTests: XCTestCase {
 
     func testPagesThatChangeDuringTheLayoutDropTheStep() throws {
         let stage = try stage()
-        stage.held = [stage.pages[1]]
+        stage.pages[1].awaitsMeasure = true
         stage.whileLayingOut = { stage.runtime.set("count", .int(4)) }
         stage.trackPager(stage.pager, -30)
         XCTAssertEqual(stage.pager.pageCount, 4)

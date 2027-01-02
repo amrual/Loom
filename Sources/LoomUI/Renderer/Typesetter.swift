@@ -272,7 +272,7 @@ public final class Typesetter: LoomHostLinkMeasurer {
     public var textFieldInset: CGFloat = 8
     var alignsTextFieldsByWritingDirection = false
     var measureChild: ((Element, CGSize) -> CGSize?)?
-    var measureNative: ((Element, CGFloat) -> CGSize?)?
+    var measureNative: ((LoomMediaSlot, CGFloat) -> CGSize?)?
     var grown: [(field: Element, untouched: Bool, end: CGFloat)] = []
     private(set) var blocks: [Key: TextBlock] = [:]
     var recorded: [TextBlock]?
@@ -525,7 +525,7 @@ public final class Typesetter: LoomHostLinkMeasurer {
 
     public func mediaSize(_ element: Element, offered: CGSize) -> CGSize? { measureChild?(element, offered) }
 
-    public func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? { measureNative?(element, maxWidth) }
+    public func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? { measureNative?(element.slot, maxWidth) }
 }
 
 extension Typesetter {

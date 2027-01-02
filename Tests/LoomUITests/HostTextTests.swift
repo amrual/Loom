@@ -1,4 +1,5 @@
 import AppKit
+import CLoomMacDisplay
 import CoreText
 import XCTest
 @testable import LoomCompiler
@@ -178,7 +179,7 @@ final class HostTextTests: HostTextTestCase {
     private func view(_ id: String?, text: String, width: Int = 300, trust: LoomTrust = .app,
                       pool: LoomSharedTextBoxes? = .shared, otherTexts: String = "", theme: LoomTheme = .light,
                       modifiers: String = "", rootModifiers: String = "", generation: UInt64? = nil,
-                      hostTextRegistry: LoomHostText? = nil, rasterizesText: Bool = false) throws -> LoomView {
+                      hostTextRegistry: LoomHostText? = nil) throws -> LoomMacPageView {
         let source = """
         state message = ["spans": [["text": ""]], "width": 300]
         state paintColor = "#112233"
@@ -188,23 +189,23 @@ final class HostTextTests: HostTextTestCase {
         }\(rootModifiers)
         """
         let initialState = ["message": record(id, text: text, width: width, generation: generation)]
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: theme, initialState: initialState,
+        let view = openPage(document: try LoomCompiler.compile(source), theme: theme, initialState: initialState,
                             frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: trust, rendersInitially: false,
                             hostTextRegistry: hostTextRegistry)
-        view.textSystem.sharedBoxes = pool
-        view.prefersSharedTextRasters = rasterizesText
+        view.text.sharedBoxes = pool
         view.updateNow()
         return view
     }
 
-    private func push(_ view: LoomView, id: String, text: String, width: Int = 299, generation: UInt64? = nil) {
+    private func push(_ view: LoomMacPageView, id: String, text: String, width: Int = 299, generation: UInt64? = nil) {
         set(view, "message", record(id, text: text, width: width, generation: generation))
     }
 
-    private func told(_ view: LoomView, _ id: String) throws -> LoomAccessibilityElement {
+    private func told(_ view: LoomMacPageView, _ id: String) throws -> LoomAccessibilityElement {
         func find(_ items: [Any]) -> LoomAccessibilityElement? {
+            _ = view.readElements()
             for case let item as LoomAccessibilityElement in items {
-                if item.element?.style.id == id, item.link == nil { return item }
+                if item.rustItem?.identity == view.read.elements.first(where: { $0.value.style.id == id })?.key, item.link == nil { return item }
                 if let found = find(item.accessibilityChildren() ?? []) { return found }
             }
             return nil
@@ -212,9 +213,12 @@ final class HostTextTests: HostTextTestCase {
         return try XCTUnwrap(find(view.accessibilityChildren() ?? []))
     }
 
-    private func drawnBox(_ view: LoomView, id: String = "t") throws -> TextBox {
-        let element = try XCTUnwrap(view.element(id: id)), box = try XCTUnwrap(view.rustPage?.drawnText(id))
-        XCTAssertTrue(box === view.textBox(element))
+    private func drawnBox(_ view: LoomMacPageView, id: String = "t") throws -> TextBox {
+        let element = try XCTUnwrap(view.element(id: id))
+        let box = try XCTUnwrap(view.attachmentLayers(id: id).lazy.compactMap(LoomMacKeptPaint).compactMap {
+            ($0 as? PaintedText)?.box ?? ($0 as? (LiveTextLayer, TextBox))?.1 ?? ($0 as? TextBox)
+        }.first)
+        XCTAssertTrue(box === view.text.box(element, maxWidth: element.frame.width))
         return box
     }
 
@@ -226,9 +230,8 @@ final class HostTextTests: HostTextTestCase {
         CATransaction.begin()
         defer { CATransaction.commit() }
         let loom = try view("title", text: "Navigation title", generation: generation, hostTextRegistry: registry)
-        let layer = try XCTUnwrap(loom.element(id: "t")?.renderObject as? TextLayer)
-        XCTAssertNotNil(layer.box?.key.host)
-        let live = try XCTUnwrap(layer.sublayers?.first { $0 is LiveTextLayer } as? LiveTextLayer)
+        XCTAssertNotNil(try drawnBox(loom).key.host)
+        let live = try XCTUnwrap(loom.attachmentLayers(id: "t").compactMap { (LoomMacKeptPaint($0) as? (LiveTextLayer, TextBox))?.0 }.first)
         XCTAssertFalse(live.needsDisplay())
         let drawn = try XCTUnwrap(live.contents.map { $0 as! CGImage })
         let direct = try bitmap(width: drawn.width, height: drawn.height) { context in
@@ -254,12 +257,12 @@ final class HostTextTests: HostTextTestCase {
         let layout = try XCTUnwrap(TextSystem.shapeAttributedText(string, maxWidth: 300, alignment: .leading))
         let registry = LoomHostText()
         let generation = registry.register("tall", layout.withFixedColors())
-        let loom = try view("tall", text: text, modifiers: ".contentTransition(\"textMorph\")", generation: generation, hostTextRegistry: registry, rasterizesText: true)
+        let loom = try view("tall", text: text, modifiers: ".contentTransition(\"textMorph\")", generation: generation, hostTextRegistry: registry)
         let element = try XCTUnwrap(loom.element(id: "t"))
-        let layer = try XCTUnwrap(element.renderObject as? TextLayer)
+        let layer = try XCTUnwrap(loom.attachmentLayer(id: "t"))
         XCTAssertEqual(layer.contentsScale, 2)
         XCTAssertGreaterThan(layer.bounds.height * layer.contentsScale, CGFloat(LoomRuntimeLimits.bitmapSide))
-        XCTAssertEqual(layer.box?.string as String?, text)
+        XCTAssertEqual(try drawnBox(loom).string as String, text)
 
         func waitForRaster(_ ready: () -> Bool) {
             let deadline = Date().addingTimeInterval(3)
@@ -268,8 +271,8 @@ final class HostTextTests: HostTextTestCase {
             }
         }
 
-        waitForRaster { layer.hasGlyphs }
-        XCTAssertTrue(layer.hasGlyphs)
+        waitForRaster { layer.sublayers?.contains { $0.contents != nil } == true }
+        XCTAssertTrue(layer.sublayers?.contains { $0.contents != nil } == true)
         let strips = try XCTUnwrap(layer.sublayers).sorted { $0.frame.minY < $1.frame.minY }
         XCTAssertGreaterThan(strips.count, 1)
         XCTAssertEqual(strips.first?.frame.minY, -TextLayer.outset.height)
@@ -279,11 +282,13 @@ final class HostTextTests: HostTextTestCase {
         }
 
         let firstStrip = try XCTUnwrap(strips.first)
-        layer.selection = (.init(location: 0, length: 12), NSColor.systemBlue.cgColor)
+        let path = Value.list(sequence(first: element, next: \.parent).reversed().flatMap { [Value.int(Int($0.node)), .int(0), .null] })
+        XCTAssertNotNil(loom.session.request([.string("markText"), path, .int(0), .int(12), .int(0xff007aff)]))
+        loom.updateNow()
         waitForRaster { firstStrip.superlayer == nil }
         XCTAssertNil(firstStrip.superlayer)
-        XCTAssertTrue(layer.hasGlyphs)
-        XCTAssertEqual(layer.box?.string as String?, text)
+        XCTAssertTrue(layer.sublayers?.contains { $0.contents != nil } == true)
+        XCTAssertEqual(try drawnBox(loom).string as String, text)
     }
 
     func testAHostSpanTakesTheRegisteredLinesWithoutShaping() throws {
@@ -323,7 +328,7 @@ final class HostTextTests: HostTextTestCase {
         XCTAssertLessThan(secondGeneration, sharedGeneration)
 
         let firstView = try view(id, text: "Fallback", generation: firstGeneration, hostTextRegistry: firstRegistry)
-        let secondView = LoomView(document: firstView.runtime.document, context: LoomUIContext(theme: .light, localize: { $0 }),
+        let secondView = openPage(document: firstView.runtime.document, context: LoomUIContext(theme: .light, localize: { $0 }),
                                   initialState: ["message": record(id, text: "Fallback", width: 300, generation: secondGeneration)],
                                   frame: firstView.frame, trust: .app, hostTextRegistry: secondRegistry)
         let defaultView = try view(id, text: "Fallback", generation: sharedGeneration)
@@ -335,22 +340,20 @@ final class HostTextTests: HostTextTestCase {
             for (actual, expected) in zip(box.lines, host.lines) { XCTAssertTrue(actual === expected) }
         }
 
-        firstView.trust = .user
-        let restricted = try drawnBox(firstView)
+        let restricted = try drawnBox(view(id, text: "Fallback", trust: .user, generation: firstGeneration, hostTextRegistry: firstRegistry))
         XCTAssertNil(restricted.key.host)
         XCTAssertEqual(restricted.string as String, "Fallback")
-        firstView.trust = .app
         XCTAssertTrue(try drawnBox(firstView).lines.first === first.lines.first)
 
         LoomHostText.shared.register(id, try layout("Shared dark text", theme: .dark))
-        firstView.theme = .dark
+        firstView.replaceTheme(.dark)
         let recolored = try drawnBox(firstView)
         XCTAssertNil(recolored.key.host)
         XCTAssertEqual(recolored.string as String, "Fallback")
         XCTAssertEqual(recolored.paletteIdentity, LoomTheme.dark.identity)
         firstRegistry.unregister(id)
         let restoredGeneration = try XCTUnwrap(firstRegistry.admit([(id, first)])?.first)
-        firstView.theme = .light
+        firstView.replaceTheme(.light)
         push(firstView, id: id, text: "Fallback", width: 300, generation: restoredGeneration)
         XCTAssertTrue(try drawnBox(firstView).lines.first === first.lines.first)
         XCTAssertTrue(try drawnBox(secondView).lines.first === second.lines.first)
@@ -369,21 +372,21 @@ final class HostTextTests: HostTextTestCase {
         let element = try XCTUnwrap(view.element(id: "t"))
         func cachedBox() -> TextBox? {
             let key = TextSystem.key(text: "Fallback", like: element)
-            return view.textSystem.cachedBox(key, width: 300)
+            return view.text.cachedBox(key, width: 300)
         }
         let fresh = try drawnBox(view)
         XCTAssertNil(fresh.key.host)
         XCTAssertEqual(fresh.string as String, "Fallback")
         XCTAssertFalse(fresh.lines.first === shared.lines.first)
         XCTAssertTrue(cachedBox() === fresh)
-        XCTAssertEqual(view.textSystem.hostBoxes.keyCount, 0)
+        XCTAssertEqual(view.text.hostBoxes.keyCount, 0)
 
         let generation = try XCTUnwrap(registry.admit([(id, host)])?.first)
         push(view, id: id, text: "Fallback", width: 300, generation: generation)
         let installed = try drawnBox(view)
         XCTAssertTrue(installed.lines.first === host.lines.first)
         XCTAssertTrue(cachedBox() === installed)
-        XCTAssertGreaterThan(view.textSystem.hostBoxes.keyCount, 0)
+        XCTAssertGreaterThan(view.text.hostBoxes.keyCount, 0)
 
         registry.unregister(id)
         set(view, "paintColor", .string("#334455"))
@@ -406,9 +409,9 @@ final class HostTextTests: HostTextTestCase {
         let generation = try XCTUnwrap(survivingRegistry.admit([(id, survivor)])?.first)
         let survivingView = try view(id, text: "Fallback", generation: generation, hostTextRegistry: survivingRegistry)
 
-        weak var weakView: LoomView?
+        weak var weakView: LoomMacPageView?
         weak var weakRegistry: LoomHostText?
-        var closingView: LoomView? = try autoreleasepool {
+        var closingView: LoomMacPageView? = try autoreleasepool {
             let host = try layout("Closing text")
             let registry = LoomHostText(limit: 1, costLimit: host.estimatedCost)
             let generation = try XCTUnwrap(registry.admit([(id, host)])?.first)
@@ -438,7 +441,7 @@ final class HostTextTests: HostTextTestCase {
         let rowCount = 400
         let parts = ["body", "date", "edit"]
         let entryCount = rowCount * parts.count
-        var chats: [(view: LoomView, registry: LoomHostText, host: LoomHostTextLayout)] = []
+        var chats: [(view: LoomMacPageView, registry: LoomHostText, host: LoomHostTextLayout)] = []
 
         for index in 0..<10 {
             let host = try layout("Chat \(index) sentinel")
@@ -590,10 +593,10 @@ final class HostTextTests: HostTextTestCase {
         let original = try drawnBox(view)
         XCTAssertTrue(original.lines.first === first.lines.first)
 
-        view.theme = .dark
+        view.replaceTheme(.dark)
 
         let fallback = try drawnBox(view)
-        XCTAssertEqual(view.themeStats.recolored, 1)
+        XCTAssertEqual(view.attachmentLayers(id: "t").compactMap(LoomMacKeptPaint).count, 1)
         XCTAssertFalse(fallback === original)
         XCTAssertEqual(original.paletteIdentity, LoomTheme.light.identity)
         XCTAssertEqual(fallback.string as String, "Span fallback")
@@ -614,13 +617,13 @@ final class HostTextTests: HostTextTestCase {
         let view = try view(id, text: fallbackText, pool: nil, theme: .dark, generation: gen, hostTextRegistry: registry)
         XCTAssertTrue(try drawnBox(view).lines.first === stable.lines.first)
 
-        view.theme = .light
+        view.replaceTheme(.light)
         XCTAssertTrue(try drawnBox(view).lines.first === stable.lines.first)
         XCTAssertEqual(try drawnBox(view).key.host?.generation, gen)
 
         var filtered = LoomTheme.dark
         filtered.hostTextContentFilter = .init(id: "fixed-color-filter", applyBGRA: { _, _, _, _ in })
-        view.performPresentationUpdate { view.theme = filtered }
+        view.replaceTheme(filtered)
         XCTAssertTrue(try drawnBox(view).lines.first === stable.lines.first)
         XCTAssertEqual(try drawnBox(view).key.host?.filterID, "fixed-color-filter")
 
@@ -710,7 +713,7 @@ final class HostTextTests: HostTextTestCase {
         XCTAssertEqual(fallback.size, ordinary.size)
         XCTAssertTrue(fallback.checksHostRegistration)
         XCTAssertFalse(ordinary.checksHostRegistration)
-        XCTAssertTrue(hostedSpan.textSystem.cachedBox(key, width: 300) === fallback)
+        XCTAssertTrue(hostedSpan.text.cachedBox(key, width: 300) === fallback)
         XCTAssertFalse(ordinary === fallback)
         XCTAssertEqual(pool.count, 2)
     }
@@ -769,18 +772,16 @@ final class HostTextTests: HostTextTestCase {
             }
         }
         """)
-        let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 160, height: 80), trust: .app, rendersInitially: false)
+        let view = openPage(document: doc, frame: CGRect(x: 0, y: 0, width: 160, height: 80), trust: .app, rendersInitially: false)
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())
         let rows = try XCTUnwrap(view.runtime.lazyForEaches.first)
         weak var firstBox: TextBox?
         let firstRaster = try autoreleasepool {
-            let element = try XCTUnwrap(view.element(id: "host-row"))
-            let layer = try XCTUnwrap(element.renderObject as? TextLayer)
-            let box = try XCTUnwrap(layer.box)
+            let box = try drawnBox(view, id: "host-row")
             firstBox = box
-            return try XCTUnwrap(TextRasterizer.shared.hit(TextRasterizer.key(box, layer.color, layer.bounds.size, layer.contentsScale,
-                                                                              layer.inset, layer.align, layer.rasterSpace), box: box))
+            let paint = try XCTUnwrap(view.attachmentLayers(id: "host-row").compactMap { LoomMacKeptPaint($0) as? PaintedText }.first)
+            return try XCTUnwrap(TextRasterizer.shared.hit(paint.key, box: box))
         }
 
         autoreleasepool {
@@ -794,10 +795,9 @@ final class HostTextTests: HostTextTestCase {
 
         let renders = TextRasterizer.shared.rendered
         view.scroll(scroll, by: -scroll.scrollOffset.y)
-        let element = try XCTUnwrap(view.element(id: "host-row"))
-        let layer = try XCTUnwrap(element.renderObject as? TextLayer)
-        XCTAssertTrue(layer.box === firstBox)
-        XCTAssertTrue(layer.image as CFTypeRef? === firstRaster as CFTypeRef)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "host-row"))
+        XCTAssertTrue(try drawnBox(view, id: "host-row") === firstBox)
+        XCTAssertTrue(layer.contents as CFTypeRef? === firstRaster as CFTypeRef)
         XCTAssertEqual(TextRasterizer.shared.rendered, renders)
     }
 
@@ -829,7 +829,7 @@ final class HostTextTests: HostTextTestCase {
         }
 
         registry.unregister(id)
-        XCTAssertEqual(view.textSystem.hostBoxes.keyCount, 0)
+        XCTAssertEqual(view.text.hostBoxes.keyCount, 0)
         try autoreleasepool {
             let replacement = try layout("Registered text", width: 60)
             let newGeneration = registry.register(id, replacement)
@@ -859,8 +859,8 @@ final class HostTextTests: HostTextTestCase {
         }
 
         XCTAssertNil(original)
-        XCTAssertGreaterThan(view.textSystem.hostBoxes.keyCount, 0)
-        XCTAssertLessThanOrEqual(view.textSystem.hostBoxes.keyCount, 256)
+        XCTAssertGreaterThan(view.text.hostBoxes.keyCount, 0)
+        XCTAssertLessThanOrEqual(view.text.hostBoxes.keyCount, 256)
     }
 
     func testMissingHostDefersWrappedFallbackDuringParallelLayout() throws {
@@ -868,8 +868,8 @@ final class HostTextTests: HostTextTestCase {
                             pool: nil, otherTexts: #"for i in range(15) key i { Text(spans: message.spans).font(size: 13).frame(width: message.width) }"#)
         let fallback = try drawnBox(view)
         XCTAssertGreaterThan(fallback.lines.count, 1)
-        XCTAssertEqual(view.textSystem.mainLayouts, 0)
-        XCTAssertTrue(view.textSystem.cachedBox(fallback.key, width: 60) === fallback)
+        XCTAssertEqual(view.text.mainLayouts, 0)
+        XCTAssertTrue(view.text.cachedBox(fallback.key, width: 60) === fallback)
     }
 
     func testTrustBelowAppUsesFallbackEvenWhenTheIDIsRegistered() throws {
@@ -884,7 +884,7 @@ final class HostTextTests: HostTextTestCase {
         }
     }
 
-    func testViewForwardsTrustAndRefreshesHostedTextWhenTrustCrossesApp() throws {
+    func testOnlyAnAppPageUsesRegisteredHostedText() throws {
         let id = "chat/trust"
         let host = try layout("Hosted link")
         LoomHostText.shared.register(id, host)
@@ -894,14 +894,13 @@ final class HostTextTests: HostTextTestCase {
         XCTAssertTrue(view.attachmentLayers(id: "t").contains { $0.contents != nil })
         XCTAssertTrue(original.lines.first === host.lines.first)
 
-        view.trust = .user
-        XCTAssertEqual(view.textSystem.hostTextTrust, .user)
-        XCTAssertEqual(try drawnBox(view).string as String, "Span fallback")
-        XCTAssertNil(try drawnBox(view).key.host)
-        XCTAssertFalse(try drawnBox(view).smoothFonts(at: 1))
+        let restricted = try self.view(id, text: "Span fallback", trust: .user)
+        XCTAssertEqual(restricted.text.hostTextTrust, .user)
+        XCTAssertEqual(try drawnBox(restricted).string as String, "Span fallback")
+        XCTAssertNil(try drawnBox(restricted).key.host)
+        XCTAssertFalse(try drawnBox(restricted).smoothFonts(at: 1))
         XCTAssertTrue(view.element(id: "t") === element)
 
-        view.trust = .app
         XCTAssertTrue(try drawnBox(view) === original)
     }
 
@@ -939,7 +938,7 @@ final class HostTextTests: HostTextTestCase {
         let origin = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: frame.size), inset: element.style.padding, align: .center)
         let baseline = box.origins[0]
         let hit = CGPoint(x: frame.minX + origin.x + baseline.x + offset / 2, y: frame.minY + origin.y + baseline.y - 2)
-        XCTAssertEqual(view.link(at: hit)?.1, link.target)
+        XCTAssertEqual(view.link(at: hit)?.target, link.target)
         XCTAssertNil(view.link(at: CGPoint(x: hit.x + offset, y: hit.y)))
 
         let window = makeWindow(view, frame: view.frame)
@@ -955,7 +954,7 @@ final class HostTextTests: HostTextTestCase {
 
         LoomHostText.shared.register(id, try layout("Link"))
         push(view, id: id, text: "Span fallback")
-        XCTAssertEqual(view.rustPage?.isLive, true)
+        XCTAssertEqual(view.isLive, true)
         let linked = try told(view, "t")
         XCTAssertEqual(linked.accessibilityRole(), .link)
         XCTAssertEqual(linked.accessibilityLabel(), "Link")
@@ -963,19 +962,23 @@ final class HostTextTests: HostTextTestCase {
         XCTAssertNil(children.first?.accessibilityLabel())
         XCTAssertEqual(children.first?.accessibilityPerformPress(), false)
 
-        view.trust = .untrusted
-        view.updateNow()
-        let plain = try told(view, "t")
+        let plain = try told(self.view(id, text: "Span fallback", width: 201, trust: .untrusted), "t")
         XCTAssertEqual(plain.accessibilityRole(), .staticText)
         XCTAssertEqual(plain.accessibilityLabel(), "Span fallback")
     }
 
-    private func asked(_ view: LoomView, sensitive: Bool = false) throws -> (requests: [String], rows: [LoomRustPage.SpokenRow]) {
+    private func asked(_ view: LoomMacPageView, sensitive: Bool = false) throws -> (requests: [String], rows: [(UInt64, Int, LoomAccessibilityInfo, LoomSpokenItem, [LoomSpokenSegment], [LoomAccessibilityElement.Link])]) {
         var requests: [String] = []
         LoomAccessibilityRole.crossing = { call, text in if "\(call)" == "loom_page_observe", text.contains("accessTree") { requests.append(text) } }
         defer { LoomAccessibilityRole.crossing = nil }
-        let tree = try XCTUnwrap(view.spokenTree(at: nil, sensitive: sensitive))
-        return (requests, tree.rows)
+        let handle = try XCTUnwrap(view.session.handle), box = view.visibleRect
+        var reader = try XCTUnwrap(handle.observe([.string("accessTree"), .bool(sensitive), .double(box.minX), .double(box.minY), .double(box.width), .double(box.height),
+                                                  .double(0), .null, .null, .null, .null, .list([]), .list([])]))
+        let count = try XCTUnwrap(reader.count())
+        _ = try XCTUnwrap(reader.count())
+        let revision = try XCTUnwrap(reader.integer(8)), recital = LoomRecital()
+        let rows = try (0..<count).map { _ in try XCTUnwrap(LoomSpokenItem.read(&reader, handle.id, revision, sensitive, recital)) }
+        return (requests, rows)
     }
 
     func testALivePageTellsHostedTextAsItIsDrawn() throws {
@@ -986,7 +989,7 @@ final class HostTextTests: HostTextTestCase {
             let window = makeWindow(view, frame: view.frame)
             defer { window.close() }
             view.updateNow()
-            XCTAssertEqual(view.rustPage?.isLive, true)
+            XCTAssertEqual(view.isLive, true)
             XCTAssertEqual(try asked(view).requests.count, 2)
             let ax = try told(view, "t")
             XCTAssertEqual(ax.accessibilityRole(), .group)
@@ -1003,7 +1006,7 @@ final class HostTextTests: HostTextTestCase {
         let window = makeWindow(plain, frame: plain.frame)
         defer { window.close() }
         plain.updateNow()
-        XCTAssertEqual(plain.rustPage?.isLive, true)
+        XCTAssertEqual(plain.isLive, true)
         XCTAssertEqual(try asked(plain).requests.count, 1)
     }
 
@@ -1016,7 +1019,7 @@ final class HostTextTests: HostTextTestCase {
         let window = makeWindow(view, frame: view.frame)
         defer { window.close() }
         view.updateNow()
-        XCTAssertEqual(view.rustPage?.isLive, true)
+        XCTAssertEqual(view.isLive, true)
         let answer = try asked(view)
         XCTAssertEqual(answer.requests.count, 2)
         XCTAssertFalse(answer.requests.contains { $0.contains("Zeta") })
@@ -1035,10 +1038,10 @@ final class HostTextTests: HostTextTestCase {
     func testNoSecretIsInAPacketOfEitherTreeCall() throws {
         LoomHostText.shared.register("chat/shown", try layout("Read the hosted text"))
         let secret = "qqSecretBytes"
-        let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { _, _ in NativeField() })
+        let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { _, changed in HostField(changed) })
         let frame = CGRect(x: 0, y: 0, width: 300, height: 300)
-        for (presented, states) in [(true, [false, true, false]), (true, [true]), (false, [false, true, false]), (false, [true])] {
-            let view = LoomView(document: try LoomCompiler.compile("""
+        for states in [[false, true, false], [true]] {
+            let view = openPage(document: try LoomCompiler.compile("""
             state locked = false
             state name = ""
             VStack {
@@ -1048,25 +1051,23 @@ final class HostTextTests: HostTextTestCase {
                 TextField("Extra", text: $name)
             }
             """), context: context, initialState: ["locked": .bool(states[0])], frame: frame, trust: .app)
-            defer { LoomRustPage.isOn = true }
-            if !presented { LoomRustPage.isOn = false; view.redrawAll() }
             let window = makeWindow(view, frame: frame)
             defer { window.close() }
             view.setSecretText(secret, for: "s")
             for locked in states {
                 set(view, "locked", .bool(locked))
                 view.updateNow()
-                XCTAssertEqual(view.rustPage?.isLive == true, presented)
+                XCTAssertNotNil(view.session.handle)
                 let answer = try asked(view, sensitive: true)
-                XCTAssertEqual(answer.requests.count, presented ? 2 : 1)
-                XCTAssertEqual(answer.requests.contains { $0.contains("Read the hosted text") }, presented)
+                XCTAssertEqual(answer.requests.count, 2)
+                XCTAssertTrue(answer.requests.contains { $0.contains("Read the hosted text") })
                 XCTAssertFalse(answer.requests.contains { $0.contains(secret) })
                 if states.count == 1 { XCTAssertEqual(answer.rows.filter { $0.2.label == secret }.count, 2) }
             }
         }
     }
 
-    private func read(_ view: LoomView, sensitive: Bool = false) throws -> (calls: Int, sent: String, heard: [String]) {
+    private func read(_ view: LoomMacPageView, sensitive: Bool = false) throws -> (calls: Int, sent: String, heard: [String]) {
         let answer = try asked(view, sensitive: sensitive)
         let heard = answer.rows.map { row in "\(row.2.role) \(row.2.label) \(row.5.map(\.text))" }
         return (answer.requests.count, answer.requests.joined(), heard)
@@ -1078,7 +1079,7 @@ final class HostTextTests: HostTextTestCase {
         func hosted(_ id: String) -> String { "Text(spans: [[\"text\": \"Fallback \(id)\", \"host\": \"memo/\(id)\"]])" }
         let context = LoomUIContext(theme: .light, localize: { $0 })
         let frame = CGRect(x: 0, y: 0, width: 300, height: 300)
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = openPage(document: try LoomCompiler.compile("""
         state plain = false
         state extra = false
         state locked = false
@@ -1093,7 +1094,7 @@ final class HostTextTests: HostTextTestCase {
         let window = makeWindow(view, frame: frame)
         defer { window.close() }
         view.updateNow()
-        XCTAssertEqual(view.rustPage?.isLive, true)
+        XCTAssertEqual(view.isLive, true)
 
         let first = try read(view)
         XCTAssertEqual(first.calls, 2)
@@ -1163,7 +1164,7 @@ final class HostTextTests: HostTextTestCase {
             let registry = LoomHostText(limit: 1)
             registry.register("memo/link", hosted)
             let frame = CGRect(x: 0, y: 0, width: 250, height: 80)
-            let view = LoomView(document: try LoomCompiler.compile("""
+            let view = openPage(document: try LoomCompiler.compile("""
             ZStack(alignment: .topLeading) {
                 Text(spans: [["text": "Open details", "host": "memo/link"]]).frame(width: 240).id("body")\(modifiers)
             }
@@ -1171,7 +1172,7 @@ final class HostTextTests: HostTextTestCase {
             let window = makeWindow(view, frame: frame)
             defer { window.close() }
             view.updateNow()
-            XCTAssertEqual(view.rustPage?.isLive, true)
+            XCTAssertEqual(view.isLive, true)
             for _ in 0..<2 {
                 XCTAssertEqual(try told(view, "body").rustItem?.rights.link, isLink, name)
             }
@@ -1201,7 +1202,7 @@ final class HostTextTests: HostTextTestCase {
         }.id("stack")
         """
         let frame = CGRect(x: 0, y: 0, width: 250, height: 80)
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, frame: frame,
+        let view = openPage(document: try LoomCompiler.compile(source), theme: .light, frame: frame,
                             trust: .app, hostTextRegistry: registry)
         let window = makeWindow(view, frame: frame)
         defer { window.close() }
@@ -1229,7 +1230,8 @@ final class HostTextTests: HostTextTestCase {
 
         set(view, "covered", .bool(true))
         let coverHit = view.accessibilityHitTest(linkCenter) as? LoomAccessibilityElement
-        XCTAssertEqual(coverHit?.element?.style.id, "cover")
+        _ = view.readElements()
+        XCTAssertEqual(coverHit?.rustItem?.identity, try XCTUnwrap(view.read.elements.first { $0.value.style.id == "cover" }?.key))
         set(view, "covered", .bool(false))
 
         window.setContentSize(NSSize(width: 250, height: 8))
@@ -1240,7 +1242,7 @@ final class HostTextTests: HostTextTestCase {
         XCTAssertEqual(link.hitTestFrame(), clipped)
         let clippedHit = view.accessibilityHitTest(NSPoint(x: clipped.midX, y: clipped.midY)) as? LoomAccessibilityElement
         XCTAssertEqual(clippedHit?.accessibilityLabel(), "details")
-        XCTAssertTrue(view.accessibilityHitTest(NSPoint(x: clipped.midX, y: clipped.maxY + 1)) as? LoomView === view)
+        XCTAssertTrue(view.accessibilityHitTest(NSPoint(x: clipped.midX, y: clipped.maxY + 1)) as? LoomMacPageView === view)
     }
 
     private func drawingLayout(emoji: Bool = false, backgroundAlpha: CGFloat = 1) throws -> LoomHostTextLayout {
@@ -1329,12 +1331,11 @@ final class HostTextTests: HostTextTestCase {
         let host = try drawingLayout()
         LoomHostText.shared.register(id, host)
         let view = try view(id, text: "Fallback", width: 140)
-        let element = try XCTUnwrap(view.element(id: "t"))
         let box = try drawnBox(view)
-        let text = try XCTUnwrap(element.renderObject as? TextLayer)
-        let live = try XCTUnwrap(text.sublayers?.compactMap { $0 as? LiveTextLayer }.first)
+        let text = try XCTUnwrap(view.attachmentLayer(id: "t"))
+        let live = try XCTUnwrap((LoomMacKeptPaint(text) as? (LiveTextLayer, TextBox))?.0)
         let ink = try XCTUnwrap(box.ink())
-        let at = TextLayer.origin(box, bounds: text.bounds, inset: text.inset, align: text.align)
+        let at = TextLayer.origin(box, bounds: text.bounds, inset: Insets(), align: live.align)
         for fill in host.backgroundFills + host.fills {
             XCTAssertTrue(ink.contains(fill.rect))
             XCTAssertTrue(live.frame.contains(fill.rect.offsetBy(dx: at.x, dy: at.y)))
@@ -1377,7 +1378,7 @@ final class HostTextTests: HostTextTestCase {
             let view = try view(id, text: "Fallback", modifiers: smooth ? ".smoothFonts()" : "")
             let unfiltered = try drawnBox(view)
             XCTAssertNil(unfiltered.hostContentFilter)
-            view.theme = monochrome
+            view.replaceTheme(monochrome)
             let filtered = try drawnBox(view)
             XCTAssertFalse(filtered === unfiltered)
             XCTAssertTrue(filtered.lines.first === unfiltered.lines.first)
@@ -1415,28 +1416,18 @@ final class HostTextTests: HostTextTestCase {
         }
     }
 
-    func testHostCanProtectTextFromSelectionWhileKeepingDefaultExplicitSelection() throws {
-        let view = try loomView(#"Text("Mock protected preview").selectable(false).id("body")"#, width: 220, height: 60, trust: .app)
+    func testNonselectableTextAllowsExplicitSelectionButRejectsDoubleClicks() throws {
+        let view = try openPage(#"Text("Mock protected preview").selectable(false).id("body")"#, width: 220, height: 60, trust: .app)
         let element = try XCTUnwrap(view.element(id: "body"))
-        let range = NSRange(location: 0, length: 4)
-        view.setTextSelection(element, range)
-        XCTAssertEqual(view.selectedText, "Mock")
-        var permitted = false
-        view.permitsTextSelection = { permitted }
-        XCTAssertNil(view.selectedTextRange)
-        view.setTextSelection(element, range)
-        XCTAssertNil(view.selectedTextRange)
-        XCTAssertNil(view.selectedAttributedText)
-        XCTAssertFalse(view.hasTextSelection(in: element))
-        XCTAssertFalse(view.responds(to: NSSelectorFromString("copy:")))
-
-        permitted = true
-        view.setTextSelection(element, range)
-        XCTAssertEqual(view.selectedText, "Mock")
-        permitted = false
-        XCTAssertNil(view.selectedTextRange)
-        XCTAssertNil(view.selectedAttributedText)
-        XCTAssertFalse(view.hasTextSelection(in: element))
+        let path = Value.list(sequence(first: element, next: \.parent).reversed().flatMap { [Value.int(Int($0.node)), .int(0), .null] })
+        XCTAssertNotNil(view.session.request([.string("markText"), path, .list([.int(-4), .int(0), .int(0), .list([.int(0), .int(4)]), .null])]))
+        XCTAssertEqual(view.selectedPageText?.text, "Mock")
+        view.clearTextSelection(inID: "body")
+        let p = CGPoint(x: element.frame.midX, y: element.frame.midY)
+        send(.leftMouseDown, to: view, p, clicks: 2, at: 1)
+        send(.leftMouseUp, to: view, p, clicks: 2, at: 2)
+        XCTAssertNil(view.selectedPageText)
+        XCTAssertNil(view.session.handle?.observe([.string("selectionMenu")]))
         XCTAssertFalse(view.responds(to: NSSelectorFromString("copy:")))
     }
 
@@ -1475,10 +1466,12 @@ final class HostTextTests: HostTextTestCase {
         let id = "chat/default-selection", layout = try drawingLayout()
         let view = try view(id, text: layout.string as String, generation: LoomHostText.shared.register(id, layout))
         let element = try XCTUnwrap(view.element(id: "t"))
-        let layer = try XCTUnwrap(element.renderObject as? TextLayer)
-        XCTAssertNotNil(layer.box)
-        view.setTextSelection(element, NSRange(location: 1, length: 8))
-        XCTAssertEqual(layer.selection?.range, NSRange(location: 1, length: 8))
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "t"))
+        XCTAssertNotNil(try drawnBox(view))
+        let path = Value.list(sequence(first: element, next: \.parent).reversed().flatMap { [Value.int(Int($0.node)), .int(0), .null] })
+        XCTAssertNotNil(view.session.request([.string("markText"), path, .list([.int(-4), .int(0), .int(0), .list([.int(1), .int(9)]), .null])]))
+        view.updateNow()
+        XCTAssertEqual(view.selectedPageText?.range, NSRange(location: 1, length: 8))
         XCTAssertNil(layer.sublayers?.compactMap { $0 as? CAShapeLayer }.first)
     }
 
@@ -1514,12 +1507,12 @@ final class HostTextTests: HostTextTestCase {
         let generation = registry.register(id, first)
         let view = try view(id, text: "Fallback", hostTextRegistry: registry)
         let element = try XCTUnwrap(view.element(id: "t"))
-        let original = view.textSystem.box(element, maxWidth: 300)
+        let original = view.text.box(element, maxWidth: 300)
         XCTAssertTrue(original.lines.first === first.lines.first)
         registry.register("chat/b", first)
         XCTAssertFalse(registry.isNewestRegistration(generation))
         for _ in 0..<3 {
-            XCTAssertTrue(view.textSystem.box(element, maxWidth: 300) === original)
+            XCTAssertTrue(view.text.box(element, maxWidth: 300) === original)
             XCTAssertTrue(registry.isNewestRegistration(generation))
         }
         registry.register("chat/c", first)
@@ -1527,7 +1520,7 @@ final class HostTextTests: HostTextTestCase {
         let replacement = try layout("Replacement")
         registry.register(id, replacement)
         XCTAssertFalse(registry.isNewestRegistration(generation))
-        let updated = view.textSystem.box(element, maxWidth: 300)
+        let updated = view.text.box(element, maxWidth: 300)
         XCTAssertFalse(updated === original)
         XCTAssertTrue(updated.lines.first === replacement.lines.first)
         push(view, id: id, text: "Fallback")

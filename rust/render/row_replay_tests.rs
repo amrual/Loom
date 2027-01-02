@@ -421,7 +421,7 @@ fn render_leaf(width: f64, height: f64, scale: f64, current: u32) -> HostPicture
     for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    let made = media::loom_image_derive(bgra.as_slice().into(), side);
+    let made = media::loom_image_derive(bgra.as_slice().into(), side, None);
     if made.id == 0 {
         return HostPicture { miss: 2, ..Default::default() };
     }

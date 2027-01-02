@@ -81,7 +81,6 @@ public extension NSView {
     }
 }
 
-extension NSView: GlassMountView {}
 
 public final class AssistantContextAttachmentBox: NSObject {
     weak var provider: (any AssistantContextProviding)?

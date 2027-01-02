@@ -13,7 +13,7 @@ private final class CubePage: LoomHostFramedControl {
         return view
     }()
     let followsAncestorOpacity = true
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     func slotChanged(_ frame: CGRect) { view.frame = frame }
 }
 
@@ -36,7 +36,7 @@ final class NativeCubeFollowTests: LoomUITestCase {
         var pages: [String: NSView] = [:]
         let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 900, height: 700), media: { element, _ in
             let page = CubePage()
-            pages[element.style.image] = page.view
+            pages[element.image] = page.view
             return page
         }, trust: .app, rendersInitially: false)
         let clock = view.frameClock

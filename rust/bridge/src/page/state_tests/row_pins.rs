@@ -117,8 +117,13 @@ impl Pair {
             let layer = u64::from_le_bytes(take(&mut data));
             let distance = f64::from_le_bytes(take(&mut data));
             let hop = (distance != 0.).then(|| (distance, f64::from_le_bytes(take(&mut data))));
+            if hop.is_some() {
+                assert_eq!(std::array::from_fn(|_| f64::from_le_bytes(take(&mut data))), [0.5, 1. + 0.4 / 3., 1., 1.]);
+            }
+            assert_eq!(take::<1>(&mut data), [0]);
+            let begin = f64::from_le_bytes(take(&mut data));
             let release = (0..u32::from_le_bytes(take(&mut data))).map(|_| {
-                (f64::from_le_bytes(take(&mut data)), f64::from_le_bytes(take(&mut data)))
+                (f64::from_le_bytes(take(&mut data)) + begin / 0.2, f64::from_le_bytes(take(&mut data)))
             }).collect();
             assert_eq!(u32::from_le_bytes(take(&mut data)), 0);
             if layer == id { return (hop, release) }
@@ -291,6 +296,8 @@ fn an_uninterrupted_native_glide_is_installed_just_once() {
     let mut motion = &updated[29..];
     assert_eq!(u32::from_le_bytes(take(&mut motion)), 1);
     take::<8>(&mut motion);
+    assert_eq!(f64::from_le_bytes(take(&mut motion)), 0.);
+    assert_eq!(take::<1>(&mut motion), [0]);
     assert_eq!(f64::from_le_bytes(take(&mut motion)), 0.);
     assert_eq!(u32::from_le_bytes(take(&mut motion)), 0);
     assert_eq!(u32::from_le_bytes(take(&mut motion)), 2);

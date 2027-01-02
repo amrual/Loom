@@ -2,7 +2,7 @@ pub mod manifest;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 
-use crate::PropKey;
+use crate::{PropKey, Trust};
 use crate::{Record, Value, json};
 
 use crate::features::{self, Kind};
@@ -162,7 +162,64 @@ pub struct Libraries {
     async_functions: HashMap<String, Function>,
 }
 
-const SENSITIVE: [&str; 8] =
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sensitivity {
+    SignIn,
+    Security,
+    Sessions,
+    Account,
+    Secrets,
+    Money,
+    Developer,
+    Connection,
+}
+
+impl Sensitivity {
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "signIn" => Self::SignIn,
+            "security" => Self::Security,
+            "sessions" => Self::Sessions,
+            "account" => Self::Account,
+            "secrets" => Self::Secrets,
+            "money" => Self::Money,
+            "developer" => Self::Developer,
+            "connection" => Self::Connection,
+            _ => return None,
+        })
+    }
+
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::SignIn => "signs in or out",
+            Self::Security => {
+                "changes the passcode, two-step verification or other sign-in protection"
+            }
+            Self::Sessions => "ends sessions or signs other devices out",
+            Self::Account => "deletes or resets the account",
+            Self::Secrets => "reveals secret keys or sign-in data",
+            Self::Money => "moves money (payments, Stars, TON or gifts)",
+            Self::Developer => {
+                "changes developer settings, opens developer tools, crashes the app or resets its data"
+            }
+            Self::Connection => "changes how the app connects (proxy servers)",
+        }
+    }
+
+    pub fn refusal(self, name: &str) -> String {
+        format!("{name} {}, so a screen change can't use it", self.reason())
+    }
+}
+
+pub fn refusal(name: &str, access: Trust, trust: Trust, sensitive: Option<Sensitivity>) -> Option<String> {
+    if access > trust {
+        let required = if access == Trust::Untrusted { "public" } else { access.name() };
+        return Some(format!("{name} needs {required} access; this screen is {}", trust.name()));
+    }
+    sensitive.map(|kind| kind.refusal(name))
+}
+
+pub const SENSITIVE: [&str; 8] =
     ["signIn", "security", "sessions", "account", "secrets", "money", "developer", "connection"];
 
 pub const STANDARD: &str = include_str!("../libraries.jsonl");
@@ -305,5 +362,26 @@ mod tests {
         let of_the_library = Library::from_json(&whole).unwrap();
         assert_eq!(of_the_library.functions[0].sensitive.as_deref(), Some("money"));
         assert_eq!(of_the_library.functions[1].sensitive.as_deref(), Some("signIn"));
+    }
+
+    #[test]
+    fn manifest_inherits_and_validates_library_sensitivity() {
+        let text = r#"{"name":"shop","summary":"Shop.","sensitive":"signIn","functions":[{"name":"shop.pay","parameters":["amount"],"optional":0,"kind":"action","access":"user","summary":"Pays.","sensitive":"money"},{"name":"shop.view","parameters":[],"optional":0,"kind":"pure","access":"public","summary":"Views."},{"name":"shop.reset","parameters":[],"optional":0,"kind":"action","access":"app","summary":"Resets.","sensitive":null}]}"#;
+        let from_manifest = Library::from_manifest(text.as_bytes()).unwrap();
+        assert_eq!(from_manifest.functions[0].sensitive.as_deref(), Some("money"));
+        assert_eq!(from_manifest.functions[1].sensitive.as_deref(), Some("signIn"));
+        assert_eq!(from_manifest.functions[2].sensitive.as_deref(), Some("signIn"));
+        assert_eq!(
+            Library::from_manifest(text.replace(r#""sensitive":"signIn""#, r#""sensitive":"cash""#).as_bytes()).unwrap_err(),
+            "invalid library sensitivity cash"
+        );
+        assert_eq!(
+            Library::from_manifest(text.replace(r#""sensitive":"signIn""#, r#""sensitive":7"#).as_bytes()).unwrap_err(),
+            "Expected a string"
+        );
+        let null_root = Library::from_manifest(text.replace(r#""sensitive":"signIn""#, r#""sensitive":null"#).as_bytes()).unwrap();
+        assert_eq!(null_root.functions[0].sensitive.as_deref(), Some("money"));
+        assert_eq!(null_root.functions[1].sensitive, None);
+        assert_eq!(null_root.functions[2].sensitive, None);
     }
 }

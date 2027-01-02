@@ -6,16 +6,9 @@ import LoomNavigation
 extension LoomView {
     var nativeKinds: Set<NodeKind> { context.makeNativeControl == nil ? [] : context.nativeControls.union([.searchField, .tokenField]) }
 
-    func makeControl(_ element: Element, _ changed: @escaping (Value) -> Void) -> LoomNativeControl? {
-        guard element.kind != .media else { return makeChildDocumentControl(element) ?? media?(element, changed) }
-        let control = context.makeNativeControl?(element, changed)
-        if let input = control as? LoomNativeTextInput { attach(input, to: element) }
-        return control
-    }
-
     func flushingNativeChange(_ body: () -> Void) { body(); updateIfPending() }
 
-    private func attach(_ input: LoomNativeTextInput, to element: Element) {
+    func attach(_ input: LoomNativeTextInput, to element: Element) {
         input.onSubmit = { [weak self, weak element] text in
             guard let self, let element else { return }
             LoomNativeControlChange.submit(text, of: element, in: self.runtime, field: nil)

@@ -2,17 +2,17 @@
 import Foundation
 import LoomCore
 import LoomGeometry
+import LoomNavigation
 
 final class LoomScrollPaths: LoomViewPlugin {
     private static let key = "loom.scrollPath."
 
     private struct Installed {
         weak var layer: LoomPlatformLayer?
-        let track: LoomScrollPath.Track, transform: LoomTransform3D, corner: CGPoint
+        let change: LoomScrollPath.Change, transform: LoomTransform3D, corner: CGPoint
     }
 
     private weak var view: LoomView?
-    private var elements: [(element: Element, path: LoomScrollPath)] = []
     private var contents: [LoomScrollPathContent] = []
     private var installed: [ObjectIdentifier: Installed] = [:]
 
@@ -23,7 +23,7 @@ final class LoomScrollPaths: LoomViewPlugin {
     func detach(_ view: LoomView) { stopAll() }
 
     func didRender(_ view: LoomView) {
-        (elements, contents) = view.scrollPathFollowers()
+        contents = view.mountedLayers.compactMap { $0.isCurrent ? $0.hosted as? LoomScrollPathContent : nil }
         for content in contents { content.onScrollPathsChange = { [weak self] in self?.follow() } }
         contents.forEach { $0.pageDidRender() }
         follow()
@@ -32,38 +32,36 @@ final class LoomScrollPaths: LoomViewPlugin {
     func didScroll(_ view: LoomView, _ scroll: Element) { follow() }
 
     func follow() {
-        guard let view, !elements.isEmpty || !contents.isEmpty, let scroll = view.scrollIndex.first(in: view.runtime) else { return stopAll() }
-        let ride = LoomScrollPathRide(scroll, in: view)
+        guard let view, !contents.isEmpty, let scroll = view.scrollIndex.first(in: view.runtime) else { return stopAll() }
+        let offset = scroll.scrollOffset.y
         LoomLayerTransaction.still {
             var live: Set<ObjectIdentifier> = []
-            func play(_ path: LoomScrollPath, on layer: LoomPlatformLayer, scales: Bool = true) {
-                guard let track = ride.track(of: path) else { return }
-                install(track, on: layer, around: path.corner(of: layer.bounds.size), in: ride, scales: scales)
-                live.insert(ObjectIdentifier(layer))
-            }
-            for (element, path) in elements { view.scrollPathLayers(of: element).forEach { play(path, on: $0.layer, scales: $0.scales) } }
             for content in contents {
-                for (layer, path) in content.scrollPaths { if let layer = layer as? LoomPlatformLayer { play(path, on: layer) } }
+                for (host, path) in content.scrollPaths {
+                    guard let layer = host as? LoomPlatformLayer, let change = path.change(at: offset) else { continue }
+                    install(change, on: layer, around: path.corner(of: layer.bounds.size))
+                    live.insert(ObjectIdentifier(layer))
+                }
             }
             for id in installed.keys where !live.contains(id) { stop(id) }
         }
     }
 
-    private func install(_ track: LoomScrollPath.Track, on layer: LoomPlatformLayer, around held: CGPoint, in ride: LoomScrollPathRide, scales: Bool) {
-        let id = ObjectIdentifier(layer), transform = layer.scrollPathTransform
+    private func install(_ change: LoomScrollPath.Change, on layer: LoomPlatformLayer, around held: CGPoint) {
+        let id = ObjectIdentifier(layer), transform = LoomTransform3D(affine: layer.affineTransform)
         let corner = CGPoint(x: held.x - layer.bounds.width * layer.anchorPoint.x, y: held.y - layer.bounds.height * layer.anchorPoint.y)
-        if let old = installed[id], old.layer === layer, old.track == track, old.corner == corner,
+        if let old = installed[id], old.layer === layer, old.change == change, old.corner == corner,
            old.transform == transform, layer.animationKeys()?.contains(Self.key + "position") == true { return }
-        installed[id] = Installed(layer: layer, track: track, transform: transform, corner: corner)
-        let tracks: KeyValuePairs<String, [LoomAnimatedValue]?> = [
-            "position": track.moves.map { .point($0) },
-            "transform": scales ? track.scales?.map { .transform(.scale($0, about: corner).concatenating(transform)) } : nil,
-            "opacity": track.opacities?.map { .number($0) },
-        ]
-        for (path, values) in tracks {
-            guard let values else { layer.removeAnimation(forKey: Self.key + path); continue }
-            ride.play(values, at: track.times, path, on: layer, forKey: Self.key + path)
+        installed[id] = Installed(layer: layer, change: change, transform: transform, corner: corner)
+        func apply(_ path: String, _ value: LoomAnimatedValue?) {
+            let key = Self.key + path
+            guard let value else { layer.removeAnimation(forKey: key); return }
+            layer.animationPlayer.add(path, [value, value], begin: LoomHostMotion.now() - 1, duration: 0,
+                                      [.stays, .fillsAfter, path == "position" ? .additive : []], forKey: key)
         }
+        apply("position", .point(change.move))
+        apply("transform", change.scale == 1 ? nil : .transform(.scale(change.scale, about: corner).concatenating(transform)))
+        apply("opacity", change.opacity.map(LoomAnimatedValue.number))
     }
 
     private func stop(_ id: ObjectIdentifier) {

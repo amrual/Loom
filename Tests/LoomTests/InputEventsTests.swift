@@ -26,17 +26,6 @@ final class InputEventsTests: XCTestCase {
         XCTAssertNil(LoomKeyNames.shortcut(27, characters: "_", modifiers: [.control, .shift]))
     }
 
-    func testDragVelocityUsesRecentSamplesOnly() {
-        var samples = LoomDragSamples()
-        samples.add(CGPoint(x: 0, y: 0), at: 0)
-        samples.add(CGPoint(x: 100, y: 0), at: 1)
-        samples.add(CGPoint(x: 110, y: 5), at: 1.05)
-        XCTAssertEqual(samples.velocity(at: 1.05).x, 200, accuracy: 0.001)
-        XCTAssertEqual(samples.velocity(at: 1.05).y, 100, accuracy: 0.001)
-        XCTAssertEqual(samples.velocity(at: 1.2), .zero)
-        XCTAssertEqual(samples.last, CGPoint(x: 110, y: 5))
-    }
-
     func testAWeakSetDropsReleasedMembers() {
         var set = LoomWeakSet<Member>()
         let kept = Member()

@@ -119,3 +119,16 @@ fn a_document_given_to_an_inner_page_again_starts_without_its_old_timers() {
     drawn(&page, 0.9);
     assert_eq!(*heard.borrow(), ["first a"]);
 }
+
+#[test]
+fn a_hidden_window_that_keeps_timers_is_woken_when_they_are_due() {
+    let _guard = exclusive();
+    let heard = Heard::default();
+    let (_shown, page) = started(r#"meta keepsTimers = true
+        on run { every(0.001) { emit("a") } } Rect().fillWidth().fillHeight()"#, &heard);
+    assert!(page.handle("run", &[]));
+    window::swap(&mut window::Kept::default());
+    keep_time_unseen();
+    let asked = window::asked_wake().unwrap();
+    assert!(asked <= 1. / 60., "{asked}");
+}

@@ -382,6 +382,39 @@ impl<T> Slab<T> {
 }
 
 #[derive(Default)]
+struct NodeIds {
+    ids: Vec<u32>,
+    available: usize,
+    retired: usize,
+}
+
+impl NodeIds {
+    fn take(&mut self) -> Option<u32> {
+        self.available = self.available.checked_sub(1)?;
+        if self.retired == 0 {
+            self.ids.pop()
+        } else {
+            Some(self.ids[self.available])
+        }
+    }
+
+    fn retire(&mut self, id: u32) {
+        self.ids.push(id);
+        self.retired += 1;
+    }
+
+    fn recycle(&mut self) {
+        let first = self.ids.len() - self.retired;
+        if first != self.available {
+            self.ids.copy_within(first.., self.available);
+            self.ids.truncate(self.available + self.retired);
+        }
+        self.available = self.ids.len();
+        self.retired = 0;
+    }
+}
+
+#[derive(Default)]
 pub struct Tree {
     pub nodes: Vec<Node>,
     pub lists: Lists,
@@ -389,8 +422,7 @@ pub struct Tree {
     memos: Slab<Memo>,
     scrolls: Slab<ScrollState>,
     rows: Slab<super::rows::Rows>,
-    free: Vec<u32>,
-    retired: Vec<u32>,
+    released: NodeIds,
     pub root: u32,
     pub boundaries: Vec<Boundary>,
     pub held: Vec<u32>,
@@ -494,7 +526,7 @@ impl Tree {
             choice: 0,
             only_moved: false,
         };
-        match self.free.pop() {
+        match self.released.take() {
             Some(id) => {
                 self.nodes[id as usize] = node;
                 id
@@ -511,11 +543,11 @@ impl Tree {
     }
 
     pub(super) fn free_count(&self) -> usize {
-        self.free.len()
+        self.released.available
     }
 
     pub fn live_count(&self) -> usize {
-        self.nodes.len() - self.free.len() - self.retired.len()
+        self.nodes.len() - self.released.available - self.released.retired
     }
 
     #[inline]
@@ -551,7 +583,7 @@ impl Tree {
             }
             self.scrolls.free.push(scroll);
         }
-        self.retired.push(e);
+        self.released.retire(e);
     }
 
     pub fn remove(&mut self, e: u32) {
@@ -576,7 +608,7 @@ impl Tree {
     }
 
     pub fn recycle(&mut self) {
-        self.free.append(&mut self.retired);
+        self.released.recycle();
     }
 
     pub fn set_style(&mut self, e: u32, style: LayoutStyle) {
@@ -1513,6 +1545,43 @@ mod tests {
         assert_eq!(lists.slice(spans[5]), &[5; 9]);
         assert_eq!(lists.ids.len(), used);
         assert_eq!(lists.free, [NIL; 32]);
+    }
+
+    #[test]
+    fn retiring_a_subtree_keeps_new_ids_out_of_reach_until_recycle() {
+        let mut tree = Tree::default();
+        let [a, b, c] = std::array::from_fn(|_| tree.create_default(Kind::Text));
+        let list = tree.create_default(Kind::List);
+        let [row, other] = std::array::from_fn(|_| tree.create_default(Kind::Text));
+        tree.set_children(list, &[row]);
+        tree.remove_batch(&[a, b, c]);
+        assert_eq!((tree.live_count(), tree.free_count()), (3, 0));
+        tree.recycle();
+        assert_eq!((tree.live_count(), tree.free_count()), (3, 3));
+        tree.remove_batch(&[list, row]);
+        assert_eq!(tree.create_default(Kind::Text), c);
+        tree.remove(other);
+        assert_eq!(tree.create_default(Kind::Text), b);
+        assert_eq!((tree.live_count(), tree.free_count()), (2, 1));
+        tree.recycle();
+        tree.recycle();
+        assert_eq!((tree.live_count(), tree.free_count()), (2, 4));
+        assert_eq!([(); 4].map(|_| tree.create_default(Kind::Text)), [other, row, list, a]);
+        assert_eq!((tree.live_count(), tree.free_count()), (6, 0));
+    }
+
+    #[test]
+    fn a_retired_node_cannot_be_reused_early_even_if_the_free_list_is_empty() {
+        let mut tree = Tree::default();
+        let first = tree.create_default(Kind::Text);
+        tree.remove(first);
+        let second = tree.create_default(Kind::Text);
+        assert_ne!(first, second);
+        tree.remove(second);
+        tree.recycle();
+        assert_eq!(tree.create_default(Kind::Text), second);
+        assert_eq!(tree.create_default(Kind::Text), first);
+        assert_eq!(tree.nodes.len(), 2);
     }
 
     #[test]

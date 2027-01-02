@@ -151,7 +151,7 @@ fn a_launch_index_comes_back_as_the_same_table() {
 fn only_copies_on_disk_are_listed() {
     let root = Root::new();
     let unlisted = vec![
-        ("a", entry("", "k", Compiled::Memory)),
+        ("a", entry("", "k", Compiled::Memory(Arc::default()))),
         ("b", entry("", "", Compiled::File)),
         ("c", entry("", "", failure("no source"))),
     ];
@@ -254,7 +254,7 @@ fn a_copy_is_read_back_with_the_modules_it_was_compiled_with() {
     let root = Root::new();
     let cache = root.cache();
     let body = b"compiled";
-    assert!(cache.store("a", &copy("k", Compiled::Memory), body));
+    assert!(cache.store("a", &copy("k", Compiled::Memory(Arc::default())), body));
     assert_eq!(cache.load("a", "k"), Some(copy("k", Compiled::File)));
     assert_eq!(cache.document("a", "k").unwrap(), body);
     assert_eq!(cache.load("b", "k"), None);
@@ -294,7 +294,7 @@ fn a_copy_that_does_not_match_is_refused_and_removed_when_it_is_opened() {
     let root = Root::new();
     let cache = root.cache();
     let path = root.own().join("k.loomc");
-    let store = || assert!(cache.store("a", &copy("k", Compiled::Memory), b"compiled"));
+    let store = || assert!(cache.store("a", &copy("k", Compiled::Memory(Arc::default())), b"compiled"));
     store();
     let (whole, stored) = (fs::read(&path).unwrap(), header(&path));
     let flipped = |at: usize| {
@@ -348,7 +348,7 @@ fn only_the_right_signature_of_the_same_name_is_taken() {
     let root = Root::new();
     let cache = root.cache();
     let path = root.own().join("k.loomc");
-    cache.store("a", &copy("k", Compiled::Memory), b"compiled");
+    cache.store("a", &copy("k", Compiled::Memory(Arc::default())), b"compiled");
     let json = printed(&Value::Record(header(&path))).into_bytes();
     for key in [&[9; 32][..], &[0; 32], &[]] {
         sign(&path, key, &json);
@@ -372,7 +372,7 @@ fn a_link_a_folder_or_an_unreadable_file_is_not_a_copy() {
     let cache = root.cache();
     let path = root.own().join("k.loomc");
     let target = root.0.join("target");
-    cache.store("a", &copy("k", Compiled::Memory), b"compiled");
+    cache.store("a", &copy("k", Compiled::Memory(Arc::default())), b"compiled");
     fs::rename(&path, &target).unwrap();
     symlink(&target, &path).unwrap();
     assert_eq!(cache.load("a", "k"), None);
@@ -386,7 +386,7 @@ fn a_link_a_folder_or_an_unreadable_file_is_not_a_copy() {
     assert_eq!(cache.document("a", "k"), None);
     assert!(!path.exists());
 
-    cache.store("a", &copy("k", Compiled::Memory), b"compiled");
+    cache.store("a", &copy("k", Compiled::Memory(Arc::default())), b"compiled");
     fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
     if fs::File::open(&path).is_err() {
         assert_eq!(cache.load("a", "k"), None);
@@ -401,7 +401,7 @@ fn a_key_is_never_a_path() {
     let cache = root.cache();
     fs::write(root.0.join("outside.loomc"), "x").unwrap();
     for key in ["../outside", "", "a/b", "a.b", "a\\b"] {
-        assert!(!cache.store("a", &copy(key, Compiled::Memory), b"compiled"));
+        assert!(!cache.store("a", &copy(key, Compiled::Memory(Arc::default())), b"compiled"));
         assert_eq!(cache.document("a", key), None);
         cache.discard(key);
     }
@@ -415,7 +415,7 @@ fn files_over_the_limits_are_not_written() {
     let cache = root.cache();
     let reason = "x".repeat(MAX_HEADER_BYTES);
     assert!(!cache.store("a", &copy("k", failure(&reason)), b""));
-    assert!(!cache.store("a", &copy("k", Compiled::Memory), &vec![0; MAX_FILE_BYTES]));
+    assert!(!cache.store("a", &copy("k", Compiled::Memory(Arc::default())), &vec![0; MAX_FILE_BYTES]));
     assert!(!root.own().exists());
     assert_eq!(payload(b"{}", &vec![0; MAX_FILE_BYTES - 6]).unwrap().len(), MAX_FILE_BYTES);
     assert_eq!(payload(b"{}", &vec![0; MAX_FILE_BYTES - 5]), None);
@@ -499,7 +499,7 @@ fn cleaning_removes_only_the_copies_nobody_refers_to() {
         ..table(vec![("a", entry("", key, Compiled::File))], &[])
     };
     for key in ["1", "2", "3", "4", "5", "stashed", "gone"] {
-        cache.store("a", &copy(key, Compiled::Memory), b"compiled");
+        cache.store("a", &copy(key, Compiled::Memory(Arc::default())), b"compiled");
     }
     cache.store_index(&using("one", "1"));
     fs::write(root.own().join("other.txt"), "x").unwrap();
@@ -525,7 +525,7 @@ fn cleaning_removes_only_the_copies_nobody_refers_to() {
 fn the_folder_of_the_app_is_read_with_its_own_key_and_never_changed() {
     let root = Root::new();
     let packed = table(vec![("settings.main", entry("", "k", Compiled::File))], &[]);
-    root.pack().store("settings.main", &copy("k", Compiled::Memory), b"compiled");
+    root.pack().store("settings.main", &copy("k", Compiled::Memory(Arc::default())), b"compiled");
     assert!(root.pack().store_index(&packed));
     assert_eq!(
         names(&root.pages()),
@@ -540,7 +540,7 @@ fn the_folder_of_the_app_is_read_with_its_own_key_and_never_changed() {
     assert_eq!((restored.components.as_str(), &restored.entries), (moved, &packed.entries));
     assert_eq!(cache.restore("prelude", "/skins/night.loomskin", false), None);
     assert_eq!(cache.document("settings.main", "k").unwrap(), b"compiled");
-    assert!(!cache.store("settings.main", &copy("k", Compiled::Memory), b"changed"));
+    assert!(!cache.store("settings.main", &copy("k", Compiled::Memory(Arc::default())), b"changed"));
     let other = PreludeCache::new(build(), None, root.bundled("bundled 2 9"), None);
     assert_eq!(other.restore("prelude", SKIN, true), None);
     let alone = PreludeCache::new(build(), None, root.bundled(BUNDLED_ABI), None);
@@ -554,7 +554,7 @@ fn the_folder_of_the_app_is_read_with_its_own_key_and_never_changed() {
     assert!(cache.load("settings.main", "k").is_some());
     assert_eq!(cache.document("settings.main", "k"), None);
     assert_eq!(cache.load("settings.main", "k"), None);
-    assert!(cache.store("settings.main", &copy("k", Compiled::Memory), b"repaired"));
+    assert!(cache.store("settings.main", &copy("k", Compiled::Memory(Arc::default())), b"repaired"));
     assert_eq!(cache.document("settings.main", "k").unwrap(), b"repaired");
     cache.clean(&table(vec![], &[]), vec![], false);
     assert_eq!(names(&root.own()), Vec::<String>::new());
@@ -567,13 +567,13 @@ fn the_folder_of_the_app_is_read_with_its_own_key_and_never_changed() {
 #[test]
 fn an_own_folder_that_is_the_folder_of_the_app_is_never_written() {
     let root = Root::new();
-    root.pack().store("a", &copy("k", Compiled::Memory), b"compiled");
+    root.pack().store("a", &copy("k", Compiled::Memory(Arc::default())), b"compiled");
     let own = Folder { path: root.own().join("../pages"), abi: "abi-1".into(), key: OWN_KEY };
     fs::create_dir_all(root.own()).unwrap();
     let cache = PreludeCache::new(build(), Some(own), root.bundled(BUNDLED_ABI), None);
     cache.clean(&table(vec![], &[]), vec![], false);
     assert!(!cache.store_index(&table(screens(), &[])));
-    assert!(!cache.store("a", &copy("new", Compiled::Memory), b"compiled"));
+    assert!(!cache.store("a", &copy("new", Compiled::Memory(Arc::default())), b"compiled"));
     assert_eq!(names(&root.pages()), ["k.loomc", "k.loomc.sig"]);
 }
 
@@ -632,10 +632,11 @@ fn a_copy_is_found_only_while_its_modules_are_the_same() {
     let cache = root.cache();
     let folder = format!("{}/", root.0.to_str().unwrap());
     let outside = root.0.join("outside.loom");
-    let modules = [("rows/row.loom".to_owned(), sha256_hex(b"row")), (outside.to_str().unwrap().to_owned(), sha256_hex(b"far"))];
+    let modules =
+        [("rows/row.loom".to_owned(), sha256_hex(b"row")), (outside.to_str().unwrap().to_owned(), sha256_hex(b"far"))];
     let asked = || cache.find(&screen("a", "import \"rows/row.loom\"", &folder), Changes::Unknown);
     let Found::Nothing { key } = asked() else { panic!("nothing is stored yet") };
-    let stored = StoredCopy { entry: entry("", &key, Compiled::Memory), modules: modules.into() };
+    let stored = StoredCopy { entry: entry("", &key, Compiled::Memory(Arc::default())), modules: modules.into() };
     assert!(cache.store("a", &stored, b"compiled"));
     let missing = Found::Nothing { key: key.clone() };
     assert_eq!(asked(), missing);
@@ -657,7 +658,7 @@ fn the_page_of_the_app_is_found_under_the_key_of_its_build() {
     let folder = Folder { path: root.pages(), abi: BUNDLED_ABI.into(), key: BUNDLED_KEY };
     let pack = PreludeCache::new(pack, Some(folder), None, None);
     let Found::Nothing { key } = asked(&pack) else { panic!("nothing is stored yet") };
-    let stored = StoredCopy { entry: entry("", &key, Compiled::Memory), modules: BTreeMap::new() };
+    let stored = StoredCopy { entry: entry("", &key, Compiled::Memory(Arc::default())), modules: BTreeMap::new() };
     assert!(pack.store("a", &stored, b"page"));
     assert_eq!(asked(&root.cache_with_pages()), Found::Copy(entry("", &key, Compiled::File)));
     let Found::Nothing { key: own } = asked(&root.cache()) else { panic!("another build") };
@@ -674,12 +675,9 @@ fn only_a_screen_that_uses_or_imports_something_changed_is_compiled() {
     let between = || Changes::Between { base, prelude: &prelude };
     assert_eq!(asked("p", "Card()", Changes::Kept), Found::NeedsChanges);
     assert!(matches!(asked("p", "Card()", between()), Found::Nothing { .. }));
-    for (source, is_used) in [
-        ("Card()", true),
-        ("Text(\"Hi\")", false),
-        ("Text(ink)", true),
-        ("import \"other.loom\"", true),
-    ] {
+    for (source, is_used) in
+        [("Card()", true), ("Text(\"Hi\")", false), ("Text(ink)", true), ("import \"other.loom\"", true)]
+    {
         assert_eq!(asked("p", source, Changes::Kept) != Found::Unaffected, is_used, "{source}");
     }
     assert!(matches!(asked("p", "Text(\"Hi\")", Changes::Unknown), Found::Nothing { .. }));
@@ -690,4 +688,244 @@ fn only_a_screen_that_uses_or_imports_something_changed_is_compiled() {
     assert_eq!(asked("r", "Card()", same()), Found::Unaffected);
     assert_eq!(asked("p", "Text(1)", Changes::Kept), Found::NeedsChanges, "the last two are remembered");
     assert_eq!(asked("q", "Card()", Changes::Kept), Found::Unaffected);
+}
+
+fn retained(docs: &documents::Documents) -> String {
+    ["a", "b", "c", "d"].into_iter().filter(|id| docs.contains(id, "1")).collect()
+}
+
+#[test]
+fn the_document_opened_longest_ago_leaves_first() {
+    let mut docs = documents::Documents::default();
+    docs.max_count = 2;
+    docs.keep("a", "1", 1, false);
+    docs.keep("b", "1", 1, false);
+    assert!(docs.open("a", "1"));
+    docs.keep("c", "1", 1, false);
+    assert_eq!(retained(&docs), "ac");
+    assert!(docs.contains("a", "1"));
+    docs.keep("d", "1", 1, false);
+    assert_eq!(retained(&docs), "cd");
+    assert_eq!((docs.count(), docs.cost()), (2, 2));
+}
+
+#[test]
+fn as_many_leave_as_the_bytes_of_the_new_one_need() {
+    let mut docs = documents::Documents::default();
+    docs.max_cost = 10;
+    for id in ["a", "b", "c"] {
+        docs.keep(id, "1", 3, false);
+    }
+    docs.keep("d", "1", 7, false);
+    assert_eq!(retained(&docs), "cd");
+    assert_eq!(docs.cost(), 10);
+    docs.keep("a", "1", 11, false);
+    assert_eq!(retained(&docs), "cd");
+    docs.keep("c", "1", 3, false);
+    assert_eq!(docs.cost(), 10);
+    docs.max_count = 0;
+    assert!(!docs.keep("b", "1", 1, false).keep);
+    assert!(!docs.contains("b", "1"));
+}
+
+#[test]
+fn a_copy_with_another_key_takes_the_place_of_the_old_one() {
+    let mut docs = documents::Documents::default();
+    assert!(docs.keep("a", "1", 4, false).keep);
+    assert!(!docs.keep("a", "1", 4, false).keep);
+    assert!(!docs.open("a", "2"));
+    assert!(docs.keep("a", "2", 6, false).keep);
+    assert!(docs.contains("a", "2"));
+    assert_eq!(docs.cost(), 6);
+    docs.max_cost = 5;
+    let result = docs.keep("a", "3", 7, false);
+    assert!(!result.keep);
+    assert_eq!(result.removed, ["a"]);
+    assert_eq!((docs.cost(), docs.count()), (0, 0));
+}
+
+#[test]
+fn a_child_is_kept_only_where_there_is_room() {
+    let mut docs = documents::Documents::default();
+    docs.max_count = 2;
+    docs.max_cost = 10;
+    docs.keep("a", "1", 6, false);
+    docs.keep("b", "1", 5, true);
+    assert_eq!(retained(&docs), "a");
+    docs.keep("b", "1", 4, true);
+    docs.keep("c", "1", 0, true);
+    assert_eq!(retained(&docs), "ab");
+    docs.keep("c", "1", 5, false);
+    assert_eq!(retained(&docs), "bc");
+}
+
+fn children(ids: &[&str]) -> BTreeMap<String, Entry> {
+    ids.iter().map(|id| (id.to_string(), entry("", "1", Compiled::File))).collect()
+}
+
+fn screen_names(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| id.to_string()).collect()
+}
+
+#[test]
+fn only_named_screens_that_can_be_decoded_are_started() {
+    let mut docs = documents::Documents::default();
+    let mut entries = children(&["a", "e", "f", "g", "h"]);
+    entries.insert("b".into(), entry("", "1", Compiled::Memory(Arc::default())));
+    entries.insert("c".into(), entry("", "1", failure("no")));
+    entries.insert("d".into(), entry("", "1", Compiled::Served));
+    docs.keep("e", "1", 1, false);
+    let named = screen_names(&["home", "a", "x", "b", "c", "d", "e", "home.b", "f", "g", "h"]);
+    assert_eq!(docs.children("home", &named, &entries), ["a", "b", "f", "g"]);
+    assert_eq!(docs.children("home", &named, &entries), ["h"]);
+    docs.finished("b");
+    let named = screen_names(&["a", "b", "h"]);
+    assert!(docs.children("b", &named, &entries).is_empty());
+    assert_eq!(docs.children("c", &named, &entries), ["b"]);
+}
+
+#[test]
+fn nothing_is_started_without_room_for_every_child() {
+    let mut docs = documents::Documents::default();
+    docs.max_count = 2;
+    docs.keep("a", "1", 1, false);
+    let entries = children(&["b", "c"]);
+    assert!(docs.children("a", &screen_names(&["b", "c"]), &entries).is_empty());
+    assert!(docs.settled("a", true));
+    assert_eq!(docs.children("a", &screen_names(&["b"]), &entries), ["b"]);
+}
+
+#[test]
+fn a_scan_holds_until_a_document_leaves_or_an_entry_changes() {
+    let mut docs = documents::Documents::default();
+    let entries = children(&["b"]);
+    let named = screen_names(&["b"]);
+    assert!(!docs.settled("a", true));
+    assert_eq!(docs.children("a", &named, &entries), ["b"]);
+    assert!(!docs.settled("a", true));
+    docs.keep("b", "1", 1, true);
+    docs.finished("b");
+    assert!(docs.children("a", &named, &entries).is_empty());
+    assert!(docs.settled("a", true));
+    assert!(!docs.settled("a", false));
+    assert!(!docs.settled("b", true));
+    docs.remove("c");
+    assert!(docs.settled("a", true));
+    docs.invalidate();
+    assert!(!docs.settled("a", true));
+    assert!(docs.children("a", &named, &entries).is_empty());
+    docs.remove("b");
+    assert!(!docs.settled("a", true));
+    assert_eq!(docs.children("a", &named, &entries), ["b"]);
+}
+
+#[test]
+fn memory_pressure_empties_everything_but_the_running_children() {
+    let mut docs = documents::Documents::default();
+    docs.keep("a", "1", 5, false);
+    let entries = children(&["b"]);
+    let named = screen_names(&["b"]);
+    assert_eq!(docs.children("a", &named, &entries), ["b"]);
+    assert!(docs.children("a", &named, &entries).is_empty());
+    docs.purge();
+    assert_eq!((docs.count(), docs.cost()), (0, 0));
+    assert!(!docs.settled("a", true));
+    assert!(docs.children("a", &named, &entries).is_empty());
+}
+
+#[test]
+fn status_and_warm_counts() {
+    use plan::{Plan, ResultKind, Status};
+    let root = Root::new();
+    let mut plan = Plan::default();
+    plan.disk = Some(Arc::new(root.cache()));
+    let (pass, ..) = plan.begin("p", "f", None).unwrap();
+    plan.abandon(pass);
+    assert_eq!(plan.status("screen", "", true), Status::Unavailable);
+    let (pass, ..) = plan.begin("p", "f", None).unwrap();
+    plan.record(pass, "screen", "a", ResultKind::Failed("failed".into()), false).unwrap();
+    assert_eq!(plan.status("screen", "b", true), Status::Changed);
+    assert_eq!(plan.status("screen", "a", true), Status::Failure("failed"));
+    plan.record(pass, "other", "", ResultKind::Unaffected, false).unwrap();
+    plan.generation += 1;
+    assert!(plan.record(pass, "stale", "", ResultKind::Skipped, false).is_none());
+    plan.generation -= 1;
+    let tally = plan.complete(pass).unwrap().0;
+    assert_eq!((tally.failed, tally.unaffected, tally.compiled, tally.skipped), (1, 1, 0, 0));
+}
+
+#[test]
+fn open_screens_lead_and_opening_claims_one_later_screen() {
+    use plan::{Ids, Plan};
+    let root = Root::new();
+    let mut plan = Plan::default();
+    plan.disk = Some(Arc::new(root.cache()));
+    let (pass, ..) = plan.begin("p", "file", None).unwrap();
+    let list = screen_names(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]);
+    assert_eq!(plan.list(pass, &list, Ids::from(["c".into(), "k".into()])), Some(true));
+    assert_eq!(plan.opening("h"), Some((pass, 7)));
+    assert_eq!(plan.opening("h"), None);
+    assert_eq!(plan.opening("k"), None);
+    let work = plan.pass(pass).unwrap();
+    assert_eq!(work.batch(true, 4), 2);
+    assert_eq!(work.next(true), Some(2));
+    assert_eq!(work.next(true), Some(10));
+    assert_eq!(work.next(true), None);
+    assert_eq!(work.batch(false, 20), 8);
+    assert_eq!(std::iter::from_fn(|| work.next(false)).collect::<Vec<_>>(), [0, 1, 3, 4, 5, 6, 8]);
+    assert_eq!(work.batch(false, 0), 1);
+    assert_eq!(work.next(false), Some(9));
+    assert_eq!(work.next(false), Some(11));
+    assert_eq!(work.batch(false, 1), 0);
+    assert_eq!(plan.complete(pass).unwrap().0.screens, 12);
+}
+
+#[test]
+fn a_superseded_pass_cannot_publish_or_requeue_its_work() {
+    use plan::{Ids, Plan, ResultKind, Status};
+    let root = Root::new();
+    let mut plan = Plan::default();
+    plan.disk = Some(Arc::new(root.cache()));
+    let (old, ..) = plan.begin("p", "file", None).unwrap();
+    plan.list(old, &screen_names(&["a"]), Ids::new());
+    let (new, ..) = plan.begin("q", "file", Some(Ids::from(["b".into()]))).unwrap();
+    assert!(plan.pass(new).unwrap().wanted.is_none());
+    assert!(plan.opening("a").is_none());
+    assert!(plan.record(old, "a", "", ResultKind::Failed("stale".into()), false).is_none());
+    assert!(plan.complete(old).is_none());
+    assert_eq!(plan.status("a", "", true), Status::Waiting);
+    plan.record(new, "a", "", ResultKind::Skipped, false).unwrap();
+    assert_eq!(plan.status("a", "", true), Status::Inactive);
+}
+
+#[test]
+fn failed_preparations_retry_three_times_and_never_replace_the_active_table() {
+    use plan::{Ids, Plan, ResultKind, Served, Status};
+    let root = Root::new();
+    let mut plan = Plan::default();
+    plan.disk = Some(Arc::new(root.cache()));
+    let (active, ..) = plan.begin("p", "file", None).unwrap();
+    plan.record(active, "a", "", ResultKind::Unaffected, false).unwrap();
+    let open = Served::from([("a".into(), "one".into()), ("absent".into(), "".into())]);
+    let next = plan.prepare("q", "skin", &open).unwrap();
+    plan.list(next, &screen_names(&["a", "b"]), Ids::new());
+    let pass = plan.pass(next).unwrap();
+    assert_eq!(pass.batch(true, 4), 1);
+    for retry in [true, true, true, false] {
+        pass.compile(0, "key".into(), "folder/");
+        pass.module(0, "folder/row.loom", "digest".into()).unwrap();
+        assert_eq!(pass.transient(0, "a"), retry);
+    }
+    assert!(plan.merge(next).unwrap().is_empty());
+    assert!(!plan.prepared("q", "skin", &open));
+    assert_eq!(plan.status("a", "", true), Status::Served);
+    let next = plan.prepare("q", "skin", &open).unwrap();
+    assert_eq!(plan.pass(next).unwrap().wanted, Some(Ids::from(["a".into()])));
+    plan.record(next, "a", "one", ResultKind::Unaffected, false).unwrap();
+    plan.merge(next).unwrap();
+    let (switch, ..) = plan.stage("q", "skin", open.clone()).unwrap();
+    let mut latest = open;
+    latest.insert("b".into(), "".into());
+    assert!(!plan.confirm(switch, &latest));
+    assert_eq!(plan.status("a", "", true), Status::Served);
 }

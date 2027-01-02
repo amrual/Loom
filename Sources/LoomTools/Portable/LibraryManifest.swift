@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomBridge
 import LoomCore
@@ -28,29 +29,21 @@ public struct LoomLibraryManifest: Codable {
     let binding: String?
     let functions: [Function]
 
-    private static let kinds = Dictionary(uniqueKeysWithValues: LoomFunction.Kind.allCases.map { ($0.name, $0) })
-    private static let sensitivities = Dictionary(uniqueKeysWithValues: LoomSensitivity.allCases.map { (String(describing: $0), $0) })
-
     public static func load(_ file: URL) throws -> LoomLibrary {
-        try JSONDecoder().decode(Self.self, from: LoomToolRequest.run("library", ["path": file.standardizedFile.path])).library()
+        guard let only = try read("library", file).0.first else { throw LoomBridgeError.failed }
+        return only
     }
 
-    func library() throws -> LoomLibrary {
-        let functions = try functions.map { function -> LoomFunction in
-            let sensitive = function.sensitive.flatMap { Self.sensitivities[$0] }
-            guard function.sensitive == nil || sensitive != nil, let kind = Self.kinds[function.kind],
-                  let access = LoomAccess(named: function.access) else { throw LoomBridgeError.failed }
-            let types: [String]
-            if let details = function.parameterDetails, details.map(\.name) == function.parameters {
-                types = details.map { $0.type + ($0.nullable ? "?" : "") }
-            } else {
-                types = []
-            }
-            return LoomFunction(function.name, function.parameters, parameterTypes: types, optional: function.optional,
-                                kind: kind, access: access, returnType: function.returnType, permission: function.permission,
-                                example: function.examples?.first, sensitive: sensitive, summary: function.summary)
-        }
-        return LoomLibrary(name: name, summary: summary, binding: binding, functions: functions)
+    static func read(_ operation: String, _ url: URL) throws -> ([LoomLibrary], Data) {
+        let request = ["operation": operation, "path": url.standardizedFile.path]
+        let input = try Array(JSONSerialization.data(withJSONObject: request))
+        let bytes = try loom_cli_request(1, input, input.count).bytes()
+        var reply = LoomRustReader(bytes)
+        guard reply.byte() == 0 else { throw LoomToolError(String(decoding: bytes.dropFirst(), as: UTF8.self)) }
+        guard let libraries = reply.items(minimum: 16, LoomLibrary.init) else { throw LoomBridgeError.failed }
+        if reply.isAtEnd { return (libraries, Data()) }
+        guard let count = reply.count(), reply.slice(count) != nil, reply.isAtEnd else { throw LoomBridgeError.failed }
+        return (libraries, Data(bytes.suffix(count)))
     }
 
     public static func data(_ library: LoomLibrary) throws -> Data {

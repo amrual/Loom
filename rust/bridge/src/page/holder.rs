@@ -103,6 +103,7 @@ pub struct Holder {
     rests: bool,
     under: Option<Inner>,
     press: Option<Press>,
+    began: Point,
     right: Option<Press>,
     keys: Keys,
     keys_to: Option<u64>,
@@ -149,7 +150,7 @@ pub fn holds_slot(page: u64, name: &str) -> bool {
 
 impl Holder {
     pub fn new(page: u64) -> Self {
-        Self { page, at: Point::default(), rests: false, under: None, press: None, right: None, keys: Keys::Own, keys_to: None, gesture: Default::default(), drag: Default::default() }
+        Self { page, at: Point::default(), rests: false, under: None, press: None, began: Point::default(), right: None, keys: Keys::Own, keys_to: None, gesture: Default::default(), drag: Default::default() }
     }
 
     pub fn under(&self) -> Option<u64> {
@@ -264,15 +265,12 @@ impl Holder {
                 self.enter(self.choose(at, &inner), at, &mut steps);
                 let press = Some(self.under.map_or(Press::Outer, Press::Inner));
                 if pointer == Pointer::Press {
-                    self.press = press;
+                    (self.press, self.began) = (press, at);
                 } else {
                     self.right = press;
                 }
                 let step = self.step(self.under, pointer, at);
-                if !step.at.is_some_and(|at| declines(step.page, at)) {
-                    self.keys = self.under.map_or(Keys::Own, Keys::Inner);
-                    self.keys_to = Some(step.page);
-                }
+                self.take_keys_by(step);
                 steps.push(step);
             }
             Pointer::Release | Pointer::RightRelease => {
@@ -305,6 +303,34 @@ impl Holder {
             }
         }
         steps
+    }
+
+    pub fn hand_on(&mut self, from: u64) -> Vec<Step> {
+        self.keys_to = None;
+        let mut steps = Vec::new();
+        let Some(Press::Inner(held)) = self.press else { return steps };
+        if held.page != from {
+            return steps;
+        }
+        let (began, at) = (self.began, self.at);
+        steps.push(Step { page: held.page, pointer: Pointer::Cancel, at: Some(Point::default()) });
+        self.enter(None, began, &mut steps);
+        self.press = Some(Press::Outer);
+        steps.push(self.step(None, Pointer::Move { held: false }, began));
+        let press = self.step(None, Pointer::Press, began);
+        self.take_keys_by(press);
+        steps.push(press);
+        if at != began {
+            steps.push(self.step(None, Pointer::Move { held: true }, at));
+        }
+        steps
+    }
+
+    fn take_keys_by(&mut self, step: Step) {
+        if !step.at.is_some_and(|at| declines(step.page, at)) {
+            self.keys = self.under.map_or(Keys::Own, Keys::Inner);
+            self.keys_to = Some(step.page);
+        }
     }
 
     pub fn settle(&mut self, inner: impl Fn(&str, Point) -> Option<Held>) -> Vec<Step> {
@@ -698,6 +724,38 @@ mod tests {
         assert_eq!(window.send(DRAG, 40., 20.), []);
         assert_eq!(window.send(Pointer::Release, 40., 20.), []);
         assert_eq!(window.send(HOVER, 40., 20.), [told("outer", HOVER, 40., 20.)]);
+    }
+
+    #[test]
+    fn a_held_press_goes_to_the_page_around_once() {
+        let mut window = Window::open(EMBEDDED);
+        window.send(Pointer::Press, 40., 100.);
+        window.send(DRAG, 40., 20.);
+        let child = window.inner[0].2.0;
+        let steps = window.holder.hand_on(child);
+        assert_eq!(window.named(steps), [
+            told("child", Pointer::Cancel, 0., 0.), told("child", Pointer::Leave, 30., 50.),
+            told("outer", HOVER, 40., 100.), told("outer", Pointer::Press, 40., 100.), told("outer", DRAG, 40., 20.),
+        ]);
+        assert_eq!(window.holder.keys_to(), Some(window.page.0));
+        assert_eq!(window.holder.hand_on(child), []);
+        assert_eq!(window.send(DRAG, 40., 110.), [told("outer", DRAG, 40., 110.)]);
+        assert_eq!(window.send(Pointer::Release, 40., 20.), [told("outer", Pointer::Release, 40., 20.)]);
+    }
+
+    #[test]
+    fn only_the_page_that_holds_a_press_can_hand_it_on() {
+        let mut window = Window::open(EMBEDDED);
+        let (outer, child) = (window.page.0, window.inner[0].2.0);
+        assert_eq!(window.holder.hand_on(child), []);
+        window.send(Pointer::Press, 40., 100.);
+        assert_eq!(window.holder.hand_on(outer), []);
+        assert_eq!(window.holder.hand_on(child + 1000), []);
+        assert_eq!(window.send(DRAG, 40., 20.), [told("child", DRAG, 30., -30.)]);
+        window.send(Pointer::Release, 40., 20.);
+        assert_eq!(window.holder.hand_on(child), []);
+        window.send(Pointer::Press, 40., 20.);
+        assert_eq!(window.holder.hand_on(child), []);
     }
 
     fn slide(source: &str, flags: i64, times: &[f64]) -> Window {

@@ -285,15 +285,6 @@ package struct LoomRustReader {
     package var isAtEnd: Bool { at >= end }
     package mutating func slice(_ n: Int) -> LoomRustReader? { guard n >= 0, n <= end - at else { return nil }; defer { at += n }; return LoomRustReader(bytes, start: at, count: at + n) }
 
-    package mutating func splitTail() -> LoomRustReader? {
-        guard end - at >= 4 else { return nil }
-        var last = LoomRustReader(bytes, start: end - 4, count: end)
-        guard let length = last.count(), length <= end - 4 - at else { return nil }
-        let start = end - 4 - length
-        defer { self = LoomRustReader(bytes, start: at, count: start) }
-        return LoomRustReader(bytes, start: start, count: end - 4)
-    }
-
     package mutating func byte() -> UInt8? { guard at < end else { return nil }; defer { at += 1 }; return bytes[at] }
 
     @inline(__always) package mutating func integer(_ size: Int) -> UInt64? {
@@ -362,18 +353,6 @@ package struct LoomRustReader {
             var fields = Dictionary<String, Value>(minimumCapacity: min(count, 64))
             for _ in 0 ..< count { guard let key = text(), fields[key] == nil, let item = value(depth: depth + 1) else { return nil }; fields[key] = item }
             return .record(fields)
-        case 8:
-            guard let string = text(), byte() != nil, let count = count() else { return nil }
-            let source = string as NSString
-            var runs: [Value] = []; runs.reserveCapacity(min(count, 64))
-            for _ in 0 ..< count {
-                guard let location = self.count(), let length = self.count(), let attributes = value(depth: depth + 1), location + length <= source.length else { return nil }
-                var fields: [String: Value] = [:]
-                if case let .record(record) = attributes { for (key, item) in record { fields[key] = item } }
-                fields["text"] = .string(source.substring(with: NSRange(location: location, length: length)))
-                runs.append(.record(fields))
-            }
-            return runs.isEmpty ? .string(string) : .list(runs)
         case 18:
             guard let index = count(), let shapes, shapes.indices.contains(index) else { return nil }
             let shape = shapes[index]
@@ -390,12 +369,10 @@ package struct LoomRustReader {
         case 0, 1, 2: return true
         case 3, 4: return slice(8) != nil
         case 5: return count().flatMap { slice($0) } != nil
-        case 6, 7, 8:
-            if tag == 8, count().flatMap({ slice($0) }) == nil || byte() == nil { return false }
+        case 6, 7:
             guard let n = count(), n <= end - at else { return false }
             for _ in 0 ..< n {
                 if tag == 7, count().flatMap({ slice($0) }) == nil { return false }
-                if tag == 8, slice(8) == nil { return false }
                 if !skipValue(depth: depth + 1) { return false }
             }
             return true

@@ -224,3 +224,39 @@ fn pairing_denial_and_session_renewal() {
     );
     assert!(reply("wrong", br#"{"v":1,"id":"id","ok":true,"result":1}"#).is_err());
 }
+#[test]
+fn string_edits_are_rejected_as_invalid_argument_type() {
+    let called = RefCell::new(false);
+    let mut server = Server::new(None, |_, _, _| {
+        *called.borrow_mut() = true;
+        Ok(object([("ok", Value::Bool(true))]))
+    });
+    assert!(
+        server
+            .respond(br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test"}}}"#)
+            .is_some()
+    );
+    for method in ["loom_edit_screen", "loom_ast"] {
+        for edits in [
+            r#""[]""#,
+            r#""[{\"old\":\"a\",\"new\":\"b\"}]""#,
+            r#""not-json""#,
+            "123",
+            r#"{"old":"a","new":"b"}"#,
+            r#"[{"old":1}]"#,
+        ] {
+            let request = format!(
+                r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"{method}","arguments":{{"id":"main.tabbar","edits":{edits}}}}}}}"#
+            );
+            let response = server.respond(request.as_bytes()).unwrap();
+            let err = response.field("error");
+            assert_eq!(err.integer("code"), Some(-32602), "{method} {edits}: {}", encode(&response));
+            assert_eq!(err.string("message"), Some("Invalid argument type for edits."), "{method} {edits}");
+            assert!(!*called.borrow(), "{method} {edits} reached handler");
+        }
+    }
+    let valid = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"loom_edit_screen","arguments":{"id":"main.tabbar","edits":[{"old":"a","new":"b"}]}}}"#;
+    let response = server.respond(valid.as_bytes()).unwrap();
+    assert!(response.field("error").is_null(), "{}", encode(&response));
+    assert!(*called.borrow());
+}

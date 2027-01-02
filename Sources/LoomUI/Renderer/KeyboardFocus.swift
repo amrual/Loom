@@ -16,9 +16,7 @@ extension Screen {
         return (frame, CGFloat(radius))
     }
 
-    public func cancelDrag() -> Bool { cancelTextDrag() || cancelReorder() || cancelToggle() }
-
-    public func endsOwnStep() -> Bool { cancelDrag() || closeSwipes() || operate("escape") }
+    public func endsOwnStep() -> Bool { closeSwipes() || operate("escape") }
 
     func operate(_ name: String, modifiers: UInt32 = 0) -> Bool {
         guard focused != nil, hostHasFocus else { return nestedScreens.contains { $0.operate(name, modifiers: modifiers) } }

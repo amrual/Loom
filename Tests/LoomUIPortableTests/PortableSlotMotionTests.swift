@@ -23,7 +23,7 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
             followsAncestorOpacity = opacity
         }
 
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) { updates.append(animated) }
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) { updates.append(animated) }
         func setPlayable(_ playable: Bool) { changes.append(playable) }
         func apply(_ values: [String: Double]) {}
         func move(to frame: CGRect, curve: LoomCurve?) {
@@ -34,7 +34,7 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
 
     private final class Framed: LoomHostProvider, LoomHostFramedControl {
         let nativeHost: LoomHost = LoomHostView(frame: .zero)
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
         func slotChanged(_ frame: CGRect) { nativeHost.frame = frame }
     }
 
@@ -95,7 +95,7 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
 
     func testAViewEntersAndTheOldOneLeavesWithTheTransitionOfTheirElements() throws {
         let (one, two) = hosts()
-        let view = try screen(steps("slideRight/0.4/linear|fade/0.2/linear")) { element, _ in LoomHostedControl(element.style.image == "one" ? one : two) }
+        let view = try screen(steps("slideRight/0.4/linear|fade/0.2/linear")) { element, _ in LoomHostedControl(element.image == "one" ? one : two) }
         let place = one.frame
         XCTAssertEqual(place, CGRect(x: 20, y: 20, width: 80, height: 40))
         XCTAssertEqual(one.shownFrame, place)
@@ -131,7 +131,7 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
         }.frame(width: 300, height: 300)
         """) { element, _ in
             let host = LoomHostView(frame: .zero)
-            made[element.style.image] = host
+            made[element.image] = host
             return LoomHostedControl(host)
         }
         view.runtime.set("name", .string("code"))
@@ -152,7 +152,7 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
 
     func testAViewGrowsAndShrinksAroundItsMiddle() throws {
         let (one, two) = hosts()
-        let view = try screen(steps("grow@0.5/0.4/linear|shrink@0.5/0.2/linear")) { element, _ in LoomHostedControl(element.style.image == "one" ? one : two) }
+        let view = try screen(steps("grow@0.5/0.4/linear|shrink@0.5/0.2/linear")) { element, _ in LoomHostedControl(element.image == "one" ? one : two) }
         let place = one.frame
         show(2, in: view)
         XCTAssertEqual(two.shownFrame, place.insetBy(dx: 20, dy: 10))
@@ -188,7 +188,7 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
 
     func testASoftGrowthTakesTheSoftSpringAndAShortFade() throws {
         let (one, two) = hosts()
-        let view = try screen(steps("nativeSoftGrow@0.5/0.4|nativeSoftShrink@0.5/0.4")) { element, _ in LoomHostedControl(element.style.image == "one" ? one : two) }
+        let view = try screen(steps("nativeSoftGrow@0.5/0.4|nativeSoftShrink@0.5/0.4")) { element, _ in LoomHostedControl(element.image == "one" ? one : two) }
         show(2, in: view)
         XCTAssertEqual(two.shownScale.width, 0.5)
         pass(0.1)
@@ -209,7 +209,7 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
     func testASpringingGrowthStartsAtThePivotOfTheControl() throws {
         let (one, two) = hosts()
         let view = try screen(steps("springGrow@0.5/0.4|springShrink@0.5/0.4")) { element, _ in
-            Clip(element.style.image == "one" ? one : two, pivot: CGPoint(x: 80, y: 40))
+            Clip(element.image == "one" ? one : two, pivot: CGPoint(x: 80, y: 40))
         }
         let place = one.frame
         show(2, in: view)
@@ -225,7 +225,7 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
     func testAViewKeepsTheOpacityAndTheCornersOfItsPlaceUntilItIsGone() throws {
         let (one, two) = hosts()
         let source = steps("fade/0.2/linear|fade/0.2/linear", around: ".opacity(0.5)").replacingOccurrences(of: ".transition", with: ".cornerRadius(8).transition")
-        let view = try screen(source) { element, _ in Clip(element.style.image == "one" ? one : two, opacity: true) }
+        let view = try screen(source) { element, _ in Clip(element.image == "one" ? one : two, opacity: true) }
         XCTAssertEqual(one.shownOpacity, 0.5)
         show(2, in: view)
         XCTAssertEqual(two.shownOpacity, 0)
@@ -243,7 +243,7 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
 
     func testAnEntranceAndMirroredKeyframesShowTogether() throws {
         let (one, two) = hosts()
-        let view = try screen(steps("slideRight/0.4/linear|")) { element, _ in LoomHostedControl(element.style.image == "one" ? one : two) }
+        let view = try screen(steps("slideRight/0.4/linear|")) { element, _ in LoomHostedControl(element.image == "one" ? one : two) }
         two.applyKeyframes(LoomKeyframes(values: ["y": [30, 30], "scale": [0.5, 0.5], "opacity": [0.4, 0.4]], duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear")),
                            LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil)
         show(2, in: view)
@@ -257,7 +257,7 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
 
     func testAViewThatComesBackWhileItLeavesStays() throws {
         let one = Watched(frame: .zero), two = LoomHostView(frame: .zero)
-        let view = try screen(steps("fade/0.2/linear|fade/0.4/linear")) { element, _ in LoomHostedControl(element.style.image == "one" ? one : two) }
+        let view = try screen(steps("fade/0.2/linear|fade/0.4/linear")) { element, _ in LoomHostedControl(element.image == "one" ? one : two) }
         let windows = one.windows
         show(2, in: view)
         pass(0.1)
@@ -302,7 +302,7 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
         let (one, two) = hosts()
         let first = Clip(one), second = Clip(two)
         let source = steps("fade/0.2|fade/0.2").replacingOccurrences(of: ".transition", with: ".keyframes(duration: 1, params: [\"level\": [0, 10]]).transition")
-        let view = try screen(source) { element, _ in element.style.image == "one" ? first : second }
+        let view = try screen(source) { element, _ in element.image == "one" ? first : second }
         XCTAssertEqual(first.changes, [true])
         show(2, in: view)
         XCTAssertEqual(first.changes, [true, false])
@@ -360,7 +360,7 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
 
     func testOnlyTheUpdateThatAsksForItIsQuiet() throws {
         let (one, two) = hosts()
-        let factory: LoomNativeControlFactory = { element, _ in LoomHostedControl(element.style.image == "one" ? one : two) }
+        let factory: LoomNativeControlFactory = { element, _ in LoomHostedControl(element.image == "one" ? one : two) }
         let view = try screen(steps("slideRight/0.4/linear|"), factory)
         view.runtime.set("step", .int(2))
         view.updateNow(quietAppears: true)
@@ -789,7 +789,7 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
     func testStrangeLengthsAndScalesComeToAnEnd() throws {
         for transition in ["fade/nan|fade/nan", "fade/inf|fade/inf", "grow@nan/1e300|shrink@inf/1e300", "springGrow@-3/-1|springShrink@1e300/-1", "slideRight@inf/1|slideLeft@nan/1"] {
             let (one, two) = hosts()
-            let view = try screen(steps(transition), trust: .untrusted) { element, _ in LoomHostedControl(element.style.image == "one" ? one : two) }
+            let view = try screen(steps(transition), trust: .untrusted) { element, _ in LoomHostedControl(element.image == "one" ? one : two) }
             show(2, in: view)
             for _ in 0 ..< 2 {
                 for shown in [one, two] {

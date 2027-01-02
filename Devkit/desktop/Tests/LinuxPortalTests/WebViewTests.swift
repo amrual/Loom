@@ -45,7 +45,7 @@ final class WebViewTests: XCTestCase {
             change(setup)
             let views = HostWebViews(helper: try WebViewTests.helper(), folder: WebViewTests.folder)
             view = views.makeView(setup) { [weak self] in self?.receive($0) }
-            page = HostWebEngine.shared.latest
+            page = view as? HostWebPage
         }
 
         deinit { view?.close() }
@@ -160,7 +160,7 @@ final class WebViewTests: XCTestCase {
             typing.pane.takesKey = { _ in typing.browser.view.close(); return true }
             typing.press("escape")
             XCTAssertEqual(typing.pane.log.count, 4)
-            XCTAssertNil(HostWebEngine.shared.latest)
+            XCTAssertEqual(typing.browser.page?.id, 0)
         }
     }
 

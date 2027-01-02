@@ -56,14 +56,6 @@ final class ElementDiffTests: XCTestCase {
         XCTAssertEqual(LoomElementDiff.compare([cut], [row("title")]).last?["incomplete"] as? Bool, true)
     }
 
-    func testASnapshotKeepsOnlyTheComparedFields() throws {
-        var full = row("title", style: ["foreground": "#FF0000", "foregroundFrom": "theme"])
-        full["source"] = "home.loom:3"
-        let snapshot = try XCTUnwrap(LoomElementDiff.snapshot([full]).first)
-        XCTAssertEqual(Set(snapshot.keys), ["id", "kind", "path", "frame", "text", "visible", "style"])
-        XCTAssertEqual((snapshot["style"] as? [String: Any]).map { Array($0.keys) }, ["foreground"])
-    }
-
     func testReadsNumbersAndColors() {
         XCTAssertEqual(LoomElementDiff.numbers([1, 2.5]), [1, 2.5])
         XCTAssertEqual(LoomElementDiff.numbers([CGFloat(4)]), [4])

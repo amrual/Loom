@@ -8,18 +8,18 @@ private final class HostedRow: EmptyControl {
     let source: String
     var updates = 0
     init(_ source: String) { self.source = source; super.init() }
-    override func update(_ element: Element, theme: LoomTheme, animated: Bool) { updates += 1 }
+    override func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) { updates += 1 }
 }
 
 final class HostedMediaRowTests: LoomUITestCase {
     private func makeView(_ source: String, state: [String: Value] = [:], heights: @escaping (String, CGFloat) -> CGFloat, made: @escaping (HostedRow) -> Void = { _ in }) throws -> LoomMacPageView {
         let view = try openPage(source, width: 300, height: 400, state: state, encoded: true)
         view.media = { e, _ in
-            let row = HostedRow(e.style.image)
+            let row = HostedRow(e.image)
             made(row)
             return row
         }
-        view.mediaMeasure = { e, width in CGSize(width: width, height: heights(e.style.image, width)) }
+        view.mediaMeasure = { e, width in CGSize(width: width, height: heights(e.image, width)) }
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
         view.updateNow()
         return view

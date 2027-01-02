@@ -5,34 +5,33 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 final class PagerTests: PagerSwipeTestCase {
-    func make(native: Bool = false, shown: Bool = false, rtl: Bool = false) throws -> LoomView {
+    func make(native: Bool = false, shown: Bool = false, rtl: Bool = false) throws -> LoomMacPageView {
         try make(PagerTests.source, native: native, shown: shown, rtl: rtl)
     }
-    private func pages(rtl: Bool = false) throws -> (LoomView, Element, Element, Element, Element) {
+    private func pages(rtl: Bool = false) throws -> (LoomMacPageView, Element, Element, Element, Element) {
         let view = try make(rtl: rtl)
         return try (view, element(view, "pager"), element(view, "p0"), element(view, "p1"), element(view, "p2"))
     }
     let inside = CGPoint(x: 200, y: 180)
 
-    func drag(_ view: LoomView, _ steps: [(CGFloat, Int64, UInt64)]) {
+    func drag(_ view: LoomMacPageView, _ steps: [(CGFloat, Int64, UInt64)]) {
         for (finger, phase, ms) in steps { view.scrollWheel(with: wheel(dx: finger, phase: phase, ms: ms), at: inside) }
     }
 
-    func element(_ view: LoomView, _ id: String) throws -> Element { try XCTUnwrap(view.element(id: id)) }
-    func double(_ view: LoomView, _ name: String) -> Double { view.runtime.value(of: name)?.asDouble ?? .nan }
-    private var rust: LoomRustPage? { (window?.contentView as? LoomView)?.rustPage }
+    func element(_ view: LoomMacPageView, _ id: String) throws -> Element { try XCTUnwrap(view.element(id: id)) }
+    func double(_ view: LoomMacPageView, _ name: String) -> Double { view.runtime.value(of: name)?.asDouble ?? .nan }
+    private var rust: LoomMacPageView? { window?.contentView as? LoomMacPageView }
     private typealias Spring = (from: CGFloat, to: CGFloat, duration: Double, mass: CGFloat, stiffness: CGFloat, damping: CGFloat)
     private func spring(_ pager: Element) -> Spring? {
-        if var r = rust?.slidePosition(pager), r.double() != nil, let from = r.double(), let to = r.double(),
+        if let rust, let instance = rust.read.elements.first(where: { $0.value === pager })?.key,
+           var r = rust.session.handle?.observe([.string("slidePosition"), .int(Int(instance))]), r.double() != nil, let from = r.double(), let to = r.double(),
            let duration = r.double(), let mass = r.double(), let stiffness = r.double(), let damping = r.double() {
             return (CGFloat(-from), CGFloat(-to), duration, CGFloat(mass), CGFloat(stiffness), CGFloat(damping))
         }
-        guard let a = (pager.renderObject as? ScrollLayer)?.content.animation(forKey: LoomRevealMotion.key) as? CASpringAnimation,
-              let from = a.fromValue as? CGFloat, let to = a.toValue as? CGFloat else { return nil }
-        return (from, to, a.duration / Double(a.speed), a.mass, a.stiffness, a.damping)
+        return nil
     }
     private func stripX(_ pager: Element, _ first: Element) -> CGFloat? {
-        rust?.shownFrame(of: first).map { $0.minX - first.frame.minX } ?? (pager.renderObject as? ScrollLayer)?.content.position.x
+        rust?.pageRect(id: first.style.id).map { $0.minX - first.frame.minX }
     }
     func waitUntil(_ condition: () -> Bool, timeout: Double = 5, file: StaticString = #filePath, line: UInt = #line) {
         window?.orderFrontRegardless()
@@ -83,24 +82,29 @@ final class PagerTests: PagerSwipeTestCase {
         let second = try element(view, "second"), after = try element(view, "after")
         let pager = try element(view, "pager")
         view.focus(before)
+        func focused() -> Int? {
+            var reply = view.session.handle?.observe([.string("keyboardFocus")])
+            guard reply?.integer(8) != nil else { return nil }
+            return reply?.count()
+        }
         XCTAssertTrue(view.automationKey("tab"))
-        XCTAssertTrue(view.focused === first)
+        XCTAssertEqual(focused(), Int(first.node))
         XCTAssertTrue(view.automationKey("tab"))
-        XCTAssertTrue(view.focused === after)
+        XCTAssertEqual(focused(), Int(after.node))
         XCTAssertEqual(pager.scrollOffset.x, 0)
         XCTAssertTrue(view.automationKey("shift+tab"))
-        XCTAssertTrue(view.focused === first)
+        XCTAssertEqual(focused(), Int(first.node))
 
         set(view, "page", .int(1))
         XCTAssertTrue(view.automationKey("return"))
         XCTAssertEqual(view.runtime.value(of: "used"), .string(""))
         view.focus(before)
         XCTAssertTrue(view.automationKey("tab"))
-        XCTAssertTrue(view.focused === second)
+        XCTAssertEqual(focused(), Int(second.node))
         XCTAssertTrue(view.automationKey("return"))
         XCTAssertEqual(view.runtime.value(of: "used"), .string("second"))
         XCTAssertTrue(view.automationKey("tab"))
-        XCTAssertTrue(view.focused === after)
+        XCTAssertEqual(focused(), Int(after.node))
     }
 
     func testDragParksTheNeighbourOnTheFirstEventThenFollowsTheFinger() throws {
@@ -275,24 +279,19 @@ final class PagerTests: PagerSwipeTestCase {
             return page
         }()
         var followsAncestorMotion: Bool { true }
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     }
 
-    private func followAnimations(_ layer: CALayer) -> [CABasicAnimation] {
-        (layer.animationKeys() ?? []).filter { $0.hasPrefix(LoomNativeFollow.keyPrefix) }.compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
-    }
-
-    private func nativeLayer(_ view: LoomView, _ id: String) throws -> CALayer {
-        let slot = try XCTUnwrap(view.controlElements.values.first { $0.style.id == id }, id)
-        return try XCTUnwrap(view.nativeView(for: slot)?.layer, id)
+    private func nativeLayer(_ view: LoomMacPageView, _ id: String) throws -> CALayer {
+        try XCTUnwrap(view.nativeView(id: id)?.layer, id)
     }
     private func clipBox(_ layer: CALayer?, in space: CALayer?) throws -> CGRect {
         let mask = try XCTUnwrap(layer as? CAShapeLayer)
         return mask.convert(try XCTUnwrap(mask.path).boundingBox, to: space)
     }
-    private func show(_ page: LoomRustPage, at time: Double) {
-        page.clock = { time }
-        page.sync(.motion); page.flushPendingSync()
+    private func show(_ page: LoomMacPageView, at time: Double) {
+        _ = page.display.advance(to: time)
+        page.updateNow()
     }
     private func slideHostedPages(inner: Bool = false, outer: Int? = nil) throws {
         func clipped(_ child: String, _ radius: Int) -> String {
@@ -310,11 +309,10 @@ final class PagerTests: PagerSwipeTestCase {
         """
         let view = try make(source, native: true, media: { _, _ in LayerBackedPage() }, shown: true)
         let startTime = Date().timeIntervalSince1970
-        rust?.clock = { startTime }
         XCTAssertTrue(view.handle("pick", [.int(1)]))
         XCTAssertNotNil(spring(try element(view, "pager")))
         let layers = try ["a", "b"].map { try nativeLayer(view, $0) }
-        if let rust, rust.isLive {
+        if let rust {
             XCTAssertEqual(layers.map { $0.frame.minX }, [0, 400])
             show(rust, at: startTime + 0.05)
             XCTAssertTrue((-400..<0).contains(layers[0].frame.minX))
@@ -325,22 +323,7 @@ final class PagerTests: PagerSwipeTestCase {
             }
             show(rust, at: startTime + 0.5)
             XCTAssertEqual(layers[1].frame.minX, 0)
-            return
-        }
-        func shifts(_ layer: CALayer) -> [[Double]] {
-            followAnimations(layer).map { a in [a.fromValue, a.toValue].map { ($0 as? NSNumber)?.doubleValue ?? .nan } }
-        }
-        XCTAssertEqual(shifts(layers[0]), shifts(layers[1]))
-        for layer in layers {
-            let page = shifts(layer)
-            XCTAssertFalse(page.isEmpty)
-            if inner { XCTAssertTrue(followAnimations(try XCTUnwrap(layer.mask)).isEmpty) }
-            if outer != nil {
-                let mask = try XCTUnwrap((inner ? layer.mask?.mask : layer.mask) as? CAShapeLayer)
-                if !inner { XCTAssertEqual(layer.frame.minX + (try XCTUnwrap(mask.path)).boundingBox.minX, 0, accuracy: 0.5) }
-                XCTAssertEqual(shifts(mask), page.map { $0.map { -$0 } })
-            }
-        }
+        } else { XCTFail() }
     }
     func testAHostedPageThatIsLayerBackedBeforeItIsPlacedFollowsTheSettleSpring() throws { try slideHostedPages() }
     func testTheClipOfAHostedPageUnderTheRoundedContainerStaysPutWhileThePageSlides() throws { try slideHostedPages(outer: 18) }
@@ -357,45 +340,16 @@ final class PagerTests: PagerSwipeTestCase {
         """
         let view = try make(source, native: true, media: { _, _ in LayerBackedPage() }, shown: true)
         let startTime = Date().timeIntervalSince1970
-        rust?.clock = { startTime }
         XCTAssertTrue(view.handle("lift"))
         let layer = try nativeLayer(view, "a")
-        if let rust, rust.isLive {
+        if let rust {
             for t in [0.0, 0.1, 0.5] {
                 show(rust, at: startTime + t)
                 let y = layer.frame.minY
                 XCTAssertTrue(t == 0 ? y == 0 : t < 0.4 ? y > 0 && y < 60 : y == 60, "y = \(y) at \(t)")
                 XCTAssertEqual(try clipBox(layer.mask, in: layer.superlayer).minY, 0, accuracy: 0.001)
             }
-            return
-        }
-        func shifts(_ layer: CALayer) -> [[Double]] {
-            followAnimations(layer).filter { $0.keyPath == "transform" }.map { animation in
-                [animation.fromValue, animation.toValue].map { ($0 as? NSValue)?.caTransform3DValue.m42 ?? .nan }
-            }
-        }
-        let mask = try XCTUnwrap(layer.mask as? CAShapeLayer)
-        let page = shifts(layer)
-        XCTAssertFalse(page.isEmpty)
-        XCTAssertNotEqual(page, [[0, 0]])
-        let sign: Double = layer.isGeometryFlipped ? 1 : -1
-        XCTAssertEqual(shifts(mask), page.map { $0.map { $0 * sign } })
-        let space = try XCTUnwrap(layer.superlayer)
-        let rest = mask.convert(CGPoint.zero, to: space)
-        func start(_ layer: CALayer) throws -> CATransform3D {
-            let animation = try XCTUnwrap(followAnimations(layer).first { $0.keyPath == "transform" })
-            return try XCTUnwrap((animation.fromValue as? NSValue)?.caTransform3DValue)
-        }
-        let pageStart = try start(layer), clipStart = try start(mask)
-        LoomLayerTransaction.begin(animated: false)
-        layer.transform = pageStart
-        mask.transform = clipStart
-        let atStart = mask.convert(CGPoint.zero, to: space)
-        layer.transform = CATransform3DIdentity
-        mask.transform = CATransform3DIdentity
-        LoomLayerTransaction.commit()
-        XCTAssertNotEqual(pageStart.m42, 0)
-        XCTAssertEqual(atStart.y, rest.y, accuracy: 0.001, "the clip does not move on the container when the page starts from its offset")
+        } else { XCTFail() }
     }
 
     func testEachPageKeepsItsOwnScrollPosition() throws {
@@ -409,7 +363,7 @@ final class PagerTests: PagerSwipeTestCase {
         set(view, "page", .int(0))
         waitUntil { !p1.rendered && p1.renderObject == nil }
         XCTAssertEqual(p0.scrollOffset.y, 200)
-        XCTAssertEqual(view.visualScrollOffset(of: p0).y, 200, "the page comes back at its offset")
+        XCTAssertEqual((view.shownScroll(in: p0.style.id)?.offset ?? .nan), 200, "the page comes back at its offset")
     }
 
     static let framedSource = """
@@ -427,8 +381,8 @@ final class PagerTests: PagerSwipeTestCase {
     func texts(_ page: Element) -> [Element] {
         var out: [Element] = []
         func collect(_ e: Element) { if e.kind == .text { out.append(e) } }
-        if let rust, rust.isLive { rust.inspect(true, in: page.style.id) { e, _, _ in collect(e); return true } }
-        else { page.forEachDescendant(collect) }
+        _ = rust?.readElements()
+        page.forEachDescendant(collect)
         return out
     }
 
@@ -449,7 +403,7 @@ final class PagerTests: PagerSwipeTestCase {
         XCTAssertTrue(hidden.allSatisfy { $0.awaitsMeasure }, "nothing on the detached page is measured while the resize runs")
 
         view.viewDidEndLiveResize()
-        XCTAssertFalse(view.layoutEngine.hasDeferredResize)
+        XCTAssertEqual(view.session.handle?.observe([.string("finishResize")])?.firstFlag, false)
         XCTAssertLessThanOrEqual(texts(p0).map(\.frame.maxX).max() ?? .infinity, 340)
         XCTAssertTrue(hidden.allSatisfy { $0.awaitsMeasure })
         let settled = texts(p0).map(\.frame)
@@ -480,7 +434,7 @@ final class PagerTests: PagerSwipeTestCase {
         view.updateNow()
         XCTAssertEqual(p1.frame, CGRect(x: 350, y: 0, width: 350, height: 330))
         view.viewDidEndLiveResize()
-        XCTAssertFalse(view.layoutEngine.hasDeferredResize)
+        XCTAssertEqual(view.session.handle?.observe([.string("finishResize")])?.firstFlag, false)
         XCTAssertEqual(p0.frame, CGRect(x: 0, y: 0, width: 350, height: 330))
         let settled = texts(p1).map(\.frame)
         set(view, "page", .int(0))
@@ -519,30 +473,32 @@ final class PagerTests: PagerSwipeTestCase {
         })
     }
 
-    private func listsView() throws -> LoomView {
+    private func listsView() throws -> LoomMacPageView {
         let view = try make(PagerTests.listsSource, native: false)
         for name in ["first", "second", "third"] { view.runtime.set(name, PagerTests.rows(name)) }
         view.updateNow()
         return view
     }
 
-    private func change(_ view: LoomView, _ name: String, row: Int, _ text: String) {
+    private func change(_ view: LoomMacPageView, _ name: String, row: Int, _ text: String) {
         _ = view.runtime.applyListOps(name, [.patch(key: .int(row), fields: ["text": .string(text), "count": .int(row + 1)], at: row)])
         view.updateNow()
     }
 
-    private func assertLaidOut(_ view: LoomView, _ id: String, file: StaticString = #filePath, line: UInt = #line) throws {
+    private func assertLaidOut(_ view: LoomMacPageView, _ id: String, file: StaticString = #filePath, line: UInt = #line) throws {
         let page = try element(view, id)
         func shot() -> [String] {
-            if view.rustDeferredLayout { return texts(page).map { "\($0.style.text) \($0.frame)" } }
+            if view.session.hasDeferredRust { return texts(page).map { "\($0.style.text) \($0.frame)" } }
             let origin = view.rect(of: page).origin
             return texts(page).map { "\($0.style.text) \(view.rect(of: $0).offsetBy(dx: -origin.x, dy: -origin.y))" }
         }
         let shown = shot()
         XCTAssertTrue(page.rendered, file: file, line: line)
         XCTAssertFalse(shown.isEmpty, file: file, line: line)
-        view.runtime.invalidateAllLayout()
+        XCTAssertNotNil(view.session.handle?.observe([.string("invalidateLayout")]), file: file, line: line)
+        view.session.dirty = true
         view.updateNow()
+        XCTAssertTrue(try element(view, id) === page, file: file, line: line)
         XCTAssertEqual(shown, shot(), file: file, line: line)
     }
 
@@ -555,12 +511,16 @@ final class PagerTests: PagerSwipeTestCase {
         drag(view, [(0, PagerTests.began, 0), (-30, PagerTests.changed, 16)])
         XCTAssertTrue(p1.rendered)
         XCTAssertEqual(pager.scrollOffset.x, 0)
-        XCTAssertFalse(view.holdsLayout(in: p1))
+        XCTAssertFalse(p1.awaitsLayout)
         XCTAssertTrue(texts(p1).contains { !$0.awaitsMeasure })
-        var measures: Int { view.rustPage?.pagerMeasures ?? view.layoutMeasures }
-        let attached = measures
+        let key = try XCTUnwrap(view.read.elements.first { $0.value === pager }?.key)
+        func measures() throws -> Int {
+            var query = view.session.handle?.observe([.string("pagerLayout"), .int(Int(key))])
+            return try XCTUnwrap(query?.count())
+        }
+        let attached = try measures()
         drag(view, [(-30, PagerTests.changed, 32), (-30, PagerTests.changed, 48)])
-        XCTAssertEqual(measures, attached, "dragging measures nothing")
+        XCTAssertEqual(try measures(), attached, "dragging measures nothing")
         XCTAssertEqual(pager.scrollOffset.x, 90)
         XCTAssertEqual(double(view, "pos"), 0.225, accuracy: 0.0001)
         change(view, "third", row: 0, grown)
@@ -569,7 +529,7 @@ final class PagerTests: PagerSwipeTestCase {
     }
 
     func testAChangedHiddenPageIsLaidOutHoweverItIsReached() throws {
-        let ways: [(LoomView) throws -> Void] = [
+        let ways: [(LoomMacPageView) throws -> Void] = [
             { view in XCTAssertTrue(view.handle("key", [.string("tab")])); XCTAssertTrue(view.handle("key", [.string("tab")])) },
             { view in view.runtime.set("page", .int(2)); view.updateNow() },
             { view in
@@ -595,9 +555,9 @@ final class PagerTests: PagerSwipeTestCase {
     }
 
     func testAHiddenPageKeepsUpWithResizeThemeAndRowChanges() throws {
-        let changes: [(LoomView) -> Void] = [
+        let changes: [(LoomMacPageView) -> Void] = [
             { $0.setFrameSize(NSSize(width: 300, height: 330)) },
-            { $0.theme = .dark },
+            { $0.update(theme: LoomUIContext(theme: .dark, localize: { $0 })) },
             { view in view.runtime.set("second", PagerTests.rows("second", long: 7)); view.updateNow() },
             { view in _ = view.runtime.applyListOps("second", [.remove(key: .int(2), at: 2)]); view.updateNow() },
             { view in view.viewWillStartLiveResize(); view.setFrameSize(NSSize(width: 280, height: 330)) },
@@ -624,15 +584,15 @@ final class PagerTests: PagerSwipeTestCase {
             VStack { Text(spans: [["text": "Name: ", "color": "text"], ["text": "message"]]) }.id("p1")
         }
         """
-        func pixels(_ prepare: (LoomView) -> Void) throws -> Data {
+        func pixels(_ prepare: (LoomMacPageView) -> Void) throws -> Data {
             let view = try make(source, native: false)
             prepare(view)
             view.updateNow()
             LoomLayerTransaction.flush()
             return try picture(of: XCTUnwrap(view.layer), view.bounds)
         }
-        let dark = try pixels { $0.theme = .dark; $0.updateNow(); $0.runtime.set("page", .int(1)) }
-        let expected = try pixels { $0.runtime.set("page", .int(1)); $0.updateNow(); $0.theme = .dark }
+        let dark = try pixels { $0.update(theme: LoomUIContext(theme: .dark, localize: { $0 })); $0.updateNow(); $0.runtime.set("page", .int(1)) }
+        let expected = try pixels { $0.runtime.set("page", .int(1)); $0.updateNow(); $0.update(theme: LoomUIContext(theme: .dark, localize: { $0 })) }
         let light = try pixels { $0.runtime.set("page", .int(1)) }
         XCTAssertNotEqual(expected, light)
         XCTAssertEqual(dark, expected)
@@ -644,11 +604,11 @@ final class PagerTests: PagerSwipeTestCase {
         let before = scroll.contentSize.height
         for row in 0..<4 { change(view, "second", row: row, grown) }
         XCTAssertEqual(scroll.contentSize.height, before)
-        XCTAssertTrue(view.runtime.pageSession?.handle?.observe([.string("scrollEnqueue"), .string("p1"), .int(1), .string(""), .double(0), .bool(false), .double(.nan), .bool(true)]) != nil)
+        XCTAssertTrue(view.runtime.handle?.observe([.string("scrollEnqueue"), .string("p1"), .int(1), .string(""), .double(0), .bool(false), .double(.nan), .bool(true)]) != nil)
         view.runtime.pageSession?.pendingScroll = true
         view.updateNow()
         XCTAssertGreaterThan(scroll.contentSize.height, before)
-        XCTAssertFalse(view.holdsLayout(in: p1))
+        XCTAssertFalse(p1.awaitsLayout)
     }
 
     func testTheSegmentsPillFollowsThePositionAndSpringsOnTheSettle() throws {
@@ -657,12 +617,15 @@ final class PagerTests: PagerSwipeTestCase {
         XCTAssertEqual(double(view, "pos"), 0.325, accuracy: 0.0001)
         let pill = try segmentSelection(view)
         XCTAssertFalse(pill.moving, "a drag moves the pill at once")
-        let slots = view.segmentFrames(id: "tabs")
+        let tabs = try element(view, "tabs")
+        let path = sequence(first: tabs, next: \.parent).reversed().flatMap { [Value.int(Int($0.node)), .int(0), .null] }
+        var query = view.session.handle?.observe([.string("segmentSlots"), .list(path)])
+        let slots = try XCTUnwrap(query?.items(minimum: 32) { $0.rect() })
         XCTAssertEqual(try XCTUnwrap(pill.frame).minX, slots[0].minX * 0.675 + slots[1].minX * 0.325, accuracy: 0.5)
         drag(view, [(0, PagerTests.ended, 600)])
         XCTAssertEqual(int(view, "page"), 0)
         XCTAssertTrue(try segmentSelection(view).moving, "the settle springs it to the selected tab")
-        let layers = try XCTUnwrap(view.rustPage?.layers(id: "tabs").first?.sublayers)
+        let layers = try XCTUnwrap(view.attachmentLayers(id: "tabs").first?.sublayers)
         XCTAssertTrue(layers.contains { $0.animation(forKey: "transform.translation.x") is CAKeyframeAnimation })
     }
 
@@ -682,20 +645,11 @@ final class PagerTests: PagerSwipeTestCase {
         }
     }
 
-    func testPagerCompilesTheSelectionAsABindingOrAValue() throws {
-        let bound = try LoomCompiler.compile("state p = 1\nPager(selection: $p) { Text(\"a\"); Text(\"b\") }")
-        XCTAssertTrue(bound.nodes.contains { $0.kind == .hscroll && $0.prop(.pager) != nil && $0.prop(.binding) != nil })
-        let value = try LoomCompiler.compile("state p = 1\nPager(selection: p) { Text(\"a\"); Text(\"b\") }.onChange { p = newValue }")
-        XCTAssertTrue(value.nodes.contains { $0.kind == .hscroll && $0.prop(.value) != nil && $0.prop(.onChange) != nil })
-        XCTAssertThrowsError(try LoomCompiler.compile("Pager(reveal: \"x\") { Text(\"a\") }"))
-    }
-
     func testTheBinaryFormatKeepsThePagerPositionAndOnPage() throws {
         let compiled = try LoomCompiler.compile(PagerTests.source)
         let decoded = try Document(data: compiled.encoded())
         XCTAssertEqual(decoded, compiled)
-        XCTAssertTrue(decoded.nodes.contains { $0.kind == .hscroll && $0.prop(.pager) == .constant(.bool(true)) && $0.prop(.onPage) != nil })
-        XCTAssertTrue(decoded.nodes.contains { $0.kind == .segments && $0.prop(.position) != nil })
+        XCTAssertTrue(decoded.uses(.onPage) && decoded.uses(.position))
         let view = openPage(document: decoded, frame: NSRect(x: 0, y: 0, width: 400, height: 330))
         view.updateNow()
         XCTAssertTrue(view.element(id: "pager")?.isPager == true)

@@ -25,7 +25,7 @@ extension LoomPageLayers {
         if change == .keepsPlayer { l.hostedKey = key }
         if change == .replaces {
             detachHosted(l)
-            l.hosted = key.hasPrefix("frames:") ? LoomFramesLayer() : hostedLayers?(e)
+            l.hosted = key.hasPrefix("frames:") ? LoomFramesLayer() : hostedLayers?(e.slot)
             l.hostedKey = key
             if let h = l.hosted {
                 l.insertSublayer(h.layer, at: 0)
@@ -52,7 +52,7 @@ extension LoomPageLayers {
         LoomLayerTransaction.begin(animated: false)
         let previous = l.hostedSize
         l.hostedSize = l.bounds.size
-        LoomHostedLayersPlan.syncLayer(h, element: e, bounds: l.bounds, previousSize: previous, scale: scale, space: space, theme: theme)
+        LoomHostedLayersPlan.syncLayer(h, element: e.slot, bounds: l.bounds, previousSize: previous, scale: scale, space: space, theme: theme)
         LoomLayerTransaction.commit()
         if h is LoomHostedMotionLayer { showHosted(l, layerHostShown) }
     }
@@ -73,7 +73,7 @@ extension LoomPageLayers {
         LoomLayerTransaction.begin(animated: false)
         for l in dataHostedLayers.allObjects {
             guard let h = l.hosted, let e = l.owner, e.kind == .media, LoomMediaSource(e.style.image)?.dataID == dataID else { continue }
-            h.update(e, size: l.bounds.size, scale: scale, space: space, theme: theme)
+            h.update(e.slot, size: l.bounds.size, scale: scale, space: space, theme: theme)
         }
         LoomLayerTransaction.commit()
     }

@@ -15,7 +15,7 @@ final class EditorStateCompilationTests: XCTestCase {
             XCTAssertNil(prelude)
             XCTAssertNil(libraries)
             XCTAssertEqual(trust, .untrusted)
-            return (Document(state: [StateSlot(name: "v", initial: .int(17))]), [:])
+            return (try LoomCompiler.compile("state v = 17\nText(\"\")"), [:])
         }
         XCTAssertEqual(try EditorCompilation.stateValue(text, trust: .untrusted), .int(17))
         XCTAssertEqual(calls, 1)

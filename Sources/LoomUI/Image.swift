@@ -57,7 +57,7 @@ private final class MacImageLoadDisplay: LoomActionlessCALayer, LoomImageLoadDis
         contents = image
         if fades {
             let fade = CABasicAnimation(keyPath: "contents")
-            fade.duration = LoomSourceImageState<CGImage>.arrivalFade
+            fade.duration = LoomImageLoad.arrivalFade
             add(fade, forKey: "contents")
         }
     }

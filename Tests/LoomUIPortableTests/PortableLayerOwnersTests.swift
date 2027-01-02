@@ -14,7 +14,7 @@ final class PortableLayerOwnersTests: XCTestCase {
         var playsMedia: Bool { true }
         func attached(to host: LoomHost?) { hosts += host == nil ? -1 : 1 }
         func setPlayable(_ playable: Bool) { plays.append(playable) }
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
+        func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
     }
 
     private final class MovingSticker: Sticker, LoomHostedMotionLayer {
@@ -35,7 +35,7 @@ final class PortableLayerOwnersTests: XCTestCase {
         let view = LoomView(document: try LoomCompiler.compile(Self.grid), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: origin, size: CGSize(width: 50, height: 20)), trust: .app)
         view.hostedLayers = { [weak self] element in
             let sticker = Sticker()
-            self?.made[element.style.image] = sticker
+            self?.made[element.image] = sticker
             return sticker
         }
         return view
@@ -157,9 +157,9 @@ final class PortableLayerOwnersTests: XCTestCase {
         window.root.addSubview(first)
         window.root.addSubview(second)
         let sticker = MovingSticker()
-        first.hostedLayers = { $0.style.image == "a" ? sticker : nil }
+        first.hostedLayers = { $0.image == "a" ? sticker : nil }
         sticker.content.removeFromSuperlayer()
-        second.hostedLayers = { $0.style.image == "a" ? sticker : nil }
+        second.hostedLayers = { $0.image == "a" ? sticker : nil }
         let plays = sticker.plays.last
         first.runtime.set("shows", .bool(false))
         first.updateNow()

@@ -2,10 +2,6 @@ import Foundation
 import LoomCore
 
 @_spi(LoomDesktop) public enum LoomElementTexture {
-    public static func source(_ id: String, for consumer: Element?, in root: Element) -> Element? {
-        LoomInputLookup.element(id: id, in: root).flatMap { permits($0, for: consumer) ? $0 : nil }
-    }
-
     public static func pixels(_ size: CGSize, scale: CGFloat) -> (width: Int, height: Int)? {
         guard let width = Int(exactly: ceil(size.width * scale)), let height = Int(exactly: ceil(size.height * scale)),
               LoomShaderTextureSpec.valid(width, height) else { return nil }

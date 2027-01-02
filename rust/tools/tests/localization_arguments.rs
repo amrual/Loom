@@ -111,3 +111,52 @@ fn a_localized_text_that_needs_more_values_than_the_call_gives_is_reported() {
         "{report}"
     );
 }
+
+#[test]
+fn long_integer_placeholders_are_counted_like_the_formatter() {
+    let dir = Folder::new();
+    let env = Environment {
+        strings: [
+            ("LongPair".to_owned(), "%ld of %lld".to_owned()),
+            ("LongPositional".to_owned(), "%2$lld after %1$ld".to_owned()),
+            ("LongMixed".to_owned(), "%1$@ and %2$lld".to_owned()),
+            ("LongRepeated".to_owned(), "%1$lld, again %1$ld".to_owned()),
+            ("InvalidLength".to_owned(), "%llld %l@ %l".to_owned()),
+        ]
+        .into_iter()
+        .collect(),
+        ..Environment::default()
+    };
+    let file = dir.write(
+        "screen.loom",
+        r#"VStack {
+    Text(l10n("LongPair", 1))
+    Text(l10n("LongPositional", 1))
+    Text(l10n("LongMixed", "a"))
+    Text(l10n("LongRepeated", 1))
+    Text(l10n("InvalidLength", 1))
+}"#,
+    );
+    let report = env.check(&file).unwrap().json();
+    assert_eq!(
+        report
+            .matches("\"check\":\"localization-arguments\"")
+            .count(),
+        3,
+        "{report}"
+    );
+    for (line, key, needed, values) in [
+        (2, "LongPair", 2, 1),
+        (3, "LongPositional", 2, 1),
+        (4, "LongMixed", 2, 1),
+    ] {
+        let message = format!(
+            "the text of \\\"{key}\\\" needs {needed} values, but this call gives {values}, so it does not show in full"
+        );
+        assert!(report.contains(&format!("\"line\":{line},")), "{report}");
+        assert!(
+            report.contains(&format!("\"message\":\"{message}\"")),
+            "{report}"
+        );
+    }
+}

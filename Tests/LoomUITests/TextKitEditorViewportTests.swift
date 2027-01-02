@@ -108,15 +108,15 @@ final class TextKitEditorViewportTests: XCTestCase {
         XCTAssertEqual(sink.wheels, 1)
     }
 
-    func testDragSelectingBelowTheViewportScrollsIt() throws {
+    func testDragSelectingBelowTheViewportScrollsIt() {
         let (editor, view, _, window) = makeEditor()
+        defer { window.orderOut(nil) }
         type(lines: 8, into: view)
         editor.scroll(to: 0)
-        let start = view.convert(CGPoint(x: 2, y: 4), to: nil)
-        let below = view.convert(CGPoint(x: 20, y: 60), to: nil)
-        view.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: start, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
-        view.mouseDragged(with: try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDragged, location: below, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
-        view.mouseUp(with: try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: below, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        let below = CGPoint(x: 20, y: 60)
+        view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 2, y: 4), at: 0))
+        view.mouseDragged(with: event(view, .leftMouseDragged, below, at: 0))
+        view.mouseUp(with: event(view, .leftMouseUp, below, at: 0))
         XCTAssertGreaterThan(editor.scrollOffset, 0)
         XCTAssertGreaterThan(editor.selection.length, 0)
     }

@@ -8,7 +8,7 @@ private final class HostFramed: LoomHostFramedControl {
     let view = NSView()
     var slots: [CGRect] = []
     init() { view.wantsLayer = true }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     func slotChanged(_ frame: CGRect) { slots.append(frame) }
 }
 
@@ -38,7 +38,7 @@ final class HostFramedMediaTests: LoomUITestCase {
     func testTheHostOwnsTheFrameAndGetsTheSlot() throws {
         let framed = HostFramed()
         let plain = EmptyControl(layerBacked: true)
-        let view = try hostedPage(Self.source, media: { e, _ in e.style.image == "framed" ? framed as LoomNativeControl : plain })
+        let view = try hostedPage(Self.source, media: { e, _ in e.image == "framed" ? framed as LoomNativeControl : plain })
         XCTAssertTrue(framed.view.superview === view, Self.behaviors[4])
         XCTAssertEqual(framed.slots, [NSRect(x: 0, y: 0, width: 50, height: 40)], Self.behaviors[1])
         XCTAssertEqual(framed.view.frame, .zero, Self.behaviors[0])
@@ -73,7 +73,7 @@ final class HostFramedMediaTests: LoomUITestCase {
     func testARecreatedControlGetsItsSlotAgain() throws {
         var made: [HostFramed] = []
         let view = try hostedPage(Self.source, media: { e, _ in
-            guard e.style.image == "framed" else { return EmptyControl(layerBacked: true) }
+            guard e.image == "framed" else { return EmptyControl(layerBacked: true) }
             let m = HostFramed()
             made.append(m)
             return m
@@ -95,7 +95,7 @@ final class HostFramedMediaTests: LoomUITestCase {
         }.frame(width: 300, height: 300)
         """, media: { e, _ in
             let m = HostFramed()
-            made[e.style.image] = m.view
+            made[e.image] = m.view
             return m
         })
         func order() -> [String] { view.subviews.compactMap { v in made.first(where: { $0.value === v })?.key } }

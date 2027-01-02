@@ -14,8 +14,8 @@ private final class FakeInput: LoomNativeTextInput {
 
     init() { FakeInput.created += 1 }
 
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-        if field.stringValue != element.style.text { field.stringValue = element.style.text }
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {
+        if field.stringValue != element.text { field.stringValue = element.text }
     }
 
     func frame(for rect: CGRect) -> CGRect { rect.insetBy(dx: -5, dy: -8) }

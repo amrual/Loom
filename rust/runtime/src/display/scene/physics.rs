@@ -283,9 +283,6 @@ pub(crate) struct Simulations {
     drawn: usize,
     primary: Option<InstanceId>,
     pub heard: events::Heard,
-    host: events::Host,
-    host_tick: bool,
-    pending_tick: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -325,12 +322,6 @@ impl super::Scene {
         })
     }
 
-    pub fn take_physics_tick(&self) -> Option<f64> {
-        let mut sims = self.simulations.lock().ok()?;
-        sims.host_tick = !sims.heard.has("tick");
-        sims.pending_tick.take()
-    }
-
     pub(crate) fn physics_drives_clock(&self, ticking: bool) -> bool {
         self.simulations.lock().is_ok_and(|sims| {
             sims.worlds.values().any(|sim| !sim.blocked && !sim.config.paused && (ticking || sim.config.time_scale > 0.))
@@ -345,13 +336,6 @@ impl super::Scene {
 
     pub(crate) fn physics_changed(&self) -> bool {
         self.simulations.lock().is_ok_and(|s| s.changed)
-    }
-
-    pub(crate) fn host_physics_moving(&self) -> bool {
-        self.simulations.lock().is_ok_and(|sims| {
-            sims.host_tick && sims.primary.and_then(|id| sims.worlds.get(&id))
-                .is_some_and(|sim| !sim.blocked && !sim.config.paused && sim.config.time_scale > 0.)
-        })
     }
 
     pub fn physics_stats(&self) -> Option<(usize, usize, i64, u64, bool, bool)> {
@@ -535,7 +519,7 @@ impl Simulations {
         }
         sim.camera = None;
         sim.drawn = true;
-        sim.heard = self.host.hearing(self.heard);
+        sim.heard = self.heard;
         if sim.room.is_none() && let Some((due, elapsed)) = sim.wind(time) {
             for _ in 0..due {
                 sim.step();
@@ -1295,24 +1279,6 @@ mod tests {
         assert!(send(4, 26.).is_some());
         scene.simulations.lock().unwrap().worlds.get_mut(&WORLD).unwrap().remove(ITEM);
         assert!(held().is_none());
-    }
-
-    #[test]
-    fn host_ticks_keep_an_empty_physics_container_alive_only_while_enabled() {
-        let mut sims = Simulations::default();
-        let frame = FRAME;
-        let mut cfg = config();
-        let id = InstanceId(41);
-        sims.begin(id, frame, cfg.clone(), Trust::App, 0.);
-        sims.finish();
-        let mut scene = super::super::Scene::default();
-        scene.simulations = Arc::new(std::sync::Mutex::new(sims));
-        assert!(!scene.host_physics_moving());
-        assert_eq!(scene.take_physics_tick(), None);
-        assert!(scene.host_physics_moving());
-        cfg.paused = true;
-        scene.simulations.lock().unwrap().begin(id, frame, cfg, Trust::App, 1.);
-        assert!(!scene.host_physics_moving());
     }
 
     #[test]

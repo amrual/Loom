@@ -1,6 +1,6 @@
 use super::{
     Point,
-    menu::{MenuAction, MenuEntry, MenuKey, MenuKeyboard, MenuText, step},
+    menu::{Equivalent, MenuAction, MenuEntry, MenuKey, MenuKeyboard, MenuText, step},
     submenu::{self, Arm, Entry, Focus, Rows, Way, WayStep},
 };
 use crate::model::Frame;
@@ -52,6 +52,7 @@ impl Row {
 
 struct Pending {
     load: submenu::Load,
+    keyboard: bool,
     title: String,
 }
 
@@ -200,6 +201,8 @@ pub struct MenuStack {
     cancels: Vec<Cancel>,
     leaving: Option<f64>,
     shortcut: Option<Shortcut>,
+    pub parent_shortcuts: u8,
+    opening: Option<super::opening::OpeningRow<(usize, usize)>>,
 }
 
 impl MenuStack {
@@ -216,6 +219,8 @@ impl MenuStack {
             cancels: Vec::new(),
             leaving: None,
             shortcut: None,
+            parent_shortcuts: 0,
+            opening: None,
         }
     }
 
@@ -237,6 +242,14 @@ impl MenuStack {
 
     pub fn hovered(&self, level: usize) -> Option<usize> {
         self.levels.get(level)?.hovered
+    }
+
+    pub fn begin_press(&mut self, level: usize, row: Option<usize>, covered: bool) {
+        self.opening = Some(super::opening::OpeningRow::new(row.map(|i| (level, i)), covered));
+    }
+
+    pub fn drag(&mut self, level: usize, row: Option<usize>) -> bool {
+        self.opening.as_mut().is_some_and(|press| press.picks(row.map(|i| (level, i))))
     }
 
     pub fn flags(&self, level: usize) -> impl Iterator<Item = u8> + '_ {
@@ -392,6 +405,11 @@ impl MenuStack {
         } else if self.leaving.is_none() {
             self.leaving = Some(now + submenu::CLOSE_DELAY);
         }
+    }
+
+    pub fn takes_priority(&self, code: u16, flags: u32, equivalent: Equivalent) -> bool {
+        code == 53 || (code == 48 && flags & super::keyboard::CONTROL == 0)
+            || self.parent_shortcuts & equivalent as u8 != 0
     }
 
     pub fn equivalent(&self, level: usize, key: &str) -> Option<usize> {
@@ -767,6 +785,7 @@ impl MenuStack {
             self.request = self.request.wrapping_add(1);
             let r = &l.rows[row];
             l.loading = Some(Pending {
+                keyboard,
                 load: submenu::Load {
                     request: self.request,
                     row,
@@ -818,12 +837,15 @@ impl MenuStack {
             ..r.entry(u64::from(r.title == pending.title))
         });
         let accepted = asked.accept(&mut Some(load.request), current.as_slice(), loaded.nonempty);
+        let keyboard = pending.keyboard;
         l.loading = None;
-        let selected = l.selected;
         if !accepted {
             return None;
         }
-        Some(load.focus(revision, || loaded.under, || selected))
+        if keyboard && l.selected == Some(load.row) {
+            return Some(Some(Focus::Keyboard));
+        }
+        Some(load.focus(revision, || loaded.under, || l.selected))
     }
 }
 

@@ -12,7 +12,7 @@ private final class PortableCubePage: LoomHostFramedControl {
     var mountHost: LoomHost { view }
     let followsAncestorTransforms: Bool, followsAncestorOpacity: Bool
     init(transforms: Bool = false, opacity: Bool = false) { (followsAncestorTransforms, followsAncestorOpacity) = (transforms, opacity) }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     func slotChanged(_ frame: CGRect) { view.frame = frame }
 }
 
@@ -63,7 +63,7 @@ final class NativeCubeFollowTests: HeldMotionTestCase {
         var pages: [String: LoomHostView] = [:]
         let view = LoomView(document: document, frame: Self.pageFrame, media: { element, _ in
             let page = PortableCubePage(transforms: transforms, opacity: opacity)
-            pages[element.style.image] = page.view
+            pages[element.image] = page.view
             return page
         }, trust: .app, rendersInitially: false)
         window.root.addSubview(view)
@@ -322,7 +322,7 @@ final class NativeCubeFollowTests: HeldMotionTestCase {
         var hosts: [String: LoomHostView] = [:]
         let view = LoomView(document: try LoomCompiler.compile(source), frame: window.root.bounds, media: { element, _ in
             let host = LoomHostView(frame: .zero)
-            hosts[element.style.image] = host
+            hosts[element.image] = host
             return LoomHostedControl(host)
         }, trust: .app, rendersInitially: false)
         window.root.addSubview(view)

@@ -13,7 +13,7 @@ pub(super) struct Picture(pub still::DerivedImage);
 
 impl Picture {
     pub fn empty() -> Self {
-        Self(still::loom_image_derive([0u8; 4].as_slice().into(), 1))
+        Self(still::loom_image_derive([0u8; 4].as_slice().into(), 1, None))
     }
 
     pub fn slot(&self, [width, height]: [u32; 2]) -> HostPicture {
@@ -165,6 +165,8 @@ pub(crate) struct ResidentLoop {
     element: u64,
     start: f64,
     pub outline: still::DerivedImage,
+    pub tint: u32,
+    pub staged_tint: u32,
     pub notified: bool,
     pub reduced: bool,
     pub restages: bool,
@@ -176,12 +178,24 @@ pub(crate) struct ResidentLoop {
 
 impl ResidentLoop {
     pub fn new(owner: u64, element: u64, reports: bool) -> Self {
-        Self { owner, element, start: picture_time(), outline: Default::default(), notified: false, reduced: false, restages: false, ahead: false, opens: false, reports, arrival: None }
+        Self { owner, element, start: picture_time(), outline: Default::default(), tint: 0, staged_tint: 0, notified: false, reduced: false, restages: false, ahead: false, opens: false, reports, arrival: None }
+    }
+
+    pub fn sample_tint(self) -> u32 {
+        if self.tint == 0 { return 0; }
+        STORE.with_borrow(|store| if store.is_tintable(self.owner, self.element) { self.tint } else { 0 })
     }
 
     pub fn silhouette(self) -> Option<std::sync::Arc<gpui::RenderImage>> {
         if !still::loom_image_derived_exists(self.outline) { return None; }
         super::still(self.outline.id).filter(|image| image.size(0).width.0 > 1)
+    }
+
+    pub fn finish_outline(&mut self) {
+        if self.outline.id != 0 {
+            still::loom_image_close_derived(self.outline);
+            self.outline = Default::default();
+        }
     }
 
     pub fn address(self) -> (u64, u64) {
@@ -200,7 +214,7 @@ impl ResidentLoop {
         let (id, wait, asked) = STORE.with_borrow_mut(|store| {
             let time = self.start + elapsed;
             if self.opens && self.ahead { return Some((store.pixels(self.owner, self.element)?.0.id, f64::INFINITY, false)); }
-            if self.opens && store.starts_with_page(self.owner, self.element) { return None; }
+            if self.opens && self.tint == 0 && store.starts_with_page(self.owner, self.element) { return None; }
             let started = store.start_clip(self.owner, self.element, time, !self.ahead);
             if let Some((picture, wait, asked)) = store.stream_frame(self.owner, self.element, time) {
                 return Some((picture.0.id, wait, asked || started == Some(true)));

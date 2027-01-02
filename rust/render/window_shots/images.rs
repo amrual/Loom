@@ -407,9 +407,11 @@ fn an_icon_is_sliced() {
     let look = PictureLook::default();
     let pictures = Pictures::new().icon("tile", &icon([10, 10]), look).icon("wide", &icon([40, 20]), look);
     pictures.show();
-    let shot = |image: &str| Shown::open(&format!("ZStack {{ {image}.frame(width: 40, height: 20) }}"), 60., 60., 1.).shot();
-    let wide = shot("Image(\"wide\")");
-    for mode in ["slice 3 2 4 4", "nine 3,2,4,4"] {
-        assert_eq!(shot(&format!("Image(\"tile\").contentMode(\"{mode}\")")).differs(&wide), 0, "{mode}");
+    for scale in [1., 2.] {
+        let shot = |image: &str| Shown::open(&format!("ZStack {{ {image}.frame(width: 40, height: 20) }}"), 60., 60., scale).shot();
+        let wide = shot("Image(\"wide\")");
+        for mode in ["slice 3 2 4 4", "nine 3,2,4,4"] {
+            assert_eq!(shot(&format!("Image(\"tile\").contentMode(\"{mode}\")")).differs(&wide), 0, "{mode} at {scale}");
+        }
     }
 }

@@ -722,7 +722,8 @@ fn typed_label(page: &Snapshot<'_, '_>, cmd: &loom_runtime::display::Command, fr
     use loom_runtime::{controls::field_label::FieldLabel, display::DisplayLayer};
     if !labels.direct { return Some(None) }
     let layer = DisplayLayer { instance: cmd.instance, element: cmd.element, frame, clip: frame, opacity: 1., ops: 0 };
-    let Some(label) = FieldLabel::read(page.layout, page.session, &layer).ok()? else { return Some(None) };
+    let Some(mut label) = FieldLabel::read(page.layout, page.session, &layer).ok()? else { return Some(None) };
+    if let Some(window) = page.layout.field_window.as_ref().filter(|window| page.session.instances()[cmd.instance as usize].identity == window.identity) { super::show_window(&mut label, window); }
     let line = labels.measure("A", font, None, None)?;
     let mut area = label.frame;
     if let Some(lines) = label.lines { (area.y, area.height) = (lines.top(area, line.height, 0.), line.height); }

@@ -15,7 +15,6 @@ public final class LoomPendingReveal {
     public let id: String
     public let mode: LoomRevealMode
     public var waitingForLazyRows = false
-    var listRevisions: [UInt64]?
     private var placementCompletion: (() -> Void)?
 
     public init(id: String, mode: LoomRevealMode, placementCompletion: (() -> Void)? = nil) {

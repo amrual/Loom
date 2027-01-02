@@ -59,15 +59,23 @@ pub fn engine_features(document: &Document<'_>) -> Vec<Feature> {
     if calls_of("bot.") {
         add(BOT, "bot.call");
     }
-    let containers: Vec<PropertyValue> = if physics {
-        page.nodes().filter_map(|(_, node)| page.prop(node, PropKey::Physics)).collect()
-    } else {
-        Vec::new()
-    };
-    if containers.iter().any(|&value| is_continuous(&page, value)) {
+    let (mut container_count, mut continuous) = (0, false);
+    if physics {
+        for (_, node) in page.nodes() {
+            let mut has_physics = false;
+            for (key, value) in page.props(node) {
+                if key == PropKey::Physics as u16 {
+                    has_physics = true;
+                    continuous |= is_continuous(&page, value);
+                }
+            }
+            container_count += usize::from(has_physics);
+        }
+    }
+    if continuous {
         add(GAMES, "Physics(continuous: true)");
     }
-    if containers.len() > 1 {
+    if container_count > 1 {
         add(GAMES, "several Physics containers");
     }
     if calls("p2d.steer") {
@@ -76,7 +84,7 @@ pub fn engine_features(document: &Document<'_>) -> Vec<Feature> {
     if game {
         add(GAMES, "Sprite");
     }
-    if !containers.is_empty() && (handles("tick") || handles("fixedTick")) {
+    if container_count > 0 && (handles("tick") || handles("fixedTick")) {
         add(GAMES, "on tick next to Physics");
     }
     if calls_of("haptic.") {

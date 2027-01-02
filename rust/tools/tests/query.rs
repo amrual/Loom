@@ -30,6 +30,7 @@ fn selectors_read_geometry_ancestry_style_and_state() {
     let ids: Vec<_> = page.field("matches").as_list().unwrap().iter().map(|row| row.string("id")).collect();
     assert_eq!(ids, [Some("title"), Some("label")]);
     for (selector, expected) in [
+        ("kind=text", &["title", "label", "terms", "sum", "street"][..]),
         ("kind=text and width>0", &["title", "label"][..]),
         ("kind=text and truncated", &["title"]),
         ("ancestor=page and width<=60", &["0.1", "label"]),

@@ -452,13 +452,41 @@ pub fn title<'a>(
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Equivalent {
-    None,
-    CmdS,
-    CmdC,
-    CmdE,
-    CmdR,
+    None = 0,
+    CmdS = 1,
+    CmdC = 2,
+    CmdE = 4,
+    CmdR = 8,
 }
 impl Equivalent {
+    pub fn pressed(code: u16, characters: &str, flags: u32) -> Self {
+        if flags & (COMMAND | SHIFT | OPTION | CONTROL) != COMMAND {
+            return Self::None;
+        }
+        match characters.as_bytes() {
+            [b's' | b'S'] => Self::CmdS,
+            [b'c' | b'C'] => Self::CmdC,
+            [b'e' | b'E'] => Self::CmdE,
+            [b'r' | b'R'] => Self::CmdR,
+            [33..=126, ..] => Self::None,
+            _ if characters.chars().next().and_then(|c| c.to_lowercase().next()).is_some_and(|c| c.is_ascii_graphic()) => Self::None,
+            _ => match code {
+                1 => Self::CmdS,
+                8 => Self::CmdC,
+                14 => Self::CmdE,
+                15 => Self::CmdR,
+                _ => Self::None,
+            },
+        }
+    }
+
+    pub fn named(label: &str) -> Self {
+        [Self::CmdS, Self::CmdC, Self::CmdE, Self::CmdR]
+            .into_iter()
+            .find(|key| key.label() == label)
+            .unwrap_or(Self::None)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::None => "",

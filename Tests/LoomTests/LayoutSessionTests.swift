@@ -206,17 +206,6 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertEqual(durations, [0.3, 0])
     }
 
-    func testSizeFollowsAChangedText() throws {
-        let document = try LoomCompiler.compile("state title = \"A\"\nVStack(spacing: 0) { Text(title).lineLimit(10) }.fillWidth()")
-        let session = LoomLayoutSession(document: document, measurer: FixedMeasurer())
-        XCTAssertEqual(session.size(maxWidth: 70), CGSize(width: 70, height: 16))
-        _ = session.layout(in: CGSize(width: 70, height: 16))
-        session.runtime.set("title", .string(String(repeating: "a", count: 25)))
-        XCTAssertEqual(session.size(maxWidth: 70), CGSize(width: 70, height: 48))
-        session.runtime.set("title", .string("B"))
-        XCTAssertEqual(session.size(maxWidth: 70), CGSize(width: 70, height: 16))
-    }
-
     func testSizeCountsLazyRowsByTheFirstRow() throws {
         let document = try LoomCompiler.compile("""
         List(spacing: 0) { for i in range(5000) key i { Rect().fillWidth().frame(height: 100) } }.fillWidth()
@@ -335,10 +324,13 @@ final class LayoutSessionTests: XCTestCase {
         let session = try makeSession(source, [:])
         _ = session.layout(in: CGSize(width: 200, height: 400))
         let rows = try XCTUnwrap(session.runtime.lazyForEaches.first)
-        session.realizeAllRows(containing: [.slider])
         XCTAssertLessThan(rows.children.count, 120)
-        session.realizeAllRows(containing: [.textField])
+        session.realizeFieldRows()
         XCTAssertEqual(rows.children.compactMap { $0.locals.last?.asInt }, Array(0..<400))
+        let plain = try makeSession(source.replacingOccurrences(of: "TextField(text: $value)", with: "Slider($value)").replacingOccurrences(of: "\"\"", with: "0"), [:])
+        _ = plain.layout(in: CGSize(width: 200, height: 400))
+        plain.realizeFieldRows()
+        XCTAssertLessThan(try XCTUnwrap(plain.runtime.lazyForEaches.first).children.count, 120)
     }
 
     func testAViewThatTurnsInPlaceKeepsItsFrame() throws {

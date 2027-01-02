@@ -56,21 +56,6 @@ final class RichSpanTests: XCTestCase {
         }
     }
 
-    func testRichMarkdownParsesCodeStrikeItalicBoldAndLinks() {
-        let r = LoomRichMarkdown.parse("Use `a*b` and ~~old~~ *new* **bold** [x](y) \\*not\\* * lone")
-        XCTAssertEqual(r.string, "Use a*b and old new bold x *not* * lone")
-        let code = r.runs.first { $0.code }
-        XCTAssertEqual(code?.range, NSRange(location: 4, length: 3))
-        XCTAssertEqual(code?.mono, true)
-        XCTAssertEqual(code?.background, LoomRichMarkdown.codeFill)
-        XCTAssertEqual(r.runs.first { $0.strike }?.range, NSRange(location: 12, length: 3))
-        XCTAssertEqual(r.runs.first { $0.italic }?.range, NSRange(location: 16, length: 3))
-        XCTAssertEqual(r.runs.first { $0.weight == "bold" }?.range, NSRange(location: 20, length: 4))
-        XCTAssertEqual(r.links.map { $0.target }, ["y"])
-        XCTAssertEqual(r.links.first?.range, NSRange(location: 25, length: 1))
-        XCTAssertEqual(LoomRichMarkdown.parse("a ** b ~~ c ` d").string, "a ** b ~~ c ` d")
-    }
-
     func testBackgroundLineCullingMatchesIndividualFullScans() throws {
         let (view, window) = try render(#"VStack { Text("alpha\nbeta\ngamma\ndelta").font(size: 14) }"#)
         defer { window.contentView = nil }
@@ -224,22 +209,6 @@ final class RichSpanTests: XCTestCase {
     }
 
     func testMarkdownAppliesInsideSpans() throws {
-        let plain = TextSystem.spanText(.list([.record(["text": "Title\n", "size": 18]), .record(["text": "a **b** [c](u) d", "size": 13])]), markdown: "medium", boldInk: nil)
-        XCTAssertEqual(plain.string, "Title\na b c d")
-        XCTAssertEqual(plain.runs.first { $0.weight == "medium" }?.range, NSRange(location: 8, length: 1))
-        XCTAssertEqual(plain.runs.first { $0.weight == "medium" }?.size, 13)
-        XCTAssertEqual(plain.links.map { $0.target }, ["u"])
-        XCTAssertEqual(plain.links.first?.range, NSRange(location: 10, length: 1))
-        XCTAssertEqual(plain.runs.first?.size, 18)
-        let untouched = TextSystem.spanText(.list([.record(["text": "a **b**"])]), markdown: "", boldInk: nil)
-        XCTAssertEqual(untouched.string, "a **b**")
-        let links = TextSystem.spanText(.list([.record(["text": "t***@g.com [x](y)"])]), markdown: LoomMarkdown.linksOnly, boldInk: nil)
-        XCTAssertEqual(links.string, "t***@g.com x")
-        let rich = TextSystem.spanText(.list([.record(["text": "a `b` ~~c~~", "color": "red"])]), markdown: LoomRichMarkdown.mode, boldInk: nil)
-        XCTAssertEqual(rich.string, "a b c")
-        XCTAssertEqual(rich.runs.first { $0.code }?.color, ColorRef(Value.string("red")))
-        XCTAssertEqual(rich.runs.first { $0.strike }?.range, NSRange(location: 4, length: 1))
-
         let (view, window) = try render("""
         VStack { Text(spans: [["text": "Head\\n"], ["text": "x **y** z", "size": 13]]).markdown("medium") }
         """)

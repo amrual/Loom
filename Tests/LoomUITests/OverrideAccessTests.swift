@@ -262,19 +262,15 @@ final class OverrideAccessTests: XCTestCase {
         XCTAssertThrowsError(try LoomPortableAST.apply([["old": "a", "new": "a"]], to: "a"))
     }
 
-    func navigateLibraries(onLink: @escaping () -> Void) -> LoomLibraries {
+    func testUserPreviewRefusesDirectPagesWithoutRunningAppActions() throws {
+        var linked = false
         let navigate = LoomLibraries([
             LoomLibrary(name: "navigate", summary: "Navigation", functions: [
                 LoomFunction("link", ["url"], kind: .action, access: .user, summary: "Opens the link."),
             ]),
         ])
-        navigate.implementAction("navigate.link") { _, _ in onLink() }
-        return LoomLibraries.standard.merged(with: navigate)
-    }
-
-    func testRenderRecordsAppActionsInsteadOfRunningThem() throws {
-        var linked = false
-        let libraries = navigateLibraries { linked = true }
+        navigate.implementAction("navigate.link") { _, _ in linked = true }
+        let libraries = LoomLibraries.standard.merged(with: navigate)
         let host = LoomDirectoryHost(bundled: { [:] }, overrides: tempDir(), renderDirectory: tempDir(), prelude: nil,
                                      context: {
                                          var context = LoomUIContext(theme: .light, localize: { $0 })
@@ -293,37 +289,7 @@ final class OverrideAccessTests: XCTestCase {
         let result = tools.call("loom_render", ["source": source, "actions": [["tap": "go"]]])
         XCTAssertNil(result["errors"], "\(result)")
         XCTAssertFalse(linked, "the preview must not run the app action")
-        XCTAssertEqual(result["skippedActions"] as? [String], ["navigate.link"], "\(result)")
-        XCTAssertEqual((result["state"] as? [String: Any])?["opened"] as? Int, 1, "the tap still runs the handler: \(result)")
-        let notes = try XCTUnwrap(result["notes"] as? [String], "\(result)")
-        XCTAssertTrue(notes.contains { $0.contains("previews don't run app actions; skipped: navigate.link") }, "\(notes)")
-        let events = (result["events"] as? [[String: Any]]) ?? []
-        XCTAssertEqual(events.compactMap { $0["event"] as? String }, ["tapped"], "standard actions keep working: \(result)")
-    }
-
-    func testRecordingActionsKeepsWhatTheKeptLibrariesImplement() throws {
-        var ran: [String] = []
-        let declarations = [
-            LoomLibrary(name: "a", summary: "Test", functions: [
-                LoomFunction("keep", kind: .action, access: .user, summary: "Kept."),
-                LoomFunction("drop", kind: .action, access: .user, summary: "Replaced."),
-            ]),
-        ]
-        let all = LoomLibraries(declarations)
-        all.implementAction("a.keep") { _, _ in ran.append("keep") }
-        all.implementAction("a.drop") { _, _ in ran.append("drop") }
-        let kept = LoomLibraries(declarations)
-        kept.implementAction("a.keep") { _, _ in }
-        var recorded: [String] = []
-        let recording = all.recordingActions(keeping: kept) { recorded.append($0) }
-        let document = try LoomCompiler.compile("import a\nButton(\"x\") { a.keep(); a.drop() }", libraries: recording, trust: .user)
-        let resolved = recording.resolve(document, trust: .user)
-        let call = LoomCall { _, _ in }
-        for name in ["a.keep", "a.drop"] {
-            let index = try XCTUnwrap(document.functions.firstIndex(of: name))
-            try XCTUnwrap(resolved.actions[index])([], call)
-        }
-        XCTAssertEqual(ran, ["keep"])
-        XCTAssertEqual(recorded, ["a.drop"])
+        XCTAssertEqual(result["ok"] as? Bool, false)
+        XCTAssertEqual(result["error"] as? String, "A user document cannot open a direct page")
     }
 }

@@ -6,8 +6,6 @@ import LoomGeometry
 
 final class LoomBitmapContext: LoomDrawingContext {
     private typealias State = (ctm: CGAffineTransform, device: CGAffineTransform, clipBox: CGRect, quality: LoomPictureDrawing.Quality)
-    private static let qualities: [LoomPictureDrawing.Quality] = [.automatic, .none, .low, .medium, .high]
-    private static let blends: [LoomPictureDrawing.Blend] = [.normal, .copy, .softLight, .sourceIn, .destinationIn, .destinationOut, .difference]
 
     private let width: Int, height: Int, packedRows: Bool
     private var ops: [UInt8] = [], opCount: UInt32 = 0, images: [LoomPixelGrid] = []
@@ -61,8 +59,8 @@ final class LoomBitmapContext: LoomDrawingContext {
         var r = LoomRustReader(bytes)
         guard let id = r.integer(8), let ctm = readAffine(&r), let device = readAffine(&r),
               let tag = r.byte(), let clip: CGRect = (tag == 0 ? .null : tag == 2 ? .infinite : tag == 1 ? r.rect() : nil),
-              let q = r.byte().map(Int.init), Self.qualities.indices.contains(q) else { return fallback }
-        stateHandle = id; let state: State = (ctm, device, clip, Self.qualities[q]); cached = state; return state
+              let q = r.byte().map(Int.init), LoomPictureDrawing.qualities.indices.contains(q) else { return fallback }
+        stateHandle = id; let state: State = (ctm, device, clip, LoomPictureDrawing.qualities[q]); cached = state; return state
     }
 
     private func addImage(_ image: LoomPixelImage) -> UInt32? {
@@ -74,7 +72,7 @@ final class LoomBitmapContext: LoomDrawingContext {
     var ctm: CGAffineTransform { queryState().ctm }
     var interpolationQuality: LoomPictureDrawing.Quality {
         get { queryState().quality }
-        set { emitState(9) { $0.append(UInt8(Self.qualities.firstIndex(of: newValue) ?? 0)) } }
+        set { emitState(9) { $0.append(UInt8(LoomPictureDrawing.qualities.firstIndex(of: newValue) ?? 0)) } }
     }
 
     func saveGState() { emitState(0, invalidates: false) }
@@ -86,7 +84,7 @@ final class LoomBitmapContext: LoomDrawingContext {
         emit(5); let c: [CGFloat] = color.components.flatMap { $0.count > 1 ? [$0.count == 4 ? $0[2] : $0[0], $0.count == 4 ? $0[1] : $0[0], $0[0], $0.last!] : nil } ?? [0, 0, 0, 1]
         c.forEach { Self.f64($0, into: &ops) }
     }
-    func setBlendMode(_ mode: LoomPictureDrawing.Blend) { emit(6); ops.append(UInt8(Self.blends.firstIndex(of: mode) ?? 0)) }
+    func setBlendMode(_ mode: LoomPictureDrawing.Blend) { emit(6); ops.append(UInt8(LoomPictureDrawing.blends.firstIndex(of: mode) ?? 0)) }
     func setAllowsAntialiasing(_ allows: Bool) { emitState(7, invalidates: false) { $0.append(allows ? 1 : 0) } }
     func setShouldAntialias(_ antialiases: Bool) { emitState(8, invalidates: false) { $0.append(antialiases ? 1 : 0) } }
     func setAllowsFontSmoothing(_ allows: Bool) {}
@@ -118,7 +116,7 @@ final class LoomBitmapContext: LoomDrawingContext {
         emit(21); Self.int(idx, into: &ops); Self.rect(CGRect(x: box.minX, y: page.height - box.maxY, width: box.width, height: box.height), into: &ops); ops.append(1); Self.affine(flip, into: &ops)
     }
 
-    func draw(_ ink: LoomContextInk, dirtyRect: CGRect) -> Bool {
+    func draw(_ ink: LoomPictureDrawing.Page, dirtyRect: CGRect) -> Bool {
         let state = queryState(), device = state.device, scale = abs(device.a * device.d - device.b * device.c).squareRoot()
         guard let picture = ink.picture(in: dirtyRect.intersection(state.clipBox), scale: scale), let idx = addImage(picture.image) else { return false }
         let upright = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: picture.frame.minY + picture.frame.maxY)

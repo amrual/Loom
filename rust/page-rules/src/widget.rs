@@ -156,7 +156,9 @@ fn effects(page: &Page) -> Verdict {
         .collect();
     let maps: Vec<_> = page
         .nodes()
-        .filter(|(_, node)| page.prop(node, PropKey::Game).is_some_and(|value| asset(page, "map", value).is_some()))
+        .filter(|(_, node)| {
+            page.props(node).any(|(key, value)| key == PropKey::Game as u16 && asset(page, "map", value).is_some())
+        })
         .map(|(index, _)| index)
         .collect();
     if emitters.is_empty() && maps.is_empty() {

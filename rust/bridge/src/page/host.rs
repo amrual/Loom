@@ -5,7 +5,7 @@ use loom_runtime::{
     display::{SceneShader, curve},
     number::parse_double,
     hashing::WordHasher,
-    layout::{page::PageLayout, style::Align, tree::Kind},
+    layout::{style::Align, tree::Kind},
     model::Value,
     page::Snapshot,
     session::{EvaluatedProperty, Session},
@@ -814,27 +814,60 @@ pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, handed_motion
     bytes.clear();
     let is_media = page.session.instances().get(instance as usize)?.kind == Kind::Media as u8;
     let motion = is_media.then(|| (f64::INFINITY, handed_motion.unwrap_or_default()));
-    append_rows(page.session, instance, None, moved, turned(page, instance), Rows::Target(motion), bytes)?;
-    if page.session.instances().get(instance as usize)?.kind == Kind::Particles as u8 {
-        let mut w = Writer(std::mem::take(bytes));
-        let start = w.0.len();
-        let written = page.layout.element(instance as usize).and_then(|element| w.emitter(page.layout, element)).and_then(|()| w.count(w.0.len() - start));
-        *bytes = w.0;
-        return written;
+    append_rows(page.session, instance, None, moved, turned(page, instance), Rows::Target(motion), bytes)
+}
+
+pub(crate) fn emitter(
+    page: &Snapshot<'_, '_>,
+    element: u32,
+    settings: Value,
+    size: [f64; 2],
+    previous: Option<(u64, bool)>,
+) -> Option<(Vec<u8>, u64, bool)> {
+    let mut w = Writer(Vec::with_capacity(320));
+    w.byte(Kind::Particles as u8)?;
+    let Some(emitter) = page.layout.hosted_emitter(element) else {
+        w.byte(0)?;
+        return Some((w.0, 0, false));
+    };
+    let values = page.session.values();
+    let mut modes = ["point", "volume", "unordered"];
+    if let Value::Record(id) = settings {
+        let (keys, fields) = values.record(id).ok()?;
+        for (&key, &field) in keys.iter().zip(fields) {
+            let Value::String(id) = field else { continue };
+            match values.string(key).ok()? {
+                "shape" => modes[0] = values.string(id).ok()?,
+                "mode" => modes[1] = values.string(id).ok()?,
+                "renderMode" => modes[2] = values.string(id).ok()?,
+                _ => {}
+            }
+        }
     }
-    Some(())
+    let action = w.0.len();
+    w.byte(0)?;
+    let [x, y] = emitter.area.center;
+    let [width, height] = emitter.area.size;
+    w.floats(&[x * size[0], y * size[1], width * size[0], height * size[1]])?;
+    for mode in modes { w.string(mode)?; }
+    let start = w.0.len();
+    let burst = emitter.burst.unwrap_or(0.);
+    w.floats(&[burst])?;
+    w.byte(emitter.hidden.into())?;
+    w.cells(&emitter)?;
+    let mut hash = WordHasher::default();
+    hash.write(&w.0[start..]);
+    let key = hash.finish().max(1);
+    let replace = previous.is_none_or(|old| old.0 != key);
+    let playback = replace || previous.is_none_or(|old| old.1 != emitter.playing);
+    w.0[action] = 1 | (u8::from(replace) << 1) | (u8::from(playback) << 2) | (u8::from(emitter.playing && burst <= 0.) << 3);
+    if !replace { w.0.truncate(start + 8); }
+    if !emitter.playing { w.0[start..start + 8].fill(0); }
+    Some((w.0, key, emitter.playing))
 }
 
 impl Writer {
-    fn emitter(&mut self, layout: &PageLayout, element: u32) -> Option<()> {
-        let emitter = layout.hosted_emitter(element);
-        self.byte((emitter.is_none() || layout.sprite_particles(element)).into())?;
-        let Some(emitter) = emitter else { return Some(()) };
-        self.floats(&emitter.area.center)?;
-        self.floats(&emitter.area.size)?;
-        self.byte(emitter.playing.into())?;
-        self.byte(emitter.hidden.into())?;
-        self.floats(&[emitter.burst.unwrap_or(0.)])?;
+    fn cells(&mut self, emitter: &loom_runtime::display::HostedEmitter<'_>) -> Option<()> {
         self.count(emitter.keys.len())?;
         for key in emitter.keys {
             self.floats(&[key.time])?;
@@ -931,8 +964,7 @@ impl HandedMotion {
         w.fields(usize::from(enters) + usize::from(level.is_some()) + usize::from(self.exit.is_some()) + usize::from(self.grows_from_pivot) + curves.iter().filter(|c| c.1.is_some()).count())?;
         if enters {
             w.string("enter")?;
-            w.count(self.enter.len())?;
-            for track in &self.enter { track.write(w)?; }
+            Handed::hosted(&self.enter, false, w)?;
         }
         if let Some(level) = level { w.number("level", level)?; }
         if let Some(exit) = self.exit { w.string("exit")?; for number in exit { w.u64(number)?; } }

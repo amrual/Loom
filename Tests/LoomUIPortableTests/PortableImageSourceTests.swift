@@ -28,22 +28,13 @@ final class PortableImageSourceTests: XCTestCase {
         }
     }
 
-    func testRequestStopsTrackingWhenPriorityIsDeclinedAndCancelsOnce() {
-        var priorities: [Bool] = []
+    func testARequestCancelsOnce() {
         var cancellations = 0
         do {
-            let request = LoomImageRequest(priority: { visible in
-                priorities.append(visible)
-                return visible
-            }, cancel: { cancellations += 1 })
-            XCTAssertTrue(request.setViewportPriority(true))
-            XCTAssertFalse(request.setViewportPriority(false))
-            XCTAssertFalse(request.tracksViewportPriority)
-            XCTAssertFalse(request.setViewportPriority(true))
+            let request = LoomImageRequest { cancellations += 1 }
             request.cancel()
             request.cancel()
         }
-        XCTAssertEqual(priorities, [true, false])
         XCTAssertEqual(cancellations, 1)
     }
 

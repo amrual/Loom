@@ -495,3 +495,27 @@ fn profile_address_menu_offers_a_word_but_never_the_whole_address() {
         assert_eq!((reply.byte() & 8, reply.text().as_str()), (beside.0, "St"), "{rule}");
     }
 }
+
+#[test]
+fn desktop_kept_size_slots_change_on_the_first_resize() {
+    let source = r#"
+        meta widthState = "width"
+        meta heightState = "height"
+        state width = 600
+        state height = 640
+        VStack { Rect().frame(width: width / 2, height: 10).id("bar") }
+    "#;
+    for (keep, slots, width) in [(true, ["600", "640"], 300.), (false, ["360", "500"], 180.)] {
+        let mut stage = Stage::open(source);
+        stage.size = [360., 500.];
+        if keep {
+            assert_eq!(query(stage.id, &[Input::Text("keepViewSize"), Input::Int(360), Input::Int(500)]).unwrap(), [1]);
+        }
+        stage.draw(0., &[]);
+        assert_eq!([stage.value("width"), stage.value("height")], slots);
+        assert_eq!(stage.look("bar").frame.width, width);
+        stage.size = [320., 500.];
+        stage.draw(0., &[]);
+        assert_eq!([stage.value("width"), stage.value("height")], ["320", "500"]);
+    }
+}

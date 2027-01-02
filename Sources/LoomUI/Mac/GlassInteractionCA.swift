@@ -1,14 +1,6 @@
 import LoomCoreAnimationCA
 import LoomCore
 
-extension CALayer: LoomGlassMemberLayer {
-    var unpressedShift: CGPoint? {
-        guard let pressed = self as? LoomLayer, pressed.pressTransform != nil else { return nil }
-        return CGPoint(x: position.x - anchorPoint.x * bounds.width - bounds.minX,
-                       y: position.y - anchorPoint.y * bounds.height - bounds.minY)
-    }
-}
-
 extension LoomSpring {
     init(_ parameters: LoomGlassPressSpringParameters) {
         self.init(mass: parameters.mass, stiffness: parameters.stiffness, damping: parameters.damping)
@@ -53,9 +45,6 @@ enum LoomGlassTouch {
             l.add(spring.press(from: from, to: target), forKey: key)
         }
         LoomLayerTransaction.commit()
-        if let tier = l.surface?.hostedGlass?.group {
-            LoomGlassMemberPress.apply(to: l, in: tier, transform: press ?? CATransform3DIdentity, spring: spring)
-        }
     }
 }
 

@@ -231,6 +231,8 @@ impl Painter<'_> {
                     }
                 } else {
                     let full_local_x = full_sx_end.saturating_sub(crop_sx0);
+                    let mut band = Vec::new();
+                    let mut acc = Vec::new();
                     for local_y in 0..row_count {
                         let sy = sy_base + local_y;
                         let y0 = sy * step;
@@ -238,25 +240,20 @@ impl Painter<'_> {
                             &mut out_chunk[local_y * crop_sw * 4..(local_y + 1) * crop_sw * 4];
                         let dst_pxs = dst_row.as_chunks_mut::<4>().0;
                         if sy < full_sy_end {
-                            for (local_x, dst_px) in dst_pxs[..full_local_x].iter_mut().enumerate() {
-                                let x0 = (crop_sx0 + local_x) * step;
-                                let col_base = (base_x + x0 as i64) as usize;
-                                let mut sum = [0u32; 4];
-                                for dy in 0..step {
-                                    let row = (base_y + (y0 + dy) as i64) as usize * stride + col_base;
-                                    for p in &src[row..row + step] {
-                                        sum[0] += u32::from(p[0]);
-                                        sum[1] += u32::from(p[1]);
-                                        sum[2] += u32::from(p[2]);
-                                        sum[3] += u32::from(p[3]);
-                                    }
-                                }
-                                *dst_px = [
-                                    sum[0] as f32 * inv,
-                                    sum[1] as f32 * inv,
-                                    sum[2] as f32 * inv,
-                                    sum[3] as f32 * inv,
-                                ];
+                            if full_local_x > 0 {
+                                let row_base = (base_y + y0 as i64) as usize;
+                                let col_base = (base_x + (crop_sx0 * step) as i64) as usize;
+                                downsample_interior(
+                                    &mut dst_pxs[..full_local_x],
+                                    src,
+                                    stride,
+                                    row_base,
+                                    col_base,
+                                    step,
+                                    inv,
+                                    &mut band,
+                                    &mut acc,
+                                );
                             }
                             for (offset, dst_px) in dst_pxs[full_local_x..].iter_mut().enumerate() {
                                 let x0 = (crop_sx0 + full_local_x + offset) * step;
@@ -461,6 +458,159 @@ impl Painter<'_> {
         }
         image.composite(&layer, 1.)?;
         Ok(true)
+    }
+}
+
+#[inline(always)]
+fn fold_swar_row<const STEP: usize>(band: &mut [[u32; 2]], row: &[[u8; 4]]) {
+    for (acc, group) in band.iter_mut().zip(row.as_chunks::<STEP>().0) {
+        let mut s0 = 0u32;
+        let mut s1 = 0u32;
+        for p in group {
+            let v = u32::from_le_bytes(*p);
+            s0 += v & 0x00ff_00ff;
+            s1 += (v >> 8) & 0x00ff_00ff;
+        }
+        acc[0] += s0;
+        acc[1] += s1;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn downsample_interior(
+    dst_pxs: &mut [[f32; 4]],
+    src: &[[u8; 4]],
+    stride: usize,
+    row_base: usize,
+    col_base: usize,
+    step: usize,
+    inv: f32,
+    band: &mut Vec<[u32; 2]>,
+    acc: &mut Vec<[u32; 4]>,
+) {
+    let count = dst_pxs.len();
+    let span = count * step;
+    if step == 2 {
+        let r0 = &src[row_base * stride + col_base..][..span];
+        let r1 = &src[(row_base + 1) * stride + col_base..][..span];
+        for ((d, a), b) in dst_pxs.iter_mut().zip(r0.as_chunks::<2>().0).zip(r1.as_chunks::<2>().0) {
+            let va = u32::from_le_bytes(a[0]);
+            let vb = u32::from_le_bytes(a[1]);
+            let vc = u32::from_le_bytes(b[0]);
+            let vd = u32::from_le_bytes(b[1]);
+            let s0 = (va & 0x00ff_00ff) + (vb & 0x00ff_00ff) + (vc & 0x00ff_00ff) + (vd & 0x00ff_00ff);
+            let s1 = ((va >> 8) & 0x00ff_00ff)
+                + ((vb >> 8) & 0x00ff_00ff)
+                + ((vc >> 8) & 0x00ff_00ff)
+                + ((vd >> 8) & 0x00ff_00ff);
+            *d = [
+                (s0 & 0xffff) as f32 * inv,
+                (s1 & 0xffff) as f32 * inv,
+                (s0 >> 16) as f32 * inv,
+                (s1 >> 16) as f32 * inv,
+            ];
+        }
+        return;
+    }
+    if step == 4 {
+        let r0 = &src[row_base * stride + col_base..][..span];
+        let r1 = &src[(row_base + 1) * stride + col_base..][..span];
+        let r2 = &src[(row_base + 2) * stride + col_base..][..span];
+        let r3 = &src[(row_base + 3) * stride + col_base..][..span];
+        for (d, (((a, b), c), e)) in dst_pxs.iter_mut().zip(
+            r0.as_chunks::<4>()
+                .0
+                .iter()
+                .zip(r1.as_chunks::<4>().0)
+                .zip(r2.as_chunks::<4>().0)
+                .zip(r3.as_chunks::<4>().0),
+        ) {
+            let mut s0 = 0u32;
+            let mut s1 = 0u32;
+            for row in [a, b, c, e] {
+                for p in row {
+                    let v = u32::from_le_bytes(*p);
+                    s0 += v & 0x00ff_00ff;
+                    s1 += (v >> 8) & 0x00ff_00ff;
+                }
+            }
+            *d = [
+                (s0 & 0xffff) as f32 * inv,
+                (s1 & 0xffff) as f32 * inv,
+                (s0 >> 16) as f32 * inv,
+                (s1 >> 16) as f32 * inv,
+            ];
+        }
+        return;
+    }
+    if step == 8 || step == 16 {
+        band.clear();
+        band.resize(count, [0; 2]);
+        for dy in 0..step {
+            let row = &src[(row_base + dy) * stride + col_base..][..span];
+            if step == 8 {
+                fold_swar_row::<8>(band, row);
+            } else {
+                fold_swar_row::<16>(band, row);
+            }
+        }
+        for (d, &[s0, s1]) in dst_pxs.iter_mut().zip(band.iter()) {
+            *d = [
+                (s0 & 0xffff) as f32 * inv,
+                (s1 & 0xffff) as f32 * inv,
+                (s0 >> 16) as f32 * inv,
+                (s1 >> 16) as f32 * inv,
+            ];
+        }
+        return;
+    }
+    if step == 32 {
+        acc.clear();
+        acc.resize(count, [0; 4]);
+        let mut dy = 0;
+        while dy < 32 {
+            band.clear();
+            band.resize(count, [0; 2]);
+            for y in dy..dy + 8 {
+                let row = &src[(row_base + y) * stride + col_base..][..span];
+                fold_swar_row::<32>(band, row);
+            }
+            for (sum, &[s0, s1]) in acc.iter_mut().zip(band.iter()) {
+                sum[0] += s0 & 0xffff;
+                sum[1] += s1 & 0xffff;
+                sum[2] += s0 >> 16;
+                sum[3] += s1 >> 16;
+            }
+            dy += 8;
+        }
+        for (d, s) in dst_pxs.iter_mut().zip(acc.iter()) {
+            *d = [
+                s[0] as f32 * inv,
+                s[1] as f32 * inv,
+                s[2] as f32 * inv,
+                s[3] as f32 * inv,
+            ];
+        }
+        return;
+    }
+    for (local_x, dst_px) in dst_pxs.iter_mut().enumerate() {
+        let x0 = col_base + local_x * step;
+        let mut sum = [0u32; 4];
+        for dy in 0..step {
+            let row = (row_base + dy) * stride + x0;
+            for p in &src[row..row + step] {
+                sum[0] += u32::from(p[0]);
+                sum[1] += u32::from(p[1]);
+                sum[2] += u32::from(p[2]);
+                sum[3] += u32::from(p[3]);
+            }
+        }
+        *dst_px = [
+            sum[0] as f32 * inv,
+            sum[1] as f32 * inv,
+            sum[2] as f32 * inv,
+            sum[3] as f32 * inv,
+        ];
     }
 }
 
@@ -1169,6 +1319,73 @@ mod tests {
                 want_img.bgra(),
                 "pixel mismatch in frost case {case} (scale={scale}, blur={blur}, edge={edge}, clip_mode={clip_mode}, r_mode={r_mode}, behind={use_behind})"
             );
+        }
+    }
+
+    #[test]
+    fn frost_downsample_interior_matches_scalar_reference_bit_for_bit() {
+        let reference = |src: &[[u8; 4]], stride: usize, row_base: usize, col_base: usize, count: usize, step: usize, inv: f32| {
+            let mut out = vec![[0.0f32; 4]; count];
+            for (local_x, dst_px) in out.iter_mut().enumerate() {
+                let x0 = col_base + local_x * step;
+                let mut sum = [0u32; 4];
+                for dy in 0..step {
+                    let row = (row_base + dy) * stride + x0;
+                    for p in &src[row..row + step] {
+                        sum[0] += u32::from(p[0]);
+                        sum[1] += u32::from(p[1]);
+                        sum[2] += u32::from(p[2]);
+                        sum[3] += u32::from(p[3]);
+                    }
+                }
+                *dst_px = [
+                    sum[0] as f32 * inv,
+                    sum[1] as f32 * inv,
+                    sum[2] as f32 * inv,
+                    sum[3] as f32 * inv,
+                ];
+            }
+            out
+        };
+        let mut band = Vec::new();
+        let mut acc = Vec::new();
+        for step in [2usize, 3, 4, 8, 16, 32] {
+            let count = 3usize;
+            let stride = count * step + 7;
+            let rows = step + 5;
+            let inv = 1. / ((step * step) as f32 * 255.);
+            for pattern in 0..4u8 {
+                let src: Vec<[u8; 4]> = (0..stride * rows)
+                    .map(|i| match pattern {
+                        0 => [0, 0, 0, 0],
+                        1 => [255, 255, 255, 255],
+                        2 => [
+                            if i % 2 == 0 { 255 } else { 0 },
+                            if i % 3 == 0 { 255 } else { 0 },
+                            if i % 5 == 0 { 255 } else { 0 },
+                            255,
+                        ],
+                        _ => [
+                            ((i * 13 + 7) & 255) as u8,
+                            ((i * 29 + 3) & 255) as u8,
+                            ((i * 41 + 19) & 255) as u8,
+                            ((i * 53 + 11) & 255) as u8,
+                        ],
+                    })
+                    .collect();
+                for (row_base, col_base, len) in [(0, 0, 1), (0, 0, count), (3, 4, count), (2, 1, 2)] {
+                    let mut got = vec![[0.0f32; 4]; len];
+                    downsample_interior(&mut got, &src, stride, row_base, col_base, step, inv, &mut band, &mut acc);
+                    let want = reference(&src, stride, row_base, col_base, len, step, inv);
+                    for (g, w) in got.iter().zip(&want) {
+                        assert_eq!(
+                            g.map(f32::to_bits),
+                            w.map(f32::to_bits),
+                            "mismatch step={step} pattern={pattern} row={row_base} col={col_base} len={len}"
+                        );
+                    }
+                }
+            }
         }
     }
 }

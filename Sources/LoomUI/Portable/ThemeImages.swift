@@ -30,12 +30,8 @@ public final class LoomThemeImages {
             inFlight[name] = nil
         }
         stateLock.unlock()
-        switch started {
-        case false?:
-            lockProviderForVisible()
-            return generateLocked(name, lands: true)
-        case true?:
-            lockProviderForVisible()
+        lockProviderForVisible()
+        if started == true {
             stateLock.lock()
             let hit = landed[name]
             stateLock.unlock()
@@ -43,11 +39,8 @@ public final class LoomThemeImages {
                 providerLock.unlock()
                 return hit
             }
-            return generateLocked(name, lands: true)
-        case nil:
-            lockProviderForVisible()
-            return generateLocked(name, lands: false)
         }
+        return generateLocked(name, lands: started != nil)
     }
 
     public func prefetch(_ names: [String]) {

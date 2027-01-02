@@ -6,6 +6,7 @@ use loom_render::text::editor::{
     Room, Rules, Selection, Settings, Style, Typing, Underline, Words,
 };
 use loom_runtime::{controls::{Point, text_checking::{self, Span}}, model::Frame};
+use loom_runtime::controls::{editor_menu, history::{self, History, request}};
 use loom_runtime::controls::numbers::{Attribute, EmptyTexts, Look, Run};
 use loom_spelling::{Speller, Turn};
 use std::{
@@ -513,13 +514,19 @@ fn answer(id: u64, work: impl FnOnce(&mut Editor, &mut Output) -> Option<()>) ->
     })
 }
 
-pub fn open(previous: u64, _: &[u8]) -> LoomBridgeAnswer {
+type Undo = Mutex<(History<u64>, u64)>;
+
+pub fn open(previous: u64, input: &[u8]) -> LoomBridgeAnswer {
+    if let [1, limit] = input {
+        return keep(|_: &Undo| 0, || Some(Mutex::new((History::new(usize::from(*limit).max(1)), 1))));
+    }
     let mut editor = Editor::new(Layout::new(Settings::default()));
     if previous != 0 {
         edit(previous, |old| {
             editor.marks = std::mem::take(&mut old.marks);
             editor.checking = std::mem::take(&mut old.checking);
             editor.corrections = std::mem::take(&mut old.corrections);
+            editor.pointer = std::mem::take(&mut old.pointer);
             editor.wheel = std::mem::take(&mut old.wheel);
             editor.underlines = old.underlines.clone();
             editor.inks = old.inks.clone();
@@ -668,6 +675,27 @@ pub fn spelling_frames(id: u64, x: f64, y: f64) -> LoomBridgeAnswer {
 
 pub fn lay(id: u64, input: &[u8]) -> LoomBridgeAnswer {
     answer(id, |editor, output| {
+        if let Some(bytes) = input.strip_prefix(&[7]) {
+            let mut packet = Input(bytes);
+            let old = packet.list(|r| r.take().map(u16::from_le_bytes))?;
+            let new = packet.list(|r| r.take().map(u16::from_le_bytes))?;
+            packet.end(())?;
+            let mut window = loom_text_tools::unit_window(&old, &new, None);
+            let split = |units: &[u16], at: usize| {
+                at > 0 && matches!(units.get(at), Some(0xdc00..=0xdfff)) && matches!(units[at - 1], 0xd800..=0xdbff)
+            };
+            if split(&old, window.old.start) || split(&new, window.new.start) {
+                window.old.start -= 1;
+                window.new.start -= 1;
+            }
+            if split(&old, window.old.end) || split(&new, window.new.end) {
+                window.old.end += 1;
+                window.new.end += 1;
+            }
+            output.range(&window.old);
+            output.range(&window.new);
+            return Some(());
+        }
         let state = State::read(&mut Input(input))?;
         if let Change::ButtonRow(row) = state.change {
             return row.lay(state.settings.width, output);
@@ -697,14 +725,57 @@ pub fn lay(id: u64, input: &[u8]) -> LoomBridgeAnswer {
 }
 
 #[repr(C)]
+pub struct Query {
+    pub request: u32,
+    editable: bool,
+    secure: bool,
+    rich: bool,
+    length: usize,
+    owner: u64,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Target {
+    pub pose: Pose,
+    pub permission: editor_menu::Permission,
+    pub command: editor_menu::Command,
+    pub history: history::Status,
+    pub retired: LoomBridgeAnswer,
+}
+
+impl Query {
+    pub fn decide(self, id: u64, name: &str, pose: Pose) -> Target {
+        if self.request != request::COMMAND {
+            return with(id, |stack: &Undo| {
+                let mut retired = Vec::new();
+                let mut stack = stack.lock().unwrap_or_else(PoisonError::into_inner);
+                let (history, next) = &mut *stack;
+                let history = history.step(self.request, self.owner, next, &mut retired);
+                let retired = if retired.is_empty() { Default::default() } else { bytes(|| Some(retired)) };
+                Target { history, retired, ..Default::default() }
+            }).unwrap_or_default();
+        }
+        let command = editor_menu::command(name, self.secure, self.rich);
+        let permission = if command == editor_menu::Command::Consume {
+            editor_menu::Permission::Deny
+        } else {
+            editor_menu::decide(name, self.editable, self.length, pose.anchor != pose.head).permission
+        };
+        Target { pose, permission, command, ..Default::default() }
+    }
+}
+
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
-    anchor: usize,
-    head: usize,
-    upstream: bool,
-    has_goal: bool,
-    x: f64,
-    y: f64,
+    pub(crate) anchor: usize,
+    pub(crate) head: usize,
+    pub(crate) upstream: bool,
+    pub(crate) has_goal: bool,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
 }
 
 impl Default for Pose {
@@ -735,7 +806,7 @@ pub fn target(
             goal: pose.has_goal.then_some(Point { x: pose.x, y: pose.y }),
         };
         editor.editing.windows = windows;
-        editor.editing.mac = mac;
+        editor.editing.mac = mac && matches!(words, Words::Edges(_));
         if let Some(height) = height {
             let next = editor.moved(&selection, name, height, &words)?;
             let goal = next.goal.unwrap_or_default();
@@ -748,8 +819,98 @@ pub fn target(
     })
 }
 
-pub fn hit(id: u64, x: f64, y: f64) -> Hit {
-    edit(id, |editor| editor.layout.pick(Point { x, y }))
+#[repr(C)]
+#[derive(Default)]
+pub struct Touch {
+    pub phase: u32,
+    pub clicks: usize,
+    pub shift: bool,
+    pub inside: bool,
+    pub anchor: usize,
+    pub head: usize,
+    pub given: Hit,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Pointed {
+    pub hit: Hit,
+    pub pose: Pose,
+    pub selection: Span,
+    pub start: usize,
+    pub length: usize,
+    pub pending: bool,
+    pub drag: bool,
+}
+
+pub fn hit(id: u64, x: f64, y: f64, touch: Touch) -> Pointed {
+    use loom_runtime::controls::text_drop::{Effect, Hit as PointerHit};
+    const PICK: u32 = 0;
+    const DOWN: u32 = 1;
+    const DRAG: u32 = 2;
+    const UP: u32 = 3;
+    const CHARACTER: u32 = 4;
+    edit(id, |editor| {
+        let length = editor.layout.text().len();
+        let mut result = Pointed::default();
+        if touch.phase == PICK {
+            result.hit = editor.layout.pick(Point { x, y });
+            return result;
+        }
+        let hit = touch.given;
+        if touch.phase == CHARACTER {
+            if length != 0 {
+                let range = loom_text_tools::composed_sequence(editor.layout.text().units(), hit.index.min(length - 1));
+                result.start = range.start;
+                result.length = range.len();
+            }
+            return result;
+        }
+        let mut point = PointerHit {
+            index: hit.index, upstream: hit.upstream, in_selection: touch.inside,
+            point: Point { x, y }, ..Default::default()
+        };
+        let clicks = if touch.phase == DOWN { touch.clicks } else { editor.pointer.clicks() };
+        if touch.phase != UP && clicks == 2 && length > 0 {
+            let at = hit.character.min(length - 1);
+            let selection = Selection { anchor: at, head: at, ..Default::default() };
+            let words = Words::Dictionary(crate::page::interaction::field_rules(None).words);
+            point.word = editor.moved(&selection, "selectWord:", 0., &words).map_or(at..at, |next| next.anchor..next.head);
+        } else if touch.phase != UP && clicks >= 3 {
+            let at = hit.index.min(length);
+            point.paragraph = if at == length && editor.layout.last_empty_line().height > 0. {
+                at..at
+            } else {
+                editor.layout.paragraph_at(at)
+            };
+        }
+        let selected = touch.anchor.min(touch.head)..touch.anchor.max(touch.head);
+        let origin = if touch.phase == DRAG { editor.pointer.origin().unwrap_or(selected) } else { selected };
+        result.start = origin.start;
+        result.length = origin.len();
+        let effect = match touch.phase {
+            DOWN => editor.pointer.down(&point, clicks, touch.shift, touch.anchor, origin),
+            DRAG => editor.pointer.drag(&point, false, 0.),
+            UP => editor.pointer.up(),
+            _ => return result,
+        };
+        result.pending = editor.pointer.pending();
+        match effect {
+            Effect::Select { anchor, head, upstream } => {
+                let (anchor, head) = (anchor.min(length), head.min(length));
+                result.selection = Span::new(anchor.min(head) as isize, anchor.abs_diff(head) as isize);
+                result.pose = Pose { anchor, head, upstream, ..Default::default() };
+            }
+            Effect::StartDrag(range) => {
+                editor.pointer.finish(false, length);
+                result.drag = true;
+                result.start = range.start;
+                result.length = range.len();
+            }
+            Effect::None => {}
+        }
+        result
+    })
 }
 
 pub fn frames(id: u64, input: &[u8]) -> LoomBridgeAnswer {

@@ -58,10 +58,10 @@ final class SystemLocaleTests: XCTestCase {
             XCTAssertEqual(formatter.string(from: date).lowercased(), shown, name + " " + time)
             guard let locale else { continue }
             let environment = FixedEnvironment(locale: locale.identifier, zone: "UTC")
-            for text in [VM.call(.shortTime, [15, 0], environment), VM.call(.formatDate, [.double(date.timeIntervalSince1970), "time"], environment)] {
+            for text in [builtin("shortTime", [15, 0], environment), builtin("formatDate", [.double(date.timeIntervalSince1970), "time"], environment)] {
                 XCTAssertEqual(text.asString?.lowercased(), shown.replacingOccurrences(of: "\u{202F}", with: "\u{A0}"), name + " " + time)
             }
-            XCTAssertEqual(VM.call(.uses12HourClock, [], environment), .bool(!shown.contains("15") && !shown.contains("١٥")), name + " " + time)
+            XCTAssertEqual(builtin("uses12HourClock", [], environment), .bool(!shown.contains("15") && !shown.contains("١٥")), name + " " + time)
         }
         for name in ["", "qps-ploc"] { XCTAssertNil(SystemLocale.windows(name, time: "HH:mm"), name) }
     }
@@ -70,9 +70,9 @@ final class SystemLocaleTests: XCTestCase {
         for (name, time) in [("en-US", "HH:mm"), ("en-GB", "h:mm tt"), ("ar-EG", "HH:mm"), ("hi-IN", "HH:mm"), ("de-CH", "h:mm tt")] {
             guard let plain = SystemLocale.windows(name), let clocked = SystemLocale.windows(name, time: time) else { return XCTFail(name) }
             XCTAssertNotEqual(clocked, plain)
-            let calls: [(Builtin, [Value])] = [(.datePattern, ["MMMd"]), (.formatNumber, [1_234_567]), (.formatPercent, [0.256, 1])] + ["short", "medium", "long", "full"].map { (.formatDate, [1_719_817_500, $0]) }
+            let calls: [(String, [Value])] = [("datePattern", ["MMMd"]), ("formatNumber", [1_234_567]), ("formatPercent", [0.256, 1])] + ["short", "medium", "long", "full"].map { ("formatDate", [1_719_817_500, $0]) }
             for (function, arguments) in calls {
-                let shown = [clocked, plain].map { VM.call(function, arguments, FixedEnvironment(locale: $0.identifier, zone: "UTC")).asString }
+                let shown = [clocked, plain].map { builtin(function, arguments, FixedEnvironment(locale: $0.identifier, zone: "UTC")).asString }
                 XCTAssertNotNil(shown[0], "\(name) \(function)")
                 XCTAssertEqual(shown[0], shown[1], "\(name) \(function)")
             }
@@ -99,10 +99,10 @@ final class SystemLocaleTests: XCTestCase {
 
     func testChartDatesUseTheNamesAndTheOrderOfTheLocale() {
         for (name, day) in ["en_US": "Jul 1", "en_GB": "1 Jul", "de_DE": "1. Juli", "fr_FR": "1 juil.", "ru_RU": "1 июля", "ja_JP": "7月1日"] {
-            XCTAssertEqual(VM.call(.formatDate, [1_719_817_500, "MMMd", .string(name), "UTC"], nil), .string(day), name)
+            XCTAssertEqual(builtin("formatDate", [1_719_817_500, "MMMd", .string(name), "UTC"], nil), .string(day), name)
         }
         for (name, point) in ["ru_RU": ",", "en_US": "."] {
-            XCTAssertEqual(VM.call(.formatUnits, [15, 1], FixedEnvironment(locale: name, zone: "UTC")), .string("1" + point + "5"), name)
+            XCTAssertEqual(builtin("formatUnits", [15, 1], FixedEnvironment(locale: name, zone: "UTC")), .string("1" + point + "5"), name)
         }
     }
 

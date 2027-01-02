@@ -23,10 +23,10 @@ final class LoomChildDocumentControl: LoomHostProvider {
         nativeHost = child.embeddedInHost(drawsOutsideFrame: spec.drawsOutsideFrame)
     }
 
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {
         if LoomChildDocumentPolicy.shouldApplyTheme(previous: themeIdentity, next: theme.identity) { child.replaceTheme(theme) }
         themeIdentity = theme.identity
-        write(element.style.embedState)
+        write(element.embedState)
     }
 
     func write(_ next: Value) {

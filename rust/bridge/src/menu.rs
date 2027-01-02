@@ -113,7 +113,7 @@ pub fn route(code: u32, c: Context, mut interacted: bool) -> Route {
         MenuRoute::Key {
             swallow_if_unhandled,
         } => (2, swallow_if_unhandled),
-        MenuRoute::OutsideDrag => (3, false),
+        MenuRoute::OutsideDrag => (3, true),
         MenuRoute::Close { swallow } => (4, swallow),
         MenuRoute::CloseAsync => (5, false),
         MenuRoute::CloseUnanimated { swallow } => (6, swallow),
@@ -157,40 +157,39 @@ fn item(bits: u8) -> MenuEntry<'static> {
     }
 }
 
-#[repr(C)]
-#[derive(Default)]
-pub struct Dimensions {
-    width: f64,
-    height: f64,
-    scrolls: bool,
-}
-
-pub fn size(
-    width: f64,
-    height: f64,
+pub fn place(
+    mut request: loom_motion::menu::Place,
     min: f64,
     max: f64,
     screen_width: f64,
     screen_height: f64,
+    overlay: bool,
     limits: &[f64],
-) -> Dimensions {
-    let (p, scrolls) = submenu::size(
-        Point {
-            x: width,
-            y: height,
-        },
+) -> loom_motion::menu::Placed {
+    if min.is_nan() {
+        return request.placed();
+    }
+    let margin = if overlay { submenu::SCREEN_MARGIN - 2. * loom_motion::menu::INSET } else { 0. };
+    let (size, scrolls) = submenu::size(
+        Point { x: request.content.width, y: request.content.height },
         min,
         max,
-        Point {
-            x: screen_width,
-            y: screen_height,
-        },
+        Point { x: screen_width + margin, y: screen_height + margin },
         limits.iter().copied(),
     );
-    Dimensions {
-        width: p.x,
-        height: p.y,
-        scrolls,
+    request.content = MenuSize { width: size.x, height: size.y };
+    loom_motion::menu::Placed { scrolls, ..request.placed() }
+}
+
+#[cfg(test)]
+#[test]
+fn outside_press_is_consumed_before_following_the_drag() {
+    for code in 0..=2 {
+        let context = Context { consume_outside: true, ..Context::default() };
+        let pressed = route(code, context, false);
+        assert_eq!((pressed.action, pressed.swallow), (3, true));
+        let inside = route(code, Context::inside(0., 0.), false);
+        assert_eq!((inside.action, inside.swallow), (0, false));
     }
 }
 
@@ -569,8 +568,8 @@ impl HitRow {
     };
 }
 
-pub fn live_rows(page: u64, bits: &[u8], x: f64, y: f64, highlight: bool) -> HitRow {
-    let entries: Vec<_> = bits.iter().copied().map(entry).collect();
+pub fn live_rows(page: u64, bits: impl IntoIterator<Item = u8>, x: f64, y: f64, highlight: bool) -> HitRow {
+    let entries: Vec<_> = bits.into_iter().map(entry).collect();
     let Some(result) = crate::page::menu_rows(page, &entries, Point { x, y }, highlight) else {
         return HitRow::EMPTY;
     };
@@ -586,11 +585,11 @@ fn hits_and_highlights_only_the_named_menu_rows_on_the_live_page() {
     let page = crate::page::motion_tests::test_page(
         r#"ZStack { Rect().frame(width: 80, height: 80).id("menu.1") }"#,
     );
-    let hovered = |x: f64, y: f64| live_rows(page, &[0, 4], x, y, true).hovered;
+    let hovered = |x: f64, y: f64| live_rows(page, [0, 4], x, y, true).hovered;
     assert_eq!([hovered(170., 640.), hovered(249.999, 719.999)], [1; 2]);
     assert_eq!([hovered(169.999, 660.), hovered(250., 660.)], [-1; 2]);
     assert_eq!([hovered(210., 639.999), hovered(210., 720.)], [-1; 2]);
-    let at = |dx: f64, flags: u8| live_rows(page, &[0, flags], 170. + dx, 660., true);
+    let at = |dx: f64, flags: u8| live_rows(page, [0, flags], 170. + dx, 660., true);
     assert_eq!(at(1., 4).hovered, 1);
     assert_eq!(at(1., 4).highlighted, -1);
     assert_eq!(at(10., 4).highlighted, 1);
@@ -624,7 +623,7 @@ fn the_rows_of_a_menu_are_those_of_the_alternative_that_fits_now() {
         View { size: [width, 20.], ..view }.with(|settings| {
             command_page(page, &[Input::Text("render"), settings, Input::List(&[])]).unwrap();
         });
-        live_rows(page, &[4], 10., 10., false).hovered
+        live_rows(page, [4], 10., 10., false).hovered
     };
     assert_eq!([hovered(50.), hovered(20.), hovered(50.)], [-1, 0, -1]);
     assert!(crate::free(page));
@@ -635,7 +634,7 @@ fn the_live_page_gives_the_frame_of_a_menu_row() {
     let page = crate::page::motion_tests::test_page(
         r#"ZStack { Rect().frame(width: 80, height: 60).id("menu.4") }"#,
     );
-    let at = |x: f64, y: f64| live_rows(page, &[4; 5], x, y, false).hovered;
+    let at = |x: f64, y: f64| live_rows(page, [4; 5], x, y, false).hovered;
     assert_eq!([at(170., 650.), at(249.999, 709.999)], [4; 2]);
     assert_eq!([at(169.999, 680.), at(250., 680.)], [-1; 2]);
     assert_eq!([at(210., 649.999), at(210., 710.)], [-1; 2]);
@@ -645,7 +644,7 @@ fn the_live_page_gives_the_frame_of_a_menu_row() {
 
 #[test]
 fn menu_pointer_rows_keep_entry_order_and_the_first_duplicate() {
-    use crate::{Environment, Input, Opening, Trust, View, ask_page, command_page, open_page};
+    use crate::{Environment, Input, Opening, Trust, View, command_page, open_page};
     use crate::page::motion_tests::{rect, test_document};
 
     let bytes = test_document(r#"
@@ -670,15 +669,9 @@ fn menu_pointer_rows_keep_entry_order_and_the_first_duplicate() {
         command_page(page, &[Input::Text("render"), settings, Input::List(&[])]).unwrap();
     });
 
-    let flags = "D@DFE";
     let hit = |x: f64, y: f64, highlight: bool| {
-        let bytes = ask_page(page, &[Input::Text("menuRows"), Input::Text(flags), Input::Double(x), Input::Double(y), Input::Bool(highlight)]).unwrap();
-        assert_eq!(bytes.len(), 8);
-        let row = |offset: usize| {
-            let index = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
-            (index != u32::MAX).then_some(index as usize)
-        };
-        (row(0), row(4))
+        let hit = live_rows(page, [4, 0, 4, 6, 5], x, y, highlight);
+        (index(hit.hovered), index(hit.highlighted))
     };
     let (first, disabled, duplicate) = (rect(page, "menu.0"), rect(page, "menu.1"), rect(page, "menu.2"));
     let frames = [first, disabled, duplicate].map(|f| MenuRect::new(f.x, f.y, f.width, f.height));

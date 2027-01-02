@@ -78,7 +78,7 @@ final class DocumentModalTests: XCTestCase {
         final class Player: LoomNativePlaybackControl {
             let view = NSView(frame: .zero)
             var playable: [Bool] = []
-            func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+            func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
             func setPlayable(_ playable: Bool) { self.playable.append(playable) }
         }
         hold(LoomFrameClock.assumeVisible, true) { LoomFrameClock.assumeVisible = $0 }

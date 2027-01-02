@@ -59,55 +59,13 @@ final class EffectsTests: XCTestCase {
         _ = window
     }
 
-    func testPathDataFollowsSVGForSmoothCurvesArcsAndClose() throws {
-        func same(_ a: String, _ b: String, file: StaticString = #filePath, line: UInt = #line) throws {
-            let x = try XCTUnwrap(LoomPathData.parsePath(a), a, file: file, line: line)
-            let y = try XCTUnwrap(LoomPathData.parsePath(b), b, file: file, line: line)
-            XCTAssertEqual(x, y, "\(a) vs \(b)", file: file, line: line)
-        }
-        try same("M0 0 C10 0 20 10 20 20 S30 40 40 40", "M0 0 C10 0 20 10 20 20 C20 30 30 40 40 40")
-        try same("M0 0 C10 0 20 10 20 20 s10 20 20 20", "M0 0 C10 0 20 10 20 20 C20 30 30 40 40 40")
-        try same("M0 0 L5 5 S10 10 20 20", "M0 0 L5 5 C5 5 10 10 20 20")
-        try same("M0 0 Q10 10 20 0 T40 0 t20 0", "M0 0 Q10 10 20 0 Q30 -10 40 0 Q50 10 60 0")
-        try same("M0 0 L10 0 T20 0", "M0 0 L10 0 Q10 0 20 0")
-        try same("M10 10 L20 10 L20 20 Z l5 0", "M10 10 L20 10 L20 20 Z M10 10 L15 10")
-        try same("M10 10 L20 10 L20 20 z m5 0 l1 1", "M10 10 L20 10 L20 20 Z M15 10 L16 11")
-        try same("M.5.5L1e1-2", "M0.5 0.5 L10 -2")
-        try same("m1 1 2 2 3 3", "M1 1 L3 3 L6 6")
-        try same("M0 0a10 10 0 0120 0", "M0 0 a10 10 0 0 1 20 0")
-        try same("M0 0 A0 10 0 0 1 20 0", "M0 0 L20 0")
-
-        let half = try XCTUnwrap(LoomPathData.parsePath("M0 0 A10 10 0 0 1 20 0"))
-        let box = half.boundingBoxOfPath
-        XCTAssertEqual(box.minX, 0, accuracy: 0.01)
-        XCTAssertEqual(box.maxX, 20, accuracy: 0.01)
-        XCTAssertEqual(box.minY, -10, accuracy: 0.05)
-        XCTAssertEqual(box.maxY, 0, accuracy: 0.01)
-        XCTAssertEqual(half.currentPoint.x, 20, accuracy: 1e-9)
-        let other = try XCTUnwrap(LoomPathData.parsePath("M0 0 A10 10 0 0 0 20 0")).boundingBoxOfPath
-        XCTAssertEqual(other.maxY, 10, accuracy: 0.05)
-        let scaled = try XCTUnwrap(LoomPathData.parsePath("M0 0 A1 1 0 0 1 20 0")).boundingBoxOfPath
-        XCTAssertEqual(scaled.minY, -10, accuracy: 0.05)
-        let large = try XCTUnwrap(LoomPathData.parsePath("M0 0 A20 20 0 1 1 20 0")).boundingBoxOfPath
-        XCTAssertGreaterThan(large.height, 30)
-        let rotated = try XCTUnwrap(LoomPathData.parsePath("M0 0 A20 10 90 0 1 0 40")).boundingBoxOfPath
-        XCTAssertEqual(rotated.width, 10, accuracy: 0.05)
-        XCTAssertEqual(rotated.height, 40, accuracy: 0.05)
-
-        XCTAssertNil(LoomPathData.parsePath("L10 10"))
-        XCTAssertNil(LoomPathData.parsePath("M0 0 Z 5"))
-        XCTAssertNil(LoomPathData.parsePath("M0 0 A10 10 0 2 1 20 0"))
-        XCTAssertNil(LoomPathData.parsePath("M0 0 L"))
-        XCTAssertNil(LoomPathData.parsePath("5 5"))
-    }
-
     func testPathViewsCompileAndDrawArcsAndSmoothCurves() throws {
         let document = try LoomCompiler.compile("""
         ZStack(alignment: .topLeading) {
             Path("M0 10 A10 10 0 0 1 20 10 S30 20 40 10 T60 10 Z").fill("#3366cc").frame(width: 60, height: 20)
         }.fillWidth().fillHeight()
         """)
-        let ink = LoomContextInk(document: document)
+        let ink = LoomPictureDrawing.Page(document: document)
         ink.prepare(state: [:], size: CGSize(width: 60, height: 20), theme: .light)
         let context = try XCTUnwrap(CGContext(data: nil, width: 60, height: 20, bitsPerComponent: 8, bytesPerRow: 240,
                                               space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))

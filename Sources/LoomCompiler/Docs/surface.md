@@ -181,7 +181,7 @@ It shapes only the view it is written on: children keep their own hit areas, and
 
 `blend("multiply")` composites the view onto what is behind it: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `colorDodge`, `colorBurn`, `softLight`, `hardLight`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`, `linearBurn`, `linearDodge`, `plusL`, `subtract`, `divide`, `sourceAtop`, `sourceIn`, `sourceOut`, `sourceOver`.
 
-In a `LoomContextInk` bitmap, `.blend("destinationOut")` erases earlier pixels with the alpha of a `Path` fill or stroke, or a solid `Circle` or `Rect`. A round stroke follows the pointer and later marks paint normally. `.blend("copy")` on a `Path` replaces what is under the mark instead of blending with it, so a translucent pen never darkens where it crosses earlier paint.
+In a `LoomPictureDrawing.Page` bitmap, `.blend("destinationOut")` erases earlier pixels with the alpha of a `Path` fill or stroke, or a solid `Circle` or `Rect`. A round stroke follows the pointer and later marks paint normally. `.blend("copy")` on a `Path` replaces what is under the mark instead of blending with it, so a translucent pen never darkens where it crosses earlier paint.
 
 ```loom
 Path("M4 4 Q12 8 20 4").contentMode("original").border("#000000", width: 4)

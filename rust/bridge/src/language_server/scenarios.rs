@@ -100,3 +100,14 @@ pub(super) fn call(request: &Value) -> Result<String, String> {
     text.push(']');
     Ok(text)
 }
+
+#[test]
+fn a_malformed_desktop_default_fails_before_any_scenario_is_selected() {
+    let file = std::env::temp_dir().join(format!("loom-{}.mock.json", std::process::id()));
+    std::fs::write(&file, r#"{"scenarios":{"default":null,"dark":{"theme":"dark"}}}"#).unwrap();
+    let mut request = Record::empty();
+    request.set("desktopFile", Value::string(file.to_str().unwrap()));
+    let result = call(&Value::Record(request));
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(result.unwrap_err(), format!("default scenario in loom-{}.mock.json must be an object", std::process::id()));
+}

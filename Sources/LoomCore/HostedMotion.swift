@@ -20,11 +20,10 @@ package struct LoomNativeMotion: StylePart {
 
     package func tracks(leaves: Bool = false, isEntering: Bool = false, size: CGSize, anchor: CGPoint, flipped: Bool, from model: LoomTransform3D, opacity: Double, springPivot: () -> CGPoint? = { nil }) -> [(key: String, track: LoomLayerTrack)] {
         let keys = leaves ? Self.exitKeys : Self.appearKeys, pivot = growsFromPivot && !leaves ? springPivot() : nil
-        return (leaves ? asked(isEntering) : enter).flatMap { track -> [(key: String, track: LoomLayerTrack)] in
-            guard track.kind == 6 else { return [(keys[2], LoomLayerTrack(track, "opacity", stays: leaves) { .number($0[0] * opacity) })] }
-            let scales = track.values.contains { $0[0] != 1 }, slides = track.values.contains { $0[12] != 0 || $0[13] != 0 }
-            return (scales ? [(keys[0], LoomLayerTrack(track, "transform", stays: leaves) { .transform(model.concatenating(Self.scaledTransform($0[0], size: size, anchor: anchor, pivot: pivot))) })] : [])
-                + (slides ? [(leaves || scales ? keys[1] : keys[0], LoomLayerTrack(track, "position", isAdditive: true, stays: leaves) { .point(CGPoint(x: $0[12], y: flipped ? $0[13] : -$0[13])) })] : [])
+        return (leaves ? asked(isEntering) : enter).map { track in
+            if track.kind == 9 { return (keys[2], LoomLayerTrack(track, "opacity", stays: leaves) { .number($0[0] * opacity) }) }
+            if track.kind == 6 { return (keys[0], LoomLayerTrack(track, "transform", stays: leaves) { .transform(model.concatenating(Self.scaledTransform($0[0], size: size, anchor: anchor, pivot: pivot))) }) }
+            return (keys[track.kind == 10 ? 0 : 1], LoomLayerTrack(track, "position", isAdditive: true, stays: leaves) { .point(CGPoint(x: $0[0], y: flipped ? $0[1] : -$0[1])) })
         }
     }
 
@@ -102,9 +101,10 @@ package struct LoomSlotTrack: Hashable {
             let found = (0..<count).compactMap { _ in r.double() }
             return found.count == count ? found : nil
         }
-        guard let kind = kind ?? r.byte(), let span = numbers(5), let count = r.count(), let width = r.count() else { return nil }
+        guard let tag = kind ?? r.byte(), let span = numbers(5), let count = r.count(), let width = r.count() else { return nil }
+        guard kind != nil || (tag == 6 || tag == 9 ? width == 1 : (tag == 10 || tag == 11) && width == 2) else { return nil }
         let rows = (0..<count).compactMap { _ in numbers(width + 1) }
         guard rows.count == count else { return nil }
-        (self.kind, self.span, times, values) = (kind, span, rows.map { $0[0] }, rows.map { Array($0.dropFirst()) })
+        (self.kind, self.span, times, values) = (tag, span, rows.map { $0[0] }, rows.map { Array($0.dropFirst()) })
     }
 }

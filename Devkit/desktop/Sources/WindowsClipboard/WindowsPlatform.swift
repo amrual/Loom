@@ -60,11 +60,6 @@ public final class WindowsPlatform: HostServices {
 
     public var videoMessageMovies: PlatformVideoMessageMovies? { roundMessages(makeWriter: HostMovieWriter.init, join: HostMovieJoin.start) }
 
-    public func makeMediaPlayer() -> PlatformMediaPlayer? { PortableMediaPlayer(surface: CameraRecording.makeLayer()) { HostFilm($0, $1, $2, $3) } }
-    public func makeLoopingVideoPlayer(url: URL, range: PlatformMediaRange?) -> PlatformLoopingVideoPlayer? {
-        PortableLoopingVideoPlayer(url: url, range: range, surface: CameraRecording.makeLayer()) { HostFilm($0, $1, $2, $3) }
-    }
-
     #endif
     public let location: PlatformLocation
     public let userVerification: PlatformUserVerification

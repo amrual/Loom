@@ -42,25 +42,13 @@ public final class TextSystem: TextMeasurer {
     var hostRegistry: LoomHostText { hostTextRegistry ?? LoomHostText.shared }
     private(set) lazy var hostBoxes = HostTextBoxCache()
     private var hostTrust: LoomTrust = .untrusted
-    private var mainThreadHostText = false
     var hostTextTrust: LoomTrust {
         get { lock.withLock { hostTrust } }
         set { lock.withLock { hostTrust = newValue } }
     }
 
-    var requiresMainThreadHostText: Bool { lock.withLock { mainThreadHostText } }
-
-    func setRequiresMainThreadHostText(_ required: Bool) {
-        precondition(Thread.isMainThread)
-        lock.lock()
-        defer { lock.unlock() }
-        guard mainThreadHostText != required else { return }
-        mainThreadHostText = required
-        generation += 1
-    }
-
     private func canResolveHostLocked() -> Bool {
-        hostTrust >= .app && (!mainThreadHostText || Thread.isMainThread)
+        hostTrust >= .app
     }
     private struct Entry {
         var boxes: [TextBox]
@@ -156,14 +144,13 @@ public final class TextSystem: TextMeasurer {
     private var generation = 0
     private var typesetters = TypesetterCache()
     private var measuring: (key: TextKey, width: CGFloat)?
-    private var preparingTail: (key: TextKey, width: CGFloat, job: DispatchWorkItem)?
     private var liveResizing = false
     private var layoutCount = 0
     public private(set) var mainLayouts = 0
 
     public var measureNativeControl: LoomNativeControlMeasure?
     public var measureMedia: LoomNativeControlMeasure?
-    var measureChildDocument: LoomNativeControlMeasure?
+    var measureChildDocument: ((Element, CGFloat) -> CGSize?)?
 
     public var warmed: Int { lock.withLock { warmedCount } }
     public var layouts: Int { lock.withLock { layoutCount } }
@@ -196,8 +183,8 @@ public final class TextSystem: TextMeasurer {
     }
 
     public func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? {
-        if element.kind == .media { return measureChildDocument?(element, maxWidth) ?? measureMedia?(element, maxWidth) }
-        if let m = measureNativeControl?(element, maxWidth) { return m }
+        if element.kind == .media { return measureChildDocument?(element, maxWidth) ?? measureMedia?(element.slot, maxWidth) }
+        if let m = measureNativeControl?(element.slot, maxWidth) { return m }
         if element.kind == .textField, LoomFieldStep.takesLines(element) {
             return LoomMultilineField.size(element, font: cachedFont(element.effectiveFont), maxWidth: maxWidth)
         }
@@ -245,22 +232,6 @@ public final class TextSystem: TextMeasurer {
         swap(&cache, &boxCache)
     }
 
-    func dropSizedBoxes() {
-        withBoxCache { c in
-            for i in c.entries.indices where !c.entries[i].boxes.isEmpty {
-                let boxes = c.entries[i].boxes
-                let kept = boxes.filter { $0.width == .greatestFiniteMagnitude }
-                guard kept.count != boxes.count else { continue }
-                tally(kept.count - boxes.count, c.entries[i])
-                if kept.isEmpty {
-                    c.remove(Int32(i))
-                } else {
-                    c.entries[i].boxes = kept
-                }
-            }
-        }
-    }
-
     private var secretTexts: [String: String] = [:]
 
     func setSecretText(_ text: String?, for name: String) -> Bool {
@@ -271,7 +242,6 @@ public final class TextSystem: TextMeasurer {
         return true
     }
 
-    var holdsSecrets: Bool { lock.withLock { !secretTexts.isEmpty } }
     func secretText(for name: String) -> String? { lock.withLock { secretTexts[name] } }
 
     func secretText(for name: String, format: String) -> String? {
@@ -613,7 +583,6 @@ public final class TextSystem: TextMeasurer {
 
     private func resolveBox(_ raw: TextKey, width: CGFloat) -> TextBox {
         let k = raw.hashingContentOnce()
-        if !k.spans.isNull, Thread.isMainThread, let tail = lock.withLock({ preparingTail }), tail.width == width, tail.key == k { tail.job.wait() }
         if let b = cached(k, width: width) { return b }
         lock.lock(); measuring = (k, width); lock.unlock()
         let b = layout(k, width: width, generation: nil) ?? TextBox(key: k, width: width, lines: [], origins: [], size: .zero)
@@ -761,8 +730,6 @@ public final class TextSystem: TextMeasurer {
         return foreground ?? .token("text")
     }
 
-    static func hasMarkup(_ e: Element) -> Bool { e.style.hasMarkup }
-
     static func spanText(_ spans: Value, markdown: String, boldInk: ColorRef?, linkWeight: String = "") -> LoomRichText {
         LoomSpans.parse(spans, markdown: markdown, boldInk: boldInk, linkWeight: linkWeight)
     }
@@ -788,23 +755,6 @@ public final class TextSystem: TextMeasurer {
             if lock.withLock({ measuring?.width == width && measuring?.key == key }) { continue }
             guard warm(key, width: width, generation: g) != nil else { return }
         }
-    }
-
-    func prepareTail(spans: [Value]) {
-        guard (16 ... 2_048).contains(spans.count) else { return }
-        let (stream, wrap, g) = lock.withLock { (preparingTail == nil && !liveResizing ? typesetters.streamed : nil, longWraps.last, generation) }
-        guard let stream, let wrap, stream.label == wrap.label, case let .list(previous) = stream.key.spans,
-              stream.key.host == nil, LoomHostText.id(.list(spans)) == nil else { return }
-        let head = LoomRustSession.common(previous, spans).head
-        guard head * 2 > spans.count, head < spans.count else { return }
-        var key = stream.key
-        key.spans = .list(spans)
-        let job = DispatchWorkItem { [weak self, width = wrap.width] in
-            self?.warmWrapped([(key.hashingContentOnce(), width)], generation: g)
-            self?.lock.withLock { self?.preparingTail = nil }
-        }
-        lock.withLock { preparingTail = (key, wrap.width, job) }
-        prepareQueue.async(execute: job)
     }
 
     func layout(_ k: TextKey, width: CGFloat, generation g: Int?) -> TextBox? {

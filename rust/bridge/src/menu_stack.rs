@@ -4,7 +4,7 @@ use crate::{FAILED_ANSWER, LoomBridgeAnswer, keep, with};
 use loom_runtime::controls::{
     Point,
     input_keys,
-    menu::{MenuKey, UnicodeMenuText},
+    menu::{Equivalent, MenuKey, UnicodeMenuText},
     menu_stack::{Change, Due, KeyAction, Loaded, MenuStack, Pointer, Row, Spot},
     submenu::{Activation, Focus, Rows},
 };
@@ -40,6 +40,10 @@ pub const CHILD: isize = 8;
 pub const LOADED: isize = 9;
 pub const ROUTE: isize = 10;
 pub const STATE: isize = 11;
+pub const HIT: isize = 12;
+pub const PRESS: isize = 13;
+pub const DRAG: isize = 14;
+pub const OUTSIDE: isize = 15;
 
 /// What a key or a deadline asks for, in the order of `loom_menu.h`.
 pub const PASS: u8 = 0;
@@ -53,6 +57,14 @@ pub const SELECTED: u8 = 7;
 pub const PICK: u8 = 8;
 pub const EQUIVALENT: u8 = 9;
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Outside {
+    pub same_button: bool,
+    pub drag: bool,
+    pub up: bool,
+}
+
 /// One thing that happened to an open menu; a kind reads only its own part.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -62,6 +74,8 @@ pub struct Event {
     pub row: isize,
     pub reveals: bool,
     pub mouse: bool,
+    pub covered: bool,
+    pub outside: Outside,
     pub opening: Opening,
     pub pointer: PointerEvent,
     pub exit: Exit,
@@ -95,6 +109,23 @@ pub fn event(
         CHILD => child(id, level, row, event.child),
         LOADED => loaded(id, level, row, event.arrival),
         ROUTE => route(id, event.seen),
+        OUTSIDE => {
+            let Outside { same_button, drag, up } = event.outside;
+            let (swallow, cleared) = loom_runtime::controls::menu_events::outside_monitor(same_button, drag, up);
+            Step { swallow, cleared, ..Step::NONE }
+        }
+        HIT | PRESS | DRAG => on(id, |stack| {
+            let p = event.pointer;
+            let hit = if p.page == 0 { menu::HitRow::EMPTY } else {
+                menu::live_rows(p.page, stack.flags(level), p.x, p.y, p.handles)
+            };
+            if event.kind == PRESS {
+                stack.begin_press(level, index(hit.hovered), event.covered);
+            } else if event.kind == DRAG && !stack.drag(level, index(hit.hovered)) {
+                return Step::NONE;
+            }
+            Step { hovered: hit.hovered, selected: hit.highlighted, ..Step::NONE }
+        }),
         STATE => on(id, |stack| Step {
             selected: output(stack.selected(level)),
             hovered: output(stack.hovered(level)),
@@ -205,13 +236,19 @@ pub struct Opening {
 }
 
 fn rows(id: u64, level: usize, opening: Opening, rows: &[RowText], mut text: &str) -> Step {
+    let mut parent_shortcuts = 0;
     let rows = rows
         .iter()
         .map(|r| {
+            let title = texts(&mut text, r.title)?;
+            let equivalent = texts(&mut text, r.equivalent)?;
+            if id == 0 && !equivalent.is_empty() {
+                parent_shortcuts |= Equivalent::named(equivalent) as u8;
+            }
             Some(Row {
-                title: texts(&mut text, r.title)?.to_owned(),
+                title: title.to_owned(),
                 searchable: String::new(),
-                equivalent: texts(&mut text, r.equivalent)?.to_owned(),
+                equivalent: equivalent.to_owned(),
                 id: r.id,
                 source: r.source,
                 flags: r.flags,
@@ -231,6 +268,9 @@ fn rows(id: u64, level: usize, opening: Opening, rows: &[RowText], mut text: &st
     };
     let id = kept.as_ref().map_or(id, |answer| answer.id);
     let mut step = on(id, |stack| {
+        if kept.is_some() {
+            stack.parent_shortcuts = parent_shortcuts;
+        }
         let change = stack.rows(
             level,
             rows,
@@ -276,8 +316,7 @@ pub struct PointerEvent {
 
 fn pointer(id: u64, level: usize, event: PointerEvent) -> Step {
     on(id, |stack| {
-        let flags = stack.flags(level).collect::<Vec<_>>();
-        let hit = menu::live_rows(event.page, &flags, event.x, event.y, true);
+        let hit = menu::live_rows(event.page, stack.flags(level), event.x, event.y, true);
         let change = stack.pointer(
             level,
             Pointer {
@@ -424,7 +463,7 @@ fn due(id: u64, spots: &[PointerSpot], path: &mut [usize]) -> Step {
     on(id, |stack| {
         let due = stack.due(now(), |level, flags| {
             spots.get(level).map_or_else(Spot::default, |s| Spot {
-                row: index(menu::live_rows(s.page, flags, s.x, s.y, false).hovered),
+                row: index(menu::live_rows(s.page, flags.iter().copied(), s.x, s.y, false).hovered),
                 inside: s.inside,
             })
         });
@@ -460,13 +499,17 @@ pub struct Stroke {
     pub code: u16,
     pub rtl: bool,
     pub repeated: bool,
-    pub shortcut: bool,
+    pub priority: bool,
     pub down: bool,
 }
 
 fn key(id: u64, stroke: Stroke, text: &str) -> Step {
     let name = input_keys::navigation(stroke.code).unwrap_or_default();
+    let equivalent = Equivalent::pressed(stroke.code, text, stroke.modifiers);
     on(id, |stack| {
+        if stroke.priority && !stack.takes_priority(stroke.code, stroke.modifiers, equivalent) {
+            return Step::NONE;
+        }
         let change = stack.key(
             &UnicodeMenuText,
             MenuKey {
@@ -475,7 +518,7 @@ fn key(id: u64, stroke: Stroke, text: &str) -> Step {
                 flags: stroke.modifiers,
                 repeat: stroke.repeated,
                 return_flags: stroke.down.then_some(stroke.modifiers),
-                shortcut: stroke.shortcut.then_some(text),
+                shortcut: (equivalent != Equivalent::None).then(|| equivalent.label()),
             },
             stroke.rtl,
             stroke.time,
@@ -485,12 +528,16 @@ fn key(id: u64, stroke: Stroke, text: &str) -> Step {
             KeyAction::Consume | KeyAction::Back | KeyAction::Search => (TAKEN, -1),
             KeyAction::Close => (CLOSE, -1),
             KeyAction::Activate(row) => (PICK, row as isize),
-            KeyAction::Shortcut => return shortcut(stack, stack.count() - 1, text),
+            KeyAction::Shortcut => return Step {
+                routed: stroke.priority,
+                ..shortcut(stack, stack.count() - 1, equivalent.label())
+            },
             KeyAction::Select => (SELECTED, -1),
         };
         Step {
             action,
             row,
+            routed: stroke.priority,
             ..Step::changed(stack, change.change)
         }
     })
@@ -621,6 +668,33 @@ mod tests {
     }
 
     #[test]
+    fn a_keyboard_opened_topic_list_keeps_keyboard_focus_under_a_still_pointer() {
+        for (keyboard, under, expected) in [(true, 0, 0), (true, -1, 0), (false, 0, -1)] {
+            let stack = open(&[row("Forum", "", ENABLED | SUBMENU, 0)], "ForumForum");
+            if keyboard {
+                assert_eq!(press(stack, "down", "", false).selected, 0);
+                assert_eq!(press(stack, "return", "", false).action, PICK);
+            }
+            let request = || send(stack, Event {
+                row: 0, child: Child { can_load: true, empty: true, keyboard }, ..of(CHILD)
+            }, &[], "").load;
+            let load = request();
+            assert_ne!(load, 0);
+            assert_eq!(request(), 0);
+            let ready = || send(stack, Event {
+                row: 0, arrival: Arrival { request: load, under, nonempty: true, same_source: true, ..Arrival::default() }, ..of(LOADED)
+            }, &[], "");
+            let answer = ready();
+            assert!(answer.opens && answer.action != 0);
+            assert!(!ready().opens);
+            let opening = Opening { parent: 0, keyboard: answer.action == 2, ..Opening::default() };
+            send(stack, Event { level: 1, opening, ..of(ROWS) }, &[row("News", "", ENABLED, 0)], "NewsNews");
+            assert_eq!(send(stack, Event { level: 1, ..of(STATE) }, &[], "").selected, expected);
+            assert!(crate::free(stack));
+        }
+    }
+
+    #[test]
     fn return_follows_a_reader_who_moves_when_another_reader_reacts() {
         let stack = open(&[row("Seen", "", ENABLED | SUBMENU, 1)], "Seen");
         let readers = |names: [&str; 2]| {
@@ -687,6 +761,20 @@ mod tests {
     }
 
     #[test]
+    fn outside_press_continues_after_the_menu_is_gone() {
+        for (same_button, drag, up, expected) in [
+            (false, false, true, (false, false)),
+            (true, true, false, (true, false)),
+            (true, false, true, (true, true)),
+            (true, false, false, (false, true)),
+        ] {
+            let outside = Outside { same_button, drag, up };
+            let step = send(0, Event { outside, ..of(OUTSIDE) }, &[], "");
+            assert_eq!((step.swallow, step.cleared), expected);
+        }
+    }
+
+    #[test]
     fn a_right_drag_released_on_the_menu_picks_and_a_control_click_is_a_click() {
         let context = menu::Context::inside(5., 1.);
         let released = send(0, Event { seen: Seen { code: 4, context, interacted: false }, ..of(ROUTE) }, &[], "");
@@ -741,11 +829,56 @@ mod tests {
     }
 
     #[test]
+    fn command_shortcuts_need_only_command_and_fall_back_to_key_position() {
+        use loom_runtime::controls::keyboard::{COMMAND, CONTROL, OPTION, SHIFT};
+        let caps_lock = 1 << 16;
+        for (code, typed, label) in [(1, "s", "⌘S"), (8, "c", "⌘C"), (14, "e", "⌘E"), (15, "r", "⌘R")] {
+            let key = |text, flags| Equivalent::pressed(code, text, flags).label();
+            assert_eq!(key(typed, COMMAND), label);
+            assert_eq!(key("с", COMMAND | caps_lock), label);
+            assert_eq!(key("\r", COMMAND | caps_lock), label);
+            assert_eq!(key(typed, 0), "");
+            for extra in [SHIFT, CONTROL, OPTION] {
+                assert_eq!(key(typed, COMMAND | extra), "");
+                assert_eq!(key("\r", COMMAND | extra), "");
+            }
+        }
+        assert_eq!(Equivalent::pressed(1, "C", COMMAND), Equivalent::CmdC);
+        assert_eq!(Equivalent::pressed(8, "cc", COMMAND), Equivalent::None);
+        assert_eq!(Equivalent::pressed(8, "/", COMMAND), Equivalent::None);
+    }
+
+    #[test]
+    fn the_parent_yields_only_escape_tab_and_the_opening_menu_shortcuts() {
+        use loom_runtime::controls::keyboard::{COMMAND, CONTROL, SHIFT};
+        let stack = open(&[row("Reply", "⌘R", ENABLED, 1)], "Reply⌘R");
+        let priority = |code, modifiers, text| {
+            let stroke = Stroke { code, modifiers, priority: true, down: true, ..Stroke::default() };
+            send(stack, Event { stroke, ..of(KEY) }, &[], text)
+        };
+        assert!(!priority(48, CONTROL, "\t").routed);
+        assert!(priority(48, 0, "\t").routed);
+        assert!(priority(48, SHIFT, "\t").routed);
+        assert!(!priority(125, COMMAND, "").routed);
+        assert!(!priority(8, COMMAND, "c").routed);
+        assert!(!priority(15, COMMAND | SHIFT, "R").routed);
+        let reply = priority(15, COMMAND, "r");
+        assert_eq!((reply.routed, reply.action, reply.selected), (true, EQUIVALENT, 0));
+        send(stack, of(ROWS), &[row("Copy", "⌘C", ENABLED, 1)], "Copy⌘C");
+        assert!(!priority(8, COMMAND, "c").routed);
+        assert!(priority(15, COMMAND, "r").routed);
+        let escape = priority(53, 0, "");
+        assert_eq!((escape.routed, escape.action), (true, CLOSE));
+        assert!(crate::free(stack));
+        assert!(!priority(53, 0, "").routed);
+    }
+
+    #[test]
     fn the_shortcut_lights_the_last_enabled_match_and_starts_one_deadline() {
         let rows = [row("A", "⌘C", ENABLED, 1), row("B", "⌘C", ENABLED, 2), row("C", "⌘C", 0, 3)];
         let stack = open(&rows, "A⌘CB⌘CC⌘C");
-        let event = Event { stroke: Stroke { shortcut: true, ..Stroke::default() }, ..of(KEY) };
-        let first = send(stack, event, &[], "⌘C");
+        let event = Event { stroke: Stroke { code: 8, modifiers: loom_runtime::controls::keyboard::COMMAND, ..Stroke::default() }, ..of(KEY) };
+        let first = send(stack, event, &[], "c");
         assert_eq!((first.action, first.selected, first.opens), (EQUIVALENT, 1, true));
         let second = send(stack, of(SHORTCUT), &[], "⌘C");
         assert_eq!((second.row, second.opens), (1, false));

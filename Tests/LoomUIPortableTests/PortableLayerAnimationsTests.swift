@@ -387,6 +387,10 @@ final class PortableLayerAnimationsTests: XCTestCase {
             XCTAssertEqual(gradient.shownColors, [red(start + 0.5, 1), red(1, 1)])
             XCTAssertEqual(gradient.shownLocations, [Double(start) + 0.25, 1])
         }
+        gradient.colors = [red(0.25, 1)]
+        gradient.locations = [0.5]
+        XCTAssertEqual(gradient.shownColors, [red(0.25, 1)])
+        XCTAssertEqual(gradient.shownLocations, [0.5])
     }
 
     func testEveryDrawnPropertyPlaysFromTheScreen() throws {

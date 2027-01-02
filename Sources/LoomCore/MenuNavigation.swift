@@ -49,11 +49,6 @@ public enum LoomMenuNavigation {
         package func label(for key: String) -> String? { key == "\r" ? prefix + "↩" : key == "\u{3}" ? prefix + "⌤" : nil }
     }
 
-    package static func shortcut(_ characters: String, code: UInt16, command: Bool) -> String? {
-        guard command else { return nil }
-        if let first = characters.unicodeScalars.first?.value, (33...126).contains(first) { return characters.utf8.count == 1 ? ["s": "⌘S", "c": "⌘C", "e": "⌘E", "r": "⌘R"][characters.lowercased()] : nil }
-        return [1: "⌘S", 8: "⌘C", 14: "⌘E", 15: "⌘R"][code]
-    }
     package static func typed(_ characters: String) -> String {
         let scalars = characters.unicodeScalars, isWord: (Unicode.Scalar) -> Bool = { $0.properties.isAlphabetic || $0.properties.numericType != nil }
         guard let start = scalars.firstIndex(where: isWord), let last = scalars.lastIndex(where: isWord) else { return "" }

@@ -1,62 +1,45 @@
-struct LoomTexturePoolModel<Texture> {
-    private struct Idle {
-        let texture: Texture
-        let width: Int
-        let height: Int
-        var cost: Int { LoomTexturePoolModel.cost(width: width, height: height) }
-    }
+import CLoomBridge
 
-    static var maxSide: Int { 8192 }
-
-    let byteLimit: Int
-    let idleLimit: Int
-    private var idle: [Idle] = []
-    private var idleBytes = 0
-    private(set) var bytes = 0
-    private(set) var created = 0
-
+final class LoomTexturePoolModel<Texture> {
+    private var target = LoomPictureTarget()
+    private var idle: [Texture] = []
+    var bytes: Int { target.bytes }
+    var created: Int { target.created }
     var idleCount: Int { idle.count }
 
     init(byteLimit: Int, idleLimit: Int) {
-        self.byteLimit = byteLimit
-        self.idleLimit = idleLimit
+        target.limit = max(0, byteLimit)
+        target.idleLimit = max(0, idleLimit)
     }
+
+    deinit { if target.pool != 0 { _ = loom_bridge_free(target.pool) } }
 
     static func cost(width: Int, height: Int) -> Int { width * height * 4 }
 
-    mutating func acquire(width: Int, height: Int, make: () -> Texture?) -> Texture? {
-        guard width > 0, height > 0, width <= Self.maxSide, height <= Self.maxSide else { return nil }
-        if let i = idle.firstIndex(where: { $0.width == width && $0.height == height }) {
-            let held = idle.remove(at: i)
-            idleBytes -= held.cost
-            return held.texture
+    private func apply(_ action: UInt32, width: Int, height: Int) {
+        target.action = action
+        target.width = width
+        target.height = height
+        _ = loom_picture_layer_open(.init(), 1, false, &target)
+        if target.discard > 0 { idle.removeFirst(target.discard) }
+    }
+
+    func acquire(width: Int, height: Int, make: () -> Texture?) -> Texture? {
+        apply(LOOM_TARGET_ACQUIRE, width: width, height: height)
+        guard target.accepted else { return nil }
+        if target.reuse > 0 { return idle.remove(at: target.reuse - 1) }
+        if let made = make() { return made }
+        apply(LOOM_TARGET_CANCEL, width: width, height: height)
+        return nil
+    }
+
+    func release(_ textures: some Sequence<(Texture, Int, Int)>) {
+        for (texture, width, height) in textures {
+            idle.append(texture)
+            apply(LOOM_TARGET_RETURN, width: width, height: height)
+            if !target.accepted { idle.removeLast() }
         }
-        let cost = Self.cost(width: width, height: height)
-        while bytes + cost > byteLimit, !idle.isEmpty { dropOldest() }
-        guard bytes + cost <= byteLimit, let texture = make() else { return nil }
-        bytes += cost
-        created += 1
-        return texture
     }
 
-    mutating func release(_ textures: [(texture: Texture, width: Int, height: Int)]) {
-        for t in textures {
-            let held = Idle(texture: t.texture, width: t.width, height: t.height)
-            idle.append(held)
-            idleBytes += held.cost
-        }
-        while idleBytes > idleLimit, !idle.isEmpty { dropOldest() }
-    }
-
-    mutating func drain() {
-        bytes -= idleBytes
-        idle.removeAll()
-        idleBytes = 0
-    }
-
-    private mutating func dropOldest() {
-        let cost = idle.removeFirst().cost
-        bytes -= cost
-        idleBytes -= cost
-    }
+    func drain() { apply(LOOM_TARGET_DRAIN, width: 0, height: 0) }
 }

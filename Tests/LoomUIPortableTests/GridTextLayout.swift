@@ -23,7 +23,8 @@ final class GridTextLayout: TextEditorLines {
             lines.append(.init(range: NSRange(location: start, length: end - start), rect: rect, used: CGRect(x: 0, y: rect.minY, width: shown, height: cell.height), baseline: 15, cells: cells))
             start = end
         }
-        let height = CGFloat(lines.count) * cell.height, widest = lines.map(\.used.width).max() ?? 0, opens = length == 0 || endsWithBreak
+        let height = CGFloat(lines.count) * cell.height, widest = lines.map(\.used.width).max() ?? 0
+        let opens = text.string.unicodeScalars.last.map(Self.lineBreaks.contains) ?? true
         return TextEditorGiven(used: CGRect(x: 0, y: 0, width: widest, height: height + (opens ? cell.height : 0)),
                                extra: opens ? CGRect(x: 0, y: height, width: width, height: cell.height) : .zero, lines: lines, heights: CGPoint(x: cell.height, y: cell.height))
     }

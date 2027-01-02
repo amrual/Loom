@@ -52,7 +52,11 @@ impl Stream {
             .map(|stream| (stream.plan, sample.start - stream.start))
             .filter(|(plan, elapsed)| *elapsed < plan.lasts())
             .map(|(plan, elapsed)| plan.visible_prefix(elapsed));
-        let [x, y] = resting(&source, target, moves);
+        let [x, y] = resting(
+            [source.local.x, source.local.y, source.local.width, source.local.height],
+            [target.local.x, target.local.y, target.local.width, target.local.height],
+            moves,
+        );
         let leaves = source.edge(prefix);
         Some(Self {
             origin: [target.local.x + x, target.local.y + y],

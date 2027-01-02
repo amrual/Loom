@@ -1,5 +1,5 @@
 use crate::{LoomBridgeAnswer, REFUSED_ANSWER, find, keep, with};
-pub use loom_runtime::controls::native_scroll::EditorScroll;
+pub use loom_runtime::controls::native_scroll::{EditorScroll, EditorViewport};
 use loom_runtime::controls::{
     paging::{self, Paging},
     Point,

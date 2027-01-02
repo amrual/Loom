@@ -143,7 +143,7 @@ pub fn replaying() -> bool {
     REPLAYING.get()
 }
 
-fn holds_text() -> bool {
+pub(super) fn holds_text() -> bool {
     FILES.with_borrow(Vec::is_empty) && TEXT.with_borrow(Option::is_some)
 }
 

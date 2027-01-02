@@ -77,12 +77,6 @@ extension Screen {
         Self.dragBoard?.write(files, nil)
     }
 
-    public func carry(_ content: DraggedContent) {
-        carried = LoomDropContents(files: [], hasImage: content.picture != nil, text: content.text, board: Self.dragBoard?.name ?? "")
-        (Self.boardOwner, Self.boardFiles) = (self, [])
-        Self.dragBoard?.write([], content)
-    }
-
     public func letGoOfFiles() {
         _ = dropInput?(nil, nil)
         files = []

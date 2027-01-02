@@ -5,16 +5,16 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class BoxModelRenderTests: XCTestCase {
-    func render(_ source: String, trust: LoomTrust = .untrusted) throws -> (LoomMacPageView, NSWindow) {
+final class BoxModelRenderTests: LoomUITestCase {
+    func render(_ source: String, trust: LoomTrust = .untrusted) throws -> LoomMacPageView {
         let view = try openPage(source, width: 300, height: 400, trust: trust, encoded: true)
-        let window = makeWindow(view, style: [.titled])
+        keepWindow(view, style: [.titled])
         view.updateNow()
-        return (view, window)
+        return view
     }
 
     func testLineHeightMatchesWebKit() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         VStack(alignment: .leading) {
             Text("Ag\\nAg\\nAg").font(size: 15).lineHeight(1.3).id("a")
             Text("Ag\\nAg\\nAg").font(size: 14).lineHeight(1.6).id("b")
@@ -31,11 +31,10 @@ final class BoxModelRenderTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(fonts.box(b, maxWidth: 300).origins.first?.y), 16.48, accuracy: 0.5)
         XCTAssertEqual(try XCTUnwrap(fonts.box(c, maxWidth: 300).origins.first?.y), 14.53, accuracy: 0.5)
         XCTAssertEqual(element(view, id: "plain").frame.height, 17)
-        _ = window
     }
 
     func testFirstLineIndentReservesRoomForChatPreviewMedia() throws {
-        let (view, window) = try render("""
+        let view = try render("""
         VStack {
             Text("one two three four five six")
                 .font(size: 13).firstLineIndent(39).lineLimit(2).frame(width: 108).id("indented")
@@ -55,19 +54,17 @@ final class BoxModelRenderTests: XCTestCase {
         let indentedLast = try XCTUnwrap(indented.lines.last)
         XCTAssertGreaterThan(CTLineGetTypographicBounds(indentedLast, nil, nil, nil), 69)
         XCTAssertLessThanOrEqual(indented.size.width, 108)
-        _ = window
     }
 
     func testFirstLineIndentIsOnTheRightInARightToLeftInterface() throws {
         LoomPlatformView.setInterfaceRightToLeft(true)
         defer { LoomPlatformView.setInterfaceRightToLeft(false) }
-        let (view, window) = try render("VStack { Text(\"one two three four five six\").font(size: 13).firstLineIndent(39).lineLimit(2).frame(width: 108).id(\"indented\") }")
+        let view = try render("VStack { Text(\"one two three four five six\").font(size: 13).firstLineIndent(39).lineLimit(2).frame(width: 108).id(\"indented\") }")
         let box = TextSystem(theme: .light).box(element(view, id: "indented"), maxWidth: 108)
         let rooms = zip(box.lines, box.origins).map { box.size.width - $1.x - $0.metrics.inkWidth }
         XCTAssertEqual(rooms.count, 2)
         XCTAssertEqual(rooms[0], 39, accuracy: 0.01)
         XCTAssertEqual(rooms[1], 0, accuracy: 0.01)
-        _ = window
     }
 
     func testAppLayerCanKeepAnUnclampedContinuousRadius() throws {
@@ -75,16 +72,12 @@ final class BoxModelRenderTests: XCTestCase {
         state clamp = false
         VStack { Rect().frame(width: 100, height: 19).background("#ff0000").cornerRadius(10, curve: "continuous", clamp: clamp).clip().id("card") }
         """
-        let (app, appWindow) = try render(source, trust: .app)
-        let (untrusted, untrustedWindow) = try render(source)
-        defer {
-            appWindow.close()
-            untrustedWindow.close()
-        }
-        let layer = try XCTUnwrap(element(app, id: "card").renderObject as? CALayer)
+        let app = try render(source, trust: .app)
+        let untrusted = try render(source)
+        let layer = try XCTUnwrap(app.attachmentLayer(id: "card"))
         XCTAssertEqual(layer.cornerRadius, 10)
         XCTAssertEqual(layer.cornerCurve, .continuous)
-        XCTAssertEqual((element(untrusted, id: "card").renderObject as? CALayer)?.cornerRadius, 9.5)
+        XCTAssertEqual(untrusted.attachmentLayer(id: "card")?.cornerRadius, 9.5)
 
         app.runtime.set("clamp", .bool(true))
         app.updateNow()

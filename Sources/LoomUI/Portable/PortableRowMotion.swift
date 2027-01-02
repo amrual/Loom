@@ -1,5 +1,7 @@
 #if LOOM_PORTABLE
+import CLoomBridge
 import Foundation
+import LoomGeometry
 import LoomCore
 import LoomCoreAnimation
 import LoomNavigation
@@ -8,7 +10,7 @@ public final class LoomRowMotion {
     public typealias Policy = LoomRowMotionPolicy
 
     public var policy: Policy
-    private var depth = 0
+    private var batch = LoomRowBatch()
     private var captured: [AnyHashable: LoomRowCapture] = [:]
     private var ghosts: [AnyHashable: (drawn: AnyObject?, hosted: SimpleLayer?)] = [:]
     private var fading: [AnyHashable: SimpleLayer] = [:]
@@ -17,11 +19,11 @@ public final class LoomRowMotion {
 
     public init(policy: Policy) { self.policy = policy }
 
-    public var isActive: Bool { depth > 0 }
+    public var isActive: Bool { batch.depth > 0 }
 
     public func begin(view: (any LoomPageView)?, removing: Set<AnyHashable> = [], reshaping: Set<AnyHashable> = [], rows: () -> [AnyHashable: Element]) {
-        depth += 1
-        guard depth == 1 else { return }
+        batch.update(LoomBeginRows)
+        guard batch.capture else { return }
         forget()
         guard let view = view as? LoomView, view.window != nil else { return }
         LoomHostMotion.timeline.advance(to: LoomHostMotion.now())
@@ -37,47 +39,63 @@ public final class LoomRowMotion {
 
     public func end(_ motion: LoomRowMotionPlan, view: (any LoomPageView)?, rows: () -> [AnyHashable: Element]) {
         pending.merge(motion)
-        depth -= 1
-        guard depth == 0 else { return }
+        batch.update(LoomEndRows, motion: !pending.isEmpty, fading: !fading.isEmpty || LoomHostMotion.now() < drawnGhostUntil)
+        guard batch.finish else { return }
         defer { forget() }
-        let motion = pending, hasFading = !fading.isEmpty || LoomHostMotion.now() < drawnGhostUntil
-        guard LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: !motion.isEmpty, hasFading: hasFading, rescaling: false), let view = view as? LoomView, view.window != nil else { return }
-        let rows = rows().filter { !LoomRowMotionRuntimePlan.isRowLifted($0.value, isLifted: view.isLifted) }, surface = view.surface
-        surface.removeGhosts(Set(rows.keys))
-        for id in rows.keys { fading.removeValue(forKey: id)?.removeFromSuperlayer() }
-        guard !motion.isEmpty else { return }
+        guard batch.animate || batch.clear, let view = view as? LoomView, view.window != nil else { return }
+        let motion = pending, surface = view.surface
+        let rows = rows().filter { !LoomRowMotionRuntimePlan.isRowLifted($0.value, isLifted: view.isLifted) }
+        if batch.clear {
+            surface.removeGhosts(Set(rows.keys))
+            for id in rows.keys { fading.removeValue(forKey: id)?.removeFromSuperlayer() }
+            guard batch.animate else { return }
+        }
         let held = motion.anchor.flatMap { anchor in rows[anchor].flatMap { row in captured[anchor]?.heldShift(to: view.rect(of: row), drawnBy: row.needsLayer ? nil : view.drawnParts(of: row), settled: view.rect) } } ?? 0
         var slides: [(part: Element, offset: CGPoint)] = []
+        var parts: [LoomRowPart] = []
         for (id, element) in rows {
-            let target = view.rect(of: element).offsetBy(dx: 0, dy: held)
-            let previous = captured[id], step = policy.step(of: id, in: motion, captured: previous, target: target, hosted: false, down: 1), fades = step.entry.contains(.fades)
-            guard step.start != nil || fades || step.clipsFrom != nil else { continue }
-            let shift = step.start.map { $0.minY - target.minY }
-            surface.moveRow(element, by: shift.map { CGPoint(x: 0, y: $0) }, fades: fades, from: step.clipsFrom, duration: policy.duration, curve: policy.preset)
-            if let start = step.start, let previous {
-                func animated(_ part: Element) -> Bool { part.style.animation > 0 }
-                for part in view.drawnParts(of: element) {
-                    let settled = view.rect(of: part).offsetBy(dx: 0, dy: held)
-                    if let old = previous.drawnFrames[ObjectIdentifier(part)], !animated(part) {
-                        let path = LoomRowCapture.drawnPath(from: old, to: settled, resizes: motion.resizes, grows: false)
-                        slides.append((part, CGPoint(x: path.from.x - path.to.x, y: path.from.y - path.to.y - (start.minY - target.minY))))
-                    }
-                    guard step.holdsParts else { continue }
-                    let top = previous.innerStart(of: part, from: start, to: target, settled: settled)
-                    view.rowParts(shift: { _ in held }).hold(part, start: top, end: settled.minY, captured: previous.inner, movesItself: animated) { slides.append(($0, CGPoint(x: 0, y: $2))) }
+            let previous = captured[id], drawn = previous == nil ? [] : view.drawnParts(of: element)
+            let natives = view.hostedViews(in: element)
+            parts.removeAll(keepingCapacity: true)
+            parts.reserveCapacity(drawn.count + natives.count)
+            for part in drawn {
+                var layer = LoomRowPart()
+                layer.before = LoomControlRect(previous?.drawnFrames[ObjectIdentifier(part)])
+                layer.after = LoomControlRect(view.rect(of: part))
+                parts.append(layer)
+            }
+            for hosted in natives {
+                var layer = LoomRowPart()
+                layer.native = true
+                layer.before = LoomControlRect(previous?.nativeFrames[ObjectIdentifier(hosted)])
+                layer.after = LoomControlRect(view.settledFrame(of: hosted))
+                layer.dx = Double(hosted.slid?.x ?? 0)
+                parts.append(layer)
+            }
+            let step = policy.step(of: id, in: motion, captured: previous, target: view.rect(of: element), hosted: false, down: 1, held: held, parts: &parts)
+            guard step.moves || step.fades || step.clips else { continue }
+            surface.moveRow(element, by: step.moves ? CGPoint(x: 0, y: step.distance) : nil, fades: step.fades,
+                            from: step.clips ? step.clipFrom.height : nil, duration: policy.duration, curve: policy.preset)
+            func animated(_ part: Element) -> Bool { part.style.animation > 0 }
+            for (index, part) in drawn.enumerated() {
+                let track = parts[index]
+                if track.path == LoomRowDrawn, !animated(part) { slides.append((part, CGPoint(x: track.dx, y: track.dy))) }
+                if step.holdsParts, let previous {
+                    view.rowParts(shift: { _ in held }).hold(part, start: track.innerStart, end: track.innerEnd, captured: previous.inner, movesItself: animated) { slides.append(($0, CGPoint(x: 0, y: $2))) }
                 }
             }
-            for hosted in view.hostedViews(in: element) {
-                let settled = view.settledFrame(of: hosted), own = step.entry.nativeStart(of: hosted, in: previous).map { CGPoint(x: $0.minX - settled.minX, y: $0.minY - settled.minY - held) }
-                hosted.ride(from: own ?? shift.map { CGPoint(x: hosted.slid?.x ?? 0, y: $0) }, fades: fades, along: policy)
+            for (index, hosted) in natives.enumerated() {
+                let track = parts[drawn.count + index]
+                hosted.ride(from: step.moves ? CGPoint(x: track.dx, y: track.dy) : nil, fades: step.fades, along: policy)
             }
         }
         let moving = surface.movingParts(slides.map(\.part))
         for (part, offset) in slides where !moving.contains(ObjectIdentifier(part)) {
             surface.moveRow(part, by: offset, fades: false, from: nil, duration: policy.duration, curve: policy.preset)
         }
-        for id in motion.fadeOut where rows[id] == nil {
-            guard let ghost = ghosts[id], let frame = captured[id]?.frame else { continue }
+        for (id, ghost) in ghosts {
+            batch.update(LoomFadeGhost, present: rows[id] != nil, fadeOut: motion.fadeOut.contains(id))
+            guard batch.ghost, let frame = captured[id]?.frame else { continue }
             if let drawn = ghost.drawn {
                 drawnGhostUntil = max(drawnGhostUntil, LoomHostMotion.now() + policy.duration)
                 surface.fade(drawn, as: id, in: frame, duration: policy.duration)

@@ -5,12 +5,12 @@ import XCTest
 final class ElementReachTests: XCTestCase {
     private let bounds = CGRect(x: 0, y: 0, width: 300, height: 200)
     private let advice = LoomElementReach.Advice(outside: "scroll", clipped: "scroll inside")
-    private var runtime: LoomTestPage?
+    private var runtime: LoomRustSession?
 
     private func element(_ source: String, _ id: String) throws -> Element {
-        let made = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
+        let made = LoomRustSession(document: try LoomCompiler.compile(source), trust: .app)
         runtime = made
-        return try XCTUnwrap(made.element(id))
+        return try XCTUnwrap(LoomInputLookup.element(id: id, in: made.root))
     }
 
     private func reach(_ element: Element, _ frames: [String: CGRect]) -> LoomElementReach {

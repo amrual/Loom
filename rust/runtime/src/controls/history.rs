@@ -189,9 +189,110 @@ impl<T> History<T> {
     }
 }
 
+pub mod request {
+    pub const TARGET: u32 = 0;
+    pub const COMMAND: u32 = 1;
+    pub const BEGIN: u32 = 2;
+    pub const END: u32 = 3;
+    pub const RECORD: u32 = 4;
+    pub const REMOVE: u32 = 5;
+    pub const CLEAR: u32 = 6;
+    pub const UNDO: u32 = 7;
+    pub const REDO: u32 = 8;
+    pub const NEXT: u32 = 9;
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Status {
+    pub action: u64,
+    pub released: u64,
+    pub level: usize,
+    pub applying: bool,
+    pub undo: bool,
+    pub redo: bool,
+}
+
+impl History<u64> {
+    pub fn step(&mut self, operation: u32, owner: u64, next: &mut u64, retired: &mut Vec<u8>) -> Status {
+        use request::*;
+        let mut status = Status::default();
+        let mut release = |item: &Change<u64>| {
+            if status.released == 0 {
+                status.released = item.value;
+            } else {
+                retired.extend_from_slice(&item.value.to_le_bytes());
+            }
+        };
+        let closes = match operation {
+            RECORD => self.grouping == 0,
+            END => self.grouping == 1 && !self.open.is_empty(),
+            NEXT => self.active.is_empty() && self.phase != Phase::Editing && self.grouping == 1 && !self.open.is_empty(),
+            _ => false,
+        };
+        if closes && self.phase != Phase::Undoing && self.past.counts.len() >= self.limit {
+            for item in self.past.actions.iter().take(self.past.counts.front().copied().unwrap_or(0)) {
+                release(item);
+            }
+        }
+        match operation {
+            BEGIN => self.begin(),
+            END => self.end(),
+            RECORD => {
+                if self.phase == Phase::Editing {
+                    self.future.actions.iter().for_each(release);
+                }
+                status.action = *next;
+                *next += 1;
+                self.add((owner != 0).then_some(owner), status.action);
+            }
+            CLEAR | REMOVE => {
+                let discard = |item: &&Change<u64>| operation == CLEAR || item.editor == Some(owner);
+                self.past.actions.iter().chain(&self.future.actions).chain(&self.open).filter(discard).for_each(&mut release);
+                if operation == CLEAR {
+                    self.clear();
+                } else {
+                    self.active.iter().filter(discard).for_each(release);
+                    self.remove(owner);
+                }
+            }
+            UNDO | REDO | NEXT => {
+                if operation == NEXT || self.start(if operation == UNDO { Phase::Undoing } else { Phase::Redoing }) {
+                    status.action = self.next_action().map_or(0, |item| item.value);
+                }
+            }
+            _ => {}
+        }
+        status.level = self.level();
+        status.applying = self.phase() != Phase::Editing;
+        status.undo = self.can_undo(true, false);
+        status.redo = self.can_redo(true);
+        status
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hosted_history_returns_native_actions_on_limit_branch_and_owner_removal() {
+        use request::*;
+        let (mut history, mut next, mut retired) = (History::new(1), 1, Vec::new());
+        let mut step = |op, owner| history.step(op, owner, &mut next, &mut retired);
+        assert_eq!(step(BEGIN, 0).level, 1);
+        assert_eq!(step(RECORD, 10).action, 1);
+        assert_eq!(step(RECORD, 11).action, 2);
+        assert!(step(END, 0).undo);
+        assert_eq!(step(RECORD, 10).released, 1);
+        assert_eq!(step(UNDO, 0).action, 3);
+        assert!(step(RECORD, 10).applying);
+        assert!(step(NEXT, 0).redo);
+        assert_eq!(step(RECORD, 11).released, 4);
+        assert_eq!(step(REMOVE, 11).released, 5);
+        assert!(!step(CLEAR, 0).undo);
+        assert_eq!(retired, 2_u64.to_le_bytes());
+    }
+
     #[test]
     fn limited_steps() {
         for limit in [1, 100] {

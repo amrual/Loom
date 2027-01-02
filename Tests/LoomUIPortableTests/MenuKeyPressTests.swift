@@ -8,13 +8,6 @@ final class MenuKeyPressTests: XCTestCase {
         InputEventStub(.keyDown, key: code, characters: characters, modifiers: modifiers)
     }
 
-    func testCommandShortcutsNeedOnlyCommandAndFallBackToTheKeyPosition() {
-        XCTAssertEqual(LoomMenuNavigation.keyEquivalent(for: key(8, "c", .command)), "⌘C")
-        XCTAssertEqual(LoomMenuNavigation.keyEquivalent(for: key(8, "с", [.command, .capsLock])), "⌘C")
-        XCTAssertNil(LoomMenuNavigation.keyEquivalent(for: key(8, "c", [.command, .shift])))
-        XCTAssertNil(LoomMenuNavigation.keyEquivalent(for: key(8, "c")))
-    }
-
     func testReturnKeysMatchTheEntryWithTheSameModifiers() {
         let label = LoomMenuNavigation.returnKeyEquivalent(key: "\r", modifiers: [.command, .shift])
         XCTAssertEqual(label, "⇧⌘↩")
@@ -30,10 +23,9 @@ final class MenuKeyPressTests: XCTestCase {
         XCTAssertEqual(LoomKeyNames.navigation(LoomMenuStroke(key(125)).code), "down")
         XCTAssertEqual(LoomKeyNames.navigation(LoomMenuStroke(key(53)).code), "escape")
         let event = key(8, "c", .command)
-        let shortcut = LoomMenuNavigation.keyEquivalent(for: event)
-        let copy = LoomMenuStroke(event, shortcut: shortcut != nil)
-        XCTAssertEqual(shortcut, "⌘C")
-        XCTAssertTrue(copy.shortcut)
+        let copy = LoomMenuStroke(event, priority: true)
+        XCTAssertEqual(copy.code, 8)
+        XCTAssertTrue(copy.priority)
         XCTAssertEqual(UInt(copy.modifiers), LoomModifierFlags.command.rawValue)
         XCTAssertFalse(copy.repeated)
     }

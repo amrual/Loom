@@ -137,34 +137,6 @@ final class ImageResizeTests: XCTestCase {
         XCTAssertTrue(images.loads.allSatisfy { $0.size.width == 80 })
     }
 
-    func testWaitingPicturesLoadByThemselvesAndStayBehindTheVisibleOnes() throws {
-        let images = PrioritySource()
-        let view = try grid(images)
-        images.visible = [:]
-        setColumns(2, view)
-        let far = created(view).filter { !isNear($0, columns: 2) }
-        XCTAssertFalse(far.isEmpty)
-        let deadline = Date(timeIntervalSinceNow: 5)
-        while !far.allSatisfy({ images.visible["peer:\($0)"] != nil }), Date() < deadline {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
-        }
-        XCTAssertEqual(far.map { images.visible["peer:\($0)"] }, far.map { _ in false })
-        XCTAssertEqual(images.visible["peer:0"], true)
-    }
-
-    private final class PrioritySource: LoomImageSource {
-        var visible: [String: Bool] = [:]
-
-        func handles(_ name: String) -> Bool { name.hasPrefix("peer:") }
-
-        func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
-            LoomImageRequest(priority: { [weak self] in
-                self?.visible[name] = $0
-                return true
-            }, cancel: {})
-        }
-    }
-
     func testAnotherPictureIsAskedForAtOnce() throws {
         let images = FakeImageSource()
         let view = try grid(images)

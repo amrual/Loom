@@ -15,7 +15,7 @@ package struct LoomLayerTrack {
         let surface = LoomLayerSurface(colors: colors ?? 0, pictures: pictures, is_shape: isShape, is_gradient: isGradient, is_contents: isContents, mixes_color: mixesColor)
         let input = LoomRustPacket.compactRecord(record)
         var buffer = [UInt8](repeating: 0, count: 4096)
-        let answer = loom_layer_tracks(input, input.count, surface, &buffer, buffer.count)
+        let answer = loom_layer_tracks(input, input.count, surface, &buffer, buffer.count, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil)
         guard answer.state == LOOM_BRIDGE_DONE, let bytes = answer.id == 0 ? buffer : try? answer.bytes() else { return (0, []) }
         var reader = LoomRustReader(bytes, count: answer.length)
         guard let shown = reader.count(), let tracks = reader.items({ LoomLayerTrack(&$0) }) else { return (0, []) }

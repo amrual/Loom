@@ -34,9 +34,9 @@ extension [CALayer] {
             let shift = LoomGlassPressGeometry.translation(position: position, center: space.convert(CGPoint(x: frame.midX, y: frame.midY), from: content), offset: CGPoint(x: press.m41, y: press.m42), scaleX: press.m11, scaleY: press.m22)
             var target = CATransform3DMakeScale(press.m11, press.m22, 1)
             (target.m41, target.m42) = (shift.x, shift.y)
-            if let glass, let tier = glass.surface?.hostedGlass?.group {
+            if let glass, let member = glass.surface?.hostedGlass, member.group != nil {
                 glass.pressTransform = CATransform3DIsIdentity(press) ? nil : press
-                LoomGlassMemberPress.apply(to: glass, in: tier, transform: target, spring: spring)
+                member.press(target, spring: spring)
                 continue
             }
             a.fromValue = NSValue(caTransform3D: CATransform3DConcat(layer.presentation()?.transform ?? layer.transform, CATransform3DInvert(layer.transform)))

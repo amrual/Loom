@@ -59,7 +59,7 @@ pub(super) fn stream(bytes: &[u8]) -> Result<InMemoryRandomAccessStream> {
     Ok(stream)
 }
 
-pub(super) fn player() -> Result<MediaPlayer> {
+fn player() -> Result<MediaPlayer> {
     let made = thread::Builder::new().name("loom-player".into()).spawn(|| {
         let player = MediaPlayer::new()?;
         player.CommandManager()?.SetIsEnabled(false)?;

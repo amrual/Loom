@@ -157,7 +157,61 @@ pub struct FocusNode {
 pub struct FocusOrder {
     items: Vec<u32>,
     left_out: Vec<(u32, u32)>,
-    pending: Vec<(u32, bool)>,
+    pending: Vec<Siblings>,
+}
+
+#[derive(Debug)]
+struct Siblings {
+    parent: u32,
+    next: u32,
+    silent: bool,
+}
+
+enum Visit {
+    Skip,
+    Descend(bool),
+    Found,
+}
+
+fn walk_focus(
+    pending: &mut Vec<Siblings>,
+    nodes: &[FocusNode],
+    children: &[u32],
+    root: u32,
+    mut visit: impl FnMut(u32, &FocusNode, bool) -> Visit,
+) -> Option<Option<u32>> {
+    pending.clear();
+    let mut budget = nodes.len().checked_sub(1)?;
+    let (mut id, mut silent) = (root, false);
+    loop {
+        let node = nodes.get(id as usize)?;
+        match visit(id, node, silent) {
+            Visit::Found => return Some(Some(id)),
+            Visit::Skip => {}
+            Visit::Descend(inherited) => {
+                let kids = node.children.slice(children)?;
+                budget = budget.checked_sub(kids.len())?;
+                if kids.iter().any(|&child| child <= id) {
+                    return None;
+                }
+                if let Some(&first) = kids.first() {
+                    if kids.len() > 1 {
+                        pending.push(Siblings { parent: id, next: 1, silent: inherited });
+                    }
+                    (id, silent) = (first, inherited);
+                    continue;
+                }
+            }
+        }
+        let Some(group) = pending.last_mut() else { return Some(None) };
+        let range = nodes[group.parent as usize].children;
+        id = children[range.start as usize + group.next as usize];
+        silent = group.silent;
+        group.next += 1;
+        if group.next == range.count {
+            pending.pop();
+        }
+    }
 }
 
 impl FocusOrder {
@@ -179,14 +233,9 @@ impl FocusOrder {
     ) -> Option<&[u32]> {
         self.items.clear();
         self.left_out.clear();
-        self.pending.clear();
-        self.pending.push((root, false));
-        let mut budget = nodes.len();
-        while let Some((id, silent)) = self.pending.pop() {
-            budget = budget.checked_sub(1)?;
-            let node = nodes.get(id as usize)?;
+        walk_focus(&mut self.pending, nodes, logical_children, root, |id, node, silent| {
             if node.hidden || node.skips_tab {
-                continue;
+                return Visit::Skip;
             }
             let silent = node.silent || silent;
             if kept == Some(id)
@@ -195,22 +244,13 @@ impl FocusOrder {
             {
                 self.items.push(id);
                 if node.kind == Kind::Button && !node.disabled {
-                    continue;
+                    return Visit::Skip;
                 }
             } else {
                 self.left_out.push((id, self.items.len() as u32));
             }
-            let children = node.children.slice(logical_children)?;
-            if children.len() + self.pending.len() > budget {
-                return None;
-            }
-            for &child in children.iter().rev() {
-                if child <= id {
-                    return None;
-                }
-                self.pending.push((child, silent));
-            }
-        }
+            Visit::Descend(silent)
+        })?;
         Some(&self.items)
     }
 
@@ -252,31 +292,17 @@ impl FocusOrder {
         root: u32,
         matches: impl Fn(u32) -> bool,
     ) -> Option<u32> {
-        self.pending.clear();
-        self.pending.push((root, false));
-        let mut remaining = nodes.len();
-        while let Some((id, _)) = self.pending.pop() {
-            remaining = remaining.checked_sub(1)?;
-            let node = nodes.get(id as usize)?;
+        walk_focus(&mut self.pending, nodes, children, root, |id, node, _| {
             if node.hidden {
-                continue;
+                Visit::Skip
+            } else if matches(id) {
+                Visit::Found
+            } else {
+                Visit::Descend(false)
             }
-            if matches(id) {
-                return Some(id);
-            }
-            let kids = node.children.slice(children)?;
-            if kids.len() > remaining.saturating_sub(self.pending.len()) {
-                return None;
-            }
-            for &kid in kids.iter().rev() {
-                if kid <= id {
-                    return None;
-                }
-                self.pending.push((kid, false));
-            }
-        }
-        None
+        })?
     }
+
     pub fn fields_after(items: &[u32], control: Option<u32>, is_input: bool) -> &[u32] {
         if is_input {
             return &[];
@@ -397,6 +423,43 @@ pub fn reveal_delta(
 mod key_tests {
     use super::*;
     use crate::controls::input_keys::navigation;
+
+    #[test]
+    fn wide_focus_lists_keep_one_cursor_and_validate_even_the_last_sibling() {
+        let mut nodes = vec![FocusNode { interactive: true, ..FocusNode::default() }; 4097];
+        nodes[0] = FocusNode { children: TableRange { start: 0, count: 4096 }, ..FocusNode::default() };
+        let mut children = (1..=4096).rev().collect::<Vec<_>>();
+        let mut order = FocusOrder::default();
+        assert_eq!(order.rebuild(&nodes, &children, 0, None, false), Some(children.as_slice()));
+        assert!(order.pending.capacity() < children.len());
+        assert_eq!(order.first_scroll(&nodes, &children, 0, |id| id > 0), Some(4096));
+        assert_eq!(order.pending.len(), 1);
+        children[4095] = 0;
+        assert_eq!(order.first_scroll(&nodes, &children, 0, |id| id > 0), None);
+        assert_eq!(order.rebuild(&nodes, &children, 0, None, false), None);
+    }
+
+    #[test]
+    fn focus_resumes_the_outer_silence_and_charges_unvisited_siblings() {
+        let mut nodes = [FocusNode::default(); 7];
+        nodes[0].children = TableRange { start: 0, count: 3 };
+        nodes[1].children = TableRange { start: 3, count: 2 };
+        nodes[1].silent = true;
+        nodes[2].interactive = true;
+        nodes[3].disabled = true;
+        nodes[4].interactive = true;
+        nodes[5].kind = Kind::Field;
+        nodes[6].hidden = true;
+        nodes[5].children = TableRange { start: 5, count: 1 };
+        let children = [1, 3, 2, 4, 5, 6, 6];
+        let mut order = FocusOrder::default();
+        assert_eq!(order.rebuild(&nodes, &children, 0, None, false), Some(&[5, 2][..]));
+        assert_eq!(order.left_out(), &[(0, 0), (1, 0), (4, 0), (3, 1)]);
+        assert_eq!(order.rebuild(&nodes, &children, 0, Some(3), true), Some(&[5, 3][..]));
+        nodes[5].children.count = 2;
+        assert_eq!(order.rebuild(&nodes, &children, 0, None, false), None);
+        assert_eq!(order.first_scroll(&nodes, &children, 0, |id| id == 2), None);
+    }
 
     #[test]
     fn vertical_reveal_falls_back_to_full_viewport_when_insets_leave_no_room() {

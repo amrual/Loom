@@ -11,7 +11,17 @@ typedef struct { double start, track, visible, content; } LoomScrollBar;
 typedef struct { double x, y, width, height; } LoomControlRect;
 
 typedef struct { double offset, recovery; bool handled, stop; } LoomEditorScroll;
-LoomEditorScroll loom_editor_wheel(uint64_t id, double offset, double limit, double delta, uint64_t phase, uint64_t momentum, bool bouncing);
+typedef enum __attribute__((enum_extensibility(open))) {
+    LoomEditorScrollActionWheel, LoomEditorScrollActionScroll, LoomEditorScrollActionResize, LoomEditorScrollActionReveal,
+    LoomEditorScrollActionDrag, LoomEditorScrollActionTick, LoomEditorScrollActionStop, LoomEditorScrollActionReset
+} LoomEditorScrollAction;
+typedef struct {
+    LoomEditorScrollAction action;
+    double content, height, value, bottom, unit;
+    uint64_t phase, momentum;
+    double time, duration;
+} LoomEditorViewport;
+LoomEditorScroll loom_editor_wheel(uint64_t id, LoomEditorViewport event);
 typedef struct { double time, x, y, scale, opacity; } LoomPathFrame;
 typedef struct { size_t count; bool scales, fades; } LoomPathRun;
 LoomPathRun loom_path_run(const double *_Nonnull stops, size_t length, double base, const double *_Nonnull times, const double *_Nonnull offsets, size_t count, double origin, LoomPathFrame *_Nonnull out, size_t capacity);

@@ -148,17 +148,67 @@ const EMPTY_FIELD_SLOT: FieldSlot = FieldSlot {
 
 const FIELD_CACHE_WAYS: usize = 4;
 
+enum FieldIndex {
+    Small(Vec<u16>),
+    Wide(Vec<u32>),
+}
+
+impl Default for FieldIndex {
+    fn default() -> Self {
+        Self::Small(Vec::new())
+    }
+}
+
+impl FieldIndex {
+    #[inline]
+    fn get(&self, field: usize) -> Option<usize> {
+        let entry = match self {
+            Self::Small(indices) => *indices.get(field)? as usize,
+            Self::Wide(indices) => *indices.get(field)? as usize,
+        };
+        entry.checked_sub(1)
+    }
+
+    fn insert(&mut self, field: usize, index: usize) {
+        let entry = index + 1;
+        if let Self::Small(indices) = self && entry > u16::MAX as usize {
+            *self = Self::Wide(indices.iter().copied().map(u32::from).collect());
+        }
+        match self {
+            Self::Small(indices) => {
+                if field >= indices.len() {
+                    indices.resize(field + 1, 0);
+                }
+                indices[field] = entry as u16;
+            }
+            Self::Wide(indices) => {
+                if field >= indices.len() {
+                    indices.resize(field + 1, 0);
+                }
+                indices[field] = entry as u32;
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        match self {
+            Self::Small(indices) => indices.clear(),
+            Self::Wide(indices) => indices.clear(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct FieldCache {
-    by_field: Vec<u32>,
+    by_field: FieldIndex,
     entries: Vec<[FieldSlot; FIELD_CACHE_WAYS]>,
 }
 
 impl FieldCache {
     #[inline]
     fn position(&mut self, field: StringId, keys: TableRange) -> Option<u32> {
-        let index = *self.by_field.get(field.0 as usize)?;
-        let slots = self.entries.get_mut(index as usize)?;
+        let index = self.by_field.get(field.0 as usize)?;
+        let slots = self.entries.get_mut(index)?;
         if slots[0].keys == keys {
             return Some(slots[0].pos);
         }
@@ -173,15 +223,13 @@ impl FieldCache {
 
     fn remember(&mut self, field: StringId, keys: TableRange, pos: u32) {
         let field = field.0 as usize;
-        if field >= self.by_field.len() {
-            self.by_field.resize(field + 1, u32::MAX);
-        }
-        let index = &mut self.by_field[field];
-        if *index == u32::MAX {
-            *index = self.entries.len() as u32;
+        let index = self.by_field.get(field).unwrap_or_else(|| {
+            let index = self.entries.len();
+            self.by_field.insert(field, index);
             self.entries.push([EMPTY_FIELD_SLOT; FIELD_CACHE_WAYS]);
-        }
-        let slots = &mut self.entries[*index as usize];
+            index
+        });
+        let slots = &mut self.entries[index];
         slots.copy_within(0..FIELD_CACHE_WAYS - 1, 1);
         slots[0] = FieldSlot { keys, pos };
     }
@@ -2862,9 +2910,9 @@ mod tests {
         assert_eq!(a.resolve_field_pos(&c, keys, absent).unwrap(), u32::MAX);
         assert_eq!(a.lookup_record_field(&c, id, absent).unwrap(), Value::Null);
         assert_eq!(a.field_cache.entries.len(), 2);
-        assert_eq!(a.field_cache.by_field.len(), 4097);
+        assert!(matches!(&a.field_cache.by_field, FieldIndex::Small(indices) if indices.len() == 4097));
         assert_eq!(a.resolve_field_pos(&c, keys, StringId(9000)), Err(Error::InvalidReference));
-        assert_eq!(a.field_cache.by_field.len(), 4097);
+        assert!(matches!(&a.field_cache.by_field, FieldIndex::Small(indices) if indices.len() == 4097));
 
         a.rewind(mark);
         assert!(a.field_cache.is_empty());
@@ -2875,6 +2923,33 @@ mod tests {
         assert_eq!(a.resolve_field_pos(&c, keys, name).unwrap(), u32::MAX);
         assert_eq!(a.lookup_record_field(&c, id, name).unwrap(), Value::Null);
         assert_eq!(a.field_cache.entries.len(), 2);
+    }
+
+    #[test]
+    fn field_indices_widen_with_distinct_fields_and_keep_holes_and_misses() {
+        let mut cache = FieldCache::default();
+        let keys = TableRange { start: 4, count: 2 };
+        let high = StringId(90_000);
+        cache.remember(high, keys, u32::MAX);
+        for field in 1..u32::from(u16::MAX) {
+            cache.remember(StringId(field), keys, field % 2);
+        }
+        assert!(matches!(cache.by_field, FieldIndex::Small(_)));
+        assert_eq!(cache.position(high, keys), Some(u32::MAX));
+        assert_eq!(cache.position(StringId(0), keys), None);
+        cache.remember(StringId(80_000), keys, 1);
+        assert!(matches!(cache.by_field, FieldIndex::Wide(_)));
+        assert_eq!(cache.position(StringId(80_000), keys), Some(1));
+        assert_eq!(cache.position(high, keys), Some(u32::MAX));
+        assert_eq!(cache.position(StringId(0), keys), None);
+        for field in 1..u32::from(u16::MAX) {
+            assert_eq!(cache.position(StringId(field), keys), Some(field % 2));
+        }
+        cache.clear();
+        assert_eq!(cache.position(high, keys), None);
+        cache.remember(high, keys, 0);
+        assert_eq!(cache.position(high, keys), Some(0));
+        assert_eq!(cache.position(StringId(80_000), keys), None);
     }
 
     #[test]

@@ -4,7 +4,7 @@ import LoomGeometry
 
 public typealias LoomTextCopier = (String) -> Bool
 public typealias LoomAttributedTextCopier = (NSAttributedString) -> Bool
-public typealias LoomNativeControlMeasure = (_ element: Element, _ maxWidth: CGFloat) -> CGSize?
+public typealias LoomNativeControlMeasure = (_ element: LoomMediaSlot, _ maxWidth: CGFloat) -> CGSize?
 
 public struct LoomUIContext {
     #if DEBUG

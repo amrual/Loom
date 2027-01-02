@@ -2,7 +2,6 @@ import Foundation
 
 public struct LoomCaptureHintPlan: Equatable {
     public static let minimumWidth: CGFloat = 40
-    public static let visibleDuration = 2.5
 
     public let frame: CGRect
     public let label: CGRect

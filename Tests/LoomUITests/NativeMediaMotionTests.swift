@@ -22,7 +22,7 @@ final class NativeMediaMotionTests: XCTestCase {
         """, width: 300, height: 40)
         view.media = { [unowned self] e, _ in
             let m = EmptyControl(layerBacked: true)
-            self.made[e.style.image] = m
+            self.made[e.image] = m
             return m
         }
         view.updateNow()

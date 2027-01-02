@@ -725,6 +725,31 @@ fn a_grid_builds_the_whole_rows_near_the_screen_and_pins_the_header_above_them()
     assert_eq!(view.geometry().offsets[3], 110.);
 }
 
+#[test]
+fn inserting_a_row_above_the_grid_keeps_the_visible_cells_in_place() {
+    let plain = THREE.replace("== 99", "== 100").replace("HEAD", "section()");
+    let mut view = numbered(&plain, 0..600, [347., 400.]);
+    view.scroll_to(2200.);
+    let before = view.tops()["c63"];
+    view.change("items", ids(-3..600));
+    view.layout();
+    assert!((view.tops()["c63"] - before).abs() <= 0.5);
+}
+
+#[test]
+fn a_horizontal_list_builds_the_selected_column_outside_the_initial_viewport() {
+    let source = include_str!("../../../../Tests/Fixtures/platform-scroll-column.loom");
+    let mut view = numbered(source, 0..0, [300., 30.]);
+    view.change("items", ids(0..300));
+    for id in ["c250", "c20"] {
+        if id == "c20" {
+            view.change("selected", id);
+        }
+        let [x, _, width, _] = view.visible(view.first(Kind::HScroll))[id];
+        assert!(x >= -0.5 && x + width <= 300.5, "{id} at {x}");
+    }
+}
+
 fn sections(grid: &str, header: &str) -> String {
     format!(
         "state items = []
@@ -818,4 +843,141 @@ ScrollView {
     assert_eq!([1, 4].map(|id| spot(&view, id)), [[110., 0., 100., 50.], [110., 60., 100., 50.]]);
     assert!(compiled("LazyGrid(spacing: 4) { Text(\"a\") }", &declared(&[])).is_err());
     assert!(compiled("ScrollView { LazyGrid(3) { Text(\"a\") } }", &declared(&[])).is_ok());
+}
+
+#[test]
+fn lazy_grid_sticky_sections_pin_above_the_scrolled_cells() {
+    let source = r##"state items = []
+ScrollView {
+    LazyGrid(columns: 3, spacing: 10, rowSpacing: 10) {
+        for item in items key item.id {
+            if item.id % 100 == 0 {
+                Text("Section").frame(height: 30).fillWidth().background(.background).sticky().id("c\(item.id)")
+            } else {
+                Rect().fill("#3366cc").frame(width: 109, height: 100).id("c\(item.id)")
+            }
+        }
+    }
+}"##;
+    let mut view = View::new(source, &[], Opening { trust: Trust::Untrusted, size: [347., 400.], ..CHAT });
+    view.change("items", ids(0..300));
+    view.scroll_to(1000.);
+    assert_eq!(view.geometry().headers, [0, 100, 200]);
+    assert_eq!(view.facts().sticky, [0, 100, 200]);
+    let list = view.element(view.lists()[0]);
+    let snapshot = view.page.snapshot().unwrap();
+    assert_eq!(snapshot.layout.header_at(list, snapshot.viewport, 1000.).unwrap().0, 0);
+}
+
+const CELLS: &str = r##"state items = []
+ScrollView {
+    LazyGrid(columns: 3, spacing: 10, rowSpacing: 10) {
+        for item in items key item.id {
+            Rect().fill("#3366cc").frame(width: 109, height: 100).id("c\(item.id)")
+        }
+    }
+}"##;
+
+#[test]
+fn lazy_grid_row_height_hints_place_unbuilt_rows() {
+    let source = CELLS.replace("height: 100", "height: item.id < 3 ? 50 : 100");
+    let mut view = View::new(&source, &[], Opening { trust: Trust::Untrusted, size: [347., 300.], ..CHAT });
+    let node = view.session().instances()[view.lists()[0]].node.0;
+    view.heights = vec![(node, (0..900).map(|id| if id < 3 { 50. } else { 100. }).collect())];
+    view.change("items", ids(0..900));
+    assert_eq!(view.geometry().offsets[3], 60.);
+    assert_eq!(view.geometry().offsets[897], 60. + 298. * 110.);
+    assert_eq!(view.tree().content(view.first(Kind::Scroll)).height, 60. + 299. * 110. - 10.);
+}
+
+#[test]
+fn lazy_grid_move_destinations_stay_within_the_section() {
+    let source = r##"state items = []
+ScrollView {
+    LazyGrid(columns: 3, spacing: 10, rowSpacing: 10) {
+        for item in items key item.id {
+            if item.id % 10 == 0 {
+                Text("S").frame(height: 30).fillWidth().section().id("c\(item.id)")
+            } else {
+                Rect().fill("#3366cc").frame(width: 109, height: 100).id("c\(item.id)")
+            }
+        }.onMove { emit("move", from, to) }
+    }
+}"##;
+    let mut view = View::new(source, &[], Opening { trust: Trust::Untrusted, size: [347., 400.], ..CHAT });
+    view.change("items", ids([0, 1, 2, 3, 10, 11, 12]));
+    let snapshot = view.page.snapshot().unwrap();
+    let moves = loom_runtime::access::row_ranges(snapshot.session, snapshot.layout, view.lists()[0] as u32).unwrap().unwrap();
+    let range = |i| moves.iter().find(|m| (m.start..=m.end).contains(&i)).map(|m| m.range.clone());
+    assert_eq!(range(2), Some(1..=3));
+    assert_eq!(range(5), Some(5..=6));
+    assert_eq!(range(4), None);
+}
+
+#[test]
+fn lazy_grid_reveal_finds_unbuilt_rows_by_id() {
+    let source = include_str!("../../../../Tests/Fixtures/platform-scroll-unrealized.loom");
+    let mut view = View::new(source, &[], Opening { trust: Trust::Untrusted, size: [347., 400.], ..CHAT });
+    view.change("items", ids(0..2000));
+    assert!(view.page.named_instance("c1500").is_none());
+    assert!(view.page.reveal_row("c1500", 2., false, false));
+    view.page.step(&[], &[], view.surface, &mut view.letters).unwrap();
+    let y = view.tops()["c1500"];
+    assert!(y >= -0.5 && y + 40. <= 400.5);
+    assert!(view.offset(view.first(Kind::Scroll))[1] > 10000.);
+    assert!(view.page.reveal_row("c1001", 2., false, false));
+    view.page.step(&[], &[], view.surface, &mut view.letters).unwrap();
+    assert!(view.page.named_instance("c1001").is_some());
+    assert!(!view.page.reveal_row("missing", 2., false, false));
+}
+
+#[test]
+fn lazy_grid_resize_keeps_the_leading_cell_of_a_partial_row() {
+    let source = CELLS.replace("columns: 3", "minCellWidth: 100");
+    let mut view = View::new(&source, &[], Opening { trust: Trust::Untrusted, size: [347., 400.], ..CHAT });
+    view.change("items", ids(0..600));
+    view.scroll_to(2320.);
+    let before = view.tops()["c63"];
+    assert!((before + 10.).abs() <= 0.5);
+    view.size = [550., 400.];
+    view.layout();
+    assert!((view.tops()["c63"] - before).abs() <= 0.5);
+}
+
+#[test]
+fn emoji_picker_cells_keep_their_columns_and_sizes_across_appearance_changes() {
+    let source = r#"state items = []
+ScrollView {
+    LazyGrid(columns: 4, spacing: 4, cellHeight: 44) {
+        for it in items key it.id {
+            if it.header { Text(it.title).font(size: 12).fillWidth().background(.background).section().sticky().id("h\(it.id)") }
+            else if it.animated { Media("emoji:\(it.hue)").frame(width: 34, height: 34).id("c\(it.id)") }
+            else { Text(it.title).font(size: 22).fillWidth().fillHeight().id("c\(it.id)") }
+        }
+    }.padding(h: 8)
+}.grow()"#;
+    let items = list((0..120).map(|id: i64| {
+        let header = id % 20 == 0;
+        let title = if header { format!("S{}", id / 20) } else { format!("c{id}") };
+        record([("id", id.into()), ("header", header.into()), ("title", title.as_str().into()), ("animated", false.into()), ("hue", id.into())])
+    }));
+    let mut view = View::new(source, &[], Opening { trust: Trust::Untrusted, size: [360., 480.], ..CHAT });
+    view.change("items", items);
+    let frames = |view: &View| (0..120).filter_map(|id| {
+        let at = view.page.named_instance(&format!("c{id}"))?;
+        Some(view.frame(view.element(at as usize)))
+    }).collect::<Vec<_>>();
+    view.scroll_to(64.);
+    let day = frames(&view);
+    assert!(!day.is_empty());
+    view.surface.dark = true;
+    view.layout();
+    view.scroll_to(68.);
+    let night = frames(&view);
+    assert_eq!(day.len(), night.len());
+    for (a, b) in day.iter().zip(night) {
+        for i in [0, 2, 3] {
+            assert!((a[i] - b[i]).abs() <= 0.5, "{a:?} vs {b:?}");
+        }
+    }
 }

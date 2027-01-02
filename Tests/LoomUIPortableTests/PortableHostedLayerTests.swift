@@ -12,12 +12,12 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         var events: [String] = []
         override func hostChanged() { events.append(attachedHost == nil ? "detach" : "attach") }
         override func playbackChanged() { events.append(isPlayable ? "play" : "pause") }
-        override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) { spaces.append(colorSpace) }
+        override func arrange(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, theme: LoomTheme) { spaces.append(colorSpace) }
     }
 
     private final class Picture: LoomHostedArtwork {
         var scales: [CGFloat] = []
-        override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) { scales.append(scale) }
+        override func arrange(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, theme: LoomTheme) { scales.append(scale) }
     }
 
     private final class Probe: LoomHostView {
@@ -76,7 +76,7 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 30, height: 20), trust: .app)
         let sticker = Sticker(), host = LoomHostView(frame: .zero)
         XCTAssertIdentical(sticker.colorSpace, LoomRasterSpace.sRGB)
-        sticker.update(view.runtime.root, size: CGSize(width: 8, height: 8), scale: 2, space: wide, theme: .light)
+        sticker.update(view.runtime.root.slot, size: CGSize(width: 8, height: 8), scale: 2, space: wide, theme: .light)
         XCTAssertEqual(sticker.colorSpace, wide)
         XCTAssertEqual(sticker.spaces, [wide])
         XCTAssertNil(sticker.host)

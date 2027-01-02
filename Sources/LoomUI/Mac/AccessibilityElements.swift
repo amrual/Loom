@@ -286,7 +286,25 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         direct.map { spokenItem?.perform(in: $0.session, index, named: named, part: part) == true } ?? false
     }
 
-    override func accessibilityPerformPress() -> Bool { perform(0, part: spokenLink?.part ?? 0) }
+    override func accessibilityPerformPress() -> Bool {
+        guard let item = spokenItem, item.search else { return perform(0, part: spokenLink?.part ?? 0) }
+        guard item.rights.focus, !item.focused, let direct else { return false }
+        setAccessibilityFocused(true)
+        return direct.editing?.field == item.identity
+    }
+
+    override func setAccessibilityValue(_ value: Any?) {
+        guard let direct, let item = spokenItem, item.search, info?.enabled == true,
+              let text = value as? String ?? (value as? NSAttributedString)?.string else { return }
+        let area = direct.bounds
+        if direct.session.access(item.page, revision: item.revision, part: 0, command: 14,
+                                 arguments: [.int(Int(truncatingIfNeeded: item.identity)), .bool(item.sensitive), .int(5), .null, .string(text),
+                                             .double(area.minX), .double(area.minY), .double(area.width), .double(area.height), .double(Date().timeIntervalSince1970)],
+                                 reply: { _ = $0.text() }) {
+            direct.window?.makeFirstResponder(direct)
+            direct.needsLayout = true
+        }
+    }
     override func accessibilityPerformIncrement() -> Bool { perform(2) }
     override func accessibilityPerformDecrement() -> Bool { perform(3) }
 
@@ -307,7 +325,8 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
         switch selector {
         case #selector(accessibilityPerformIncrement), #selector(accessibilityPerformDecrement): return spokenRights.adjust
-        case #selector(accessibilityPerformPress): return segment?.press ?? (spokenLink != nil || spokenRights.press != 0)
+        case #selector(setAccessibilityValue(_:)): return spokenItem?.search == true && info?.enabled == true
+        case #selector(accessibilityPerformPress): return spokenItem?.search == true ? spokenRights.focus && spokenItem?.focused == false : segment?.press ?? (spokenLink != nil || spokenRights.press != 0)
         case #selector(accessibilityPerformShowMenu): return segment.map { $0.press && $0.menu } ?? (spokenLink == nil && spokenRights.menu)
         case #selector(accessibilityPerformCancel): return false
         default: return super.isAccessibilitySelectorAllowed(selector)

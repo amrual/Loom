@@ -7,10 +7,9 @@ import LoomCoreAnimation
 
 final class NativeScrollFollowTests: VisibleWindowTestCase {
     private struct Scene {
-        let view: LoomView
+        let view: LoomMacPageView
         let window: NSWindow
         let scroll: Element
-        let layer: ScrollLayer
     }
 
     private struct Measure {
@@ -29,12 +28,8 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
     }
 
     private let frame = 1.0 / 120
-    private var clock = 1000.0
+    private var clock = CACurrentMediaTime()
 
-    override func setUp() {
-        super.setUp()
-        clock = 1000
-    }
 
     private func make(header: Bool = false, inset: CGFloat = 60) throws -> Scene {
         let list = """
@@ -42,7 +37,7 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
             VStack(spacing: 0) {
                 for j in range(extra) { Text("Extra \\(j)").frame(height: 40).fillWidth() }
                 for i in range(80) {
-                    HStack(spacing: 0) { Text("Row \\(i)"); Spacer(); Toggle(value: i % 3 == 0) }.padding(h: 14).frame(height: 40).fillWidth().id("row\\(i)")
+                    HStack(spacing: 0) { Text("Row \\(i)"); Spacer(); Toggle(value: i % 3 == 0).id("toggle\\(i)") }.padding(h: 14).frame(height: 40).fillWidth().id("row\\(i)")
                 }
             }
         }.fillHeight().id("list")
@@ -55,14 +50,14 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
         context.makeNativeControl = { e, _ in e.kind == .toggle ? EmptyControl(layerBacked: true) : nil }
         let rect = NSRect(x: 0, y: 0, width: 300, height: 400)
         let window = makeWindow(frame: rect)
-        let view = LoomView(document: doc, context: context, frame: rect)
+        let view = openPage(document: doc, context: context, frame: rect)
         window.contentView = view
         view.setScrollInsets(top: inset, bottom: 0)
         view.updateNow()
-        view.layerScrollMotion.now = { [unowned self] in self.clock }
+        view.frameClock.useManualTime(period: frame)
+        view.frameClock.advanceManual(to: clock)
         let scroll = try XCTUnwrap(view.element(id: "list"))
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
-        return Scene(view: view, window: window, scroll: scroll, layer: layer)
+        return Scene(view: view, window: window, scroll: scroll)
     }
 
     private static func point(_ value: Any?, keyPath: String) -> CGPoint? {
@@ -157,19 +152,23 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
     }
 
     private func sample(_ s: Scene, at t: CFTimeInterval) -> (drift: CGFloat, clip: CGFloat, natives: Int) {
+        s.view.frameClock.advanceManual(to: t)
+        s.view.updateNow()
+        _ = s.view.readElements()
         s.window.displayIfNeeded()
         guard let root = s.view.layer else { return (.infinity, .infinity, 0) }
         var drift: CGFloat = 0
         var clip: CGFloat = 0
         var count = 0
-        for (id, control) in s.view.natives {
-            guard let e = s.view.renderer.controls[id], let placeholder = e.renderObject as? CALayer, placeholder.superlayer != nil,
+        for e in s.view.slots.elements {
+            guard let control = e.renderObject as? LoomNativeControl,
                   let nativeLayer = control.view.layer, !control.view.isHiddenOrHasHiddenAncestor else { continue }
             guard let native = NativeScrollFollowTests.presented(nativeLayer.bounds, in: nativeLayer, root: root, at: t),
-                  let row = NativeScrollFollowTests.presented(placeholder.bounds, in: placeholder, root: root, at: t) else {
+                  let rect = s.view.pageRect(id: e.style.id), let viewport = s.view.pageRect(id: "list") else {
                 drift = .infinity
                 continue
             }
+            let row = (rect: rect, clip: viewport)
             count += 1
             let shown = NativeScrollFollowTests.visible(native.rect, native.clip)
             let expected = NativeScrollFollowTests.visible(native.rect, row.clip)
@@ -187,7 +186,6 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
 
     private func tick(_ s: Scene, _ m: inout Measure) {
         clock += frame
-        s.view.layerScrollMotion.tick(frame)
         m.add(sample(s, at: clock))
     }
 
@@ -197,7 +195,6 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
         for i in 0..<10 {
             clock += frame
             try send(s, step, phase: i == 0 ? 1 : 2)
-            s.view.layerScrollMotion.tick(frame)
             m.add(sample(s, at: clock))
         }
         clock += frame
@@ -208,7 +205,7 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
     private func settle(_ s: Scene, _ m: inout Measure, frames: Int = 400) {
         for _ in 0..<frames {
             tick(s, &m)
-            if !(s.view.layerScrollMotion.gliding != nil) { break }
+            if !(s.view.shownScroll(in: "list")?.glides == true) { break }
         }
         for _ in 0..<30 { tick(s, &m) }
         m.restDrift = sample(s, at: clock).drift
@@ -224,10 +221,11 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
 
     func testTurningContainersOffMovesTheNativesBackToTheView() throws {
         let s = try make()
-        s.view.hostedViewsFollowScroll = false
+        s.view.aboveNativesInScrolls = false
         s.view.updateNow()
-        XCTAssertFalse(s.view.natives.isEmpty)
-        XCTAssertTrue(s.view.natives.values.allSatisfy { $0.view.superview === s.view })
+        let controls = natives(s.view)
+        XCTAssertFalse(controls.isEmpty)
+        XCTAssertTrue(controls.allSatisfy { $0.superview === s.view })
         var m = Measure()
         m.add(sample(s, at: clock))
         XCTAssertLessThanOrEqual(m.drift, 0.5)
@@ -242,13 +240,11 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
         for i in 0..<40 {
             clock += frame
             try send(s, i < 20 ? -7 : 5, phase: i == 0 ? 1 : 2)
-            s.view.layerScrollMotion.tick(frame)
             m.add(sample(s, at: clock))
         }
         for _ in 0..<40 {
             clock += frame
             try send(s, 0, phase: 2)
-            s.view.layerScrollMotion.tick(frame)
             m.add(sample(s, at: clock))
         }
         clock += frame
@@ -277,9 +273,9 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
             s.view.scroll(s.scroll, toOffset: 1500, animated: false)
             var m = Measure()
             try flick(s, speed: speed, &m)
-            XCTAssertTrue((s.view.layerScrollMotion.gliding != nil))
+            XCTAssertTrue((s.view.shownScroll(in: "list")?.glides == true))
             settle(s, &m)
-            XCTAssertFalse((s.view.layerScrollMotion.gliding != nil))
+            XCTAssertFalse((s.view.shownScroll(in: "list")?.glides == true))
             check("fling \(Int(speed))", m)
             s.window.close()
         }
@@ -294,7 +290,7 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
         for _ in 0..<20 { tick(s, &m) }
         clock += 0.002
         try send(s, 0, momentum: 3)
-        XCTAssertFalse((s.view.layerScrollMotion.gliding != nil))
+        XCTAssertFalse((s.view.shownScroll(in: "list")?.glides == true))
         settle(s, &m)
         check("momentum end", m)
         s.window.close()
@@ -308,7 +304,7 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
         for _ in 0..<25 { tick(s, &m) }
         clock += 0.002
         try send(s, 0, phase: 128)
-        XCTAssertFalse((s.view.layerScrollMotion.gliding != nil))
+        XCTAssertFalse((s.view.shownScroll(in: "list")?.glides == true))
         for _ in 0..<5 { tick(s, &m) }
         try send(s, 0, phase: 8)
         settle(s, &m)
@@ -323,7 +319,6 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
         for i in 0..<20 {
             clock += frame
             try send(s, 9, phase: i == 0 ? 1 : 2)
-            s.view.layerScrollMotion.tick(frame)
             m.add(sample(s, at: clock))
         }
         XCTAssertLessThan(s.scroll.scrollOffset.y, 0)
@@ -337,13 +332,13 @@ final class NativeScrollFollowTests: VisibleWindowTestCase {
 
     func testNativesFollowAnAnimatedProgrammaticScroll() throws {
         let s = try make()
-        let display = ListTestRenderer.offscreen(s.view.layer)
-        defer { withExtendedLifetime(display) {} }
-        s.view.scroll(s.scroll, toOffset: 1200, animated: true)
+        s.view.scrollRows(in: "list", to: 1200, animated: true)
         CATransaction.flush()
-        let begin = (s.layer.content.animationKeys() ?? []).compactMap { s.layer.content.animation(forKey: $0)?.beginTime }.max() ?? 0
+        let begin = clock
+        let flight = try XCTUnwrap(s.view.shownScroll(in: "list"))
+        XCTAssertTrue(flight.jumps)
         XCTAssertGreaterThan(begin, 0)
-        XCTAssertGreaterThan(abs(NativeScrollFollowTests.presentedShift(s.layer.content, at: begin).y), 100, "the content animates toward the target")
+        XCTAssertGreaterThan(abs(flight.offset - 1200), 100, "the content animates toward the target")
         var m = Measure()
         for i in 0...120 { m.add(sample(s, at: begin + Double(i) * frame)) }
         m.restDrift = sample(s, at: begin + 5).drift

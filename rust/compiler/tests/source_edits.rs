@@ -395,6 +395,43 @@ fn adding_stays_next_to_the_chain() {
 }
 
 #[test]
+fn renaming_distinguishes_state_reads_from_labels_and_members() {
+    let fields = [("op", "rename"), ("from", "n"), ("toName", "total")];
+    for (value, allowed) in [
+        (r#"n: \(name) \(format(n: name)) \(name.n)"#, true),
+        (r#"\(n)"#, false),
+        (r#"\(name) \(format("\(n + 1)"))"#, false),
+    ] {
+        let source = format!("state n = 1\nstate name = \"a\"\nText(\"{value}\")");
+        let result = edit_source(&source, &fields);
+        if allowed {
+            assert_eq!(result.unwrap(), source.replacen("state n ", "state total ", 1));
+        } else {
+            assert!(result.is_err(), "{source}");
+        }
+    }
+    let source = "state name = \"a\"\nstate user = [name: \"b\"]\nText(user?.name ?? name).id(\"label\")";
+    let result = edit_source(source, &[("op", "rename"), ("element", "label"), ("from", "name"), ("toName", "caption")]).unwrap();
+    assert!(result.contains("Text(user?.name ?? caption)"), "{result}");
+}
+
+#[test]
+fn moving_a_text_preserves_its_multiline_literal() {
+    let literal = "\"\"\"\n    first\nsecond\n    \"\"\"";
+    let source = format!("VStack {{\n    HStack {{\n        Text({literal}).id(\"text\")\n    }}.id(\"row\")\n    Text(\"other\").id(\"other\")\n}}");
+    for edit in [
+        &[("op", "wrap"), ("element", "text"), ("container", "ZStack")][..],
+        &[("op", "unwrap"), ("element", "row")],
+        &[("op", "move"), ("element", "text"), ("before", "row")],
+        &[("op", "extract"), ("element", "text"), ("component", "Note")],
+    ] {
+        let result = edit_source(&source, edit).unwrap();
+        compiled(&result).unwrap();
+        assert!(result.contains(literal), "{result}");
+    }
+}
+
+#[test]
 fn function_calls_keep_their_name() {
     let source = "state items = [1, 2]\nstate count = 3\nText(str(count(items) + count))";
     assert_eq!(

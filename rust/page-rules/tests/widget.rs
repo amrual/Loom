@@ -449,6 +449,54 @@ fn emitters_and_tilemaps() {
 }
 
 #[test]
+fn duplicate_game_properties_cannot_bypass_tilemap_limits() {
+    let sprite = record(&[("kind", Value::string("sprite")), ("sheet", record(&[("pixels", record(&[]))]))]);
+    let map = tilemap("", Value::Null);
+    let plain_map = with(NodeKind::Rect, PropKey::Game, map.clone());
+    let masked_map = Node::new(
+        NodeKind::Rect,
+        vec![
+            Prop::new(PropKey::Game, PropValue::Constant(sprite.clone())),
+            Prop::new(PropKey::Game, PropValue::Constant(map)),
+        ],
+        vec![],
+    );
+    allowed(&page(vec![masked_map.clone()]));
+    refused(&page(vec![masked_map.clone(); 2]), EFFECTS);
+    refused(&page(vec![plain_map, masked_map.clone()]), EFFECTS);
+    for kind in [NodeKind::ForEach, NodeKind::List, NodeKind::Hlist] {
+        refused(&page(vec![Node::new(kind, vec![], vec![2]), masked_map.clone()]), EFFECTS);
+    }
+
+    let map_data = match tilemap("", Value::Null) {
+        Value::Record(fields) => fields.get("map").cloned().unwrap(),
+        _ => unreachable!(),
+    };
+    let expr_masked = |nodes: Vec<Node>| {
+        let mut document = page(nodes);
+        document.exprs = vec![Expr::new(vec![
+            Instr::Push(Value::string("tilemap")),
+            Instr::Push(map_data.clone()),
+            Instr::MakeRecord([Rc::from("kind"), Rc::from("map")].into()),
+        ])];
+        document
+    };
+    let expr_node = Node::new(
+        NodeKind::Rect,
+        vec![
+            Prop::new(PropKey::Game, PropValue::Constant(sprite)),
+            Prop::new(PropKey::Game, PropValue::Expr(0)),
+        ],
+        vec![],
+    );
+    allowed(&expr_masked(vec![expr_node.clone()]));
+    refused(&expr_masked(vec![expr_node.clone(); 2]), EFFECTS);
+    for kind in [NodeKind::ForEach, NodeKind::List, NodeKind::Hlist] {
+        refused(&expr_masked(vec![Node::new(kind, vec![], vec![2]), expr_node.clone()]), EFFECTS);
+    }
+}
+
+#[test]
 fn operations_in_a_block() {
     let block = |ops| {
         let mut document = page(vec![]);

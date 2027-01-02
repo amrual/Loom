@@ -177,6 +177,16 @@ impl<'a> Constants<'a> {
         Some((keys.slice(&self.keys)?, values.slice(&self.values)?))
     }
 
+    pub(crate) fn forget(&mut self, record: u32, names: &[&str]) {
+        let Some((keys, values)) = self.records.get(record as usize) else { return };
+        let Some(keys) = keys.slice(&self.keys) else { return };
+        for (key, at) in keys.iter().zip(values.start as usize..) {
+            if self.strings.get(key.0 as usize).is_some_and(|name| names.contains(name)) {
+                self.values[at] = Value::Null;
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn from_strings(strings: Vec<&'a str>) -> Self {
         Self {

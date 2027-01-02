@@ -35,7 +35,7 @@ final class LoomRowPins {
         let page = source?.rowSession?.handle, id = page?.id ?? 0
         changes.source = id
         if let scroll = LoomPageScroll(page), var reply = page?.observe([.string("scrollInstance"), .null]), let instance = reply.count() {
-            changes.presentation = .list([.int(instance), .double(scroll.scrollOffset.y), .bool(view?.window == nil || reducesMotion), .bool(rowSlide != nil), .list([]), .list([])])
+            changes.presentation = .list([.int(instance), .double(scroll.scrollOffset.y), .bool(view?.window == nil || reducesMotion), rowSlide.map { .double($0.distance) } ?? .bool(false), .list([]), .list([])])
         } else {
             changes.presentation = .list([])
         }

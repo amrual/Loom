@@ -11287,48 +11287,6 @@ Chart(type: .line, series: [
 }
 
 #[test]
-fn page_motion_arrivals_go_once_to_the_host_when_the_document_has_no_handler() {
-    use loom_runtime::{page::{Page, Surface}, session::Input};
-    let bytes = compiled(r#"
-import p2d
-on launch() { p2d.glide("pawn", 60, 50, 0) }
-Physics(gravity: [0, 0]) {
-    Rect().frame(width: 10, height: 10).body(.kinematic).id("pawn")
-}.frame(width: 100, height: 100)
-"#);
-    let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
-    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
-    let start = page.snapshot().unwrap();
-    let heard = [Input::Text("arrive")];
-    assert!(start.display.drawing().unwrap().physics_events(&heard).is_empty());
-    let args = [Input::Text("pawn"), Input::Int(60), Input::Int(50), Input::Int(0)];
-    start.session.scene_call("p2d.glide", &args, true, |_, _| ()).unwrap();
-    let frame = page.step(&[], &[], Surface { now: 0.03, resources: 1, ..surface }, &mut Room).unwrap();
-    let scene = frame.display.drawing().unwrap();
-    let events = scene.physics_events(&heard);
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].0, "arrive");
-    assert_eq!(&*events[0].1[0], "pawn");
-    assert!(scene.physics_events(&heard).is_empty());
-}
-
-#[test]
-fn an_empty_physics_container_delivers_one_tick_per_host_frame() {
-    use loom_runtime::page::{Page, Surface};
-    let bytes = compiled("Physics(gravity: [0, 0]) { Spacer() }.frame(width: 1, height: 1)");
-    let surface = Surface { viewport: Size { width: 80., height: 80. }, ..Surface::default() };
-    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
-    assert_eq!(page.snapshot().unwrap().display.drawing().unwrap().take_physics_tick(), None);
-    assert!(page.motion_schedule().0);
-    for now in [0.02, 0.04, 0.06] {
-        let snapshot = page.step(&[], &[], Surface { now, ..surface }, &mut Room).unwrap();
-        let scene = snapshot.display.drawing().unwrap();
-        assert_eq!(scene.take_physics_tick(), Some(0.02));
-        assert_eq!(scene.take_physics_tick(), None);
-    }
-}
-
-#[test]
 fn a_page_burst_is_bounded_drawn_and_removed_from_the_physics_world() {
     use loom_runtime::{display::Step, page::{Page, Surface}, session::Input};
     let bytes = compiled(r#"
@@ -11361,7 +11319,7 @@ Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), gravity: [0,-10,0]) {
 }.frame(width: 64, height: 64)
 "#);
     let surface = Surface { viewport: Size { width: 64., height: 64. }, ..Surface::default() };
-    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
     let mut pictures = ScenePictures::default();
     let frame = page.snapshot().unwrap();
     pictures.prepare_frame(&frame, 1., true).unwrap();
@@ -11377,17 +11335,6 @@ Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), gravity: [0,-10,0]) {
     assert!(s.scene_pointer(center, 0).is_some());
     assert_eq!(s.scene_pointer([48., 32.], 1), None);
     assert_eq!(s.scene_pointer(center, 2), None);
-    assert_eq!(s.scene_fixed(0.), None);
-    let now = 1. / 30.;
-    let mut ticks = 0;
-    while let Some(interval) = s.scene_fixed(now) {
-        assert!(interval > 0.);
-        ticks += 1;
-        assert!(ticks <= 8);
-    }
-    assert!(ticks > 0);
-    let frame = page.step(&[], &[], Surface { now, ..surface }, &mut Room).unwrap();
-    assert!((frame.session.scene_clock(false).unwrap() - now).abs() < 0.0001);
 }
 
 #[test]

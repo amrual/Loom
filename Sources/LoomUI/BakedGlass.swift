@@ -1,23 +1,9 @@
 import LoomCore
 
-typealias LoomBakedGlassFillKey = LoomBakedFillKey<CGColor>
-
 enum LoomBakedGlass {
     static let pad = LoomBakedGlassKey.pad
     static let fillLimit = LoomBakedGlassKey.fillLimit
     static var cache: [LoomBakedGlassKey: CGImage] = [:]
-    static var fills: [LoomBakedGlassFillKey: [CGFloat]] = [:]
-    static var mixedFills = 0
-
-    static func fill(_ spec: LoomGlassSpecPolicy, tint: CGColor?, card: CGColor) -> [CGFloat] {
-        let key = LoomBakedGlassFillKey(tint: tint, tintAlpha: spec.tintAlpha, dark: spec.dark, card: card)
-        if let known = fills[key] { return known }
-        let mixed = LoomBakedGlassKey.fill(spec, tint: tint.flatMap(LoomTheme.srgbComponents), card: LoomTheme.srgbComponents(card))
-        if fills.count >= fillLimit { fills.removeAll(keepingCapacity: true) }
-        fills[key] = mixed
-        mixedFills += 1
-        return mixed
-    }
 
     static func image(_ key: LoomBakedGlassKey) -> CGImage? {
         if let image = cache[key] { return image }
@@ -68,10 +54,8 @@ enum LoomBakedGlass {
 }
 
 extension LoomPageLayers {
-    func applyBakedGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, _ v: Value) {
-        let spec = LoomGlassSpecPolicy(v, radius: s.cornerRadius, theme: theme), size = l.bounds.size
-        let fill = LoomBakedGlass.fill(spec, tint: Self.glassTint(spec, theme: theme), card: theme.color(ColorRef(.string("card")), default: "card"))
-        let key = LoomBakedGlassKey(spec, fill: fill, size: size, scale: scale)
+    func applyBakedGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, _ key: LoomBakedGlassKey) {
+        let size = l.bounds.size
         let surface = l.surfaceIfNeeded()
         let b = surface.baked ?? {
             let created = LoomBakedGlassLayer()

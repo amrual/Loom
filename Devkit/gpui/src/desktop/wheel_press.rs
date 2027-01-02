@@ -43,9 +43,13 @@ pub fn is_on() -> bool {
     PRESS.get().is_some()
 }
 
+pub(super) fn scrolls_at(x: f32, y: f32) -> bool {
+    SCROLLS.get().is_some_and(|scrolls| scrolls(x, y))
+}
+
 pub fn pressed(e: &MouseDownEvent, window: &mut Window) {
     let wanted = cfg!(target_os = "windows") && e.button == MouseButton::Middle;
-    if wanted && SCROLLS.get().is_some_and(|scrolls| scrolls(e.position.x.into(), e.position.y.into())) {
+    if wanted && scrolls_at(e.position.x.into(), e.position.y.into()) {
         let time = window::now();
         PRESS.set(Some(Press { window: window.window_handle(), at: e.position, since: time, seen: time, cursor: UP_AND_DOWN }));
         pointer::loom_cursor_hold(UP_AND_DOWN);

@@ -91,7 +91,7 @@ public final class LoomModalTransition {
         }
         guard track.count > 0 else { return }
         views.resize(to: modal, contentSize: CGSize(width: frames[0].content.width, height: frames[0].content.height))
-        play(track, Array(frames.prefix(track.count)))
+        play(track, frames)
     }
 
     private var playedTime: Double {
@@ -99,7 +99,8 @@ public final class LoomModalTransition {
         return views.bubble.convertTime(CACurrentMediaTime(), from: nil) - move.beginTime
     }
 
-    private func play(_ track: LoomModalTrack, _ frames: [ModalMorphFrame]) {
+    private func play(_ track: LoomModalTrack, _ samples: [ModalMorphFrame]) {
+        let frames = samples.prefix(track.count)
         let bubble = views.bubble, shadow = views.shadow, anchor = bubble.anchorPoint
         let keyTimes = frames.map { NSNumber(value: $0.fraction) }
         func keyframes(_ keyPath: String, _ values: [Any]) -> CAKeyframeAnimation {
@@ -176,7 +177,7 @@ public final class LoomModalTransition {
         color.copy(alpha: color.alpha * opacity) ?? color
     }
 
-    private static func cornerPath(_ rect: CGRect, _ radii: ModalMorphCorners) -> CGPath {
+    private static func cornerPath(_ rect: CGRect, _ radii: LoomModalCorners) -> CGPath {
         let path = CGMutablePath()
         let minx = rect.minX, midx = rect.midX, maxx = rect.maxX
         let miny = rect.minY, midy = rect.midY, maxy = rect.maxY

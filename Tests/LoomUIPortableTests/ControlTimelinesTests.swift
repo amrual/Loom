@@ -217,12 +217,4 @@ final class ControlTimelinesTests: XCTestCase {
         host.advance(0.5)
         XCTAssertNil(host.frame)
     }
-
-    func testASampleOfTheParametersNeedsNoControl() throws {
-        let moving = try XCTUnwrap(try element(#"params: ["width": [0, 100]], duration: 2, delay: 1, curve: "linear""#).style.keyframes)
-        XCTAssertEqual(moving.controlParameters(after: 0.5), ["width": 25])
-        XCTAssertEqual(moving.controlParameters(after: 9), ["width": 100])
-        let events = try XCTUnwrap(try element(#"events: [["at": 0.5, "name": "spin"]], duration: 1"#).style.keyframes)
-        XCTAssertNil(events.controlParameters(after: 0.5))
-    }
 }

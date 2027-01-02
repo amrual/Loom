@@ -17,7 +17,6 @@ protocol PagerStage: AnyObject {
     func drawnContains(_ e: Element, _ p: CGPoint) -> Bool
     func rect(of e: Element) -> CGRect
     func isRendered(_ element: Element) -> Bool
-    func holdsLayout(in page: Element) -> Bool
     func layOutHeldChanges()
     func updateNow()
     func applyScroll(_ pager: Element)
@@ -27,7 +26,7 @@ protocol PagerStage: AnyObject {
 extension LoomPageView {
     public func ownsHorizontalSwipe(atWindowPoint point: CGPoint, edgeZone: (CGFloat) -> CGFloat) -> Bool {
         if isRevealActive { return true }
-        if rowSession?.hasPendingChanges == true { updateNow() }
+        if runtime.hasPendingChanges { updateNow() }
         guard var reply = hitQuery("horizontalSwipe", convert(point, from: nil)), let kind = reply.byte() else { return false }
         if kind != 2 { return kind == 1 }
         guard let x = reply.double(), let width = reply.double() else { return false }
@@ -49,8 +48,6 @@ extension LoomView: PagerStage {
         if runtime.hasPagers { updateIfPending() }
         return pagerScrollWheel(event, at: convert(event.locationInWindow, from: nil))
     }
-
-    func holdsLayout(in page: Element) -> Bool { page.awaitsLayout }
 }
 #endif
 
@@ -92,15 +89,11 @@ extension PagerStage {
         return blocker.map { $0 !== e && !$0.isDescendant(of: e) } ?? true
     }
 
-    func revealEdgeClaims(_ row: Element, _ options: LoomRecord, at p: CGPoint) -> Bool {
+    func revealEdgeBlocksPaging(_ row: Element, at p: CGPoint) -> Bool {
+        guard case let .record(options) = row.style.reveal else { return false }
         guard let edge = options["edge"]?.asDouble, edge > 0 else { return true }
         let frame = rect(of: row)
         return p.x - frame.minX <= CGFloat(edge) || p.x - frame.minX >= frame.width - CGFloat(edge)
-    }
-
-    private func revealEdgeBlocksPaging(_ row: Element, at p: CGPoint) -> Bool {
-        guard case let .record(options) = row.style.reveal else { return false }
-        return revealEdgeClaims(row, options, at: p)
     }
 
     func catchPager(_ e: Element, at x: CGFloat) {
@@ -120,7 +113,7 @@ extension PagerStage {
             let page = pages[neighbor]
             if e.pagerKeep != neighbor {
                 e.pagerKeep = neighbor
-                if page.awaitsLayout || holdsLayout(in: page) {
+                if page.awaitsLayout {
                     layOutHeldChanges()
                     if e.selectedPage == selected, e.pageCount == pages.count { e.pagerOffset = offset }
                     if !isRendered(page) { applyScroll(e) }

@@ -495,8 +495,15 @@ impl PageLayout {
                 let across = tree.n(scroll).kind == Kind::HScroll;
                 let mirrored = across && tree.n(scroll).has(bit::RTL) && !tree.is_pager(scroll);
                 let (frame, seen) = (self.frame_in_page(e), self.seen(scroll));
-                let offset = element_offset(frame, seen, across, mirrored, anchor, offset)?;
-                Some(to(scroll, offset))
+                if let Some(target) = element_offset(frame, seen, across, mirrored, anchor, offset) {
+                    return Some(to(scroll, target));
+                }
+                if settling { return None; }
+                let flight = self.scroll_flight(scroll)?;
+                let mut landing = frame;
+                let current = if across { seen.offset.x } else { seen.offset.y };
+                if across { landing.x += current - flight.to; } else { landing.y += current - flight.to; }
+                element_offset(landing, seen, across, mirrored, anchor, offset).map(|_| to(scroll, current))
             }
             Aim::Centered(_) | Aim::Minimal { .. } => {
                 let scroll = self.nearest(e, false)?;

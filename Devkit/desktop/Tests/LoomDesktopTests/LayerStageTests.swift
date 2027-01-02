@@ -608,10 +608,10 @@ final class LayerStageTests: LayerWindowTestCase {
         let source = state + "ZStack(alignment: .topLeading) { Rect().fill(\"#ff0000\").frame(width: 400, height: 300); Media(\"film\").frame(width: 100, height: 80).margin(leading: 100, top: 50)\(handlers); Media(\"card\").frame(width: 60, height: 40).margin(leading: 300, top: 200) }.onTap { taps += 10 }"
         let film = LoomHostedArtwork()
         film.layer.addSublayer(part(CGRect(x: 0, y: 0, width: 20, height: 20), blue))
-        let page = try page(source) { $0.style.image == "film" ? film : nil }
+        let page = try page(source) { $0.image == "film" ? film : nil }
         let card = try self.page(state + "Rect().fill(\"#0000ff\")" + handlers) { _ in nil }
         card.passesThroughNonInteractive = true
-        page.media = { element, _ in element.style.image == "card" ? LoomViewSlot(card) : nil }
+        page.media = { element, _ in element.image == "card" ? LoomViewSlot(card) : nil }
         try show(page)
         XCTAssertEqual(try colors([(110, 60), (190, 120)]), ["blue", "red"])
         press(190, 120)
@@ -817,7 +817,7 @@ final class LayerStageTests: LayerWindowTestCase {
         var sizes: [CGSize] = []
         var nativeContent: LoomHostLayer { layer }
         init() { layer.backgroundColor = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1) }
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) { sizes.append(size) }
+        func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) { sizes.append(size) }
     }
 
     func testAHostedLayerIsFoundByTheElementItStandsFor() throws {
@@ -825,7 +825,7 @@ final class LayerStageTests: LayerWindowTestCase {
         let page = try page("""
         state shows = true
         HStack(spacing: 0) { if shows { Media("a").frame(width: 40, height: 20).id("a") } Media("b").frame(width: 40, height: 20).id("b") }
-        """) { films[$0.style.image] }
+        """) { films[$0.image] }
         try show(page)
         draw()
         let first = try XCTUnwrap(page.element(id: "a")), second = try XCTUnwrap(page.element(id: "b"))
@@ -851,7 +851,7 @@ final class LayerStageTests: LayerWindowTestCase {
                 ZStack { Media("outer").frame(width: 60, height: 60) }\(fade).margin(leading: 100)
                 Rect().fill("#000000").frame(width: 60, height: 60)\(fade).margin(leading: 200)
             }.fillWidth().fillHeight()
-            """), frame: CGRect(origin: .zero, size: size), media: { element, _ in views[element.style.image].map { LoomHostedControl($0, opacity: true) } }, trust: .app)
+            """), frame: CGRect(origin: .zero, size: size), media: { element, _ in views[element.image].map { LoomHostedControl($0, opacity: true) } }, trust: .app)
             try show(page)
             page.set("shown", .double(0))
             page.updateNow()

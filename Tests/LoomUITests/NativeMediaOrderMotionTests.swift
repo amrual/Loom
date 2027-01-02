@@ -13,7 +13,7 @@ private final class CurvedMedia: LoomNativeMotionControl {
     let view = NSView()
     var moves: [(frame: CGRect, curve: LoomCurve?)] = []
     init() { view.wantsLayer = true }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
     func move(to frame: CGRect, curve: LoomCurve?) {
         moves.append((frame, curve))
         view.frame = frame
@@ -68,8 +68,8 @@ final class NativeMediaOrderMotionTests: LoomUITestCase {
         var created = 0
         let view = try hostedPage(Self.swapped, media: { e, _ in
             created += 1
-            let m = OrderedMedia(e.style.image)
-            made[e.style.image] = m
+            let m = OrderedMedia(e.image)
+            made[e.image] = m
             return m
         })
         XCTAssertEqual(hosted(view, made), ["a", "b"])
@@ -87,8 +87,8 @@ final class NativeMediaOrderMotionTests: LoomUITestCase {
     func testANewViewIsInsertedUnderItsLaterSibling() throws {
         var made: [String: OrderedMedia] = [:]
         let view = try hostedPage(Self.swapped.replacingOccurrences(of: "state order = [\"a\", \"b\"]", with: "state order = [\"b\"]"), media: { e, _ in
-            let m = OrderedMedia(e.style.image)
-            made[e.style.image] = m
+            let m = OrderedMedia(e.image)
+            made[e.image] = m
             return m
         })
         XCTAssertEqual(hosted(view, made), ["b"])
@@ -108,8 +108,8 @@ final class NativeMediaOrderMotionTests: LoomUITestCase {
         }.frame(width: 300, height: 300)
         """
         let view = try hostedPage(source, media: { e, _ in
-            let m = OrderedMedia(e.style.image)
-            made[e.style.image] = m
+            let m = OrderedMedia(e.image)
+            made[e.image] = m
             return m
         })
         XCTAssertEqual(hosted(view, made), ["c", "b", "a"], Self.behaviors[5])
@@ -118,8 +118,8 @@ final class NativeMediaOrderMotionTests: LoomUITestCase {
     func testWithoutTheFlagCreationOrderStays() throws {
         var made: [String: OrderedMedia] = [:]
         let view = try hostedPage(Self.swapped, media: { e, _ in
-            let m = OrderedMedia(e.style.image)
-            made[e.style.image] = m
+            let m = OrderedMedia(e.image)
+            made[e.image] = m
             return m
         })
         let created = hosted(view, made)

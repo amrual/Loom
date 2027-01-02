@@ -194,7 +194,7 @@ extension LoomView {
         for element in elements {
             let id = ObjectIdentifier(element)
             if let known = displaced[id], known.reuse(for: element) { displaced[id] = nil; shown.append(known); continue }
-            guard let hosted = factory(element), let mounted = LoomMountedLayer(element, hosted), mounted.isCurrent else { continue }
+            guard let hosted = factory(element.slot), let mounted = LoomMountedLayer(element, hosted), mounted.isCurrent else { continue }
             addSubview(mounted.view)
             hosted.mount(in: self)
             mounted.view.syncHost()
@@ -290,7 +290,7 @@ extension LoomView {
         mounted.size = size
         mounted.view.hosted.frame = bounds
         (mounted.view.hosted.contentsScale, layer.contentsScale) = (scale, scale)
-        LoomHostedLayersPlan.syncLayer(mounted.hosted, element: element, bounds: bounds, previousSize: previous, scale: scale, space: LoomRasterSpace.sRGB, theme: theme)
+        LoomHostedLayersPlan.syncLayer(mounted.hosted, element: element.slot, bounds: bounds, previousSize: previous, scale: scale, space: LoomRasterSpace.sRGB, theme: theme)
     }
 }
 

@@ -323,3 +323,30 @@ fn a_too_deep_target_in_a_function_names_the_grammar() {
         assert!(message.contains("an assignment target is name"), "{statement}: {message}");
     }
 }
+
+#[test]
+fn mutable_local_shadowing_typed_state_reports_local_var_error() {
+    let cases = [
+        ("state flag: string = \"a\"", "var flag = true", "flag.toggle()", "flag"),
+        ("state items: int = 0", "var items = [1]", "items.append(2)", "items"),
+        ("state items: [string] = []", "var items = [1]", "items.append(2)", "items"),
+        ("state items: int = 0", "var items = [1]", "items.remove(at: 0)", "items"),
+        ("state items: int = 0", "var items = [1]", "items[0] = 2", "items"),
+        ("state items: [string] = []", "var items = [1]", "items[0] = 2", "items"),
+        ("state row: int = 0", "var row = [\"on\": false]", "row.on = true", "row"),
+        ("type Row { on: string }\nstate row: Row = [\"on\": \"a\"]", "var row = [\"on\": false]", "row.on = true", "row"),
+    ];
+    for (state_decl, local_decl, mutation, name) in cases {
+        for suspension in ["", "await time.sleep(1)\n    "] {
+            let source = format!(
+                "import time\n{state_decl}\nButton(\"Go\") {{\n    {local_decl}\n    {suspension}{mutation}\n}}"
+            );
+            let error = failure(&source).to_string();
+            let expected = format!("{name} is a local var here; assign it a new value with =");
+            assert!(error.contains(&expected), "{source}: {error}");
+        }
+    }
+    let shadowed_param = "state flag: string = \"a\"\ncomponent Row(flag) {\n    Button(\"Go\") {\n        var flag = true\n        flag.toggle()\n    }\n}\nRow(flag: \"x\")";
+    let error = failure(shadowed_param).to_string();
+    assert!(error.contains("flag is a local var here; assign it a new value with ="), "{error}");
+}

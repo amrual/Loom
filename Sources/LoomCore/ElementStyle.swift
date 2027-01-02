@@ -21,8 +21,6 @@ public struct ElementStyle {
     public var spans: Value { element.storedStyle.spans }
     public var rich: Value { element.storedStyle.rich }
     public var contentMode: String { element.storedStyle.contentMode }
-    public var crossfade: Double { element.storedStyle.crossfade }
-    public var crossfadesHosted: Bool { element.storedStyle.crossfadesHosted }
     public var counter: String { element.storedStyle.counter }
     public var roll: Value { element.storedStyle.roll }
     public var alongPath: Value { element.storedStyle.alongPath }

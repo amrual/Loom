@@ -126,17 +126,17 @@ extension Screen {
 
     func choose(_ choice: PageMenu.Choice, of menu: PageMenu) {
         if let copied = menu.copied { return _ = copy(copied, ofSelection: ownSelectedText == copied) }
-        guard let shown = typedMenuField(menu.typed) else { return }
+        guard allowsKeys, asksRust, let shown = typedMenuField(menu.typed) else { return }
         if shown.isSecret, choice.command == .cut || choice.command == .copy { return }
         if let range = choice.range, choose(choice.command, range: range, word: choice.word) { return }
         switch choice.command {
-        case .undo: key("z", modifiers: 18)
-        case .redo: key("z", modifiers: 19)
-        case .cut: key("x", modifiers: 18)
-        case .copy, .copyLink: key("c", modifiers: 18)
+        case .undo: rustKey("z", modifiers: 18, window: nil)
+        case .redo: rustKey("z", modifiers: 19, window: nil)
+        case .cut: rustKey("x", modifiers: 18, window: nil)
+        case .copy, .copyLink: rustKey("c", modifiers: 18, window: nil)
         case .paste: RenderWindows.current.paste()
-        case .delete: key("delete", modifiers: 0)
-        case .selectAll: key("a", modifiers: 18)
+        case .delete: rustKey("delete", modifiers: 0, window: nil)
+        case .selectAll: rustKey("a", modifiers: 18, window: nil)
         case .guess, .noGuesses, .ignoreSpelling, .learnSpelling: break
         }
     }
@@ -178,7 +178,7 @@ extension Screen {
         guard let speller = Self.speller, let shown = activeEditor, range.upperBound <= shown.text.utf16.count,
               (shown.text as NSString).substring(with: NSRange(range)) == word else { return false }
         switch command {
-        case let .guess(guess): edit(0, session: shown.session, range: range, text: guess, selected: nil)
+        case let .guess(guess): Self.rustTypist?.rustEdit(0, session: shown.session, range: range, text: guess, selected: nil)
         case .ignoreSpelling: speller.ignore(word)
         case .learnSpelling: speller.learn(word)
         default: return false

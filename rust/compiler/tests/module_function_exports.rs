@@ -395,3 +395,35 @@ fn a_known_name_in_an_argument_that_nothing_reads_is_accepted() {
         assert!(result.is_ok(), "{source}: {}", result.unwrap_err().message);
     }
 }
+
+#[test]
+fn await_in_an_argument_that_nothing_reads_is_rejected() {
+    let modules = [];
+    for (source, line, column) in [
+        ("func f(a: int) -> int = 1\nText(str(f(await Foo.bar())))", 2, 12),
+        ("func pick(r) = r.a\nText(str(pick([\"a\": 1, \"b\": await Foo.bar()])))", 2, 29),
+        ("component C(a) { Text(\"x\") }\nC(a: await Foo.bar())", 2, 6),
+        ("component C(a) { Text(\"x\") }\nC(a: x => await Foo.bar())", 2, 11),
+    ] {
+        let error = compile_with_modules(source, &modules).unwrap_err();
+        assert_eq!(error.message, "await is only allowed inside actions", "{source}");
+        assert_eq!((error.line, error.column), (line, column), "{source}");
+    }
+    let mut libraries = Libraries::standard();
+    libraries.declare(loom_compiler::libraries::Library::from_json(
+        r#"{"name":"demo","functions":[{"name":"fetch","kind":"async","params":[],"returnType":"int"}]}"#,
+    ).unwrap());
+    let source = "import demo\nfunc f(a: int) -> int = 1\nButton(\"Go\") { let x = f(await demo.fetch()) }";
+    let compiled = compile(source, &Options {
+        trust: Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    });
+    if let Err(error) = compiled {
+        panic!("{source}: {}", error.message);
+    }
+}

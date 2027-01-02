@@ -12,8 +12,7 @@ struct Span {
 struct Headers<'a> {
     layout: &'a PageLayout,
     rows: u32,
-    sticky: &'a [usize],
-    nodes: &'a [u32],
+    facts: &'a crate::session::RowFacts,
 }
 
 fn first_shown(tree: &Tree, e: u32) -> Option<u32> {
@@ -49,7 +48,7 @@ impl Headers<'_> {
             let kind = tree.n(child).kind;
             if kind.transparent() && kind != Kind::ForEach {
                 self.views(child, visit, mixed);
-            } else if self.nodes.contains(&self.layout.node(child)) {
+            } else if self.facts.sticky_nodes.contains(&self.layout.node(child)) {
                 visit(child);
             } else {
                 *mixed = true;
@@ -100,11 +99,11 @@ impl Headers<'_> {
 
     fn at(&self, top: f64) -> (usize, Option<Span>, Option<f64>) {
         let offsets = &self.layout.layout.tree.rows(self.rows).offsets;
-        let found = self.sticky.partition_point(|&row| offsets.get(row).is_some_and(|&o| o <= top));
+        let found = self.facts.sticky.partition_point(|&row| offsets.get(row).is_some_and(|&o| o <= top));
         if found <= 1 {
             return (found, None, None);
         }
-        let row = self.sticky[found - 1];
+        let row = self.facts.sticky[found - 1];
         let span = self.span(row);
         let start = offsets[row] + span.lead;
         if start > top {
@@ -115,7 +114,7 @@ impl Headers<'_> {
     }
 
     fn start(&self, position: usize) -> Option<f64> {
-        let row = *self.sticky.get(position)?;
+        let row = *self.facts.sticky.get(position)?;
         let offset = *self.layout.layout.tree.rows(self.rows).offsets.get(row)?;
         Some(offset + self.span(row).lead)
     }
@@ -123,14 +122,16 @@ impl Headers<'_> {
 
 impl PageLayout {
     pub(super) fn header(&self, rows: u32, seen: &Window) -> Option<u32> {
-        self.sticking(rows, seen).map(|(row, _)| row)
+        let (headers, top, _) = self.header_window(rows, seen)?;
+        let (next, ..) = headers.at(top);
+        Some(headers.facts.sticky[next.checked_sub(1)?] as u32)
     }
 
     pub(super) fn pinned(&self, rows: u32, seen: &Window) -> Option<u32> {
         self.sticking(rows, seen).and_then(|(row, moved)| (moved > 0.0).then_some(row))
     }
 
-    fn sticking(&self, rows: u32, seen: &Window) -> Option<(u32, f64)> {
+    fn header_window(&self, rows: u32, seen: &Window) -> Option<(Headers<'_>, f64, f64)> {
         let facts = &self.facts.get(&self.identity(rows))?.facts;
         let tree = &self.layout.tree;
         let list = tree.host(rows)?;
@@ -147,13 +148,13 @@ impl PageLayout {
         if !settled || seen.top >= end {
             return None;
         }
-        let headers = Headers {
-            layout: self,
-            rows,
-            sticky: &facts.sticky,
-            nodes: &facts.sticky_nodes,
-        };
-        let top = seen.top + inset(tree, rows);
+        Some((Headers { layout: self, rows, facts }, seen.top + inset(tree, rows), end))
+    }
+
+    fn sticking(&self, rows: u32, seen: &Window) -> Option<(u32, f64)> {
+        let (headers, top, end) = self.header_window(rows, seen)?;
+        let state = self.layout.tree.rows(rows);
+        let facts = headers.facts;
         let (next, measured, next_start) = headers.at(top);
         let row = facts.sticky[next.checked_sub(1)?];
         let span = measured.unwrap_or_else(|| headers.span(row));
@@ -166,29 +167,9 @@ impl PageLayout {
     }
 
     pub(super) fn pin_holds(&self, rows: u32, seen: &Window, pinned: &mut Vec<u32>) -> Option<[f64; 2]> {
-        let tree = &self.layout.tree;
-        let facts = &self.facts.get(&self.identity(rows))?.facts;
-        let list = tree.host(rows)?;
-        if facts.sticky.is_empty() || seen.scroll.is_none() || seen.across || !seen.length.is_finite() {
-            return None;
-        }
-        let state = tree.rows(rows);
-        let settled = state.valid
-            && state.offsets.len() == state.count()
-            && state.heights.len() == state.count();
-        let padding = tree.style(list).padding;
-        let room = tree.n(list).frame.height - padding.top - padding.bottom;
-        let end = if facts.fixed { state.total.max(room) } else { state.total };
-        if !settled || seen.top >= end {
-            return None;
-        }
-        let headers = Headers {
-            layout: self,
-            rows,
-            sticky: &facts.sticky,
-            nodes: &facts.sticky_nodes,
-        };
-        let top = seen.top + inset(tree, rows);
+        let (headers, top, end) = self.header_window(rows, seen)?;
+        let state = self.layout.tree.rows(rows);
+        let facts = headers.facts;
         let (next_pos, measured, next_start) = headers.at(top);
         let next_start = next_start.or_else(|| headers.start(next_pos));
         let next = next_start.map_or(f64::INFINITY, |start| start - top);
@@ -379,7 +360,7 @@ impl PageLayout {
         Some(HeldHeaders::Many(ordered, shifts))
     }
 
-    fn pinned_row(&self, rows: u32) -> Option<(&[usize], &[u32], u32, f64)> {
+    fn pinned_row(&self, rows: u32) -> Option<(Headers<'_>, u32, f64)> {
         let facts = &self.facts.get(&self.identity(rows))?.facts;
         if facts.sticky.is_empty() {
             return None;
@@ -387,7 +368,7 @@ impl PageLayout {
         let seen = self.window(rows, Default::default())?;
         let (index, dy) = self.sticking(rows, &seen)?;
         let row = *self.layout.tree.rows(rows).elements.get(index as usize)?;
-        (row != NIL && dy > 0.0).then_some((&facts.sticky, &facts.sticky_nodes, row, dy))
+        (row != NIL && dy > 0.0).then_some((Headers { layout: self, rows, facts }, row, dy))
     }
 
     pub(crate) fn has_pinned_views(&self, rows: u32) -> bool {
@@ -395,16 +376,10 @@ impl PageLayout {
     }
 
     pub(crate) fn pinned_views_inline(&self, rows: u32) -> Option<(PinnedViews, f64)> {
-        let (sticky, nodes, row, dy) = self.pinned_row(rows)?;
+        let (headers, row, dy) = self.pinned_row(rows)?;
         let mut first = None;
         let mut many: Option<Vec<u32>> = None;
         let mut mixed = false;
-        let headers = Headers {
-            layout: self,
-            rows,
-            sticky,
-            nodes,
-        };
         headers.views(
             row,
             &mut |child| {
@@ -476,6 +451,28 @@ mod tests {
         let rows = page.lists.iter().copied().find(|&r| page.has_headers(r)).unwrap();
         let seen = page.window(rows, viewport).unwrap();
         (page, rows, seen)
+    }
+
+    #[test]
+    fn asking_for_a_header_keeps_the_row_even_before_it_moves() {
+        let (mut page, rows, mut seen) = sticky_page();
+        let id = page.identity(rows);
+        let sticky = page.facts[&id].facts.sticky.clone();
+        let offsets = page.layout.tree.rows(rows).offsets.clone();
+        for fixed in [false, true] {
+            page.facts.get_mut(&id).unwrap().facts.fixed = fixed;
+            for &row in &sticky {
+                for delta in [-1.0, 0.0, 1.0] {
+                    seen.top = offsets[row] + delta;
+                    assert_eq!(page.header(rows, &seen), page.sticking(rows, &seen).map(|(row, _)| row));
+                }
+            }
+        }
+        seen.top = offsets[sticky[0]];
+        assert_eq!(page.header(rows, &seen), Some(sticky[0] as u32));
+        assert_eq!(page.pinned(rows, &seen), None);
+        page.layout.tree.rows_mut(rows).heights.clear();
+        assert_eq!(page.header(rows, &seen), None);
     }
 
     #[test]

@@ -49,6 +49,35 @@ pub fn neighbor(own: Rect, target: Rect, loom: bool, member: bool) -> Neighbor {
     }
 }
 
+pub const TIER_LIMIT: usize = 3;
+
+pub fn above(tier: usize, placed: Rect, frame: Rect, spacing: f64) -> usize {
+    let gap = spacing + 0.5;
+    if !rect_ops::is_null(placed) && rect_ops::intersects(rect_ops::inset(placed, -gap, -gap), frame) {
+        tier + 1
+    } else {
+        0
+    }
+}
+
+pub fn retained_width(current: Rect, next: Rect, spacing: f64) -> f64 {
+    if spacing > 0. && current.height == next.height && current.width > 0. && next.width > 0. {
+        current.width
+    } else {
+        next.width
+    }
+}
+
+pub fn fitting_width(width: f64, next: Rect, pane: Rect) -> f64 {
+    if width != next.width && !rect_ops::is_null(pane) && (pane.x < 0. || pane.y < 0.
+        || pane.x + pane.width > width.min(next.width) || pane.y + pane.height > next.height)
+    {
+        next.width
+    } else {
+        width
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +135,32 @@ mod tests {
         ] {
             let result = update(old, next, factory, host);
             assert_eq!((result.enabled, result.recycle), expected);
+        }
+    }
+
+    #[test]
+    fn only_blending_width_changes_wait_and_all_members_must_fit_both_widths() {
+        let next = Rect::new(0., 0., 100., 40.);
+        for (width, height, spacing, expected) in [
+            (100., 40., 5., 100.), (80., 40., 5., 80.), (120., 40., 5., 120.),
+            (80., 40., 0., 100.), (80., 50., 5., 100.), (0., 40., 5., 100.),
+        ] {
+            assert_eq!(retained_width(Rect::new(0., 0., width, height), next, spacing), expected);
+        }
+        assert_eq!(retained_width(next, Rect::new(0., 0., 0., 40.), 4.), 0.);
+        assert_eq!(fitting_width(80., next, rect_ops::NULL), 80.);
+        assert_eq!(fitting_width(80., next, Rect::new(10., 5., 70., 30.)), 80.);
+        assert_eq!(fitting_width(80., next, Rect::new(10., 5., 80., 30.)), 100.);
+        assert_eq!(fitting_width(120., next, Rect::new(10., 5., 100., 30.)), 100.);
+    }
+
+    #[test]
+    fn tiers_require_half_a_point_beyond_spacing_and_skip_unplaced_panes() {
+        let frame = Rect::new(0., 0., 20., 20.);
+        for spacing in [0., 8.] {
+            assert_eq!(above(0, Rect::new(20.4 + spacing, 0., 20., 20.), frame, spacing), 1);
+            assert_eq!(above(1, Rect::new(20.6 + spacing, 0., 20., 20.), frame, spacing), 0);
+            assert_eq!(above(1, rect_ops::NULL, frame, spacing), 0);
         }
     }
 }

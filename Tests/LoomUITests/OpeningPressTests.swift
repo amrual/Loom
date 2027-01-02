@@ -113,7 +113,7 @@ final class OpeningPressTests: XCTestCase {
     func testPressMenuStaysOpenThroughOpeningClickAndRerender() throws {
         let menu = try menu()
         let (window, view, point) = try opener(action: "menu") { view in
-            if let event = view.pressTapEvent?.appKitEvent { menu.show(event: event, from: view) }
+            if let event = view.pressTapEvent as? NSEvent { menu.show(event: event, from: view) }
         }
         defer { menu.close(); window.close() }
         var picks: [[Int]] = []
@@ -139,7 +139,7 @@ final class OpeningPressTests: XCTestCase {
     func testPressDragReleaseSelectsMenuItem() throws {
         let menu = try menu()
         let (window, view, point) = try opener(action: "menu") { view in
-            if let event = view.pressTapEvent?.appKitEvent { menu.show(event: event, from: view) }
+            if let event = view.pressTapEvent as? NSEvent { menu.show(event: event, from: view) }
         }
         defer { menu.close(); window.close() }
         var picks: [[Int]] = []
@@ -166,7 +166,7 @@ final class OpeningPressTests: XCTestCase {
 
         view.mouseDown(with: try event(.leftMouseDown, point, in: window, number: 1))
         view.updateNow()
-        menu.show(event: try XCTUnwrap(view.pressTapEvent?.appKitEvent), from: view)
+        menu.show(event: try XCTUnwrap(view.pressTapEvent as? NSEvent), from: view)
         let level = try XCTUnwrap(menu.levels.first)
         let row = try XCTUnwrap(level.content.pageRect(id: "menu.0"))
         let item = level.content.convert(NSPoint(x: row.midX, y: row.midY), to: nil)

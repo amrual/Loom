@@ -270,9 +270,12 @@ fn the_cursor_changes_at_the_same_point_as_pointer_content_appears_and_leaves() 
     let host = PointerPage::at_size(source, 0, [300, 200], 1., 0);
     let mut page = Page { host, list: None, revision: None, flags: 0 };
     let cursor = |page: &Page, x, y| {
-        queries::query(page.host.0, &[Input::Text("cursor"), Input::Int(x), Input::Int(y),
-            Input::Bool(true), Input::Bool(false), Input::Null, Input::Bool(false),
-            Input::Bool(false), Input::Bool(false)]).map(|answer| answer[4..].to_vec())
+        let read = |buttons, x, y| queries::query(page.host.0, &[Input::Text("cursor"), x, y,
+            Input::Bool(buttons), Input::Bool(false), Input::Null, Input::Bool(false),
+            Input::Bool(false), Input::Bool(false)]).map(|answer| answer[4..].to_vec());
+        let explicit = read(false, Input::Double(x as f64), Input::Double(y as f64));
+        assert_eq!(explicit, read(true, Input::Int(x), Input::Int(y)));
+        explicit
     };
     assert_eq!(page.census(), 0);
     assert_eq!(cursor(&page, 120, 110), None);

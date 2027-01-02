@@ -1374,3 +1374,18 @@ fn a_scroll_bar_takes_back_the_value_it_tells_without_moving() {
         }
     }
 }
+
+#[test]
+fn a_still_page_shows_its_view_but_keeps_no_size_and_does_nothing() {
+    let source = "meta widthState = \"wide\"\nstate wide = 0\nstate n = 1\nText(\"\\(n) \\(wide)\").onTap { n = 2 }";
+    let after_a_press = |mode: &[Input<'_>]| {
+        let mut reader = Reader::opened(source, [300., 200.], SPOKEN, mode);
+        reader.draw();
+        let before = reader.labels();
+        reader.act(&before[0], PRESS);
+        reader.draw();
+        [before, reader.labels()].concat()
+    };
+    assert_eq!(after_a_press(&[]), ["1 300", "2 300"]);
+    assert_eq!(after_a_press(&[Words("still")]), ["1 0", "1 0"]);
+}
