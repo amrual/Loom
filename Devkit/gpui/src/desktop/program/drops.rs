@@ -35,7 +35,7 @@ impl Page {
         let text = (kind != LEFT && *kinds == TEXT && paths.is_empty()).then_some(text.as_bytes());
         let phase = if text.is_some() { kind } else { LEFT };
         let told = [&[phase as u8][..], &at.map(f64::to_le_bytes).concat(), text.unwrap_or_default()].concat();
-        self.ask_app(DRAG, &told)
+        self.ask_app(DRAG, &told) && text.is_some()
     }
 
     fn shields(&self, [x, y]: [f64; 2], kinds: i64) -> bool {
