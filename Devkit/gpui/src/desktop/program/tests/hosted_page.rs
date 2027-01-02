@@ -214,7 +214,7 @@ fn a_wheel_gesture_of_the_outer_list_stays_with_it_when_an_inner_list_comes_unde
     }
 }
 
-fn words(events: Vec<String>) -> Vec<String> {
+pub(super) fn words(events: Vec<String>) -> Vec<String> {
     events.iter().map(|event| event.replace("Double(", "").replace("Int(", "").replace("Bool(", "").replace(".0)", "").replace(')', "")).collect()
 }
 

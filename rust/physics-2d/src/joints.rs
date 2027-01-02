@@ -219,6 +219,7 @@ impl PhysicsJoint for Joint {
 
 impl Joint {
     fn new(d: &JointDef, (a, b): (i32, i32), (next_a, next_b): (i32, i32)) -> Self {
+        let min_length = max(d.min_length, 0.0);
         Self {
             kind: d.kind,
             alive: true,
@@ -234,8 +235,8 @@ impl Joint {
             local_b: d.local_anchor_b,
             reference_angle: d.reference_angle,
             length: max(d.length, LINEAR_SLOP),
-            min_length: max(d.min_length, 0.0),
-            max_length: max(d.max_length, d.min_length),
+            min_length,
+            max_length: max(d.max_length, min_length),
             hertz: max(0.0, d.hertz),
             damping_ratio: max(0.0, d.damping_ratio),
             lower: min(d.lower, d.upper),

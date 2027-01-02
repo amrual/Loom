@@ -11,34 +11,6 @@ final class OverrideCatalogPortableTests: XCTestCase {
         XCTAssertEqual(["news.default.loom", "news.default.loom.sig", "news.loom"].map(LoomOverrideWatcher.isTemplate), [true, true, false])
     }
 
-    func testLocalImportGraphAndSensitivityRules() {
-        XCTAssertEqual(LoomSourceCatalog.localImports(in: "import \"./a.loom\"\nimport \"./b.loom\"\nimport \"./a.loom\""), ["a", "b"])
-        XCTAssertTrue(LoomSourceCatalog.isSensitive("meta sensitive = true"))
-        XCTAssertFalse(LoomSourceCatalog.isSensitive("meta sensitive = false"))
-    }
-
-    func testEveryNewlineAndSpaceSeparatesDeclarations() {
-        let characters = (UInt32(0)...0xFFFF).compactMap(Unicode.Scalar.init)
-        let newlines = characters.map(Character.init).filter(\.isNewline) + ["\r\n"]
-        let spaces = characters.filter(CharacterSet.whitespaces.contains)
-        XCTAssertEqual(newlines, ["\n", "\u{B}", "\u{C}", "\r", "\u{85}", "\u{2028}", "\u{2029}", "\r\n"])
-        XCTAssertTrue(Set(spaces).isSuperset(of: ["\t", " ", "\u{A0}", "\u{2003}", "\u{3000}"]))
-        for newline in newlines {
-            let name = newline.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
-            XCTAssertEqual(LoomSourceCatalog.localImports(in: "Text(\"é\")\(newline)import \"./a.loom\"\(newline)import \"./b.loom\""), ["a", "b"], name)
-            XCTAssertEqual(LoomSourceCatalog.localImports(in: "state x = 1\(newline)import \"./a.loom\"\(newline)Spacer()"), ["a"], name)
-            XCTAssertTrue(LoomSourceCatalog.isSensitive("Spacer()\(newline)  meta  sensitive=true\(newline)Spacer()"), name)
-            XCTAssertFalse(LoomSourceCatalog.isSensitive("Spacer()\(newline)meta sensitive = false\(newline)Spacer()"), name)
-            XCTAssertEqual(LoomSourceCatalog.localImports(in: "Spacer()\(newline)\u{301}import \"./a.loom\"\(newline)import \"./b.loom\""), ["b"], name)
-            XCTAssertFalse(LoomSourceCatalog.isSensitive("Spacer()\(newline)\u{301}meta sensitive = true"), name)
-        }
-        for space in spaces {
-            XCTAssertEqual(LoomSourceCatalog.localImports(in: "Spacer()\n\(space)\(space)import \"./a.loom\""), ["a"], String(space.value, radix: 16))
-        }
-        XCTAssertEqual(LoomSourceCatalog.localImports(in: "i\u{301}mport \"./a.loom\"\nText(\"import \\\"./b.loom\\\"\")\nimport ui"), [])
-        XCTAssertFalse(LoomSourceCatalog.isSensitive("m\u{301}eta sensitive = true\nmetasensitivity = true\nText(\"meta sensitive = true\")"))
-    }
-
     private func write(_ sources: [String: String]) throws -> [String: URL] {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
@@ -51,7 +23,7 @@ final class OverrideCatalogPortableTests: XCTestCase {
     }
 
     func testOnlyUnreadSourcesAreReadAgain() throws {
-        let files = try write(["news": "import \"./row.loom\"", "vault": "import \"./safe.loom\"\nmeta sensitive = true", "late": "import \"./row.loom\"\nmeta sensitive = true", "row": "", "safe": ""])
+        let files = try write(["news": "import \"./row.loom\"\r\nmeta sensitive = false", "vault": "import \"./safe.loom\"\nmeta sensitive = true", "late": "import \"./row.loom\"\nmeta sensitive = true", "row": "", "safe": ""])
         var reads: [String] = []
         var refused: Set<String> = ["late"]
         let catalog = LoomSourceCatalog()

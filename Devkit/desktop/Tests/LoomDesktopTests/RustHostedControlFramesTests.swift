@@ -88,6 +88,5 @@ final class RustHostedControlFramesTests: DesktopStageTextTestCase {
         XCTAssertEqual(flat.first?.height, 54)
         XCTAssertEqual(flat.first?.maxX, flat.last?.minX)
     }
-
 }
 #endif

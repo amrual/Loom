@@ -350,11 +350,27 @@ fn every_accessibility_role_is_offered() {
     for usage in [
         r#"Rect().accessibilityRole("§")"#,
         r#"Rect().accessibility("a", role: "§")"#,
+        r#"Rect().accessibility(role: "§")"#,
+        r#"Rect().accessibility(role: kind == "" ? "§" : "button")"#,
+        r#"Rect().accessibility(role: kind == "" ? "none" : "§")"#,
     ] {
         assert_eq!(labels(usage, false), roles, "{usage}");
     }
     for role in roles {
         assert!(role == "none" || Role::named(role).is_some(), "{role}");
+    }
+}
+
+#[test]
+fn accessibility_roles_stay_out_of_spoken_text_and_comparisons() {
+    for usage in [
+        r#"Rect().accessibility("§", role: "button")"#,
+        r#"Rect().accessibility(label: "§")"#,
+        r#"Rect().accessibility("New login", role: "groupWithChildren", value: "§")"#,
+        r#"Rect().accessibility(help: "§")"#,
+        r#"Rect().accessibility(role: kind == "§" ? "none" : "button")"#,
+    ] {
+        assert_eq!(labels(usage, false), [""; 0], "{usage}");
     }
 }
 

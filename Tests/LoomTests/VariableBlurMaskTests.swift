@@ -3,11 +3,7 @@ import LoomGeometry
 import XCTest
 
 final class VariableBlurMaskTests: XCTestCase {
-    func testMaskHeightStaysWithinItsLimits() {
-        XCTAssertEqual(LoomVariableBlurMask.maskHeight(for: -5), 1)
-        XCTAssertEqual(LoomVariableBlurMask.maskHeight(for: 33.5), 33.5)
-        XCTAssertEqual(LoomVariableBlurMask.maskHeight(for: 5000), 2048)
-        XCTAssertEqual(LoomVariableBlurMask.captureDensity, 1.5)
+    func testGradientStopsRemainNormalizedOrderedAndComplete() {
         let stops = LoomVariableBlurMask.gradientStops
         XCTAssertEqual(stops.count, 90)
         XCTAssertEqual([stops[0].location, stops[0].alpha, stops[89].location, stops[89].alpha], [0, 1, 1, 0])

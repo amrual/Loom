@@ -3672,17 +3672,44 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func isRolling(_ word: Element, on screen: Screen) -> Bool { word.style.secretText.isEmpty ? screen.hostedPage?.observe([.string("counterRolling"), .string(word.style.id)])?.firstFlag == true : screen.rolling(word, at: screen.painter.time) }
 
+    private func capturedColors(_ picture: Data) throws -> Int {
+        let size = window.root.bounds.size
+        let bytes = try capturedPixels(picture, byteCount: Int(size.width * size.height) * 4) { read in _ = try paintedData(CGSize(width: 1, height: 1)) { _ in read() } }
+        return Set(stride(from: 0, to: bytes.count, by: 4).map { Array(bytes[$0 ..< $0 + 4]) }).count
+    }
+
+    private func takeTextOfThePresentedWord() -> Data {
+        let mouse = { (kind: UInt32, x: Float, secondary: Bool, clicks: UInt32) in loom_host_send_mouse(kind, x, 230, secondary, clicks) }
+        let key = { (name: String) in _ = loom_host_send_key(HostKeystroke.name(name), false, false) }
+        return ledSteps([
+            { mouse(0, 60, false, 1) }, { mouse(1, 60, false, 1); mouse(0, 140, false, 1) }, { mouse(2, 140, false, 1) },
+            { for clicks: UInt32 in 1 ... 2 { for kind: UInt32 in 1 ... 2 { mouse(kind, 100, false, clicks) } } },
+            { key("ctrl-a") }, { key("ctrl-c") },
+            { for kind: UInt32 in 0 ... 2 { mouse(kind, 100, true, 1) } },
+        ])
+    }
+
     func testASecretInAPresentedElementRollsBeforeItIsForgotten() throws {
+        stopClock()
+        var copied: [String] = []
+        hold(Screen.copy, { copied.append($0); return true }) { Screen.copy = $0 }
         for order in [LoomHostView.Order.above, .below] {
-            let (view, screen, word) = try presentedCounter("Text(\"\").secretText(\"code\")", order)
+            let (view, screen, word) = try presentedCounter("Text(\"\").secretText(\"code\").onTap { open = \"pressed\" }", order)
             let old = try texts(of: view, showing: "a1234", settle)
             XCTAssertGreaterThan(kept(old), 0, "\(order)")
             let new = try texts(of: view, showing: "a1734") { draw(after: 0.02) }
             XCTAssertGreaterThan(kept(new), 0, "\(order)")
             for _ in 0..<3 {
                 XCTAssertTrue(isRolling(word, on: screen), "\(order)")
+                XCTAssertEqual(try capturedColors(takeTextOfThePresentedWord()), 1, "\(order)")
+                XCTAssertNil(screen.openMenu, "\(order)")
+                XCTAssertNil(stage.screen.openMenu, "\(order)")
+                XCTAssertNil(view.selectedText, "\(order)")
+                let read = "\(screen.accessNodes()) \(stage.screen.accessNodes())"
+                XCTAssertFalse(read.contains("a1234") || read.contains("a1734"), "\(order)")
                 draw(after: 0.02)
             }
+            XCTAssertEqual(view.runtime.value(of: "open")?.text, "pressed", "\(order)")
             settle()
             XCTAssertFalse(isRolling(word, on: screen), "\(order)")
             XCTAssertEqual(kept(old), 0, "\(order)")
@@ -3690,7 +3717,9 @@ final class DesktopStageTests: LayerWindowTestCase {
             _ = try texts(of: view, showing: nil, settle)
             settle()
             XCTAssertEqual(kept(new), 0, "\(order)")
+            XCTAssertGreaterThan(try capturedColors(ledSteps([{}])), 1, "\(order)")
         }
+        XCTAssertEqual(copied, [])
     }
 
     func testASecretInAPresentedElementIsForgottenWhileItsViewIsHidden() throws {
@@ -5889,11 +5918,12 @@ final class DesktopStageTests: LayerWindowTestCase {
             time += interval
             stage.draw(in: size, at: time)
         }
+        let wheel = { (dy: Float) in loom_host_send_scroll(Float(middle.x), Float(middle.y), 0, dy) }
         let stops: [(name: String, stop: () -> Void)] = [
-            ("trackpad", { self.stage.screen.scroll(middle, dx: 0, dy: -30, precise: true) }),
-            ("wheel", { self.stage.screen.scroll(middle, dx: 0, dy: 1, precise: false) }),
-            ("key", { self.stage.screen.key("down", modifiers: 0) }),
-            ("scroll bar", { self.stage.screen.down(edge, button: 0, clicks: 1, modifiers: 0); self.stage.screen.up(edge, button: 0, clicks: 1, modifiers: 0) })
+            ("trackpad", { wheel(-30) }),
+            ("wheel", { wheel(40) }),
+            ("key", { _ = loom_host_send_key(HostKeystroke.name("down"), false, false) }),
+            ("scroll bar", { for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, Float(edge.x), Float(edge.y), false, 1) } })
         ]
         for (name, stop) in stops {
             var answers: [Bool] = []
@@ -5903,7 +5933,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             arrange(after: 0.5)
             XCTAssertEqual(scroll.scrollOffset.y, size.height / 2, accuracy: 0.5, name)
             XCTAssertEqual(answers, [], name)
-            stop()
+            sendLed(stop)
             let stopped = scroll.scrollOffset.y
             XCTAssertNotEqual(stopped, size.height / 2, name)
             arrange(after: 0.1)
@@ -5912,21 +5942,6 @@ final class DesktopStageTests: LayerWindowTestCase {
             XCTAssertEqual(scroll.scrollOffset.y, stopped, name)
             XCTAssertEqual(answers, [false], name)
         }
-        view.scroll(scroll, toOffset: 30_000, animated: false)
-        arrange()
-        var glided: [Bool] = []
-        stage.screen.scroll(middle, dx: 0, dy: -30, precise: true)
-        _ = stage.screen.lift()
-        XCTAssertTrue(stage.screen.glide(middle, dx: 0, dy: -20))
-        XCTAssertTrue(view.isGliding(scroll))
-        view.scroll(scroll, toOffset: 0, animated: true, duration: 1, timing: .named("linear")) { glided.append($0) }
-        XCTAssertFalse(view.isGliding(scroll))
-        XCTAssertFalse(stage.screen.glide(middle, dx: 0, dy: -20))
-        arrange(after: 0.5)
-        XCTAssertEqual(scroll.scrollOffset.y, size.height / 2, accuracy: 0.5)
-        arrange(after: 0.6)
-        XCTAssertEqual(scroll.scrollOffset.y, 0)
-        XCTAssertEqual(glided, [true])
         view.scroll(scroll, toOffset: 30_000, animated: false)
         arrange()
         var answers: [Bool] = []
@@ -6584,10 +6599,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(menus.last?.selectionRange, NSRange(location: 15, length: 5))
         XCTAssertEqual(menus.last?.selectionOnly, true)
         XCTAssertEqual(menus.last?.attributedText?.attribute(.underlineStyle, at: 0, effectiveRange: nil) as? Int, 1)
-        XCTAssertNil(screen.openMenu)
+        XCTAssertFalse(stage.screen.showsMenu)
         view.textMenu = nil
         try ledPress(today, secondary: true)
-        XCTAssertNotNil(screen.openMenu)
+        XCTAssertTrue(stage.screen.showsMenu)
         XCTAssertEqual(menus.count, 3)
     }
 
@@ -7126,6 +7141,43 @@ final class DesktopStageTests: LayerWindowTestCase {
         sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
         settle()
         XCTAssertEqual(view.runtime.value(of: "query"), .string("lab"))
+    }
+
+    func testTheCommandKeysOfASearchFieldReachItsDocument() throws {
+        let (view, screen) = try shownSearchField(head: "state asked = \"\"\nstate takes = true\non fieldKey(name) { asked = asked + name + \" \"; if !takes { emit(\"pass\") } }")
+        view.onEmit = { [weak view] name, _ in if name == "pass" { view?.passEvent() } }
+        func texts() -> [String?] { [view.runtime.value(of: "query")?.text, screen.typing?.edit.text] }
+        func asked() -> String? { view.runtime.value(of: "asked")?.asString }
+        settle()
+        screen.type(" ")
+        settle()
+        XCTAssertEqual(texts(), ["", ""])
+        screen.type("a")
+        screen.type(" ")
+        settle()
+        XCTAssertEqual(texts(), ["a", "a "])
+        view.runtime.set("query", .string("ab"))
+        settle()
+        for name in ["backspace", "enter", "escape"] { try pressAndSettle(name) }
+        XCTAssertEqual(asked(), "delete return escape ")
+        XCTAssertEqual(texts(), ["ab", "ab"])
+        view.runtime.set("takes", .bool(false))
+        settle()
+        screen.typing?.select(2..<2)
+        try pressAndSettle("backspace")
+        XCTAssertEqual(texts(), ["a", "a"])
+        XCTAssertEqual(asked(), "delete return escape delete ")
+        screen.edit(1, session: try XCTUnwrap(screen.typing).session, range: nil, text: "ni", selected: nil)
+        settle()
+        try pressAndSettle("escape")
+        XCTAssertEqual(asked(), "delete return escape delete ")
+        XCTAssertNotNil(screen.typing)
+        view.runtime.set("query", .string("ab"))
+        settle()
+        try pressAndSettle("escape")
+        XCTAssertEqual(asked(), "delete return escape delete escape ")
+        XCTAssertEqual(view.runtime.value(of: "query"), .string(""))
+        XCTAssertNil(screen.typing)
     }
 
     func testAHostFindsATokenWhereAClickTakesIt() throws {

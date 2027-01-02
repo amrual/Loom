@@ -17,13 +17,18 @@ fn chrome(query: &str, options: &str, chrome: bool) -> String {
 struct Screen {
     id: u64,
     now: f64,
+    size: [i64; 2],
     events: Vec<String>,
 }
 
 impl Screen {
     fn open(source: &str) -> Self {
+        Self::sized(source, [300, 30])
+    }
+
+    fn sized(source: &str, size: [i64; 2]) -> Self {
         install_field_host();
-        let mut screen = Self { id: hosted(source), now: 0., events: Vec::new() };
+        let mut screen = Self { id: hosted(source), now: 0., size, events: Vec::new() };
         screen.frame();
         screen
     }
@@ -36,7 +41,7 @@ impl Screen {
 
     fn surface(&self) -> [Input<'static>; 8] {
         use Input::{Double, Int, Null};
-        [Int(300), Int(30), Double(self.now), Int(1), Int(1), Int(8), Null, Int(1)]
+        [Int(self.size[0]), Int(self.size[1]), Double(self.now), Int(1), Int(1), Int(8), Null, Int(1)]
     }
 
     fn send(&mut self, event: &[Input<'_>]) -> u8 {
@@ -536,4 +541,90 @@ fn each_pasted_line_break_leaves_one_space_in_search() {
     screen.send(&[Int(13), Text("four\n\nfive\n")]);
     assert_eq!(screen.focused_text().unwrap(), "four  five ");
     assert_eq!(screen.query(0), "four  five");
+}
+
+fn stored(id: u64, at: i64) -> Vec<u8> {
+    requested(id, &[Input::Text("read"), Input::Int(at)])
+}
+
+fn encoded(tag: u8, bytes: &[u8]) -> Vec<u8> {
+    [&[tag][..], &(bytes.len() as u32).to_le_bytes(), bytes].concat()
+}
+
+fn encoded_list(items: &[Vec<u8>]) -> Vec<u8> {
+    [&[6][..], &(items.len() as u32).to_le_bytes(), &items.concat()].concat()
+}
+
+#[test]
+fn an_open_search_and_the_one_with_the_keyboard_are_told_apart() {
+    let mut screen = Screen::sized(r#"
+        state query = ""
+        state other = "old"
+        state events = []
+        VStack {
+            SearchField("Find", text: $query).id("search").onFocus { events = events + [[focused, responder]] }
+            SearchField("Other", text: $other).id("other")
+        }
+        "#, [260, 140]);
+    let events = |expected: &[[bool; 2]]| encoded_list(&expected.iter().map(|pair| encoded_list(&pair.map(|on| vec![1 + u8::from(on)]))).collect::<Vec<_>>());
+    let keyboard = |screen: &Screen| screen.page(|live| live.page.focused_identity() == Some(live.page.session().instances()[live.page.named_instance("other").unwrap() as usize].identity));
+    assert!(screen.focus("search"));
+    screen.frame();
+    assert_eq!(stored(screen.id, 2), events(&[[true, true]]));
+    screen.write("new ");
+    assert_eq!(screen.query(0), "new");
+    assert_eq!(screen.focused_text().unwrap(), "new ");
+    screen.send(&[Input::Int(5), Input::Bool(true)]);
+    screen.send(&[Input::Int(19)]);
+    screen.frame();
+    assert_eq!(stored(screen.id, 2), events(&[[true, true], [true, false]]));
+    assert!(keyboard(&screen));
+    assert_eq!(screen.focused_text().unwrap(), "old");
+    screen.set(0, Input::Text(""));
+    screen.frame_at(2.);
+    assert_eq!(stored(screen.id, 2), events(&[[true, true], [true, false], [false, false]]));
+    assert!(keyboard(&screen));
+}
+
+#[test]
+fn the_draft_stays_in_a_field_without_a_binding_until_escape() {
+    let mut screen = Screen::sized(r#"
+        state changes = []
+        VStack { SearchField("Find").id("search").onChange { changes = changes + [newValue] } }
+        "#, [260, 140]);
+    assert!(screen.focus("search"));
+    screen.write("one ");
+    screen.unfocus();
+    screen.frame();
+    assert!(!screen.editing());
+    assert!(screen.focus("search"));
+    assert_eq!(screen.focused_text().unwrap(), "one ");
+    screen.write("two");
+    screen.escape();
+    assert!(!screen.editing());
+    let changes = ["one", "one two", ""].map(|value| encoded(5, value.as_bytes()));
+    assert_eq!(stored(screen.id, 0), encoded_list(&changes));
+}
+
+#[test]
+fn a_query_that_the_app_changes_leaves_the_keyboard_in_the_other_field() {
+    let mut screen = Screen::sized(r#"
+        state query = ""
+        state open = false
+        VStack {
+            SearchField("Find", text: $query, chrome: false).id("search").onFocus { open = focused }
+            TextField("Name").id("name")
+        }
+        "#, [260, 140]);
+    assert!(screen.focus("search"));
+    screen.frame();
+    assert!(screen.focus("name"));
+    screen.frame();
+    assert_eq!(stored(screen.id, 1), [1]);
+    for (time, query) in [(2., "york"), (3., "")] {
+        screen.set(0, Input::Text(query));
+        screen.frame_at(time);
+        assert!(screen.rows().iter().any(|row| row[12] == spoken("Find") && row[13] == spoken(query)), "{query}");
+        assert!(screen.page(|live| live.page.focused_identity() == Some(live.page.session().instances()[live.page.named_instance("name").unwrap() as usize].identity)), "{query}");
+    }
 }

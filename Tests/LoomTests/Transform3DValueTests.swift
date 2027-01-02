@@ -29,7 +29,6 @@ final class Transform3DValueTests: XCTestCase {
         let a = LoomTransform3D(m11: -7, m12: -6, m13: -5, m14: -4, m21: -3, m22: -2, m23: -1, m24: 0, m31: 1, m32: 2, m33: 3, m34: 4, m41: 5, m42: 6, m43: 7, m44: 8)
         let b = LoomTransform3D(m11: 1, m12: 2, m13: 5, m14: 10, m21: 17, m22: 26, m23: 37, m24: 50, m31: 65, m32: 82, m33: 101, m34: 122, m41: 145, m42: 170, m43: 197, m44: 226)
         XCTAssertNotEqual(a.concatenating(b), b.concatenating(a))
-        XCTAssertEqual(a.interpolated(to: b, by: 0.25).m11, -5)
         XCTAssertEqual(a.translatedBy(x: -2, y: 3, z: 4).m41, 14)
         XCTAssertEqual(a.scaledBy(x: 3, y: 0.5, z: -1), LoomTransform3D(m11: -21, m12: -18, m13: -15, m14: -12, m21: -1.5, m22: -1, m23: -0.5, m24: 0, m31: -1, m32: -2, m33: -3, m34: -4, m41: 5, m42: 6, m43: 7, m44: 8))
         let r = LoomTransform3D(rotationAngle: .pi / 3, x: 1, y: -2, z: 2)

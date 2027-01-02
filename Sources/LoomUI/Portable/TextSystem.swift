@@ -771,26 +771,6 @@ public final class TextSystem: TextMeasurer {
         return base
     }
 
-    private func shapeNativeSingleLine(_ k: TextKey, width: CGFloat, theme: LoomTheme,
-                                       base: (LoomFont, LoomCoreTextBackend.Style, CGFloat, CGFloat),
-                                       attrs: LoomCoreTextBackend.Style, sourceLine: LoomShapedLine?) -> TextBox {
-        let original = sourceLine ?? attrs.label(k.text).breaker.rest(at: 0)
-        let (line, truncated) = LoomTypesetter.truncate(original, maxWidth: width, truncation: LoomCoreTextBackend.truncation(k.truncation)) {
-            truncationToken(font: base.0, attributes: attrs)
-        }
-        let size = CGSize(width: ceil(LoomTypesetter.lineWidth(line)), height: base.2 + base.3)
-        let x = line.containsRightToLeft ? line.pen(flush: 1, width: size.width) : 0
-        let baseline = CGPoint(x: x, y: base.2 - base.3 * 2 + LoomTextBaseline.lift(base.0, lineHeight: base.2, spacing: base.3))
-        let box = TextBox(key: k, width: truncated ? width : .greatestFiniteMagnitude, lines: [line],
-                          origins: [baseline], size: size, usesNativeFont: true)
-        box.lineHeight = base.2
-        box.string = k.text as NSString
-        box.paletteIdentity = theme.identity
-        box.truncated = truncated
-        box.truncationSource = truncated ? original : nil
-        return box
-    }
-
     private func truncateNatural(_ natural: TextBox, key k: TextKey, width: CGFloat, theme: LoomTheme,
                                  base: (LoomFont, LoomCoreTextBackend.Style, CGFloat, CGFloat),
                                  attrs: LoomCoreTextBackend.Style, usesNativeFont: Bool,
@@ -1095,11 +1075,6 @@ public final class TextSystem: TextMeasurer {
         let nativeTruncationInk = usesNativeFont && !k.spans.isNull ? k.font.style.flatMap(theme.nativeRichTruncationInk) : nil
         var attrs = base.1
         attrs.apply(k, font: base.0)
-        if usesNativeFont, k.lineLimit == 1, k.align == .start, k.truncation != TextKey.clip, !k.text.isEmpty,
-           k.font.lineHeightBits == 0, k.spans.isNull, k.markdown.isEmpty, k.firstLineIndent == 0, !k.strike, !k.underline, !k.text.contains(where: \.isNewline) {
-            let sourceLine = natural.flatMap { $0.key.text.utf8.elementsEqual(k.text.utf8) ? $0.lines.first : nil }
-            return shapeNativeSingleLine(k, width: width, theme: theme, base: base, attrs: attrs, sourceLine: sourceLine)
-        }
         if let natural, let truncated = truncateNatural(natural, key: k, width: width, theme: theme, base: base, attrs: attrs, usesNativeFont: usesNativeFont, nativeTruncationInk: nativeTruncationInk) {
             return truncated
         }

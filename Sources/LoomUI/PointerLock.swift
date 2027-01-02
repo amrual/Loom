@@ -126,7 +126,7 @@ extension LoomMacPageView {
         guard let lock = pointerLockState else { return false }
         let visible = !releasing && window === lock.window && window?.isKeyWindow == true && window?.firstResponder === self && playbackActive && !isHiddenOrHasHiddenAncestor
         let area = visibleRect
-        let kind = event.map { Value.int(LoomPointerLockBridge.kindCode($0.eventKind)) } ?? .null
+        let kind = event.map { Value.int($0.eventKind.rawValue) } ?? .null
         let delta: (CGFloat, CGFloat)
         switch event?.eventKind {
         case .moved, .primaryDragged, .secondaryDragged, .otherDragged: delta = (event?.deltaX ?? 0, event?.deltaY ?? 0)
@@ -161,7 +161,7 @@ extension LoomMacPageView {
 
     func capturesGesture(_ type: LoomEventKind, at p: CGPoint) -> Bool {
         guard visibleRect.contains(p), var reply = session.handle?.observe([
-            .string("lookTarget"), .double(p.x), .double(p.y), .int(LoomPointerLockBridge.kindCode(type)), .bool(false)
+            .string("lookTarget"), .double(p.x), .double(p.y), .int(type.rawValue), .bool(false)
         ]) else { return false }
         return reply.byte().map { $0 != 6 } ?? false
     }
@@ -170,7 +170,7 @@ extension LoomMacPageView {
         if pointerLocked { _ = captured(event); return }
         let p = convert(event.locationInWindow, from: nil)
         guard var reply = session.handle?.observe([
-            .string("lookTarget"), .double(p.x), .double(p.y), .int(LoomPointerLockBridge.kindCode(event.eventKind)), .bool(true)
+            .string("lookTarget"), .double(p.x), .double(p.y), .int(event.eventKind.rawValue), .bool(true)
         ]), let action = reply.byte() else { return }
         deliver(event, action: action, reply: &reply)
     }

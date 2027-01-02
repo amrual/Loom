@@ -595,8 +595,14 @@ extern "C" fn loom_text_morph_edit(
     line_count: usize,
     size: LoomTextMorphSize,
     request: LoomTextMorphRequest,
+    atlas: *mut LoomTextMorphCell,
+    cells: usize,
+    side: usize,
 ) -> LoomTextMorphEdit {
     guard(LoomTextMorphEdit::default(), || {
+        if cells != 0 {
+            return lend_written(atlas, cells, |atlas| text_morph::pack(atlas?, side)).unwrap_or_default();
+        }
         if units.is_null() && lines.is_null() && count == 0 && line_count == 0 { return request.plan(); }
         lend(units, count, |units| {
             lend(lines, line_count, |lines| text_morph::edit(units?, lines?, size))
@@ -616,10 +622,14 @@ extern "C" fn loom_text_morph_tracks(
     size: LoomTextMorphSize,
     old: LoomTextMorphRaster,
     new: LoomTextMorphRaster,
-    letters: *const LoomTextMorphLetter,
-    letter_count: usize,
-    cells: *const LoomTextMorphCell,
-    cell_count: usize,
+    old_letters: *const LoomTextMorphLetter,
+    old_letter_count: usize,
+    old_cells: *const LoomTextMorphCell,
+    old_cell_count: usize,
+    new_letters: *const LoomTextMorphLetter,
+    new_letter_count: usize,
+    new_cells: *const LoomTextMorphCell,
+    new_cell_count: usize,
     fills: *const LoomTextMorphFill,
     fill_count: usize,
     old_is_hosted: bool,
@@ -631,22 +641,26 @@ extern "C" fn loom_text_morph_tracks(
         lend(units, count, |units| {
             lend(lines, line_count, |lines| {
                 lend(carets, caret_count, |carets| {
-                    lend(letters, letter_count, |letters| {
-                        lend(cells, cell_count, |cells| {
-                            lend(fills, fill_count, |fills| {
-                                lend_mut(output, capacity, |output| {
-                                    let texts = text_morph::Texts {
-                                        units: units?,
-                                        lines: lines?,
-                                        carets: carets?,
-                                        size,
-                                        rasters: [old, new],
-                                        letters: letters?,
-                                        cells: cells?,
-                                        fills: fills?,
-                                        old_is_hosted,
-                                    };
-                                    text_morph::layers(&texts, motion, output?)
+                    lend(old_letters, old_letter_count, |before| {
+                        lend(old_cells, old_cell_count, |prior| {
+                            lend(new_letters, new_letter_count, |after| {
+                                lend(new_cells, new_cell_count, |next| {
+                                    lend(fills, fill_count, |fills| {
+                                        lend_mut(output, capacity, |output| {
+                                            let texts = text_morph::Texts {
+                                                units: units?,
+                                                lines: lines?,
+                                                carets: carets?,
+                                                size,
+                                                rasters: [old, new],
+                                                letters: [before?, after?],
+                                                cells: [prior?, next?],
+                                                fills: fills?,
+                                                old_is_hosted,
+                                            };
+                                            text_morph::layers(&texts, motion, output?)
+                                        })
+                                    })
                                 })
                             })
                         })

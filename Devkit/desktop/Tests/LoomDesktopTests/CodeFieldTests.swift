@@ -4,6 +4,16 @@
 
 final class CodeFieldTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 300, height: 120) }
+    private var beeps = 0
+
+    override func setUp() {
+        super.setUp()
+        beeps = 0
+        let beep = Screen.beep
+        Screen.beep = { [weak self] in self?.beeps += 1 }
+        addTeardownBlock { Screen.beep = beep }
+    }
+
     private func open(_ code: String, outside: String = "", rightToLeft: Bool = false) throws -> (screen: Screen, field: Element) {
         let screen = try super.open("""
         state code = "\(code)"
@@ -25,9 +35,13 @@ final class CodeFieldTests: DesktopTextTestCase {
         }
     }
 
-    private func click(_ x: CGFloat, in screen: Screen, _ field: Element, button: UInt32 = 0) {
-        let frame = screen.absoluteFrame(field), p = CGPoint(x: frame.minX + x, y: frame.midY)
-        screen.click(p, button: button)
+    private func type(_ text: String, in screen: Screen) throws { screen.edit(0, session: try XCTUnwrap(screen.typing?.session), range: nil, text: text, selected: nil) }
+
+    private func cells(_ screen: Screen, _ field: Element) -> String {
+        time += 1
+        screen.frame(size, scale: 1, time: time)
+        guard screen.drawsRustPage, var cells = screen.hostedPage?.observe([.string("codeCells"), .string(field.style.id), .double(time + 1)]) else { return "" }
+        return (0..<4).map { _ in cells.byte().map { $0 == .max ? "_" : String($0) } ?? "" }.joined()
     }
 
     private func focused(_ screen: Screen, _ field: Element) -> Int? {
@@ -36,18 +50,13 @@ final class CodeFieldTests: DesktopTextTestCase {
         return LoomCodeCells(count: 4, in: field.frame.size).index(at: CGPoint(x: caret.midX - origin.x, y: caret.midY - origin.y))
     }
 
-    func testTheOtherMouseButtonsTakeTheCellUnderThem() throws {
-        let paste = Screen.pasteSelection
-        defer { Screen.pasteSelection = paste }
+    func testTheRightButtonTakesTheCellUnderIt() throws {
         let (screen, field) = try open("1"), places = LoomCodeCells(count: 4, in: field.frame.size)
-        click(places.frame(2).midX, in: screen, field, button: 1)
-        XCTAssertEqual(screen.openMenu?.enabled, [.paste])
-        press("escape", in: screen)
-        XCTAssertEqual(focused(screen, field), 2)
-        var pastes = 0
-        Screen.pasteSelection = { pastes += 1 }
-        click(places.frame(3).midX, in: screen, field, button: 2)
-        XCTAssertEqual(focused(screen, field), 3)
-        XCTAssertEqual(pastes, 1)
+        let frame = screen.absoluteFrame(field)
+        try pressLed(screen, [CGPoint(x: frame.minX + places.frame(2).midX, y: frame.midY)], size, secondary: true) {
+            XCTAssertEqual(screen.openMenu?.enabled, [.paste])
+            self.press("escape", in: screen)
+            XCTAssertEqual(self.focused(screen, field), 2)
+        }
     }
 }

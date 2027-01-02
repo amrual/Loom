@@ -214,17 +214,20 @@ class OpenStageTestCase: DesktopStageTextTestCase {
 
     func sendLed(_ events: @escaping () -> Void) { ledSteps([events]) }
 
-    func ledSteps(_ steps: [() -> Void]) {
+    @discardableResult
+    func ledSteps(_ steps: [() -> Void]) -> Data {
         let size = window.root.bounds.size
-        guard let page = Desktop.main.lead() else { return XCTFail("the stage leads no page") }
+        var picture = Data()
+        guard let page = Desktop.main.lead() else { XCTFail("the stage leads no page"); return picture }
         loom_host_open_window(0, "Loom", Float(size.width), Float(size.height), false, false, page)
         var next = 0
-        XCTAssertNoThrow(try captureData(size, step: { _ in
+        XCTAssertNoThrow(picture = try captureData(size, step: { _ in
             guard next < steps.count else { return false }
             steps[next]()
             next += 1
             return true
         }))
+        return picture
     }
 
     func press(_ name: String, _ modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers) }

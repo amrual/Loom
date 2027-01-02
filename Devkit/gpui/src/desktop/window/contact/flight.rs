@@ -276,15 +276,23 @@ fn update(mut flight: Flight, position: f64, ended: Option<f64>, interrupted: bo
     }
     let impact = ended.filter(|speed| speed.abs() * SHORTEST_STEP > BEFORE_EDGE);
     let rest = impact.map_or(position, |speed| position - BEFORE_EDGE.copysign(speed));
+    let scale = ended.is_none().then(|| {
+        NEXT.with_borrow(|s| s.as_ref().map(|s| f64::from(s.scale)))
+            .or_else(|| SHOWN.with_borrow(|s| s.as_ref().map(|s| f64::from(s.scale))))
+    }).flatten().filter(|&s| s > 0.);
     let started = now();
-    let dy = (flight.position - rest) as f32;
+    let dy = match scale {
+        Some(scale) => (((flight.position - rest) * scale).trunc() / scale) as f32,
+        None => (flight.position - rest) as f32,
+    };
+    let next_position = if scale.is_some() { flight.position - f64::from(dy) } else { position };
     if dy != 0. && !step(flight.at.x.into(), flight.at.y.into(), 0., dy) { return report(flight); }
     if let Some(speed) = impact {
         let elapsed = (now() - started).clamp(SHORTEST_STEP, LONGEST_STEP);
         step(flight.at.x.into(), flight.at.y.into(), 0., (-speed * elapsed) as f32);
     }
     if ended.is_some() { return end(flight); }
-    flight.position = position;
+    flight.position = next_position;
     flight.placing = None;
     FLIGHT.set(Some(flight));
 }

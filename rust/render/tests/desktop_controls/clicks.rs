@@ -800,3 +800,17 @@ fn a_tap_remains_live_across_explicit_opacity_zero() {
         assert_eq!(screen.take(), ["tap"], "{view}/{parent}");
     }
 }
+
+#[test]
+fn disabling_a_pressed_send_button_blocks_release() {
+    let source = include_str!("../../../../Tests/Fixtures/pointer-disabled-release.loom");
+    let mut screen = open(source, 300., 400.);
+    let button = screen.place("send");
+    let point = Point { x: button.x + button.width / 2., y: button.y + button.height / 2. };
+    screen.down(point.x, point.y);
+    screen.set("locked", Input::Bool(true));
+    let send = screen.page.named_instance("send").unwrap();
+    assert!(screen.page.hit_target(point, |id, target| id == send && target.control.disabled).unwrap().is_some());
+    screen.up(point.x, point.y);
+    assert_eq!(screen.value("sends"), loom_runtime::model::Value::Int(0));
+}

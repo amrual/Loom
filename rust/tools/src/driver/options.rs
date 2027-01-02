@@ -367,16 +367,40 @@ mod tests {
         const NIGHT: &str = r##""Night":{"colors":{"background":"#445566"},"fonts":{},"isDark":true}"##;
         let folder = std::env::temp_dir().join(format!("loom-night-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join("screen.loom"), "Rect()").unwrap();
+        fs::write(folder.join("page.loom"), "Rect().fill(.background)").unwrap();
+        fs::write(folder.join("light.json"), r#"{"theme":"light"}"#).unwrap();
+        fs::write(folder.join("dark.json"), r#"{"theme":"dark"}"#).unwrap();
         fs::write(folder.join("one.json"), format!("{{{DAY}}}")).unwrap();
         fs::write(folder.join("both.json"), format!("{{{DAY},{NIGHT}}}")).unwrap();
-        for (theme, is_dark, worn, has_both) in [("one.json", true, false, false), ("both.json", false, false, true), ("both.json", true, true, true)] {
-            let args = [folder.join("screen.loom").display().to_string(), "--theme".into(), folder.join(theme).display().to_string()];
+        let path = |name: &str| folder.join(name).display().to_string();
+        let open = |args: &[String], is_dark: bool| {
+            let args = [path("page.loom")].into_iter().chain(args.iter().cloned()).collect::<Vec<_>>();
             let mut options = Options::parse(&args).unwrap();
+            options.follow_folder().unwrap();
             options.is_dark = is_dark;
             let live = options.load().unwrap().open(&options, &mut Host).unwrap();
-            assert_eq!((live.is_dark, live.palettes.is_some()), (worn, has_both), "{theme} {is_dark}");
+            let background = |at: usize, palette: &[(String, [f64; 4])]| {
+                let worn = loom_runtime::display::Theme::standard(at == 1).with_palette(&palette.iter().cloned().collect());
+                let [red, green, blue, _] = worn.token("background").map(|part| (part * 255.).round() as u32);
+                red << 16 | green << 8 | blue
+            };
+            (live.is_dark, live.palettes.map(|palettes| [0, 1].map(|at| background(at, &palettes[at]))))
+        };
+        let system = Some([0xefeff3, 0x1c1c1e]);
+        for (args, is_dark, worn, backgrounds) in [
+            (vec![], false, false, system),
+            (vec![], true, true, system),
+            (vec!["--theme".into(), "Day".into()], true, false, None),
+            (vec!["--mock".into(), path("light.json")], true, false, None),
+            (vec!["--mock".into(), path("dark.json")], false, true, None),
+            (vec!["--theme".into(), path("one.json")], true, false, None),
+            (vec!["--theme".into(), path("both.json")], false, false, Some([0x112233, 0x445566])),
+            (vec!["--theme".into(), path("both.json")], true, true, Some([0x112233, 0x445566])),
+        ] {
+            assert_eq!(open(&args, is_dark), (worn, backgrounds), "{args:?} {is_dark}");
         }
+        fs::write(folder.join("desktop.json"), r#"{"page":{"theme":"Day"}}"#).unwrap();
+        assert_eq!(open(&[], true), (false, None));
         fs::remove_dir_all(folder).unwrap();
     }
 

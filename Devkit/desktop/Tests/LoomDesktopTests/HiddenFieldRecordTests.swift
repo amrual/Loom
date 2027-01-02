@@ -41,7 +41,7 @@ final class HiddenFieldRecordTests: DesktopTextTestCase {
                 for way in ["click", "app"] {
                     let name = "\(kind) \(report) \(way)"
                     let journal = LoomDiagnostics()
-                    var hidden = false, entries: [String] = [], rows: [String] = [], frames: [String] = []
+                    var hidden = false, entries: [String] = [], rows: [String] = [], frames: [String] = [], printed = ""
                     journal.onEntry = { entry in
                         guard hidden else { return }
                         entries.append("\(entry.kind) \(entry.name) \(entry.arguments ?? []) \(String(describing: entry.value)) \(String(describing: entry.previous))")
@@ -50,34 +50,41 @@ final class HiddenFieldRecordTests: DesktopTextTestCase {
                         try open("state hidden = false\nstate word = \"\"\nstate told = \"\"\nVStack { TextField(\"Input\"\(binding))\(modifiers)\(handlers).id(\"field\").fillWidth() }")
                     }
                     let e = try element(screen, "field")
-                    if way == "click" { screen.click(screen.window(e).apply(CGPoint(x: 30, y: e.frame.height / 2))) } else { XCTAssertTrue(screen.focus(on: "field")) }
                     func draw() { for _ in 0..<2 { screen.frame(size, scale: 1, time: 0) } }
-                    draw()
-                    for letter in "river" { screen.type(String(letter)) }
-                    draw()
-                    let printed = try whatIsPrinted {
-                        screen.runtime.set("hidden", .bool(true))
+                    func act() throws {
                         draw()
-                        hidden = true
-                        let trace = try? LoomRecordingTrace<Int>(document: screen.runtime.document, seconds: 30, live: false)
-                        try? trace?.attach(to: screen.runtime)
-                        func look() throws {
+                        for letter in "river" { screen.type(String(letter)) }
+                        draw()
+                        printed = try whatIsPrinted {
+                            screen.runtime.set("hidden", .bool(true))
                             draw()
-                            rows.append(String(decoding: try screen.elementTree(), as: UTF8.self))
-                            if let trace, trace.isAttached(to: screen.runtime) {
-                                trace.capture(size: size, slots: screen.runtime.slots, scroll: nil, scrollKey: nil, rows: screen.elementInspector().inspectionOfEverything())
+                            hidden = true
+                            let trace = try? LoomRecordingTrace<Int>(document: screen.runtime.document, seconds: 30, live: false)
+                            try? trace?.attach(to: screen.runtime)
+                            func look() throws {
+                                draw()
+                                rows.append(String(decoding: try screen.elementTree(), as: UTF8.self))
+                                if let trace, trace.isAttached(to: screen.runtime) {
+                                    trace.capture(size: size, slots: screen.runtime.slots, scroll: nil, scrollKey: nil, rows: screen.elementInspector().inspectionOfEverything())
+                                }
                             }
+                            try look()
+                            for letter in "quartz" { screen.type(String(letter)); try look() }
+                            for key in ["backspace", "return"] { screen.key(key, modifiers: 0); try look() }
+                            screen.key("a", modifiers: 16)
+                            screen.key("backspace", modifiers: 0)
+                            try look()
+                            screen.key("z", modifiers: 18)
+                            try look()
+                            frames = trace?.frames.map { "\($0.slots) \($0.events)" } ?? []
+                            trace?.detach()
                         }
-                        try look()
-                        for letter in "quartz" { screen.type(String(letter)); try look() }
-                        for key in ["backspace", "return"] { screen.key(key, modifiers: 0); try look() }
-                        screen.key("a", modifiers: 16)
-                        screen.key("backspace", modifiers: 0)
-                        try look()
-                        screen.key("z", modifiers: 18)
-                        try look()
-                        frames = trace?.frames.map { "\($0.slots) \($0.events)" } ?? []
-                        trace?.detach()
+                    }
+                    if way == "click" {
+                        try pressLed(screen, [screen.window(e).apply(CGPoint(x: 30, y: e.frame.height / 2))], size) { XCTAssertNoThrow(try act()) }
+                    } else {
+                        XCTAssertTrue(screen.focus(on: "field"))
+                        try act()
                     }
                     XCTAssertFalse(rows.isEmpty, name)
                     if report == "telling" { XCTAssertFalse(entries.isEmpty, name) }

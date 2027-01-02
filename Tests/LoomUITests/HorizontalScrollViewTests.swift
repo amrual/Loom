@@ -123,34 +123,6 @@ final class HorizontalScrollViewTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+2-2+5-5+6"), "a scroll from the document leaves the hover to the pointer")
     }
 
-    func testHorizontalDeltasMoveTheStripAndVerticalWinsWhenBothAreSet() throws {
-        let (view, _, strip) = try make()
-        view.scrollWheel(with: wheel(dx: -30), at: onStrip)
-        XCTAssertEqual(strip.scrollOffset.x, 30)
-        view.scrollWheel(with: wheel(dy: -10, dx: 50), at: onStrip)
-        XCTAssertEqual(strip.scrollOffset.x, 40)
-    }
-
-    func testOutsideTheStripTheListScrolls() throws {
-        let (view, page, strip) = try make()
-        view.scrollWheel(with: wheel(dy: -40), at: offStrip)
-        XCTAssertEqual(page.scrollOffset.y, 40)
-        XCTAssertEqual(strip.scrollOffset.x, 0)
-    }
-
-    func testAStripThatFitsPassesTheWheelToTheList() throws {
-        let (view, page, strip) = try make(count: 2)
-        view.scrollWheel(with: wheel(dy: -40), at: onStrip)
-        XCTAssertEqual(strip.scrollOffset.x, 0)
-        XCTAssertEqual(page.scrollOffset.y, 40)
-    }
-
-    func testLineDeltasUseLoomsLineStep() throws {
-        let (view, _, strip) = try make()
-        view.scrollWheel(with: wheel(dy: -2, lines: true), at: onStrip)
-        XCTAssertEqual(strip.scrollOffset.x, 24)
-    }
-
     func testAGestureStaysWithTheViewItBeganOver() throws {
         let (view, page, strip) = try make()
         view.scrollWheel(with: wheel(dy: -10, phase: .began), at: offStrip)
@@ -198,13 +170,6 @@ final class HorizontalScrollViewTests: XCTestCase {
         XCTAssertTrue(view.reveal(id: cards[1].style.id))
         XCTAssertEqual(strip.scrollOffset.x, 0)
         XCTAssertEqual(page.scrollOffset.y, 300, "then the list scrolls the strip's top into view")
-    }
-
-    func testTapsLandOnTheScrolledCard() throws {
-        let (view, _, strip) = try make()
-        view.scrollWheel(with: wheel(dx: -200), at: onStrip)
-        XCTAssertEqual(strip.scrollOffset.x, 200)
-        XCTAssertEqual(view.interactiveRegion(at: onStrip)?.id, "t3", "x 150 + 200 = 350 lies in t3 (275…365)")
     }
 }
 

@@ -1,5 +1,5 @@
 import Foundation
-import LoomApp; import LoomBridge
+import LoomApp
 import LoomCore
 
 extension TextBox {
@@ -36,28 +36,11 @@ extension TextBox {
         TextLineGeometry(lines: lines, origins: origins, lineHeight: lineHeight, string: string, skipsTokens: truncationSource != nil)
     }
 
-    private func constrainsLeadingEdge(_ line: Int) -> Bool {
-        selectionGeometry?.constrainsLeadingEdge(line) ?? (key.align != .center)
-    }
-
     func iconFrame(_ icon: LoomPixelImage, of quote: TextQuote) -> CGRect {
         TextQuoteMetrics.icon(CGSize(width: CGFloat(icon.width) / imageScale, height: CGFloat(icon.height) / imageScale), in: quote.frame, hasHeader: quote.header != nil)
     }
 
     func lineRange(_ i: Int) -> NSRange { lines[i].characterRange }
-    func findIndex(_ location: CGPoint) -> Int { geometry.line(near: location) }
-
-    func isOutsideText(_ point: CGPoint, line i: Int, nativeParagraph: Bool = false) -> Bool {
-        geometry.isOutsideText(point, line: i, constrainsLeadingEdge: nativeParagraph ? constrainsLeadingEdge : nil)
-    }
-
-    func findCharacterIndex(_ point: CGPoint, nativeParagraph: Bool = false, underPoint: Bool = false, allowsEnd: Bool = false) -> Int {
-        geometry.character(at: point, constrainsLeadingEdge: nativeParagraph ? constrainsLeadingEdge : nil, underPoint: underPoint, allowsEnd: allowsEnd)
-    }
-
-    func selectedRange(start: CGPoint, current: CGPoint, byWord: Bool, whole: Bool = false, press: [CGPoint] = [], page: LoomBridgeObject?) -> NSRange? {
-        geometry.selectedRange(start: start, current: current, dragX: selectionGeometry?.dragX, byWord: byWord, whole: whole, press: press, page: page)
-    }
 
     func visualSpans(_ range: NSRange, in line: LoomShapedLine) -> [ClosedRange<CGFloat>] {
         line.leftToRightSpan(of: range, in: string).map { [$0] } ?? line.visualSpans(range, skipsTokens: truncationSource != nil)

@@ -28,9 +28,4 @@ struct InkPixelBox: Equatable {
     func frame(scale: CGFloat) -> CGRect {
         CGRect(x: CGFloat(x.start) / scale, y: CGFloat(y.start) / scale, width: CGFloat(x.length) / scale, height: CGFloat(y.length) / scale)
     }
-
-    func cell(at place: (x: Int, y: Int), width: Int, height: Int) -> CGRect {
-        let width = CGFloat(width), height = CGFloat(height)
-        return CGRect(x: CGFloat(place.x) / width, y: CGFloat(place.y) / height, width: CGFloat(x.length) / width, height: CGFloat(y.length) / height)
-    }
 }

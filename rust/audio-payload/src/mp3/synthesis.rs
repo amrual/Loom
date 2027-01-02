@@ -57,8 +57,40 @@ fn dct6(x: [Lanes; 6]) -> [Lanes; 6] {
     let e1 = p1b * RT;
     [c10 + p0a, c11 + p1a, d1 + e1, d0 + e0, d0 - e0, d1 - e1]
 }
+#[derive(Clone, Copy)]
+struct Quad([f32; 4]);
+
+impl std::ops::Add for Quad {
+    type Output = Self;
+    #[inline(always)]
+    fn add(self, rhs: Self) -> Self {
+        Self(std::array::from_fn(|i| self.0[i] + rhs.0[i]))
+    }
+}
+impl std::ops::Sub for Quad {
+    type Output = Self;
+    #[inline(always)]
+    fn sub(self, rhs: Self) -> Self {
+        Self(std::array::from_fn(|i| self.0[i] - rhs.0[i]))
+    }
+}
+impl std::ops::Mul<f32> for Quad {
+    type Output = Self;
+    #[inline(always)]
+    fn mul(self, rhs: f32) -> Self {
+        Self(self.0.map(|x| x * rhs))
+    }
+}
+impl std::ops::Neg for Quad {
+    type Output = Self;
+    #[inline(always)]
+    fn neg(self) -> Self {
+        Self(self.0.map(|x| -x))
+    }
+}
+
 #[inline(always)]
-fn cosine_four(x: [f32; 4]) -> [f32; 4] {
+fn cosine_four(x: [Quad; 4]) -> [Quad; 4] {
     let u = x[0] + x[3];
     let t = x[1] + x[2];
     let v = x[0] - x[3];
@@ -73,10 +105,10 @@ fn cosine_four(x: [f32; 4]) -> [f32; 4] {
 
 #[inline(always)]
 fn cosine_split<const N: usize, const H: usize>(
-    x: [f32; N],
-    even: impl Fn([f32; H]) -> [f32; H],
-    odd: impl Fn([f32; H]) -> [f32; H],
-) -> [f32; N] {
+    x: [Quad; N],
+    even: impl Fn([Quad; H]) -> [Quad; H],
+    odd: impl Fn([Quad; H]) -> [Quad; H],
+) -> [Quad; N] {
     let e = even(std::array::from_fn(|i| x[i] + x[N - 1 - i]));
     let o = odd(std::array::from_fn(|i| x[i] - x[N - 1 - i]));
     std::array::from_fn(|i| if i % 2 == 0 { e[i / 2] } else { o[i / 2] })
@@ -90,10 +122,11 @@ static ROTATIONS: LazyLock<[[[f32; 2]; 8]; 3]> = LazyLock::new(|| {
 
 #[inline(always)]
 fn rotated_split<const N: usize, const H: usize>(
-    x: [f32; N],
-    turn: impl Fn([f32; H]) -> [f32; H],
-) -> [f32; N] {
-    let rot = &ROTATIONS[N.trailing_zeros() as usize - 2];
+    x: [Quad; N],
+    rotations: &[[[f32; 2]; 8]; 3],
+    turn: impl Fn([Quad; H]) -> [Quad; H],
+) -> [Quad; N] {
+    let rot = &rotations[N.trailing_zeros() as usize - 2];
     let p = turn(std::array::from_fn(|i| {
         x[i] * rot[i][0] + x[N - 1 - i] * rot[i][1]
     }));
@@ -104,7 +137,7 @@ fn rotated_split<const N: usize, const H: usize>(
             (x[N - 1 - i] * rot[i][0] - x[i] * rot[i][1]) * if i % 2 == 0 { 1.0 } else { -1.0 }
         }
     }));
-    let mut result = [0.0; N];
+    let mut result = [Quad([0.0; 4]); N];
     result[0] = p[0];
     for i in 1..H {
         result[2 * i - 1] = p[i] - q[H - i];
@@ -115,9 +148,9 @@ fn rotated_split<const N: usize, const H: usize>(
 }
 
 #[inline(always)]
-fn cosine_eight(x: [f32; 8]) -> [f32; 8] {
+fn cosine_eight(x: [Quad; 8], rotations: &[[[f32; 2]; 8]; 3]) -> [Quad; 8] {
     cosine_split(x, cosine_four, |v| {
-        rotated_split(v, |[a, b]| [a + b, (a - b) * cos(1, 4)])
+        rotated_split(v, rotations, |[a, b]| [a + b, (a - b) * cos(1, 4)])
     })
 }
 fn shape(kind: usize, i: usize) -> f32 {
@@ -249,48 +282,109 @@ impl Synth {
                 }
             }
         }
-        for time in 0..18 {
-            let values: [f32; 32] = std::array::from_fn(|j| {
-                let v = block[time][j] + self.tail[time][j];
-                if time % 2 != 0 && j % 2 != 0 { -v } else { v }
-            });
-            self.tail[time] = block[time + 18];
-            let even: [f32; 16] = std::array::from_fn(|i| values[i] + values[31 - i]);
-            let odd: [f32; 16] = std::array::from_fn(|i| values[i] - values[31 - i]);
-            let e = cosine_split(even, cosine_eight, |v| rotated_split(v, cosine_four));
-            let d = rotated_split(odd, cosine_eight);
-            self.newest = (self.newest + 60) & 63;
-            let n = self.newest;
-            for i in 0..16 {
-                self.history[n][i] = if i < 8 {
-                    e[8 + i]
-                } else if i == 8 {
-                    0.0
-                } else {
-                    -e[24 - i]
-                };
-                self.history[n + 1][i] = if i < 8 { d[8 + i] } else { -d[23 - i] };
-                self.history[n + 2][i] = -e[(8isize - i as isize).unsigned_abs()];
-                self.history[n + 3][i] = -d[if i < 8 { 7 - i } else { i - 8 }];
+        let rotations = &*ROTATIONS;
+        let fill_history = |history: &mut [[f32; 16]; 64], n: usize, e: &[Quad; 16], d: &[Quad; 16], lane: usize| {
+            for i in 0..8 {
+                history[n][i] = e[8 + i].0[lane];
+                history[n + 1][i] = d[8 + i].0[lane];
+                history[n + 2][i] = -e[8 - i].0[lane];
+                history[n + 3][i] = -d[7 - i].0[lane];
             }
-            let mut sums = [[0.0; 16]; 4];
-            for p in (0..16).step_by(2) {
-                let s0 = (n + 4 * p) & 63;
-                let s1 = ((n + 4 * p + 4) & 63) + 2;
-                for (k, slot) in [s0, s0 + 1, s1, s1 + 1].into_iter().enumerate() {
-                    let history = &self.history[slot];
-                    let coefficients = &window[2 * p + k];
-                    for i in 0..16 {
-                        sums[k][i] += history[i] * coefficients[i];
+            history[n][8] = 0.0;
+            history[n + 1][8] = -d[15].0[lane];
+            history[n + 2][8] = -e[0].0[lane];
+            history[n + 3][8] = -d[0].0[lane];
+            for i in 9..16 {
+                history[n][i] = -e[24 - i].0[lane];
+                history[n + 1][i] = -d[23 - i].0[lane];
+                history[n + 2][i] = -e[i - 8].0[lane];
+                history[n + 3][i] = -d[i - 8].0[lane];
+            }
+        };
+        let mut t = 0;
+        while t < 18 {
+            let count = (18 - t).min(4);
+            let values: [Quad; 32] = if count == 4 {
+                std::array::from_fn(|j| {
+                    let sign = if j % 2 != 0 { -1.0 } else { 1.0 };
+                    Quad([
+                        block[t][j] + self.tail[t][j],
+                        (block[t + 1][j] + self.tail[t + 1][j]) * sign,
+                        block[t + 2][j] + self.tail[t + 2][j],
+                        (block[t + 3][j] + self.tail[t + 3][j]) * sign,
+                    ])
+                })
+            } else {
+                std::array::from_fn(|j| {
+                    let sign = if j % 2 != 0 { -1.0 } else { 1.0 };
+                    Quad([
+                        block[t][j] + self.tail[t][j],
+                        (block[t + 1][j] + self.tail[t + 1][j]) * sign,
+                        0.0,
+                        0.0,
+                    ])
+                })
+            };
+            self.tail[t..t + count].copy_from_slice(&block[t + 18..t + 18 + count]);
+            let even: [Quad; 16] = std::array::from_fn(|i| values[i] + values[31 - i]);
+            let odd: [Quad; 16] = std::array::from_fn(|i| values[i] - values[31 - i]);
+            let e = cosine_split(
+                even,
+                |v| cosine_eight(v, rotations),
+                |v| rotated_split(v, rotations, cosine_four),
+            );
+            let d = rotated_split(odd, rotations, |v| cosine_eight(v, rotations));
+            for lane in 0..count {
+                self.newest = (self.newest + 60) & 63;
+                let n = self.newest;
+                fill_history(&mut self.history, n, &e, &d, lane);
+                let mut even = [0.0f32; 16];
+                let mut odd = [0.0f32; 16];
+                for half in [0, 8] {
+                    let mut s0 = [Quad([0.0; 4]); 2];
+                    let mut s1 = [Quad([0.0; 4]); 2];
+                    let mut s2 = [Quad([0.0; 4]); 2];
+                    let mut s3 = [Quad([0.0; 4]); 2];
+                    for p in (0..16).step_by(2) {
+                        let a = (n + 4 * p) & 60;
+                        let b = ((n + 4 * p + 4) & 60) + 2;
+                        let w = &window[2 * p..2 * p + 4];
+                        let h0 = self.history[a].as_chunks::<4>().0;
+                        let h1 = self.history[a + 1].as_chunks::<4>().0;
+                        let h2 = self.history[b].as_chunks::<4>().0;
+                        let h3 = self.history[b + 1].as_chunks::<4>().0;
+                        let c0 = w[0].as_chunks::<4>().0;
+                        let c1 = w[1].as_chunks::<4>().0;
+                        let c2 = w[2].as_chunks::<4>().0;
+                        let c3 = w[3].as_chunks::<4>().0;
+                        for q in 0..2 {
+                            let qi = half / 4 + q;
+                            for i in 0..4 {
+                                s0[q].0[i] += h0[qi][i] * c0[qi][i];
+                                s1[q].0[i] += h1[qi][i] * c1[qi][i];
+                                s2[q].0[i] += h2[qi][i] * c2[qi][i];
+                                s3[q].0[i] += h3[qi][i] * c3[qi][i];
+                            }
+                        }
+                    }
+                    for q in 0..2 {
+                        let off = half + q * 4;
+                        for i in 0..4 {
+                            even[off + i] = s0[q].0[i] + s2[q].0[i];
+                            odd[off + i] = s1[q].0[i] + s3[q].0[i];
+                        }
                     }
                 }
+                let frame: [f32; 32] = std::array::from_fn(|i| {
+                    if i % 2 == 0 {
+                        even[i / 2]
+                    } else {
+                        odd[i / 2]
+                    }
+                });
+                out.extend_from_slice(&frame);
             }
-            let frame: [f32; 32] = std::array::from_fn(|i| {
-                let lane = i / 2;
-                let parity = i % 2;
-                sums[parity][lane] + sums[parity + 2][lane]
-            });
-            out.extend_from_slice(&frame);
+            t += 4;
         }
     }
 }

@@ -1,5 +1,4 @@
 import Foundation
-import LoomBridge
 import LoomCore
 
 struct TextLineGeometry<Line: LoomLineGeometry> {
@@ -8,66 +7,6 @@ struct TextLineGeometry<Line: LoomLineGeometry> {
 
     func frame(ofLine i: Int) -> CGRect {
         CGRect(x: origins[i].x, y: origins[i].y, width: ceil(lines[i].metrics.inkWidth), height: lineHeight)
-    }
-
-    func line(near location: CGPoint) -> Int {
-        guard !lines.isEmpty else { return -1 }
-        if location.y == .greatestFiniteMagnitude { return lines.count - 1 }
-        if location.y == 0 { return 0 }
-        var closest = 0, closestDistance = CGFloat.greatestFiniteMagnitude
-        for i in lines.indices {
-            let band = CGRect(origin: origins[i], size: CGSize(width: 0, height: lineHeight))
-            let p = CGPoint(x: location.x, y: location.y + 5 + band.height / 2)
-            if p.y >= band.minY, p.y <= band.maxY, frame(ofLine: i).contains(p) { return i }
-            let d = abs(p.y - band.midY)
-            if d < closestDistance {
-                closestDistance = d
-                closest = i
-            }
-        }
-        return closest
-    }
-
-    func isOutsideText(_ point: CGPoint, line i: Int, constrainsLeadingEdge: ((Int) -> Bool)? = nil) -> Bool {
-        point.x > origins[i].x + frame(ofLine: i).width || isBeforeLeadingEdge(point, line: i, constrainsLeadingEdge)
-    }
-
-    private func isBeforeLeadingEdge(_ point: CGPoint, line: Int, _ constrains: ((Int) -> Bool)?) -> Bool {
-        guard let constrains, point.x < floor(origins[line].x) else { return false }
-        return constrains(line)
-    }
-
-    func character(at point: CGPoint, constrainsLeadingEdge: ((Int) -> Bool)? = nil, underPoint: Bool = false, allowsEnd: Bool = false) -> Int {
-        let i = line(near: point)
-        guard i != -1 else { return -1 }
-        let line = lines[i], x = point.x - origins[i].x
-        guard line.metrics.width > x, !isBeforeLeadingEdge(point, line: i, constrainsLeadingEdge) else { return -1 }
-        let index = underPoint ? character(under: x, in: line) : line.character(at: CGPoint(x: x, y: 0))
-        return index == string.length && !allowsEnd ? index - 1 : index
-    }
-
-    private func character(under x: CGFloat, in line: Line) -> Int {
-        let index = line.character(at: CGPoint(x: x, y: 0))
-        guard index > 0, index <= string.length else { return index }
-        let previous = string.rangeOfComposedCharacterSequence(at: index - 1).location
-        let start = line.caret(at: previous).primary, end = line.caret(at: index).secondary
-        return x >= min(start, end) && x < max(start, end) ? previous : index
-    }
-
-    func selectedRange(start: CGPoint, current: CGPoint, dragX: ((Int) -> CGFloat)? = nil, byWord: Bool = false, whole: Bool = false,
-                       press: [CGPoint] = [], page: LoomBridgeObject?) -> NSRange? {
-        let points = lines.isEmpty ? [] : [start, current], rows = points.map(line(near:))
-        let ends = zip(points, rows).flatMap { point, i -> [Value] in
-            let x = point.x - (dragX?(i) ?? origins[i].x)
-            return [.int(i), .int(byWord ? character(under: x, in: lines[i]) : lines[i].character(at: CGPoint(x: x, y: point.y)))]
-        }
-        let reached = rows.isEmpty ? [] : lines[min(rows[0], rows[1])...max(rows[0], rows[1])].map(\.characterRange)
-        guard var answer = page?.observe([
-            .string("textDrag"), .list(press.flatMap { [.double($0.x), .double($0.y)] }), byWord ? .string(string as String) : .null, .bool(whole),
-            .list(ends), .list(reached.map { .list([.int($0.location), .int(NSMaxRange($0))]) }),
-        ]), let state = answer.byte(), state != 0 else { return nil }
-        guard let location = answer.count(), let length = answer.count() else { return NSRange(location: NSNotFound, length: 0) }
-        return NSRange(location: location, length: length)
     }
 
     func selectionRects(_ selection: NSRange, maxY: CGFloat? = nil, overTiles: Bool = false, stopsAfterSelection: Bool = true,

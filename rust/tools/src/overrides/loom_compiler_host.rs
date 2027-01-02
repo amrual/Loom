@@ -73,7 +73,16 @@ impl Compiler for LoomCompiler {
             pixels: false,
         };
         let picture = |name: &str| self.pictures.iter().find_map(|folder| crate::files::text_resource(&folder.join("components.loom"), name));
-        let compiled = loom_compiler::compile_with_resources(source, &options, &picture, None, false);
+        let compiled = match modules {
+            Some(read) => {
+                let sprite = |path: &str, importer: Option<&str>| {
+                    let sheet = read(path, importer)?;
+                    loom_wire_bytes::decode_base64(sheet.text.as_bytes()).ok_or_else(|| format!("{path} can't be read"))
+                };
+                loom_compiler::compile_with_assets(source, &options, &picture, &sprite, None, false)
+            }
+            None => loom_compiler::compile_with_resources(source, &options, &picture, None, false),
+        };
         let document = compiled.map_err(|error| fail(error.to_string()))?.document;
         if let Some(limits) = self.limits {
             let bytes = document.encoded().map_err(|error| fail(error.to_string()))?;

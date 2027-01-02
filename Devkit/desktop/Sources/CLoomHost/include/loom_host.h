@@ -58,11 +58,6 @@ typedef struct {
 void loom_text_register(const char *_Nonnull path);
 LoomRegisteredFont loom_text_registered(const char *_Nonnull name);
 #endif
-typedef struct {
-    float left, right;
-    uint32_t start, glyphs;
-    bool backwards, emoji;
-} LoomTextGlyph;
 bool loom_ink_begin(void);
 void loom_ink_end(void);
 typedef struct { bool present; float width; } LoomAttachmentWidth;
@@ -145,7 +140,6 @@ bool loom_text_is_outdated(uint32_t id);
 float loom_text_ascent(uint32_t id);
 float loom_text_x(uint32_t id, uint32_t line, uint32_t byte);
 LoomTextExtent loom_text_extent(uint32_t id, uint32_t line, uint32_t start, uint32_t end);
-LoomTextGlyph loom_text_glyph(uint32_t id, uint32_t line, uint32_t byte);
 typedef struct { double lowerBound, upperBound; } LoomTextInterval;
 typedef struct { LoomTextInterval *_Nonnull data; size_t length; } LoomTextIntervals;
 size_t loom_text_extents(uint32_t id, uint32_t line, uint32_t from, uint32_t to, bool mixed, LoomTextIntervals output);
