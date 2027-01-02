@@ -113,7 +113,14 @@ extension Screen: LoomWordSurface {
         if drawsRustPage { return hostedPage?.handles([element]).first.map { findRustField(.int($0.id), selectAll ? 1 : 0) } == true }
         return focus(element, selectAll: selectAll)
     }
-    public func leaveInput(_ element: Element) { if rustFieldElement === element { unfocus() } }
+    public func leaveInput(_ element: Element) {
+        if !isLed {
+            if rustFieldElement === element { unfocus() }
+        } else if !pageLeftInput, hostedPage?.target([.string("keyboardFocus")]).map({ $0 === element }) != false {
+            hostedPage?.focus(nil)
+            askAgain()
+        }
+    }
 
     public func releasePointerLock() { PointerLock.end(on: self) }
     public var holdsPointer: Bool { PointerLock.holds(self) }

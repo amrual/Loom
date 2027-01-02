@@ -7737,6 +7737,58 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(try texts(typing: "d"), ["a", "c"])
     }
 
+    func testASecretFieldKeepsNothingTypedAfterTheAppDroppedItsFocus() throws {
+        let view = try shownView("TextField(\"Password\").secretField(\"password\").frame(width: 200, height: 30).id(\"password\")")
+        let secret = LoomSecretField()
+        var submitted: [String] = []
+        secret.onSubmit = { submitted.append($0) }
+        view.bindSecretField("password", secret)
+        func send(_ kind: UInt32, _ text: String) {
+            sendLed { loom_host_send_text(kind, text, .max, .max) }
+            settle()
+        }
+        let drops = [{ _ = self.window.makeFirstResponder(nil) }, { view.removeFromSuperview(); self.window.root.addSubview(view) }]
+        var count = 0
+        for (drop, after) in zip(drops + drops, [(0, "c"), (0, "e"), (1, "ほ"), (1, "ふ")] as [(UInt32, String)]) {
+            try ledClick("password", in: view)
+            send(0, "ab")
+            drop()
+            settle()
+            send(after.0, after.1)
+            try ledKey("enter")
+            XCTAssertTrue(submitted.count == count)
+            try ledClick("password", in: view)
+            try ledKey("enter")
+            count += 1
+            XCTAssertTrue(submitted.count == count)
+            XCTAssertTrue(submitted.last?.contains("ab") == true)
+            XCTAssertFalse(submitted.contains { $0.contains(after.1) })
+        }
+    }
+
+    func testFocusMovesMenusAndActivationKeepALedFieldTyping() throws {
+        let field = "TextField(text: $%@).frame(width: 200, height: 30).id(\"%@\")"
+        let view = try shownView("state first = \"\"\nstate last = \"\"\nVStack(alignment: .leading, spacing: 0) { \(field.replacingOccurrences(of: "%@", with: "first")) \(field.replacingOccurrences(of: "%@", with: "last")) }")
+        func texts(typing letter: String) -> [String?] {
+            sendLed { loom_host_send_text(0, letter, .max, .max) }
+            settle()
+            return ["first", "last"].map { view.runtime.value(of: $0)?.asString }
+        }
+        try ledClick("first", in: view)
+        XCTAssertEqual(texts(typing: "a"), ["a", ""])
+        try ledClick("last", in: view)
+        XCTAssertEqual(texts(typing: "b"), ["a", "b"])
+        let rect = view.rect(of: try XCTUnwrap(view.element(id: "last")))
+        try ledPress(view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil), secondary: true)
+        try ledKey("escape")
+        XCTAssertEqual(texts(typing: "c"), ["a", "bc"])
+        window.isKeyWindow = false
+        settle()
+        window.isKeyWindow = true
+        settle()
+        XCTAssertEqual(texts(typing: "d"), ["a", "bcd"])
+    }
+
     func testATapMarkedForTheWindowIgnoresWhatCoversItAtTheRelease() throws {
         let source = """
         state taps = 0
