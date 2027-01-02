@@ -4683,6 +4683,7 @@ mod tests {
             let send = |cx: &mut TestAppContext, events: Vec<FileDropEvent>| {
                 for event in events {
                     cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::FileDrop(event), cx)).unwrap();
+                    draw(cx, window);
                 }
                 (ABOUT.take().into_iter().filter(|about| about.starts_with(&[5, 8])).collect::<Vec<_>>(), format!("{:?}", TOLD.take().into_iter().map(|(_, told)| String::from_utf8_lossy(&told).into_owned()).collect::<Vec<_>>()))
             };
