@@ -2054,7 +2054,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public func passesKey(_ name: String, modifiers: UInt32) -> Bool {
-        guard screen.keyboardChild != nil || name == "c" && screen.copyingScreen != nil else { return false }
+        guard window.modalViews == nil, screen.keyboardChild != nil || name == "c" && screen.copyingScreen != nil else { return false }
         if !screen.editing, screen.takes(name, modifiers: modifiers) { return true }
         screen.key(name, modifiers: modifiers)
         return true
@@ -2239,7 +2239,11 @@ public final class DesktopStage: LoomWindowSystem {
         return ((target as? LoomView)?.documentTextInput as? LoomTextEditor)?.isEditable == true
     }
 
-    public var coversPage: Bool { !screen.allowsKeys }
+    public var keyPages: (covered: Bool, bytes: [UInt8]) {
+        let view = (window.focusTarget as? LoomViewInput)?.view ?? window.focusTarget as? LoomHostView, modal = window.modalViews
+        let told = { (page: LoomPlatformView) in ((page as? LoomView)?.surface as? Screen)?.toldPage }, focus = view.flatMap { sequence(first: $0 as LoomPlatformView, next: \.superview).lazy.compactMap(told).first } ?? 0
+        return (modal != nil, ([focus] + (modal?.compactMap(told) ?? [])).flatMap { page in (0 ..< 8).map { UInt8(truncatingIfNeeded: page >> ($0 * 8)) } })
+    }
 
     public var mayMoveText: Bool { !inputMethodComposes && typing?.text.isSecret != true && editing?.view.isInSecureTextField != true }
 

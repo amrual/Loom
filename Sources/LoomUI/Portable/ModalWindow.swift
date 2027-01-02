@@ -18,6 +18,7 @@ extension LoomPlatformWindow {
         modalHost = host
         return host
     }
+    @_spi(LoomDesktop) public var modalViews: [LoomPlatformView]? { modals.top(placed: true).map { [$0.frame.page, ModalSheet.held(in: $0.frame.page)].compactMap { $0 } } }
 }
 
 final class ModalWindow {
