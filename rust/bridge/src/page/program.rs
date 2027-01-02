@@ -107,7 +107,7 @@ impl View {
             Input::Int(flags),
             Input::Null,
             Input::Int(1),
-            Input::Null,
+            Input::Bool(true),
             Input::Null,
             Input::List(&[]),
             Input::List(&[Input::Double(8.), Input::Bool(false), Input::Bool(true)]),
