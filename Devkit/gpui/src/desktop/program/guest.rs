@@ -131,6 +131,7 @@ impl Page {
         let stirs = loom_bridge::stirs(self.0.id);
         let was_stirred = self.0.stirs.replace(stirs) != stirs || !self.0.is_inner && window::follows_link();
         if !self.0.is_guest || !was_stirred && self.0.gathered.get() == Some(self.stirred()) {
+            self.follow_host_editor();
             return;
         }
         if was_stirred || self.0.gathered.get().is_none() || self.0.has_views.get() || !self.0.inner.borrow().is_empty() || !loom_bridge::inner_slots(self.0.id).is_empty() {
@@ -197,6 +198,7 @@ impl Page {
     }
 
     pub(super) fn host_stops_typing(&self) {
+        field::host_began();
         if self.0.host.types.get() || field::host_has_field() {
             self.ask_app(PAGE_TYPES, &[]);
         }

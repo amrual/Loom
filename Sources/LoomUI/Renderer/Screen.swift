@@ -671,7 +671,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var arranged: ((CGSize, Double, Double) -> Void)?
     public var offered: (([UInt8]) -> UInt8)?
     public var located: (([UInt8]) -> [UInt8]?)?
-    private(set) var isLed = false
+    private(set) var isLed = false, toldPage: UInt64?
     private var isAnswering = false
     public var title: String
     public let initialSize: CGSize
@@ -2189,7 +2189,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             guard child.permitsRustDisplay else { isShielded = true; continue }
             _ = child.updateHostedPage(child.size, scale: scale, time: clock.now)
             child.catchFlights()
-            if let page = child.hostedPage?.handle { pages.append((slot, page, child.passesThroughNonInteractive)) }
+            child.toldPage = child.hostedPage?.handle
+            if let page = child.toldPage { pages.append((slot, page, child.passesThroughNonInteractive)) }
         }
         (nestedBefore, nested) = ([:], seated)
         if showsGuarded { isShielded = true }

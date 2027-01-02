@@ -2217,8 +2217,15 @@ mod tests {
             press_key(cx, window, "backspace");
             let told = offers();
             let text = told.iter().find(|told| told[1] == 4).unwrap();
-            assert_eq!((&text[10..14], &text[30..]), (&5_u32.to_le_bytes()[..], &b"b"[..]));
+            assert_eq!((&text[10..14], &text[30..]), (&[0; 4][..], &b"b"[..]), "a letter may have waited, so it goes to the editor of this moment");
             assert!(told.iter().any(|told| told[1] == 2 && told[7..] == *b"backspace"));
+            cx.update_window(window, |_, window, cx| {
+                enter(window);
+                field::replay(1, "ni", Some(0..2), window, cx);
+            }).unwrap();
+            let told = offers();
+            let marked = told.iter().find(|told| told[1] == 4).unwrap();
+            assert_eq!((marked[2], &marked[10..14], &marked[22..30], &marked[30..]), (1, &5_u32.to_le_bytes()[..], &[0, 0, 0, 0, 2, 0, 0, 0][..], &b"ni"[..]));
             host_types_in(cx, window, 0, c"");
             assert_eq!(typed_in(7), None);
             assert!(loom_bridge::loom_bridge_free(page));

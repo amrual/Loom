@@ -30,7 +30,7 @@ struct ViewTree {
         rest += Self.numbers(picture?.frame) + Self.numbers(clips.viewport) + Self.numbers(mask?.frame) + Self.numbers(view.shownContent)
         add(view, view.shownFrame, view.shownOpacity, view.shownScale, view.shownColor, rest)
         if let picture { look.append(ObjectIdentifier(picture.image).hashValue) }
-        if let handle = (document?.surface as? Screen)?.hostedPage?.handle { look.append(handle.hashValue) }
+        if let page = document?.surface as? Screen, let handle = page.hostedPage?.handle, handle != page.toldPage { look.append(handle.hashValue) }
         defer { look.append(0) }
         if view is LoomNativeContainerView { return view.paintedSubviews.forEach { add($0) } }
         let parts = view.paintedParts
