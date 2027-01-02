@@ -5191,6 +5191,29 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(heard, ["tap"], "a closed view takes nothing")
     }
 
+    func testALedWindowDropsADrawnViewThatBecameProtectedOrWasReplaced() throws {
+        let inner = try button("drawn"), other = try button("other")
+        let outer = try document("VStack { Media(\"slot\").frame(width: 80, height: 40) }", height: 80)
+        let screen = try XCTUnwrap(outer.surface as? Screen), view = try XCTUnwrap(inner.surface as? Screen)
+        var heard: [String] = []
+        inner.onEmit = { name, _ in heard.append(name) }
+        screen.embedded = { $0 == "slot" ? view : nil }
+        try show(outer)
+        XCTAssertNotNil(Desktop.main.lead())
+        XCTAssertFalse(gather().isEmpty)
+        XCTAssertTrue(view.drawsRustPage)
+        XCTAssertEqual(told(), ["drawn"])
+        view.painter.leavesOutProtected = true
+        try press(told: "drawn")
+        XCTAssertEqual(told(), [])
+        view.painter.leavesOutProtected = false
+        XCTAssertEqual(told(), ["drawn"])
+        screen.embedded = { $0 == "slot" ? other.surface as? Screen : nil }
+        XCTAssertFalse(gather().isEmpty)
+        try press(told: "drawn")
+        XCTAssertEqual(heard, [])
+    }
+
     func testALedWindowPressesOnlyWhatTheLastAnswerOfItsSlotTold() throws {
         let inner = try button("drawn")
         var heard: [String] = []
