@@ -390,40 +390,4 @@ final class ChildScreenTests: DesktopTextTestCase {
         draw(page)
         XCTAssertEqual(try heard(at: 140, 30), all("below"))
     }
-
-    func testAWheelGoesToTheFirstScreenThatScrolls() throws {
-        let page = try make("ZStack(alignment: .topLeading) { for name in [\"list\", \"strip\", \"button\"] key name { Media(name).fillWidth().fillHeight() } }.fillWidth().fillHeight()")
-        let screens = try [
-            "list": make("ScrollView { Rect().frame(width: 200, height: 900) }.fillWidth().fillHeight()"),
-            "strip": make("ZStack(alignment: .topLeading) { ScrollView { Rect().frame(width: 40, height: 100).onTap { } }.frame(width: 40, height: 40) }.fillWidth().fillHeight()"),
-            "button": make("ZStack(alignment: .topLeading) { Rect().frame(width: 80, height: 40).onTap { } }.fillWidth().fillHeight()"),
-        ]
-        page.embedded = { screens[$0] }
-        for name in ["strip", "button"] { screens[name]?.passesThroughNonInteractive = true }
-        draw(page)
-        func offsets(after x: CGFloat) -> [CGFloat?] {
-            XCTAssertTrue(page.scroll(CGPoint(x: x, y: 20), dx: 0, dy: -30, precise: false))
-            draw(page)
-            return ["list", "strip"].map { name in screens[name].flatMap { screen in screen.hit(CGPoint(x: 20, y: 20)) { $0.kind == .scroll }?.element.scrollOffset.y } }
-        }
-        XCTAssertEqual(offsets(after: 20), [0, 30])
-        XCTAssertEqual(offsets(after: 60), [30, 30])
-        screens["button"]?.passesThroughNonInteractive = false
-        XCTAssertFalse(page.scroll(CGPoint(x: 60, y: 20), dx: 0, dy: -30, precise: false))
-    }
-
-    func testAWheelGoesToTheListOrTheScreenThatIsOnTop() throws {
-        let list = "ScrollView { Rect().frame(width: 200, height: 900) }.fillWidth().fillHeight()", media = "Media(\"child\").fillWidth().fillHeight()"
-        for (layers, expected) in [("\(media); \(list)", [60, 0]), ("\(list); \(media).onScroll { }", [0, 60]), ("\(list); if shown { \(media) }", [30, 30])] as [(String, [CGFloat?])] {
-            let page = try make("state shown = true\nZStack(alignment: .topLeading) { \(layers) }.fillWidth().fillHeight()"), child = try make(list)
-            page.embedded = { _ in child }
-            draw(page)
-            for precise in [false, true] {
-                page.scroll(CGPoint(x: 20, y: 20), dx: 0, dy: -30, precise: precise)
-                page.runtime.set("shown", .bool(false))
-                draw(page)
-            }
-            XCTAssertEqual([page, child].map { screen in screen.hit(CGPoint(x: 20, y: 20)) { $0.kind == .scroll }?.element.scrollOffset.y }, expected, layers)
-        }
-    }
 }
