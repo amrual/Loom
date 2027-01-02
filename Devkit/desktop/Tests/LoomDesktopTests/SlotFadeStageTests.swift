@@ -4,6 +4,7 @@ import LoomCompiler
 import LoomCore
 import LoomNavigation
 @testable import LoomUI
+import CLoomHost
 import XCTest
 
 final class SlotFadeStageTests: LayerWindowTestCase {
@@ -36,6 +37,7 @@ final class SlotFadeStageTests: LayerWindowTestCase {
     private func draw() { stageFrames(size, 2, step: 0.5) }
 
     private func strengths(_ rows: [Int], x: Int = 100) throws -> [Double] {
+        loom_host_open_window(0, "", Float(size.width), Float(size.height), false, false, try XCTUnwrap(Desktop.main.lead()))
         let picture = try XCTUnwrap(TestPNG.decode(captureData(size)))
         return rows.map { row in
             let color = picture.rgb(x, row)

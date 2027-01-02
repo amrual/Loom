@@ -25,7 +25,7 @@ final class ElementTapTests: XCTestCase {
         events = []
         screen.hear { [unowned self] name, _ in events.append(name) }
         let file = temporaryFile(".png")
-        let drawn = try Desktop.run(screen, Options(["tap.loom"] + steps.flatMap { ["--tap", $0] } + ["--shot", file.path]))
+        let drawn = try runLed(screen, Options(["tap.loom"] + steps.flatMap { ["--tap", $0] } + ["--shot", file.path]))
         XCTAssertTrue(drawn)
     }
 

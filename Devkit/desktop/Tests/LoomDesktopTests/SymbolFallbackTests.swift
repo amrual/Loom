@@ -15,7 +15,7 @@ final class SymbolFallbackTests: XCTestCase {
             arguments += ["--mock", mock.path]
         }
         let options = try Options(arguments)
-        XCTAssertTrue(try Desktop.run(Screen(options), options))
+        XCTAssertTrue(try runLed(Screen(options), options))
         return try Data(contentsOf: file)
     }
 

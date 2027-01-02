@@ -251,7 +251,7 @@ final class FlightTests: XCTestCase {
         XCTAssertEqual(inner.placement.apply(.zero), place)
     }
 
-    func testAProtectedViewGivesNoPictureAndStillFlies() throws {
+    func testAProtectedViewGivesNoPicture() throws {
         let inside = """
         ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) { SECRET }.frame(width: 200, height: 40).margin(leading: 20, top: 10).flightSource("send")
@@ -267,12 +267,13 @@ final class FlightTests: XCTestCase {
         for (name, layout, input) in protected {
             let scene = try Scene(layout, ["list": Self.history, "input": input, "inner": "ZStack { \(secret) }"])
             scene.frame(0)
-            XCTAssertTrue(scene["input"].launchFlight("send", parks: true), name)
-            XCTAssertEqual(scene.window.flights?.held.count, 0, name)
+            let isRefused = !["the host of its document", "a document inside it"].contains(name)
+            XCTAssertEqual(scene["input"].launchFlight("send", parks: true), !isRefused, name)
+            XCTAssertEqual(scene.window.flights?.held.count ?? 0, 0, name)
             showRows(2, in: scene, at: 0.1)
             let landing = landings(scene["list"]).first
-            XCTAssertEqual(numbers(landing, "x", "y", "w", "h"), [-180, -130, 200, 40], name)
-            XCTAssertEqual(landing?["ghost"], .null, name)
+            XCTAssertEqual(numbers(landing, "x", "y", "w", "h"), isRefused ? numbers(nil, "x", "y", "w", "h") : [-180, -130, 200, 40], name)
+            XCTAssertEqual(landing?["ghost"], isRefused ? nil : .null, name)
             scene.frame(0.31)
             XCTAssertTrue(scene.isAtRest, name)
         }

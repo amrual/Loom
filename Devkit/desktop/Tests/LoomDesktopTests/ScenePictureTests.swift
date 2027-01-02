@@ -16,7 +16,7 @@ final class ScenePictureTests: XCTestCase {
         let page = folder.appendingPathComponent("page.loom"), picture = folder.appendingPathComponent("out.png")
         try Data((view + ".frame(width: 64, height: 32)").utf8).write(to: page)
         let options = try Options([page.path, "--media", folder.appendingPathComponent("media.json").path, "--size", "64x32", "--scale", "1", "--shot", picture.path])
-        XCTAssertTrue(try Desktop.run(Screen(options), options))
+        XCTAssertTrue(try runLed(Screen(options), options))
         return try Data(contentsOf: picture)
     }
 

@@ -18,13 +18,10 @@ final class RustHostedSpoilersTests: DesktopTextTestCase {
     """
 
     private func draw(inRust: @escaping (Double) -> Bool, _ steps: [(time: Double, act: (Screen) -> Void)]) throws -> Data {
-        let wasOn = RustHostedPage.isOn
-        defer { RustHostedPage.isOn = wasOn }
         let screen = try make(page)
         screen.clock.uptime = { [unowned self] in time }
         screen.painter.keyWindow = { false }
         return try captureData(size, frame: { [unowned self] scale in
-            RustHostedPage.isOn = inRust(time)
             window.perform { screen.frame(size, scale: scale, time: time) }
             XCTAssertEqual(screen.drawsRustPage, inRust(time))
         }) { [unowned self] index in

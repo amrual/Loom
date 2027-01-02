@@ -10,7 +10,7 @@ final class ElementTreeTests: ScreenTestCase {
     private func tree(_ source: String, _ arguments: [String] = []) throws -> [[String: Any]] {
         let screen = try make(source), folder = try temporaryFolder()
         let shot = folder.appendingPathComponent("tree.png"), file = folder.appendingPathComponent("tree.json")
-        XCTAssertTrue(try Desktop.run(screen, Options(["tree.loom"] + arguments + ["--shot", shot.path, "--tree", file.path])))
+        XCTAssertTrue(try runLed(screen, Options(["tree.loom"] + arguments + ["--shot", shot.path, "--tree", file.path])))
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
     }
 
@@ -56,6 +56,6 @@ final class ElementTreeTests: ScreenTestCase {
         XCTAssertThrowsError(try Options(["tree.loom", "--tree", "out.json"]))
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 20, height: 20), state: [:])
         let shot = temporaryFile(".png")
-        XCTAssertThrowsError(try Desktop.run(screen, Options(["tree.loom", "--shot", shot.path, "--tree", "/no/such/folder/out.json"])))
+        XCTAssertThrowsError(try runLed(screen, Options(["tree.loom", "--shot", shot.path, "--tree", "/no/such/folder/out.json"])))
     }
 }

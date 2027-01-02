@@ -16,7 +16,7 @@ final class WallpaperTests: XCTestCase {
         let options = try Options([folder.appendingPathComponent("wall.loom").path, "--media", folder.appendingPathComponent("media.json").path, "--size", "160x120", "--shot", picture.path])
         let screen = try Screen(options)
         try prepare(screen)
-        XCTAssertTrue(try Desktop.run(screen, options))
+        XCTAssertTrue(try runLed(screen, options))
         return try Data(contentsOf: picture)
     }
 

@@ -85,6 +85,9 @@ final class RustHostedPicturesTests: DesktopStageTestCase {
             for (step, isSecret) in [false, true, false].enumerated() {
                 secret.runtime.set("secret", .bool(isSecret))
                 drawn.frame(Self.size, scale: 1, time: Double(step))
+                XCTAssertNil(view.snapshotImage(scale: 1))
+                XCTAssertNil(FlightPicture.taken(of: view.runtime.root, in: drawn))
+                try showAsDrawn([outer, inner, deepest, single])
                 XCTAssertEqual(view.snapshotImage(scale: 1) == nil, isSecret)
                 XCTAssertEqual(FlightPicture.taken(of: view.runtime.root, in: drawn) == nil, isSecret)
             }

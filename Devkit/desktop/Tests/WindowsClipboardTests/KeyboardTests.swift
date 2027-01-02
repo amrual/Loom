@@ -46,7 +46,7 @@ final class KeyboardTests: XCTestCase {
             }
             WindowsPlatform.onMain { loom_host_quit() }
         }
-        XCTAssertTrue(loom_host_run(title, 300, 200, "", { _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _ in }))
+        XCTAssertTrue(loom_host_run(title, 300, 200, ""))
         XCTAssertEqual(input.keyboardLanguage, "ru")
         XCTAssertTrue(reported.contains("ru"))
     }

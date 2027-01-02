@@ -219,6 +219,21 @@ class OpenStageTestCase: DesktopStageTextTestCase {
     var window: LoomViewWindow!
     var stage: DesktopStage!
 
+    func sendLed(_ events: @escaping () -> Void) { ledSteps([events]) }
+
+    func ledSteps(_ steps: [() -> Void]) {
+        let size = window.root.bounds.size
+        guard let page = Desktop.main.lead() else { return XCTFail("the stage leads no page") }
+        loom_host_open_window(0, "Loom", Float(size.width), Float(size.height), false, false, page)
+        var next = 0
+        XCTAssertNoThrow(try captureData(size, step: { _ in
+            guard next < steps.count else { return false }
+            steps[next]()
+            next += 1
+            return true
+        }))
+    }
+
     func press(_ name: String, _ modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers) }
 
     func makeMenu(_ entries: [LoomMenuEntry], context: LoomUIContext = LoomUIContext(theme: .light, localize: { $0 }), consumeOutsideClick: Bool = false) throws -> LoomMenuPresenter {
@@ -379,12 +394,19 @@ func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] { Array(image
 
 func typesetter() throws -> Typesetter { try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)) }
 
+func runLed(_ screen: Screen, _ options: Options) throws -> Bool {
+    if Desktop.stage == nil, let page = screen.leadPage() {
+        loom_host_open_window(0, screen.title, Float(screen.initialSize.width), Float(screen.initialSize.height), false, false, page)
+    }
+    return try Desktop.run(screen, options)
+}
+
 func pictureData(_ screen: Screen, _ options: [String] = [], steps: [Options.Step] = []) throws -> Data {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
     defer { try? FileManager.default.removeItem(at: file) }
     var request = try Options(["page.loom"] + options + ["--shot", file.path])
     request.steps += steps
-    XCTAssertTrue(try Desktop.run(screen, request))
+    XCTAssertTrue(try runLed(screen, request))
     return try Data(contentsOf: file)
 }
 
@@ -409,9 +431,55 @@ func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)?
     capture = (frame, step)
     defer { capture = nil; try? FileManager.default.removeItem(at: file) }
     XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), Float(scale), { width, height, scale, time in
-        if let paint = capture?.frame { paint(Double(scale)) } else { LoomDesktop.frame(width, height, scale, time) }
-    }, mouse, scroll, key, { capture?.step(Int($0)) == true ? 0 : -1 }))
+        if let paint = capture?.frame { paint(Double(scale)) } else { LoomDesktopTests.frame(width, height, scale, time) }
+    }, { capture?.step(Int($0)) == true ? 0 : -1 }))
     return try Data(contentsOf: file)
+}
+
+func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
+    let size = CGSize(width: Double(width), height: Double(height))
+    Desktop.stage?.arrange(in: size, scale: Double(scale), time: time)
+    Desktop.stepFrames()
+    Desktop.screen?.frame(size, scale: Double(scale), time: time)
+    LeftTimers.stop()
+}
+
+func scrolls(at _: CGPoint, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+    XCTFail("the wheel press asks the page in Rust", file: file, line: line)
+    return false
+}
+
+func fingerTarget(_: UInt32, _: Float, _: Float) -> LoomHostFingerTarget {
+    XCTFail("the finger asks the page in Rust")
+    return .init()
+}
+
+private func told(_ kind: UInt8, _ head: [UInt8] = [], _ words: [UInt32] = [], _ numbers: [Float] = [], _ text: String = "") -> [UInt8] {
+    [kind] + head + words.flatMap { word in (0 ..< 4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }
+        + numbers.flatMap { number in (0 ..< 8).map { UInt8(truncatingIfNeeded: Double(number).bitPattern >> ($0 * 8)) } } + Array(text.utf8)
+}
+
+func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
+    _ = offered(told(0, [], [kind == 6 ? 0 : kind == 7 ? 1 : kind, button, clicks, modifiers], [x, y]))
+}
+
+func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool, modifiers: UInt32 = 0) {
+    for turn: UInt8 in 0 ... 1 where offered(told(1, [turn, precise ? 1 : 0], [modifiers], [x, y, dx, dy])).flags & 1 != 0 { return }
+}
+
+func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
+    guard kind == 0 else { _ = offered(told(2, [2], [modifiers])); return }
+    guard Int(code) < Screen.keys.count else { return }
+    for turn: UInt8 in 0 ... 1 where offered(told(2, [turn], [modifiers], [], Screen.keys[Int(code)])).flags & 1 != 0 { return }
+}
+
+func keyUp(_ name: String, physical: UInt32 = 0) {
+    _ = offered(told(3, [], [physical], [], name))
+}
+
+func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil, physical: UInt32 = 0) {
+    let ends = [range, selected].flatMap { $0.map { [UInt32($0.lowerBound), UInt32($0.upperBound)] } ?? [.max, .max] }
+    _ = offered(told(4, [], [kind, physical, session] + ends, [], text))
 }
 
 func paintedData(_ size: CGSize, _ frame: @escaping (Double) -> Void) throws -> Data { try captureData(size, frame: frame) }

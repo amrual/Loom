@@ -84,7 +84,7 @@ final class MenuRecordingTests: DocumentsCase {
         case "secondary": try send([0, 1, 2], button: 1)
         case "scroll":
             try send([])
-            LoomDesktop.scroll(Float(pointer.x), Float(pointer.y), Float(event.number("dx") ?? 0), Float(event.number("dy") ?? 0), true, modifiers: 0)
+            LoomDesktopTests.scroll(Float(pointer.x), Float(pointer.y), Float(event.number("dx") ?? 0), Float(event.number("dy") ?? 0), true, modifiers: 0)
         case "key": try press(text("key"), event.texts("modifiers").reduce(0) { $0 | (Self.modifiers[$1] ?? 0) })
         case "type": for letter in try text("text") { typeText(0, session: 0, text: String(letter)) }
         case "focus": XCTAssertEqual(page?.focus(on: try text("id")), true)

@@ -23,7 +23,10 @@ final class WindowFramesStageTests: LayerWindowTestCase {
         super.tearDown()
     }
 
-    private func draw(at time: Double) { frame(400, 300, 1, time) }
+    private func draw(at time: Double) {
+        if stage.screen.arranged == nil { XCTAssertNotNil(Desktop.main.lead()) }
+        XCTAssertNotNil(windowAnswer(stage.screen, CGSize(width: 400, height: 300), time))
+    }
 
     private func show(_ layer: SimpleLayer) throws {
         let view = LoomLayerView(layer)

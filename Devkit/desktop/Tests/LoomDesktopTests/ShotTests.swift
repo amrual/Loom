@@ -16,7 +16,7 @@ final class ShotTests: XCTestCase {
             Desktop.ahead = 0
         }
         let screen = try Screen(options)
-        XCTAssertTrue(try Desktop.run(screen, options))
+        XCTAssertTrue(try runLed(screen, options))
         return (try Data(contentsOf: picture), name.flatMap { screen.runtime.value(of: $0) })
     }
 

@@ -60,7 +60,7 @@ final class PointerLockTests: ScreenTestCase {
 
     private func draw(_ time: Double, scale: Float = 1) { frame(200, 200, scale, time) }
 
-    private func click(_ x: Float, _ y: Float, button: UInt32 = 0, modifiers: UInt32 = 0) { for kind: UInt32 in 0...2 { LoomDesktop.mouse(kind, x, y, kind == 0 ? 0 : button, 1, modifiers) } }
+    private func click(_ x: Float, _ y: Float, button: UInt32 = 0, modifiers: UInt32 = 0) { for kind: UInt32 in 0...2 { LoomDesktopTests.mouse(kind, x, y, kind == 0 ? 0 : button, 1, modifiers) } }
 
     private func press(_ name: String, modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers) }
 
@@ -98,7 +98,7 @@ final class PointerLockTests: ScreenTestCase {
         let screen = try lock()
         XCTAssertEqual(mouse.locks, 1)
         mouse.moves = [CGSize(width: 30, height: -8), CGSize(width: 10, height: 2)]
-        for _ in 0..<2 { LoomDesktop.mouse(0, 100, 100, 0, 1, 0) }
+        for _ in 0..<2 { LoomDesktopTests.mouse(0, 100, 100, 0, 1, 0) }
         XCTAssertEqual(take(), [])
         draw(0.1, scale: 2)
         XCTAssertEqual(take(), ["look 20 -3 true"])
@@ -125,7 +125,7 @@ final class PointerLockTests: ScreenTestCase {
         click(100, 180)
         XCTAssertEqual(take(), ["tap"])
         XCTAssertNotNil(PointerLock.current)
-        LoomDesktop.mouse(3, 0, 0, 0, 0, 0)
+        LoomDesktopTests.mouse(3, 0, 0, 0, 0, 0)
         XCTAssertNotNil(PointerLock.current)
     }
 
@@ -134,7 +134,7 @@ final class PointerLockTests: ScreenTestCase {
         try press("left")
         XCTAssertEqual(take(), ["key left"])
         mouse.moves = [CGSize(width: 4, height: 6)]
-        LoomDesktop.mouse(0, 100, 100, 0, 1, 0)
+        LoomDesktopTests.mouse(0, 100, 100, 0, 1, 0)
         try press("escape")
         XCTAssertEqual(take(), ["look 4 6 false", "key escape"])
         XCTAssertEqual(mouse.unlocks, 1)
@@ -146,7 +146,7 @@ final class PointerLockTests: ScreenTestCase {
         let screen = try lock()
         draw(0.1, scale: 2)
         mouse.moves = [CGSize(width: 20, height: 0), CGSize(width: 0, height: 6)]
-        LoomDesktop.mouse(0, 100, 100, 0, 1, 0)
+        LoomDesktopTests.mouse(0, 100, 100, 0, 1, 0)
         try press("escape")
         XCTAssertEqual(take(), ["look 10 3 false", "key escape"])
         XCTAssertEqual(screen.runtime.value(of: "look")?.asList?.first?.asDouble, 10)
@@ -242,7 +242,7 @@ final class PointerLockTests: ScreenTestCase {
         XCTAssertEqual(take(), ["wheel -40"])
         XCTAssertEqual(screen.hit(CGPoint(x: 100, y: 190), { $0.kind == .scroll })?.element.scrollOffset.y, 0)
         try press("escape")
-        LoomDesktop.mouse(0, 100, 190, 0, 1, 0)
+        LoomDesktopTests.mouse(0, 100, 190, 0, 1, 0)
         scroll(100, 190, 0, -40, true)
         draw(0.2)
         XCTAssertEqual(screen.hit(CGPoint(x: 100, y: 190), { $0.kind == .scroll })?.element.scrollOffset.y, 40)
@@ -300,7 +300,7 @@ final class PointerLockTests: ScreenTestCase {
             click(50, 50)
             XCTAssertEqual(take(), ["look 0 0 true"])
             mouse.moves = [CGSize(width: 20, height: -6)]
-            LoomDesktop.mouse(0, 100, 100, 0, 1, 0)
+            LoomDesktopTests.mouse(0, 100, 100, 0, 1, 0)
             try press("escape")
             XCTAssertEqual(take(), ["look 10 -3 false", "key escape"])
         }

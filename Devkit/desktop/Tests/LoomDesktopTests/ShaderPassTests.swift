@@ -23,7 +23,7 @@ final class ShaderPassTests: XCTestCase {
         let screen = try Screen(document: document, title: "", size: size, state: [:], images: images)
         let file = kept ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { if kept == nil { try? FileManager.default.removeItem(at: file) } }
-        XCTAssertTrue(try Desktop.run(screen, Options(["pass.loom", "--scale", "1", "--wait", "0.2", "--shot", file.path])))
+        XCTAssertTrue(try runLed(screen, Options(["pass.loom", "--scale", "1", "--wait", "0.2", "--shot", file.path])))
         return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file))).rgba
     }
 

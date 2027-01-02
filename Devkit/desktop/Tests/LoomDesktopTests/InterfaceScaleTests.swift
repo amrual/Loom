@@ -69,7 +69,7 @@ final class InterfaceScaleTests: DesktopTextTestCase {
         Desktop.percent = percent
         if !hostScales { loom_host_scale_window(Desktop.window.id, 1) }
         defer { Desktop.percent = 100 }
-        XCTAssertTrue(try Desktop.run(screen, options))
+        XCTAssertTrue(try runLed(screen, options))
         return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
     }
 

@@ -101,7 +101,7 @@ final class SwipeTests: ScreenTestCase {
         let stage = try DesktopStage(window, title: "Swipe")
         stage.show()
         stageFrames(size, 3, step: 0.01)
-        LoomDesktop.scroll(150, 35, dx, 0, true)
+        LoomDesktopTests.scroll(150, 35, dx, 0, true)
         stageFrames(size, step: 0)
         _ = Desktop.window.lift()
         stageFrames(size, step: 0.5)
@@ -109,7 +109,7 @@ final class SwipeTests: ScreenTestCase {
         let width = dx > 0 ? 64.0 : 120.0
         XCTAssertEqual(row.offset, dx > 0 ? width : -width, accuracy: 0.5)
         let x = dx > 0 ? Float(width / 2) : Float(size.width) - Float(width) + 25
-        for kind: UInt32 in 0...2 { LoomDesktop.mouse(kind, x, 35, 0, 1, 0) }
+        for kind: UInt32 in 0...2 { LoomDesktopTests.mouse(kind, x, 35, 0, 1, 0) }
         stageFrames(size, step: 0.5)
         XCTAssertEqual(events, ["swipe \(action)"])
     }
@@ -119,7 +119,7 @@ final class SwipeTests: ScreenTestCase {
 
     private func reveal(_ screen: Screen, by dx: Float = 80, delay: Double? = 0.5) {
         hold(Desktop.screen, screen) { Desktop.screen = $0 }
-        LoomDesktop.scroll(150, 25, dx, 0, true)
+        LoomDesktopTests.scroll(150, 25, dx, 0, true)
         if let delay { lift(screen, delay: delay) }
     }
 
@@ -145,14 +145,14 @@ final class SwipeTests: ScreenTestCase {
 
     private func checkCursor(_ screen: Screen, line: UInt = #line) {
         screen.pointerCursor = { _ in "crosshair" }
-        LoomDesktop.mouse(0, 100, 150, 0, 0, 0)
+        LoomDesktopTests.mouse(0, 100, 150, 0, 0, 0)
         XCTAssertEqual(screen.pointerCursorKind, CursorName.kind("crosshair"), line: line)
     }
 
     func testAWheelNotchDoesNotLoseTheTrackpadLift() throws {
         let screen = try list()
         reveal(screen, delay: nil)
-        LoomDesktop.scroll(150, 25, 0, -1, false)
+        LoomDesktopTests.scroll(150, 25, 0, -1, false)
         lift(screen)
         var reply = screen.hostedPage?.observe([.string("swipes")])
         let page = try XCTUnwrap(reply?.values().flatMap(LoomRustSwipe.read))
@@ -163,11 +163,11 @@ final class SwipeTests: ScreenTestCase {
     func testACancelledButtonCanBePressedAgain() throws {
         let screen = try list()
         reveal(screen, by: -100)
-        LoomDesktop.mouse(1, 270, 25, 0, 1, 0)
+        LoomDesktopTests.mouse(1, 270, 25, 0, 1, 0)
         XCTAssertTrue(isHeld(screen))
         screen.settlePress()
         XCTAssertEqual(events, [])
-        for kind: UInt32 in 1...2 { LoomDesktop.mouse(kind, 270, 25, 0, 1, 0) }
+        for kind: UInt32 in 1...2 { LoomDesktopTests.mouse(kind, 270, 25, 0, 1, 0) }
         pass(screen, 0)
         XCTAssertEqual(events, ["swipe 0 archive"])
     }
@@ -175,12 +175,12 @@ final class SwipeTests: ScreenTestCase {
     func testACancelledLongPressDoesNotCancelRead() throws {
         let screen = try withRow(#"Rect().fillWidth().frame(height: 50).onLongPress { emit("hold") }"#)
         hold(Desktop.screen, screen) { Desktop.screen = $0 }
-        LoomDesktop.mouse(1, 100, 75, 0, 1, 0)
+        LoomDesktopTests.mouse(1, 100, 75, 0, 1, 0)
         pass(screen, 1)
         XCTAssertEqual(events, ["hold"])
         screen.settlePress()
         reveal(screen)
-        for kind: UInt32 in 1...2 { LoomDesktop.mouse(kind, 25, 25, 0, 1, 0) }
+        for kind: UInt32 in 1...2 { LoomDesktopTests.mouse(kind, 25, 25, 0, 1, 0) }
         XCTAssertEqual(events, ["hold", "swipe read"])
     }
 
@@ -197,7 +197,7 @@ final class SwipeTests: ScreenTestCase {
             """, child: child)
             reveal(screen)
             XCTAssertNotNil(screen.swipedRow)
-            for kind: UInt32 in 1...2 { LoomDesktop.mouse(kind, x, 25, 0, 1, 0) }
+            for kind: UInt32 in 1...2 { LoomDesktopTests.mouse(kind, x, 25, 0, 1, 0) }
             pass(screen, 1)
             XCTAssertFalse(screen.swipedRow?.isOpen == true)
             XCTAssertEqual(events, x == 270 ? ["child"] : [], "x = \(x)")
@@ -211,16 +211,16 @@ final class SwipeTests: ScreenTestCase {
             let parent = embedded ? try withRow(field, child: screen) : screen
             if !menu {
                 hold(Desktop.screen, screen) { Desktop.screen = $0 }
-                for kind: UInt32 in 1...2 { LoomDesktop.mouse(kind, 100, 75, 0, 1, 0) }
+                for kind: UInt32 in 1...2 { LoomDesktopTests.mouse(kind, 100, 75, 0, 1, 0) }
                 XCTAssertTrue(Screen.pressesRustField)
             }
             reveal(parent)
-            LoomDesktop.mouse(1, 25, 25, 0, 1, 0)
+            LoomDesktopTests.mouse(1, 25, 25, 0, 1, 0)
             XCTAssertTrue(isHeld(screen))
-            if menu { for kind: UInt32 in 1...2 { LoomDesktop.mouse(kind, 100, 75, 1, 1, 0) } }
+            if menu { for kind: UInt32 in 1...2 { LoomDesktopTests.mouse(kind, 100, 75, 1, 1, 0) } }
             XCTAssertEqual(parent.openMenu != nil, menu)
-            LoomDesktop.mouse(2, 25, 25, 0, 1, 0)
-            if menu { LoomDesktop.key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "escape"))), 0) }
+            LoomDesktopTests.mouse(2, 25, 25, 0, 1, 0)
+            if menu { LoomDesktopTests.key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "escape"))), 0) }
             else {
                 XCTAssertEqual(events, ["swipe read"])
                 XCTAssertFalse(Screen.pressesRustField)
@@ -245,7 +245,7 @@ final class SwipeTests: ScreenTestCase {
             let oldIcon = screen.painter.swipes.open?.icons.first ?? nil
             if changes { XCTAssertEqual(oldIcon?.isPlaying, true) }
             if phase == .pressed {
-                LoomDesktop.mouse(1, 25, 25, 0, 1, 0)
+                LoomDesktopTests.mouse(1, 25, 25, 0, 1, 0)
                 XCTAssertTrue(isHeld(screen))
             }
             screen.runtime.trust = screen.runtime.trust == .app ? .user : .app
@@ -253,14 +253,14 @@ final class SwipeTests: ScreenTestCase {
             if phase == .changed { screen.runtime.set("choice", .string("more")) }
             pass(screen, 0.016)
             XCTAssertNotEqual(try XCTUnwrap(screen.hostedPage?.handle), page)
-            if phase == .pressed { LoomDesktop.mouse(2, 25, 25, 0, 1, 0) }
+            if phase == .pressed { LoomDesktopTests.mouse(2, 25, 25, 0, 1, 0) }
             if phase == .dragging { lift(screen) } else { pass(screen, 0.5) }
             XCTAssertEqual(events, [])
             XCTAssertEqual(left(screen), phase == .open ? 64 : 0, accuracy: 0.5)
             if phase != .open { XCTAssertNil(screen.swipedRow) }
             if changes { XCTAssertEqual(oldIcon?.isPlaying, false) }
             if phase == .replaced {
-                for kind: UInt32 in 1...2 { LoomDesktop.mouse(kind, 25, 25, 0, 1, 0) }
+                for kind: UInt32 in 1...2 { LoomDesktopTests.mouse(kind, 25, 25, 0, 1, 0) }
                 XCTAssertEqual(events, [])
             }
         }
@@ -320,9 +320,9 @@ final class SwipeTests: ScreenTestCase {
         """)
         reveal(screen)
         XCTAssertNotNil(screen.swipedRow)
-        LoomDesktop.mouse(1, 225, 75, 0, 1, 0)
+        LoomDesktopTests.mouse(1, 225, 75, 0, 1, 0)
         XCTAssertTrue(screen.rustHoldsTab)
-        LoomDesktop.mouse(2, 225, 75, 0, 1, 0)
+        LoomDesktopTests.mouse(2, 225, 75, 0, 1, 0)
         XCTAssertFalse(screen.rustHoldsTab)
         XCTAssertEqual(events, ["select 1"])
         checkCursor(screen)
@@ -332,7 +332,7 @@ final class SwipeTests: ScreenTestCase {
         let screen = try withRow(options: #"[["id": choice, "title": "Read", "closeOnUpdate": true]]"#)
         reveal(screen)
         for clicks: UInt32 in 1...2 {
-            for kind: UInt32 in 1...2 { LoomDesktop.mouse(kind, 25, 25, 0, clicks, 0) }
+            for kind: UInt32 in 1...2 { LoomDesktopTests.mouse(kind, 25, 25, 0, clicks, 0) }
         }
         XCTAssertEqual(events, ["swipe read"])
     }
@@ -346,13 +346,13 @@ final class SwipeTests: ScreenTestCase {
         }.fillWidth().fillHeight()
         """, child: child)
         reveal(screen)
-        LoomDesktop.mouse(1, 25, 25, 0, 1, 0)
+        LoomDesktopTests.mouse(1, 25, 25, 0, 1, 0)
         XCTAssertTrue(isHeld(screen))
-        LoomDesktop.mouse(1, 25, 100, 1, 1, 0)
+        LoomDesktopTests.mouse(1, 25, 100, 1, 1, 0)
         XCTAssertTrue(screen.hoveredChild === child)
-        LoomDesktop.mouse(2, 150, 175, 1, 1, 0)
+        LoomDesktopTests.mouse(2, 150, 175, 1, 1, 0)
         XCTAssertNil(screen.hoveredChild)
-        LoomDesktop.mouse(2, 25, 25, 0, 1, 0)
+        LoomDesktopTests.mouse(2, 25, 25, 0, 1, 0)
         XCTAssertEqual(events, ["swipe read"])
     }
 
@@ -651,15 +651,15 @@ final class SwipeTests: ScreenTestCase {
     func testAFillingOptionSlidesFromTheMomentOfTheClick() throws {
         let screen = try list("trailing: [[\"id\": \"archive\", \"title\": \"Archive\", \"fill\": true]]")
         hold(Desktop.screen, screen) { Desktop.screen = $0 }
-        LoomDesktop.scroll(150, 25, -100, 0, true)
+        LoomDesktopTests.scroll(150, 25, -100, 0, true)
         XCTAssertTrue(Desktop.window.lift())
         pass(screen, 3)
         let open = edge(screen)
         XCTAssertTrue((200..<290).contains(open))
-        LoomDesktop.mouse(1, 270, 25, 0, 1, 0)
+        LoomDesktopTests.mouse(1, 270, 25, 0, 1, 0)
         XCTAssertTrue(try pageRow(screen).isHeld)
         now += 2
-        LoomDesktop.mouse(2, 270, 25, 0, 1, 0)
+        LoomDesktopTests.mouse(2, 270, 25, 0, 1, 0)
         XCTAssertFalse(try pageRow(screen).isHeld)
         pass(screen, 0)
         XCTAssertEqual(events, ["swipe 0 archive"])

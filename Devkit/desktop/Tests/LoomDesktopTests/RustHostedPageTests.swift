@@ -111,16 +111,14 @@ final class RustHostedPageTests: XCTestCase {
         let field = "TextField(\"Password\").secretField(\"word\").frame(width: 200, height: 30)"
         let later = "state on = false\nVStack { Button(\"On\").frame(width: 400, height: 100).onTap { on = true }; if on { \(field) } }"
         for source in [field, later, "component Door() { \(field) }\nVStack { Door() }", "ScrollView { VStack { for i in range(9) key i { \(field) } } }", "Text(\"\").secretText(\"word\")"] {
-            try compare(source) {
-                let screen = try open(source, size), empty = try pictureData(screen)
-                XCTAssertTrue(screen.drawsRustPage, source)
-                let pressed = try pictureData(screen, steps: [.click(200, 50), .wait(1)])
-                XCTAssertEqual([screen.editing, screen.drawsRustPage], [source == field, source != field], source)
-                screen.setSecretText("held", for: "word")
-                let protected = try pictureData(screen, steps: [.wait(1)])
-                XCTAssertFalse(screen.drawsRustPage, source)
-                return (empty + pressed + protected, [], 0)
-            }
+            let screen = try open(source, size), empty = try pictureData(screen)
+            XCTAssertTrue(screen.drawsRustPage, source)
+            let pressed = try pictureData(screen, steps: [.click(200, 50), .wait(1)])
+            XCTAssertEqual([screen.editing, screen.drawsRustPage], [source == field, source != field], source)
+            screen.setSecretText("held", for: "word")
+            let protected = try pictureData(screen, steps: [.wait(1)])
+            XCTAssertFalse(screen.drawsRustPage, source)
+            for (step, picture) in [empty, pressed, protected].enumerated() { let bytes = try XCTUnwrap(TestPNG.decode(picture)).rgba; XCTAssertEqual(Set(stride(from: 0, to: bytes.count, by: 4).map { Array(bytes[$0 ..< $0 + 4]) }), [[0, 0, 0, 255]], "\(step) \(source)") }
         }
     }
 
@@ -818,7 +816,7 @@ final class RustHostedPageTests: XCTestCase {
                 var told: [String] = []
                 screen.typed = { told.append("\($0) \($1) \($2)") }
                 let picture = try pictureData(screen, steps: [.click(200, 20), .type("abc"), .wait(1), .click(200, 60), .type("de"), .wait(1), .click(20, 220), .wait(1)])
-                XCTAssertTrue(screen.drawsRustPage)
+                XCTAssertTrue(screen.isLed)
                 XCTAssertEqual(told.first { $0.contains("abc") }, "name abc 3")
                 XCTAssertEqual(screen.text("name").prefix(3), "abc")
                 return (picture, [], 0)
