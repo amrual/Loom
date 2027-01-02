@@ -20,7 +20,7 @@ final class PhotoSizeTests: XCTestCase {
         try Data(source.utf8).write(to: page)
         let media = folder.appendingPathComponent("media.json")
         let options = try Options([page.path, "--size", size, "--scale", "\(scale)", "--shot", out.path] + (FileManager.default.fileExists(atPath: media.path) ? ["--media", media.path] : []) + steps)
-        XCTAssertTrue(try Desktop.run(Screen(options), options))
+        XCTAssertTrue(try runLed(Screen(options), options))
         return try Data(contentsOf: out)
     }
 

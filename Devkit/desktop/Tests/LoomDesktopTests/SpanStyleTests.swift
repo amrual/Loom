@@ -61,7 +61,7 @@ final class SpanStyleTests: DesktopTextTestCase {
             default: return nil
             }
         })
-        XCTAssertTrue(try Desktop.run(screen, options))
+        XCTAssertTrue(try runLed(screen, options))
         let png = try XCTUnwrap(TestPNG.decode(Data(contentsOf: shot)))
         let badge = try XCTUnwrap(box(in: png, matching: { $0 > 200 && $1 < 40 && $2 < 40 }))
         let smile = try XCTUnwrap(box(in: png, matching: { $0 < 40 && $1 > 200 && $2 < 40 }))

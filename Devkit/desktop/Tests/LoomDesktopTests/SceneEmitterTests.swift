@@ -54,7 +54,7 @@ final class SceneEmitterTests: XCTestCase {
         try Data(#"{"resource:particles.png":"sheet.png"}"#.utf8).write(to: media)
         let options = try Options([page.path, "--media", media.path, "--size", "96x96", "--scale", "1", "--shot", folder.appendingPathComponent("scene.png").path])
         let screen = try Screen(options)
-        XCTAssertTrue(try Desktop.run(screen, options))
+        XCTAssertTrue(try runLed(screen, options))
         XCTAssertEqual(try centre(screen), SIMD4(126, 64, 32, 127))
     }
 }

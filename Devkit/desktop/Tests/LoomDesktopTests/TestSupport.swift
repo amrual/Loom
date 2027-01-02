@@ -379,12 +379,19 @@ func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] { Array(image
 
 func typesetter() throws -> Typesetter { try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)) }
 
+func runLed(_ screen: Screen, _ options: Options) throws -> Bool {
+    if Desktop.stage == nil, let page = screen.leadPage() {
+        loom_host_open_window(0, screen.title, Float(screen.initialSize.width), Float(screen.initialSize.height), false, false, page)
+    }
+    return try Desktop.run(screen, options)
+}
+
 func pictureData(_ screen: Screen, _ options: [String] = [], steps: [Options.Step] = []) throws -> Data {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
     defer { try? FileManager.default.removeItem(at: file) }
     var request = try Options(["page.loom"] + options + ["--shot", file.path])
     request.steps += steps
-    XCTAssertTrue(try Desktop.run(screen, request))
+    XCTAssertTrue(try runLed(screen, request))
     return try Data(contentsOf: file)
 }
 

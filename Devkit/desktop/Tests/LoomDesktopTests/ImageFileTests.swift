@@ -81,7 +81,7 @@ final class ImageFileTests: XCTestCase {
         func shot() throws -> Data {
             let screen = try Screen(options)
             screen.images.close = { closed.append($0) }
-            XCTAssertTrue(try Desktop.run(screen, options))
+            XCTAssertTrue(try runLed(screen, options))
             return try Data(contentsOf: picture)
         }
         let first = try shot()

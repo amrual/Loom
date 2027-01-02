@@ -211,7 +211,7 @@ final class HostedDecorationTests: DesktopStageTextTestCase {
             defer { try? FileManager.default.removeItem(at: file) }
             screen.type.hostedText = { _ in hosted }
             screen.painter.reusesRows = reusesRows
-            XCTAssertTrue(try Desktop.run(screen, Options(["rows.loom", "--scale", "1"] + (0 ..< 6).flatMap { _ in ["--scroll", "50,50,0,-7"] } + ["--shot", file.path])))
+            XCTAssertTrue(try runLed(screen, Options(["rows.loom", "--scale", "1"] + (0 ..< 6).flatMap { _ in ["--scroll", "50,50,0,-7"] } + ["--shot", file.path])))
             let handle = try XCTUnwrap(screen.hostedPage?.handle)
             XCTAssertEqual(loom_host_page_kept_picture(handle, 0).count > 0, reusesRows)
             return (try Data(contentsOf: file), screen.replayedRows)

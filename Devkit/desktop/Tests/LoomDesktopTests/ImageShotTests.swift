@@ -28,7 +28,7 @@ final class ImageShotTests: XCTestCase {
             screen.frame(CGSize(width: 60, height: 60), scale: 1, time: 0)
             XCTAssertTrue(screen.scroll(CGPoint(x: 30, y: 30), dx: 0, dy: -offset, precise: true))
         }
-        XCTAssertTrue(try Desktop.run(screen, options))
+        XCTAssertTrue(try runLed(screen, options))
         return try Data(contentsOf: file)
     }
 

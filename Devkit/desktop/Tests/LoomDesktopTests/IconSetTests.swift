@@ -17,7 +17,7 @@ final class IconSetTests: XCTestCase {
         let page = folder.appendingPathComponent("page.loom"), file = folder.appendingPathComponent("shot.png")
         try "ZStack { \(body) }".write(to: page, atomically: true, encoding: .utf8)
         let options = try Options([page.path, "--size", "60x60", "--shot", file.path] + arguments)
-        XCTAssertTrue(try Desktop.run(Screen(options), options))
+        XCTAssertTrue(try runLed(Screen(options), options))
         return try Data(contentsOf: file)
     }
 

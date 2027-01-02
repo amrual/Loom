@@ -37,7 +37,7 @@ final class QuoteTests: XCTestCase {
         })
         screen.emitted = { events.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
         let shot = temporaryFile(".png")
-        XCTAssertTrue(try Desktop.run(screen, Options(["quote.loom", "--scale", "1"] + steps + ["--shot", shot.path])))
+        XCTAssertTrue(try runLed(screen, Options(["quote.loom", "--scale", "1"] + steps + ["--shot", shot.path])))
         drawn(screen)
         screen.hostedPage?.presentedArt()?.forEach { pictures[$0.name] = $0.place.bounds(CGRect(origin: .zero, size: $0.size)) }
         if let png = try? TestPNG.decode(Data(contentsOf: shot)) {
@@ -295,7 +295,7 @@ final class QuoteTests: XCTestCase {
             try "ZStack { Text(spans: [[\"text\": \"site\", \"quote\": [\"id\": \"q\", \(quote)]]]).font(size: 13).fillWidth() }".write(to: page, atomically: true, encoding: .utf8)
             let options = try Options([page.path, "--icons", folder.path, "--scale", "1", "--size", "200x200", "--shot", shot.path])
             let screen = try Screen(options)
-            XCTAssertTrue(try Desktop.run(screen, options))
+            XCTAssertTrue(try runLed(screen, options))
             let png = try XCTUnwrap(TestPNG.decode(Data(contentsOf: shot)))
             guard let rect = box(in: png, matching: { $0 < 40 && $1 > 200 && $2 < 40 }),
                   let text = screen.hit(CGPoint(x: 100, y: 100), { $0.kind == .text })?.element else { return nil }

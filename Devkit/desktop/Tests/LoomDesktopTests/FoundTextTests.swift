@@ -127,7 +127,7 @@ final class FoundTextTests: DesktopTextTestCase {
             screen.painter.mark(try marks(screen))
         }
         change(screen)
-        XCTAssertTrue(try Desktop.run(screen, options))
+        XCTAssertTrue(try runLed(screen, options))
         return try Data(contentsOf: image)
     }
 
