@@ -8,7 +8,6 @@ final class ClickTests: ScreenTestCase {
     override var holdsClock: Bool { true }
     private let point = CGPoint(x: 100, y: 50), beside = CGPoint(x: 5, y: 5)
 
-
     private let button = "Rect().fill(\"#336699\").frame(width: 200, height: 100).onTap { emit(\"button\") }"
 
     private func covering(_ control: String, _ cover: String) throws -> Screen {
