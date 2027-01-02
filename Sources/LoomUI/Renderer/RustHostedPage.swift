@@ -907,6 +907,7 @@ extension Screen {
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         held.followSwipes()
         guard held.followPage(self) else { return failure("scroll path of another page") }
+        painter.rowMoves.removeSettled(at: time)
         guard held.startSlides(), held.giveDrafts(of: self), held.giveFound(of: self), held.giveRaised(of: self),
               held.uncover(type.spoilers) else { return failure("rows") }
         runtime.retirePageRows()

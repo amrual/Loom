@@ -237,7 +237,25 @@ extension Screen: LoomWordSurface {
 
     public func completed(_ libraries: LoomLibraries) -> LoomLibraries { installed(in: clock.install(in: libraries, for: document)) }
 
+    public var holdsSwipedRow: Bool { painter.swipes.open != nil }
     public var isReordering: Bool { rustHoldsRow }
+
+    public func closeSwipedRow() {
+        guard painter.swipes.tracks || !painter.swipes.isEmpty else { return }
+        closeSwipe()
+        requestHostFrame(155)
+    }
+
+    public var swipedRow: LoomSurfaceSwipe? { painter.swipes.open.map { LoomSurfaceSwipe($0.id, element: runtime.projectedElement(instance: UInt64(truncatingIfNeeded: $0.instance)), isOpen: $0.isOpen, isTracked: painter.swipes.tracksRow) } }
+    public var onSwipedRowChange: ((String?) -> Void)? {
+        get { painter.swipes.onChange }
+        set { painter.swipes.onChange = newValue }
+    }
+
+    public var makeSwipeIcon: LoomRevealIconFactory? {
+        get { painter.swipes.makeIcon }
+        set { painter.swipes.makeIcon = newValue }
+    }
 
     public var observesLiveScroll: Bool { hostingView?.observesLiveScroll == true }
     public func liveScrolled(_ e: Element, started: Bool) { hostingView?.liveScrolled(e, started: started, gesture: liveScrollIsGesture) }

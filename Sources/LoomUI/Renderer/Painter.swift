@@ -47,6 +47,7 @@ public final class Painter {
     var flights: Flights?
     public var pressed: Element?
     var dragged: Element?
+    let rowMoves = RowMoves()
     private weak var followed: LoomLayoutSession?
     var selection: TextSelection?
     var selectionInk: ((Element) -> Ink?)?

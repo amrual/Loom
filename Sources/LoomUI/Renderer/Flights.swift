@@ -134,6 +134,7 @@ public final class Flights {
         guard !landed.isEmpty else { return false }
         pages.insert(page.id)
         for element in landed.compactMap(session.projectedElement(instance:)) {
+            screen.painter.rowMoves.cancelEntrance(of: element)
             screen.cancelHostedRowEntrance(of: element)
         }
         judge(photos, on: screen, page, at: now)
