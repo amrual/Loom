@@ -157,3 +157,67 @@ fn a_screen_reader_does_not_scroll_to_a_removed_person() {
     assert_eq!(heard, ["remove Int(2)"]);
     assert_eq!(shown[0], shown[1]);
 }
+
+#[test]
+fn the_text_moves_back_when_a_removed_person_makes_room() {
+    let query = "m".repeat(9);
+    for (removes, starts_there) in [(false, false), (true, true)] {
+        let heard = run_sized(&field_of(PEOPLE, &query), 60., &[
+            &|page, _| page.focus_field("t", false),
+            &|page, _| press(page, "end"),
+            &|page, _| {
+                if removes {
+                    let rows = read_aloud(page);
+                    let [x, y, width, height] = row(&rows, "P1").frame;
+                    click(page, x + width - 14.5, y + height / 2.);
+                }
+            },
+            &|page, _| {
+                let rows = read_aloud(page);
+                let [x, y, _, height] = row(&rows, "Find").frame;
+                click(page, x + 1., y + height / 2.);
+            },
+            &|page, _| press(page, "x"),
+        ]);
+        let typed = heard.last().unwrap();
+        assert_eq!(typed == &format!("typed x{query}"), starts_there, "{heard:?}");
+    }
+}
+
+#[test]
+fn a_press_around_an_inner_page_ends_its_typing() {
+    let source = r#"VStack(spacing: 0) { Media("one").padding(20).frame(width: 200, height: 100) }"#;
+    let inner = r#"
+        state name = ""
+        VStack { TextField("Name", text: $name).id("name").onChange { emit("typed", newValue) } }
+    "#;
+    let heard = run_sized(source, 100., &[
+        &|page, heard| embed(page, "one", inner, heard, ""),
+        &|page, _| click(page, 100., 50.),
+        &|page, _| press(page, "a"),
+        &|page, _| click(page, 5., 5.),
+        &|page, _| press(page, "b"),
+    ]);
+    assert_eq!(heard, ["typed a"]);
+}
+
+#[test]
+fn a_time_picker_of_an_inner_page_that_takes_no_focus_leaves_the_keys_to_the_outer_field() {
+    let inner = r#"TimePicker(time: ["hours": 9, "minutes": 5]).frame(width: 200, height: 40)"#;
+    for (modifier, expected) in [(".takesFocus(false)", vec!["outer 7"]), ("", vec![])] {
+        let source = format!(r#"
+            state text = ""
+            VStack(spacing: 0) {{
+                TextField("Search", text: $text).id("outer").frame(width: 200, height: 40).onChange {{ emit("outer", newValue) }}
+                Media("one").frame(width: 200, height: 40){modifier}
+            }}
+        "#);
+        let heard = run_sized(&source, 80., &[
+            &|page, heard| embed(page, "one", inner, heard, ""),
+            &|page, _| click(page, 100., 20.),
+            &|page, _| click(page, 100., 60.),
+            &|page, _| press(page, "7"),
+        ]);
+        assert_eq!(heard, expected, "{modifier}");
+    }
+}
