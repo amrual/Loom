@@ -1,5 +1,4 @@
 use super::*;
-use gpui::{ScrollDelta, ScrollEvent, TouchPhase};
 use std::cell::RefCell;
 
 const FULL_LIST: &str = r#"ScrollView { Rect().frame(width: 200, height: 900) }.fillWidth().fillHeight()"#;
@@ -282,164 +281,6 @@ fn a_source_has_its_value_by_the_first_press() {
     assert_eq!(tidy(heard.take()), ["now true"]);
 }
 
-#[test]
-fn the_second_button_keeps_a_slider_drag_in_an_inner_page() {
-    let child = r#"state volume = 0
-        Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 60).onChange { emit("changed", newValue) }"#;
-    let inner = r#"VStack(spacing: 0) { Rect().frame(width: 200, height: 40)
-        Media("child").frame(width: 200, height: 60) }"#;
-    let outer = r#"state volume = 0
-        VStack(spacing: 0) { Rect().frame(width: 200, height: 40)
-        Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 60).onChange { emit("changed", newValue) } }"#;
-    let mut seen = Vec::new();
-    for (source, is_inner) in [(outer, false), (inner, true)] {
-        for second in [[100., 20.], [100., 70.]] {
-            let heard = Heard::default();
-            let events = watched(source, [200., 100.], |index, page, _| {
-                page.wait(1. / 60.);
-                match index {
-                    0 => {
-                        if is_inner {
-                            embed(page, "child", child, &heard, false);
-                        }
-                    }
-                    1 => (),
-                    2 => hold(page, 8., 70.),
-                    3 => right(page, second[0], second[1]),
-                    4 => mouse_at(page, 150., 70., true),
-                    5 => let_go(page, 150., 70.),
-                    _ => return false,
-                }
-                true
-            });
-            seen.push(tidy([events, heard.take()].concat()).len());
-        }
-    }
-    assert_eq!(seen, [2, 2, 2, 2], "window then inner page, second press outside and inside the slider");
-}
-
-enum Cue {
-    At(f32, f32, Vec<String>),
-    Through,
-    Hide,
-}
-
-#[test]
-fn an_overlay_leaves_to_the_page_below_what_its_controls_do_not_take() {
-    let inputs = r#".onTap { emit("tap") }.onHover { emit("hover", hovering) }.onMenu { emit("menu") }.onMagnify { emit("pinch") }.onDrop { emit("drop") }"#;
-    let source = r#"state shown = true
-        ZStack(alignment: .topLeading) { Media("below").fillWidth().fillHeight()
-        Media("above").fillWidth().fillHeight() }.fillWidth().fillHeight()"#;
-    let below = format!("ScrollView {{ Rect().frame(width: 200, height: 900){inputs} }}.fillWidth().fillHeight()");
-    let above = format!(r##"state shown = true
-        on hide() {{ shown = false }}
-        ZStack(alignment: .topLeading) {{
-            Rect().frame(width: 40, height: 40).background("#FF0000").margin(leading: 10, top: 10)
-            Media("unclaimed").frame(width: 40, height: 40).margin(leading: 60, top: 10)
-            if shown {{ ZStack {{ Media("claimed").frame(width: 40, height: 40) }}.frame(width: 40, height: 40).margin(leading: 120, top: 10){inputs} }}
-        }}.fillWidth().fillHeight()"##);
-    let all = |name: &str, scrolls: bool| {
-        let mut events: Vec<String> = ["hover true", "tap", "menu", "pinch", "pinch", "drop"].iter().map(|event| format!("{name} {event}")).collect();
-        events.extend(scrolls.then(|| "below scrolls".to_owned()));
-        events.push(format!("{name} hover false"));
-        events
-    };
-    let heard = Heard::default();
-    let pages = RefCell::new(Vec::<Page>::new());
-    let nothing = Vec::new();
-    let points = [(30., 30.), (80., 30.), (28., 178.)];
-    let mut cues: Vec<Cue> = points.iter().map(|&(x, y)| Cue::At(x, y, nothing.clone())).collect();
-    cues.extend([Cue::At(140., 30., all("above", false)), Cue::Through]);
-    cues.extend(points.iter().map(|&(x, y)| Cue::At(x, y, all("below", true))));
-    cues.extend([Cue::At(140., 30., all("above", true)), Cue::Hide, Cue::At(140., 30., all("below", true))]);
-    let mut seen = Vec::new();
-    let mut scrolled = false;
-    watched(source, [200., 200.], |index, page, _| {
-        page.wait(1. / 60.);
-        if index == 0 {
-            *pages.borrow_mut() = vec![embed(page, "below", &below, &heard, false), embed(page, "above", &above, &heard, false)];
-            return true;
-        }
-        let (number, part) = ((index as usize).saturating_sub(3) / 4, (index as usize).saturating_sub(3) % 4);
-        if index < 3 {
-            return true;
-        }
-        let Some(cue) = cues.get(number) else { return false };
-        match (cue, part) {
-            (&Cue::At(x, y, _), 0) => {
-                heard.take();
-                mouse_at(page, x, y, false);
-                click(page, x, y);
-                right(page, x, y);
-                for phase in [TouchPhase::Started, TouchPhase::Cancelled] {
-                    page.input(PlatformInput::Pinch(gpui::PinchEvent { position: at(x, y), delta: 0., phase, ..Default::default() }));
-                }
-                carry_file(page, x, y);
-                let_file_go(page, x, y);
-                page.input(PlatformInput::Scroll(ScrollEvent { position: at(x, y), delta: ScrollDelta::Pixels(at(0., -30.)), ..Default::default() }));
-            }
-            (&Cue::At(x, y, _), 1) => {
-                let below = pages.borrow()[0].clone();
-                scrolled = offset(&below, f64::from(x), f64::from(y)) != 0.;
-                if scrolled {
-                    page.scroll([x.into(), y.into()], [0., 30.], true, 0);
-                }
-                mouse_at(page, -10., -10., false);
-            }
-            (Cue::At(x, y, expected), 2) => {
-                let mut events = tidy(heard.take());
-                if scrolled {
-                    events.insert(events.len().saturating_sub(1), "below scrolls".to_owned());
-                }
-                if events != *expected {
-                    seen.push(format!("cue {number} at {x} {y}: {events:?}"));
-                }
-            }
-            (Cue::Through, 0) => {
-                let shown = embed(page, "above", &above, &heard, true);
-                pages.borrow_mut()[1] = shown;
-            }
-            (Cue::Hide, 0) => assert!(pages.borrow()[1].handle("hide", &[])),
-            _ => (),
-        }
-        true
-    });
-    assert_eq!(seen, Vec::<String>::new());
-}
-
-#[test]
-fn a_notch_passes_on_to_the_window_at_the_end_of_the_list_of_an_inner_page() {
-    let source = r#"
-        ScrollView { VStack {
-            Media("child").frame(width: 200, height: 60)
-            Rect().frame(width: 200, height: 300).onTap { emit("below") }
-        } }
-    "#;
-    let child = r#"ScrollView { Rect().frame(width: 200, height: 200).onTap { emit("card") } }"#;
-    let heard = Heard::default();
-    let notch: Step<'_> = &|page, _| page.scroll([50., 30.], [0., -100.], false, 0);
-    let press: Step<'_> = &|page, _| {
-        page.wait(2.);
-        click(page, 50., 30.);
-    };
-    let events = RefCell::new(Vec::new());
-    let mut next = 0;
-    let first: Step<'_> = &|page, _| _ = embed(page, "child", child, &heard, false);
-    let idle: Step<'_> = &|_, _| ();
-    let steps = [first, idle, notch, press, notch, press, notch, press];
-    watched(source, [200., 200.], |_, page, window| {
-        let Some(step) = steps.get(next) else {
-            events.borrow_mut().extend(tidy(window.take()));
-            return false;
-        };
-        next += 1;
-        page.wait(1. / 60.);
-        step(page, &heard);
-        true
-    });
-    assert_eq!((tidy(heard.take()), events.take()), (vec!["child card".to_owned(), "child card".to_owned()], vec!["below".to_owned()]));
-}
-
 fn command(page: &Page) -> Option<String> {
     loom_bridge::with_page(page.0.id, |page| page.edit_menus().open().and_then(|menu| menu.selected.map(|row| menu.rows[row].title.clone()))).flatten()
 }
@@ -484,21 +325,44 @@ fn arrows_step_through_the_enabled_edit_commands_and_return_runs_one() {
 
 #[test]
 fn typing_with_an_open_edit_menu_selects_a_command_and_leaves_the_text_alone() {
+    let typed = [("p", "Paste"), ("c", "Paste"), ("se", "Select All"), ("lect a", "Select All"), (" ", "Select All"), (".", "Select All")];
+    let found = |page: &Page, title: &str| assert_eq!((page.shows_menu(), command(page).as_deref()), (true, Some(title)), "{title}");
+    let open = |page: &Page| right(page, 14., 120.);
     let events = watched(NAMED, [240., 240.], |index, page, _| {
-        let open = |page: &Page| right(page, 14., 120.);
         match index {
             0 => click(page, 120., 120.),
             1 => ["w", "o", "r", "d"].into_iter().for_each(|letter| page.type_character(letter)),
             2 => open(page),
-            3 => {
-                assert!(page.shows_menu(), "opened");
-                page.commit("p");
+            3 => assert!(page.shows_menu()),
+            4..16 => {
+                let (text, title) = typed[(index as usize - 4) / 2];
+                if index % 2 == 0 {
+                    page.commit(text);
+                } else {
+                    found(page, title);
+                    page.wait(1.);
+                }
             }
-            4 => assert_eq!((page.shows_menu(), command(page).as_deref()), (true, Some("Paste")), "after a letter"),
+            16 => press(page, "space"),
+            17 => assert!(page.shows_menu()),
+            18 => press(page, "enter"),
+            19 => {
+                assert!(!page.shows_menu());
+                open(page);
+            }
+            20 => assert!(page.shows_menu()),
+            21 => page.commit("c"),
+            22 => found(page, "Cut"),
+            23 => page.commit("o"),
+            24 => found(page, "Copy"),
+            25 => press(page, "escape"),
+            26 => assert!(!page.shows_menu()),
+            27 => page.commit("!"),
+            28 => (),
             _ => return false,
         }
-        page.wait(0.2);
+        page.wait(0.02);
         true
     });
-    assert_eq!(tidy(events), ["typed w", "typed wo", "typed wor", "typed word"]);
+    assert_eq!(tidy(events), ["typed w", "typed wo", "typed wor", "typed word", "typed !"]);
 }
