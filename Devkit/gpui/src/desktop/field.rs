@@ -305,6 +305,10 @@ pub fn attend(window: &mut Window, cx: &mut App) {
     }
 }
 
+pub(super) fn is_secure() -> bool {
+    FIELD.with_borrow(|f| f.session != 0 && f.secure)
+}
+
 pub(super) fn may_move_text() -> bool {
     FIELD.with_borrow(|f| f.session == 0 || !f.secure && f.marked.is_none())
 }
