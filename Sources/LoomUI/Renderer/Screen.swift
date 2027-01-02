@@ -2146,12 +2146,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func pageTypes(_ told: [UInt8]) {
         var told = LoomRustReader(told, start: 1)
-        guard let page = told.integer(8), let child = screen(told: page) else { return }
+        guard let page = told.integer(8), let child = nested.values.first(where: { $0.toldPage == page }) else { return }
         let editor = told.integer(8).flatMap { field in told.integer(8).map { Value.list([page, field, $0].map { .int(Int(truncatingIfNeeded: $0)) }) } }
         child.hostFocus?(editor.flatMap(child.runtime.editingField))
     }
-
-    private func screen(told page: UInt64) -> Screen? { nested.values.lazy.compactMap { $0.toldPage == page ? $0 : $0.screen(told: page) }.first }
 
     func stirHostedPage() -> Bool { runtime.request([.string("mediaChanged"), .list([]), .bool(true)]) != nil }
 
