@@ -55,3 +55,38 @@ fn a_wheel_that_turns_in_lines_is_a_live_scroll_that_fingers_end() {
         true
     });
 }
+
+#[test]
+fn every_offset_of_a_live_scroll_is_told_before_its_end() {
+    let source = r#"
+        import scroll
+        state tall = true
+        on liveScroll(phase, y) { if phase == "began" { emit("began", y) } else if phase == "changed" { emit("changed", y) } else { emit("ended", y) } }
+        on jump() { scroll.toOffset("feed", 300, false) }
+        ScrollView { Rect().frame(height: tall ? 600 : 90) }.id("feed").fillWidth().fillHeight()
+    "#;
+    for (name, moved) in [("action", "300"), ("key", "520"), ("layout", "10")] {
+        for times in [&[0.125, 1.][..], &[1.]] {
+            let heard = watched(source, [200., 80.], |index, page, _| {
+                match index {
+                    0 => {}
+                    1 => {
+                        page.wheel_by([100., 40.], [0., -20.]);
+                        match name {
+                            "action" => assert!(page.handle("jump", &[])),
+                            "key" => press(page, "end"),
+                            _ => assert!(page.set("tall", Input::Bool(false))),
+                        }
+                    }
+                    _ => match times.get(index as usize - 2) {
+                        Some(&time) => page.wait(time),
+                        None => return false,
+                    },
+                }
+                true
+            });
+            let heard = heard.iter().map(|event| event.split(' ').map(|word| word.replace("Text(\"", "").replace("Double(", "").replace(['"', ')'], "").replace(".0", "")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
+            assert_eq!(heard, ["began 0".to_owned(), "changed 20".to_owned(), format!("changed {moved}"), format!("ended {moved}")], "{name} {times:?}");
+        }
+    }
+}

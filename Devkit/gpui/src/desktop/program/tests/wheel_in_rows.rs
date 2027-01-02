@@ -255,3 +255,29 @@ fn a_pager_settles_when_the_fingers_lift() {
         assert_eq!(words(events), expected, "{dx}");
     }
 }
+
+#[test]
+fn a_rest_of_the_window_ends_the_scroll_for_the_window_and_the_view_inside_once() {
+    let upper: &dyn Fn(&Page) = &|page| {
+        window::end_scroll_at_rest(true);
+        scroll(page, 100., 20., 0., -20.);
+    };
+    let lower: &dyn Fn(&Page) = &|page| {
+        window::end_scroll_at_rest(true);
+        scroll(page, 100., 60., 0., -20.);
+    };
+    let heard = one_list(HEARS, &[(0.02, lower), (0.15, upper), (0.15, upper), (0.7, &|_| ()), (0.02, &|_| ())]);
+    let outer = heard.iter().filter(|line| !line.starts_with("child window")).collect::<Vec<_>>();
+    assert_eq!(outer, [
+        "window scroll began true", "window scroll changed true", "child view began", "window scroll changed true", "child view changed",
+        "window scroll ended true", "child view ended",
+    ]);
+}
+
+#[test]
+fn a_sideways_swipe_over_a_row_is_left_for_the_way_back() {
+    rows(r#"Text("row")"#, &[&|page, _| {
+        assert!(!page.roll(loom_bridge::Roll::Finger, [100., 100.], [30., 0.], [1, 0], None, 0));
+        assert_eq!(place(page, 100., 100.), [0., 0.]);
+    }]);
+}
