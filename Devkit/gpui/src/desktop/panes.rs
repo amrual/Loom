@@ -4785,7 +4785,7 @@ mod tests {
                 (ABOUT.take().into_iter().filter(|about| about.starts_with(&[5, 8])).collect::<Vec<_>>(), format!("{:?}", TOLD.take().into_iter().map(|(_, told)| String::from_utf8_lossy(&told).into_owned()).collect::<Vec<_>>()))
             };
             let enter = || FileDropEvent::ContentEntered { position, kinds: ExternalContentKinds { text: true, image: false } };
-            let submit = || FileDropEvent::ContentSubmit { position, item: gpui::ClipboardItem::new_string("a dropped word".to_owned()) };
+            let submit = || FileDropEvent::ContentSubmit { position, item: gpui::ClipboardItem::new_string("a word from outside".to_owned()) };
             let offer = |phase: u8, text: &str| [&[5, 8, phase][..], &50_f64.to_le_bytes(), &40_f64.to_le_bytes(), text.as_bytes()].concat();
 
             OFFERS.set(Some(vec![1]));
@@ -4794,8 +4794,8 @@ mod tests {
             assert!(asked.contains(&offer(0, "")), "{asked:?}");
             assert!(!told.contains("hover"), "{told}");
             let (asked, told) = send(cx, vec![submit()]);
-            assert!(asked.contains(&offer(1, "a dropped word")), "{asked:?}");
-            assert!(!told.contains("a dropped word"), "{told}");
+            assert!(asked.contains(&offer(1, "a word from outside")), "{asked:?}");
+            assert!(!told.contains("a word from outside"), "{told}");
 
             OFFERS.set(Some(vec![0]));
             let (_, told) = send(cx, vec![enter()]);
@@ -4808,7 +4808,7 @@ mod tests {
 
             OFFERS.set(Some(vec![0]));
             let (_, told) = send(cx, vec![enter(), submit()]);
-            assert!(told.contains("a dropped word"), "{told}");
+            assert!(told.contains("a word from outside"), "{told}");
 
             OFFERS.set(Some(vec![1]));
             let paths = gpui::ExternalPaths(vec!["/tmp/dropped.png".into()].into());
@@ -4830,10 +4830,10 @@ mod tests {
             HELD.set(vec![(7, "inner", inner)]);
             open_pages(cx, &[(7, page)]);
             let position = point(px(50.), px(40.));
-            for event in [FileDropEvent::ContentEntered { position, kinds: ExternalContentKinds { text: true, image: false } }, FileDropEvent::ContentSubmit { position, item: gpui::ClipboardItem::new_string("a dropped word".to_owned()) }] {
+            for event in [FileDropEvent::ContentEntered { position, kinds: ExternalContentKinds { text: true, image: false } }, FileDropEvent::ContentSubmit { position, item: gpui::ClipboardItem::new_string("a word from outside".to_owned()) }] {
                 cx.update_window(handle(7).unwrap(), |_, window, cx| window.dispatch_event(PlatformInput::FileDrop(event), cx)).unwrap();
             }
-            let told: Vec<_> = TOLD.take().into_iter().filter(|(_, told)| told.windows(14).any(|part| part == b"a dropped word")).map(|(host, _)| host).collect();
+            let told: Vec<_> = TOLD.take().into_iter().filter(|(_, told)| told.windows(19).any(|part| part == b"a word from outside")).map(|(host, _)| host).collect();
             assert_eq!(told, [7]);
             HELD.take();
             assert!(loom_bridge::loom_bridge_free(page));
