@@ -1561,7 +1561,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func leadPage() -> UInt64? {
         let reason = updateHostedPage(size, scale: scale, time: clock.now)
-        isLed = reason == nil
+        (isLed, drawsRustPage) = (reason == nil, reason == nil && permitsRustDisplay)
         if let reason { _ = decline(reason); return nil }
         _ = stirHostedPage()
         return hostedPage?.handle
@@ -1575,6 +1575,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let editor = told.integer(8).flatMap { field in told.integer(8).map { Value.list([page, field, $0].map { .int(Int(truncatingIfNeeded: $0)) }) } }
         let field = editor.flatMap(child.runtime.editingField)
         child.pageLeftInput = field == nil
+        if field != nil { child.wantedFocus = nil }
         child.hostFocus?(field)
         child.pageLeftInput = false
     }
@@ -1643,6 +1644,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         isAnswering = true
         defer { isAnswering = false }
         follow(window: Array(question.dropFirst()))
+        drawsRustPage = isLed && permitsRustDisplay
+        answerRustWishes()
         var pages: [(slot: String, page: UInt64, kind: UInt8)] = [], seated: [String: Screen] = [:], isShielded = painter.leavesOutProtected
         for item in runtime.projectedMedia {
             let slot = Painter.source(item)
@@ -1650,12 +1653,15 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             child.isLed = true
             child.enter(seat(child, in: item), scale: scale, time: clock.advanced)
             seated[slot] = child
+            child.drawsRustPage = false
             guard child.permitsRustDisplay else { isShielded = true; continue }
-            _ = child.updateHostedPage(child.size, scale: scale, time: clock.now)
+            child.drawsRustPage = child.updateHostedPage(child.size, scale: scale, time: clock.now) == nil
+            child.answerRustWishes()
             child.catchFlights()
             child.toldPage = child.hostedPage?.handle
             if let page = child.toldPage { pages.append((slot, page, (child.passesThroughNonInteractive ? 3 : 2) | (child.hostingView == nil ? 0 : 16))) }
         }
+        for gone in nested.values where !seated.values.contains(where: { $0 === gone }) { (gone.drawsRustPage, gone.wantedFocus) = (false, nil) }
         (nestedBefore, nested, slotRows) = ([:], seated, slotRows.filter { seated[$0.key] != nil })
         func bytes(_ number: some FixedWidthInteger) -> [UInt8] { stride(from: 0, to: number.bitWidth, by: 8).map { UInt8(truncatingIfNeeded: number >> $0) } }
         func text(_ text: String) -> [UInt8] { bytes(UInt32(text.utf8.count)) + Array(text.utf8) }

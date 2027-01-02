@@ -8144,4 +8144,46 @@ final class SheetCard: PageEvents {
         if function == "askEscape" { page.close() }
     }
     func failed(_ page: Page, failure: PageFailure) { XCTFail("\(failure)") }
+
+    func testAFieldAPageFocusesAsItAppearsTakesTheLettersOfTheWindow() throws {
+        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
+        libraries.declare(LoomLibrary(name: "ui", summary: "", functions: [LoomFunction("focus", ["id"], kind: .action, access: .app, summary: "")]))
+        libraries.implementAction("ui.focus") { args, call in
+            _ = (call.origin as? LoomView)?.focusField(id: args.first?.asString ?? "")
+        }
+        let document = try LoomCompiler.compile("import ui\nstate query = \"\"\non appear() { ui.focus(\"query\") }\nSearchField(\"Find\", text: $query).id(\"query\")", libraries: libraries)
+        let child = LoomView(document: document, context: context(libraries), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
+        try show(child)
+        XCTAssertNotNil(Desktop.main.lead())
+        settle()
+        sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
+        settle()
+        XCTAssertEqual(child.runtime.value(of: "query"), .string("lab"), "alone")
+        let second = LoomView(document: document, context: context(libraries), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
+        let outer = try self.document("VStack { Media(\"slot\").frame(width: 200, height: 40).id(\"slot\") }", height: 80)
+        try XCTUnwrap(outer.surface as? Screen).embedded = { $0 == "slot" ? second.surface as? Screen : nil }
+        try show(outer)
+        XCTAssertNotNil(Desktop.main.lead())
+        settle()
+        sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
+        settle()
+        XCTAssertEqual(second.runtime.value(of: "query"), .string("lab"), "as a child")
+    }
+
+    func testAShownChildThatBecomesProtectedNoLongerStandsForARustPage() throws {
+        hold(GlassHost.capturing, true) { GlassHost.capturing = $0 }
+        let child = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 20, height: 20)"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
+        let outer = try document("VStack { Media(\"slot\").frame(width: 200, height: 40).id(\"slot\") }", height: 80)
+        let root = try XCTUnwrap(outer.surface as? Screen), seated = try XCTUnwrap(child.surface as? Screen)
+        root.embedded = { $0 == "slot" ? seated : nil }
+        try show(outer)
+        XCTAssertNotNil(Desktop.main.lead())
+        settle()
+        XCTAssertTrue(root.drawsRustPage && seated.drawsRustPage)
+        child.preventsCapture = true
+        root.askAgain()
+        settle()
+        XCTAssertFalse(seated.drawsRustPage)
+        XCTAssertFalse(seated.asksRust)
+    }
 }
