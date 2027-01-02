@@ -2239,6 +2239,8 @@ public final class DesktopStage: LoomWindowSystem {
         return ((target as? LoomView)?.documentTextInput as? LoomTextEditor)?.isEditable == true
     }
 
+    public var coversPage: Bool { !screen.allowsKeys }
+
     public var mayMoveText: Bool { !inputMethodComposes && typing?.text.isSecret != true && editing?.view.isInSecureTextField != true }
 
     public func isOffered(_ asked: UInt32) -> Bool { isOffered && asked == session }

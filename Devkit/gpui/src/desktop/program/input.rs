@@ -1064,6 +1064,12 @@ impl Page {
                 window::loom_host_redraw();
             }
         }
+        if self.is_covered() {
+            if asks && !self.offers_key(KeyTurn::First, name, modifiers) {
+                self.offers_key(KeyTurn::Second, name, modifiers);
+            }
+            return;
+        }
         if self.has_popup() {
             return self.press_popup_key(name, modifiers);
         }
@@ -1184,6 +1190,10 @@ impl Page {
     }
 
     pub(super) fn type_text(&self, edit: Edit<'_>) {
+        if self.is_covered() {
+            self.offers_text(&edit);
+            return;
+        }
         if self.has_popup() {
             return self.type_in_popup(edit.kind, edit.text);
         }
