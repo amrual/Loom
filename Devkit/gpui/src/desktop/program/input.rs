@@ -139,6 +139,7 @@ pub(super) struct Hands {
     begins: Cell<bool>,
     is_swept: Cell<bool>,
     is_unphased: Cell<bool>,
+    kept: Cell<Option<f64>>,
     is_finger: Cell<bool>,
     resting: Cell<Option<([f64; 2], u64)>>,
     rests: Cell<u64>,
@@ -591,8 +592,14 @@ impl Page {
             || matches!(ground, Ground::Inner(page, at) if self.held(page).is_some_and(|page| page.is_over_pager([at.x, at.y])))
     }
 
+    fn holds_axis(&self, at: [f64; 2]) -> bool {
+        self.ask(&[Input::Text("wheelAxis")]).is_some() || self.inner_under(at).is_some_and(|(page, local)| page.holds_axis(local))
+    }
+
     pub(super) fn scroll(&self, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) {
-        if is_precise && !self.0.hands.is_swept.get() && by[0].abs() > by[1].abs() && self.is_over_pager(at) {
+        let now = self.0.view.get().now;
+        let is_kept = self.0.hands.kept.get().is_some_and(|since| now - since <= REST);
+        if is_precise && !self.0.hands.is_swept.get() && !is_kept && by[0].abs() > by[1].abs() && self.is_over_pager(at) {
             self.begin_sweep(true, false);
             self.0.hands.is_unphased.set(true);
         }
@@ -609,9 +616,14 @@ impl Page {
             };
             let [x, y] = at;
             let places = || loom_bridge::scroll_places(self.0.id, Point { x, y });
-            let before = (!is_precise && self.is_led()).then(places);
-            if !self.roll(if is_precise { Roll::Finger } else { Roll::Notch }, at, by, [phase, PHASE_NONE], None, modifiers) && before.is_some_and(|before| places() == before) {
+            let before = (is_precise || self.is_led()).then(places);
+            let is_taken = self.roll(if is_precise { Roll::Finger } else { Roll::Notch }, at, by, [phase, PHASE_NONE], None, modifiers);
+            if !is_taken && !is_precise && before.as_ref().is_some_and(|before| places() == *before) {
                 self.host_takes_wheel(Turn::Left, at, by, is_precise, modifiers);
+            }
+            let is_upright = || by[1].abs() > by[0].abs() && (is_taken || before.is_some_and(|before| places() != before) || self.holds_axis(at));
+            if is_precise && !hands.is_swept.get() && (is_kept || is_upright()) {
+                hands.kept.set(Some(now));
             }
         }
     }
