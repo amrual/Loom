@@ -6,23 +6,24 @@ import XCTest
 
 final class ColorPickerTests: XCTestCase {
     static let legacyBehaviour = [
-        "the hue/saturation plane fills the width and height - 40; hue runs left to right, saturation from 1 at the top to 0 at the bottom: testIsALayerWithTheLegacyLayout, testAPressInThePlanePicksHueAndSaturation",
-        "the brightness bar is 42 pt in from both sides, 29 pt tall, 40 pt from the bottom; brightness runs from 1 at its left to 0 at its right: testAPressOnTheBarPicksBrightnessAndKeepsTheHue",
+        "the hue/saturation plane fills the width and height - 40; hue runs left to right, saturation from 1 at the top to 0 at the bottom: testIsALayerWithTheLegacyLayout, pressing_the_plane_sets_hue_and_saturation_and_reports_both_events",
+        "the brightness bar is 42 pt in from both sides, 29 pt tall, 40 pt from the bottom; brightness runs from 1 at its left to 0 at its right: page_pointer_color_picker_keeps_the_bound_hue_across_black_and_a_render",
         "the 45 pt knob centres on the colour, kept inside the plane; the 12x42 pointer sits at the brightness, 46 pt from the bottom: testIsALayerWithTheLegacyLayout",
-        "a press on the bar or the pointer drags brightness, anywhere else drags the colour, for the whole gesture: testAPressOnTheBarPicksBrightnessAndKeepsTheHue, testAGestureStaysOnThePartItStartedOn",
+        "a press on the bar or the pointer drags brightness, anywhere else drags the colour, for the whole gesture: page_pointer_color_picker_keeps_the_bound_hue_across_black_and_a_render, testAGestureStaysOnThePartItStartedOn",
         "drags clamp to the plane and the bar; a drag's x never goes below 1 pt: testDragsClampToThePlane",
         "every press, changed drag step and release reports the colour (onChange, #rrggbb): testPressDragAndReleaseReportTheColour",
         "the screen's colour sets the picker; a colour equal to the picker's own (8-bit hex) keeps its hue and saturation, as at brightness 0: testTheScreensColourSetsThePickerButItsOwnEchoDoesNot",
         "no animations, no work at rest: testNoAnimationsAndNothingRedrawsAtRest",
-        "the picker is drawn by the document's layer tree but takes the pointer like the native it replaced: a press anywhere on it is the picker's even under other elements, never moves keyboard focus and doesn't accept the first mouse of an inactive window: testAPressKeepsFocusAndSkipsTheFirstMouse, testThePickerTakesPressesOverLaterSiblings",
+        "the picker is drawn by the document's layer tree but takes the pointer like the native it replaced: a press anywhere on it is the picker's even under other elements, never moves keyboard focus and doesn't accept the first mouse of an inactive window: testAPressKeepsFocusAndSkipsTheFirstMouse, page_pointer_color_picker_takes_a_press_over_a_later_tappable_sibling",
     ]
 
     func make(_ color: String = "#2481cc", keep: Bool = true, width: CGFloat = 350, height: CGFloat = 122) throws -> (NSWindow, LoomMacPageView) {
-        let doc = try LoomCompiler.compile("""
-        state color = "\(color)"
-        state seen = []
-        VStack(spacing: 0, alignment: .leading) { ColorPicker(color: color).frame(width: \(Int(width)), height: \(Int(height))).id("p").onChange { \(keep ? "color = newValue; " : "")seen = seen + [newValue] } }
-        """)
+        let source = try Self.fixture("color-picker-gesture")
+            .replacingOccurrences(of: "__color__", with: color)
+            .replacingOccurrences(of: "__width__", with: String(Int(width)))
+            .replacingOccurrences(of: "__height__", with: String(Int(height)))
+            .replacingOccurrences(of: "__keep__", with: keep ? "color = newValue; " : "")
+        let doc = try LoomCompiler.compile(source)
         let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: width, height: height), trust: .app)
         let window = RetinaTestWindow(view)
         view.updateNow()
@@ -89,27 +90,6 @@ final class ColorPickerTests: XCTestCase {
         XCTAssertEqual(marker.minY, 122 - 46)
         XCTAssertEqual(marker.size, CGSize(width: 12, height: 42))
         XCTAssertEqual(parts.filter { $0.bounds.size == marker.size && $0.contents != nil }.count, 2)
-    }
-
-    func testAPressInThePlanePicksHueAndSaturation() throws {
-        let (w, view) = try make("#ff0000")
-        defer { w.close() }
-        gesture(view, [CGPoint(x: 175, y: 41)])
-        XCTAssertEqual(view.runtime.value(of: "color")?.asString, "#80ffff")
-        XCTAssertEqual(seen(view), ["#80ffff", "#80ffff"])
-    }
-
-    func testAPressOnTheBarPicksBrightnessAndKeepsTheHue() throws {
-        let (w, view) = try make("#2481cc")
-        defer { w.close() }
-        gesture(view, [CGPoint(x: 42 + 266 * 0.75, y: 97)])
-        let dimmed = hex(hue: initialColor.hue, saturation: initialColor.saturation, brightness: 0.25)
-        XCTAssertEqual(seen(view), [dimmed, dimmed])
-        gesture(view, [CGPoint(x: 100, y: 97), CGPoint(x: 500, y: 97)])
-        XCTAssertEqual(view.runtime.value(of: "color")?.asString, "#000000")
-        view.updateNow()
-        gesture(view, [CGPoint(x: 42, y: 97)])
-        XCTAssertEqual(seen(view).last, hex(hue: initialColor.hue, saturation: initialColor.saturation, brightness: 1))
     }
 
     func testAGestureStaysOnThePartItStartedOn() throws {
@@ -253,24 +233,6 @@ final class ColorPickerTests: XCTestCase {
         XCTAssertTrue(w.firstResponder === responder)
         XCTAssertEqual(seen(view).count, 2)
         w.close()
-    }
-
-    func testThePickerTakesPressesOverLaterSiblings() throws {
-        let doc = try LoomCompiler.compile("""
-        state color = "#2481cc"
-        state taps = 0
-        ZStack(alignment: .topLeading) {
-            ColorPicker(color: color).frame(width: 350, height: 122).id("p").onChange { color = newValue }
-            Rect().frame(width: 60, height: 60).background("#ff0000").onTap { taps = taps + 1 }
-        }
-        """)
-        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 350, height: 122), trust: .app)
-        let window = RetinaTestWindow(view)
-        view.updateNow()
-        gesture(view, [CGPoint(x: 30, y: 30)])
-        XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
-        XCTAssertEqual(view.runtime.value(of: "color")?.asString, hex(hue: 30.0 / 350, saturation: 1 - 30.0 / 82, brightness: initialColor.brightness))
-        window.close()
     }
 
     func testPickersSharingAColourRedrawAtTheNextLayoutPass() throws {

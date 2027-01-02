@@ -12,16 +12,15 @@ final class InputGestureSliderRulesTests: XCTestCase {
         return session
     }
 
-    func testGestureTargetFollowDropsDetachedElements() throws {
+    func testRemovedElementIsNoLongerAttached() throws {
         let runtime = try compile("state shown = true\nVStack { if shown { Rect().frame(width: 40, height: 20).id(\"box\") } }").runtime
         var box: Element?
         runtime.root.forEachDescendant { if $0.style.id == "box" { box = $0 } }
         let child = try XCTUnwrap(box)
-        var target = LoomGestureTarget(child, in: runtime)
-        XCTAssertTrue(target.follow(in: runtime) === child)
+        XCTAssertTrue(LoomLazyAnchor.isAttached(child, in: runtime))
         runtime.set("shown", .bool(false))
         _ = runtime.flush()
-        XCTAssertNil(target.follow(in: runtime))
+        XCTAssertFalse(LoomLazyAnchor.isAttached(child, in: runtime))
     }
 
     func testCaptureHintRulesEnforceMinimumWidthAndVisibilitySchedule() {

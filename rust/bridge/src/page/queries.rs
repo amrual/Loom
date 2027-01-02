@@ -637,6 +637,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 let past = y - y.max(top.min(bottom)).min(top.max(bottom));
                 if past == 0. { return None }
                 live.page.scroll_by_key(owner, past.max(-limit).min(limit), false)?;
+                live.page.flash_scroll_bar(owner);
             }
             _ => return None,
         }
@@ -647,6 +648,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         match rest {
             [Input::Bool(keyed)] => live.page.interrupt_scroll(id, *keyed)?,
             [step, Input::Bool(glides)] => live.page.scroll_by_key(id, number(*step)?, *glides)?,
+            [step, Input::Bool(glides), Input::Bool(flash)] => {
+                live.page.scroll_by_key(id, number(*step)?, *glides)?;
+                if *flash { live.page.flash_scroll_bar(id); }
+            }
             _ => return None,
         }
         return Some(Vec::new());
@@ -2066,7 +2071,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("flightKnown"), Input::Text(name), Input::Text("mount")] => super::flights::known(&page.snapshot().ok()?, name, request.len() == 3, &mut w)?,
         [Input::Text("flightSource"), Input::Text(name)] |
         [Input::Text("flightSource"), Input::Text(name), Input::Text("mount")] => super::flights::source(&page.snapshot().ok()?, name, request.len() == 3, &mut w)?,
-        [Input::Text("flightCovers"), Input::List(ids)] => super::flights::covers(&page.snapshot().ok()?, ids, &mut w)?,
+        [Input::Text("flightCovers"), Input::List(ids), Input::List(serials)] => super::flights::covers(&page.snapshot().ok()?, ids, serials, &mut w)?,
         [Input::Text("flightRoute"), Input::Int(id)] |
         [Input::Text("flightRoute"), Input::Int(id), Input::Text("mount")] => super::flights::route(&page.snapshot().ok()?, id as u64, request.len() == 3, &mut w)?,
         [Input::Text("adjustStep"), Input::Int(id), Input::Int(direction @ (-1 | 1))] => {
@@ -3360,12 +3365,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("scrollView"), name, ref mode @ ..] => {
             if matches!(mode, [Input::Null]) { live.reported_scroll = None; }
+            let snapshot = page.snapshot().ok()?;
             let at = match name {
-                Input::Null => page.scroll_instance(None)?,
+                Input::Null | Input::Text("") => page.scroll_instance(None)?,
                 Input::Text(name) => page.named_instance(name)?,
+                Input::Int(id) => snapshot.layout.mounted_instance(loom_runtime::identity::InstanceId(id as u64))?,
                 _ => return None,
             };
-            let snapshot = page.snapshot().ok()?;
             let e = snapshot.layout.element(at as usize)?;
             let tree = &snapshot.layout.layout.tree;
             if !matches!(tree.n(e).kind, loom_runtime::layout::tree::Kind::Scroll | loom_runtime::layout::tree::Kind::HScroll) { return None }
@@ -3893,11 +3899,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let f = page.unposed_frame(at).ok()?;
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
-        [Input::Text(op @ ("frame" | "drawnFrame")), Input::Text(name)] if !name.is_empty() => {
+        [Input::Text(op @ ("frame" | "drawnFrame")), Input::Text(name), ref tail @ ..]
+            if !name.is_empty() && (tail.is_empty() || op == "frame" && matches!(tail, [Input::Bool(true)])) => {
             *reason = Reason::Unavailable;
             let snapshot = page.snapshot().ok()?;
             let at = snapshot.layout.laid_instance(snapshot.session, unique(&snapshot, name, None, reason)?)?;
-            let f = if op == "frame" {
+            let f = if !tail.is_empty() {
+                page.control_frame(at).ok()?
+            } else if op == "frame" {
                 page.control_frame(at).or_else(|_| page.unposed_frame(at)).ok()?
             } else {
                 let frame = page.scroll_frame(at, None).ok()?;
@@ -3918,7 +3927,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("rect"), Input::Text(name), Input::Bool(skip_hidden), ref placement @ ..] => {
             let slide = match placement {
                 [] => None,
-                [Input::Text("presentation")] => Some(None),
+                [Input::Text("presentation" | "morph")] => Some(None),
                 [scroll, distance] => Some(slide(*scroll, *distance)?),
                 _ => return None,
             };
@@ -3926,7 +3935,16 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.floats(&[f.x, f.y, f.width, f.height])?;
             if placement.len() == 1 {
                 let at = live.page.named_instance(name)?;
-                w.u64(live.page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0)?;
+                let session = live.page.snapshot().ok()?.session;
+                let item = session.instances().get(at as usize)?;
+                if matches!(placement, [Input::Text("morph")]) {
+                    let radius = item.properties.slice(session.properties())?.iter().rev()
+                        .find(|p| p.key == 19).and_then(|p| session.values().double(p.value))
+                        .filter(|r| r.is_finite()).unwrap_or(0.).max(0.).min(f.width.min(f.height) * 0.5);
+                    w.floats(&[live.page.morph_corner_radius_for_identity(item.identity, radius).ok()?.unwrap_or(radius)])?;
+                } else {
+                    w.u64(item.identity.0)?;
+                }
             }
         }
         [Input::Text("style"), Input::Text(name)] => {
@@ -6452,6 +6470,31 @@ ScrollView { List { for i in range(100) key i { SearchField("Name", text: $query
     }
 
     #[test]
+    fn opening_frames_identify_repeated_layers_after_a_lazy_list() {
+        let id = test_page(r#"VStack {
+            ScrollView { List { for i in range(200) key i { Rect().frame(height: 30) } } }.frame(height: 90)
+            for id in ["one", "two"] key id { Rect().frame(height: 10).id(id) }
+            Rect().frame(height: 20).animation(duration: 0.3)
+        }"#);
+        let frames = query(id, &[Input::Text("openingFrames")]).unwrap();
+        let reply = query(id, &[Input::Text("openingFrames"), Input::Text("layers")]).unwrap();
+        let selected = reply.strip_prefix(frames.as_slice()).unwrap();
+        assert_eq!(selected.len(), 3 * 12);
+        crate::with_page_snapshot(id, |s| {
+            let layers: Vec<_> = selected.chunks_exact(12).map(|entry| {
+                let key = u64::from_le_bytes(entry[..8].try_into().unwrap());
+                let at = u32::from_le_bytes(entry[8..].try_into().unwrap()) as usize;
+                let item = &s.session.instances()[at];
+                assert_eq!(item.identity.0, key);
+                (item.node.0, at)
+            }).collect();
+            assert_eq!(layers[0].0, layers[1].0);
+            assert_ne!(layers[0].1, layers[1].1);
+        }).unwrap();
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn opening_frames_leave_out_lazy_rows_and_keep_following_siblings() {
         let id = test_page("VStack { ScrollView { List { for i in range(200) key i { Rect().frame(height: 30) } } }.frame(height: 90)\nRect().frame(width: 20, height: 10) }");
         let frames = query(id, &[Input::Text("openingFrames")]).unwrap();
@@ -7860,7 +7903,7 @@ fn a_drop_shield_leaves_out_a_target_that_a_window_scrolls_under_hosted_views() 
     let id = super::motion_tests::test_page(r#"
         ScrollView { Rect().frame(width: 80, height: 40).aboveNatives().onDropHover { } }
     "#);
-    for (window, shields) in [(Input::Bool(false), false), (Input::Bool(true), true), (Input::Int(0), false), (Input::Int(1), true), (Input::Null, true)] {
+    for (window, shields) in [(Input::Bool(false), false), (Input::Bool(true), true), (Input::Int(0), false), (Input::Int(1), false), (Input::Int(4 | 8), false), (Input::Int(1 | 4), true), (Input::Int(1 | 8), true), (Input::Null, true)] {
         let area = [Input::Text("dropShield"), Input::Double(0.), Input::Double(0.), Input::Double(200.), Input::Double(200.), window];
         assert_eq!(!query(id, &area).unwrap().is_empty(), shields);
     }

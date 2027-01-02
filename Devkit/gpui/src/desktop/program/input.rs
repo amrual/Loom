@@ -760,12 +760,21 @@ impl Page {
         let [x, y] = at;
         if pointer == Pointer::Press {
             self.0.hands.pressed_with.set([clicks, modifiers]);
+            let reaches = self.reaches_field(at);
+            self.0.holder.borrow_mut().reach_field(reaches);
         }
         if !matches!(pointer, Pointer::Move { held: true } | Pointer::RightDrag) {
             self.ask_views(Point { x, y }, Asks::Pointer);
         }
         let steps = self.0.holder.borrow_mut().pointer(pointer, Point { x, y }, |slot, at| self.held_at(slot, at));
         self.follow_steps(pointer, steps, at, clicks, modifiers)
+    }
+
+    fn reaches_field(&self, at: [f64; 2]) -> bool {
+        self.inner_under(at).is_some_and(|(page, spot)| {
+            let [x, y] = point(spot);
+            page.ask(&[Input::Text("fieldTakesPress"), x, y]).is_some_and(|field| !field.is_empty()) || page.reaches_field(spot)
+        })
     }
 
     pub(super) fn hand_on_press(&self) {
@@ -954,7 +963,7 @@ impl Page {
                 self.give(at, flags(modifiers), None, &rows[usize::from(!keeps_focus)..]);
                 match self.closed_search(at) {
                     _ if self.grabs_body(at) => hands.holds_body.set(true),
-                    _ if keeps_focus || keeps_keys || self.read(|page| page.session.declines_focus()) == Some(true) => (),
+                    _ if keeps_focus || keeps_keys || loom_bridge::declines_press(self.0.id, Point { x: at[0], y: at[1] }) => (),
                     Some(field) => self.type_row(&[Input::Int(typing::FOCUS), Input::Int(field as i64), Input::Int(0)]),
                     None => self.focus(Input::Null, at, clicks, is_shifted),
                 }

@@ -1,4 +1,3 @@
-import CLoomBridge
 import LoomCompiler
 import LoomCore
 import LoomGeometry
@@ -113,17 +112,6 @@ final class HostedDocumentTests: XCTestCase {
         XCTAssertTrue(page.document.click(at: CGPoint(x: 20, y: 20)))
         _ = page.session.runtime.flush()
         XCTAssertFalse(page.document.click(at: CGPoint(x: 20, y: 20)))
-    }
-
-    func testATrackKeepsNoTimesOfAViewAtRest() {
-        let stops: [Double] = [0, 0, 0, 1, 1, 2, 0, 2, 1, 1]
-        let times: [Double] = [0, 1, 2, 3, 4, 5]
-        var frames = [LoomPathFrame](repeating: .init(), count: 6)
-        let run = loom_path_run(stops, stops.count, 0, times, times, times.count, 0, &frames, frames.count)
-        XCTAssertEqual(frames.prefix(run.count).map(\.time), [0, 1, 2, 5])
-        XCTAssertEqual(frames.prefix(run.count).map(\.y), [0, 1, 2, 2])
-        let still: [Double] = [0, 0, 20, 1, 1, 10, 0, 10, 1, 1]
-        XCTAssertEqual(loom_path_run(still, still.count, 5, [0, 1], [0, 0], 2, 5, &frames, frames.count).count, 0)
     }
 
     func testMirroredScrollPathKeepsTheVerticalDefaultAndInterpolatesEveryChannel() throws {

@@ -15,44 +15,8 @@ private final class TestOverlayEffect: LoomOverlayEffect {
 }
 
 final class OverlayEffectTests: XCTestCase {
-    func testOnlyANonemptyNameInstallsAHandler() {
-        for value in [Value.null, .string("x"), .record([:]), .record(["then": .string("")])] {
-            XCTAssertNil(LoomOverlayEffects.then(value))
-        }
-        XCTAssertEqual(LoomOverlayEffects.then(.record(["then": .string("land")])), "land")
-    }
-
     private func drain() {
         for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
-    }
-
-    private func telegramKeyframes(from source: CGPoint, to target: CGPoint, elevation: CGFloat) -> [CGPoint] {
-        let mid = CGPoint(x: (source.x + target.x) / 2, y: source.y - elevation)
-        let x1 = source.x, y1 = source.y, x2 = mid.x, y2 = mid.y, x3 = target.x, y3 = target.y
-        let d = (x1 - x2) * (x1 - x3) * (x2 - x3)
-        let a = (x3 * (y2 - y1) + x2 * (y1 - y3) + x1 * (y3 - y2)) / d
-        let b = (x1 * x1 * (y2 - y3) + x3 * x3 * (y1 - y2) + x2 * x2 * (y3 - y1)) / d
-        let c = (x2 * x2 * (x3 * y1 - x1 * y3) + x2 * (x1 * x1 * y3 - x3 * x3 * y1) + x1 * x3 * (x3 - x1) * y2) / d
-        return (0..<10).map { i in
-            let k = CGFloat(i) / 9
-            let x = source.x * (1 - k) + target.x * k
-            return CGPoint(x: x, y: a * x * x + b * x + c)
-        }
-    }
-
-    func testParabolaMatchesTheReactionFlightInUnflippedSpace() {
-        let height: CGFloat = 400
-        for (from, to) in [(CGPoint(x: 20, y: 300), CGPoint(x: 200, y: 60)), (CGPoint(x: 250, y: 40), CGPoint(x: 30, y: 350))] {
-            let up = { (p: CGPoint) in CGPoint(x: p.x, y: height - p.y) }
-            let reference = telegramKeyframes(from: up(from), to: up(to), elevation: up(from).y < up(to).y ? 50 : -50).map(up)
-            let ours = LoomParabola.points(from: from, to: to, elevation: 50)
-            for (r, o) in zip(reference, ours) {
-                XCTAssertEqual(r.x, o.x, accuracy: 0.001)
-                XCTAssertEqual(r.y, o.y, accuracy: 0.01)
-            }
-        }
-        let vertical = LoomParabola.points(from: CGPoint(x: 10, y: 100), to: CGPoint(x: 10, y: 10), elevation: 50)
-        XCTAssertTrue(vertical.allSatisfy { $0.x.isFinite && $0.y.isFinite }, "a vertical flight has no division by zero")
     }
 
     func testVerticalFlightInstallsFiniteKeyframesAndPulse() throws {
@@ -230,23 +194,5 @@ final class OverlayEffectTests: XCTestCase {
         XCTAssertEqual(view.overlayEffectCount, 1)
     }
 
-    @MainActor func testReduceMotionSkipsTheFlight() throws {
-        LoomStandardLibrary.reduceMotionOverride = true
-        defer { LoomStandardLibrary.reduceMotionOverride = nil }
-        let document = try LoomCompiler.compile("""
-        import effects
-        state landed = false
-        on go() { effects.fly("sticker:1", [0, 0, 10, 10], "status", ["then": "land"]) }
-        on land() { landed = true }
-        Text("x").id("status")
-        """, trust: .app)
-        let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
-        view.overlayEffects = { _, _ in TestOverlayEffect() }
-        view.updateNow()
-        view.runtime.handle("go", [])
-        drain()
-        XCTAssertEqual(view.overlayEffectCount, 0)
-        XCTAssertTrue(view.runtime.value(of: "landed")?.isTruthy ?? false)
-    }
     #endif
 }

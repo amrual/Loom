@@ -67,15 +67,17 @@ final class TextKitEditorTests: XCTestCase {
     }
 
     func testInsertTextCommitsMarkedText() {
-        let (editor, view, _) = makeEditor()
-        view.insertText("ab", replacementRange: notFound)
-        view.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: notFound)
-        view.setMarkedText("にほ", selectedRange: NSRange(location: 2, length: 0), replacementRange: notFound)
-        view.insertText("日本", replacementRange: notFound)
-        XCTAssertEqual(editor.string, "ab日本")
-        XCTAssertFalse(view.hasMarkedText())
-        XCTAssertEqual(view.selectedRange(), NSRange(location: 4, length: 0))
-        XCTAssertEqual(editor.textStorage.attribute(.foregroundColor, at: 3, effectiveRange: nil) as? NSColor, NSColor.black)
+        for (start, marked, committed) in [("に", "にほ", "日本"), ("z", "zg", "中国"), ("ㅎ", "한ㄱ", "한국"), ("´", "e\u{301}", "e\u{301}")] {
+            let (editor, view, _) = makeEditor()
+            view.insertText("ab", replacementRange: notFound)
+            view.setMarkedText(start, selectedRange: NSRange(location: 1, length: 0), replacementRange: notFound)
+            view.setMarkedText(marked, selectedRange: NSRange(location: 2, length: 0), replacementRange: notFound)
+            view.insertText(committed, replacementRange: notFound)
+            XCTAssertEqual(editor.string, "ab" + committed)
+            XCTAssertFalse(view.hasMarkedText())
+            XCTAssertEqual(view.selectedRange(), NSRange(location: 4, length: 0))
+            XCTAssertEqual(editor.textStorage.attribute(.foregroundColor, at: 3, effectiveRange: nil) as? NSColor, NSColor.black)
+        }
     }
 
     func testReplacingTheTextDuringACompositionEndsIt() {

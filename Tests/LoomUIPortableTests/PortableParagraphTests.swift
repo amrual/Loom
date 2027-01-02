@@ -143,16 +143,5 @@ final class PortableParagraphTests: XCTestCase {
         XCTAssertNil(image.cropping(to: CGRect(x: 4, y: 0, width: 2, height: 2)))
         XCTAssertNil(image.cropping(to: .null))
     }
-
-    func testALabelBecomesRichText() {
-        let bold = LoomFont.systemFont(ofSize: 15, weight: .semibold)
-        let label = LoomCoreTextBackend.Label(spans: [.init("one ", font: .systemFont(ofSize: 13), color: LoomColor(red: 1, green: 0, blue: 0, alpha: 0.5)), .init("two", font: bold, color: .black)])
-        let text = label.richText
-        XCTAssertEqual(text.string, "one two")
-        XCTAssertEqual(text.runs.map(\.location), [0, 4])
-        XCTAssertEqual(text.runs.map(\.size), [13, 15])
-        XCTAssertEqual(text.runs.map(\.weight), ["regular", "semibold"])
-        XCTAssertEqual(text.runs.first?.color, .rgba(0xff000080))
-    }
 }
 #endif

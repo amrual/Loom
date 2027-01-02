@@ -23,14 +23,13 @@ func openPage(document: Document, context: LoomUIContext, initialState: [String:
         try page.attach(view.session) { [weak view] in view?.apply($0, context: context) }
         made = view
     }
-    let direction: LoomApp.Environment.Direction = LoomPlatformView.interfaceRightToLeft ? .rightToLeft : .leftToRight
-    guard let page = try? Page("test", destination, initialState, .init(direction: direction, reducedMotion: LoomAccessibilityDisplay.reduceMotion()), opened), let made else {
+    guard let page = try? Page("test", destination, initialState, LoomApplicationPage.currentEnvironment, opened), let made else {
         preconditionFailure("the document of the test does not open")
     }
     opened.page = page
     made.companions[ObjectIdentifier(OpenedPage.self)] = opened
     if startsSources { made.session.activateSources() }
-    if rendersInitially { made.updateNow() }
+    if rendersInitially { made.apply(LoomApplicationPage.currentEnvironment, context: nil) }
     return made
 }
 
@@ -55,7 +54,7 @@ extension LoomUITestCase {
         let view = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: CGRect(x: 0, y: 0, width: 300, height: 300), media: media, trust: .app, rendersInitially: false)
         configure(view)
         keepWindow(view, deferred: true)
-        view.updateNow()
+        view.apply(LoomApplicationPage.currentEnvironment, context: nil)
         return view
     }
 
@@ -106,9 +105,9 @@ extension LoomMacPageView {
     func scrollPosition() -> LoomScrollPosition? { rowPosition() }
     func scrollPosition(id: String) -> LoomScrollPosition? { rowPosition(in: id) }
 
-    func scroll(_ element: Element, by distance: CGFloat, animated: Bool = false) {
+    func scroll(_ element: Element, by distance: CGFloat, animated: Bool = false, flash: Bool = false) {
         guard let owner = instance(element) else { return }
-        _ = session.request([.string("scrollFlight"), owner, .double(distance), .bool(animated)], observing: true)
+        _ = session.request([.string("scrollFlight"), owner, .double(distance), .bool(animated), .bool(flash)], observing: true)
         session.dirty = true
         needsLayout = true
         updateNow()
@@ -121,7 +120,7 @@ extension LoomMacPageView {
     func reveal(id: String) -> Bool { reveal(id: id, animated: false, flash: false) }
     func startSources() { session.activateSources() }
 
-    func scroll(_ element: Element, toOffset offset: CGFloat, animated: Bool = false) { scroll(element, by: offset - element.scrollPosition) }
+    func scroll(_ element: Element, toOffset offset: CGFloat, animated: Bool = false, flash: Bool = false) { scroll(element, by: offset - element.scrollPosition, animated: animated, flash: flash) }
 
     func scrollWheel(with event: NSEvent, at point: CGPoint) {
         guard let wheel = event.cgEvent?.copy() else { return }

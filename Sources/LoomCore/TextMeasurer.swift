@@ -36,6 +36,7 @@ public extension Element {
 }
 
 package protocol LoomRustMeasurer: TextMeasurer {
+    var leasesHostText: Bool { get set }
     func pageMeasurement(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]?
 }
 

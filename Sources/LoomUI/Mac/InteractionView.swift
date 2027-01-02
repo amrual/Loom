@@ -8,12 +8,6 @@ final class LoomInteractionLayer: CALayer {
     override var opacity: Float { didSet { if opacity != oldValue { onOpacity?() } } }
 }
 
-extension [CALayer] {
-    func roundness(of size: CGSize) -> CGFloat? {
-        flatMap { [$0] + ($0.sublayers ?? []) }.first { $0.cornerRadius > 0 && $0.bounds.size == size }?.cornerRadius
-    }
-}
-
 extension CALayer {
     var rustGlassLayer: LoomLayer? { sublayers?.first as? LoomLayer }
 }

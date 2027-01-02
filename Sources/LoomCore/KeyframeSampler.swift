@@ -50,11 +50,6 @@ extension LoomKeyframes {
         if let own = track.flatMap({ trackCurves[$0] }) { return [own] }
         return curves.flatMap { $0.isEmpty ? nil : $0 } ?? [timing]
     }
-
-    package func playedBlur(maximumBlur: Double) -> [Double]? {
-        guard let frames = values["blur"], !frames.isEmpty else { return nil }
-        return frames.map { min(maximumBlur, max(0, $0)) }
-    }
 }
 
 public struct LoomKeyframeClock {

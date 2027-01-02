@@ -2408,11 +2408,12 @@ VStack {{ Text("sheet")
         });
         let first = || {
             assert!(crate::page_presented(page.id, page.page(|live| live.page.snapshot().unwrap().revision)));
-            let rows = super::queries::query(page.id, &[Input::Text("renderedRows"), Input::Null, Input::Null,
-                Double(0.), Double(0.), Double(0.), Double(420.), Double(400.), Double(0.)]).unwrap();
-            let index = u32::from_le_bytes(rows[4..8].try_into().unwrap());
-            let y = f64::from_le_bytes(rows[25..33].try_into().unwrap());
-            (index, y)
+            page.page(|live| {
+                let index = live.page.scroll_instance(None).unwrap();
+                let layout = live.page.snapshot().unwrap().layout;
+                let (_, row, y) = layout.row_in_view(layout.element(index as usize).unwrap()).unwrap();
+                (row, y)
+            })
         };
         for _ in 0..10 { page.wheel(point, 0., -50.); }
         assert_eq!(offset(), 500.);
@@ -2623,21 +2624,24 @@ fn a_first_pull_moves_the_visible_row_at_either_edge_and_yields_to_a_jump() {
             let instance = page.named_instance(&format!("row{row}")).unwrap();
             (row, page.inspected_frame(instance).unwrap().y, y, end)
         };
-        let (_, rest, y, limit) = first(&mut page);
+        let (anchor_row, rest, y, limit) = first(&mut page);
         assert!(if count == 3 { limit == 0. } else { limit > 1000. });
         assert_eq!(y, if bottom { limit } else { 0. });
         let mut previous = 0.;
         for &distance in distances {
-            let target = f64::abs(distance);
-            let drag = (target * 400. / (0.075 * (400. - target))).ceil() * if distance > 0. { -1. } else { 1. };
+            let raw = -distance * 400. / (0.075 * (400. - f64::abs(distance)));
+            let drag = if raw > previous { raw.ceil() } else { raw.floor() };
+            let initial_bottom = bottom && previous == 0.;
             surface.now += 1. / 60.;
             let events = [Touch::HostBounces(true), Touch::HostRests(true), Touch::Wheel {
-                point: at(150., 200.), dx: 0., dy: drag - previous, precise: true, inverted: false,
+                point: at(150., 200.), dx: 0., dy: if initial_bottom { -distance } else { drag - previous }, precise: true, inverted: false,
                 phase: if previous == 0. { Phase::Began } else { Phase::Changed }, momentum: Phase::None, modifiers: 0,
             }].map(|event| TimedInput { time: surface.now, event });
             page.step_inputs(&[], &events, surface, &mut Host, |_, _, _| Tap::default()).unwrap();
-            previous = drag;
-            let (current, shown, y, limit) = first(&mut page);
+            previous = if initial_bottom { raw } else { drag };
+            let (current, _, y, limit) = first(&mut page);
+            let anchor = page.named_instance(&format!("row{anchor_row}")).unwrap();
+            let shown = page.inspected_frame(anchor).unwrap().y;
             let actual = y - if bottom { limit } else { 0. };
             if actual != distance || shown != rest - distance {
                 differences.push((count, bottom, distance, actual, current, rest - distance, shown));
@@ -2654,4 +2658,26 @@ fn a_first_pull_moves_the_visible_row_at_either_edge_and_yields_to_a_jump() {
         }
     }
     assert!(differences.is_empty(), "{differences:?}");
+}
+
+#[test]
+fn host_insets_shift_content_and_follow_a_replaced_root_scroll() {
+    for loading in [false, true] {
+        let mut view = Pointer::sized(r#"state loading = true
+            if loading { ScrollView { Text("wait") } }
+            else { ScrollView { VStack { Text("a") }.id("stack") }.id("root") }"#, 200., 200.);
+        if !loading {
+            view.write(&[("loading", Input::Bool(false))]);
+            assert_eq!(view.drawn("stack").y, 0.);
+        }
+        view.page.set_host_insets(Some([50., 10.])).unwrap();
+        view.write(&[("loading", Input::Bool(false))]);
+        for _ in 0..2 {
+            assert_eq!(view.insets("root"), [50., 10.]);
+            let stack = view.drawn("stack");
+            assert_eq!(stack.y, 50.);
+            assert_eq!(view.content_height("root"), stack.y + stack.height + 10.);
+            view.step(&[], &[]);
+        }
+    }
 }

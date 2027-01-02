@@ -258,7 +258,7 @@ impl Player {
 
     pub fn stop(&mut self) {
         self.playing = false;
-        self.crossfade = None;
+        self.dirty |= self.crossfade.take().is_some();
     }
 
     pub fn set_speed(&mut self, speed: f32) {

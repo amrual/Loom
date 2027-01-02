@@ -871,6 +871,8 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     live.page.miss_layers(Vec::new());
                     if let Some((window, topmost)) = policy {
                         live.page.check_press_target(window, topmost);
+                    } else if matches!(event, Control::ClickPress { .. }) && live.page.checks_window() {
+                        live.page.check_press_target(true, true);
                     }
                     let monitors = matches!(event, Control::ClickPress { .. } | Control::Release { .. } | Control::CancelPress
                         | Control::Pinch { .. } | Control::DragBegin { .. } | Control::DragEnd { .. })

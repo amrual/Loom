@@ -3204,7 +3204,7 @@ mod tests {
             let [one, two] = ["one", "two"].map(|name| named(page, name));
             let list = |ids: &[u64]| ids.iter().flat_map(|&id| [Input::Int(0), Input::Int(id as i64)]).collect::<Vec<_>>();
             let over = list(&[one, two]);
-            assert!(loom_bridge::ask_page(page, &[Input::Text("hostedPlanes"), Input::Int(1), Input::List(&[]), Input::List(&[])]).is_some());
+            assert!(loom_bridge::ask_page(page, &[Input::Text("hostedPlanes"), Input::Int(1 | 8), Input::List(&[]), Input::List(&[])]).is_some());
             assert_eq!(loom_bridge::ask_page(page, &[Input::Text("raiseInScrolls"), Input::List(&over), Input::List(&[])]).unwrap(), [1]);
             let entries = planes(&[scrolled("page.two", page, two), scrolled("page.one", page, one)]);
             (outer, vec![("page", page), ("view", view)], entries, vec![page, view])
@@ -4572,6 +4572,12 @@ mod tests {
                 assert!(shows(page), "the page shows it again when its host puts it back");
                 let block = loom_text_private_block(page, 0);
                 seat(cx, None);
+                supply(page, 8, Some("other"));
+                assert_eq!(text::loom_text_ascent(block), 0., "a hidden page kept a replaced block");
+                seat(cx, Some(page));
+                assert!(shows(page));
+                let block = loom_text_private_block(page, 0);
+                seat(cx, None);
                 assert!(loom_bridge::loom_bridge_free(page));
                 seat(cx, None);
                 left += usize::from(text::loom_text_ascent(block) > 0.);
@@ -4632,6 +4638,27 @@ mod tests {
                 assert!(pages.iter().all(|&page| loom_bridge::loom_bridge_free(page)));
             });
         }
+    }
+
+    #[test]
+    fn return_after_the_host_takes_focus_does_not_submit_a_secret() {
+        two(|cx, _, _| {
+            let page = page_of(7, r#"state sent = 0
+                TextField("Password").secure().secretField("pin").frame(width: 200, height: 100).onTap { sent += 1 }"#);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            click(cx, window);
+            type_letter(cx, window, "x");
+            assert_eq!(loom_bridge::with_page(page, |p| p.focused_identity().is_some() && p.types_secret()), Some(true));
+            host_types_in(cx, window, 5, c"host");
+            assert_eq!(loom_bridge::with_page(page, |p| p.focused_identity().is_some()), Some(false));
+            let before = taps(page);
+            press_key(cx, window, "enter");
+            draw(cx, window);
+            assert_eq!(taps(page), before);
+            close(cx, window);
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
     }
 
     #[test]

@@ -136,23 +136,23 @@ fn selection_range(
 impl Editor {
     /// What a copy puts on the clipboard; `None` leaves the clipboard as it is.
     pub fn copy(&mut self, media: ClipMedia) -> Option<Clip> {
-        let blocks = self.selected_fragment(media);
+        let (low, high) = self.selection_grapheme_range();
+        let blocks = self.selected_fragment(low, high, media);
         if blocks.is_empty() && !self.has_selection() {
             return None;
         }
         let cells = if blocks.is_empty() { None } else { self.selected_cells_text() };
         let text = cells.unwrap_or_else(|| match self.has_selection() {
-            true => self.text_between(&self.document.blocks, 0, self.from(), self.to()),
+            true => self.text_between(&self.document.blocks, 0, low, high),
             false => plain_text(&blocks),
         });
         Some(Clip { text, blocks })
     }
 
-    fn selected_fragment(&mut self, media: ClipMedia) -> Vec<Block> {
+    fn selected_fragment(&mut self, low: usize, high: usize, media: ClipMedia) -> Vec<Block> {
         if let Some(table) = self.selected_table() {
             return vec![table];
         }
-        let (low, high) = (self.from(), self.to());
         let in_author = self
             .document
             .text(low)
@@ -167,14 +167,15 @@ impl Editor {
     /// The part of a stack between two places, as blocks of their own.
     fn sliced(&mut self, blocks: &[Block], base: usize, low: usize, high: usize, media: ClipMedia) -> Vec<Block> {
         let mut found = Vec::new();
+        let (selected_low, selected_high) = (self.from(), self.to());
         for (node, block) in starts(blocks, base) {
             let start = block.text_start(node);
             let (lower, upper) = (low.max(start), high.min(start + block.text_length()));
             let covers_empty = block.text_length() == 0 && low <= start && start < high;
             let cut = |runs: &[Run]| slice(runs, lower.saturating_sub(start), upper.saturating_sub(start));
             // A media block goes when the selection covers all of it, or is the block itself.
-            let whole = low <= node && high >= start + block.text_length();
-            let chosen = low == node && high <= start;
+            let whole = selected_low <= node && selected_high >= start + block.text_length();
+            let chosen = selected_low == node && selected_high <= start;
             match &block.kind {
                 Kind::Media(_) | Kind::Group(_) if media == ClipMedia::Allowed && (whole || chosen) => {
                     let mut taken = block.clone();
@@ -215,7 +216,9 @@ impl Editor {
                         found.push(Block { id: self.new_id(), kind });
                     }
                 }
-                Kind::Quote { collapsed: true, .. } if low <= node && high >= node + block.node_size() => {
+                Kind::Quote { collapsed: true, .. }
+                    if selected_low <= node && selected_high >= node + block.node_size() =>
+                {
                     let mut quote = block.clone();
                     self.renew(&mut quote);
                     found.push(quote);
@@ -227,7 +230,7 @@ impl Editor {
                         found.push(Block { id: self.new_id(), kind });
                     }
                 }
-                Kind::Buttons { .. } if low <= node && high >= node + block.node_size() - 2 => {
+                Kind::Buttons { .. } if selected_low <= node && selected_high >= node + block.node_size() - 2 => {
                     let mut row = block.clone();
                     self.renew(&mut row);
                     found.push(row);
@@ -378,15 +381,19 @@ impl Editor {
     /// A cut takes the selection away only when every picture that would go with it is on the clipboard: what
     /// the copy of the same selection holds. Else the document stays.
     pub(crate) fn cut(&mut self, media: ClipMedia) {
-        if self.has_selection() && self.cut_keeps_media(media) {
-            self.editing(Joins::Nothing, false, |editor| editor.replace_selection(""));
+        if !self.has_selection() {
+            return;
+        }
+        let (low, high) = self.selection_grapheme_range();
+        if self.cut_keeps_media(low, high, media) {
+            self.editing(Joins::Nothing, false, |editor| editor.replace_selection_in(low, high, ""));
         }
     }
 
     /// A delete removes only blocks that the selection covers whole, at any depth of quotes.
-    fn cut_keeps_media(&mut self, media: ClipMedia) -> bool {
+    fn cut_keeps_media(&mut self, low: usize, high: usize, media: ClipMedia) -> bool {
         let mut carried = Vec::new();
-        media_ids(&self.selected_fragment(media), &mut carried);
+        media_ids(&self.selected_fragment(low, high, media), &mut carried);
         let (low, high) = (self.from(), self.to());
         let mut removed = Vec::new();
         covered_media(&self.document.blocks, 0, low, high, &mut removed);

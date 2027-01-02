@@ -415,7 +415,7 @@ pub fn media_played(id: u64, instance: u32, event: loom_motion::MediaEvent) {
 }
 
 pub use pointer::{window_finger, window_pointer, window_scroll};
-pub use holder::{Ground, Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, ask_hits, holds_slot, inner_slots, keeps_wheel, place_spoken, scroll_places};
+pub use holder::{Ground, Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, ask_hits, declines_press, holds_slot, inner_slots, keeps_wheel, place_spoken, scroll_places};
 
 type PageHandle = Mutex<Option<Box<LivePage>>>;
 
@@ -3485,6 +3485,7 @@ fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f
             };
             out.byte(role as u8)?;
             out.byte(u8::from(node.enabled))?;
+            let digits = direct && node.role == Role::Group && instance.kind == loom_runtime::layout::tree::Kind::CodeField as u8;
             out.byte(u8::from(node.focused))?;
             let lists_tabs = instance.kind == loom_runtime::layout::tree::Kind::Segments as u8;
             let is_link = node.link.is_some() || match live.hosted_texts.get(&node.instance) {
@@ -3495,7 +3496,7 @@ fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f
             let clip = placed.and_then(|(_, clip)| clip);
             let is_secret = loom_runtime::access::is_secret(snapshot.session, node.instance).unwrap_or(true);
             let joins = direct && lists_tabs && node.parent.and_then(|p| nodes.get(p as usize)).is_some_and(|p| p.role == Role::TabGroup);
-            out.byte(u8::from(is_link) | u8::from(lists_tabs) << 1 | u8::from(shown.is_some()) << 2 | u8::from(placed.is_some()) << 3 | u8::from(clip.is_some()) << 4 | u8::from(is_secret) << 5 | u8::from(instance.kind == loom_runtime::layout::tree::Kind::SearchField as u8) << 6 | u8::from(joins) << 7)?;
+            out.byte(u8::from(is_link) | u8::from(lists_tabs || digits) << 1 | u8::from(shown.is_some()) << 2 | u8::from(placed.is_some()) << 3 | u8::from(clip.is_some()) << 4 | u8::from(is_secret) << 5 | u8::from(instance.kind == loom_runtime::layout::tree::Kind::SearchField as u8) << 6 | u8::from(joins) << 7)?;
             if let Some((frame, _)) = placed {
                 out.floats(&[frame.x, frame.y, frame.width, frame.height])?;
                 if let Some(clip) = clip {
@@ -3530,7 +3531,23 @@ fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f
                     acts.insert(node.instance,(node.focused,linked,made));
                 }
             }
-            if lists_tabs {
+            if digits {
+                let cells = loom_runtime::access::code_cells(snapshot.session, snapshot.layout, node).ok()?;
+                out.count(cells.items.len())?;
+                for (i, cell) in cells.items.iter().enumerate() {
+                    let mut f = cell.frame;
+                    if hit as usize == row && local.is_some_and(|(x, y)| x >= f.x && y >= f.y && x < f.x + f.width && y < f.y + f.height) {
+                        hit_part = u32::try_from(i + 1).ok()?;
+                    }
+                    if let Some((base, _)) = placed {
+                        f.x += base.x;
+                        f.y += base.y;
+                    }
+                    out.string(&cell.label)?;
+                    out.byte(16 | u8::from(cell.is_focused) << 5 | u8::from(cells.allowed.has(loom_runtime::access::Allowed::FOCUS)) << 6)?;
+                    out.floats(&[f.x, f.y, f.width, f.height])?;
+                }
+            } else if lists_tabs {
                 let tabs = loom_runtime::access::segments(snapshot.session, snapshot.layout, snapshot.display.drawing(), node).ok()?;
                 out.count(tabs.items.len())?;
                 let picked = local.filter(|_| hit as usize == row).and_then(|(x, y)| tabs.items.iter().position(|tab| {
@@ -5321,6 +5338,8 @@ mod appearance_tests;
 mod child_swap_tests;
 #[cfg(test)]
 mod layer_content_tests;
+#[cfg(test)]
+mod overlay_effect_tests;
 #[cfg(test)]
 mod code_cells_tests;
 #[cfg(test)]

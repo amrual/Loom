@@ -234,3 +234,198 @@ mod tests {
         assert_eq!(run.sample(1.0, 2, |_| Some((0, 1, 1.2))), Some((0, 1, 1.2)));
     }
 }
+
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Presentation {
+    pub model: [f64; 6],
+    pub shown: [f64; 6],
+    pub from: [f64; 4],
+    pub to: [f64; 4],
+    pub time: f64,
+    pub inherited: f64,
+    pub begin: f64,
+    pub duration: f64,
+    pub speed: f64,
+    pub offset: f64,
+    pub repeats: f64,
+    pub repeat_duration: f64,
+    pub fraction: f64,
+    pub count: usize,
+    pub lower: usize,
+    pub upper: usize,
+    pub property: u8,
+    pub grouped: bool,
+    pub reverses: bool,
+    pub removes: bool,
+    pub before: bool,
+    pub after: bool,
+    pub discrete: bool,
+    pub additive: bool,
+    pub has_from: bool,
+    pub has_to: bool,
+    pub active: bool,
+    pub segment: bool,
+}
+
+impl Presentation {
+    fn active_time(&self) -> Option<f64> {
+        let duration = self.duration;
+        if !(duration > 0.) { return None }
+        let elapsed = if self.begin == 0. && !self.grouped { 0. } else { self.time - self.begin };
+        let mut time = elapsed * self.speed + self.offset;
+        let cycle = if self.reverses { duration * 2. } else { duration };
+        let repeats = if self.repeat_duration > 0. { self.repeat_duration / cycle } else { self.repeats.max(1.) };
+        let total = cycle * repeats;
+        if time < 0. {
+            if !self.before { return None }
+            time = 0.;
+        }
+        if time >= total {
+            if (!self.grouped && self.removes) || !(self.after || self.grouped && time <= total) { return None }
+            return Some(if self.reverses { 0. } else { duration });
+        }
+        let within = time % cycle;
+        Some(if self.reverses && within > duration { cycle - within } else { crate::number::min(within, duration) })
+    }
+
+    fn select(&mut self, times: &[f64]) {
+        let end = self.count - 1;
+        let key = |i: usize| if times.is_empty() { i as f64 / end as f64 } else { times[i] };
+        let p = self.fraction;
+        self.fraction = 0.;
+        if end == 0 || p <= key(0) {
+            self.lower = 0;
+            self.upper = 0;
+        } else if p >= key(end) {
+            self.lower = end;
+            self.upper = end;
+        } else {
+            self.upper = (1..end).find(|&i| !(p >= key(i))).unwrap_or(end);
+            self.lower = self.upper - 1;
+            if !self.discrete {
+                let start = key(self.lower);
+                let span = key(self.upper) - start;
+                self.fraction = if span > 0. { (p - start) / span } else { 1. };
+            }
+        }
+        self.segment = true;
+    }
+
+    pub fn sample(&mut self, kind: u32, points: [f64; 4], times: &[f64]) {
+        let ease = |p| if kind == 6 { crate::bezier(points, p) } else { p };
+        if self.segment {
+            if self.lower != self.upper { self.fraction = ease(self.fraction); }
+        } else {
+            self.active = false;
+            if !(self.duration > 0.) { self.duration = self.inherited; }
+            let Some(time) = self.active_time() else { return };
+            if !times.is_empty() && times.len() != self.count { return }
+            self.active = true;
+            self.fraction = if kind == 7 {
+                let [mass, stiffness, damping, velocity] = points;
+                if mass > 0. && stiffness > 0. {
+                    let omega = (stiffness / mass).sqrt();
+                    let ratio = damping / (2. * (mass * stiffness).sqrt());
+                    let (remaining, impulse) = crate::curve::spring_response(omega, ratio, time);
+                    1. - (remaining - velocity * impulse)
+                } else { 1. }
+            } else {
+                ease(unit(time / self.duration))
+            };
+            if self.property == 0 {
+                self.time = if kind == 6 { self.fraction * self.duration } else { time };
+                return;
+            }
+            if self.count > 0 {
+                self.select(times);
+                return;
+            }
+        }
+        let (first, width) = match self.property {
+            1 => (0, 2),
+            2 => (0, 1),
+            3 => (1, 1),
+            4 => (2, 4),
+            5 => (2, 2),
+            6..=9 => (self.property as usize - 4, 1),
+            _ => return,
+        };
+        for i in 0..width {
+            let index = first + i;
+            let default = if self.additive { 0. } else { self.model[index] };
+            let from = if self.has_from { self.from[i] } else { default };
+            let to = if self.has_to { self.to[i] } else { default };
+            let value = from + (to - from) * self.fraction;
+            self.shown[index] = if self.additive { self.shown[index] + value } else { value };
+        }
+    }
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::Presentation;
+
+    fn animation(time: f64) -> Presentation {
+        Presentation { time, begin: 1., duration: 2., speed: 1., removes: true, ..Default::default() }
+    }
+
+    #[test]
+    fn presentation_respects_fills_group_boundaries_and_reversed_cycles() {
+        let mut step = animation(0.);
+        assert_eq!(step.active_time(), None);
+        step.before = true;
+        assert_eq!(step.active_time(), Some(0.));
+        step.time = 3.;
+        step.after = true;
+        assert_eq!(step.active_time(), None);
+        step.removes = false;
+        assert_eq!(step.active_time(), Some(2.));
+        step.reverses = true;
+        step.repeats = 2.;
+        step.time = 8.;
+        assert_eq!(step.active_time(), Some(1.));
+        step.repeat_duration = 5.;
+        assert_eq!(step.active_time(), Some(0.));
+        step = Presentation { duration: 0., inherited: 2., grouped: true, ..animation(3.) };
+        step.sample(0, [0.; 4], &[]);
+        assert!(step.active);
+        assert_eq!(step.time, 2.);
+        step.time = 3.1;
+        step.sample(0, [0.; 4], &[]);
+        assert!(!step.active);
+    }
+
+    #[test]
+    fn presentation_samples_key_times_discrete_steps_and_segment_curves() {
+        let mut step = Presentation { property: 3, count: 3, ..animation(2.) };
+        step.sample(0, [0.; 4], &[0., 0.25]);
+        assert!(!step.active);
+        step.sample(0, [0.; 4], &[0., 0.25, 1.]);
+        assert_eq!((step.lower, step.upper, step.fraction), (1, 2, 1. / 3.));
+        step.has_to = true;
+        step.to[0] = 30.;
+        step.sample(6, [0., 0., 0.58, 1.], &[]);
+        assert!(step.shown[1] > 10.);
+        step.segment = false;
+        step.discrete = true;
+        step.sample(0, [0.; 4], &[]);
+        assert_eq!((step.lower, step.upper, step.fraction), (1, 2, 0.));
+    }
+
+    #[test]
+    fn presentation_blends_model_defaults_and_additive_bounds() {
+        let mut step = Presentation {
+            model: [10., 20., 30., 40., 50., 60.],
+            from: [2., 4., 6., 8.], has_from: true, property: 4, ..animation(2.)
+        };
+        step.sample(0, [0.; 4], &[]);
+        assert_eq!(step.shown, [0., 0., 16., 22., 28., 34.]);
+        step.additive = true;
+        step.sample(0, [0.; 4], &[]);
+        assert_eq!(step.shown, [0., 0., 17., 24., 31., 38.]);
+        step.property = 9;
+        step.sample(7, [1., 100., 20., 2.], &[]);
+        assert!((step.shown[5] - (38. + 18. * (-10_f64).exp())).abs() < 1e-12);
+    }
+}

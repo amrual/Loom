@@ -7711,7 +7711,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testTheHostReadsAndClearsWhatWasTypedIntoASecretFieldOfALedWindow() throws {
-        let view = try shownView("state length = 0\nTextField(\"Password\").secure().secretField(\"password\").onChange { length = newValue.length }.frame(width: 200, height: 30).id(\"password\")")
+        let view = try shownView("state length = 0\nstate away = false\nTextField(\"Password\").secure().secretField(\"password\").hidden(away).onChange { length = newValue.length }.frame(width: 200, height: 30).id(\"password\")")
         let secret = LoomSecretField()
         var submitted: [String] = []
         secret.onSubmit = { submitted.append($0) }
@@ -7729,6 +7729,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         sendLed { loom_host_send_text(0, "d", .max, .max) }
         settle()
         XCTAssertTrue(secret.text == "d")
+        for away in [true, false] { view.runtime.set("away", .bool(away)); settle() }
+        XCTAssertTrue(secret.text.isEmpty)
     }
 
     func testFocusMovesMenusAndActivationKeepALedFieldTyping() throws {

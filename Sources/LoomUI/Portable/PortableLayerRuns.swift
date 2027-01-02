@@ -199,7 +199,7 @@ final class LoomLayerRuns: LoomHostMotionPlayer, LoomPlayedLayer {
         }
         if let plan {
             let clip = SimpleLayer()
-            clip.name = LoomKeyframeMirrorSampling.maskName
+            clip.name = LoomKeyframeMask.layerName
             clip.cornerCurve = plan.isContinuous(on: layer.cornerCurve == .continuous) ? .continuous : .circular
             (clip.backgroundColor, clip.borderWidth) = (plan.inverted ? nil : .black, CGFloat(plan.ring))
             mask = (clip, plan.shown())
@@ -328,7 +328,7 @@ extension SimpleLayer: LoomKeyframeTarget {
     }
 
     public func removeKeyframes() {
-        if mask?.name == LoomKeyframeMirrorSampling.maskName { mask = nil }
+        if mask?.name == LoomKeyframeMask.layerName { mask = nil }
         stopKeyframes()
     }
 

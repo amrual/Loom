@@ -438,3 +438,120 @@ fn list_move_slides_the_visible_row_on_the_axis_of_its_list() {
         assert_eq!(position(&page, "row1"), 40.);
     }
 }
+
+#[test]
+fn renderer_insertion_slides_the_row_and_grows_its_card_without_fading_the_new_color() {
+    for (duration, body) in [
+        (0., r#"VStack(spacing: 0) { if show { Rect().frame(width: 100, height: 40) }; Rect().frame(width: 100, height: 40).fill(.accent).id("below") }"#),
+        (0.2, r#"VStack(spacing: 0) { if show { Rect().frame(width: 100, height: 40).fill(.accent) }; Rect().frame(width: 100, height: 40).fill(show ? .accent : .separator).id("below") }"#),
+        (0.2, r#"List(spacing: 0) { if show { Text("new").frame(height: 40) }; Text("row").frame(height: 40).fillWidth().id("below") }"#),
+    ] {
+        let mut stage = Stage::open(&format!("state show = false\n{body}"));
+        stage.size = [300.; 2];
+        stage.draw(0., &[]);
+        super::queries::query(stage.id, &[Text("structuralAnimation"), Double(duration)]).unwrap();
+        let before = stage.look("below");
+        assert_eq!(stage.draw(1., &[("show", Bool(true))]).is_some(), duration > 0.);
+        let start = stage.look("below");
+        stage.draw(1.1, &[]);
+        let middle = stage.look("below");
+        stage.draw(1.2, &[]);
+        let end = stage.look("below");
+        assert!(end.frame.y > before.frame.y, "{body}");
+        near(start.frame.y, if duration == 0. { end.frame.y } else { before.frame.y });
+        near(middle.frame.y, start.frame.y + (end.frame.y - start.frame.y) * eased(0.5));
+        assert_eq!(start.fill, end.fill);
+        assert_eq!(middle.fill, end.fill);
+    }
+    let mut card = Stage::open(r#"state show = false
+        VStack(spacing: 0) { VStack(spacing: 0) {
+            Rect().frame(width: 100, height: 40)
+            if show { Rect().frame(width: 100, height: 40) }
+        }.background(.card).cornerRadius(10).clip().id("card") }"#);
+    card.size = [300.; 2];
+    card.draw(0., &[]);
+    super::queries::query(card.id, &[Text("structuralAnimation"), Double(0.2)]).unwrap();
+    card.draw(1., &[("show", Bool(true))]);
+    near(card.look("card").frame.height, 40.);
+    card.draw(1.1, &[]);
+    near(card.look("card").frame.height, 40. + 40. * eased(0.5));
+    card.draw(1.2, &[]);
+    near(card.look("card").frame.height, 80.);
+}
+
+#[test]
+fn renderer_explicit_animation_reaches_row_opacity_and_position() {
+    for flat in [true, false] {
+        let mut stage = Stage::open(if flat {
+            r#"meta structuralAnimation = 0.2
+            state dim = false
+            List { Text("Row").opacity(dim ? 0.25 : 1).onTap { withAnimation(0.3) { dim = !dim } }.id("row") }"#
+        } else {
+            r#"meta structuralAnimation = 0.2
+            state dim = false
+            VStack(spacing: 0) {
+                Rect().frame(width: 40, height: 40).fill(.accent).onTap { withAnimation(0.3) { dim = !dim } }.id("button")
+                if dim { Rect().frame(width: 100, height: 40) }
+                Rect().frame(width: 100, height: 40).opacity(dim ? 0.5 : 1).fill(.accent).id("row")
+            }"#
+        });
+        stage.size = [300.; 2];
+        stage.draw(0., &[]);
+        if flat { assert_eq!(stage.draw(1., &[("dim", Bool(true))]), None); }
+        let start = stage.look("row");
+        let button = stage.look(if flat { "row" } else { "button" }).frame;
+        stage.click([button.x + button.width / 2., button.y + button.height / 2.]);
+        stage.draw(stage.time, &[]);
+        let now = stage.time;
+        let (from, to) = if flat { (0.25, 1.) } else { (1., 0.5) };
+        assert_eq!(start.opacity, from);
+        stage.draw(now + 0.15, &[]);
+        assert!((from.min(to)..from.max(to)).contains(&stage.look("row").opacity));
+        let middle = stage.look("row");
+        if !flat { assert!(middle.frame.y > start.frame.y); }
+        stage.draw(now + 0.299, &[]);
+        assert_ne!(stage.look("row").opacity, to);
+        stage.draw(now + 0.3, &[]);
+        near(stage.look("row").opacity, to);
+        if !flat { assert!(stage.look("row").frame.y > middle.frame.y); }
+    }
+}
+
+#[test]
+fn renderer_titled_button_defaults_yield_to_explicit_modifiers() {
+    use loom_runtime::model::Value;
+    let mut stage = Stage::open(r#"state off = true
+        HStack {
+            Button("Default") { }.id("default")
+            Button("Styled") { }.background(.secondary).cornerRadius(2).id("styled")
+            Button("Off") { }.disabled(off).id("off")
+            Button { Text("Label") }.onTap { }.id("label")
+        }"#);
+    stage.size = [600., 100.];
+    stage.draw(0., &[]);
+    let [plain, styled, label] = ["default", "styled", "label"].map(|name| stage.instance(name) as usize);
+    stage.page(|live| {
+        let snapshot = live.page.snapshot().unwrap();
+        let session = snapshot.session;
+        let instances = session.instances();
+        let property = |at: usize, key| instances[at].properties.slice(session.properties()).unwrap().iter().rev().find(|p| p.key == key).map(|p| p.value);
+        let name = |at, key| match property(at, key) {
+            Some(Value::String(id)) => Some(session.values().string(id).unwrap()),
+            _ => None,
+        };
+        assert_eq!(name(plain, 17), Some("accent"));
+        assert_eq!(name(plain, 18), Some("accentText"));
+        assert_ne!(name(styled, 17), name(plain, 17));
+        assert!(property(label, 17).is_none());
+        let title = instances.iter().position(|item| item.parent == Some(plain as u32)).unwrap();
+        assert!(matches!(property(title, 27), Some(Value::Int(1))));
+        let height = |at| snapshot.layout.layout.tree.n(snapshot.layout.element(at).unwrap()).frame.height;
+        within(height(plain), height(title).ceil() + 12., 1.);
+    });
+    assert_eq!(stage.look("default").radii, [8.; 4]);
+    assert_eq!(stage.look("styled").radii, [2.; 4]);
+    assert_eq!(stage.look("default").opacity, 1.);
+    assert_eq!(stage.look("off").opacity, 0.5);
+    stage.draw(1., &[("off", Bool(false))]);
+    assert_eq!(stage.look("off").opacity, 1.);
+}

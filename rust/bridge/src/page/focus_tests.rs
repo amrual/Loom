@@ -311,3 +311,48 @@ VStack(spacing: 0) {
     assert_eq!(view.state()[1], "second");
     assert_eq!(view.tab(), Some(view.named("after")));
 }
+
+#[test]
+fn routed_keys_activate_only_the_alternative_that_fits() {
+    let document = super::motion_tests::test_document(r#"
+        state activated = []
+        VStack {
+            ViewThatFits {
+                Group {
+                    Button("Wide") { activated.append("wide") }.frame(minWidth: 480)
+                    Button("Narrow") { activated.append("narrow") }
+                }
+            }
+            Button("Next") { activated.append("next") }
+        }"#);
+    let mut view = Pointer::load(document, loom_runtime::model::Trust::Untrusted, 400., 600.);
+    for (forward, key) in [(true, "return"), (true, "return"), (false, "space")] {
+        view.send(&[Touch::Traverse { forward }]);
+        view.send(&[Touch::Key(key)]);
+    }
+    let session = view.page.snapshot().unwrap().session;
+    let loom_runtime::model::Value::List(activated) = session.state()[0] else { panic!() };
+    let values = session.values();
+    let log: Vec<_> = values.list(activated).unwrap().iter().map(|&v| values.text(v).unwrap()).collect();
+    assert_eq!(log, ["narrow", "next", "narrow"]);
+}
+
+#[test]
+fn routed_keys_leave_a_hidden_control_and_a_hidden_parent() {
+    for action in [
+        r#"Button("Send") { sent += 1; done = true }.hidden(done)"#,
+        r#"HStack { Button("Send") { sent += 1; done = true } }.hidden(done)"#,
+    ] {
+        let document = super::motion_tests::test_document(&format!(r#"
+            state sent = 0
+            state done = false
+            VStack {{ {action}; Button("Next") {{ }} }}"#));
+        let mut view = Pointer::load(document, loom_runtime::model::Trust::Untrusted, 400., 600.);
+        let send = view.tab().unwrap();
+        view.send(&[Touch::Key("space")]);
+        assert!(!view.page.tab_visible(send));
+        assert_eq!(view.focused(), None);
+        view.send(&[Touch::Key("space")]);
+        assert_eq!(view.state()[0], "1");
+    }
+}

@@ -205,4 +205,45 @@ final class KeyframeTrackTests: XCTestCase {
             XCTAssertEqual(shown.transform.m22, pose.m22, accuracy: 1e-6, name)
         }
     }
+
+    func testMirrorUsesTheLayerAnchorAndReportsTheFirstTrack() throws {
+        let k = LoomKeyframes(values: ["blur": [0, 90], "opacity": [-1, 0.5, 3], "cornerRadius": [-4, 8], "x": [0, 10], "scale": [1, 2]],
+                              duration: 4, repeatCount: 1, autoreverse: true)
+        let layer = CALayer()
+        layer.bounds = CGRect(x: 0, y: 0, width: 80, height: 30)
+        layer.anchorPoint = .zero
+        layer.opacity = 0.5
+        let options = LoomKeyframeMirrorOptions(maximumDuration: 3, maximumRepeats: 5, maximumBlur: 20)
+        layer.applyKeyframes(k, options) {}
+        let keys = ["loom.mirror.transform", "loom.mirror.opacity", "loom.mirror.cornerRadius", "loom.mirror.blur"]
+        XCTAssertEqual(layer.animationKeys(), keys)
+        let tracks = try keys.map { try XCTUnwrap(layer.animation(forKey: $0) as? CAKeyframeAnimation) }
+        XCTAssertNotNil(tracks[0].delegate)
+        XCTAssertTrue(tracks.dropFirst().allSatisfy { $0.delegate == nil })
+        XCTAssertEqual(tracks.dropFirst().map { $0.values?.compactMap { ($0 as? NSNumber)?.doubleValue } }, [[0, 0.25, 0.5], [0, 8], [0, 20]])
+        let pose = try XCTUnwrap((tracks[0].values?.last as? NSValue)?.caTransform3DValue)
+        XCTAssertEqual([pose.m11, pose.m22, pose.m41, pose.m42], [2, 2, -30, -15])
+    }
+
+    func testMirrorJoinsAtTheSuppliedTimeAndKeepsMasksOffTheLayerTracks() throws {
+        var k = LoomKeyframes(values: ["opacity": [0, 1]], duration: 4, repeatCount: .infinity, autoreverse: true, delay: 60)
+        let layer = CALayer()
+        let options = LoomKeyframeMirrorOptions(maximumDuration: 3, maximumRepeats: 5)
+        layer.applyKeyframes(k, options, completion: nil)
+        let fade = try XCTUnwrap(layer.animation(forKey: "loom.mirror.opacity"))
+        XCTAssertEqual(fade.duration, 3)
+        XCTAssertEqual(fade.repeatCount, 5)
+        XCTAssertTrue(fade.autoreverses)
+        k.since = 100
+        k.delay = 0
+        layer.applyKeyframes(k, options, completion: nil)
+        XCTAssertEqual(layer.animation(forKey: "loom.mirror.opacity")?.beginTime, layer.convertTime(100, from: nil))
+        k.values = ["maskWidth": [0, 40]]
+        XCTAssertTrue(k.hasMask)
+        layer.applyKeyframes(k, options, completion: nil)
+        XCTAssertTrue((layer.animationKeys() ?? []).isEmpty)
+        XCTAssertNotNil(layer.mask?.animation(forKey: "loom.mirror.maskWidth"))
+        k.values = ["x": [0, 40]]
+        XCTAssertFalse(k.hasMask)
+    }
 }

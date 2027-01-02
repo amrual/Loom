@@ -9,6 +9,7 @@ package struct LoomCopiedPiece {
 }
 
 #if !LOOM_PORTABLE
+import LoomCoreAnimationCA
 package extension LoomMacPageView {
     var isRevealActive: Bool { (reveal?.flags ?? 0) & 2 != 0 }
     var isRevealOpen: Bool { (reveal?.flags ?? 0) & 4 != 0 }
@@ -18,6 +19,7 @@ package extension LoomMacPageView {
         guard page?.closed == false else { return false }
         let p = kind == 3 && !bounds.contains(place) ? CGPoint(x: bounds.midX, y: bounds.midY) : place
         let input: [LoomApp.Value] = kind == 7 ? [.int(kind)] : [.int(kind), .double(p.x), .double(p.y)] + extra
+        let preferred = kind == 2 ? pointerCursor?(p) : nil
         guard let answer = session.pointer(input, window: point, flags: flags, time: Date().timeIntervalSince1970, threshold: dragThreshold) else {
             page?.sourceFailed(PageFailure(.refused, .action))
             return true
@@ -25,8 +27,10 @@ package extension LoomMacPageView {
         if kind < 2 || kind == 7 { held?.cancel(); held = nil }
         if answer.hold >= 0 {
             let work = DispatchWorkItem { [weak self] in
-                guard let self, held != nil, window != nil else { return }
-                if session.pointer([.int(12), .bool(windowPress == nil || pressReachesWindow(nil))], window: point, flags: flags, time: Date().timeIntervalSince1970)?.changed == true { needsLayout = true }
+                guard let self, held != nil, let window else { return }
+                let cursor = windowPress == nil ? point : window.mouseLocationOutsideOfEventStream, local = convert(cursor, from: nil)
+                let check: [LoomApp.Value] = windowPress == nil ? [.int(12), .bool(true)] : [.int(12), .double(local.x), .double(local.y), .bool(pressReachesWindow(cursor))]
+                if session.pointer(check, window: cursor, flags: flags, time: Date().timeIntervalSince1970)?.changed == true { needsLayout = true }
             }
             held = work
             LoomPlatformView.scheduleLongPressWork(answer.hold, work)
@@ -39,7 +43,9 @@ package extension LoomMacPageView {
             if preservesPointerFocus?(p) == true { guardTyping(focused: nil) } else { takeFocus() }
         }
         if reveal != nil || (kind == 3 && extra.first != .double(0) && answer.changed) { noteReveal() }
-        showCursor(answer.cursor, at: p)
+        let cursor = preferred ?? LoomHostCursor.named(answer.cursor)
+        if let cursor { cursor.set() } else if showsHostCursor { LoomPlatformCursor.arrow.set() }
+        showsHostCursor = cursor != nil
         if answer.changed { needsLayout = true }
         var uncovered = answer.glass
         if kind == 1, answer.flags & 64 == 0, let name = uncovered.text() { text.hostRegistry.entry(name)?.layout.onSpoilerReveal?() }
@@ -200,13 +206,13 @@ package extension LoomMacPageView {
             made = control
             element.renderObject = control
             let place = element.frame, before = shown.removeValue(forKey: id), last = existing == nil ? nil : before
-            let style = isField ? element.styleCopy : nil, stamp = LoomHostedStamp(style: isField ? 0 : element.styleStamp, theme: text.theme.identity, size: place.size)
+            let stamp = LoomHostedStamp(style: element.styleStamp, theme: text.theme.identity, size: isField ? .zero : place.size)
             if control.view.superview !== self, !(control.view.superview is LoomPresentationHost) { addSubview(control.view) }
-            if last?.stamp != stamp || last?.style != style { control.update(element.slot, theme: text.theme, animated: existing != nil && !isField) }
+            if last?.stamp != stamp { control.update(element.slot, theme: text.theme, animated: existing != nil && !isField) }
             guard page?.closed == false, element.renderObject === control else { return nil }
             let view = control.view, frame = control.frame(for: place)
             guard let (level, clips) = show(control, mount, frame, last?.frame, before == nil) else { continue }
-            placed[id] = (stamp, style, frame, clips)
+            placed[id] = (stamp, frame, clips)
             hosted.append((level << 32 + mount.rank, view))
         }
         return hosted

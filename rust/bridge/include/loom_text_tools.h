@@ -174,7 +174,28 @@ typedef struct {
 typedef struct { uint32_t mode; intptr_t index; bool save; } LoomLinePaint;
 size_t loom_text_steps(LoomTextPaint paint, uint32_t *_Nonnull steps, size_t capacity, const LoomPaintLine *_Nonnull lines, size_t count, const LoomPaintRange *_Nonnull colors, size_t inks, LoomLinePaint *_Nonnull ops);
 typedef struct { double x, y, width, height; } LoomPaintBounds;
-LoomPaintBounds loom_text_image_place(LoomPaintBounds frame, size_t width, size_t height, double image_scale, double scale, bool shown, bool only, bool spoiler);
+#define LOOM_TEXT_COMPACT 1
+#define LOOM_TEXT_ORIGIN 2
+#define LOOM_TEXT_LIVE 3
+#define LOOM_TEXT_FULL 4
+#define LOOM_TEXT_CROP 5
+#define LOOM_TEXT_CANVAS 6
+#define LOOM_TEXT_STREAM 7
+#define LOOM_TEXT_TALL 8
+typedef struct {
+    LoomPaintBounds frame, ink;
+    double width, height, scale, image_scale, leading, top, trailing, bottom, outset_x, outset_y;
+    uint8_t kind, align, mode;
+    bool hosted, smooth, fractional, wrapped, measured, piece, direct, shown, only, spoiler;
+} LoomTextPlacement;
+typedef struct {
+    LoomPaintBounds frame;
+    double x, y;
+    size_t crop_x, crop_y;
+    uint8_t mode;
+    bool needs_ink, reuses;
+} LoomTextImage;
+LoomTextImage loom_text_image_place(LoomTextPlacement request);
 
 typedef struct { int64_t index; double x, advance; } LoomPieceGlyph;
 typedef struct { size_t start, end; double left, right; } LoomPieceSpan;

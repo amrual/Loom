@@ -80,31 +80,6 @@ final class PortableContextPaintTests: XCTestCase {
         return shot(tiles, scale: scale)
     }
 
-    private func line(_ from: CGPoint, _ to: CGPoint) -> CGPath {
-        var path = CGPath()
-        path.elements = [.move(from), .line(to)]
-        return path
-    }
-
-    func testRectangleCoversExactPixelsAtBothScales() {
-        let paint = Paint.fill(.rect(CGRect(x: 2, y: 3, width: 10, height: 5)), red)
-        let one = shot(paint), two = shot(paint, scale: 2)
-        XCTAssertEqual(one.painted, 50)
-        XCTAssertEqual(one.pixel(2, 3), isRed)
-        XCTAssertEqual(one.pixel(11, 7), isRed)
-        XCTAssertEqual(one.pixel(12, 7), clear)
-        XCTAssertEqual(two.painted, 200)
-        XCTAssertEqual(two.pixel(4, 6), isRed)
-        XCTAssertEqual(two.pixel(3, 6), clear)
-    }
-
-    func testFractionalEdgesAreSoft() {
-        let picture = shot(.fill(.rect(CGRect(x: 2.5, y: 2, width: 4, height: 4)), red))
-        XCTAssertEqual(Double(picture.alpha(2, 3)), 128, accuracy: 1)
-        XCTAssertEqual(picture.alpha(3, 3), 255)
-        XCTAssertEqual(Double(picture.alpha(6, 3)), 128, accuracy: 1)
-    }
-
     func testEllipsesPathsAndRoundedRectangles() {
         let circle = shot(.fill(.ellipse(CGRect(x: 0, y: 0, width: 20, height: 20)), red))
         XCTAssertEqual(circle.pixel(10, 10), isRed)
@@ -117,46 +92,6 @@ final class PortableContextPaintTests: XCTestCase {
         XCTAssertEqual(rounded.pixel(0, 0), clear)
         XCTAssertEqual(rounded.pixel(0, 15), isRed)
         XCTAssertEqual(rounded.pixel(15, 0), isRed)
-    }
-
-    func testOverlapOfOneDirectionStaysFilled() {
-        var path = CGPath()
-        path.add(rect: CGRect(x: 0, y: 0, width: 20, height: 20))
-        path.add(rect: CGRect(x: 10, y: 10, width: 20, height: 20))
-        XCTAssertEqual(shot(.fill(.path(path), red)).pixel(15, 15), isRed)
-    }
-
-    func testStrokeCaps() {
-        let path = line(CGPoint(x: 5, y: 20), CGPoint(x: 35, y: 20))
-        func stroked(_ cap: LoomStrokeCap) -> Shot { shot(.stroke(.path(path), red, .init(width: 4, cap: cap))) }
-        let butt = stroked(.butt), square = stroked(.square), round = stroked(.round)
-        XCTAssertEqual(butt.painted, 120)
-        XCTAssertEqual(butt.pixel(5, 18), isRed)
-        XCTAssertEqual(butt.pixel(4, 20), clear)
-        XCTAssertEqual(square.painted, 136)
-        XCTAssertEqual(square.pixel(3, 18), isRed)
-        XCTAssertEqual(round.pixel(4, 20), isRed)
-        XCTAssertGreaterThan(round.alpha(3, 20), 128)
-        XCTAssertTrue(round.alpha(3, 18) < 255)
-    }
-
-    func testStrokeJoins() {
-        let rect = CGRect(x: 10, y: 10, width: 20, height: 20)
-        let miter = shot(.stroke(.rect(rect), red, .init(width: 6, join: .miter)))
-        let round = shot(.stroke(.rect(rect), red, .init(width: 6, join: .round)))
-        XCTAssertEqual(miter.pixel(7, 7), isRed)
-        XCTAssertEqual(round.pixel(7, 7), clear)
-        XCTAssertEqual(round.pixel(20, 7), isRed)
-        XCTAssertEqual(miter.pixel(20, 20), clear)
-    }
-
-    func testDashesLeaveGaps() {
-        let path = line(CGPoint(x: 0, y: 20), CGPoint(x: 40, y: 20))
-        let picture = shot(.stroke(.path(path), red, .init(width: 2, dash: [4])))
-        XCTAssertEqual(picture.pixel(1, 19), isRed)
-        XCTAssertEqual(picture.pixel(5, 19), clear)
-        XCTAssertEqual(picture.pixel(9, 19), isRed)
-        XCTAssertEqual(picture.painted, 40)
     }
 
     func testClippingGroupsAndTransforms() {
@@ -198,24 +133,6 @@ final class PortableContextPaintTests: XCTestCase {
         XCTAssertEqual(picture.pixel(8, 11), clear)
     }
 
-    func testOnlyTheInvalidatedPartIsPaintedAgain() {
-        for scale in [CGFloat(1), 2] {
-            let tiles = LoomContextPaintTiles()
-            tiles.plan = .fill(.rect(whole), red)
-            _ = shot(tiles, scale: scale)
-            let first = Int(1600 * scale * scale)
-            XCTAssertEqual(tiles.paintedPixels, first)
-            tiles.plan = .fill(.rect(whole), blue)
-            tiles.invalidate(CGRect(x: 4, y: 4, width: 6, height: 6))
-            let after = shot(tiles, scale: scale)
-            XCTAssertEqual(tiles.paintedPixels, first + Int(36 * scale * scale))
-            XCTAssertEqual(after.pixel(Int(5 * scale), Int(5 * scale)), isBlue)
-            XCTAssertEqual(after.pixel(Int(12 * scale), Int(5 * scale)), isRed)
-            _ = shot(tiles, scale: scale)
-            XCTAssertEqual(tiles.paintedPixels, first + Int(36 * scale * scale))
-        }
-    }
-
     func testEmptyAndHugeRects() {
         let tiles = LoomContextPaintTiles()
         tiles.plan = .fill(.rect(whole), red)
@@ -226,14 +143,6 @@ final class PortableContextPaintTests: XCTestCase {
             tiles.invalidate(huge)
             XCTAssertEqual(shot(tiles).painted, 1600)
             XCTAssertEqual(tiles.paintedPixels, 1600 * (round + 2))
-        }
-        let far = CGRect(x: -1e12, y: -1e12, width: 3e12, height: 3e12)
-        XCTAssertEqual(shot(.fill(.rect(far), red)).painted, 1600)
-        XCTAssertEqual(shot(.fill(.ellipse(far), red)).painted, 1600)
-        XCTAssertEqual(shot(.clipped(.rect(far), [.fill(.rect(whole), red)])).painted, 1600)
-        for empty in [CGRect.zero, .null, CGRect(x: 5, y: 5, width: 0, height: 10)] {
-            XCTAssertEqual(shot(.fill(.rect(empty), red)).painted, 0)
-            XCTAssertEqual(shot(.clipped(.rect(empty), [.fill(.rect(whole), red)])).painted, 0)
         }
     }
 

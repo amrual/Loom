@@ -242,14 +242,15 @@ impl Turn<'_, '_> {
             return Ok(());
         }
         if timer.kind == 1 {
-            let late = self.state.pending.now - timer.deadline;
-            let beats = if !timer.hosted && late > 0.1 {
-                (late / timer.interval).floor() + 1.
-            } else {
-                1.
-            };
-            let next = self.hosts.deadline(timer.deadline, beats * timer.interval);
-            if !next.is_finite() || next <= timer.deadline {
+            let now = self.state.pending.now;
+            let late = now - timer.deadline;
+            let coalesce = !timer.hosted && late > 0.1;
+            let beats = if coalesce { (late / timer.interval).floor() + 1. } else { 1. };
+            let mut next = self.hosts.deadline(timer.deadline, beats * timer.interval);
+            if coalesce && next <= now {
+                next = self.hosts.deadline(timer.deadline, (beats + 1.) * timer.interval);
+            }
+            if !next.is_finite() || next <= timer.deadline || coalesce && next <= now {
                 return Err(Error::Limit("timer precision"));
             }
             timer.deadline = next;

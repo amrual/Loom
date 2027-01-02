@@ -363,6 +363,17 @@ fn a_view_brings_its_description_and_its_page() {
 }
 
 #[test]
+fn terrain_view_points_to_scene3d_page() {
+    let sections = browse(&editor(2, ""), "", "", "views");
+    let terrain = sections
+        .into_iter()
+        .flat_map(|section| section.3)
+        .find(|entry| entry.name == "Terrain")
+        .unwrap();
+    assert_eq!(terrain.place, "page scene3d Terrain");
+}
+
+#[test]
 fn browser_catalog_categories_for_views_modifiers_and_stdlib() {
     let empty = Editor::new(br#"{"name":"Loom","trust":2,"keys":[],"libraries":[]}"#).unwrap();
     let libraries = loom_compiler::libraries::STANDARD

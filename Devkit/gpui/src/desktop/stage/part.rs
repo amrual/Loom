@@ -425,12 +425,12 @@ pub(crate) fn blink_tick(index: usize, elapsed: f64) -> Option<f64> {
     }).nth(index).map(|step| step.sample(elapsed).1))
 }
 
-#[cfg(all(feature = "capture", feature = "desktop"))]
+#[cfg(all(test, feature = "capture", feature = "desktop"))]
 pub(crate) fn scene_count(handle: u64) -> usize {
     stage(|stage| stage.parts.drawn.iter().filter(|part| matches!(&part.draw, Draw::Scene(s) if s.handle == handle)).count())
 }
 
-#[cfg(all(feature = "capture", feature = "desktop"))]
+#[cfg(all(test, feature = "capture", feature = "desktop"))]
 pub(crate) fn scene_tick(handle: u64, index: usize, elapsed: f64) -> Option<f64> {
     let (step, at) = stage(|s| s.parts.drawn.iter().filter_map(|p| match &p.draw {
         Draw::Scene(step) if step.handle == handle => Some((step.clone(), p.items.start)),

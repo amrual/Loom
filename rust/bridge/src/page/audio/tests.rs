@@ -317,6 +317,26 @@ impl Screen {
         assert!(crate::free(reply.id));
     }
 
+    fn click(&self, x: f64, y: f64) {
+        let now = self.work(|live| live.surface.now);
+        let [x, y] = [x, y].map(Input::Double);
+        let surface = [Input::Int(200), Input::Int(100), Input::Double(now), Input::Int(1), Input::Int(2), Input::Int(0), Input::Null, Input::Int(1)];
+        for touch in [
+            &[Input::Int(0), x, y, Input::Int(1)][..],
+            &[Input::Int(1), x, y, Input::Null, Input::Bool(false)],
+        ] {
+            let packet = pack(Input::List(&[
+                Input::List(&surface),
+                Input::List(&[]),
+                Input::List(&[x, y, Input::Int(0)]),
+                Input::List(&[Input::List(touch)]),
+            ]));
+            let reply = crate::page::interaction::dispatch(self.page, Some(&packet));
+            assert_eq!(reply.state, crate::DONE);
+            assert!(crate::free(reply.id));
+        }
+    }
+
     fn room(&self) -> u64 {
         self.work(|live| live.library.sound().unwrap().room().1)
     }
@@ -814,6 +834,21 @@ Rect().frame(width: 200, height: 100).sound("builtin:engine", loop: true)
 }
 
 #[test]
+fn a_tap_plays_a_sound() {
+    let screen = Screen::show(
+        r#"
+import audio
+Rect().frame(width: 200, height: 100).onTap { audio.play("builtin:blip") }
+"#,
+    );
+    assert_eq!(desk::render(&screen.speaker, 0.1), [0.; 2]);
+    screen.click(50., 50.);
+    screen.frame(0.1);
+    let loudest = desk::listen(&screen.speaker, 0.3).into_iter().fold(0., f32::max);
+    assert!(loudest > 0.1, "{loudest}");
+}
+
+#[test]
 fn a_page_that_closes_is_silent() {
     let screen =
         Screen::show(r#"Rect().frame(width: 20, height: 20).sound("builtin:engine", loop: true)"#);
@@ -1104,11 +1139,11 @@ fn a_source_without_the_sound_is_asked_once_until_it_or_the_name_changes() {
 
 #[test]
 fn a_silenced_page_asks_nothing_until_it_may_be_heard() {
-    for scope in [None, Some("shop")] {
+    for (name, scope) in [("tone", None), ("tone", Some("shop")), ("builtin:engine", None)] {
         program(|program| *program = Program::default());
         give(scope, &["tone"]);
         program(|program| program.is_silent = true);
-        let screen = Screen::show(RESTLESS);
+        let screen = Screen::show(&RESTLESS.replace("tone", name));
         let asked = questions();
         assert_eq!(asked.1, 0);
         play_many_frames(&screen);
@@ -1117,10 +1152,13 @@ fn a_silenced_page_asks_nothing_until_it_may_be_heard() {
             program(|program| program.is_silent = is_silent);
             screen.frame(6.);
             desk::render(&screen.speaker, 0.2);
-            assert_eq!(screen.voices(), usize::from(!is_silent), "{scope:?}");
-            assert_eq!(screen.levels()[0] == 0., is_silent, "{scope:?}");
+            let asked = questions();
+            play_many_frames(&screen);
+            assert_eq!(questions(), asked, "{name} {scope:?}");
+            assert_eq!(screen.voices(), usize::from(!is_silent), "{name} {scope:?}");
+            assert_eq!(screen.levels()[0] == 0., is_silent, "{name} {scope:?}");
         }
-        assert_eq!(questions().1, 1);
+        assert_eq!(questions().1, usize::from(name == "tone"), "{name} {scope:?}");
     }
 }
 

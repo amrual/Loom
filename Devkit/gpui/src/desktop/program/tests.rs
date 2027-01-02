@@ -664,17 +664,21 @@ fn a_page_that_declines_focus_keeps_the_keys_to_itself() {
         meta acceptsFocus = false
         state text = ""
         on key(name) { emit("key", name) }
-        TextField("Name", text: $text).frame(width: 200, height: 40).onChange { emit("typed", newValue) }
+        VStack(spacing: 0) {
+            TextField("Name", text: $text).frame(width: 200, height: 40).onChange { emit("typed", newValue) }
+            Rect().fill(.blue).frame(width: 200, height: 40)
+        }
     "#;
-    let (heard, _) = film(source, [200., 80.], |index, page| {
+    let typed_after_a_press = |y| film(source, [200., 80.], |index, page| {
         match index {
-            0 => click(page, 20., 20.),
+            0 => click(page, 20., y),
             1 => ["h", "enter"].into_iter().for_each(|key| press(page, key)),
             _ => return false,
         }
         true
-    });
-    assert_eq!(heard, [r#"key Text("return")"#]);
+    }).0;
+    assert_eq!(typed_after_a_press(60.), [r#"key Text("return")"#]);
+    assert_eq!(typed_after_a_press(20.), [r#"typed Text("h")"#]);
 }
 
 const OPENS_MENUS: &str = r#"

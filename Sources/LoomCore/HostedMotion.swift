@@ -9,27 +9,28 @@ package struct LoomNativeMotion: StylePart {
     package static let exitKeys = ["loom.retireScale", "loom.retireSlide", "loom.retire"]
     static let property = UInt64(0x3fff)
 
-    package fileprivate(set) var enter: [LoomSlotTrack] = [], move: LoomCurve?, level: Double?, exit: [UInt64]?
+    package fileprivate(set) var enter: [UInt8] = [], move: LoomCurve?, level: Double?, exit: [UInt64]?
     fileprivate var plainGlide: LoomCurve?, growsFromPivot = false
     package var glide: LoomCurve? { plainGlide ?? move }
 
-    private func asked(_ isEntering: Bool) -> [LoomSlotTrack] {
-        guard let exit, var reader = LoomRustReader.observe(exit[0], [.string("hostedExit"), .int(Int(truncatingIfNeeded: exit[1])), .bool(isEntering)]) else { return [] }
-        return reader.items(minimum: 49) { LoomSlotTrack(&$0) } ?? []
-    }
-
-    package func tracks(leaves: Bool = false, isEntering: Bool = false, size: CGSize, anchor: CGPoint, flipped: Bool, from model: LoomTransform3D, opacity: Double, springPivot: () -> CGPoint? = { nil }) -> [(key: String, track: LoomLayerTrack)] {
-        let keys = leaves ? Self.exitKeys : Self.appearKeys, pivot = growsFromPivot && !leaves ? springPivot() : nil
-        return (leaves ? asked(isEntering) : enter).map { track in
-            if track.kind == 9 { return (keys[2], LoomLayerTrack(track, "opacity", stays: leaves) { .number($0[0] * opacity) }) }
-            if track.kind == 6 { return (keys[0], LoomLayerTrack(track, "transform", stays: leaves) { .transform(model.concatenating(Self.scaledTransform($0[0], size: size, anchor: anchor, pivot: pivot))) }) }
-            return (keys[track.kind == 10 ? 0 : 1], LoomLayerTrack(track, "position", isAdditive: true, stays: leaves) { .point(CGPoint(x: $0[0], y: flipped ? $0[1] : -$0[1])) })
+    package func tracks(leaves: Bool = false, isEntering: Bool = false, size: CGSize, anchor: CGPoint, flipped: Bool, from model: LoomTransform3D, opacity: Double, springPivot: () -> CGPoint? = { nil }) -> [LoomLayerTrack] {
+        var input = enter
+        if leaves {
+            guard let exit, var reply = LoomRustReader.observe(exit[0], [.string("hostedExit"), .int(Int(truncatingIfNeeded: exit[1])), .bool(isEntering)]),
+                  let tracks = reply.hostedTracks() else { return [] }
+            input = tracks
         }
-    }
-
-    package static func scaledTransform(_ factor: CGFloat, size: CGSize, anchor: CGPoint, pivot: CGPoint?) -> LoomTransform3D {
-        let pivot = pivot ?? CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-        return .scale(factor, about: CGPoint(x: pivot.x - size.width * anchor.x, y: pivot.y - size.height * anchor.y))
+        guard !input.isEmpty else { return [] }
+        let pivot = growsFromPivot && !leaves ? springPivot() : nil
+        var pose = LoomLayerPose(model: (model.m11, model.m12, model.m13, model.m14, model.m21, model.m22, model.m23, model.m24,
+                                         model.m31, model.m32, model.m33, model.m34, model.m41, model.m42, model.m43, model.m44),
+                                 width: size.width, height: size.height, anchorX: anchor.x, anchorY: anchor.y, pivotX: Double(pivot?.x ?? 0),
+                                 pivotY: Double(pivot?.y ?? 0), opacity: opacity, flipped: flipped, pivot: pivot != nil, leaves: leaves)
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let answer = loom_layer_tracks(input, input.count, LoomLayerSurface(), &buffer, buffer.count, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, nil, &pose, nil, nil, 0)
+        guard answer.state == LOOM_BRIDGE_DONE, let bytes = answer.id == 0 ? buffer : try? answer.bytes() else { return [] }
+        var reader = LoomRustReader(bytes, count: answer.length)
+        return reader.items { LoomLayerTrack(&$0, color: nil) } ?? []
     }
 }
 
@@ -43,7 +44,7 @@ extension LoomRustReader {
         guard let flags = byte(), flags & 0xc0 == 0x80 else { return nil }
         var motion = LoomNativeMotion()
         if flags & 1 != 0 {
-            guard let tracks = items(minimum: 49, { LoomSlotTrack(&$0) }) else { return nil }
+            guard let tracks = hostedTracks() else { return nil }
             motion.enter = tracks
         }
         if flags & 2 != 0 {
@@ -56,51 +57,25 @@ extension LoomRustReader {
         }
         motion.growsFromPivot = flags & 8 != 0
         if flags & 16 != 0 {
-            guard let curve = hostedCurve() else { return nil }
+            guard let curve = frameCurve(timed: true)?.curve else { return nil }
             motion.move = curve
         }
         if flags & 32 != 0 {
-            guard let curve = hostedCurve() else { return nil }
+            guard let curve = frameCurve(timed: true)?.curve else { return nil }
             motion.plainGlide = curve
         }
         return motion
     }
-
-    private mutating func hostedCurve() -> LoomCurve? {
-        guard let kind = byte(), let duration = double(), let delay = double() else { return nil }
-        var parsed = LoomParsedCurve()
-        parsed.kind = UInt32(kind)
-        parsed.duration = duration
-        parsed.delay = delay
-        if kind >= 6 {
-            guard let a = double(), let b = double(), let c = double(), let d = double() else { return nil }
-            (parsed.a, parsed.b, parsed.c, parsed.d) = (a, b, c, d)
-        }
-        return parsed.curve
-    }
 }
 
 package struct LoomSlotTrack: Hashable {
-    package let kind: UInt8, span: [Double], times: [Double], values: [[Double]]
+    package let kind: UInt8, span: [Double], rows: [UInt8], width: Int, count: Int
 
-    package init?(_ r: inout LoomRustReader, kind: UInt8? = nil) {
-        func numbers(_ count: Int) -> [Double]? {
-            var result: [Double] = []
-            result.reserveCapacity(min(count, 16))
-            for _ in 0..<count {
-                guard let value = r.double() else { return nil }
-                result.append(value)
-            }
-            return result
-        }
-        guard let tag = kind ?? r.byte(), let span = numbers(5), let count = r.count(), let width = r.count() else { return nil }
-        guard kind != nil || (tag == 6 || tag == 9 ? width == 1 : (tag == 10 || tag == 11) && width == 2) else { return nil }
-        var times: [Double] = [], values: [[Double]] = []
-        for _ in 0..<count {
-            guard let time = r.double(), let row = numbers(width) else { return nil }
-            times.append(time)
-            values.append(row)
-        }
-        (self.kind, self.span, self.times, self.values) = (tag, span, times, values)
+    package init?(_ r: inout LoomRustReader, kind: UInt8) {
+        let span = (0..<5).compactMap { _ in r.double() }
+        guard span.count == 5, let count = r.count(), let width = r.count(), width > 0 else { return nil }
+        let length = (count * 8).multipliedReportingOverflow(by: width + 1)
+        guard !length.overflow, let rows = r.take(length.partialValue) else { return nil }
+        (self.kind, self.span, self.rows, self.width, self.count) = (kind, span, rows, width, count)
     }
 }

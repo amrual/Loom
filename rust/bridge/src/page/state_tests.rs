@@ -1,3 +1,5 @@
+#[path = "color_picker_tests.rs"]
+mod color_picker_tests;
 mod chat_selection_layout;
 mod flight_deck;
 mod keyed_rows;
@@ -3466,11 +3468,7 @@ fn page_pointer_color_picker_tracks_the_part_and_reports_changes() {
 
 #[test]
 fn page_pointer_color_picker_keeps_the_bound_hue_across_black_and_a_render() {
-    let page = PointerPage::at_size(r##"
-        state color = "#2481cc"
-        state seen = []
-        VStack(spacing: 0, alignment: .leading) { ColorPicker(color: color).frame(width: 350, height: 122).id("p").onChange { color = newValue; seen = seen + [newValue] } }
-    "##, 0, [350, 122], 1., 0);
+    let page = PointerPage::at_size(&color_picker_tests::picker("#2481cc"), 0, [350, 122], 1., 0);
     let release = [vec![0], vec![1]];
     let dim = [42. + 266. * 0.75, 97.];
     page.send(0, dim, &[int(1)]);
@@ -6347,6 +6345,38 @@ fn a_frame_clock_counts_the_frames_its_page_draws() {
 }
 
 #[test]
+fn a_rate_limited_frame_clock_keeps_its_visible_time_across_short_pauses() {
+    let page = motion_tests::test_page(r#"
+        import time
+        state started = false
+        state ms = 0 from time.frame(10, 0, true, true)
+        state fresh = 0 from time.frame(0, 0, started)
+        Rect()
+    "#);
+    let draw = |now: f64, paused: f64, expected: [f64; 2]| {
+        if paused > 0. { ask(page, &[text("pauseFrames"), num(paused)]).unwrap(); }
+        let surface = list(&[int(200), int(100), num(now), int(1), int(1), int(0), int(0), int(0)]);
+        ask(page, &[text("render"), surface, list(&[])]).unwrap();
+        for (slot, expected) in [(1, expected[0]), (2, expected[1])] {
+            let value = ask(page, &[text("read"), int(slot)]).unwrap();
+            let bytes = value[1..].try_into().unwrap();
+            let shown = if value[0] == 4 { f64::from_le_bytes(bytes) } else { i64::from_le_bytes(bytes) as f64 };
+            assert!((shown - expected).abs() <= 1e-8, "slot {slot} at {now}: {shown}");
+        }
+    };
+    draw(0., 0., [0., 0.]);
+    draw(0.1, 0., [100., 0.]);
+    draw(0.15, 0., [100., 0.]);
+    ask(page, &[text("send"), num(0.15), list(&[int(0), int(0), vec![2]])]).unwrap();
+    draw(0.17, 0.02, [100., 0.]);
+    draw(0.2, 0., [180., 30.]);
+    draw(0.24, 0., [180., 70.]);
+    draw(0.27, 0.03, [180., 70.]);
+    draw(0.3, 0., [250., 100.]);
+    assert!(crate::free(page));
+}
+
+#[test]
 fn a_frame_clock_goes_on_from_any_value_of_its_page() {
     let page = motion_tests::test_page(r#"
         import time
@@ -8357,4 +8387,144 @@ fn placement_remeasures_at_a_new_width_and_reuses_the_first() {
         assert_eq!(WIDTHS.take(), expected);
     }
     assert!(crate::free(page.id));
+}
+
+#[test]
+fn pointer_hold_delay_and_delivery_follow_the_pressed_handler() {
+    use super::stage::{Reply, Stage};
+    use Input::{Bool, Double, Int, List, Null, Text};
+    for (modifier, delay) in [
+        (".onLongPress { holds += 1 }", Some(0.35)),
+        (".onLongPress(delay: 0.1) { holds += 1 }", Some(0.1)),
+        (".onLongPress(delay: 0.8) { holds += 1 }", Some(0.8)),
+        (".onLongPress { holds += 1 }.busy(true)", None),
+        (".onLongPress { holds += 1 }.disabled(true)", None),
+        (".onTap {}", None),
+    ] {
+        let stage = Stage::open(&format!("state holds = 0\nRect().frame(width: 80, height: 80).id(\"held\"){modifier}"));
+        stage.ask(&[Text("render"), List(&[Int(80), Int(80), Int(0), Int(1), Int(1), Int(0), Null, Int(1)]), List(&[])]);
+        let send = |kind, extra, time| {
+            let event = [Int(kind), Int(40), Int(60), extra];
+            stage.ask(&[Text("pointer"), List(&event), Double(0.), Double(0.), Int(0), Double(time), Bool(false), Double(3.), Double(0.), Bool(false)])
+        };
+        let down = send(0, Int(1), 0.);
+        let mut reply = Reply(&down);
+        assert!(reply.emitted().is_empty());
+        reply.byte();
+        reply.byte();
+        reply.text();
+        let hold = reply.number();
+        match delay {
+            Some(seconds) => assert!((hold - seconds).abs() <= 0.0001),
+            None => assert!(hold < 0., "{modifier}"),
+        }
+        assert_eq!(stage.ask(&[Text("read"), Int(0)]), int(0));
+        for time in [1., 2.] {
+            send(12, Bool(true), time);
+            assert_eq!(stage.ask(&[Text("read"), Int(0)]), int(usize::from(delay.is_some())), "{modifier}");
+        }
+    }
+}
+
+#[test]
+fn hidden_branches_do_not_set_the_busy_motion_flag() {
+    use super::stage::Stage;
+    let stage = Stage::open(r#"
+        state hide = false
+        state sibling = false
+        VStack {
+            VStack { Rect().busy(true) }.hidden(hide)
+            Rect().busy(sibling)
+        }
+    "#);
+    let busy = || read(super::motion(stage.id)).unwrap()[0] & 2 != 0;
+    assert!(busy());
+    stage.set("hide", Input::Bool(true));
+    assert!(!busy());
+    stage.set("sibling", Input::Bool(true));
+    assert!(busy());
+}
+
+#[test]
+fn repeated_row_names_resolve_only_in_the_selected_list() {
+    use super::{queries::query, stage::{Reply, Stage}};
+    use Input::{Bool, Double, Int, List, Null, Text};
+    let list = r#"ScrollView { List(spacing: 0) { for i in range(80) key i { Rect().frame(width: 32, height: 40).id("part") } } }.frame(width: 100, height: 90)"#;
+    let stage = Stage::open(&format!(r#"HStack(spacing: 0) {{ {list}.id("left") {list}.id("right") }}"#));
+    stage.ask(&[Text("render"), List(&[Int(200), Int(90), Int(1), Int(1), Int(1), Int(0), Null, Int(0)]), List(&[])]);
+    let id = stage.id;
+    let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
+    assert!(super::page_presented(id, revision));
+    let scope = || query(id, &[Text("scope"), Bool(true)]).unwrap();
+    let before = scope();
+    let anchor = |name| query(id, &[Text("popoverAnchor"), Text(name), Null, Double(0.), Null]);
+    let right = anchor("right").unwrap();
+    assert_eq!(right[..8], id.to_le_bytes());
+    assert_eq!(Reply(&right[16..]).numbers(), [100., 0., 100., 90.]);
+    assert!(anchor("part").is_none());
+    let part = |scope| query(id, &[Text("motionRow"), scope, Int(1), Text("part"), Null, Double(0.)]);
+    assert!(part(Null).is_none());
+    let frame = |name| {
+        let bytes = part(Text(name)).unwrap();
+        let mut reader = Reply(&bytes[8..]);
+        let rect = reader.numbers::<4>();
+        assert_eq!(reader.numbers::<4>(), rect);
+        assert!(reader.0.is_empty());
+        rect
+    };
+    let [x, y, width, height] = frame("left");
+    assert_eq!(frame("right"), [x + 100., y, width, height]);
+    assert_eq!(scope(), before);
+}
+
+#[test]
+fn flight_two_new_rows_share_the_union_of_their_content() {
+    use loom_runtime::session::Input;
+    for (shape, target, expected) in [
+        ("width: 120 + k * 10, height: 30", "", [0., 0., 70.]),
+        ("width: 300, height: 40", ", content: [100, 4, 120, 30], standIn: false", [100., 4., 80.]),
+    ] {
+        let page = motion_tests::test_page(&format!(r#"
+            state rows = [1]
+            state got = []
+            VStack(alignment: .leading, spacing: 10) {{
+                for k in rows key k {{
+                    Rect().fill(.card).frame({shape}){}
+                        .flightTarget("send", hold: 0.2{target})
+                        .onFlight {{ got.append([k, landing.count, landing.index, landing.content.x, landing.content.w, landing.union.y, landing.union.h]) }}
+                }}
+            }}.frame(width: 400, height: 300, alignment: .topLeading)
+            on arrive() {{ rows = [1, 2, 3] }}
+        "#, if target.is_empty() { ".margin(leading: 200)" } else { "" }));
+        let draw = |time| {
+            let surface = list(&[400, 300, time, 1, 1, 0, 1, 1].map(int));
+            ask(page, &[text("render"), surface, list(&[])]).unwrap();
+        };
+        draw(1);
+        let known = super::queries::query(page, &[Input::Text("flightKnown"), Input::Text("send")]).unwrap();
+        let first = usize::from_le_bytes(known.try_into().unwrap());
+        ask(page, &[text("send"), num(2.), list(&[int(1), text("arrive"), list(&[])])]).unwrap();
+        draw(2);
+        let field = list(&[20, 310, 200, 40].map(int));
+        let visible = list(&[0, 0, 400, 300].map(int));
+        ask(page, &[text("flight"), text("send"), num(2.), field.clone(), field, int(12), text("loom.flight:1"),
+                    list(&[]), visible, list(&[int(first)]), num(2.2)]).unwrap();
+        crate::with_page_snapshot(page, |s| {
+            let values = s.session.values();
+            let super::Value::List(log) = s.session.state()[1] else { panic!() };
+            let landed = values.list(log).unwrap();
+            assert_eq!(landed.len(), 2);
+            for (index, entry) in landed.iter().enumerate() {
+                let super::Value::List(fields) = *entry else { panic!() };
+                let row = values.list(fields).unwrap();
+                let number = |i: usize| values.double(row[i]).unwrap();
+                assert_eq!([number(0), number(1), number(2)], [2. + index as f64, 2., index as f64]);
+                if index == 0 {
+                    assert_eq!([number(5), number(6)], [expected[1], expected[2]]);
+                    if !target.is_empty() { assert_eq!([number(3), number(4)], [expected[0], 120.]); }
+                }
+            }
+        }).unwrap();
+        assert!(crate::free(page));
+    }
 }

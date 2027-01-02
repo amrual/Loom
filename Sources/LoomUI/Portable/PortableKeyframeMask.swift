@@ -33,7 +33,7 @@ public extension SimpleLayer {
         guard let mask, runs?.pose.transition == nil else { return nil }
         if let slotFade { return slotFade.shownFade.map { LoomShownMask(frame: slotFade.runFrame, radius: 0, isInverted: false, fade: $0) } }
         if let path = shapeMask?.path { return LoomShownMask(frame: mask.runFrame, radius: 0, isInverted: false, path: path) }
-        guard mask.name == LoomKeyframeMirrorSampling.maskName else { return nil }
+        guard mask.name == LoomKeyframeMask.layerName else { return nil }
         let ring = mask.borderWidth, outer = mask.runFrame
         let size = CGSize(width: max(0, outer.width - 2 * ring), height: max(0, outer.height - 2 * ring))
         let frame = CGRect(x: outer.midX - size.width / 2, y: outer.midY - size.height / 2, width: size.width, height: size.height)

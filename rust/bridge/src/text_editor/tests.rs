@@ -54,18 +54,21 @@ fn state_runs(range: Range<usize>, text: &str, width: f64, runs: &[usize]) -> Pa
     for unit in &units {
         packet.0.0.extend(unit.to_le_bytes());
     }
-    let mut packet = packet.counts(&[1]).text("").text("").text("").numbers(&FONT[..2]);
+    packet.0.0.push(1);
+    let mut packet = packet.text("").text("").text("").numbers(&FONT[..2]);
     packet = packet.counts(&[0]).flags(&[true]).numbers(&FONT[2..]);
-    packet = packet.counts(&[1, 0]).numbers(&[0.]).flags(&[false; 6]).numbers(&[0.; 9]).flags(&[false]);
-    packet = packet.counts(&[runs.len()]);
-    for &length in runs {
+    packet.0.0.push(2);
+    packet = packet.counts(&[runs.first().copied().unwrap_or(0), 0]).numbers(&[0.]).flags(&[false; 6]).numbers(&[0.; 9]).flags(&[false]);
+    for &length in runs.iter().skip(1) {
+        packet.0.0.push(3);
         packet = packet.counts(&[length, 0]);
     }
+    packet.0.0.push(0);
     packet.numbers(&[width, 0.]).flags(&[false]).counts(&[0]).flags(&[false])
 }
 
 fn typed(packet: Packet) -> Vec<u8> {
-    packet.counts(&[0, 0]).numbers(&[1.]).flags(&[false, false]).counts(&[0]).0.0
+    packet.counts(&[0]).numbers(&[1.]).flags(&[false, false]).counts(&[0]).0.0
 }
 
 pub(crate) fn opened(text: &str, width: f64) -> u64 {
@@ -271,6 +274,11 @@ fn a_broken_packet_changes_nothing() {
         assert_eq!(lay(id, &whole[..end]).state, REFUSED, "{end}");
     }
     assert_eq!(lay(id, &[&whole[..], &[0]].concat()).state, REFUSED);
+    let mut bad_record = whole.clone();
+    bad_record[15] = 4;
+    assert_eq!(lay(id, &bad_record).state, REFUSED);
+    bad_record[15] = 2;
+    assert_eq!(lay(id, &bad_record).state, REFUSED);
     assert_eq!(lay(id, &typed(state(0..4, "x", 40.))).state, REFUSED);
     assert_eq!(lay(id, &typed(state(0..3, "x", f64::NAN))).state, REFUSED);
     assert_eq!(text(id), "abc");
@@ -492,7 +500,7 @@ fn a_point_and_a_range_have_places() {
 #[test]
 fn lines_given_by_the_mac_are_used_as_they_are() {
     let id = open(0, &[]).id;
-    let mut packet = state(0..0, "ab\u{5d0}\n", 90.).counts(&[0, 0]).numbers(&[1.]);
+    let mut packet = state(0..0, "ab\u{5d0}\n", 90.).counts(&[0]).numbers(&[1.]);
     packet = packet.flags(&[true]).numbers(&[17., 18.]).flags(&[true]);
     packet = packet.flags(&[true]).counts(&[0, 4]);
     packet = packet.numbers(&[0., 0., 90., 21., 5., 0., 33., 21., 16.]);
@@ -515,6 +523,18 @@ fn lines_given_by_the_mac_are_used_as_they_are() {
     assert_eq!([caret(1), caret(2), caret(3)], [(12., 0., 21.), (33., 0., 21.), (20., 0., 21.)]);
     assert_eq!(caret(4), (0., 21., 17.));
     assert_eq!(hit(id, 22., 3., Touch::default()).hit.index, 3);
+}
+
+#[test]
+fn native_glyphs_can_cover_units_past_the_line_fragment() {
+    for (start, end, glyph, limit) in [(83, 85, 83, 90), (163, 180, 176, 182)] {
+        let packet = Packet::default().counts(&[start, end]).numbers(&[0., 112., 90., 16., 0., 112., 33., 16., 12.])
+            .flags(&[true]).counts(&[glyph, limit]).numbers(&[0., 16.]).flags(&[false, false]);
+        let line = Input(&packet.0.0).line().unwrap();
+        assert_eq!(line.range, start..end);
+        assert_eq!(line.cells[0].range(), glyph..limit);
+        assert_eq!(line.rect.height, 16.);
+    }
 }
 
 #[test]
@@ -555,7 +575,7 @@ fn typing_request_checks_the_paragraph_up_to_the_caret() {
 #[test]
 fn underlines_and_inks_follow_edits_and_snapshots_in_the_editor() {
     let id = opened("abcdef", 200.);
-    let mut marks = state(0..0, "", 200.).counts(&[0, 0]).numbers(&[1.]).flags(&[false, false]).counts(&[3]);
+    let mut marks = state(0..0, "", 200.).counts(&[0]).numbers(&[1.]).flags(&[false, false]).counts(&[3]);
     marks.0.0.push(1);
     marks = marks.counts(&[1, 5]);
     marks.0.0.push(2);
@@ -572,7 +592,7 @@ fn underlines_and_inks_follow_edits_and_snapshots_in_the_editor() {
     let underlines = answer.list(|input| Some((input.range()?, input.flag()?))).unwrap();
     assert_eq!(underlines, [(1..2, false), (2..3, true), (3..5, false)]);
     let live = open(id, &[]).id;
-    let mut shifted = state(0..0, "abXYef", 200.).counts(&[0, 0]).numbers(&[1.]).flags(&[false, false]).counts(&[2]);
+    let mut shifted = state(0..0, "abXYef", 200.).counts(&[0]).numbers(&[1.]).flags(&[false, false]).counts(&[2]);
     shifted.0.0.push(4);
     shifted = shifted.counts(&[2, 4, 2]);
     shifted.0.0.push(3);

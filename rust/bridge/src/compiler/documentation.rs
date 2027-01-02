@@ -118,7 +118,7 @@ impl Documents {
                         .filter_map(|name| Some((name.as_str(), topics::page(name)?)));
                     sections.extend(catalog::page_sections(pages));
                 }
-                ("libraries", source) => libraries = values(source)?,
+                ("libraries", List(items)) => libraries = values(List(items)).unwrap_or_default(),
                 (
                     "markdown",
                     List(
@@ -175,14 +175,14 @@ impl Documents {
             pages: pages.iter().map(page).collect::<Option<_>>()?,
             files: None,
         };
-        let names: [_; 4] = names
+        let names: [_; 3] = names
             .iter()
             .copied()
             .map(texts)
             .collect::<Option<Vec<_>>>()?
             .try_into()
             .ok()?;
-        let [colors, fonts, images, capabilities] = names;
+        let [colors, fonts, images] = names;
         let previous = previous.and_then(|known| {
             if let Self::Host { guide, .. } = known {
                 Some(guide)
@@ -198,7 +198,7 @@ impl Documents {
                 colors,
                 fonts,
                 images,
-                capabilities,
+                capabilities: Vec::new(),
             },
         })
     }
@@ -257,13 +257,29 @@ impl Documents {
     }
 }
 
+fn write_section(out: &mut Output, section: &Section) {
+    let Section {
+        id,
+        title,
+        kind,
+        names,
+        keywords,
+        text,
+        prior,
+    } = section;
+    for field in [id, title, kind, names, keywords, text] {
+        out.text(field);
+    }
+    out.number(*prior);
+}
+
 fn answer(documents: Option<&Documents>, question: Input<'_>) -> Option<Vec<u8>> {
-    let List([query, text, words, Int(part), limit, count, List(links)]) = question else {
+    let List([query, text, words, Int(raw_part), limit, count, List(links)]) = question else {
         return None;
     };
     let size = |n: i64| usize::try_from(n).unwrap_or(0);
     let some = |n: &Input<'_>| if let Int(n) = n { Some(size(*n)) } else { None };
-    let (part, limit, count) = (size(*part), some(limit), some(count));
+    let (part, limit, count) = (size(*raw_part), some(limit), some(count));
     let words = texts(*words);
     let query = if let Text(query) = query {
         Some(*query)
@@ -299,6 +315,11 @@ fn answer(documents: Option<&Documents>, question: Input<'_>) -> Option<Vec<u8>>
                     kinds.unwrap_or_default(),
                 ));
             }
+            (Some(documents), None, None) if *raw_part < 0 => {
+                if let Some(section) = documents.index().section(query) {
+                    write_section(&mut out, section);
+                }
+            }
             (Some(documents), None, None) if query.is_empty() && part == 0 => {
                 out.list(documents.topics(), Output::text);
             }
@@ -311,7 +332,7 @@ fn answer(documents: Option<&Documents>, question: Input<'_>) -> Option<Vec<u8>>
             (Some(documents), None, Some(count)) => {
                 let hits = documents.index().ranked(query, kinds, count);
                 out.list(hits, |out, hit| {
-                    out.count(hit.position);
+                    write_section(out, hit.section);
                     out.number(hit.score);
                     out.list(hit.parts, Output::number);
                     out.list(hit.matched, Output::text);
@@ -334,21 +355,7 @@ fn answer(documents: Option<&Documents>, question: Input<'_>) -> Option<Vec<u8>>
             _ => return None,
         }
     } else if let Some(documents) = documents {
-        out.list(&documents.index().sections, |out, section| {
-            let Section {
-                id,
-                title,
-                kind,
-                names,
-                keywords,
-                text,
-                prior,
-            } = section;
-            for field in [id, title, kind, names, keywords, text] {
-                out.text(field);
-            }
-            out.number(*prior);
-        });
+        out.list(&documents.index().sections, write_section);
     }
     Some(out.0)
 }
@@ -379,6 +386,66 @@ pub(super) fn query(config: &Config, ask: Ask<'_>) -> LoomBridgeAnswer {
 mod tests {
     use super::*;
 
+    struct Reader<'a>(&'a [u8]);
+
+    impl<'a> Reader<'a> {
+        fn byte(&mut self) -> Option<u8> {
+            let (&first, rest) = self.0.split_first()?;
+            self.0 = rest;
+            Some(first)
+        }
+
+        fn count(&mut self) -> Option<usize> {
+            let (head, rest) = self.0.split_at_checked(4)?;
+            self.0 = rest;
+            Some(u32::from_le_bytes(head.try_into().ok()?) as usize)
+        }
+
+        fn double(&mut self) -> Option<f64> {
+            let (head, rest) = self.0.split_at_checked(8)?;
+            self.0 = rest;
+            Some(f64::from_le_bytes(head.try_into().ok()?))
+        }
+
+        fn text(&mut self) -> Option<String> {
+            let n = self.count()?;
+            let (head, rest) = self.0.split_at_checked(n)?;
+            self.0 = rest;
+            String::from_utf8(head.to_vec()).ok()
+        }
+
+        fn list<T>(&mut self, mut read: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
+            let n = self.count()?;
+            (0..n).map(|_| read(self)).collect()
+        }
+
+        fn section(&mut self) -> Option<Section> {
+            Some(Section {
+                id: self.text()?,
+                title: self.text()?,
+                kind: self.text()?,
+                names: self.text()?,
+                keywords: self.text()?,
+                text: self.text()?,
+                prior: self.double()?,
+            })
+        }
+    }
+
+    fn ask_doc(
+        documents: Option<&Documents>,
+        query: Input<'_>,
+        text: Input<'_>,
+        words: Input<'_>,
+        part: i64,
+        limit: Input<'_>,
+        count: Input<'_>,
+        links: &[Input<'_>],
+    ) -> Vec<u8> {
+        let fields = [query, text, words, Int(part), limit, count, List(links)];
+        answer(documents, List(&fields)).unwrap()
+    }
+
     #[test]
     fn a_prelude_longer_than_a_megabyte_is_documented() {
         let prelude = format!(
@@ -393,10 +460,274 @@ mod tests {
             empty,
             Text(&prelude),
             Text(""),
-            List(&[empty; 4]),
+            List(&[empty; 3]),
         ];
         let documents = Documents::read(Record(&[("host", List(&host))]), None).unwrap();
         let (text, _) = documents.answer("reference", 0, None).unwrap();
         assert!(text.len() > prelude.len() && text.contains("- `Plain()`"));
+    }
+
+    #[test]
+    fn an_oversized_library_keeps_the_catalog_and_pages() {
+        let empty = List(&[]);
+        let page_names: Vec<_> = topics::written().map(|(topic, _)| Text(topic)).collect();
+        let builtins = Documents::read(
+            Record(&[("catalog", Bool(true)), ("pages", List(&page_names)), ("libraries", empty)]),
+            None,
+        )
+        .unwrap();
+        let huge = "a".repeat(json::BYTE_LIMIT);
+        let oversized_lib = Record(&[
+            ("name", Text("demo")),
+            ("summary", Text(&huge)),
+            ("functions", empty),
+        ]);
+        let oversized_only =
+            Documents::read(Record(&[("libraries", List(&[oversized_lib]))]), None).unwrap();
+        assert!(oversized_only.index().sections.is_empty());
+        let with_oversized = Documents::read(
+            Record(&[
+                ("catalog", Bool(true)),
+                ("pages", List(&page_names)),
+                ("libraries", List(&[oversized_lib])),
+            ]),
+            None,
+        )
+        .unwrap();
+        assert!(!builtins.index().sections.is_empty());
+        assert_eq!(with_oversized.index().sections, builtins.index().sections);
+
+        let small_lib = Record(&[
+            ("name", Text("demo")),
+            ("summary", Text("0123456789")),
+            ("functions", empty),
+        ]);
+        let with_small = Documents::read(
+            Record(&[
+                ("catalog", Bool(true)),
+                ("pages", List(&page_names)),
+                ("libraries", List(&[small_lib])),
+            ]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            with_small.index().sections.len(),
+            builtins.index().sections.len() + 1
+        );
+    }
+
+    #[test]
+    fn section_lookup_and_ranked_hits_decode_through_the_bridge() {
+        let body = "Scroll to bottom\n".repeat(100);
+        let row = [
+            Text("guide"),
+            Text("Scroll"),
+            Text("guide"),
+            Text(""),
+            Text(""),
+            Text(&body),
+            Double(1.),
+        ];
+        let documents = Documents::read(
+            Record(&[("sections", List(&[List(&row), List(&row)]))]),
+            None,
+        )
+        .unwrap();
+
+        let bytes = ask_doc(
+            None,
+            Input::Null,
+            Text("TextField buttons"),
+            Input::Null,
+            0,
+            Input::Null,
+            Input::Null,
+            &[],
+        );
+        assert_eq!(
+            Reader(&bytes).list(Reader::text).unwrap(),
+            ["text", "field", "button"]
+        );
+
+        let bytes = ask_doc(
+            None,
+            Text("scroll to bottom"),
+            Input::Null,
+            Input::Null,
+            0,
+            Input::Null,
+            Input::Null,
+            &[],
+        );
+        let terms = Reader(&bytes)
+            .list(|r| Some((r.text()?, r.byte()? != 0)))
+            .unwrap();
+        assert_eq!(
+            terms,
+            [
+                ("scroll".into(), true),
+                ("to".into(), false),
+                ("bottom".into(), true),
+            ]
+        );
+
+        let bytes = ask_doc(
+            Some(&documents),
+            Text("GUIDE"),
+            Input::Null,
+            Input::Null,
+            -1,
+            Input::Null,
+            Input::Null,
+            &[],
+        );
+        let found = Reader(&bytes).section().unwrap();
+        assert_eq!(found.id, "guide");
+        assert_eq!(found.text, body);
+
+        let missing = ask_doc(
+            Some(&documents),
+            Text("missing"),
+            Input::Null,
+            Input::Null,
+            -1,
+            Input::Null,
+            Input::Null,
+            &[],
+        );
+        assert!(Reader(&missing).section().is_none());
+
+        let kinds = [Text("guide")];
+        let bytes = ask_doc(
+            Some(&documents),
+            Text("scroll to bottom"),
+            Input::Null,
+            List(&kinds),
+            0,
+            Input::Null,
+            Int(10),
+            &[],
+        );
+        let hits = Reader(&bytes)
+            .list(|r| {
+                Some((
+                    r.section()?,
+                    r.double()?,
+                    r.list(Reader::double)?,
+                    r.list(Reader::text)?,
+                ))
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, found);
+        assert!(hits[0].1 > 0.);
+        assert_eq!(hits[0].2.len(), terms.len());
+        assert!(hits[0].3.iter().any(|word| word == "scroll"));
+
+        let bytes = ask_doc(
+            Some(&documents),
+            Text("guide"),
+            Input::Null,
+            Input::Null,
+            1,
+            Int(1300),
+            Input::Null,
+            &[],
+        );
+        let mut reader = Reader(&bytes);
+        let paged = reader.text().unwrap();
+        assert_eq!(reader.count(), Some(2));
+        assert!(paged.ends_with("… next: "));
+
+        let bytes = ask_doc(
+            None,
+            Text("Scroll"),
+            Text(&body),
+            Input::Null,
+            1,
+            Int(1300),
+            Input::Null,
+            &[],
+        );
+        let mut reader = Reader(&bytes);
+        let contents = reader.text().unwrap();
+        assert_eq!(reader.count(), Some(2));
+        assert!(contents.starts_with("Scroll: part 1 of 2"));
+        assert!(contents.ends_with("… next part: "));
+    }
+
+    #[test]
+    fn host_pages_missed_and_prelude_status_flow_through_the_bridge() {
+        let empty = List(&[]);
+        let make_host = |is_loaded: bool,
+                         prelude_docs: Input<'_>,
+                         pages: &[Input<'_>],
+                         prelude: &str| {
+            let host = [
+                Bool(is_loaded),
+                prelude_docs,
+                List(pages),
+                empty,
+                Text(prelude),
+                Text(""),
+                List(&[empty; 3]),
+            ];
+            Documents::read(Record(&[("host", List(&host))]), None).unwrap()
+        };
+
+        let first_page = [Text("example"), Text("## Sample\nZzfixture zzfixture\nZZFIXTURE")];
+        let first = make_host(true, Input::Null, &[List(&first_page)], "");
+        let (missed, _) = first.answer("grep ZZfixture zzmissing zzfixture", 0, Some(4000)).unwrap();
+        let bullets: Vec<_> = missed.lines().filter(|line| line.starts_with("- ")).collect();
+        assert_eq!(
+            bullets,
+            [
+                "- zzfixture: 2 lines; `loomc docs search zzfixture`",
+                "- zzmissing: no lines",
+                "- zzfixture: 2 lines; `loomc docs search zzfixture`",
+            ]
+        );
+
+        let second_page = [Text("example"), Text("## Sample\nzzfixture zzmissing")];
+        let second = make_host(true, Input::Null, &[List(&second_page)], "");
+        let (found, _) = second.answer("grep zzfixture zzmissing", 0, Some(4000)).unwrap();
+        assert!(found.contains("example › Sample: zzfixture zzmissing"));
+        assert_eq!(
+            second.answer("example", 0, None).unwrap().0,
+            "## Sample\nzzfixture zzmissing"
+        );
+
+        let topics: Vec<_> = second.topics().into_iter().map(str::to_owned).collect();
+        assert!(Documents::missed(None, "zzabsent", &topics).ends_with(", example."));
+        assert!(Documents::missed(None, "zzabsent zzfixture", &topics).is_empty());
+        assert!(
+            Documents::missed(Some(&second), "zzabsent zzfixture", &topics)
+                .contains("\n- zzfixture: 1 lines;")
+        );
+
+        let engine = make_host(false, Input::Null, &[], "");
+        assert!(
+            engine
+                .answer("prelude", 0, None)
+                .unwrap()
+                .0
+                .starts_with("No host profile is loaded")
+        );
+        let shop = make_host(
+            true,
+            Input::Null,
+            &[],
+            "component PriceBadge(price: string) { Text(price) }",
+        );
+        assert!(shop.answer("reference", 0, None).unwrap().0.contains("PriceBadge"));
+        assert!(
+            shop.answer("prelude", 0, None)
+                .unwrap()
+                .0
+                .starts_with("The loaded host has no guide to its prelude.")
+        );
+        let documented = make_host(true, Text("# Shop"), &[], "");
+        assert_eq!(documented.answer("prelude", 0, None).unwrap().0, "# Shop");
     }
 }

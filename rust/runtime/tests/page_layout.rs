@@ -585,3 +585,24 @@ fn a_scroll_area_with_no_whole_row_in_view_is_still_told_by_its_rows() {
     page.show(&mut session, &mut Cells::default(), viewport).unwrap();
     assert_eq!(page.row_in_view(across), None);
 }
+
+#[test]
+fn a_lone_text_is_aligned_anew_when_the_language_changes() {
+    use loom_runtime::page::{Page, Surface};
+
+    let data = bytes("4c4f4f4d040003000361626308696e66696e697479000000000001030002000005010d000502000000000700");
+    let at = |now, right_to_left| Surface {
+        now,
+        right_to_left,
+        viewport: Size { width: 300., height: 400. },
+        ..Surface::default()
+    };
+    let mut host = Cells::default();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], at(0., false), &mut host).unwrap();
+    for (now, rtl) in [(1., true), (2., false)] {
+        let fresh = Page::open_bytes(&data, Trust::App, &[], &[], at(now, rtl), &mut host).unwrap();
+        let expected = format!("{:?}", fresh.snapshot().unwrap().display.ops(0));
+        let view = page.step(&[], &[], at(now, rtl), &mut host).unwrap();
+        assert_eq!(format!("{:?}", view.display.ops(0)), expected, "right to left {rtl}");
+    }
+}

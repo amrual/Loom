@@ -1010,3 +1010,33 @@ fn tabs_direct_keyboard_scroll_to_the_new_selection() {
     let selected = stage.instance("p1");
     stage.page(|live| assert_eq!(live.page.wheel_hit(None, false, false, None).unwrap(), Some(selected)));
 }
+
+#[test]
+fn both_media_pages_travel_together_until_the_settling_spring_lands() {
+    let mut stage = Stage::open(r#"state page = 0
+        Pager(selection: $page) {
+            Media("p0").frame(width: 300, height: 200).id("p0")
+            Media("p1").frame(width: 300, height: 200).id("p1")
+        }.frame(width: 300, height: 200).id("pager")"#);
+    stage.size = [300., 400.];
+    stage.draw(0., &[]);
+    near(stage.pictures()["p0"].x, 0.);
+    let pager = stage.instance("pager");
+    stage.draw(1., &[("page", Input::Int(1))]);
+    let (_, from, to, curve) = stage.page(|live| live.page.slide_motion(pager).unwrap());
+    assert!(matches!(curve.kind, loom_motion::CurveKind::Spring { .. }));
+    near((to - from).abs(), 300.);
+    assert!(curve.duration > 0.);
+    for fraction in [0.1, 0.2] {
+        stage.draw(1. + fraction * curve.duration, &[]);
+        let pictures = stage.pictures();
+        let offset = 300. * curve.progress(fraction * curve.duration);
+        within(stage.offset("pager"), offset, 0.001);
+        let offset = offset.round();
+        within(pictures["p0"].x, -offset, 0.001);
+        within(pictures["p1"].x, 300. - offset, 0.001);
+    }
+    stage.draw(1. + curve.duration, &[]);
+    near(stage.pictures()["p1"].x, 0.);
+    assert_eq!(stage.due(), None);
+}

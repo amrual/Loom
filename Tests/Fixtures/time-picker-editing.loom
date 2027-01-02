@@ -1,0 +1,10 @@
+state time = __time__
+state locked = false
+state seen = nil
+state changes = 0
+VStack(spacing: 0, alignment: .leading) {
+    Text("Opening").id("label")
+    TimePicker(time: time).frame(width: 120, height: 30).glass(radius: 16).id("t").disabled(locked)__accessibility__
+        .onChange { __keep__seen = newValue; changes = changes + 1 }
+    Spacer()
+}.padding(20)

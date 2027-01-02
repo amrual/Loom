@@ -53,7 +53,6 @@ struct TextEditorPacket {
         count(NSMaxRange(value))
     }
 
-    mutating func point(_ value: CGPoint) { numbers(value.x, value.y) }
     mutating func rect(_ value: CGRect) { numbers(value.minX, value.minY, value.width, value.height) }
 
     mutating func list<Items: Collection>(_ items: Items, _ write: (inout Self, Items.Element) -> Void) {

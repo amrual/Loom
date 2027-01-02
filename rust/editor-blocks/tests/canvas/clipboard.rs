@@ -285,3 +285,103 @@ fn copied_and_cut_text_keeps_the_breaks_between_blocks() {
         }
     }
 }
+
+#[test]
+fn copy_cut_and_paste_keep_a_partial_combining_letter_whole() {
+    let source = "xe\u{301}z";
+    for selection in [(1, 3), (3, 1)] {
+        let mut view = editor(vec![paragraph("p", source)], selection.0, selection.1);
+        let clip = view.copy(ClipMedia::Withheld).unwrap();
+        assert_eq!(clip.text, "xe\u{301}");
+        assert_eq!(shape(&clip.blocks), "'xe\u{301}'");
+        assert_eq!(view.selection(), selection);
+
+        view.execute(Command::Cut(ClipMedia::Withheld));
+        assert_state(&view, "'z'", 1);
+        view.execute(Command::Undo);
+        assert_eq!(shape(&view.document().blocks), "'xe\u{301}z'");
+        assert_eq!(view.selection(), selection);
+        view.execute(Command::Redo);
+        assert_state(&view, "'z'", 1);
+        view.execute(Command::PasteText(clip.text));
+        assert_state(&view, "'xe\u{301}z'", 4);
+    }
+}
+
+#[test]
+fn a_clip_never_splits_a_surrogate_pair_or_joined_emoji() {
+    for symbol in ["👍", "👩\u{200d}💻", "🇺🇳"] {
+        let source = format!("a{symbol}b");
+        let mut view = editor(vec![paragraph("p", &source)], 2, 3);
+        let clip = view.copy(ClipMedia::Withheld).unwrap();
+        assert_eq!(clip.text, symbol);
+        assert_eq!(shape(&clip.blocks), format!("'{symbol}'"));
+        view.execute(Command::Cut(ClipMedia::Withheld));
+        assert_state(&view, "'ab'", 2);
+    }
+}
+
+#[test]
+fn a_clip_keeps_each_style_of_a_letter_that_crosses_text_runs() {
+    let runs = vec![
+        Run { text: "a".into(), number: 0 },
+        Run { text: "e".into(), number: 1 },
+        Run { text: "\u{301}".into(), number: 2 },
+        Run { text: "z".into(), number: 3 },
+    ];
+    let paragraph = block("p", Kind::Paragraph(Paragraph { runs: runs.clone(), ..Paragraph::default() }));
+    let mut view = editor(vec![paragraph], 3, 4);
+    let clip = view.copy(ClipMedia::Withheld).unwrap();
+    assert_eq!(clip.text, "e\u{301}");
+    let Kind::Paragraph(copied) = &clip.blocks[0].kind else { panic!("expected a paragraph") };
+    assert_eq!(copied.runs, runs[1..3]);
+    view.execute(Command::Cut(ClipMedia::Withheld));
+    let Kind::Paragraph(left) = &view.document().blocks[0].kind else { panic!("expected a paragraph") };
+    assert_eq!(left.runs, vec![runs[0].clone(), runs[3].clone()]);
+}
+
+#[test]
+fn expanding_a_partial_caption_clip_does_not_promote_it_to_a_picture() {
+    let picture = block(
+        "image",
+        Kind::Media(Media {
+            kind: MediaKind::Image,
+            media_id: "one".into(),
+            display_width: None,
+            height: None,
+            caption: run("xe\u{301}"),
+            spoiler: false,
+        }),
+    );
+    for permission in [ClipMedia::Allowed, ClipMedia::Withheld] {
+        let mut view = editor(vec![paragraph("p", "above"), picture.clone()], 1, 1);
+        let caption = view.document().regions().last().unwrap().start;
+        view.execute(Command::Select { anchor: 1, head: caption + 2 });
+        let clip = view.copy(permission).unwrap();
+        assert_eq!(clip.text, "above\nxe\u{301}");
+        assert_eq!(shape(&clip.blocks), "'above' 'xe\u{301}'");
+        view.execute(Command::Cut(permission));
+        assert_eq!(shape(&view.document().blocks), "'' media('')");
+        assert!(matches!(&view.document().blocks[1].kind, Kind::Media(media) if media.media_id == "one"));
+    }
+}
+
+#[test]
+fn a_clip_across_paragraphs_keeps_the_text_on_both_sides_of_the_break() {
+    let blocks = vec![paragraph("p", "xe\u{301}"), paragraph("q", "o\u{301}z")];
+    let mut view = editor(blocks, 3, 7);
+    let clip = view.copy(ClipMedia::Withheld).unwrap();
+    assert_eq!(clip.text, "e\u{301}\no\u{301}");
+    assert_eq!(shape(&clip.blocks), "'e\u{301}' 'o\u{301}'");
+    view.execute(Command::Cut(ClipMedia::Withheld));
+    assert_state(&view, "'xz'", 2);
+}
+
+#[test]
+fn a_caret_inside_a_grapheme_does_not_copy_or_cut_it() {
+    let mut view = editor(vec![paragraph("p", "xe\u{301}z")], 3, 3);
+    assert!(view.copy(ClipMedia::Withheld).is_none());
+    view.execute(Command::Cut(ClipMedia::Withheld));
+    assert_state(&view, "'xe\u{301}z'", 3);
+    assert!(!view.can_undo());
+}

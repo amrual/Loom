@@ -66,7 +66,16 @@ extension TextBox {
                 defer { ctx.interpolationQuality = quality }
                 for (item, rect) in zip(images, embeddedRects(images.map { $0.range })) {
                     guard let r = rect else { continue }
-                    let p = loom_text_image_place(LoomPaintBounds(x: r.minX, y: r.minY, width: r.width, height: r.height), item.image.width, item.image.height, imageScale, ctx.ctm.a, plan.shown, plan.only, isSpoiler(item.range))
+                    var request = LoomTextPlacement()
+                    request.frame = LoomPaintBounds(x: r.minX, y: r.minY, width: r.width, height: r.height)
+                    request.width = Double(item.image.width)
+                    request.height = Double(item.image.height)
+                    request.image_scale = imageScale
+                    request.scale = ctx.ctm.a
+                    request.shown = plan.shown
+                    request.only = plan.only
+                    request.spoiler = isSpoiler(item.range)
+                    let p = loom_text_image_place(request).frame
                     guard p.width > 0 else { continue }
                     let frame = CGRect(x: p.x, y: p.y, width: p.width, height: p.height)
                     ctx.placeRaster(in: frame) { _, _ in item.image }

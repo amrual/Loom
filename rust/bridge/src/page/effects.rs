@@ -46,7 +46,7 @@ pub(super) fn close(page: &mut Page<'_>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::{Output, PageHandle, find, motion_tests, perform};
     use crate::reels::{ENDED, FAILED, effect_count};
     use loom_runtime::{model::Value, session::Event};
@@ -130,7 +130,7 @@ mod tests {
         id
     }
 
-    fn bind_effects(id: u64) {
+    pub(in crate::page) fn bind_effects(id: u64) {
         let int = |n: usize| [&[3][..], &n.to_le_bytes()].concat();
         let text = |s: &str| [&[5][..], &(s.len() as u32).to_le_bytes(), s.as_bytes()].concat();
         let list = |items: &[Vec<u8>]| [&[6][..], &(items.len() as u32).to_le_bytes(), &items.concat()].concat();

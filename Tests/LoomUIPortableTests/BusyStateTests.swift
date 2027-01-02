@@ -1,28 +1,7 @@
-import LoomCompiler
 import XCTest
-@testable import LoomCore
 @testable import LoomUI
 
 final class BusyStateTests: XCTestCase {
-    func testHiddenBranchesDoNotCountAsBusy() throws {
-        let doc = try LoomCompiler.compile("""
-        state hide = false
-        state sibling = false
-        VStack {
-            VStack { Rect().busy(true) }.hidden(hide)
-            Rect().busy(sibling)
-        }
-        """)
-        let runtime = LoomRustSession(document: doc)
-        _ = runtime.flush()
-        func isBusy() -> Bool { runtime.handle?.motion.map { $0.flags & 2 != 0 } == true }
-        XCTAssertTrue(isBusy())
-        runtime.set("hide", .bool(true)); _ = runtime.flush()
-        XCTAssertFalse(isBusy())
-        runtime.set("sibling", .bool(true)); _ = runtime.flush()
-        XCTAssertTrue(isBusy())
-    }
-
     func testOnlyFirstHoldAndLastReleaseChangeActivity() {
         var states: [Bool] = []
         let spinner = LoomSpinnerBinding { states.append($0) }

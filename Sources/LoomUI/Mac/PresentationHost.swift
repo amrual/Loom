@@ -73,7 +73,7 @@ extension LoomFlights {
         if !track.usesOverlay {
             track.animating = overlay.layer?.sublayers?.contains { $0.animation(forKey: dropKey) != nil } == true
         }
-        _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, &track, nil)
+        _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, &track, nil, nil, nil, nil, 0)
         guard track.releaseOverlay else { return }
         overlay.removeFromSuperview()
         overlays[key] = nil
@@ -86,7 +86,7 @@ extension LoomFlights {
         track.hasSnapshot = launch.snapshotFrame != nil
         track.snapshot = LoomControlRect(launch.snapshotFrame)
         track.radius = launch.cornerRadius
-        _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, &track, nil)
+        _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, &track, nil, nil, nil, nil, 0)
         let parked = CALayer()
         parked.contents = snapshot
         parked.contentsGravity = .resize

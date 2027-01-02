@@ -291,6 +291,8 @@ impl<const N: usize> Coverage<N> {
         self.instances -= count;
         self.saved.clone_from(&placer.registers);
         let dirty = placer.dirty;
+        let prepared_mask = placer.prepared_mask;
+        let prepared_spared = placer.prepared_spared;
         placer.begin(self.width, self.height, self.size, time, args);
         let ok = (0..count).all(|index| {
             let Some([xs, ys]) = Quad::place(placer, index).and_then(|q| q.bounds(self.width, self.height, self.scale))
@@ -303,6 +305,8 @@ impl<const N: usize> Coverage<N> {
         });
         std::mem::swap(&mut self.saved, &mut placer.registers);
         placer.dirty = dirty;
+        placer.prepared_mask = prepared_mask;
+        placer.prepared_spared = prepared_spared;
         ok
     }
 }

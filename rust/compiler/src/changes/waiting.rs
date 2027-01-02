@@ -31,23 +31,29 @@ impl Folder {
         self.directory.as_ref().map(|directory| directory.join(format!("{id}.loom")))
     }
 
+    fn entries(&self) -> impl Iterator<Item = fs::DirEntry> {
+        self.directory
+            .as_ref()
+            .and_then(|directory| fs::read_dir(directory).ok())
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+    }
+
     fn names(&self) -> Vec<String> {
-        let entries = self.directory.as_ref().and_then(|directory| fs::read_dir(directory).ok());
-        let mut names: Vec<String> =
-            entries.into_iter().flatten().flatten().filter_map(|entry| entry.file_name().into_string().ok()).collect();
+        let mut names: Vec<String> = self.entries().filter_map(|entry| entry.file_name().into_string().ok()).collect();
         names.sort();
         names
     }
 
-    /// The changed screens in the folder, sorted.
+    /// The IDs of regular files for changed screens in the folder, sorted.
     pub fn changed_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self
-            .names()
-            .iter()
+            .entries()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .filter_map(|entry| entry.file_name().into_string().ok())
             .filter(|name| !is_template(name))
-            .filter_map(|name| name.strip_suffix(".loom"))
-            .filter(|id| is_valid_screen_id(id))
-            .map(str::to_owned)
+            .filter_map(|name| name.strip_suffix(".loom").filter(|id| is_valid_screen_id(id)).map(str::to_owned))
             .collect();
         ids.sort();
         ids

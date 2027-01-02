@@ -232,6 +232,7 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     pub(super) fn assign(&mut self, target: Id, symbol: &str, rhs: Option<Id>) -> Result<S> {
         let mut path = Vec::new();
+        let mut step_locs = Vec::new();
         let mut node = target;
         let slot = loop {
             let loc = self.at(node);
@@ -254,11 +255,13 @@ impl<'t, 'a> Checker<'t, 'a> {
                         return Err(loc.error("assign one swizzle at a time"));
                     }
                     path.push(PathStep::Swizzle(c));
+                    step_locs.push(loc);
                     node = base;
                 }
                 Expr::Index(base, i) => {
                     let index = self.index(i)?;
                     path.push(PathStep::Index(index));
+                    step_locs.push(loc);
                     node = base;
                 }
                 Expr::Name(n) => match self.lookup(n) {
@@ -277,12 +280,34 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
         };
         path.reverse();
-        let current = self.expr(target)?;
-        let ty = current.t;
+        step_locs.reverse();
+        let compound = symbol != "=";
+        let mut ty = self.function().locals[slot];
+        let mut current = E::Local(slot);
+        for (step, step_loc) in path.iter().zip(step_locs) {
+            match step {
+                PathStep::Index(i) => {
+                    if ty.is_scalar() {
+                        return Err(step_loc.error(format!("{ty} can't be indexed")));
+                    }
+                    ty = ty.element();
+                    if compound {
+                        self.reserve_copy(i, 1, step_loc)?;
+                        current = E::Index(Box::new(current), Box::new(i.clone()));
+                    }
+                }
+                PathStep::Swizzle(c) => {
+                    ty = Type::vector(ty.scalar, c.len() as u8);
+                    if compound {
+                        current = E::Swizzle(Box::new(current), c.clone());
+                    }
+                }
+            }
+        }
         let mut result = if let Some(id) = rhs { self.expr(id)? } else { Typed::literal(E::Int(1), Type::INT) };
         let loc = self.at(rhs.unwrap_or(target));
-        if symbol != "=" {
-            result = self.binary(symbol.trim_end_matches('='), current, result, loc)?;
+        if compound {
+            result = self.binary(symbol.trim_end_matches('='), Typed::new(current, ty), result, loc)?;
         }
         Ok(S::Assign(slot, path, coerce(result, ty, loc)?))
     }

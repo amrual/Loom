@@ -369,7 +369,7 @@ impl<P> FrameStore<P> {
         let turn = self.turns.get(&owner).copied().unwrap_or(0);
         if !moving { self.budget.stills += width as usize * 4 * height as usize; }
         let name = self.elements.remove(&at).map(|known| known.name).filter(|known| known == name).unwrap_or_else(|| name.to_owned());
-        self.elements.insert(at, Element { name, clock: id, frame: frame.clone(), picture: None, index: None, ahead, turn, told, has_failed, shown_in_view: true });
+        self.elements.insert(at, Element { name, clock: id, frame: frame.clone(), picture: None, index: None, ahead, turn, told, has_failed, shown_in_view: true, is_still_reel: !moving });
         if let Some((first, step, mut count)) = ask {
             let size = frame.width as usize * 4 * frame.height as usize;
             let flight = self.in_flight();
@@ -391,8 +391,10 @@ impl<P> FrameStore<P> {
         self.pictures.get(frame)?.frames.get(&index).map(|(pixels, _)| pixels)
     }
 
-    fn unplay(&mut self, at: (u64, u64)) -> Option<Playing> {
-        let frame = &self.elements.get(&at)?.frame;
+    pub(super) fn unplay(&mut self, at: (u64, u64)) -> Option<Playing> {
+        let element = self.elements.get(&at)?;
+        let is_still_reel = element.is_still_reel;
+        let frame = &element.frame;
         let players = &mut self.pictures.get_mut(frame)?.players;
         if let Some(i) = players.iter().position(|p| p.at == at) {
             self.budget.count(players, false);
@@ -400,14 +402,21 @@ impl<P> FrameStore<P> {
             self.budget.count(players, true);
             Some(old)
         } else {
-            self.budget.stills = self.budget.stills.saturating_sub(frame.width as usize * 4 * frame.height as usize);
+            if is_still_reel {
+                self.budget.stills = self.budget.stills.saturating_sub(frame.width as usize * 4 * frame.height as usize);
+            }
             None
         }
     }
 
-    pub(super) fn release_reels(&mut self, owner: u64) {
+    pub(super) fn release_reels(&mut self, owner: u64, keep_turn: Option<u64>) {
         if self.budget.stills + self.budget.windows + self.budget.whole == 0 { return; }
-        let removed: Vec<_> = self.elements.keys().copied().filter(|at| at.0 == owner).collect();
+        let removed: Vec<_> = self
+            .elements
+            .iter()
+            .filter(|&(&(of, _), element)| of == owner && keep_turn.is_none_or(|turn| element.turn != turn))
+            .map(|(&at, _)| at)
+            .collect();
         for at in removed { self.unplay(at); }
     }
 
@@ -1605,5 +1614,67 @@ mod tests {
     #[test]
     fn six_stickers_of_a_chat_all_play() {
         crowd(&[(0, 6)], 360);
+    }
+
+    #[test]
+    fn end_and_show_keep_reel_budget_and_players_in_sync() {
+        let mut store = FrameStore::default();
+        let name = "frames:loop:loop:tint";
+        let still_name = "frames:still:still";
+        let key = FrameKey { key: "loop".to_owned(), width: 32, height: 32 };
+        let frame_bytes = 32 * 32 * 4;
+
+        store.begin(0, 1., true, false);
+        store.show(0, 2, still_name, 32, 32, true);
+        store.begin(0, 2., true, false);
+        store.reel(0, 1, name, 32, 32, true, 1024);
+        assert_eq!(store.budget.stills, frame_bytes);
+        store.end(0);
+        assert_eq!(store.budget.stills, frame_bytes);
+
+        store.show(0, 2, still_name, 32, 32, true);
+        store.forget(0, 2);
+        assert_eq!(store.budget.stills, frame_bytes);
+        store.forget(0, 1);
+        assert_eq!(store.budget.stills, 0);
+
+        store.begin(0, 3., true, false);
+        store.reel(0, 3, still_name, 32, 32, true, 1024);
+        assert_eq!(store.budget.stills, frame_bytes);
+        store.begin(0, 4., true, false);
+        store.end(0);
+        assert_eq!(store.budget.stills, 0);
+
+        store.begin(0, 5., true, false);
+        run_as(&mut store, 4, 5., name, 32, 4);
+        assert_eq!(store.budget.requested, 4 * frame_bytes as u64);
+        assert_eq!(store.budget.whole, 4 * frame_bytes);
+        assert_eq!(store.pictures[&key].players.len(), 1);
+        store.begin(0, 6., true, false);
+        store.end(0);
+        assert_eq!(store.budget.requested, 0);
+        assert_eq!(store.budget.whole, 0);
+        assert_eq!(store.budget.windows, 0);
+        assert_eq!(store.budget.streaming, 0);
+        assert_eq!(store.budget.stills, 0);
+        assert!(store.pictures.get(&key).is_none_or(|pictures| pictures.players.is_empty()));
+
+        store.begin(0, 7., true, false);
+        run_as(&mut store, 5, 7., name, 32, 4);
+        assert_eq!(store.budget.requested, 4 * frame_bytes as u64);
+        assert_eq!(store.pictures[&key].players.len(), 1);
+        store.show(0, 5, still_name, 32, 32, true);
+        assert_eq!(store.budget.requested, 0);
+        assert_eq!(store.budget.whole, 0);
+        assert_eq!(store.budget.windows, 0);
+        assert_eq!(store.budget.streaming, 0);
+        assert_eq!(store.budget.stills, 0);
+        assert!(store.pictures.get(&key).is_none_or(|pictures| pictures.players.is_empty()));
+
+        store.begin(0, 8., true, false);
+        store.reel(0, 6, still_name, 32, 32, true, 1024);
+        assert_eq!(store.budget.stills, frame_bytes);
+        store.show(0, 6, still_name, 32, 32, true);
+        assert_eq!(store.budget.stills, 0);
     }
 }

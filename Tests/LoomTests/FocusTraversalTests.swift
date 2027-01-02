@@ -12,10 +12,6 @@ final class FocusTraversalTests: XCTestCase {
         return session
     }
 
-    private func button(in root: Element) -> Element? {
-        root.kind == .button ? root : root.children.lazy.compactMap { self.button(in: $0) }.first
-    }
-
     func testPagerUsesTheSelectedPageEvenThroughARepeatingGroup() throws {
         let session = try session("""
         state page = 0
@@ -60,33 +56,5 @@ final class FocusTraversalTests: XCTestCase {
         XCTAssertTrue(LoomFocusTraversal.isVisible(narrow, in: runtime))
         _ = session.layout(in: CGSize(width: 600, height: 200))
         XCTAssertFalse(LoomFocusTraversal.isVisible(narrow, in: runtime))
-    }
-
-    func testRevealUsesTheUpdatedInnerOffsetBeforeScrollingTheParent() throws {
-        let session = try session("""
-        ScrollView {
-            VStack(spacing: 0) {
-                Rect().frame(height: 220)
-                ScrollView {
-                    VStack(spacing: 0) {
-                        Rect().frame(height: 160)
-                        Button("Nested") {}.frame(height: 32)
-                        Rect().frame(height: 160)
-                    }.fillWidth()
-                }.frame(height: 96).id("inner")
-                Rect().frame(height: 400)
-            }.fillWidth()
-        }.id("outer")
-        """)
-        let runtime = session.runtime
-        let button = try XCTUnwrap(button(in: runtime.root))
-        XCTAssertFalse(LoomFocusTraversal.absoluteFrame(runtime.root).intersects(LoomFocusTraversal.absoluteFrame(button)))
-        var moved: [String] = []
-        LoomFocusTraversal.reveal(button) { parent, delta in
-            moved.append(parent.style.id)
-            parent.scrollOffset.y += delta
-        }
-        XCTAssertEqual(moved, ["inner", "outer"])
-        XCTAssertEqual(LoomFocusTraversal.absoluteFrame(button).maxY, LoomFocusTraversal.absoluteFrame(runtime.root).maxY - 8)
     }
 }

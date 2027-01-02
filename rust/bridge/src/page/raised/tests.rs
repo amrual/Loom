@@ -290,12 +290,15 @@ fn a_scroll_raises_its_content_only_when_the_host_allows_it() {
     let rows = format!(r#"ScrollView {{ {} }}.id("feed")"#, list("List", RAISED));
     for (source, host, expected) in [
         (format!("VStack {{ {RAISED} }}"), 0, "root"),
-        (format!("VStack {{ {RAISED} }}"), IN_SCROLLS, "root"),
+        (format!("VStack {{ {RAISED} }}"), IN_SCROLLS | MEDIA_FOLLOWS, "root"),
         (feed.clone(), 0, "content"),
-        (feed, IN_SCROLLS, "feed"),
-        (format!("ScrollView(.horizontal) {{ VStack {{ {RAISED} }} }}"), IN_SCROLLS, "content"),
-        (rows.clone(), IN_SCROLLS, "content"),
-        (rows.clone(), IN_SCROLLS | LIFTS, "feed"),
+        (feed.clone(), IN_SCROLLS, "content"),
+        (feed.clone(), MEDIA_FOLLOWS | HOSTED_FOLLOWS, "content"),
+        (feed.clone(), IN_SCROLLS | MEDIA_FOLLOWS, "feed"),
+        (feed, IN_SCROLLS | HOSTED_FOLLOWS, "feed"),
+        (format!("ScrollView(.horizontal) {{ VStack {{ {RAISED} }} }}"), IN_SCROLLS | MEDIA_FOLLOWS, "content"),
+        (rows.clone(), IN_SCROLLS | MEDIA_FOLLOWS, "content"),
+        (rows.clone(), ALL, "feed"),
         (rows, LIFTS, "content"),
     ] {
         let stage = open(&source);

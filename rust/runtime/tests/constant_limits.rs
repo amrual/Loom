@@ -75,3 +75,26 @@ fn a_constant_without_budget_is_refused_before_its_tag() {
     assert_eq!(refused(&property(2)), None);
     assert_eq!(refused(&property(0)), too_many(start + 1 + 4 + 3));
 }
+
+#[test]
+fn the_deepest_values_are_read_on_a_small_stack() {
+    let handle = std::thread::Builder::new()
+        .stack_size(512 << 10)
+        .spawn(|| {
+            for (name, level) in [
+                ("list", &[6, 1][..]),
+                ("record", &[7, 1, 0]),
+                ("shaped record", &[8, 0]),
+            ] {
+                let read = |levels: usize| {
+                    let mut nested = level.repeat(levels - 1);
+                    nested.push(1);
+                    told(&nested, DecodeProfile::Bundled)
+                };
+                assert_eq!(read(128), Ok(()), "{name}");
+                assert_eq!(read(129), Err("value too deep".to_string()), "{name}");
+            }
+        })
+        .unwrap();
+    handle.join().unwrap();
+}

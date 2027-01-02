@@ -78,11 +78,29 @@ public struct LoomKeyframeCopies: Hashable {
     public var color: Value
 }
 
+extension LoomRustReader {
+    mutating func frameCurve(timed: Bool = false) -> LoomParsedCurve? {
+        guard let kind = integer(timed ? 1 : 4) else { return nil }
+        var curve = LoomParsedCurve()
+        curve.kind = UInt32(kind)
+        if timed {
+            guard let duration = double(), let delay = double() else { return nil }
+            curve.duration = duration
+            curve.delay = delay
+        }
+        if kind >= 6 {
+            guard let a = double(), let b = double(), let c = double(), let d = double() else { return nil }
+            (curve.a, curve.b, curve.c, curve.d) = (a, b, c, d)
+        }
+        return curve
+    }
+}
+
 private extension LoomRustReader {
     static func frames(_ value: Value) -> Self? {
         let bytes = LoomRustPacket.compactRecord(value)
         var buffer = [UInt8](repeating: 0, count: 512)
-        let reply = loom_host_keyframes(bytes, bytes.count, &buffer, buffer.count)
+        let reply = loom_host_keyframes(bytes, bytes.count, &buffer, buffer.count, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
         guard reply.state == LOOM_BRIDGE_DONE else { return nil }
         if reply.id == 0 { return Self(buffer, count: reply.length) }
         return (try? reply.bytes()).map { Self($0) }
@@ -96,17 +114,6 @@ private extension LoomRustReader {
             result[name] = track
         }
         return result
-    }
-
-    mutating func frameTiming() -> LoomTiming? {
-        guard let kind = count() else { return nil }
-        var curve = LoomParsedCurve()
-        curve.kind = UInt32(kind)
-        if kind == 6 {
-            guard let a = double(), let b = double(), let c = double(), let d = double() else { return nil }
-            (curve.a, curve.b, curve.c, curve.d) = (a, b, c, d)
-        }
-        return curve.timing
     }
 
     mutating func frameNumbers() -> [Double]? { items(minimum: 8) { $0.double() } }
@@ -169,7 +176,7 @@ public struct LoomKeyframes: Hashable {
         guard var reader = LoomRustReader.frames(v), let hasCopies = reader.byte() else { return nil }
         if hasCopies == 2 {
             guard let duration = reader.double(), let delay = reader.double(), let reverse = reader.byte(),
-                  let curve = reader.frameTiming(), let times = reader.frameNumbers(),
+                  let curve = reader.frameCurve()?.timing, let times = reader.frameNumbers(),
                   let values = reader.frameTracks({ $0.frameNumbers() }), reader.isAtEnd else { return nil }
             return LoomKeyframes(values: values, times: times.isEmpty ? nil : times, duration: duration, autoreverse: reverse != 0, delay: delay, timing: curve)
         }
@@ -185,7 +192,7 @@ public struct LoomKeyframes: Hashable {
         var timeline: LoomKeyframeTimeline?
         if hasTimeline != 0 {
             guard let since = reader.double(), let from = reader.double(), let to = reader.double(),
-                  let duration = reader.double(), let curve = reader.frameTiming() else { return nil }
+                  let duration = reader.double(), let curve = reader.frameCurve()?.timing else { return nil }
             timeline = LoomKeyframeTimeline(since: since, from: from, to: to, duration: duration, curve: curve)
         }
         guard let duration = reader.double(), let repeats = reader.double(), let delay = reader.double(),
@@ -193,8 +200,8 @@ public struct LoomKeyframes: Hashable {
               let reverse = reader.byte(), let global = reader.byte(), let continuous = reader.byte(),
               let circular = reader.byte(), let inverted = reader.byte(), let sampled = reader.byte(), let timed = reader.byte() else { return nil }
         let times = timed == 0 ? nil : reader.frameNumbers()
-        guard let curve = reader.frameTiming(), let curves = reader.items({ $0.frameTiming() }),
-              let tracks = reader.frameTracks({ $0.frameTiming() }), reader.isAtEnd else { return nil }
+        guard let curve = reader.frameCurve()?.timing, let curves = reader.items({ $0.frameCurve()?.timing }),
+              let tracks = reader.frameTracks({ $0.frameCurve()?.timing }), reader.isAtEnd else { return nil }
         var k = LoomKeyframes(values: values, times: times, duration: duration, repeatCount: Float(repeats), autoreverse: reverse != 0,
                               delay: delay, timing: curve, curves: curves.isEmpty ? nil : curves)
         (k.colors, k.lists, k.params, k.events, k.restart) = (colors, lists, params, events, restart)

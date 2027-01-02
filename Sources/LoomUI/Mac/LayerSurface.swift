@@ -4,6 +4,7 @@ import LoomCoreAnimationCA
 
 final class LoomSurface {
     var emitter: CAEmitterLayer?
+    var spill: CGFloat = 0
     var glass: LoomGlass?
     var hostedGlass: LoomHostedGlassSlot?
     var baked: CALayer?

@@ -426,6 +426,7 @@ public final class LoomRustSession {
         guard let resources = lazyRowResources, !resources.preparing,
               let binding = resources.direct ?? resources.bindings[node] else { return false }
         if let owner = binding.owner, !lazyForEaches.contains(where: { ObjectIdentifier($0) == owner }) { return false }
+        if resources.pageRows.isEmpty { (text as? LoomRustMeasurer)?.leasesHostText = true }
         resources.prepare(id, binding: binding, key: key, item: item)
         return true
     }
@@ -475,6 +476,7 @@ public final class LoomRustSession {
         resources.retiringBatches += 1
         defer {
             resources.retiringBatches -= 1
+            if resources.retiringBatches == 0, resources.pageRows.isEmpty { (text as? LoomRustMeasurer)?.leasesHostText = false }
             if lazyRowResources === resources, !resources.isActive { lazyRowResources = nil }
         }
         for (row, retire) in retiring { retire(row) }

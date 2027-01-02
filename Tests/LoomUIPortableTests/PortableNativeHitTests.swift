@@ -150,6 +150,11 @@ final class PortableNativeHitTests: XCTestCase {
         other.aboveNativesInScrolls = true
         XCTAssertIdentical(hit(5, 20), other)
         XCTAssertIdentical(hit(40, 20), video)
+        other.hostedViewsFollowScroll = false
+        other.updateNow()
+        XCTAssertIdentical(hit(5, 20), video)
+        other.mediaFollowsScroll = true
+        XCTAssertIdentical(hit(5, 20), other)
         other.aboveNativesInScrolls = false
         XCTAssertIdentical(hit(5, 20), video)
     }

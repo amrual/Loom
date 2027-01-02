@@ -8,13 +8,11 @@ public enum LoomDocs {
         public var colors: [String]
         public var fonts: [String]
         public var images: [String]
-        public var capabilities: [String]
 
-        public init(colors: [String] = [], fonts: [String] = [], images: [String] = [], capabilities: [String] = []) {
+        public init(colors: [String] = [], fonts: [String] = [], images: [String] = []) {
             self.colors = colors
             self.fonts = fonts
             self.images = images
-            self.capabilities = capabilities
         }
     }
 
@@ -31,8 +29,7 @@ public enum LoomDocs {
     private static let ownTopics = engine.topics
 
     public static var pages: [String] { ownTopics.dropLast(3) }
-    public static var hostTopics: [String] { LoomHostProfile.current.docTopics.filter { !ownTopics.contains($0) } }
-    public static var topics: [String] { ownTopics + hostTopics }
+    public static var topics: [String] { ownTopics + LoomHostProfile.current.docTopics.filter { !ownTopics.contains($0) } }
 
     private static func guide(_ profile: LoomHostProfile, prelude: String? = nil, components: String? = nil,
                               host: HostVocabulary = HostVocabulary(), libraries: LoomLibraries) -> LoomDocIndex {
@@ -40,7 +37,7 @@ public enum LoomDocs {
         let pages = profile.docTopics.compactMap { topic in profile.doc(topic).map { list([topic, $0]) } }
         let documents = LoomRustPacket(.record(["host": .list([
             .bool(profile.isLoaded), profile.preludeDocs.map(Value.string) ?? .null, .list(pages), records(libraries),
-            .string(prelude ?? ""), .string(components ?? ""), .list([host.colors, host.fonts, host.images, host.capabilities].map(list))
+            .string(prelude ?? ""), .string(components ?? ""), .list([host.colors, host.fonts, host.images].map(list))
         ])])).bytes
         return lock.withLock {
             if let latest, latest.documents == documents { return latest }
@@ -64,9 +61,8 @@ public enum LoomDocs {
         return searchIndex.missed(text, topics: topics)
     }
 
-    package static func answer(_ query: String, profile: LoomHostProfile = .current, prelude: String?, components: String?,
-                               host: HostVocabulary, libraries: LoomLibraries) -> String? {
-        guide(profile, prelude: prelude, components: components, host: host, libraries: libraries).text(query, part: 1)
+    package static func answer(_ query: String, prelude: String?, components: String?, host: HostVocabulary, libraries: LoomLibraries) -> String? {
+        guide(.current, prelude: prelude, components: components, host: host, libraries: libraries).text(query, part: 1)
     }
 
     public static func text(_ topic: String, prelude: String? = LoomHostProfile.current.prelude, components: String? = nil, host: HostVocabulary = HostVocabulary(), libraries: @autoclosure () -> LoomLibraries = LoomHostProfile.current.libraries()) -> String? {
@@ -93,14 +89,11 @@ public enum LoomDocs {
     public static func librarySections(_ libraries: LoomLibraries) -> [LoomDocSection] { LoomDocIndex("libraries", records(libraries)).sections }
 
     public static func engineSections(libraries: LoomLibraries? = nil, skipLibraries: Set<String> = []) -> [LoomDocSection] {
-        let sources = LoomRustPacket(.record([
+        LoomDocIndex(LoomRustPacket(.record([
             "catalog": true,
             "pages": .list(pages.map(Value.string)),
             "libraries": libraries.map { records($0, skipping: skipLibraries) } ?? .list([])
-        ]))
-        let index = LoomDocIndex(sources.bytes)
-        if !index.isAvailable, libraries != nil { return engineSections() }
-        return index.sections
+        ])).bytes).sections
     }
 
     public static func markdownSections(_ markdown: String, id base: String, topic: String, kind: String, maxBytes: Int = 4000, prior: Double = 1) -> [LoomDocSection] {

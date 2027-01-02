@@ -215,7 +215,8 @@ impl<'doc> Page<'doc> {
         if count == 0 {
             return Ok(false);
         }
-        let current = tree.scroll(e).map_or(0., |s| s.pager_offset);
+        let current = self.interaction.as_mut().and_then(|s| s.controls.paging.parked.take())
+            .unwrap_or_else(|| tree.scroll(e).map_or(0., |s| s.pager_offset));
         let offset =
             crate::controls::paging::offset(current, delta, selected as i64, count as i64, width);
         if let Some(neighbor) = crate::controls::paging::neighbor(selected as i64, offset)
@@ -235,18 +236,12 @@ impl<'doc> Page<'doc> {
                     tree.invalidate(e);
                     self.layout.invalidate_layout();
                     self.session.show(&mut self.layout, host, surface.viewport)?;
-                    if let Some(e) = self.layout.live(pager) {
-                        let tree = &mut self.layout.layout.tree;
-                        if tree.selected_page(e) == selected && tree.laid(e).len() == count {
-                            tree.own_scroll(e).pager_offset = offset;
-                        }
-                    }
-                    self.layout.redraw();
-                    return Ok(true);
                 }
             }
             if !was_rendered {
-                self.layout.layout.tree.own_scroll(e).pager_offset = offset;
+                if let Some(state) = &mut self.interaction {
+                    state.controls.paging.parked = Some(offset);
+                }
                 self.layout.redraw();
                 return Ok(true);
             }
@@ -331,6 +326,7 @@ impl<'doc> Page<'doc> {
                 let selected = self.layout.layout.tree.selected_page(e) as i64;
                 if let Some(state) = &mut self.interaction {
                     state.controls.paging.selected_at_start = Some(selected);
+                    state.controls.paging.parked = None;
                 }
                 if let Some(x) = self.end_pager_glide(step.pager, e) {
                     self.catch_pager(e, x);
@@ -363,6 +359,7 @@ impl<'doc> Page<'doc> {
                     })
                     .unwrap_or(false);
                 let target = self.interaction.as_mut().map_or(selected, |s| {
+                    let offset = s.controls.paging.parked.take().unwrap_or(offset);
                     s.controls
                         .paging
                         .release_target(selected, count, disabled, offset, width, velocity)

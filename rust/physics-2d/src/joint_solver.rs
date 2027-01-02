@@ -1,3 +1,4 @@
+use crate::body_steps::clamp_linear_lane;
 use crate::contact_softness::ContactSoftness;
 use crate::joints::{Joint, JointType, Ready};
 use crate::math::{V2, cross, cross_sv, dot, left_perp, length, max, min, normalize, relative_angle, rotate};
@@ -312,7 +313,10 @@ fn held_impulse(j: &mut Joint, impulse: V2, most: f32) -> V2 {
     let old = j.linear_impulse;
     j.linear_impulse += impulse;
     let l = length(j.linear_impulse);
-    if l > most && l > 0.0 {
+    if l == f32::INFINITY && j.linear_impulse.x.is_finite() && j.linear_impulse.y.is_finite() {
+        let (x, y) = clamp_linear_lane(j.linear_impulse.x, j.linear_impulse.y, most);
+        j.linear_impulse = V2::new(x, y);
+    } else if l > most && l > 0.0 {
         j.linear_impulse *= most / l;
     }
     j.linear_impulse - old

@@ -100,21 +100,19 @@ extension PageDrawingTests {
         XCTAssertEqual(natives(view).first?.frame.minY, 25); XCTAssertTrue(view.session.lazyForEaches.isEmpty)
         view.set("shown", .bool(false))
         view.updateNow(); XCTAssertTrue(natives(view).isEmpty); XCTAssertNil(view.nativeView(id: "slot"))
-        view.updateNow()
         available = false; view.set("shown", .bool(true))
         view.updateNow(); XCTAssertTrue(natives(view).isEmpty)
-        available = true; view.updateNow()
+        available = true; view.resourcesChanged()
+        view.updateNow()
         XCTAssertEqual(natives(view).first?.frame.minY, 25)
     }
 
     func testPinnedLivePhotosAndTheEditorKeepTheirPageInRust() throws {
-        let size = CGSize(width: 200, height: 160)
-
         let actual = try ["live:0", "live:10", "live:30", "composer:field"].reduce(into: [String: LoomViewSlot]()) {
             $0[$1] = LoomViewSlot(openPage(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()"), frame: .zero, trust: .app, rendersInitially: false))
         }
-        let list = try shown(openPage("ScrollView { List(spacing: 0) { for i in range(200) key i { Rect().frame(height: 30 + i % 3) }.rowHeight(30 + i % 3) } }", width: size.width, height: size.height, trust: .app))
-        let page = try hostedPage(Self.fixture("media-slot-pinned"), configure: { $0.setFrameSize(size) }) { e, _ in actual[e.image] }
+        let list = try shown(openPage("ScrollView { List(spacing: 0) { for i in range(200) key i { Rect().frame(height: 30 + i % 3) }.rowHeight(30 + i % 3) } }", width: 200, height: 160, trust: .app))
+        let page = try hostedPage(Self.fixture("media-slot-pinned"), configure: { $0.setFrameSize(list.frame.size) }) { e, _ in actual[e.image] }
         page.pinRows(to: list)
 
         let pinned: [[String: CGRect]] = try swiftDrawing("pinned")
@@ -471,11 +469,10 @@ extension PageDrawingTests {
     }
 
     func testTheLivePagePlacesAndRetiresItsNamedMediaSlot() throws {
-        let source = try Self.fixture("media-slot-placement")
         let child = openPage(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()"), frame: .zero, trust: .app, rendersInitially: false)
         let aux = openPage(document: child.runtime.document, frame: .zero, trust: .app, rendersInitially: false)
-        let control = LoomViewSlot(child), extra = LoomViewSlot(aux)
-        let view = try hostedPage(source, configure: { $0.setFrameSize(CGSize(width: 200, height: 100)) }) { e, _ in e.image == "history" ? control : e.image == "aux" ? extra : nil }
+        for page in [child, aux] { page.setAccessibilityElement(true) }
+        let view = try hostedPage(Self.fixture("media-slot-placement"), configure: { $0.setFrameSize(CGSize(width: 200, height: 100)) }) { e, _ in e.image == "history" ? LoomViewSlot(child) : e.image == "aux" ? LoomViewSlot(aux) : nil }
         XCTAssertTrue(child.superview === view && aux.superview === view)
         XCTAssertEqual(view.accessibilityChildren()?.compactMap { $0 as? LoomMacPageView }, [child, aux])
         XCTAssertEqual(aux.frame, CGRect(x: 170, y: 50, width: 15, height: 12))
@@ -492,7 +489,7 @@ extension PageDrawingTests {
 
         view.publish("member", .string("history")); view.updateNow()
         XCTAssertTrue(child.superview === view && aux.superview === view)
-        view.childDocuments["detail"] = LoomChildDocument(document: child.runtime.document)
+        view.childDocuments["detail"] = LoomChildDocument(document: child.runtime.document, trust: .app)
         view.publish("member", .string("detail")); view.updateNow()
         XCTAssertNil(child.superview)
         XCTAssertTrue(view.childView(id: "detail")?.isDescendant(of: view) == true && aux.superview === view)
@@ -527,9 +524,8 @@ extension PageDrawingTests {
 
     func testScaledAncestorsDoNotReturnUnscaledControlBounds() throws {
         let source = #"VStack { Rect().frame(width: 60, height: 20).id("child") }.scale(0.5)"#
-        let size = CGSize(width: 300, height: 240)
         let expected: CGRect = try swiftDrawing("scaled")
-        let page = try shown(openPage(source, width: size.width, height: size.height, trust: .app))
+        let page = try shown(openPage(source, width: 300, height: 240, trust: .app))
 
         XCTAssertNil(page.pageRect(id: "child", skipHidden: false, layoutOnly: true))
         XCTAssertEqual(page.pageRect(id: "child"), expected)
@@ -617,7 +613,8 @@ extension PageDrawingTests {
 
     func testAPictureThatArrivesLaterIsShownWithoutTheSwiftRenderer() throws {
         let images = FakeImageSource(); images.synchronous = false
-        let view = try self.shown(openPage("state n = 1\nImage(\"peer:\\(n)\").frame(width: 40, height: 40)", width: 60, height: 60, images: images, trust: .app))
+        images.identity = "delayed picture"
+        let view = try self.shown(openPage(document: LoomCompiler.compile("state n = 1\nImage(\"peer:\\(n)\").frame(width: 40, height: 40)"), frame: CGRect(x: 0, y: 0, width: 60, height: 60), images: images, trust: .app, rendersInitially: false))
         func shown(_ layer: CALayer) -> [CGImage] {
             pieces(layer).compactMap { layer in
                 guard let image = layer.contents, CFGetTypeID(image as CFTypeRef) == CGImage.typeID else { return nil }
@@ -639,6 +636,7 @@ extension PageDrawingTests {
         func fills(_ layer: CALayer) -> [CALayer] { (layer.backgroundColor?.components == [1, 0, 0, 1] && layer.cornerRadius == 6 ? [layer] : []) + (layer.sublayers ?? []).flatMap(fills) }
         let root = try XCTUnwrap(view.layer), row = try XCTUnwrap(view.element(id: "r1")), frame = view.rect(of: row)
         send(.mouseMoved, to: view, CGPoint(x: frame.midX, y: frame.midY), clicks: 0, at: CACurrentMediaTime())
+        view.updateNow()
         XCTAssertTrue(view.isLive)
         let shown = fills(root).filter { layer in sequence(first: layer, next: \.superlayer).allSatisfy { $0.opacity > 0 } }
         XCTAssertEqual(shown.map { view.renderer.root.convert($0.bounds, from: $0) }, [frame])
@@ -658,15 +656,13 @@ extension PageDrawingTests {
     }
 
     func testTheHandOverButtonsFollowsTheHostsSetting() throws {
-        let old = LoomMacPageView.buttonPointer
-        defer { LoomMacPageView.buttonPointer = old }
         let page = try shown(openPage(Self.fixture("rust-page-changing-width"), width: 300, height: 240, trust: .app))
         let frame = try XCTUnwrap(page.pageRect(id: "target"))
         let point = CGPoint(x: frame.midX, y: frame.midY)
         for hand in [false, true, false] {
-            LoomMacPageView.buttonPointer = hand
-            var cursor = page.session.handle?.observe([.string("cursor"), .double(point.x), .double(point.y), .bool(false), .bool(false), .null, .bool(false), .bool(false), .bool(false)])
-            XCTAssertEqual(cursor?.text(), hand ? "pointingHand" : "")
+            hold(LoomMacPageView.buttonPointer, hand) { LoomMacPageView.buttonPointer = $0 }
+            let cursor = page.session.pointer([.int(2), .double(point.x), .double(point.y), .null, .bool(false)], window: point, flags: 0, time: Date().timeIntervalSince1970)
+            XCTAssertEqual(cursor?.cursor, hand ? "pointingHand" : "")
         }
         XCTAssertTrue(page.isLive && page.session.lazyForEaches.isEmpty)
     }
@@ -871,7 +867,7 @@ extension PageDrawingTests {
         XCTAssertTrue(view.isLive)
         let root = try XCTUnwrap(view.layer)
         try body(view, images) {
-            try XCTUnwrap(self.pieces(root).first { !$0.isHidden && $0.opacity > 0 && $0.value(forKey: "loomMediaRequest") != nil })
+            try XCTUnwrap(self.pieces(root).first { !$0.isHidden && $0.opacity > 0 && LoomMacKeptPaint($0) is ArrivingPicture })
         }
     }
 

@@ -490,6 +490,29 @@ fn argument_help_keeps_nested_literals_inside_their_string() {
 }
 
 #[test]
+fn argument_help_counts_the_receiver_of_a_standard_library_call() {
+    let mut client = Client::new(Host::default());
+    let map = client.help("Text(str(map(range(2), ‸i => i)))");
+    assert!(map.ends_with(" #1"));
+    assert_eq!(client.help("Text(str(range(2).map(‸i => i)))"), map);
+    assert_eq!(
+        client.help("state items = [1, 2]\nText(str(items.map(‸i => i)))"),
+        map
+    );
+    assert_eq!(
+        client.help("func values(data) = data.items.map(‸i => i)"),
+        map
+    );
+    assert_eq!(
+        client.help("import v from \"loom:vec3\"\nText(str(v.map(‸)))"),
+        ""
+    );
+    let slice = client.help("Text(str(slice(range(3), 0, ‸2)))");
+    assert!(slice.ends_with(" #2"));
+    assert_eq!(client.help("Text(str(range(3).slice(0, ‸2)))"), slice);
+}
+
+#[test]
 fn argument_help_knows_libraries_modules_and_physics() {
     let mut client = Client::new(Host::default());
     for (source, expected) in [

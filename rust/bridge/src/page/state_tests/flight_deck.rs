@@ -377,6 +377,28 @@ fn every_photo_of_an_album_shows_its_part_of_the_snapshot() {
     let shown = ["photo0", "photo1"].map(|name| cover(page, named(page, name)).unwrap().1);
     let part = |x| Frame { x, y: 0., width: 60. / 130., height: 1. };
     assert_eq!(shown, [part(0.), part(70. / 130.)]);
+    let photos = ["photo0", "photo1"].map(|name| named(page, name));
+    let targets = with_page_snapshot(page, |s| {
+        let items = s.session.instances();
+        photos.map(|id| {
+            let at = items.iter().find(|item| item.identity.0 == id).unwrap().parent.unwrap();
+            int(items[at as usize].identity.0 as usize)
+        })
+    }).unwrap();
+    for (serials, expected) in [([1, 1], shown), ([1, 2], [Frame { x: 0., y: 0., width: 1., height: 1. }; 2])] {
+        let mut answer = seen(page, &[text("flightCovers"), list(&targets), list(&serials.map(int))]).unwrap();
+        let mut actual = [None; 2];
+        while !answer.is_over() {
+            let index = answer.u32() as usize;
+            let length = answer.u32() as usize;
+            assert_eq!(&answer.0[answer.1..answer.1 + length], format!("peer:{index}").as_bytes());
+            answer.1 += length;
+            let at = answer.u32() as usize;
+            assert_eq!(with_page_snapshot(page, |s| s.session.instances()[at].identity.0), Some(photos[index]));
+            actual[index] = Some(Frame { x: answer.f64(), y: answer.f64(), width: answer.f64(), height: answer.f64() });
+        }
+        assert_eq!(actual, expected.map(Some));
+    }
     assert!(crate::free(page));
 }
 

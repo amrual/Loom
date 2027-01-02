@@ -220,6 +220,34 @@ fn dragging_page_text_copies_the_selected_emoji() {
 }
 
 #[test]
+fn a_drag_across_wrapped_lines_keeps_each_highlight_on_its_own_line() {
+    letters("abcdefghijklmnop", 4);
+    let area = surface(32);
+    let page = open(r#"Text("abcdefghijklmnop").selectable()"#, area.clone());
+    input(page, &area, 0, &[0, 9, 32, 1].map(Value::Int));
+    let drag = |x, y, start: usize, expected: &str, bands: &[[f64; 2]]| {
+        let reply = input(page, &area, 0, &[6, x, y, 2].map(Value::Int));
+        let mut state = selection(&reply).unwrap();
+        assert_eq!(text(&mut state), "");
+        assert_eq!([integer(&mut state), integer(&mut state), integer(&mut state)], [0, start, start + expected.len()]);
+        assert_eq!(text(&mut state), expected);
+        assert_eq!(integer(&mut state), bands.len());
+        for (i, &[left, width]) in bands.iter().enumerate() {
+            let [x, top, w, height] = std::array::from_fn(|_| f64::from_le_bytes(state.split_off(..8).unwrap().try_into().unwrap()));
+            assert_eq!([x, w, height], [left, width, 18.]);
+            assert!((top - (5.92 + 16. * (start / 4 + i) as f64)).abs() < 0.01, "{top}");
+        }
+        assert!(state.is_empty());
+    };
+    drag(17, 64, 5, "fghijklmn", &[[8., 24.], [0., 32.], [0., 16.]]);
+    drag(9, 32, 5, "", &[]);
+    for _ in 0..2 {
+        drag(9, 16, 1, "bcde", &[[8., 24.], [0., 8.]]);
+    }
+    assert!(loom_bridge_free(page));
+}
+
+#[test]
 fn copy_requires_a_shortcut() {
     let page = double_click(r#"Text("more about").selectable()"#, "more about");
     let hover = [Value::Int(2), Value::Int(10), Value::Int(40), Value::Null, Value::Bool(false)];

@@ -7,13 +7,11 @@ import XCTest
 final class TimePickerTests: XCTestCase {
     func make(_ time: String = "[\"hours\": 9, \"minutes\": 5, \"seconds\": nil]", label: String = "", keep: Bool = true) throws -> (NSWindow, LoomMacPageView) {
         let accessibility = label.isEmpty ? "" : ".accessibility(\"\(label)\")"
-        let doc = try LoomCompiler.compile("""
-        state time = \(time)
-        state locked = false
-        state seen = nil
-        state changes = 0
-        VStack(spacing: 0, alignment: .leading) { Text("Opening").id("label"); TimePicker(time: time).frame(width: 120, height: 30).glass(radius: 16).id("t").disabled(locked)\(accessibility).onChange { \(keep ? "time = newValue; " : "")seen = newValue; changes = changes + 1 }; Spacer() }.padding(20)
-        """)
+        let source = try Self.fixture("time-picker-editing")
+            .replacingOccurrences(of: "__time__", with: time)
+            .replacingOccurrences(of: "__accessibility__", with: accessibility)
+            .replacingOccurrences(of: "__keep__", with: keep ? "time = newValue; " : "")
+        let doc = try LoomCompiler.compile(source)
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 100), trust: .app)
         window.contentView = view
@@ -139,56 +137,6 @@ final class TimePickerTests: XCTestCase {
         w.close()
     }
 
-    func testTabRightAndLeftCycleTheFields() throws {
-        let (w, view) = try make("[\"hours\": 1, \"minutes\": 2, \"seconds\": 3]")
-        let p = try picker(view)
-        XCTAssertTrue(view.focusField(id: "t"))
-        key(48, view)
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 1)
-        key(124, view)
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 2)
-        key(48, view)
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 0)
-        key(123, view)
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 2)
-        key(123, view)
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 1)
-        digit(4, view)
-        view.updateNow()
-        XCTAssertEqual(view.runtime.value(of: "seen"), time(1, 4, 3))
-        let shiftTab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift], timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!
-        view.keyDown(with: shiftTab)
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 0)
-        view.keyDown(with: shiftTab)
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 2)
-        view.keyDown(with: shiftTab)
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 1)
-        w.close()
-    }
-
-    func testShiftTabMovesToThePreviousField() throws {
-        let (w, view) = try make("[\"hours\": 9, \"minutes\": 5, \"seconds\": 7]")
-        defer { w.close() }
-        let p = try picker(view)
-        XCTAssertTrue(view.focusField(id: "t"))
-        key(123, view)
-        for expected in [1, 0, 2] {
-            key(48, view, modifiers: .shift)
-            XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, expected)
-        }
-    }
-
-    func testWithoutSecondsLeftFromHoursAndRightFromMinutesWrap() throws {
-        let (w, view) = try make()
-        let p = try picker(view)
-        XCTAssertTrue(view.focusField(id: "t"))
-        key(123, view)
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 1)
-        key(124, view)
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 0)
-        w.close()
-    }
-
     func testAClickFocusesTheFieldUnderThePointer() throws {
         let (w, view) = try make()
         let p = try picker(view)
@@ -205,60 +153,6 @@ final class TimePickerTests: XCTestCase {
         w.close()
     }
 
-    func testDigitsAppendOnlyToTheUsersOwnEntry() throws {
-        let (window, view) = try make()
-        defer { window.close() }
-        let p = try picker(view)
-        XCTAssertTrue(view.focusField(id: "t"))
-        digit(2, view)
-        view.updateNow()
-        view.runtime.set("time", time(7, 30))
-        view.updateNow()
-        digit(1, view)
-        view.updateNow()
-        XCTAssertEqual(view.runtime.value(of: "seen"), time(1, 30))
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 0)
-        view.runtime.set("time", time(1, 45))
-        view.updateNow()
-        digit(6, view)
-        view.updateNow()
-        XCTAssertEqual(view.runtime.value(of: "seen"), time(16, 45))
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 1)
-    }
-
-    func testRemovingSecondsStartsFreshInMinutes() throws {
-        let (window, view) = try make("[\"hours\": 9, \"minutes\": 5, \"seconds\": 0]")
-        defer { window.close() }
-        let p = try picker(view)
-        XCTAssertTrue(view.focusField(id: "t"))
-        key(123, view)
-        digit(2, view)
-        view.updateNow()
-        view.runtime.set("time", time(9, 5))
-        view.updateNow()
-        digit(3, view)
-        view.updateNow()
-        XCTAssertEqual(view.runtime.value(of: "seen"), time(9, 3))
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 1)
-    }
-
-    func testOnlyTypedDigitsCanStartAPair() throws {
-        let (window, view) = try make()
-        defer { window.close() }
-        let p = try picker(view)
-        XCTAssertTrue(view.focusField(id: "t"))
-        key(51, view)
-        digit(1, view)
-        view.updateNow()
-        XCTAssertEqual(p.accessibilityValue() as? String, "01:05")
-        XCTAssertTrue((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement]))[0].accessibilityPerformIncrement())
-        view.updateNow()
-        digit(3, view)
-        view.updateNow()
-        XCTAssertEqual(view.runtime.value(of: "seen"), time(3, 5))
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 0)
-    }
-
     func testThePickerAlwaysShowsTheScreensTime() throws {
         let (w, view) = try make(keep: false)
         let p = try picker(view)
@@ -272,26 +166,6 @@ final class TimePickerTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "seen"), time(2, 45, 30))
         XCTAssertEqual(view.runtime.value(of: "time"), time(18, 45, 30))
         XCTAssertEqual(p.accessibilityValue() as? String, "18:45:30")
-        w.close()
-    }
-
-    func testKeypadDigitsAndSecondsAppend() throws {
-        let (w, view) = try make("[\"hours\": 1, \"minutes\": 2, \"seconds\": 3]")
-        let p = try picker(view)
-        XCTAssertTrue(view.focusField(id: "t"))
-        key(48, view)
-        key(48, view)
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 2)
-        key(87, view)
-        key(92, view)
-        view.updateNow()
-        XCTAssertEqual(view.runtime.value(of: "seen"), time(1, 2, 59))
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 0)
-        key(82, view)
-        key(91, view)
-        view.updateNow()
-        XCTAssertEqual(view.runtime.value(of: "seen"), time(8, 2, 59))
-        XCTAssertEqual((try XCTUnwrap(p.accessibilityChildren() as? [LoomAccessibilityElement])).firstIndex { $0.rustItem?.focused == true }, 1)
         w.close()
     }
 

@@ -313,7 +313,16 @@ impl<'a> Task<'a> {
                 options = issues
                     .iter()
                     .take(64)
-                    .map(|issue| goal.proposals(self.id, issue.source.as_deref(), &issue.element, &issue.detail))
+                    .map(|issue| {
+                        let source = issue.source.as_deref();
+                        let screen = self
+                            .file
+                            .to_str()
+                            .filter(|file| source.is_some_and(|s| s.starts_with(file)))
+                            .and_then(|file| file.strip_suffix(".loom"))
+                            .unwrap_or(self.id);
+                        goal.proposals(screen, source, &issue.element, &issue.detail)
+                    })
                     .find(|found| !found.is_empty())
                     .unwrap_or_default();
             }
