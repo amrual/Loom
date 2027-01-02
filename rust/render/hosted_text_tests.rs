@@ -426,6 +426,60 @@ fn words_page(content: &str) -> (Page, [f64; 4]) {
 }
 
 #[test]
+fn a_link_opens_where_its_naturally_aligned_line_is_drawn() {
+    let _guard = exclusive();
+    let placed = |align: &str| {
+        let (mut page, [x, y, _, height]) = words_page(&format!(
+            r#"Text(spans: [["text": "A long English heading\n"], ["text": "שלום", "link": "home"]]).font(size: 13).textAlign({align}).frame(width: 260).onLink {{ emit("open", url) }}"#
+        ));
+        let row = y + height * 0.75;
+        let found: Vec<_> = (0..260).map(|step| x + f64::from(step) + 0.5).filter(|&at| pointed(&mut page, 0, [at, row]).link.is_some()).collect();
+        (page, found, row)
+    };
+    let (_, leading, _) = placed(".leading");
+    let (mut page, natural, row) = placed(".natural");
+    assert!(leading.len() > 10 && natural.len() > 10 && leading[leading.len() - 1] < natural[0], "{leading:?} {natural:?}");
+    page.click([leading[leading.len() / 2], row]);
+    assert!(page.calls.is_empty(), "{:?}", page.calls);
+    page.click([natural[natural.len() / 2], row]);
+    assert_eq!(page.calls, ["open home"]);
+}
+
+#[test]
+fn a_closed_spoiler_takes_the_whole_line_box_until_its_link_is_revealed() {
+    let _guard = exclusive();
+    let (mut page, [x, y, width, height]) = words_page(
+        r#"Text(spans: [["text": "Public\n"], ["text": "Secret", "link": "open", "spoiler": true]]).font(size: 13).lineHeight(points: 40).textAlign(.center).frame(width: 240).onLink { emit("open", url) }"#,
+    );
+    let middle = x + width / 2.;
+    let top = (0..(height * 10.) as i32).map(|row| y + f64::from(row) / 10.).find(|&row| pointed(&mut page, 0, [middle, row]).facts & 4 != 0).unwrap();
+    assert!((top - y - height / 2.).abs() < 1., "{top} {y} {height}");
+    let word = [middle, y + height * 0.75];
+    page.click(word);
+    page.frame(5.);
+    let above = pointed(&mut page, 0, [middle, top + 0.5]);
+    assert_eq!(above.facts & 4, 0);
+    assert!(above.link.is_none());
+    let (target, _, _, [_, link_top, _, _]) = pointed(&mut page, 0, word).link.unwrap();
+    assert_eq!(target, "open");
+    assert!(link_top > top + 0.5 - places(&page)[0][1], "{link_top} {top}");
+}
+
+#[test]
+fn a_picture_under_a_spoiler_is_selected_once_revealed() {
+    let _guard = exclusive();
+    let (mut page, [x, y, width, height]) =
+        words_page(r##"Text { Span("⭐").image("badge").color("#0088ff80").spoiler() }.selectable().frame(width: 300, height: 100).textAlign(.center)"##);
+    let middle = [x + width / 2., y + height / 2.];
+    assert_eq!(clicked(&mut page, middle, 2), "⭐");
+    assert_eq!(copied(&page), "");
+    page.click(middle);
+    page.frame(5.);
+    assert_eq!(clicked(&mut page, middle, 2), "⭐");
+    assert_eq!(copied(&page), "⭐");
+}
+
+#[test]
 fn a_drag_both_ways_from_the_middle_takes_the_whole_text() {
     let _guard = exclusive();
     for (content, shown, rows) in [

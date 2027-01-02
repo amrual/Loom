@@ -406,6 +406,42 @@ fn a_text_that_handles_links_copies_the_word_or_all_of_it() {
 }
 
 #[test]
+fn a_double_click_selects_the_whole_link_and_a_drag_goes_on_from_it() {
+    let source = r#"Text("See [our **full** terms](https://example.com/terms) or [telegram.org/blog](https://telegram.org/blog) now").markdown().selectable().frame(width: 400, height: 100).onLink { emit("link") }"#;
+    let size = [400., 100.];
+    let address = found(source, size, 50., "telegram.org/blog");
+    let terms = spot(source, size, 50., "our full terms");
+    let words = [("See", spot(source, size, 50., "See")), ("now", spot(source, size, 50., "now"))];
+    let [telegram, blog] = [[address[0] + 4., 50.], [address[1] - 4., 50.]];
+    let now = words[1].1;
+    let heard = play(source, size, &[
+        &|page| left(page, terms, 2),
+        &|page| {
+            assert_eq!(selected(page).as_deref(), Some("our full terms"));
+            left(page, telegram, 2);
+        },
+        &|page| {
+            assert_eq!(selected(page).as_deref(), Some("telegram.org/blog"));
+            left(page, blog, 2);
+        },
+        &|page| {
+            assert_eq!(selected(page).as_deref(), Some("telegram.org/blog"));
+            left(page, words[0].1, 2);
+        },
+        &|page| {
+            assert_eq!(selected(page).as_deref(), Some("See"));
+            left(page, now, 2);
+        },
+        &|page| {
+            assert_eq!(selected(page).as_deref(), Some("now"));
+            drag(page, blog, &[now], 2, Modifiers::default());
+        },
+        &|page| assert_eq!(selected(page).as_deref(), Some("telegram.org/blog now")),
+    ]);
+    assert_eq!(heard, NOTHING);
+}
+
+#[test]
 fn the_own_menu_of_a_text_comes_before_the_copy_menu() {
     let own = r#"Text("Hello world").selectable().frame(width: 300, height: 40).id("text").onMenu { emit("own") }"#;
     let world = spot(r#"Text("Hello world").selectable().frame(width: 300, height: 40)"#, [300., 40.], 20., "world");
@@ -415,6 +451,10 @@ fn the_own_menu_of_a_text_comes_before_the_copy_menu() {
         &|page| assert_eq!(rows(page), NOTHING),
     ]);
     assert_eq!(heard, ["own"]);
+    play(r#"Text("Hello world").frame(width: 300, height: 40).id("text")"#, [300., 40.], &[
+        &|page| right(page, middle(page, "text")),
+        &|page| assert_eq!(rows(page), NOTHING),
+    ]);
     let row = r#"
         ZStack { Text("Hello world").selectable().frame(width: 300, height: 40).id("text") }.frame(width: 300, height: 40).onMenu { emit("row") }
     "#;
@@ -597,6 +637,15 @@ fn a_keyboard_selection_in_a_field_is_offered() {
         },
         &|_| assert_eq!(asked(), ["offer a"]),
     ]);
+    play(&fielded(r#"TextField("Name", text: $shown).frame(width: 300, height: 40)"#), [300., 120.], &[
+        &|page| left(page, LEFT, 2),
+        &|page| page.commit("😎"),
+        &|page| {
+            assert_eq!(asked(), ["offer alpha"]);
+            keys(page, &["shift-left"]);
+        },
+        &|_| assert_eq!(asked(), ["offer 😎"]),
+    ]);
 }
 
 #[test]
@@ -659,6 +708,31 @@ fn dragging_back_to_the_press_offers_only_what_is_still_selected() {
         },
         &|_| assert_eq!(asked(), ["offer Hello"]),
     ]);
+    let moved = |page: &Page, [x, y]: [f32; 2]| mouse_at(page, x, y, true);
+    for (clicks, small, back) in [(1, None, "H"), (2, Some("Hello"), "Hello")] {
+        play(WORDS, [300., 120.], &[
+            &|page| {
+                let (button, position, modifiers) = (MouseButton::Left, at(from[0], from[1]), Modifiers::default());
+                page.input(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: clicks, first_mouse: false }));
+                moved(page, near);
+            },
+            &|page| {
+                assert_eq!(selected(page).as_deref(), small, "{clicks}");
+                moved(page, RIGHT);
+            },
+            &|page| {
+                assert_eq!(selected(page).as_deref(), Some("Hello brave world"), "{clicks}");
+                moved(page, near);
+            },
+            &|page| {
+                assert_eq!(selected(page).as_deref(), Some(back), "{clicks}");
+                moved(page, from);
+                let (button, position, modifiers) = (MouseButton::Left, at(from[0], from[1]), Modifiers::default());
+                page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: clicks }));
+            },
+            &|page| assert_eq!(selected(page).as_deref(), small, "{clicks}"),
+        ]);
+    }
 }
 
 #[test]
