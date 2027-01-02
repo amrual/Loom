@@ -1190,3 +1190,35 @@ fn a_page_hears_its_players_in_order_and_once() {
     assert_eq!((hear(), heard()), (Some(0), written(List(&told))));
     crate::media_played(0, media, Failed);
 }
+
+#[test]
+fn a_search_field_starts_its_text_at_the_edge_its_first_letter_asks_for() {
+    use loom_runtime::{display::{Op, Step}, layout::style::Align};
+    for interface in [0, RIGHT_TO_LEFT] {
+        let mut app = App::open(r#"
+            state query = ""
+            SearchField("Find", text: $query, chrome: false).id("search")
+        "#, FIELDS, interface, 30);
+        let search = app.named("search");
+        let shown = |app: &App, typed: &str| {
+            with_page_snapshot(app.id, |s| {
+                s.display.drawing().unwrap().commands.iter().find_map(|c| match c.step {
+                    Step::Content(Op::Text { align, .. }) => Some(align),
+                    _ => None,
+                })
+            }).unwrap().unwrap_or_else(|| panic!("no text for {typed}"))
+        };
+        for (text, edge) in [("שלום", Align::End), ("hello", Align::Start), ("سلام", Align::End), ("123", Align::Start)] {
+            app.write(search, text);
+            app.draw(app.now + 1.);
+            assert!(shown(&app, text) == edge, "written {text}, interface {interface}");
+            app.write(search, "");
+            app.focus(Some(search));
+            app.edit(&[Int(12), Text(text), Int(0), Int(0)]);
+            app.draw(app.now + 1.);
+            assert!(shown(&app, text) == edge, "typed {text}, interface {interface}");
+            app.focus(None);
+            app.write(search, "");
+        }
+    }
+}
