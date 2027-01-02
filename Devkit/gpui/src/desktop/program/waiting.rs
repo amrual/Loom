@@ -6,7 +6,7 @@ const LIMIT: f64 = 2.;
 
 pub(super) enum Typed {
     Key { name: &'static str, modifiers: u32 },
-    Text { text: String, is_repeated: bool, physical: u32 },
+    Text { text: String, is_repeated: bool, physical: u32, session: u32 },
     Up { name: String, physical: u32 },
 }
 
@@ -26,6 +26,13 @@ fn wipe(text: &mut String) -> Vec<u8> {
 }
 
 impl Typed {
+    fn lets_go_of_its_field(mut self) -> Self {
+        if let Self::Text { session, .. } = &mut self {
+            *session = 0;
+        }
+        self
+    }
+
     fn is_return(&self) -> bool {
         matches!(self, Self::Key { name: "enter", .. })
     }
@@ -33,7 +40,7 @@ impl Typed {
 
 #[derive(Default)]
 pub(super) struct Waiting {
-    typed: RefCell<Vec<Typed>>,
+    typed: RefCell<Vec<(Typed, bool)>>,
     until: Cell<Option<f64>>,
     is_told: Cell<bool>,
 }
@@ -50,7 +57,7 @@ impl Waiting {
 
     fn end(&self, has_opened: bool) {
         if self.until.take().is_some() && !has_opened {
-            self.typed.borrow_mut().retain(|typed| !typed.is_return());
+            self.typed.borrow_mut().retain(|(typed, _)| !typed.is_return());
         }
     }
 
@@ -87,7 +94,7 @@ impl Page {
         self.learn();
         self.release_typing();
         if self.keeps(&typed) {
-            self.0.host.waiting.typed.borrow_mut().push(typed);
+            self.0.host.waiting.typed.borrow_mut().push((typed.lets_go_of_its_field(), self.types_secret()));
         } else {
             self.deliver(&typed);
         }
@@ -99,12 +106,15 @@ impl Page {
         if waiting.holds() || !waiting.has_typed() {
             return;
         }
-        for typed in waiting.typed.take() {
+        for (typed, is_secret) in waiting.typed.take() {
             if running().is_none_or(|page| !Rc::ptr_eq(&page.0, &self.0)) {
                 return;
             }
             if let Some(typist) = self.hand_keys().0 {
                 typist.publish();
+            }
+            if is_secret && (!self.types_secret() || self.is_covered()) {
+                continue;
             }
             self.hear(typed);
         }
@@ -114,10 +124,10 @@ impl Page {
     fn deliver(&self, typed: &Typed) {
         match typed {
             Typed::Key { name: "space", modifiers } if modifiers & (CONTROL | OPTION | PLATFORM | COMMAND) == 0 && field::active() => {
-                self.deliver_text(" ", false, 0);
+                self.deliver_text(" ", false, 0, 0);
             }
             Typed::Key { name, modifiers } => self.key(name, *modifiers),
-            Typed::Text { text, is_repeated, physical } => self.deliver_text(text, *is_repeated, *physical),
+            Typed::Text { text, is_repeated, physical, session } => self.deliver_text(text, *is_repeated, *physical, *session),
             Typed::Up { name, physical } => {
                 let name = name.to_lowercase();
                 self.host_hears_release(&name, *physical);
@@ -128,8 +138,8 @@ impl Page {
         }
     }
 
-    fn deliver_text(&self, text: &str, is_repeated: bool, physical: u32) {
-        self.type_text(Edit { kind: if is_repeated { REPEATED_TEXT } else { 0 }, range: None, text, selected: None, physical, session: 0 });
+    fn deliver_text(&self, text: &str, is_repeated: bool, physical: u32, session: u32) {
+        self.type_text(Edit { kind: if is_repeated { REPEATED_TEXT } else { 0 }, range: None, text, selected: None, physical, session });
     }
 }
 
@@ -138,13 +148,13 @@ mod tests {
     use super::*;
 
     fn names(waiting: &Waiting) -> Vec<&'static str> {
-        waiting.typed.borrow().iter().map(|typed| if let Typed::Key { name, .. } = typed { *name } else { "" }).collect()
+        waiting.typed.borrow().iter().map(|(typed, _)| if let Typed::Key { name, .. } = typed { *name } else { "" }).collect()
     }
 
     fn waits_at(now: f64) -> Waiting {
         let waiting = Waiting::default();
         waiting.follow(true, false, now);
-        waiting.typed.replace(["left", "enter", "right"].map(|name| Typed::Key { name, modifiers: 0 }).into());
+        waiting.typed.replace(["left", "enter", "right"].map(|name| (Typed::Key { name, modifiers: 0 }, false)).into());
         waiting
     }
 

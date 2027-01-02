@@ -2468,7 +2468,7 @@ mod tests {
             let key = vec![(2, 0), (2, 1)];
             let every = [vec![(4, 0)], key.clone(), key.clone(), key.clone(), key];
             assert_eq!(first, every);
-            assert_eq!(heard(cx)[1..], every[1..], "after the page that held the keys left");
+            assert_eq!(heard(cx), every, "after the page that held the keys left");
             VIEWS.take();
             OFFERS.take();
             assert!(loom_bridge::loom_bridge_free(outer));
@@ -3668,6 +3668,123 @@ mod tests {
             OFFERS.take();
             assert!(loom_bridge::loom_bridge_free(page));
         });
+    }
+
+    #[test]
+    fn what_was_typed_for_a_secret_field_of_a_page_that_left_never_reaches_the_app() {
+        const SECRET: &str = "TextField(\"P\").secure(true).secretField(\"password\").fillWidth().fillHeight()";
+        const PLAIN: &str = "TextField(\"P\").fillWidth().fillHeight()";
+        let asked = [(SECRET, 0), (PLAIN, 0), (SECRET, 1), (SECRET, 2)].map(|(document, edit)| {
+            let asked = std::rc::Rc::new(Cell::new(usize::MAX));
+            let told = asked.clone();
+            two(move |cx, _, _| {
+                let [outer, inner] = [page_of(7, OUTER), page_of(8, document)];
+                VIEWS.set(vec![(7, Vec::new())]);
+                open_pages(cx, &[(7, outer)]);
+                let window = handle(7).unwrap();
+                HELD.set(vec![(7, "inner", inner)]);
+                stir_host(outer);
+                draw(cx, window);
+                OFFERS.set(Some(vec![0]));
+                click(cx, window);
+                draw(cx, window);
+                OFFERS.set(Some(vec![1]));
+                if edit > 0 {
+                    HELD.take();
+                    stir_host(outer);
+                    offers();
+                    cx.update_window(window, |_, window, cx| {
+                        enter(window);
+                        if edit == 1 {
+                            field::paste("x");
+                        } else {
+                            field::replay(0, "y", None, window, cx);
+                        }
+                    }).unwrap();
+                    cx.run_until_parked();
+                } else {
+                    told_to_wait(cx, outer, window);
+                    raw_a(cx, window);
+                    let_go(cx, window, "a");
+                    HELD.take();
+                    stir_host(outer);
+                    ends_waiting(cx, outer, window, 0);
+                }
+                told.set(asked_keys().len());
+                SHIELD.take();
+                VIEWS.take();
+                OFFERS.take();
+                assert!(loom_bridge::loom_bridge_free(outer));
+            });
+            asked.get()
+        });
+        assert_eq!([asked[0], asked[2], asked[3]], [0, 0, 0], "asked for the plain field: {}", asked[1]);
+    }
+
+    #[test]
+    fn what_was_typed_for_a_secret_field_before_the_app_covered_the_page_is_dropped() {
+        two(|cx, _, _| {
+            let [outer, inner] = [page_of(7, OUTER), page_of(8, "TextField(\"P\").secure(true).secretField(\"password\").fillWidth().fillHeight()")];
+            VIEWS.set(vec![(7, Vec::new())]);
+            open_pages(cx, &[(7, outer)]);
+            let window = handle(7).unwrap();
+            HELD.set(vec![(7, "inner", inner)]);
+            stir_host(outer);
+            draw(cx, window);
+            OFFERS.set(Some(vec![0]));
+            click(cx, window);
+            draw(cx, window);
+            OFFERS.set(Some(vec![1]));
+            told_to_wait(cx, outer, window);
+            raw_a(cx, window);
+            let_go(cx, window, "a");
+            COVERED.set(Some(vec![1]));
+            ends_waiting(cx, outer, window, 0);
+            let before = asked_keys().len();
+            raw_a(cx, window);
+            raw_a(cx, window);
+            let after = asked_keys().len();
+            assert_eq!((before, after > 0), (0, true));
+            COVERED.set(Some(vec![0]));
+            HELD.take();
+            SHIELD.take();
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(outer));
+        });
+    }
+
+    #[test]
+    fn an_edit_of_a_page_field_never_reaches_the_app_through_a_page_without_an_editor() {
+        two(|cx, _, _| {
+            let page = page_of(7, TAPS);
+            VIEWS.set(vec![(7, Vec::new())]);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            OFFERS.set(Some(vec![1]));
+            offers();
+            cx.update_window(window, |_, window, cx| {
+                enter(window);
+                let empty = safer_ffi::prelude::char_p::new("");
+                field::show_own(5, empty.as_ref(), true, [0; 4], [0., 0., 1., 16.]);
+                field::paste("x");
+                field::show_own(5, empty.as_ref(), true, [0; 4], [0., 0., 1., 16.]);
+                field::replay(0, "y", None, window, cx);
+            }).unwrap();
+            cx.run_until_parked();
+            assert_eq!(asked_keys().len(), 0);
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    fn raw_a(cx: &mut TestAppContext, window: AnyWindowHandle) {
+        cx.update_window(window, |_, window, _| {
+            enter(window);
+            (program::hooks().input.unwrap().key)(0, 13, 0);
+        }).unwrap();
+        cx.run_until_parked();
     }
 
     #[test]

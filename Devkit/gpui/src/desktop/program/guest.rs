@@ -380,6 +380,9 @@ impl Page {
     }
 
     pub(super) fn offers_text(&self, edit: &Edit<'_>) -> bool {
+        if edit.session & field::OWN != 0 {
+            return false;
+        }
         let is_of_host = field::is_of_host(edit.session);
         if edit.kind != PASTE && !is_of_host {
             self.notes_offer(edit.text.to_lowercase());

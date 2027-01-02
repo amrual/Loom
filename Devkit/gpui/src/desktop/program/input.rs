@@ -1036,6 +1036,10 @@ impl Page {
         self.with(|page| page.keeps_shortcuts()) == Some(true)
     }
 
+    pub(super) fn types_secret(&self) -> bool {
+        field::is_secure() || self.tree().iter().any(|page| (page.0.hands.types.get() || page.focused().is_some()) && page.holds_secret())
+    }
+
     fn focused(&self) -> Option<InstanceId> {
         self.with(|page| page.focused_identity()).flatten()
     }
@@ -1231,11 +1235,19 @@ impl Page {
             return;
         }
         let (typist, is_moved) = self.hand_keys();
-        let Some(typist) = typist else { return };
+        let Some(typist) = typist else {
+            if !is_for_host {
+                self.host_takes_text(&edit);
+            }
+            return;
+        };
         if is_moved {
             return typist.publish();
         }
         if typist.0.hands.editor.get().is_none() {
+            if edit.session & field::OWN != 0 {
+                return;
+            }
             if !is_for_host && self.host_takes_text(&edit) {
                 return;
             }
@@ -1392,7 +1404,8 @@ fn typed(edit: Edit<'_>) {
     if let Some(page) = touched() {
         let waits = matches!(edit.kind, 0 | REPEATED_TEXT) && edit.range.is_none() && !edit.text.is_empty() && page.is_led();
         if waits {
-            page.hear(Typed::Text { text: edit.text.to_owned(), is_repeated: edit.kind != 0, physical: edit.physical });
+            let is_of_page = edit.session & field::OWN != 0 && (page.types_secret() || !page.is_covered());
+            page.hear(Typed::Text { text: edit.text.to_owned(), is_repeated: edit.kind != 0, physical: edit.physical, session: if is_of_page { edit.session } else { 0 } });
         } else {
             page.type_text(edit);
         }
