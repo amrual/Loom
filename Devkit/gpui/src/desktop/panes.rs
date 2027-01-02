@@ -1559,7 +1559,7 @@ mod tests {
             open_pages(cx, &[(7, page)]);
             let window = handle(7).unwrap();
             draw(cx, window);
-            let focused = || loom_bridge::with_page_snapshot(page, |page| page.focused_identity()).flatten();
+            let focused = || loom_bridge::with_page(page, |page| page.focused_identity()).flatten();
             for (flags, keeps) in [(8, true), (0, false)] {
                 OFFERS.set(Some(vec![0]));
                 VisualTestContext::from_window(window, cx).simulate_keystrokes("tab");
