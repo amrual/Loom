@@ -12714,18 +12714,22 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     fn a_led_page_marks_the_wheel_that_turns_a_list_or_a_pager() {
         use Input::{Bool, Double, Int, List, Null};
         let cases = [
-            ("ScrollView { Rect().frame(width: 200, height: 1000) }", 0., -20., true),
-            ("ScrollView { Rect().frame(width: 200, height: 1000) }", 0., 20., false),
-            ("ScrollView(.horizontal) { Rect().frame(width: 900, height: 200) }", -20., 0., false),
-            ("state page = 0\nPager(selection: $page) { Rect(); Rect(); Rect() }", -200., 0., true),
+            ("ScrollView { Rect().frame(width: 200, height: 1000) }", 0., -20., &[0][..], true),
+            ("ScrollView { Rect().frame(width: 200, height: 1000) }", 0., 20., &[0][..], false),
+            ("ScrollView(.horizontal) { Rect().frame(width: 900, height: 200) }", -20., 0., &[0][..], false),
+            ("state page = 0\nPager(selection: $page) { Rect(); Rect(); Rect() }", -200., 0., &[1, 2][..], true),
         ];
-        for (source, dx, dy, turned) in cases {
+        for (source, dx, dy, phases, turned) in cases {
             let id = hosted(&format!("{source}.fillWidth().fillHeight()"));
             let surface = [Int(200), Int(200), Double(3.), Int(1), Int(1), Int(4096 | 2), Null, Int(1)];
             requested(id, &[Input::Text("render"), List(&surface), List(&[])]);
-            let wheel = [Int(3), Double(100.), Double(100.), Double(dx), Double(dy), Int(0), Int(0), Bool(false), Int(0), Bool(false)];
-            let told = crate::page::program::input_page(id, &[List(&surface), List(&[]), List(&[Double(100.), Double(100.), Int(0), Bool(true)]), List(&[List(&wheel)])]).unwrap();
-            assert_eq!(told[4] & 8 != 0, turned, "{source} {dx} {dy}");
+            let mut marked = false;
+            for &phase in phases {
+                let wheel = [Int(3), Double(100.), Double(100.), Double(dx), Double(dy), Int(phase), Int(0), Bool(phase != 0), Int(0), Bool(false)];
+                let told = crate::page::program::input_page(id, &[List(&surface), List(&[]), List(&[Double(100.), Double(100.), Int(0), Bool(true)]), List(&[List(&wheel)])]).unwrap();
+                marked |= told[4] & 8 != 0;
+            }
+            assert_eq!(marked, turned, "{source} {dx} {dy}");
             let told = crate::page::program::input_page(id, &[List(&surface), List(&[]), List(&[Double(100.), Double(100.), Int(0), Bool(true)]), List(&[List(&[Int(15), Double(50.), Double(50.)])])]).unwrap();
             assert_eq!(told[4] & 8, 0, "{source} a click");
             assert!(crate::free(id));
