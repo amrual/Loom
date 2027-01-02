@@ -2105,7 +2105,8 @@ mod tests {
     fn a_secret_text_and_one_the_host_keeps_in_place_never_wait() {
         for is_secret in [true, false] {
             two(|cx, _, _| {
-                let page = page_of(7, &format!("state word = \"\"\nTextField(\"Word\", text: $word).id(\"word\"){}.frame(width: 200, height: 100)", if is_secret { ".secure(true).secretField(\"pin\")" } else { "" }));
+                let field = if is_secret { r#"TextField("Word").secure(true).secretField("pin")"# } else { r#"TextField("Word", text: $word)"# };
+                let page = page_of(7, &format!("state word = \"\"\n{field}.id(\"word\").frame(width: 200, height: 100)"));
                 open_pages(cx, &[(7, page)]);
                 let window = handle(7).unwrap();
                 OFFERS.set(Some(vec![1]));
