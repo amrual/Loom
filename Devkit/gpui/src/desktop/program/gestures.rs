@@ -126,7 +126,7 @@ impl Page {
         touch::LoomHostFingerTarget { page: self.0.id, x: at[0], y: at[1], in_scroll }
     }
 
-    fn stop_wheel(&self) {
+    pub(super) fn stop_wheel(&self) {
         for page in self.tree() {
             if page.0.hands.turns.replace(false) {
                 page.touch([0.; 2], 0, &[Input::Int(control::WHEEL_RULES), Input::Bool(false)]);
