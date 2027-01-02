@@ -64,6 +64,7 @@ const SCROLL: u8 = 2;
 const PRESENTED: u8 = 3;
 const BLINK: u8 = 4;
 const DUST: u8 = 5;
+const SOUND: u8 = 6;
 
 #[derive(Default)]
 pub(super) struct Planes {
@@ -77,6 +78,7 @@ enum Plane {
     Presented { page: u64, root: i64, origin: [f64; 2], is_foreground: bool },
     Blink { color: u32, first: f64, interval: f64 },
     Dust { size: [f64; 2], color: u32, time: f64, is_frozen: bool, words: Vec<HostedWord> },
+    Sound(u64),
 }
 
 impl Plane {
@@ -103,6 +105,7 @@ impl Plane {
                 let words = (0..count).map(|_| word(answer)).collect::<Option<_>>()?;
                 Self::Dust { size, color, time, is_frozen, words }
             }
+            SOUND => Self::Sound(answer.whole()? as u64),
             _ => return None,
         })
     }
@@ -426,6 +429,12 @@ impl Page {
                 if let Some(name) = field::sanitized_c_box(&format!("\u{1e}{}:{part}:{slot}", page.0.id)).filter(|_| part != 0) {
                     window::loom_host_page_child(name.as_ref(), 0, 0, false);
                 }
+            }
+        }
+        for (slot, plane) in &planes.list {
+            let &Plane::Sound(page) = plane else { continue };
+            if let Some(name) = field::sanitized_c_box(&format!("\u{1f}{}:{slot}", self.0.id)) {
+                window::loom_host_page_child(name.as_ref(), page, 0, true);
             }
         }
         let mut presented: Vec<_> = planes.list.iter().filter(|(_, plane)| matches!(plane, Plane::Presented { .. })).collect();

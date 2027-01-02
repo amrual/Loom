@@ -3919,6 +3919,22 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
     }
 
+    func testALedStageNamesTheMediaOfAPresentedSourceThatMayBeShown() throws {
+        let (view, _, part) = try presented()
+        draw()
+        let stage = try XCTUnwrap(stage), source = try XCTUnwrap(view.surface as? Screen)
+        XCTAssertNotNil(stage.lead())
+        _ = try present(part, in: view)
+        func isNamed() throws -> Bool {
+            let answer = try XCTUnwrap(stage.screen.runtime.answersWindow?(windowQuestion(size, LoomHostMotion.now())))
+            let handle = try XCTUnwrap(source.hostedPage?.handle), entry = [6] + (0 ..< 8).map { UInt8(truncatingIfNeeded: handle >> ($0 * 8)) }
+            return answer.indices.contains { answer[$0...].starts(with: entry) }
+        }
+        XCTAssertTrue(try isNamed())
+        view.preventsCapture = true
+        XCTAssertFalse(try isNamed())
+    }
+
     func testALedStageStaysShieldedAndAsksAgainWhileAPresentedElementIsUnknown() throws {
         final class Window: TestRenderWindow {
             var asks = 0

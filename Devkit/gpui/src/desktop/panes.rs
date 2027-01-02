@@ -1819,6 +1819,10 @@ mod tests {
         entry(slot, 3, &[&page.to_le_bytes(), &root.to_le_bytes(), &origin.map(f64::to_le_bytes).concat(), &[is_foreground.into()]])
     }
 
+    fn sound(slot: &str, page: u64) -> Vec<u8> {
+        entry(slot, 6, &[&page.to_le_bytes()])
+    }
+
     fn planes(entries: &[Vec<u8>]) -> Vec<u8> {
         [(entries.len() as u32).to_le_bytes().to_vec(), entries.concat()].concat()
     }
@@ -2045,6 +2049,8 @@ mod tests {
                 [1_u32.to_le_bytes().to_vec(), u32::MAX.to_le_bytes().to_vec()].concat(),
                 planes(&[word]),
                 planes(&[entry("slot", 6, &[])]),
+                planes(&[entry("slot", 7, &[])]),
+                planes(&[lifted("slot", inner), entry("voice", 6, &[&[0; 7]])]),
             ];
             let cuts = (0..whole.len()).step_by(3).chain([whole.len() - 1]).map(|end| whole[..end].to_vec());
             for (index, entries) in broken.into_iter().chain(cuts).enumerate() {
@@ -2061,6 +2067,37 @@ mod tests {
             HELD.take();
             close(cx, handle(7).unwrap());
             assert!([outer, inner].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    #[test]
+    fn a_source_that_only_sounds_plays_in_the_window_that_names_it() {
+        use crate::desktop::media::{self, named_pictures::{HostPicture, loom_host_page_image_source}};
+        use safer_ffi::prelude::char_p;
+        thread_local!(static PICTURE: Cell<u32> = const { Cell::new(0) });
+        extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
+            HostPicture { id: PICTURE.get(), width: 64., height: 48., ..Default::default() }
+        }
+        two(|cx, _, _| {
+            let path = char_p::new(media::tests::fixture("sample.gif"));
+            let id = media::loom_image_open(path.as_ref());
+            media::tests::wait_until(|| media::loom_image_state(id) == 1);
+            PICTURE.set(id);
+            loom_host_page_image_source(Some(answer));
+            let outer = page_of(7, "Media(\"voice\").frame(width: 100, height: 100)");
+            let voice = page_of(7, "state heard = 0\nMedia(\"gif:wave:once\").frame(width: 64, height: 48).onChange { heard += 1 }");
+            PLANES.set(vec![(7, planes(&[sound("voice", voice)]))]);
+            open_pages(cx, &[(7, outer)]);
+            for _ in 0..3 {
+                draw(cx, handle(7).unwrap());
+            }
+            loom_bridge::command_page(voice, &[Input::Text("send"), Input::Double(1.), Input::List(&[Input::Int(14)]), Input::Bool(false)]).unwrap();
+            assert_ne!(taps(voice), Some("Int(0)".into()));
+            PLANES.take();
+            close(cx, handle(7).unwrap());
+            loom_host_page_image_source(None);
+            media::loom_image_close(id);
+            assert!([outer, voice].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
         });
     }
 

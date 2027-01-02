@@ -2214,6 +2214,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 _ = source.updateHostedPage(source.size, scale: scale, time: clock.now)
                 guard let page = source.hostedPage, let handle = page.handle, let root = page.handles([part.element]).first else { continue }
                 planes.append(text(slot) + [3] + bytes(handle) + bytes(Int64(root.id)) + numbers(part.origin.x, part.origin.y) + [part.isForeground ? 1 : 0])
+                if !part.isForeground, source.document.has(.media) { planes.append(text(slot) + [6] + bytes(handle)) }
             } else if let owner = layer.screen.hostedPage?.handle {
                 planes.append(text(slot) + (layer.plane.host.map { [2] + bytes(owner) + bytes(Int64($0)) } ?? [1] + bytes(owner)))
             }
