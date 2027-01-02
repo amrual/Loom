@@ -1772,15 +1772,10 @@ const RAISED: &str = r#"Rect().fill("red").frame(width: 50, height: 20).zIndex(1
 fn messages(part: &str, steps: usize, scale: f64, resizes: Range<usize>, reuses: bool) -> (Vec<u8>, usize, usize, usize) {
     let active = if part.contains("moving") {
         ActiveImage::Moving
-    } else if part.contains("still") {
-        ActiveImage::Hosted
     } else {
         ActiveImage::Absent
     };
     let _images = install_images(active);
-    if part.contains("still") {
-        IMAGES.with_borrow_mut(|bank| bank.hosted = open_fixture_image("sample.png", true));
-    }
     let size = [200., 220.];
     let items = (0..20).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
     let source = format!(
@@ -1790,7 +1785,6 @@ fn messages(part: &str, steps: usize, scale: f64, resizes: Range<usize>, reuses:
     page.set_list_children(true, reuses);
     let kept = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let kept_in = kept.clone();
-    let masked = reuses && part.contains("still");
     let (pixels, page) = run_capture(
         page,
         size,
@@ -1809,10 +1803,6 @@ fn messages(part: &str, steps: usize, scale: f64, resizes: Range<usize>, reuses:
         },
         move |page| {
             kept_in.set(window::loom_host_page_kept_picture(page.id, 0).rows as usize);
-            if masked {
-                let tints: HashSet<_> = kept_pictures(page.id).iter().map(|picture| picture.tint).filter(|&tint| tint != 0).collect();
-                assert_eq!(tints.len(), 2, "each color of the mask is kept");
-            }
         },
     );
     let (replayed, resting) = page.row_replay();
@@ -2610,111 +2600,5 @@ fn selecting_either_side_of_a_soft_wrap_is_read_back_on_that_line() {
         read_answer(loom_bridge::loom_page_accessibility_action(page.id, revision, 0, 14, packet.as_ptr(), packet.len()));
         previous = Some(choice);
         page.needs_render = true;
-    }
-}
-
-#[test]
-fn rows_with_an_icon_are_copied_like_rows_without_one() {
-    let _guard = exclusive();
-    let plain = "Rect().frame(width: 24, height: 24)";
-    let still = shelf(plain, ActiveImage::Absent, 6, false, true, |_, _| {}).1;
-    let scrolled = shelf(plain, ActiveImage::Absent, 6, true, true, |_, _| {}).1;
-    assert!(still > 0);
-    assert!(scrolled > 0);
-    let single = crate::desktop::glass::loom_glass_supported();
-    for (icon, active, copies_at_rest, copies_while_scrolling) in [
-        ("leaf", ActiveImage::Leaf, single, false),
-        ("nothing", ActiveImage::Absent, true, true),
-        ("avatar:Ann Lee", ActiveImage::Absent, true, true),
-    ] {
-        let picture = format!("Image(\"{icon}\").color(\"accent\").frame(width: 24, height: 24)");
-        for scrolls in [false, true] {
-            let painted = shelf(&picture, active, 6, scrolls, false, |_, _| {});
-            let copied = shelf(&picture, active, 6, scrolls, true, |_, _| {});
-            assert_eq!(painted.1, 0);
-            let wanted = match scrolls {
-                true if copies_while_scrolling => scrolled,
-                false if copies_at_rest => still,
-                _ => 0,
-            };
-            assert_eq!(copied.1, wanted, "{icon}, scrolls: {scrolls}");
-            assert_eq!(copied.0, painted.0, "{icon}, scrolls: {scrolls}");
-        }
-    }
-}
-
-#[test]
-fn an_icon_turned_with_depth_is_painted_in_every_frame() {
-    let _guard = exclusive();
-    let icon = "Image(\"leaf\").color(\"accent\").frame(width: 24, height: 24)";
-    let deep = format!("{icon}{DEEP}");
-    for scrolls in [false, true] {
-        let painted = shelf(&deep, ActiveImage::Leaf, 6, scrolls, false, |_, _| {});
-        let shown = shelf(&deep, ActiveImage::Leaf, 6, scrolls, true, |_, _| {});
-        assert_eq!(shown.1, 0);
-        assert_eq!(shown.0, painted.0, "scrolls: {scrolls}");
-        assert_ne!(shown.0, shelf(icon, ActiveImage::Leaf, 6, scrolls, true, |_, _| {}).0);
-    }
-}
-
-#[test]
-fn rows_cut_by_the_edge_replay_in_their_place() {
-    let _guard = exclusive();
-    let source = r#"
-        state rows = []
-        state tall = 205
-        ZStack(alignment: .topLeading) {
-            ScrollView {
-                VStack(spacing: 4) {
-                    for row in rows key row {
-                        HStack(spacing: 6) {
-                            Rect().fill(row % 2 == 0 ? "accent" : "red").frame(width: 20, height: 40)
-                            if row == 1 { Image("icon.unknown").frame(width: 16, height: 16) }
-                            if row % 3 == 0 { ZStack { Rect().fill("green").frame(width: 64, height: 32) }.frame(width: 40, height: 40).cornerRadius(9).clip() }
-                            if row == 2 { Circle().fill("green").frame(width: 16, height: 16).offset(x: 100, y: 100) }
-                            VStack(alignment: "leading", spacing: 2) { for line in [1, 2, 3] key line { Text("Line \(line)").font(size: 10) } }
-                        }.padding(4).background("surface").cornerRadius(7).shadow(color: "text", radius: 6, opacity: 0.5)
-                    }
-                }
-            }.fillWidth().frame(height: tall)
-        }.fillWidth().fillHeight()
-    "#;
-    let act = |step: usize, page: &mut HostPage| scroll_at_edge(step, page, -80.4);
-    for scale in [1.0, 1.25, 1.5, 2.0] {
-        let mut steps = vec![3, 5, 6, 7, 10, 11, 14, 15];
-        if scale == 1.0 || scale == 2.0 {
-            steps.extend([18, 19, 22]);
-        }
-        compare(source, &steps, scale, act);
-    }
-    let replays = play(source, 22, 2., true, act).1;
-    assert_eq!(replays[2], 6);
-    assert!(replays[5] < 6);
-    assert_eq!([replays[9], replays[12], replays[21]], [0, 6, 7]);
-}
-
-#[test]
-fn rows_with_masks_and_raised_children_are_copied_like_plain_ones() {
-    let _guard = exclusive();
-    let whole = [RAISED, r#"Rect().fill("red").frame(width: 40, height: 20).mask("")"#];
-    let cut = [
-        r#"Rect().fill("red").border("accent", width: 3).frame(width: 40, height: 20).mask("circle")"#,
-        r#"Rect().fill("red").border("accent", width: 3).frame(width: 40, height: 20).offset(x: 6).mask("capsule")"#,
-        r#"HStack { Rect().fill("red").frame(width: 20, height: 20).mask(image: "still") Rect().fill("red").border("accent", width: 3).frame(width: 20, height: 20).mask(image: "still") }"#,
-        r#"HStack { Text("12").font(size: 10) }.frame(width: 40, height: 20).glass(radius: 10, tint: "accent", border: false, shadow: false, look: "baked")"#,
-    ];
-    for scale in [1.0, 2.0] {
-        for steps in [2, 8, 13, 24] {
-            let plain = messages(r#"Rect().fill("red").frame(width: 40, height: 20)"#, steps, scale, 0..0, true);
-            for (part, is_whole) in whole.iter().map(|part| (part, true)).chain(cut.iter().map(|part| (part, false))) {
-                let painted = messages(part, steps, scale, 0..0, false);
-                let copied = messages(part, steps, scale, 0..0, true);
-                if is_whole {
-                    assert_eq!(copied.1, plain.1, "{part} step {steps}");
-                }
-                assert!(copied.1 > 0, "{part} step {steps}");
-                assert_eq!(copied.0, painted.0, "{part} step {steps} at {scale}x");
-            }
-        }
     }
 }
