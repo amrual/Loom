@@ -293,6 +293,26 @@ fn letters_are_found_in_every_order_of_their_clusters() {
 }
 
 #[test]
+fn painted_letters_are_read_once_while_their_place_stays() {
+    let mut seen = finder::Seen { request: Vec::new(), answer: None, clip: WHOLE, room: 9, reading: None, found: Vec::new() };
+    let units = "one two".encode_utf16().collect::<Vec<_>>();
+    let glyph = |at: usize| Glyph { units: at..at + 1, frame: Frame { x: at as f64, y: 0., width: 1., height: 9. }, line: 0 };
+    let mut count = 0;
+    let mut read = |clip, room: usize| {
+        let letters = || {
+            count += 1;
+            let cost = room.min(7);
+            Some(Reading { pieces: pieces(&units, (0..cost).map(glyph).collect()), cost, omitted: if cost < 7 { LIMIT } else { 0 }, is_open: false })
+        };
+        seen.read(clip, room, "two", letters).unwrap();
+        (count, seen.found.iter().flatten().map(|(range, _)| range.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!([read(WHOLE, 9), read(WHOLE, 7)], [(1, vec![4..7]), (1, vec![4..7])]);
+    let cut = Frame { x: 1., ..WHOLE };
+    assert_eq!([9, 6, 6, 7].map(|room| read(cut, room)), [(2, vec![4..7]), (3, Vec::new()), (3, Vec::new()), (4, vec![4..7])]);
+}
+
+#[test]
 fn letters_without_ink_and_pictures_are_not_read() {
     let read = |glyphs: Vec<[f64; 7]>, room| {
         let numbers = glyphs.into_iter().flatten().enumerate().map(|(i, n)| if [0, 1, 6].contains(&(i % 7)) { Int(n as i64) } else { Double(n) });
@@ -1092,7 +1112,7 @@ impl TestPageRef {
 #[test]
 fn a_secret_or_a_covered_text_gives_neither_a_match_nor_a_count() {
     let page = TestPage::new(r#"ScrollView { List { for i in range(0, 100) key i {
-        VStack { Text("||needle||").markdown("rich") Text(spans: [["text": "needle", "spoiler": true]]) Text("needle").foreground("\#00000000") Text("needle \(i)") }
+        VStack { Text("||needle||").markdown("rich") Text(spans: [["text": "needle", "spoiler": true]]) Text("needle").foreground("\#00000000") Text("needle \(i)").foreground("\#000000ff") }
     } } }"#);
     let (id, _) = page.open("needle", Null).unwrap();
     assert_eq!(page.finish(id).0.found, 100);

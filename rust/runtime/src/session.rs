@@ -2843,7 +2843,7 @@ impl<'a> Session<'a> {
                     false
                 }
             }
-            [Event::WallChanged] => !self.frame.clocks.follow_wall(),
+            [Event::WallChanged] => self.wall_observation() != Some(true),
             [Event::RowsWith(id, range, retained)] => self
                 .frame
                 .lists

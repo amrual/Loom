@@ -6,7 +6,7 @@ use super::{
     components,
     drafts::{self, Draft, Edit as DraftEdit},
     history::{self, COMPONENTS_ID, History, Move},
-    merge,
+    merge, module_catalog,
     policy::Outcome,
     record::{Date, OverrideRecord, State, Versioning, number_date, number_int, object, sha256_text},
     signing::{OverrideError, Signature, Signer},
@@ -352,6 +352,14 @@ impl<'a> Edit<'a> {
                 let names = components::names(source).iter().map(|name| Value::string(name)).collect();
                 let constants = components::constants(source).map(|(name, _)| Value::string(name)).collect();
                 Ok(object(vec![("components", Value::list(names)), ("constants", Value::list(constants))]))
+            }
+            "imports" => {
+                let imports = module_catalog::local_imports(self.need("source")?);
+                Ok(object(vec![("imports", Value::list(imports.iter().map(|id| Value::string(id)).collect()))]))
+            }
+            "sensitive" => {
+                let is_sensitive = module_catalog::is_sensitive(self.need("source")?);
+                Ok(object(vec![("sensitive", Value::Bool(is_sensitive))]))
             }
             "scan" => self.scan(),
             "stale" => self.stale(),

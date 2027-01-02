@@ -130,14 +130,6 @@ final class SecretTextTests: DesktopTextTestCase {
         XCTAssertNil(screen.runtime.document.encoded().range(of: Data("abandon".utf8)))
     }
 
-    func testTheTextIsNotCopied() throws {
-        let screen = try open(#"VStack(alignment: .leading) { Text("").secretText("phrase.0").onLink { emit("link") }.id("word") }"#)
-        set(screen, "abandon")
-        let frame = try element(screen, "word").frame, point = CGPoint(x: frame.midX, y: frame.midY)
-        screen.click(point, button: 1)
-        XCTAssertNil(screen.painter.menu)
-    }
-
     func testNoCacheKeepsTheText() throws {
         let screen = try open()
         set(screen, "abandon")

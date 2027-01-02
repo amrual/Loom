@@ -264,6 +264,11 @@ pub(super) fn take_asked() -> Vec<String> {
 }
 
 #[cfg(test)]
+pub(super) fn note_asked(asked: &str) {
+    ASKED.with_borrow_mut(|all| all.push(asked.into()));
+}
+
+#[cfg(test)]
 pub(super) fn set_test_left(left: bool) {
     LEFT.set(left);
 }
@@ -1658,13 +1663,13 @@ fn check_window_press(window: &Window, lost: bool) {
         && pane == panes::current()
         && (lost || window.bounds().origin != origin || hovered && !window.is_window_hovered())
     {
-        cancel_press();
+        cancel_press(false);
     }
 }
 
-pub fn cancel_press() {
+pub fn cancel_press(lost_release: bool) {
     WINDOW_PRESS.take();
-    input(|h| (h.mouse)(4, 0., 0., 0, 0, 0));
+    input(|h| (h.mouse)(4, 0., 0., 0, lost_release.into(), 0));
 }
 
 pub fn drag_away() {
@@ -2440,7 +2445,7 @@ fn listen(window: &mut Window) {
                 return;
             }
             if drag_out::lost_release(e.pressed_button) {
-                cancel_press();
+                cancel_press(true);
                 settle(window, cx);
             }
             if frame::moved(e.position, e.pressed_button.is_some(), window, cx) {
@@ -3169,7 +3174,8 @@ pub(super) fn run(title: String, [width, height]: [f32; 2], place_file: Option<(
                             }
                             if signalled {
                                 frame_log::count(frame_log::Work::Signal);
-                                if !(NEXT.with_borrow(Option::is_some) && window.is_visible() && contact::flight::FLIGHT.get().is_none()) {
+                                let draws = NEXT.with_borrow(Option::is_some) && !PENDING.with_borrow(|p| p.picture);
+                                if !(draws && window.is_visible() && contact::flight::FLIGHT.get().is_none()) {
                                     settle(window, cx);
                                 }
                             } else if surface::request_redraw() {

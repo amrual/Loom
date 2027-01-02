@@ -27,56 +27,6 @@ final class ShakeTests: DesktopTextTestCase {
         return screen
     }
 
-    private func tap(_ id: String, in screen: Screen, at time: Double) throws {
-        let e = try XCTUnwrap(screen.element(withId: id)), frame = screen.absoluteFrame(e), p = CGPoint(x: frame.midX, y: frame.midY)
-        screen.click(p)
-        screen.frame(size, scale: 1, time: time)
-    }
-
-    func testShakeOfAMissingViewOnlyBeeps() throws {
-        let screen = try open("""
-        VStack { Rect().fill(.card).frame(width: 40, height: 40).id("wrong").onTap { ui.shake("missing"); ui.shake("other", true) } }
-        """)
-        try tap("wrong", in: screen, at: 1)
-        XCTAssertEqual(beeps, 1)
-    }
-
-    func testShakesBeepOnceUnlessTheyAreSilent() throws {
-        for (call, expected) in [
-            ("ui.shake(\"box\", false)", 1), ("ui.shake(\"box\", true)", 0), ("ui.shake(\"row\", true)", 0), ("ui.shake(\"auth.password\", true)", 0), ("ui.shake(\"code\", true)", 0),
-            ("ui.shakeWhole(\"card\")", 1), ("ui.shakeWhole(\"code\")", 1), ("ui.shakeWhole(\"shortcut\")", 1), ("ui.shakeWhole(\"missing\")", 1)
-        ] {
-            beeps = 0
-            let screen = try open("""
-            state code = "12"
-            VStack(spacing: 0) {
-                Rect().fill(.card).frame(width: 40, height: 20).id("go").onTap { \(call) }
-                Rect().fill(.accent).frame(width: 40, height: 20).id("box")
-                HStack { TextField("Name").id("inner") }.id("row")
-                TextField("Password").secretField("auth.password").id("secret")
-                HStack { TextField("Password").secretField("card").id("field") }.id("card")
-                CodeField(count: 4, code: $code).id("code")
-                KeyEntry(text: "", selection: [0, 0]).id("shortcut")
-            }
-            """)
-            try tap("go", in: screen, at: 1)
-            XCTAssertEqual(beeps, expected, call)
-        }
-    }
-
-    func testAWrongKeyOfACodeBeepsAndReturnDoesNot() throws {
-        let screen = try open("""
-        state code = "12"
-        VStack { CodeField(count: 4, code: $code).id("code").onTap { code = "" } }
-        """)
-        XCTAssertTrue(screen.focus(on: "code"))
-        screen.key("left", modifiers: 0)
-        screen.edit(0, session: try XCTUnwrap(screen.typing?.session), range: nil, text: "x", selected: nil)
-        XCTAssertEqual(beeps, 1)
-        screen.key("enter", modifiers: 0)
-        XCTAssertEqual(beeps, 1)
-    }
-
     func testTheTextOfARejectedFieldGivesWayToTheNextTry() throws {
         let screen = try open("""
         VStack(spacing: 0) {

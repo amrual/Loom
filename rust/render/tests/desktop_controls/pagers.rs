@@ -132,3 +132,45 @@ fn a_second_swipe_takes_a_pager_out_of_its_glide() {
     screen.frame_at(5.);
     assert_eq!(screen.offset("pager").x % 300., 0.);
 }
+
+#[test]
+fn a_fling_and_a_value_bound_swipe_select_the_next_page() {
+    let source = r#"
+state page = 0
+state pos = 0.0
+state anim = false
+state positions = []
+VStack(spacing: 0) {
+    Segments(titles: ["One", "Two", "Three"], selected: page, position: pos, compact: true).frame(width: 300, height: 30).id("tabs")
+    Pager(selection: $page) {
+        ScrollView { VStack(spacing: 0) { for i in range(30) { Text("a\(i)").frame(height: 40) } } }.id("p0")
+        ScrollView { VStack(spacing: 0) { for i in range(30) { Text("b\(i)").frame(height: 40) } } }.id("p1")
+        ScrollView { VStack(spacing: 0) { for i in range(30) { Text("c\(i)").frame(height: 40) } } }.id("p2")
+    }.onPage {
+        pos = position
+        anim = animated
+        positions.append(position)
+    }.fillWidth().fillHeight().id("pager")
+}
+on key(name) { if name == "tab" { page = (page + 1) % 3 } }
+"#;
+    let by_value = source
+        .replace("Pager(selection: $page) {", "Pager(selection: page) {")
+        .replace("}.onPage {", "}.onChange { page = newValue }.onPage {");
+    for (doc, travel, end) in [(source, -30., 60.), (by_value.as_str(), -60., 600.)] {
+        let mut screen = Screen::open(doc, Surface { host_row_tracks: true, host_window_input: true, ..surface(400., 330.) });
+        for (ms, dx, phase) in [
+            (0., 0., Phase::Began),
+            (16., travel, Phase::Changed),
+            (32., travel, Phase::Changed),
+            (48., travel, Phase::Changed),
+            (end, 0., Phase::Ended),
+        ] {
+            screen.now = 3000. + ms / 1000.;
+            screen.input(&[Touch::Wheel { precise: true, modifiers: 0,
+                point: at(200., 180.), dx, dy: 0., phase, momentum: Phase::None, inverted: true,
+            }]);
+        }
+        assert_eq!(screen.value("page"), Value::Int(1), "{travel}, {end}");
+    }
+}

@@ -77,10 +77,6 @@ extension LoomView {
     func readTarget(_ reply: inout LoomRustReader, node: Int, keeping previous: Element? = nil, inspecting: Bool = false) -> Element? {
         reply.target(runtime.document, node, previous, inspecting)
     }
-
-    func readPageTree(_ reply: inout LoomRustReader, pose: ((Element) -> Void)? = nil) -> Element? {
-        reply.readTree(runtime.document, pose: pose)
-    }
 }
 #endif
 

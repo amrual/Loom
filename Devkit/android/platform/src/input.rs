@@ -22,7 +22,25 @@ fn touches(event: &MotionEvent<'_>, received: &mut Vec<Received>) {
         _ => return,
     };
     let is_whole = matches!(phase, TouchPhase::Moved | TouchPhase::Cancelled);
-    let timestamp = signal::instant(event.event_time());
+    let clock = signal::clock();
+    if phase == TouchPhase::Moved {
+        let history = event.pointers().next().map_or(0, |pointer| pointer.history().len());
+        for index in 0..history {
+            for pointer in event.pointers() {
+                if let Some(at) = pointer.history().nth(index) {
+                    received.push(Received::Input(PlatformInput::Touch(TouchEvent {
+                        id: TouchId(pointer.pointer_id() as u64),
+                        phase,
+                        position: activity::in_window(at.x(), at.y()),
+                        predicted_position: None,
+                        force: None,
+                        timestamp: signal::instant_from(clock, at.event_time()),
+                    })));
+                }
+            }
+        }
+    }
+    let timestamp = signal::instant_from(clock, event.event_time());
     for pointer in event.pointers().filter(|pointer| is_whole || pointer.pointer_index() == event.pointer_index()) {
         received.push(Received::Input(PlatformInput::Touch(TouchEvent {
             id: TouchId(pointer.pointer_id() as u64),

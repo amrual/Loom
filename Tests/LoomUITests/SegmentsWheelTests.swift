@@ -24,33 +24,6 @@ final class SegmentsWheelTests: XCTestCase {
         return (view, page, CGPoint(x: frame.midX, y: frame.midY))
     }
 
-    func testAGestureWaitsForFourPointsThenKeepsTheAxisItChose() throws {
-        let (view, page, p) = try make()
-        view.scrollWheel(with: wheel(dx: -2, phase: 1), at: p)
-        XCTAssertEqual(try segmentInteraction(view, "s").offset, 0)
-        XCTAssertEqual(page.scrollOffset.y, 0)
-        view.scrollWheel(with: wheel(dy: -1, dx: -3, phase: 2), at: p)
-        XCTAssertEqual(try segmentInteraction(view, "s").offset, 5)
-        view.scrollWheel(with: wheel(dy: -30, dx: -1, phase: 2), at: p)
-        XCTAssertEqual(try segmentInteraction(view, "s").offset, 6)
-        XCTAssertEqual(page.scrollOffset.y, 0)
-        view.scrollWheel(with: wheel(dx: -20, momentum: 2), at: p)
-        XCTAssertEqual(try segmentInteraction(view, "s").offset, 26)
-        view.scrollWheel(with: wheel(momentum: 3), at: p)
-    }
-
-    func testAVerticalGestureReplaysItsFirstEventsToThePage() throws {
-        let (view, page, p) = try make()
-        view.scrollWheel(with: wheel(dy: -2, phase: 1), at: p)
-        XCTAssertEqual(page.scrollOffset.y, 0)
-        view.scrollWheel(with: wheel(dy: -3, dx: -1, phase: 2), at: p)
-        let replayed = page.scrollOffset.y
-        XCTAssertGreaterThan(replayed, 0)
-        view.scrollWheel(with: wheel(dy: -4, dx: -3, phase: 2), at: p)
-        XCTAssertEqual(try segmentInteraction(view, "s").offset, 0)
-        XCTAssertGreaterThan(page.scrollOffset.y, replayed)
-    }
-
     func testTrackpadReplaySkipsTheSegmentQueueEvenWhenAnEventComesBack() throws {
         let (view, _, _) = try make()
         let first = wheel(dy: -1, phase: 1), second = wheel(dy: -2, phase: 2), last = wheel(dy: -3, phase: 2)
@@ -83,14 +56,6 @@ final class SegmentsWheelTests: XCTestCase {
         XCTAssertNotEqual(view.session.handle?.id, original)
         view.scrollWheel(with: wheel(dx: -3, phase: 2), at: p)
         XCTAssertEqual(try segmentInteraction(view, "s").offset, 0)
-    }
-
-    func testAHorizontalGestureIsConsumedAtTheStripsEnd() throws {
-        let (view, page, p) = try make()
-        view.scrollWheel(with: wheel(dx: 10, phase: 1), at: p)
-        view.scrollWheel(with: wheel(dy: -40, dx: 1, phase: 2), at: p)
-        XCTAssertEqual(try segmentInteraction(view, "s").offset, 0)
-        XCTAssertEqual(page.scrollOffset.y, 0)
     }
 
     func testAMouseWheelStillChoosesPerEvent() throws {

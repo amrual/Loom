@@ -340,6 +340,48 @@ fn a_right_press_on_selected_text_beside_a_page_inside_keeps_the_selection() {
     ]);
 }
 
+#[test]
+fn a_page_swipe_keeps_its_pager_when_a_packet_comes_late() {
+    let source = r#"
+        state page = 0
+        ZStack {
+            Pager(selection: $page) { Rect(); Rect().frame(width: 200, height: 200).blocksPaging() }.frame(width: 200, height: 200).onChange { emit("turned", newValue) }
+        }
+    "#;
+    let pass = |page: &Page| _ = page.scroll([180., 100.], [-20., 0.], true, 0);
+    let late = |page: &Page| {
+        page.wait(0.045);
+        pass(page);
+    };
+    let settled = |page: &Page| page.wait(1.);
+    let back = |page: &Page| _ = page.scroll([100., 100.], [120., 0.], true, 0);
+    let steps: [&dyn Fn(&Page); 11] = [&pass, &pass, &late, &pass, &pass, &pass, &settled, &settled, &back, &settled, &settled];
+    assert_eq!(run(source, [200., 200.], &steps), ["turned 1"]);
+}
+
+#[test]
+fn steps_without_phases_turn_a_pager_sideways_only() {
+    let source = "state page = 0\nPager(selection: $page) { Rect(); Rect() }.frame(width: 200, height: 200).onChange { emit(\"turned\", newValue) }";
+    for (by, expected) in [([-20., 0.], &["turned 1"][..]), ([0., -20.], &[][..])] {
+        let pass = |page: &Page| _ = page.scroll([100., 100.], by, true, 0);
+        let settled = |page: &Page| page.wait(1.);
+        let steps: [&dyn Fn(&Page); 8] = [&pass, &pass, &pass, &pass, &pass, &pass, &settled, &settled];
+        assert_eq!(run(source, [200., 200.], &steps), expected, "{by:?}");
+    }
+}
+
+#[test]
+fn steps_without_phases_turn_a_pager_of_a_page_inside() {
+    let heard = Heard::default();
+    let told = heard.clone();
+    let pass = |page: &Page| _ = page.scroll([100., 100.], [-20., 0.], true, 0);
+    let settled = |page: &Page| page.wait(1.);
+    let embed = |page: &Page| _ = put_inside(page, "child", "state page = 0\nPager(selection: $page) { Rect(); Rect() }.fillWidth().fillHeight().onChange { emit(\"turned\", newValue) }", &told, "child");
+    let steps: [&dyn Fn(&Page); 10] = [&embed, &settled, &pass, &pass, &pass, &pass, &pass, &pass, &settled, &settled];
+    run(r#"Media("child").frame(width: 200, height: 200)"#, [200., 200.], &steps);
+    assert_eq!(heard.take(), ["child turned Int(1)"]);
+}
+
 const ROWS: &str = "ScrollView { VStack(spacing: 0) { for row in range(25) key row { Rect().frame(width: 200, height: 40).onTap { emit(\"tap\", row) } } } }.fillWidth().fillHeight()";
 
 fn scrolled(page: &Page, x: f64, y: f64) -> f64 {

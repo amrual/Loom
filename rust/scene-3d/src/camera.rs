@@ -3,23 +3,27 @@ use super::apple_math::inverse;
 use super::*;
 use loom_raster_3d::ShadowProjection;
 
+fn unit_f64(v: V) -> Option<V> {
+    let [x, y, z] = v.map(f64::from);
+    let l = (x * x + y * y + z * z).sqrt();
+    (l > 0. && l.is_finite()).then(|| [(x / l) as f32, (y / l) as f32, (z / l) as f32])
+}
+
 #[inline(always)]
 pub fn look_at(eye: V, target: V, up: V) -> Matrix {
-    let delta = sub(target, eye);
-    let l = length(delta);
-    let f = if l > 1e-6 {
-        delta.map(|x| x / l)
+    let delta: [f64; 3] = std::array::from_fn(|i| f64::from(target[i]) - f64::from(eye[i]));
+    let l = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+    let f = if l > 1e-6 && l.is_finite() {
+        delta.map(|x| (x / l) as f32)
     } else {
         [0., 0., -1.]
     };
-    let u = if dot(f, up).abs() <= 0.999 {
-        up
-    } else if f[2].abs() > 0.999 {
-        [0., 1., 0.]
-    } else {
-        [0., 0., -1.]
+    let u = match unit_f64(up) {
+        Some(unit_up) if dot(f, unit_up).abs() <= 0.999 => unit_up,
+        _ if f[1].abs() <= 0.999 => [0., 1., 0.],
+        _ => [0., 0., -1.],
     };
-    let s = normalized(cross(f, u));
+    let s = unit_f64(cross(f, u)).unwrap_or([1., 0., 0.]);
     let t = cross(s, f);
     [
         [s[0], t[0], -f[0], 0.],
@@ -54,8 +58,18 @@ pub fn planes(m: Matrix) -> [V4; 6] {
     let row = |i| [m[0][i], m[1][i], m[2][i], m[3][i]];
     let (x, y, z, w) = (row(0), row(1), row(2), row(3));
     let normalize = |p: V4| {
-        let l = length(xyz(p));
-        if l > 0. { [p[0] / l, p[1] / l, p[2] / l, p[3] / l] } else { p }
+        let [px, py, pz] = xyz(p).map(f64::from);
+        let l = (px * px + py * py + pz * pz).sqrt();
+        if l > 0. && l.is_finite() {
+            [
+                (px / l) as f32,
+                (py / l) as f32,
+                (pz / l) as f32,
+                (f64::from(p[3]) / l) as f32,
+            ]
+        } else {
+            p
+        }
     };
     [
         normalize(add(w, x)), normalize(sub(w, x)),
@@ -137,9 +151,11 @@ fn line(inv: Matrix, x: f32, y: f32, epsilon: f32) -> Option<(V, V, f32)> {
     }
     let divide = |[x, y, z, w]: V4| [x / w, y / w, z / w];
     let a = divide(near);
-    let d = sub(divide(far), a);
-    let l = length(d);
-    (l > 0. && l.is_finite()).then(|| (a, d.map(|v| v / l), l))
+    let b = divide(far);
+    let [dx, dy, dz] = std::array::from_fn(|i| f64::from(b[i]) - f64::from(a[i]));
+    let l = (dx * dx + dy * dy + dz * dz).sqrt();
+    (l > 0. && l.is_finite())
+        .then(|| (a, [(dx / l) as f32, (dy / l) as f32, (dz / l) as f32], l as f32))
 }
 impl Projection {
     pub fn ray(&self, [x, y]: [f64; 2], [w, h]: [f64; 2]) -> Option<(V, V)> {
@@ -272,6 +288,84 @@ mod tests {
                     assert!((a - b).abs() < 2e-3, "{found:?} is not {expected:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn look_at_handles_extreme_and_unnormalized_inputs() {
+        let assert_orthonormal = |m: Matrix, label: &str| {
+            let s = [m[0][0], m[1][0], m[2][0]];
+            let t = [m[0][1], m[1][1], m[2][1]];
+            let f = [-m[0][2], -m[1][2], -m[2][2]];
+            for v in [s, t, f] {
+                assert!(v.into_iter().all(f32::is_finite), "{label}: non-finite {m:?}");
+                assert!((length(v) - 1.).abs() < 1e-5, "{label}: non-unit {v:?}");
+            }
+            assert!(dot(s, t).abs() < 1e-5, "{label}: s·t {}", dot(s, t));
+            assert!(dot(s, f).abs() < 1e-5, "{label}: s·f {}", dot(s, f));
+            assert!(dot(t, f).abs() < 1e-5, "{label}: t·f {}", dot(t, f));
+            assert!(dot(cross(s, t), f) < -0.999, "{label}: handedness");
+        };
+        assert_orthonormal(look_at([0., 0., 1e20], [0.; 3], [0., 1., 0.]), "far eye");
+        assert_orthonormal(
+            look_at([0., 0., -2e38], [0., 0., 2e38], [0., 1., 0.]),
+            "overflowing delta",
+        );
+        assert_orthonormal(
+            look_at([0., 0., 5.], [0.; 3], [0., 0., 0.5]),
+            "short parallel up",
+        );
+        assert_orthonormal(look_at([0., 0., 5.], [0.; 3], [0., 1e20, 0.]), "huge up");
+        assert_orthonormal(
+            look_at([0., 0., 5.], [0.; 3], [0., 1e-20, 0.]),
+            "tiny up",
+        );
+        assert_orthonormal(
+            look_at([0., 0., 5.], [0.; 3], [0., f32::from_bits(1), 0.]),
+            "subnormal up",
+        );
+        assert_orthonormal(look_at([5., 0., 0.], [0.; 3], [0.; 3]), "zero up");
+        assert_orthonormal(
+            look_at([5., 0., 0.], [0.; 3], [f32::NAN, 1., 0.]),
+            "nan up",
+        );
+        assert_orthonormal(
+            look_at([5., 0., 0.], [0.; 3], [0., f32::INFINITY, 0.]),
+            "inf up",
+        );
+        let parallel = look_at([0., 0., 5.], [0.; 3], [0., 0., 2.]);
+        assert_orthonormal(parallel, "long parallel up");
+        let zero_up_x = look_at([5., 0., 0.], [0.; 3], [0.; 3]);
+        assert!((zero_up_x[1][1] - 1.).abs() < 1e-5, "{zero_up_x:?}");
+    }
+
+    #[test]
+    fn planes_and_line_handle_overflow_and_subnormal_vectors() {
+        for mag in [1e20f32, f32::MAX, 1e-20, f32::from_bits(1)] {
+            let m = [
+                [mag, 0., 0., 0.],
+                [0., mag, 0., 0.],
+                [0., 0., mag, 0.],
+                [0., 0., 0., mag],
+            ];
+            for p in planes(m) {
+                let n = xyz(p);
+                let l = (f64::from(n[0]).powi(2) + f64::from(n[1]).powi(2) + f64::from(n[2]).powi(2)).sqrt();
+                assert!((l - 1.).abs() < 1e-5, "mag={mag:e}: {p:?}");
+                assert!((p[3].abs() - 1.).abs() < 1e-5 || p[3] == 0., "mag={mag:e}: {p:?}");
+            }
+        }
+        for mag in [1e20f32, 1e-20, f32::from_bits(1)] {
+            let inv = [
+                [1., 0., 0., 0.],
+                [0., 1., 0., 0.],
+                [0., 0., mag, 0.],
+                [0., 0., 0., 1.],
+            ];
+            let (origin, direction, span) = line(inv, 0., 0., 0.).expect("valid ray");
+            assert_eq!(origin, [0.; 3]);
+            assert_eq!(direction, [0., 0., 1.]);
+            assert!((span - mag).abs() <= mag * 1e-5);
         }
     }
 }

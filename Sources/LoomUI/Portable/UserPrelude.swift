@@ -640,7 +640,7 @@ public final class LoomUserPrelude: LoomPreludeLookup {
             guard let data = screen.source() else { return fail(Self.noSourceReason) }
             let source: String
             do { source = try LoomFile.source(data, fileName: screen.id + ".loom") } catch { return fail("\(error)") }
-            if skin != nil, source.contains("sensitive"), LoomSourceCatalog.isSensitive(source) { return publish(ask("skip", task)) }
+            if skin != nil, LoomSourceCatalog.isSensitive(source) != false { return publish(ask("skip", task)) }
             let base = resolver.prelude
             var query = task
             query["folder"] = screen.folder

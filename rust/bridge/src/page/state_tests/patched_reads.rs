@@ -153,10 +153,6 @@ impl Screen {
                     key.value(session.values(), item.row_key.unwrap(), 0).unwrap();
                     data = data.strip_prefix(key.0.as_slice()).unwrap();
                 }
-                if flags & 4 != 0 {
-                    let indices = u32::from_le_bytes(take(&mut data)) as usize;
-                    data = &data[4 * indices..];
-                }
             }
         })
         .unwrap();

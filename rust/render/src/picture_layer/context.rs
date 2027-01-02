@@ -317,4 +317,40 @@ mod tests {
         assert_eq!(layer.bgra()[3], 0);
         assert_eq!(layer.bgra()[15], 0);
     }
+
+    #[test]
+    fn far_shapes_fill_the_whole_picture_and_empty_ones_nothing() {
+        let whole = rect(0., 0., 40., 40.);
+        let painted = |commands: Vec<Command<'_>>| {
+            let mut layer = PictureLayer::covering(whole).unwrap();
+            commands
+                .into_iter()
+                .for_each(|command| layer.paint(command));
+            layer
+                .bgra()
+                .chunks_exact(4)
+                .filter(|pixel| pixel[3] > 0)
+                .count()
+        };
+        for (area, pixels) in [
+            (rect(-1e12, -1e12, 3e12, 3e12), 1600),
+            (rect(5., 5., 0., 10.), 0),
+            (rect(f64::INFINITY, f64::INFINITY, 0., 0.), 0),
+            (Frame::default(), 0),
+        ] {
+            assert_eq!(
+                painted(vec![Command::Draw(Mode::Fill, Shape::Rect(area))]),
+                pixels
+            );
+            assert_eq!(
+                painted(vec![Command::Draw(Mode::Fill, Shape::Ellipse(area))]),
+                pixels
+            );
+            let clip = Command::Draw(Mode::Clip, Shape::Rect(area));
+            assert_eq!(
+                painted(vec![clip, Command::Draw(Mode::Fill, Shape::Rect(whole))]),
+                pixels
+            );
+        }
+    }
 }

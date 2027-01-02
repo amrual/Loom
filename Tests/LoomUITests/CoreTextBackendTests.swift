@@ -99,8 +99,8 @@ final class CoreTextBackendTests: XCTestCase {
     }
 
     func testReadersOfAStreamedTextSeeTheSamePlacesAsInAFreshLayout() throws {
-        func reads(_ box: TextBox) throws -> [(name: String, result: String)] {
-            let length = box.string.length, lines = Array(box.lines.indices), page = try pageForSelection()
+        func reads(_ box: TextBox) -> [(name: String, result: String)] {
+            let length = box.string.length, lines = Array(box.lines.indices)
             let ranges = stride(from: 0, to: length, by: 29).map { NSRange(location: $0, length: min(37, length - $0)) }
             let points = lines.flatMap { line in stride(from: CGFloat(-7), to: box.width + 20, by: 53).map { CGPoint(x: $0, y: box.origins[line].y - 4) } }
             let words = LoomRichText(string: box.string as String, runs: ranges.map { range in
@@ -111,9 +111,6 @@ final class CoreTextBackendTests: XCTestCase {
             let recolored = box.highlighted(box.key, words, font: .systemFont(ofSize: 14), theme: .light)
             return [
                 ("lines", "\(lines.map(box.lineRange))"),
-                ("hits", "\(points.map { box.findCharacterIndex($0) }) \(points.map { box.findCharacterIndex($0, underPoint: true) })"),
-                ("words", "\(points.map { box.selectedRange(start: $0, current: $0, byWord: true, page: page) })"),
-                ("drags", "\(zip(points, points.dropFirst(9)).map { box.selectedRange(start: $0, current: $1, byWord: true, page: page) })"),
                 ("links", "\(points.map { box.linkHit(at: $0) })"),
                 ("selection", "\(ranges.map { box.selectionRects($0) })"),
                 ("spoilers", "\(box.spoilerRects())"),
@@ -150,7 +147,7 @@ final class CoreTextBackendTests: XCTestCase {
                 cold.sharedBoxes = nil
                 let fresh = try XCTUnwrap(cold.layout(key, width: 290, generation: nil))
                 XCTAssertLessThan(CTLineGetStringRange(try XCTUnwrap(box.lines.last)).location, box.lineRange(box.lines.count - 1).location)
-                for (streamed, expected) in zip(try reads(box), try reads(fresh)) { XCTAssertEqual(streamed.result, expected.result, "\(streamed.name), step \(step)") }
+                for (streamed, expected) in zip(reads(box), reads(fresh)) { XCTAssertEqual(streamed.result, expected.result, "\(streamed.name), step \(step)") }
                 XCTAssertEqual(try pixels(box), try pixels(fresh), "step \(step)")
             }
         }

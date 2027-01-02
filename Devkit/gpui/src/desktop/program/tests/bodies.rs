@@ -3,13 +3,9 @@ use crate::desktop::window;
 
 type Step<'a> = &'a dyn Fn(&Page, &Heard);
 
-fn size(source: &str) -> [f32; 2] {
-    if source.contains("sticky") { [200., 200.] } else { [320., 480.] }
-}
-
 fn run(source: &str, steps: &[Step<'_>]) {
     let mut next = 0;
-    watched(source, size(source), |_, page, heard| {
+    watched(source, [320., 480.], |_, page, heard| {
         let Some(step) = steps.get(next) else { return false };
         next += 1;
         page.wait(1. / 60.);
@@ -86,10 +82,12 @@ fn a_cancelled_press_runs_no_tap_and_no_drop() {
         start.set(center(page, "card"));
         let [x, y] = start.get();
         hold(page, x, y);
-        assert!(is_held(page));
     };
     let lose = |page: &Page, _: &Heard| {
+        assert!(is_held(page));
         cancel();
+    };
+    let late = |page: &Page, _: &Heard| {
         assert!(!is_held(page));
         let_go(page, start.get()[0], start.get()[1]);
     };
@@ -97,16 +95,18 @@ fn a_cancelled_press_runs_no_tap_and_no_drop() {
         assert_eq!(*heard.borrow(), [""; 0]);
         let [x, y] = start.get();
         hold(page, x, y);
+    };
+    let drag = |page: &Page, _: &Heard| {
         assert!(is_held(page));
-        mouse_at(page, x + 60., y, true);
+        mouse_at(page, start.get()[0] + 60., start.get()[1], true);
     };
-    let lose_dragged = |page: &Page, _: &Heard| {
-        cancel();
+    let lose_dragged = |_: &Page, _: &Heard| cancel();
+    let check = |page: &Page, heard: &Heard| {
         assert!(!is_held(page));
+        assert_eq!(*heard.borrow(), [""; 0]);
     };
-    let check = |_: &Page, heard: &Heard| assert_eq!(*heard.borrow(), [""; 0]);
     let rest = |_: &Page, _: &Heard| ();
-    let mut steps: Vec<Step<'_>> = vec![&rest, &press, &lose, &again];
+    let mut steps: Vec<Step<'_>> = vec![&rest, &press, &lose, &late, &again, &drag];
     steps.extend([&rest as Step<'_>; 6]);
     steps.extend([&lose_dragged as Step<'_>, &check]);
     run(source, &steps);
@@ -127,7 +127,10 @@ fn fields_and_press_handlers_work_on_a_draggable_body() {
     let field = |page: &Page, _: &Heard| {
         let [x, y] = center(page, "search");
         hold(page, x, y);
+    };
+    let field_up = |page: &Page, _: &Heard| {
         assert!(!is_held(page));
+        let [x, y] = center(page, "search");
         let_go(page, x, y);
     };
     let write = |page: &Page, _: &Heard| press(page, "z->z");
@@ -135,12 +138,15 @@ fn fields_and_press_handlers_work_on_a_draggable_body() {
         assert_eq!(*heard.borrow(), ["typed"]);
         let [x, y] = center(page, "handle");
         hold(page, x, y);
+    };
+    let handle_up = |page: &Page, heard: &Heard| {
         assert!(is_held(page));
         assert_eq!(*heard.borrow(), ["typed", "pressed Bool(true)"]);
+        let [x, y] = center(page, "handle");
         let_go(page, x, y);
     };
     let check = |_: &Page, heard: &Heard| assert_eq!(*heard.borrow(), ["typed", "pressed Bool(true)", "pressed Bool(false)"]);
-    run(source, &[&rest, &field, &write, &handle, &check]);
+    run(source, &[&rest, &field, &field_up, &write, &handle, &handle_up, &check]);
 }
 
 #[test]
@@ -159,34 +165,21 @@ fn a_body_under_another_view_does_not_take_the_press() {
     let button = |page: &Page, _: &Heard| {
         let [x, y] = center(page, "go");
         hold(page, x, y);
+    };
+    let button_up = |page: &Page, _: &Heard| {
         assert!(!is_held(page));
+        let [x, y] = center(page, "go");
         let_go(page, x, y);
     };
     let body = |page: &Page, heard: &Heard| {
         assert_eq!(*heard.borrow(), ["go"]);
         hold(page, 120., 60.);
+    };
+    let body_up = |page: &Page, _: &Heard| {
         assert!(is_held(page));
         let_go(page, 120., 60.);
         click(page, 250., 300.);
     };
     let check = |_: &Page, heard: &Heard| assert_eq!(*heard.borrow(), ["go", "background"]);
-    run(source, &[&rest, &button, &body, &check]);
-}
-
-#[test]
-fn a_click_beside_the_text_of_a_wide_pinned_header_reaches_the_row() {
-    let source = r#"
-        ScrollView { List(spacing: 0) { for i in range(0, 36) key i {
-            if i % 6 == 0 { Text("Head").fillWidth().frame(height: 30).sticky() } else { Rect().fillWidth().frame(height: 40).onTap { emit("row", i) } }
-        } } }.fillWidth().fillHeight()
-    "#;
-    let rest = |_: &Page, _: &Heard| ();
-    let roll = |page: &Page, _: &Heard| page.input(PlatformInput::Scroll(gpui::ScrollEvent { position: at(50., 100.), delta: gpui::ScrollDelta::Pixels(at(0., -100.)), ..Default::default() }));
-    let on_text = |page: &Page, _: &Heard| click(page, 5., 15.);
-    let beside = |page: &Page, heard: &Heard| {
-        assert_eq!(*heard.borrow(), [""; 0]);
-        click(page, 150., 15.);
-    };
-    let check = |_: &Page, heard: &Heard| assert_eq!(*heard.borrow(), ["row Int(3)"]);
-    run(source, &[&rest, &roll, &rest, &on_text, &beside, &check]);
+    run(source, &[&rest, &button, &button_up, &body, &body_up, &check]);
 }

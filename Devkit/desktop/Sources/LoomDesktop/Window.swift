@@ -207,6 +207,7 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
         case 5: Desktop.window.menu?.close()
         default:
             taken = stageTakesMouse(kind, p, button: button, clicks: whole(9), modifiers: whole(13))
+            if !taken, kind == 1, button == 1, let screen = Desktop.screen, !screen.showsMenu { taken = screen.opensTextMenuOfHost(at: Desktop.stage?.drawn(p, held: false) ?? p) }
             if kind == 1, button == 0, !taken { keepsFocus = Desktop.stage?.focusesPressed(p) == true }
         }
         keeps = taken && (kind == 1 && button < 3 || kind == 0 && button > 0)
@@ -243,7 +244,8 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
     default: break
     }
     if Screen.passedToPage { (taken, keeps) = (false, false) }
-    return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0) | (keepsFocus ? 8 : 0), cursor)
+    let asked = told.first == 2 && told.count > 1 && told[1] & 15 == 1 && Desktop.stage?.askedDocument == true
+    return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0) | (keepsFocus || asked ? 8 : 0), cursor)
 }
 
 func letterOffered(_ kind: UInt32, _ text: String, physical: UInt32 = 0) -> Bool {

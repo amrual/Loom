@@ -1,6 +1,5 @@
 import AppKit
 import LoomApp
-import LoomBridge
 import Metal
 import QuartzCore
 import XCTest
@@ -563,10 +562,6 @@ func textKitEditor(_ size: CGSize, font: NSFont = .systemFont(ofSize: 15), conta
     if let inset { editor.textInset = inset }
     editor.attach(to: view)
     return (editor, view, window)
-}
-
-func pageForSelection() throws -> LoomBridgeObject {
-    try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("Text(\"\")"), trust: .app)?.pageSession?.handle)
 }
 
 extension XCTestCase {

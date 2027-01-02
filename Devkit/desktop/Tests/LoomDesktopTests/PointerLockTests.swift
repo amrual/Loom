@@ -115,7 +115,7 @@ final class PointerLockTests: ScreenTestCase {
         defer { Desktop.drag = drag }
         var drags = 0
         Desktop.drag = { drags += 1 }
-        (window.movesByBackground, window.isBorderless) = (true, true)
+        window.isBorderless = true
         try window.perform { _ = try lock(#"Rect().frame(width: 200, height: 200).onLook { emit("look", dx, dy, locked) }"#) }
         XCTAssertEqual(drags, 0)
     }

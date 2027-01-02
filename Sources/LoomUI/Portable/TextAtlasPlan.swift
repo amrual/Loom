@@ -1,17 +1,20 @@
+import CLoomBridge
 import Foundation
 import LoomCore
+import LoomGeometry
 
 struct LoomTextAtlasPlan<Run: LoomClusteredRun> {
     struct Cluster {
         let run: Run
         let glyphs: Range<Int>
         let line: Int
-        let clip: CGRect
-        let shift: CGPoint
+        var clip: CGRect
+        var shift: CGPoint
     }
 
     private(set) var clusters: [Cluster] = []
-    private(set) var glyphs: [TextMorphGlyph] = []
+    private(set) var glyphs: [LoomTextMorphLetter] = []
+    private(set) var cells: [LoomTextMorphCell] = []
     private(set) var width = 0
     private(set) var height = 0
 
@@ -22,7 +25,6 @@ struct LoomTextAtlasPlan<Run: LoomClusteredRun> {
             return NSMaxRange(characters) <= range.location || characters.location >= NSMaxRange(range)
         }
         let pad = smooth ? 3 : 2
-        var found: [(run: Run, glyphs: Range<Int>, line: Int, location: Int, style: Int, ink: CGPoint, pixels: InkPixelBox)] = []
         for (line, characters) in lines.enumerated() where !misses(characters) {
             let origin = origins[line]
             for run in runs(line) where !misses(run.characterRange) {
@@ -33,23 +35,26 @@ struct LoomTextAtlasPlan<Run: LoomClusteredRun> {
                     guard !r.isNull, r.width > 0, r.height > 0, r.width.isFinite, r.height.isFinite else { continue }
                     let pixels = InkPixelBox(x: InkPixelSpan(from: (at.x + origin.x + r.minX) * scale, to: (at.x + origin.x + r.maxX) * scale, pad: pad),
                                              y: InkPixelSpan(from: (at.y + origin.y - r.maxY) * scale, to: (at.y + origin.y - r.minY) * scale, pad: pad))
-                    found.append((run, cluster.glyphs, line, cluster.location, runStyle, CGPoint(x: at.x + origin.x + r.minX, y: at.y + origin.y - r.maxY), pixels))
-                    if found.count > limit { return nil }
+                    guard glyphs.count < limit else { return nil }
+                    let frame = pixels.frame(scale: scale)
+                    let x = at.x + origin.x + r.minX, y = at.y + origin.y - r.maxY
+                    glyphs.append(LoomTextMorphLetter(unit: cluster.location, line: line, x: x, y: y, width: frame.width, height: frame.height, style: Int64(runStyle)))
+                    let clip = CGRect(x: 0, y: 0, width: pixels.x.length, height: pixels.y.length)
+                    clusters.append(Cluster(run: run, glyphs: cluster.glyphs, line: line, clip: frame, shift: CGPoint(x: pixels.x.start, y: pixels.y.start)))
+                    cells.append(LoomTextMorphCell(frame: LoomControlRect(clip), contents: LoomControlRect()))
                 }
             }
         }
-        guard !found.isEmpty else { return }
-        let packing = GlyphPacking(count: found.count, limit: side) { (found[$0].pixels.x.length, found[$0].pixels.y.length) }
-        width = packing.width
-        height = packing.height
-        guard width > 0, height > 0, width <= side, height <= side else { return nil }
-        for (cluster, cell) in zip(found, packing.cells) {
-            let pixels = cluster.pixels
-            clusters.append(Cluster(run: cluster.run, glyphs: cluster.glyphs, line: cluster.line,
-                                    clip: CGRect(x: cell.x, y: cell.y, width: pixels.x.length, height: pixels.y.length),
-                                    shift: CGPoint(x: cell.x - pixels.x.start, y: cell.y - pixels.y.start)))
-            glyphs.append(TextMorphGlyph(location: cluster.location, line: cluster.line, ink: cluster.ink, frame: pixels.frame(scale: scale),
-                                         cell: pixels.cell(at: cell, width: width, height: height), style: cluster.style))
+        guard !cells.isEmpty else { return }
+        let packing = loom_text_morph_edit(nil, 0, nil, 0, LoomTextMorphSize(), LoomTextMorphRequest(), &cells, cells.count, side)
+        width = packing.atlas_width
+        height = packing.atlas_height
+        guard width > 0, height > 0 else { return nil }
+        for i in cells.indices {
+            let clip = cells[i].frame.tokenRect
+            cells[i].frame = LoomControlRect(clusters[i].clip)
+            clusters[i].clip = clip
+            clusters[i].shift = CGPoint(x: clip.minX - clusters[i].shift.x, y: clip.minY - clusters[i].shift.y)
         }
     }
 }

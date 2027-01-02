@@ -587,7 +587,10 @@ pub(super) fn keep_scene_subtree(
     let loops = seen.loop_first as usize..seen.loop_end as usize;
     let turns = &into.last.turn_origins[seen.turn_first as usize..seen.turn_end as usize];
     let moves = dx != 0.0 || dy != 0.0;
-    let fractional = [dx, dy].iter().any(|by| (by * density).fract() != 0.0);
+    let fractional = [dx, dy].iter().any(|by| {
+        let scaled = by * density;
+        (scaled - scaled.round()).abs() > 1e-4
+    });
     if moves && !turns.is_empty()
         && (!is_pure_shift(scope.transform())
             || turns.iter().any(|&(at, _)| turn_blocks_move(page, &into.last.commands[at], fractional)))

@@ -1275,6 +1275,12 @@ fn a_search_field_starts_its_text_at_the_edge_its_first_letter_asks_for() {
             app.edit(&[Int(12), Text(text), Int(0), Int(0)]);
             app.draw(app.now + 1.);
             assert!(shown(&app, text) == edge, "typed {text}, interface {interface}");
+            let at_end = app.ask(&[Text("editing")]).unwrap();
+            app.edit(&[Int(18), Int(0), Int(0)]);
+            assert!(app.ask(&[Text("editing")]).unwrap() != at_end);
+            let frame = numbers(&app.ask(&[Text("frame"), Text("search")]).unwrap());
+            app.edit(&[Int(16), Null, Double(100.), Double(frame[1] + frame[3] / 2.), Int(1), Bool(false)]);
+            assert!(app.ask(&[Text("editing")]).unwrap() == at_end, "pressed beside {text}, interface {interface}");
             app.focus(None);
             app.write(search, "");
         }

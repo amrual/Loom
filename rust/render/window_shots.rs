@@ -35,6 +35,8 @@ mod masks;
 mod matched;
 #[path = "window_shots/padded.rs"]
 mod padded;
+#[path = "window_shots/photos.rs"]
+mod photos;
 #[path = "window_shots/programs.rs"]
 mod programs;
 #[path = "window_shots/records.rs"]
@@ -43,6 +45,8 @@ mod records;
 mod replicate;
 #[path = "window_shots/roll.rs"]
 mod roll;
+#[path = "window_shots/scenes.rs"]
+mod scenes;
 #[path = "window_shots/scroll_paths.rs"]
 mod scroll_paths;
 #[path = "window_shots/shapes.rs"]

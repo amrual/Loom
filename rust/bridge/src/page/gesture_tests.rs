@@ -590,3 +590,87 @@ fn an_immediate_drag_can_begin_and_end_on_release() {
     stage.told_by(1, [22., 20.], &[Null, Bool(false)]);
     assert_eq!(stage.value("log"), "[[true, true]]");
 }
+
+impl Stage {
+    fn tab(&self, forward: bool) -> (u8, Vec<String>) {
+        let pair: [&[Input]; 2] = [&[Int(5), Bool(forward)], &[Int(19)]];
+        self.events([0.; 2], if self.on_mac { &pair[..1] } else { &pair })
+    }
+}
+
+#[test]
+fn tab_scrolls_every_list_around_what_it_chose() {
+    for on_mac in [true, false] {
+        let mut stage = open(include_str!("../../../../Tests/Fixtures/interaction-tab-reveals-the-focused-button-through-nested-scroll-views.loom"));
+        (stage.on_mac, stage.size) = (on_mac, [300., 400.]);
+        stage.draw(1., &[]);
+        for (forward, offsets) in [(true, [0., 0.]), (true, [104., 148.]), (false, [104., 0.])] {
+            stage.tab(forward);
+            stage.draw(2., &[]);
+            assert_eq!(["inner", "outer"].map(|name| stage.offset(name)), offsets, "{on_mac} {forward}");
+        }
+    }
+}
+
+#[test]
+fn tab_shows_a_target_almost_as_tall_as_its_list_once() {
+    for on_mac in [true, false] {
+        let mut stage = open(r#"ScrollView { VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 100)
+            Button("Tall") {}.frame(width: 200, height: 196)
+            Rect().frame(width: 200, height: 300)
+        } }.frame(width: 200, height: 200).id("list")"#);
+        stage.on_mac = on_mac;
+        stage.wheel(MIDDLE, 0., -300.);
+        assert_eq!(stage.offset("list"), 300.);
+        stage.tab(true);
+        assert_eq!(stage.offset("list"), 92., "{on_mac}");
+    }
+}
+
+#[test]
+fn a_tab_from_the_window_is_not_offered_to_the_document() {
+    for on_mac in [true, false] {
+        let mut stage = open(r#"import ui
+on key(name) { emit("key", name); ui.pass() }
+ScrollView { VStack(spacing: 0) {
+    Rect().frame(width: 200, height: 300)
+    Button("Last") {}.frame(width: 200, height: 30)
+} }.frame(width: 200, height: 200).id("list")"#);
+        stage.on_mac = on_mac;
+        assert_eq!((stage.tab(true).1, stage.offset("list")), (vec![], 130.), "{on_mac}");
+    }
+}
+
+#[test]
+fn a_tab_that_moves_the_focus_is_answered_as_taken() {
+    let one = r#"Button("One") {}.frame(width: 200, height: 30)"#;
+    let two = r#"Button("Two") {}.frame(width: 200, height: 30)"#;
+    let field = r#"TextField("Name", text: $text).frame(width: 200, height: 30).id("name")"#;
+    let gap = "Rect().frame(width: 200, height: 300)";
+    for (rows, taken) in [
+        ([one, two], [true; 3]),
+        ([one, field], [true; 3]),
+        ([gap, field], [true, false, false]),
+        ([gap, gap], [false; 3]),
+    ] {
+        for on_mac in [true, false] {
+            let rows = rows.join("\n");
+            let mut stage = open(&format!("state text = \"\"\nScrollView {{ VStack(spacing: 0) {{ {rows} }} }}.frame(width: 200, height: 200)"));
+            stage.on_mac = on_mac;
+            assert_eq!([(); 3].map(|()| stage.tab(true).0 & 1 == 1), taken, "{on_mac} {rows}");
+        }
+    }
+}
+
+#[test]
+fn a_tab_that_only_drops_the_focus_is_not_answered_as_taken() {
+    use loom_runtime::controls::typing::{Found, InputTarget, Typed};
+    super::interaction::tests::install_field_host();
+    let stage = open(r#"state text = ""
+TextField("Name", text: $text).id("name").focusable(false)"#);
+    super::interaction::tests::type_field(stage.id, Typed::Find(InputTarget::Name("name"), Found::Caret));
+    let focus = || stage.page(|live| live.page.focused_identity());
+    assert!(focus().is_some());
+    assert_eq!((stage.tab(true).0 & 1, focus()), (0, None));
+}
