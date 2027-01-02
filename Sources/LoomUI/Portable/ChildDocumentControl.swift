@@ -69,20 +69,25 @@ extension LoomView: LoomChildHost {
 #endif
 
 extension LoomChildHost {
-    func makeChildDocumentControl(_ e: Element, measuring target: Element? = nil) -> LoomChildDocumentControl? {
-        guard let spec = childDocuments[e.style.image] else { return nil }
-        if let target, let child = childDocumentControl(of: target) ?? pendingChildViews.control(for: target) { return child }
-        if target == nil, let pending = pendingChildViews.take(for: e) { return pending }
-        let state = e.style.embedState
+    func makeChildDocumentControl(_ slot: LoomMediaSlot) -> LoomChildDocumentControl? {
+        guard let spec = childDocuments[slot.image] else { return nil }
+        let state = slot.embedState
         guard let view = spec.makeView(parentTrust: trust, theme: theme, state: state) else { return nil }
-        let child = LoomChildDocumentControl(child: view, state: state, spec: spec)
-        if let target { pendingChildViews.hold(child, for: target) }
-        return child
+        return LoomChildDocumentControl(child: view, state: state, spec: spec)
     }
 
-    func measureChildDocument(_ e: Element, maxWidth: CGFloat, slot: Element? = nil) -> CGSize? {
-        guard let control = makeChildDocumentControl(e, measuring: slot ?? e) else { return nil }
-        control.write(e.style.embedState)
+    func measureChildDocument(_ slot: LoomMediaSlot, maxWidth: CGFloat, id: UInt64?, owner: Element?) -> CGSize? {
+        guard childDocuments[slot.image] != nil else { return nil }
+        let target = owner?.style.image == slot.image ? owner : nil
+        let existing = target.flatMap { childDocumentControl(of: $0) ?? pendingChildViews.control(for: $0) }
+        let measured = id.flatMap { pendingChildViews.measured[$0] }
+        let pending = measured?.image == slot.image ? measured?.control : nil
+        guard let control = existing ?? pending ?? makeChildDocumentControl(slot) else { return nil }
+        if existing == nil && pending == nil {
+            if let target { pendingChildViews.hold(control, for: target) }
+            else if let id { pendingChildViews.measured[id] = (slot.image, control) }
+        }
+        control.write(slot.embedState)
         return control.child.measurePage(in: CGSize(width: LoomChildDocumentPolicy.measurementWidth(maxWidth), height: .infinity))
     }
 }

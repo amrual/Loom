@@ -1,4 +1,4 @@
-use super::inspector::{self, Reply, Request, Server};
+use super::inspector::{self, Reply, Server};
 use loom_compiler::{Record, Value, json, language::Fields};
 use std::{
     collections::HashMap,
@@ -95,16 +95,18 @@ pub(super) fn reply(handle_id: u64, body: &[u8]) -> Option<Vec<u8>> {
 pub(super) fn call(request: &Value) -> Result<String, String> {
     match request.string("action").ok_or("missing inspector action")? {
         "generateToken" => Ok(inspector::generate_token()),
+        #[cfg(test)]
         "matchesToken" => {
             let sent = request.string("sent").unwrap_or("");
             let expected = request.string("expected").unwrap_or("");
             Ok(if inspector::matches_token(sent, expected) { "true" } else { "false" }.into())
         }
+        #[cfg(test)]
         "parse" => {
             let data = request.string("data").unwrap_or("");
             let token = request.string("token").unwrap_or("");
             let input_allowed = request.field("inputAllowed").is_truthy();
-            match Request::parse(data.as_bytes(), token, input_allowed) {
+            match inspector::Request::parse(data.as_bytes(), token, input_allowed) {
                 Ok(parsed) => {
                     let mut out = Record::empty();
                     out.set("ok", Value::Bool(true));

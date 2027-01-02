@@ -7421,6 +7421,268 @@ LOOM_INSTANCE(letters) { return half4(inputs.sample0(instance.uv).a * u.args[0].
     }
 }
 
+fn shader_fps_page(bytes: &[u8]) -> (loom_runtime::page::Page<'_>, loom_runtime::page::Surface) {
+    use loom_runtime::page::{Page, Surface};
+    let surface = Surface {
+        viewport: Size { width: 62., height: 62. },
+        now: 10.,
+        renders_frames: true,
+        ..Surface::default()
+    };
+    (Page::open_bytes(bytes, Trust::App, &[], &[], surface, &mut Room).unwrap(), surface)
+}
+
+fn shader_fps_draws(fps: u32, hz: u32) -> Vec<u32> {
+    use loom_runtime::page::Surface;
+    let bytes = compiled(&format!(
+        r#"Rect().frame(width: 62, height: 62).distortionEffect("wave", animated: true, fps: {fps})"#
+    ));
+    let (mut page, start) = shader_fps_page(&bytes);
+    let mut draws = Vec::new();
+    let mut last = -1.;
+    for tick in 0..hz {
+        let elapsed = f64::from(tick) / f64::from(hz);
+        let surface = Surface { now: start.now + elapsed, ..start };
+        let shot = page.step(&[], &[], surface, &mut Room).unwrap();
+        let seconds = shot.display.drawing().unwrap().shaders[0].seconds;
+        if seconds != last {
+            assert!((f64::from(seconds) - elapsed).abs() < 1e-6);
+            draws.push(tick);
+            last = seconds;
+        }
+    }
+    draws
+}
+
+#[test]
+fn shader_fps_30_on_60_draws_every_other_frame() {
+    assert_eq!(shader_fps_draws(30, 60), (0..60).step_by(2).collect::<Vec<_>>());
+}
+
+#[test]
+fn shader_fps_60_on_144_keeps_the_average_and_minimum_interval() {
+    let draws = shader_fps_draws(60, 144);
+    assert!((59..=61).contains(&draws.len()), "{draws:?}");
+    assert!(draws.windows(2).all(|pair| (2..=3).contains(&(pair[1] - pair[0]))));
+}
+
+#[test]
+fn shader_fps_60_on_60_tolerates_early_frames() {
+    assert_eq!(shader_fps_draws(60, 60), (0..60).collect::<Vec<_>>());
+    let bytes = compiled(r#"MetalView("blob", animated: true, fps: 60).frame(width: 62, height: 62)"#);
+    let (mut page, start) = shader_fps_page(&bytes);
+    let (every, due) = page.motion_schedule();
+    assert!(!every && (due - start.now - 0.75 / 60.).abs() < 1e-9);
+    let early = loom_runtime::page::Surface { now: start.now + 0.013, ..start };
+    let shot = page.step(&[], &[], early, &mut Room).unwrap();
+    assert_eq!(shot.display.drawing().unwrap().shaders[0].seconds, 0.013);
+}
+
+#[test]
+fn shader_fps_is_per_view_even_with_a_shared_clock() {
+    use loom_runtime::page::Surface;
+    let bytes = compiled(r#"
+ZStack {
+    MetalView("blob", animated: true, fps: 30, clock: ["name": "both"]).frame(width: 62, height: 62)
+    MetalView("blob", animated: true, clock: ["name": "both"]).frame(width: 62, height: 62)
+}"#);
+    let (mut page, start) = shader_fps_page(&bytes);
+    for tick in 1..=4 {
+        assert!(page.motion_schedule().0);
+        let surface = Surface { now: start.now + f64::from(tick) / 60., ..start };
+        let shot = page.step(&[], &[], surface, &mut Room).unwrap();
+        let shaders = &shot.display.drawing().unwrap().shaders;
+        assert!((shaders[0].seconds - (tick / 2) as f32 / 30.).abs() < 1e-6);
+        assert!((shaders[1].seconds - tick as f32 / 60.).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn shader_fps_sleeps_until_the_effect_is_due() {
+    let bytes = compiled(r#"Rect().frame(width: 62, height: 62).distortionEffect("wave", animated: true, fps: 30)"#);
+    let (page, start) = shader_fps_page(&bytes);
+    let (every, due) = page.motion_schedule();
+    assert!(!every && (due - start.now - 0.75 / 30.).abs() < 1e-9, "{every} {due}");
+}
+
+#[test]
+fn shader_fps_low_rate_keeps_elapsed_clock_time() {
+    let bytes = compiled(r#"MetalView("blob", animated: true, fps: 4, clock: ["speed": 0.5]).frame(width: 62, height: 62)"#);
+    let (mut page, start) = shader_fps_page(&bytes);
+    let surface = loom_runtime::page::Surface { now: start.now + 0.25, ..start };
+    let shot = page.step(&[], &[], surface, &mut Room).unwrap();
+    assert_eq!(shot.display.drawing().unwrap().shaders[0].seconds, 0.125);
+}
+
+#[test]
+fn shader_fps_tween_keeps_other_tracks_running() {
+    use loom_runtime::{model::SlotId, page::Surface, session::{Event, Input}};
+    let bytes = compiled(r#"
+state amount = 0
+MetalView("blob", amount, animatesArgs: true, fps: 30)
+    .frame(width: 62, height: 62).opacity(1 - amount * 0.5).animation(duration: 0.1, curve: "linear")
+"#);
+    let (mut page, start) = shader_fps_page(&bytes);
+    let first = Surface { now: 11., ..start };
+    page.step(&[Event::Set(SlotId(0), Input::Int(1))], &[], first, &mut Room).unwrap();
+    assert!(page.motion_schedule().0);
+    let surface = Surface { now: first.now + 1. / 60., ..first };
+    let shot = page.step(&[], &[], surface, &mut Room).unwrap();
+    assert_eq!(shot.display.drawing().unwrap().shaders[0].arguments[0][0], 0.);
+    assert!(page.motion_schedule().0);
+}
+
+#[test]
+fn shader_fps_tween_draws_its_target_between_ticks() {
+    use loom_runtime::{model::SlotId, page::Surface, session::{Event, Input}};
+    let bytes = compiled(r#"
+state amount = 0
+MetalView("blob", amount, animatesArgs: true, fps: 30)
+    .frame(width: 62, height: 62).animation(duration: 0.045, curve: "linear")
+"#);
+    let (mut page, start) = shader_fps_page(&bytes);
+    let mut at = |time: f64, events: &[Event<'_>]| {
+        let surface = Surface { now: 11. + time, ..start };
+        let shot = page.step(events, &[], surface, &mut Room).unwrap();
+        let value = shot.display.drawing().unwrap().shaders[0].arguments[0][0];
+        (value, page.motion_schedule())
+    };
+    let (value, (every, due)) = at(0., &[Event::Set(SlotId(0), Input::Int(1))]);
+    assert_eq!(value, 0.);
+    assert!(!every && (due - 11. - 0.75 / 30.).abs() < 1e-9, "{every} {due}");
+    assert_eq!(at(1. / 60., &[]).0, 0.);
+    let (value, (_, end)) = at(1. / 30., &[]);
+    assert!((value - 1. / 1.35).abs() < 1e-5 && (end - 11.045).abs() < 1e-9, "{value} {end}");
+    assert_eq!(at(0.046, &[]), (1., (false, f64::INFINITY)));
+    assert_eq!(at(0.050, &[Event::Set(SlotId(0), Input::Int(0))]).0, 1.);
+    assert!(at(0.083, &[]).0 > 0.);
+    assert_eq!(at(0.096, &[Event::Set(SlotId(0), Input::Int(1))]).0, 0.);
+}
+
+#[test]
+fn shader_fps_restarts_the_sample_when_the_clock_anchor_changes() {
+    use loom_runtime::{model::SlotId, page::Surface, session::{Event, Input}};
+    let bytes = compiled(r#"
+state since = 9.0
+Rect().frame(width: 62, height: 62).distortionEffect("wave", since - 9, animated: true, fps: 60, clock: ["since": since])
+"#);
+    let (mut page, start) = shader_fps_page(&bytes);
+    let shot = page.step(&[], &[], Surface { now: 10.003, ..start }, &mut Room).unwrap();
+    assert_eq!(shot.display.drawing().unwrap().shaders[0].seconds, 1.);
+    let shot = page.step(&[Event::Set(SlotId(0), Input::Double(10.005))], &[], Surface { now: 10.005, ..start }, &mut Room).unwrap();
+    let shader = &shot.display.drawing().unwrap().shaders[0];
+    assert!(shader.arguments[0][0] > 1.);
+    assert_eq!(shader.seconds, 0.);
+}
+
+#[test]
+fn shader_fps_wave_keeps_the_source_of_the_presented_displacement() {
+    use loom_runtime::{display::Step, model::SlotId, page::Surface, session::{Event, Input}};
+    let bytes = compiled(r#"
+state reach = 30
+ZStack(alignment: .topLeading) {
+    MetalView("blob", animated: true).frame(width: 62, height: 62)
+    ZStack(alignment: .topLeading) {
+        Rect().fill("red").frame(width: 6, height: 4).offset(y: 86)
+    }.frame(width: 62, height: 100, alignment: .topLeading).distortionEffect("wave", reach, animatesArgs: true, fps: 30).animation(duration: 0.04, curve: "linear")
+}.frame(width: 62, height: 62, alignment: .topLeading).clip()"#);
+    let (mut page, start) = shader_fps_page(&bytes);
+    page.step(&[Event::Set(SlotId(0), Input::Int(1))], &[], Surface { now: 11., ..start }, &mut Room).unwrap();
+    let visible = [1, 2].map(|tick| {
+        let shot = page.step(&[], &[], Surface { now: 11. + f64::from(tick) / 60., ..start }, &mut Room).unwrap();
+        let scene = shot.display.drawing().unwrap();
+        if tick == 1 { assert_eq!(scene.shaders[1].arguments[0][0], 30.); }
+        scene.commands.iter().any(|c| matches!(c.step, Step::Fill { shell, .. } if shell.frame.width == 6.))
+    });
+    assert_eq!(visible, [true, false]);
+}
+
+#[test]
+fn shader_fps_shared_clock_bounds_a_pause_in_either_order() {
+    let capped = r#"MetalView("blob", animated: true, fps: 4, clock: ["name": "both", "speed": 1]).frame(width: 62, height: 62)"#;
+    let free = r#"MetalView("blob", animated: true, clock: ["name": "both", "speed": 1]).frame(width: 62, height: 62)"#;
+    let resume = |first, second| {
+        let bytes = compiled(&format!("ZStack {{\n{first}\n{second}\n}}"));
+        let (mut page, start) = shader_fps_page(&bytes);
+        let surface = loom_runtime::page::Surface { now: 10.25, ..start };
+        let shot = page.step(&[], &[], surface, &mut Room).unwrap();
+        let before = shot.display.drawing().unwrap().shaders[0].seconds;
+        let surface = loom_runtime::page::Surface { now: 70., ..start };
+        let shot = page.step(&[], &[], surface, &mut Room).unwrap();
+        (before, shot.display.drawing().unwrap().shaders[0].seconds)
+    };
+    assert_eq!([resume(capped, free), resume(free, capped)], [(0.1, 0.2); 2]);
+    let (before, after) = resume(capped, "");
+    assert_eq!(before, 0.25);
+    assert!(after - before <= 0.35);
+}
+
+#[test]
+fn shader_fps_grayscale_tween_leaves_the_named_clock_running() {
+    use loom_runtime::{model::SlotId, page::Surface, session::{Event, Input}};
+    let bytes = compiled(r#"
+state amount = 0
+ZStack {
+    MetalView("blob", animated: true, clock: ["name": "both"]).frame(width: 62, height: 62)
+    Rect().frame(width: 62, height: 62).colorEffect("grayscale", amount, animatesArgs: true, fps: 30, clock: ["name": "both"]).animation(duration: 1, curve: "linear")
+}"#);
+    let (mut page, start) = shader_fps_page(&bytes);
+    page.step(&[Event::Set(SlotId(0), Input::Int(1))], &[], Surface { now: 10.01, ..start }, &mut Room).unwrap();
+    let held = page.step(&[], &[], Surface { now: 10.02, ..start }, &mut Room).unwrap();
+    assert_eq!(held.display.drawing().unwrap().shaders[1].arguments[0][0], 0.);
+    let shot = page.step(&[], &[], Surface { now: 10.05, ..start }, &mut Room).unwrap();
+    let shaders = &shot.display.drawing().unwrap().shaders;
+    assert!(shaders[1].arguments[0][0] > 0.);
+    assert_eq!(shaders[0].seconds, 0.05);
+}
+
+#[test]
+fn shader_fps_scatter_grid_follows_the_presented_block_size() {
+    use loom_runtime::{model::SlotId, page::Surface, session::{Event, Input}};
+    let bytes = compiled(r#"
+state block = 2
+ZStack {
+    MetalView("blob", animated: true).frame(width: 62, height: 62)
+    Rect().frame(width: 62, height: 62).layerEffect("scatter", block, animatesArgs: true, fps: 30).animation(duration: 0.1, curve: "linear")
+}"#);
+    let (mut page, start) = shader_fps_page(&bytes);
+    page.step(&[Event::Set(SlotId(0), Input::Int(14))], &[], Surface { now: 11., ..start }, &mut Room).unwrap();
+    let shot = page.step(&[], &[], Surface { now: 11. + 1. / 60., ..start }, &mut Room).unwrap();
+    let scatter = &shot.display.drawing().unwrap().shaders[1];
+    assert_eq!(scatter.arguments[0][0], 2.);
+    assert_eq!(scatter.starts[2], 2.);
+}
+
+#[test]
+fn shader_fps_reuses_the_rendered_instance_image_between_samples() {
+    use loom_render::scene_pictures::{AtlasCell, GlyphAtlas};
+    let bytes = compiled(r#"
+shader solid """
+LOOM_INSTANCE(solid) { return half4(half3(instance.args.rgb), 1); }
+"""
+ZStack {
+    MetalView("solid", instances: [["x": 31, "y": 31, "width": 62, "height": 62, "args": [1, 0, 0]]], animated: true, fps: 30).frame(width: 62, height: 62)
+    MetalView("solid", instances: [["glyph": "A", "x": 31, "y": 31, "width": 16, "height": 16]], textures: [["glyphs": "A", "size": 14]], animated: true, fps: 30).frame(width: 62, height: 62)
+    Rect().frame(width: 62, height: 62).distortionEffect("wave", animated: true)
+}"#);
+    let (mut page, start) = shader_fps_page(&bytes);
+    let mut scenes = loom_render::scene_pictures::ScenePictures::default();
+    scenes.glyph_atlas = Some(|_, _| {
+        let cell = AtlasCell { uv: [0., 0., 1., 1.], size: [8., 8.], offset: [0., 0.] };
+        Some(GlyphAtlas { width: 1, height: 1, alpha: [255].into(), by_glyph: [("A".into(), cell.clone())].into(), ordered: vec![cell] })
+    });
+    let [first, held, next] = [0, 1, 2].map(|tick| {
+        let surface = loom_runtime::page::Surface { now: start.now + f64::from(tick) / 60., ..start };
+        let shot = page.step(&[], &[], surface, &mut Room).unwrap();
+        scenes.prepare_frame(&shot, 1., true).unwrap();
+        [0, 1].map(|i| scenes.images()[i].pixels.clone())
+    });
+    for i in 0..2 {
+        assert!(!first[i].is_empty() && std::sync::Arc::ptr_eq(&first[i], &held[i]), "{i}");
+        assert!(!std::sync::Arc::ptr_eq(&first[i], &next[i]));
+    }
+}
+
 #[test]
 fn the_shader_modifiers_make_one_paint_property_per_view() {
     use loom_compiler::{Options, PropKey, compile, libraries::Libraries};

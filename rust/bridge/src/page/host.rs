@@ -857,6 +857,7 @@ pub(crate) fn emitter(
     w.byte(emitter.hidden.into())?;
     w.cells(&emitter)?;
     let mut hash = WordHasher::default();
+    hash.write_u64(page.resources);
     hash.write(&w.0[start..]);
     let key = hash.finish().max(1);
     let replace = previous.is_none_or(|old| old.0 != key);
@@ -1107,7 +1108,9 @@ fn append_rows(
                     if held.is_some() && p.key == 41 && p.value != Value::Bool(true) { continue; }
                     if counter && (matches!(p.key, 27 | 131..=134 | 145 | 216 | 271) || p.key == 28 && moved.is_some() || p.key == 53 && p.value != Value::Bool(true)) { continue; }
                     if let Rows::Label { wraps, every_line, .. } = rows && (matches!(p.key, ALIGN_KEY | DIRECTION_KEY) || wraps && p.key == LINE_LIMIT_KEY && (every_line || p.value == Value::Int(1))) { continue; }
-                    if p.key == ITEMS_KEY && matches!(rows, Rows::Inspection { .. }) { continue; }
+                    if matches!(p.key, ITEMS_KEY | 116 | 154 | 155 | 207..=210 | 222 | 260 | 280 | 291) {
+                        continue;
+                    }
                     if p.action.is_none() && !replaced(p.key) && (matches!(rows, Rows::Inspection { .. })
                         || !(is_text && p.key == DIRECTION_KEY || is_drawn_still && drawn_on_parent(p.key)))
                     {
@@ -1120,8 +1123,9 @@ fn append_rows(
                     for p in slice {
                         // Keys of properties end far below these two bits.
                         let (bit, wire) = match (p.action, p.binding) {
+                            (Some(_), _) if matches!(p.key, 130 | 171 | 185 | 212 | 213 | 255 | 267 | 268 | 275 | 277) => continue,
                             (Some(action), _) => (0x8000, action.0),
-                            (None, Some(slot)) if matches!(p.key, 37 | 209 | 210) => (0x4000, slot.0),
+                            (None, Some(slot)) if p.key == 37 => (0x4000, slot.0),
                             _ => continue,
                         };
                         count = count.checked_add(1)?;

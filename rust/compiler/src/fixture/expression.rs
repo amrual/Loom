@@ -299,6 +299,14 @@ fn literal(e: &Expr) -> bool {
     }
 }
 
+pub fn expectation_failure(e: &Expr, value: &Value, resolver: &impl Resolver, compute: Compute) -> Option<String> {
+    if value.is_truthy() {
+        return None;
+    }
+    let reason = failure(e, resolver, compute).unwrap_or_else(|_| format!("{} is {}", source(e), value.text()));
+    Some(format!("expectation failed: {reason}"))
+}
+
 pub fn failure(e: &Expr, resolver: &impl Resolver, compute: Compute) -> Result<String, String> {
     failure_checked(e, resolver, compute).map_err(EvaluationError::into_message)
 }

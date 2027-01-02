@@ -2092,6 +2092,7 @@ impl<'doc> Page<'doc> {
         let due = [
             if self.host_timers { None } else { self.session.next_deadline() },
             self.session.next_frame(self.surface.now),
+            scene.and_then(|s| s.shader_due),
             scene.and_then(|s| {
                 if self.surface.host_row_tracks && self.layout.plays_row_tracks() && !self.layout.has_entrances() && !s.exits.is_leaving() {
                     wake.map(|delay| crate::display::next_frame(self.surface.now, delay))

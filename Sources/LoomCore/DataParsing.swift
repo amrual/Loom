@@ -86,9 +86,8 @@ package enum LoomDate {
 
     static func zone(_ value: Value) -> TimeZone? {
         if value.isNull { return utc }
-        guard let name = value.asString, name.utf8.count <= 64,
-              name.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || [43, 45, 47, 95].contains($0) }) else { return nil }
-        guard let zone = TimeZone(identifier: name), abs(zone.secondsFromGMT()) < 54_000 else { return nil }
+        guard let name = value.asString, let zone = TimeZone(identifier: name),
+              abs(zone.secondsFromGMT()) < 54_000 else { return nil }
         return zone
     }
 }

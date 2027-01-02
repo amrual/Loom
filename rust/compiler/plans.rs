@@ -1,8 +1,9 @@
 use loom_compiler::{Document, Options, Trust, compile_with_source_map, libraries::Libraries};
 
-pub const NAMES: [&str; 12] = [
+pub const NAMES: [&str; 13] = [
     "AttributedText",
     "ChromeLayout",
+    "CodeEditor",
     "DrawerLayout",
     "FloatingLayout",
     "MagnifyLayout",

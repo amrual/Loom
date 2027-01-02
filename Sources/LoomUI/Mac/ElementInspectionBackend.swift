@@ -129,7 +129,7 @@ extension Document {
               let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: chord.modifiers.rawValue), timestamp: 0,
                                            windowNumber: window?.windowNumber ?? 0, context: nil, characters: chord.characters,
                                            charactersIgnoringModifiers: chord.characters, isARepeat: false, keyCode: chord.keyCode) else { return false }
-        keyDown(with: event)
+        LoomDeveloperInput.performInternal { keyDown(with: event) }
         return true
     }
 }

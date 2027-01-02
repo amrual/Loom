@@ -82,3 +82,49 @@ fn a_start_with_another_scale_leaves_nothing_of_the_last_search() {
         }
     }
 }
+
+#[test]
+fn pops_scores_beyond_the_ring_span_in_order() {
+    let mut queue = BucketQueue::default();
+    let per_unit = 16.0;
+    queue.start(0.0, per_unit);
+    let items = [
+        (1u32, 64.25f32, 1.0f32),
+        (2, 1.0, 0.5),
+        (3, 128.5, 2.0),
+        (4, 64.25, 3.0),
+        (5, 1000.0, 4.0),
+        (6, 0.25, 0.0),
+        (7, 64.0, 1.5),
+        (8, 63.9375, 0.25),
+    ];
+    for &(node, score, cost) in &items {
+        queue.push(node, score, cost, per_unit);
+    }
+    let mut expected = items.to_vec();
+    expected.sort_by(|&a, &b| (a.1, -a.2, a.0).partial_cmp(&(b.1, -b.2, b.0)).unwrap());
+    for (node, _, cost) in expected {
+        assert_eq!(queue.pop(), Some((node, cost)));
+    }
+    assert_eq!(queue.pop(), None);
+}
+
+#[test]
+fn pops_far_and_near_scores_interleaved_after_advancing() {
+    let mut queue = BucketQueue::default();
+    let per_unit = 4.0;
+    queue.start(10.0, per_unit);
+    queue.push(1, 266.25, 1.0, per_unit);
+    queue.push(2, 11.0, 0.5, per_unit);
+    assert_eq!(queue.pop(), Some((2, 0.5)));
+    queue.push(3, 266.25, 2.0, per_unit);
+    queue.push(4, 522.25, 3.0, per_unit);
+    queue.push(5, 266.0, 0.25, per_unit);
+    assert_eq!(queue.pop(), Some((5, 0.25)));
+    assert_eq!(queue.pop(), Some((3, 2.0)));
+    assert_eq!(queue.pop(), Some((1, 1.0)));
+    assert_eq!(queue.pop(), Some((4, 3.0)));
+    assert_eq!(queue.pop(), None);
+    queue.start(0.0, per_unit);
+    assert_eq!(queue.pop(), None);
+}

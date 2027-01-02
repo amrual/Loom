@@ -44,8 +44,7 @@ public extension LoomPageView {
         #if LOOM_PORTABLE
         if let view = self as? LoomView { return view.isPlacingMinimalReveal }
         #endif
-        guard let page = rowSession?.handle, let scroll = LoomPageScroll(page) else { return false }
-        return page.observe([.string("movedByReveal"), .int(Int(truncatingIfNeeded: scroll.identity))])?.firstFlag == true
+        return rowSession?.handle?.observe([.string("movedByReveal"), .null])?.firstFlag == true
     }
 
     func scrollPage(to y: CGFloat, animated: Bool, completion: ((Bool) -> Void)? = nil) {
@@ -60,8 +59,10 @@ public extension LoomPageView {
         #else
         let glides = animated && window != nil
         #endif
-        guard let session = rowSession, let scroll = LoomPageScroll(session.handle),
-              session.request([.string("scrollFlight"), .int(Int(truncatingIfNeeded: scroll.identity)), .double(y - (scroll.goal ?? scroll.scrollOffset.y)), .bool(glides)], observing: true) != nil else { completion?(false); return }
+        guard let session = rowSession, session.handle?.observe([.string("scrollFlight"), .null, .double(y), .bool(glides)]) != nil else {
+            completion?(false)
+            return
+        }
         #if os(macOS) && !LOOM_PORTABLE
         (self as? LoomMacPageView)?.awaitScroll(completion)
         #endif
@@ -91,20 +92,17 @@ public extension LoomPageView {
             return view.scroll(scroll, toOffset: y, position: position, animated: duration > 0, duration: duration, timing: timing, completion: completion)
         }
         #else
-        guard let page = self as? LoomMacPageView, let scroll = LoomPageScroll(page.session.handle, named: scope) else { completion?(false); return }
-        if duration > 0, page.showsMotion, !page.reducedMotion {
-            let row = position.map { Value.list([$0.key, .double($0.offset)]) } ?? .null
-            guard var reply = page.session.request([.string("scrollFlight"), .int(Int(truncatingIfNeeded: scroll.identity)), .list([.double(y), .double(duration), .double(page.text.scale), timing?.points ?? .null, row])], observing: true),
-                  let moves = reply.byte() else { completion?(false); return }
-            page.awaitScroll(moves == 1 ? completion : nil)
-            if moves == 0 { completion?(true) }
-            page.session.dirty = true
-            return needsLayout = true
-        }
-        page.awaitScroll(nil)
-        stopScroll(in: scope)
-        if position != nil { holdRows(in: scope, at: position, once: true) } else { scrollRows(in: scope, to: y, animated: false) }
-        completion?(true)
+        let row = position.map { Value.list([$0.key, .double($0.offset)]) } ?? .null
+        guard let page = self as? LoomMacPageView,
+              var reply = page.session.handle?.observe([.string("scrollFlight"), .string(scope),
+                .list([.double(y), .double(duration), .double(page.text.scale), timing?.points ?? .null, row]),
+                .bool(page.showsMotion), .bool(page.reducedMotion)]),
+              let action = reply.byte() else { completion?(false); return }
+        page.awaitScroll(action == 1 ? completion : nil)
+        page.session.dirty = true
+        needsLayout = true
+        if action == 2 { updateNow() }
+        if action != 1 { completion?(true) }
         #endif
     }
 
@@ -123,10 +121,8 @@ public extension LoomPageView {
         }
         #endif
         LoomDragScroll.timer = nil
-        guard window != nil, let session = rowSession, let scroll = LoomPageScroll(session.handle, named: scope), scroll.maxScrollOffset > 0, let frame = pageRect(id: scope) else { return }
-        let past = LoomDragScroll.past(convert(event.locationInWindow, from: nil).y, top: frame.minY + scroll.contentInsetTop, bottom: frame.maxY - scroll.contentInsetBottom)
-        guard past != 0 else { return }
-        _ = session.request([.string("scrollFlight"), .int(Int(truncatingIfNeeded: scroll.identity)), .double(min(step, max(-step, past))), .bool(false)], observing: true)
+        guard window != nil, let session = rowSession,
+              session.handle?.observe([.string("scrollFlight"), .string(scope), .double(convert(event.locationInWindow, from: nil).y), .double(step)]) != nil else { return }
         session.dirty = true
         needsLayout = true
         updateNow()
@@ -140,8 +136,7 @@ public extension LoomPageView {
             return
         }
         #endif
-        guard let session = rowSession, let scroll = LoomPageScroll(session.handle, named: scope) else { return }
-        _ = session.request([.string("scrollFlight"), .int(Int(truncatingIfNeeded: scroll.identity)), .bool(false)], observing: true)
+        _ = rowSession?.handle?.observe([.string("scrollFlight"), .string(scope), .bool(false)])
     }
 
     func holdRows(in scope: String? = nil, at position: LoomScrollPosition?, once: Bool = false, updatesNow: Bool = true) {
@@ -171,12 +166,12 @@ public extension LoomPageView {
             return view.scrollElement(id: scope).map { (view.animatedScrollOffset(of: $0) ?? $0.scrollOffset.y, view.isGliding($0), view.isScrollTouched($0), view.restingScrollOffset(of: $0), view.scrollFlight(of: $0) != nil) }
         }
         #endif
-        guard let page = rowSession?.handle, let scroll = LoomPageScroll(page, named: scope) else { return nil }
-        var glide = page.observe([.string("runningGlide")]), touched = false
+        guard let scroll = LoomPageScroll(rowSession?.handle, named: scope, report: .string("motion")) else { return nil }
+        var touched = false
         #if os(macOS) && !LOOM_PORTABLE
         touched = (self as? LoomMacPageView)?.fingersRest == true
         #endif
-        return (scroll.scrollOffset.y, scroll.goal != nil || glide?.integer(8) == scroll.identity, touched, scroll.goal ?? scroll.scrollOffset.y, scroll.goal != nil)
+        return (scroll.scrollOffset.y, scroll.flags == 1, touched, scroll.goal ?? scroll.scrollOffset.y, scroll.goal != nil)
     }
 
     @discardableResult func followScrolls(_ report: @escaping () -> Void) -> () -> Void {
@@ -221,8 +216,8 @@ public extension LoomPageView {
         guard let session = rowSession else { return }
         if let position {
             _ = session.request([.string("holdRow"), .string(scope), position.key, .double(position.offset), .bool(true)])
-        } else if keepingOffset, let scroll = LoomPageScroll(session.handle, named: scope) {
-            _ = session.handle?.observe([.string("keepOffset"), .int(Int(truncatingIfNeeded: scroll.identity))])
+        } else if keepingOffset {
+            _ = session.handle?.observe([.string("keepOffset"), .string(scope)])
         }
         needsLayout = true
         updateNow()

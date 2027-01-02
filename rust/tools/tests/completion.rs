@@ -557,6 +557,37 @@ fn a_host_gives_its_prelude_libraries_strings_and_choices() {
 }
 
 #[test]
+fn localization_help_is_only_for_the_key_of_the_innermost_call() {
+    let mut client = Client::new(Host {
+        strings: [("Notes.Title".to_owned(), "Notes".to_owned())].into(),
+        ..Host::default()
+    });
+    for source in [
+        r#"Text(l10n(key: "Not‸es.Title", "hello"))"#,
+        r#"Text(tr("Not‸es.Title", "hello"))"#,
+        r#"Text(l10nPlural("Not‸es.Title", 2))"#,
+        r#"Text(l10n("Outer", tr("Not‸es.Title")))"#,
+    ] {
+        assert_eq!(client.labels(source), ["Notes.Title"], "{source}");
+        assert_eq!(
+            client.hover(source),
+            "l10n(\"Notes.Title\") -> string *string · Localization*",
+            "{source}"
+        );
+    }
+    for source in [
+        r#"Text(l10n("Notes.Title", "Not‸es.Title"))"#,
+        r#"Text(tr("Notes.Title", "one", "Not‸"))"#,
+        r#"Text(l10nPlural("Files", 2, "Not‸"))"#,
+        r#"Text(l10n("Outer", tr("Notes.Title", "Not‸")))"#,
+        r#"Text(l10n("WebApp.Access.Video", "{{‸0}}"))"#,
+    ] {
+        assert!(client.labels(source).is_empty(), "{source}");
+        assert_eq!(client.hover(source), "", "{source}");
+    }
+}
+
+#[test]
 fn an_edit_supersedes_a_module_diagnostic_waiting_to_be_sent() {
     let mut client = Client::new(Host::default());
     let root = std::env::temp_dir().canonicalize().unwrap();

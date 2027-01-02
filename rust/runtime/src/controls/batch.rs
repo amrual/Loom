@@ -729,6 +729,7 @@ pub struct Controls {
     pub(crate) keeps_hovered: bool,
     pub(crate) looks_again: bool,
     rests_at: Option<Point>,
+    pressed_at_rest: bool,
     hover_is_removed: bool,
     hover_point: Point,
     hover_color: Option<u32>,
@@ -2879,10 +2880,17 @@ impl Controls {
         self.rests_at = match event {
             Input::Hover { point, content_changed, .. } if !is_held => Some(point).filter(|_| !content_changed || self.rests_at.is_some()),
             Input::Release { point, .. } => self.pointer.map(|_| point),
-            Input::Press { .. } | Input::ClickPress { .. } | Input::BarPress { .. } | Input::MovePress { .. } | Input::DragMove { .. } => None,
-            Input::Leave | Input::LeaveLook => None,
+            Input::Press { point } | Input::ClickPress { point, .. } | Input::BarPress { point } => {
+                self.pressed_at_rest = self.rests_at == Some(point) && self.pointer == Some(point);
+                None
+            }
+            Input::CancelPress if self.pressed_at_rest => self.pointer,
+            Input::MovePress { .. } | Input::DragMove { .. } | Input::Leave | Input::LeaveLook => None,
             _ => self.rests_at,
         };
+        if matches!(event, Input::Release { .. } | Input::CancelPress | Input::MovePress { .. } | Input::DragMove { .. } | Input::Leave | Input::LeaveLook | Input::Hover { .. }) {
+            self.pressed_at_rest = false;
+        }
         match event {
             Input::MovePress { .. } | Input::DragMove { .. } => self.bars_are_frozen = !self.holds_bar(),
             Input::Release { .. } | Input::CancelPress => self.bars_are_frozen = false,

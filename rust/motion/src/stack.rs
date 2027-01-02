@@ -59,8 +59,27 @@ pub enum Release {
     AfterTransition,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Removed {
+    #[default]
+    None,
+    One(u64),
+    Many(Vec<u64>),
+}
+
+impl Removed {
+    pub fn screens(&self) -> &[u64] {
+        match self {
+            Self::None => &[],
+            Self::One(id) => std::slice::from_ref(id),
+            Self::Many(ids) => ids,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outcome {
+    pub removed: Removed,
     pub show: u64,
     pub style: Style,
     pub release: Release,
@@ -118,8 +137,11 @@ impl Stack {
         if self.screens().first() != Some(&empty) {
             self.screens.insert(empty, 0);
         }
-        self.screens.truncate(1);
-        Outcome { release: self.release(Some(Style::Pop)), ..self.show(empty, Style::None) }
+        Outcome {
+            removed: Removed::Many(self.screens.truncate(1)),
+            release: Release::AfterTransition,
+            ..self.show(empty, Style::None)
+        }
     }
 
     pub fn apply(&mut self, command: Command) -> Outcome {
@@ -129,8 +151,8 @@ impl Stack {
                 Outcome::default()
             }
             Command::Drop(screen) => {
-                self.screens.remove(screen);
-                Outcome::default()
+                let removed = if self.screens.remove(screen) { Removed::One(screen) } else { Removed::None };
+                Outcome { removed, ..Outcome::default() }
             }
             Command::Lock(locked) => {
                 self.screens.locked = locked;
@@ -142,12 +164,13 @@ impl Stack {
                 let instant = replaces && !push.always && (depth == 2 || (push.main && push.immediate));
                 let animate = push.animated && depth > 0 && !(replaces && push.main && push.shows_default) && !instant;
                 let style = push.requested.unwrap_or(if animate { Style::Push } else { Style::None });
-                if replaces {
-                    self.screens.replace(screen, root);
+                let removed = if replaces {
+                    Removed::Many(self.screens.replace(screen, root))
                 } else {
                     self.screens.insert(screen, isize::MAX);
-                }
-                Outcome { release: self.release(Some(style)), ..self.show(screen, style) }
+                    Removed::None
+                };
+                Outcome { removed, release: self.release(Some(style)), ..self.show(screen, style) }
             }
             Command::Back { style, animated, default_empty, main, always, forced } => {
                 let Some(previous) = self.screens.previous() else {
@@ -155,8 +178,8 @@ impl Stack {
                 };
                 let empty = main && previous == default_empty;
                 let style = if forced || always || (animated && !empty) { style } else { Style::None };
-                self.screens.pop();
-                self.show(previous, style)
+                let removed = self.screens.pop().map_or(Removed::None, Removed::One);
+                Outcome { removed, ..self.show(previous, style) }
             }
             Command::Remove { screen, empty, up_next } => {
                 if screen == empty {
@@ -168,7 +191,7 @@ impl Stack {
                 let depth = self.screens().len();
                 if !up_next || index + 1 != depth {
                     self.screens.remove(screen);
-                    Outcome { drop_after: screen, ..Outcome::default() }
+                    Outcome { removed: Removed::One(screen), drop_after: screen, ..Outcome::default() }
                 } else if depth < 2 {
                     self.to_root(empty)
                 } else {
@@ -177,11 +200,9 @@ impl Stack {
                 }
             }
             Command::Keep(keep) => {
-                self.screens.truncate(keep);
-                match self.screens().last() {
-                    Some(&top) if top != self.displayed() => self.show(top, Style::None),
-                    _ => Outcome::default(),
-                }
+                let removed = Removed::Many(self.screens.truncate(keep));
+                let show = self.screens().last().copied().filter(|&top| top != self.displayed()).unwrap_or(0);
+                Outcome { removed, show, ..Outcome::default() }
             }
         }
     }

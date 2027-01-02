@@ -2,6 +2,8 @@
 
 use loom_editor_blocks::*;
 
+mod canvas;
+
 fn run(text: &str) -> Vec<Run> {
     match text {
         "" => Vec::new(),
