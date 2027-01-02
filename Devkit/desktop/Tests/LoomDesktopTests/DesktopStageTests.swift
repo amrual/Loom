@@ -1083,6 +1083,21 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func settle() { stageFrames(size, 4, step: 0.5) }
 
+    override func sendLed(_ events: @escaping () -> Void) { ledSteps([events]) }
+
+    private func ledSteps(_ steps: [() -> Void]) {
+        let size = window.root.bounds.size
+        guard let page = Desktop.main.lead() else { return XCTFail("the stage leads no page") }
+        loom_host_open_window(0, "Loom", Float(size.width), Float(size.height), false, false, page)
+        var next = 0
+        XCTAssertNoThrow(try captureData(size, step: { _ in
+            guard next < steps.count else { return false }
+            steps[next]()
+            next += 1
+            return true
+        }))
+    }
+
     private func ledPress(_ p: CGPoint, secondary: Bool = false, clicks: UInt32 = 1) throws {
         sendLed { for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), secondary, clicks) } }
         settle()
@@ -1767,32 +1782,33 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
         """
         let (root, page, screen) = try pushPage("Rows", source)
-        func drag(_ id: String, _ dx: CGFloat, _ dy: CGFloat, cancel: () throws -> Void) throws {
+        func drag(_ id: String, _ dx: CGFloat, _ dy: CGFloat, cancel: [() -> Void]) throws {
             let p = try screen.tapPoint(id), end = CGPoint(x: p.x + dx, y: p.y + dy)
-            sendLed {
-                loom_host_send_mouse(1, Float(p.x), Float(p.y), false, 1)
-                loom_host_send_mouse(3, Float(end.x), Float(end.y), false, 1)
-            }
-            try cancel()
-            sendLed { loom_host_send_mouse(2, Float(end.x), Float(end.y), false, 1) }
+            ledSteps([
+                { loom_host_send_mouse(1, Float(p.x), Float(p.y), false, 1) },
+                { loom_host_send_mouse(3, Float(end.x), Float(end.y), false, 1) },
+            ] + cancel + [{ loom_host_send_mouse(2, Float(end.x), Float(end.y), false, 1) }])
             settle()
             XCTAssertTrue(navigation.controller === page, id)
         }
+        let escape = { _ = loom_host_send_key("escape", false, false) }
         func told() -> [Value?] { ["on", "moves", "taps"].map { page.document.runtime.value(of: $0) } }
         for (id, turned) in [("row", [Value.bool(false), .int(0), .int(1)]), ("toggle", [.bool(true), .int(0), .int(1)])] {
             let before = told()
-            try drag(id, 14, 0) { try ledKey("escape") }
+            try drag(id, 14, 0, cancel: [escape])
             XCTAssertEqual(told(), before, "\(id) after Escape")
-            try drag(id, 14, 0) { mouse(4, 0, 0, 0, 0, 0) }
+            try drag(id, 14, 0, cancel: [{ mouse(4, 0, 0, 0, 0, 0) }])
             XCTAssertEqual(told(), before, "\(id) after the capture is lost")
-            try drag(id, 14, 0) {}
+            try drag(id, 14, 0, cancel: [])
             XCTAssertEqual(told(), turned, "\(id) let go")
         }
-        try drag("a", 0, 60) {
-            XCTAssertTrue(screen.isReordering)
-            try ledKey("escape")
-            XCTAssertFalse(screen.isReordering)
-        }
+        try drag("a", 0, 60, cancel: [
+            {
+                XCTAssertTrue(screen.isReordering)
+                escape()
+            },
+            { XCTAssertFalse(screen.isReordering) },
+        ])
         XCTAssertEqual(told(), [.bool(true), .int(0), .int(1)])
         try ledKey("escape")
         XCTAssertTrue(navigation.controller === root)
@@ -1861,12 +1877,10 @@ final class DesktopStageTests: LayerWindowTestCase {
             })
             let start = view.convert(view.rect(of: try XCTUnwrap(view.element(id: "a"))).origin, to: nil)
             view.onUpdate = { [unowned view] _ in heard.append(view.value(of: "moves")) }
-            sendLed { loom_host_send_mouse(1, Float(start.x), Float(start.y), false, 1) }
-            for step in (1...12).map({ Float($0) * 7 }) + (isBack ? [30, 15] : []) {
-                sendLed { loom_host_send_mouse(3, Float(start.x), Float(start.y) + step, false, 1) }
-                draw()
-            }
-            sendLed { loom_host_send_mouse(2, Float(start.x), Float(start.y) + (isBack ? 15 : 84), false, 1) }
+            let path = (1...12).map({ Float($0) * 7 }) + (isBack ? [30, 15] : [])
+            ledSteps([{ loom_host_send_mouse(1, Float(start.x), Float(start.y), false, 1) }]
+                + path.map { step in { loom_host_send_mouse(3, Float(start.x), Float(start.y) + step, false, 1) } }
+                + [{ loom_host_send_mouse(2, Float(start.x), Float(start.y) + (isBack ? 15 : 84), false, 1) }])
             settle()
             XCTAssertEqual(view.value(of: "moves"), moves, name)
             XCTAssertEqual(heard.last, moves, name)
@@ -6727,6 +6741,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testTheFocusFollowsTheTextThatIsSelectedAndTheEditorThatIsPressed() throws {
+        size = CGSize(width: 400, height: 400)
         let (view, body) = try viewOfSelectableText(LoomUIContext(theme: .light, localize: { $0 })), today = try word("today", of: body, in: view)
         let (plain, editor) = try plainEditor(at: 300)
         try ledPress(CGPoint(x: 60, y: 320))
@@ -7750,11 +7765,15 @@ final class DesktopStageTests: LayerWindowTestCase {
         let view = try shownView(source, CGRect(x: 15, y: 20, width: 200, height: 100))
         func press(_ id: String, covered: Bool, holds: Bool) throws {
             let rect = view.rect(of: try XCTUnwrap(view.element(id: id))), point = view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
-            sendLed { loom_host_send_mouse(1, Float(point.x), Float(point.y), false, 1) }
             let cover = LoomHostView(frame: CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12))
-            if covered { window.root.addSubview(cover) }
-            if holds { draw(after: 0.5) }
-            sendLed { loom_host_send_mouse(2, Float(point.x), Float(point.y), false, 1) }
+            ledSteps([
+                { loom_host_send_mouse(1, Float(point.x), Float(point.y), false, 1) },
+                {
+                    if covered { self.window.root.addSubview(cover) }
+                    if holds { self.draw(after: 0.5) }
+                },
+                { loom_host_send_mouse(2, Float(point.x), Float(point.y), false, 1) },
+            ])
             cover.removeFromSuperview()
             settle()
         }
