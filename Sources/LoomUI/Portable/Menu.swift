@@ -60,9 +60,10 @@ public final class LoomMenuPresenter {
         }
     }
 
-    final class Level {
+    public final class Level {
         var entries: [LoomMenuEntry]
-        let window: LoomMenuWindow, surface: LoomMenuSurface, content: any LoomPageView
+        let window: LoomMenuWindow, surface: LoomMenuSurface
+        public let content: any LoomPageView
         var parentRow: Int?, source: AnyObject?
         var clickReceipt: Value?
         var location: (() -> CGRect?)?
@@ -120,7 +121,7 @@ public final class LoomMenuPresenter {
 
     private let entries: [LoomMenuEntry]
     private let makeContent: (Value) -> any LoomPageView
-    private(set) var levels: [Level] = []
+    public private(set) var levels: [Level] = []
     private var mountingLevels = 0
     private var host: LoomMenuWindow?
     private var topPanelShown = false

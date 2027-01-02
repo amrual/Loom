@@ -578,3 +578,20 @@ fn turned_raised_clipped_scrolled_and_unplaced_views_take_the_same_press_by_both
         [click(stage, send, [100., 50.]), click(stage, send, [100., 150.])]
     });
 }
+
+#[test]
+fn escape_cancels_a_held_press_on_the_mac() {
+    let stage = Stage::ready_raw(r#"Button("Send") { emit("tap") }.frame(width: 200, height: 200)"#);
+    let route = || crate::page::queries::query(stage.id, &[Text("focusRoute"), Int(53), Input::Null, Int(0), Bool(false), Bool(true), Bool(true), Bool(true)]).unwrap();
+    let idle = route();
+    pointer(&stage, 0, [50., 50.], &[Int(1)], 0);
+    assert_eq!(route()[0], 64);
+    assert_eq!(&route()[route().len() - 6..], b"escape");
+    let (flags, _) = stage.events([0., 0.], &[&[Int(4), Text("escape"), Bool(false), Bool(false)]]);
+    assert_ne!(flags & 1, 0);
+    let up = || pointer(&stage, 1, [50., 50.], &[Input::Null, Bool(false)], 0);
+    assert_eq!(Reply(&up()).emitted(), Vec::<String>::new());
+    assert_eq!(route(), idle);
+    pointer(&stage, 0, [50., 50.], &[Int(1)], 0);
+    assert_eq!(Reply(&up()).emitted(), ["tap"]);
+}

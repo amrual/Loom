@@ -199,3 +199,40 @@ fn an_input_method_marking_under_the_edit_menu_keeps_a_backwards_selection_only_
         assert_eq!(composed.is_some(), kind == 1 && !text.is_empty(), "{published:?} {composed:?}");
     }
 }
+
+#[test]
+fn the_menus_of_a_page_read_from_right_to_left_open_towards_the_end_of_the_line() {
+    let words = format!(r#"VStack {{ Text("{}").selectable() }}"#, ["words"; 10].join(" "));
+    for source in [words.as_str(), r#"VStack { TextField("Name").frame(width: 420, height: 300) }"#] {
+        for is_right_to_left in [false, true] {
+            let _guard = exclusive();
+            let libraries = Libraries::standard();
+            let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
+            let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+            let document = Document {
+                bytes: &bytes, trust: Trust::App, is_dark: false, is_right_to_left, background: None, glass: None,
+                state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(), pictures: Rc::new(|_| None),
+                models: Vec::new(), sounds: None, fonts: None, menu: None, is_fixture: false, checks_words: false,
+            };
+            let point = [200., 142.];
+            let mut frame = None;
+            picture(document, [420., 300.], 1., Told(Heard::default()), |index, page| {
+                match index {
+                    0 => {
+                        click(page, point[0], point[1]);
+                        let (button, position, modifiers) = (MouseButton::Left, at(point[0], point[1]), Modifiers::default());
+                        page.input(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: 2, first_mouse: false }));
+                        page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 2 }));
+                        right_click(page, point[0], point[1]);
+                    }
+                    1 => frame = page.with(|page| page.edit_menus().open().map(|menu| menu.frame)).unwrap(),
+                    _ => return false,
+                }
+                true
+            }).unwrap();
+            let frame = frame.unwrap();
+            let edge = if is_right_to_left { frame.x + frame.width } else { frame.x };
+            assert!((edge - f64::from(point[0])).abs() < 0.01, "{source} {is_right_to_left} {frame:?}");
+        }
+    }
+}

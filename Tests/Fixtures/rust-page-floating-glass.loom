@@ -1,0 +1,28 @@
+state shown = false
+state page = 3
+ZStack {
+    if page == 0 {
+        Rect().frame(width: 80, height: 40).glass(radius: 8, tint: "#ff0000").id("first")
+    }
+    if page == 2 {
+        Rect().frame(width: 120, height: 50).glass(radius: 20, tint: "#0000ff").id("second")
+    }
+    if page == 3 {
+        ScrollView {
+            List(spacing: 0) {
+                for i in range(20) key i {
+                    Text("Post \(i)").fillWidth().frame(height: 60)
+                }
+            }.fillWidth()
+        }.fillWidth().fillHeight().id("feed")
+        ZStack(alignment: .top) {
+            if shown {
+                ZStack(alignment: .top) {
+                    ZStack(alignment: .topLeading) {
+                        HStack { Text("↑ New posts") }.padding(horizontal: 16).frame(height: 36)
+                    }.glass(radius: 999, shadow: true, border: true).pressScale(1.03).onTap { shown = false }.id("pill")
+                }.margin(top: 24)
+            }
+        }.fillWidth().fillHeight().aboveNatives()
+    }
+}

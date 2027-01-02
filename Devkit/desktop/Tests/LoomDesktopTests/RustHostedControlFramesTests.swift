@@ -13,7 +13,6 @@ final class RustHostedControlFramesTests: DesktopStageTextTestCase {
     override func setUp() {
         super.setUp()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
-        hold(Screen.rollsWheel, false) { Screen.rollsWheel = $0 }
     }
 
     private func draw(_ screen: Screen, at time: Double = 1) {
@@ -88,6 +87,5 @@ final class RustHostedControlFramesTests: DesktopStageTextTestCase {
         XCTAssertEqual(flat.first?.height, 54)
         XCTAssertEqual(flat.first?.maxX, flat.last?.minX)
     }
-
 }
 #endif

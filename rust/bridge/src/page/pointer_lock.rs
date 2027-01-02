@@ -114,20 +114,20 @@ pub(crate) fn release_page(page: u64) {
 
 fn event_kind(value: Input<'_>) -> Option<EventKind> {
     Some(match integer::<u8>(value)? {
-        0 => EventKind::Moved,
-        1 => EventKind::PrimaryDown,
-        2 => EventKind::SecondaryDown,
-        3 => EventKind::PrimaryDragged,
+        0 => EventKind::PrimaryDown,
+        1 => EventKind::PrimaryDragged,
+        3 => EventKind::SecondaryDown,
         4 => EventKind::SecondaryDragged,
-        5 => EventKind::OtherDragged,
-        6 => EventKind::Scroll,
-        7 => EventKind::Magnify,
-        8 => EventKind::Rotate,
-        9 => EventKind::Swipe,
-        10 => EventKind::SmartMagnify,
-        11 => EventKind::KeyDown,
-        12 => EventKind::KeyUp,
-        13 => EventKind::Other,
+        7 => EventKind::OtherDragged,
+        9 => EventKind::Moved,
+        12 => EventKind::Scroll,
+        13 => EventKind::Magnify,
+        14 => EventKind::SmartMagnify,
+        15 => EventKind::Rotate,
+        16 => EventKind::Swipe,
+        17 => EventKind::KeyDown,
+        18 => EventKind::KeyUp,
+        2 | 5 | 6 | 8 | 10 | 11 | 19..=21 => EventKind::Other,
         _ => return None,
     })
 }
@@ -663,6 +663,27 @@ mod tests {
     }
 
     #[test]
+    fn host_event_kinds_select_pointer_capture_and_release() {
+        use Input::{Bool, Int, Null, Text};
+        for kind in 0..=21 {
+            let begin = send(&[
+                Text("canBegin"), Bool(true), Bool(false), Int(kind), Text("Exit"), Null,
+                Bool(false), Bool(true), Bool(true), Bool(true), Bool(false), Bool(true), Bool(true), Bool(true),
+            ]);
+            assert_eq!(begin, [u8::from(kind == 0)]);
+            let monitor = send(&[Text("monitor"), Int(kind), Int(53), Bool(false), Bool(true), Bool(true)]);
+            assert_eq!(monitor, [u8::from(matches!(kind, 0 | 3 | 17))]);
+            let captured = send(&[Text("action"), Int(kind), Bool(true)]);
+            assert_eq!(captured, [match kind {
+                1 | 4 | 7 | 9 => 2,
+                12 | 13 | 15 | 16 => 3,
+                _ => 0,
+            }]);
+        }
+        assert!(dispatch(&[Text("action"), Int(22), Bool(true)]).is_none());
+    }
+
+    #[test]
     fn captured_page_owns_target_motion_and_gesture_origin_until_release() {
         use super::super::{queries::query, stage::Stage};
         use Input::{Bool, Int, Null, Text};
@@ -678,9 +699,9 @@ mod tests {
             Text("lookState"), Int(id as i64), kind, Int(x), Int(y), Bool(true),
             Int(0), Int(0), Int(width), Int(200),
         ]);
-        assert_eq!(step(Int(0), 6, 2, 200).unwrap(), [2]);
-        assert_eq!(step(Int(3), 4, -3, 200).unwrap(), [2]);
-        let wheel = step(Int(6), 0, 0, 200).unwrap();
+        assert_eq!(step(Int(9), 6, 2, 200).unwrap(), [2]);
+        assert_eq!(step(Int(1), 4, -3, 200).unwrap(), [2]);
+        let wheel = step(Int(12), 0, 0, 200).unwrap();
         assert_eq!(wheel[0], 3);
         assert_eq!([read_f64(&wheel[1..]), read_f64(&wheel[9..])], [80., 60.]);
         let frame = step(Null, 0, 0, 200).unwrap();

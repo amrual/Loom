@@ -1389,3 +1389,97 @@ fn a_still_page_shows_its_view_but_keeps_no_size_and_does_nothing() {
     assert_eq!(after_a_press(&[]), ["1 300", "2 300"]);
     assert_eq!(after_a_press(&[Words("still")]), ["1 0", "1 0"]);
 }
+
+const SERIES: &str = r#"series: [["id": "a", "name": "Joined", "values": [1, 2]], ["id": "b", "name": "Left", "values": [2, 1]]]"#;
+const STACK: &str = r#"VStack { Text("One"); Text("Two") }"#;
+const SWITCH_ROW: &str = r#"HStack { Text("Wi-Fi"); Text("Home network"); Toggle(value: true) }.onTap { }"#;
+
+fn heard_page(view: &str) -> Reader {
+    let source = format!("state on = true\nstate v = 0.5\nstate pick = 1\nstate name = \"Ann\"\nVStack {{ {view}.id(\"view\") }}");
+    Reader::with(&source, [400., 400.], SPOKEN)
+}
+
+fn first_heard(view: &str) -> Row {
+    let mut rows = heard_page(view).rows().into_iter();
+    let is_segments = view.starts_with("Segments");
+    rows.find(|row| !is_segments || row.role == RadioGroup as u32).unwrap_or_else(|| panic!("{view}"))
+}
+
+fn heard_words(row: &Row) -> String {
+    if row.label == row.value { return row.label.clone(); }
+    [&*row.label, &*row.value].into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(", ")
+}
+
+#[test]
+fn a_view_is_told_in_these_words_on_the_desktop() {
+    let chart = format!(r#"Chart(type: .bars, {SERIES}, title: "Members")"#);
+    let preview = format!("ChartPreview(type: .line, {SERIES}, range: [0.25, 0.75])");
+    let legend = format!("ChartLegend({SERIES})");
+    let steps = r#"StepSlider(value: 1, steps: ["S", "M"])"#;
+    let details = r#"HStack { Text("Language"); Text("English") }.onTap { }"#;
+    let toggle = r#"Toggle("Wi-Fi", isOn: $on)"#;
+    let stars = "\u{2605}\u{2605}\u{2605}";
+    let range = "S \u{2013} M";
+    let empty = r#".accessibilityValue("")"#;
+    let known: Vec<(String, String, Option<f64>, Option<bool>)> = [
+        (steps.to_owned(), format!("{range}, M"), None, None),
+        (format!("{steps}{empty}"), format!("{range}, M"), None, None),
+        (format!(r#"{steps}.accessibilityValue("medium")"#), format!("{range}, medium"), None, None),
+    ].into_iter().chain([
+        (details, "", "Language, English", None, None),
+        (details, empty, "Language, English", None, None),
+        (details, r#".accessibilityValue(" ")"#, "Language", None, None),
+        (details, r#".accessibilityValue("German ›")"#, "Language, German", None, None),
+        (details, r#".accessibilityLabel("App language")"#, "App language", None, None),
+        (r#"HStack { Text("Language"); Text("English"); Text("›") }.onTap { }"#, "", "Language, English", None, None),
+        (SWITCH_ROW, "", "Wi-Fi, Home network", None, Some(true)),
+        (SWITCH_ROW, empty, "Wi-Fi, Home network", None, Some(true)),
+        (SWITCH_ROW, ".accessibilityValue(false)", "Wi-Fi, Home network", None, Some(false)),
+        (SWITCH_ROW, r#".accessibilityValue("Quiet")"#, "Wi-Fi, Quiet", None, Some(true)),
+        (SWITCH_ROW, r#".accessibilityValue("0")"#, "Wi-Fi, Home network", None, Some(false)),
+        (SWITCH_ROW, ".accessibilitySelected(false)", "Wi-Fi, Home network", None, Some(true)),
+        (details, r#".accessibility(role: "radioButton", value: "0")"#, "Language, English", None, Some(false)),
+        (details, r#".accessibility(role: "radioButton", value: "1")"#, "Language, English", None, Some(true)),
+        (details, r#".accessibility(role: "checkBox", value: "rare", selected: false)"#, "Language, rare", None, Some(false)),
+        (details, r#".accessibilityValue("0")"#, "Language, 0", None, None),
+        (r#"Text("Emoji").accessibility(role: "radioButton", value: "0")"#, "", "Emoji", None, Some(false)),
+        (r#"Text("Alerts").accessibility(role: "switch", value: "0")"#, "", "Alerts", None, Some(false)),
+        (r#"Text("Cap").accessibility(role: "checkBox", value: "rare", selected: false)"#, "", "Cap, rare", None, Some(false)),
+        (toggle, empty, "Wi-Fi", None, Some(true)),
+        (toggle, ".accessibilityValue(false)", "Wi-Fi", None, Some(true)),
+        (toggle, r#".accessibilityValue("Quiet")"#, "Wi-Fi, Quiet", None, Some(true)),
+        (r#"Slider(value: $v).accessibilityLabel("Volume")"#, empty, "Volume", Some(0.5), None),
+        (r#"Progress(0.25).accessibility("Upload", value: "a quarter")"#, "", "Upload, a quarter", None, None),
+        (&chart, "", "Members, bars, 2 series", None, None),
+        (&chart, empty, "Members, bars, 2 series", None, None),
+        (&chart, r#".accessibilityValue("rising")"#, "Members, rising", None, None),
+        (&preview, empty, "Chart range, 25%\u{2013}75%", None, None),
+        (&legend, empty, "Chart series, Joined, Left", None, None),
+        (r#"Segments(titles: ["A", "B"], selected: 1).accessibilityLabel("Tabs")"#, "", "Tabs, B", None, None),
+        (r#"Text("Hello")"#, empty, "Hello", None, None),
+        (r#"Text("Hello").accessibility("Unread", value: "5 messages")"#, "", "Unread, 5 messages", None, None),
+    ].map(|(view, more, words, number, on)| (format!("{view}{more}"), words.to_owned(), number, on))).chain([
+        (format!(r#"Text("{stars}").accessibility(role: "staticTextValue", value: 3)"#), "3".to_owned(), None, None),
+        (format!(r#"Text("{stars}").accessibility(role: "staticTextValue", value: "")"#), stars.to_owned(), None, None),
+    ]).collect();
+    assert_eq!(known.len(), 37);
+    for (view, words, number, on) in known {
+        let row = first_heard(&view);
+        let is_ranged = (view.starts_with("Slider") || view.starts_with("Progress")) && row.value.is_empty();
+        let heard = (heard_words(&row), row.range.first().copied().filter(|_| is_ranged), row.on, &*row.help);
+        assert_eq!(heard, (words, number, on, ""), "{view}");
+    }
+}
+
+#[test]
+fn the_desktop_tells_presses_boxes_and_rows_as_a_platform_needs() {
+    for view in [r#"Text("Hello").onTap { }"#, r#"Image("cat").onTap { }.accessibilityLabel("Cat")"#] {
+        assert_eq!(first_heard(view).role, Button as u32, "{view}");
+    }
+    for role in ["tabGroup", "groupWithChildren", "buttonWithChildren"] {
+        let words = ["", r#", value: "given""#].map(|value| heard_words(&first_heard(&format!(r#"{STACK}.accessibility(role: "{role}"{value})"#))));
+        assert_eq!(words, ["", "given"], "{role}");
+    }
+    let row = heard_page(SWITCH_ROW).rows().into_iter().next().unwrap();
+    assert_eq!([&*row.label, &*row.value], ["Wi-Fi", "Home network"]);
+}

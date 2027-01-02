@@ -211,6 +211,47 @@ fn a_reused_row_follows_a_condition_changed_while_released() {
 }
 
 #[test]
+fn leases_follow_the_session_and_end_once_without_a_host_list_copy() {
+    extern "C" fn prepare(_: u64, kind: u32, request: u64, _: usize) {
+        if kind == host::ROW_PREPARE { host::answer(request, Some(&[1])); }
+    }
+    let open = |source, trust| {
+        let doc = motion_tests::test_document(source);
+        let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")]);
+        let page = open_hosted(Some(&doc), trust, Some(&config), host::Asker::new(1, prepare));
+        assert_eq!(page.state, crate::DONE);
+        page.id
+    };
+    let source = "List { for n in range(8) key n { Rect() } }";
+    let bind = |page| ask(page, &[text("leaseLists"), vec![0]]);
+    let retire = |page| ask(page, &[text("retireRows")]).unwrap();
+    let page = open(source, 2);
+    bind(page).unwrap();
+    show(page, &[1, 2]);
+    assert!(retire(page).is_empty());
+    let first = with_page_snapshot(page, |s| s.session.instances().iter().find(|i| i.row_index == Some(1)).unwrap().identity.0).unwrap();
+    show(page, &[2]);
+    assert_eq!(retire(page), first.to_le_bytes());
+    assert!(retire(page).is_empty());
+    ask(page, &[text("leaseLists"), list(&[])]).unwrap();
+    assert_eq!(retire(page).len(), 8);
+    assert!(retire(page).is_empty());
+    bind(page).unwrap();
+    assert_eq!(ask(page, &[text("retireRows"), vec![2]]).unwrap(), [1]);
+    assert!(with_page_snapshot(page, |s| s.session.leased_lists().is_empty()).unwrap());
+    assert!(retire(page).is_empty());
+    assert!(crate::free(page));
+    for page in [
+        open(source, 0),
+        open(&format!("VStack {{ {source} {source} }}"), 2),
+        open("state offset = 0\nList { for n in range(8) key (n + offset) { Rect() } }", 2),
+    ] {
+        assert!(bind(page).is_none());
+        assert!(crate::free(page));
+    }
+}
+
+#[test]
 fn projecting_one_row_keeps_the_window_and_retained_rows() {
     let page = page("", "Text(it.title)");
     show(page, &[1, 3, 4]);

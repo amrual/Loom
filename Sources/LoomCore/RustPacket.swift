@@ -380,24 +380,28 @@ package struct LoomRustReader {
         }
     }
 
-    mutating func properties() -> [(PropKey, Value)]? {
+    static let hostEffects: UInt64 = 0x3ffe
+
+    mutating func propertyCount() -> Int? {
         guard let count = count(), count <= (end - at) / 3 else { return nil }
+        return count
+    }
+
+    mutating func properties() -> [(PropKey, Value)]? {
+        guard let count = propertyCount() else { return nil }
         var result: [(PropKey, Value)] = []
         result.reserveCapacity(min(count, 64))
         for _ in 0..<count {
-            guard let code = integer(2), let value = value() else { return nil }
+            guard let code = integer(2) else { return nil }
+            if code == Self.hostEffects {
+                guard let flags = byte(), (1...63).contains(flags) else { return nil }
+                continue
+            }
+            guard let value = value() else { return nil }
             if code >= 0x4000 { continue }
             guard let key = PropKey(rawValue: UInt16(code)) else { return nil }
             result.append((key, value))
         }
         return result
-    }
-    package mutating func rows() -> [LoomElementRow]? {
-        var rows: [LoomElementRow] = []
-        while !isAtEnd {
-            guard let kind = byte().flatMap(NodeKind.init(rawValue:)), let properties = properties() else { return nil }
-            rows.append(LoomElementRow(kind: kind, properties: properties))
-        }
-        return rows
     }
 }

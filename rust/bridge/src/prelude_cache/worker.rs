@@ -96,6 +96,7 @@ pub(super) fn handle(
     let path = || text(&request, "path");
     let pass = || number(&request, "pass");
     let item = || number(&request, "item");
+    let limit = || usize::try_from(whole(&request, "limit")?.max(0)).ok();
     let served = || text(&request, "served");
     let open = || texts(request.get("open")?);
     let names = || {
@@ -283,25 +284,18 @@ pub(super) fn handle(
             done
         }
         "list" => {
-            let full = plan.list(pass()?, &names()?, keys(request.get("open")?)?)?;
-            reply(vec![("full", Value::Bool(full))])
+            let (full, workers) = plan.list(pass()?, &names()?, keys(request.get("open")?)?, limit()?)?;
+            reply(vec![("full", Value::Bool(full)), ("workers", int(workers))])
         }
         "abandon" => {
             plan.abandon(pass()?);
             done
         }
-        "batch" => index(
-            plan.pass(pass()?)?
-                .batch(flag(&request, "first")?, number(&request, "limit")?),
-        ),
-        "next" => index(plan.pass(pass()?)?.next(flag(&request, "first")?)?),
+        "batch" => index(plan.batch(pass()?, limit()?)?),
+        "next" => index(plan.pass(pass()?)?.next_item()?),
         "opening" => {
             let (serial, item) = plan.opening(id()?)?;
             reply(vec![("pass", int(serial)), ("index", int(item))])
-        }
-        "close" => {
-            plan.close_queue(pass()?);
-            done
         }
         "transient" => {
             plan.compiles += 1;

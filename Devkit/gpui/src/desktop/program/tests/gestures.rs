@@ -388,3 +388,81 @@ fn an_open_edit_menu_keeps_the_finger_from_a_slider() {
     assert_eq!(open.into_inner(), [true, true]);
     assert_eq!(heard.iter().filter(|line| *line == "value").count(), 1, "{heard:?}");
 }
+
+#[test]
+fn a_finger_asks_each_inner_page_at_its_own_place() {
+    use TouchPhase::{Ended, Moved, Started};
+    let window = r#"VStack(spacing: 0, alignment: .leading) {
+        Rect().frame(width: 200, height: 10)
+        HStack(spacing: 0) { Rect().frame(width: 60, height: 20); Media("one").frame(width: 100, height: 20) }
+        Rect().frame(width: 200, height: 10)
+        HStack(spacing: 0) { Rect().frame(width: 60, height: 40); Media("two").frame(width: 100, height: 40) }
+        Rect().frame(width: 200, height: 20)
+        HStack(spacing: 0) { Rect().frame(width: 60, height: 60); Media("three").frame(width: 100, height: 60) }
+        Spacer()
+    }.frame(width: 200, height: 200)"#;
+    let slider = r#"state v = 0.0
+        Slider(value: $v, min: 0, max: 100).frame(width: 100, height: 20).onChange { v = newValue; emit("value", str(round(newValue))) }"#;
+    let card = r#"Rect().frame(width: 100, height: 40).onDrag { emit("drag", str(round(dx)), ended) }"#;
+    let list = r#"ScrollView { VStack(spacing: 0) { Media("row").frame(width: 100, height: 40); Rect().frame(width: 100, height: 260) } }.fillWidth().fillHeight()"#;
+    let claims = RefCell::new(Vec::new());
+    let note = || claims.borrow_mut().push(super::super::super::touch::DRAG.get().claimed());
+    let touch = |page: &Page, phase, x, y| {
+        note();
+        finger(page, phase, x, y);
+    };
+    let (_, heard) = run(window, [200., 200.], &[
+        &|page, heard| {
+            _ = put_inside(page, "one", slider, heard, "slider");
+            _ = put_inside(page, "two", card, heard, "card");
+            let held = put_inside(page, "three", list, heard, "list");
+            _ = put_inside(&held, "row", card, heard, "row");
+        },
+        &|_, _| (),
+        &|_, _| (),
+        &|page, _| touch(page, Started, 30., 20.),
+        &|page, _| touch(page, Ended, 30., 20.),
+        &|page, _| touch(page, Started, 110., 20.),
+        &|page, _| touch(page, Ended, 110., 20.),
+        &|page, _| touch(page, Started, 80., 60.),
+        &|page, _| touch(page, Moved, 100., 60.),
+        &|page, _| touch(page, Ended, 100., 60.),
+        &|page, _| touch(page, Started, 80., 120.),
+        &|page, _| {
+            note();
+            long(page, 80., 120.);
+        },
+        &|page, _| touch(page, Moved, 100., 120.),
+        &|page, _| touch(page, Ended, 100., 120.),
+        &|_, _| note(),
+    ]);
+    assert_eq!(claims.into_inner()[1..], [false, false, true, false, true, true, false, false, true, true, false]);
+    assert_eq!(heard, ["slider value 50", "card drag 20 false", "card drag 20 true", "row drag 20 false", "row drag 20 true"]);
+}
+
+fn long(page: &Page, x: f32, y: f32) {
+    page.input(PlatformInput::LongPress(gpui::LongPressEvent { position: at(x, y), phase: TouchPhase::Started, ..Default::default() }));
+}
+
+#[test]
+fn the_app_views_are_offered_each_step_of_a_pinch_and_a_turn_before_the_page() {
+    let offers = RefCell::new(Vec::new());
+    let note: &dyn Fn(&Page, &Heard) = &|_, _| offers.borrow_mut().extend(window::take_asked().into_iter().filter(|asked| asked.starts_with("pinch")));
+    let turned = |phase: u32, degrees: f32| move |_: &Page, _: &Heard| crate::desktop::program::gestures::pinched(true, phase, 30., 60., degrees);
+    let (began, cancelled) = (turned(0, 0.), turned(3, 6.));
+    let source = r#"Rect().frame(width: 200, height: 200).onMagnify { emit("page", magnification, ended) }"#;
+    let (page, _) = run(source, [200., 200.], &[
+        &|_, _| _ = window::take_asked(),
+        &|page, _| pinch(page, 30., 60., 0., TouchPhase::Started),
+        &|page, _| pinch(page, 40., 80., 0.5, TouchPhase::Moved),
+        &|page, _| pinch(page, 40., 80., 0., TouchPhase::Ended),
+        &began,
+        &cancelled,
+        note,
+    ]);
+    assert_eq!(offers.into_inner(), [
+        "pinch false 0 [30.0, 60.0] 0.0", "pinch false 1 [40.0, 80.0] 0.5", "pinch false 2 [40.0, 80.0] 0.0",
+        "pinch true 0 [30.0, 60.0] 0.0", "pinch true 3 [30.0, 60.0] 6.0",
+    ]);
+    assert_eq!(page, ["page 0.0 false", "page 0.5 false", "page 0.0 true"]);
+}

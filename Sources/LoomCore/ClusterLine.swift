@@ -185,11 +185,9 @@ public final class LoomClusterLine: LoomLineGeometry {
         asks.flatMap { line, ranges in ranges.map { line.spot($0, ink: true) } }
     }
 
-    func fitted(in width: CGFloat, truncation: LoomTextTruncation, token: () -> LoomClusterLine,
-                unfitted: (LoomClusterLine) -> LoomClusterLine?) -> LoomClusterLine? {
+    public func truncated(to width: CGFloat, truncation: LoomTextTruncation = .end, token: LoomClusterLine) -> LoomClusterLine? {
         guard metrics.inkWidth > width else { return self }
-        let mark = token()
-        return mark.metrics.width > width ? unfitted(mark) : cut(to: width, truncation: truncation, mark: mark)
+        return token.metrics.width > width ? nil : cut(to: width, truncation: truncation, mark: token)
     }
 
     func cut(to width: CGFloat, truncation: LoomTextTruncation, mark: LoomClusterLine) -> LoomClusterLine {

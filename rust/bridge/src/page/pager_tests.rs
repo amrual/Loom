@@ -482,3 +482,32 @@ fn a_strip_at_its_end_keeps_the_page() {
         assert_eq!(stage.offset("strip"), offset, "swipe {index}");
     }
 }
+
+#[test]
+fn mac_page_distinguishes_a_pager_a_strip_and_a_drag_target() {
+    use Input::{Double, Int, Text};
+    let mut page = Stage::open(r#"
+        state page = 1
+        VStack(spacing: 0) {
+            Pager(selection: $page) { Rect().fill(.accent) Rect().fill(.separator) }.frame(width: 100, height: 40)
+            ScrollView(.horizontal) { Rect().fill(.accent).frame(width: 300, height: 40) }.frame(width: 100, height: 40)
+            Rect().fill(.accent).frame(width: 100, height: 40).id("tile").onDrag { page = 1 }
+        }
+    "#);
+    page.on_mac = true;
+    page.size = [100., 120.];
+    page.draw(0., &[]);
+    assert_eq!(query(page.id, &[Text("pagerBlocksSwipeBack")]).unwrap(), [1]);
+    for (y, strip, drag, id) in [(20., 0, 0, ""), (60., 1, 0, ""), (100., 0, 1, "tile")] {
+        let hit = |name| query(page.id, &[Text(name), Double(50.), Double(y)]).unwrap();
+        assert_eq!(hit("horizontalSwipe"), [strip]);
+        assert_eq!(hit("hitStrip"), [strip]);
+        assert_eq!(hit("hitDrag"), [drag]);
+        let data = hit("hitIDs");
+        let mut ids = Reply(&data);
+        let first = std::iter::from_fn(|| (!ids.0.is_empty()).then(|| ids.text())).find(|s| !s.is_empty());
+        assert_eq!(first.as_deref().unwrap_or_default(), id);
+    }
+    page.draw(0., &[("page", Int(0))]);
+    assert_eq!(query(page.id, &[Text("pagerBlocksSwipeBack")]).unwrap(), [0]);
+}

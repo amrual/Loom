@@ -51,7 +51,6 @@ import LoomCore
 @_exported import enum LoomCore.LoomTextAlignment
 @_exported import enum LoomCore.LoomTraceClock
 @_exported import enum LoomCore.LoomTrust
-@_exported import func LoomCore.textLinkRuns
 @_exported import struct LoomGeometry.System
 @_exported import func LoomGeometry.floorToScreenPixels
 public typealias DocumentID = String

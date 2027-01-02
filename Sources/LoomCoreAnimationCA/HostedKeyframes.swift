@@ -262,18 +262,9 @@ extension LoomNativeMotion {
             layer.add(curve.animation(keyPath: "position", from: NSValue(point: position), to: NSValue(point: layer.position)), forKey: "position")
             layer.add(curve.animation(keyPath: "bounds", from: NSValue(rect: bounds), to: NSValue(rect: layer.bounds)), forKey: "bounds")
         case let .timing(name):
-            animate(view, to: frame, duration: curve.duration, timing: curve.timingFunction(name))
+            view.move(to: frame, duration: curve.duration, timing: LoomTiming.named(name).function, implicit: true)
         case let .bezier(a, b, c, d):
-            animate(view, to: frame, duration: curve.duration, timing: CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d)))
-        }
-    }
-
-    private static func animate(_ view: NSView, to frame: CGRect, duration: Double, timing: CAMediaTimingFunction) {
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = duration
-            ctx.timingFunction = timing
-            ctx.allowsImplicitAnimation = true
-            view.animator().frame = frame
+            view.move(to: frame, duration: curve.duration, timing: LoomTiming.bezier(a, b, c, d).function, implicit: true)
         }
     }
 

@@ -247,6 +247,16 @@ extension Screen: LoomWordSurface {
 
     public static var passedToPage = false
 
+    public func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool { pinches(event) { gestureMagnify(at: point, phase: event.eventPhase, magnification: event.magnification) } }
+
+    public func rotate(_ event: LoomInputEvent, at point: CGPoint) -> Bool { pinches(event) { gestureRotate(at: point, phase: event.eventPhase, degrees: CGFloat(event.rotation)) } }
+
+    private func pinches(_ event: LoomInputEvent, _ body: () -> Bool) -> Bool {
+        if let hostingView { (event as? LoomTrackedEvent)?.reached(hostingView) }
+        wakeHostedPage()
+        return body()
+    }
+
     public func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
         if event.eventKind == .primaryDown, LoomPlatformView.input.currentEvent !== event, let host = hostingView, let hit = host.window?.root.hitTest(event.locationInWindow) {
             let chain = sequence(first: hit, next: \.superview)
@@ -430,12 +440,6 @@ extension Screen: LoomWordSurface {
         return Typesetter(palette: type.palette, images: images)
     }
 
-    public func placedText(_ element: Element, revealed: Bool, by measurer: TextMeasurer) -> LoomShownText? {
-        guard let type = measurer as? Typesetter, !element.frame.isEmpty, type.hosted(element) == nil else { return nil }
-        let placed = type.placed(element)
-        return LoomShownText(string: placed.string, glyphs: placed.glyphs(revealed: revealed).map { .init(range: $0.range, rect: $0.rect, line: $0.line) })
-    }
-
     public func revealsText(of element: Element) -> Bool { type.spoilers.reveals(element) }
 
     public func highlight(_ highlights: [LoomTextHighlight]) {
@@ -532,6 +536,10 @@ private final class FlightDeck: LoomPageFlightHost {
     func cancel(_ id: String, animated: Bool) { screen.cancelFlight(id, animated: animated) }
     func isPending(_ id: String) -> Bool { screen.isFlightPending(id) }
     func isLanding(_ id: String) -> Bool { screen.isFlightLanding(id) }
+}
+
+private struct PinchedView {
+    weak var view: LoomHostView?
 }
 
 public final class DesktopStage: LoomWindowSystem {
@@ -1009,6 +1017,7 @@ public final class DesktopStage: LoomWindowSystem {
     private var step: Input?
     private var isStepTaken = false, startsSideways = false
     private var offered: [Offered] = []
+    private var pinched: [LoomEventKind: (point: CGPoint, path: [PinchedView])] = [:]
     private var isActive = false, wasOccluded = false
     private var cancelRest: () -> Void = {}
     private var panes: [PlacedPane] = []
@@ -1131,10 +1140,6 @@ public final class DesktopStage: LoomWindowSystem {
         if held.preparePress(at: view.convert(p, from: nil), button: 0) { return true }
         view.takePointerFocus()
         return false
-    }
-
-    public func yieldTyping(to screen: Screen, selected: String?) {
-        if isTyping, let text = screen.selectedText, text != selected { window.makeFirstResponder(order.last { $0.selectedText == text }) }
     }
 
     private typealias Editor = (view: LoomView, input: LoomDocumentTextInput)
@@ -1308,6 +1313,9 @@ public final class DesktopStage: LoomWindowSystem {
         window.backingScaleFactor = CGFloat(scale)
         (host, window.frameScreen) = (RenderWindows.current, RenderWindows.current.frameScreen)
         if !arranged { opened() }
+        for (kind, pinch) in pinched where pinch.path.contains(where: { $0.view?.window !== window }) {
+            _ = sendsPinch(kind, at: pinch.point, by: 0, .cancelled)
+        }
         followPresses()
         followOcclusion()
         if window.isOccluded != true { LoomScreenFrames.shared.isForeground = true }
@@ -2029,7 +2037,10 @@ public final class DesktopStage: LoomWindowSystem {
         _ = window.send(event)
     }
 
+    public private(set) var askedDocument = false
+
     public func takesKey(_ name: String, modifiers: UInt32, physical: UInt32 = 0) -> Bool {
+        askedDocument = false
         moves += modifiers & 14 == 0 ? 0 : 1
         guard !screen.showsMenu else { return false }
         if name == "tab", modifiers & 14 == 0, !isTyping, !screen.editing, entersPane(back: modifiers & 1 != 0) { return true }
@@ -2037,7 +2048,10 @@ public final class DesktopStage: LoomWindowSystem {
         if !holdsText { window.applyResponder(for: event) }
         let target = window.focusTarget, before = selectedText(in: editor(window.focusedTextInput))
         defer { if window.focusTarget === target { offerSelection(in: editor(window.focusedTextInput), unless: before) } }
-        return window.send(event)
+        let page = ((target as? LoomViewInput)?.view as? LoomView ?? target as? LoomView)?.surface as? Screen ?? screen
+        let taken = page.documentTakes(name, typedInto: nil, modifiers: modifiers) { self.window.send(event) }
+        askedDocument = taken == false
+        return taken == true
     }
 
     public func passesKey(_ name: String, modifiers: UInt32) -> Bool {
@@ -2130,7 +2144,27 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public func offersPinch(_ kind: LoomEventKind, _ p: CGPoint, by amount: Double, _ phase: Screen.Pinch) -> Bool {
-        offersInput && LoomPortableInput.shared.offer(Self.pinch(kind, in: window, at: p, by: amount, phase) { _ in })
+        if phase == .began { pinched[kind] = nil }
+        if offersInput && LoomPortableInput.shared.offer(Self.pinch(kind, in: window, at: p, by: amount, phase) { _ in }) { return true }
+        if phase == .began, let hit = window.root.hitTest(p), hit !== window.root { pinched[kind] = (p, [PinchedView(view: hit)]) }
+        return sendsPinch(kind, at: p, by: amount, phase)
+    }
+
+    private func sendsPinch(_ kind: LoomEventKind, at p: CGPoint, by amount: Double, _ phase: Screen.Pinch) -> Bool {
+        let path = pinched[kind]?.path.compactMap(\.view) ?? []
+        pinched[kind] = phase.isLast ? nil : pinched[kind].map { (p, $0.path) }
+        guard let first = path.first else { return false }
+        var isPassed = false
+        let event = Self.pinch(kind, in: window, at: p, by: amount, phase) { [weak self] in
+            if $0 === self?.window.root { isPassed = true }
+            if phase == .began { self?.pinched[kind]?.path.append(PinchedView(view: $0)) }
+        }
+        let connected = first.responderChain
+        let send = { (view: LoomHostView) in kind == .rotate ? view.rotate(with: event) : view.magnify(with: event) }
+        send(first)
+        let isTaken = !isPassed
+        if let left = path.first(where: { view in !connected.contains { $0 === view } }) { send(left) }
+        return isTaken
     }
 
     private var isCovered: Bool { RenderWindows.current.screen !== screen || screen.painter.menu != nil }

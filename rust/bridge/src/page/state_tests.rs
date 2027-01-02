@@ -5392,6 +5392,34 @@ fn a_host_clock_fires_only_the_live_timer_and_keeps_the_actions_in_rust() {
 }
 
 #[test]
+fn wall_observation_tracks_all_running_sources_when_the_tick_stays_first() {
+    let page = motion_tests::test_page(r#"
+        import time
+        state a = false
+        state b = false
+        state one = 0 from time.now(60000, a)
+        state two = 0 from time.now(120000, b)
+        state tick = 0 from time.tick(100)
+        Rect()
+    "#);
+    ask(page, &[text("suspend"), vec![1]]).unwrap();
+    let now = || list(&[num(10.), num(1000.25)]);
+    let initial = ask(page, &[text("resume"), now()]).unwrap();
+    let tag = |reply: &[u8]| {
+        let slots = u32::from_le_bytes(reply[12..16].try_into().unwrap());
+        reply[20 + slots as usize * 4]
+    };
+    assert_eq!(tag(&initial), 10);
+    for (slot, enabled, expected) in [(0, 2, 11), (1, 2, 11), (0, 1, 11), (1, 1, 10)] {
+        let event = list(&[int(0), int(slot), vec![enabled]]);
+        let reply = ask(page, &[text("send"), now(), event]).unwrap();
+        assert_eq!(tag(&reply), expected);
+        assert_eq!(reply[4..12], initial[4..12]);
+    }
+    assert!(crate::free(page));
+}
+
+#[test]
 fn a_page_runs_its_clocks_by_the_time_of_the_host() {
     let page = motion_tests::test_page(r#"
         import time
@@ -6807,6 +6835,60 @@ fn rows_that_the_mac_moves_itself_are_the_same_in_a_rigid_list() {
     assert_eq!((&free[2..], &rigid[2..]), (&end[2..], &end[2..]));
     assert!(free[..2] != end[..2] && rigid[..2] == end[..2], "{free:?} {rigid:?}");
     assert_ne!(play(0, false)[0][2..], end[2..]);
+}
+
+#[test]
+fn field_projection_includes_repeated_lists_but_leaves_plain_rows_alone() {
+    let host = PointerPage::at_size(r#"
+        state value = ""
+        VStack {
+            for group in [0, 1] key group {
+                ScrollView { List { for n in range(60) key n {
+                    if n == 50 { TextField(text: $value) } else { Text("row") }
+                } } }.frame(height: 40)
+            }
+            ScrollView { List { for n in range(60) key n { Text("plain") } } }.frame(height: 40)
+        }
+    "#, 1, [220, 120], 1., 0);
+    let windows = || crate::with_page_snapshot(host.0, |s| {
+        s.session.instances().iter().filter_map(|i| s.session.lazy_rows(i.identity).map(|(_, range)| range)).collect::<Vec<_>>()
+    }).unwrap();
+    let before = windows();
+    assert_eq!(before.len(), 3);
+    assert!(before.iter().all(|range| range.len() < 60));
+    ask(host.0, &[text("projectChanges"), text("fields")]).unwrap();
+    assert_eq!(windows(), [0..60, 0..60, before[2].clone()]);
+    ask(host.0, &[text("projectChanges"), text("fields")]).unwrap();
+    assert_eq!(windows(), [0..60, 0..60, before[2].clone()]);
+}
+
+#[test]
+fn the_row_query_prefers_the_fitting_list_and_obeys_a_host_scope() {
+    let host = PointerPage::at_size(r#"
+        ViewThatFits {
+            ScrollView { List { for n in range(500) key n { Text("one").id("row-" + n) } } }.frame(width: 3000)
+            ScrollView { List { for n in range(500) key n { Text("two").id("row-" + n) } } }
+        }
+    "#, 1, [200, 30], 1., 0);
+    let page = host.0;
+    let lists = crate::with_page_snapshot(page, |s| {
+        let items = s.session.instances();
+        items.iter().filter_map(|i| {
+            s.session.lazy_rows(i.identity)?;
+            Some((i.identity.0, items[i.parent? as usize].identity.0))
+        }).collect::<Vec<_>>()
+    }).unwrap();
+    assert_eq!(lists.len(), 2);
+    let find = |scope| {
+        let packet = super::queries::query(page, &[Input::Text("listRow"), scope, Input::Text("row-497")]).unwrap();
+        if packet.len() == 8 { return None; }
+        assert_eq!(&packet[16..], &497u32.to_le_bytes());
+        Some(u64::from_le_bytes(packet[8..16].try_into().unwrap()))
+    };
+    assert_eq!(find(Input::Null), Some(lists[1].0));
+    assert_eq!(find(Input::Int(lists[0].1 as i64)), Some(lists[0].0));
+    assert_eq!(find(Input::Int(lists[1].0 as i64)), Some(lists[1].0));
+    assert_eq!(find(Input::Int(-1)), None);
 }
 
 #[test]

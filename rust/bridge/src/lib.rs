@@ -118,16 +118,17 @@ pub struct LoomBridgeAnswer {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LoomPageOpening {
     pub answer: LoomBridgeAnswer,
     pub facts: u32,
     pub refusal: LoomBridgeAnswer,
+    pub lazy_margin: f64,
 }
 
 impl LoomPageOpening {
     const fn without_page(answer: LoomBridgeAnswer) -> Self {
-        Self { answer, facts: 0, refusal: LoomBridgeAnswer::empty(DONE) }
+        Self { answer, facts: 0, refusal: LoomBridgeAnswer::empty(DONE), lazy_margin: -1.0 }
     }
 }
 

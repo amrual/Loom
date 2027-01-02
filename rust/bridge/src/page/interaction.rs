@@ -389,6 +389,10 @@ pub(super) fn editing(id: u64, live: &mut super::LivePage, args: &[Input<'_>], r
             Some(w.0)
         }
         [Input::Text("editMenu")] => edit_menu_rows(&mut live.page),
+        [Input::Text("state")] => {
+            if live.editing.0.is_none() || live.page.focused_identity() != live.editing.0 { return Some(Vec::new()) }
+            field_reply(live, args, Vec::with_capacity(20))
+        }
         [Input::List(_), ref question @ ..] => field_reply(live, question, Vec::new()),
         [] | [Input::Text("drag")] => {
             if live.editing.0.is_none() || live.page.focused_identity() != live.editing.0 { return Some(Vec::new()) }
@@ -623,6 +627,16 @@ fn wordless_edit(w: &mut frame::Writer, live: &super::LivePage, caret: u32) -> O
 
 fn field_reply(live: &mut super::LivePage, question: &[Input<'_>], header: Vec<u8>) -> Option<Vec<u8>> {
     let mut w = frame::Writer(header);
+    let state = matches!(question, [Input::Text("state")]);
+    let input_state = |mut w: frame::Writer, guards: u32, text: bool,
+                       selection: std::ops::Range<usize>, marked: Option<std::ops::Range<usize>>| {
+        w.u32(guards | u32::from(text || selection.end > 0) << 4)?;
+        w.count(selection.start)?;
+        w.count(selection.len())?;
+        w.u32(marked.as_ref().map_or(u32::MAX, |r| r.start as u32))?;
+        w.count(marked.map_or(0, |r| r.len()))?;
+        Some(w.0)
+    };
     let question = if let [Input::Text("drag")] = question {
         let offered = live.page.offered_drag().is_some();
         w.byte(u8::from(offered))?;
@@ -631,6 +645,10 @@ fn field_reply(live: &mut super::LivePage, question: &[Input<'_>], header: Vec<u
         question
     };
     let identity = live.page.focused_identity()?;
+    if state && live.display_link && let Some(editor) = live.code.as_deref() && live.page.entry_frame().is_some() {
+        let (selection, marked) = editor.typing();
+        return input_state(w, 0, false, selection, marked);
+    }
     if question.is_empty() && live.display_link && let Some(answer) = super::code::asked(live, &[]) {
         w.put(&answer)?;
         return Some(w.0);
@@ -640,6 +658,7 @@ fn field_reply(live: &mut super::LivePage, question: &[Input<'_>], header: Vec<u
         _ => None,
     };
     if let Some((caret, Frame { x, y, width, height })) = live.page.code_caret(offset) {
+        if state { return input_state(w, typing_guard(live), false, caret..caret, None).filter(|_| live.display_link) }
         if question.is_empty() {
             w.put(&identity.0.to_le_bytes())?;
             wordless_edit(&mut w, live, caret as u32)?;
@@ -649,6 +668,7 @@ fn field_reply(live: &mut super::LivePage, question: &[Input<'_>], header: Vec<u
         return (question.len() != 3).then_some(w.0);
     }
     if let Some(Frame { x, y, width, height }) = live.page.entry_frame() {
+        if state { return input_state(w, typing_guard(live), false, 0..0, None).filter(|_| live.display_link) }
         if question.is_empty() {
             w.put(&identity.0.to_le_bytes())?;
             wordless_edit(&mut w, live, 0)?;
@@ -656,14 +676,20 @@ fn field_reply(live: &mut super::LivePage, question: &[Input<'_>], header: Vec<u
         w.floats(&[x, y, width, height])?;
         return Some(w.0);
     }
-    if question.is_empty() && let Some(Frame { x, y, width, height }) = live.page.time_frame() {
+    if (state || question.is_empty()) && let Some(Frame { x, y, width, height }) = live.page.time_frame() {
+        if state { return input_state(w, typing_guard(live), false, 0..0, None).filter(|_| live.display_link) }
         w.put(&identity.0.to_le_bytes())?;
         wordless_edit(&mut w, live, 0)?;
         if live.display_link { w.floats(&[x, y, width, height])? }
         return Some(w.0);
     }
-    if question.is_empty() {
+    if state || question.is_empty() {
         live.page.follow_field_text(&field_rules(TYPING.get())).ok()?;
+    }
+    if state {
+        let edit = live.page.field_edit()?;
+        let guards = typing_guard(live);
+        return input_state(w, guards, guards & 1 == 0 && !edit.text().is_empty(), edit.selection(), edit.marked());
     }
     let rows = match own_host(&live.page) {
         Some(host) => (host.rows)(FieldRows { layout: live.page.snapshot().ok()?.layout, other: None }),
@@ -1486,6 +1512,7 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
             }
             let mut events = Vec::with_capacity(rows.len() + 2);
             let mut clicked = false;
+            let mut held_escape = false;
             let mut missed = Vec::new();
             let mut press = None;
             let mut show = None;
@@ -1536,6 +1563,10 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                     }
                     _ => control(row)?,
                 };
+                if matches!(event, Control::Key("escape")) && guard.as_ref()?.page.holds_press() {
+                    event = Control::CancelPress;
+                    held_escape = true;
+                }
                 clicked |= matches!(event, Control::ClickPress { .. });
                 if program && matches!(event, Control::Release { .. } | Control::CheckHold { .. }) {
                     let page = &mut guard.as_mut()?.page;
@@ -1570,6 +1601,9 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 if rows.len() == 1 && let Control::MovePress { point, .. } = event && let Some(event) = hover_of_held_move(&guard.as_ref()?.page, point) {
                     events.push(TimedInput { time: surface.now, event });
                 }
+                if rows.len() == 1 && matches!(event, Control::Traverse { .. }) {
+                    events.push(TimedInput { time: surface.now, event: Control::RevealFocus });
+                }
             }
             let updates = Measurements::new(*measurements)?;
             let live = guard.as_mut()?;
@@ -1599,7 +1633,7 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
             }
             let mut looks = Vec::new();
             let mut panels = Vec::new();
-            let mut consumed = false;
+            let mut consumed = held_escape;
             let mut row_took_press = false;
             let mut changed = false;
             live.page.set_keeps_hovered(true);
@@ -1630,6 +1664,8 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 }
                 live.surface = surface;
                 consumed |= changes.contains(&Change::Consumed)
+                    || events.iter().any(|input| matches!(input.event, Control::Traverse { .. }))
+                        && changes.iter().any(|change| matches!(change, Change::Focus(Some(_))))
                     || surface.host_row_tracks
                         && events.iter().any(|input| matches!(input.event, Control::Key(_)))
                         && changes.iter().any(|change| matches!(change, Change::Activate { .. } | Change::Pick { .. } | Change::Adjust { .. }));
@@ -9147,6 +9183,38 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn the_menu_of_a_field_opens_towards_the_end_of_the_line_and_stays_in_the_window() {
+        use Input::{Double, Int, Null};
+        use loom_runtime::controls::edit_menu::EditCommand;
+        for (x, right_to_left, left_edge) in [(210., false, Some(210.)), (210., true, None), (100., true, Some(100.)), (330., false, None)] {
+            install_field_host();
+            let id = open("ZStack { TextField(\"Name\").fillWidth().frame(height: 280) }.fillWidth()");
+            let surface = [Int(420), Int(300), Int(0), Int(1), Int(1), Int(8 | 2 * i64::from(right_to_left)), Null, Int(1)];
+            {
+                let handle = find::<PageHandle>(id).unwrap();
+                let mut guard = handle.lock().unwrap();
+                let live = guard.as_mut().unwrap();
+                live.surface.viewport = loom_runtime::layout::box_model::Size { width: 420., height: 300. };
+                live.surface.right_to_left = right_to_left;
+                perform(live, live.surface, &[], &[], Output::Advance).unwrap();
+            }
+            type_field(id, Typed::Focus(Some(0), None));
+            hosted_input(id, &surface, 0., 0., &[Input::List(&[Int(30), Null, Double(x), Double(40.), Null])]).unwrap();
+            let (frame, rows) = crate::with_page_snapshot(id, |s| {
+                let menu = s.edit_menus[1].unwrap().menu;
+                (menu.frame, menu.rows.iter().map(|row| (row.command.clone(), row.frame)).collect::<Vec<_>>())
+            }).unwrap();
+            assert_eq!(left_edge.map_or(frame.x + frame.width, |_| frame.x), left_edge.unwrap_or(x), "{x} {right_to_left}");
+            assert_eq!(frame.y, 40.);
+            assert_eq!(rows.iter().map(|row| row.0.clone()).collect::<Vec<_>>(), EditCommand::EDITING);
+            for (_, row) in rows {
+                assert!(row.x >= frame.x && row.y >= frame.y && row.x + row.width <= frame.x + frame.width && row.y + row.height <= frame.y + frame.height);
+            }
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
     fn a_screen_reader_is_told_the_rows_of_the_edit_menu() {
         let id = field_under_a_menu("TextField(\"Name\", text: $name)");
         assert_eq!(rows_told(id), []);
@@ -9453,6 +9521,38 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         let parts = [Input::Int(id as i64), Input::Int(field?.0 as i64), Input::Int(lease as i64)];
         let request = [Input::Text("editing"), Input::List(&parts), Input::Text("substring"), Input::Int(0), Input::Int(5)];
         crate::page::queries::answer(id, live, &request, &mut crate::page::Reason::Unavailable)
+    }
+
+    #[test]
+    fn input_client_state_matches_the_editor_without_returning_its_text() {
+        install_field_host();
+        for extra in ["", ".secure(true)", ".contentType(\"username\")"] {
+            let id = hosted(&format!("state name = \"\"\nTextField(\"Name\", text: $name){extra}.frame(width: 200, height: 50)"));
+            let state = || super::super::queries::query(id, &[Input::Text("editing"), Input::Text("state")]).unwrap();
+            assert!(state().is_empty());
+            for input in [
+                Typed::Focus(Some(0), None),
+                Typed::Text("a🦆b"),
+                Typed::Marked { text: "かな", start: 1, end: 1 },
+                Typed::Unmark,
+            ] {
+                type_field(id, input);
+                let full = token_editor(id);
+                let number = |at: usize| u32::from_le_bytes(full[at..at + 4].try_into().unwrap());
+                let length = number(20);
+                let at = 24 + length as usize;
+                let (anchor, caret) = (number(at + 4), number(at + 8));
+                let entered = length > 0 || anchor.max(caret) > 0;
+                let expected = [
+                    number(at) | u32::from(entered) << 4, anchor.min(caret), anchor.abs_diff(caret),
+                    number(at + 12), number(at + 16) - number(at + 12),
+                ];
+                assert_eq!(state(), expected.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>());
+            }
+            type_field(id, Typed::Focus(None, None));
+            assert!(state().is_empty());
+            assert!(crate::free(id));
+        }
     }
 
     #[test]
@@ -10732,7 +10832,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             }
             reported(id, now.get(), &[List(&[Int(5), Bool(true)])]);
             for (key, held, taps) in [("return", false, "0 "), ("return", true, "0 0 "), ("space", false, "0 0 0 "), ("space", true, "0 0 0 ")] {
-                assert_eq!(press(&[Text(key), Bool(held), Bool(false)]), (!arrows || held && key == "space", step), "{key}");
+                assert_eq!(press(&[Text(key), Bool(held), Bool(false)]), (!arrows || held && key == "space", 0.), "{key}");
                 assert_eq!(slot(id, 1), taps, "{key}");
             }
             assert_eq!(press(&[Text("pageDown"), Bool(true), Bool(false)]).0, arrows);
@@ -11330,6 +11430,16 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(shaken(), 1);
         assert_eq!(asked(id, &[Input::Int(11), Input::Int(20), Input::Text("3"), Input::Int(0)])[4] & 65, 0, "a digit comes as text");
         assert!(asked(id, &[Input::Int(11), Input::Int(7), Input::Text("x"), Input::Int(0)])[4] & 64 != 0);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_wrong_key_of_a_code_field_beeps_and_return_does_not() {
+        let id = open("state code = \"12\"\nVStack { CodeField(count: 4, code: $code).id(\"code\").onTap { code = \"\" } }");
+        asked(id, &[Input::Int(16), Input::Text("code"), Input::Int(0)]);
+        let beeps = |event: &[Input<'_>]| asked(id, event)[4] & 64 != 0;
+        let key = |code| beeps(&[Input::Int(11), Input::Int(code), Input::Null, Input::Int(0)]);
+        assert_eq!([key(123), beeps(&[Input::Int(12), Input::Text("x")]), key(36)], [false, true, false]);
         assert!(crate::free(id));
     }
 

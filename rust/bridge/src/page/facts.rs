@@ -27,6 +27,7 @@ const TAKES_DROPS: u32 = 1 << 16;
 const HEARS_PINCH: u32 = 1 << 17;
 const HEARS_SCROLL: u32 = 1 << 18;
 const HEARS_LOOK: u32 = 1 << 19;
+const KEEPS_TIMERS: u32 = 1 << 20;
 
 /// A pager property, which counts only on a horizontal scroll; no fact of the header.
 const PAGER: u32 = 1 << 31;
@@ -61,7 +62,7 @@ static BY_KEY: [u32; 512] = {
 
 pub(super) fn of(session: &Session<'_>) -> u32 {
     let (document, values) = (session.document(), session.values());
-    let mut facts = 0;
+    let mut facts = if session.keeps_timers() { KEEPS_TIMERS } else { 0 };
     for property in &document.tree.properties {
         let fact = BY_KEY.get(usize::from(property.key)).copied().unwrap_or(0);
         if fact == BUSY
@@ -98,7 +99,7 @@ mod tests {
     };
     use loom_runtime::session::Input::{Bool, Int, List, Null, Record, Text};
 
-    fn facts(source: &str) -> u32 {
+    fn opening(source: &str, trust: u32) -> crate::LoomPageOpening {
         let surface = [Int(0), Int(0), Int(0), Int(1), Int(1), Int(0), Null, Int(0)];
         let config = [
             List(&surface),
@@ -112,12 +113,31 @@ mod tests {
         let asker = host::Asker::new(1, measure);
         let opened = open_with_facts(
             Some(&test_document(source)),
-            2,
+            trust,
             Some(&sent("LPI1", &config)),
             asker,
         );
         assert_eq!(opened.answer.state, crate::DONE);
-        opened.facts
+        assert!(crate::free(opened.answer.id));
+        opened
+    }
+
+    fn facts(source: &str) -> u32 {
+        opening(source, 2).facts
+    }
+
+    #[test]
+    fn opening_returns_only_valid_margins_and_trusted_timer_retention() {
+        let source = "meta lazyMargin = 0.125\nmeta keepsTimers = true\nRect()";
+        let trusted = opening(source, 2);
+        assert_eq!(trusted.lazy_margin, 0.125);
+        assert_eq!(trusted.facts & KEEPS_TIMERS, KEEPS_TIMERS);
+        let untrusted = opening(source, 0);
+        assert_eq!(untrusted.lazy_margin, 0.125);
+        assert_eq!(untrusted.facts & KEEPS_TIMERS, 0);
+        assert_eq!(opening("meta lazyMargin = 0\nRect()", 2).lazy_margin, 0.0);
+        assert_eq!(opening("meta lazyMargin = -1\nRect()", 2).lazy_margin, -1.0);
+        assert_eq!(opening("Rect()", 2).lazy_margin, -1.0);
     }
 
     #[test]

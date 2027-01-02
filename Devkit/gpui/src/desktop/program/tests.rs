@@ -7,6 +7,7 @@ mod quotes;
 mod text_menus;
 mod held_rules;
 mod bodies;
+mod window_menus;
 
 type Heard = Rc<RefCell<Vec<String>>>;
 
@@ -971,6 +972,9 @@ mod page_fields;
 mod pinch;
 mod press;
 mod return_key;
+mod code_field;
+mod double_click;
+mod field_affix;
 mod secret_dots;
 mod selection_look;
 mod timers;
@@ -1323,9 +1327,11 @@ fn a_press_passed_to_the_page_around_does_not_select_protected_text() {
 }
 
 mod gestures;
+mod inner_gone;
 mod hosted_page;
 mod inner_hover;
 mod wheel_in_rows;
+mod moved_inner;
 
 #[cfg(feature = "desktop-tools")]
 mod middle_press;

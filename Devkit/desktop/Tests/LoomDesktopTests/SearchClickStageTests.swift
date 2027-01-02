@@ -9,7 +9,7 @@ class FieldClickStageTestCase: WindowStageTestCase {
     override var size: CGSize { CGSize(width: 200, height: 160) }
 
     func write(_ text: String, in page: Screen, at point: CGPoint? = nil, host: TestRenderWindow? = nil, frames: Int = 1) throws {
-        if let point { stage.screen.click(point) }
+        if let point { for kind: UInt32 in 1...2 { mouse(kind, Float(point.x), Float(point.y), 0, 1, 0) } }
         stageFrames(size, 2, step: 0.5)
         typeText(0, session: try XCTUnwrap(host == nil ? page.editorSession : host?.field?.session), text: text)
         stageFrames(size, frames, step: frames == 1 ? 0.1 : 0.5)
@@ -42,7 +42,7 @@ final class SearchClickStageTests: FieldClickStageTestCase {
         }
         XCTAssertEqual(view.runtime.value(of: "log"), .string("true true, "))
         for (query, log) in [("", "true true, "), ("", "true true, false false, ")] {
-            stage.screen.click(CGPoint(x: 183, y: 20))
+            for kind: UInt32 in 1...2 { mouse(kind, 183, 20, 0, 1, 0) }
             stageFrames(size, 2, step: 0.5)
             XCTAssertEqual(view.runtime.value(of: "query"), .string(query))
             XCTAssertEqual(view.runtime.value(of: "log"), .string(log))
@@ -70,10 +70,10 @@ final class SearchClickStageTests: FieldClickStageTestCase {
                 view.runtime.set("held", .int(0))
                 stageFrames(size, 2, step: 0.5)
                 let point = CGPoint(x: y == 20 ? 183 : 100, y: y)
-                stage.screen.down(point, button: 0, clicks: 1, modifiers: 0)
+                mouse(1, Float(point.x), Float(point.y), 0, 1, 0)
                 if let stops { view.runtime.set(stops, .bool(true)) }
                 stageFrames(size, frames, step: frames == 1 ? 0.05 : 0.5)
-                stage.screen.up(point, button: 0, clicks: 1, modifiers: 0)
+                mouse(2, Float(point.x), Float(point.y), 0, 1, 0)
                 stageFrames(size, 2, step: 0.5)
                 let told = ["query", "sent", "held"].map { view.runtime.value(of: $0) }
                 let sent = y == 60 && frames == 1 ? 1 : 0, held = y == 60 && frames == 3 ? 1 : 0
@@ -93,11 +93,11 @@ final class SearchClickStageTests: FieldClickStageTestCase {
         XCTAssertEqual(rest?.contains { $0 != 0 }, true)
         RenderWindows.current = host
         defer { RenderWindows.current = shown }
-        stage.screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        mouse(1, Float(point.x), Float(point.y), 0, 1, 0)
         stageFrames(size, 4, step: 0.5)
         XCTAssertNotEqual(drawn(), rest)
         host.redraws = 0
-        stage.screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        mouse(2, Float(point.x), Float(point.y), 0, 1, 0)
         XCTAssertGreaterThan(host.redraws, 0, "the release asks for a frame by itself")
         stageFrames(size, 4, step: 0.5)
         XCTAssertEqual(drawn(), rest)
@@ -124,7 +124,7 @@ final class SearchClickStageTests: FieldClickStageTestCase {
         for text in ["cat", "dog"] {
             try write(text, in: page, at: CGPoint(x: 100, y: 65), frames: 2)
             XCTAssertEqual(view.runtime.value(of: "query"), .string(text))
-            stage.screen.click(CGPoint(x: 176, y: 65))
+            for kind: UInt32 in 1...2 { mouse(kind, 176, 65, 0, 1, 0) }
             stageFrames(size, 2, step: 0.5)
             XCTAssertEqual(view.runtime.value(of: "query"), .string(""))
             XCTAssertEqual(view.runtime.value(of: "searching"), .bool(true))

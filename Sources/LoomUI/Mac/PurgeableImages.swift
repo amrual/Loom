@@ -15,9 +15,6 @@ final class LoomPurgeableImages {
         let intent: CGColorRenderingIntent
     }
 
-    static let sharedRegionLimit = 256 * 1024
-    private static let sliceAlignment = 64
-
     let slices: [Slice]
     private let storage: NSPurgeableData
     private let lock = NSLock()
@@ -41,13 +38,13 @@ final class LoomPurgeableImages {
         return data
     }
 
-    init?(copying images: [(CGImage, Data)]) {
+    init?(copying images: [(CGImage, Data, UInt8)]) {
         guard !images.isEmpty else {
             return nil
         }
         let storage = NSPurgeableData()
         var slices: [Slice] = []
-        for (image, data) in images {
+        for (image, data, padding) in images {
             guard let colorSpace = image.colorSpace,
                   LoomImageTransformOptionsPlan.hasValidPixelBuffer(bytesPerRow: image.bytesPerRow, dataCount: data.count, height: image.height) else {
                 storage.endContentAccess()
@@ -57,9 +54,8 @@ final class LoomPurgeableImages {
             let offset = storage.length
             slices.append(Slice(offset: offset, length: length, width: image.width, height: image.height, bytesPerRow: image.bytesPerRow, colorSpace: colorSpace, bitmapInfo: image.bitmapInfo, shouldInterpolate: image.shouldInterpolate, intent: image.renderingIntent))
             storage.append(data.prefix(length))
-            let padding = (LoomPurgeableImages.sliceAlignment - length % LoomPurgeableImages.sliceAlignment) % LoomPurgeableImages.sliceAlignment
             if padding > 0 {
-                storage.increaseLength(by: padding)
+                storage.increaseLength(by: Int(padding))
             }
         }
         self.slices = slices

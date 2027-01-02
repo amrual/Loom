@@ -40,7 +40,7 @@ public enum LoomSpellingScript: Hashable, Sendable, CaseIterable {
         }
     }
 
-    public init?(language: String) {
+    private init?(language: String) {
         switch language.lowercased() {
         case "el": self = .greek
         case "ru", "uk", "be", "bg", "mk", "sr", "kk", "ky", "tg", "tt", "mn", "ba", "cv", "os", "sah", "rue", "ce", "kv", "udm": self = .cyrillic

@@ -64,6 +64,37 @@ impl Session<'_> {
         self.project_list_changes(rows, None)
     }
 
+    pub(crate) fn holds_fields(&self, id: InstanceId) -> bool {
+        use crate::layout::tree::Kind;
+        self.list_node(id).is_some_and(|node| {
+            self.document.tree.finds(NodeId(node), |node| Kind::from_code(node.kind).is_some_and(Kind::is_input))
+        })
+    }
+
+    pub fn project_field_rows(&mut self) -> Result<()> {
+        self.projects_changes = true;
+        let mut visited = crate::hashing::Set::default();
+        let mut events = Vec::new();
+        if self.has_pending_changes() { events.push(Event::Refresh); }
+        let mut first = true;
+        loop {
+            let mut lists = self.frame.lists.iter().filter_map(|(&id, list)| {
+                (visited.insert(id) && list.window.range != (0..list.count) && self.holds_fields(id))
+                    .then_some((id, list.count))
+            }).collect::<Vec<_>>();
+            if lists.is_empty() && !first { return Ok(()); }
+            lists.sort_unstable_by_key(|(id, _)| id.0);
+            events.extend(lists.into_iter().map(|(id, count)| Event::RowsWith(id, 0..count, &[])));
+            if first {
+                self.step(&events)?;
+                first = false;
+            } else {
+                self.project(|s| s.step(&events))?;
+            }
+            events.clear();
+        }
+    }
+
     pub(crate) fn project_list_changes(&mut self, rows: &[HostRows], only: Option<InstanceId>) -> Result<()> {
         self.projects_changes = true;
         let mut events = Vec::new();

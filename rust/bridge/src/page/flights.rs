@@ -1,4 +1,4 @@
-use super::{Input, LivePage, frame::Writer, list, number, text};
+use super::{Input, LivePage, flight_deck::FlightDeck, frame::Writer, input::integer, list, number, text};
 use crate::mac_display;
 use loom_render::page_paint::PagePaint;
 use loom_runtime::{
@@ -17,8 +17,15 @@ pub(crate) fn origin(s: &Snapshot<'_, '_>, at: usize) -> Option<f64> {
     rt::target_origin(s, at)
 }
 
-pub(super) fn known(s: &Snapshot<'_, '_>, name: &str, out: &mut Writer) -> Option<()> {
+pub(super) fn known(s: &Snapshot<'_, '_>, name: &str, mounted: bool, out: &mut Writer) -> Option<()> {
     for identity in rt::known_targets(s, name) {
+        if mounted {
+            let Some(at) = s.layout.mounted_instance(InstanceId(identity)) else { continue };
+            let at = at as usize;
+            if rt::target_spec(s.session, at, Some(name)).is_none() || rt::place(s, at, None).is_none() || protected_group(s, at) {
+                continue;
+            }
+        }
         out.u64(identity)?;
     }
     Some(())
@@ -144,7 +151,23 @@ impl Delivery {
     }
 }
 
+fn points<'a>(anchors: &[Input<'a>]) -> Option<Vec<(&'a str, [f64; 2])>> {
+    anchors.iter().map(|&point| {
+        let &[key, x, y] = list(point)? else { return None };
+        Some((text(key)?, [number(x)?, number(y)?]))
+    }).collect()
+}
+
 pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer) -> Option<()> {
+    if let &[deck, window, serial, since, source, image, Input::List(anchors), visible] = args {
+        let (result, timeout) = FlightDeck::find(deck)?.with(|flights| {
+            flights.deliver_in_window(
+                integer(serial)?, integer(window)?, &mut live.page, number(since)?, rect(source)?, rect(image)?,
+                &points(anchors)?, rect(visible)?, live.surface.reduces_motion,
+            ).ok()
+        })?;
+        return receipt(result, true, Some(timeout), out);
+    }
     let &[
         Input::Text(name),
         since,
@@ -174,13 +197,7 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
         _ => return None,
     };
     let bounded = deadline.is_some();
-    let anchors = anchors
-        .iter()
-        .map(|&point| {
-            let &[key, x, y] = list(point)? else { return None };
-            Some((text(key)?, [number(x)?, number(y)?]))
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let anchors = points(anchors)?;
     let known = known
         .iter()
         .filter_map(|k| match k {
@@ -202,7 +219,11 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
         reduces_motion: live.surface.reduces_motion,
         limit: mac_display::MOST_ROUTES,
     };
-    match live.page.deliver_flight(&request).ok()? {
+    receipt(live.page.deliver_flight(&request).ok()?, bounded, None, out)
+}
+
+fn receipt(result: FlightDelivery, bounded: bool, timeout: Option<f64>, out: &mut Writer) -> Option<()> {
+    match result {
         FlightDelivery::Pending => Delivery::Pending.write(bounded, out),
         FlightDelivery::Excluded => Delivery::Excluded.write(bounded, out),
         FlightDelivery::Expired => Delivery::Expired.write(bounded, out),
@@ -214,6 +235,9 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
             for spot in &spots {
                 out.u64(spot.identity.0)?;
                 out.floats(&[spot.hold])?;
+                if let Some(timeout) = timeout {
+                    out.floats(&[spot.hold + timeout])?;
+                }
             }
             Some(())
         }

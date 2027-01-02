@@ -59,7 +59,8 @@ impl Page<'_> {
         if std::mem::replace(&mut self.codes_shown, shown) == shown || !self.host_holds_focus() {
             return;
         }
-        let is_loose = |at: u32| !self.is_bound(at) && self.secret_name(at as usize).is_none();
+        let is_hidden = |at: u32| self.layout.element(at as usize).is_some_and(|element| self.layout.is_hidden(element));
+        let is_loose = |at: u32| !self.is_bound(at) && (self.secret_name(at as usize).is_none() || is_hidden(at));
         let typed = self.layout.codes.iter().filter(|code| !code.entry.code().is_empty()).map(|code| code.identity);
         let loose: Vec<_> = typed.filter(|&id| self.layout.mounted_instance(id).is_some_and(is_loose)).collect();
         loose.into_iter().for_each(|id| self.layout.forget_code(id));

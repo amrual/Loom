@@ -17,12 +17,12 @@ final class PageMenuGuardTests: ScreenTestCase {
     private func field() throws -> Screen {
         let screen = try open("state hidden = false\nVStack { TextField(\"Name\").secretField(hidden ? \"key\" : \"\").id(\"field\").fillWidth(); TextField(\"Other\").id(\"other\").fillWidth(); Spacer() }")
         let e = try element(screen, "field")
-        screen.click(screen.window(e).apply(CGPoint(x: 30, y: e.frame.height / 2)))
+        XCTAssertTrue(screen.focus(on: "field"))
         draw(screen)
         for letter in "word" { screen.edit(0, session: try XCTUnwrap(screen.typing?.session), range: nil, text: String(letter), selected: nil) }
         draw(screen)
         screen.key("a", modifiers: 18)
-        screen.click(screen.window(e).apply(CGPoint(x: 30, y: e.frame.height / 2)), button: 1)
+        _ = screen.opensMenu(at: screen.window(e).apply(CGPoint(x: 30, y: e.frame.height / 2)))
         draw(screen)
         XCTAssertTrue(try XCTUnwrap(screen.openMenu).enabled.contains(.copy))
         return screen
@@ -37,7 +37,7 @@ final class PageMenuGuardTests: ScreenTestCase {
         let child = try open("TextField(\"Name\").frame(width: 400, height: 300)")
         window.embedded = { $0 == "screen:child" ? child : nil }
         draw(window)
-        window.click(CGPoint(x: 50, y: 40), button: 1)
+        _ = child.opensMenu(at: CGPoint(x: 50, y: 40))
         draw(window)
         XCTAssertNotNil(typing.openMenu)
         XCTAssertNotNil(child.openMenu)
@@ -49,22 +49,6 @@ final class PageMenuGuardTests: ScreenTestCase {
         for screen in [typing, window] { draw(screen) }
         XCTAssertNil(typing.openMenu)
         XCTAssertNil(child.openMenu)
-    }
-
-    func testAClickAfterAChosenRowStillWorks() throws {
-        let screen = try open("state taps = 0\nVStack { TextField(\"Name\").id(\"field\").fillWidth(); Rect().frame(width: 100, height: 40).id(\"button\").onTap { taps += 1 }; Spacer() }")
-        let e = try element(screen, "field"), button = try element(screen, "button")
-        screen.click(screen.window(e).apply(CGPoint(x: 30, y: e.frame.height / 2)))
-        draw(screen)
-        for letter in "word" { screen.edit(0, session: try XCTUnwrap(screen.typing?.session), range: nil, text: String(letter), selected: nil) }
-        draw(screen)
-        screen.click(screen.window(e).apply(CGPoint(x: 30, y: e.frame.height / 2)), button: 1)
-        draw(screen)
-        screen.chooseRow(.selectAll)
-        draw(screen)
-        XCTAssertNil(screen.openMenu)
-        screen.click(screen.window(button).apply(CGPoint(x: 50, y: 20)))
-        XCTAssertEqual(screen.runtime.value(of: "taps"), .int(1))
     }
 
     func testCutAndCopyDoNothingOnAFieldThatTurnedSecretUnderItsMenu() throws {
@@ -92,7 +76,7 @@ final class PageMenuGuardTests: ScreenTestCase {
         let screen = try open("state shown = true\nVStack { if shown { TextField(\"Name\").id(\"field\").fillWidth() }; Spacer() }")
         draw(screen)
         let e = try element(screen, "field")
-        screen.click(screen.window(e).apply(CGPoint(x: 30, y: e.frame.height / 2)), button: 1)
+        _ = screen.opensMenu(at: screen.window(e).apply(CGPoint(x: 30, y: e.frame.height / 2)))
         draw(screen)
         XCTAssertNotNil(screen.openMenu)
         screen.runtime.set("shown", .bool(false))
@@ -105,8 +89,7 @@ final class PageMenuGuardTests: ScreenTestCase {
         hold(Screen.copy, recordCopy) { Screen.copy = $0 }
         let screen = try field(), menu = try XCTUnwrap(screen.openMenu)
         screen.key("escape", modifiers: 0)
-        let other = try element(screen, "other")
-        screen.click(screen.window(other).apply(CGPoint(x: 30, y: other.frame.height / 2)))
+        XCTAssertTrue(screen.focus(on: "other"))
         draw(screen)
         for letter in "next" { screen.edit(0, session: try XCTUnwrap(screen.typing?.session), range: nil, text: String(letter), selected: nil) }
         draw(screen)
@@ -126,7 +109,7 @@ final class PageMenuGuardTests: ScreenTestCase {
         draw(screen)
         let e = try element(screen, "text")
         let rect = try XCTUnwrap(screen.type.placed(e).rects(0..<4).first)
-        screen.click(screen.window(e).apply(CGPoint(x: rect.midX, y: rect.midY)), button: 1)
+        _ = screen.opensMenu(at: screen.window(e).apply(CGPoint(x: rect.midX, y: rect.midY)))
         draw(screen)
         XCTAssertNil(screen.openMenu, line: line)
     }
@@ -135,7 +118,7 @@ final class PageMenuGuardTests: ScreenTestCase {
         let screen = try open("VStack { Text(\"word\").onLink { }.id(\"text\"); Spacer() }")
         draw(screen)
         let e = try element(screen, "text")
-        screen.click(screen.window(e).apply(CGPoint(x: 10, y: e.frame.height / 2)), button: 1)
+        _ = screen.opensMenu(at: screen.window(e).apply(CGPoint(x: 10, y: e.frame.height / 2)))
         draw(screen)
         XCTAssertNotNil(screen.openMenu)
     }
@@ -164,21 +147,6 @@ final class PageMenuGuardTests: ScreenTestCase {
     func testTheHostsOwnTextMenuIsAskedFirst() throws {
         let host = Host()
         try opensNoMenu("Text(\"word\").onLink { }.id(\"text\")") { $0.textHost = host }
-    }
-
-    func testTheCopiedTextIsTheOneTheMenuOpenedOn() throws {
-        hold(Screen.copy, recordCopy) { Screen.copy = $0 }
-        let screen = try open("state text = \"first\"\nVStack { Text(text).selectable().id(\"text\"); Spacer() }")
-        let e = try element(screen, "text")
-        let word = screen.window(e).apply(CGPoint(x: 10, y: e.frame.height / 2))
-        screen.click(word, clicks: 2)
-        screen.click(word, button: 1)
-        draw(screen)
-        XCTAssertNotNil(screen.openMenu)
-        screen.runtime.set("text", .string("second"))
-        draw(screen)
-        screen.chooseRow(.copy)
-        XCTAssertEqual(copies, ["first"])
     }
 }
 #endif

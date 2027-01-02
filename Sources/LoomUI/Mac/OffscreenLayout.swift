@@ -7,7 +7,7 @@ extension TextSystem: LoomRustMeasurer {
         switch kind {
         case 0, 10:
             guard let extent = request.double(), kind == 10 || request.integer(8) != nil else { return nil }
-            var fallback = request, style = Style()
+            var style = Style()
             guard let leaf = request.readLeaf(into: &style) else { return nil }
             if kind == 10, leaf.kind == .textField {
                 let field = Element.hostedTarget(nil, node: 0, locals: [], style: style, font: leaf.font, foreground: leaf.foreground)
@@ -20,8 +20,10 @@ extension TextSystem: LoomRustMeasurer {
                 let box = self.box(style, font: leaf.font, foreground: leaf.foreground, maxWidth: maxWidth)
                 (size, broke, baseline) = (box.size, textBrokeLines(box), box.origins.first?.y)
             } else {
-                guard let rows = fallback.rows(), let made = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
-                (size, broke, baseline) = withExtendedLifetime(made.ancestors) { (measureText(made.element, maxWidth: maxWidth), textBrokeLines(made.element), firstBaseline(made.element)) }
+                let counter = Element.hostedTarget(nil, node: 0, locals: [], style: style, font: leaf.font, foreground: leaf.foreground, kind: leaf.kind)
+                size = measureText(counter, maxWidth: maxWidth)
+                broke = textBrokeLines(counter)
+                baseline = firstBaseline(counter)
             }
             if kind == 10 { return baseline.map { LoomRustPacket.size(CGSize(width: 0, height: $0)) } }
             var out = LoomRustPacket.size(size)
@@ -91,14 +93,12 @@ extension TextSystem: LoomRustMeasurer {
             return LoomRustPacket(foundInk(style, font: leaf.font, foreground: leaf.foreground, size: CGSize(width: width, height: height), revealed: isOpen != 0)).bytes
         case 25:
             var style = Style()
-            guard let area = request.rect(), let bytes = request.counts(), bytes.count.isMultiple(of: 2),
-                  let leaf = request.readLeaf(into: &style) else { return nil }
+            guard let area = request.rect(), let ranges = request.items(minimum: 8, { reader -> NSRange? in
+                guard let start = reader.count(), let length = reader.count() else { return nil }
+                return NSRange(location: start, length: length)
+            }), let leaf = request.readLeaf(into: &style) else { return nil }
             let box = box(style, font: leaf.font, foreground: leaf.foreground, maxWidth: area.width)
-            guard LoomGlyphAtlas.supports(box) else { return nil }
-            let text = box.string as String
-            let ends = bytes.compactMap { text.utf8.index(text.startIndex, offsetBy: $0, limitedBy: text.endIndex)?.utf16Offset(in: text) }
-            guard ends.count == bytes.count else { return nil }
-            let ranges = stride(from: 0, to: ends.count, by: 2).map { NSRange(location: ends[$0], length: max(0, ends[$0 + 1] - ends[$0])) }
+            guard LoomGlyphAtlas.supports(box), ranges.allSatisfy({ NSMaxRange($0) <= box.string.length }) else { return nil }
             let origin = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: area.size), inset: Insets(), align: style.textAlign)
             var line = 0
             return LoomRustPacket(.list(zip(ranges, box.embeddedRects(ranges)).map { range, rect in

@@ -58,7 +58,7 @@ public final class LoomHostLayout {
         var deferRetirement = false
         defer { if deferRetirement { runtime.retirePageRows(afterProjection: true) } }
         if runtime.hasLazyRowResources {
-            guard let nodes = runtime.pageResourceLists, runtime.leasePageRows(nodes) else { return false }
+            guard runtime.leasePageRows(required: true) else { return false }
             deferRetirement = true
         }
         if realizedRowsOnly {

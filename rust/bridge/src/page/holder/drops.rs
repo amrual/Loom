@@ -1,5 +1,6 @@
 use super::{Held, Holder, Inner, Offer};
 use loom_runtime::controls::Point;
+use std::cell::Cell;
 
 #[derive(Default)]
 pub(super) struct Drag {
@@ -12,8 +13,14 @@ impl Holder {
         let mut found: Vec<Inner> = Vec::new();
         loop {
             let unasked = |name: &str| inner(name).filter(|held| found.iter().all(|asked| asked.page != held.page));
-            let Some(held) = self.choose(at, &|name, _| Some(Held { passes_through: false, ..unasked(name)? })) else { break };
+            let is_covering = Cell::new(false);
+            let Some(held) = self.choose(at, &|name, _| {
+                let held = unasked(name)?;
+                is_covering.set(!held.passes_through);
+                Some(Held { passes_through: false, ..held })
+            }) else { break };
             found.push(held);
+            if is_covering.get() { break; }
         }
         let offers = found.iter().filter_map(|&held| self.offer(held, at, &inner)).chain([Offer { page: self.page, at }]).collect();
         self.drag.offered = found;

@@ -143,6 +143,26 @@ mod tests {
     }
 
     #[test]
+    fn a_screen_with_a_sprite_sheet_follows_changed_components() {
+        let room = Room::new("sprites");
+        let sheet = |name: &str| {
+            let sheets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Tests/Fixtures/aseprite");
+            room.write("screens/hero.aseprite", fs::read(sheets.join(name)).unwrap());
+            room.shown("screens/level.loom")
+        };
+        room.write("screens/level.loom", "spritesheet hero(aseprite: \"hero.aseprite\")\nSprite(\"hero\").padding(pageInset)");
+        let (own, warnings) = sheet("abcd.aseprite");
+        assert_eq!(warnings, [""; 0]);
+        room.write("mine/components.loom", "let pageInset = 31");
+        let (changed, warnings) = sheet("abcd.aseprite");
+        assert_eq!(warnings, [""; 0]);
+        assert_ne!(changed, own);
+        let (other, warnings) = sheet("tags3.aseprite");
+        assert_eq!(warnings, [""; 0]);
+        assert_ne!(other, changed);
+    }
+
+    #[test]
     fn pictures_come_from_both_folders() {
         let room = Room::new("pictures");
         let picture = |width: usize| format!("<svg viewBox=\"0 0 {width} 10\"><path d=\"M0 0h{width}v10H0z\"/></svg>");

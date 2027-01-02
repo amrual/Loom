@@ -7018,3 +7018,91 @@ fn an_elastic_edge_bounce_runs_in_rust_and_drops_redundant_hosted_wake() {
     assert_eq!(STAGED.get(), stages + 1);
     assert!(loom_bridge::settling_edge(id).is_none());
 }
+
+thread_local! {
+    static TWO_PAGES: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
+    static ASKING_PLACED: Cell<bool> = const { Cell::new(true) };
+    static ASKING_FIRST: Cell<bool> = const { Cell::new(true) };
+}
+
+fn open_plain_page(document: &str) -> u64 {
+    let options = loom_compiler::Options {
+        trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+        resolver: None, source_id: None, lints: false, pixels: false,
+    };
+    let document = loom_compiler::compile(document, &options).unwrap().document.encoded().unwrap();
+    let config = super::tests::page_config(2., 0, &[]);
+    let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 2, config.as_ptr(), config.len());
+    assert_eq!(page.state, 0);
+    page.id
+}
+
+fn begin_half(time: f64) { loom_host_page_begin_at(time, false, false, 0, false, false); }
+
+fn place_half(page: u64, scale: f32, x: f32) {
+    assert!(loom_host_page_place(page, 60., 90., scale, x, 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0).success);
+}
+
+extern "C" fn draw_two_pages(_: f32, _: f32, scale: f32, time: f64) {
+    STAGED.set(STAGED.get() + 1);
+    let [asking, other] = TWO_PAGES.get();
+    let draw_asking = || {
+        wake_from_host(0.5, 103);
+        begin_half(time);
+        if ASKING_PLACED.get() { place_half(asking, scale, 0.); }
+    };
+    let draw_other = || {
+        begin_half(time);
+        place_half(other, scale, 60.);
+    };
+    if ASKING_FIRST.get() {
+        draw_asking();
+        draw_other();
+    } else {
+        draw_other();
+        draw_asking();
+    }
+}
+
+const STILL: &str = r##"Rect().fill("#ff0000").frame(width: 60, height: 90)"##;
+
+fn frames_without_input(asking: &str, placed: bool, first_in_the_frame: bool) -> (u32, u32) {
+    ASKING_PLACED.set(placed);
+    ASKING_FIRST.set(first_in_the_frame);
+    TWO_PAGES.set([open_plain_page(asking), open_plain_page(r##"Rect().fill("#00ff00").frame(width: 60, height: 90)"##)]);
+    STAGED.set(0);
+    let mut stand = Stand::of(draw_two_pages, 2.);
+    let first = STAGED.get();
+    for time in [11., 12., 13.] {
+        stand.pass(time);
+    }
+    (first, STAGED.get())
+}
+
+#[test]
+fn a_wake_of_a_page_is_kept_when_it_and_another_page_are_placed() {
+    let _guard = exclusive();
+    let turning = r##"Rect().fill("#ff0000").frame(width: 60, height: 90).shader("shimmer", animated: true, fps: 2)"##;
+    for first_in_the_frame in [true, false] {
+        let (first, later) = frames_without_input(turning, true, first_in_the_frame);
+        assert!(later > first, "{first} {later}");
+    }
+}
+
+#[test]
+fn a_wake_of_a_page_that_is_not_placed_is_kept_when_another_page_was_placed() {
+    let _guard = exclusive();
+    for first_in_the_frame in [true, false] {
+        let (first, later) = frames_without_input(STILL, false, first_in_the_frame);
+        assert!(later > first, "{first_in_the_frame} {first} {later}");
+    }
+}
+
+#[test]
+fn a_window_of_two_placed_still_pages_asks_no_frame() {
+    let _guard = exclusive();
+    for first_in_the_frame in [true, false] {
+        let (first, later) = frames_without_input(STILL, true, first_in_the_frame);
+        assert_eq!(later, first, "{first_in_the_frame}");
+    }
+}

@@ -437,6 +437,32 @@ fn large_force_on_tiny_body_clamps_speed_instead_of_zeroing_velocity() {
     assert!((v.x - 400.0).abs() < 1e-3 && v.y.abs() < 1e-3, "fused kernel got {v:?}");
 }
 
+#[test]
+fn distance_joint_clamps_max_length_against_clamped_min_length() {
+    let mut world = World::new(WorldDef::default());
+    let a = world.create_body(&BodyDef::new(BodyType::Static, V2::ZERO));
+    let b = world.create_body(&BodyDef::new(BodyType::Dynamic, at(1.0, 0.0)));
+    for (min_in, max_in, expected_min, expected_max) in [
+        (-5.0_f32, -2.0_f32, 0.0_f32, 0.0_f32),
+        (-5.0, -10.0, 0.0, 0.0),
+        (-0.0, -0.0, 0.0, 0.0),
+        (2.0, 1.0, 2.0, 2.0),
+        (0.5, f32::MAX, 0.5, f32::MAX),
+    ] {
+        let def = JointDef {
+            min_length: min_in,
+            max_length: max_in,
+            ..JointDef::new(JointType::Distance, a, b)
+        };
+        let id = world.create_joint(&def);
+        assert!(id >= 0);
+        let joint = world.joints()[id as usize];
+        assert_eq!(joint.min_length.to_bits(), expected_min.to_bits(), "min for ({min_in}, {max_in})");
+        assert_eq!(joint.max_length.to_bits(), expected_max.to_bits(), "max for ({min_in}, {max_in})");
+        assert!(joint.min_length >= 0.0 && joint.min_length <= joint.max_length);
+    }
+}
+
 fn add_circle(world: &mut World, position: V2, radius: f32) -> i32 {
     let body = world.create_body(&BodyDef::new(BodyType::Static, position));
     assert!(world.add_shape(body, &Geometry::circle(radius), &ShapeDef::default()) >= 0);

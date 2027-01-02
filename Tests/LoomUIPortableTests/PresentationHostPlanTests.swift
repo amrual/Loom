@@ -1,6 +1,6 @@
 import XCTest
 import LoomGeometry
-@testable import LoomUI
+import LoomCore
 
 final class PresentationHostPlanTests: XCTestCase {
     func testFramesAndLifecycles() {

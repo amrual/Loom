@@ -37,7 +37,7 @@ final class ScrollObserverRegistryTests: XCTestCase {
     }
 
     #if LOOM_PORTABLE
-    func testLiveAndOffsetObserversShareIDsAndDispatchSnapshots() throws {
+    func testOffsetObserversShareIDsAndDispatchSnapshots() throws {
         let view = LoomView(document: try LoomCompiler.compile("ScrollView { Rect() }"))
         let scroll = view.runtime.root!
         var events: [Int] = []
@@ -46,18 +46,13 @@ final class ScrollObserverRegistryTests: XCTestCase {
             events.append(1)
             view.removeScrollObserver(last)
         }
-        let live = view.addLiveScrollObserver { _, started in events.append(started ? 2 : -2) }
         last = view.addScrollObserver { _ in events.append(3) }
-        XCTAssertEqual([first, live, last], [1, 2, 3])
-        view.notifyGestureObservers(scroll, started: true, gesture: false)
-        view.notifyGestureObservers(scroll, started: true, gesture: true)
+        XCTAssertEqual([first, last], [1, 2])
         view.notifyScrollObservers(scroll)
         view.notifyScrollObservers(scroll)
-        view.notifyGestureObservers(scroll, started: false, gesture: true)
-        view.removeLiveScrollObserver(live)
         view.removeScrollObserver(first)
-        view.notifyGestureObservers(scroll, started: true, gesture: true)
-        XCTAssertEqual(events, [2, 1, 3, 1, -2])
+        view.notifyScrollObservers(scroll)
+        XCTAssertEqual(events, [1, 3, 1])
     }
     #endif
 }

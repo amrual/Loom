@@ -13,6 +13,38 @@ fn collected(page: u64) -> Tree {
 }
 
 #[test]
+fn floating_glass_appears_over_an_unchanged_list() {
+    use crate::page::{host::tests::hosted_surface, motion_tests::{test_document, turn}};
+    let source = include_str!("../../../../Tests/Fixtures/rust-page-floating-glass.loom");
+    let page = hosted_surface(&test_document(source), 1, 1 << 31);
+    let id = open().id;
+    let state = find::<Mutex<Presenter>>(id).unwrap();
+    for shown in [false, true, false, true] {
+        turn(page, shown);
+        assert_eq!(present(id, page, 2., 0, slide_tests::accept), Some(1));
+        let state = state.lock().unwrap();
+        let nodes = &state.previous.nodes;
+        let mut panes = nodes.iter().filter(|(_, n)| n.style.kind == 40);
+        if shown {
+            let (_, node) = panes.next().unwrap();
+            let pane = &node.style;
+            assert_eq!(pane.flags, 1 << 15);
+            assert_eq!(pane.frame[1], 24.);
+            assert_eq!(pane.frame[3], 36.);
+            assert_eq!(pane.args[3], 0.);
+            assert_eq!(pane.radii[0], 999.);
+            crate::page::with_display(page, |_, labels| {
+                let owner = labels.label(node.resource_instance).unwrap();
+                assert_eq!(&owner[..8], &0f64.to_le_bytes());
+                assert_eq!(owner[10], 0);
+            }).unwrap();
+        }
+        assert!(panes.next().is_none());
+    }
+    assert!(crate::free(id) && crate::free(page));
+}
+
+#[test]
 fn a_translated_group_has_its_own_size_even_when_the_contents_overflow() {
     let tree = collect(r##"ZStack(alignment: .topLeading) {
         ZStack(alignment: .topLeading) {

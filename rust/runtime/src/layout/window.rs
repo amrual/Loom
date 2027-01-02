@@ -30,6 +30,12 @@ pub(super) struct Margins {
     pub structural: Option<f64>,
 }
 
+impl Session<'_> {
+    pub fn row_margin(&self, field: Value) -> Option<f64> {
+        self.values().double(field).filter(|m| m.is_finite() && *m >= 0.0)
+    }
+}
+
 impl Margins {
     pub fn read(session: &Session<'_>) -> Result<Self> {
         let values = session.values();
@@ -40,11 +46,10 @@ impl Margins {
         let mut margins = Self::default();
         let mut suppress_row_motion = false;
         for (&key, &field) in keys.iter().zip(fields) {
-            let margin = values.double(field).filter(|m| m.is_finite() && *m >= 0.0);
             match values.string(key)? {
-                "lazyMargin" => margins.list = margin,
-                "lazyGridMargin" => margins.grid = margin,
-                "structuralAnimation" => margins.structural = margin,
+                "lazyMargin" => margins.list = session.row_margin(field),
+                "lazyGridMargin" => margins.grid = session.row_margin(field),
+                "structuralAnimation" => margins.structural = session.row_margin(field),
                 "table" if session.has_table() => {
                     suppress_row_motion = values.truth(values.lookup(field, "suppressRowMotion")?)?
                 }

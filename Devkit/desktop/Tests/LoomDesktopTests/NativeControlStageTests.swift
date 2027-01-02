@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+import CLoomHost
 import LoomCompiler
 @testable import LoomCore
 import LoomNavigation
@@ -39,7 +40,7 @@ final class NativeControlStageTests: OpenStageTestCase {
     }
 
     private func show(_ source: String, _ context: LoomUIContext) throws -> (view: LoomView, screen: Screen) {
-        let window = LoomViewWindow(size: size)
+        window = LoomViewWindow(size: size)
         let view = LoomView(document: try LoomCompiler.compile(source), context: context, frame: window.root.bounds, trust: .app)
         view.backgroundToken = "clear"
         window.root.addSubview(view)
@@ -214,8 +215,8 @@ final class NativeControlStageTests: OpenStageTestCase {
             }
             """, context(hosted: input))
             draw()
-            stage.screen.down(CGPoint(x: 100, y: 40), button: 0, clicks: 1, modifiers: 0)
-            stage.screen.up(CGPoint(x: 100, y: 40), button: 0, clicks: 1, modifiers: 0)
+            sendLed { for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, 100, 40, false, 1) } }
+            draw()
             XCTAssertEqual(view.runtime.value(of: "taps"), .int(taps), cover)
             XCTAssertEqual(inner.runtime.value(of: "taps"), .int(1 - taps), cover)
         }

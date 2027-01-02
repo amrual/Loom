@@ -56,17 +56,4 @@ public enum LoomMaterialTemplatePlan {
         guard alpha > 0 else { return nil }
         return (CGFloat(r) / 255 / alpha, CGFloat(g) / 255 / alpha, CGFloat(b) / 255 / alpha, 1)
     }
-
-    public enum CloneFallback: Equatable {
-        case exact
-        case activeVariant
-        case withinWindowVariant
-    }
-
-    public static func cloneAttempts(inactive: Bool, behindWindow: Bool) -> [CloneFallback] {
-        var attempts: [CloneFallback] = [.exact]
-        if inactive { attempts.append(.activeVariant) }
-        if behindWindow { attempts.append(.withinWindowVariant) }
-        return attempts
-    }
 }

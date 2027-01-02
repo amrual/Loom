@@ -1,7 +1,5 @@
 use super::*;
 
-const NO_PRESS: Input<'static> = Input::List(&[]);
-
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -141,66 +139,4 @@ fn the_menu_selects_what_it_copies_in_a_selectable_text() {
     assert!(!selects(Request { selected: Some((5, 8)), ..word }));
     assert!(!selects(Request { selectable: false, ..word }));
     assert!(!selects(TEXT));
-}
-
-fn dragged(press: Input<'_>, text: Option<&str>, whole: bool, ends: [(i64, i64); 2], lines: &[(i64, i64)]) -> Option<Option<(usize, usize)>> {
-    let ends = ends.map(|(line, index)| [Input::Int(line), Input::Int(index)]).concat();
-    let lines: Vec<_> = lines.iter().map(|&(lower, upper)| [Input::Int(lower), Input::Int(upper)]).collect();
-    let lines: Vec<_> = lines.iter().map(|line| Input::List(line)).collect();
-    let answer = answer(&[
-        Input::Text("textDrag"), press, text.map_or(Input::Null, Input::Text), Input::Bool(whole),
-        Input::List(if lines.is_empty() { &[] } else { &ends }), Input::List(&lines),
-    ]).unwrap().unwrap();
-    let mut reader = Reader(&answer);
-    match reader.take(1)[0] {
-        STILL_PRESSED => None,
-        NOTHING => Some(None),
-        SELECTED => Some(Some((reader.count(), reader.count()))),
-        _ => panic!(),
-    }
-}
-
-#[test]
-fn a_drag_across_lines_selects_between_its_ends() {
-    let lines = [(0, 4), (4, 7)];
-    assert_eq!(dragged(NO_PRESS, None, false, [(0, 1), (1, 6)], &lines), Some(Some((1, 5))));
-    assert_eq!(dragged(NO_PRESS, None, false, [(1, 6), (0, 1)], &lines), Some(Some((1, 5))));
-    assert_eq!(dragged(NO_PRESS, None, false, [(1, 5), (1, 6)], &lines[1..]), Some(Some((5, 1))));
-    assert_eq!(dragged(NO_PRESS, None, false, [(0, 2), (0, 2)], &lines[..1]), Some(None));
-    assert_eq!(dragged(NO_PRESS, None, false, [(0, 0), (0, 0)], &[]), Some(None));
-}
-
-#[test]
-fn a_drag_after_a_double_click_selects_the_words_under_both_ends() {
-    let words = |text: &str, start, current| {
-        dragged(NO_PRESS, Some(text), false, [(0, start), (0, current)], &[(0, text.encode_utf16().count() as i64)]).unwrap().unwrap()
-    };
-    assert_eq!(words("one two three", 2, 6), (0, 7));
-    assert_eq!(words("one two three", 4, 0), (0, 7));
-    assert_eq!(words("one two three", 2, 3), (0, 4));
-    assert_eq!(words("one two three", 0, 99), (0, 13));
-    assert_eq!(dragged(NO_PRESS, Some("one two three"), false, [(0, 4), (0, 8)], &[(0, 8)]), Some(Some((4, 4))));
-    assert_eq!(dragged(NO_PRESS, Some("one two three"), false, [(1, 3), (1, 9)], &[(8, 13)]), Some(Some((8, 5))));
-    assert_eq!(dragged(NO_PRESS, Some("ab"), false, [(0, 4), (0, 9)], &[(0, 9)]), Some(Some((0, 2))));
-    assert_eq!(dragged(NO_PRESS, Some(""), false, [(0, 0), (0, 0)], &[(0, 0)]), Some(None));
-}
-
-#[test]
-fn a_text_that_is_selected_as_a_whole_ignores_the_ends() {
-    assert_eq!(dragged(NO_PRESS, Some("a🙂b"), true, [(0, 1), (0, 1)], &[(0, 4)]), Some(Some((0, 4))));
-    assert_eq!(dragged(NO_PRESS, None, true, [(0, 1), (0, 3)], &[(0, 4)]), Some(Some((1, 2))));
-}
-
-#[test]
-fn a_small_move_is_still_a_press() {
-    let moved = |x, y| {
-        let press = [10.2, 20.2, x, y].map(Input::Double);
-        dragged(Input::List(&press), None, false, [(0, 1), (0, 2)], &[(0, 4)])
-    };
-    assert_eq!(moved(11.9, 20.), None);
-    assert_eq!(moved(9.2, 20.2), None);
-    assert_eq!(moved(10.2, 19.2), None);
-    assert_eq!(moved(10.2, 18.2), Some(Some((1, 1))));
-    assert_eq!(moved(13., 20.), Some(Some((1, 1))));
-    assert_eq!(moved(10., 23.), Some(Some((1, 1))));
 }

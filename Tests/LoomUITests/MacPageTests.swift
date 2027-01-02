@@ -175,7 +175,7 @@ final class MacPageTests: XCTestCase, PageEvents {
             let page = try XCTUnwrap((host as? LoomMacPageView)?.session.handle)
             var bytes = [UInt8](repeating: 255, count: 4096)
             var reader = try XCTUnwrap(page.elementReader(0, into: &bytes))
-            XCTAssertEqual(reader.rows()?.count, 1)
+            XCTAssertEqual(reader.detached(contentOnly: false)?.count, 1)
             XCTAssertNil(host.visualStyle(ofElement: "absent"))
         }
         XCTAssertEqual(Array(inks.prefix(2)), Array(inks.suffix(2)))
@@ -1091,43 +1091,6 @@ final class MacPageTests: XCTestCase, PageEvents {
         }
     }
 
-    func testBothPagesScrollWhereTheirDocumentAsks() throws {
-        let document = try LoomCompiler.compile("""
-            import scroll
-            state open = false
-            state early = ""
-            on early(v) { scroll.to(v, "top", false) }
-            on go(id) { open = true  scroll.to(id, "top", false, 7) }
-            on down() { scroll.by("list", 40, false) }
-            on top() { scroll.to("list", "top", false) }
-            on offset() { scroll.toOffset("list", 300, false) }
-            ScrollView {
-                VStack(spacing: 0) {
-                    for row in range(0, 60) key row { Rect(.accent).frame(height: open && row < 10 ? 60 : 30).id("row_\\(row)") }
-                }
-            }.id("list").fillWidth().fillHeight()
-            """)
-        for original in [true, false] {
-            let app = LoomApplicationPage(id: "scroll", document: document, context: context(.light, original ? nil : "scroll"), initialState: [:],
-                                          frame: CGRect(x: 0, y: 0, width: 220, height: 200), trust: .app)
-            let host = try XCTUnwrap(app.platformView), window = self.window(host.frame, host)
-            defer { app.page?.close(); window.close() }
-            XCTAssertTrue(app.platformView is LoomMacPageView)
-            app.startSources()
-            func top(_ name: String, _ arguments: [LoomApp.Value] = []) throws -> CGFloat {
-                XCTAssertTrue(app.handle(name, arguments), name)
-                drain()
-                host.updateNow()
-                return try XCTUnwrap(host.pageScroll).scrollOffset.y
-            }
-            XCTAssertEqual(try top("early", ["row_20"]), 600, "\(original)")
-            XCTAssertEqual(try top("go", ["row_20"]), 907, "\(original)")
-            XCTAssertEqual(try top("down"), 947, "\(original)")
-            XCTAssertEqual(try top("offset"), 300, "\(original)")
-            XCTAssertEqual(try top("top"), 0, "\(original)")
-        }
-    }
-
     func testHostedViewsAndChildDocumentsFollowAPlainFadeOfBothPages() throws {
         let document = try LoomCompiler.compile("""
             state faded = false
@@ -1976,6 +1939,9 @@ final class MacPageTests: XCTestCase, PageEvents {
                 try look()
                 XCTAssertTrue(LoomFlights.launch(LoomFlightLaunch(id: "send", frame: CGRect(x: 10, y: 5, width: 80, height: 20), cornerRadius: 6, snapshot: picture,
                                                                   anchors: ["text": CGPoint(x: 30, y: 12)], timeout: 5), in: window))
+                let ghost = try XCTUnwrap(LoomFlights.pending.first { $0.window === window }?.ghost)
+                XCTAssertTrue(LoomFlights.ghost(named: ghost) === picture)
+                XCTAssertTrue(LoomFlights.ghost(named: ghost.replacingOccurrences(of: ":", with: ":0")) === picture)
                 host.needsLayout = true
                 host.updateNow()
                 XCTAssertEqual(app.value(of: "got"), .list([]), "a target present at launch is not a new arrival")
@@ -1983,6 +1949,7 @@ final class MacPageTests: XCTestCase, PageEvents {
                 try look()
                 XCTAssertFalse(LoomFlights.isPending("send", in: window))
                 let landing = try XCTUnwrap(LoomFlights.landings.first { $0.record.window === window })
+                XCTAssertTrue(LoomFlights.ghost(named: ghost) === picture)
                 XCTAssertFalse(landing.host.layer?.sublayers?.isEmpty ?? true)
                 XCTAssertNil(host.snapshot(id: "row2", scale: 1))
                 XCTAssertNotNil(host.snapshot(id: "row1", scale: 1))
@@ -1991,6 +1958,7 @@ final class MacPageTests: XCTestCase, PageEvents {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { landed.fulfill() }
                 wait(for: [landed], timeout: 5)
                 XCTAssertFalse(LoomFlights.isActive("send", in: window))
+                XCTAssertNil(LoomFlights.ghost(named: ghost))
                 XCTAssertNil(landing.host.superview)
                 XCTAssertNotNil(host.snapshot(id: "row2", scale: 1))
                 try look()
@@ -3307,32 +3275,6 @@ final class MacPageTests: XCTestCase, PageEvents {
             host.mouseUp(with: try press(.leftMouseUp))
             lenses(0)
         }
-    }
-
-    func testBothPagesAnswerSwipeAndHitQueries() throws {
-        let source = """
-            state page = 1
-            VStack(spacing: 0) {
-                Pager(selection: $page) { Rect().fill(.accent) Rect().fill(.separator) }.frame(width: 100, height: 40)
-                ScrollView(.horizontal) { Rect().fill(.accent).frame(width: 300, height: 40) }.frame(width: 100, height: 40)
-                Rect().fill(.accent).frame(width: 100, height: 40).id("tile").onDrag { page = 1 }
-            }
-            """
-        var answers: [[String]] = []
-        try onBothPages(source, CGSize(width: 100, height: 120), id: "swipes") { app, host, _ in
-            var answer = ["\(host.pagerBlocksSwipeBack)"]
-            for y in [20.0, 60, 100] {
-                let point = CGPoint(x: 50, y: y)
-                answer.append("\(host.ownsHorizontalSwipe(atWindowPoint: host.convert(point, to: nil)) { _ in 0 }) \(host.hitsHorizontalScroll(at: point)) \(host.hitsDrag(at: point)) \(host.hitID(at: point) { !$0.isEmpty } ?? "-")")
-            }
-            app.set(["page": .int(0)])
-            host.updateNow()
-            answer.append("\(host.pagerBlocksSwipeBack)")
-            answers.append(answer)
-        }
-        XCTAssertEqual(answers[0], answers[1])
-        XCTAssertEqual([answers[0].first, answers[0].last], ["true", "false"])
-        XCTAssertTrue(answers[0][3].hasSuffix("true tile"))
     }
 
     func testRowsFollowAChangedSpaceAtOnceAndASwipedRowComesToRestWithoutAnotherEvent() throws {

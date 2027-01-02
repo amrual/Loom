@@ -147,7 +147,7 @@ final class TallLetterRasterTests: XCTestCase {
         for box in boxes {
             let size = CGSize(width: 360, height: box.size.height + 12)
             let plan = TextRasterizer.plan(box, color: color, size: size, scale: 2, inset: Insets(top: 6, leading: 10, bottom: 6, trailing: 10), align: .start, space: LoomRasterSpace.sRGB)
-            let full = try XCTUnwrap(TextRasterizer.raster(plan, box: box, color: color, scale: 2))
+            let full = try XCTUnwrap(TextRasterizer.raster(plan, box: box))
             let kept = try XCTUnwrap(streamed.draw(box, plan))
             XCTAssertEqual(full.height, Int((size.height + 2 * box.outset.height) * 2))
             XCTAssertTrue(try centred(kept, size: size, scale: 2) == centred(full, size: size, scale: 2))

@@ -2,11 +2,13 @@
 
 use loom_compiler::{Options, libraries::Libraries};
 use loom_runtime::access::AccessHost;
-use loom_runtime::display::{Grid, HostWallpaper};
+use loom_runtime::controls::Point;
+use loom_runtime::controls::actions::Tap;
+use loom_runtime::controls::batch::{Input as Held, TimedInput};
+use loom_runtime::display::{Grid, HostWallpaper, Step as Drawn};
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
 use loom_runtime::layout::page::{TextHost, TextItem};
-use loom_runtime::layout::tree::Point;
 use loom_runtime::model::{SlotId, Trust};
 use loom_runtime::page::{HostPlacement, LoopPause, Page, Scroll, Surface};
 use loom_runtime::session::{Event, Input};
@@ -59,6 +61,7 @@ const CHAT_SIZE: Size = Size { width: 400.0, height: 400.0 };
 enum Step {
     Open,
     Wait,
+    Rest,
     Scroll(f64),
     Replace,
 }
@@ -107,7 +110,7 @@ impl Chat {
         )
         .unwrap();
         let mut chat = Self { page, size, later, now: 0.0 };
-        chat.place(0);
+        chat.settle();
         chat
     }
 
@@ -145,13 +148,24 @@ impl Chat {
         self.page.step(&[], scrolls, surface, &mut Words).unwrap();
     }
 
+    fn hear(&mut self, event: Held<'_>) {
+        let (input, surface) = (TimedInput { time: self.now, event }, self.surface());
+        self.page.step_inputs(&[], &[input], surface, &mut Words, |_, _, _| Tap::default()).unwrap();
+    }
+
     fn send(&mut self, event: Event<'_>) {
         self.page.with_session(|session| session.step(&[event])).unwrap();
     }
 
     fn frame(&mut self, frame: usize) {
         self.now = frame as f64 / 60.0;
-        self.place(1);
+        self.settle();
+    }
+
+    fn settle(&mut self) {
+        if !self.later {
+            self.place(0);
+        }
         self.step(&[]);
     }
 
@@ -171,17 +185,22 @@ impl Chat {
 
     fn play(later: bool, steps: &[Step]) -> Self {
         let items = messages("");
-        let items = items.iter().map(|text| Input::String(text)).collect();
+        let items = items.iter().map(|text| Input::Text(text)).collect();
         let mut chat = Self::open(THREAD, THREAD_SIZE, items, later);
         chat.frame(0);
         for (index, step) in steps.iter().enumerate() {
             match step {
                 Step::Open => chat.send(Event::Set(SlotId(1), Input::Bool(true))),
                 Step::Wait => {}
+                Step::Rest => {
+                    chat.page.set_keeps_hovered(true);
+                    chat.page.set_looks_again(true);
+                    chat.hear(Held::Hover { point: Point { x: 955.0, y: 700.0 }, leave_local: None, content_changed: false });
+                }
                 Step::Scroll(distance) => chat.scroll(*distance),
                 Step::Replace => {
                     let texts = messages("Reply to ");
-                    let items: Vec<_> = texts.iter().map(|text| Input::String(text)).collect();
+                    let items: Vec<_> = texts.iter().map(|text| Input::Text(text)).collect();
                     chat.send(Event::Set(SlotId(0), Input::List(&items)));
                 }
             }
@@ -190,18 +209,20 @@ impl Chat {
         chat
     }
 
-    fn picture(&self) -> Vec<[i64; 4]> {
+    fn picture(&self) -> Vec<String> {
         let shown = self.page.snapshot().unwrap();
-        let mut frames: Vec<_> = shown
-            .display
-            .layers
+        let scene = shown.display.drawing().unwrap();
+        let seen = |y: f64, height: f64| y + height > 0.0 && y < self.size.height;
+        scene
+            .commands
             .iter()
-            .map(|layer| layer.frame)
-            .filter(|f| f.y < self.size.height && f.y + f.height > 0.0 && f.width > 0.0)
-            .map(|f| [f.x, f.y, f.width, f.height].map(|v| (v * 100.0).round() as i64))
-            .collect();
-        frames.sort();
-        frames
+            .filter_map(|command| match command.step {
+                Drawn::Fill { shell, .. } => seen(shell.frame.y, shell.frame.height).then(|| format!("{:?}", command.step)),
+                Drawn::Group { effect, .. } => Some(format!("{effect:?}")),
+                Drawn::Content(_) => None,
+                step => Some(format!("{step:?}")),
+            })
+            .collect()
     }
 
     fn place_of_rows(&self) -> (f64, f64, Option<u32>) {
@@ -246,21 +267,21 @@ fn a_chat_scrolled_while_it_opens_has_the_picture_of_one_opened_whole() {
 
 #[test]
 fn the_scroll_bar_of_a_chat_opened_in_two_frames_stays_as_it_was() {
-    use Step::{Open, Replace, Scroll, Wait};
+    use Step::{Open, Replace, Rest, Scroll, Wait};
     let (up, back) = (Scroll(-160.0), Scroll(400.0));
     let films: &[(&str, &[Step], bool)] = &[
-        ("open", &[Wait, Open], false),
-        ("open, wait", &[Wait, Open, Wait], true),
+        ("rest, open", &[Rest, Open], false),
+        ("rest, open, wait", &[Rest, Open, Wait], true),
         ("scroll, back, replace", &[Open, Wait, up, back, Replace], true),
         ("scroll, back, replace, wait", &[Open, Wait, up, back, Replace, Wait], true),
-        ("open, wait, replace", &[Wait, Open, Wait, Wait, Replace], true),
+        ("rest, open, wait, replace", &[Rest, Open, Wait, Wait, Replace], true),
     ];
     for (name, steps, shows) in films {
         let (now, later) = (Chat::play(false, steps), Chat::play(true, steps));
         assert_eq!(later.picture(), now.picture(), "{name}");
         assert_eq!(later.indicator(), now.indicator(), "{name}");
-        eprintln!("D285 {name}: {} {}", later.indicator(), later.awaits());
         if *shows {
+            assert!(later.indicator() > 0.0, "{name}");
             assert_eq!(later.place_of_rows(), now.place_of_rows(), "{name}");
         } else {
             assert!(later.awaits(), "{name}");
@@ -286,21 +307,6 @@ ZStack {{
     Chat::open(&source, CHAT_SIZE, (0..400).map(Input::Int).collect(), later)
 }
 
-fn presented(chat: &Chat) -> Vec<String> {
-    let shown = chat.page.snapshot().unwrap();
-    let Some(scene) = shown.display.drawing() else { return vec![] };
-    shown
-        .display
-        .layers
-        .iter()
-        .filter(|layer| layer.frame.y < 400.0 && layer.frame.y + layer.frame.height > 0.0)
-        .map(|layer| {
-            let (look, ..) = scene.presentation(layer.element);
-            format!("{:.2} {:.2} {:.2} {:.2}", look.frame.y, look.frame.height, look.opacity, look.turn.scale_x)
-        })
-        .collect()
-}
-
 #[test]
 fn rows_of_a_chat_opened_in_two_frames_enter_as_those_built_at_once() {
     for (open, transition) in [(false, r#".transition("grow@0.9")"#), (true, r#".transition("grow@0.9")"#), (false, ""), (true, "")] {
@@ -316,9 +322,9 @@ fn rows_of_a_chat_opened_in_two_frames_enter_as_those_built_at_once() {
                 }
                 chat.frame(frame);
             }
-            assert_eq!(presented(&chats[1]), presented(&chats[0]), "{open} {transition} {frame}");
+            assert_eq!(chats[1].picture(), chats[0].picture(), "{open} {transition} {frame}");
         }
-        assert!(!presented(&chats[0]).is_empty(), "{open} {transition}");
+        assert!(!chats[0].picture().is_empty(), "{open} {transition}");
     }
 }
 

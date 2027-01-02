@@ -177,6 +177,7 @@ pub struct RadialProgress {
     flow_value: f64,
     flow_track: Option<RingTrack>,
     flow: Option<FlowMeasure>,
+    flow_center_y: Option<f64>,
     is_rotating: bool,
     rotation_begin: f64,
     rotation_from: f64,
@@ -205,6 +206,7 @@ impl Default for RadialProgress {
             flow_value: 0.0,
             flow_track: None,
             flow: None,
+            flow_center_y: None,
             is_rotating: false,
             rotation_begin: 0.0,
             rotation_from: 0.0,
@@ -270,6 +272,7 @@ impl RadialProgress {
             flow_value,
             flow_track: RingTrack::from_numbers(flow_track)?,
             flow: (has_flow != 0.0).then_some(flow),
+            flow_center_y: None,
             is_rotating: is_rotating != 0.0,
             rotation_begin,
             rotation_from,
@@ -387,9 +390,19 @@ impl RadialProgress {
 
     pub fn flow(&mut self) -> FlowMeasure {
         let radius = self.ring_radius();
+        let center = self.ring_center();
         match self.flow {
-            Some(flow) if flow.diameter == self.diameter && flow.radius == radius => flow,
-            _ => *self.flow.insert(FlowMeasure::new(self.diameter, self.ring_center(), radius)),
+            Some(flow)
+                if flow.diameter == self.diameter
+                    && flow.radius == radius
+                    && self.flow_center_y == Some(center.y) =>
+            {
+                flow
+            }
+            _ => {
+                self.flow_center_y = Some(center.y);
+                *self.flow.insert(FlowMeasure::new(self.diameter, center, radius))
+            }
         }
     }
 

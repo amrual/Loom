@@ -212,3 +212,49 @@ fn arcs_preserve_geometry_when_fourth_power_of_radii_overflows_or_underflows() {
     assert!(matches!(flat[0], ArcSegment::Cubic { to: [2.0, 0.0], continues: false, .. }));
     assert_eq!(segments([0.0, 0.0], [f64::INFINITY, 10.0], 0.0, false, true, [10.0, 0.0]), [ArcSegment::Line([10.0, 0.0])]);
 }
+
+#[test]
+fn path_bounds_preserve_curve_extrema_across_finite_f64_scales() {
+    use loom_vectors::extent::{Error, path_bounds};
+    let cubic_peak = 4.0 / 9.0;
+    for scale in [1e154_f64, 1e200, 1e308, f64::MAX, 1e-160, 1e-200, 1e-308, f64::from_bits(100)] {
+        let points = [[0.0, 0.0], [scale, 0.0], [0.0, 0.0], [0.0, 0.0]];
+        let frame = path_bounds(&[0, 3], points.into_iter(), true).unwrap().unwrap();
+        let expected = cubic_peak * scale;
+        let rel = ((frame.max_x() - expected) / expected).abs();
+        let tol = if scale < 1e-308 { 0.05 } else { 1e-12 };
+        assert!(rel <= tol, "cubic max for {scale:e}: {} vs {expected:e} (rel {rel:e})", frame.max_x());
+        assert_eq!(frame.min_x(), 0.0);
+        let neg_points = [[0.0, 0.0], [0.0, -scale], [0.0, 0.0], [0.0, 0.0]];
+        let neg_frame = path_bounds(&[0, 3], neg_points.into_iter(), true).unwrap().unwrap();
+        let neg_rel = ((neg_frame.min_y() + expected) / expected).abs();
+        assert!(neg_rel <= tol, "cubic min for -{scale:e}: {} vs -{expected:e}", neg_frame.min_y());
+    }
+    let s_peak = 3.0_f64.sqrt() / 6.0 * f64::MAX;
+    let s_points = [[0.0, 0.0], [f64::MAX, 0.0], [-f64::MAX, 0.0], [0.0, 0.0]];
+    let s_frame = path_bounds(&[0, 3], s_points.into_iter(), true).unwrap().unwrap();
+    assert!(((s_frame.max_x() - s_peak) / s_peak).abs() <= 1e-12, "s max: {}", s_frame.max_x());
+    assert!(((s_frame.min_x() + s_peak) / s_peak).abs() <= 1e-12, "s min: {}", s_frame.min_x());
+    let base = 1e-140_f64;
+    let bump = base * (1.0 + 1e-14);
+    let cancel_points = [[base, 0.0], [bump, 0.0], [base, 0.0], [base, 0.0]];
+    let cancel_frame = path_bounds(&[0, 3], cancel_points.into_iter(), true).unwrap().unwrap();
+    let expected_delta = cubic_peak * (bump - base);
+    let actual_delta = cancel_frame.max_x() - base;
+    assert!(
+        ((actual_delta - expected_delta) / expected_delta).abs() <= 1e-2,
+        "cancel cubic delta: {actual_delta:e} vs {expected_delta:e}"
+    );
+    for scale in [1e308_f64, f64::MAX, -1e308, 1e-308, f64::from_bits(100)] {
+        let points = [[0.0, 0.0], [scale, 0.0], [0.0, 0.0]];
+        let frame = path_bounds(&[0, 2], points.into_iter(), true).unwrap().unwrap();
+        let expected = 0.5 * scale;
+        let bound = if scale >= 0.0 { frame.max_x() } else { frame.min_x() };
+        let rel = ((bound - expected) / expected).abs();
+        let tol = if scale.abs() < 1e-308 { 0.05 } else { 1e-12 };
+        assert!(rel <= tol, "quad extremum for {scale:e}: {bound:e} vs {expected:e}");
+    }
+    assert_eq!(path_bounds(&[0, 2], [[0.0, 0.0], [f64::NAN, 0.0], [1.0, 0.0]].into_iter(), true), Err(Error::Geometry));
+    assert_eq!(path_bounds(&[0, 3], [[0.0, 0.0], [f64::INFINITY, 0.0], [0.0, 0.0], [1.0, 0.0]].into_iter(), true), Err(Error::Geometry));
+    assert_eq!(path_bounds(&[0, 3], [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]].into_iter(), true).unwrap().unwrap().width, 0.0);
+}

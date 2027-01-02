@@ -230,10 +230,8 @@ package struct LoomPageSlots {
         let kind: Kind, outline: LoomRoundedClip, path: String?
     }
     package struct Mount {
-        var rank: Int; let element: Element, ancestors: [Element], scrolls: [(Element, ArraySlice<Int>)], clips: [Clip], opacity: Double
+        var rank: Int; let element: Element, ancestors: [Element], route: UInt8, clips: [Clip], opacity: Double
         let pin: UInt64, flags: UInt8, level: Float, pathOpacity: Double?, pose: LoomTransform3D?, slide: CGPoint?, cube: CubeFace?, cubePresentation: CubePresentation?, tracks: [LoomSlotTrack]
-        var isRaised: Bool { flags & 2 != 0 }
-        var isAtRest: Bool { flags & 1 == 0 && pose == nil && tracks.allSatisfy { $0.kind == 9 } }
     }
     private weak var source: LoomBridgeObject?
     private var cursor = 0, fields: [UInt64: Int] = [:]
@@ -249,9 +247,10 @@ package struct LoomPageSlots {
     }
 
     mutating func invalidate() { cursor = 0 }
-    mutating func update(_ page: LoomBridgeObject, _ kinds: [Value], _ document: Document, _ children: [String: LoomChildDocument], controls: Bool = false, tracking: Bool = false, moving: Bool = false, presented: [(key: Int, element: Element)] = [], still: Set<UInt64> = [], drawnFaces: Bool = false, follows: (Element) -> Bool, remove: (Element) -> Void) -> Bool? {
+    mutating func update(_ page: LoomBridgeObject, _ kinds: [Value], _ document: Document, _ children: [String: LoomChildDocument], controls: Bool = false, tracking: Bool = false, presented: [(key: Int, element: Element)] = [], presentation: UInt64? = nil, raises: Bool = false, still: [Value] = [], drawnFaces: Bool = false, follows: (Element) -> Bool, remove: (Element) -> Void) -> Bool? {
         let same = page === source
-        var request: [Value] = [.string(controls ? "mediaUpdates" : moving ? "movingMedia" : "mediaSlots"), .list(kinds), .int(same ? cursor : 0), .bool(controls), .list(presented.map { .int($0.key) }), .bool(false), .list(still.map { .int(Int(truncatingIfNeeded: $0)) })]
+        let host: Value = controls ? .list(presented.map { .int($0.key) }) : presentation.map { .int(Int(truncatingIfNeeded: $0)) } ?? .null
+        var request: [Value] = [.string(controls ? "mediaUpdates" : "mediaSlots"), .list(kinds), .int(same ? cursor : 0), .bool(controls), host, .bool(raises), .list(still)]
         if drawnFaces { guard controls else { return nil }; request.append(.bool(true)) }
         guard var data = page.observe(request),
               let next = data.integer(8), let count = data.count(), let released = data.count() else { return nil }
@@ -278,8 +277,10 @@ package struct LoomPageSlots {
             movesOnly = false
             stale.remove(id)
             if kind == .textField, r.isAtEnd { fields[id] = rank; continue }
-            guard let index = r.count(), let pin = r.integer(8), let frame = r.rect(), let opacity = r.double(), let flags = r.byte(), let own = r.counts(), let count = r.count() else { return nil }
-            var chain: [Element] = [], clips: [Clip] = [], scrolls: [(Element, ArraySlice<Int>)] = [], style = Style(), pose: LoomTransform3D?, slide: CGPoint?, cube: CubeFace?, cubePresentation: CubePresentation?, tracks: [LoomSlotTrack] = []
+            guard let index = r.count(), let pin = r.integer(8), let frame = r.rect(), let opacity = r.double(), let flags = r.byte(),
+                  let route = controls ? 0 : r.byte(), let scrolls = controls ? r.count() : 0,
+                  scrolls == 0 || r.slice(4 * scrolls) != nil, let count = r.count() else { return nil }
+            var chain: [Element] = [], clips: [Clip] = [], style = Style(), pose: LoomTransform3D?, slide: CGPoint?, cube: CubeFace?, cubePresentation: CubePresentation?, tracks: [LoomSlotTrack] = []
             for _ in 0..<count {
                 guard let tag = r.byte() else { return nil }
                 if tag == 3 {
@@ -294,9 +295,8 @@ package struct LoomPageSlots {
                     guard let track = LoomSlotTrack(&r, kind: tag) else { return nil }
                     tracks.append(track); continue
                 }
-                guard let depth = r.count(), depth <= own.count, let rect = r.rect(), let radius = r.double(), let corners = r.value(), let path = r.value() else { return nil }
-                let clip = Element.slotAncestor(tag == 0 ? .zstack : tag == 2 ? .scroll : .hscroll, rect, corners: corners, path: path, radius: radius, clips: tag != 1 || chain.contains { $0.kind == .scroll })
-                scrolls.append((clip, own[depth...])); chain.append(clip)
+                guard let rect = r.rect(), let radius = r.double(), let corners = r.value(), let path = r.value() else { return nil }
+                chain.append(.slotAncestor(tag == 0 ? .zstack : tag == 2 ? .scroll : .hscroll, rect, corners: corners, path: path, radius: radius, clips: tag != 1))
             }
             var outer = CGPoint.zero
             for clip in clips.reversed() where clip.kind != .bounds && clip.kind != .own {
@@ -338,9 +338,9 @@ package struct LoomPageSlots {
             }
             style.opacity = former.map(follows) == true ? level : still
             let e = Element.hostedTarget(former, node: Int32(index), locals: locals, style: style, font: leaf.font, foreground: leaf.foreground, kind: kind)
-            e.adoptSlot(frame, under: chain.first); scrolls.append((e, own[...]))
+            e.adoptSlot(frame, under: chain.first)
             edits?.append(e)
-            mounts[id] = Mount(rank: rank, element: e, ancestors: chain, scrolls: scrolls, clips: clips, opacity: opacity, pin: pin, flags: flags, level: Float(level), pathOpacity: hasPath ? faded : nil, pose: pose, slide: slide, cube: cube, cubePresentation: cubePresentation, tracks: tracks)
+            mounts[id] = Mount(rank: rank, element: e, ancestors: chain, route: route, clips: clips, opacity: opacity, pin: pin, flags: flags, level: Float(level), pathOpacity: hasPath ? faded : nil, pose: pose, slide: slide, cube: cube, cubePresentation: cubePresentation, tracks: tracks)
         }
         guard data.isAtEnd else { return nil }
         for id in stale { if let old = mounts.removeValue(forKey: id) { remove(old.element) } }

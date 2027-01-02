@@ -196,7 +196,7 @@ final class FlightTests: XCTestCase {
         XCTAssertTrue(scene["input"].launchFlight("send"))
         scene["input"].runtime.set("color", .string("#00ff00"))
         scene.window.runtime.set("composer", .bool(false))
-        scene["list"].runtime.set("name", .string(LoomFlightRecord.ghostPrefix + "1"))
+        scene["list"].runtime.set("name", .string(LoomFlights.ghostPrefix + "1"))
         let red = "Rect().fill(\"#ff0000\").frame(width: 100, height: 20).margin(leading: 7, top: 109)"
         XCTAssertEqual(try shot { scene.frame(0.1) }, try shot("ZStack(alignment: .topLeading) { \(red) }.frame(width: 400, height: 400, alignment: .topLeading)"))
         scene.frame(1.1)

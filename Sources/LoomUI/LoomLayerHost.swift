@@ -1,4 +1,3 @@
-import CLoomBridge
 import CLoomMacDisplay
 import Foundation
 import LoomCore
@@ -213,21 +212,6 @@ private func cleanupTimer(_ deadline: Double, _ fire: @escaping () -> Void) -> T
     RunLoop.main.add(timer, forMode: .common); return timer
 }
 
-private extension Element {
-    func forEachName(where isWanted: (Element) -> Bool, _ body: (Element, UInt32) -> Void) {
-        var seen: [UInt64: UInt32] = [:]
-        func visit(_ element: Element, _ outer: UInt32) {
-            let row = outer != 0 ? outer : element.parent?.kind == .forEach ? UInt32(truncatingIfNeeded: (element.locals.last?.asInt ?? -1) + 1) : 0
-            let name = row << 12, key = UInt64(UInt32(bitPattern: element.node)) << 32 | UInt64(name)
-            let place = seen[key, default: 0]
-            seen[key] = place + 1
-            if isWanted(element) { body(element, name | place & 4095) }
-            element.children.forEach { visit($0, row) }
-        }
-        visit(self, 0)
-    }
-}
-
 final class LoomRustLayerPage {
     private unowned let host: LoomLayerHost
     private var cleanup: Timer? { didSet { oldValue?.invalidate() } }
@@ -254,8 +238,11 @@ final class LoomRustLayerPage {
         guard let current = runtime.pageSession, let page = current.handle else { return fail("open") }
         guard current.render(values, [], theme: session === current ? nil : (LoomRustSession.colors(text.theme, layer: true), .null)) else { return fail("advance") }
         session = current
+        var targets: LoomRustReader?
         if layout {
-            guard var frames = page.observe([.string("openingFrames")]), runtime.root.adoptPageFrames(&frames, pose: { LoomLayerHost.notePose($0, LoomLayerHost.localPose($0) != nil) }), frames.isAtEnd else { return fail("openingFrames") }
+            guard var frames = page.observe([.string("openingFrames"), .string("layers")]),
+                  runtime.root.adoptPageFrames(&frames, pose: { LoomLayerHost.notePose($0, LoomLayerHost.localPose($0) != nil) }) else { return fail("openingFrames") }
+            targets = frames
         }
         LoomLayerTransaction.begin(animated: false); defer { LoomLayerTransaction.commit() }
         let upper = host.pipeline.renderer.raisedHost?() ?? host.content
@@ -276,29 +263,27 @@ final class LoomRustLayerPage {
             if id & 255 == UInt64(LoomMacResource.media.rawValue) { host.pipeline.renderer.unhost(part) } else { part.endShading() }
             parts[id] = nil
         }
-        if layout {
-            runtime.root.forEachName(where: { !$0.style.id.isEmpty || $0.style.animation > 0 }) { element, ordinal in
-                let layers = display.layers(page: page.id, node: UInt32(bitPattern: element.node), ordinal: ordinal)
-                guard let plane = layers.first else { element.renderObject = nil; return }
-                let mounts = element.kind == .media || element.kind == .particles
-                element.renderObject = mounts ? sequence(first: plane, next: { $0.sublayers?.first }).first { $0 is LoomLayer } ?? plane : plane
-                guard element.style.animation > 0, layers.count == 1, let parent = plane.superlayer, CATransform3DIsIdentity(plane.transform) else { return }
-                let target = parent.convert(element.layoutFrameInRoot, from: root)
-                guard target != plane.frame else { return }
-                let curve = element.style.animationCurve ?? LoomCurve(kind: .timing("default"), duration: min(element.style.animation, LoomLimits.of(runtime.trust).duration), delay: 0)
-                LoomCurve.place(plane, in: target, curve: curve)
-            }
+        while targets?.isAtEnd == false {
+            guard let key = targets?.integer(8), let instance = targets?.integer(4) else { return fail("openingFrames") }
+            guard let element = runtime.projectedElement(instance: key) else { continue }
+            let layers = display.layers(page: page.id, node: .max - 2, ordinal: UInt32(instance))
+            guard let plane = layers.first else { element.renderObject = nil; continue }
+            let mounts = element.kind == .media || element.kind == .particles
+            element.renderObject = mounts ? sequence(first: plane, next: { $0.sublayers?.first }).first { $0 is LoomLayer } ?? plane : plane
+            guard element.style.animation > 0, layers.count == 1, let parent = plane.superlayer, CATransform3DIsIdentity(plane.transform) else { continue }
+            let target = parent.convert(element.layoutFrameInRoot, from: root)
+            guard target != plane.frame else { continue }
+            let curve = element.style.animationCurve ?? LoomCurve(kind: .timing("default"), duration: min(element.style.animation, LoomLimits.of(runtime.trust).duration), delay: 0)
+            LoomCurve.place(plane, in: target, curve: curve)
         }
         return true
     }
 
     private func resource(_ kind: LoomMacResource, _ id: UInt64, _ instance: UInt32, _ frame: CGRect, _ textFlags: UInt32, _ shader: LoomShaderList?) -> Any? {
-        guard let page = session?.handle else { return nil }
-        let result = loom_page_element_into(page.id, instance, &bytes, bytes.count)
-        guard result.state == 0, let raw = result.id == 0 ? bytes : (try? result.bytes()) else { return nil }
-        var reader = LoomRustReader(raw, count: result.length), style = Style()
+        guard var reader = session?.handle?.elementReader(instance, into: &bytes) else { return nil }
+        var style = Style()
         let pipeline = host.pipeline, key = id << 8 | UInt64(kind.rawValue), old = parts[key]
-        if kind == .shader, raw.first == 255, let layer = pipeline.renderer.pageShader(&reader, shader, size: frame.size, reusing: old) {
+        if kind == .shader, let layer = pipeline.renderer.pageShader(&reader, shader, size: frame.size, reusing: old) {
             parts[key] = layer; return layer
         }
         if kind == .control {

@@ -1373,6 +1373,14 @@ impl Measurements {
         Some(found.and_then(|found| found.link).map(|link| link.bytes).filter(|bytes| !bytes.is_empty()))
     }
 
+    fn holds_any_letters(&self) -> bool {
+        self.hosted.as_ref().is_some_and(|host| host.has_own_spots(host.measures_texts()))
+    }
+
+    fn holds_letters(&self, instance: u32, session: &Session<'_>) -> bool {
+        self.hosted.as_ref().is_some_and(|host| host.has_own_spots(host.measures(instance, session)))
+    }
+
     fn covered(&mut self, spot: &TextSpot, session: &Session<'_>) -> bool {
         if spot.uncovered > 0. || spot.spans == Value::Null && !spot.text.contains("||") {
             return false;
@@ -1421,21 +1429,7 @@ impl TextHost for Measurements {
         for side in [area.x, area.y, area.width, area.height] {
             host.scratch.extend_from_slice(&side.to_le_bytes());
         }
-        let (mut byte, mut unit) = (0u32, 0usize);
-        let mut intervals = Vec::new();
-        host.scratch.extend_from_slice(&0u32.to_le_bytes());
-        for ch in loom_runtime::letters::characters(&spot.text) {
-            let start = byte;
-            let from = unit;
-            byte = byte.checked_add(u32::try_from(ch.len()).ok()?)?;
-            unit += ch.encode_utf16().count();
-            if ch.trim().is_empty() { continue; }
-            if intervals.len() == 4000 { return None; }
-            intervals.push(from..unit);
-            host.scratch.extend_from_slice(&start.to_le_bytes());
-            host.scratch.extend_from_slice(&byte.to_le_bytes());
-        }
-        host.scratch[32..36].copy_from_slice(&(2 * intervals.len() as u32).to_le_bytes());
+        let intervals = host::letter_intervals(&spot.text, &mut host.scratch)?;
         host::append_text_measure(session, spot.instance, &mut host.scratch)?;
         let letters = host.asker.ask_with(host::LETTER_FRAMES, &mut host.scratch, |reply| packet(reply, |value| {
             let frames = list(value)?;
@@ -1846,6 +1840,7 @@ pub(crate) fn open_with_facts(
     let mut broken = None;
     let mut checked = None;
     let facts = std::cell::Cell::new(0);
+    let mut lazy_margin = -1.0;
     let answer = keep(
         |_| 0,
         || {
@@ -2022,6 +2017,10 @@ pub(crate) fn open_with_facts(
                 if let (Ok(page), Some(names)) = (&mut page, names) { page.set_host_texts(&names); }
                 if let (Ok(page), true) = (&mut page, lookup) { page.set_hosts_text(); }
                 Some(page.map(|page| {
+                    if matches!(mode, [Input::Bool(true), Input::Text("drawsPins")]) {
+                        let session = page.session();
+                        lazy_margin = session.row_margin(session.meta("lazyMargin")).unwrap_or(-1.0);
+                    }
                     let mut live = LivePage::boxed(page, surface, metrics, library);
                     if !initial.is_empty() || !streamed.is_empty() {
                         live.supplied_slots.resize(live.page.session().state().len(), false);
@@ -2087,7 +2086,7 @@ pub(crate) fn open_with_facts(
         Some(text) => bytes(|| Some(text.into_bytes())),
         None => LoomBridgeAnswer::empty(crate::DONE),
     };
-    LoomPageOpening { answer: reason.map_or(answer, Reason::refused), facts: facts.get(), refusal }
+    LoomPageOpening { answer: reason.map_or(answer, Reason::refused), facts: facts.get(), refusal, lazy_margin }
 }
 
 pub(crate) struct ControlResources<'a> {
@@ -3233,6 +3232,43 @@ pub(crate) fn recited_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f
     })
 }
 
+#[test]
+fn voiceover_finds_both_lines_of_a_wrapped_link() {
+    use Input::{Bool, Double, Int, List, Null, Text};
+    extern "C" fn measure<const RTL: bool>(_: u64, kind: u32, request: u64, _: usize) {
+        let reply = match kind {
+            host::TEXT => stage::packet(b"LPI1", &[Int(50), Int(32)]),
+            host::TEXT_ROWS => {
+                let xs = stage::numbers(if RTL { [50, 40, 30, 20, 10, 0] } else { [0, 10, 20, 30, 40, 50] });
+                stage::packet(b"LPI1", &[
+                    List(&[Int(0), Int(0), Int(16), List(&xs)]),
+                    List(&[Int(5), Int(16), Int(16), List(&xs)]),
+                ])
+            }
+            _ => return,
+        };
+        assert!(host::answer(request, Some(&reply)));
+    }
+    for (text, rtl) in [("A [new car](terms)[!](next)", false), ("א [אבג דהו](terms)[ז](next)", true)] {
+        let source = format!(r#"Text("{text}").markdown().id("terms")"#);
+        let stage = stage::Stage::ready_measured_by(&source, if rtl { measure::<true> } else { measure::<false> });
+        stage.page(|live| live.display_link = true);
+        let frame = query(stage.id, &[Text("frame"), Text("terms")]).unwrap();
+        let [left, top] = stage::Reply(&frame).numbers();
+        let hit = |x: f64, y: f64| {
+            let tree = query(stage.id, &[
+                Text("accessTree"), Bool(false), Int(0), Int(0), Int(200), Int(200), Int(0), Null,
+                Double(left + if rtl { 50. - x } else { x }), Double(top + y), Null, List(&[]), List(&[]), Bool(true),
+            ]).unwrap();
+            u32::from_le_bytes(tree[tree.len() - 4..].try_into().unwrap())
+        };
+        assert_eq!(hit(5., 8.), 0, "{text}");
+        assert_eq!(hit(25., 8.), 1, "{text}");
+        assert_eq!(hit(45., 24.), 2, "{text}");
+        assert_eq!(hit(25., 24.), 1, "{text}");
+    }
+}
+
 fn link_rows(snapshot: &loom_runtime::page::Snapshot<'_, '_>, metrics: &Measurements, instance: u32) -> Option<loom_runtime::controls::typing::Rows> {
     let spot = snapshot.layout.text_spot(snapshot.session, instance, loom_runtime::controls::Point::default()).ok()??;
     interaction::measured_rows(snapshot, metrics, instance, spot.inner, &spot.text, None)
@@ -3400,9 +3436,13 @@ fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f
                 if direct && live.display_link && !links.is_empty() && hit as usize == row
                     && let Some((x, y)) = local
                     && let Some(rows) = link_rows(&snapshot, &live.metrics, node.instance)
+                    && (rows.area.x..rows.area.x + rows.area.width).contains(&x)
+                    && (rows.area.y..rows.area.y + rows.area.height).contains(&y)
+                    && let Some(line) = rows.rows.iter().find(|line| (line.y..line.y + line.height).contains(&y))
                     && let Some(index) = links.iter().position(|(_, _, range)| {
-                        let r = rows.frame(range.clone(), false);
-                        x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height
+                        let units = range.start.max(line.units.start)..range.end.min(line.units.end);
+                        !units.is_empty() && line.places.span(units.clone()).is_some_and(|span| span.contains(&x))
+                            && line.places.covers(units, x)
                     })
                 {
                     hit_part = u32::try_from(index + 1).ok()?;

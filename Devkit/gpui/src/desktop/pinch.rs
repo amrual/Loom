@@ -53,6 +53,13 @@ pub fn loom_host_on_pinch(change: extern "C" fn(bool, u32, f32, f32, f32)) {
     HOOK.set(Some(change));
 }
 
+#[cfg(test)]
+pub(super) fn turn_for_test(phase: u32, [x, y]: [f32; 2], degrees: f32) {
+    if let Some(hook) = HOOK.get() {
+        hook(true, phase, x, y, degrees);
+    }
+}
+
 pub(super) fn forget() {
     HOOK.set(None);
 }

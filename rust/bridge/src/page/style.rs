@@ -126,6 +126,46 @@ fn enabled(values: Values<'_>, value: Value) -> Option<bool> {
     Some(matches!(value, Value::Spans(_)) || values.truth(value).ok()?)
 }
 
+pub(super) fn host_effect(values: Values<'_>, key: u16, value: Value, effects: &mut [u16; 6]) -> Option<bool> {
+    use PropKey::{AlphaMorphology, Backface, BeginTime, Body, BorderSides, ColorAnimation,
+        Dash, Game, HoverTint, Joint, MaskContent, MatchedGeometry, Panel3d, Physics, PointerTransform,
+        PressImage, PressTint, Replicate, Ripple, Sampling, Scrub, Speed, Stroke, TimeOffset};
+    let present = value != Value::Null;
+    let (group, bit, set) = match property_key(key) {
+        Some(AlphaMorphology) => (0, 0, present),
+        Some(PointerTransform) => (0, 1, present),
+        Some(Replicate) => (0, 2, present),
+        Some(Sampling) => (0, 3, text_present(values, value)?),
+        Some(Speed) => (0, 4, values.double(inspected_value(values, value)?).is_some_and(|x| x.is_finite() && x != 1.)),
+        Some(TimeOffset | BeginTime) => (0, 5 + key - TimeOffset as u16, values.double(inspected_value(values, value)?).is_some_and(|x| x.is_finite() && x != 0.)),
+        Some(Scrub) => (0, 7, present),
+        Some(Dash) => (0, 8, present),
+        Some(Stroke) => (0, 9, present),
+        Some(MaskContent) => (0, 10, enabled(values, value)?),
+        Some(Backface) => (1, 0, present && !enabled(values, value)?),
+        Some(Game) => (2, 0, present),
+        Some(Joint) => (2, 1, present),
+        Some(BorderSides) => (2, 2, present),
+        Some(MatchedGeometry) => (2, 3, text_present(values, value)?),
+        Some(ColorAnimation) => (2, 4, loom_runtime::display::curve(values, inspected_value(values, value)?).0 > 0.),
+        Some(Panel3d) => (2, 5, present),
+        Some(Physics) => (3, 0, present),
+        Some(Body) => (4, 0, present),
+        Some(PressImage) => (5, 0, text_present(values, value)?),
+        Some(HoverTint | PressTint | Ripple) => {
+            let tint = match inspected_value(values, value)? {
+                Value::String(id) => Color::parse(values.string(id).ok()?).is_some(),
+                _ => false,
+            };
+            if key == Ripple as u16 { (1, 1, tint) } else { (5, 1 + key - HoverTint as u16, tint) }
+        }
+        _ => return Some(false),
+    };
+    let mask = 1 << bit;
+    if set { effects[group] |= mask; } else { effects[group] &= !mask; }
+    Some(true)
+}
+
 fn has_markdown(values: Values<'_>, value: Value) -> Option<bool> {
     let (on, links, weight) = match value {
         Value::Bool(on) => (on, false, None),
