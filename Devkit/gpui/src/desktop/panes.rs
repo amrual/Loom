@@ -4632,6 +4632,19 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_loses_the_keys_frees_the_pointer() {
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, true);
+            cx.update_window(window, |_, window, _| window.activate_window()).unwrap();
+            cx.run_until_parked();
+            trial::take_desk();
+            VisualTestContext::from_window(window, cx).deactivate_window();
+            assert!(!super::super::pointer_lock::loom_pointer_locked(), "a window behind others holds no pointer");
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
     fn a_control_above_the_game_takes_the_click() {
         const COVERED: &str = "ZStack(alignment: .topLeading) { Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }\n\
             Rect().frame(width: 200, height: 40).onTap { emit(\"button\") } }";
@@ -4687,6 +4700,12 @@ mod tests {
             wheel(cx);
             assert_eq!(emitted(&["wheel"]), ["wheel"]);
             assert!(places() == before, "the page under the pointer stands still");
+            press_key(cx, window, "escape");
+            draw(cx, window);
+            TOLD.take();
+            wheel(cx);
+            assert!(places() != before, "a freed wheel scrolls the page again");
+            assert!(emitted(&["wheel"]).is_empty());
             close_all(cx, window, &pages);
         });
     }
