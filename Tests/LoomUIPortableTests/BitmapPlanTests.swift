@@ -50,17 +50,17 @@ final class BitmapPlanTests: XCTestCase {
 
     func testPicturesOfNearlyTheSameWidthShareOneCanvas() throws {
         for width in 193...208 {
-            XCTAssertEqual(LoomBitmapPlan.canvasWidth(width, height: 22, sharingStride: true), 208)
-            XCTAssertEqual(LoomBitmapPlan.canvasWidth(width, height: 22, sharingStride: false), width)
+            XCTAssertEqual(LoomBitmapPlan(width: width, height: 22, sharingStride: true)?.width, 208)
+            XCTAssertEqual(LoomBitmapPlan(width: width, height: 22, sharingStride: false)?.width, width)
         }
-        XCTAssertEqual(LoomBitmapPlan.canvasWidth(401, height: 50, sharingStride: true), 401)
-        XCTAssertEqual(LoomBitmapPlan.canvasWidth(401, height: 19, sharingStride: true), 416)
-        XCTAssertEqual(LoomBitmapPlan.canvasWidth(8192, height: 1, sharingStride: true), 8192)
-        XCTAssertEqual(LoomBitmapPlan.canvasWidth(0, height: 22, sharingStride: true), 0)
-        XCTAssertEqual(LoomBitmapPlan.canvasWidth(20, height: 0, sharingStride: true), 20)
+        XCTAssertEqual(LoomBitmapPlan(width: 401, height: 50, sharingStride: true)?.width, 401)
+        XCTAssertEqual(LoomBitmapPlan(width: 401, height: 19, sharingStride: true)?.width, 416)
+        XCTAssertEqual(LoomBitmapPlan(width: 8192, height: 1, sharingStride: true)?.width, 8192)
+        XCTAssertNil(LoomBitmapPlan(width: 0, height: 22, sharingStride: true))
+        XCTAssertNil(LoomBitmapPlan(width: 20, height: 0, sharingStride: true))
         for width in stride(from: 1, to: 9000, by: 37) {
             for height in [1, 3, 22, 64, 200, 511, 600] {
-                let canvas = LoomBitmapPlan.canvasWidth(width, height: height, sharingStride: true)
+                let canvas = try XCTUnwrap(LoomBitmapPlan(width: width, height: height, sharingStride: true)).width
                 XCTAssertGreaterThanOrEqual(canvas, width)
                 XCTAssertEqual(LoomBitmapPlan.rowBytes(canvas), LoomBitmapPlan.rowBytes(width))
                 if canvas != width { XCTAssertTrue(try XCTUnwrap(LoomBitmapPlan(width: canvas, height: height)).reusesSurface) }

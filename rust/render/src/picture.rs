@@ -1,6 +1,33 @@
 use crate::{list::Error, sampling::bytes};
 use loom_pixels::{Clip, Image, Page};
 
+pub struct Surface {
+    pub stride: usize,
+    pub width: usize,
+    pub reuses: bool,
+}
+
+impl Surface {
+    pub fn plan(width: usize, height: usize, bits: isize, sharing_stride: bool) -> Option<Self> {
+        let bytes = match bits {
+            8 => 4,
+            16 => 8,
+            _ => return None,
+        };
+        if width == 0 || height == 0 || width > i32::MAX as usize / bytes {
+            return None;
+        }
+        let stride = (width * bytes + 63) & !63;
+        let total = stride.checked_mul(height)?;
+        if total > isize::MAX as usize {
+            return None;
+        }
+        let reuses = total < 32 << 10;
+        let width = if sharing_stride && reuses { stride / bytes } else { width };
+        Some(Self { stride, width, reuses })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PictureBitmap {
     width: usize,

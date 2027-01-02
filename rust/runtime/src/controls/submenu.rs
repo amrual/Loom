@@ -466,6 +466,7 @@ mod tests {
     }
     #[test]
     fn update_and_dismissal() {
+        let titles = ["", "Branch", "Leaf"];
         let leaf = Entry {
             hovers: true,
             source: Some(1),
@@ -492,6 +493,10 @@ mod tests {
             MenuTreeWalk::default().replace(&mut tree, 0..1, 1, 2..3),
             Some(true)
         );
+        let branch = &tree[0];
+        let child = &tree[branch.children.clone()][0];
+        let submenu = &tree[child.children.clone()];
+        assert_eq!(submenu.iter().map(|item| titles[item.row.title as usize]).collect::<Vec<_>>(), ["Leaf"]);
         let entries = [tree[1].row];
         let plan = update(&entries, &[leaf], 1, None, Some(0), Some(0));
         assert_eq!(

@@ -401,15 +401,17 @@ fn effect_plan(plan: Plan) -> Option<Vec<u8>> {
 }
 
 pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason: &mut Reason) -> Option<Vec<u8>> {
-    if let [Input::Text("focusRoute"), code, letter, flags, Input::Bool(repeat), Input::Bool(focused), Input::Bool(routes), Input::Bool(shortcuts)] = *request {
-        use loom_runtime::controls::{input_keys, keyboard::{COMMAND, CONTROL, OPTION, SHIFT}};
-        let mut w = Writer(Vec::new());
-        if integer::<u16>(code)? == 53 && live.page.holds_press() && !live.page.typing().is_some_and(|field| field.holds_text()) {
-            w.byte(1 << 6)?;
+    if let [Input::Text("focusRoute"), code, letter, flags, Input::Bool(repeat), Input::Bool(focused), Input::Bool(routes), Input::Bool(shortcuts), Input::Bool(game), scene] = *request {
+        use loom_runtime::controls::{held_keys, input_keys, keyboard::{COMMAND, CONTROL, OPTION, SHIFT}};
+        let mut w = Writer(Vec::with_capacity(24));
+        if !game && integer::<u16>(code)? == 53 && live.page.holds_press() && !live.page.typing().is_some_and(|field| field.holds_text()) {
+            w.byte(6)?;
             w.string("escape")?;
+            w.byte(7)?;
+            w.byte(0)?;
             return Some(w.0);
         }
-        if let Some(field) = super::interaction::active_editor(live) {
+        if !game && let Some(field) = super::interaction::active_editor(live) {
             w.byte(1)?;
             super::library::input(&mut w, Input::List(&[Input::Int(id as i64), Input::Int(field.0 as i64), Input::Int(live.editing.1 as i64)]))?;
             return Some(w.0);
@@ -418,21 +420,50 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         let flags = integer::<u32>(flags)?;
         let letter = match letter { Input::Text(s) => Some(s), Input::Null => None, _ => return None };
         let key = input_keys::navigation(code);
-        let shortcut = if key.is_none() {
+        let shortcut = if !game && key.is_none() {
             input_keys::shortcut(&super::interaction::field_rules(None), code, letter, flags).ok()?
         } else { None };
-        let name = key.or(shortcut.as_deref());
-        let reserves = focused && routes && code != 53 && key.is_some_and(|key| {
-            live.page.focused_identity().and_then(|who| instance(&live.page, who.0 as i64))
-                .and_then(|at| live.page.focus_takes_key(at, key)) == Some(true)
-        });
-        let offer = routes && (key.is_some() || shortcuts && shortcut.is_some());
-        let direct = offer && !repeat && (shortcuts || matches!(key, Some("return" | "space")));
-        let select = focused && matches!(code, 123 | 124) && flags & (SHIFT | CONTROL | OPTION | COMMAND) == SHIFT;
-        w.byte(u8::from(reserves) << 1 | u8::from(offer) << 2 | u8::from(direct) << 3
-            | u8::from(code == 48) << 4 | u8::from(select) << 5
-            | u8::from(code != 48 && code != 53 && name.is_some()) << 6 | u8::from(code == 53) << 7)?;
-        w.string(name.unwrap_or(""))?;
+        let name = if game { letter } else { key.or(shortcut.as_deref()) };
+        if let Input::Text(scene) = scene {
+            let modifiers = (flags >> 17 & 15) | if repeat { held_keys::REPEAT } else { 0 };
+            if let Some((taken, offer)) = live.page.snapshot().ok().and_then(|s| super::scene_keys::press(s, scene, modifiers)).flatten() {
+                if taken {
+                    if !repeat { live.page.show_rows_again(); }
+                    w.byte(2)?;
+                }
+                if offer {
+                    let direct = live.page.session().trust() == super::Trust::App || shortcuts && !repeat;
+                    w.byte(if direct { 4 } else { 3 })?;
+                }
+                if taken { return Some(w.0) }
+            }
+        }
+        let mut reserves = |name: &str| {
+            focused && name.len() <= 128 && live.page.focused_identity().and_then(|who| instance(&live.page, who.0 as i64))
+                .and_then(|at| live.page.focus_takes_key(at, name)) == Some(true)
+        };
+        if game {
+            let name = name?;
+            w.byte(if reserves(if name == "tab" { "" } else { name }) { 5 } else { 8 })?;
+            return Some(w.0);
+        }
+        if let Some(name) = name {
+            w.byte(6)?;
+            w.string(name)?;
+        }
+        if routes && code != 53 && key.is_some_and(reserves) { w.byte(7)?; }
+        if routes && (key.is_some() || shortcuts && shortcut.is_some()) {
+            let direct = !repeat && (shortcuts || matches!(key, Some("return" | "space")));
+            w.byte(if direct { 9 } else { 8 })?;
+        }
+        if code == 48 {
+            w.byte(10)?;
+        } else {
+            if focused && matches!(code, 123 | 124) && flags & (SHIFT | CONTROL | OPTION | COMMAND) == SHIFT { w.byte(11)?; }
+            if code == 53 { w.byte(12)?; }
+            else if name.is_some() { w.byte(7)?; }
+            w.byte(0)?;
+        }
         return Some(w.0);
     }
     if live.display_link {
@@ -441,7 +472,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 let snap = live.page.snapshot().ok()?;
                 if snap.revision != *revision as u64 { return None }
                 let instance = integer(*instance)?;
-                let rows = super::link_rows(&snap, &live.metrics, instance)?;
+                let rows = super::link_rows(&snap, &live.metrics, &live.hosted_texts, instance)?;
                 let part = rows.frame(integer(*from)?..integer(*to)?, false);
                 let part = match *area {
                     [] => part,
@@ -1360,7 +1391,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 if item.kind == 16 { write_locals(session, at as u32, &mut w, None, std::iter::empty())?; }
                 w.u32(item.parent.map_or(u32::MAX, |parent| all[parent as usize].node.0))?;
                 let mut props = item.properties.slice(session.properties())?.iter().filter(|p| {
-                    matches!(item.kind, 12 | 30 | 13 | 33) && p.action.is_none() && p.binding.is_none()
+                    matches!(item.kind, 12 | 30 | 13 | 33) && p.action.is_none() && p.binding.is_none() && super::style::native_property(p.key)
                 });
                 w.count(props.clone().count())?;
                 for p in &mut props {
@@ -2733,6 +2764,12 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 }
                 Some(())
             }).ok()?;
+        }
+        [Input::Text("hitPager"), x, y, Input::Int(id), delta] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            let pager = loom_runtime::identity::InstanceId(id as u64);
+            page.can_begin_paging(pager, point, number(delta)?).ok()?.then_some(())?;
+            w.byte(1)?;
         }
         [Input::Text(kind @ ("hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap")), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
@@ -5969,16 +6006,18 @@ VStack { Rect().frame(width: 40, height: 30).id("row").disabled(locked) }.disabl
         use loom_runtime::controls::keyboard::{COMMAND, SHIFT};
         let id = test_page("Rect()");
         let route = |code, modifiers: u32, repeats, shortcuts| {
-            let answer = query(id, &[Text("focusRoute"), Int(code), Text("A"), Int(modifiers.into()), Bool(repeats), Bool(true), Bool(true), Bool(shortcuts)]).unwrap();
-            (answer[0], String::from_utf8(answer[5..].to_owned()).unwrap())
+            let answer = query(id, &[Text("focusRoute"), Int(code), Text("A"), Int(modifiers.into()), Bool(repeats), Bool(true), Bool(true), Bool(shortcuts), Bool(false), Input::Null]).unwrap();
+            assert_eq!(answer[0], 6);
+            let end = 5 + u32::from_le_bytes(answer[1..5].try_into().unwrap()) as usize;
+            (answer[end..].to_owned(), String::from_utf8(answer[5..end].to_owned()).unwrap())
         };
-        assert_eq!(route(123, SHIFT, false, false), (4 | 32 | 64, "left".into()));
-        assert_eq!(route(36, 0, false, false), (4 | 8 | 64, "return".into()));
-        assert_eq!(route(36, 0, true, true), (4 | 64, "return".into()));
-        assert_eq!(route(0, COMMAND, false, false), (64, "a".into()));
-        assert_eq!(route(0, COMMAND, false, true), (4 | 8 | 64, "a".into()));
-        assert_eq!(route(48, 0, false, false), (16, "tab".into()));
-        assert_eq!(route(53, 0, false, false), (4 | 128, "escape".into()));
+        assert_eq!(route(123, SHIFT, false, false), (vec![8, 11, 7, 0], "left".into()));
+        assert_eq!(route(36, 0, false, false), (vec![9, 7, 0], "return".into()));
+        assert_eq!(route(36, 0, true, true), (vec![8, 7, 0], "return".into()));
+        assert_eq!(route(0, COMMAND, false, false), (vec![7, 0], "a".into()));
+        assert_eq!(route(0, COMMAND, false, true), (vec![9, 7, 0], "a".into()));
+        assert_eq!(route(48, 0, false, false), (vec![10], "tab".into()));
+        assert_eq!(route(53, 0, false, false), (vec![8, 12, 0], "escape".into()));
         assert!(crate::free(id));
     }
 

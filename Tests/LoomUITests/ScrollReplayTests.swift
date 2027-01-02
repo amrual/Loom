@@ -130,4 +130,66 @@ final class ScrollReplayTests: XCTestCase {
         XCTAssertTrue(difference.contains(" in Swift and "), difference)
     }
 }
+
+final class HostedResizeReplayTests: LoomUITestCase {
+    func testLastRowPixelsAtEveryRecordedHeight() throws {
+        let up = Array(stride(from: 388, through: 500, by: 8))
+        let all = [390, 420, 500, 440, 380] + up + up.reversed()
+        for bottom in [true, false] {
+            for mode in ["window", "dragged", "inside", "pulled"] {
+                let inside = mode == "inside"
+                let key = "resize-\(bottom ? "bottom" : "top")-\(mode)"
+                let reference: [ShownRows] = try swiftDrawing(key)
+                let sizes = bottom ? all : up + (mode == "pulled" ? Array(repeating: 500, count: 40) : [])
+                let anchor = bottom ? "(anchor: .bottom)" : ""
+                let page = EventRecording.Page(loom: [
+                    "state rows = []",
+                    "state bar = \(inside ? 120 : 0)",
+                    "VStack(spacing: 0) {",
+                    "ScrollView\(anchor) { List(spacing: 0) { for item in rows key item.id {",
+                    "Rect().fill(item.color).frame(height: item.height).fillWidth()",
+                    "} } }.fillHeight()",
+                    "Rect().fill(\"#336699\").fillWidth().frame(height: bar)",
+                    "}"
+                ], width: 300, height: 500, rows: 300, heights: bottom ? [30, 35, 160, 40, 45] : [40])
+                XCTAssertEqual(sizes.count, reference.count, key)
+                try EventStage.open(page) { stage in
+                    let view = stage.view
+                    let scroll = try stage.element(.scroll)
+                    if !inside { view.window?.setContentSize(CGSize(width: 300, height: 380)) }
+                    for _ in 0..<4 {
+                        view.scroll(scroll, toOffset: scroll.maxScrollOffset)
+                        stage.show()
+                    }
+                    if mode == "dragged" { view.viewWillStartLiveResize() }
+                    if mode == "pulled" {
+                        for (dy, phase) in [(-4, 1), (-60, 2), (-60, 2), (0, 4)] as [(Int32, Int64)] {
+                            stage.clock += EventStage.frame
+                            let event = wheel(dy: dy, phase: phase, at: stage.clock)
+                            view.scrollWheel(with: event, at: CGPoint(x: 150, y: 200))
+                            stage.show()
+                        }
+                    }
+                    for (i, height) in sizes.enumerated() {
+                        if inside { set(view, "bar", .int(500 - height)) }
+                        else { view.window?.setContentSize(CGSize(width: 300, height: height)) }
+                        stage.clock += EventStage.frame
+                        _ = view.display.advance(to: stage.opened + stage.clock - EventStage.start)
+                        stage.show()
+                        let frame = try ShownRows(stage)
+                        let gap = CGFloat(height) - (frame.rows[299]?.upperBound ?? 0)
+                        if !bottom && mode == "pulled" {
+                            if i == 0 { XCTAssertGreaterThan(gap, 20) }
+                            XCTAssertLessThan(gap, 40)
+                            if i == sizes.count - 1 { XCTAssertEqual(gap, 0) }
+                        } else {
+                            XCTAssertNil(frame.difference(from: reference[i]), "\(key) frame \(i)")
+                        }
+                        if mode != "pulled" { XCTAssertEqual(gap, 0, "\(key) frame \(i)") }
+                    }
+                }
+            }
+        }
+    }
+}
 #endif

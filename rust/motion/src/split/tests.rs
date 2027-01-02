@@ -308,12 +308,16 @@ fn the_measures_of_the_content_stay_while_it_is_gone() {
 
 #[test]
 fn a_list_on_the_right_takes_its_width_from_the_end() {
-    for (list_trails, right_to_left) in [(true, false), (false, true)] {
+    for (list_trails, right_to_left, height) in [(true, false, 600.), (false, true, 600.), (false, true, 300.)] {
         let mut scene = Scene::dual(1000., 300.);
-        scene.change(|host| (host.list_trails, host.right_to_left) = (list_trails, right_to_left));
+        scene.change(|host| {
+            host.size.height = height;
+            host.list_trails = list_trails;
+            host.right_to_left = right_to_left;
+        });
         scene.layout();
         assert!(scene.split.list_on_right());
-        assert_eq!(scene.frame(0), rect(700., 0., 300., 600.));
+        assert_eq!(scene.frame(0), rect(700., 0., 300., height));
         assert_eq!(scene.split.handle().mid_x(), 700.);
         assert_eq!(scene.slot(), (0., 300.));
     }
@@ -644,6 +648,23 @@ fn the_end_of_a_fold_is_told_and_also_when_a_resize_ends_it() {
 }
 
 #[test]
+fn unchanged_folder_width_starts_no_slide_or_resize() {
+    let mut scene = Scene::dual(1400., 300.);
+    scene.change(|host| host.size.height = 300.);
+    let folders = scene.rail(90., 90., false);
+    scene.lay_out();
+    let accessory = Accessory { pane: folders, trails: false, collapsed_width: 90. };
+    let proportion = Some(Proportion { min: 90., max: 90. });
+    let mut acts = scene.tell(Ask::Slide { animated: true, folds: false });
+    acts.extend(scene.tell(Ask::Pane { pane: folders, proportion, accessory: Some(accessory) }));
+    acts.extend(scene.lay_out());
+    acts.extend(scene.tell(Ask::BeginSlide));
+    assert!(!scene.split.is_animating());
+    assert!(!scene.split.runs());
+    assert!(!acts.iter().any(|act| matches!(act, Act::BeginResize | Act::EndResize)));
+}
+
+#[test]
 fn a_slide_needs_a_shown_split_that_moves() {
     let still: [fn(&mut Host); 4] =
         [|host| host.is_shown = false, |host| host.resizes = true, |host| host.reduces_motion = true, |_| {}];
@@ -833,6 +854,28 @@ fn a_side_pane_comes_and_goes_in_a_slide() {
         assert_eq!(scene.after(0.2), [Step::Move, Step::Layout, removed, Step::Shift]);
         assert_eq!((edge(&scene), scene.split.trailing().pane, scene.split.docked()), (0., None, None));
     }
+}
+
+#[test]
+fn an_opening_panel_defers_its_slot_until_layout() {
+    let mut scene = Scene::dual(1400., 300.);
+    scene.change(|host| host.size.height = 300.);
+    scene.lay_out();
+    let pane = scene.name();
+    let request = Request { pane: Some(pane), width: 320., content_minimum: 380., animated: true, ..Request::default() };
+    scene.tell(Ask::Request(request, Docked::default()));
+    let slot = |acts: &[Act]| acts.iter().find_map(|act| match act {
+        Act::Slot { pane: 2, trailing, .. } => Some(*trailing),
+        _ => None,
+    });
+    assert_eq!(slot(&scene.lay_out()), Some(0.));
+    scene.host.awaits_layout = true;
+    scene.host.now = 9.;
+    let pending = scene.tell(Ask::Step);
+    assert_eq!(slot(&pending), None);
+    assert!(pending.contains(&Act::Layout));
+    scene.host.awaits_layout = false;
+    assert_eq!(slot(&scene.lay_out()), Some(320.));
 }
 
 #[test]

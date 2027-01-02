@@ -163,7 +163,8 @@ enum {
     LoomDirtyUnpoolable = 1u << 11,
     LoomDirtyCapture     = 1u << 12,
     LoomDirtySpinner     = 1u << 13,
-    LoomDirtyCheckmark   = 1u << 14
+    LoomDirtyCheckmark   = 1u << 14,
+    LoomDirtyTextStrips  = 1u << 15
 };
 
 @interface NSObject (LoomLayerFilter)
@@ -1441,6 +1442,7 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
     CGFloat _backing;
     LoomMacDisplay *_panel;
     BOOL _enabled;
+    BOOL _hasTextStrips;
     CALayer *_root;
     CALayer *_lowerRoot;
     CALayer *_upperRoot, *_liftRoot;
@@ -1994,6 +1996,20 @@ static void finishPooledLayers(LoomMacDisplay *display) {
         _missingPictures = [NSMutableSet new];
     }
     return self;
+}
+
+- (void)discardTextStrips {
+    if (!_hasTextStrips) return;
+    for (CALayer *layer in [(__bridge NSDictionary *)_layers objectEnumerator]) {
+        if (![layer isKindOfClass:LoomDisplayLayer.class]) continue;
+        LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
+        if (!(dl->_dirty & LoomDirtyTextStrips)) continue;
+        releasePaint(dl);
+        detachInline(self, dl);
+        dl.sublayers = nil;
+        dl->_dirty &= ~(LoomDirtyTextStrips | LoomDirtySublayers);
+    }
+    _hasTextStrips = NO;
 }
 
 - (void)dealloc {
@@ -3430,7 +3446,12 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 CAEdgeAntialiasingMask edges = (p->_antialiased || s->radii[0] > 0) ? kAllEdges : 0;
                 if (dl) {
                     BOOL pair = p->_overlayScale > 0 && (s->flags & 128);
-                    if (!p->_mount) detachInline(display, dl);
+                    if (!p->_mount || (dl->_dirty & LoomDirtyTextStrips)) detachInline(display, dl);
+                    dl->_dirty &= ~LoomDirtyTextStrips;
+                    if (s->kind == LoomMacResourceText && (s->flags & (1u << 12))) {
+                        dl->_dirty |= LoomDirtyTextStrips;
+                        display->_hasTextStrips = YES;
+                    }
                     if (!pair && (dl->_dirty & LoomDirtyCheckmark)) releasePaint(dl);
                     if ((dl->_dirty & LoomDirtySublayers) && !dl->_inlineMedia && !(dl->_dirty & LoomDirtyCheckmark)) {
                         dl.sublayers = nil;

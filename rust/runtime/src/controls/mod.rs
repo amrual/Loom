@@ -32,6 +32,7 @@ pub mod field_window;
 pub mod filter;
 pub mod focus;
 pub mod gesture;
+pub mod haptics;
 pub mod history;
 pub mod hit;
 pub mod held_keys;

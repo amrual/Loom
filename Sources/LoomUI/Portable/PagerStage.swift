@@ -14,8 +14,6 @@ protocol PagerStage: AnyObject {
     var paging: LoomViewPaging { get }
     var openRowHasEdge: Bool { get }
     func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)?
-    func drawnContains(_ e: Element, _ p: CGPoint) -> Bool
-    func rect(of e: Element) -> CGRect
     func isRendered(_ element: Element) -> Bool
     func layOutHeldChanges()
     func updateNow()
@@ -60,8 +58,8 @@ extension PagerStage {
         let target = paging.pager
         let sign: CGFloat = target?.rightToLeft == true ? -1 : 1
         let (consumed, step) = paging.gesture.handle(event, inverted: LoomPlatformView.isScrollInverted, pager: target) { delta in
-            guard let e = target else { return false }
-            return canBeginPaging(e, towards: delta * sign, at: p)
+            guard let e = target, isRendered(e), !openRowHasEdge, let id = e.scrollInstance else { return false }
+            return runtime.request([.string("hitPager"), .double(p.x), .double(p.y), .int(Int(truncatingIfNeeded: id)), .double(delta * sign)], observing: true) != nil
         }
         guard let e = target else { return consumed }
         switch step {
@@ -74,26 +72,6 @@ extension PagerStage {
         case let .release(_, target): settlePager(e, to: target)
         }
         return consumed
-    }
-
-    private func canBeginPaging(_ e: Element, towards delta: CGFloat, at p: CGPoint) -> Bool {
-        guard !e.style.disabled, isRendered(e) else { return false }
-        let neighbor = delta > 0 ? e.selectedPage - 1 : e.selectedPage + 1
-        guard neighbor >= 0, neighbor < e.pageCount, drawnContains(e, p) else { return false }
-        if openRowHasEdge { return false }
-        if runtime.document.uses(.blocksPaging),
-           runtime.request([.string("hitPager"), .double(p.x), .double(p.y)], observing: true) == nil { return false }
-        let blocker = hit(runtime.root, p) { x in
-            (x.kind == .hscroll && !x.style.pager && x.contentSize.width > x.frame.width) || (!x.style.disabled && revealEdgeBlocksPaging(x, at: p)) || x.style.onSwipe != nil
-        }?.0
-        return blocker.map { $0 !== e && !$0.isDescendant(of: e) } ?? true
-    }
-
-    func revealEdgeBlocksPaging(_ row: Element, at p: CGPoint) -> Bool {
-        guard case let .record(options) = row.style.reveal else { return false }
-        guard let edge = options["edge"]?.asDouble, edge > 0 else { return true }
-        let frame = rect(of: row)
-        return p.x - frame.minX <= CGFloat(edge) || p.x - frame.minX >= frame.width - CGFloat(edge)
     }
 
     func catchPager(_ e: Element, at x: CGFloat) {

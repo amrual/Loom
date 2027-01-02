@@ -3508,12 +3508,12 @@ final class MacPageTests: XCTestCase, PageEvents {
         app.startSources()
         host.updateNow()
         let tier = try XCTUnwrap(host.renderer.liveGlassGroups.values.flatMap(\.tiers).first)
-        XCTAssertEqual(tier.size, CGSize(width: 200, height: 80))
+        XCTAssertEqual(tier.host.frame.size, CGSize(width: 200, height: 80))
         for size in [CGSize(width: 300, height: 90), CGSize(width: 340, height: 90), CGSize(width: 260, height: 70)] {
             host.frame.size = size
             host.updateNow()
             XCTAssertEqual(tier.members.first?.placed.width, size.width)
-            XCTAssertEqual(tier.size, size)
+            XCTAssertEqual(tier.host.frame.size, size)
         }
         app.set(["spacing": .int(3)])
         host.updateNow()

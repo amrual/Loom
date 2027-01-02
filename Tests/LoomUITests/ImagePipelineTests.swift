@@ -2,7 +2,6 @@ import AppKit
 import XCTest
 @testable import LoomCore
 @testable import LoomUI
-import LoomCompiler
 
 final class ImagePipelineTests: XCTestCase {
     private func photo(_ w: Int = 40, _ h: Int = 20, alpha: CGFloat = 1) -> CGImage {
@@ -67,12 +66,7 @@ final class ImagePipelineTests: XCTestCase {
         LoomImagePipeline.purge()
     }
 
-    func testImagePropsCompile() throws {
-        let doc = try LoomCompiler.compile("Image(\"x\").frame(width: 20, height: 20).contentMode(\"fill\").crossfade()")
-        let rt = LoomTestPage(document: try Document(data: doc.encoded()))
-        var image: Element? = rt.root.kind == .image ? rt.root : nil
-        rt.root.forEachDescendant { if $0.kind == .image { image = $0 } }
-        XCTAssertEqual(image?.style.contentMode, "fill")
+    func testImageLayerGravity() {
         XCTAssertEqual(ImageLayer.gravity("center"), .center)
         XCTAssertEqual(ImageLayer.gravity("fill"), .resizeAspectFill)
         XCTAssertEqual(ImageLayer.gravity("stretch"), .resize)

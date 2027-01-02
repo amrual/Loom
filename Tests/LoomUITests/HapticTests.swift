@@ -88,7 +88,7 @@ final class HapticTests: XCTestCase {
         for _ in 0..<6 { view.session.handle("tap", [.string("generic")], directInput: true) }
         taps += 6
         XCTAssertEqual(performer.played.count, min(taps, LoomHapticBudget.plugin.tapsPerSecond))
-        XCTAssertEqual(view.hapticGate?.refusedTaps, taps - LoomHapticBudget.plugin.tapsPerSecond)
+        XCTAssertEqual(view.hapticState?.refusedTaps, taps - LoomHapticBudget.plugin.tapsPerSecond)
     }
 
     func testAppDocumentsNeedNoUserAction() throws {
@@ -145,38 +145,5 @@ final class HapticTests: XCTestCase {
         XCTAssertEqual(performer.kinds, [.generic, .alignment, .levelChange], "a new pattern drops the steps of the one it replaces")
         runScheduled()
         XCTAssertEqual(performer.kinds.last, .alignment)
-    }
-
-    func testPatternStepsAreBounded() {
-        let budget = LoomHapticBudget.plugin
-        let long = LoomHapticGate.steps(.list((0..<20).flatMap { _ in [Value.string("generic"), .int(30)] }), budget: budget)
-        XCTAssertEqual(long.count, budget.patternTaps)
-        let slow = LoomHapticGate.steps(.list([.string("generic"), .int(600), .string("generic"), .int(600), .string("levelChange")]), budget: budget)
-        XCTAssertEqual(slow.map(\.delay), [0, 0.6], "steps past 1 s are dropped")
-        let huge = LoomHapticGate.steps(.list([.double(.infinity), .int(-50), .string("generic"), .int(99999), .string("generic")]), budget: budget)
-        XCTAssertEqual(huge.map(\.delay), [0, 1], "a pause is clamped to the pattern length and the last tap may land at 1 s")
-        XCTAssertTrue(LoomHapticGate.steps(.string("generic"), budget: budget).isEmpty)
-        let tight = LoomHapticGate.steps(.list([.string("generic"), .string("generic"), .int(5), .string("generic")]), budget: budget)
-        XCTAssertEqual(tight.map { ($0.delay * 1000).rounded() }, [0, 20, 40])
-    }
-
-    func testTheGateWindowFollowsTheLastUserAction() {
-        var gate = LoomHapticGate(budget: .plugin)
-        XCTAssertFalse(gate.admitCall(directInput: false, actions: 0, actionAge: 0), "no user action yet")
-        XCTAssertTrue(gate.admitCall(directInput: false, actions: 1, actionAge: 1.5))
-        XCTAssertFalse(gate.admitCall(directInput: false, actions: 1, actionAge: 2.5), "more than 2 s after the action")
-        XCTAssertTrue(gate.admitCall(directInput: true, actions: 2, actionAge: 0))
-        XCTAssertTrue(gate.admitCall(directInput: false, actions: 2, actionAge: 0.1))
-        XCTAssertTrue(gate.admitCall(directInput: false, actions: 2, actionAge: 0.2))
-        XCTAssertTrue(gate.admitCall(directInput: false, actions: 2, actionAge: 0.3))
-        XCTAssertFalse(gate.admitCall(directInput: false, actions: 2, actionAge: 0.4), "4 calls per action")
-        XCTAssertTrue(gate.admitCall(directInput: true, actions: 3, actionAge: 0))
-        XCTAssertEqual(gate.refusedCalls, 3)
-
-        var rate = LoomHapticGate(budget: .plugin)
-        for i in 0..<8 { XCTAssertTrue(rate.admitTap(at: 10 + Double(i) * 0.01)) }
-        XCTAssertFalse(rate.admitTap(at: 10.5))
-        XCTAssertTrue(rate.admitTap(at: 11.001))
-        XCTAssertEqual(rate.performed, 9)
     }
 }

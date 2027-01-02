@@ -1,0 +1,12 @@
+state items = []
+ScrollView {
+    List(spacing: 0) {
+        for item in items key item.id {
+            if item.s {
+                Rect().fill("#808080").frame(height: 30).fillWidth().id("r\(item.id)").sticky()
+            } else {
+                Rect().fill("#3366cc").frame(height: 44).fillWidth().id("r\(item.id)")
+            }
+        }
+    }
+}.id("feed")

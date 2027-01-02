@@ -369,6 +369,68 @@ fn a_double_click_takes_a_word_of_its_paragraph() {
 }
 
 #[test]
+fn pointer_selects_characters_words_and_paragraphs_on_the_grid() {
+    let id = opened("one two\nsix", 200.);
+    let (mut anchor, mut head) = (0, 0);
+    for (phase, x, y, clicks, shift, expected) in [
+        (1, 11., 5., 1, false, Some((1, 0))),
+        (2, 59., 5., 1, false, Some((1, 5))),
+        (3, 59., 5., 1, false, None),
+        (1, 5., 25., 1, true, Some((1, 7))),
+        (1, 58., 5., 2, false, Some((4, 3))),
+        (2, 11., 5., 2, false, Some((0, 7))),
+        (3, 11., 5., 1, false, None),
+        (1, 11., 5., 3, false, Some((0, 8))),
+    ] {
+        let given = hit(id, x, y, Touch::default()).hit;
+        let result = hit(id, x, y, Touch { phase, clicks, shift, anchor, head, given, inside: false });
+        if let Some((start, length)) = expected {
+            assert_eq!(result.selection, Span::new(start, length), "{x}, {y}");
+            (anchor, head) = (result.pose.anchor, result.pose.head);
+        } else {
+            assert_eq!(result.pose.anchor, Pose::default().anchor);
+        }
+    }
+    assert!(free(id));
+}
+
+#[test]
+fn a_released_press_in_the_selection_places_the_caret() {
+    let id = opened("one two", 200.);
+    let given = hit(id, 31., 10., Touch::default()).hit;
+    let down = hit(id, 31., 10., Touch { phase: 1, clicks: 1, inside: true, head: 7, given, ..Default::default() });
+    assert!(down.pending);
+    assert_eq!(down.pose.anchor, Pose::default().anchor);
+    assert_eq!((down.start, down.length), (0, 7));
+    let up = hit(id, 31., 10., Touch { phase: 3, head: 7, ..Default::default() });
+    assert_eq!(up.selection, Span::new(3, 0));
+    assert!(free(id));
+}
+
+#[test]
+fn the_drag_starts_after_three_points_and_targets_the_first_caret() {
+    for (value, width, end, x, dragged) in [("one two three", 200., 8, 59., "two "), ("one two", 100., 7, 25., "two")] {
+        let id = opened(value, width);
+        let given = hit(id, 55., 10., Touch::default()).hit;
+        let down = hit(id, 55., 10., Touch { phase: 1, clicks: 1, inside: true, anchor: 4, head: end, given, ..Default::default() });
+        assert!(down.pending);
+        let drag = |x| hit(id, x, 10., Touch { phase: 2, anchor: 4, head: end, ..Default::default() });
+        if end == 8 {
+            assert!(!drag(57.).drag);
+        }
+        let moved = drag(x);
+        assert!(moved.drag);
+        assert_eq!(&text(id)[moved.start..moved.start + moved.length], dragged);
+        let at = hit(id, 1., 10., Touch::default()).hit.index;
+        assert_eq!(at, 0);
+        let bytes = read(frames(id, &Packet::default().counts(&[at, at]).flags(&[false]).0.0));
+        let caret = Input(&bytes).frame().unwrap();
+        assert_eq!((caret.x, caret.y, caret.width, caret.height), (0., 0., 1., 20.));
+        assert!(free(id));
+    }
+}
+
+#[test]
 fn hosted_pointer_selects_the_empty_line_after_a_final_break() {
     for text in ["the\n", "אב\n", "a\n\n", "👍🏽\n"] {
         let id = opened(text, 200.);
@@ -432,16 +494,15 @@ fn lines_given_by_the_mac_are_used_as_they_are() {
     let id = open(0, &[]).id;
     let mut packet = state(0..0, "ab\u{5d0}\n", 90.).counts(&[0, 0]).numbers(&[1.]);
     packet = packet.flags(&[true]).numbers(&[17., 18.]).flags(&[true]);
-    packet = packet.numbers(&[0., 0., 33., 36.]).numbers(&[0., 21., 90., 15.]).counts(&[1, 0, 4]);
-    packet = packet.numbers(&[0., 0., 90., 21., 5., 0., 33., 21., 16.]).counts(&[4]);
-    for (at, left, right, rtl) in [(0, 5., 12., false), (1, 12., 20., false), (2, 20., 33., true), (3, 33., 90., false)] {
-        packet = packet.counts(&[at, at + 1]).numbers(&[left, right]).flags(&[rtl]);
+    packet = packet.flags(&[true]).counts(&[0, 4]);
+    packet = packet.numbers(&[0., 0., 90., 21., 5., 0., 33., 21., 16.]);
+    for (at, left, right) in [(0, 5., 12.), (1, 12., 20.), (2, 20., 33.), (3, 33., 90.)] {
+        packet = packet.flags(&[true]).counts(&[at, at + 1]).numbers(&[left, right]);
     }
-    packet = packet.counts(&[4]);
-    for (at, x) in [(0, 5.), (1, 12.), (2, 33.), (3, 20.)] {
-        packet = packet.counts(&[at]).numbers(&[x]);
-    }
-    let bytes = read(lay(id, &packet.counts(&[1, 2, 3, 0]).0.0));
+    packet = packet.flags(&[false, true]).counts(&[4]).numbers(&[0., 7., 28., 15.]);
+    packet = packet.counts(&[1, 2, 3]).flags(&[true, false]);
+    packet = packet.numbers(&[0., 0., 33., 36.]).numbers(&[0., 21., 90., 15.]);
+    let bytes = read(lay(id, &packet.counts(&[0]).0.0));
     let mut answer = Input(&bytes);
     assert_eq!(answer.some(Input::frame).unwrap().unwrap().height, 36.);
     assert_eq!(answer.frame().unwrap().y, 21.);
@@ -454,6 +515,26 @@ fn lines_given_by_the_mac_are_used_as_they_are() {
     assert_eq!([caret(1), caret(2), caret(3)], [(12., 0., 21.), (33., 0., 21.), (20., 0., 21.)]);
     assert_eq!(caret(4), (0., 21., 17.));
     assert_eq!(hit(id, 22., 3., Touch::default()).hit.index, 3);
+}
+
+#[test]
+fn native_glyphs_merge_before_direction_and_visual_order() {
+    let mut packet = Packet::default().counts(&[4, 9]).numbers(&[0., 0., 90., 21., 5., 0., 33., 21., 16.]);
+    for (start, end, left, right) in [(4, 5, 5., 12.), (5, 7, 24., 30.), (6, 8, 21., 33.), (8, 9, 12., 21.)] {
+        packet = packet.flags(&[true]).counts(&[start, end]).numbers(&[left, right]);
+    }
+    packet = packet.flags(&[false, true]).counts(&[6]).numbers(&[0., 28., 28., 16., 16., 7.]);
+    packet = packet.counts(&[2, 0, 1]).flags(&[false]).counts(&[1, 5]).flags(&[true]);
+    let line = Input(&packet.0.0).line().unwrap();
+    assert_eq!(line.turned, [5..9]);
+    assert_eq!(line.carets[5], (9, 12.));
+    assert_eq!(line.cells.len(), 3);
+    assert!(!line.cells[0].rtl);
+    assert_eq!(line.cells[1].start, 8);
+    let merged = line.cells[2];
+    assert_eq!((merged.range(), merged.min, merged.max, merged.rtl), (5..8, 21., 33., true));
+    packet.0.0.pop();
+    assert!(Input(&packet.0.0).line().is_none());
 }
 
 #[test]

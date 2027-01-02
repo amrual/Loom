@@ -200,3 +200,68 @@ fn a_capture_hint_fades_from_its_shown_opacity_and_holds_before_leaving() {
     assert_eq!(track.values, [0.4, 1., 1., 0.]);
     assert_eq!(track.times, [0., 0.15 / 2.8, 2.5 / 2.8, 1.]);
 }
+
+#[test]
+fn one_curve_covers_the_values_and_their_key_times() {
+    use crate::session::Input::{Double, Int, List, Record};
+    use loom_motion::TimingCurve;
+    use loom_motion::layer_motion::runs::{Playback, Run, Value::Number};
+
+    let (_, tracks) = tracks(Record(&[
+        ("opacity", List(&[Int(0), Double(0.2), Int(1)])),
+        ("times", List(&[Int(0), Double(0.25), Int(1)])),
+        ("timelineCurve", List(&[Double(0.4), Int(0), Double(0.2), Int(1)])),
+        ("duration", Int(1)),
+    ]), LayerSurface::default()).unwrap();
+    let [track] = tracks.as_slice() else { panic!() };
+    assert_eq!(track.path, "opacity");
+    assert!(track.curves.is_empty());
+    let options = KeyframeOptions { times: Some(track.times.clone()), ..Default::default() };
+    let run = Run::keyframes(
+        track.path,
+        track.values.iter().copied().map(Number).collect(),
+        Playback::new(track.delay, track.duration),
+        Segments::new(track.values.len(), &options, None),
+        track.whole.map(TimingCurve::new),
+    );
+    for (time, expected) in [(0.25, 0.18927), (0.5, 0.7606), (0.75, 0.95666)] {
+        let Some(Number(shown)) = run.value_at(time) else { panic!() };
+        assert!((shown - expected).abs() <= 0.0001, "{time}: {shown}");
+    }
+}
+
+#[test]
+fn replacing_then_removing_a_hosted_fade_completes_each_run_once() {
+    use crate::session::Input::{Int, List, Record};
+    use loom_motion::layer_motion::runs::{Playback, Run, Runs, Value::Number};
+
+    let (mut runs, mut ends) = (Runs::default(), Vec::new());
+    for (id, start, end) in [(1, 0, 1), (2, 1, 0)] {
+        let (_, tracks) = tracks(Record(&[
+            ("opacity", List(&[Int(start), Int(end)])),
+            ("duration", Int(10)),
+        ]), LayerSurface::default()).unwrap();
+        let [track] = tracks.as_slice() else { panic!() };
+        assert_eq!((track.name, track.path), ("", "opacity"));
+        let options = KeyframeOptions {
+            curves: track.curves.iter().copied().map(Timing::Bezier).collect(),
+            ..Default::default()
+        };
+        let mut run = Run::keyframes(
+            track.path,
+            track.values.iter().copied().map(Number).collect(),
+            Playback::new(track.delay, track.duration),
+            Segments::new(track.values.len(), &options, None),
+            None,
+        );
+        run.completion = Some(id);
+        runs.add("fade", run, 0., &mut ends);
+    }
+    assert_eq!(ends, [(1, false)]);
+    assert_eq!(runs.value("opacity", 0., &Number(1.), false), Some(Number(1.)));
+    runs.remove_all(&mut ends);
+    assert_eq!(ends, [(1, false), (2, false)]);
+    assert!(runs.is_empty());
+    runs.advance(20., &mut ends);
+    assert_eq!(ends, [(1, false), (2, false)]);
+}

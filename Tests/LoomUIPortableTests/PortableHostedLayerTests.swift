@@ -134,15 +134,6 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         XCTAssertEqual(layer.presentation()?.cornerRadius ?? 0, 4, accuracy: 0.01)
     }
 
-    func testOneCurveCanCoverAllValuesAndTheirTimes() throws {
-        let layer = try placed(box())
-        LoomHostedKeyframes.run(["opacity": [0, 0.2, 1], "times": [0, 0.25, 1], "timelineCurve": [0.4, 0, 0.2, 1], "duration": 1], on: layer, key: "whole")
-        for shown in [0.18927, 0.7606, 0.95666] {
-            pass(0.25)
-            XCTAssertEqual(layer.shownOpacity, shown, accuracy: 0.0001)
-        }
-    }
-
     func testKeptKeyframesHoldBothEndsUntilTheyAreRemoved() throws {
         let layer = try placed(box())
         var ended = 0
@@ -176,20 +167,6 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         XCTAssertEqual(layer.shownOpacity, 1)
         pass(20)
         XCTAssertEqual(ended, 1)
-    }
-
-    func testAReplacedRunAndARemovedRunCompleteOnce() throws {
-        let layer = try placed(box())
-        var ends: [String] = []
-        LoomHostedKeyframes.run(["opacity": [0, 1], "duration": 10], on: layer, key: "fade") { ends.append("first") }
-        LoomHostedKeyframes.run(["opacity": [1, 0], "duration": 10], on: layer, key: "fade") { ends.append("second") }
-        XCTAssertEqual(ends, ["first"])
-        XCTAssertEqual(layer.shownOpacity, 1, accuracy: 0.01)
-        layer.removeAllAnimations()
-        XCTAssertEqual(ends, ["first", "second"])
-        XCTAssertNil(layer.animationKeys())
-        pass(20)
-        XCTAssertEqual(ends, ["first", "second"])
     }
 
     func testARunStartedFromACompletionKeepsPlaying() throws {

@@ -742,3 +742,107 @@ fn menu_pointer_rows_keep_entry_order_and_the_first_duplicate() {
     }
     assert!(crate::free(page));
 }
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+    use loom_motion::menu::{INSET, Place};
+
+    fn menu(width: f64, height: f64) -> Place {
+        let absent = MenuRect::new(0., 0., f64::NAN, 0.);
+        Place {
+            shown: absent,
+            row: absent,
+            button: absent,
+            source: absent,
+            parent: absent,
+            owner: absent,
+            screen: absent,
+            trigger: MenuPoint::default(),
+            pointer: MenuPoint::default(),
+            content: MenuSize { width, height },
+            row_size: MenuSize::default(),
+            panel: MenuSize::default(),
+            strip: MenuSize::default(),
+            extra: 0.,
+            event: 0,
+            numbered: false,
+            bottom: false,
+            stays: false,
+            inside: false,
+            full: false,
+            rtl: false,
+            outer: false,
+        }
+    }
+
+    #[test]
+    fn sizing_and_pointer_insets() {
+        use crate::page::motion_tests::test_document;
+        use crate::{Environment, Opening, Trust, View, open_page};
+
+        let sizing = place(menu(50., 100.), 100., 120., 400., 300., false, &[80., 0.]);
+        assert!(sizing.scrolls);
+        assert_eq!(sizing.content, MenuSize { width: 100., height: 80. });
+        assert_eq!(sizing.frame.size, MenuSize { width: 140., height: 120. });
+        for (width, expected) in [(350., 150.), (f64::INFINITY, 500.), (0., 500.)] {
+            let wide = place(menu(500., 40.), 100., 600., width, 900., false, &[]);
+            assert_eq!(wide.content.width, expected);
+        }
+
+        let bytes = test_document(r#"Rect().fillWidth().fillHeight().id("menu.0")"#);
+        let view = View {
+            size: [50., 100.], scale: 1., now: 0., is_dark: false, is_right_to_left: false, is_fixture: true,
+            is_capturing: false, is_active: true, is_key: true, reduces_transparency: false, reduces_motion: false,
+            blurs: true, is_spoken: false, forbids_selection: false,
+        };
+        let (page, _) = open_page(Opening {
+            bytes: &bytes, trust: Trust::App, state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(),
+            view, sounds: Some(None), fonts: &[],
+        }).unwrap();
+        view.with(|settings| {
+            crate::command_page(page, &[crate::Input::Text("render"), settings, crate::Input::List(&[])]).unwrap();
+        });
+        let hit = live_rows(page, [4], 4., 10., true);
+        assert_eq!((hit.hovered, hit.highlighted), (0, -1));
+        assert!(crate::free(page));
+    }
+
+    #[test]
+    fn overlay_opens_at_the_pointer_and_fits_the_window() {
+        let window = MenuRect::new(0., -400., 600., 400.);
+        let open = |x, y: f64, stays, rows| {
+            let request = Place {
+                trigger: MenuPoint { x, y: -y },
+                owner: window,
+                screen: window,
+                stays,
+                ..menu(160., rows * 28.)
+            };
+            place(request, 100., 600., 600., 400., true, &[]).frame.inset(INSET, INSET)
+        };
+        assert_eq!(open(40., 50., false, 3.), MenuRect::new(42., -134., 160., 84.));
+        let low = open(590., 395., false, 3.);
+        assert!(low.min_x() >= 0. && low.max_x() <= 600.);
+        assert!(low.min_y() >= -400. && low.max_y() <= 0.);
+        let fixed = open(590., 395., true, 3.);
+        assert_eq!((fixed.max_x(), -fixed.min_y()), (596., 396.));
+        assert_eq!(open(40., 50., false, 40.).height(), 360.);
+    }
+
+    #[test]
+    fn overlay_stays_inside_a_narrow_window_at_every_trigger() {
+        let window = MenuRect::new(0., -500., 380., 500.);
+        for x in (5..=375).step_by(10) {
+            let request = Place {
+                trigger: MenuPoint { x: f64::from(x), y: -100. },
+                owner: window,
+                screen: window,
+                ..menu(240., 84.)
+            };
+            let panel = place(request, 100., 600., 380., 500., true, &[]).frame.inset(INSET, INSET);
+            assert!(panel.min_x() >= 0. && panel.max_x() <= 380., "{x}: {panel:?}");
+            assert!(panel.min_y() >= -500. && panel.max_y() <= 0., "{x}: {panel:?}");
+        }
+    }
+}

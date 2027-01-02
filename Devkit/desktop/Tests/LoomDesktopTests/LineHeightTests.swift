@@ -6,31 +6,6 @@ import LoomCore
 import XCTest
 
 final class LineHeightTests: DesktopTextTestCase {
-    #if !os(macOS)
-    private func heights(_ source: String) throws -> [CGFloat] {
-        let session = try LoomLayoutSession(document: LoomCompiler.compile("VStack(alignment: .leading) { \(source) }"), measurer: typesetter())
-        var found: [CGFloat] = []
-        session.layout(in: CGSize(width: 400, height: 900)).forEachDescendant { if $0.kind == .text { found.append($0.frame.height) } }
-        return found
-    }
-
-    func testSystemTextHasTheDocumentedLines() throws {
-        let sizes = (10...26).map { "Text(\"Hg\").font(size: \($0))" }
-        XCTAssertEqual(try heights(sizes.joined(separator: "\n")), [12, 14, 15, 16, 17, 19, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 34])
-        XCTAssertEqual(try heights("Text(\"one\\ntwo\\nthree\").font(size: 15)\nText(\"bold\").font(size: 13, weight: \"bold\")"), [57, 16])
-    }
-
-    func testTheFirstBaselineIsWhereLoomUIPutsIt() throws {
-        let type = try typesetter()
-        for (size, baseline) in zip(10...26, [9, 11, 12, 13, 14, 13, 15, 16, 17, 18, 19, 19, 20, 21, 22, 23, 25]) {
-            let session = LoomLayoutSession(document: try LoomCompiler.compile("VStack { Text(\"Hg\").font(size: \(size)) }"), measurer: type)
-            var texts: [Element] = []
-            session.layout(in: CGSize(width: 400, height: 100)).forEachDescendant { if $0.kind == .text { texts.append($0) } }
-            XCTAssertEqual(type.placed(try XCTUnwrap(texts.first)).block.baselines, [Double(baseline)], "\(size)")
-        }
-    }
-    #endif
-
     func testAccentsAndDescendersAreDrawnInFull() throws {
         func shot(_ text: String, _ modifiers: String) throws -> Data {
             let source = "ZStack(alignment: .topLeading) { Text(\"\(text)\").font(size: 15).color(\"#000000\")\(modifiers) }.fillWidth().fillHeight().background(\"#ffffff\")"

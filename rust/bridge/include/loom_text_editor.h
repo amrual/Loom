@@ -15,8 +15,15 @@ typedef enum __attribute__((enum_extensibility(open))) {
     LoomEditorCommandHost, LoomEditorCommandConsume, LoomEditorCommandMove, LoomEditorCommandSelectAll,
     LoomEditorCommandCopy, LoomEditorCommandCut, LoomEditorCommandDelete, LoomEditorCommandErase,
     LoomEditorCommandPaste, LoomEditorCommandPasteRich, LoomEditorCommandUndo, LoomEditorCommandRedo,
-    LoomEditorCommandNewline, LoomEditorCommandTab
+    LoomEditorCommandNewline, LoomEditorCommandTab, LoomEditorCommandUpper, LoomEditorCommandLower,
+    LoomEditorCommandCapitalize, LoomEditorCommandReplaceQuotes, LoomEditorCommandReplaceDashes, LoomEditorCommandReplaceText
 } LoomEditorCommand;
+typedef enum __attribute__((enum_extensibility(open))) {
+    LoomEditorCheckingOther, LoomEditorCheckingCheck, LoomEditorCheckingPanel, LoomEditorCheckingIgnore,
+    LoomEditorCheckingLearn, LoomEditorCheckingChange, LoomEditorCheckingSpelling, LoomEditorCheckingGrammar,
+    LoomEditorCheckingCorrection, LoomEditorCheckingQuotes, LoomEditorCheckingDashes, LoomEditorCheckingReplacement,
+    LoomEditorCheckingSmart, LoomEditorCheckingLinks, LoomEditorCheckingDetectors
+} LoomEditorChecking;
 typedef enum __attribute__((enum_extensibility(open))) {
     LoomEditorRequestTarget, LoomEditorRequestCommand, LoomEditorRequestBegin, LoomEditorRequestEnd,
     LoomEditorRequestRecord, LoomEditorRequestRemove, LoomEditorRequestClear, LoomEditorRequestUndo,
@@ -28,6 +35,7 @@ typedef struct {
     LoomEditorPose pose;
     LoomEditorPermission permission;
     LoomEditorCommand command;
+    LoomEditorChecking checking;
     LoomEditorHistory history;
     LoomBridgeAnswer retired;
 } LoomEditorTarget;

@@ -2,7 +2,7 @@
 
 use crate::{LoomBridgeAnswer, bytes, find, keep, spelling, with};
 use loom_render::text::editor::{
-    Attachment, Cell, Edge, Editor, Font, Given, Hit, Layout, NumberedStep, ParagraphStyle, Place,
+    Attachment, Edge, Editor, Font, Given, Hit, Layout, NumberedStep, ParagraphStyle, Place,
     Room, Rules, Selection, Settings, Style, Typing, Underline, Words,
 };
 use loom_runtime::{controls::{Point, text_checking::{self, Span}}, model::Frame};
@@ -188,24 +188,40 @@ impl Input<'_> {
     }
 
     fn line(&mut self) -> Option<Given> {
-        Some(Given {
+        let mut line = Given {
             range: self.range()?,
             rect: self.frame()?,
             used: self.frame()?,
             baseline: self.number()?,
-            cells: self.list(|input| {
-                let range = input.range()?;
-                Some(Cell {
-                    start: range.start,
-                    length: range.len(),
-                    min: input.number()?,
-                    max: input.number()?,
-                    rtl: input.flag()?,
-                })
-            })?,
-            carets: self.list(|input| Some((input.count()?, input.number()?)))?,
-            turned: self.list(Self::range)?,
-        })
+            ..Given::default()
+        };
+        while self.flag()? {
+            let range = self.range()?;
+            if range.start < line.range.start || range.end > line.range.end {
+                return None;
+            }
+            line.glyph(range, self.number()?, self.number()?);
+        }
+        if self.flag()? {
+            let count = self.count()?;
+            if count > line.range.len() + 1 {
+                return None;
+            }
+            for offset in 0..count {
+                line.carets.push((line.range.start + offset, line.used.x + self.number()?));
+            }
+            for _ in 0..self.count()? {
+                let run = self.range()?;
+                if run.end > line.range.len() {
+                    return None;
+                }
+                if self.flag()? {
+                    line.turned.push(line.range.start + run.start..line.range.start + run.end);
+                }
+            }
+            line.order_visually();
+        }
+        Some(line)
     }
 
     fn mark_op(&mut self) -> Option<MarkOp> {
@@ -231,6 +247,40 @@ impl Input<'_> {
 struct Output(Vec<u8>);
 
 impl Output {
+    fn text(&mut self, text: &str) {
+        self.count(text.len());
+        self.0.extend(text.as_bytes());
+    }
+
+    fn menu_item(&mut self, item: editor_menu::Item) {
+        use editor_menu::Item::*;
+        self.0.push(match item {
+            Separator => 0,
+            Command(..) => 1,
+            Submenu(..) => 2,
+            Share => 3,
+            NoGuesses => 4,
+            LookUp => 5,
+            Ignore => 6,
+            Learn => 7,
+            Guess(index) => 8 + index as u8,
+        });
+        match item {
+            Command(title, action) => {
+                self.text(title);
+                self.text(action);
+                self.0.push(editor_menu::decide(action, false, 0, false).checking as u8);
+            }
+            Submenu(title, items) => {
+                self.text(title);
+                self.text(item.action());
+                self.list(items.iter().copied(), Self::menu_item);
+            }
+            LookUp | Guess(_) | Ignore | Learn => self.text(item.action()),
+            Separator | Share | NoGuesses => {}
+        }
+    }
+
     fn flag(&mut self, flag: bool) { self.0.push(flag.into()); }
 
     fn count(&mut self, count: usize) { self.0.extend((count as u32).to_le_bytes()); }
@@ -336,7 +386,13 @@ impl State {
         let plain = fonts.get(input.count()?)?;
         let caret_width = input.number()?;
         let heights = input.some(Input::point)?;
-        let given = input.some(|input| Some((input.frame()?, input.frame()?, input.list(Input::line)?)))?;
+        let given = input.some(|input| {
+            let mut lines = Vec::new();
+            while input.flag()? {
+                lines.push(input.line()?);
+            }
+            Some((input.frame()?, input.frame()?, lines))
+        })?;
         let marks = input.list(Input::mark_op)?;
         let typing = Typing {
             height: heights.map_or_else(|| Layout::typed_height(&style.font), |heights| heights.x),
@@ -674,6 +730,15 @@ pub fn spelling_frames(id: u64, x: f64, y: f64) -> LoomBridgeAnswer {
 }
 
 pub fn lay(id: u64, input: &[u8]) -> LoomBridgeAnswer {
+    if let [8, has_word, count @ .., lookup, share, spelling_only] = input {
+        return bytes(|| {
+            let count = u32::from_le_bytes(count.try_into().ok()?) as usize;
+            let guesses = (*has_word != 0).then_some(count);
+            let mut output = Output::default();
+            editor_menu::menu(guesses, *lookup != 0, *share != 0, *spelling_only != 0, |item| output.menu_item(item));
+            Some(output.0)
+        });
+    }
     answer(id, |editor, output| {
         if let Some(bytes) = input.strip_prefix(&[7]) {
             let mut packet = Input(bytes);
@@ -740,6 +805,7 @@ pub struct Target {
     pub pose: Pose,
     pub permission: editor_menu::Permission,
     pub command: editor_menu::Command,
+    pub checking: editor_menu::Checking,
     pub history: history::Status,
     pub retired: LoomBridgeAnswer,
 }
@@ -757,12 +823,11 @@ impl Query {
             }).unwrap_or_default();
         }
         let command = editor_menu::command(name, self.secure, self.rich);
-        let permission = if command == editor_menu::Command::Consume {
-            editor_menu::Permission::Deny
-        } else {
-            editor_menu::decide(name, self.editable, self.length, pose.anchor != pose.head).permission
-        };
-        Target { pose, permission, command, ..Default::default() }
+        let mut decision = editor_menu::decide(name, self.editable, self.length, pose.anchor != pose.head);
+        if command == editor_menu::Command::Consume {
+            decision.permission = editor_menu::Permission::Deny;
+        }
+        Target { pose, permission: decision.permission, checking: decision.checking, command, ..Default::default() }
     }
 }
 

@@ -306,8 +306,6 @@ struct Rare: StylePart {
     var scrollIndicators: Bool = true
     var yieldsToControls: Bool = false
     var declinesFocus: Bool = false
-    var dragThreshold: CGFloat? = nil
-    var longPressDelay: Double? = nil
     var flightTargetId: String? = nil
     var hasRowPin: Bool = false
     var scrollPath: Value = .null
@@ -355,7 +353,6 @@ struct RareFx: StylePart {
     var fillRule: String = ""
     var preventsCapture: Bool = false
     var cube: Value = .null
-    var shader: Value = .null
     var sound: Value = .null
     static let defaults = RareFx()
 }
@@ -573,7 +570,7 @@ struct RareLayout: StylePart {
         return f.v.preventsCapture || Style.paints(f)
     }
     static func paints(_ f: StyleBox<RareFx>) -> Bool {
-        f.v.shader != .null || f.v.gradient != .null || f.v.shadowStyle != .null || f.v.blur > 0 || f.v.rotation3D != .null || (f.v.mask != .null && f.v.mask != .string("row") && f.v.mask != .string("thumb")) || f.v.cube != .null || !f.v.pathData.isEmpty || surface(f)
+        f.v.gradient != .null || f.v.shadowStyle != .null || f.v.blur > 0 || f.v.rotation3D != .null || (f.v.mask != .null && f.v.mask != .string("row") && f.v.mask != .string("thumb")) || f.v.cube != .null || !f.v.pathData.isEmpty || surface(f)
     }
     public var hasSurface: Bool { (rare?.v.effects ?? 0) & 1 != 0 || rare?.v.fx.map(Style.surface) == true }
     static func surface(_ f: StyleBox<RareFx>) -> Bool {
@@ -799,16 +796,14 @@ struct RareLayout: StylePart {
         case .lineWidth: self.lineWidth = v.asCoordinate
         case .accessibilityAction: self.accessibilityAction = v.asList.map { $0.first?.text ?? "" } ?? v.text
         case .vertical: self.vertical = v.isTruthy
-        case .alphaMorphology, .pointerTransform, .replicate, .sampling, .stroke, .dash, .speed, .timeOffset, .beginTime, .scrub, .maskContent, .backface, .ripple: break
+        case .alphaMorphology, .pointerTransform, .replicate, .sampling, .stroke, .dash, .speed, .timeOffset, .beginTime, .scrub, .maskContent, .backface, .ripple, .shader: break
         case .scene3d, .node3d, .panel3d, .game, .physics, .body, .joint, .borderSides, .matchedGeometry, .colorAnimation, .pressImage, .hoverTint, .pressTint: break
         case .aboveNatives, .markers, .audio, .chartType, .chartOptions: break
-        case .pixelSnap, .belowNatives, .bendsBottom: break
+        case .pixelSnap, .belowNatives, .bendsBottom, .dragThreshold, .longPressDelay: break
         case .accessibilityUnclippedFrame, .pressOpacity, .offTint, .disabledTint, .fit, .holdsFirst, .contentType: break
         case .scrollIndicators: self.scrollIndicators = v.isNull || v.isTruthy
         case .yieldsToControls: self.yieldsToControls = v.isTruthy
         case .takesFocus: self.declinesFocus = !v.isNull && !v.isTruthy
-        case .dragThreshold: self.dragThreshold = Style.finite(v).map { max($0, 0) }
-        case .longPressDelay: self.longPressDelay = Style.finite(v).map { Double(min(max($0, 0), 10)) }
         case .busy: if v.isTruthy || self.busy { self.busy = v.isTruthy }
         case .hitThrough: self.hitThrough = v.isTruthy
         case .grayscale: if v.isTruthy || self.linearGray { self.linearGray = v.isTruthy }
@@ -846,7 +841,6 @@ struct RareLayout: StylePart {
             if case let .string(mode) = v { self.counter = mode } else { self.counter = v.isTruthy ? "numeric" : "" }
         case .roll: self.roll = v
         case .alongPath: self.alongPath = v
-        case .shader: self.shader = v
         case .sound: self.sound = v
         case .snapshotSource: break
         case .reveal: self.reveal = v

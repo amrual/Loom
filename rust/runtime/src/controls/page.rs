@@ -4520,6 +4520,21 @@ mod tests {
     }
 
     #[test]
+    fn press_delay_and_drag_threshold_are_bounded_on_the_control() {
+        use crate::{binary::Constants, values::Arena};
+        let values = Values { constants: &Constants::default(), arena: &Arena::default() };
+        for (delay, expected) in [(Value::Int(20), Some(10.)), (Value::Double(f64::NAN), None)] {
+            let props = [
+                EvaluatedProperty { key: 266, value: delay, action: None, binding: None },
+                EvaluatedProperty { key: 253, value: Value::Int(-3), action: None, binding: None },
+            ];
+            let (_, _, target, _) = read_test_properties(values, &props, Element::Text);
+            assert_eq!(target.control.delay, expected);
+            assert_eq!(target.drag_threshold, Some(0.));
+        }
+    }
+
+    #[test]
     fn selectable_property_truthiness_and_whole_mode_match_swift() {
         use crate::{binary::Constants, values::Arena};
         let mut arena = Arena::default();

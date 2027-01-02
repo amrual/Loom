@@ -32,8 +32,8 @@ final class PortableMenuTests: HeldMotionTestCase {
     }
 
     private func open(_ entries: [LoomMenuEntry], at point: CGPoint = CGPoint(x: 40, y: 50), _ backdrop: LoomMenuPanel.Backdrop = .veil, by mode: LoomMenuPresenter.AppearMode = .click,
-                      under top: LoomHostView? = nil, of source: String = PortableMenuTests.source, width: Int = 160, _ prepare: (LoomMenuPresenter) -> Void = { _ in }) throws -> LoomMenuPresenter {
-        let document = try LoomCompiler.compile(source.replacingOccurrences(of: "160", with: "\(width)"))
+                      under top: LoomHostView? = nil, _ prepare: (LoomMenuPresenter) -> Void = { _ in }) throws -> LoomMenuPresenter {
+        let document = try LoomCompiler.compile(Self.source)
         let menu = LoomMenuPresenter(entries: entries, style: .init(backdrop: backdrop, dark: false, fill: .white), appearMode: mode) { items in
             LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["items": items], trust: .app, rendersInitially: false)
         }
@@ -50,25 +50,6 @@ final class PortableMenuTests: HeldMotionTestCase {
     private func key(_ code: UInt16) -> Bool { window.send(HostEvent(.keyDown, in: window, key: code)) }
     private func shown(_ menu: LoomMenuPresenter, _ level: Int = 0) -> CGRect { menu.levels[level].surface.panel.convert(menu.levels[level].surface.panel.bounds, to: nil) }
     private var three: [LoomMenuEntry] { ["Reply", "Copy", "Delete"].map { LoomMenuEntry(title: $0) } }
-
-    func testTheMenuOpensUnderThePointerInsideTheWindow() throws {
-        let menu = try open(three)
-        let rect = shown(menu)
-        XCTAssertEqual(rect.size, CGSize(width: max(160, LoomMenuLayout.minWidth), height: 84))
-        XCTAssertEqual(rect.minY, 50, accuracy: 0.5)
-        XCTAssertEqual(rect.minX, 42, accuracy: 0.5)
-        let low = try open(three, at: CGPoint(x: 590, y: 395))
-        XCTAssertTrue(window.root.bounds.contains(shown(low)), "\(shown(low))")
-    }
-
-    func testAKeyEquivalentRunsTheLastMatchingRow() throws {
-        let entries = [LoomMenuEntry(title: "Copy", key: "⌘C"), LoomMenuEntry(title: "Copy link", key: "⌘C")]
-        let menu = try open(entries)
-        menu.invokeKeyEquivalent("⌘C")
-        XCTAssertEqual(menu.levels[0].selected, 1)
-        XCTAssertTrue(menu.handleKeyDown(HostEvent(.keyDown, key: 8, characters: "c", modifiers: .command)))
-        XCTAssertEqual(menu.levels[0].selected, 1)
-    }
 
     func testArrowsAndReturnPickARow() throws {
         let menu = try open(three)
@@ -108,17 +89,6 @@ final class PortableMenuTests: HeldMotionTestCase {
         XCTAssertEqual(menu.levels[0].content.runtime.value(of: "selected"), .int(2))
         menu.update(source: source, entries: rows("new", "a"))
         XCTAssertNil(menu.levels[0].selected)
-    }
-
-    func testAMenuThatStaysAtItsTriggerIsOnlyPushedInsideTheWindow() throws {
-        let menu = try open(three, at: CGPoint(x: 590, y: 395)) { $0.staysAtTrigger = true }
-        XCTAssertEqual(shown(menu).maxX, 596, accuracy: 0.5)
-        XCTAssertEqual(shown(menu).maxY, 396, accuracy: 0.5)
-    }
-
-    func testALongMenuUsesTheHeightOfTheWindow() throws {
-        let menu = try open((0 ..< 40).map { LoomMenuEntry(title: "\($0)") })
-        XCTAssertEqual(shown(menu).height, 400 - 2 * LoomMenuPlacement.inset, accuracy: 0.5)
     }
 
     func testEscapeAndAClickOutsideClose() throws {
@@ -215,15 +185,6 @@ final class PortableMenuTests: HeldMotionTestCase {
     private func use(windowOf size: CGSize) {
         window = LoomViewWindow(size: size)
         window.root.addSubview(owner)
-    }
-
-    func testAMenuStaysInsideANarrowWindow() throws {
-        use(windowOf: CGSize(width: 380, height: 500))
-        for x in stride(from: CGFloat(5), through: 375, by: 10) {
-            let menu = try open(three, at: CGPoint(x: x, y: 100), width: 240)
-            XCTAssertTrue(window.root.bounds.contains(shown(menu)), "a press at \(x): \(shown(menu))")
-            menu.close()
-        }
     }
 
     func testASubmenuStaysInsideANarrowWindow() throws {

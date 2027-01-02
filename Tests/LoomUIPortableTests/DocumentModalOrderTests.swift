@@ -204,15 +204,6 @@ final class DocumentModalOrderTests: HeldMotionTestCase {
         XCTAssertEqual(taken(), [])
     }
 
-    func testMetricsFollowTheInstalledTokens() {
-        defer { Modal.installLayoutTokens([:]) }
-        XCTAssertEqual(Modal.metrics["morphCorner"]?.asDouble, 10)
-        XCTAssertEqual(Modal.metrics["resizeCurve"], .string("easeOut"))
-        Modal.installLayoutTokens(["modalMorphCornerRadius": 8, "modalResize": 300])
-        XCTAssertEqual(Modal.metrics["morphCorner"]?.asDouble, 8)
-        XCTAssertEqual(Modal.metrics["resize"]?.asDouble, 0.3)
-    }
-
     func testASheetOpensUnderAnOverlayThenUnderAFloatingView() {
         let bar = LoomHostView(frame: CGRect(x: 0, y: 0, width: 800, height: 40))
         window.root.addSubview(bar)

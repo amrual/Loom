@@ -133,6 +133,7 @@ pub(super) struct Hands {
     pub(super) is_uncovered: Cell<bool>,
     took_press: Cell<bool>,
     lifted: Cell<bool>,
+    keeps_keys: Cell<bool>,
     pub(super) turns: Cell<bool>,
     sweeps: Cell<bool>,
     begins: Cell<bool>,
@@ -857,6 +858,9 @@ impl Page {
                 }
             };
             let Some(at) = at else { continue };
+            if !is_own && step.pointer == Pointer::Press {
+                page.0.hands.keeps_keys.set(self.0.hands.keeps_keys.get() || self.0.holder.borrow().keys_to().is_none());
+            }
             if !is_own && kind == 1 && page.0.hands.pointer.get().is_none() {
                 page.pointer(0, at, 0, 0, modifiers);
             }
@@ -924,14 +928,17 @@ impl Page {
                 hands.pointer.set(Some(at));
                 hands.is_pressed.set(true);
                 hands.before_press.replace(self.selected_now());
-                let press = [Input::Int(control::PRESS), x, y, Input::Int(clicks.into())];
+                let keeps_keys = hands.keeps_keys.get();
+                let kept = [Input::Bool(true), Input::List(&[]), Input::Bool(false)];
+                let press = [Input::Int(control::PRESS), x, y, Input::Int(clicks.into()), Input::List(&kept)];
+                let press = &press[..if keeps_keys { 5 } else { 4 }];
                 let keeps = [Input::Int(control::KEEPS_FOCUS)];
-                let rows = [Input::List(&keeps), Input::List(&press), Input::List(&[Input::Int(control::DRAG_BEGIN), x, y])];
+                let rows = [Input::List(&keeps), Input::List(press), Input::List(&[Input::Int(control::DRAG_BEGIN), x, y])];
                 let keeps_focus = super::guest::FIELD_KEEPS_FOCUS.get();
                 self.give(at, flags(modifiers), None, &rows[usize::from(!keeps_focus)..]);
                 match self.closed_search(at) {
                     _ if self.grabs_body(at) => hands.holds_body.set(true),
-                    _ if keeps_focus || self.read(|page| page.session.declines_focus()) == Some(true) => (),
+                    _ if keeps_focus || keeps_keys || self.read(|page| page.session.declines_focus()) == Some(true) => (),
                     Some(field) => self.type_row(&[Input::Int(typing::FOCUS), Input::Int(field as i64), Input::Int(0)]),
                     None => self.focus(Input::Null, at, clicks, is_shifted),
                 }

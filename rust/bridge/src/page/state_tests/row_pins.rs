@@ -27,6 +27,9 @@ fn page(source: &str, draws: bool) -> u64 {
     page.id
 }
 
+#[path = "../row_pin_behavior_tests.rs"]
+mod row_pin_behavior_tests;
+
 struct Pair {
     source: Option<PointerPage>,
     overlay: u64,

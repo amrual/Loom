@@ -5,14 +5,12 @@ import XCTest
 @testable import LoomUI
 
 final class CodeFieldTests: LoomUITestCase {
-    func make(count: Int = 5, code: String = "", locked: Bool = false) throws -> (NSWindow, LoomMacPageView) {
-        let view = try openPage("""
-        state code = "\(code)"
-        state locked = \(locked)
-        state edits = []
-        state submits = []
-        VStack(spacing: 0) { CodeField(count: \(count), code: $code).frame(width: \(count * 48 + 12), height: 40).disabled(locked).id("code").accessibility("Code").onChange { edits = edits + [newValue] }.onTap { submits = submits + [code] } }.padding(20)
-        """, width: 400, height: 100, trust: .app)
+    func make(count: Int = 5, code: String = "") throws -> (NSWindow, LoomMacPageView) {
+        let body = try Self.fixture("bound-code")
+            .replacingOccurrences(of: "count: 4", with: "count: \(count)")
+            .replacingOccurrences(of: "width: 204", with: "width: \(count * 48 + 12)")
+        let source = "state code = \"\(code)\"\nstate locked = false\n" + body
+        let view = try openPage(source, width: 400, height: 100, trust: .app)
         let window = keepWindow(view)
         view.updateNow()
         return (window, view)
@@ -73,19 +71,6 @@ final class CodeFieldTests: LoomUITestCase {
         XCTAssertTrue(view.firstTextInputResponder() === view)
     }
 
-    func testABoundCodePutsOneDecimalDigitInEachCell() throws {
-        let (_, view) = try make(code: "十2345")
-        XCTAssertEqual(try digits(view).compactMap { $0.map(String.init) }.joined(), "2345")
-        XCTAssertEqual(try digits(view), [2, 3, 4, 5, nil])
-        view.focusField(id: "code")
-        fieldKey(36, view, "\r")
-        XCTAssertEqual(submits(view), [])
-        click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 4, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        digit(6, view)
-        XCTAssertEqual(slot(view, "code").text, "23456")
-        XCTAssertEqual(submits(view), ["23456"])
-    }
-
     func testFocusBordersTheFirstEmptyCellAndLockingClearsIt() throws {
         let (_, view) = try make(code: "12")
         XCTAssertTrue(view.focusField(id: "code"))
@@ -94,88 +79,6 @@ final class CodeFieldTests: LoomUITestCase {
         view.runtime.set("locked", .bool(true))
         view.updateNow()
         XCTAssertEqual(cells(view).map(\.borderWidth), [0, 0, 0, 0, 0])
-    }
-
-    func testTypingFillsCellsMovesRightAndSubmitsOnTheLastCell() throws {
-        let (_, view) = try make(count: 4)
-        XCTAssertTrue(view.focusField(id: "code"))
-        digit(1, view)
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 1)
-        digit(2, view)
-        digit(3, view)
-        XCTAssertEqual(submits(view), [])
-        digit(4, view)
-        view.updateNow()
-        XCTAssertEqual(slot(view, "code"), .string("1234"))
-        XCTAssertEqual(kinds(view), ["type", "type", "type", "type"])
-        XCTAssertEqual(submits(view), ["1234"])
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 3)
-        click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 78, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        digit(7, view)
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 2)
-        XCTAssertEqual(submits(view), ["1234"])
-    }
-
-    func testLastCellMovesToTheFirstEmptyCell() throws {
-        let (_, view) = try make(count: 4)
-        click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 3, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        digit(9, view)
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 0)
-        XCTAssertEqual(submits(view), [])
-    }
-
-    func testDeleteClearsAndMovesLeft() throws {
-        let (_, view) = try make(count: 4, code: "123")
-        click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 2, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        fieldKey(51, view)
-        view.updateNow()
-        XCTAssertEqual(slot(view, "code"), .string("12"))
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 1)
-        XCTAssertEqual(kinds(view), ["delete"])
-        click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        fieldKey(51, view)
-        fieldKey(51, view)
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 0)
-        view.updateNow()
-        XCTAssertEqual(slot(view, "code"), .string("2"))
-    }
-
-    func testTabAndArrowsWrapAndTabFromTheLastFullCellSubmits() throws {
-        let (_, view) = try make(count: 3, code: "12")
-        click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        fieldKey(123, view)
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 2)
-        fieldKey(124, view)
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 0)
-        fieldKey(48, view)
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 1)
-        XCTAssertEqual(submits(view), [])
-        click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 2, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        digit(3, view)
-        XCTAssertEqual(submits(view), ["123"])
-        click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 2, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        fieldKey(48, view)
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 0)
-        XCTAssertEqual(submits(view), ["123", "123"])
-        click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 2, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        fieldKey(48, view, "\t", .shift)
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 1)
-        XCTAssertEqual(submits(view), ["123", "123"])
-        click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        fieldKey(48, view, "\t", .shift)
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 2)
-        XCTAssertEqual(submits(view), ["123", "123"])
-    }
-
-    func testShiftTabMovesLeftWithoutSubmitting() throws {
-        let (_, view) = try make(count: 4, code: "1234")
-        click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30 + 48 * 3, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        for expected in [2, 1, 0, 3] {
-            fieldKey(48, view, "", .shift)
-            XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, expected)
-        }
-        view.updateNow()
-        XCTAssertEqual(submits(view), [])
     }
 
     func testReturnSubmitsOrShakesTheFirstEmptyCell() throws {
@@ -200,16 +103,6 @@ final class CodeFieldTests: LoomUITestCase {
         XCTAssertEqual(kinds(view), [])
     }
 
-    func testLockedIgnoresKeys() throws {
-        let (_, view) = try make(locked: true)
-        view.focusField(id: "code")
-        digit(5, view)
-        fieldKey(36, view)
-        view.updateNow()
-        XCTAssertEqual(slot(view, "code"), .string(""))
-        XCTAssertEqual(submits(view), [])
-    }
-
     func testTabLeavesALockedField() throws {
         let doc = try LoomCompiler.compile("""
         VStack { CodeField(count: 4).disabled(true).frame(width: 204, height: 40).id("code"); Button("After") { } }.padding(20)
@@ -223,19 +116,6 @@ final class CodeFieldTests: LoomUITestCase {
         fieldKey(48, view)
         XCTAssertFalse(w.firstResponder === view && view.isEditable)
         w.close()
-    }
-
-    func testPasteFillsAndSubmitsOnce() throws {
-        let (_, view) = try make(count: 5)
-        click(view, CGPoint(x: try XCTUnwrap(view.pageRect(id: "code")).minX + 30, y: try XCTUnwrap(view.pageRect(id: "code")).midY))
-        _ = view.command("paste:") { "123" }
-        XCTAssertEqual(try digits(view).compactMap { $0.map(String.init) }.joined(), "")
-        _ = view.command("paste:") { "54321" }
-        view.updateNow()
-        XCTAssertEqual(slot(view, "code"), .string("54321"))
-        XCTAssertEqual(kinds(view), ["paste"])
-        XCTAssertEqual(submits(view), ["54321"])
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 4)
     }
 
     func testPasteTakesTheCodeFromAMessageWithChineseNumerals() throws {
@@ -383,21 +263,6 @@ final class CodeFieldTests: LoomUITestCase {
         view.updateNow()
         XCTAssertEqual(try digits(view).compactMap { $0.map(String.init) }.joined(), "1")
         XCTAssertNil(cells(view).firstIndex { $0.borderWidth == 1 })
-    }
-
-    func testTheBindingClearsAndFillsTheCells() throws {
-        let (_, view) = try make(count: 4, code: "1234")
-        XCTAssertTrue(view.focusField(id: "code"))
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 3)
-        view.runtime.set("code", .string(""))
-        view.updateNow()
-        XCTAssertEqual(try digits(view).compactMap { $0.map(String.init) }.joined(), "")
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 0)
-        view.runtime.set("code", .string("98"))
-        view.updateNow()
-        XCTAssertEqual(try digits(view).compactMap { $0.map(String.init) }.joined(), "98")
-        XCTAssertEqual(cells(view).firstIndex { $0.borderWidth == 1 }, 2)
-        XCTAssertEqual(kinds(view), [])
     }
 
     func testShakeMovesTheWholeField() throws {

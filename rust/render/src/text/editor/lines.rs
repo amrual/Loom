@@ -169,6 +169,31 @@ pub struct Given {
     pub turned: Vec<Range<usize>>,
 }
 
+impl Given {
+    pub fn glyph(&mut self, range: Range<usize>, min: f64, max: f64) {
+        if let Some(cell) = self.cells.last_mut()
+            && cell.start.max(range.start) < cell.range().end.min(range.end)
+        {
+            let end = cell.range().end.max(range.end);
+            cell.start = cell.start.min(range.start);
+            cell.length = end - cell.start;
+            cell.min = cell.min.min(min);
+            cell.max = cell.max.max(max);
+        } else {
+            self.cells.push(Cell { start: range.start, length: range.len(), min, max, rtl: false });
+        }
+    }
+
+    pub fn order_visually(&mut self) {
+        for cell in &mut self.cells {
+            cell.rtl = self.turned.iter().any(|run| run.contains(&cell.start));
+        }
+        self.cells.sort_by(|a, b| {
+            (a.min, a.max).partial_cmp(&(b.min, b.max)).unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Line {
     pub range: Range<usize>,

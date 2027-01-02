@@ -18,20 +18,9 @@ extension LoomFrames {
             case 4:
                 let size = CGSize(width: Int(ask.width), height: Int(ask.height)), color = LoomTheme.rgb(ask.ink >> 8)
                 pending[ask.image.ticket] = source.outline(name, size: size, color: color) { image in
-                    func show(_ image: LoomPixelImage?) {
-                        defer { pending[ask.image.ticket] = nil }
-                        guard let image, let bytes = LoomBitmap.packedRows(image) else { return }
-                        _ = loom_frames_answer(ask, UInt32(image.width * 4), bytes, bytes.count)
-                    }
-                    if let image { show(image) } else {
-                        LoomImagePipeline.background {
-                            var blank = LoomPictureDrawing(size: size)
-                            blank.clip(to: blank.bounds, cornerRadius: min(4 * ask.scale, min(size.width, size.height) / 2))
-                            blank.fill(blank.bounds, color)
-                            let picture = blank.image()
-                            LoomImagePipeline.onMain { show(picture) }
-                        }
-                    }
+                    defer { pending[ask.image.ticket] = nil }
+                    guard let image, let bytes = LoomBitmap.packedRows(image) else { return }
+                    _ = loom_frames_answer(ask, UInt32(image.width * 4), bytes, bytes.count)
                 }
             case 5: pending.removeValue(forKey: ask.image.ticket)?.cancel()
             default: source.close(name)

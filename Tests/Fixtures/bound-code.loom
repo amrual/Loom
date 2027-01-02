@@ -1,0 +1,7 @@
+state edits = []
+state submits = []
+VStack(spacing: 0) {
+    CodeField(count: 4, code: $code).frame(width: 204, height: 40).disabled(locked).id("code").accessibility("Code")
+        .onChange { edits = edits + [newValue] }
+        .onTap { submits = submits + [code] }
+}.padding(20)

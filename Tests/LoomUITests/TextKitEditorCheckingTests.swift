@@ -1,9 +1,34 @@
 import AppKit
 import LoomCore
-import LoomUI
+@testable import LoomUI
 import XCTest
 
 final class TextKitEditorCheckingTests: XCTestCase {
+    func testNativeSpellingChoicesKeepTheOriginalWordAndRange() {
+        let editor = LoomTextKitEditor()
+        editor.textCheckingMenuTitles.noGuesses = "No Guesses"
+        editor.textCheckingMenuTitles.ignoreSpelling = "Ignore"
+        editor.textCheckingMenuTitles.learnSpelling = "Learn"
+        let range = NSRange(location: 4, length: 3)
+        let lookup = TextEditorSpellingChoice(range: range, word: "cat", replacement: nil)
+        func items(_ guesses: [String]) -> [NSMenuItem] {
+            let menu = NSMenu()
+            let word = LoomMisspelling(range: range, word: "teh", guesses: guesses)
+            LoomTextKitEditor.addItems(to: menu, target: editor, misspelling: word, lookup: lookup)
+            return menu.items
+        }
+        let menu = items(["the", "ten"])
+        XCTAssertEqual(menu.prefix(6).map(\.title), ["the", "ten", "", "Ignore", "Learn", ""])
+        XCTAssertEqual(menu[1].representedObject as? TextEditorSpellingChoice, .init(range: range, word: "teh", replacement: "ten"))
+        XCTAssertEqual(menu[3].representedObject as? TextEditorSpellingChoice, .init(range: range, word: "teh", replacement: nil))
+        XCTAssertEqual(menu[6].representedObject as? TextEditorSpellingChoice, lookup)
+        XCTAssertEqual(menu[6].title, LoomTextKitEditor.lookUpTitle("cat"))
+        let empty = items([])
+        XCTAssertEqual(empty.prefix(4).map(\.title), ["No Guesses", "", "Ignore", "Learn"])
+        XCTAssertFalse(empty[0].isEnabled)
+        XCTAssertEqual(items((0..<20).map(String.init)).firstIndex(where: \.isSeparatorItem), TextEditorMenuPolicy.maxSpellingGuesses)
+    }
+
     private let notFound = NSRange(location: NSNotFound, length: 0)
 
     private func makeEditor() -> (editor: LoomTextKitEditor, view: LoomMacPageView, window: NSWindow) { textKitEditor(CGSize(width: 300, height: 120), inset: CGSize(width: 6, height: 4)) }

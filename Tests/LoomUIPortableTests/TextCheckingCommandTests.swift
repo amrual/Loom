@@ -44,25 +44,10 @@ final class TextCheckingCommandTests: XCTestCase {
     }
 
     func testOtherCommandsHaveNoCheckingSetting() {
+        let editor = GridEditor()
         for name in ["uppercaseWord:", "startSpeaking:", "checkSpelling", "togglecontinuousSpellChecking:", ""] {
-            XCTAssertNil(LoomTextEditor.checkingSetting(name), name)
+            XCTAssertNil(editor.validation(name).toggle, name)
         }
-    }
-
-    func testTheMenuIncludesEveryCheckingAction() {
-        func actions(_ items: [TextEditorMenuItem]) -> [String] {
-            items.flatMap { item -> [String] in
-                switch item {
-                case let .command(_, action), let .choice(_, action, _): return [action]
-                case let .submenu(_, _, items): return actions(items)
-                case .separator, .share, .note: return []
-                }
-            }
-        }
-        var menu = TextEditorMenu()
-        menu.misspelling = .init(range: NSRange(location: 0, length: 3), word: "teh", guesses: ["the"])
-        let expected = Set(toggles.keys).union(["checkSpelling:", "showGuessPanel:", "ignoreSpelling:", "learnSpelling:"])
-        XCTAssertTrue(expected.isSubset(of: actions(menu.items)))
     }
 
     func testAGuessAppliesOnlyWhileItsWordIsStillThere() {

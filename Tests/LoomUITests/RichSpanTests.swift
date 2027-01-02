@@ -47,15 +47,6 @@ final class RichSpanTests: XCTestCase {
         _ = window
     }
 
-    func testPlainRichMarkdownPreservesUTF16RangesAndText() {
-        XCTAssertTrue(LoomRichMarkdown.parse("").runs.isEmpty)
-        for text in ["Plain label", "Cafe\u{301} 👩🏽‍💻", "line one\n行二", "left\u{0}right"] {
-            let rich = LoomRichMarkdown.parse(text)
-            XCTAssertEqual(Array(rich.string.utf8), Array(text.utf8))
-            XCTAssertEqual(rich.runs, [LoomRun(location: 0, length: text.utf16.count)])
-        }
-    }
-
     func testBackgroundLineCullingMatchesIndividualFullScans() throws {
         let (view, window) = try render(#"VStack { Text("alpha\nbeta\ngamma\ndelta").font(size: 14) }"#)
         defer { window.contentView = nil }
@@ -208,14 +199,6 @@ final class RichSpanTests: XCTestCase {
         XCTAssertEqual(rich.links.map(\.range), [label.range])
     }
 
-    func testMarkdownAppliesInsideSpans() throws {
-        let (view, window) = try render("""
-        VStack { Text(spans: [["text": "Head\\n"], ["text": "x **y** z", "size": 13]]).markdown("medium") }
-        """)
-        let box = try XCTUnwrap(texts(view).first.map { view.text.box($0, maxWidth: $0.frame.width) })
-        XCTAssertEqual(box.string, "Head\nx y z")
-        _ = window
-    }
     func testLineBreakMiddleKeepsBothEnds() throws {
         let long = String(repeating: "abcdefghij", count: 20) + "END"
         let (view, window) = try render("""

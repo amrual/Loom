@@ -97,7 +97,6 @@ public struct ElementStyle {
     public var rotation3D: Value { element.storedStyle.rotation3D }
     public var mask: Value { element.storedStyle.mask }
     public var pathData: String { element.storedStyle.pathData }
-    public var shader: Value { element.storedStyle.shader }
     package var hasPhysics: Bool { element.storedStyle.hasPhysics }
     package var hasBody: Bool { element.storedStyle.hasBody }
     public var sound: Value { element.storedStyle.sound }

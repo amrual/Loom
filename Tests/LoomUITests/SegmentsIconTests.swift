@@ -181,21 +181,6 @@ final class SegmentsIconTests: XCTestCase {
         XCTAssertEqual(images.live, 0)
     }
 
-    func testOverlappingSegmentsIncludeTheIconInTheirFrames() throws {
-        let plain = try view("""
-        VStack(alignment: .leading) { Segments(titles: [["id": "a", "title": "One"], ["id": "b", "title": "Two"]], selected: 0, overlapping: true).id("s") }
-        """)
-        let icons = try view("""
-        VStack(alignment: .leading) { Segments(titles: [["id": "a", "title": "One", "icon": "icon:a"], ["id": "b", "title": "Two"]], selected: 0, overlapping: true).id("s") }
-        """, images: IconSource())
-        let a = (try segmentSelection(plain, "s")).slots, b = (try segmentSelection(icons, "s")).slots
-        XCTAssertEqual(a.count, 2)
-        XCTAssertEqual(b.count, 2)
-        guard a.count == 2, b.count == 2 else { return }
-        XCTAssertEqual(b[0].width, a[0].width + 20)
-        XCTAssertEqual(b[1].width, a[1].width)
-    }
-
     func testSeveralIconsSitOnePointApartAndWidenTheSlotByNineteenEach() throws {
         let images = IconSource()
         let plain = try view("""

@@ -214,6 +214,7 @@ fn word_deletion_stops_at_the_line_break() {
         };
         for (text, at, command, expected) in [
             ("one\ntwo", 4, "deleteWordBackward:", "onetwo"),
+            ("one\ntwo", 3, "deleteWordForward:", "onetwo"),
             ("one\r\ntwo", 3, "deleteWordForward:", "onetwo"),
             ("one\r\ntwo", 5, "deleteWordBackward:", "onetwo"),
             ("one\r\ntwo", 4, "deleteWordBackward:", "one\ntwo"),
@@ -224,7 +225,7 @@ fn word_deletion_stops_at_the_line_break() {
         ] {
             let mut edit = TextEdit::new(text, 0, false);
             edit.select(at, at);
-            state.perform(&mut edit, &ctx(), command).unwrap();
+            assert_eq!(state.perform(&mut edit, &ctx(), command).unwrap(), Answer::Handled);
             assert_eq!(edit.text(), expected, "{command} at {at} in {text:?}");
         }
     }
@@ -334,6 +335,31 @@ fn words_of_a_secure_field_are_one() {
 }
 
 #[test]
+fn word_keys_erase_and_undo() {
+    use crate::controls::input_keys::{System, code, editor_command};
+    use crate::controls::keyboard::{COMMAND, OPTION, SHIFT};
+    for platform in [System::Mac, System::Linux, System::Windows] {
+        let windows = platform == System::Windows;
+        let word = if platform == System::Mac { OPTION } else { COMMAND };
+        let key = |name: &str, modifiers| {
+            editor_command(platform, code(name).unwrap(), (name == "z").then_some(name), modifiers).unwrap()
+        };
+        let mut state = Editing { windows, ..Default::default() };
+        let mut edit = TextEdit::new("one two three", 0, false);
+        edit.select(13, 13);
+        assert_eq!(state.perform(&mut edit, &ctx(), key("backspace", word)).unwrap(), Answer::Handled);
+        assert_eq!(edit.text(), "one two ");
+        assert_eq!(state.perform(&mut edit, &ctx(), key("z", COMMAND)).unwrap(), Answer::Handled);
+        assert_eq!(edit.text(), "one two three");
+        edit.select(4, 4);
+        assert_eq!(state.perform(&mut edit, &ctx(), key("delete", word)).unwrap(), Answer::Handled);
+        assert_eq!(edit.text(), if windows { "one three" } else { "one  three" });
+        assert_eq!(state.perform(&mut edit, &ctx(), key("left", word | SHIFT)).unwrap(), Answer::Handled);
+        assert_eq!(edit.selection(), 0..4);
+    }
+}
+
+#[test]
 fn word_forward_includes_trailing_space_only_on_windows() {
     for windows in [false, true] {
         let mut state = Editing {
@@ -356,6 +382,8 @@ fn word_forward_includes_trailing_space_only_on_windows() {
         e.select(0, 0);
         state.perform(&mut e, &ctx(), "deleteWordForward:").unwrap();
         assert_eq!(e.text(), if windows { "two three" } else { " two three" });
+        state.perform(&mut e, &ctx(), "undo:").unwrap();
+        assert_eq!(e.text(), "one two three");
     }
 }
 
@@ -616,6 +644,68 @@ fn a_field_forgets_the_column_at_the_end_of_the_text() {
         state.perform(&mut edit, &ctx(), "moveUp:").unwrap();
         assert_eq!(edit.caret(), expected);
     }
+}
+
+#[test]
+fn typing_is_one_undo_step_until_the_caret_moves() {
+    let mut state = Editing::default();
+    let mut edit = TextEdit::new("", 0, true);
+    for letter in ["a", "b", "c"] {
+        edit.replace(&AsciiCharacters, letter, EditKind::Typing).unwrap();
+    }
+    state.perform(&mut edit, &ctx(), "moveLeft:").unwrap();
+    edit.replace(&AsciiCharacters, "x", EditKind::Typing).unwrap();
+    assert_eq!(edit.text(), "abxc");
+    state.perform(&mut edit, &ctx(), "undo:").unwrap();
+    assert_eq!(edit.text(), "abc");
+    state.perform(&mut edit, &ctx(), "undo:").unwrap();
+    assert_eq!(edit.text(), "");
+    assert_eq!(state.perform(&mut edit, &ctx(), "undo:").unwrap(), Answer::Pass);
+    for _ in 0..2 {
+        state.perform(&mut edit, &ctx(), "redo:").unwrap();
+    }
+    assert_eq!(edit.text(), "abxc");
+    assert_eq!(state.perform(&mut edit, &ctx(), "redo:").unwrap(), Answer::Pass);
+}
+
+#[test]
+fn joined_deletions_and_a_new_edit_after_undo() {
+    let mut state = Editing::default();
+    let mut edit = TextEdit::new("one two", 0, true);
+    for _ in 0..3 {
+        state.perform(&mut edit, &ctx(), "deleteBackward:").unwrap();
+    }
+    assert_eq!(edit.text(), "one ");
+    state.perform(&mut edit, &ctx(), "undo:").unwrap();
+    assert_eq!(edit.text(), "one two");
+    edit.replace(&AsciiCharacters, "!", EditKind::Typing).unwrap();
+    assert!(!edit.can_redo());
+    for _ in 0..2 {
+        state.perform(&mut edit, &ctx(), "deleteWordBackward:").unwrap();
+    }
+    assert_eq!(edit.text(), "");
+    assert_eq!(state.perform(&mut edit, &ctx(), "undo:").unwrap(), Answer::Handled);
+    assert_eq!(edit.text(), "one two!");
+}
+
+#[test]
+fn read_only_movement_rejects_partial_selectors_and_keeps_the_anchor() {
+    let mut state = Editing::default();
+    let mut edit = TextEdit::new("one two", 0, true);
+    let mut context = ctx();
+    context.permissions.editable = false;
+    edit.select(3, 3);
+    for name in ["moveRight", "moveRight:\0extra", "movepageUp:", "moveWordLeftAndModifySelection"] {
+        assert_eq!(Motion::selector(name), None, "{name}");
+    }
+    for (command, selection) in [
+        ("moveToBeginningOfDocumentAndModifySelection:", 0..3),
+        ("moveToEndOfDocumentAndModifySelection:", 3..7),
+    ] {
+        assert_eq!(state.perform(&mut edit, &context, command).unwrap(), Answer::Handled);
+        assert_eq!(edit.selection(), selection);
+    }
+    assert_eq!(edit.text(), "one two");
 }
 
 #[test]
