@@ -792,7 +792,7 @@ mod tests {
         let child = window.inner[0].2.0;
         let steps = window.holder.hand_on(child);
         assert_eq!(window.named(steps), [
-            told("child", Pointer::Lost, 0., 0.), told("child", Pointer::Leave, 30., 50.),
+            told("child", Pointer::Cancel, 0., 0.), told("child", Pointer::Leave, 30., 50.),
             told("outer", HOVER, 40., 100.), told("outer", Pointer::Press, 40., 100.), told("outer", DRAG, 40., 20.),
         ]);
         assert_eq!(window.holder.keys_to(), Some(window.page.0));

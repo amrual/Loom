@@ -284,5 +284,5 @@ fn the_second_button_keeps_a_slider_drag_in_an_inner_page() {
             seen.push(tidy([events, heard.take()].concat()));
         }
     }
-    assert!(seen.iter().all(|changes| changes.len() == 2 && changes[0].ends_with("0.16") && changes[1].ends_with('3')), "window then inner page, second press outside and inside the slider: {seen:?}");
+    assert!(seen.iter().all(|changes| changes.len() == 2 && changes[0].ends_with("0.16") && changes[1].ends_with("3.0")), "window then inner page, second press outside and inside the slider: {seen:?}");
 }
