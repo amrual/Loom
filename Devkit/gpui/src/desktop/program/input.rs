@@ -610,7 +610,8 @@ impl Page {
             return self.over_popup(at, |page, at| page.glide(at, by)).unwrap_or(false);
         }
         let momentum = if by == [0.; 2] { PHASE_ENDED } else { PHASE_CHANGED };
-        self.roll(Roll::Momentum, at, by, [PHASE_NONE, momentum], None, 0)
+        let is_rolled = !self.0.host.took.get() && self.roll(Roll::Momentum, at, by, [PHASE_NONE, momentum], None, 0);
+        is_rolled || self.host_takes_glide(at, by)
     }
 
     fn await_rest(&self, at: [f64; 2], is_precise: bool) {

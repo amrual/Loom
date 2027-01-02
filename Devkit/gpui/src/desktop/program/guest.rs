@@ -50,6 +50,7 @@ pub(super) enum Turn {
     Left,
     Ended,
     Cancelled,
+    Glide,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -64,6 +65,9 @@ pub(super) struct Host {
     keeps: Cell<bool>,
     pub(super) types: Cell<bool>,
     scrolls: Cell<bool>,
+    hears: Cell<bool>,
+    pub(super) took: Cell<bool>,
+    glid: Cell<bool>,
     pub(super) finger: Cell<bool>,
     pub(super) asked_document: Cell<bool>,
     pub(super) cursor: Cell<Option<u32>>,
@@ -258,7 +262,7 @@ impl Page {
         let answer = loom_bridge::ask_children(self.0.id, [&[OFFER, kind], told].concat());
         let (flags, cursor) = match answer.as_deref() {
             Some(&[flags @ 0..=7]) => (flags, None),
-            Some(&[flags @ 8..=15]) if kind == KEY || kind == POINTER => (flags, None),
+            Some(&[flags @ 8..=15]) if kind == KEY || kind == WHEEL || kind == POINTER => (flags, None),
             Some(&[flags @ 0..=15, a, b, c, d]) if kind == POINTER && u32::from_le_bytes([a, b, c, d]) < CURSORS => (flags, Some(u32::from_le_bytes([a, b, c, d]))),
             _ => (0, None),
         };
@@ -424,12 +428,30 @@ impl Page {
         if is_end && !self.0.host.scrolls.take() || self.has_popup() || self.shows_menu() {
             return false;
         }
-        let told = [&[turn as u8, u8::from(is_precise) | u8::from(is_finger && turn == Turn::First) << 1][..], &modifiers.to_le_bytes(), &[at, by].concat().into_iter().flat_map(f64::to_le_bytes).collect::<Vec<_>>()].concat();
+        let is_first_step = if turn == Turn::Glide { !self.0.host.glid.replace(by != [0.; 2]) } else { is_finger && turn == Turn::First };
+        let told = [&[turn as u8, u8::from(is_precise) | u8::from(is_first_step) << 1][..], &modifiers.to_le_bytes(), &[at, by].concat().into_iter().flat_map(f64::to_le_bytes).collect::<Vec<_>>()].concat();
         let is_taken = self.ask_host(WHEEL, &told);
-        if !is_end && is_precise {
+        if turn == Turn::First {
+            self.0.host.hears.set(self.0.host.asked_document.take());
+            self.0.host.took.set(is_taken && is_precise);
+            self.0.host.glid.set(false);
+        }
+        if !is_end && is_precise && turn != Turn::Glide {
             self.0.host.scrolls.set(is_taken || is_finger);
         }
         is_taken
+    }
+
+    pub(super) fn host_takes_glide(&self, at: [f64; 2], by: [f64; 2]) -> bool {
+        let is_end = by == [0.; 2];
+        if !(if is_end { self.0.host.glid.get() } else { self.0.host.hears.get() }) {
+            return false;
+        }
+        let is_taken = self.host_takes_wheel(Turn::Glide, at, by, true, 0);
+        if !is_taken {
+            self.0.host.glid.set(false);
+        }
+        is_taken && !is_end
     }
 
     fn revision(&self) -> Option<u64> {

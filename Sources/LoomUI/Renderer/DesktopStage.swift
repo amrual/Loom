@@ -2125,6 +2125,15 @@ public final class DesktopStage: LoomWindowSystem {
         return event
     }
 
+    public var hearsGlide: Bool { offered.contains { $0.view?.onUnconsumedScrollWheel != nil } }
+
+    public func offersGlide(_ p: CGPoint, dx: Double, dy: Double, began: Bool) -> Bool {
+        guard !screen.showsMenu else { return false }
+        let event = wheel([], p, dx: dx, dy: dy)
+        event.eventMomentum = dx == 0 && dy == 0 ? .ended : began ? .began : .changed
+        return window.root.hitTest(p)?.responderChain.contains { ($0 as? LoomView)?.takesUnconsumedWheel(event) == true } == true
+    }
+
     public func offersPinch(_ kind: LoomEventKind, _ p: CGPoint, by amount: Double, _ phase: Screen.Pinch) -> Bool {
         offersInput && LoomPortableInput.shared.offer(Self.pinch(kind, in: window, at: p, by: amount, phase) { _ in })
     }
