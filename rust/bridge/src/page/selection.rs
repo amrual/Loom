@@ -946,8 +946,7 @@ impl LivePage {
         let [red, green, blue, opacity] = theme.resolve_color("selection").unwrap_or_else(faded).map(|part| (part * 255.).round() as u8);
         let color = if self.surface.behind { BEHIND } else { u32::from_be_bytes([red, green, blue, opacity]) };
         let marks = s.parts().filter(|part| !part.range.is_empty()).map(|part| {
-            let from = utf16(&part.spot.text, part.range.start)? as u32;
-            let to = utf16(&part.spot.text, part.range.end)? as u32;
+            let (from, to) = (part.range.start as u32, part.range.end as u32);
             let rects = part.rects().into_iter().map(|[x, y, width, height]| Frame { x, y, width, height }).collect();
             Some((part.identity, MarkedText { from, to, color, stamp: 0 }, rects))
         }).collect::<Option<Vec<_>>>()?;
