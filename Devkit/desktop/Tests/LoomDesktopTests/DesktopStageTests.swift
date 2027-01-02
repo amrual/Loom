@@ -3116,6 +3116,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         }.fillWidth().fillHeight()
         """, DraggedContent(text: "note"))
         XCTAssertEqual(heard, ["shield [text] note"])
+        XCTAssertFalse(stage.dropExternalText(1, "note", at: CGPoint(x: 40, y: 40)))
+        XCTAssertEqual(editor.string, "hello")
         XCTAssertNil(editor.dropCaretIndex)
         try drop("""
         ZStack {
