@@ -288,7 +288,12 @@ fn a_field_that_takes_the_keys_lets_go_of_the_keys_of_a_game() {
             page.focus_field("name", false);
             take(heard, "typing");
         },
-        &|page, _| key_up(page, "right"),
+        &|page, _| {
+            page.key("right", 32);
+            press(page, "left");
+            key_up(page, "left");
+            key_up(page, "right");
+        },
     ]);
     assert_eq!(heard, ["key right true", "key right false", "typing"]);
 }
