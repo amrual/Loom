@@ -135,6 +135,7 @@ struct LivePage {
     calls: Option<Vec<program::PageCall>>,
     seat: Option<program::Seat>,
     stirs: u64,
+    focus_call: u64,
     art: queries::Art,
     presented: Option<u64>,
     shown_rects: Vec<queries::ShownRect>,
@@ -364,6 +365,7 @@ impl LivePage {
             shown: (f64::NAN, 0.),
             carried: None,
             stirs: 0,
+            focus_call: 0,
         })
     }
 

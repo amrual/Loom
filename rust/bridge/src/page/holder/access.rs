@@ -3,15 +3,17 @@ use crate::page::program::SpokenItem;
 use loom_runtime::{access::{Allowed, Told, ToldRole}, model::Frame};
 
 impl Holder {
-    pub fn give_keys(&mut self, page: u64, inner: impl Fn(&str) -> Option<Held>) {
+    pub fn give_keys(&mut self, page: u64, inner: impl Fn(&str) -> Option<Held>) -> bool {
         if page == self.page {
             self.keys = Keys::Own;
-            return;
+            return true;
         }
         let slot = inner_slots(self.page).into_iter().find(|slot| inner(&slot.name).is_some_and(|held| held.page == page));
         if let Some(slot) = slot {
             self.keys = Keys::Inner(Inner { page, media: slot.media });
+            return true;
         }
+        false
     }
 }
 

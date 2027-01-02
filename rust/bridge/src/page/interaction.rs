@@ -103,6 +103,7 @@ fn own_host(page: &loom_runtime::page::Page<'_>) -> Option<&'static TypingHost> 
 
 /// Set by a host that asks the document's `fieldKey` and `paste` handlers itself, as the desktop host does.
 const DOCUMENT_ASKED: u32 = 1 << 30;
+static FOCUS_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// What the menu is about: a field of this page or of a page it hosts, or text that is shown.
 enum MenuTarget {
@@ -1587,8 +1588,12 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                     live.selection = None;
                     live.page.mark_text(None, Vec::new());
                 }
+                let finds = matches!(input, Typed::Find(..));
                 let answer = typed_reply(live, input, surface, report);
                 live.page.set_host_asked_document(false);
+                if finds && answer.as_deref().and_then(|answer| answer.get(4)).is_some_and(|flags| flags & 1 != 0) {
+                    live.focus_call = FOCUS_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                }
                 live.drag_revision = None;
                 if answer.is_none() {
                     *guard = None;

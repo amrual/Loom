@@ -331,6 +331,7 @@ impl Page {
     }
 
     pub(super) fn hand_keys(&self) -> (Option<Self>, bool) {
+        self.follow_focus_calls(true);
         if self.is_alone() {
             return (Some(self.clone()), false);
         }
@@ -788,6 +789,9 @@ impl Page {
         let hands = &self.0.hands;
         let keys_to = self.0.holder.borrow().keys_to();
         if let Some(took) = keys_to {
+            if !self.0.is_inner {
+                self.forget_focus_calls();
+            }
             let others = self.0.inner.borrow().iter().filter(|held| held.page.0.id != took).map(|held| held.page.clone()).collect::<Vec<_>>();
             others.iter().for_each(Self::rest);
             if took != self.0.id {
