@@ -4568,7 +4568,7 @@ impl<'doc> Page<'doc> {
     }
 
     fn look_again(&mut self, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
-        let Some(point) = self.interaction.as_ref().and_then(|state| state.controls.resting_pointer()) else {
+        let Some(point) = self.interaction.as_ref().and_then(|state| state.controls.resting_pointer()).filter(|_| !self.layout.awaits_rows()) else {
             return Ok(());
         };
         let (is_moving, due) = self.motion_schedule();
