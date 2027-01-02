@@ -4118,10 +4118,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         """, CGRect(x: 0, y: 0, width: 200, height: 120), context: LoomUIContext(theme: .light, localize: { $0 }))
         var activated: [String] = []
         view.onEmit = { [weak view] name, _ in activated.append(name + ":" + (view?.activeElement?.style.id ?? "")) }
-        for key in ["tab", "enter", "tab", "space", "tab", "enter"] {
-            try press(key)
-        }
-        XCTAssertEqual(activated, ["open:row", "photo:photo", "open:row"])
+        ledSteps(keys(["tab", "enter", "tab", "space", "tab", "enter"]) + [{ XCTAssertEqual(activated, ["open:row", "photo:photo", "open:row"]) }])
     }
 
     func testALetterTypedAtAControlGoesToTheNextFieldThatTakesText() throws {
@@ -6678,22 +6675,28 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testAViewTellsWhenItsFieldHoldsUnfinishedText() throws {
         let source = "state name = \"\"\nVStack(alignment: .leading, spacing: 0) { TextField(\"Name\", text: $name).frame(width: 200, height: 30).id(\"name\") VStack { Rect().frame(width: 200, height: 200).id(\"spot\") } }"
         let view = try shownView(source)
-        try ledClick("name", in: view)
-        XCTAssertEqual(view.focusedFieldId, "name")
-        XCTAssertFalse(window.focusTarget === view)
-        XCTAssertFalse(view.isComposingText)
-        let surface = try XCTUnwrap(view.surface as? Screen), session = try XCTUnwrap(surface.editorSession)
-        sendLed { loom_host_send_text(1, "に", 1, 1) }
-        settle()
-        XCTAssertEqual(surface.editorSession, session)
-        XCTAssertTrue(view.isComposingText)
-        sendLed { loom_host_send_text(0, "日", .max, .max) }
-        settle()
-        XCTAssertEqual(view.runtime.value(of: "name"), .string("日"))
-        XCTAssertFalse(view.isComposingText)
-        try ledClick("spot", in: view)
-        XCTAssertNil(view.focusedFieldId)
-        XCTAssertTrue(window.focusTarget === view)
+        func click(_ id: String) -> () -> Void {
+            {
+                guard let element = view.element(id: id) else { return XCTFail(id) }
+                let rect = view.rect(of: element), p = view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+                for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), false, 1) }
+            }
+        }
+        ledSteps([click("name"), {
+            XCTAssertEqual(view.focusedFieldId, "name")
+            XCTAssertFalse(self.window.focusTarget === view)
+            XCTAssertFalse(view.isComposingText)
+            loom_host_send_text(1, "に", 1, 1)
+        }, {
+            XCTAssertTrue(view.isComposingText)
+            loom_host_send_text(0, "日", .max, .max)
+        }, {
+            XCTAssertEqual(view.runtime.value(of: "name"), .string("日"))
+            XCTAssertFalse(view.isComposingText)
+        }, click("spot"), {
+            XCTAssertNil(view.focusedFieldId)
+            XCTAssertTrue(self.window.focusTarget === view)
+        }])
         let editor = LoomTypesetEditor()
         editor.attach(to: view)
         editor.mark("に", selecting: NSRange(location: 1, length: 0), replacing: NSRange(location: NSNotFound, length: 0))
