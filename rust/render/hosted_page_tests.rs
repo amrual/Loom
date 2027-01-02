@@ -15,6 +15,8 @@ const REDUCED_MOTION: i64 = 4;
 
 #[path = "hosted_editing_tests.rs"]
 mod editing;
+#[path = "hosted_image_tests.rs"]
+mod images;
 #[path = "hosted_letters_tests.rs"]
 mod letters;
 #[path = "hosted_list_tests.rs"]
@@ -170,6 +172,7 @@ struct Page {
     wake: f64,
     around: Option<(Box<Page>, &'static str)>,
     wheel: lists::Rolling,
+    drawn: Option<Box<dyn Fn(&Page) + Send>>,
 }
 
 impl Page {
@@ -202,6 +205,7 @@ impl Page {
             wake: f64::INFINITY,
             around: None,
             wheel: Default::default(),
+            drawn: None,
         };
         page.send(&[int(2), int(0)]);
         page.request(&[text("projectChanges"), list(&[])]);
@@ -334,7 +338,7 @@ impl Page {
             assert_eq!(self.observe(&[text("slideRows"), list(&slides)]), [1]);
             self.tick();
         }
-        window::loom_host_page_begin_at(now, false, false, 0, true, false);
+        window::loom_host_page_begin_at(now, false, false, 0, true, self.drawn.is_some());
         if let Some((around, name)) = &mut self.around {
             around.frame(now);
             let name = std::ffi::CString::new(format!("\u{1f}{}:{name}", around.id)).unwrap();
@@ -343,6 +347,9 @@ impl Page {
         let whole = self.whole();
         let [width, height] = whole.size.map(|side| side as f32);
         assert!(window::loom_host_page_place(whole.id, width, height, whole.scale as f32, 0., 0., 1., 1., false, BACKGROUND, c"".into(), 0., 0., 0, 0, 0).success);
+        if let Some(drawn) = &self.drawn {
+            drawn(self);
+        }
     }
 }
 

@@ -2101,3 +2101,148 @@ fn grid_reorder_does_not_cross_an_unrealised_fixed_end() {
         });
     }
 }
+
+#[test]
+fn every_sample_of_the_call_window_transition_matches_the_springs() {
+    use super::stage::numbers;
+    use loom_runtime::{model::Value, session::Input::List};
+
+    fn remaining(t: f64, w: f64, z: f64) -> f64 {
+        if z == 1. {
+            return (1. + w * t) * (-w * t).exp();
+        }
+        let d = w * (1. - z * z).sqrt();
+        (-z * w * t).exp() * ((d * t).cos() + z * w / d * (d * t).sin())
+    }
+
+    fn settle(distance: f64, tolerance: f64, w: f64, z: f64) -> f64 {
+        let mut t = 2.;
+        while t > 0. && distance * remaining(t, w, z).abs() <= tolerance {
+            t -= 1. / 120.;
+        }
+        (t + 1. / 120.).min(2.)
+    }
+
+    fn smooth(a: f64, b: f64, x: f64) -> f64 {
+        let t = ((x - a) / (b - a)).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    }
+
+    for (opening, title) in [(true, 0), (true, 28), (false, 0), (false, 28)] {
+        let mut stage = Stage::open(include_str!("../../../../Tests/Fixtures/window-transition.loom"));
+        stage.size = [1000., 800.];
+        stage.draw(0., &[
+            ("opening", Bool(opening)), ("snapshot", Bool(true)), ("cornerRadius", Int(10)),
+            ("source", List(&numbers([100, 164, 36, 36]))),
+            ("frame", List(&numbers([500, 100, 400, 600]))),
+            ("content", List(&numbers([500, 100 + title, 400, 600 - title]))),
+        ]);
+        stage.draw(3., &[]);
+        let [bubble, content, snapshot] = ["bubble", "content", "snapshot"].map(|name| stage.look(name).frame);
+        let names = ["bubble", "content", "snapshot", "shadow", "sourceControl"];
+        let indices = names.map(|name| stage.instance(name) as usize);
+        let mut springs = [(21., 0.84), (21., 0.84), (22.5, 0.74), (19., 0.76), (21., 1.)];
+        let mut start: [f64; 5] = [118., 182., 36., 36., 0.];
+        let mut end = [700., 400., 400., 600., 1.];
+        if !opening {
+            springs.fill((23.56, 1.));
+            std::mem::swap(&mut start, &mut end);
+        }
+        let duration = springs.iter().enumerate().map(|(i, &(w, z))| {
+            settle((start[i] - end[i]).abs(), if i == 4 { 0.002 } else { 0.2 }, w, z)
+        }).fold(0., f64::max);
+        let steps = (duration * 120.).ceil() as usize;
+        assert!(steps + 1 > 40);
+        stage.page(|live| {
+            let session = live.page.snapshot().unwrap().session;
+            let values = session.values();
+            let [bubble_keys, content_keys, snapshot_keys, shadow_keys, source] = indices.map(|index| {
+                let props = session.instances()[index].properties.slice(session.properties()).unwrap();
+                let keyframes = props.iter().rev().find(|p| p.key == super::host::KEYFRAMES_KEY).unwrap().value;
+                let Value::Record(id) = keyframes else { panic!() };
+                let (keys, fields) = values.record(id).unwrap();
+                move |key: &str| fields[keys.iter().position(|&name| values.string(name) == Ok(key)).unwrap()]
+            });
+            let track = |value| {
+                let Value::List(range) = value else { panic!() };
+                values.list(range).unwrap()
+            };
+            let number = |v| values.double(v).unwrap();
+            within(number(bubble_keys("duration")), duration, 1e-12);
+            assert_eq!(track(bubble_keys("x")).len(), steps + 1);
+            let mut delay = None;
+            for i in 0..=steps {
+                let time = i as f64 / steps as f64 * duration;
+                let [x, y, w, h, open] = std::array::from_fn(|k| {
+                    let (omega, damping) = springs[k];
+                    if i == steps { end[k] } else { end[k] + (start[k] - end[k]) * remaining(time, omega, damping) }
+                });
+                let open = open.clamp(0., 1.);
+                let (w, h) = (w.max(1.), h.max(1.));
+                let alpha = smooth(0., if opening { 0.2 } else { 0.35 }, open);
+                let radius = 10_f64.min(w.min(h) / 2.);
+                if if opening { open >= 0.85 } else { open <= 0.05 } {
+                    delay.get_or_insert(time);
+                }
+                let b = |key| number(track(bubble_keys(key))[i]);
+                let c = |key| number(track(content_keys(key))[i]);
+                let s = |key| number(track(snapshot_keys(key))[i]);
+                let shadow = |key| number(track(shadow_keys(key))[i]);
+                within(bubble.x + bubble.width / 2. + b("x") - b("width") / 2., x - w / 2., 0.2);
+                within(bubble.y + bubble.height / 2. + b("y") - b("height") / 2., y - h / 2., 0.2);
+                within(b("width"), w, 0.2);
+                within(b("height"), h, 0.2);
+                within(b("cornerRadius"), radius, 0.002);
+                within(b("opacity"), alpha, 0.002);
+                assert_eq!(shadow("width"), b("width"));
+                assert_eq!(shadow("x"), b("x"));
+                within(shadow("shadowOpacity"), 0.69 * open * alpha, 0.002);
+                let fit = (w / 400.).max(h / 600.);
+                let scale = c("scale");
+                let cx = content.x + content.width / 2. + c("x");
+                let cy = content.y + content.height / 2. + c("y");
+                within(cx - content.width * scale / 2., x - 200. * fit, 0.2);
+                within(cy - content.height * scale / 2., y - (300. - title as f64) * fit, 0.2);
+                within(content.width * scale, 400. * fit, 0.2);
+                within(content.height * scale, (600 - title) as f64 * fit, 0.2);
+                within(c("opacity"), alpha, 0.002);
+                within(cx + number(track(content_keys("maskX"))[0]) * scale, x, 0.2);
+                within(cy + number(track(content_keys("maskY"))[0]) * scale, y, 0.2);
+                within(c("maskWidth") * scale, w, 0.2);
+                within(c("maskHeight") * scale, h, 0.2);
+                within(c("maskRadius") * scale, radius, 0.2);
+                let size = 72_f64.min(w).min(h);
+                within(snapshot.x + snapshot.width / 2. + s("x"), x, 0.2);
+                within(snapshot.y + snapshot.height / 2. + s("y"), y, 0.2);
+                within(snapshot.width * s("scale"), size, 0.2);
+                within(snapshot.height * s("scale"), size, 0.2);
+                within(s("opacity"), 1. - smooth(0.15, 0.7, open), 0.002);
+            }
+            let delay = delay.unwrap_or(duration);
+            let (w, z) = if opening { (18., 0.62) } else { (20., 0.45) };
+            let total = delay + settle(1., 0.002, w, z);
+            within(number(source("duration")), total, 1e-12);
+            let steps = (total * 120.).ceil() as usize;
+            let scales = track(source("scale"));
+            let fades = track(source("opacity"));
+            assert_eq!(scales.len(), steps + 1);
+            assert_eq!(fades.len(), if opening { steps + 1 } else { 0 });
+            for (i, &scale) in scales.iter().enumerate() {
+                let t = (i as f64 / steps as f64 * total - delay).max(0.);
+                let expected = if i == steps {
+                    1.
+                } else if opening {
+                    1. - 0.4 * remaining(t, w, z)
+                } else {
+                    let d = w * (1. - z * z).sqrt();
+                    let peak = (d / (z * w)).atan() / d;
+                    1. - 0.14 * (-z * w * (t - peak)).exp() * (d * t).sin() / (d * peak).sin()
+                };
+                within(number(scale), expected, 0.002);
+                if opening {
+                    within(number(fades[i]), smooth(0., 0.12, t), 0.002);
+                }
+            }
+        });
+    }
+}

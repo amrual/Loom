@@ -523,3 +523,300 @@ final class NativeHostingTests: LoomUITestCase {
         XCTAssertEqual(view.runtime.value(of: "picked")?.asString, "a")
     }
 }
+
+final class NativeFollowTests: VisibleWindowTestCase {
+    private func makeView(_ source: String, followsOpacity: Bool = true, followsMotion: Bool = true) throws -> LoomMacPageView {
+        let view = try hostedPage(source, configure: { $0.setFrameSize(CGSize(width: 300, height: 400)) }) { _, _ in
+            EmptyControl(layerBacked: true, followsOpacity: followsOpacity, followsMotion: followsMotion)
+        }
+        CATransaction.flush()
+        return view
+    }
+
+    private func mirrors(_ layer: CALayer?) -> [String: CAAnimation] {
+        var found: [String: CAAnimation] = [:]
+        for key in layer?.animationKeys() ?? [] where key.hasPrefix(LoomNativeFollow.keyPrefix) || key.hasPrefix("loom.slot.") {
+            if let animation = layer?.animation(forKey: key) { found[key] = animation }
+        }
+        return found
+    }
+
+    private func single(_ layer: CALayer?) throws -> CAPropertyAnimation {
+        let all = mirrors(layer)
+        XCTAssertEqual(all.count, 1, "\(all.keys)")
+        return try XCTUnwrap(all.values.first as? CAPropertyAnimation)
+    }
+
+    func testRowKeyframesAreMirroredOntoTheHostedNativesIncludingOnesCreatedLater() throws {
+        let view = try makeView(Self.fixture("media-slot-row-keyframes"))
+        XCTAssertTrue(natives(view).allSatisfy { mirrors($0.layer).isEmpty })
+        view.runtime.set("show", .bool(true))
+        set(view, "rows", .list([1, 2, 3, 4].map { .int($0) }))
+        let all = natives(view)
+        XCTAssertEqual(all.count, 4)
+        for native in all {
+            let opacity = try XCTUnwrap(mirrors(native.layer).values.compactMap { $0 as? CAPropertyAnimation }.first { $0.keyPath == "opacity" })
+            XCTAssertEqual(opacity.keyPath, "opacity")
+            XCTAssertFalse(opacity.isAdditive)
+            XCTAssertNil(opacity.delegate)
+            let offset = try XCTUnwrap(native.layer?.animation(forKey: "loom.slot.transform") as? CAKeyframeAnimation)
+            let values = try XCTUnwrap(offset.values as? [NSValue]).map { $0.caTransform3DValue.m42 }
+            XCTAssertEqual(abs(try XCTUnwrap(values.first)), 12, accuracy: 0.001)
+            XCTAssertEqual(values.last, 0)
+        }
+        set(view, "show", .bool(false))
+        XCTAssertTrue(natives(view).allSatisfy { mirrors($0.layer).isEmpty })
+    }
+
+    func testKeyframesWithSinceKeepTheirAbsoluteStartOnTheNative() throws {
+        let view = try makeView(Self.fixture("media-slot-absolute-time"))
+        let start = CACurrentMediaTime()
+        set(view, "at", .double(start))
+        for native in natives(view) {
+            let opacity = try single(native.layer)
+            XCTAssertEqual(opacity.beginTime, native.layer?.convertTime(start, from: nil) ?? -1, accuracy: 0.001)
+            XCTAssertEqual(opacity.fillMode, .backwards)
+        }
+    }
+
+    func testStaticOpacityOfTheNativeAndItsAncestorsScalesTheMirroredOpacityAndIsAppliedToTheView() throws {
+        let view = try makeView(Self.fixture("media-slot-parent-opacity"))
+        let native = try XCTUnwrap(natives(view).first)
+        XCTAssertEqual(native.layer?.opacity, 0.5)
+        set(view, "show", .bool(true))
+        let keyframes = try XCTUnwrap(try single(native.layer) as? CAKeyframeAnimation)
+        XCTAssertEqual((keyframes.values as? [NSNumber])?.map { $0.floatValue }, [0, 0.5])
+        XCTAssertEqual(native.layer?.opacity, 0.5)
+    }
+
+    func testAppearanceReloadDoesNotReplayHostedPaneEntrance() throws {
+        let view = try makeView(#"Media("pane").frame(height: 40).fillWidth()"#)
+        let next = try LoomCompiler.compile(#"""
+        VStack(spacing: 0) {
+            Media("pane").frame(height: 40).fillWidth()
+        }.fillWidth().keyframes(opacity: [0, 1], duration: 0.4).id("container")
+        """#)
+        LoomMacPageView.replaceAppearance { view.reload(context: LoomUIContext(theme: .dark, localize: { $0 }), document: next) }
+        let native = try XCTUnwrap(natives(view).first)
+        XCTAssertTrue(mirrors(native.layer).isEmpty)
+        XCTAssertNil((view.attachmentLayer(id: "container"))?.animation(forKey: "opacity"))
+    }
+
+    func testRepeatingOpacityKeyframesOfTheMediaItselfAreMirroredUntilTheyStop() throws {
+        let view = try makeView(Self.fixture("media-slot-repeat"), followsMotion: false)
+        let native = try XCTUnwrap(natives(view).first)
+        XCTAssertTrue(mirrors(native.layer).isEmpty)
+        set(view, "pulse", .bool(true))
+        let source = try XCTUnwrap(view.attachmentLayer(id: "m"))
+        let drawn = try XCTUnwrap(source.animationKeys()?.compactMap { source.animation(forKey: $0) as? CAKeyframeAnimation }.first { $0.keyPath == "opacity" })
+        let keyframes = try XCTUnwrap(try single(native.layer) as? CAKeyframeAnimation)
+        XCTAssertEqual(keyframes.keyPath, "opacity")
+        let pressed = try XCTUnwrap(keyframes.values as? [NSNumber])
+        let times = try XCTUnwrap(keyframes.keyTimes)
+        XCTAssertEqual(times.count, pressed.count)
+        XCTAssertEqual(pressed.first?.floatValue, 1)
+        XCTAssertEqual(pressed.last?.floatValue, 0.2)
+        let curve = LoomTimingCurve(.named("easeOut"))
+        for (time, sample) in zip(times, pressed) {
+            XCTAssertEqual(sample.doubleValue, 1 - 0.8 * curve.value(at: time.doubleValue), accuracy: 0.001)
+        }
+        XCTAssertEqual(keyframes.duration, 2.0, accuracy: 0.001)
+        XCTAssertEqual(keyframes.repeatCount, drawn.repeatCount)
+        XCTAssertGreaterThan(keyframes.repeatCount, 1)
+        XCTAssertTrue(keyframes.autoreverses)
+        XCTAssertEqual(drawn.timingFunctions?.count, 1)
+        set(view, "pulse", .bool(false))
+        XCTAssertTrue(mirrors(native.layer).isEmpty)
+    }
+
+    func testRepeatingOpacityKeyframesOfAnAncestorStayOnTheDrawnLayers() throws {
+        let view = try makeView(#"""
+        state pulse = false
+        VStack(spacing: 0) {
+            Media("a").frame(width: 50, height: 50).id("m")
+        }.fillWidth().keyframes(opacity: pulse ? [1, 0.2] : [], duration: 2.0, repeat: 1000, autoreverse: true).id("row")
+        """#, followsMotion: false)
+        let native = try XCTUnwrap(natives(view).first)
+        set(view, "pulse", .bool(true))
+        XCTAssertTrue(mirrors(native.layer).isEmpty)
+    }
+
+    func testNativesInAMediaContainerAppearAndLeaveWithTheirOwnerTransition() throws {
+        let view = try makeView(Self.fixture("native-row-owner-transition"))
+        let before = natives(view)
+        XCTAssertEqual(before.count, 2)
+        XCTAssertTrue(before.allSatisfy { $0.layer?.animation(forKey: "loom.appearOpacity") == nil })
+        set(view, "rows", .list([1, 2, 3].map { .int($0) }))
+        let added = natives(view).filter { v in !before.contains { $0 === v } }
+        XCTAssertEqual(added.count, 1)
+        XCTAssertNotNil(added.first?.layer?.animation(forKey: "loom.appearOpacity"))
+        set(view, "rows", .list([1, 3].map { .int($0) }))
+        let leaving = try XCTUnwrap(before.last)
+        XCTAssertNotNil(leaving.superview)
+        XCTAssertNotNil(leaving.layer?.animation(forKey: "loom.retire"))
+        let deadline = Date().addingTimeInterval(5)
+        while leaving.superview != nil && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertNil(leaving.superview)
+    }
+
+    func testScaleKeyframesPivotOnTheAncestorCentre() throws {
+        let view = try makeView(Self.fixture("media-slot-pivot"))
+        set(view, "show", .bool(true))
+        let native = try XCTUnwrap(natives(view).first)
+        let keyframes = try XCTUnwrap(try single(native.layer) as? CAKeyframeAnimation)
+        XCTAssertEqual(keyframes.keyPath, "transform")
+        XCTAssertFalse(keyframes.isAdditive)
+        let first = try XCTUnwrap((keyframes.values?.first as? NSValue)?.caTransform3DValue)
+        XCTAssertEqual(first.m11, 0.5, accuracy: 0.001)
+        let row = try XCTUnwrap(view.attachmentLayer(id: "row"))
+        let layer = try XCTUnwrap(native.layer)
+        let space = try XCTUnwrap(layer.superlayer)
+        let centre = space.convert(row.position, from: row.superlayer)
+        let pivot = CGPoint(x: centre.x - layer.position.x, y: centre.y - layer.position.y)
+        XCTAssertEqual(first.m41, (1 - 0.5) * pivot.x, accuracy: 0.01)
+        XCTAssertEqual(first.m42, (1 - 0.5) * pivot.y, accuracy: 0.01)
+    }
+
+    func testAnAncestorAppearIsDrivenOnlyByTheNativeAppear() throws {
+        let view = try makeView(#"""
+        state show = false
+        ZStack(alignment: .topLeading) {
+            if show {
+                VStack(spacing: 0) { Media("a").frame(height: 50).fillWidth().id("m") }
+                    .fillWidth().transition("springGrow@0.1|fade").animation(duration: 0.4).id("owner")
+            }
+        }
+        """#)
+        set(view, "show", .bool(true))
+        let native = try XCTUnwrap(natives(view).first)
+        XCTAssertNotNil(native.layer?.animation(forKey: "loom.appear"))
+        XCTAssertTrue(mirrors(native.layer).isEmpty)
+    }
+
+    func testFollowedOpacityIsResetWhenAViewLeavesAndIsNotAppliedWithoutTheFlag() throws {
+        let source = try Self.fixture("native-row-opacity-reset")
+        let view = try makeView(source)
+        set(view, "dim", .bool(true))
+        let leaving = try XCTUnwrap(natives(view).last)
+        XCTAssertEqual(leaving.layer?.opacity ?? 0, 0.5, accuracy: 0.0001)
+        set(view, "rows", .list([.int(1)]))
+        XCTAssertEqual(leaving.layer?.opacity, 1)
+        let plain = try makeView(source, followsOpacity: false)
+        set(plain, "dim", .bool(true))
+        XCTAssertTrue(natives(plain).allSatisfy { $0.layer?.opacity == 1 })
+    }
+
+    func testNestedOpacityTracksMultiplyAtEverySample() throws {
+        let view = try makeView(#"""
+        state show = false
+        VStack(spacing: 0) {
+            VStack(spacing: 0) { Media("a").frame(height: 50).fillWidth().id("m") }
+                .fillWidth().keyframes(opacity: show ? [0, 1] : [], duration: 0.4, curve: "linear").id("inner")
+        }.fillWidth().keyframes(opacity: show ? [1, 0.5] : [], duration: 0.4, curve: "linear").id("outer")
+        """#)
+        set(view, "show", .bool(true))
+        let native = try XCTUnwrap(natives(view).first)
+        let opacity = try XCTUnwrap(try single(native.layer) as? CAKeyframeAnimation)
+        let samples = try XCTUnwrap(opacity.values as? [NSNumber])
+        let times = try XCTUnwrap(opacity.keyTimes)
+        XCTAssertEqual(samples.first?.floatValue, 0)
+        XCTAssertEqual(samples.last?.floatValue, 0.5)
+        XCTAssertEqual(samples.count, times.count)
+        for (sample, time) in zip(samples, times) {
+            let progress = time.doubleValue
+            XCTAssertEqual(sample.doubleValue, progress * (1 - progress / 2), accuracy: 0.000001)
+        }
+        XCTAssertEqual(native.layer?.opacity, 1)
+    }
+
+    func testANativeKeepsItsOwnKeyframesWhileAnAnimatedUpdateGlidesItsFrame() throws {
+        let source = #"""
+        state shift = 50
+        state run = 0
+        VStack(spacing: 0) {
+            Media("a").frame(width: 50, height: 50).offset(x: shift).keyframes(y: run > 0 ? [-80, 0] : nil, duration: 3, restart: run).id("m")
+            if run > 0 { Text("new") }
+        }.fillWidth()
+        """#
+        let view = try makeView(source)
+        view.structuralAnimation = 0.2
+        let native = try XCTUnwrap(view.nativeView(id: "m"))
+        view.runtime.set("shift", .int(0))
+        set(view, "run", .int(1))
+        func tracks() -> [String] { (native.layer?.animationKeys() ?? []).filter { $0 == "loom.slot.transform" } }
+        let during = tracks()
+        let end = Date(timeIntervalSinceNow: 0.6)
+        while Date() < end {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+            view.updateNow()
+        }
+        XCTAssertFalse(during.isEmpty, "while the frame glides")
+        XCTAssertFalse(tracks().isEmpty, "after the frame has landed")
+    }
+
+    func testPlainScrollingAndRecyclingWalksNothing() throws {
+        let view = try makeView(Self.fixture("media-slot-recycling"))
+        set(view, "rows", .list((1...60).map { .int($0) }))
+        let scroll = try XCTUnwrap(view.firstScroll())
+        XCTAssertTrue(view.slots.mounts.values.allSatisfy { $0.tracks.isEmpty })
+        for offset in stride(from: 0, through: scroll.maxScrollOffset, by: 400) {
+            view.scroll(scroll, by: CGFloat(offset) - scroll.scrollOffset.y)
+        }
+        for offset in stride(from: scroll.maxScrollOffset, through: 0, by: -400) {
+            view.scroll(scroll, by: CGFloat(offset) - scroll.scrollOffset.y)
+        }
+        XCTAssertGreaterThan(natives(view).count, 0)
+        XCTAssertTrue(view.slots.mounts.values.allSatisfy { $0.tracks.isEmpty })
+    }
+
+    func testNativesThatDoNotOptInKeepTheirPlaceAndSizeUnderKeyframes() throws {
+        let isMoved = { (view: LoomPlatformView) in (LoomSlotTrack.trackKeys + ["position"]).contains { view.layer?.animation(forKey: $0) != nil } }
+        for own in [".offset(x: 5, y: 5)", ".scale(2)"] {
+            let media = { (id: String) in "Media(\"\(id)\").id(\"\(id)\").frame(width: 20, height: 20)\(own).transition(\"fade|fade\")" }
+            let view = try makeView("state show = false; ZStack { \(media("a")); if show { \(media("b")) } }.keyframes(x: show ? [0, 60] : [], duration: 2)", followsOpacity: false, followsMotion: false)
+            let rest = try XCTUnwrap(natives(view).first).frame
+            set(view, "show", .bool(true))
+            XCTAssertEqual(natives(view).map(\.frame), [rest, rest], own)
+            XCTAssertFalse(natives(view).contains(where: isMoved), own)
+            view.media = { element, _ in EmptyControl(followsMotion: element.image == "a") }
+            view.updateNow()
+            XCTAssertEqual(natives(view).filter(isMoved).count, 1, own)
+            view.media = { _, _ in EmptyControl() }
+            view.updateNow()
+            XCTAssertTrue(natives(view).allSatisfy { $0.frame == rest && !isMoved($0) }, own)
+        }
+    }
+
+    func testNativesThatDoNotFollowMotionKeepTheOpacityAroundThem() throws {
+        let view = try makeView("ZStack { Media(\"a\").id(\"a\") }.pressScale(0.9).onTap { }.opacity(0.5)", followsMotion: false)
+        view.media = { _, _ in EmptyControl(followsOpacity: true, followsMotion: true) }
+        view.updateNow()
+        XCTAssertEqual(natives(view).map { $0.layer?.opacity }, [0.5])
+    }
+
+    func testMotionOnlyControlsFollowTranslationButNotOpacity() throws {
+        let view = try makeView(#"""
+        state show = false
+        VStack(spacing: 0) { Media("a").frame(height: 50).fillWidth().id("m") }
+            .fillWidth().keyframes(opacity: show ? [0, 1] : [], y: show ? [12, 0] : [], duration: 0.4, curve: "linear").id("row")
+        """#, followsOpacity: false)
+        set(view, "show", .bool(true))
+        let native = try XCTUnwrap(natives(view).first)
+        let kinds = mirrors(native.layer).values.compactMap { ($0 as? CAPropertyAnimation)?.keyPath }
+        XCTAssertEqual(kinds, ["transform"])
+    }
+
+    func testTheHubDeactivatesWhenTheLastNativeLeavesWithoutWork() throws {
+        let view = try makeView(#"""
+        state rows = [1]
+        ScrollView { List(spacing: 0) { for r in rows key r { Media("row:\(r)").frame(height: 50).fillWidth().id("m\(r)") } } }
+        """#)
+        XCTAssertFalse(view.slots.mounts.isEmpty)
+        set(view, "rows", .list([]))
+        XCTAssertTrue(natives(view).isEmpty)
+        XCTAssertTrue(view.slots.mounts.isEmpty)
+        XCTAssertTrue(view.placed.isEmpty)
+    }
+}

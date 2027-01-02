@@ -5,17 +5,6 @@ import XCTest
 final class HostedMotionPlanTests: XCTestCase {
     private let size = CGSize(width: 80, height: 30)
 
-    func testAViewScalesAroundItsMiddleOrItsPivot() {
-        func shift(_ anchor: CGPoint, pivot: CGPoint? = nil) -> CGPoint {
-            let scaled = LoomNativeMotion.scaledTransform(0.5, size: size, anchor: anchor, pivot: pivot)
-            XCTAssertEqual([scaled.m11, scaled.m22], [0.5, 0.5])
-            return CGPoint(x: scaled.m41, y: scaled.m42)
-        }
-        XCTAssertEqual(shift(CGPoint(x: 0.5, y: 0.5)), .zero)
-        XCTAssertEqual(shift(.zero), CGPoint(x: 20, y: 7.5))
-        XCTAssertEqual(shift(CGPoint(x: 0.5, y: 0), pivot: CGPoint(x: 80, y: 30)), CGPoint(x: 20, y: 15))
-    }
-
     func testABrokenMotionOfAHostedViewIsRefused() throws {
         func curve(_ timing: String, _ points: [Value]? = nil) -> Value {
             .record(["duration": .double(0.4), "delay": .double(0.1), "timing": .string(timing)].merging(points.map { ["points": .list($0)] } ?? [:]) { $1 })
@@ -52,13 +41,13 @@ final class HostedMotionPlanTests: XCTestCase {
         XCTAssertEqual([read.move, read.glide], [LoomCurve(kind: .timing("easeOut"), duration: 0.4, delay: 0.1), LoomCurve(kind: .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5), duration: 0.4, delay: 0.1)])
         for (flipped, y) in [(true, 12.0), (false, -12)] {
             let enter = read.tracks(size: size, anchor: .zero, flipped: flipped, from: .identity, opacity: 0.4) { CGPoint(x: 80, y: 30) }
-            XCTAssertEqual(enter.map(\.key), ["loom.appear", "loom.appearSlide", "loom.appearOpacity"])
-            XCTAssertEqual(enter.map(\.track.values), [
-                [.transform(LoomNativeMotion.scaledTransform(0.5, size: size, anchor: .zero, pivot: CGPoint(x: 80, y: 30))), .transform(.identity)],
+            XCTAssertEqual(enter.map(\.name), ["loom.appear", "loom.appearSlide", "loom.appearOpacity"])
+            XCTAssertEqual(enter.map(\.values), [
+                [.transform(LoomTransform3D.identity.translatedBy(x: 40, y: 15, z: 0).scaledBy(x: 0.5, y: 0.5, z: 1)), .transform(.identity)],
                 [.point(CGPoint(x: -7, y: y)), .point(.zero)], [.number(0), .number(0.4)],
             ])
-            XCTAssertEqual(enter.map(\.track.isAdditive), [false, true, false])
-            XCTAssertEqual(enter.map(\.track.duration), [0.4, 0.4, 0.4])
+            XCTAssertEqual(enter.map(\.isAdditive), [false, true, false])
+            XCTAssertEqual(enter.map(\.duration), [0.4, 0.4, 0.4])
         }
         XCTAssertEqual(read.level, 0.3)
         XCTAssertEqual(read.exit, [7, 9])

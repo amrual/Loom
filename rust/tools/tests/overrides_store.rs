@@ -6,6 +6,7 @@ use loom_tools::overrides::{
     decoders::{SOURCE_BYTES, file_name},
     history::{self, summary},
     merge,
+    policy::MAX_OVERRIDES,
     record::{self, Base, sha256_hex, sha256_text},
     rules::screen_id_of_file,
     signing::{self, KEY_LENGTH},
@@ -817,6 +818,62 @@ fn large_escaped_diff_round_trips_within_the_signed_record_limit() {
 }
 
 // The files of the folder
+
+#[test]
+fn directories_do_not_exhaust_the_override_limit() {
+    let dir = directory();
+    let folder = Folder::new(&dir, None, false);
+    for index in 0..MAX_OVERRIDES {
+        fs::create_dir(dir.join(format!("a{index:02}.loom"))).unwrap();
+    }
+    fs::write(dir.join("z.loom"), "Text(1)").unwrap();
+
+    assert_eq!(folder.changed_ids(), ["z"]);
+    assert_eq!(folder.override_ids(), ["z"]);
+}
+
+#[test]
+fn change_listing_keeps_sorted_source_ids_and_limits_only_the_update_list() {
+    let dir = directory();
+    let folder = Folder::new(&dir, None, false);
+    let names = (0..=MAX_OVERRIDES)
+        .map(|index| format!("page.{index:02}"))
+        .collect::<Vec<_>>();
+    for name in names.iter().rev() {
+        fs::write(dir.join(format!("{name}.loom")), "Text(1)").unwrap();
+    }
+    for name in [
+        "components.loom",
+        "backup.default.loom",
+        "bad id.loom",
+        "a..b.loom",
+        "a.loom.record",
+        "a.loom.sig",
+        "a.loomb",
+    ] {
+        fs::write(dir.join(name), "Text(1)").unwrap();
+    }
+
+    assert_eq!(folder.changed_ids(), names);
+    assert_eq!(folder.override_ids(), names[..MAX_OVERRIDES]);
+}
+
+#[cfg(unix)]
+#[test]
+fn change_listing_excludes_links_regardless_of_their_target() {
+    use std::os::unix::fs::symlink;
+
+    let dir = directory();
+    let folder = Folder::new(&dir, None, false);
+    fs::write(dir.join("page.loom"), "Text(1)").unwrap();
+    fs::create_dir(dir.join("subdir")).unwrap();
+    symlink("page.loom", dir.join("file-link.loom")).unwrap();
+    symlink("subdir", dir.join("dir-link.loom")).unwrap();
+    symlink("missing", dir.join("broken-link.loom")).unwrap();
+
+    assert_eq!(folder.changed_ids(), ["page"]);
+    assert_eq!(folder.override_ids(), ["page"]);
+}
 
 #[cfg(unix)]
 #[test]

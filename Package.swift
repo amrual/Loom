@@ -43,7 +43,7 @@ let package = Package(
 package.targets = [
         .target(name: "LoomGeometry", dependencies: ["CLoomBridge", "LoomBridge"]),
         .target(name: "LoomCoreAnimation", dependencies: ["LoomGeometry", "CLoomBridge", "LoomBridge"]),
-        .target(name: "LoomCoreAnimationCA", dependencies: ["CLoomBridge", "LoomCoreAnimation", "LoomCore", "LoomGeometry"]),
+        .target(name: "LoomCoreAnimationCA", dependencies: ["CLoomBridge", "LoomBridge", "LoomCoreAnimation", "LoomCore", "LoomGeometry"]),
         .target(name: "LoomApp", dependencies: ["CLoomBridge", "LoomGeometry", "LoomCore", "LoomBridge"]),
         .testTarget(name: "LoomAppTests", dependencies: ["LoomApp", "LoomCore", "LoomUI", "LoomCompiler"]),
         .target(name: "LoomCore", dependencies: ["CLoomBridge", "LoomBridge", "LoomCoreAnimation", "LoomGeometry"],
@@ -87,14 +87,8 @@ package.targets = [
         .testTarget(name: "LoomUIPortableTests", dependencies: ["LoomApp", "CLoomBridge", "LoomUI", "LoomCore", "LoomCompiler", "LoomNavigation", "LoomTools"]),
         .testTarget(name: "LoomUITests", dependencies: ["LoomApp", "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomCore", "LoomCompiler", "LoomUI", "LoomNavigation", "LoomTools", "CLoomBridge"],
                     exclude: [
-                        "AccessibilityGroupRefreshTests.swift", 
-                        "FlightTests.swift",
-                        "HostedRowMotionTests.swift",
-                        "InterfaceScaleTests.swift", "KeyRoutingTests.swift",
-                        "NativeFollowTests.swift", 
-                        "RendererTests.swift", "RippleTests.swift",
                         "ScrollPathTests.swift", 
-                        "SurfaceTests.swift", "ToggleLensTests.swift", "WindowTransitionTests.swift"
+                        "ToggleLensTests.swift"
                     ]),
 ]
 

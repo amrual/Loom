@@ -36,6 +36,23 @@ Text("\(ms)").fillWidth().fillHeight().onTap { on = !on }"#,
 }
 
 #[test]
+fn a_loop_outside_the_page_asks_for_no_frames() {
+    for (x, wakes) in [(500, false), (100, true)] {
+        let mut screen = Screen::open(
+            &format!(
+                r##"ZStack {{ Rect().fill("#008844").frame(width: 8, height: 8).offset(x: {x}).keyframes(opacity: [1, 0.2], duration: 1, repeat: true) }}.fillWidth().fillHeight()"##
+            ),
+            surface(200., 100.),
+        );
+        for time in [1., 1.02, 2.] {
+            screen.frame_at(time);
+            let shown = screen.page.snapshot().unwrap();
+            assert_eq!(shown.display.drawing().unwrap().next_wake().is_some(), wakes, "{x} at {time}");
+        }
+    }
+}
+
+#[test]
 fn a_tab_in_the_same_frame_as_a_click_marks_one_row() {
     let mut screen = Screen::open(
         r#"state items = []

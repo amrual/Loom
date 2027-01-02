@@ -505,10 +505,12 @@ impl Selection {
 
     fn rects(&self) -> Vec<[f64; 4]> {
         let mut rects = Vec::new();
+        let mut spans = Vec::new();
         for (i, line) in self.lines.iter().enumerate() {
-            let mut spans: Vec<_> = self.glyphs[line.glyphs.clone()].iter()
+            spans.clear();
+            spans.extend(self.glyphs[line.glyphs.clone()].iter()
                 .filter(|g| self.range.contains(&g.bytes.start))
-                .map(|g| g.left..g.right).collect();
+                .map(|g| g.left..g.right));
             if spans.is_empty() && self.range.contains(&line.end)
                 && self.lines.get(i + 1).is_some_and(|next| next.start > line.end)
             {
@@ -520,7 +522,7 @@ impl Selection {
                 if joins { last.end = last.end.max(next.end); }
                 joins
             });
-            for part in spans {
+            for part in &spans {
                 rects.push([line.left + part.start, line.y, part.end - part.start, line.height]);
             }
         }

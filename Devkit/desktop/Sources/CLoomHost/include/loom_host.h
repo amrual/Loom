@@ -390,8 +390,6 @@ typedef struct {
 } LoomPresentedChip;
 size_t loom_host_blink_count(void);
 double loom_host_blink_tick(size_t index, double elapsed);
-size_t loom_host_scene_count(uint64_t handle);
-double loom_host_scene_tick(uint64_t handle, size_t index, double elapsed);
 void loom_host_scene_draw_ms(double ms);
 typedef struct { size_t count, bytes, width, height; } LoomSceneFrame;
 typedef struct { uint32_t tag; double x, y, width, height, alpha; } LoomPaintedImage;

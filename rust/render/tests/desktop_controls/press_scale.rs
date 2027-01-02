@@ -5,6 +5,7 @@ use crate::{
 use loom_motion::press_remaining;
 use loom_render::{Kind, page_paint::PagePaint};
 use loom_runtime::{
+    host::Reply,
     model::Frame,
     page::Surface,
     session::Input,
@@ -394,47 +395,75 @@ fn a_frame_source_limits_long_gaps_and_keeps_its_requested_rate() {
     }
 }
 
-#[test]
-fn a_late_view_joins_the_media_timeline_only_with_since() {
-    use loom_runtime::{host::{Kind, NamedBinding, Reply}, model::Trust};
-    let mark = |since: &str| format!(r##"Rect().fill("#ff0000").frame(width: 20, height: 20)
-        .keyframes(x: [0, 200], duration: 1, curve: "linear"{since}).id("box")"##);
-    let at = |screen: &mut Screen, time: f64, expected: f64| {
-        screen.frame_at(time);
-        let shown = screen.page.snapshot().unwrap();
-        let element = shown.layout.element(screen.page.named_instance("box").unwrap() as usize).unwrap();
-        let x = shown.layout.moving_offset_delta(element)[0];
-        assert!((x - expected).abs() <= 0.01, "{time} {x}");
-    };
-    let area = surface(320., 160.);
-    let source = format!("import time\nstate startedAt = 0.0\nstate shows = false\non play() {{ startedAt = time.media() }}\nZStack(alignment: .topLeading) {{
-        if shows {{ {} }} else {{ {} }}
-    }}.fillWidth().fillHeight()", mark(", since: startedAt"), mark(""));
-    let media = NamedBinding {
+fn with_media_clock(source: &str, replies: &'static [Reply<'static>]) -> Screen {
+    use loom_runtime::{host::{Kind, NamedBinding}, model::Trust};
+    let clock = NamedBinding {
         name: "time.media",
         kind: Kind::Pure,
         access: Trust::App,
         min_arguments: 0,
         max_arguments: 0,
-        replies: &[Reply { arguments: &[], value: Input::Double(5001.) }],
+        replies,
     };
-    let mut screen = Screen::with_bindings(&source, area, &[media]);
-    screen.frame_at(1.);
-    screen.page.align_media(5001.);
+    let source = format!("import time\nstate startedAt = 0.0\nstate shows = false\non play() {{ startedAt = time.media() }}\n{source}");
+    Screen::with_bindings(&source, surface(320., 160.), &[clock])
+}
+
+fn sliding(since: &str) -> String {
+    format!(r##"Rect().fill("#ff0000").frame(width: 20, height: 20)
+        .keyframes(x: [0, 200], duration: 1, curve: "linear"{since}).id("box")"##)
+}
+
+fn slides(screen: &mut Screen, time: f64, expected: f64) {
+    screen.frame_at(time);
+    let shown = screen.page.snapshot().unwrap();
+    let element = shown.layout.element(screen.page.named_instance("box").unwrap() as usize).unwrap();
+    let x = shown.layout.moving_offset_delta(element)[0];
+    assert!((x - expected).abs() <= 0.01, "{time} {x}");
+}
+
+fn start_sliding(screen: &mut Screen, media: f64) {
     screen.send("play", &[]);
     screen.settle();
-    assert_eq!(screen.page.session().values().double(screen.value("startedAt")), Some(5001.));
-    screen.set("shows", Input::Bool(true));
-    at(&mut screen, 1.5, 100.);
+    assert_eq!(screen.page.session().values().double(screen.value("startedAt")), Some(media));
+}
+
+#[test]
+fn a_late_view_joins_the_media_timeline_only_with_since() {
+    let mut screen = with_media_clock(&format!("ZStack(alignment: .topLeading) {{
+        if shows {{ {} }} else {{ {} }}
+    }}.fillWidth().fillHeight()", sliding(", since: startedAt"), sliding("")), &[Reply { arguments: &[], value: Input::Double(5001.) }]);
+    screen.frame_at(1.);
+    screen.page.align_media(5001.);
+    start_sliding(&mut screen, 5001.);
+    screen.set_at(1.5, "shows", Input::Bool(true));
+    slides(&mut screen, 1.5, 100.);
     screen.set("shows", Input::Bool(false));
     screen.frame_at(1.6);
-    screen.set("shows", Input::Bool(true));
-    at(&mut screen, 3., 0.);
+    screen.set_at(3., "shows", Input::Bool(true));
+    slides(&mut screen, 3., 0.);
+    slides(&mut screen, 3.25, 0.);
 
-    let source = format!("ZStack(alignment: .topLeading) {{ {} }}.fillWidth().fillHeight()", mark(""));
-    let mut screen = Screen::initial(&source, Surface { now: 3., ..area });
-    at(&mut screen, 3., 0.);
-    at(&mut screen, 3.25, 50.);
+    let source = format!("ZStack(alignment: .topLeading) {{ {} }}.fillWidth().fillHeight()", sliding(""));
+    let mut screen = Screen::initial(&source, Surface { now: 3., ..surface(320., 160.) });
+    slides(&mut screen, 3., 0.);
+    slides(&mut screen, 3.25, 50.);
+}
+
+#[test]
+fn keyframes_play_from_the_call_after_an_idle_period_and_after_their_delay() {
+    for (delay, shift) in [("", 0.), (", delay: 0.5", 0.5)] {
+        let view = sliding(&format!(", since: startedAt{delay}"));
+        let mut screen = with_media_clock(&format!("ZStack(alignment: .topLeading) {{ {view} }}.fillWidth().fillHeight()"), &[Reply { arguments: &[], value: Input::Double(5007.) }]);
+        slides(&mut screen, 0., 0.);
+        slides(&mut screen, 2., 0.);
+        screen.page.align_media(5002.);
+        screen.now = 7.;
+        start_sliding(&mut screen, 5007.);
+        slides(&mut screen, 7.25 + shift, 50.);
+        slides(&mut screen, 7.75 + shift, 150.);
+        slides(&mut screen, 9., 0.);
+    }
 }
 
 #[test]

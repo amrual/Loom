@@ -90,6 +90,36 @@ fn stages_one_gap_after_the_other_until_the_attempts_are_used() {
 }
 
 #[test]
+fn an_import_keeps_the_spacing_edit_on_the_main_page() {
+    let folder = Folder::new("main-site");
+    folder
+        .write("parts.loom", "component Badge() { Rect().height(20) }\n")
+        .page("rows", &format!("import \"./parts.loom\"\n{ROWS}"));
+    let (report, ok) = folder.report("rows.loom", &["spacing", "2"]);
+    assert!(ok, "{report:?}");
+    let edit = &step(&report, 0).field("edits").as_list().unwrap()[0];
+    assert_eq!(edit.string("element"), Some("@2:1"));
+    assert_eq!(edit.string("value"), Some("6"));
+}
+
+#[test]
+fn a_module_with_the_same_filename_is_not_the_main_page() {
+    let folder = Folder::new("module-site");
+    fs::create_dir(folder.0.join("parts")).unwrap();
+    folder
+        .write(
+            "parts/rows.loom",
+            &format!("component Badge() {{\n{ROWS}}}\n"),
+        )
+        .page("rows", "import \"./parts/rows.loom\"\nBadge()\n");
+    let (report, ok) = folder.report("rows.loom", &["spacing", "2"]);
+    assert!(!ok);
+    assert_eq!(report.integer("before"), Some(2));
+    assert_eq!(report.string("stop"), Some("noProgress"));
+    assert!(report.field("transcript").as_list().unwrap().is_empty());
+}
+
+#[test]
 fn reviews_each_variant_with_the_original_import_and_state() {
     let folder = Folder::new("imported");
     let source = r#"import "./parts.loom"

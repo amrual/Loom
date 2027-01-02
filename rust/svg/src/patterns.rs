@@ -217,7 +217,7 @@ impl<'a> Builder<'a> {
             return Ok(None);
         };
         self.spend_visit(((columns.end - columns.start) * (rows.end - rows.start)) as usize)?;
-        let clipped = self.clips_overflow(target);
+        let clipped = self.quietly(|b| b.clips_overflow(target));
         let tiles = Tiles {
             owner,
             size,
@@ -240,6 +240,17 @@ impl<'a> Builder<'a> {
         Ok(Some(tiles))
     }
 
+    fn quietly<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        let saved_losses = self.losses;
+        let saved_warnings = self.warnings.len();
+        let saved_context = self.context_paints.take();
+        let result = read(self);
+        self.context_paints = saved_context;
+        self.warnings.truncate(saved_warnings);
+        self.losses = saved_losses;
+        result
+    }
+
     fn pattern_transform(&mut self, links: &[usize]) -> Transform {
         for &link in links {
             let Some(raw) = self.tree[link]
@@ -250,7 +261,7 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let mut font_size = transform::uses_font_units(&raw)
-                .then(|| self.inherited_style(link).font_size);
+                .then(|| self.quietly(|b| b.inherited_style(link).font_size));
             let found = transform::parse_with_font(
                 &raw,
                 font_size.unwrap_or(self.font_size),
@@ -260,9 +271,10 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let saved = self.font_size;
-            let p = self.props(link);
+            let p = self.quietly(|b| b.props(link));
             if p.get(Name::TransformOrigin).is_some_and(transform::uses_font_units) {
-                self.font_size = *font_size.get_or_insert_with(|| self.inherited_style(link).font_size);
+                self.font_size =
+                    *font_size.get_or_insert_with(|| self.quietly(|b| b.inherited_style(link).font_size));
             }
             let result = self.around_origin(t, &p);
             self.font_size = saved;
@@ -334,7 +346,13 @@ impl<'a> Builder<'a> {
         self.spend()?;
         let first = self.c.nodes.len();
         self.c.nodes.push(Node::group());
-        let inherited = self.inherited_style(tiles.owner);
+        let parent = self.tree[tiles.owner].parent;
+        let parent_style = match parent {
+            Some(parent) => self.quietly(|b| b.inherited_style(parent)),
+            None => Style::default(),
+        };
+        let p = self.props(tiles.owner);
+        let inherited = self.inherit(&parent_style, &p, parent.is_none());
         let before = self.losses;
         for child in self.tree[tiles.owner].children.clone() {
             self.element(child, false, &inherited, tiles.content, Transform::IDENTITY)?;
@@ -389,5 +407,99 @@ impl<'a> Builder<'a> {
         }
         self.close_group(window);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pattern_ancestor_style_warnings_do_not_drop_mask() {
+        let cases = [
+            (
+                "negative_stroke_width_on_group",
+                "<svg viewBox='0 0 100 100'><g stroke-width='-5'><defs><pattern id='p' patternUnits='userSpaceOnUse' width='100' height='100'><rect width='100' height='100' fill='white'/></pattern></defs></g><mask id='m'><rect width='100' height='100' fill='url(#p)'/></mask><rect width='100' height='100' fill='red' mask='url(#m)'/></svg>",
+                true,
+            ),
+            (
+                "unknown_inline_paint_on_defs",
+                "<svg viewBox='0 0 100 100'><defs style='fill:bogus'><pattern id='p' patternUnits='userSpaceOnUse' width='100' height='100'><rect width='100' height='100' fill='white'/></pattern></defs><mask id='m'><rect width='100' height='100' fill='url(#p)'/></mask><rect width='100' height='100' fill='red' mask='url(#m)'/></svg>",
+                false,
+            ),
+            (
+                "unknown_inline_paint_on_defs_with_font_pattern_transform",
+                "<svg viewBox='0 0 100 100'><defs font-size='20' style='fill:bogus'><pattern id='p' patternUnits='userSpaceOnUse' width='100' height='100' patternTransform='translate(1em, 0)'><rect width='100' height='100' fill='white'/></pattern></defs><mask id='m'><rect width='20' height='20' x='20' fill='url(#p)'/></mask><rect width='100' height='100' fill='red' mask='url(#m)'/></svg>",
+                false,
+            ),
+            (
+                "unknown_inline_paint_on_defs_with_font_transform_origin",
+                "<svg viewBox='0 0 100 100'><defs font-size='20' style='fill:bogus'><pattern id='p' patternUnits='userSpaceOnUse' width='100' height='100' patternTransform='scale(2)' transform-origin='1em 0'><rect width='100' height='100' fill='white'/></pattern></defs><mask id='m'><rect width='20' height='20' x='20' fill='url(#p)'/></mask><rect width='100' height='100' fill='red' mask='url(#m)'/></svg>",
+                false,
+            ),
+            (
+                "unknown_inline_paint_on_defs_with_inherited_overflow",
+                "<svg viewBox='0 0 100 100'><defs style='fill:bogus'><pattern id='p' overflow='inherit' patternUnits='userSpaceOnUse' width='100' height='100'><rect width='100' height='100' fill='white'/></pattern></defs><mask id='m'><rect width='100' height='100' fill='url(#p)'/></mask><rect width='100' height='100' fill='red' mask='url(#m)'/></svg>",
+                false,
+            ),
+            (
+                "unknown_inline_paint_on_chained_pattern_transform_link",
+                "<svg viewBox='0 0 100 100'><defs><pattern id='base' patternUnits='userSpaceOnUse' width='100' height='100'><rect width='100' height='100' fill='white'/></pattern><pattern id='derived' href='#base' patternTransform='scale(2)' style='fill:bogus'/></defs><mask id='m'><rect width='100' height='100' fill='url(#derived)'/></mask><rect width='100' height='100' fill='red' mask='url(#m)'/></svg>",
+                false,
+            ),
+        ];
+
+        for (name, svg, expect_warning) in cases {
+            let compiled = crate::compile(svg, &crate::Limits::APP).unwrap();
+            let masked = compiled.vector.nodes.iter().any(|n| n.group && n.clip >= 0);
+            assert!(
+                masked,
+                "{name}: mask was dropped, warnings={:?}",
+                compiled.warnings
+            );
+            assert!(
+                !compiled
+                    .warnings
+                    .iter()
+                    .any(|w| w == "a mask with something that is ignored is left out"),
+                "{name}: unexpected mask warning {:?}",
+                compiled.warnings
+            );
+            if expect_warning {
+                assert_eq!(compiled.warnings, vec!["a negative stroke-width is ignored"], "{name}");
+            } else {
+                assert!(
+                    compiled.warnings.is_empty(),
+                    "{name}: unexpected warnings {:?}",
+                    compiled.warnings
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pattern_transform_font_size_ignores_ancestor_warning_but_keeps_value() {
+        let with_warning = "<svg viewBox='0 0 100 100' font-size='20'><defs font-size='30' style='fill:bogus'><pattern id='p' patternUnits='userSpaceOnUse' width='10' height='10' patternTransform='translate(1em, 1rem)'><rect width='5' height='5' fill='red'/></pattern></defs><rect width='40' height='40' fill='url(#p)'/></svg>";
+        let clean = "<svg viewBox='0 0 100 100' font-size='20'><defs font-size='30'><pattern id='p' patternUnits='userSpaceOnUse' width='10' height='10' patternTransform='translate(1em, 1rem)'><rect width='5' height='5' fill='red'/></pattern></defs><rect width='40' height='40' fill='url(#p)'/></svg>";
+        let actual = crate::compile(with_warning, &crate::Limits::APP).unwrap();
+        let expected = crate::compile(clean, &crate::Limits::APP).unwrap();
+        assert!(actual.warnings.is_empty(), "{:?}", actual.warnings);
+        assert!(expected.warnings.is_empty(), "{:?}", expected.warnings);
+        assert_eq!(actual.vector.encoded(), expected.vector.encoded());
+    }
+
+    #[test]
+    fn pattern_own_invalid_child_still_drops_mask() {
+        let svg = "<svg viewBox='0 0 100 100'><defs><pattern id='p' patternUnits='userSpaceOnUse' width='100' height='100'><rect width='100' height='100' style='fill:bogus'/></pattern></defs><mask id='m'><rect width='100' height='100' fill='url(#p)'/></mask><rect width='100' height='100' fill='red' mask='url(#m)'/></svg>";
+        let compiled = crate::compile(svg, &crate::Limits::APP).unwrap();
+        assert!(
+            !compiled.vector.nodes.iter().any(|n| n.group && n.clip >= 0),
+            "{:?}",
+            compiled.warnings
+        );
+        assert!(
+            compiled
+                .warnings
+                .iter()
+                .any(|w| w == "a mask with something that is ignored is left out")
+        );
     }
 }

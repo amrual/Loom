@@ -2,8 +2,6 @@ import Foundation
 import LoomGeometry
 
 public enum LoomFocusTraversal {
-    public static let revealMargin: CGFloat = 8
-
     private static func selectedChild(of element: Element) -> Element? {
         if element.kind == .fits { return element.chosenAlternative }
         let pages = element.layoutChildren
@@ -43,14 +41,4 @@ public enum LoomFocusTraversal {
     }
 
     public static func absoluteFrame(_ e: Element) -> CGRect { e.layoutFrameInRoot }
-
-    package static func reveal(_ e: Element, scroll: (Element, CGFloat) -> Void) {
-        for scrollView in sequence(first: e, next: \.layoutParent).dropFirst() where scrollView.kind.isScroll {
-            let frame = absoluteFrame(e), viewport = absoluteFrame(scrollView), horizontal = scrollView.kind == .hscroll
-            let start = horizontal ? frame.minX - viewport.minX : frame.minY - (viewport.minY + scrollView.contentInsetTop)
-            let end = horizontal ? frame.maxX - viewport.maxX : frame.maxY - (viewport.maxY - scrollView.contentInsetBottom)
-            if start < 0 { scroll(scrollView, start - revealMargin) }
-            else if end > 0 { scroll(scrollView, end + revealMargin) }
-        }
-    }
 }

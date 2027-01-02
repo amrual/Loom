@@ -13,6 +13,7 @@ enum Format<'a> {
     Bytes([u32; 3]),
     BytesAndAlpha([u32; 3], u32),
     Fields([Channel; 3], Option<Channel>),
+    Words([Channel; 3], Option<Channel>),
 }
 
 pub(in super::super) struct Bitmap<'a> {
@@ -47,26 +48,32 @@ impl<'a> Bitmap<'a> {
             0x01_0001 => 1,
             0x04_0001 => 4,
             0x08_0001 => 8,
+            0x10_0001 => 16,
             0x18_0001 => 24,
             0x20_0001 => 32,
             _ => return None,
         };
         let mut offset = header;
         let mut masks = RGB;
-        let mut alpha = None;
+        let (mut alpha, mut alpha_mask) = (None, 0);
         let compression = word(16)?;
         match (compression, header, bits) {
-            (0, 56.., 32) => alpha = Channel::new(word(52)?).filter(|channel| channel.shift >= 24),
+            (0, 56.., 32) => {
+                alpha_mask = word(52)?;
+                alpha = Channel::new(alpha_mask).filter(|channel| channel.shift >= 24);
+            }
+            (0, _, 16) => masks = [0x7c00, 0x3e0, 0x1f],
             (0, ..) => {}
-            (3, _, 32) | (6, 40, 32) => {
+            (3, _, 16 | 32) | (6, 40, 32) => {
                 masks = [word(40)?, word(44)?, word(48)?];
                 if header == 40 {
                     offset += if compression == 6 { 16 } else { 12 };
                 }
-                let alpha_mask = if offset >= 56 { word(52)? } else { 0 };
+                alpha_mask = if offset >= 56 { word(52)? } else { 0 };
                 let [red, green, blue] = masks;
                 let is_separate = red & green | (red | green) & blue | (red | green | blue) & alpha_mask == 0;
-                if !is_separate || compression == 6 && alpha_mask == 0 {
+                let fits = bits == 32 || (red | green | blue | alpha_mask) <= 0xffff;
+                if !is_separate || !fits || compression == 6 && alpha_mask == 0 {
                     return None;
                 }
                 if alpha_mask != 0 {
@@ -90,6 +97,11 @@ impl<'a> Bitmap<'a> {
         offset += palette as usize * 4;
         let row_bytes = (source_width * bits).div_ceil(32) * 4;
         let pixels = bytes.get(offset..)?.get(..row_bytes.checked_mul(source_height)?)?;
+        let has_named_alpha = alpha.is_some();
+        let alpha = alpha.filter(|_| match bits {
+            16 => has_alpha_in_words(pixels, row_bytes, source_width * 2, alpha_mask),
+            _ => compression == 6 || has_alpha(pixels, alpha_mask),
+        });
         let [red, green, blue] = masks.map(Channel::new);
         let colors = [red?, green?, blue?];
         let shifts = colors.each_ref().map(|channel| channel.shift);
@@ -97,7 +109,8 @@ impl<'a> Bitmap<'a> {
         let format = match alpha {
             _ if indexed => Format::Indexed(Palette::new(bits, table, pixels, row_bytes, source_width)?),
             _ if bits == 24 => Format::Rgb,
-            None if compression == 0 && has_alpha(pixels) => Format::BytesAndAlpha(shifts, 24),
+            _ if bits == 16 => Format::Words(colors, alpha),
+            None if !has_named_alpha && compression == 0 && has_alpha(pixels, 0xff00_0000) => Format::BytesAndAlpha(shifts, 24),
             None if are_bytes => Format::Bytes(shifts),
             Some(alpha) if are_bytes => Format::BytesAndAlpha(shifts, alpha.shift),
             alpha => Format::Fields(colors, alpha),
@@ -175,6 +188,14 @@ impl<'a> Bitmap<'a> {
                     premultiplied(colors.map(|color| color.byte(pixel)), alpha)
                 });
             }
+            Format::Words(colors, alpha) => {
+                let (colors, alpha) = (*colors, *alpha);
+                each(input, output, |pixel| {
+                    let pixel = u32::from(u16::from_le_bytes(pixel));
+                    let alpha = alpha.map_or(255, |alpha| alpha.byte(pixel));
+                    premultiplied(colors.map(|color| color.byte(pixel)), alpha)
+                });
+            }
         }
     }
 }
@@ -184,10 +205,16 @@ fn pixels([a, b, c, d, e, f, g, h]: [u8; 8]) -> [u32; 2] {
     [u32::from_le_bytes([a, b, c, d]), u32::from_le_bytes([e, f, g, h])]
 }
 
-fn has_alpha(pixels: &[u8]) -> bool {
+fn has_alpha(pixels: &[u8], mask: u32) -> bool {
     pixels
         .chunks(1 << 12)
-        .any(|part| part.as_chunks().0.iter().fold(0, |all, pixel| all | u32::from_le_bytes(*pixel)) >> 24 != 0)
+        .any(|part| part.as_chunks().0.iter().fold(0, |all, pixel| all | u32::from_le_bytes(*pixel)) & mask != 0)
+}
+
+fn has_alpha_in_words(pixels: &[u8], row_bytes: usize, used: usize, mask: u32) -> bool {
+    pixels
+        .chunks_exact(row_bytes)
+        .any(|row| row[..used].as_chunks().0.iter().any(|pixel| u32::from(u16::from_le_bytes(*pixel)) & mask != 0))
 }
 
 #[inline(always)]

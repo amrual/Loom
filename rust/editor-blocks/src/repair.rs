@@ -84,6 +84,9 @@ impl<'a> Mend<'a> {
             Kind::Quote { children, .. } => {
                 children.retain(|block| !matches!(block.kind, Kind::Media(_) | Kind::Group(_)));
                 self.blocks(children, depth + 1);
+                if depth + 1 >= DEEPEST_QUOTE {
+                    children.retain(|block| !matches!(block.kind, Kind::Media(_) | Kind::Group(_)));
+                }
                 if children.is_empty() {
                     children.push(self.paragraph());
                 }

@@ -3204,7 +3204,7 @@ mod tests {
             let [one, two] = ["one", "two"].map(|name| named(page, name));
             let list = |ids: &[u64]| ids.iter().flat_map(|&id| [Input::Int(0), Input::Int(id as i64)]).collect::<Vec<_>>();
             let over = list(&[one, two]);
-            assert!(loom_bridge::ask_page(page, &[Input::Text("hostedPlanes"), Input::Int(1), Input::List(&[]), Input::List(&[])]).is_some());
+            assert!(loom_bridge::ask_page(page, &[Input::Text("hostedPlanes"), Input::Int(1 | 8), Input::List(&[]), Input::List(&[])]).is_some());
             assert_eq!(loom_bridge::ask_page(page, &[Input::Text("raiseInScrolls"), Input::List(&over), Input::List(&[])]).unwrap(), [1]);
             let entries = planes(&[scrolled("page.two", page, two), scrolled("page.one", page, one)]);
             (outer, vec![("page", page), ("view", view)], entries, vec![page, view])

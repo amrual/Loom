@@ -364,7 +364,7 @@ mod tests {
         let data = MediaSource::read("lottie:data:a").unwrap();
         assert!(data.controls_playback());
         assert!(!data.repeats());
-        assert_eq!(["", "gif", ":a", "gif:", "gif:data:"].map(MediaSource::read), [const { None }; 5]);
+        assert_eq!(["", "gif", "photo", ":a", "gif:", "gif:data:"].map(MediaSource::read), [const { None }; 6]);
         assert_eq!(MediaSource::read("lottie:data").unwrap().identity(), "lottie:data");
         assert_eq!(MediaSource::read("lottie:data:a:loop").unwrap().identity(), "lottie:data:a");
     }

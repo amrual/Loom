@@ -1,0 +1,3 @@
+state color = "__color__"
+state seen = []
+VStack(spacing: 0, alignment: .leading) { ColorPicker(color: color).frame(width: __width__, height: __height__).id("p").onChange { __keep__seen = seen + [newValue] } }

@@ -197,7 +197,7 @@ impl Input<'_> {
         };
         while self.flag()? {
             let range = self.range()?;
-            if range.start < line.range.start || range.end > line.range.end {
+            if range.start < line.range.start || range.start > line.range.end {
                 return None;
             }
             line.glyph(range, self.number()?, self.number()?);
@@ -367,14 +367,25 @@ impl State {
         let [tag] = input.take()?;
         let range = input.range()?;
         let units = input.list(|input| input.take().map(u16::from_le_bytes))?;
-        let fonts = input.list(Input::font)?;
-        let styles = input.list(|input| input.style(&fonts))?;
-        let runs = input.list(|input| {
-            Some(Run {
-                text: input.count()?,
-                number: input.id()?,
-            })
-        })?;
+        let mut fonts = Vec::new();
+        let mut styles = Vec::new();
+        let mut runs = Vec::new();
+        loop {
+            match input.take()? {
+                [0] => break,
+                [1] => fonts.push(input.font()?),
+                [2] => {
+                    let text = input.count()?;
+                    let number = u32::try_from(styles.len()).ok()?;
+                    styles.push(input.style(&fonts)?);
+                    if text != 0 {
+                        runs.push(Run { text, number });
+                    }
+                }
+                [3] => runs.push(Run { text: input.count()?, number: input.id()? }),
+                _ => return None,
+            }
+        }
         let settings = Settings {
             width: input.number()?,
             padding: input.number()?,
@@ -382,7 +393,7 @@ impl State {
             plain: fonts.get(input.count()?)?.clone(),
             rules: input.some(Input::rules)?,
         };
-        let style = styles.get(input.count()?)?.clone();
+        let style = styles.last()?.clone();
         let plain = fonts.get(input.count()?)?;
         let caret_width = input.number()?;
         let heights = input.some(Input::point)?;

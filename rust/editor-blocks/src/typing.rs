@@ -203,9 +203,16 @@ impl Editor {
         region.start + if upper { end } else { start }
     }
 
+    pub(crate) fn selection_grapheme_range(&self) -> (usize, usize) {
+        let (low, high) = (self.from(), self.to());
+        if low == high {
+            return (low, high);
+        }
+        (self.selection_letter_edge(low, false), self.selection_letter_edge(high, true))
+    }
+
     pub(crate) fn delete_selection(&mut self) {
-        let low = self.selection_letter_edge(self.from(), false);
-        let high = self.selection_letter_edge(self.to(), true);
+        let (low, high) = self.selection_grapheme_range();
         self.replace_selection_in(low, high, "");
     }
 
@@ -213,7 +220,7 @@ impl Editor {
         self.replace_selection_in(self.from(), self.to(), text);
     }
 
-    fn replace_selection_in(&mut self, low: usize, high: usize, text: &str) {
+    pub(crate) fn replace_selection_in(&mut self, low: usize, high: usize, text: &str) {
         let covered = self.covered_blocks(self.from(), self.to());
         self.replace_range(low, high, if covered.is_empty() { text } else { "" });
         if covered.is_empty() {

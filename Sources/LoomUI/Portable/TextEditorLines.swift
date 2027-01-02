@@ -197,34 +197,25 @@ class TextEditorLines {
 
     private func packet(_ change: (start: Int, old: Int, new: Int), marks: (TextEditorPacket, Int)) -> TextEditorPacket {
         let range = NSRange(location: change.start, length: change.new)
-        var fonts: [LoomFont] = []
-        var styles: [(font: Int, fields: [NSAttributedString.Key: Any], paragraph: TextEditorParagraphStyle, length: Int)] = []
-        func index(_ font: LoomFont) -> Int {
-            if let known = fonts.lastIndex(of: font) { return known }
-            fonts.append(font)
-            return fonts.count - 1
-        }
         var units = [UInt16](repeating: 0, count: range.length)
-        if range.length > 0 {
-            characters.getCharacters(&units, range: range)
-            var last = range.location > 0 ? LoomFont.attribute(storage.attribute(.font, at: range.location - 1, effectiveRange: nil)) : nil
-            storage.enumerateAttributes(in: range, options: []) { fields, part, _ in
-                let font = LoomFont.attribute(fields[.font]) ?? last ?? .systemFont(ofSize: 12)
-                last = font
-                styles.append((index(font), fields, TextEditorParagraphStyle(fields[.paragraphStyle]), part.length))
-            }
-        }
-        let unstyled = index(LoomFont.named("Helvetica", size: 12) ?? .systemFont(ofSize: 12)), plain = index(typing.plain)
-        let typed = styles.count
-        styles.append((index(typing.font), [:], typing.paragraph, 0))
+        if range.length > 0 { characters.getCharacters(&units, range: range) }
         var packet = TextEditorPacket()
         packet.byte(formatted ? 5 : 0)
         packet.range(NSRange(location: change.start, length: change.old))
         packet.units(units)
-        packet.list(fonts) { $0.font($1) }
-        packet.list(styles) { packet, style in
-            let (font, fields, paragraph, _) = style
-            packet.count(font)
+        var fonts: [LoomFont] = []
+        func index(_ font: LoomFont) -> Int {
+            if let known = fonts.lastIndex(of: font) { return known }
+            packet.byte(1)
+            packet.font(font)
+            fonts.append(font)
+            return fonts.count - 1
+        }
+        func style(_ font: LoomFont, _ fields: [NSAttributedString.Key: Any], _ paragraph: TextEditorParagraphStyle, length: Int) {
+            let id = index(font)
+            packet.byte(2)
+            packet.count(length)
+            packet.count(id)
             packet.number(Self.number(fields[.kern]))
             packet.color(LoomTypesetter.color(fields[.foregroundColor]))
             packet.flag(Self.number(fields[.underlineStyle]) != 0)
@@ -232,10 +223,17 @@ class TextEditorLines {
             packet.paragraph(paragraph)
             packet.some((fields[.attachment] as? TextEditorInlineItem)?.box(in: fields)) { $0.numbers($1.size.width, $1.size.height, $1.baselineOffset) }
         }
-        packet.list(0..<typed) { packet, index in
-            packet.count(styles[index].length)
-            packet.count(index)
+        if range.length > 0 {
+            var last = range.location > 0 ? LoomFont.attribute(storage.attribute(.font, at: range.location - 1, effectiveRange: nil)) : nil
+            storage.enumerateAttributes(in: range, options: []) { fields, part, _ in
+                let font = LoomFont.attribute(fields[.font]) ?? last ?? .systemFont(ofSize: 12)
+                last = font
+                style(font, fields, TextEditorParagraphStyle(fields[.paragraphStyle]), length: part.length)
+            }
         }
+        let unstyled = index(LoomFont.named("Helvetica", size: 12) ?? .systemFont(ofSize: 12)), plain = index(typing.plain)
+        style(typing.font, [:], typing.paragraph, length: 0)
+        packet.byte(0)
         packet.numbers(min(width, Self.unlimited), padding)
         packet.flag(isOneLine)
         packet.count(unstyled)
@@ -247,7 +245,6 @@ class TextEditorLines {
             }
             packet.list(blocks) { $0.range($1) }
         }
-        packet.count(typed)
         packet.count(plain)
         packet.number(typing.caret)
         writeLayout(to: &packet)

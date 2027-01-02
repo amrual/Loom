@@ -3,7 +3,6 @@ import Foundation
 
 public final class LoomBitmap {
     public static let bgra = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-    static let ownedLimit = 32 << 10
 
     public static func rowBytes(_ width: Int, bytesPerPixel: Int = 4) -> Int {
         LoomBitmapPlan.rowBytes(width, bytesPerPixel: bytesPerPixel)

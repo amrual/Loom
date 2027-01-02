@@ -90,7 +90,7 @@ final class TextKitLayout: TextEditorLines {
                 packet.rect(rect)
                 packet.rect(manager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil))
                 let opening = attributed.attribute(.attachment, at: range.location, effectiveRange: nil) as? TextEditorInlineItem
-                packet.number(manager.location(forGlyphAt: glyph).y - (opening?.box.baselineOffset ?? 0))
+                packet.number(manager.location(forGlyphAt: glyphs.location).y - (opening?.box.baselineOffset ?? 0))
                 for index in glyphs.location..<NSMaxRange(glyphs) {
                     let unit = NSRange(location: index, length: 1)
                     let letters = manager.characterRange(forGlyphRange: unit, actualGlyphRange: nil)

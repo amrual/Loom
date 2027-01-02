@@ -69,12 +69,8 @@ impl Renderer {
             if ids.len() > crate::MAX_TRIANGLES * 2 || !ids.windows(2).all(|pair| pair[0] < pair[1]) {
                 return Err(Error::InvalidMesh);
             }
-            let mut slot = 0;
             for key in shaders.iter_mut().filter(|key| **key != 0) {
-                while slot < ids.len() && ids[slot] < *key {
-                    slot += 1;
-                }
-                *key = if ids.get(slot) == Some(key) { slot as u32 + 1 } else { 0 };
+                *key = ids.binary_search(key).map_or(0, |slot| slot as u32 + 1);
             }
         } else {
             for key in shaders.iter_mut().filter(|key| **key != 0) {

@@ -1,0 +1,11 @@
+state holds = 0
+state taps = 0
+state drags = []
+state ends = 0
+ZStack(alignment: .topLeading) {
+    Rect().frame(width: 100, height: 100)
+        .onTap { taps += 1 }
+        __hold__
+        .onDrag { if ended { ends += 1 } else { drags = drags + [dx] } }
+        .id("tile")
+}

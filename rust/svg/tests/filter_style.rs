@@ -345,3 +345,22 @@ fn ancestor_interpolation_lookup_does_not_drop_mask_on_invalid_ancestor_style() 
         "mask should clip the rect instead of being dropped due to ancestor style warning"
     );
 }
+
+#[test]
+fn ancestor_current_color_lookup_does_not_drop_mask_on_invalid_ancestor_style() {
+    let svg = "<svg viewBox='0 0 100 100'>
+        <defs style='fill:bogus;color:blue'>
+        <filter id='empty'><feDropShadow flood-color='currentColor'/><feFlood flood-opacity='0'/></filter>
+        <filter id='shadow'><feDropShadow flood-color='currentColor'/></filter>
+        <mask id='m'><rect width='20' height='40' fill='white'/><rect width='40' height='40' fill='white' filter='url(#empty)'/></mask>
+        </defs>
+        <rect width='40' height='40' fill='red' mask='url(#m)'/>
+        <rect width='40' height='40' fill='blue' filter='url(#shadow)'/></svg>";
+    let compiled = compile(svg, &Limits::APP).unwrap();
+    assert_eq!(compiled.vector.effects.first().map(|e| e.shadows[0].color), Some(0x0000_ffff));
+    assert_eq!(compiled.warnings.len(), 1, "{:?}", compiled.warnings);
+    assert!(
+        !compiled.vector.clips.is_empty(),
+        "mask should clip the rect instead of being dropped due to ancestor style warning"
+    );
+}

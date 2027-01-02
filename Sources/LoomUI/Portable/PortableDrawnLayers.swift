@@ -155,7 +155,7 @@ public extension SimpleLayer {
     }
 
     internal var maskClip: LoomRoundedClip? {
-        guard let mask, slotFade == nil, mask.name != LoomKeyframeMirrorSampling.maskName, mask.paintedFill?.alpha == 1,
+        guard let mask, slotFade == nil, mask.name != LoomKeyframeMask.layerName, mask.paintedFill?.alpha == 1,
               mask.picture == nil, mask.sublayers?.isEmpty != false else { return nil }
         if let shape = mask as? LoomShapeLayer, shape.shownPath?.isEmpty == false { return nil }
         if let gradient = mask as? LoomGradientLayer, !gradient.runFrame.isEmpty, !gradient.shownColors.isEmpty { return nil }

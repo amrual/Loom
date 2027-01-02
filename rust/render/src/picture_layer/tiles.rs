@@ -239,6 +239,54 @@ mod tests {
     }
 
     #[test]
+    fn dirty_pixels_replace_the_previous_color_only_once() {
+        let whole = frame(0., 0., 40., 40.);
+        let inside = frame(4., 4., 6., 6.);
+        for scale in [1., 2.] {
+            let mut tiles = Tiles::default();
+            let side = (40. * scale) as usize;
+            let mut total = 0;
+            for (area, color) in [(whole, [0., 0., 1., 1.]), (inside, [1., 0., 0., 1.])] {
+                tiles.invalidate(Some(area));
+                tiles.prepare([40., 40.], scale, Some(whole));
+                let Some(Action::Paint(device, dirty)) = tiles.action() else {
+                    panic!()
+                };
+                assert_eq!(dirty, area);
+                total += (device.width * device.height) as usize;
+                let mut canvas = PictureLayer::covering(device).unwrap();
+                canvas.paint(Command::Fill(color));
+                canvas.paint(Command::Draw(
+                    Mode::Fill,
+                    Shape::Rect(frame(0., 0., side as f64, side as f64)),
+                ));
+                tiles.painted(Some(&canvas));
+                assert!(matches!(
+                    tiles.action(),
+                    Some(Action::Show(0, _, _, _, true))
+                ));
+                assert!(tiles.action().is_none());
+                let expected = if area == whole { 1600. } else { 1636. };
+                assert_eq!(total, (expected * scale * scale) as usize);
+            }
+            let mut bytes = vec![0; side * side * 4];
+            assert!(tiles.read(0, &mut bytes));
+            let pixel = |x: usize| {
+                let at = (5 * side + x) * scale as usize * 4;
+                &bytes[at..at + 4]
+            };
+            assert_eq!(pixel(5), [255, 0, 0, 255]);
+            assert_eq!(pixel(12), [0, 0, 255, 255]);
+            tiles.prepare([40., 40.], scale, Some(whole));
+            assert!(matches!(
+                tiles.action(),
+                Some(Action::Show(0, _, _, _, false))
+            ));
+            assert!(tiles.action().is_none());
+        }
+    }
+
+    #[test]
     fn small_changes_survive_reuse_and_repaint_only_the_dirty_pixels() {
         let mut tiles = Tiles::default();
         let view = frame(0., 0., 10., 10.);

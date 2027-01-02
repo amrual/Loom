@@ -469,7 +469,7 @@ extern "C" fn loom_vector_open(
     })
 }
 
-use loom_render::text::paint;
+use loom_render::text::{paint, placement as text_placement};
 
 impl Number for paint::Range {}
 
@@ -540,10 +540,8 @@ fn text_paint_plans_the_steps_and_every_line_in_one_call() {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_text_image_place(
-    frame: paint::Bounds, width: usize, height: usize, image_scale: f64, scale: f64, shown: bool, only: bool, spoiler: bool,
-) -> paint::Bounds {
-    guard(Default::default(), || frame.image([width, height], image_scale, scale, shown, only, spoiler))
+extern "C" fn loom_text_image_place(request: text_placement::Placement) -> text_placement::Image {
+    guard(Default::default(), || request.place())
 }
 
 impl Number for text_tools::LoomPieceGlyph {}
@@ -3502,8 +3500,9 @@ mod sections;
 use crate::clock::ParsedCurve;
 use loom_motion::layer_motion::rows::{RowPart, RowTrack};
 
-use loom_motion::layer_motion::{GradientTrack, rows::{HostedClip, RowBatch, RowEvent}};
-numbers!(RowTrack RowPart RowBatch GradientTrack HostedClip);
+use loom_motion::layer_motion::{GradientTrack, Presentation, rows::{HostedClip, RowBatch, RowEvent}};
+use loom_runtime::display::layer_tracks::{LayerMirror, LayerPose, SlotPlayback};
+numbers!(RowTrack RowPart RowBatch GradientTrack HostedClip LayerPose Presentation LayerMirror SlotPlayback);
 impl Number for crate::flight::Track {}
 
 control_calls! {
@@ -3517,8 +3516,18 @@ control_calls! {
     };
     fn loom_layer_tracks(input:*const u8,count:usize,surface:loom_runtime::display::layer_tracks::LayerSurface,out:*mut u8,capacity:usize,
                          row:*mut RowTrack,entries:*const isize,clipping:*const u8,parts:*mut RowPart,length:usize,
-                         batch:*mut RowBatch,event:RowEvent,gradient:*mut GradientTrack,flight:*mut crate::flight::Track,clip:*mut HostedClip) -> LoomBridgeAnswer = FAILED_ANSWER, {
-        if !clip.is_null() {
+                         batch:*mut RowBatch,event:RowEvent,gradient:*mut GradientTrack,flight:*mut crate::flight::Track,clip:*mut HostedClip,pose:*const LayerPose,
+                         slot:*mut SlotPlayback,samples:*mut f64,sample_count:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        if !slot.is_null() {
+            if overlaps(slot, 1, samples, sample_count) || overlaps(input, count, slot, 1)
+                || overlaps(input, count, samples, sample_count) { return REFUSED_ANSWER }
+            lend_optional(input, count, |input| lend_written(slot, 1, |slot| lend_optional_written(samples, sample_count, |samples| {
+                let (Some(input), Some([slot]), Some(samples)) = (input, slot, samples) else { return REFUSED_ANSWER };
+                if slot.read(input, samples).is_some() { LoomBridgeAnswer::empty(DONE) } else { REFUSED_ANSWER }
+            })))
+        } else if !pose.is_null() {
+            short_answer(lend(pose, 1, |pose| lend(input, count, |data| crate::page::keyframes::hosted(data?, pose?.first()?))), out, capacity)
+        } else if !clip.is_null() {
             lend_written(clip, 1, |clip| {
                 let Some([clip]) = clip else { return REFUSED_ANSWER };
                 clip.plan();
@@ -3558,13 +3567,40 @@ control_calls! {
             })))
         }
     };
-    fn loom_host_keyframes(input:*const u8,count:usize,out:*mut u8,capacity:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
-        short_answer(lend(input, count, |input| crate::page::keyframes::frames(input?)), out, capacity)
+    fn loom_host_keyframes(input:*const u8,count:usize,out:*mut u8,capacity:usize,mirror:*const LayerMirror,
+                           x:*const f64,y:*const f64,scale:*const f64,sx:*const f64,sy:*const f64,rotation:*const f64,
+                           opacity:*const f64,radius:*const f64,blur:*const f64,times:*const f64) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        if mirror.is_null() {
+            return short_answer(lend(input, count, |input| crate::page::keyframes::frames(input?)), out, capacity);
+        }
+        let answer = lend(mirror, 1, |mirror| {
+            let plan = mirror?.first()?;
+            let n = plan.counts.map(|count| count.max(0) as usize);
+            lend_optional(x, n[0], |x| lend_optional(y, n[1], |y| lend_optional(scale, n[2], |scale| {
+                lend_optional(sx, n[3], |sx| lend_optional(sy, n[4], |sy| lend_optional(rotation, n[5], |rotation| {
+                    lend_optional(opacity, n[6], |opacity| lend_optional(radius, n[7], |radius| {
+                        lend_optional(blur, n[8], |blur| lend_optional(times, n[9], |times| {
+                            crate::page::keyframes::mirrored(plan, [x?, y?, scale?, sx?, sy?, rotation?, opacity?, radius?, blur?, times?])
+                        }))
+                    }))
+                })))
+            })))
+        });
+        short_answer(answer, out, capacity)
     };
     fn loom_curve_value(data:*const u8,count:usize) -> ParsedCurve = ParsedCurve::default(),
         lend_optional(data, count, ParsedCurve::value);
-    fn loom_curve_continue(curve:ParsedCurve,distance:f64,remaining:f64,next:f64) -> ParsedCurve = ParsedCurve::default(),
-        curve.continuing(distance, remaining, next);
+    fn loom_curve_continue(curve:ParsedCurve,distance:f64,remaining:f64,next:f64,moment:*mut Presentation,times:*const f64,count:usize) -> ParsedCurve = ParsedCurve::default(), {
+        if moment.is_null() { return curve.continuing(distance, remaining, next) }
+        if !overlaps(times, count, moment, 1) {
+            lend_written(moment, 1, |moment| lend_optional(times, count, |times| {
+                if let (Some([moment]), Some(times)) = (moment, times) {
+                    moment.sample(curve.kind, curve.points, times);
+                }
+            }));
+        }
+        ParsedCurve::default()
+    };
 }
 
 use loom_runtime::controls::input_keys;

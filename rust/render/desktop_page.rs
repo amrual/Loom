@@ -825,7 +825,7 @@ impl NativePage {
         }
         self.reported.begin(snapshot);
         self.pictures.proof_appearance = strict.then_some(snapshot.layout.theme.dark);
-        if strict { self.tokens.time = snapshot.seconds; }
+        if strict { self.tokens.time = snapshot.frame_seconds; }
         let changed = self.resources.text.revision() != Some(snapshot.into());
         if changed {
             let prepared_before = self.prepared.take();

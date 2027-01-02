@@ -443,3 +443,38 @@ MetalView("glow", 0.5)"#;
     assert_eq!(entry.get("args").unwrap().as_int(), Some(1));
     assert_eq!(entry.get("colors").unwrap().as_list().unwrap().len(), 0);
 }
+
+#[test]
+fn indexed_assignment_does_not_recheck_target_expression() {
+    use loom_shader_program::{Expr as E, Scalar, Stmt as S, Type};
+    let bool2 = Type::vector(Scalar::Bool, 2);
+    for op in ["=", "+="] {
+        let source = format!(
+            "LOOM_FILL(f) {{\n    float a[2] = {{0.0, 0.0}};\n    a[any(float2(position) > float2(0.0)) ? 1 : 0] {op} 2.0;\n    return float4(a[0], a[1], 0.0, 1.0);\n}}"
+        );
+        let program = loom_compiler::shader::compile(&source, "f").unwrap();
+        let entry = &program.functions[0];
+        let bool2_temps = entry.locals.iter().filter(|&&t| t == bool2).count();
+        assert_eq!(bool2_temps, 1, "op {op}: locals = {:?}", entry.locals);
+        let float2_locals = entry.locals.iter().filter(|&&t| t == Type::FLOAT2).count();
+        assert_eq!(float2_locals, 2, "op {op}: locals = {:?}", entry.locals);
+        let temp_writes = entry
+            .body
+            .iter()
+            .filter(|s| matches!(s, S::Assign(slot, path, E::Construct(t, _)) if path.is_empty() && *t == bool2 && entry.locals[*slot] == bool2))
+            .count();
+        assert_eq!(temp_writes, 1, "op {op}: body = {:?}", entry.body);
+    }
+
+    let swizzled = "LOOM_FILL(f) {\n    float2 a[2] = {float2(1.0), float2(2.0)};\n    a[any(float2(position) > float2(0.0)) ? 1 : 0].x = 5.0;\n    return float4(a[0], a[1]);\n}";
+    let swizzled_program = loom_compiler::shader::compile(swizzled, "f").unwrap();
+    assert_eq!(swizzled_program.functions[0].locals.iter().filter(|&&t| t == bool2).count(), 1);
+
+    let uint_compound = "LOOM_FILL(f) {\n    uint k = 0u;\n    float a[2] = {1.0, 2.0};\n    a[k + 1u] += 3.0;\n    return float4(a[0], a[1], 0.0, 1.0);\n}";
+    assert!(loom_compiler::shader::compile(uint_compound, "f").is_ok());
+
+    let scalar_index = "LOOM_FILL(f) {\n    float x = 1.0;\n    x[0] = 2.0;\n    return float4(x);\n}";
+    let err = loom_compiler::shader::compile(scalar_index, "f").unwrap_err();
+    assert_eq!(err.message, "float can't be indexed");
+    assert_eq!(err.loc, Location { line: 3, column: 5 });
+}

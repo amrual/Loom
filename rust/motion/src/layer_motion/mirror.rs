@@ -20,7 +20,7 @@ fn bounded(value: f64, fallback: f64) -> f64 {
     if value.is_finite() { value.clamp(-LIMIT, LIMIT) } else { fallback }
 }
 
-fn aligned(values: Vec<f64>, times: Option<&[f64]>, keys: &[f64]) -> Vec<f64> {
+fn aligned(values: &[f64], times: Option<&[f64]>, keys: &[f64]) -> Vec<f64> {
     if values.len() < 2 {
         return vec![values.first().copied().unwrap_or_default(); keys.len()];
     }
@@ -43,6 +43,61 @@ fn aligned(values: Vec<f64>, times: Option<&[f64]>, keys: &[f64]) -> Vec<f64> {
         let fraction = if length > 0. { (key - start) / length } else { 1. };
         values[next - 1] + (values[next] - values[next - 1]) * fraction
     }).collect()
+}
+
+pub const TRANSFORMS: [&str; 6] = ["x", "y", "scale", "scaleX", "scaleY", "rotation"];
+
+#[derive(Debug, PartialEq)]
+pub struct Poses<'a> {
+    channels: [std::borrow::Cow<'a, [f64]>; 6],
+    count: usize,
+    sign: f64,
+    pub track: Option<usize>,
+    pub timed: bool,
+}
+
+impl<'a> Poses<'a> {
+    pub fn new(input: [Option<&'a [f64]>; 6], times: &[f64], flipped: bool) -> Option<Self> {
+        let mut tracks = input.into_iter().enumerate().filter_map(|(i, samples)| Some((i, samples?)));
+        let (first, values) = tracks.next()?;
+        let mut track = Some(first);
+        let mut count = values.len();
+        let mut uniform = true;
+        for (_, samples) in tracks {
+            track = None;
+            uniform &= count == samples.len();
+            count = count.max(samples.len());
+        }
+        let mut keys = Vec::new();
+        if !uniform {
+            keys.resize(count, 0.);
+            Segments::space(&mut keys);
+        }
+        let channels = input.map(|samples| {
+            let Some(samples) = samples else { return std::borrow::Cow::Borrowed(&[] as &[f64]) };
+            if uniform {
+                std::borrow::Cow::Borrowed(samples)
+            } else {
+                std::borrow::Cow::Owned(aligned(samples, Some(times), &keys))
+            }
+        });
+        let sign = if flipped { 1. } else { -1. };
+        Some(Self { channels, count, sign, track, timed: uniform && times.len() == count })
+    }
+
+    pub fn samples(&self) -> impl ExactSizeIterator<Item = [f64; 5]> {
+        let sign = self.sign;
+        (0..self.count).map(move |i| {
+            let get = |index: usize, fallback| self.channels[index].get(i).copied().unwrap_or(fallback);
+            let scale = get(2, 1.);
+            [get(0, 0.), sign * get(1, 0.), scale * get(3, 1.), scale * get(4, 1.),
+             get(5, 0.) * std::f64::consts::PI / 180. * sign]
+        })
+    }
+}
+
+pub fn mask_sign(flipped: bool, down: f64) -> f64 {
+    if flipped == (down < 0.) { -1. } else { 1. }
 }
 
 impl Mirror {
@@ -77,7 +132,7 @@ impl Mirror {
         let segments = Segments::new(count, &options, own);
         let mut samples = |index: usize| {
             input[index].take().map(|(values, _)| {
-                if uniform { values } else { aligned(values, times.as_deref(), segments.keys()) }
+                if uniform { values } else { aligned(&values, times.as_deref(), segments.keys()) }
             })
         };
         let scale = samples(11);
@@ -273,5 +328,69 @@ mod tests {
         mirror.channels[8] = None;
         mirror.channels[9] = channel([f64::NAN], Timing::LINEAR);
         assert_eq!(&mirror.sample(0.5).0[6..], &[1e6, 42.0, 1e6, 0.0, 0.0]);
+    }
+}
+
+#[cfg(test)]
+mod pose_tests {
+    use super::*;
+    use std::f64::consts::PI;
+
+    #[test]
+    fn empty_single_clamped_and_custom_key_times() {
+        assert_eq!(aligned(&[], None, &[0.5]), [0.]);
+        assert_eq!(aligned(&[7.], None, &[0.25]), [7.]);
+        assert_eq!(aligned(&[10., 20., 30.], None, &[-0.5, 0.25, 1.5]), [10., 15., 30.]);
+        let samples = aligned(&[0., 100., 200.], Some(&[0., 0.2, 1.]), &[0.1, 0.6]);
+        assert!((samples[0] - 50.).abs() < 0.0001 && (samples[1] - 150.).abs() < 0.0001);
+        assert_eq!(aligned(&[1., 2., 3.], Some(&[0.5, 0.5, 1.]), &[0.5]), [1.]);
+    }
+
+    #[test]
+    fn flipped_uniform_and_mixed_transform_tracks() {
+        for flipped in [false, true] {
+            let input: [&[f64]; 6] = [&[0., 20.], &[10., 30.], &[1., 2.], &[], &[], &[0., 90.]];
+            let pose = Poses::new(input.map(|v| (!v.is_empty()).then_some(v)), &[], flipped).unwrap();
+            assert_eq!(pose.track, None);
+            assert_eq!(pose.samples().len(), 2);
+            let sign = if flipped { 1. } else { -1. };
+            assert_eq!(pose.samples().nth(1).unwrap(), [20., 30. * sign, 2., 2., sign * PI / 2.]);
+        }
+        assert!(Poses::new([None; 6], &[], true).is_none());
+        let pose = Poses::new([Some(&[0., 100.]), None, None, Some(&[1., 2., 3.]), None, None], &[0., 0.5, 1.], true).unwrap();
+        assert_eq!(pose.samples().len(), 3);
+        assert!(!pose.timed);
+        assert_eq!(pose.samples().nth(1).unwrap(), [50., 0., 2., 1., 0.]);
+    }
+
+    #[test]
+    fn a_moment_uses_the_curve_of_the_whole_pose() {
+        let sample = |input: [&[f64]; 6], times: Option<Vec<f64>>, flipped, progress| {
+            let pose = Poses::new(input.map(|v| (!v.is_empty()).then_some(v)), times.as_deref().unwrap_or_default(), flipped).unwrap();
+            let own = (pose.track == Some(0)).then_some(Timing::named("easeIn"));
+            let options = KeyframeOptions { times, ..Default::default() };
+            let keys = Segments::new(pose.samples().len(), &options, own);
+            let part = keys.sample(progress).unwrap();
+            let a = pose.samples().nth(part.from).unwrap();
+            let b = pose.samples().nth(part.to).unwrap();
+            std::array::from_fn::<_, 5, _>(|i| a[i] + (b[i] - a[i]) * part.fraction)
+        };
+        let times = Some(vec![0., 0.25, 1.]);
+        let input: [&[f64]; 6] = [&[0., 20., 60.], &[], &[1., 2., 4.], &[], &[1., 3., 1.], &[0., 90., 180.]];
+        assert_eq!(sample(input, times.clone(), true, 0.625), [40., 0., 3., 5., PI * 0.75]);
+        assert_eq!(sample(input, times.clone(), true, 0.), [0., 0., 1., 1., 0.]);
+        assert_eq!(sample(input, times.clone(), true, 1.), [60., 0., 4., 4., PI]);
+        let mut only: [&[f64]; 6] = [&[]; 6];
+        only[0] = input[0];
+        assert!(sample(only, times, true, 0.625)[0] < 35.);
+        only[1] = &[0., 10.];
+        assert_eq!(sample(only, None, false, 0.5), [20., -5., 1., 1., 0.]);
+    }
+
+    #[test]
+    fn a_mask_moves_down_in_a_flipped_parent() {
+        assert_eq!(mask_sign(true, 1.), 1.);
+        assert_eq!(mask_sign(true, -1.), -1.);
+        assert_eq!(mask_sign(false, -1.), 1.);
     }
 }

@@ -1021,6 +1021,21 @@ fn a_row_from_right_to_left_moves_at_every_change_as_in_a_mirror() {
 }
 
 #[test]
+fn a_tap_that_names_another_animation_shows_only_that_one() {
+    let mut stage = Stage::open(r#"
+        state name = "lottie:pin"
+        ZStack { Media(name).frame(width: 64, height: 48) }.id("box").onTap { name = "gif:wave" }
+    "#);
+    let shown = |stage: &mut Stage, time| {
+        stage.draw(time, &[]);
+        stage.art().into_iter().map(|picture| picture.name).collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&mut stage, 0.), ["lottie:pin"]);
+    stage.click([32., 24.]);
+    assert_eq!(shown(&mut stage, 1.), ["gif:wave"]);
+}
+
+#[test]
 fn a_picture_leaving_a_growing_box_stays_at_its_leading_inset() {
     for right_to_left in [false, true] {
         let mut stage = Stage::open(r##"

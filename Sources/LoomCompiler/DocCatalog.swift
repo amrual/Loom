@@ -2,7 +2,6 @@ import LoomCore
 
 public enum LoomDocCatalog {
     public static let viewEntries = entries(.views, LoomCompletionData(libraries: []))
-    static let modifierEntries = entries(.modifiers, LoomCompletionData(libraries: []))
 
     public static func extractPermission(from function: LoomFunction) -> String? {
         let library = LoomLibrary(name: "library", summary: "", functions: [function])

@@ -286,6 +286,38 @@ fn docs_list_the_topics_and_show_the_page_of_the_prelude() {
 }
 
 #[test]
+fn directories_in_the_override_folder_do_not_change_screen_origins() {
+    let repo = Repo::new("override-directory-origins");
+    let overrides = repo.0.join("overrides");
+    let home_path = overrides.join("shop.home.loom");
+    fs::create_dir(&home_path).unwrap();
+    fs::create_dir(overrides.join("shop.ghost.loom")).unwrap();
+
+    let listed = || repo.tool("list_screens", "{}").field("screens").clone();
+    assert_eq!(
+        listed(),
+        json::parse(
+            r#"[{"id":"shop.empty","origin":"override"},{"id":"shop.home","origin":"bundled"}]"#
+        )
+        .unwrap()
+    );
+    let read_home = || repo.tool("read_screen", r#"{"id":"shop.home"}"#);
+    assert_eq!(read_home().string("source"), Some(HOME));
+
+    fs::remove_dir(&home_path).unwrap();
+    let edited = "state count = 2\nText(count)\n";
+    fs::write(&home_path, edited).unwrap();
+    assert_eq!(
+        listed(),
+        json::parse(
+            r#"[{"id":"shop.empty","origin":"override"},{"id":"shop.home","origin":"override"}]"#
+        )
+        .unwrap()
+    );
+    assert_eq!(read_home().string("source"), Some(edited));
+}
+
+#[test]
 fn reads_overrides_but_preserves_bundled_state_contracts() {
     let repo = Repo::new("read");
     let found = repo.tool("list_screens", "{}");
@@ -359,6 +391,52 @@ fn single_screen_tools_keep_modules_out_of_the_screen_list() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn a_directory_cannot_shadow_the_screen_used_by_agent_tools() {
+    let repo = Repo::new("screen-directory-shadow");
+    let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    let other = repo.0.join("packages/Z/Sources/Z/Loom");
+    let source = r#"Text("Catalog entry").id("catalog")"#;
+    fs::write(screens.join("shop.catalog.loom"), source).unwrap();
+    fs::create_dir_all(other.join("shop.catalog.loom")).unwrap();
+    fs::create_dir(other.join("shop.folder.loom")).unwrap();
+
+    let listed = repo.tool("list_screens", "{}");
+    let listed = listed.field("screens").as_list().unwrap();
+    let ids: Vec<_> = listed.iter().filter_map(|entry| entry.string("id")).collect();
+    assert!(ids.contains(&"shop.catalog"));
+    assert!(!ids.contains(&"shop.folder"));
+
+    let read = repo.tool("read_screen", r#"{"id":"shop.catalog"}"#);
+    assert_eq!(read.string("source"), Some(source));
+    let missing = repo.tool("read_screen", r#"{"id":"shop.folder"}"#);
+    assert_eq!(
+        missing.string("error"),
+        Some("unknown screen shop.folder; see loom_list_screens")
+    );
+
+    let tree = repo.tool("tree", r#"{"screen":"shop.catalog"}"#);
+    let nodes = tree.field("elements").as_list().unwrap();
+    assert!(nodes.iter().any(|node| node.string("text") == Some("Catalog entry")));
+
+    let query = repo.tool(
+        "query",
+        r#"{"screen":"shop.catalog","selector":"kind=text"}"#,
+    );
+    assert_eq!(query.integer("count"), Some(1));
+
+    let why = repo.tool(
+        "why",
+        r#"{"screen":"shop.catalog","element":"catalog","question":"why this position"}"#,
+    );
+    let found = why.field("elements").as_list().unwrap();
+    assert!(found.iter().any(|entry| entry.contains("why")));
+
+    let budget = repo.tool("budget", r#"{"screen":"shop.catalog"}"#);
+    assert_eq!(budget.string("kind"), Some("screen"));
+    assert!(budget.contains("measured"));
 }
 
 #[test]

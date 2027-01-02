@@ -202,7 +202,7 @@ pub struct Editor {
     pub(crate) anchor: usize,
     pub(crate) head: usize,
     history: History<Change>,
-    pending: Option<Before>,
+    pub(crate) pending: Option<Before>,
     pub(crate) run: Option<(Joins, usize)>,
     pub(crate) marked: Option<Composition>,
     pub(crate) composing_as: Option<u32>,
@@ -396,6 +396,8 @@ impl Editor {
             self.close();
             let current = || Before::new(self.document.blocks.clone(), self.anchor, self.head);
             self.pending = Some(original.unwrap_or_else(current));
+        } else {
+            self.original = original;
         }
         if replacing_selection && self.has_selection() {
             self.replace_selection("");

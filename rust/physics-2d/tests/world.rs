@@ -463,6 +463,60 @@ fn distance_joint_clamps_max_length_against_clamped_min_length() {
     }
 }
 
+#[test]
+fn mouse_and_motor_joints_clamp_large_linear_impulse_in_f64() {
+    let shape = ShapeDef { density: 1e6, ..ShapeDef::default() };
+    let max_force = 1e8_f32;
+    let most = max_force * DT;
+    let expected_x = most * 0.6;
+    let expected_y = most * 0.8;
+
+    let mut mouse_world = World::new(WorldDef { gravity: V2::ZERO, ..WorldDef::default() });
+    let anchor = mouse_world.create_body(&BodyDef::new(BodyType::Static, V2::ZERO));
+    let mouse_body = mouse_world.create_body(&BodyDef::new(BodyType::Dynamic, V2::ZERO));
+    assert!(mouse_world.add_shape(mouse_body, &Geometry::rectangle(100.0, 100.0), &shape) >= 0);
+    let mouse_def = JointDef {
+        target: at(3e9, 4e9),
+        max_force,
+        linear_hertz: 10.0,
+        damping_ratio: 1.0,
+        ..JointDef::new(JointType::Mouse, anchor, mouse_body)
+    };
+    let mouse_id = mouse_world.create_joint(&mouse_def);
+    assert!(mouse_id >= 0);
+    mouse_world.step(DT, 1);
+    let mouse_imp = mouse_world.joints()[mouse_id as usize].linear_impulse;
+    assert!(
+        ((mouse_imp.x - expected_x) / expected_x).abs() < 1e-4
+            && ((mouse_imp.y - expected_y) / expected_y).abs() < 1e-4,
+        "mouse impulse got {mouse_imp:?}, expected ({expected_x}, {expected_y})"
+    );
+    let mouse_v = mouse_world.linear_velocity(mouse_body);
+    assert!(mouse_v.x > 0.0 && mouse_v.y > 0.0 && mouse_v.x.is_finite() && mouse_v.y.is_finite(), "mouse v={mouse_v:?}");
+
+    let mut motor_world = World::new(WorldDef { gravity: V2::ZERO, ..WorldDef::default() });
+    let base = motor_world.create_body(&BodyDef::new(BodyType::Static, V2::ZERO));
+    let motor_body = motor_world.create_body(&BodyDef::new(BodyType::Dynamic, V2::ZERO));
+    assert!(motor_world.add_shape(motor_body, &Geometry::rectangle(100.0, 100.0), &shape) >= 0);
+    let motor_def = JointDef {
+        linear_offset: at(3e9, 4e9),
+        max_force,
+        max_torque: 0.0,
+        ..JointDef::new(JointType::Motor, base, motor_body)
+    };
+    let motor_id = motor_world.create_joint(&motor_def);
+    assert!(motor_id >= 0);
+    motor_world.step(DT, 1);
+    let motor_imp = motor_world.joints()[motor_id as usize].linear_impulse;
+    assert!(
+        ((motor_imp.x - expected_x) / expected_x).abs() < 1e-4
+            && ((motor_imp.y - expected_y) / expected_y).abs() < 1e-4,
+        "motor impulse got {motor_imp:?}, expected ({expected_x}, {expected_y})"
+    );
+    let motor_v = motor_world.linear_velocity(motor_body);
+    assert!(motor_v.x > 0.0 && motor_v.y > 0.0 && motor_v.x.is_finite() && motor_v.y.is_finite(), "motor v={motor_v:?}");
+}
+
 fn add_circle(world: &mut World, position: V2, radius: f32) -> i32 {
     let body = world.create_body(&BodyDef::new(BodyType::Static, position));
     assert!(world.add_shape(body, &Geometry::circle(radius), &ShapeDef::default()) >= 0);

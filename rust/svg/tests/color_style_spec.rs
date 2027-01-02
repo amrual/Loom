@@ -491,3 +491,90 @@ fn a_large_miter_limit_keeps_a_sharp_corner() {
     }
     assert_eq!(rect("", "stroke='red' stroke-miterlimit='.5'").miter, 4.0);
 }
+
+#[test]
+fn gradient_stop_current_color_lookup_does_not_drop_mask_on_invalid_ancestor_style() {
+    let svg = "<svg viewBox='0 0 100 100'>
+        <defs style='fill:bogus;color:blue'>
+        <linearGradient id='single'><stop stop-color='currentColor'/></linearGradient>
+        <linearGradient id='pair'><stop stop-color='currentColor'/><stop offset='1' stop-color='red'/></linearGradient>
+        <mask id='m' mask-type='alpha'><rect width='20' height='40' fill='white'/><rect width='40' height='40' fill='url(#single)'/></mask>
+        </defs>
+        <rect width='40' height='40' fill='red' mask='url(#m)'/>
+        <rect width='40' height='40' fill='url(#pair)'/></svg>";
+    let compiled = compile(svg, &Limits::APP).unwrap();
+    assert_eq!(
+        compiled.vector.gradients.first().map(|g| g.colors.as_slice()),
+        Some(&[0x0000_ffff, 0xff00_00ff][..])
+    );
+    assert_eq!(compiled.warnings.len(), 1, "{:?}", compiled.warnings);
+    assert!(
+        !compiled.vector.clips.is_empty(),
+        "mask should clip the rect instead of being dropped due to ancestor style warning"
+    );
+}
+
+#[test]
+fn gradient_stop_current_color_respects_initial_and_nested_color_without_ancestor_warnings() {
+    let svg = "<svg viewBox='0 0 100 100' color='red'>
+        <defs color='green' stroke-width='-1'>
+        <linearGradient id='reset' color='initial'><stop stop-color='currentColor'/><stop offset='1' stop-color='white'/></linearGradient>
+        <linearGradient id='nested'><stop style='color:blue' stop-color='currentColor'/><stop offset='1' stop-color='white'/></linearGradient>
+        <linearGradient id='inherit_stop'><stop stop-color='currentColor'/><stop offset='1' stop-color='white'/></linearGradient>
+        </defs>
+        <rect width='10' height='10' fill='url(#reset)'/>
+        <rect width='10' height='10' fill='url(#nested)'/>
+        <rect width='10' height='10' fill='url(#inherit_stop)'/></svg>";
+    let compiled = compile(svg, &Limits::APP).unwrap();
+    assert_eq!(compiled.vector.gradients[0].colors[0], 0x0000_00ff);
+    assert_eq!(compiled.vector.gradients[1].colors[0], 0x0000_ffff);
+    assert_eq!(compiled.vector.gradients[2].colors[0], 0x0080_00ff);
+    assert!(
+        !compiled.warnings.iter().any(|w| w.contains("negative stroke-width")),
+        "{:?}",
+        compiled.warnings
+    );
+}
+
+#[test]
+fn gradient_stop_inherit_lookup_does_not_drop_mask_on_invalid_ancestor_style() {
+    let svg = "<svg viewBox='0 0 100 100'>
+        <defs style='fill:bogus;stop-color:blue;stop-opacity:1'>
+        <linearGradient id='single' stop-color='inherit' stop-opacity='inherit'><stop stop-color='inherit' stop-opacity='inherit'/></linearGradient>
+        <linearGradient id='pair' stop-color='inherit' stop-opacity='inherit'><stop stop-color='inherit' stop-opacity='inherit'/><stop offset='1' stop-color='red'/></linearGradient>
+        <mask id='m' mask-type='alpha'><rect width='20' height='40' fill='white'/><rect width='40' height='40' fill='url(#single)'/></mask>
+        </defs>
+        <rect width='40' height='40' fill='red' mask='url(#m)'/>
+        <rect width='40' height='40' fill='url(#pair)'/></svg>";
+    let compiled = compile(svg, &Limits::APP).unwrap();
+    assert_eq!(
+        compiled.vector.gradients.first().map(|g| g.colors.as_slice()),
+        Some(&[0x0000_ffff, 0xff00_00ff][..])
+    );
+    assert_eq!(compiled.warnings, vec!["unknown paint bogus"], "{:?}", compiled.warnings);
+    assert!(
+        !compiled.vector.clips.is_empty(),
+        "mask should clip the rect instead of being dropped due to ancestor style warning"
+    );
+}
+
+#[test]
+fn gradient_stop_inherit_through_group_and_gradient_skips_ancestor_warnings() {
+    let svg = "<svg viewBox='0 0 100 100'>
+        <g style='fill:bogus;stop-color:green;stop-opacity:0.5'>
+        <linearGradient id='from_group' stop-color='inherit' stop-opacity='inherit' style='fill:nope'><stop stop-color='inherit' stop-opacity='inherit'/><stop offset='1' stop-color='white'/></linearGradient>
+        <linearGradient id='single' style='stop-color:blue;stop-opacity:1;fill:nope'><stop stop-color='inherit' stop-opacity='inherit'/></linearGradient>
+        <mask id='m' mask-type='alpha'><rect width='20' height='40' fill='white'/><rect width='40' height='40' fill='url(#single)'/></mask>
+        <rect width='10' height='10' fill='url(#from_group)' mask='url(#m)'/>
+        </g></svg>";
+    let compiled = compile(svg, &Limits::APP).unwrap();
+    assert_eq!(
+        compiled.vector.gradients.first().map(|g| g.colors.as_slice()),
+        Some(&[0x0080_0080, 0xffff_ffff][..])
+    );
+    assert_eq!(compiled.warnings, vec!["unknown paint bogus"], "{:?}", compiled.warnings);
+    assert!(
+        !compiled.vector.clips.is_empty(),
+        "mask should clip the rect instead of being dropped due to ancestor style warning"
+    );
+}

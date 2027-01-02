@@ -62,6 +62,30 @@ struct RowDedup {
     run_len: Vec<usize>,
 }
 
+fn hash_bytes(bytes: &[u8]) -> u64 {
+    let mut h0 = 0xcbf2_9ce4_8422_2325_u64;
+    let mut h1 = 0x8422_2325_cbf2_9ce4_u64;
+    let (quads, rem_q) = bytes.as_chunks::<32>();
+    for q in quads {
+        let a = u64::from_ne_bytes([q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]]);
+        let b = u64::from_ne_bytes([q[8], q[9], q[10], q[11], q[12], q[13], q[14], q[15]]);
+        let c = u64::from_ne_bytes([q[16], q[17], q[18], q[19], q[20], q[21], q[22], q[23]]);
+        let d = u64::from_ne_bytes([q[24], q[25], q[26], q[27], q[28], q[29], q[30], q[31]]);
+        h0 = (h0 ^ a).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        h1 = (h1 ^ b).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        h0 = (h0 ^ c).wrapping_mul(0x94d0_49bb_1331_11eb);
+        h1 = (h1 ^ d).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    let (chunks, rem) = rem_q.as_chunks::<8>();
+    for chunk in chunks {
+        h0 = (h0 ^ u64::from_ne_bytes(*chunk)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    for &b in rem {
+        h1 = (h1 ^ u64::from(b)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    }
+    h0 ^ h1
+}
+
 fn dedup_rows(
     layer: &PictureLayer,
     drawn_rows: &Range<i64>,
@@ -78,6 +102,8 @@ fn dedup_rows(
     let mut unique_rows = Vec::with_capacity(drawn_height.min(64));
     let mut row_map = Vec::with_capacity(drawn_height);
     let mut run_len = Vec::with_capacity(drawn_height);
+    let mut seen: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+    let mut use_seen = max_unique <= 512 || drawn_height <= 1024;
     let slice_at = |y: i64| -> Option<&[u8]> {
         if read_bytes == 0 || y < layer_whole.rows.start || y >= layer_whole.rows.end {
             None
@@ -96,11 +122,44 @@ fn dedup_rows(
             row_map.push(cur_id);
             run_len.push(cur_run);
         } else {
+            let mut found = None;
+            let key = if use_seen {
+                let h = match cur {
+                    Some(bytes) => hash_bytes(bytes),
+                    None => 0x9e37_79b9_7f4a_7c15_u64,
+                };
+                if let Some(candidates) = seen.get(&h) {
+                    for &uid in candidates {
+                        if slice_at(unique_rows[uid]) == cur {
+                            found = Some(uid);
+                            break;
+                        }
+                    }
+                }
+                Some(h)
+            } else {
+                None
+            };
+            if let Some(uid) = found {
+                cur_id = uid;
+                cur_run = 1;
+                row_map.push(cur_id);
+                run_len.push(1);
+                prev = Some(cur);
+                continue;
+            }
             if unique_rows.len() >= max_unique {
                 return None;
             }
             cur_id = unique_rows.len();
             unique_rows.push(y);
+            if let Some(h) = key {
+                seen.entry(h).or_default().push(cur_id);
+                if unique_rows.len() > 512 {
+                    use_seen = false;
+                    seen.clear();
+                }
+            }
             cur_run = 1;
             row_map.push(cur_id);
             run_len.push(1);
@@ -114,9 +173,359 @@ fn dedup_rows(
     })
 }
 
-const SINGLE_LANES: usize = 16;
+const SINGLE_LANES: usize = 4;
+const V_STRIP: usize = 32;
+const F32_UNIT: f64 = 5.960_464_477_539_063e-8;
+const F64_UNIT: f64 = 1.110_223_024_625_156_5e-16;
+const MAX_SAFE_VALUE: f32 = 1.0e6;
+
+struct WeightPrefix {
+    prefix: Vec<f64>,
+    total: f64,
+    valid: bool,
+}
+
+fn build_weight_prefix(weights: &[f32]) -> WeightPrefix {
+    let mut prefix = Vec::with_capacity(weights.len() + 1);
+    prefix.push(0.0_f64);
+    let mut total = 0.0_f64;
+    let mut valid = weights.len() > 1 && weights.len() <= 65_536;
+    for &w in weights {
+        if !(w.is_finite() && w >= 0.0) {
+            valid = false;
+        }
+        total += f64::from(w);
+        prefix.push(total);
+    }
+    if !(total.is_finite() && total >= 0.0 && total <= f64::from(MAX_SAFE_VALUE)) {
+        valid = false;
+    }
+    WeightPrefix { prefix, total, valid }
+}
+
+fn build_row_runs(row_map: &[usize]) -> Vec<(usize, usize, usize)> {
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < row_map.len() {
+        let id = row_map[i];
+        let mut j = i + 1;
+        while j < row_map.len() && row_map[j] == id {
+            j += 1;
+        }
+        runs.push((id, i, j));
+        i = j;
+    }
+    runs
+}
+
+#[inline(always)]
+fn safe_margin(n: usize, r_count: usize, down_len: usize, max_v: f32, total_w: f64) -> (f32, f32) {
+    let m = (n + r_count + 4) as f64;
+    let gamma_sum = m * F32_UNIT / (1.0 - m * F32_UNIT);
+    let l = down_len as f64;
+    let gamma_l64 = l * F64_UNIT / (1.0 - l * F64_UNIT);
+    let prefix_err = (r_count as f64) * f64::from(max_v) * (4.0 * gamma_l64) * total_w;
+    ((gamma_sum * 1.1) as f32, (prefix_err * 2.0 + 1.0e-7) as f32)
+}
+
+#[inline(always)]
+fn exact_vertical_elem(
+    v_buf: &[f32],
+    row_win: &[usize],
+    down_win: &[f32],
+    row_stride: usize,
+    col: usize,
+) -> f32 {
+    let mut s = 0.0_f32;
+    let mut k = 0;
+    while k + 3 < down_win.len() {
+        s += v_buf[row_win[k] * row_stride + col] * down_win[k];
+        s += v_buf[row_win[k + 1] * row_stride + col] * down_win[k + 1];
+        s += v_buf[row_win[k + 2] * row_stride + col] * down_win[k + 2];
+        s += v_buf[row_win[k + 3] * row_stride + col] * down_win[k + 3];
+        k += 4;
+    }
+    while k < down_win.len() {
+        s += v_buf[row_win[k] * row_stride + col] * down_win[k];
+        k += 1;
+    }
+    s
+}
+
+#[inline]
+fn accumulate_dense_row(
+    v_buf: &[f32],
+    row_win: &[usize],
+    down_win: &[f32],
+    row_stride: usize,
+    row_buf: &mut [f32],
+) {
+    let width = row_buf.len();
+    let len = down_win.len();
+    let mut x = 0;
+    while x + V_STRIP <= width {
+        let mut acc = [0.0_f32; V_STRIP];
+        let mut k = 0;
+        while k + 3 < len {
+            let (w0, w1, w2, w3) = (down_win[k], down_win[k + 1], down_win[k + 2], down_win[k + 3]);
+            let r0 = &v_buf[row_win[k] * row_stride + x..][..V_STRIP];
+            let r1 = &v_buf[row_win[k + 1] * row_stride + x..][..V_STRIP];
+            let r2 = &v_buf[row_win[k + 2] * row_stride + x..][..V_STRIP];
+            let r3 = &v_buf[row_win[k + 3] * row_stride + x..][..V_STRIP];
+            for i in 0..V_STRIP {
+                let mut s = acc[i];
+                s += r0[i] * w0;
+                s += r1[i] * w1;
+                s += r2[i] * w2;
+                s += r3[i] * w3;
+                acc[i] = s;
+            }
+            k += 4;
+        }
+        while k < len {
+            let w = down_win[k];
+            let r = &v_buf[row_win[k] * row_stride + x..][..V_STRIP];
+            for i in 0..V_STRIP {
+                acc[i] += r[i] * w;
+            }
+            k += 1;
+        }
+        row_buf[x..x + V_STRIP].copy_from_slice(&acc);
+        x += V_STRIP;
+    }
+    if x < width {
+        let tail = &mut row_buf[x..];
+        tail.fill(0.0);
+        let mut k = 0;
+        while k + 3 < len {
+            let (w0, w1, w2, w3) = (down_win[k], down_win[k + 1], down_win[k + 2], down_win[k + 3]);
+            let r0 = &v_buf[row_win[k] * row_stride + x..][..tail.len()];
+            let r1 = &v_buf[row_win[k + 1] * row_stride + x..][..tail.len()];
+            let r2 = &v_buf[row_win[k + 2] * row_stride + x..][..tail.len()];
+            let r3 = &v_buf[row_win[k + 3] * row_stride + x..][..tail.len()];
+            for i in 0..tail.len() {
+                let mut s = tail[i];
+                s += r0[i] * w0;
+                s += r1[i] * w1;
+                s += r2[i] * w2;
+                s += r3[i] * w3;
+                tail[i] = s;
+            }
+            k += 4;
+        }
+        while k < len {
+            let w = down_win[k];
+            let r = &v_buf[row_win[k] * row_stride + x..][..tail.len()];
+            for i in 0..tail.len() {
+                tail[i] += r[i] * w;
+            }
+            k += 1;
+        }
+    }
+}
+
+fn collect_active_runs(
+    row_runs: &[(usize, usize, usize)],
+    cursor: &mut usize,
+    prefix: &[f64],
+    d_lo: usize,
+    d_hi: usize,
+    k_start: usize,
+    active: &mut Vec<(usize, f32)>,
+) {
+    active.clear();
+    if *cursor >= row_runs.len() || row_runs[*cursor].1 > d_lo {
+        *cursor = row_runs.partition_point(|r| r.2 <= d_lo);
+    } else {
+        while *cursor < row_runs.len() && row_runs[*cursor].2 <= d_lo {
+            *cursor += 1;
+        }
+    }
+    let mut idx = *cursor;
+    while idx < row_runs.len() {
+        let (u, r_start, r_end) = row_runs[idx];
+        if r_start >= d_hi {
+            break;
+        }
+        let ov_lo = r_start.max(d_lo);
+        let ov_hi = r_end.min(d_hi);
+        let k_lo = (ov_lo - d_lo) + k_start;
+        let k_hi = (ov_hi - d_lo) + k_start;
+        let w = (prefix[k_hi] - prefix[k_lo]) as f32;
+        if w > 0.0 {
+            active.push((u, w));
+        }
+        idx += 1;
+    }
+}
+
+#[inline(always)]
+fn elem_safe(val: f32, rel_eps: f32, abs_eps: f32) -> bool {
+    const WHOLE: f32 = 12_582_912.0;
+    let scaled = val * 255.0;
+    let near = scaled + WHOLE;
+    let rounded = near - WHOLE;
+    let dist_half = 0.5 - (scaled - rounded).abs();
+    let m = (val * rel_eps + abs_eps) * 255.0 * 1.05 + 1.0e-4;
+    (dist_half > m) | (scaled < -m) | (scaled > 255.0 + m)
+}
+
+fn accumulate_runs_write_1ch(
+    v_buf: &[f32],
+    row_win: &[usize],
+    down_win: &[f32],
+    row_stride: usize,
+    active: &[(usize, f32)],
+    rel_eps: f32,
+    abs_eps: f32,
+    is_uniform: bool,
+    out_px: &mut [[u8; 4]],
+) {
+    let width = out_px.len();
+    let mut x = 0;
+    while x + V_STRIP <= width {
+        let mut acc = [0.0_f32; V_STRIP];
+        for &(u, w) in active {
+            let r = &v_buf[u * row_stride + x..][..V_STRIP];
+            for i in 0..V_STRIP {
+                acc[i] += r[i] * w;
+            }
+        }
+        let mut all_ok = true;
+        for &val in &acc {
+            all_ok &= elem_safe(val, rel_eps, abs_eps);
+        }
+        let dst = &mut out_px[x..x + V_STRIP];
+        if all_ok {
+            if is_uniform {
+                for (px, &val) in dst.iter_mut().zip(&acc) {
+                    let b = round_byte(val);
+                    *px = [b, b, b, b];
+                }
+            } else {
+                for (px, &val) in dst.iter_mut().zip(&acc) {
+                    *px = [0, 0, 0, round_byte(val)];
+                }
+            }
+        } else {
+            for (i, (px, &val)) in dst.iter_mut().zip(&acc).enumerate() {
+                let b = if elem_safe(val, rel_eps, abs_eps) {
+                    round_byte(val)
+                } else {
+                    let margin = val * rel_eps + abs_eps;
+                    let mid = round_byte(val);
+                    if round_byte(val - margin) == mid && round_byte(val + margin) == mid {
+                        mid
+                    } else {
+                        round_byte(exact_vertical_elem(v_buf, row_win, down_win, row_stride, x + i))
+                    }
+                };
+                *px = if is_uniform { [b, b, b, b] } else { [0, 0, 0, b] };
+            }
+        }
+        x += V_STRIP;
+    }
+    if x < width {
+        let len = width - x;
+        let mut acc = [0.0_f32; V_STRIP];
+        for &(u, w) in active {
+            let r = &v_buf[u * row_stride + x..][..len];
+            for i in 0..len {
+                acc[i] += r[i] * w;
+            }
+        }
+        for (i, px) in out_px[x..].iter_mut().enumerate() {
+            let val = acc[i];
+            let b = if elem_safe(val, rel_eps, abs_eps) {
+                round_byte(val)
+            } else {
+                let margin = val * rel_eps + abs_eps;
+                let mid = round_byte(val);
+                if round_byte(val - margin) == mid && round_byte(val + margin) == mid {
+                    mid
+                } else {
+                    round_byte(exact_vertical_elem(v_buf, row_win, down_win, row_stride, x + i))
+                }
+            };
+            *px = if is_uniform { [b, b, b, b] } else { [0, 0, 0, b] };
+        }
+    }
+}
+
+fn accumulate_runs_write_rgba(
+    v_buf: &[f32],
+    row_win: &[usize],
+    down_win: &[f32],
+    row_stride: usize,
+    active: &[(usize, f32)],
+    rel_eps: f32,
+    abs_eps: f32,
+    out_line: &mut [u8],
+) {
+    let width = out_line.len();
+    let mut x = 0;
+    while x + V_STRIP <= width {
+        let mut acc = [0.0_f32; V_STRIP];
+        for &(u, w) in active {
+            let r = &v_buf[u * row_stride + x..][..V_STRIP];
+            for i in 0..V_STRIP {
+                acc[i] += r[i] * w;
+            }
+        }
+        let mut all_ok = true;
+        for &val in &acc {
+            all_ok &= elem_safe(val, rel_eps, abs_eps);
+        }
+        let dst = &mut out_line[x..x + V_STRIP];
+        if all_ok {
+            for (b, &val) in dst.iter_mut().zip(&acc) {
+                *b = round_byte(val);
+            }
+        } else {
+            for (i, (b, &val)) in dst.iter_mut().zip(&acc).enumerate() {
+                *b = if elem_safe(val, rel_eps, abs_eps) {
+                    round_byte(val)
+                } else {
+                    let margin = val * rel_eps + abs_eps;
+                    let mid = round_byte(val);
+                    if round_byte(val - margin) == mid && round_byte(val + margin) == mid {
+                        mid
+                    } else {
+                        round_byte(exact_vertical_elem(v_buf, row_win, down_win, row_stride, x + i))
+                    }
+                };
+            }
+        }
+        x += V_STRIP;
+    }
+    if x < width {
+        let len = width - x;
+        let mut acc = [0.0_f32; V_STRIP];
+        for &(u, w) in active {
+            let r = &v_buf[u * row_stride + x..][..len];
+            for i in 0..len {
+                acc[i] += r[i] * w;
+            }
+        }
+        for (i, b) in out_line[x..].iter_mut().enumerate() {
+            let val = acc[i];
+            *b = if elem_safe(val, rel_eps, abs_eps) {
+                round_byte(val)
+            } else {
+                let margin = val * rel_eps + abs_eps;
+                let mid = round_byte(val);
+                if round_byte(val - margin) == mid && round_byte(val + margin) == mid {
+                    mid
+                } else {
+                    round_byte(exact_vertical_elem(v_buf, row_win, down_win, row_stride, x + i))
+                }
+            };
+        }
+    }
+}
 
 fn convolve_1ch_strip(mut strip: &mut [[f32; SINGLE_LANES]], length: usize, weights: &[f32]) {
+    let w_len = weights.len();
     for _ in 0..length / 4 {
         let mut sums = [[0.0_f32; SINGLE_LANES]; 4];
         for (blocks, &weight) in strip.windows(4).zip(weights) {
@@ -131,7 +540,7 @@ fn convolve_1ch_strip(mut strip: &mut [[f32; SINGLE_LANES]], length: usize, weig
     }
     for _ in 0..length % 4 {
         let mut sum = [0.0_f32; SINGLE_LANES];
-        for (block, &weight) in strip.iter().zip(weights) {
+        for (block, &weight) in strip[..w_len].iter().zip(weights) {
             for (s, &v) in sum.iter_mut().zip(block) {
                 *s += v * weight;
             }
@@ -268,6 +677,31 @@ fn convolve_single_channel(
     let v_workers = workers(v_work, out_height);
     let v_chunk_rows = out_height.div_ceil(v_workers).max(1);
     let do_v = down.len() > 1;
+    let mut across_sum = 0.0_f64;
+    let mut across_ok = true;
+    for &w in across {
+        if !(w.is_finite() && w >= 0.0) {
+            across_ok = false;
+        }
+        across_sum += f64::from(w);
+    }
+    let max_v = if across_ok && alpha_scale.is_finite() && alpha_scale >= 0.0 && across_sum.is_finite() {
+        let bound = f64::from(alpha_scale) * across_sum * 1.01;
+        if bound.is_finite() && bound <= f64::from(MAX_SAFE_VALUE) {
+            bound as f32
+        } else {
+            f32::INFINITY
+        }
+    } else {
+        f32::INFINITY
+    };
+    let weight_prefix = if do_v {
+        build_weight_prefix(down)
+    } else {
+        WeightPrefix { prefix: Vec::new(), total: 0.0, valid: false }
+    };
+    let can_compress = do_v && weight_prefix.valid && max_v.is_finite() && max_v <= MAX_SAFE_VALUE;
+    let row_runs = if can_compress { build_row_runs(&dedup.row_map) } else { Vec::new() };
     let is_uniform = mode == ChannelMode::Uniform;
     let row_bytes = out_width * 4;
     share(
@@ -276,7 +710,9 @@ fn convolve_single_channel(
         |(part_idx, out_part)| {
             let base_y = out_rows.start + (part_idx * v_chunk_rows) as i64;
             let part_rows = out_part.len() / row_bytes;
-            let mut row_buf = vec![0.0_f32; out_width];
+            let mut row_buf = Vec::new();
+            let mut active = Vec::new();
+            let mut run_cursor = 0usize;
             for local_y in 0..part_rows {
                 let y = base_y + local_y as i64;
                 if local_y > 0 {
@@ -324,43 +760,54 @@ fn convolve_single_channel(
                 if k_start >= k_end {
                     continue;
                 }
-                row_buf.fill(0.0);
-                let mut k = k_start;
-                while k + 3 < k_end {
-                    let (w0, w1, w2, w3) = (down[k], down[k + 1], down[k + 2], down[k + 3]);
-                    let r0_idx = (y0 + k as i64 - drawn_rows.start) as usize;
-                    let r0 = &v_buf[dedup.row_map[r0_idx] * out_width..][..out_width];
-                    let r1 = &v_buf[dedup.row_map[r0_idx + 1] * out_width..][..out_width];
-                    let r2 = &v_buf[dedup.row_map[r0_idx + 2] * out_width..][..out_width];
-                    let r3 = &v_buf[dedup.row_map[r0_idx + 3] * out_width..][..out_width];
-                    for i in 0..out_width {
-                        let mut s = row_buf[i];
-                        s += r0[i] * w0;
-                        s += r1[i] * w1;
-                        s += r2[i] * w2;
-                        s += r3[i] * w3;
-                        row_buf[i] = s;
-                    }
-                    k += 4;
-                }
-                while k < k_end {
-                    let w = down[k];
-                    let r_idx = (y0 + k as i64 - drawn_rows.start) as usize;
-                    let r = &v_buf[dedup.row_map[r_idx] * out_width..][..out_width];
-                    for i in 0..out_width {
-                        row_buf[i] += r[i] * w;
-                    }
-                    k += 1;
+                let n = k_end - k_start;
+                let d_lo = (y0 + k_start as i64 - drawn_rows.start) as usize;
+                let d_hi = d_lo + n;
+                let row_win = &dedup.row_map[d_lo..d_hi];
+                let down_win = &down[k_start..k_end];
+                if can_compress {
+                    collect_active_runs(
+                        &row_runs,
+                        &mut run_cursor,
+                        &weight_prefix.prefix,
+                        d_lo,
+                        d_hi,
+                        k_start,
+                        &mut active,
+                    );
                 }
                 let out_px = out_line.as_chunks_mut::<4>().0;
-                if is_uniform {
-                    for (dst, &val) in out_px.iter_mut().zip(&row_buf) {
-                        let b = round_byte(val);
-                        *dst = [b, b, b, b];
+                if can_compress && n >= 24 && active.len() * 2 < n && n + active.len() + 4 <= 32_768 {
+                    if active.is_empty() {
+                        continue;
                     }
+                    let (rel_eps, abs_eps) =
+                        safe_margin(n, active.len(), down.len(), max_v, weight_prefix.total);
+                    accumulate_runs_write_1ch(
+                        &v_buf,
+                        row_win,
+                        down_win,
+                        out_width,
+                        &active,
+                        rel_eps,
+                        abs_eps,
+                        is_uniform,
+                        out_px,
+                    );
                 } else {
-                    for (dst, &val) in out_px.iter_mut().zip(&row_buf) {
-                        *dst = [0, 0, 0, round_byte(val)];
+                    if row_buf.is_empty() {
+                        row_buf.resize(out_width, 0.0);
+                    }
+                    accumulate_dense_row(&v_buf, row_win, down_win, out_width, &mut row_buf);
+                    if is_uniform {
+                        for (dst, &val) in out_px.iter_mut().zip(&row_buf) {
+                            let b = round_byte(val);
+                            *dst = [b, b, b, b];
+                        }
+                    } else {
+                        for (dst, &val) in out_px.iter_mut().zip(&row_buf) {
+                            *dst = [0, 0, 0, round_byte(val)];
+                        }
                     }
                 }
             }
@@ -425,6 +872,26 @@ fn convolve_rgba(
         let mut bgra = vec![0u8; out_width * out_height * 4];
         let reach_y = down.len() / 2;
         let do_v = down.len() > 1;
+        let weight_prefix = if do_v {
+            build_weight_prefix(down)
+        } else {
+            WeightPrefix { prefix: Vec::new(), total: 0.0, valid: false }
+        };
+        let mut max_v = 0.0_f32;
+        let mut v_ok = weight_prefix.valid;
+        if v_ok {
+            for &val in &v_buf {
+                if !(val >= 0.0 && val <= MAX_SAFE_VALUE) {
+                    v_ok = false;
+                    break;
+                }
+                if val > max_v {
+                    max_v = val;
+                }
+            }
+        }
+        let can_compress = do_v && v_ok;
+        let row_runs = if can_compress { build_row_runs(&dedup.row_map) } else { Vec::new() };
         let v_work = out_height
             .saturating_mul(out_width)
             .saturating_mul(2 + down.len() / 8);
@@ -437,6 +904,8 @@ fn convolve_rgba(
                 let base_y = out_rows.start + (part_idx * v_chunk_rows) as i64;
                 let part_rows = out_part.len() / row_floats;
                 let mut row_buf = vec![0.0_f32; row_floats];
+                let mut active = Vec::new();
+                let mut run_cursor = 0usize;
                 for local_y in 0..part_rows {
                     let y = base_y + local_y as i64;
                     if local_y > 0 {
@@ -476,35 +945,42 @@ fn convolve_rgba(
                     if k_start >= k_end {
                         continue;
                     }
-                    row_buf.fill(0.0);
-                    let mut k = k_start;
-                    while k + 3 < k_end {
-                        let (w0, w1, w2, w3) = (down[k], down[k + 1], down[k + 2], down[k + 3]);
-                        let r0_idx = (y0 + k as i64 - drawn_rows.start) as usize;
-                        let r0 = &v_buf[dedup.row_map[r0_idx] * row_floats..][..row_floats];
-                        let r1 = &v_buf[dedup.row_map[r0_idx + 1] * row_floats..][..row_floats];
-                        let r2 = &v_buf[dedup.row_map[r0_idx + 2] * row_floats..][..row_floats];
-                        let r3 = &v_buf[dedup.row_map[r0_idx + 3] * row_floats..][..row_floats];
-                        for i in 0..row_floats {
-                            let mut s = row_buf[i];
-                            s += r0[i] * w0;
-                            s += r1[i] * w1;
-                            s += r2[i] * w2;
-                            s += r3[i] * w3;
-                            row_buf[i] = s;
-                        }
-                        k += 4;
+                    let n = k_end - k_start;
+                    let d_lo = (y0 + k_start as i64 - drawn_rows.start) as usize;
+                    let d_hi = d_lo + n;
+                    let row_win = &dedup.row_map[d_lo..d_hi];
+                    let down_win = &down[k_start..k_end];
+                    if can_compress {
+                        collect_active_runs(
+                            &row_runs,
+                            &mut run_cursor,
+                            &weight_prefix.prefix,
+                            d_lo,
+                            d_hi,
+                            k_start,
+                            &mut active,
+                        );
                     }
-                    while k < k_end {
-                        let w = down[k];
-                        let r_idx = (y0 + k as i64 - drawn_rows.start) as usize;
-                        let r = &v_buf[dedup.row_map[r_idx] * row_floats..][..row_floats];
-                        for i in 0..row_floats {
-                            row_buf[i] += r[i] * w;
+                    if can_compress && n >= 24 && active.len() * 2 < n && n + active.len() + 4 <= 32_768 {
+                        if active.is_empty() {
+                            continue;
                         }
-                        k += 1;
+                        let (rel_eps, abs_eps) =
+                            safe_margin(n, active.len(), down.len(), max_v, weight_prefix.total);
+                        accumulate_runs_write_rgba(
+                            &v_buf,
+                            row_win,
+                            down_win,
+                            row_floats,
+                            &active,
+                            rel_eps,
+                            abs_eps,
+                            out_line,
+                        );
+                    } else {
+                        accumulate_dense_row(&v_buf, row_win, down_win, row_floats, &mut row_buf);
+                        bytes_into(&row_buf, out_line);
                     }
-                    bytes_into(&row_buf, out_line);
                 }
             },
         );
@@ -1433,5 +1909,98 @@ mod tests {
         let ax1 = build_axis_plan(&one_col.columns, &layer.used().columns, &whole.columns, 12.0, 1);
         let ay1 = build_axis_plan(&one_col.rows, &layer.used().rows, &whole.rows, 12.0, 3);
         assert_eq!(convolve_downsampled_rgba(&layer, &ax1, &ay1, |_| ()).len(), h * 4);
+    }
+
+    #[test]
+    fn non_adjacent_dedup_and_run_compressed_vertical_match_reference() {
+        let (w, h) = (96_usize, 120_usize);
+        let whole_frame = Frame { x: 0.0, y: 0.0, width: w as f64, height: h as f64 };
+        let mut layer = PictureLayer::covering(whole_frame).unwrap();
+        let mut buf = vec![0u8; w * h * 4];
+        for y in 0..h {
+            let pat = if (20..100).contains(&y) { 5 } else { (y % 7) + 1 };
+            for x in 0..w {
+                let i = (y * w + x) * 4;
+                let a = if pat == 5 {
+                    128
+                } else {
+                    ((x * 17 + pat * 31) % 256) as u8
+                };
+                buf[i] = (a / 3).min(a);
+                buf[i + 1] = (a / 2).min(a);
+                buf[i + 2] = a;
+                buf[i + 3] = a;
+            }
+        }
+        assert!(layer.ink().canvas_mut().replace_bytes(&buf));
+        let pad = Area { columns: -60..w as i64 + 60, rows: -60..h as i64 + 60 };
+        for (mode, sigma, alpha_scale) in [
+            (ChannelMode::AlphaOnly, 16.0_f32, 1.0_f32),
+            (ChannelMode::Uniform, 16.0, 0.5),
+            (ChannelMode::AlphaOnly, 24.0, 1.0),
+            (ChannelMode::Rgba, 6.0, 1.0),
+            (ChannelMode::AlphaOnly, 12.0, 1.0e8),
+        ] {
+            let across = axis_kernel(&pad.columns, sigma, 1.0);
+            let down = axis_kernel(&pad.rows, sigma, 1.0);
+            let sigmas = (axis_sigma(&pad.columns, sigma, 1.0), axis_sigma(&pad.rows, sigma, 1.0));
+            let tint = |p: &mut [f32; 4]| match mode {
+                ChannelMode::AlphaOnly => *p = [0.0, 0.0, 0.0, p[3] * alpha_scale],
+                ChannelMode::Uniform => {
+                    let a = p[3] * alpha_scale;
+                    *p = [a, a, a, a];
+                }
+                ChannelMode::Rgba => {
+                    for c in p.iter_mut() {
+                        *c *= alpha_scale;
+                    }
+                }
+            };
+            let soft = Soft::convolve_in(
+                &layer,
+                &pad,
+                None,
+                &across,
+                &down,
+                sigmas,
+                BlurOptions { interpolate: false, mode, alpha_scale },
+                tint,
+            )
+            .unwrap()
+            .unwrap();
+            let pw = (pad.columns.end - pad.columns.start) as usize;
+            let ph = (pad.rows.end - pad.rows.start) as usize;
+            let mut ref_floats = vec![0.0_f32; pw * ph * 4];
+            let x0 = (-pad.columns.start) as usize;
+            let y0 = (-pad.rows.start) as usize;
+            for y in 0..h {
+                for x in 0..w {
+                    let si = (y * w + x) * 4;
+                    let di = ((y0 + y) * pw + (x0 + x)) * 4;
+                    let mut p = [
+                        f32::from(buf[si]) / 255.0,
+                        f32::from(buf[si + 1]) / 255.0,
+                        f32::from(buf[si + 2]) / 255.0,
+                        f32::from(buf[si + 3]) / 255.0,
+                    ];
+                    tint(&mut p);
+                    ref_floats[di..di + 4].copy_from_slice(&p);
+                }
+            }
+            assert!(loom_pixels::convolve(&mut ref_floats, pw, ph, true, &across, false));
+            assert!(loom_pixels::convolve(&mut ref_floats, pw, ph, false, &down, false));
+            let ref_bytes = bytes(&ref_floats);
+            let out = soft.area();
+            let ox0 = (out.columns.start - pad.columns.start) as usize;
+            let oy0 = (out.rows.start - pad.rows.start) as usize;
+            let ow = (out.columns.end - out.columns.start) as usize;
+            let oh = (out.rows.end - out.rows.start) as usize;
+            let mut expected = Vec::with_capacity(ow * oh * 4);
+            for y in 0..oh {
+                let start = ((oy0 + y) * pw + ox0) * 4;
+                expected.extend_from_slice(&ref_bytes[start..start + ow * 4]);
+            }
+            assert_eq!(soft.bgra(), expected.as_slice(), "sigma={sigma} alpha_scale={alpha_scale}");
+        }
     }
 }

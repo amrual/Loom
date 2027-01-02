@@ -848,6 +848,7 @@ impl<H: TextHost> Mover<'_, '_, H> {
             let running = running.map(|at| page.flights.moving[at].flight.clone()).filter(|flight| flight.shown == current);
             let first = page.held_row_in_view(to.scroll, 0.).filter(|_| up && to_row);
             page.cancel_scroll(to.scroll);
+            page.navigation.cancel(scroll);
             jumped(scroll);
             let (mut from, mut to_bottom) = (current, false);
             let duration = request.duration.unwrap_or(REVEAL_DURATION);

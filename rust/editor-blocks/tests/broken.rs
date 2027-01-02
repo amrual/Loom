@@ -296,3 +296,105 @@ fn a_group_with_too_few_flags_and_a_short_row_are_made_whole_when_opened() {
     ids(blocks, &mut all);
     assert_eq!(all.iter().collect::<HashSet<_>>().len(), all.len());
 }
+
+#[test]
+fn flattened_blocks_inside_a_quote_drop_media_and_groups() {
+    let make_media = |id: &str| Block {
+        id: BlockId(id.into()),
+        kind: Kind::Media(Media {
+            kind: MediaKind::Image,
+            media_id: id.into(),
+            display_width: None,
+            height: None,
+            caption: Vec::new(),
+            spoiler: false,
+        }),
+    };
+    let make_group = |id: &str| Block {
+        id: BlockId(id.into()),
+        kind: Kind::Group(Group {
+            kind: GroupKind::Collage,
+            media_ids: vec![id.into()],
+            caption: Vec::new(),
+            spoilers: Vec::new(),
+        }),
+    };
+    let make_paragraph = |id: &str, text: &str| Block {
+        id: BlockId(id.into()),
+        kind: Kind::Paragraph(Paragraph {
+            runs: vec![Run { text: text.into(), number: 0 }],
+            ..Paragraph::default()
+        }),
+    };
+    let wrap_in_quotes = |mut inner: Block, count: usize| {
+        for depth in (0..count).rev() {
+            inner = Block {
+                id: BlockId(format!("q{depth}")),
+                kind: Kind::Quote { children: vec![inner], collapsed: false },
+            };
+        }
+        inner
+    };
+    fn deepest(root: &Block, steps: usize) -> &[Block] {
+        let mut current = root;
+        for _ in 0..steps {
+            let Kind::Quote { children, .. } = &current.kind else { panic!("expected quote") };
+            current = &children[0];
+        }
+        let Kind::Quote { children, .. } = &current.kind else { panic!("expected quote") };
+        children
+    }
+
+    let details_with_media = Block {
+        id: BlockId("d16".into()),
+        kind: Kind::Details { title: Vec::new(), children: vec![make_media("m1")], expanded: true },
+    };
+    let quote_with_group = Block {
+        id: BlockId("q16".into()),
+        kind: Kind::Quote {
+            children: vec![make_group("g1"), make_paragraph("p1", "kept")],
+            collapsed: false,
+        },
+    };
+    let details_under_details = Block {
+        id: BlockId("dd15".into()),
+        kind: Kind::Details {
+            title: Vec::new(),
+            children: vec![Block {
+                id: BlockId("dd16".into()),
+                kind: Kind::Details { title: Vec::new(), children: vec![make_media("m2")], expanded: true },
+            }],
+            expanded: true,
+        },
+    };
+    let mut wrapped_details = details_under_details;
+    for depth in (0..15).rev() {
+        wrapped_details = Block {
+            id: BlockId(format!("dq{depth}")),
+            kind: Kind::Quote { children: vec![wrapped_details], collapsed: false },
+        };
+    }
+
+    let doc_blocks = vec![
+        wrap_in_quotes(details_with_media, 16),
+        wrap_in_quotes(quote_with_group, 16),
+        wrapped_details,
+    ];
+    let editor = Editor::new(Numbers::default(), Document { blocks: doc_blocks, direction: Direction::Auto });
+    let repaired = &editor.document().blocks;
+
+    let first_children = deepest(&repaired[0], 15);
+    assert_eq!(first_children.len(), 1);
+    assert!(matches!(first_children[0].kind, Kind::Paragraph(_)));
+
+    let second_children = deepest(&repaired[1], 15);
+    assert_eq!(second_children.len(), 1);
+    assert!(matches!(&second_children[0].kind, Kind::Paragraph(p) if p.runs[0].text == "kept"));
+
+    let third_children = deepest(&repaired[2], 14);
+    let Kind::Details { children: outer_details_children, .. } = &third_children[0].kind else {
+        panic!("expected details")
+    };
+    assert_eq!(outer_details_children.len(), 1);
+    assert!(matches!(outer_details_children[0].kind, Kind::Media(_)));
+}

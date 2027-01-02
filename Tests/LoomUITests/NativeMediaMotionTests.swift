@@ -93,10 +93,6 @@ final class NativeMediaMotionTests: XCTestCase {
 }
 
 final class HostedPagerTests: LoomUITestCase {
-    private func page(_ source: String = PagerSwipeTestCase.source) throws -> LoomMacPageView {
-        try shown(openPage(source, height: 330, trust: .app))
-    }
-
     private func mediaPage(_ source: String) throws -> LoomMacPageView {
         let view = try hostedPage(source, configure: {
             $0.setFrameSize(NSSize(width: 400, height: 330))
@@ -174,7 +170,7 @@ final class HostedPagerTests: LoomUITestCase {
     }
 
     func testScrollKeysActOnTheSelectedPage() throws {
-        let view = try page()
+        let view = try shown(openPage(PagerSwipeTestCase.source, height: 330, trust: .app))
         set(view, "page", .int(1))
         let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: try XCTUnwrap(view.window).windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
@@ -196,7 +192,7 @@ final class HostedPagerTests: LoomUITestCase {
         }
         """
         func pixels(_ prepare: (LoomMacPageView) -> Void) throws -> Data {
-            let view = try page(source)
+            let view = try shown(openPage(source, height: 330, trust: .app))
             prepare(view)
             view.updateNow()
             LoomLayerTransaction.flush()
@@ -210,7 +206,7 @@ final class HostedPagerTests: LoomUITestCase {
     }
 
     func testTheSegmentsPillFollowsThePositionAndSpringsOnTheSettle() throws {
-        let view = try page()
+        let view = try shown(openPage(PagerSwipeTestCase.source, height: 330, trust: .app))
         view.window?.orderFrontRegardless()
         let start = Date().timeIntervalSince1970 - 0.6
         func wheel(_ dx: Double, _ phase: Int, _ ms: Double) {
@@ -262,7 +258,7 @@ final class HostedPagerTests: LoomUITestCase {
             Rect()
         }.fillWidth().fillHeight()
         """##
-        let view = try page(source)
+        let view = try shown(openPage(source, height: 330, trust: .app))
         let zone: (CGFloat) -> CGFloat = { max(22, min(80, $0 / 6)) }
         func owns(_ x: CGFloat, _ y: CGFloat) -> Bool {
             view.ownsHorizontalSwipe(atWindowPoint: view.convert(CGPoint(x: x, y: y), to: nil), edgeZone: zone)
@@ -279,7 +275,7 @@ final class HostedPagerTests: LoomUITestCase {
     }
 
     func testDetachedPagesAreHiddenFromVoiceOver() throws {
-        let view = try page()
+        let view = try shown(openPage(PagerSwipeTestCase.source, height: 330, trust: .app))
         let labels = view.accessibilityChildrenThroughScrollAreas().compactMap { ($0 as? NSAccessibilityElement)?.accessibilityLabel() }
         XCTAssertTrue(labels.contains("a0"))
         XCTAssertFalse(labels.contains("b0"))
@@ -287,7 +283,7 @@ final class HostedPagerTests: LoomUITestCase {
 
     func testOnlyADocumentWithAPagerTurnsThePagerBookkeepingOn() throws {
         XCTAssertTrue(LoomRustSession(document: try LoomCompiler.compile(PagerSwipeTestCase.source), trust: .app).hasPagers)
-        let plain = try page("HStack { ScrollView(.horizontal) { HStack { for i in range(20) { Text(\"t\\(i)\").frame(width: 60) } } }.id(\"strip\") }")
+        let plain = try shown(openPage("HStack { ScrollView(.horizontal) { HStack { for i in range(20) { Text(\"t\\(i)\").frame(width: 60) } } }.id(\"strip\") }", height: 330, trust: .app))
         XCTAssertFalse(plain.runtime.hasPagers)
         XCTAssertFalse(try XCTUnwrap(plain.element(id: "strip")).isPager)
         XCTAssertFalse(plain.pagerBlocksSwipeBack)

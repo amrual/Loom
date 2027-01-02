@@ -2001,6 +2001,11 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
                 0 if part == 0 && allowed.has(Allowed::PRESS) => Act::Press,
                 2 if part == 0 && allowed.has(Allowed::ADJUST) => Act::Increment,
                 3 if part == 0 && allowed.has(Allowed::ADJUST) => Act::Decrement,
+                4 if kind == Kind::CodeField && node.enabled && allowed.has(Allowed::FOCUS) => {
+                    drop(snapshot);
+                    edit_spoken(live, identity, part, None, None)?;
+                    return Some(false);
+                }
                 _ => return None,
             }
         };

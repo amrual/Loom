@@ -38,7 +38,7 @@ extension LoomPageLayers {
                     } else {
                         addPlayingHost(l)
                     }
-                    inlineMediaAdded()
+                    onInlineMedia?()
                 }
             }
         }
@@ -159,7 +159,7 @@ extension HostedClipPlan {
             plan.corners.3 = Double(corners?.bottomTrailing ?? fallback)
             plan.unlimited = corners?.masked == true
             plan.continuous = corners?.continuous == true
-            _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, &plan)
+            _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, &plan, nil, nil, nil, 0)
             if case let .record(spec) = candidate.style.mask, let data = spec["path"]?.asString,
                let path = LoomPathData.path(data) {
                 var transform = CGAffineTransform(a: 1, b: 0, c: 0, d: plan.scaleY, tx: plan.local.x, ty: plan.pathY)
@@ -186,7 +186,7 @@ extension HostedClipPlan {
             plan.finish = true
             plan.count = paths.count
             plan.layerRadius = host?.masksToBounds == true ? host?.cornerRadius ?? .nan : .nan
-            _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, &plan)
+            _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, &plan, nil, nil, nil, 0)
             if plan.drawn { paths = [] }
         }
         guard !paths.isEmpty else {
@@ -246,33 +246,53 @@ extension LoomSlotTrack {
     func play(on layer: CALayer, mask: CALayer?, anchor: CGPoint, isFlipped: Bool, flips: Bool, height: CGFloat, frameTime: Double) {
         let (host, name) = [6: (layer, "transform"), 7: (mask, "position"), 9: (layer, "opacity")][kind] ?? (mask, "path")
         if host?.animation(forKey: Self.trackKey(name)) != nil { return }
-        var played: [(CALayer?, String, [Any])] = []
+        var slot = LoomSlotPlayback()
+        slot.anchorX = anchor.x
+        slot.anchorY = anchor.y
+        slot.height = height
+        slot.frame = frameTime
+        slot.mediaNow = CACurrentMediaTime()
+        if span[4] != 0 { slot.wallNow = Date().timeIntervalSince1970 }
+        slot.begin = span[0]
+        slot.media = span[4]
+        slot.width = width
+        slot.kind = kind
+        slot.flipped = isFlipped
+        slot.flips = flips
+        var n = [Double](repeating: 0, count: rows.count / 8)
+        let reply = loom_layer_tracks(rows, rows.count, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, nil, nil, &slot, &n, n.count)
+        guard reply.state == LOOM_BRIDGE_DONE else { return }
+        let times = n.prefix(count).map(NSNumber.init(value:))
+        let starts = stride(from: count, to: n.count, by: width)
+        let played: [(CALayer?, String, [Any])]
         switch kind {
         case 9:
-            played = [(layer, "opacity", values.map { NSNumber(value: $0[0]) })]
+            played = [(layer, "opacity", n.dropFirst(count).map(NSNumber.init(value:)))]
         case 6:
-            played = [(layer, "transform", values.map { LoomTransform3D(loom: .list($0.map(Value.double))) ?? .identity }.map { NSValue(caTransform3D: .init($0.hostedViewPose(anchor: anchor, isFlipped: isFlipped))) })]
+            played = [(layer, "transform", starts.map { i in
+                NSValue(caTransform3D: CATransform3D(m11: n[i], m12: n[i+1], m13: n[i+2], m14: n[i+3], m21: n[i+4], m22: n[i+5], m23: n[i+6], m24: n[i+7],
+                                                    m31: n[i+8], m32: n[i+9], m33: n[i+10], m34: n[i+11], m41: n[i+12], m42: n[i+13], m43: n[i+14], m44: n[i+15]))
+            })]
         case 7:
-            let rects = values.map { CGRect(x: $0[0], y: flips ? height - $0[1] - $0[3] : $0[1], width: $0[2], height: $0[3]) }
+            let rects = starts.map { CGRect(x: n[$0], y: n[$0 + 1], width: n[$0 + 2], height: n[$0 + 3]) }
             played = [(mask, "position", rects.map { NSValue(point: CGPoint(x: $0.midX, y: $0.midY)) }), (mask, "bounds", rects.map { NSValue(rect: $0) })]
             mask?.masksToBounds = true
         default:
-            played = [(mask, "path", values.map { values in
+            played = [(mask, "path", starts.map { i in
                 let path = CGMutablePath()
-                path.addLines(between: stride(from: 0, to: values.count, by: 2).map { CGPoint(x: values[$0], y: flips ? height - values[$0 + 1] : values[$0 + 1]) })
+                path.addLines(between: stride(from: i, to: i + width, by: 2).map { CGPoint(x: n[$0], y: n[$0 + 1]) })
                 path.closeSubpath()
                 return path
             })]
         }
-        let (began, media) = (CACurrentMediaTime() + span[0] - (span[4] == 0 ? frameTime : Date().timeIntervalSince1970), span[4])
-        let start = media > 0 ? media : (media < 0 || span[0] < frameTime ? began : 0)
+        let start = slot.begin == 0 ? 0 : layer.convertTime(slot.begin, from: nil)
         for case let (target?, path, samples) in played {
-            let animation = CAKeyframeAnimation(path, values: samples, times: times.map(NSNumber.init(value:)), seconds: span[1])
+            let animation = CAKeyframeAnimation(path, values: samples, times: times, seconds: span[1])
             animation.autoreverses = span[2] != 0
             animation.repeatCount = Float(span[3])
             animation.isRemovedOnCompletion = target === layer
             animation.fillMode = target === layer ? .backwards : .both
-            animation.beginTime = start == 0 ? 0 : layer.convertTime(start, from: nil)
+            animation.beginTime = start
             target.add(animation, forKey: Self.trackKey(path))
         }
     }

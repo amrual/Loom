@@ -265,7 +265,8 @@ impl Controls {
     }
 
     pub(crate) fn running_glide(&self) -> Option<InstanceId> {
-        self.glide.filter(|glide| glide.since.is_some())?.owner
+        self.edge.as_ref().and_then(|edge| edge.fling)
+            .or_else(|| self.glide.filter(|glide| glide.since.is_some())?.owner)
     }
 
     pub(super) fn glide(&mut self, scene: &mut Scene<'_>, point: Point, d: Point, now: f64) {

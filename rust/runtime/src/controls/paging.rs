@@ -31,6 +31,7 @@ pub struct Paging {
     swallows_momentum: bool,
     samples: Vec<(f64, f64)>,
     pub selected_at_start: Option<i64>,
+    pub(crate) parked: Option<f64>,
 }
 
 fn velocity(now: f64, samples: impl Iterator<Item = (f64, f64)>) -> f64 {
@@ -57,6 +58,7 @@ impl Paging {
         self.began_passed = false;
         self.swallows_momentum = false;
         self.selected_at_start = None;
+        self.parked = None;
     }
 
     pub fn record(&mut self, now: f64, delta: f64) {

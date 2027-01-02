@@ -1,4 +1,3 @@
-import Foundation
 import LoomBridge
 import LoomCore
 
@@ -8,6 +7,14 @@ func docQuery(_ query: String?, in text: String? = nil, matching words: [String]
                                          .int(part), limit.map(Value.int) ?? .null, count.map(Value.int) ?? .null, .list(links.map(Value.string))])).bytes
     let bytes = try? withExtendedLifetime(documents) { try CompilerReply.run(Array(#"{"operation":"documentQuery","documents":\#(documents?.id ?? 0)}"#.utf8), fixture: { _ in question }).bytes() }
     return LoomRustReader(bytes ?? [])
+}
+
+private extension LoomRustReader {
+    mutating func docSection() -> LoomDocSection? {
+        guard let id = text(), let title = text(), let kind = text(), let names = text(),
+              let keywords = text(), let text = text(), let prior = double() else { return nil }
+        return LoomDocSection(id: id, title: title, kind: kind, names: names, keywords: keywords, text: text, prior: prior)
+    }
 }
 
 public enum LoomDocText {
@@ -42,10 +49,6 @@ public final class LoomDocIndex {
 
     let documents: [UInt8]
     private let kept: LoomBridgeObject?
-    private let lock = NSLock()
-    private var listed: [LoomDocSection]?
-
-    var isAvailable: Bool { kept != nil }
 
     init(_ documents: [UInt8], after previous: LoomDocIndex? = nil) {
         self.documents = documents
@@ -55,26 +58,14 @@ public final class LoomDocIndex {
     convenience init(_ source: String, _ value: Value) { self.init(LoomRustPacket(.record([source: value])).bytes) }
 
     public convenience init(_ sections: [LoomDocSection]) {
-        var seen: Set<String> = []
-        let own = sections.filter { seen.insert($0.id).inserted }
-        self.init("sections", .list(own.map { section in
+        self.init("sections", .list(sections.map { section in
             .list([section.id, section.title, section.kind, section.names, section.keywords, section.text].map(Value.string) + [.double(section.prior)])
         }))
-        listed = own
     }
 
     public var sections: [LoomDocSection] {
-        lock.lock()
-        defer { lock.unlock() }
-        if let listed { return listed }
         var answer = docQuery(nil, of: kept)
-        let sections: [LoomDocSection] = answer.items { input in
-            guard let id = input.text(), let title = input.text(), let kind = input.text(), let names = input.text(),
-                  let keywords = input.text(), let text = input.text(), let prior = input.double() else { return nil }
-            return LoomDocSection(id: id, title: title, kind: kind, names: names, keywords: keywords, text: text, prior: prior)
-        } ?? []
-        listed = sections
-        return sections
+        return answer.items { $0.docSection() } ?? []
     }
 
     var topics: [String] {
@@ -94,8 +85,8 @@ public final class LoomDocIndex {
     }
 
     public func section(_ id: String) -> LoomDocSection? {
-        let sections = self.sections
-        return sections.first { $0.id == id } ?? sections.first { $0.id.caseInsensitiveCompare(id) == .orderedSame }
+        var answer = docQuery(id, part: -1, of: kept)
+        return answer.docSection()
     }
 
     public func search(_ query: String, kinds: Set<String>? = nil, budget: Int = 6000, maxHits: Int = 8, read: (String) -> String) -> String? {
@@ -117,12 +108,10 @@ public final class LoomDocIndex {
     public func rank(_ query: String, kinds: Set<String>? = nil, limit: Int = 10) -> [Hit] {
         guard limit > 0 else { return [] }
         var answer = docQuery(query, matching: kinds.map(Array.init), hits: limit, of: kept)
-        lazy var sections = self.sections
         return answer.items { input in
-            guard let position = input.count(), sections.indices.contains(position),
-                  let score = input.double(), let parts = input.items({ $0.double() }),
-                  let matched = input.items({ $0.text() }) else { return nil }
-            return Hit(section: sections[position], score: score, parts: parts, matched: Set(matched))
+            guard let section = input.docSection(), let score = input.double(),
+                  let parts = input.items({ $0.double() }), let matched = input.items({ $0.text() }) else { return nil }
+            return Hit(section: section, score: score, parts: parts, matched: Set(matched))
         } ?? []
     }
 

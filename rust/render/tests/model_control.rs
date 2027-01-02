@@ -229,11 +229,13 @@ impl ControlStage {
         self.ask("g3d.jointPosition", &[Input::Text(on), Input::Text(name)])
     }
 
-    fn events(&self) -> Vec<Vec<String>> {
+    fn value(&self, name: &str) -> Found {
         let session = self.session();
-        let Found::List(items) = Found::read(session.values(), session.state()[self.slot("events") as usize]) else {
-            panic!("events is not a list")
-        };
+        Found::read(session.values(), session.state()[self.slot(name) as usize])
+    }
+
+    fn events(&self) -> Vec<Vec<String>> {
+        let Found::List(items) = self.value("events") else { panic!("events is not a list") };
         items.iter().map(Found::texts).collect()
     }
 
@@ -282,6 +284,37 @@ fn jump_starts_at_rest_pauses_resumes_and_finishes_with_both_markers() {
         stage.events(),
         vec![vec!["takeoff", "hero", "jump"], vec!["land", "hero", "jump"]]
     );
+}
+
+#[test]
+fn a_handler_inspects_a_model_and_the_next_one_reads_where_it_was_moved() {
+    let handler = r#"state clips = []
+state joints = []
+state hips = []
+on preview() {
+    g3d.play("hero", "jump", false, 0, 0)
+    g3d.setTime("hero", 0.375)
+    clips = g3d.clips("hero")
+    joints = g3d.joints("hero")
+}
+on look() { hips = g3d.jointPosition("hero", "hips") }"#;
+    let mut stage = ControlStage::open(&format!("{handler}\n{}", scene_markup(r#"Model("hero.glb").id("hero")"#)), 96., true);
+    let standing = stage.pixels();
+    assert!(!stage.wants_clock());
+    stage.handle("preview", &[]);
+    assert!(stage.draw());
+    assert!(stage.value("clips").texts().iter().any(|clip| clip == "jump"));
+    assert!(stage.value("joints").texts().iter().any(|joint| joint == "rightHand"));
+    stage.handle("look", &[]);
+    assert_eq!(stage.value("hips").numbers(), [0., 1.8, 0.]);
+    assert_ne!(stage.pixels(), standing);
+    assert!(!stage.wants_clock());
+    stage.handle("rate", &[Input::Int(1)]);
+    stage.draw();
+    assert!(stage.wants_clock());
+    stage.handle("freeze", &[]);
+    stage.draw();
+    assert!(!stage.wants_clock());
 }
 
 #[test]

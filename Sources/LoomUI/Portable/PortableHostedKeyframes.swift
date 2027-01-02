@@ -4,7 +4,7 @@ import LoomApp; import LoomCore
 import LoomNavigation
 
 public enum LoomHostedKeyframes {
-    fileprivate static func play(_ track: LoomLayerTrack, _ values: [LoomAnimatedValue]? = nil, _ content: LoomLayerRuns.Content? = nil, on layer: SimpleLayer, key: String, at now: Double = LoomHostMotion.now(), completion: (() -> Void)? = nil) {
+    fileprivate static func play(_ track: LoomLayerTrack, _ values: [LoomAnimatedValue]? = nil, _ content: LoomLayerRuns.Content? = nil, on layer: SimpleLayer, key: String? = nil, at now: Double = LoomHostMotion.now(), completion: (() -> Void)? = nil) {
         let options = LoomLayerRuns.Options(rawValue: UInt64(track.options))
         layer.animationPlayer.add(track.path, values ?? track.values, begin: (track.since ?? now) + track.delay, duration: track.duration, options,
                                     track: track, content: content, forKey: track.key(key), completion: completion.map { done in { _ in done() } })
@@ -48,17 +48,17 @@ extension LoomNativeMotion {
 
     func appear(_ view: LoomHostView, level: Double?, springPivot: () -> CGPoint?) {
         guard let layer = view.layer else { return }
-        for (key, track) in tracks(size: layer.bounds.size, anchor: layer.anchorPoint, flipped: Self.isFlipped(view), from: LoomTransform3D(affine: layer.affineTransform), opacity: level ?? Double(layer.opacity), springPivot: springPivot) {
-            LoomHostedKeyframes.play(track, on: layer, key: key)
+        for track in tracks(size: layer.bounds.size, anchor: layer.anchorPoint, flipped: Self.isFlipped(view), from: LoomTransform3D(affine: layer.affineTransform), opacity: level ?? Double(layer.opacity), springPivot: springPivot) {
+            LoomHostedKeyframes.play(track, on: layer)
         }
     }
 
     func leave(_ view: LoomHostView, completion: @escaping () -> Void) {
         guard let layer = view.layer else { return completion() }
         let tracks = tracks(leaves: true, isEntering: Self.appearKeys.contains { layer.runs?.id(for: $0) != nil }, size: layer.bounds.size, anchor: layer.anchorPoint, flipped: Self.isFlipped(view), from: LoomTransform3D(affine: layer.affineTransform), opacity: Double(layer.opacity))
-        guard let duration = tracks.lazy.map(\.track.duration).max() else { return completion() }
+        guard let duration = tracks.lazy.map(\.duration).max() else { return completion() }
         for key in Self.appearKeys { layer.removeAnimation(forKey: key) }
-        for (key, track) in tracks { LoomHostedKeyframes.play(track, on: layer, key: key) }
+        for track in tracks { LoomHostedKeyframes.play(track, on: layer) }
         layer.animationPlayer.add("expiry", [], begin: LoomHostMotion.now(), duration: duration, forKey: Self.exitEnd) { [weak layer] _ in
             for key in Self.exitKeys { layer?.removeAnimation(forKey: key) }
             completion()

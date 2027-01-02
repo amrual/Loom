@@ -30,7 +30,7 @@ public struct LoomSlotFade: Equatable {
         if let placed, placed.count == 4 {
             (track.first, track.start, track.end, track.last) = (placed[0], placed[1], placed[2], placed[3])
         }
-        let reply = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), &track, nil, nil)
+        let reply = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), &track, nil, nil, nil, nil, nil, 0)
         precondition(reply.state == LOOM_BRIDGE_DONE)
         guard track.changes else { return nil }
         return (track.moves ? shown() ?? placed : nil, [0, track.top, track.bottom, 1])

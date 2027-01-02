@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 pub mod mirror;
 mod playback;
+pub use playback::Presentation;
 pub mod rows;
 pub mod runs;
 mod values;

@@ -47,8 +47,16 @@ public final class TextSystem: TextMeasurer {
         set { lock.withLock { hostTrust = newValue } }
     }
 
-    private func canResolveHostLocked() -> Bool {
-        hostTrust >= .app
+    private var leased = false
+    package var leasesHostText: Bool {
+        get { lock.withLock { leased } }
+        set {
+            lock.withLock {
+                guard leased != newValue else { return }
+                leased = newValue
+                generation += 1
+            }
+        }
     }
     private struct Entry {
         var boxes: [TextBox]
@@ -267,21 +275,9 @@ public final class TextSystem: TextMeasurer {
         let filter: LoomHostTextContentFilter?
     }
 
-    private func hostSnapshot(generation g: Int? = nil) -> HostSnapshot {
-        lock.lock()
-        defer { lock.unlock() }
-        return HostSnapshot(resolves: (g == nil || g == generation) && canResolveHostLocked(),
-                            paletteIdentity: current.identity, filter: current.hostTextContentFilter)
-    }
-
-    private func hostEntryLocked(_ id: String) -> HostEntry? {
-        guard canResolveHostLocked(), let entry = hostRegistry.entry(id), entry.layout.supported,
-              entry.layout.matchesPalette(current.identity) else { return nil }
-        return entry
-    }
-
-    private func matchesHostLocked(_ host: HostTextIdentity, id: String, entry: HostEntry) -> Bool {
-        host.matchesRegistration(id: id, generation: entry.generation, paletteIdentity: entry.layout.paletteIdentity, filterID: current.hostTextContentFilter?.id)
+    private func lockedHost(generation g: Int? = nil) -> HostSnapshot {
+        HostSnapshot(resolves: (g == nil || g == generation) && hostTrust >= .app && (!leased || Thread.isMainThread),
+                     paletteIdentity: current.identity, filter: current.hostTextContentFilter)
     }
 
     private func hostEntry(_ id: String, _ snapshot: HostSnapshot) -> HostEntry? {
@@ -292,7 +288,7 @@ public final class TextSystem: TextMeasurer {
 
     private func hostMatches(_ id: String?, existing: HostTextIdentity?, for e: Element) -> Bool {
         guard let id else { return existing == nil }
-        let snapshot = hostSnapshot()
+        let snapshot = lock.withLock { lockedHost() }
         if let existing = existing as? RegisteredHostTextIdentity,
            existing.id == id, existing.paletteIdentity == snapshot.paletteIdentity, snapshot.resolves,
            hostRegistry.isNewestRegistration(existing.generation) {
@@ -306,7 +302,7 @@ public final class TextSystem: TextMeasurer {
     }
 
     private func hostBox(_ k: TextKey, id: String, generation g: Int?, reusing old: TextBox?) -> TextBox? {
-        let snapshot = hostSnapshot(generation: g)
+        let snapshot = lock.withLock { lockedHost(generation: g) }
         guard snapshot.resolves else { return nil }
         let cache = lock.withLock { hostBoxes }
         let filter = snapshot.filter
@@ -475,8 +471,8 @@ public final class TextSystem: TextMeasurer {
 
     @inline(__always) private func adoptLocked(_ b: TextBox) -> Bool {
         if let host = b.key.host {
-            guard let entry = hostEntryLocked(host.id) else { return false }
-            return matchesHostLocked(host, id: host.id, entry: entry)
+            guard let entry = hostEntry(host.id, lockedHost()) else { return false }
+            return host.matchesRegistration(id: host.id, generation: entry.generation, paletteIdentity: entry.layout.paletteIdentity, filterID: current.hostTextContentFilter?.id)
         }
         guard b.paletteIdentity != current.identity else { return true }
         guard b.themed, !b.keepsColors(current) else {

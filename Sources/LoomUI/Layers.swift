@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomCoreAnimation
@@ -70,6 +71,12 @@ final class LoomLayer: LoomActionlessCALayer {
 extension LoomPageLayers {
     static let burstKey = "loom.burst"
 
+    func trackEmitter(_ emitter: CAEmitterLayer) {
+        if particleEmitters == nil { particleEmitters = .weakObjects() }
+        particleEmitters?.add(emitter)
+        if dustFrozen { SpoilerDust.freeze(emitter, true) }
+    }
+
     func applyEmitter(_ layer: LoomLayer, _ reader: inout LoomRustReader) -> Bool {
         guard reader.byte() == NodeKind.particles.rawValue, let action = reader.byte() else { return false }
         if action == 0 {
@@ -80,16 +87,12 @@ extension LoomPageLayers {
         guard let area = reader.rect(), let shape = reader.text(), let mode = reader.text(),
               let render = reader.text(), let burst = reader.double() else { return false }
         let surface = layer.surfaceIfNeeded()
-        let emitter: CAEmitterLayer
-        if let current = surface.emitter {
-            emitter = current
-        } else {
-            emitter = CAEmitterLayer()
+        let emitter = surface.emitter ?? CAEmitterLayer()
+        if surface.emitter == nil {
             emitter.delegate = LoomActionlessDelegate.shared
             layer.addSublayer(emitter)
             surface.emitter = emitter
-            if particleEmitters == nil { particleEmitters = .weakObjects() }
-            particleEmitters?.add(emitter)
+            trackEmitter(emitter)
         }
         emitter.frame = layer.bounds
         emitter.emitterPosition = area.origin
@@ -98,16 +101,16 @@ extension LoomPageLayers {
         emitter.emitterMode = CAEmitterLayerEmitterMode(rawValue: mode)
         emitter.renderMode = CAEmitterLayerRenderMode(rawValue: render)
         if action & 2 != 0 {
-            guard let hidden = reader.byte(), let keys = reader.items(minimum: 40, { r in (0..<5).compactMap { _ in r.double() } }) else { return false }
+            guard let hidden = reader.byte(), let spill = reader.double(), let keys = reader.items(minimum: 40, { r in (0..<5).compactMap { _ in r.double() } }) else { return false }
             let keyed = LoomParticleColors.apply(keys, to: emitter)
             guard let cells = reader.items(minimum: 208, { r -> CAEmitterCell? in
                 guard let image = r.text(), let numbers = r.items(minimum: 8, { $0.double() }), numbers.count == 25 else { return nil }
                 return CAEmitterCell.particle(image, numbers, isKeyed: keyed, theme: theme, contentsScale: scale)
             }) else { return false }
+            surface.spill = spill
             emitter.isHidden = hidden != 0
             emitter.emitterCells = cells
-            emitter.beginTime = CACurrentMediaTime()
-            if dustFrozen { SpoilerDust.freeze(emitter, true) }
+            if emitter.speed != 0 { emitter.beginTime = CACurrentMediaTime() }
         }
         if action & 4 != 0 {
             emitter.removeAnimation(forKey: Self.burstKey)
@@ -149,8 +152,6 @@ enum LoomParticleColors {
     static let behaviorsKey = "emitterBehaviors"
     static let channels = ["color.red", "color.green", "color.blue", "color.alpha"]
 
-    static func behavior() -> NSObject? { SpoilerDust.behavior("valueOverLife") }
-
     static func apply(_ keys: [[Double]], to emitter: CAEmitterLayer) -> Bool {
         guard !keys.isEmpty else {
             if emitter.value(forKey: behaviorsKey) != nil { emitter.setValue(nil, forKey: behaviorsKey) }
@@ -159,7 +160,7 @@ enum LoomParticleColors {
         let locations = keys.map { $0[0] }
         var behaviors: [NSObject] = []
         for (index, channel) in channels.enumerated() {
-            guard let b = behavior() else { emitter.setValue(nil, forKey: behaviorsKey); return false }
+            guard let b = SpoilerDust.behavior("valueOverLife") else { emitter.setValue(nil, forKey: behaviorsKey); return false }
             b.setValue(channel, forKey: "keyPath")
             b.setValue(keys.map { $0[index + 1] }, forKey: "values")
             b.setValue(locations, forKey: "locations")
@@ -184,14 +185,21 @@ final class StreamedText {
         let origin: CGPoint
         let outset: CGSize
 
-        init?(_ box: TextBox, _ plan: TextRasterizer.Key, pixels: (Int, Int)? = nil) {
-            outset = box.outset
-            guard let (fullWidth, height) = pixels ?? TextRasterizer.bitmapSize(plan.size, scale: plan.scale, outset: outset) else { return nil }
+        init?(_ box: TextBox, _ plan: TextRasterizer.Key, bands: Bool, pixels: (Int, Int)? = nil) {
             self.plan = plan
-            self.height = height
-            left = plan.mode == 0 ? outset.width : 0
-            width = fullWidth - Int((outset.width - left) * 2 * plan.scale)
-            origin = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: plan.size), inset: plan.inset, align: plan.align)
+            outset = box.outset
+            if let pixels {
+                (width, height) = pixels
+                left = outset.width
+                origin = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: plan.size), inset: plan.inset, align: plan.align)
+                return
+            }
+            let placed = TextLayer.placement(LOOM_TEXT_CANVAS, box, size: plan.size, inset: plan.inset, align: plan.align, scale: plan.scale, mode: plan.mode)
+            guard placed.frame.width > 0, bands || !placed.reuses else { return nil }
+            width = Int(placed.frame.width)
+            height = Int(placed.frame.height)
+            left = placed.frame.x
+            origin = CGPoint(x: placed.x, y: placed.y)
         }
 
         func textY(_ row: Int) -> CGFloat {
@@ -202,8 +210,8 @@ final class StreamedText {
             ctx.translateBy(x: 0, y: CGFloat(bottom))
             ctx.scaleBy(x: plan.scale, y: -plan.scale)
             ctx.translateBy(x: left, y: outset.height)
-            TextLayer.drawText(box, in: ctx, bounds: CGRect(origin: .zero, size: plan.size), color: plan.color, inset: plan.inset, align: plan.align,
-                               backingScale: plan.scale, spoiler: spoiler, within: lines)
+            ctx.translateBy(x: origin.x, y: origin.y)
+            box.draw(in: ctx, color: plan.color, height: box.size.height, backingScale: plan.scale, spoiler: spoiler, isolated: true, within: lines)
         }
     }
 
@@ -220,7 +228,7 @@ final class StreamedText {
     }
 
     func draw(_ next: TextBox, _ plan: TextRasterizer.Key) -> CGImage? {
-        guard let canvas = Canvas(next, plan), LoomBitmap.rowBytes(canvas.width) * canvas.height >= LoomBitmap.ownedLimit else { return nil }
+        guard let canvas = Canvas(next, plan, bands: false) else { return nil }
         lock.lock()
         defer { lock.unlock() }
         let kept = image == nil ? nil : keptRows(next, canvas)
@@ -237,7 +245,7 @@ final class StreamedText {
     }
 
     func drawBands(_ next: TextBox, _ plan: TextRasterizer.Key, pixels: (Int, Int)? = nil, spoiler: TextBox.SpoilerMode = .hidden) -> [Band]? {
-        guard let canvas = Canvas(next, plan, pixels: pixels) else { return nil }
+        guard let canvas = Canvas(next, plan, bands: true, pixels: pixels) else { return nil }
         lock.lock()
         defer { lock.unlock() }
         let kept = bands.isEmpty ? nil : keptRows(next, canvas)
@@ -271,13 +279,18 @@ final class StreamedText {
     }
 
     static func origin(_ box: TextBox, _ plan: TextRasterizer.Key, in size: CGSize) -> CGPoint? {
-        guard let (_, height) = TextRasterizer.bitmapSize(plan.size, scale: plan.scale, outset: box.outset) else { return nil }
-        let scale = plan.scale
-        let width = ((plan.size.width + (plan.mode == 0 ? TextLayer.outset.width * 2 : 0)) * scale).rounded(.up)
-        let spareX = size.width * scale - width
-        let x = plan.mode == 1 ? 0 : plan.mode == 2 ? spareX : spareX / 2
-        let y = (size.height * scale - CGFloat(height)) / 2
-        return x == x.rounded() && y == y.rounded() ? CGPoint(x: x / scale, y: y / scale) : nil
+        var request = LoomTextPlacement()
+        request.kind = UInt8(LOOM_TEXT_STREAM)
+        request.frame.width = plan.size.width
+        request.frame.height = plan.size.height
+        request.width = size.width
+        request.height = size.height
+        request.scale = plan.scale
+        request.mode = plan.mode
+        request.outset_x = box.outset.width
+        request.outset_y = box.outset.height
+        let frame = loom_text_image_place(request).frame
+        return frame.width > 0 ? CGPoint(x: frame.x, y: frame.y) : nil
     }
 
     static func show(_ drawn: [Band], on host: CALayer, layers: inout [CALayer], at origin: CGPoint, scale: CGFloat) {
@@ -388,40 +401,13 @@ final class TextRasterizer {
         Key(box: box.serial, ink: box.inkVersion, color: color, size: size, scale: scale, inset: inset, align: align, space: space, mode: mode)
     }
 
-    static func plan(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, fitWrapped: Bool = false, ink: (() -> CGRect?)? = nil) -> Key {
-        let o = TextLayer.outset
-        if box.key.host == nil, align == .start || align == .end {
-            let sideInset = align == .start ? inset.leading : inset.trailing
-            if fitWrapped || size.width >= ceil(sideInset + box.size.width + o.width) + 1, size.width - inset.horizontal >= box.size.width - 0.5 {
-                let resolved = ink.map { $0() } ?? box.planInk()
-                let edgePad = (box.smoothFonts(at: scale) ? 0.4 : 0) / max(1, scale)
-                if align == .start {
-                    let leftSafe = resolved.map { inset.leading + $0.minX >= edgePad } ?? (inset.leading >= o.width)
-                    if leftSafe {
-                        let rightExtent = resolved.map { max(box.size.width, $0.maxX) } ?? box.size.width
-                        let fits = fitWrapped && resolved.map { $0.maxX + edgePad <= box.size.width } == true
-                        let cw = ceil(inset.leading + rightExtent + (fits ? 0 : o.width))
-                        if cw + (fits ? 0 : 1) <= size.width {
-                            let compactSize = CGSize(width: cw, height: size.height)
-                            let compactInset = Insets(top: inset.top, leading: inset.leading, bottom: inset.bottom, trailing: 0)
-                            return key(box, color, compactSize, scale, compactInset, .start, space, mode: 1)
-                        }
-                    }
-                } else {
-                    let rightSafe = resolved.map { inset.trailing + (box.size.width - $0.maxX) >= edgePad } ?? (inset.trailing >= o.width)
-                    if rightSafe {
-                        let leftOverhang = resolved.map { max(0, -$0.minX) } ?? 0
-                        let cw = ceil(inset.trailing + box.size.width + leftOverhang + o.width)
-                        if cw + 1 <= size.width {
-                            let compactSize = CGSize(width: cw, height: size.height)
-                            let compactInset = Insets(top: inset.top, leading: 0, bottom: inset.bottom, trailing: inset.trailing)
-                            return key(box, color, compactSize, scale, compactInset, .end, space, mode: 2)
-                        }
-                    }
-                }
-            }
-        }
-        return key(box, color, size, scale, inset, align, space, mode: 0)
+    static func plan(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, fitWrapped: Bool = false) -> Key {
+        let placed = TextLayer.placement(LOOM_TEXT_COMPACT, box, size: size, inset: inset, align: align, scale: scale, wrapped: fitWrapped)
+        var inset = inset
+        if placed.mode == 1 { inset.trailing = 0 }
+        if placed.mode == 2 { inset.leading = 0 }
+        let size = CGSize(width: placed.frame.width, height: size.height)
+        return key(box, color, size, scale, inset, align, space, mode: placed.mode)
     }
 
     func store(_ key: Key, _ image: CGImage, box: TextBox) {
@@ -440,80 +426,46 @@ final class TextRasterizer {
 
     func discard(_ key: Key) { cache.remove { $0 == key } }
 
-    static func bitmapSize(_ size: CGSize, scale: CGFloat, outset o: CGSize) -> (Int, Int)? {
-        guard size.width > 0, size.height > 0, let (bw, bh) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale) else { return nil }
-        let pw = bw + Int(o.width * 2 * scale), ph = bh + Int(o.height * 2 * scale)
-        guard pw <= LoomRuntimeLimits.bitmapSide, ph <= LoomRuntimeLimits.bitmapSide, pw * ph <= LoomRuntimeLimits.bitmapPixels else { return nil }
-        return (pw, ph)
-    }
-
-    static func draw(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, selection: (range: NSRange, color: CGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden) -> CGImage? {
-        let o = box.outset
-        guard let (pw, ph) = bitmapSize(size, scale: scale, outset: o) else { return nil }
-        return LoomBitmap.draw(width: pw, height: ph, space: space, shareStride: true) { ctx in
-            ctx.translateBy(x: 0, y: CGFloat(ph))
+    static func draw(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, selection: (range: NSRange, color: CGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden, crop: Bool = false, mode: UInt8 = 0, direct: Bool = false) -> CGImage? {
+        if crop, mode == 0, size == PickerEmojiRaster.size {
+            let frame = TextLayer.placement(LOOM_TEXT_FULL, box, size: size, inset: inset, align: align, scale: scale).frame
+            guard frame.width > 0 else { return nil }
+            if let image = PickerEmojiRaster.raster(box, color: color, scale: scale, inset: inset, width: Int(frame.width), height: Int(frame.height), space: space) {
+                return image
+            }
+        }
+        let placed = TextLayer.placement(crop ? LOOM_TEXT_CROP : LOOM_TEXT_FULL, box, size: size, inset: inset, align: align, scale: scale, mode: mode, direct: direct)
+        let pw = Int(placed.frame.width), ph = Int(placed.frame.height)
+        guard pw > 0 else { return nil }
+        return LoomBitmap.draw(width: pw - 2 * placed.crop_x, height: ph - 2 * placed.crop_y, space: space, shareStride: true) { ctx in
+            ctx.translateBy(x: CGFloat(-placed.crop_x), y: CGFloat(ph - placed.crop_y))
             ctx.scaleBy(x: scale, y: -scale)
-            ctx.translateBy(x: o.width, y: o.height)
-            TextLayer.drawText(box, in: ctx, bounds: CGRect(origin: .zero, size: size), color: color, inset: inset, align: align, backingScale: scale, selection: selection, spoiler: spoiler)
+            ctx.translateBy(x: placed.frame.x, y: placed.frame.y)
+            ctx.translateBy(x: placed.x, y: placed.y)
+            box.draw(in: ctx, color: color, height: box.size.height, backingScale: scale, selection: selection, spoiler: spoiler, isolated: true)
         }
     }
 
-    static func tallBitmap(size: CGSize, scale: CGFloat, outset: CGSize) -> (width: Int, height: Int)? {
-        let height = (size.height * scale).rounded(.up) + (outset.height * 2 * scale).rounded(.down)
-        guard height > CGFloat(LoomRuntimeLimits.bitmapSide) else { return nil }
-        let width = (size.width * scale).rounded(.up) + (outset.width * 2 * scale).rounded(.down)
-        guard (1...CGFloat(LoomRuntimeLimits.bitmapSide)).contains(width),
-              height <= CGFloat(LoomRuntimeLimits.bitmapPixels / Int(width)) else { return nil }
-        return (Int(width), Int(height))
-    }
-
-    static func crop(_ box: TextBox, size: CGSize, scale: CGFloat, inset: Insets, align: Align, pw: Int, ph: Int, direct: Bool = false) -> (x: Int, y: Int)? {
-        guard LoomBitmap.rowBytes(pw) * ph < LoomBitmap.ownedLimit else { return nil }
-        if direct, box.outset == TextLayer.outset, size.width - box.size.width <= 12, size.height - box.size.height <= 12 { return (0, 0) }
-        guard let ink = box.ink(), !ink.isEmpty else { return nil }
-        let o = box.outset, at = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: size), inset: inset, align: align)
-        let pad = box.smoothFonts(at: scale) ? TextBox.inkPad + 1 : TextBox.inkPad
-        return InkPixelBox(x: InkPixelSpan(from: (ink.minX + at.x + o.width) * scale, to: (ink.maxX + at.x + o.width) * scale, pad: pad),
-                           y: InkPixelSpan(from: (ink.minY + at.y + o.height) * scale, to: (ink.maxY + at.y + o.height) * scale, pad: pad))
-            .margins(width: pw, height: ph)
+    static func bitmapSize(_ size: CGSize, scale: CGFloat, outset: CGSize, tall: Bool = false) -> (width: Int, height: Int)? {
+        var request = LoomTextPlacement()
+        request.kind = UInt8(tall ? LOOM_TEXT_TALL : LOOM_TEXT_FULL)
+        request.frame.width = size.width
+        request.frame.height = size.height
+        request.scale = scale
+        request.outset_x = outset.width
+        request.outset_y = outset.height
+        let frame = loom_text_image_place(request).frame
+        return frame.width > 0 ? (Int(frame.width), Int(frame.height)) : nil
     }
 
     static func raster(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, direct: Bool = false) -> CGImage? {
-        let o = box.outset
-        guard let (pw, ph) = bitmapSize(size, scale: scale, outset: o) else { return nil }
-        if size == PickerEmojiRaster.size, let image = PickerEmojiRaster.raster(box, color: color, scale: scale, inset: inset, width: pw, height: ph, space: space) {
-            return image
-        }
-        guard let c = crop(box, size: size, scale: scale, inset: inset, align: align, pw: pw, ph: ph, direct: direct) else {
-            return draw(box, color: color, size: size, scale: scale, inset: inset, align: align, space: space)
-        }
-        return LoomBitmap.draw(width: pw - 2 * c.x, height: ph - 2 * c.y, space: space, shareStride: true) { ctx in
-            ctx.translateBy(x: CGFloat(-c.x), y: CGFloat(ph - c.y))
-            ctx.scaleBy(x: scale, y: -scale)
-            ctx.translateBy(x: o.width, y: o.height)
-            TextLayer.drawText(box, in: ctx, bounds: CGRect(origin: .zero, size: size), color: color, inset: inset, align: align, backingScale: scale)
-        }
+        draw(box, color: color, size: size, scale: scale, inset: inset, align: align, space: space, crop: true, direct: direct)
     }
 
     static func raster(_ plan: Key, box: TextBox, streamed: StreamedText? = nil, direct: Bool = false) -> CGImage? {
         let scale = plan.scale
         if let streamed, let image = streamed.draw(box, plan) { return image }
-        if plan.mode == 0 {
-            return raster(box, color: plan.color, size: plan.size, scale: scale, inset: plan.inset, align: plan.align, space: plan.space, direct: direct)
-        }
-        let o = box.outset
-        guard let (pw, ph) = bitmapSize(plan.size, scale: scale, outset: CGSize(width: 0, height: o.height)) else { return nil }
-        var my = 0
-        if LoomBitmap.rowBytes(pw) * ph < LoomBitmap.ownedLimit, box.outset != TextLayer.outset || plan.size.height - box.size.height > 12, let ink = box.ink(), !ink.isEmpty {
-            let at = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: plan.size), inset: plan.inset, align: plan.align), pad = box.smoothFonts(at: scale) ? TextBox.inkPad + 1 : TextBox.inkPad
-            my = InkPixelSpan(from: (ink.minY + at.y + o.height) * scale, to: (ink.maxY + at.y + o.height) * scale, pad: pad).margin(in: ph) ?? 0
-        }
-        return LoomBitmap.draw(width: pw, height: ph - 2 * my, space: plan.space, shareStride: true) { ctx in
-            ctx.translateBy(x: 0, y: CGFloat(ph - my))
-            ctx.scaleBy(x: scale, y: -scale)
-            ctx.translateBy(x: 0, y: o.height)
-            TextLayer.drawText(box, in: ctx, bounds: CGRect(origin: .zero, size: plan.size), color: plan.color, inset: plan.inset, align: plan.align, backingScale: scale)
-        }
+        return draw(box, color: plan.color, size: plan.size, scale: scale, inset: plan.inset, align: plan.align, space: plan.space, crop: true, mode: plan.mode, direct: direct)
     }
 
     enum Drawing {
@@ -545,22 +497,14 @@ final class TextRasterizer {
     }
 }
 
-protocol LoomTextLayerHost: LoomEffectHost {
-    var images: LoomImageSource? { get }
-    var emojiLayers: NSHashTable<LoomInlineEmoji> { get }
-    var inlineMediaLayers: NSHashTable<LoomInlineEmoji> { get }
-    var dustFrozen: Bool { get }
-    func inlineMediaAdded()
-}
-
 extension LoomInlineEmoji {
-    func host(_ box: TextBox, in layer: CALayer, at origin: CGPoint, renderer: LoomTextLayerHost?, tint: CGColor, revealed: Bool) {
+    func host(_ box: TextBox, in layer: CALayer, at origin: CGPoint, renderer: LoomPageLayers?, tint: CGColor, revealed: Bool) {
         if parent == nil { renderer?.emojiLayers.add(self) }
         let ink = box.hostInlineMediaTint ?? tint
         if update(box.emojiRects(), at: origin, in: layer, revealed: revealed, tint: ink, images: renderer?.images, themed: renderer?.theme.images,
                   host: renderer?.hostView, own: { LoomFramesLayer.inline($0, after: $1, size: $2, scale: layer.contentsScale, tint: ink) }) {
             renderer?.inlineMediaLayers.add(self)
-            renderer?.inlineMediaAdded()
+            renderer?.onInlineMedia?()
         }
     }
 }
@@ -587,24 +531,48 @@ enum TextLayer {
         return zip(x, y).allSatisfy { abs($0 - $1) < 0.5 / 255 }
     }
 
-    static func liveFrame(_ box: TextBox, bounds: CGRect, inset: Insets, align: Align, ink: CGRect?? = nil) -> (frame: CGRect, at: CGPoint) {
-        let o = box.outset
-        let full = bounds.insetBy(dx: -o.width, dy: -o.height)
-        let at = TextLayer.origin(box, bounds: bounds, inset: inset, align: align)
-        var r = CGRect(origin: at, size: box.size)
-        if let ink = ink ?? box.ink(), !ink.isEmpty { r = box.piece != nil ? ink.offsetBy(dx: at.x, dy: at.y) : r.union(ink.offsetBy(dx: at.x, dy: at.y)) }
-        r = r.insetBy(dx: -o.width, dy: -o.height)
-        let minX = r.minX.rounded(.down), minY = r.minY.rounded(.down)
-        let snapped = CGRect(x: minX, y: minY, width: r.maxX.rounded(.up) - minX, height: r.maxY.rounded(.up) - minY).intersection(full)
-        return (snapped.isNull || snapped.isEmpty ? full : snapped, at)
+    static func placement(_ kind: Int32, _ box: TextBox, size: CGSize, inset: Insets, align: Align, scale: CGFloat, mode: UInt8 = 0,
+                          direct: Bool = false, wrapped: Bool = false, origin: CGPoint = .zero) -> LoomTextImage {
+        var request = LoomTextPlacement()
+        request.kind = UInt8(kind)
+        request.frame = LoomPaintBounds(x: origin.x, y: origin.y, width: size.width, height: size.height)
+        request.width = box.size.width
+        request.height = box.size.height
+        request.leading = inset.leading
+        request.trailing = inset.trailing
+        request.top = inset.top
+        request.bottom = inset.bottom
+        request.align = align.rawValue
+        request.hosted = box.key.host != nil
+        request.fractional = box.key.smooth
+        if kind == LOOM_TEXT_ORIGIN { return loom_text_image_place(request) }
+        let edge = kind == LOOM_TEXT_COMPACT ? outset : box.outset
+        request.outset_x = edge.width
+        request.outset_y = edge.height
+        request.scale = scale
+        request.mode = mode
+        request.direct = direct
+        request.wrapped = wrapped
+        request.piece = box.piece != nil
+        let plan = kind == LOOM_TEXT_LIVE ? nil : loom_text_image_place(request)
+        if let plan, !plan.needs_ink { return plan }
+        if let rect = kind == LOOM_TEXT_COMPACT ? box.planInk() : box.ink() {
+            request.measured = true
+            request.smooth = box.smoothFonts(at: scale)
+            request.ink = LoomPaintBounds(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height)
+        } else if let plan { return plan }
+        return loom_text_image_place(request)
+    }
+
+    static func liveFrame(_ box: TextBox, bounds: CGRect, inset: Insets, align: Align) -> (frame: CGRect, at: CGPoint) {
+        let placed = placement(LOOM_TEXT_LIVE, box, size: bounds.size, inset: inset, align: align, scale: 1, origin: bounds.origin)
+        let r = placed.frame
+        return (CGRect(x: r.x, y: r.y, width: r.width, height: r.height), CGPoint(x: placed.x, y: placed.y))
     }
 
     static func origin(_ box: TextBox, bounds: CGRect, inset: Insets, align: Align) -> CGPoint {
-        let content = CGRect(x: inset.leading, y: inset.top, width: bounds.width - inset.horizontal, height: bounds.height - inset.vertical)
-        let spare = content.width - box.size.width, center = spare / 2
-        let dx = align == .center ? (box.key.smooth && box.key.host == nil ? center : center.rounded()) : align == .end ? spare : 0
-        let dy = max(0, ((content.height - box.size.height) / 2).rounded())
-        return CGPoint(x: content.minX + max(0, dx), y: content.minY + dy)
+        let placed = placement(LOOM_TEXT_ORIGIN, box, size: bounds.size, inset: inset, align: align, scale: 1)
+        return CGPoint(x: placed.x, y: placed.y)
     }
 
     static func drawText(_ box: TextBox, in ctx: CGContext, bounds: CGRect, color: CGColor, inset: Insets, align: Align, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden, within lines: ClosedRange<CGFloat>? = nil) {
@@ -613,19 +581,18 @@ enum TextLayer {
         box.draw(in: ctx, color: color, height: box.size.height, backingScale: backingScale, selection: selection, spoiler: spoiler, isolated: true, within: lines)
     }
 
-    static func placeDust(_ dust: inout [CAEmitterLayer], in parent: CALayer, box: TextBox, at origin: CGPoint, color: CGColor, frozen: Bool, adding: Bool = true, moving: Bool = false) {
+    static func placeDust(_ dust: inout [CAEmitterLayer], in parent: CALayer, box: TextBox, at origin: CGPoint, color: CGColor, renderer: LoomPageLayers) {
         let rects = box.spoilerRects()
         while dust.count > rects.count { dust.removeLast().retireFromSuperlayer() }
-        while adding, dust.count < rects.count {
+        while dust.count < rects.count {
             let layer = SpoilerDust.make()
-            SpoilerDust.freeze(layer, frozen)
+            renderer.trackEmitter(layer)
             parent.addSublayer(layer)
             dust.append(layer)
         }
         for (layer, area) in zip(dust, rects) {
             let rect = area.offsetBy(dx: origin.x, dy: origin.y)
-            if moving { layer.position = rect.origin }
-            else { SpoilerDust.update(layer, rect: rect, color: box.hostSpoilerColor ?? color) }
+            SpoilerDust.update(layer, rect: rect, color: box.hostSpoilerColor ?? color)
         }
     }
 }
@@ -670,21 +637,15 @@ final class LiveTextLayer: CALayer {
         let space: CGColorSpace
 
         func draw() -> CGImage? {
-            func paint(_ ctx: CGContext) {
+            LoomBitmap.draw(width: width, height: height, space: space, shareStride: true) { ctx in
                 ctx.concatenate(CGAffineTransform(a: scale, b: 0, c: 0, d: -scale, tx: offset.x * scale, ty: CGFloat(height) - offset.y * scale))
                 box.draw(in: ctx, color: color, height: box.size.height, backingScale: scale, isolated: true)
             }
-            if LoomBitmap.rowBytes(width) * height < LoomBitmap.ownedLimit {
-                return LoomBitmap.draw(width: width, height: height, space: space, shareStride: true, paint)
-            }
-            guard let ctx = LoomRasterSpace.context(width: width, height: height, space: space) else { return nil }
-            paint(ctx)
-            return ctx.makeImage()
         }
     }
 
-    static func spec(_ box: TextBox, bounds: CGRect, inset: Insets, align: Align, color: CGColor, scale: CGFloat, space: CGColorSpace, ink: CGRect?? = nil) -> (frame: CGRect, key: Key) {
-        let (frame, at) = TextLayer.liveFrame(box, bounds: bounds, inset: inset, align: align, ink: ink)
+    static func spec(_ box: TextBox, bounds: CGRect, inset: Insets, align: Align, color: CGColor, scale: CGFloat, space: CGColorSpace) -> (frame: CGRect, key: Key) {
+        let (frame, at) = TextLayer.liveFrame(box, bounds: bounds, inset: inset, align: align)
         let offset = CGPoint(x: at.x - frame.minX, y: at.y - frame.minY)
         return (frame, Key(box: box.serial, ink: box.inkVersion, color: color, size: frame.size, scale: scale, offset: offset, space: space))
     }

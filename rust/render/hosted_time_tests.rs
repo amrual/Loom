@@ -93,3 +93,30 @@ fn dust_stays_as_it_was_while_its_window_is_inactive_and_goes_on_from_there() {
         }
     }
 }
+
+#[test]
+fn a_scene_that_moves_without_its_page_looks_as_in_whole_frames() {
+    use crate::desktop::stage::{scene_count, scene_tick};
+    let _guard = exclusive();
+    window::loom_host_scene_draw_ms(1.);
+    let half = |motion: &str| format!(r##"Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: "#000000") {{ Mesh(.box).material(.unlit("#ff0000")){motion} }}.frame(width: 100, height: 200)"##);
+    let scenes = format!("HStack(spacing: 0) {{ {}; {} }}", half(".move([1, 0, 0]).spin([0, 90, 45])"), half(".spin([0, 0, 90])"));
+    let times = [0.05, 0.1, 0.15];
+    for (look, count) in [("", 2), (".offset(y: 90)", 2), (".blur(3)", 0), (".mask { Rect().fill(\"#ffffff\").cornerRadius(40) }", 0)] {
+        let draw = |drawn: Option<Box<dyn Fn(&Page) + Send>>, times: &[f64]| {
+            let mut page = Page::open(&format!("ZStack {{ {scenes}{look} }}.frame(width: 198, height: 198).clip()"), SIZE);
+            (page.next, page.drawn) = (0.02, drawn);
+            play(page, times.iter().map(|&time| at(time, |_| ())).collect()).1
+        };
+        let steps = Box::new(move |page: &Page| {
+            assert_eq!(scene_count(page.id), count);
+            for time in times {
+                (0..count).for_each(|index| assert_eq!(scene_tick(page.id, index, time - 0.02), Some(1. / 60.)));
+            }
+        });
+        let whole = draw(None, &times);
+        assert!(whole != draw(None, &[]), "{look}");
+        assert!(whole == draw(Some(steps), if count > 0 { &[] } else { &times[..] }), "{look}");
+    }
+    window::loom_host_scene_draw_ms(0.);
+}

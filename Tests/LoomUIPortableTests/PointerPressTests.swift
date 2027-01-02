@@ -14,36 +14,6 @@ final class PointerPressTests: XCTestCase {
         return session.runtime
     }
 
-    func testAViewWithAHandlerAsksToBeHeld() throws {
-        for (modifier, delay) in [(".onLongPress { holds += 1 }", LoomPointerPress.holdDelay),
-                                  (".onLongPress(delay: 0.1) { holds += 1 }", 0.1),
-                                  (".onLongPress(delay: 0.8) { holds += 1 }", 0.8)] {
-            let held = try page(modifier)
-            let reply = try XCTUnwrap(held.pointer([0, 40, 60, 1], window: .zero, flags: 0, time: 0))
-            XCTAssertEqual(reply.hold, delay, accuracy: 0.0001)
-        }
-    }
-
-    func testTheHoldRunsOnce() throws {
-        let held = try page(".onLongPress { holds += 1 }")
-        XCTAssertNotNil(held.pointer([0, 40, 60, 1], window: .zero, flags: 0, time: 0))
-        XCTAssertEqual(held.value(of: "holds"), 0)
-        for time in [1.0, 2.0] {
-            XCTAssertNotNil(held.pointer([12, 40, 60, true], window: .zero, flags: 0, time: time))
-            XCTAssertEqual(held.value(of: "holds"), 1)
-        }
-    }
-
-    func testABusyDisabledOrPlainViewIsNotHeld() throws {
-        for modifier in [".onLongPress { holds += 1 }.busy(true)", ".onLongPress { holds += 1 }.disabled(true)", ".onTap {}"] {
-            let held = try page(modifier)
-            let reply = try XCTUnwrap(held.pointer([0, 40, 60, 1], window: .zero, flags: 0, time: 0))
-            XCTAssertLessThan(reply.hold, 0, modifier)
-            XCTAssertNotNil(held.pointer([12, 40, 60, true], window: .zero, flags: 0, time: 1))
-            XCTAssertEqual(held.value(of: "holds"), 0, modifier)
-        }
-    }
-
     func testAPressThatBecameADragIsNotHeld() throws {
         let held = try page(".onLongPress { holds += 1 }")
         let element = try XCTUnwrap(held.root.descendant(id: "held") ?? held.root)

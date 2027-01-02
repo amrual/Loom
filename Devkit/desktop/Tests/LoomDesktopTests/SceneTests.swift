@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -8,28 +7,6 @@ import XCTest
 final class SceneTests: SceneTestCase {
     private func scene(_ nodes: String, _ arguments: String = "") -> String {
         "Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])\(arguments)) { \(nodes) }"
-    }
-
-    func testTheHostMovesScenesWithoutTheScreen() throws {
-        func half(_ motion: String) -> String { scene("Mesh(.box).material(.unlit(\"#ff0000\"))\(motion)", ", background: \"#000000\"") + ".frame(width: 100, height: 200)" }
-        let scenes = "HStack(spacing: 0) { \(half(".move([1, 0, 0]).spin([0, 90, 45])")); \(half(".spin([0, 0, 90])")) }"
-        for (look, count) in [("", 2), (".offset(y: 90)", 2), (".blur(3)", 0), (".mask { Rect().fill(\"#ffffff\").cornerRadius(40) }", 0)] {
-            let pictures = try [false, true].map { isWhole in
-                let screen = try open("ZStack { \(scenes)\(look) }.frame(width: 198, height: 198).clip()")
-                return try paintedData(size) { scale in
-                    GlassHost.capturing = isWhole
-                    screen.frame(self.size, scale: scale, time: 0.02)
-                    guard let handle = screen.hostedPage?.handle else { return XCTFail() }
-                    let steps = 0..<loom_host_scene_count(handle), turn = screen.frameNumber
-                    XCTAssertEqual(steps.count, isWhole ? 0 : count, look)
-                    for time in [0.05, 0.1, 0.15] {
-                        if steps.isEmpty { screen.frame(self.size, scale: scale, time: time) } else { steps.forEach { XCTAssertEqual(loom_host_scene_tick(handle, $0, time - 0.02), 1.0 / 60) } }
-                    }
-                    XCTAssertEqual(screen.frameNumber == turn, !steps.isEmpty, look)
-                }
-            }
-            XCTAssertEqual(pictures[0], pictures[1], look)
-        }
     }
 
     func testADocumentWithoutASceneKeepsNoScenes() throws {

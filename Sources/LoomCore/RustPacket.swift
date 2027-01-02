@@ -302,6 +302,18 @@ package struct LoomRustReader {
         return items
     }
     package mutating func take(_ n: Int) -> [UInt8]? { slice(n).map { Array($0.bytes[$0.at..<$0.end]) } }
+    mutating func hostedTracks() -> [UInt8]? {
+        let start = at
+        guard let total = count() else { return nil }
+        for _ in 0..<total {
+            guard let tag = byte(), slice(40) != nil, let rows = count(), let width = count(),
+                  tag == 6 || tag == 9 ? width == 1 : (tag == 10 || tag == 11) && width == 2,
+                  slice(rows * (width + 1) * 8) != nil else { return nil }
+        }
+        if total == 0 { return [] }
+        return start == 0 && at == bytes.count ? bytes : Array(bytes[start..<at])
+    }
+
     package mutating func counts() -> [Int]? { items(minimum: 4) { $0.count() } }
     package mutating func double() -> Double? { integer(8).map { Double(bitPattern: $0) } }
 

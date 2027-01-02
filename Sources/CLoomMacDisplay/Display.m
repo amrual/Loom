@@ -2392,7 +2392,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             } else if (isShader && display.shaderLayer) {
                 prepared = display.shaderLayer(identifier, instance, frame, shader);
             } else {
-                prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame,resource == LoomMacResourceText ? ((s->flags >> 8) & 1) | ((s->flags >> 10) & 30) | ((s->flags >> 13) & 32) : 0, shader) : nil;
+                prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame,resource == LoomMacResourcePicture ? s->flags : resource == LoomMacResourceText ? ((s->flags >> 8) & 1) | ((s->flags >> 10) & 30) | ((s->flags >> 13) & 32) : 0, shader) : nil;
             }
             CALayer *content = [prepared isKindOfClass:CALayer.class] ? prepared : nil;
             NSString *name = isShader ? @"shader" : nil;
@@ -2405,7 +2405,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                     BOOL paint = (label || resource == LoomMacResourcePicture) && (s->flags & 128);
                     uint64_t group = s->kind == LoomMacResourceGlass ? (uint64_t)s->radii[3] : 0;
                     CALayer *host = group ? getLayer(display->_prepared, group) ?: getLayer(display->_layers, group).sublayers.firstObject : nil;
-                    uint32_t flags = label ? ((s->flags >> 8) & 1) | ((s->flags >> 10) & 30) | ((s->flags >> 13) & 32) | ((s->flags & (1 << 20)) ? (uint32_t)s->radii[1] << 6 : 0) : (s->kind == LoomMacResourceGlass || s->kind == LoomMacResourceGlassGroup) ? s->flags : s->kind == displacementGroup ? 1 << 14 : 0;
+                    uint32_t flags = resource == LoomMacResourcePicture ? s->flags : label ? ((s->flags >> 8) & 1) | ((s->flags >> 10) & 30) | ((s->flags >> 13) & 32) | ((s->flags & (1 << 20)) ? (uint32_t)s->radii[1] << 6 : 0) : (s->kind == LoomMacResourceGlass || s->kind == LoomMacResourceGlassGroup) ? s->flags : s->kind == displacementGroup ? 1 << 14 : 0;
                     BOOL container = resource == LoomMacResourceGlassGroup;
                     CGColorRef tint = s->kind == LoomMacResourceGlass && (flags & (256 | 512)) ? srgb(s->color) : NULL;
                     prepared = display.resourceLayer(resource,identity,instance,name ?: @"",frame,paint,flags,host,
