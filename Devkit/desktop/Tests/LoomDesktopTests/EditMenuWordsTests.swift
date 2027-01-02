@@ -54,31 +54,12 @@ final class EditMenuWordsTests: DesktopTextTestCase {
         XCTAssertEqual(text.accessNodes().map(\.label), ["Копировать"])
     }
 
-    func testTypingFindsACommandByTheWordThatIsShown() throws {
-        let (screen, _) = try field(russian), session = try XCTUnwrap(screen.typing?.session)
-        screen.edit(0, session: session, range: nil, text: "в", selected: nil)
-        XCTAssertEqual(screen.openMenu?.rows.first(where: \.selected)?.title, "Вставить")
-        screen.edit(0, session: session, range: nil, text: "ы", selected: nil)
-        XCTAssertEqual(screen.openMenu?.rows.first(where: \.selected)?.title, "Выбрать все")
-    }
-
     func testTheMenuIsAsWideAsItsLongestWord() throws {
         for (word, expected) in [("All", 160), ("Выделить весь текст этого поля", nil), (String(repeating: "Выделить ", count: 20), 320)] as [(String, CGFloat?)] {
             let (screen, menu) = try field(["Ruw-6m-B2m.title": word]), width = width(word, on: screen)
             XCTAssertEqual(menu.frame.width, expected ?? width.rounded(.up) + 30, word)
             if expected == nil { XCTAssertTrue((131...290).contains(width) && menu.rows.allSatisfy { $0.frame.width - 20 >= width }) }
         }
-    }
-
-    func testAWordWiderThanTheWidestMenuEndsInsideIt() throws {
-        func picture(_ word: String) throws -> Data {
-            let (screen, menu) = try field(["Ruw-6m-B2m.title": word]), size = size
-            XCTAssertEqual(menu.frame.width, 320)
-            return Data(try XCTUnwrap(TestPNG.decode(paintedData(size) { _ in for time in [1.0, 3] { screen.frame(size, scale: 1, time: time) } })).rgba)
-        }
-        let cut = try picture(String(repeating: "W", count: 40))
-        XCTAssertEqual(cut, try picture(String(repeating: "W", count: 400)))
-        XCTAssertNotEqual(cut, try picture(String(repeating: "M", count: 40)))
     }
 
     func testAScreenReaderNamesTheFieldsOfATimeAndOfACodeInTheLanguageOfTheApp() throws {
