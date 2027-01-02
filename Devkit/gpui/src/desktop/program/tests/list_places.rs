@@ -209,3 +209,19 @@ fn rows_that_come_and_go_are_heard_as_the_list_scrolls() {
     assert_eq!(differs(&seen, &[(0., 1), (6., 2), (46., 2), (946., 2), (346., 3)]), None);
     assert_eq!(told, "a100,a101,a102,a103,a104,a105,a106,a107,a108,a109,a110,a111,a112,a113,d100,d101,d102,d103,d104,d105,d106,d107,d108,a117,a118,a119,a120,a121,a122,a123,a124,a125,a126,a127,a128,a129,a130,a131,a132,a133,d129,d130,d131,d132,d133,a103,a104,a105,a106,a107,a108,a114,a115,a116,112,");
 }
+
+#[test]
+fn a_screen_reader_does_not_interrupt_a_notch_of_the_wheel() {
+    let source = List { stack: STACKS[1], ..Default::default() }.source();
+    let run = |act: fn() -> Act| played(&source, 2, &joined([vec![notch(2.)], (0..24).map(|_| act()).collect(), vec![rest()]])).0;
+    let read = run(|| {
+        Box::new(|page| {
+            screen_access::set_active_for_test(true);
+            page.describe();
+            assert!(!screen_access::told_for_test().is_empty());
+            screen_access::set_active_for_test(false);
+        })
+    });
+    assert_eq!(read, run(rest));
+    assert!((read[read.len() - 1] - 240.).abs() <= 0.01, "{read:?}");
+}
