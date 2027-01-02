@@ -438,7 +438,7 @@ fn an_inner_list_keeps_the_glide_to_its_end() {
         _ = page.glide([100., 50.], [0., -20.]);
         places.borrow_mut().push([offset_at(inner.borrow().as_ref().unwrap(), 50.), offset(page)]);
     };
-    let moved: &dyn Fn(&Page, &Heard) = &|page, _| scroll(page, 100., 80., 0., -50.);
+    let moved: &dyn Fn(&Page, &Heard) = &|page, _| scroll(page, 100., 102., 0., -50.);
     let mut steps = vec![put, &|_, _| (), swipe, moved, end];
     steps.extend([glide; 4]);
     run(outer, [200., 200.], &steps);

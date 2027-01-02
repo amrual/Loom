@@ -74,13 +74,15 @@ impl Holder {
             Roll::Notch | Roll::Finger => {
                 self.gesture.last = Some((at, now));
                 let mut chain = if self.gesture.stays_outer { Vec::new() } else { self.wheel_slots(at, by, &inner) };
+                let mut is_caught = false;
                 if let Some(latched) = self.gesture.latched {
                     match chain.iter().position(|&held| held == latched) {
                         Some(place) => drop(chain.drain(..place)),
+                        None if self.is_shown(latched, &inner) => (chain, is_caught) = (vec![latched], true),
                         None => self.gesture.latched = None,
                     }
                 }
-                let offers = chain.iter().filter_map(|&held| self.offer(held, at, &inner)).chain([outer]).collect();
+                let offers = chain.iter().filter_map(|&held| self.offer(held, at, &inner)).chain((!is_caught).then_some(outer)).collect();
                 self.gesture.offered = chain;
                 offers
             }
