@@ -443,7 +443,11 @@ fn a_press_on_a_segment_takes_the_keys_from_the_focused_view() {
                 assert!(page.with(|page| page.focused_identity()).flatten().is_some());
                 hold(page, 200., 50.);
             }
-            2 => assert!(page.with(|page| page.focused_identity()).flatten().is_none()),
+            2 => {
+                assert!(page.with(|page| page.focused_identity()).flatten().is_none());
+                let interaction = loom_bridge::query(page.0.id, &[Input::Text("segmentInteraction"), Input::Text("tabs")]).unwrap();
+                assert_ne!(interaction[0], 0, "the strip follows the press");
+            }
             3 => let_go(page, 200., 50.),
             _ => return false,
         }
