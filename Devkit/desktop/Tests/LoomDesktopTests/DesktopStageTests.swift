@@ -3,7 +3,7 @@ import LoomApp; @testable import LoomDesktop
 import CLoomHost
 import LoomCompiler
 @testable import LoomCore
-import LoomNavigation
+@testable import LoomNavigation
 @testable import LoomTools
 @_spi(LoomTools) @testable import LoomUI
 #if LOOM_PLATFORM_SERVICES
