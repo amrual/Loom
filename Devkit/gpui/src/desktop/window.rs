@@ -3051,10 +3051,17 @@ pub fn loom_host_capture(
     mouse: extern "C" fn(u32, f32, f32, u32, u32, u32),
     scroll: extern "C" fn(f32, f32, f32, f32, bool, u32),
     key: extern "C" fn(u32, u32, u32),
-    step: extern "C" fn(u32) -> bool,
+    step: extern "C" fn(u32) -> f64,
 ) -> bool {
     let hooks = Hooks { frame, input: Some(Input { mouse, scroll, key }) };
-    let result = capture([width, height], scale, hooks, |index| step(index)).and_then(|image| {
+    let goes_on = |index| {
+        let Some(seconds) = after_step(step(index)) else { return false };
+        if seconds > 0. {
+            super::program::wait_led(seconds);
+        }
+        true
+    };
+    let result = capture([width, height], scale, hooks, goes_on).and_then(|image| {
         if let Some(image) = image { image.save(path.to_str())?; }
         Ok(())
     });
@@ -3062,6 +3069,12 @@ pub fn loom_host_capture(
         eprintln!("Loom capture: {e:#}");
     }
     result.is_ok()
+}
+
+#[cfg(feature = "capture")]
+fn after_step(answer: f64) -> Option<f64> {
+    let answer = if answer.is_finite() { answer } else { 0. };
+    (answer >= 0.).then_some(answer)
 }
 
 #[cfg(feature = "capture")]
@@ -3674,7 +3687,7 @@ pub(crate) mod tests {
         extern "C" fn record(_: f32, _: f32, scale: f32, _: f64) {
             SCALES.with_borrow_mut(|scales| scales.push(scale));
         }
-        extern "C" fn stop(_: u32) -> bool { false }
+        extern "C" fn stop(_: u32) -> f64 { -1. }
         let _guard = crate::desktop::media::tests::exclusive();
         let file = std::env::temp_dir().join(format!("loom-capture-scale-{}.png", std::process::id()));
         let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
@@ -5745,7 +5758,7 @@ pub(crate) mod tests {
                 stage::loom_path_stroke(0xffff_ff00 | (opacity * 255.).round() as u32, 3. * zoom, 1, 0);
             }
         }
-        extern "C" fn stop(_: u32) -> bool { false }
+        extern "C" fn stop(_: u32) -> f64 { -1. }
         let _guard = media::tests::exclusive();
         let file = std::env::temp_dir().join(format!("loom-placed-page-{}.png", std::process::id()));
         let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
@@ -5806,7 +5819,7 @@ pub(crate) mod tests {
                 }
             }
         }
-        extern "C" fn stop(_: u32) -> bool { false }
+        extern "C" fn stop(_: u32) -> f64 { -1. }
         let _guard = media::tests::exclusive();
         let file = std::env::temp_dir().join(format!("loom-page-parts-{}.png", std::process::id()));
         let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
@@ -5836,12 +5849,19 @@ pub(crate) mod tests {
 
     #[cfg(feature = "capture")]
     #[test]
+    fn an_answer_of_a_step_finishes_goes_on_or_goes_on_after_a_wait() {
+        for (answer, expected) in [(-1., None), (-0.5, None), (0., Some(0.)), (0.25, Some(0.25)), (f64::NAN, Some(0.)), (f64::INFINITY, Some(0.)), (f64::NEG_INFINITY, Some(0.))] {
+            assert_eq!(after_step(answer), expected, "{answer}");
+        }
+    }
+
+    #[test]
     fn capture_treats_the_window_as_key_without_activating_host_focus() {
         thread_local! { static SEEN: Cell<(bool, bool)> = const { Cell::new((false, false)) }; }
         extern "C" fn record(_: f32, _: f32, _: f32, _: f64) {
             SEEN.set((is_key_window(), loom_host_active()));
         }
-        extern "C" fn stop_now(_: u32) -> bool { false }
+        extern "C" fn stop_now(_: u32) -> f64 { -1. }
         let _guard = media::tests::exclusive();
         let active = ACTIVE.replace(false);
         assert!(!is_key_window() && !loom_host_active());

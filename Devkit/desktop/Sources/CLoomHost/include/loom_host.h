@@ -304,7 +304,7 @@ bool loom_host_capture(const char *_Nonnull path, float width, float height, flo
                        void (*_Nonnull mouse)(uint32_t kind, float x, float y, uint32_t button, uint32_t clicks, uint32_t modifiers),
                        void (*_Nonnull scroll)(float x, float y, float dx, float dy, bool precise, uint32_t modifiers),
                        void (*_Nonnull key)(uint32_t kind, uint32_t code, uint32_t modifiers),
-                       bool (*_Nonnull step)(uint32_t index));
+                       double (*_Nonnull step)(uint32_t index));
 void loom_host_text_input(void (*_Nonnull edit)(uint32_t kind, uint32_t session, uint32_t start, uint32_t end, const char *_Nonnull text, uint32_t selected_start, uint32_t selected_end, uint32_t physical),
                           LoomHostRect (*_Nonnull rect)(uint32_t session, uint32_t start, uint32_t end),
                           uint32_t (*_Nonnull index)(uint32_t session, float x, float y));

@@ -398,8 +398,8 @@ extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {
 extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
 extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
 extern "C" fn key(_: u32, _: u32, _: u32) {}
-extern "C" fn step(_: u32) -> bool {
-    false
+extern "C" fn step(_: u32) -> f64 {
+    -1.
 }
 
 struct SwiftShots(image::RgbaImage);
@@ -677,8 +677,8 @@ extern "C" fn bench_frame(_: f32, _: f32, _: f32, _: f64) {
     });
 }
 
-extern "C" fn bench_step(index: u32) -> bool {
-    index < 30
+extern "C" fn bench_step(index: u32) -> f64 {
+    if index < 30 { 0. } else { -1. }
 }
 
 #[test]

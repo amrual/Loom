@@ -79,13 +79,15 @@ enum Desktop {
                 deliverReplies()
                 guard Int(index) < Desktop.steps.count else {
                     let extra = Int(index) - Desktop.steps.count
-                    if extra < 16, Desktop.stage?.awaitsPictures() == true || extra == 0 && index > 0 { return true }
+                    if extra < 16, Desktop.stage?.awaitsPictures() == true || extra == 0 && index > 0 { return 0 }
                     saveTree()
                     cutPicture()
-                    return false
+                    return -1
                 }
-                perform(Desktop.steps[Int(index)], at: Int(index))
-                return true
+                let step = Desktop.steps[Int(index)]
+                perform(step, at: Int(index))
+                if case let .wait(seconds) = step { return seconds }
+                return 0
             })
             if let problem { throw problem }
             return captured

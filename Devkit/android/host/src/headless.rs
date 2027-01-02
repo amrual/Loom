@@ -47,7 +47,7 @@ pub fn loom_host_capture(
     _mouse: extern "C" fn(u32, f32, f32, u32, u32, u32),
     _scroll: extern "C" fn(f32, f32, f32, f32, bool, u32),
     _key: extern "C" fn(u32, u32, u32),
-    _step: extern "C" fn(u32) -> bool,
+    _step: extern "C" fn(u32) -> f64,
 ) -> bool {
     false
 }

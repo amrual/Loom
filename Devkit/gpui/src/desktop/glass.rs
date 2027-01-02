@@ -1760,8 +1760,8 @@ mod capture_tests {
     extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
     extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
     extern "C" fn key(_: u32, _: u32, _: u32) {}
-    extern "C" fn step(_: u32) -> bool {
-        false
+    extern "C" fn step(_: u32) -> f64 {
+        -1.
     }
 
     thread_local! {

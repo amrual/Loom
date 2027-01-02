@@ -1763,15 +1763,15 @@ mod capture_tests {
                 run.page.show(run.time);
             });
         }
-        extern "C" fn step(index: u32) -> bool {
+        extern "C" fn step(index: u32) -> f64 {
             ACTIVE.with_borrow_mut(|run| {
                 let run = run.as_mut().unwrap();
                 let idx = index as usize;
-                let Some(&next) = run.times.get(idx) else { return false };
+                let Some(&next) = run.times.get(idx) else { return -1. };
                 run.time = next;
                 run.page.now = next;
                 (run.on_step)(&mut run.page, idx);
-                true
+                0.
             })
         }
         extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}

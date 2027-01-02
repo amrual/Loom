@@ -1486,14 +1486,14 @@ mod tests {
         HOST_FRAMES.set(HOST_FRAMES.get() + 1);
     }
 
-    extern "C" fn two_steps(index: u32) -> bool {
-        index < 2
+    extern "C" fn two_steps(index: u32) -> f64 {
+        if index < 2 { 0. } else { -1. }
     }
 
-    fn captured_by_host([width, height]: [f32; 2]) -> image::RgbaImage {
+    fn captured_by_host([width, height]: [f32; 2], step: extern "C" fn(u32) -> f64) -> image::RgbaImage {
         let path = std::env::temp_dir().join(format!("loom-led-capture-{}-{width}.png", std::process::id()));
         let named = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
-        assert!(window::loom_host_capture(named.as_c_str().into(), width, height, 2., counted_frame, mouse, scroll, key, two_steps));
+        assert!(window::loom_host_capture(named.as_c_str().into(), width, height, 2., counted_frame, mouse, scroll, key, step));
         let picture = image::open(&path).unwrap().into_rgba8();
         std::fs::remove_file(path).unwrap();
         picture
@@ -1509,7 +1509,7 @@ mod tests {
         let page = page_of(7, "Rect().fill(\"#ff0000\").fillWidth().fillHeight()");
         for round in 0..2 {
             loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
-            let picture = captured_by_host([200., 100.]);
+            let picture = captured_by_host([200., 100.], two_steps);
             assert_eq!(HOST_FRAMES.replace(0), 0, "round {round}");
             assert!(reddish(&picture) > 400 * 100, "round {round}");
             assert!(loom_bridge::seat_page(page).is_some(), "the page is free after the picture, round {round}");
@@ -1518,10 +1518,60 @@ mod tests {
         assert!(loom_bridge::loom_bridge_free(page));
     }
 
+    extern "C" fn hours_later(index: u32) -> f64 {
+        window::set_test_time(Some(3600. * f64::from(index + 1)));
+        if index < 2 { 0. } else { -1. }
+    }
+
+    #[test]
+    fn a_page_draws_its_picture_at_the_time_of_the_picture_and_not_at_the_time_of_the_day() {
+        let _guard = media::tests::exclusive();
+        let page = page_of(7, "state isLate = false\nRect().fill(isLate ? \"#00ff00\" : \"#ff0000\").fillWidth().fillHeight().onAppear { after(5) { isLate = true } }");
+        window::set_test_time(Some(0.));
+        loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
+        let picture = captured_by_host([200., 100.], hours_later);
+        window::set_test_time(None);
+        assert!(reddish(&picture) > 400 * 100);
+        assert!(loom_bridge::loom_bridge_free(page));
+    }
+
+    extern "C" fn two_waits(index: u32) -> f64 {
+        match index {
+            0 => 4.,
+            1 => 2.,
+            2 | 3 => 0.,
+            _ => -1.,
+        }
+    }
+
+    extern "C" fn a_short_wait(index: u32) -> f64 {
+        match index {
+            0 => 4.,
+            1 => f64::NAN,
+            2 => f64::INFINITY,
+            3 => f64::NEG_INFINITY,
+            _ => -1.,
+        }
+    }
+
+    #[test]
+    fn a_wait_of_a_picture_moves_the_clock_of_the_page_and_its_timer_fires_once_at_its_time() {
+        const COUNTS: &str = "state fired = 0\nRect().fill(fired == 0 ? \"#ff0000\" : fired == 1 ? \"#00ff00\" : \"#0000ff\").fillWidth().fillHeight().onAppear { after(5) { fired = fired + 1 } }";
+        let _guard = media::tests::exclusive();
+        for (step, colour) in [(two_waits as extern "C" fn(u32) -> f64, [0, 255, 0]), (a_short_wait, [255, 0, 0]), (two_steps, [255, 0, 0])] {
+            let page = page_of(7, COUNTS);
+            loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
+            let picture = captured_by_host([200., 100.], step);
+            assert_eq!(picture.get_pixel(picture.width() / 2, picture.height() / 2).0[..3], colour);
+            assert!(loom_bridge::loom_bridge_free(page));
+        }
+        assert_eq!(HOST_FRAMES.replace(0), 0);
+    }
+
     #[test]
     fn a_picture_without_a_page_is_still_drawn_by_the_host() {
         let _guard = media::tests::exclusive();
-        captured_by_host([200., 101.]);
+        captured_by_host([200., 101.], two_steps);
         assert!(HOST_FRAMES.replace(0) > 0);
     }
 

@@ -151,7 +151,7 @@ final class ReorderCaptureTests: XCTestCase {
         }, { _, _, _, _, _, _ in }, { kind, code, modifiers in
             ReorderCaptureTests.beforeKey()
             key(kind, code, modifiers)
-        }, { ReorderCaptureTests.step($0) }))
+        }, { ReorderCaptureTests.step($0) ? 0 : -1 }))
         return try Data(contentsOf: file)
     }
 }
