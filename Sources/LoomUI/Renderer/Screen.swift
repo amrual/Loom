@@ -668,7 +668,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var secretInputs: [String: DesktopSecretInput] = [:] { didSet { if secretInputs.isEmpty != oldValue.isEmpty { askAgain() } } }
     private var refreshingInputs = false
     var arranged: ((CGSize, Double, Double) -> Void)?
-    public var offered: (([UInt8]) -> UInt8)?
+    public var offered: (([UInt8]) -> (flags: UInt8, cursor: String?))?
     public var located: (([UInt8]) -> [UInt8]?)?
     private(set) var isLed = false, toldPage: UInt64?
     public var keyTurn: UInt8 = 0
@@ -2205,7 +2205,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if question.first == 1 || question.first == 2 { answerReader(question) }
         if question == [3] { return Array((inputCaptureHint ?? PointerLock.hint ?? "").utf8) }
         if question.first == 6 || question.first == 7 { return located?(question) }
-        if question.first == 5 { return offered.map { [$0(Array(question.dropFirst()))] } }
+        if question.first == 5 { return offered.map { let answer = $0(Array(question.dropFirst())); return [answer.flags] + (answer.cursor.map { [UInt8(CursorName.kind($0)), 0, 0, 0] } ?? []) } }
         guard question.first == 4, question.count == 33, !isAnswering else { return nil }
         isAnswering = true
         defer { isAnswering = false }

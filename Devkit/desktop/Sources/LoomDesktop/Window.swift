@@ -2,6 +2,7 @@ import CLoomHost
 import Foundation
 import LoomCore
 import LoomRenderer
+import LoomUI
 
 enum Desktop {
     static var retitle: (String) -> Void = { loom_host_title($0) }
@@ -175,6 +176,12 @@ private func stageTakesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, click
     return taken
 }
 
+private func namedCursor(at p: CGPoint) -> String? {
+    guard let hit = Desktop.stage?.window.root.hitTest(p) else { return nil }
+    let views = sequence(first: hit, next: { $0.superview }).lazy.compactMap { $0 as? LoomView }
+    return views.first { $0.pointerCursor != nil }.flatMap { $0.pointerCursor?($0.convert(p, from: nil)) }
+}
+
 private func stageTakesWheel(_ p: CGPoint, dx: Double, dy: Double, precise: Bool, modifiers: UInt32) -> Bool {
     if !precise, Desktop.stage?.offersWheel(p, dx: dx, dy: dy, modifiers: modifiers) == true { return true }
     if Desktop.stage?.scrollsPane(at: p, dx: dx, dy: dy, modifiers: modifiers) == true { return true }
@@ -206,11 +213,11 @@ func located(_ asked: [UInt8]) -> [UInt8]? {
     }
 }
 
-func offered(_ told: [UInt8]) -> UInt8 {
+func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
     defer { RunLoopAlarm.follow() }
     defer { Desktop.stage?.tellTyping() }
     let (whole, number) = (told.whole, told.number)
-    var taken = false, keeps = false
+    var taken = false, keeps = false, cursor: String?
     switch (told.first, told.count) {
     case (0, 33):
         let (kind, button, p) = (whole(1), whole(5), CGPoint(x: number(17), y: number(25)))
@@ -224,6 +231,7 @@ func offered(_ told: [UInt8]) -> UInt8 {
         default: taken = stageTakesMouse(kind, p, button: button, clicks: whole(9), modifiers: whole(13))
         }
         keeps = taken && (kind == 1 && button < 3 || kind == 0 && button > 0)
+        if kind < 3 { cursor = namedCursor(at: p) }
     case (1, 39):
         let (p, dx, dy, precise, modifiers) = (CGPoint(x: number(7), y: number(15)), number(23), number(31), told[2] != 0, whole(3))
         switch told[1] {
@@ -249,7 +257,7 @@ func offered(_ told: [UInt8]) -> UInt8 {
         Desktop.stage?.screen.pageTypes(told)
     default: break
     }
-    return (taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0)
+    return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0), cursor)
 }
 
 func mouse(_ told: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
