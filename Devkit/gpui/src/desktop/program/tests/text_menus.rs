@@ -105,6 +105,8 @@ fn secret_text_is_never_offered_or_copied() {
         r#"TextField("Password", text: $shown).secure().frame(width: 300, height: 40)"#,
         r#"TextField("Password").secretField("password").frame(width: 300, height: 40)"#,
         r#"KeyEntry(text: shown, selection: [0, 5]).frame(width: 300, height: 40).onChange { emit("edit", newValue) }"#,
+        r#"CodeField(count: 6, code: $shown).frame(width: 300, height: 40)"#,
+        r#"TextField("Code", text: $shown).contentType("oneTimeCode").frame(width: 300, height: 40)"#,
         r#"Text(shown).secretText("phrase").frame(width: 300, height: 40).onLink { }"#,
         r#"Text(shown).selectable().frame(width: 300, height: 40).preventsCapture()"#,
         r#"VStack { TextField("Name", text: $shown).frame(width: 300, height: 40) }.preventsCapture()"#,
