@@ -1136,6 +1136,9 @@ impl Page {
             }
         }
         let is_for_host = field::is_of_host(edit.session) || field::host_writes();
+        if is_for_host && field::is_offered() && edit.kind == 0 && !edit.text.is_empty() && edit.text.chars().all(char::is_whitespace) {
+            return self.press("space", 0, true);
+        }
         if is_for_host && (self.host_takes_text(&edit) || !field::is_offered()) {
             return;
         }
