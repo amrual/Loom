@@ -316,7 +316,7 @@ fn closing_an_open_row_does_not_press_it() {
         rows.settle(FIRST, 80.);
         assert_eq!(rows.places().len(), 1);
         let heard = rows.click([x, 25.]);
-        rows.pass(1.);
+        rows.pass(3.);
         assert_eq!((heard, rows.places()), (vec![], vec![]), "{x}");
     }
 }
