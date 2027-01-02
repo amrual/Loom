@@ -319,6 +319,19 @@ fn a_screen_reader_asks_a_busy_parent_again_at_each_action() {
 }
 
 #[test]
+fn a_clicked_segment_is_the_pressed_element_of_the_page() {
+    let mut view = busy(r#"
+        state side = 0
+        VStack { Segments(titles: ["A", "B"], binding: $side).frame(width: 200, height: 40).id("tabs") }
+    "#);
+    let tabs = view.drawn("tabs");
+    view.click(at(tabs.x + tabs.width * 0.75, tabs.y + tabs.height / 2.));
+    assert_eq!(view.state()[4], "1");
+    let instance = view.named("tabs");
+    assert_eq!(view.page.activated(), Some(view.page.snapshot().unwrap().session.instances()[instance as usize].identity));
+}
+
+#[test]
 fn picking_a_segment_runs_its_own_tap_but_not_its_parents() {
     let document = super::motion_tests::test_document(r#"
         state own = 0
