@@ -4984,6 +4984,36 @@ fn scope_belongs_to_one_live_page() {
 }
 
 #[test]
+fn a_hosted_page_opens_when_the_host_gives_no_value_for_its_sources() {
+    extern "C" fn noop(_: u64, _: u32, _: u64, _: usize) {}
+    let document = motion_tests::test_document(r#"
+        import time
+        state plain = 3
+        state rows = [4] from time.now(10)
+        List { for item in rows key item { Rect() } }
+    "#);
+    let binding = list(&[text("time.now"), int(2), int(0), int(0), int(2)]);
+    for mode in ["rawInputs", "drawsPins", "hostInputs", "hostPins"] {
+        for initial in [vec![], vec![list(&[int(0), int(5)])]] {
+            let config = [b"LPI1".to_vec(), list(&[
+                list(&[100, 80, 0, 1, 1, 0, 0, 0].map(int)), list(&[binding.clone()]),
+                list(&initial), vec![7, 0, 0, 0, 0], vec![0], vec![2], text(mode),
+            ])].concat();
+            let opened = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(0, noop));
+            assert_eq!(opened.state, crate::DONE, "{mode}");
+            let page = opened.id;
+            let read = |slot| ask(page, &[text("read"), int(slot)]).unwrap();
+            assert_eq!((read(0), read(1)), (int(if initial.is_empty() { 3 } else { 5 }), list(&[int(4)])));
+            let reply = ask(page, &[text("resume")]).unwrap();
+            let request = u64::from_le_bytes(reply[25..33].try_into().unwrap()) as usize;
+            ask(page, &[text("send"), int(1), list(&[int(7), int(1), vec![0], int(request), list(&[list(&[int(0), int(1), int(6)])]), vec![2]])]).unwrap();
+            assert_eq!(read(1), list(&[int(4), int(6)]));
+            assert!(crate::free(page));
+        }
+    }
+}
+
+#[test]
 fn source_list_edits_require_the_current_request_and_notify_once() {
     extern "C" fn noop(_: u64, _: u32, _: u64, _: usize) {}
     for watch in [false, true] {

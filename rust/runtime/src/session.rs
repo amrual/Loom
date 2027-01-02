@@ -1727,15 +1727,6 @@ impl<'a> Session<'a> {
             hosts.element_limit = limit;
         }
         hosts.environment = environment;
-        if !live_sources
-            && document
-                .sources
-                .iter()
-                .any(|s| !initial.iter().any(|(id, _)| *id == s.slot)
-                    && !streamed.as_ref().is_some_and(|data| data.slots.iter().any(|(id, _)| *id == s.slot)))
-        {
-            return Err(Error::Unsupported("source bindings"));
-        }
         let mut frame = FrameState::opening(&document);
         let mut spare = Tables::default();
         if trust == Trust::App && streamed.is_some()
