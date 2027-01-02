@@ -4546,7 +4546,7 @@ fn later_clicks_of_a_sequence_do_not_activate_a_table_row() {
         let page = PointerPage::open(&format!(r#"meta tableRowPointerActivation = {table}
             state taps = 0
             state doubles = 0
-            Rect().frame(width: 100, height: 50).background(.accent).onTap {{ taps += 1 }}.onDoubleTap {{ doubles += 1 }}{modifier}"#));
+            Rect().frame(width: 100, height: 50).background(.accent).id("target").onTap {{ taps += 1 }}.onDoubleTap {{ doubles += 1 }}{modifier}"#));
         let at = page.center();
         let press = |clicks: usize| {
             page.send(0, at, &[int(clicks)]);
