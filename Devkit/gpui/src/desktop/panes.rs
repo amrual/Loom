@@ -1551,11 +1551,35 @@ mod tests {
     }
 
     #[test]
+    fn a_cursor_answer_may_also_say_that_the_field_keeps_its_focus() {
+        two(|cx, _, _| {
+            let page = page_of(7, "state name = \"\"\nVStack(spacing: 0) { TextField(\"Name\", text: $name).frame(width: 200, height: 40) Rect().frame(width: 200, height: 60) }");
+            VIEWS.set(vec![(7, Vec::new())]);
+            HIDDEN.set(true);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            for (flags, keeps) in [(8, true), (0, false)] {
+                OFFERS.set(Some(vec![0]));
+                click_at(cx, window, CROSS);
+                assert!(field::published().is_some(), "{flags}");
+                assert_eq!(hovers(cx, window, answer(flags, APP), PLAIN_GROUND, None), APP, "{flags}");
+                click_at(cx, window, PLAIN_GROUND);
+                assert_eq!(field::published().is_some(), keeps, "{flags}");
+            }
+            HIDDEN.take();
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
     fn a_cursor_answer_of_a_wrong_length_or_kind_takes_nothing_and_names_none() {
         led_for_cursors(|cx, window, page, _| {
             let wrong = [
                 vec![], vec![1, 6], vec![1, 6, 0, 0], [answer(1, APP).unwrap(), vec![0]].concat(),
-                answer(8, APP).unwrap(), answer(1, 19).unwrap(), answer(1, u32::MAX).unwrap(), answer(1, 0x0100).unwrap(),
+                answer(16, APP).unwrap(), answer(0x88, APP).unwrap(), answer(1, 19).unwrap(), answer(1, u32::MAX).unwrap(), answer(1, 0x0100).unwrap(),
             ];
             for told in wrong {
                 let before = taps(page);
