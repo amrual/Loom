@@ -5,7 +5,7 @@ thread_local! {
     static WRITTEN: RefCell<Vec<(bool, Option<Vec<u8>>)>> = const { RefCell::new(Vec::new()) };
 }
 
-extern "C" fn written(has_text: bool, _: safer_ffi::char_p::Raw, has_picture: bool, _: safer_ffi::char_p::Raw, count: usize) {
+extern "C" fn written(has_text: bool, _: safer_ffi::prelude::char_p::Raw, has_picture: bool, _: safer_ffi::prelude::char_p::Raw, count: usize) {
     let mut bytes = vec![0; count];
     let is_read = crate::desktop::drops::loom_host_drop_picture_read(bytes.as_mut_slice().into());
     WRITTEN.with_borrow_mut(|all| all.push((has_text, (has_picture && is_read).then_some(bytes))));
