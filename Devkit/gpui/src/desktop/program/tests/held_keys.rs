@@ -42,8 +42,8 @@ fn a_game_hears_each_key_once_and_its_release() {
     for game in [PLATFORMER, SCENE] {
         let (heard, _) = played(&format!("on key(code, down) {{ emit(\"key\", code, down) }}\n{game}"), &[
             &|page| {
-                for (name, is_held) in [("left", false), ("left", true), ("shift-w", false), ("w", true), ("enter", false)] {
-                    page.press_key(name, is_held);
+                for name in ["left", "left", "shift-w", "w", "enter"] {
+                    page.press_key(name, true);
                 }
             },
             &|page| {
@@ -52,8 +52,8 @@ fn a_game_hears_each_key_once_and_its_release() {
                 }
             },
             &|page| {
+                page.key("w", HELD);
                 page.press_key("w", true);
-                page.press_key("w", false);
             },
         ]);
         let told = |code: &str, down: bool| format!(r#"key Text("{code}") Bool({down})"#);
@@ -69,7 +69,7 @@ fn shortcuts_stay_out_of_a_game() {
     let (heard, moved) = played(&source, &[
         &|page| {
             for name in ["ctrl-w", "ctrl-right", "alt-right", "super-right"] {
-                page.press_key(name, false);
+                page.press_key(name, true);
             }
         },
         &|page| page.wait(0.2),
@@ -80,8 +80,8 @@ fn shortcuts_stay_out_of_a_game() {
     assert!(moved == resting);
     for game in [PLATFORMER, SCENE] {
         let (heard, _) = played(&format!("on key(code, down) {{ emit(\"key\", code) }}\n{game}"), &[&|page| {
-            for (name, is_held) in [("ctrl-f", false), ("ctrl-right", false), ("shift-right", false), ("ctrl-right", true)] {
-                page.press_key(name, is_held);
+            for name in ["ctrl-f", "ctrl-right", "shift-right", "ctrl-right"] {
+                page.press_key(name, true);
             }
             page.lift_key("right");
         }]);
@@ -97,8 +97,8 @@ fn a_document_reads_the_keys_that_are_held() {
         let (heard, _) = played(&source, &[
             &look,
             &|page| {
-                page.press_key("right", false);
-                page.press_key("a", false);
+                page.press_key("right", true);
+                page.press_key("a", true);
             },
             &look,
             &|page| _ = page.lift_key("right"),
