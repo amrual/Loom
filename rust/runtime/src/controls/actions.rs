@@ -361,11 +361,17 @@ impl Actions {
     pub fn slider_value(&self, s: &Session<'_>, id: u32, kind: Kind, value: f64) -> Result<Option<Input<'static>>> {
         let props = properties(s, id)?;
         match kind {
-            Kind::Slider => Ok(Slider {
-                min: number(s, props, 31).unwrap_or(0.),
-                max: number(s, props, 32).unwrap_or(1.),
-                step: number(s, props, 128),
-            }.value(value, self.current(s, props)?, false).map(Input::Double)),
+            Kind::Slider => {
+                let current = self.current(s, props)?;
+                if value == current {
+                    return Ok(None);
+                }
+                Ok(Slider {
+                    min: number(s, props, 31).unwrap_or(0.),
+                    max: number(s, props, 32).unwrap_or(1.),
+                    step: number(s, props, 128),
+                }.value(value, current, false).map(Input::Double))
+            }
             Kind::StepSlider => Ok(match property(props, 65).map(|p| p.value) {
                 Some(Value::List(steps)) if steps.count > 0 => Some(Input::Int(StepSlider::index(value, steps.count as usize) as i64)),
                 _ => None,

@@ -6,7 +6,9 @@ use crate::sound_builder::{
     Bits, Channel, Core, Lossless, Movie, aac, core_audio, lossless, lossless_packet, packet,
     setup, setup_with, stream,
 };
-use crate::support::{decode, frames, limits, number, reject, reject_with, shape, step, xorshift};
+use crate::support::{
+    decode, decode_with, frames, limits, number, reject, reject_with, shape, step, xorshift,
+};
 use loom_audio_payload::{Error, Limits, Payload, decode_file};
 use std::f64::consts::PI;
 
@@ -876,9 +878,6 @@ fn other_kinds_of_sound_are_refused() {
         refuse(file(&setup_with(kind, 4, 1, |bits| bits.write(0, 3))));
     }
     refuse(file(&setup_with(2, 4, 1, |bits| bits.write(4, 3))));
-    refuse(file(&setup_with(2, 4, 1, |bits| {
-        bits.put(&[(0, 3), (0x2b7, 11), (5, 5), (1, 1), (3, 4)]);
-    })));
     refuse(file_at(&setup(3), 3, 44100.0, &one));
     refuse(file_at(
         &setup_with(2, 0, 1, |bits| bits.write(0, 3)),
@@ -1186,4 +1185,98 @@ fn aac_filters_cover_high_orders_and_short_windows() {
             assert_eq!(payload.frames, 2048);
         }
     }
+}
+
+fn marked(object: i64, core: i64, extension: &[(i64, usize)]) -> Vec<u8> {
+    setup_with(object, 4, 1, |bits| {
+        bits.put(extension);
+        bits.put(&[(core, 5), (0, 3)]);
+    })
+}
+
+#[test]
+fn marked_high_efficiency_sound_gives_its_core_at_the_core_rate() {
+    let packets = twice(lined(&[(8, 1)]));
+    let file = |tables: &[u8]| aac(tables, &packets, 2048, 1);
+    let asked = Limits {
+        high_efficiency_core: true,
+        ..Limits::PLUGIN
+    };
+    let decode = |file: &[u8]| decode_with(file, asked);
+    let reject = |file: &[u8], error| reject_with(file, error, asked);
+    let plain = decode(&file(&setup(1)));
+    assert_eq!(shape(&plain), [44100, 1, 2048]);
+    let later = setup_with(2, 4, 1, |bits| {
+        bits.put(&[(0, 3), (0x2b7, 11), (5, 5), (1, 1), (3, 4)]);
+        bits.put(&[(0x548, 11), (1, 1)]);
+    });
+    assert_eq!(decode(&file(&later)), plain);
+    let carried = twice(packet(|bits| {
+        bits.write(0, 7);
+        bits.channel(Channel {
+            lines: vec![(8, 1)],
+            ..Channel::default()
+        });
+        bits.put(&[(6, 3), (1, 4), (13, 4), (0, 4), (7, 3)]);
+    }));
+    let unmarked = aac(&setup(1), &carried, 2048, 1);
+    assert_eq!(decode(&unmarked), plain);
+    for limits in [Limits::STANDARD, Limits::PLUGIN, Limits::UNTRUSTED] {
+        reject_with(&unmarked, Error::BadFormat, limits);
+    }
+    for limits in [Limits::STANDARD, Limits::PLUGIN, Limits::UNTRUSTED] {
+        reject_with(&file(&later), Error::BadFormat, limits);
+        for object in [5, 29] {
+            let first = marked(object, 2, &[(3, 4)]);
+            reject_with(&file(&first), Error::BadFormat, limits);
+        }
+    }
+    for object in [5, 29] {
+        assert_eq!(decode(&file(&marked(object, 2, &[(3, 4)]))), plain);
+        let written = marked(object, 2, &[(15, 4), (88200, 24)]);
+        assert_eq!(decode(&file(&written)), plain);
+        for core in [0, 1, 5, 29] {
+            let damaged = marked(object, core, &[(3, 4)]);
+            reject(&file(&damaged), Error::BadFormat);
+        }
+        let cut = marked(object, 2, &[(15, 4), (88200, 24)]);
+        reject(&file(&cut[..3]), Error::BadFormat);
+    }
+}
+
+#[test]
+fn core_audio_samples_of_up_to_eight_channels_need_the_callers_limits() {
+    let file = |channels: i64| {
+        let frame: Vec<u8> = (0..channels).map(|channel| channel as u8).collect();
+        pcm_file(0, 8, &frame.repeat(2), channels, false)
+    };
+    let wide = Limits {
+        max_channels: 64,
+        ..Limits::PLUGIN
+    };
+    for channels in 1..=8 {
+        let payload = decode_with(&file(channels), wide);
+        assert_eq!(shape(&payload), [8000, channels, 2]);
+        for channel in 0..channels {
+            assert_eq!(payload.channel(channel), [channel as f32 / 128.0; 2]);
+        }
+    }
+    reject_with(&file(9), Error::BadFormat, wide);
+    reject_with(&file(0), Error::BadFormat, wide);
+    let eight = Limits {
+        max_channels: 8,
+        ..Limits::PLUGIN
+    };
+    let seven = Limits {
+        max_channels: 7,
+        ..Limits::PLUGIN
+    };
+    assert_eq!(decode_with(&file(8), eight).channels, 8);
+    reject_with(&file(8), Error::BadFormat, seven);
+    decode(&file(2));
+    reject(&file(3), Error::BadFormat);
+    let mut damaged = file(6);
+    let at = damaged.windows(4).position(|name| name == b"lpcm").unwrap();
+    damaged[at + 11] = 5;
+    reject_with(&damaged, Error::BadFormat, wide);
 }

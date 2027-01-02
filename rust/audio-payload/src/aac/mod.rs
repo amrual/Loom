@@ -15,6 +15,7 @@ pub(crate) struct Config {
     index: usize,
     pub channels: usize,
     layout: Vec<(usize, bool)>,
+    high_efficiency_core: bool,
 }
 fn layout(bits: &mut Bits<'_>) -> Result<Vec<(usize, bool)>, Error> {
     bits.skip(10);
@@ -43,16 +44,17 @@ fn layout(bits: &mut Bits<'_>) -> Result<Vec<(usize, bool)>, Error> {
     Ok(result)
 }
 impl Config {
-    pub(crate) fn from_bits(bits: &mut Bits<'_>) -> Result<Self, Error> {
+    pub(crate) fn from_bits(
+        bits: &mut Bits<'_>,
+        high_efficiency_core: bool,
+    ) -> Result<Self, Error> {
         fn kind(bits: &mut Bits<'_>) -> u64 {
             match bits.read(5) {
                 31 => 32 + bits.read(6),
                 other => other,
             }
         }
-        if kind(bits) != 2 {
-            return Err(Error::BadFormat);
-        }
+        let object = kind(bits);
         let mut index = bits.read(4) as usize;
         let rate = if index == 15 {
             let r = bits.read(24) as u32;
@@ -67,7 +69,15 @@ impl Config {
             *RATES.get(index).ok_or(Error::BadFormat)?
         };
         let mut channels = bits.read(4) as usize;
-        if bits.read(1) != 0 {
+        let core = if high_efficiency_core && matches!(object, 5 | 29) {
+            if bits.read(4) == 15 {
+                bits.skip(24);
+            }
+            kind(bits)
+        } else {
+            object
+        };
+        if core != 2 || bits.read(1) != 0 {
             return Err(Error::BadFormat);
         }
         if bits.read(1) != 0 {
@@ -82,7 +92,8 @@ impl Config {
         if bits.require(0).is_err() || !(1..=2).contains(&channels) {
             return Err(Error::BadFormat);
         }
-        if bits.require(17).is_ok()
+        if !high_efficiency_core
+            && bits.require(17).is_ok()
             && bits.read(11) == 0x2b7
             && kind(bits) == 5
             && bits.read(1) != 0
@@ -94,9 +105,10 @@ impl Config {
             index,
             channels,
             layout: elements,
+            high_efficiency_core,
         })
     }
-    pub(crate) fn descriptor(data: &[u8]) -> Result<Self, Error> {
+    pub(crate) fn descriptor(data: &[u8], high_efficiency_core: bool) -> Result<Self, Error> {
         fn enter(bits: &mut Bits<'_>, tag: u64) -> Result<usize, Error> {
             if bits.read(8) != tag {
                 return Err(Error::BadFormat);
@@ -136,9 +148,8 @@ impl Config {
         bits.skip(96);
         let n = enter(&mut bits, 5)?;
         let start = bits.position / 8;
-        Self::from_bits(&mut Bits::new(
-            data.get(start..start + n).ok_or(Error::Truncated)?,
-        )?)
+        let setup = data.get(start..start + n).ok_or(Error::Truncated)?;
+        Self::from_bits(&mut Bits::new(setup)?, high_efficiency_core)
     }
 }
 
@@ -347,7 +358,8 @@ impl Aac {
                     if n == 15 {
                         n = n - 1 + bits.read(8);
                     }
-                    if n > 0 && matches!(bits.window() >> 60, 13 | 14) {
+                    let is_band_copy = n > 0 && matches!(bits.window() >> 60, 13 | 14);
+                    if is_band_copy && !self.config.high_efficiency_core {
                         return Err(Error::BadFormat);
                     }
                     bits.skip(n as usize * 8);
@@ -513,6 +525,7 @@ pub(crate) fn open(input: &[u8], limits: Limits) -> Result<Sound, Error> {
             rate: *RATES.get(index).ok_or(Error::BadFormat)?,
             channels,
             layout: Vec::new(),
+            high_efficiency_core: limits.high_efficiency_core,
         };
         bits.skip(4);
         let length = bits.read(13) as usize;

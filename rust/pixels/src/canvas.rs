@@ -555,17 +555,13 @@ impl Canvas {
         self.change(&self.used.clone(), |row, first, line| {
             let start = (row - whole_top) as usize * width + (first - whole_left) as usize;
             let mask_row = &mask[start..start + line.len()];
-            for (level, &m) in line.iter_mut().zip(mask_row) {
-                match m {
-                    0 => *level = [0; 4],
-                    255 => {}
-                    m => {
-                        let amount = u16::from(m);
-                        for channel in level {
-                            *channel = ((u16::from(*channel) * amount + 127) / 255) as u8;
-                        }
-                    }
-                }
+            let (blocks, rest) = line.as_chunks_mut::<LANES>();
+            let (mask_blocks, mask_rest) = mask_row.as_chunks::<LANES>();
+            for (block, masks) in blocks.iter_mut().zip(mask_blocks) {
+                mask_block(block, masks);
+            }
+            for (level, &m) in rest.iter_mut().zip(mask_rest) {
+                *level = scale_level(*level, u16::from(m));
             }
         });
     }
@@ -581,12 +577,15 @@ impl Canvas {
     fn mask_alpha<const INVERT: bool>(&mut self, stencil: &Self) {
         self.change(&self.used.clone(), |row, first, line| {
             let stencil = stencil.line(row, &(first..first + line.len() as i64));
-            for (level, [_, _, _, alpha]) in line.iter_mut().zip(stencil) {
-                let alpha = u16::from(*alpha);
-                let amount = if INVERT { 255 - alpha } else { alpha };
-                for channel in level {
-                    *channel = ((u16::from(*channel) * amount + 127) / 255) as u8;
-                }
+            let (blocks, rest) = line.as_chunks_mut::<LANES>();
+            let (s_blocks, s_rest) = stencil.as_chunks::<LANES>();
+            for (block, st) in blocks.iter_mut().zip(s_blocks) {
+                let alphas = st.map(|[_, _, _, alpha]| if INVERT { 255 - alpha } else { alpha });
+                mask_block(block, &alphas);
+            }
+            for (level, &[_, _, _, alpha]) in rest.iter_mut().zip(s_rest) {
+                let amount = if INVERT { 255 - u16::from(alpha) } else { u16::from(alpha) };
+                *level = scale_level(*level, amount);
             }
         });
     }
@@ -1423,6 +1422,31 @@ fn put_parts(out: &mut Levels, source: &Colors, parts: &[f32; LANES]) {
 }
 
 #[inline(always)]
+fn mask_block(block: &mut Levels, masks: &[u8; LANES]) {
+    let (chunks, _) = masks.as_chunks::<8>();
+    let lo = u64::from_ne_bytes(chunks[0]);
+    let hi = u64::from_ne_bytes(chunks[1]);
+    if (lo & hi) == u64::MAX {
+        return;
+    }
+    if (lo | hi) == 0 {
+        block.fill([0; 4]);
+        return;
+    }
+    for (level, &m) in block.iter_mut().zip(masks) {
+        *level = scale_level(*level, u16::from(m));
+    }
+}
+
+#[inline(always)]
+fn scale_level(level: Level, amount: u16) -> Level {
+    level.map(|channel| {
+        let product = u16::from(channel) * amount + 128;
+        ((product + (product >> 8)) >> 8) as u8
+    })
+}
+
+#[inline(always)]
 fn faded(level: Level, part: f32) -> Level {
     if part < 1.0 {
         if part > 0.0 { levels(color(level).map(|value| value * part * 255.0)) } else { [0; 4] }
@@ -2052,5 +2076,74 @@ mod tests {
         untouched.fill_masked(source, &Runs::new(0), &[255; 3]);
         assert!(untouched.used().is_empty());
         assert_eq!(want.whole(), &Area { columns: -2..8, rows: 1..9 });
+    }
+
+    #[test]
+    fn mask_block_and_scale_level_match_exact_division_across_edge_widths() {
+        use super::{Area, Canvas, scale_level};
+
+        for amount in 0..=255u16 {
+            for ch in 0..=255u8 {
+                let expected = ((u16::from(ch) * amount + 127) / 255) as u8;
+                assert_eq!(scale_level([ch; 4], amount), [expected; 4], "ch={ch} amount={amount}");
+            }
+        }
+
+        let reference = |px: [u8; 4], amount: u8| -> [u8; 4] {
+            let a = u16::from(amount);
+            px.map(|c| ((u16::from(c) * a + 127) / 255) as u8)
+        };
+
+        for width in [1usize, 15, 16, 17, 33, 64] {
+            let height = 6usize;
+            let init: Vec<[u8; 4]> = (0..width * height)
+                .map(|i| [(i * 17) as u8, (i * 31 + 5) as u8, 255u8.wrapping_sub((i * 13) as u8), (i * 7 + 3) as u8])
+                .collect();
+            let mask: Vec<u8> = (0..width * height)
+                .map(|i| {
+                    let y = i / width;
+                    match y {
+                        0 => 0,
+                        1 => 255,
+                        2 => if i % 16 < 8 { 0 } else { 255 },
+                        _ => ((i * 53 + 11) % 256) as u8,
+                    }
+                })
+                .collect();
+            let stencil_bytes: Vec<u8> = mask.iter().flat_map(|&a| [1, 2, 3, a]).collect();
+            let stencil = Canvas::from_bytes(-5, -2, width, height, &stencil_bytes).unwrap();
+
+            let mut applied = Canvas::from_pixels(-5, -2, width, height, init.clone()).unwrap();
+            let mut kept = Canvas::from_pixels(-5, -2, width, height, init.clone()).unwrap();
+            let mut dropped = Canvas::from_pixels(-5, -2, width, height, init.clone()).unwrap();
+            applied.apply_mask(&mask);
+            kept.keep_alpha(&stencil);
+            dropped.drop_alpha(&stencil);
+            for (i, (&px, &m)) in init.iter().zip(&mask).enumerate() {
+                assert_eq!(applied.pixels()[i], reference(px, m), "apply w={width} i={i}");
+                assert_eq!(kept.pixels()[i], reference(px, m), "keep w={width} i={i}");
+                assert_eq!(dropped.pixels()[i], reference(px, 255 - m), "drop w={width} i={i}");
+            }
+        }
+
+        let mut sub = Canvas::new(-3, 2, 24, 5).unwrap();
+        let bg = vec![[11, 22, 33, 44]; 24 * 5];
+        sub.replace_bytes(bg.as_flattened());
+        sub.used = Area { columns: 0..19, rows: 3..5 };
+        let sub_mask: Vec<u8> = (0..24 * 5).map(|i| [0, 255, 128, 73][i % 4]).collect();
+        let sub_stencil_bytes: Vec<u8> = sub_mask.iter().flat_map(|&a| [0, 0, 0, a]).collect();
+        let sub_stencil = Canvas::from_bytes(-3, 2, 24, 5, &sub_stencil_bytes).unwrap();
+        let mut sub_kept = sub.clone();
+        sub.apply_mask(&sub_mask);
+        sub_kept.keep_alpha(&sub_stencil);
+        for y in 0..5 {
+            for x in 0..24 {
+                let i = y * 24 + x;
+                let inside = (0..19).contains(&(x as i64 - 3)) && (3..5).contains(&(y as i64 + 2));
+                let expected = if inside { reference(bg[i], sub_mask[i]) } else { bg[i] };
+                assert_eq!(sub.pixels()[i], expected, "sub apply ({x}, {y})");
+                assert_eq!(sub_kept.pixels()[i], expected, "sub keep ({x}, {y})");
+            }
+        }
     }
 }

@@ -60,12 +60,14 @@ impl Painter<'_> {
         if !(frame.width > 0. && frame.height > 0.) {
             return Ok(());
         }
-        let radii = shadow
-            .shape
-            .radii
-            .map(|v| if v > 0. { (f64::from(v) + spread).max(0.) } else { 0. });
+        let raw_radii = shadow.shape.radii;
+        let radii = raw_radii.map(|v| if v > 0. { (f64::from(v) + spread).max(0.) } else { 0. });
         let uniform = radii == [radii[0]; 4];
-        if uniform && (!self.scale.is_finite() || !frame_ok(frame) || !radii[0].is_finite()) {
+        if !self.scale.is_finite()
+            || !frame_ok(frame)
+            || !raw_radii.iter().all(|r| r.is_finite())
+            || !radii.iter().all(|r| r.is_finite())
+        {
             return Err(Error::Geometry.into());
         }
         let target_area = image.area();
@@ -692,6 +694,174 @@ mod parity_tests {
                     "case {case} scale={scale} shadow={shadow:?} clip={clip:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn non_uniform_and_nan_shadow_radii_reject_invalid_geometry() {
+        let display = crate::runtime::Display::default();
+        let runtime = crate::runtime::RuntimeFrame {
+            display: &display,
+            resources: &(),
+        };
+        let frame = Frame {
+            x: 2.,
+            y: 2.,
+            width: 12.,
+            height: 12.,
+        };
+        let clip = Edges {
+            left: 0.,
+            top: 0.,
+            right: 24.,
+            bottom: 24.,
+        };
+        let cases = [
+            (
+                1.,
+                Shadow {
+                    shape: BoxShape {
+                        frame: Frame {
+                            x: f64::NAN,
+                            ..frame
+                        },
+                        radii: [4., 0., 0., 0.],
+                        smooth: false,
+                    },
+                    offset: [0., 0.],
+                    blur: 0.,
+                    spread: 0.,
+                    inset: false,
+                    color: 0x000000ff,
+                },
+            ),
+            (
+                1.,
+                Shadow {
+                    shape: BoxShape {
+                        frame: Frame {
+                            width: 1e39,
+                            ..frame
+                        },
+                        radii: [4., 0., 0., 0.],
+                        smooth: false,
+                    },
+                    offset: [0., 0.],
+                    blur: 0.,
+                    spread: 0.,
+                    inset: false,
+                    color: 0x000000ff,
+                },
+            ),
+            (
+                f64::INFINITY,
+                Shadow {
+                    shape: BoxShape {
+                        frame,
+                        radii: [4., 0., 0., 0.],
+                        smooth: false,
+                    },
+                    offset: [0., 0.],
+                    blur: 0.,
+                    spread: 0.,
+                    inset: false,
+                    color: 0x000000ff,
+                },
+            ),
+            (
+                f64::NAN,
+                Shadow {
+                    shape: BoxShape {
+                        frame,
+                        radii: [4., 0., 0., 0.],
+                        smooth: false,
+                    },
+                    offset: [0., 0.],
+                    blur: 0.,
+                    spread: 0.,
+                    inset: false,
+                    color: 0x000000ff,
+                },
+            ),
+            (
+                1.,
+                Shadow {
+                    shape: BoxShape {
+                        frame,
+                        radii: [f32::INFINITY, 0., 0., 0.],
+                        smooth: false,
+                    },
+                    offset: [0., 0.],
+                    blur: 0.,
+                    spread: 0.,
+                    inset: false,
+                    color: 0x000000ff,
+                },
+            ),
+            (
+                1.,
+                Shadow {
+                    shape: BoxShape {
+                        frame,
+                        radii: [f32::NAN, 4., 0., 0.],
+                        smooth: false,
+                    },
+                    offset: [0., 0.],
+                    blur: 0.,
+                    spread: 0.,
+                    inset: false,
+                    color: 0x000000ff,
+                },
+            ),
+            (
+                1.,
+                Shadow {
+                    shape: BoxShape {
+                        frame,
+                        radii: [f32::NAN, 0., 0., 0.],
+                        smooth: false,
+                    },
+                    offset: [0., 0.],
+                    blur: 0.,
+                    spread: 0.,
+                    inset: false,
+                    color: 0x000000ff,
+                },
+            ),
+        ];
+        for (i, (scale, shadow)) in cases.into_iter().enumerate() {
+            let mut layer = PictureLayer::covering(Frame {
+                x: 0.,
+                y: 0.,
+                width: 24.,
+                height: 24.,
+            })
+            .unwrap();
+            let painter = Painter {
+                list: crate::list::DisplayList::default(),
+                runtime,
+                glyphs: None,
+                pictures: None,
+                shades: None,
+                scale,
+                page_scale: scale,
+                fade: 1.,
+                effects: true,
+                rounded_clip: false,
+                transformed: false,
+                placed: false,
+                moved: Affine::IDENTITY,
+                projected: false,
+                depth: 0,
+                flat_frost: false,
+                behind: None,
+            };
+            assert_eq!(
+                painter.box_shadow(&mut layer, shadow, clip),
+                Err(Error::Geometry.into()),
+                "case {i}"
+            );
+            assert!(layer.bgra().iter().all(|&b| b == 0), "case {i}");
         }
     }
 }

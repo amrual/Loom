@@ -571,6 +571,26 @@ fn a_slider_can_reach_and_leave_a_maximum_between_steps() {
 }
 
 #[test]
+fn writing_back_the_volume_after_a_precise_wheel_does_not_snap_it_to_a_step() {
+    let mut page = Reader::open(r#"
+        state volume = 0.74
+        Slider(value: $volume, step: 0.1, vertical: true).accessibilityLabel("Volume")
+            .onChange { emit("changed", volume) }
+    "#);
+    for level in [0.74, 0.76, 0., 1.] {
+        page.set("volume", Double(level));
+        let row = page.row("Volume");
+        assert_eq!(row.range[0], level);
+        for _ in 0..2 {
+            page.perform(&row, EDIT, Some(row.range[0]));
+            assert!(page.events.is_empty(), "{:?}", page.events);
+        }
+    }
+    assert!(page.give("Volume", EDIT, 0.53));
+    assert_eq!(page.events, ["changed 0.5"]);
+}
+
+#[test]
 fn a_slider_without_a_step_moves_by_a_twentieth_of_its_range() {
     let mut page = Reader::open(r#"
         state volume = 40

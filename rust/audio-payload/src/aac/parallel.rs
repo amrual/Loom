@@ -190,6 +190,7 @@ mod tests {
                 index: 4,
                 channels,
                 layout: Vec::new(),
+                high_efficiency_core: false,
             };
             let packets: Vec<_> = (0..70).map(|_| packet(channels, &mut seed)).collect();
             let packets: Vec<_> = packets.iter().map(Vec::as_slice).collect();

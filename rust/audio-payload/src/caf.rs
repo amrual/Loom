@@ -64,7 +64,7 @@ pub(crate) fn open(input: &[u8], limits: Limits) -> Result<Sound, Error> {
             _ => return Err(Error::BadFormat),
         };
         if packet_frames != 1
-            || !(1..=2).contains(&channels)
+            || !(1..=8).contains(&channels)
             || packet_bytes != channels * width
             || !limits.allows_format(rate, channels)
             || audio.len() % packet_bytes != 0
@@ -83,11 +83,8 @@ pub(crate) fn open(input: &[u8], limits: Limits) -> Result<Sound, Error> {
         }
         b"aac " => {
             let version = cookie.len() > 4 && cookie[0] == 0;
-            Codec::Aac(Config::descriptor(if version {
-                &cookie[4..]
-            } else {
-                cookie
-            })?)
+            let setup = if version { &cookie[4..] } else { cookie };
+            Codec::Aac(Config::descriptor(setup, limits.high_efficiency_core)?)
         }
         _ => return Err(Error::BadFormat),
     };

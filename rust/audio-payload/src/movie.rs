@@ -311,6 +311,7 @@ pub(crate) fn open(input: &[u8], limits: Limits) -> Result<Sound, Error> {
                     .get(4..)
                     .filter(|s| !s.is_empty())
                     .ok_or(Error::BadFormat)?,
+                limits.high_efficiency_core,
             )?)
         }
         _ => return Err(Error::BadFormat),
