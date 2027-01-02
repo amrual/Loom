@@ -1169,13 +1169,21 @@ mod tests {
     fn page_with(host: u64, document: &str, rest: &[Vec<u8>]) -> u64 {
         let int = |value: i64| [vec![3], value.to_le_bytes().to_vec()].concat();
         let list = |items: &[Vec<u8>]| [vec![6], (items.len() as u32).to_le_bytes().to_vec(), items.concat()].concat();
+        let text = |text: &str| [vec![5], (text.len() as u32).to_le_bytes().to_vec(), text.into()].concat();
+        let mut libraries = loom_compiler::libraries::Libraries::standard();
+        libraries.declare(loom_compiler::libraries::Library::from_json(r#"{"name": "ui", "functions": [
+            {"name": "ui.pass", "kind": "action", "access": "app"},
+            {"name": "ui.focus", "parameters": ["id", "selectAll"], "optional": 1, "kind": "action", "access": "app"}
+        ]}"#).unwrap());
+        let function = |name, most| list(&[text(name), int(1), int(2), int(0), int(most)]);
+        let functions = if document.contains("import ui") { list(&[function("ui.pass", 0), function("ui.focus", 2)]) } else { list(&[]) };
         let options = loom_compiler::Options {
-            trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+            trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries,
             resolver: None, source_id: None, lints: false, pixels: false,
         };
         let bytes = loom_compiler::compile(document, &options).unwrap().document.encoded().unwrap();
         let surface = list(&[int(200), int(100), int(0), int(1), int(1), int(4096 | 512), vec![0], int(1)]);
-        let config = [b"LPI1".to_vec(), list(&[&[surface, list(&[]), list(&[]), vec![7, 0, 0, 0, 0], vec![0]], rest].concat())].concat();
+        let config = [b"LPI1".to_vec(), list(&[&[surface, functions, list(&[]), vec![7, 0, 0, 0, 0], vec![0]], rest].concat())].concat();
         let page = loom_bridge::loom_page_open_hosted(bytes.as_ptr(), bytes.len(), 2, config.as_ptr(), config.len(), host, Some(answers)).answer;
         assert_eq!((page.state, page.reason), (0, 0));
         page.id
@@ -1354,32 +1362,25 @@ mod tests {
     }
 
     #[test]
-    fn a_led_page_moves_the_focus_when_its_document_asks_for_it_inside_a_key() {
+    fn a_key_stays_out_of_the_field_of_a_led_page_when_its_document_asks_for_another() {
         two(|cx, _, _| {
             let page = page_of(7, r#"
-                state draft = "Important"
-                state tag = ""
-                on fieldKey(name, id) { if id == "tag" { ui.focus("draft", true) }; ui.pass() }
-                VStack(spacing: 0) {
-                    TextField("Tag", text: $tag).id("tag").frame(width: 200, height: 50)
-                    TextField("Draft", text: $draft).id("draft").frame(width: 200, height: 50).onChange { emit("changed", "draft is \(newValue)!") }
-                }
+                import ui
+                state tag = "Old"
+                on fieldKey(name, id) { if name == "delete" { ui.focus("draft", true) }; ui.pass() }
+                TextField("Tag", text: $tag).id("tag").frame(width: 200, height: 100).onChange { emit("changed", "tag is \(newValue)!") }
             "#);
             open_pages(cx, &[(7, page)]);
             let window = handle(7).unwrap();
-            cx.update_window(window, |_, window, cx| {
-                let at = point(px(100.), px(25.));
-                window.dispatch_event(PlatformInput::MouseDown(gpui::MouseDownEvent { position: at, button: MouseButton::Left, click_count: 1, ..Default::default() }), cx);
-                window.dispatch_event(PlatformInput::MouseUp(gpui::MouseUpEvent { position: at, button: MouseButton::Left, click_count: 1, ..Default::default() }), cx);
-            }).unwrap();
-            draw(cx, window);
+            click(cx, window);
             TOLD.take();
             press_key(cx, window, "backspace");
             draw(cx, window);
-            assert!(!heard(&["draft is "]), "the key stays out of the field that took the focus");
+            assert!(!heard(&["tag is "]));
+            press_key(cx, window, "delete");
             press_key(cx, window, "z->z");
             draw(cx, window);
-            assert!(heard(&["draft is z!"]));
+            assert!(heard(&["tag is Oldz!"]));
             assert!(loom_bridge::loom_bridge_free(page));
         });
     }
@@ -1431,7 +1432,7 @@ mod tests {
                 is_shielded
             };
             assert!(shielded(cx), "a host that has not answered yet");
-            for (bits, expected) in [(Some(0), false), (Some(2), true), (Some(0), false), (Some(4), true), (Some(0), false), (None, true), (Some(0), false)] {
+            for (bits, expected) in [(Some(0), false), (Some(2), true), (Some(0), false), (Some(4), false), (Some(8), false), (Some(12), true), (Some(0), false), (Some(16), true), (Some(0), false), (None, true), (Some(0), false)] {
                 SHIELD.set(vec![(7, bits)]);
                 assert_eq!(shielded(cx), expected, "{bits:?}");
             }
@@ -1452,7 +1453,7 @@ mod tests {
         let guarded = format!("{RED}.preventsCapture()");
         let _guard = media::tests::exclusive();
         for (source, own, inner, expected) in [
-            (RED, Some(0), None, true), (RED, Some(2), None, false), (RED, None, None, false), (RED, Some(4), None, false), (&guarded, Some(0), None, false),
+            (RED, Some(0), None, true), (RED, Some(2), None, false), (RED, None, None, false), (RED, Some(12), None, false), (RED, Some(16), None, false), (&guarded, Some(0), None, false),
             (RED, Some(0), Some(Some(0)), true), (RED, Some(0), Some(Some(2)), false), (RED, Some(0), Some(None), false), (RED, Some(2), Some(Some(0)), false), (&guarded, Some(0), Some(Some(0)), false),
         ] {
             let shown = page_of(8, source);
@@ -2119,6 +2120,7 @@ mod tests {
             click(cx, window);
             TOLD.take();
             press_key(cx, window, "c->c");
+            draw(cx, window);
             assert!(heard(&["typed!"]));
             SHIELD.take();
             assert!(loom_bridge::loom_bridge_free(page));
