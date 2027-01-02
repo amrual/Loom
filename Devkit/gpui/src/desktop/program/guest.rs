@@ -356,6 +356,10 @@ impl Page {
         (focus, (!rest.is_empty() || flags & TAKEN != 0).then_some(modal.filter(|_| rest.is_empty())))
     }
 
+    pub(super) fn is_covered(&self) -> bool {
+        self.app_keys().1.is_some()
+    }
+
     pub(super) fn leads_keys(&self) -> (bool, bool) {
         let (focus, cover) = self.app_keys();
         let is_new = focus != self.0.hands.app_focus.get();
@@ -377,6 +381,7 @@ impl Page {
                 if let Some([entry, from]) = self.0.hands.lent.take()
                     && typist.as_ref().is_none_or(|typist| within(&[entry], typist))
                 {
+                    self.0.hands.types.set(true);
                     self.hand_to(&of_tree(from).unwrap_or_else(|| self.clone()));
                 }
                 if let Some(page) = focused {
