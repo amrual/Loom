@@ -395,7 +395,7 @@ impl Page {
     }
 
     pub(super) fn end_passed_press(&self) {
-        self.ask_app(PRESS_ANSWERED, &[]);
+        self.ask_host(PRESS_ANSWERED, &[]);
     }
 
     pub(super) fn host_takes_wheel(&self, turn: Turn, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) -> bool {
