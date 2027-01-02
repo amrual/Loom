@@ -1083,6 +1083,21 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func settle() { stageFrames(size, 4, step: 0.5) }
 
+    private func ledPress(_ p: CGPoint, secondary: Bool = false, clicks: UInt32 = 1) throws {
+        sendLed { for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), secondary, clicks) } }
+        settle()
+    }
+
+    private func ledClick(_ id: String, in view: LoomView) throws {
+        let rect = view.rect(of: try XCTUnwrap(view.element(id: id), id))
+        try ledPress(view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil))
+    }
+
+    private func ledKey(_ name: String) throws {
+        sendLed { _ = loom_host_send_key(HostKeystroke.name(name), false, false) }
+        settle()
+    }
+
     private func click(_ id: String, in view: LoomView) throws {
         let rect = view.rect(of: try XCTUnwrap(view.element(id: id), id))
         let p = view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
@@ -6553,18 +6568,18 @@ final class DesktopStageTests: LayerWindowTestCase {
         var visible: [String] = [], rich: [NSAttributedString] = [], plain: [String] = []
         hold(Screen.copy, { visible.append($0); return true }) { Screen.copy = $0 }
         let today = try word("today", of: body, in: view)
-        press(today, clicks: 2)
+        try ledPress(today, clicks: 2)
         XCTAssertEqual(view.selectedText, "today")
-        try press("c", 18)
+        try ledKey("ctrl-c")
         XCTAssertEqual(visible, ["today"])
         view.copyText = { plain.append($0); return true }
-        try press("c", 18)
+        try ledKey("ctrl-c")
         XCTAssertEqual(plain, ["today"])
         view.copyAttributedText = { rich.append($0); return true }
-        try press("c", 18)
+        try ledKey("ctrl-c")
         XCTAssertEqual(rich.map(\.string), ["today"])
         XCTAssertEqual(LoomFont.attribute(rich.first?.attribute(.font, at: 0, effectiveRange: nil))?.pointSize, 14)
-        press(today, button: 1)
+        try ledPress(today, secondary: true)
         XCTAssertNotNil(screen.openMenu)
         screen.chooseRow(.copy)
         XCTAssertEqual(rich.map(\.string), ["today", "today"])
@@ -6731,10 +6746,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         let (view, _) = try viewOfSelectableText(LoomUIContext(theme: .light, localize: { $0 }))
         var held = true, copies = 0
         view.hostedTextSelection = LoomHostedTextSelection(hasSelection: { held }, copy: { copies += 1 }, clear: { held = false })
-        try press("c", 18)
+        try ledKey("ctrl-c")
         XCTAssertEqual(copies, 0)
         view.window?.makeFirstResponder(view)
-        try press("c", 18)
+        try ledKey("ctrl-c")
         XCTAssertEqual(copies, 1)
         view.window?.makeFirstResponder(nil)
         XCTAssertFalse(held)
@@ -7969,7 +7984,7 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func tabStops(_ walk: [String: LoomView], _ count: Int, shift: Bool = false, settling frames: Int = 0) throws -> [String] {
         try (0..<count).map { _ in
-            try press("tab", shift ? 1 : 0)
+            sendLed { _ = loom_host_send_key(shift ? "shift-tab" : "tab", false, false) }
             for _ in 0 ..< frames { stage.draw(in: CGSize(width: 600, height: 400)) }
             return holder(walk) ?? "none"
         }
