@@ -132,6 +132,7 @@ extension Screen: LoomWordSurface {
     public func wear(_ theme: LoomTheme) {
         images.wear(theme)
         if let palette = try? Palette(theme) { wear(palette) }
+        hostingView.flatMap(DesktopStage.holding)?.stirs?()
         RenderWindows.current.redraw(57)
     }
 
@@ -1425,7 +1426,13 @@ public final class DesktopStage: LoomWindowSystem {
             return value
         }
         let next = Value.list(placed.map(record))
-        if let page = placed.lazy.compactMap(\.document).first?.surface as? Screen, page.background.a == 1 { screen.background = page.background }
+        if let page = (placed.lazy.compactMap(\.document).first ?? Self.page(in: window.root))?.surface as? Screen, page.background.a == 1 {
+            if screen.themeIdentity != page.themeIdentity {
+                screen.wear(page.theme)
+                if screen.isLed { _ = screen.updateHostedPage(screen.size, scale: screen.scale, time: screen.clock.now) }
+            }
+            screen.background = page.background
+        }
         (pictures, turn, records, slots) = (drawn, turn + 1, nextRecords, nextSlots)
         for (id, child) in before where hosted[id] !== child {
             screen.nested[id] = nil
@@ -1790,6 +1797,8 @@ public final class DesktopStage: LoomWindowSystem {
     private weak var host: LoomRenderWindow?
     private var ignoresMouse = false
     private var turning: (full: Bool, until: Double)?
+
+    private static func page(in view: LoomHostView) -> LoomView? { view as? LoomView ?? view.subviews.lazy.compactMap { page(in: $0) }.first }
 
     private func opened() {
         guard let window = window as? LoomPresentedWindow else { return }
