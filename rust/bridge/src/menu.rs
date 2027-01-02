@@ -194,6 +194,45 @@ fn outside_press_is_consumed_before_following_the_drag() {
 }
 
 #[cfg(test)]
+#[test]
+fn menu_place_clamps_width_and_height_limits_for_scrolling() {
+    let empty = MenuRect::new(0., 0., f64::NAN, 0.);
+    let request = |width, height| loom_motion::menu::Place {
+        shown: empty,
+        row: empty,
+        button: empty,
+        source: empty,
+        parent: empty,
+        owner: empty,
+        screen: empty,
+        trigger: MenuPoint::default(),
+        pointer: MenuPoint::default(),
+        content: MenuSize { width, height },
+        row_size: MenuSize::default(),
+        panel: MenuSize::default(),
+        strip: MenuSize::default(),
+        extra: 0.,
+        event: 0,
+        numbered: false,
+        bottom: false,
+        stays: false,
+        inside: false,
+        full: false,
+        rtl: false,
+        outer: false,
+    };
+    let sizing = place(request(50., 100.), 100., 120., 400., 300., false, &[80., 0.]);
+    assert!(sizing.scrolls);
+    assert_eq!((sizing.content.width, sizing.content.height), (100., 80.));
+    assert_eq!((sizing.frame.size.width, sizing.frame.size.height), (140., 120.));
+    let wide = request(500., 40.);
+    assert_eq!(place(wide, 100., 600., 350., 900., false, &[]).content.width, 150.);
+    for width in [f64::INFINITY, 0.] {
+        assert_eq!(place(wide, 100., 600., width, 900., false, &[]).content.width, 500.);
+    }
+}
+
+#[cfg(test)]
 mod keyboard_tests {
     use super::*;
     use loom_runtime::controls::{

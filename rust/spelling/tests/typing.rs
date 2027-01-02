@@ -147,6 +147,7 @@ fn measures_and_hebrew_abbreviations_stay() {
     for text in ["It is 6'2\" tall", "a 27\" screen", "צה\"ל", "abc צה\"ל def"] {
         assert_eq!(applied(text, "en", true, false), text);
     }
+    assert_eq!(applied("\"since 1999\"", "en", true, false), "“since 1999”");
 }
 
 #[test]

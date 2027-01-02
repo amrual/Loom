@@ -25,11 +25,11 @@ final class LoomDeveloperToolsTests: XCTestCase {
         }.frame(height: 200)
         """, to: temporaryFolder())
         let tools = LoomDeveloperTools()
-        let document = try tools.compile(file)
+        let document = try LoomCompiler.compile(String(contentsOf: file, encoding: .utf8), prelude: tools.profile.prelude ?? "", libraries: tools.registry, trust: tools.trust, sourceID: file.resolvingSymlinksInPath().path, performanceChecks: false)
         func log(_ actions: [[String: Value]]) throws -> String? {
             var scenario = LoomScenario()
             scenario.actions = actions.map { .record($0) }
-            let session = try tools.makeSession(document, scenario: scenario)
+            let session = try LoomDeveloperSession(document, context: tools.context(for: scenario), registry: tools.registry, scenario: scenario, diagnostics: nil, recordCalls: true, trust: tools.trust)
             try session.playScenario()
             return session.view.runtime.value(of: "log")?.text
         }
@@ -77,7 +77,9 @@ final class LoomDeveloperToolsTests: XCTestCase {
         let diagnostics = LoomDiagnostics()
         var entries: [LoomDiagnostics.Entry] = []
         diagnostics.onEntry = { entries.append($0) }
-        let session = try tools.makeSession(tools.compile(screen), scenario: LoomScenario(), diagnostics: diagnostics)
+        let document = try LoomCompiler.compile(String(contentsOf: screen, encoding: .utf8), prelude: tools.profile.prelude ?? "", libraries: tools.registry, trust: tools.trust, sourceID: screen.resolvingSymlinksInPath().path, performanceChecks: false)
+        let scenario = LoomScenario()
+        let session = try LoomDeveloperSession(document, context: tools.context(for: scenario), registry: tools.registry, scenario: scenario, diagnostics: diagnostics, recordCalls: true, trust: tools.trust)
         let runtime = session.view.runtime
         let slot = try XCTUnwrap(runtime.document.slot(named: "data"))
         XCTAssertFalse(runtime.set(slot: slot, .record(["count": .int(1)])))
@@ -101,7 +103,9 @@ final class LoomDeveloperToolsTests: XCTestCase {
             let recorder = LoomDiagnostics()
             var recorded = false
             recorder.onEntry = { _ in recorded = true }
-            let session = try tools.makeSession(tools.compile(file), scenario: LoomScenario(), diagnostics: recorder)
+            let document = try LoomCompiler.compile(String(contentsOf: file, encoding: .utf8), prelude: tools.profile.prelude ?? "", libraries: tools.registry, trust: tools.trust, sourceID: file.resolvingSymlinksInPath().path, performanceChecks: false)
+            let scenario = LoomScenario()
+            let session = try LoomDeveloperSession(document, context: tools.context(for: scenario), registry: tools.registry, scenario: scenario, diagnostics: recorder, recordCalls: true, trust: tools.trust)
             view = try XCTUnwrap(session.view as? LoomMacPageView)
             runtime = session.view.runtime
             diagnostics = recorder

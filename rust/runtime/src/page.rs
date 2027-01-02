@@ -2714,7 +2714,7 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn holds_press(&self) -> bool {
-        self.interaction.as_ref().is_some_and(|state| state.controls.presses())
+        self.is_reordering() || self.interaction.as_ref().is_some_and(|state| state.controls.presses())
     }
 
     pub fn select_on_press(&mut self, selected: Option<(u32, InstanceId)>) {

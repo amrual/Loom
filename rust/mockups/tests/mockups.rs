@@ -154,6 +154,23 @@ fn image_names_are_owned_by_the_mockup_prefix() {
 }
 
 #[test]
+fn packed_image_bytes_are_a_decodable_png_of_the_written_pixels() {
+    let root = scratch("image-round-trip");
+    let folder = MockupFolder::checkout(&root);
+    let pixels = [
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, //
+        100, 200, 250, 255, 5, 5, 5, 255, 250, 250, 250, 255,
+    ];
+    let png = loom_wire_bytes::encode_png_rows(3, 2, 0, &pixels, true).unwrap();
+    fs::write(folder.directory().join("sample.png"), &png).unwrap();
+
+    let decoded =
+        loom_wire_bytes::decode_png(&image_bytes(&folder, "mockup:sample.png").unwrap()).unwrap();
+    assert_eq!((decoded.width, decoded.height), (3, 2));
+    assert_eq!(decoded.pixels, pixels);
+}
+
+#[test]
 fn watch_reports_a_changed_mockup_and_stops_on_drop() {
     use std::sync::mpsc::channel;
     let root = scratch("watch");
@@ -182,4 +199,24 @@ fn source_follows_the_folder() {
     assert!(format!("{}", folder.source("missing").unwrap_err()).contains("No mockup named missing"));
     fs::create_dir(dir.join("Gallery.loom")).unwrap();
     assert!(format!("{}", folder.source("Gallery").unwrap_err()).contains("No mockup named Gallery"));
+}
+
+#[test]
+fn folder_preserves_root_and_leading_parent_components() {
+    use std::path::Path;
+    for (input, expected) in [
+        ("../../mockups", "../../mockups"),
+        ("../../../a/b", "../../../a/b"),
+        ("a/../b", "b"),
+        ("a/../../b", "../b"),
+        ("a/../../../b", "../../b"),
+        ("/..", "/"),
+        ("/../..", "/"),
+        ("/a/../../mockups", "/mockups"),
+        ("/a/../../../b", "/b"),
+        ("/a/./b/../c", "/a/c"),
+    ] {
+        assert_eq!(MockupFolder::new(input).directory(), Path::new(expected), "{input}");
+    }
+    assert_eq!(MockupFolder::checkout("../..").directory(), Path::new("../../mockups"));
 }

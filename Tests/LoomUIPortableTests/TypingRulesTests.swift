@@ -23,18 +23,6 @@ final class TypingRulesTests: XCTestCase {
         return result as String
     }
 
-    func testQuotesOpenAndClose() {
-        for change in [applied, typed] {
-            XCTAssertEqual(change(.quote, "\"Yes,\" they said (\"now\").", ["en"]), "“Yes,” they said (“now”).")
-            XCTAssertEqual(change(.quote, "\"The word 'yes' is short\"", ["en"]), "“The word ‘yes’ is short”")
-            XCTAssertEqual(change(.quote, "It's the dogs' dinner, don't", ["en"]), "It’s the dogs’ dinner, don’t")
-            XCTAssertEqual(change(.quote, "\"She said \"hi\" to me\"", ["en"]), "“She said “hi” to me”")
-            XCTAssertEqual(change(.quote, "\"rock 'n roll\" and \"jazz\"", ["en"]), "“rock ‘n roll” and “jazz”")
-            XCTAssertEqual(change(.quote, "\"one\"\n\"two\"", ["en"]), "“one”\n“two”")
-            XCTAssertEqual(change(.quote, "👍 \"👍\"", ["en"]), "👍 “👍”")
-        }
-    }
-
     func testQuotesFollowTheLanguageOfTheText() {
         for change in [applied, typed] {
             XCTAssertEqual(change(.quote, "Он сказал \"да\"", ["en"]), "Он сказал «да»")
@@ -44,28 +32,6 @@ final class TypingRulesTests: XCTestCase {
             XCTAssertEqual(change(.quote, "Sie sagt \"ja\"", ["de"]), "Sie sagt „ja“")
             XCTAssertEqual(change(.quote, "Sie sagt \"ja\"", ["ru", "de"]), "Sie sagt „ja“")
             XCTAssertEqual(change(.quote, "She says \"yes\"", ["ru"]), "She says “yes”")
-        }
-    }
-
-    func testMeasuresAndHebrewAbbreviationsStay() {
-        for text in ["It is 6'2\" tall", "a 27\" screen", "צה\"ל"] {
-            XCTAssertEqual(applied(.quote, text), text)
-            XCTAssertEqual(typed(.quote, text), text)
-        }
-        XCTAssertEqual(typed(.quote, "\"since 1999\""), "“since 1999”")
-    }
-
-    func testTwoHyphensBecomeADash() {
-        for change in [applied, typed] {
-            XCTAssertEqual(change(.dash, "wait--what", ["en"]), "wait—what")
-            XCTAssertEqual(change(.dash, "wait -- what", ["en"]), "wait — what")
-        }
-    }
-
-    func testOptionsArrowsAndLinesStay() {
-        for text in ["git log --oneline", "--help", "-- \nBob", "a --> b", "<!-- a", "a --- b", "-----", "a -", "one\n-- two", "a--"] {
-            XCTAssertEqual(applied(.dash, text), text)
-            XCTAssertEqual(typed(.dash, text), text)
         }
     }
 

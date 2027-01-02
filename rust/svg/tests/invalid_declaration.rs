@@ -121,3 +121,33 @@ fn an_unset_linejoin_takes_the_inherited_one() {
         drawing("")
     );
 }
+
+#[test]
+fn empty_comma_components_with_crlf_are_rejected_in_stroke_dasharray() {
+    let base = plain("stroke-dasharray", "4 2");
+    for bad in ["\r\n,4", "4,\r\n,2", "4,\r\n"] {
+        let css = format!(".a{{stroke-dasharray:4 2}}path.a{{stroke-dasharray:{bad}!important}}");
+        assert_eq!(encoded("class='a' stroke='red'", &css), base, "css {bad:?}");
+        let escaped = bad.replace("\r\n", "&#13;&#10;");
+        let attr = format!("stroke='red' stroke-dasharray='4 2' style='stroke-dasharray:{escaped}'");
+        assert_eq!(encoded(&attr, ""), base, "inline {bad:?}");
+        let svg = format!(
+            "<svg viewBox='0 0 100 100'><g stroke='red' stroke-dasharray='4 2'>\
+             <path d='M10 10H60V60' stroke-dasharray='{escaped}'/></g></svg>"
+        );
+        let expected = compile(
+            "<svg viewBox='0 0 100 100'><g stroke='red' stroke-dasharray='4 2'>\
+             <path d='M10 10H60V60'/></g></svg>",
+            &Limits::APP,
+        )
+        .unwrap()
+        .vector
+        .encoded()
+        .to_vec();
+        assert_eq!(
+            compile(&svg, &Limits::APP).unwrap().vector.encoded().to_vec(),
+            expected,
+            "attr {bad:?}"
+        );
+    }
+}

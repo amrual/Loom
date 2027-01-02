@@ -9,7 +9,6 @@ public final class LoomDeveloperTools {
     let strings: [String: String]
     let profile: LoomHostProfile
     public let trust: LoomTrust
-    private lazy var prelude = Result { [profile] in try LoomCompiler.PreparedPrelude(profile.prelude ?? "") }
     private lazy var icons = profile.iconTable.flatMap { try? LoomIconSet(bytes: Array($0)) }
     private lazy var themes: [(name: String, theme: LoomTheme)] =
         root.flatMap { [profile] root in profile.tooling.themeDirectory.map { LoomTheme.importThemes(from: root.appendingPathComponent($0)) } } ?? []
@@ -28,27 +27,6 @@ public final class LoomDeveloperTools {
         fields["filter"] = filter
         fields["scenario"] = selected
         return try testReport(fields, source: screenSource, registry: registry, trust: trust, prelude: nil, context: nil)
-    }
-
-    public static let standaloneTheme = LoomThemeVocabulary(colors: Array(LoomTheme.light.colors.keys) + Array(LoomTheme.dark.colors.keys),
-                                                             fonts: Array(LoomTheme.light.fontSizes.keys) + Array(LoomTheme.dark.fontSizes.keys))
-
-    var themeVocabulary: LoomThemeVocabulary? {
-        themes.isEmpty && profile.name == LoomHostProfile.engine.name ? Self.standaloneTheme : nil
-    }
-
-    func compile(_ file: URL, source: String? = nil, registry: LoomLibraries? = nil,
-                 warnings: ((CompileError) -> Void)? = nil) throws -> Document {
-        try LoomPortableCheck.compileScreen(
-            file, source: source, prelude: prelude.get(), registry: registry ?? self.registry, trust: trust,
-            theme: themeVocabulary, performanceChecks: false, warnings: warnings
-        )
-    }
-
-    func makeSession(_ document: Document, scenario: LoomScenario, registry: LoomLibraries? = nil,
-                     diagnostics: LoomDiagnostics? = nil) throws -> LoomDeveloperSession {
-        try LoomDeveloperSession(document, context: context(for: scenario), registry: registry ?? self.registry, scenario: scenario,
-                                 diagnostics: diagnostics, recordCalls: true, trust: trust)
     }
 
     func context(for scenario: LoomScenario) -> LoomUIContext {

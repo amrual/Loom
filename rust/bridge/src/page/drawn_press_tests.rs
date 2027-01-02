@@ -595,3 +595,24 @@ fn escape_cancels_a_held_press_on_the_mac() {
     pointer(&stage, 0, [50., 50.], &[Int(1)], 0);
     assert_eq!(Reply(&up()).emitted(), ["tap"]);
 }
+
+#[test]
+fn escape_cancels_a_row_reorder_on_the_mac() {
+    let stage = Stage::ready_raw(r#"state items = ["a", "b", "c"]
+        VStack(spacing: 0) { for item in items key item { Rect().frame(width: 200, height: 60) }.onMove { emit("move", from, to) } }"#);
+    stage.page(|live| live.surface.renders_frames = true);
+    let drag = || {
+        pointer(&stage, 0, [100., 30.], &[Int(1)], 0);
+        pointer(&stage, 6, [100., 150.], &[Double(3.)], 0);
+    };
+    let up = || Reply(&pointer(&stage, 1, [100., 150.], &[Input::Null, Bool(false)], 0)).emitted();
+    drag();
+    let route = crate::page::queries::query(stage.id, &[Text("focusRoute"), Int(53), Input::Null, Int(0), Bool(false), Bool(true), Bool(true), Bool(true)]).unwrap();
+    assert_eq!(route[0], 64);
+    let (flags, _) = stage.events([0., 0.], &[&[Int(4), Text("escape"), Bool(false), Bool(false)]]);
+    assert_ne!(flags & 1, 0);
+    assert!(!stage.page(|live| live.page.is_reordering()));
+    assert_eq!(up(), Vec::<String>::new());
+    drag();
+    assert_eq!(up(), ["move 0 2"]);
+}

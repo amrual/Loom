@@ -21,7 +21,9 @@ final class PreviewCheckTests: XCTestCase {
     }
 
     private func check(_ document: Document) throws -> LoomPreviewCheck {
-        LoomPreviewCheck(try LoomDeveloperTools().makeSession(document, scenario: LoomScenario()).view, started: ProcessInfo.processInfo.systemUptime)
+        let tools = LoomDeveloperTools(), scenario = LoomScenario()
+        let session = try LoomDeveloperSession(document, context: tools.context(for: scenario), registry: tools.registry, scenario: scenario, diagnostics: nil, recordCalls: true, trust: tools.trust)
+        return LoomPreviewCheck(session.view, started: ProcessInfo.processInfo.systemUptime)
     }
 
     private func budget(_ source: String) throws -> [String: Any] {

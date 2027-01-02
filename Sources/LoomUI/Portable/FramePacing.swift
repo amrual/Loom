@@ -1,7 +1,6 @@
 import Foundation
 import LoomCoreAnimation
 @_exported import enum LoomCoreAnimation.LoomFrameRateMode
-@_exported import struct LoomCoreAnimation.LoomFrameSample
 
 enum LoomFramePacing {
     static let topRate: Float = 120
@@ -16,7 +15,6 @@ enum LoomFramePacing {
     }
 
     private(set) static var generation = 0
-    static var probe: ((LoomFrameSample) -> Void)?
     static var lowPower: Bool {
         #if canImport(Darwin)
         if #available(macOS 12.0, *) { return ProcessInfo.processInfo.isLowPowerModeEnabled }

@@ -78,33 +78,4 @@ public enum LoomPortableCheck {
         }
         return built
     }
-
-    public static func compileScreen(
-        _ file: URL,
-        source: String? = nil,
-        prelude: LoomCompiler.PreparedPrelude,
-        registry: LoomLibraries,
-        trust: LoomTrust = .app,
-        theme: LoomThemeVocabulary? = nil,
-        performanceChecks: Bool = true,
-        warnings: ((CompileError) -> Void)? = nil
-    ) throws -> Document {
-        let text = try source ?? String(contentsOf: file, encoding: .utf8)
-        let folder = file.deletingLastPathComponent()
-        let resolvedFolder = folder.resolvedFile
-        let document = try LoomCompiler.compile(
-            text,
-            prelude: prelude,
-            libraries: registry,
-            trust: trust,
-            resources: LoomSVG.fileResolver(base: folder),
-            modules: LoomModules.fileResolver(root: LoomScreenBuild.moduleRoot(from: resolvedFolder)),
-            sourceID: resolvedFolder.appendingPathComponent(file.lastPathComponent).path,
-            theme: theme,
-            performanceChecks: performanceChecks,
-            warnings: warnings
-        )
-        document.symbols?.assignRootFile(file.lastPathComponent, directories: [folder.path, resolvedFolder.path])
-        return document
-    }
 }

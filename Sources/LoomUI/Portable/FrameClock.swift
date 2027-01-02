@@ -267,7 +267,7 @@ final class LoomFrameClock {
         if pacingGeneration != LoomFramePacing.generation { updateRate() }
         framePeriod = tick.target - tick.timestamp
         isLinkPeriod = true
-        guard paces || LoomFramePacing.probe != nil else {
+        guard paces else {
             deliver(tick.target)
             return
         }
@@ -282,7 +282,7 @@ final class LoomFrameClock {
         framePeriod = timerRate > 0 ? 1 / timerRate : 0
         isLinkPeriod = false
         deliver(start)
-        guard paces || LoomFramePacing.probe != nil, timerRate > 0 else { return }
+        guard paces, timerRate > 0 else { return }
         paced(timestamp: start, target: start + 1 / timerRate, start: start)
     }
 
@@ -296,17 +296,6 @@ final class LoomFrameClock {
     private func paced(timestamp: Double, target: Double, start: Double) {
         let end = LoomHostClock.now
         let native = Double(max(1, nativeRate))
-        if let probe = LoomFramePacing.probe {
-            var sample = LoomFrameSample(timestamp: timestamp, target: target, start: start, end: end, nativeRate: native, divisor: rateDivisor)
-            sample.reason = pacingReason
-            sample.missedFrames = pacer.missed.nonzeroBitCount
-            sample.overrunFrames = pacer.overrun.nonzeroBitCount
-            sample.overdueFrames = pacer.overdue.nonzeroBitCount
-            sample.hotFrames = UInt32(truncatingIfNeeded: pacer.hot).nonzeroBitCount
-            sample.paced = paces
-            sample.capped = LoomFramePacing.systemCapped
-            probe(sample)
-        }
         let work = end - start
         guard paces, link != nil || timer != nil else { return }
         let from = rateDivisor
@@ -331,15 +320,9 @@ final class LoomFrameClock {
         let traced = LoomGlideTrace.enabled
         let began = traced ? LoomHostClock.now : 0
         var spent: [String] = []
-        #if DEBUG || LOOM_TEST_CLOCK
-        let ordered = manual
-        #else
-        let ordered = false
-        #endif
         var joined = false
         registry.deliver(
             at: now,
-            ordered: ordered,
             onSubscriberTick: { id, fast, run in
                 if !fast, !joined {
                     joined = true
