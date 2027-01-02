@@ -4956,14 +4956,14 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func gather() -> [UInt8]? { stage.screen.runtime.answersWindow?(windowQuestion(size, 100)) }
 
-    private func bytes(_ number: some FixedWidthInteger) -> [UInt8] { (0 ..< number.bitWidth / 8).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) } }
+    private func wire(_ number: some FixedWidthInteger) -> [UInt8] { (0 ..< number.bitWidth / 8).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) } }
 
     private func rowsQuestion(_ slot: [UInt8] = Array("slot".utf8), waits: UInt8 = 0, width: Double = 400) -> [UInt8] {
-        [1, waits] + [0, 0, width, 300].flatMap { bytes($0.bitPattern) } + slot
+        [1, waits] + [0, 0, width, 300].flatMap { wire($0.bitPattern) } + slot
     }
 
     private func actQuestion(_ id: UInt64, _ part: UInt32, _ text: [UInt8] = []) -> [UInt8] {
-        [2] + bytes(id) + bytes(part) + bytes(Access.Action.press.rawValue) + bytes(Double.nan.bitPattern) + text
+        [2] + wire(id) + wire(part) + wire(Access.Action.press.rawValue) + wire(Double.nan.bitPattern) + text
     }
 
     private func told(_ question: [UInt8]? = nil) -> [String] {
@@ -4984,7 +4984,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         row.read.press = { heard.append("press"); return true }
         _ = try ledSlot(inner)
         let answer = try XCTUnwrap(gather())
-        XCTAssertEqual(Array(answer[0 ..< 12]), bytes(UInt32(1)) + bytes(UInt32(4)) + Array("slot".utf8))
+        XCTAssertEqual(Array(answer[0 ..< 12]), wire(UInt32(1)) + wire(UInt32(4)) + Array("slot".utf8))
         XCTAssertEqual(answer[20], 2)
         XCTAssertEqual(told(), ["drawn"])
         let drawn = try XCTUnwrap(stage.screen.slotRows["slot"]?.keys.first)
