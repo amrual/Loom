@@ -5068,6 +5068,148 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
     }
 
+    private var pages: [(slot: [UInt8], read: UInt8)] = []
+
+    private func ledSlot(_ inner: LoomView, _ modifiers: String = "") throws -> LoomView {
+        let outer = try document("VStack { Media(\"slot\").frame(width: 80, height: 40).id(\"slot\")\(modifiers) }", ["slot": inner], height: 80)
+        try show(outer)
+        XCTAssertNotNil(Desktop.main.lead())
+        XCTAssertFalse(gather().isEmpty)
+        return outer
+    }
+
+    private func button(_ label: String) throws -> LoomView {
+        try document("Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }.accessibilityLabel(\"\(label)\").accessibility(role: \"button\")")
+    }
+
+    private func gather() -> [(slot: [UInt8], read: UInt8)] {
+        var rest = (stage.screen.runtime.answersWindow?(windowQuestion(size, 100)) ?? [0, 0, 0, 0])[...]
+        func take(_ count: Int) -> [UInt8] {
+            defer { rest = rest.dropFirst(count) }
+            return Array(rest.prefix(count))
+        }
+        func length() -> Int { take(4).reversed().reduce(0) { $0 << 8 | Int($1) } }
+        pages = (0 ..< length()).map { _ in
+            let slot = take(length())
+            _ = take(8)
+            return (slot, take(1).first ?? 0)
+        }
+        return pages
+    }
+
+    private func wire(_ number: some FixedWidthInteger) -> [UInt8] { (0 ..< number.bitWidth / 8).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) } }
+
+    private func rowsQuestion(_ slot: [UInt8] = Array("slot".utf8), waits: UInt8 = 0, width: Double = 400) -> [UInt8] {
+        [1, waits] + [0, 0, width, 300].flatMap { wire($0.bitPattern) } + slot
+    }
+
+    private func actQuestion(_ id: UInt64, _ part: UInt32, _ text: [UInt8] = []) -> [UInt8] {
+        [2] + wire(id) + wire(part) + wire(Access.Action.press.rawValue) + wire(Double.nan.bitPattern) + text
+    }
+
+    private var rows: [(key: Screen.Described, value: Access.Node)] { stage.screen.slotRows.values.flatMap { Array($0) } }
+
+    private func told(waits: UInt8 = 0) -> [String] {
+        for page in pages { XCTAssertNil(stage.screen.runtime.answersWindow?(rowsQuestion(page.slot, waits: waits))) }
+        return rows.map(\.value.label).filter { !$0.isEmpty }.sorted()
+    }
+
+    private func press(told label: String) throws {
+        let row = try XCTUnwrap(rows.first { $0.value.label == label }?.key)
+        XCTAssertNil(stage.screen.runtime.answersWindow?(actQuestion(row.id, row.part)))
+    }
+
+    func testALedWindowReadsEveryHeldPageByTheRowsOfTheAppAndPressesThem() throws {
+        readSpokenRows()
+        let inner = try button("drawn"), row = SpokenRow("Ann")
+        var heard: [String] = []
+        inner.onEmit = { name, _ in heard.append(name) }
+        row.read.press = { heard.append("press"); return true }
+        _ = try ledSlot(inner)
+        XCTAssertEqual(gather().map(\.read), pages.map { _ in 2 })
+        XCTAssertEqual(told(), ["drawn"])
+        let drawn = try XCTUnwrap(rows.first { $0.value.label == "drawn" }?.key)
+        XCTAssertEqual(drawn.id >> 61, 5, "the bit of the rows of the app beside the bit the window gives its own rows")
+        XCTAssertEqual(Access.hostRow, 1 << 63)
+        try press(told: "drawn")
+        XCTAssertEqual(heard, ["tap"])
+        inner.hostedAccessibilityList = LoomHostedAccessibilityList(rows: { [row] })
+        XCTAssertFalse(gather().isEmpty)
+        XCTAssertEqual(told(), ["Ann"])
+        XCTAssertTrue(try XCTUnwrap(rows.first { $0.value.label == "Ann" }?.key).id >> 63 == 1)
+        try press(told: "Ann")
+        XCTAssertEqual(heard, ["tap", "press"])
+    }
+
+    func testALedWindowPressesOnlyWhatTheLastAnswerOfItsSlotTold() throws {
+        let inner = try button("drawn")
+        var heard: [String] = []
+        inner.onEmit = { name, _ in heard.append(name) }
+        _ = try ledSlot(inner)
+        XCTAssertEqual(told(), ["drawn"])
+        let row = try XCTUnwrap(rows.first { $0.value.label == "drawn" }?.key)
+        for (id, part) in [(row.id + 1, row.part), (row.id, row.part + 1), (row.id & ~Access.hostRow, row.part)] {
+            XCTAssertNil(stage.screen.runtime.answersWindow?(actQuestion(id, part)))
+        }
+        XCTAssertNil(stage.screen.runtime.answersWindow?(Array(actQuestion(row.id, row.part).dropLast())))
+        XCTAssertNil(stage.screen.runtime.answersWindow?(actQuestion(row.id, row.part, [255])))
+        XCTAssertEqual(heard, [])
+        XCTAssertEqual(told(waits: 1), [])
+        XCTAssertNil(stage.screen.runtime.answersWindow?(actQuestion(row.id, row.part)))
+        XCTAssertEqual(heard, [])
+        XCTAssertEqual(told(), ["drawn"])
+        try press(told: "drawn")
+        XCTAssertEqual(heard, ["tap"])
+    }
+
+    func testAMalformedQuestionOfTheScreenReaderAnswersNothing() throws {
+        _ = try ledSlot(try button("drawn"))
+        for broken in [[1], Array(rowsQuestion().prefix(20)), rowsQuestion([]), rowsQuestion([255]), rowsQuestion(waits: 2), rowsQuestion(width: .infinity), rowsQuestion(width: .nan), [2], [2, 0, 0]] {
+            XCTAssertNil(stage.screen.runtime.answersWindow?(broken), "\(broken)")
+            XCTAssertTrue(stage.screen.slotRows.isEmpty, "\(broken)")
+        }
+        XCTAssertEqual(told(), ["drawn"])
+    }
+
+    func testALedWindowTellsASecretPageAsTheWindowThatIsNotLedDoes() throws {
+        let inner = try document("state word = \"4321\"\nVStack { Rect().frame(width: 80, height: 20).onTap { emit(\"tap\") }.accessibilityLabel(\"drawn\").accessibility(role: \"button\"); TextField(\"Password\", text: $word).frame(width: 80, height: 20) }")
+        inner.setAccessibilitySubrole(.secureTextField)
+        let outer = try document("VStack { Media(\"slot\").frame(width: 80, height: 40) }", ["slot": inner], height: 80)
+        try show(outer)
+        func facts(_ nodes: [Access.Node]) -> [String] {
+            nodes.map { "\($0.label)|\($0.value)|\($0.help)|\($0.allowed.rawValue)|\($0.names)|\($0.role)|\($0.selectedWord ?? "")|\($0.text == nil)|\($0.range == nil)" }.sorted()
+        }
+        let today = facts(stage.screen.accessNodes().filter { $0.screen !== stage.screen })
+        XCTAssertNotNil(Desktop.main.lead())
+        XCTAssertFalse(gather().isEmpty)
+        XCTAssertTrue(told().contains("drawn"))
+        let heard = rows.map(\.value)
+        XCTAssertEqual(facts(heard), today)
+        XCTAssertFalse(facts(heard).joined().contains("4321"))
+        XCTAssertTrue(heard.allSatisfy { $0.value.isEmpty && $0.text == nil && $0.selectedWord == nil })
+    }
+
+    func testALedWindowNeverTellsAPageThatIsHiddenUnreadableOrLeftOut() throws {
+        let child = try Screen(document: LoomCompiler.compile("Rect().fillWidth().fillHeight().accessibilityLabel(\"drawn\")"), title: "", size: CGSize(width: 80, height: 40), state: [:])
+        let outer = try document("VStack { Media(\"slot\").frame(width: 80, height: 40).id(\"slot\") }", height: 80)
+        try XCTUnwrap(outer.surface as? Screen).embedded = { $0 == "slot" ? child : nil }
+        try show(outer)
+        XCTAssertNotNil(Desktop.main.lead())
+        XCTAssertFalse(gather().isEmpty)
+        XCTAssertEqual(told(), ["drawn"])
+        outer.usesAccessibilityRowProxy = { $0.style.id == "slot" }
+        outer.accessibilityRowProxyPolicy = { ("slot", false, nil) }
+        XCTAssertEqual(told(), [], "left out")
+        outer.usesAccessibilityRowProxy = nil
+        XCTAssertEqual(told(), ["drawn"])
+        child.isAccessibilityHidden = true
+        XCTAssertEqual(told(), [], "hidden")
+        for role in ["none", "sensitive"] {
+            _ = try ledSlot(try button("drawn"), ".accessibility(role: \"\(role)\")")
+            XCTAssertEqual(told(), [], role)
+        }
+    }
+
     func testACompositionThatTheProgramEndsStartsANewInputSession() throws {
         var (editor, session) = try typedEditor()
         for (kind, text) in [(UInt32(1), "ni"), (1, "nih"), (0, "one "), (1, "hao"), (1, ""), (1, "ma")] {

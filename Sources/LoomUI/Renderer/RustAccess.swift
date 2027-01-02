@@ -33,12 +33,9 @@ extension Screen {
         let proxy = policy.flatMap { hostingView?.element(id: $0.id) }.flatMap { owner.handles([$0]).first }
         for case let .list(row) in rows {
             if row.count == 6 {
-                guard let name = row[0].asString, let child = nested[name], child.parent === self, child.isReadable(readsSensitive),
-                      let element = child.hostElement, !hostLeavesOut(element) else { continue }
+                guard let name = row[0].asString else { continue }
                 let frame = CGRect(x: row[2].asDouble ?? 0, y: row[3].asDouble ?? 0, width: row[4].asDouble ?? 0, height: row[5].asDouble ?? 0)
-                var inner = child.accessNodes(readsSensitive: readsSensitive, in: placement.bounds(frame), isEmbedded: true)
-                if row[1].isTruthy { for i in inner.indices where !inner[i].busy { inner[i].markBusy(spokenWord("Loading")) } }
-                nodes += inner
+                nodes += slotNodes(name, readsSensitive: readsSensitive, in: placement.bounds(frame), waits: row[1].isTruthy)
             } else if var node = rustNode(row, owner, page, revision, readsSensitive, inside, &reader) {
                 if let proxy, let policy, node.hostedInstance == UInt64(truncatingIfNeeded: proxy.id) {
                     guard !hostLeavesOut(proxy.element) else { continue }
@@ -54,6 +51,13 @@ extension Screen {
         }
         Access.nameByHeadings(&nodes)
         return nodes
+    }
+
+    func slotNodes(_ name: String, readsSensitive: Bool, in area: CGRect, waits: Bool) -> [Access.Node] {
+        guard let child = nested[name], child.parent === self, child.isReadable(readsSensitive), let element = child.hostElement, !hostLeavesOut(element) else { return [] }
+        var inner = child.accessNodes(readsSensitive: readsSensitive, in: area, isEmbedded: true)
+        if waits { for i in inner.indices where !inner[i].busy { inner[i].markBusy(spokenWord("Loading")) } }
+        return inner
     }
 
     private func rustNode(_ row: [Value], _ owner: RustHostedPage, _ page: UInt64, _ revision: UInt64, _ sensitive: Bool, _ area: CGRect, _ speech: inout LoomRustReader) -> Access.Node? {

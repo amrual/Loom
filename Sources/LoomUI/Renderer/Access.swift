@@ -85,8 +85,8 @@ public struct Access {
 
         var selectedWord: String? { selected == true ? screen?.spokenWord("Selected") : nil }
 
-        func send() {
-            loom_access_node(id, part, LoomAccessNode(x: Float(frame.minX), y: Float(frame.minY), w: Float(frame.width), h: Float(frame.height), role: role.rawValue, flags: flags,
+        func send(marked: UInt64 = 0) {
+            loom_access_node(id | marked, part, LoomAccessNode(x: Float(frame.minX), y: Float(frame.minY), w: Float(frame.width), h: Float(frame.height), role: role.rawValue, flags: flags,
                                                       value: range?.value ?? 0, low: range?.low ?? 0, high: range?.high ?? 0, jump: jump), Self.clean(label), Self.clean(value), Self.clean(help))
             if let selectedWord { loom_access_selected_word(Self.clean(selectedWord)) }
             for name in names { loom_access_action(Self.clean(name)) }
@@ -99,6 +99,7 @@ public struct Access {
     }
 
     static let actionPart: UInt32 = 1 << 31
+    static let hostRow: UInt64 = 1 << 63
 
     static func joinHosts(_ nodes: inout [Node]) {
         func belongs(_ node: Node, to screen: Screen) -> Bool { node.screen.map { sequence(first: $0, next: \.parent).contains { $0 === screen } } == true }

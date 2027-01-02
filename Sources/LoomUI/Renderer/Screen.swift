@@ -600,6 +600,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     let themeListeners = LoomThemeListeners()
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
+    var slotRows: [String: [Described: Access.Node]] = [:]
     var hostedOwners = HostedOwners()
     let loadMore = LoomLoadMoreTracker()
     private var unrevealed: Element?
@@ -2154,7 +2155,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func stirHostedPage() -> Bool { runtime.request([.string("mediaChanged"), .list([]), .bool(true)]) != nil }
 
     private func follow(window told: [UInt8]) {
-        let numbers = stride(from: 0, to: told.count, by: 8).map { at in Double(bitPattern: told[at ..< at + 8].reversed().reduce(0) { $0 << 8 | UInt64($1) }) }
+        let numbers = stride(from: 0, to: told.count, by: 8).map { at in Double(bitPattern: Self.whole(told[at ..< at + 8])) }
         let room = CGSize(width: numbers[0], height: numbers[1]), time = numbers[3]
         arranged?(room, numbers[2], time)
         enter(room, scale: numbers[2], time: time)
@@ -2183,7 +2184,25 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.flights != nil || nested.values.contains(where: \.awaitsAnswer) || raised.values.contains { $0.presented != nil && $0.screen.runtime.hasPendingChanges }
     }
 
+    private static func whole(_ bytes: ArraySlice<UInt8>) -> UInt64 { bytes.reversed().reduce(0) { $0 << 8 | UInt64($1) } }
+
+    private func answerReader(_ question: [UInt8]) {
+        func whole(_ from: Int, _ count: Int = 8) -> UInt64 { Self.whole(question[from ..< from + count]) }
+        if question.count > 34, question[0] == 1, question[1] <= 1, let slot = String(bytes: question[34...], encoding: .utf8) {
+            let sides = [2, 10, 18, 26].map { Double(bitPattern: whole($0)) }, reads = loom_access_screen_reader()
+            guard sides.allSatisfy(\.isFinite) else { return }
+            var nodes = Self.placeHosts(slotNodes(slot, readsSensitive: reads, in: CGRect(x: sides[0], y: sides[1], width: sides[2], height: sides[3]), waits: question[1] == 1), readsSensitive: reads)
+            Access.joinHosts(&nodes)
+            slotRows[slot] = Dictionary((question[1] == 1 ? [] : nodes).map { (Described(id: $0.id | Access.hostRow, part: $0.part), $0) }, uniquingKeysWith: { first, _ in first })
+            for node in nodes { node.send(marked: Access.hostRow) }
+        } else if question.count >= 25, question[0] == 2, let text = String(bytes: question[25...], encoding: .utf8) {
+            described = slotRows.values.reduce(into: [:]) { $0.merge($1) { $1 } }
+            perform(whole(1), part: UInt32(whole(9, 4)), action: UInt32(whole(13, 4)), value: Double(bitPattern: whole(17)), text: text)
+        }
+    }
+
     private func answerWindow(_ question: [UInt8]) -> [UInt8]? {
+        if question.first == 1 || question.first == 2 { answerReader(question) }
         if question == [3] { return Array((inputCaptureHint ?? PointerLock.hint ?? "").utf8) }
         if question.first == 6 || question.first == 7 { return located?(question) }
         if question.first == 5 { return offered.map { [$0(Array(question.dropFirst()))] } }
@@ -2204,7 +2223,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             child.toldPage = child.hostedPage?.handle
             if let page = child.toldPage { pages.append((slot, page, child.passesThroughNonInteractive)) }
         }
-        (nestedBefore, nested) = ([:], seated)
+        (nestedBefore, nested, slotRows) = ([:], seated, slotRows.filter { seated[$0.key] != nil })
         func bytes(_ number: some FixedWidthInteger) -> [UInt8] { stride(from: 0, to: number.bitWidth, by: 8).map { UInt8(truncatingIfNeeded: number >> $0) } }
         func text(_ text: String) -> [UInt8] { bytes(UInt32(text.utf8.count)) + Array(text.utf8) }
         func numbers(_ numbers: Double...) -> [UInt8] { numbers.flatMap { bytes($0.bitPattern) } }
@@ -2235,7 +2254,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if showsGuarded { isShielded = true }
         if awaitsAnswer { askAgain() }
-        return bytes(UInt32(pages.count)) + pages.flatMap { text($0.slot) + bytes($0.page) + [$0.passes ? 1 : 0] } + [(holdsViews ? 1 : 0) | (isShielded ? 2 : 0) | (LoomTypingHold.isWaiting ? 4 : LoomTypingHold.hasOpened ? 8 : 0)] + bytes(UInt32(planes.count)) + planes.flatMap { $0 }
+        return bytes(UInt32(pages.count)) + pages.flatMap { text($0.slot) + bytes($0.page) + [$0.passes ? 3 : 2] } + [(holdsViews ? 1 : 0) | (isShielded ? 2 : 0) | (LoomTypingHold.isWaiting ? 4 : LoomTypingHold.hasOpened ? 8 : 0)] + bytes(UInt32(planes.count)) + planes.flatMap { $0 }
     }
 
     func submitSecret(_ name: String, _ text: String) {
