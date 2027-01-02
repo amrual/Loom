@@ -37,7 +37,7 @@ fn offset(page: &Page, x: f64, y: f64) -> f64 {
 }
 
 fn right(page: &Page, x: f32, y: f32) {
-    page.click([x, y], true);
+    page.click([x.into(), y.into()], true);
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn a_notch_goes_to_the_first_inner_page_that_scrolls_under_it() {
     let button = "ZStack(alignment: .topLeading) { Rect().frame(width: 80, height: 40).onTap { } }.fillWidth().fillHeight()";
     let pages = RefCell::new(Vec::<Page>::new());
     let places = || [offset(&pages.borrow()[0], 20., 20.), offset(&pages.borrow()[1], 20., 20.)];
-    let notch = |x: f32| move |page: &Page, _: &Heard| page.scroll([x, 20.], [0., -30.], false, 0);
+    let notch = |x: f64| move |page: &Page, _: &Heard| page.scroll([x, 20.], [0., -30.], false, 0);
     let (first, second) = (notch(20.), notch(60.));
     run(source, [200., 200.], &[
         &|page, heard| *pages.borrow_mut() = [("list", FULL_LIST, false), ("strip", strip, true), ("button", button, true)].map(|(slot, source, through)| embed(page, slot, source, heard, through)).into(),
@@ -157,7 +157,7 @@ fn an_overlay_leaves_to_the_page_below_what_its_controls_do_not_take() {
         let mut events = tidy(heard.take());
         if scrolled {
             events.push("below scrolls".to_owned());
-            page.scroll([x, y], [0., 30.], true, 0);
+            page.scroll([x.into(), y.into()], [0., 30.], true, 0);
         }
         mouse_at(page, -10., -10., false);
         events.extend(tidy(heard.take()));
@@ -434,8 +434,8 @@ fn typing_with_an_open_edit_menu_selects_a_command_and_leaves_the_text_alone() {
         page.wait(0.2);
         true
     });
-    assert_eq!(tidy(events).last().map(String::as_str), Some("typed !"));
-    assert_eq!(tidy(events).len(), 5);
+    let events = tidy(events);
+    assert_eq!((events.len(), events.last().map(String::as_str)), (5, Some("typed !")), "{events:?}");
 }
 
 #[test]
