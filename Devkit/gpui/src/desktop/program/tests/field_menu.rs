@@ -44,7 +44,7 @@ pub(super) const RUSSIAN: [(&str, &str); 8] = [("VoiceOver.Common.Undo", "Отм
     ("x3v-GG-iWU.title", "Копировать"), ("gVA-U4-sdL.title", "Вставить"), ("pa3-QI-u2k.title", "Удалить"), ("Ruw-6m-B2m.title", "Выбрать все"),
     ("Text.Context.Copy.Link", "Копировать ссылку")];
 
-fn translated(strings: &[(&str, &str)], source: &str, step: impl FnMut(u32, &Page) -> bool) {
+fn translated(strings: &'static [(&'static str, &'static str)], source: &str, step: impl FnMut(u32, &Page) -> bool) {
     let _guard = exclusive();
     let libraries = Libraries::standard();
     let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
@@ -93,11 +93,11 @@ fn the_shown_menu_of_every_kind_of_field_and_its_reader_are_in_the_language_of_t
 
 #[test]
 fn the_menu_is_as_wide_as_its_longest_word() {
-    let long = "Выделить ".repeat(20);
-    for (word, expected) in [("All", Some(160.)), ("Выделить весь текст этого поля", None), (long.as_str(), Some(320.))] {
+    let long: &str = "Выделить ".repeat(20).leak();
+    for (word, expected) in [("All", Some(160.)), ("Выделить весь текст этого поля", None), (long, Some(320.))] {
         let source = format!("state text = \"word\"\nVStack(spacing: 0) {{ if text == \"word\" {{ Text(\"{word}\").fontSize(13).lineLimit(1) }} TextField(\"Name\", text: $text).fillWidth().fillHeight() }}");
         let (mut written, mut shown) = (0., (0., Vec::new()));
-        translated(&[("Ruw-6m-B2m.title", word)], &source, |index, page| {
+        translated(Vec::leak(vec![("Ruw-6m-B2m.title", word)]), &source, |index, page| {
             match index {
                 0 => {
                     written = read_aloud(page).iter().find(|row| row.texts[0] == word).map_or(0., |row| f64::from(row.frame[2]));
@@ -118,10 +118,10 @@ fn the_menu_is_as_wide_as_its_longest_word() {
 #[test]
 fn a_screen_reader_names_the_fields_of_a_time_and_of_a_code_in_the_language_of_the_app() {
     let source = r#"VStack { TimePicker(time: ["hours": 9, "minutes": 5, "seconds": 7]).frame(width: 120, height: 30) CodeField(count: 2) }"#;
-    let russian = [("VoiceOver.Common.Time", "Время"), ("VoiceOver.Common.Hours", "Часы"), ("VoiceOver.Common.Minutes", "Минуты"), ("VoiceOver.Common.DigitOf", "Цифра %1$d из %2$d")];
+    const NAMED: &[(&str, &str)] = &[("VoiceOver.Common.Time", "Время"), ("VoiceOver.Common.Hours", "Часы"), ("VoiceOver.Common.Minutes", "Минуты"), ("VoiceOver.Common.DigitOf", "Цифра %1$d из %2$d")];
     for (strings, names) in [
-        (&russian[..], ["Время", "Часы", "Минуты", "Seconds", "", "Цифра 1 из 2", "Цифра 2 из 2"]),
-        (&[][..], ["Time", "Hours", "Minutes", "Seconds", "", "Digit 1 of 2", "Digit 2 of 2"]),
+        (NAMED, ["Время", "Часы", "Минуты", "Seconds", "", "Цифра 1 из 2", "Цифра 2 из 2"]),
+        (&[], ["Time", "Hours", "Minutes", "Seconds", "", "Digit 1 of 2", "Digit 2 of 2"]),
     ] {
         let mut read = Vec::new();
         translated(strings, source, |_, page| {

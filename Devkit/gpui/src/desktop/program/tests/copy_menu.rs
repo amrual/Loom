@@ -20,7 +20,7 @@ fn selecting(source: &str, step: impl FnMut(u32, &Page, &Heard) -> bool) -> Vec<
     selecting_in(&[], [400., 100.], source, step)
 }
 
-fn selecting_in(strings: &[(&str, &str)], size: [f32; 2], source: &str, mut step: impl FnMut(u32, &Page, &Heard) -> bool) -> Vec<String> {
+fn selecting_in(strings: &'static [(&'static str, &'static str)], size: [f32; 2], source: &str, mut step: impl FnMut(u32, &Page, &Heard) -> bool) -> Vec<String> {
     let _guard = exclusive();
     let libraries = Libraries::standard();
     let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
