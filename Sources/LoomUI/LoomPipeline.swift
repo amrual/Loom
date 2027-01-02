@@ -50,17 +50,4 @@ final class LoomPipeline {
         (textSystem.theme, renderer.theme) = (theme, theme)
     }
 
-    func retheme(_ next: LoomTheme, runtime: LoomRustSession, keepsLayout: Bool) {
-        textSystem.theme = next
-        textSystem.reset()
-        renderer.theme = next
-    }
-}
-
-extension LoomThemeChange {
-    init(from old: LoomTheme, to next: LoomTheme) {
-        self.init(sameFonts: next.sameFonts(old), sameFontFamily: next.nativeFonts == old.nativeFonts && next.fontFamily == old.fontFamily,
-                  sameImageScale: next.imageScale == old.imageScale, sameSegments: next.compactSegmentStyle == old.compactSegmentStyle,
-                  sameFilter: next.colorFilter == old.colorFilter)
-    }
 }

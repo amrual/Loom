@@ -274,8 +274,7 @@ impl Stage {
         for (at, item) in self.frame.items.iter().enumerate().skip(start) {
             match &item.shape {
                 Shape::Row(row, by) if row.pictures.contains(&data.id) && !item.clip.is_empty() => {
-                    if cycle.outline.id != 0
-                        || self.layers.reads_item(at, &(row.ink + *by))
+                    if self.layers.reads_item(at, &(row.ink + *by))
                         || self.parts.drawn.iter().any(|part| part.items.contains(&at))
                     {
                         return false;
@@ -308,12 +307,22 @@ impl Stage {
             let mut wait = wait;
             if cycle.arrival.is_some() {
                 wait = 0.;
-            } else if cycle.outline.id != 0
-                && let LoopTarget::Image(draw) = &target
-                && draw.data.size(0).width.0 > 1
-            {
-                if let Shape::Image(initial) = &mut self.frame.items[at].shape { initial.opacity *= 0.2; }
-                if !cycle.reduced { wait = 0.; }
+            } else if cycle.outline.id != 0 {
+                match &target {
+                    LoopTarget::Image(draw) if draw.data.size(0).width.0 > 1 => {
+                        if let Shape::Image(initial) = &mut self.frame.items[at].shape { initial.opacity *= 0.2; }
+                        if !cycle.reduced { wait = 0.; }
+                    }
+                    LoopTarget::Row(_, _, draw) if draw.data.size(0).width.0 > 1 => {
+                        if let Shape::Row(row, _) = &mut self.frame.items[at].shape
+                            && let Some(dimmed) = row.dimmed(draw.data.id, 0.2)
+                        {
+                            *row = dimmed;
+                        }
+                        if !cycle.reduced { wait = 0.; }
+                    }
+                    _ => {}
+                }
             }
             self.play_slot(at, clip, Draw::Loop(cycle, target), wait);
         }
@@ -1022,22 +1031,55 @@ impl Part {
                     }
                     LoopTarget::Row(row, by, draw) => {
                         let clip = self.clip;
-                        if id != 0 {
-                            if let Some(data) = crate::desktop::media::still(id) {
-                                let mut items = row.expanded(*by, &clip);
-                                for item in &mut items {
+                        let has_outline = cycle.outline.id != 0;
+                        if id == 0 && !has_outline {
+                            if sample.is_some() {
+                                stage(|s| s.frame.items.push(Item {
+                                    clip,
+                                    shape: Shape::Row(row.clone(), *by),
+                                    curve: gpui::CornerCurve::Circular,
+                                }));
+                            }
+                        } else {
+                            let data = if id != 0 {
+                                let found = crate::desktop::media::still(id);
+                                if found.is_none() { wait = -1.; }
+                                found
+                            } else {
+                                None
+                            };
+                            if id == 0 || data.is_some() {
+                                let items = row.expanded(*by, &clip);
+                                let keep_original = (cycle.restages || !has_outline) && sample.is_some();
+                                if has_outline && id != 0 { cycle.arrival.get_or_insert(time); }
+                                let mut outline_next: Option<f64> = None;
+                                for mut item in items {
                                     if let Shape::Image(image) = &mut item.shape && image.data.id == draw.data.id {
-                                        image.data = data.clone();
+                                        let shifted = image.clone();
+                                        let item_clip = item.clip;
+                                        if let Some(data) = &data {
+                                            image.data = data.clone();
+                                            stage(|s| s.frame.items.push(item));
+                                        } else if keep_original {
+                                            stage(|s| s.frame.items.push(item));
+                                        }
+                                        if has_outline {
+                                            stage(|s| s.clips.push(item_clip));
+                                            if let Some(next) = cycle.paint_outline(&shifted, time) {
+                                                outline_next = Some(outline_next.map_or(next, |cur| cur.min(next)));
+                                            }
+                                            stage(|s| { s.clips.pop(); });
+                                        }
+                                    } else {
+                                        stage(|s| s.frame.items.push(item));
                                     }
                                 }
-                                stage(|s| s.frame.items.extend(items));
-                            } else { wait = -1.; }
-                        } else if sample.is_some() {
-                            stage(|s| s.frame.items.push(Item {
-                                clip,
-                                shape: Shape::Row(row.clone(), *by),
-                                curve: gpui::CornerCurve::Circular,
-                            }));
+                                if has_outline {
+                                    if let Some(next) = outline_next { wait = next; }
+                                    else if cycle.arrival.is_some() { cycle.outline = Default::default(); }
+                                    else { wait = f64::INFINITY; }
+                                }
+                            }
                         }
                     }
                 }

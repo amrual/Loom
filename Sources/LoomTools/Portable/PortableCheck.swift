@@ -87,7 +87,6 @@ public enum LoomPortableCheck {
         trust: LoomTrust = .app,
         theme: LoomThemeVocabulary? = nil,
         performanceChecks: Bool = true,
-        localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil,
         warnings: ((CompileError) -> Void)? = nil
     ) throws -> Document {
         let text = try source ?? String(contentsOf: file, encoding: .utf8)
@@ -103,8 +102,7 @@ public enum LoomPortableCheck {
             sourceID: resolvedFolder.appendingPathComponent(file.lastPathComponent).path,
             theme: theme,
             performanceChecks: performanceChecks,
-            warnings: warnings,
-            localizationReferences: localizationReferences
+            warnings: warnings
         )
         document.symbols?.assignRootFile(file.lastPathComponent, directories: [folder.path, resolvedFolder.path])
         return document

@@ -7,7 +7,7 @@ import LoomCore
 import LoomCoreAnimation
 import LoomCoreAnimationCA
 
-class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost {
+final class LoomPageLayers: LoomTextLayerHost {
     weak var hostView: LoomHost?
     var theme: LoomTheme { didSet { themeGeneration &+= 1 } }
     var materialTint: (value: Value, generation: Int, color: CGColor)?
@@ -17,7 +17,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost {
     var fractionalFrames = false
     var space = LoomRasterSpace.of(nil)
     var renderMargins: (create: CGFloat, keep: CGFloat) = (200, 520) { didSet { renderMargins.keep = max(renderMargins.create, renderMargins.keep) } }
-    var hostedPlaybackChecks = 0, hostedPlaybackSkips = 0
+    var hostedPlaybackSkips = 0
     static var skipsStableHostedPlayback = true
     let gradientSpaces = LoomGradientSpaces<CAGradientLayer>()
     var windowInactive = false
@@ -27,7 +27,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost {
     var emitterGate = LoomUserActionGate(runsPerAction: LoomEffectBudget.plugin.emitters)
     var shaderLibrary: Int?, portableShaders: Set<String> = []
     var hostedLayers: LoomHostedLayerFactory?
-    func offersHostedLayer(_ e: Element) -> Bool { hostedLayers != nil }
     var raisedHost: (() -> CALayer?)?
     private(set) lazy var pausedLayers = NSHashTable<CALayer>.weakObjects()
     var nativeKinds: Set<NodeKind> = [.searchField, .tokenField]
@@ -46,16 +45,11 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost {
     private(set) var playingHosts: [LoomLayer] = []
     private(set) lazy var dataHostedLayers = NSHashTable<LoomLayer>.weakObjects()
     private(set) lazy var activeHosts = NSHashTable<LoomLayer>.weakObjects()
-    var activeSlack: HostedPlaybackSlack?, idleSlack: HostedPlaybackSlack?
+    var playbackViewport: CGRect?
     var unplacedHosts: [LoomLayer] = []
     private(set) lazy var motionHosts = NSHashTable<LoomLayer>.weakObjects()
     var layerHostShown = false
     private(set) lazy var viewportPlaybackHosts = NSHashTable<LoomLayer>.weakObjects()
-    var hostedStartDwell: CFTimeInterval = 0
-    var hostedStartBudget = Int.max, hostedStartScans = 0
-    var heldHostedStarts = false
-    var hostedStartClock: () -> CFTimeInterval = CACurrentMediaTime
-    var playsInBackgroundWindow = false, backgroundPlayback = false
     var hasPlayableMedia: Bool { inlineMediaLayers.count > 0 || playingHosts.count > 0 || viewportPlaybackHosts.count > 0 }
     var onInlineMedia: (() -> Void)?
 
@@ -63,7 +57,8 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost {
 
     func addPlayingHost(_ l: LoomLayer) {
         guard l.playingHostIndex == nil else { return }
-        l.hostedGeneration = -1
+        l.hostedRect = nil
+        if playbackViewport != nil { unplacedHosts.append(l) }
         l.playingHostIndex = playingHosts.count
         playingHosts.append(l)
     }
@@ -78,11 +73,11 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost {
         last.playingHostIndex = i
     }
 
-    func updateInlinePlayback(visible: CGRect?, attachedViewport: CGRect? = nil) {
+    func updateInlinePlayback(visible: CGRect?) {
         if playingHosts.count > 0 { updateHostedPlayback(visible: visible) }
         for media in inlineMediaLayers.allObjects {
             guard let layer = media.parent, media.hasMedia else { inlineMediaLayers.remove(media); continue }
-            media.updatePlayback(visible: backgroundPlayback ? nil : visible) { layer.convert($0, to: root) }
+            media.updatePlayback(visible: visible) { layer.convert($0, to: root) }
         }
     }
 

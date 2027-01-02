@@ -175,6 +175,7 @@ extension LoomMacPageView {
             apply(settings, context: context)
             return updateNow()
         }
+        let interrupted = landing?.reply
         let destination = Destination { [unowned self] page, _, values, _ in
             try replace(document, on: page, context: context, values: values, images: nil)
             try page.attach(session) { [weak self] in self?.apply($0, context: context) }
@@ -183,6 +184,7 @@ extension LoomMacPageView {
         opened.page = next
         session.activateSources()
         updateNow()
+        interrupted?(false)
     }
 
     func mountedLayer(_ id: String) -> LoomLayer? { attachmentLayers(id: id).lazy.compactMap(loomLayer).first }

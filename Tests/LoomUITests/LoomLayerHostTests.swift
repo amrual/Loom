@@ -209,6 +209,10 @@ final class LoomLayerHostTests: XCTestCase {
         XCTAssertEqual(player.playable, [true])
         host.playsMedia = false
         XCTAssertEqual(player.playable, [true, false])
+        host.playsMedia = true
+        host.updateNow()
+        XCTAssertEqual(player.playable, [true, false, true])
+        XCTAssertEqual(requests, 1)
     }
 
     private let green = LoomTheme(colors: ["accent": color(0, 1, 0)], isDark: false)

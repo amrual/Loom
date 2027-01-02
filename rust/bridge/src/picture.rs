@@ -441,10 +441,12 @@ mod tests {
                     let i = (5 * 60 + x) * 4;
                     &pixels[i..i + 4]
                 };
-                assert_eq!(at(2), [0, 0, 255, 255]);
-                assert_eq!(at(17), [255, 0, 0, 255]);
+                for start in [0, 40] {
+                    assert_eq!(at(start + 2), [0, 0, 255, 255]);
+                    assert_eq!(at(start + 17), [255, 0, 0, 255]);
+                }
                 assert_eq!(at(22), middle);
-                assert_eq!(at(42), [0, 0, 255, 255]);
+                assert_eq!(at(37), if spread == "repeat" { [255, 0, 0, 255] } else { [0, 0, 255, 255] });
             }
         }
     }

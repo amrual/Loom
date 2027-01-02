@@ -37,7 +37,7 @@ public enum LoomWireBytes {
         let width = 4
         precondition(range.lowerBound >= data.startIndex && range.upperBound <= data.endIndex && range.count % width == 0)
         if range.isEmpty { return [] }
-        guard #available(macOS 10.14.4, *) else { return fallbackWords(data, in: range, as: UInt32.self, convert: convert) }
+        guard #available(macOS 10.14.4, *) else { return fallbackWords(data, in: range, convert: convert) }
         let bytes = data.span.extracting((range.lowerBound - data.startIndex)..<(range.upperBound - data.startIndex))
         func word(_ source: Span<UInt8>, _ index: Int) -> Element {
             convert(u32(source, at: index))
@@ -87,17 +87,12 @@ public enum LoomWireBytes {
 
     @inlinable
     @inline(__always)
-    static func fallbackWords<Element, Word: FixedWidthInteger & UnsignedInteger>(
-        _ data: Data,
-        in range: Range<Int>,
-        as: Word.Type,
-        convert: (Word) -> Element
-    ) -> [Element] {
-        let width = MemoryLayout<Word>.size
+    static func fallbackWords<Element>(_ data: Data, in range: Range<Int>, convert: (UInt32) -> Element) -> [Element] {
+        let width = 4
         var result: [Element] = []
         result.reserveCapacity(range.count / width)
         for index in stride(from: range.lowerBound, to: range.upperBound, by: width) {
-            result.append(convert(word(data, at: index, as: Word.self)))
+            result.append(convert(word(data, at: index, as: UInt32.self)))
         }
         return result
     }
@@ -122,21 +117,13 @@ public enum LoomWireBytes {
 
     @inlinable
     public static func appendWords(_ values: [UInt32], to data: inout Data) {
-        appendWords(values, to: &data) { $0 }
-    }
-
-    @inlinable
-    static func appendWords<Element, Word: FixedWidthInteger & UnsignedInteger>(
-        _ values: [Element], to data: inout Data, convert: (Element) -> Word
-    ) {
         guard !values.isEmpty else { return }
         if #available(macOS 10.14.4, *) {
-            let width = MemoryLayout<Word>.size
+            let width = 4
             var offset = data.count
             data.count += values.count * width
             var bytes = data.mutableSpan
-            for value in values {
-                let word = convert(value)
+            for word in values {
                 precondition(offset >= 0 && offset <= bytes.count - width)
                 for byte in 0..<width {
                     bytes[offset + byte] = UInt8(truncatingIfNeeded: word >> (8 * byte))
@@ -144,19 +131,16 @@ public enum LoomWireBytes {
                 offset += width
             }
         } else {
-            data.append(contentsOf: fallbackBytes(values, convert: convert))
+            data.append(contentsOf: fallbackBytes(values))
         }
     }
 
     @inlinable
-    static func fallbackBytes<Element, Word: FixedWidthInteger & UnsignedInteger>(
-        _ values: [Element], convert: (Element) -> Word
-    ) -> [UInt8] {
-        let width = MemoryLayout<Word>.size
+    static func fallbackBytes(_ values: [UInt32]) -> [UInt8] {
+        let width = 4
         var bytes: [UInt8] = []
         bytes.reserveCapacity(values.count * width)
-        for value in values {
-            let word = convert(value)
+        for word in values {
             for byte in 0..<width { bytes.append(UInt8(truncatingIfNeeded: word >> (8 * byte))) }
         }
         return bytes

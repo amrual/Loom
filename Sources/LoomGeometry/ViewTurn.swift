@@ -35,10 +35,18 @@ public struct LoomViewTurn: Equatable {
 
 package extension CGRect {
     func lowered(by height: CGFloat) -> CGRect { isNull ? self : CGRect(x: minX, y: minY, width: width, height: self.height + height) }
+
+    @inlinable
     func box(_ place: (CGPoint) -> CGPoint) -> CGRect {
         guard !isNull else { return self }
-        let corners = [minX, maxX].flatMap { x in [minY, maxY].map { place(CGPoint(x: x, y: $0)) } }
-        let across = corners.map(\.x).sorted(), down = corners.map(\.y).sorted()
-        return CGRect(x: across[0], y: down[0], width: across[3] - across[0], height: down[3] - down[0])
+        let a = place(CGPoint(x: minX, y: minY))
+        let b = place(CGPoint(x: minX, y: maxY))
+        let c = place(CGPoint(x: maxX, y: minY))
+        let d = place(CGPoint(x: maxX, y: maxY))
+        let left = min(min(a.x, b.x), min(c.x, d.x))
+        let top = min(min(a.y, b.y), min(c.y, d.y))
+        let right = max(max(a.x, b.x), max(c.x, d.x))
+        let bottom = max(max(a.y, b.y), max(c.y, d.y))
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 }

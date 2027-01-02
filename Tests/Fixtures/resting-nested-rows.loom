@@ -1,8 +1,0 @@
-VStack {
-    for name in ["one", "two"] key name {
-        VStack {
-            Text(name).id(name)
-            for part in ["child"] key part { Text(part).id(name + part) }
-        }
-    }
-}

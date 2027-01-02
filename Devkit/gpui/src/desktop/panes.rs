@@ -1149,6 +1149,7 @@ mod tests {
         static OFFERS: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
         static MOVES_TEXT: Cell<Option<u8>> = const { Cell::new(Some(1)) };
         static LINKS: Cell<usize> = const { Cell::new(0) };
+        static HIDDEN: Cell<bool> = const { Cell::new(false) };
         static SHIELD: RefCell<Vec<(u64, Option<u8>)>> = RefCell::default();
         static HELD_AS: Cell<u8> = const { Cell::new(0) };
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
@@ -1211,7 +1212,11 @@ mod tests {
             let reply = [text.unwrap_or_default().as_bytes(), &[text.is_some().into()], &page.to_le_bytes()].concat();
             loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
         } else if kind == 19 {
-            let reply = [b"LPI1\x06\x03\0\0\0\x01\x05".to_vec(), (LINK.len() as u32).to_le_bytes().to_vec(), LINK.into(), vec![0]].concat();
+            let reply = if HIDDEN.get() {
+                b"LPI1\x06\x03\0\0\0\x02\0\0".to_vec()
+            } else {
+                [b"LPI1\x06\x03\0\0\0\x01\x05".to_vec(), (LINK.len() as u32).to_le_bytes().to_vec(), LINK.into(), vec![0]].concat()
+            };
             loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
         } else if matches!(kind, 0 | 1 | 6 | 10 | 27) {
             let reply = [b"LPI1\x06\x02\0\0\0".to_vec(), [40_i64, 16].map(|side| [vec![3], side.to_le_bytes().to_vec()].concat()).concat()].concat();
@@ -1340,6 +1345,177 @@ mod tests {
             VIEWS.take();
             OFFERS.take();
             assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    const CURSORS: &str = "state taps = 0\nVStack(spacing: 0) { Rect().frame(width: 200, height: 40).cursor(\"crosshair\")\n\
+        Text { Span(\"hidden words\").spoiler() }.frame(width: 200, height: 30)\n\
+        Rect().frame(width: 200, height: 30).onTap { taps = taps + 1 } }";
+    const WORDS: f32 = 55.;
+    const PLAIN_GROUND: f32 = 85.;
+    const CROSS: f32 = 20.;
+    const APP: u32 = 6;
+
+    fn answer(flags: u8, cursor: u32) -> Option<Vec<u8>> {
+        Some([&[flags][..], &cursor.to_le_bytes()].concat())
+    }
+
+    fn shown_cursor() -> u32 {
+        loom_host_select_window(7);
+        let kind = super::super::stage::shown_cursor();
+        loom_host_select_window(0);
+        kind
+    }
+
+    fn hovers(cx: &mut TestAppContext, window: AnyWindowHandle, told: Option<Vec<u8>>, y: f32, held: Option<MouseButton>) -> u32 {
+        OFFERS.set(told);
+        VisualTestContext::from_window(window, cx).simulate_mouse_move(point(px(100.), px(y)), held, Default::default());
+        cx.run_until_parked();
+        draw(cx, window);
+        shown_cursor()
+    }
+
+    fn led_for_cursors(test: impl FnOnce(&mut TestAppContext, AnyWindowHandle, u64, [u32; 3])) {
+        two(|cx, _, _| {
+            let page = page_of(7, CURSORS);
+            VIEWS.set(vec![(7, Vec::new())]);
+            HIDDEN.set(true);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            let own = [CROSS, WORDS, PLAIN_GROUND].map(|y| hovers(cx, window, Some(vec![0]), y, None));
+            assert!(own[0] != 0 && own[1] != 0 && own[2] == 0 && own.iter().all(|&kind| kind != APP), "{own:?}");
+            test(cx, window, page, own);
+            HIDDEN.take();
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_cursor_held_by_a_press_is_let_go_with_the_button() {
+        led_for_cursors(|cx, window, _, [cross, _, _]| {
+            assert_eq!(hovers(cx, window, Some(vec![0]), CROSS, None), cross);
+            VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(CROSS)), MouseButton::Left, Default::default());
+            cx.run_until_parked();
+            assert_eq!(hovers(cx, window, Some(vec![0]), PLAIN_GROUND, Some(MouseButton::Left)), cross);
+            VisualTestContext::from_window(window, cx).simulate_mouse_up(point(px(100.), px(PLAIN_GROUND)), MouseButton::Left, Default::default());
+            cx.run_until_parked();
+            assert_eq!(hovers(cx, window, Some(vec![0]), PLAIN_GROUND, None), 0);
+        });
+    }
+
+    #[test]
+    fn the_cursor_the_app_names_is_shown_unless_the_page_keeps_its_own() {
+        led_for_cursors(|cx, window, _, [_, words, _]| {
+            for (told, y, expected) in [(0, CROSS, APP), (0, PLAIN_GROUND, APP), (0, WORDS, words), (1, CROSS, APP), (0, CROSS, APP)] {
+                assert_eq!(hovers(cx, window, answer(told, APP), y, None), expected, "{told} {y}");
+            }
+            assert_eq!(hovers(cx, window, answer(0, 0), CROSS, None), 0, "the arrow is a cursor the app may name");
+            assert_eq!(hovers(cx, window, answer(0, 18), CROSS, None), 18);
+        });
+    }
+
+    #[test]
+    fn a_held_cursor_wins_over_the_one_the_app_names() {
+        led_for_cursors(|cx, window, _, [_, words, _]| {
+            for (start, expected) in [(CROSS, APP), (WORDS, words)] {
+                assert_eq!(hovers(cx, window, answer(0, APP), start, None), expected);
+                VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(start)), MouseButton::Left, Default::default());
+                cx.run_until_parked();
+                for y in [PLAIN_GROUND, CROSS] {
+                    assert_eq!(hovers(cx, window, answer(0, 5), y, Some(MouseButton::Left)), expected, "{start} {y}");
+                }
+                VisualTestContext::from_window(window, cx).simulate_mouse_up(point(px(100.), px(CROSS)), MouseButton::Left, Default::default());
+                cx.run_until_parked();
+                assert_eq!(hovers(cx, window, answer(0, 5), PLAIN_GROUND, None), 5);
+            }
+        });
+    }
+
+    #[test]
+    fn the_cursor_the_app_named_is_forgotten_with_its_place() {
+        led_for_cursors(|cx, window, _, [cross, _, _]| {
+            let leaves = |cx: &mut TestAppContext, told: Option<Vec<u8>>| {
+                OFFERS.set(told);
+                let event = gpui::MouseExitEvent { position: point(px(100.), px(PLAIN_GROUND)), ..Default::default() };
+                VisualTestContext::from_window(window, cx).simulate_event(event);
+                cx.run_until_parked();
+                draw(cx, window);
+                shown_cursor()
+            };
+            for told in [Some(vec![0]), answer(0, APP)] {
+                assert_eq!(hovers(cx, window, answer(0, APP), PLAIN_GROUND, None), APP);
+                assert_eq!(leaves(cx, told), 0);
+            }
+            assert_eq!(hovers(cx, window, answer(1, APP), PLAIN_GROUND, None), APP);
+            assert_eq!(leaves(cx, Some(vec![0])), 0, "a taken place is forgotten too");
+            assert_eq!(hovers(cx, window, answer(1, APP), PLAIN_GROUND, None), APP);
+            assert_eq!(hovers(cx, window, Some(vec![1]), PLAIN_GROUND, None), 0);
+            assert_eq!(hovers(cx, window, answer(0, APP), PLAIN_GROUND, None), APP);
+            OFFERS.set(Some(vec![0]));
+            let turn = gpui::ScrollWheelEvent { position: point(px(100.), px(CROSS)), delta: gpui::ScrollDelta::Lines(point(0., -1.)), ..Default::default() };
+            VisualTestContext::from_window(window, cx).simulate_event(turn);
+            cx.run_until_parked();
+            draw(cx, window);
+            assert_eq!(shown_cursor(), cross, "the app named a cursor for another place");
+        });
+    }
+
+    #[test]
+    fn a_page_of_a_changed_document_starts_without_the_cursor_the_app_named() {
+        led_for_cursors(|cx, window, _, _| {
+            assert_eq!(hovers(cx, window, answer(0, APP), PLAIN_GROUND, None), APP);
+            let changed = page_of(7, &format!("state next = 1\n{CURSORS}"));
+            loom_host_select_window(7);
+            assert!(program::invite(7, changed, [200., 100.]));
+            program::enter(7);
+            loom_host_select_window(0);
+            OFFERS.set(Some(vec![0]));
+            stir_host(changed);
+            draw(cx, window);
+            assert_eq!(shown_cursor(), 0);
+            assert!(loom_bridge::loom_bridge_free(changed));
+        });
+    }
+
+    #[test]
+    fn a_cursor_answer_of_a_wrong_length_or_kind_takes_nothing_and_names_none() {
+        led_for_cursors(|cx, window, page, _| {
+            let wrong = [
+                vec![], vec![1, 6], vec![1, 6, 0, 0], [answer(1, APP).unwrap(), vec![0]].concat(),
+                answer(8, APP).unwrap(), answer(1, 19).unwrap(), answer(1, u32::MAX).unwrap(), answer(1, 0x0100).unwrap(),
+            ];
+            for told in wrong {
+                let before = taps(page);
+                assert_eq!(hovers(cx, window, Some(told.clone()), PLAIN_GROUND, None), 0, "{told:?}");
+                click_at(cx, window, PLAIN_GROUND);
+                assert_ne!(taps(page), before, "the page hears the press: {told:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn the_cursor_of_a_page_inside_wins_over_the_app_s() {
+        two(|cx, _, _| {
+            const INSIDE: &str = "VStack(spacing: 0) { Rect().frame(width: 200, height: 50).cursor(\"crosshair\")\n\
+                Rect().frame(width: 200, height: 50) }";
+            let [outer, inner] = [page_of(7, OUTER), page_of(8, INSIDE)];
+            HELD.set(vec![(7, "inner", inner)]);
+            VIEWS.set(vec![(7, Vec::new())]);
+            open_pages(cx, &[(7, outer)]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            let cross = hovers(cx, window, Some(vec![0]), 25., None);
+            assert!(cross != 0 && cross != APP);
+            assert_eq!(hovers(cx, window, answer(0, APP), 25., None), cross);
+            assert_eq!(hovers(cx, window, answer(0, APP), 75., None), APP);
+            assert_eq!(hovers(cx, window, answer(0, APP), 25., None), cross);
+            HELD.take();
+            VIEWS.take();
+            OFFERS.take();
+            assert!([outer, inner].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
         });
     }
 

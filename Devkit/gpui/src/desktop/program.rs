@@ -398,7 +398,8 @@ impl Page {
         if self.has_popup() {
             return 0;
         }
-        self.pointed().filter_map(|page| page.0.hands.cursor()).last().unwrap_or(0)
+        let left = self.0.host.cursor.get().filter(|_| self.0.hands.pointer.get().is_none());
+        self.pointed().skip(1).filter_map(|page| page.0.hands.cursor()).last().or(left).or(self.0.hands.cursor()).unwrap_or(0)
     }
 
     fn is_alone(&self) -> bool {
@@ -804,7 +805,11 @@ impl Page {
         window::loom_host_page_begin_at(now, false, false, 0, true, false);
         let menu = self.menu_under();
         let hands = &menu.as_ref().or(pointed.last()).unwrap_or(self).0.hands;
-        stage::loom_cursor(self.cursor_kind(), hands.is_pressed.get());
+        let is_held = hands.is_pressed.get();
+        if self.0.host.holds_cursor.replace(is_held) && !is_held {
+            stage::loom_cursor(u32::MAX, true);
+        }
+        stage::loom_cursor(self.cursor_kind(), is_held);
         self.name_children(&inner);
         window::loom_host_page_place(
             self.0.id, size[0], size[1], scale, 0., 0., 1., 1., false, background, c"".into(), 0., 0., 0, 0, 0,

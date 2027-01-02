@@ -5,7 +5,7 @@ import LoomCore
 extension LoomPageView {
     public func pageRect(id: String, skipHidden: Bool = false, layoutOnly: Bool = false) -> CGRect? { pageRect(id, skipHidden: skipHidden, layoutOnly: layoutOnly) }
     internal func pageRect(_ id: String, skipHidden: Bool, layoutOnly: Bool) -> CGRect? {
-        rowPage?.pageRect(id, skipHidden, layoutOnly)
+        presentedPage?.pageRect(id, skipHidden, layoutOnly)
     }
 
     public func visiblePopoverAnchor(_ id: String) -> CGRect? { try? popoverTarget(id).rect }
@@ -37,16 +37,12 @@ extension LoomPageView {
 
     func popoverTarget(_ id: String, holding receipt: Value? = nil) throws -> (rect: CGRect, receipt: Value) {
         guard !isHiddenOrHasHiddenAncestor else { throw LoomPageFailure.absent }
-        guard let page = rowPage else { throw LoomPageFailure.pending }
-        let scope = receipt ?? (isHandlingDirectInput ? .string("opening") : .null), slide = rowSlide
+        guard let page = presentedPage else { throw LoomPageFailure.pending }
+        let scope = receipt ?? (isHandlingDirectInput ? .string("opening") : .null)
         func handle(_ generation: UInt64, _ identity: UInt64) -> Value { .list([.int(Int(truncatingIfNeeded: generation)), .int(Int(truncatingIfNeeded: identity))]) }
-        var reader = try LoomRustReader(page.observation([.string("popoverAnchor"), .string(id), slide.0, .double(slide.1), scope]))
+        var reader = try LoomRustReader(page.observation([.string("popoverAnchor"), .string(id), .null, .double(0), scope]))
         guard let generation = reader.integer(8), let identity = reader.integer(8), let frame = reader.rect(), reader.isAtEnd else { throw LoomBridgeError.failed }
-        #if LOOM_PORTABLE
-        let rect = ((self as? LoomView)?.viewRect(fromProjection: frame) ?? frame).intersection(visibleRect)
-        #else
         let rect = frame.intersection(visibleRect)
-        #endif
         guard !rect.isEmpty else { throw LoomPageFailure.absent }
         return (rect, handle(generation, identity))
     }

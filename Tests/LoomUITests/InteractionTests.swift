@@ -6,9 +6,9 @@ import LoomTools
 @_spi(LoomTools) @testable import LoomUI
 
 final class InteractionTests: LoomUITestCase {
-    private func makeView(_ source: String, window: NSWindow, images: LoomImageSource? = nil) throws -> LoomView {
+    private func makeView(_ source: String, window: NSWindow, images: LoomImageSource? = nil) throws -> LoomMacPageView {
         let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 400), images: images)
+        let view = openPage(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 400), images: images)
         window.contentView = view
         view.updateNow()
         return view
@@ -27,7 +27,7 @@ final class InteractionTests: LoomUITestCase {
 
     let source = try! InteractionTests.fixture("interaction-source")
 
-    private func pointerEvent(_ type: NSEvent.EventType, in view: LoomView, at point: CGPoint,
+    private func pointerEvent(_ type: NSEvent.EventType, in view: LoomMacPageView, at point: CGPoint,
                               modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
         let window = try XCTUnwrap(view.window)
         return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil),
@@ -48,9 +48,9 @@ final class InteractionTests: LoomUITestCase {
         XCTAssertEqual(outer.scrollOffset.y, 0)
         XCTAssertGreaterThan(view.absoluteFrame(nested).minY, view.absoluteFrame(outer).maxY)
 
-        view.focus(first)
         XCTAssertTrue(view.automationKey("tab"))
-        XCTAssertTrue(view.focused === nested)
+        XCTAssertTrue(view.automationKey("tab"))
+        XCTAssertTrue(try XCTUnwrap(spokenElement(view, of: nested)).isAccessibilityFocused())
         XCTAssertEqual(inner.scrollOffset.y, 104)
         XCTAssertEqual(outer.scrollOffset.y, 148)
         let visible = view.absoluteFrame(nested)
@@ -58,7 +58,7 @@ final class InteractionTests: LoomUITestCase {
         XCTAssertTrue(view.absoluteFrame(outer).contains(visible))
 
         XCTAssertTrue(view.automationKey("shift+tab"))
-        XCTAssertTrue(view.focused === first)
+        XCTAssertTrue(try XCTUnwrap(spokenElement(view, of: first)).isAccessibilityFocused())
         XCTAssertEqual(outer.scrollOffset.y, 0)
     }
 
@@ -67,32 +67,39 @@ final class InteractionTests: LoomUITestCase {
         let view = try makeView(Self.fixture("interaction-focus-ring-follows-the-focused-button-through-scrolling-and-reflow"), window: window)
         let list = try XCTUnwrap(view.element(id: "list"))
         let send = try XCTUnwrap(view.element(id: "send"))
-        view.focus(send)
+        XCTAssertTrue(view.automationKey("tab"))
+        var ring: CGRect? {
+            var reply = view.session.handle?.observe([.string("tabRing")])
+            guard reply?.count() != nil else { return nil }
+            return reply?.rect()
+        }
 
         view.scroll(list, by: 60)
-        XCTAssertEqual(view.focusRing.frame, view.absoluteFrame(send).insetBy(dx: -3, dy: -3))
+        _ = view.readElements()
+        XCTAssertEqual(ring, view.absoluteFrame(send).insetBy(dx: -3, dy: -3))
 
         view.runtime.set("inserted", .bool(true))
         view.updateNow()
-        XCTAssertEqual(view.focusRing.frame, view.rect(of: send).insetBy(dx: -3, dy: -3))
-        XCTAssertEqual(view.focusRing.frame.minY, 77)
+        _ = view.readElements()
+        XCTAssertEqual(ring, view.rect(of: send).insetBy(dx: -3, dy: -3))
+        XCTAssertEqual(ring?.minY, 77)
 
         view.scroll(list, by: 300)
-        XCTAssertTrue(view.focusRing.isHidden)
+        XCTAssertNil(ring)
 
         view.scroll(list, by: -300)
-        XCTAssertFalse(view.focusRing.isHidden)
+        XCTAssertNotNil(ring)
 
         view.runtime.set("concealed", .bool(true))
         view.updateNow()
-        XCTAssertTrue(view.focusRing.isHidden)
+        XCTAssertNil(ring)
     }
 
     func testDisablingAPressedButtonPreventsActivationOnRelease() throws {
         let window = window()
         let view = try makeView(Self.fixture("pointer-disabled-release"), window: window)
         let button = try XCTUnwrap(view.element(id: "send"))
-        let frame = view.renderedFrame(button)
+        let frame = view.rect(of: button)
         let point = CGPoint(x: frame.midX, y: frame.midY)
         view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
         view.runtime.set("locked", .bool(true))
@@ -107,7 +114,7 @@ final class InteractionTests: LoomUITestCase {
         let window = window()
         let view = try makeView(Self.fixture("interaction-disabling-pressed-segments-leaves-the-selection"), window: window)
         let segments = try XCTUnwrap(view.element(id: "tabs"))
-        let frame = view.renderedFrame(segments)
+        let frame = view.rect(of: segments)
         let point = CGPoint(x: frame.maxX - frame.width / 4, y: frame.midY)
         view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
         XCTAssertTrue(try segmentInteraction(view).tracking)
@@ -129,9 +136,9 @@ final class InteractionTests: LoomUITestCase {
             ZStack { Segments(titles: ["One", "Two", "Three"], selected: tab\(options)).onChange { picks = picks + "\\(newValue)"; tab = newValue }.id("tabs") }
             """, window: window)
             let segments = try XCTUnwrap(view.element(id: "tabs"))
-            let page = try XCTUnwrap(view.rustPage)
-            page.reducesMotion = true
-            let point = try XCTUnwrap(page.segmentCenter(segments, index: 1)).point
+            view.reducedMotion = true
+            let tab = try segmentSelection(view).slots[1]
+            let point = CGPoint(x: tab.midX, y: tab.midY)
             let outside = CGPoint(x: point.x, y: view.rect(of: segments).maxY + 30)
             view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
             view.runtime.set("tab", .int(next))
@@ -140,7 +147,7 @@ final class InteractionTests: LoomUITestCase {
             view.updateNow()
             XCTAssertEqual(view.runtime.value(of: "picks"), .string(picks), "\(start) \(next)\(options)")
             XCTAssertEqual(view.runtime.value(of: "tab"), .int(rests), "\(start) \(next)\(options)")
-            XCTAssertEqual(try XCTUnwrap(segmentSelection(view).frame).midX, try XCTUnwrap(view.segmentFrames(id: "tabs").dropFirst(rests).first).midX, accuracy: 0.5, "\(start) \(next)\(options)")
+            XCTAssertEqual(try XCTUnwrap(segmentSelection(view).frame).midX, try XCTUnwrap(segmentSelection(view).slots.dropFirst(rests).first).midX, accuracy: 0.5, "\(start) \(next)\(options)")
         }
     }
 
@@ -186,7 +193,7 @@ final class InteractionTests: LoomUITestCase {
         let window = window()
         let view = try makeView(volumeSlider, window: window)
         let slider = try XCTUnwrap(view.element(id: "volume"))
-        let frame = view.renderedFrame(slider)
+        let frame = view.rect(of: slider)
         let start = CGPoint(x: frame.minX + frame.width / 4, y: frame.midY)
         let end = CGPoint(x: frame.maxX - frame.width / 4, y: frame.midY)
         view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: start))
@@ -217,7 +224,7 @@ final class InteractionTests: LoomUITestCase {
             }
         }
         let slider = try XCTUnwrap(view.element(id: "bar"))
-        let frame = view.renderedFrame(slider)
+        let frame = view.rect(of: slider)
         let start = CGPoint(x: frame.minX + frame.width / 4, y: frame.midY)
         let end = CGPoint(x: frame.maxX - 8, y: frame.midY)
         view.mouseMoved(with: try pointerEvent(.mouseMoved, in: view, at: start))
@@ -244,77 +251,87 @@ final class InteractionTests: LoomUITestCase {
         view.runtime.set("content", .string(content))
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "body"))
-        let layer = try XCTUnwrap(element.renderObject as? TextLayer)
-        layer.contentsScale = 2
-        layer.refresh()
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "body"))
+        let path = Value.list(sequence(first: element, next: \.parent).reversed().flatMap { [Value.int(Int($0.node)), .int(0), .null] })
+        let mark = [Value.string("markText"), path]
         XCTAssertGreaterThan(layer.bounds.height * layer.contentsScale, CGFloat(LoomRuntimeLimits.bitmapSide))
         let live = try XCTUnwrap(layer.sublayers?.first { $0 is LiveTextLayer } as? LiveTextLayer)
         let version = live.version
-        XCTAssertEqual(view.renderedTextSnapshot().matches("Section").count, 245)
+        try assertFind(view, ["Section": 245])
 
-        view.setTextSelection(element, NSRange(location: 0, length: 7))
-        XCTAssertEqual(view.selectedText, "Section")
+        XCTAssertNotNil(view.session.request(mark + [.list([.int(-4), .int(0), .int(0), .list([.int(0), .int(7)]), .null])]))
+        view.updateNow()
+        XCTAssertEqual(view.selectedPageText?.text, "Section")
         XCTAssertTrue(live.superlayer === layer)
-        XCTAssertEqual(view.renderedTextSnapshot().matches("Section").count, 245)
+        try assertFind(view, ["Section": 245])
         let fill = try XCTUnwrap(layer.sublayers?.first { $0 is CAShapeLayer } as? CAShapeLayer)
         let first = try XCTUnwrap(fill.path).boundingBox
-        view.setTextSelection(element, NSRange(location: 0, length: 32))
+        XCTAssertNotNil(view.session.request(mark + [.list([.int(-4), .int(0), .int(0), .list([.int(0), .int(32)]), .null])]))
+        view.updateNow()
         XCTAssertGreaterThan(try XCTUnwrap(fill.path).boundingBox.height, first.height)
         XCTAssertEqual(live.version, version)
         layer.bounds.size.height = 4200
-        layer.refresh()
-        let visible = view.renderedTextSnapshot().matches("Section").count
+        layer.setNeedsLayout()
+        let box = view.text.box(element, maxWidth: layer.bounds.width)
+        let visible = box.origins.filter { $0.y < layer.bounds.maxY }.count
+        try assertFind(view, ["Section": visible])
         XCTAssertGreaterThan(visible, 0)
         XCTAssertLessThan(visible, 245)
-        view.setTextSelection(element, NSRange(location: 0, length: content.utf16.count))
-        XCTAssertEqual(view.selectedText, content)
+        XCTAssertNotNil(view.session.request(mark + [.list([.int(-4), .int(0), .int(0), .list([.int(0), .int(content.utf8.count)]), .null])]))
+        view.updateNow()
+        XCTAssertEqual(view.selectedPageText?.text, content)
         XCTAssertLessThanOrEqual(fill.frame.maxY, layer.bounds.maxY)
         XCTAssertGreaterThan(fill.frame.maxY, layer.bounds.maxY - 20)
-        view.setTextSelection(nil, NSRange(location: 0, length: 0))
+        view.clearTextSelection(inID: "body")
+        view.updateNow()
         XCTAssertNil(fill.superlayer)
         XCTAssertTrue(live.superlayer === layer)
-        XCTAssertEqual(view.renderedTextSnapshot().matches("Section").count, visible)
+        try assertFind(view, ["Section": visible])
     }
 
     func testChangedTextDropsItsSelection() throws {
         let window = window()
         let view = try makeView(Self.fixture("interaction-changed-text-drops-its-selection"), window: window)
         let element = try XCTUnwrap(view.element(id: "body"))
-        view.setTextSelection(element, NSRange(location: 0, length: 5))
-        XCTAssertEqual(view.selectedText, "First")
+        let point = CGPoint(x: element.frame.minX + 5, y: element.frame.midY)
+        send(.leftMouseDown, to: view, point, clicks: 2, at: 1)
+        send(.leftMouseUp, to: view, point, clicks: 2, at: 1.1)
+        XCTAssertEqual(view.selectedPageText?.text, "First")
 
         view.runtime.set("content", .string("Other answer"))
         view.updateNow()
 
-        XCTAssertNil(view.selectedText)
-        XCTAssertNil(view.selectedTextRange)
+        XCTAssertNil(view.selectedPageText?.text)
+        XCTAssertNil(view.selectedPageText?.range)
     }
 
     func testSelectionSwitchesAtThePaddedBitmapLimit() throws {
         let window = window()
-        let view = try makeView("Text(\"Selection\").font(size: 16).selectable().id(\"body\")", window: window)
+        let view = try makeView(#"state h = 20\#nText("Selection").font(size: 16).selectable().frame(height: h).id("body")"#, window: window)
         let element = try XCTUnwrap(view.element(id: "body"))
-        let layer = try XCTUnwrap(element.renderObject as? TextLayer)
-        layer.contentsScale = 2
-        let limit = CGFloat(LoomRuntimeLimits.bitmapSide) / layer.contentsScale - 2 * TextLayer.outset.height
-        layer.bounds.size.height = limit
-        view.setTextSelection(element, NSRange(location: 0, length: 5))
-        XCTAssertNotNil(layer.image)
-        layer.bounds.size.height += 0.5
-        layer.refresh()
+        let path = Value.list(sequence(first: element, next: \.parent).reversed().flatMap { [Value.int(Int($0.node)), .int(0), .null] })
+        let limit = CGFloat(LoomRuntimeLimits.bitmapSide) / 2 - 2 * TextLayer.outset.height
+        view.text.scale = 2
+        set(view, "h", .double(limit))
+        XCTAssertNotNil(view.session.request([.string("markText"), path, .int(0), .int(5), .int(0xff4477ff)]))
+        view.updateNow()
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "body"))
+        XCTAssertNotNil(layer.contents)
+        set(view, "h", .double(limit + 0.5))
         let live = try XCTUnwrap(layer.sublayers?.first { $0 is LiveTextLayer })
         let fill = try XCTUnwrap(layer.sublayers?.first { $0 is CAShapeLayer } as? CAShapeLayer)
         XCTAssertTrue(layer.sublayers?.first === fill)
-        layer.selection = (NSRange(location: 0, length: 5), NSColor.systemRed.cgColor)
-        XCTAssertEqual(fill.fillColor, NSColor.systemRed.cgColor)
-        layer.contentsScale = 1
-        layer.refresh()
+        XCTAssertNotNil(view.session.request([.string("markText"), path, .int(0), .int(5), .int(0xffff0000)]))
+        view.updateNow()
+        XCTAssertEqual(fill.fillColor, NSColor.red.cgColor)
+        view.text.scale = 1
+        view.renderAtNewScale()
         XCTAssertNil(fill.superlayer)
         XCTAssertNil(live.superlayer)
-        XCTAssertNotNil(layer.image)
-        layer.contentsScale = 2
-        layer.refresh()
-        XCTAssertTrue(layer.hasGlyphs)
+        XCTAssertNotNil(layer.contents)
+        view.text.scale = 2
+        view.renderAtNewScale()
+        XCTAssertTrue(layer.contents != nil || layer.sublayers?.isEmpty == false)
         XCTAssertNotNil(layer.sublayers?.first { $0 is CAShapeLayer })
     }
 
@@ -322,31 +339,33 @@ final class InteractionTests: LoomUITestCase {
         let window = window()
         let view = try makeView("Text(\"Sphinx of black quartz, judge my vow.\").font(size: 16).selectable().id(\"body\")", window: window)
         let element = try XCTUnwrap(view.element(id: "body"))
-        let text = try XCTUnwrap(element.renderObject as? TextLayer)
-        let frame = view.renderedFrame(element)
+        let text = try XCTUnwrap(view.attachmentLayer(id: "body"))
+        let frame = view.rect(of: element)
         let start = CGPoint(x: frame.minX + 4, y: frame.midY)
         let end = CGPoint(x: frame.minX + 45, y: frame.midY)
 
         view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: start))
         view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
-        let range = try XCTUnwrap(view.selectedTextRange)
-        let generation = text.generation
-        XCTAssertNotNil(text.image)
+        let range = try XCTUnwrap(view.selectedPageText?.range)
+        let generation = try XCTUnwrap(text.contents as AnyObject?)
+        XCTAssertNotNil(text.contents)
         view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
-        XCTAssertEqual(view.selectedTextRange, range)
-        XCTAssertEqual(text.generation, generation)
+        XCTAssertEqual(view.selectedPageText?.range, range)
+        XCTAssertTrue(text.contents as AnyObject? === generation)
 
-        text.selection = (range, NSColor.systemRed.cgColor)
-        XCTAssertGreaterThan(text.generation, generation)
-        let recolored = text.generation
+        let path = Value.list(sequence(first: element, next: \.parent).reversed().flatMap { [Value.int(Int($0.node)), .int(0), .null] })
+        XCTAssertNotNil(view.session.request([.string("markText"), path, .int(range.location), .int(NSMaxRange(range)), .int(0xffff0000)]))
+        view.updateNow()
+        let recolored = try XCTUnwrap(text.contents as AnyObject?)
+        XCTAssertFalse(recolored === generation)
         view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
-        XCTAssertGreaterThan(text.generation, recolored)
+        XCTAssertFalse(text.contents as AnyObject? === recolored)
 
         let next = CGPoint(x: end.x + 30, y: end.y)
-        let extended = text.generation
+        let extended = try XCTUnwrap(text.contents as AnyObject?)
         view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: next))
-        XCTAssertNotEqual(view.selectedTextRange, range)
-        XCTAssertGreaterThan(text.generation, extended)
+        XCTAssertNotEqual(view.selectedPageText?.range, range)
+        XCTAssertFalse(text.contents as AnyObject? === extended)
         view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: next))
     }
 
@@ -429,36 +448,35 @@ final class InteractionTests: LoomUITestCase {
         let queuedTab = try enqueue(tab, mask: .keyDown)
         XCTAssertTrue(window.makeFirstResponder(view))
         view.keyDown(with: queuedTab)
-        XCTAssertEqual(view.focused?.style.id, "gift")
+        XCTAssertTrue(try XCTUnwrap(spokenElement(view, where: { $0.style.id == "gift" })).isAccessibilityFocused())
     }
 
     func testStationaryPressStillActivatesAndCanRestoreScaling() throws {
-        let previous = LoomView.allowsPressScaling
-        defer { LoomView.allowsPressScaling = previous }
+        let previous = LoomPlatformView.allowsPressScaling
+        defer { LoomPlatformView.allowsPressScaling = previous }
         let window = window()
         let view = try makeView(Self.fixture("interaction-stationary-press-still-activates-and-can-restore-scaling"), window: window)
         let action = try XCTUnwrap(view.element(id: "action"))
-        let playing = { view.rustPage?.layers(id: "action").map { $0.animationKeys() ?? [] } }
+        let playing = { view.attachmentLayers(id: "action").map { $0.animationKeys() ?? [] } }
         let point = CGPoint(x: view.rect(of: action).midX, y: view.rect(of: action).midY)
         var taps = 0
         view.onEmit = { name, _ in if name == "forward" { taps += 1 } }
-        LoomView.allowsPressScaling = false
+        LoomPlatformView.allowsPressScaling = false
         view.updateNow()
-        for host in [false, true] {
-            view.scalesHostLayerOnPress = host
+        for _ in 0..<2 {
             view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
             XCTAssertEqual(playing(), [[]])
-            XCTAssertNil(view.layer?.animation(forKey: LoomView.pressScaleKey))
+            XCTAssertNil(view.layer?.animation(forKey: "loom.pressScale"))
             view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
         }
         XCTAssertEqual(taps, 2)
-        XCTAssertTrue(view.pressScale(action, on: true))
+        XCTAssertTrue(view.pressRow(action, on: true))
         XCTAssertEqual(playing(), [[]])
-        XCTAssertTrue(view.pressScale(action, on: false))
-        LoomView.allowsPressScaling = true
-        XCTAssertTrue(view.pressScale(action, on: true))
-        XCTAssertEqual(playing(), [[LoomView.pressScaleKey]])
-        XCTAssertTrue(view.pressScale(action, on: false))
+        XCTAssertTrue(view.pressRow(action, on: false))
+        LoomPlatformView.allowsPressScaling = true
+        XCTAssertTrue(view.pressRow(action, on: true))
+        XCTAssertEqual(playing(), [["loom.pressScale"]])
+        XCTAssertTrue(view.pressRow(action, on: false))
     }
 
     func testStandaloneButtonKeepsItsMorphSourcePressedThroughActivation() throws {
@@ -466,25 +484,23 @@ final class InteractionTests: LoomUITestCase {
         let window = NonRetinaWindow(frame: frame)
         defer { window.close() }
         let document = try LoomCompiler.compile(Self.fixture("interaction-standalone-button-keeps-its-morph-source-pressed-through-activation"))
-        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame, trust: .app, rendersInitially: false)
-        view.scalesHostLayerOnPress = true
-        view.adoptBacking(of: window)
+        let view = openPage(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame, trust: .app, rendersInitially: false)
         window.contentView = view
         view.updateNow()
 
         let source = try XCTUnwrap(view.layer)
-        let trigger = try XCTUnwrap(view.element(id: "trigger")?.renderObject as? CALayer)
+        let trigger = try XCTUnwrap(view.attachmentLayer(id: "trigger"))
         var pressedAtActivation = false
         view.onEmit = { name, _ in
             if name == "open" {
-                pressedAtActivation = source.animation(forKey: LoomView.pressScaleKey)?.isRemovedOnCompletion == false
+                pressedAtActivation = source.animation(forKey: "loom.pressScale")?.isRemovedOnCompletion == false
             }
         }
 
         let point = CGPoint(x: 15, y: 15)
         view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
-        XCTAssertNil(trigger.animation(forKey: LoomView.pressScaleKey))
-        let spring = try XCTUnwrap(source.animation(forKey: LoomView.pressScaleKey) as? CASpringAnimation)
+        XCTAssertNil(trigger.animation(forKey: "loom.pressScale"))
+        let spring = try XCTUnwrap(source.animation(forKey: "loom.pressScale") as? CASpringAnimation)
         XCTAssertEqual(spring.keyPath, "transform")
         XCTAssertEqual(spring.duration / Double(spring.speed), 0.3, accuracy: 0.0001)
 
@@ -498,7 +514,7 @@ final class InteractionTests: LoomUITestCase {
 
         view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
         XCTAssertTrue(pressedAtActivation)
-        let release = try XCTUnwrap(source.animation(forKey: LoomView.pressScaleKey) as? CASpringAnimation)
+        let release = try XCTUnwrap(source.animation(forKey: "loom.pressScale") as? CASpringAnimation)
         XCTAssertTrue(release.isRemovedOnCompletion)
         let releasedTransform = try XCTUnwrap(release.toValue as? NSValue).caTransform3DValue
         XCTAssertTrue(CATransform3DIsIdentity(releasedTransform))
@@ -521,7 +537,9 @@ final class InteractionTests: LoomUITestCase {
         XCTAssertEqual(view.runtime.value(of: "body"), .int(1))
         XCTAssertEqual(view.runtime.value(of: "child"), .int(0))
 
-        view.requiresTopmostPressTarget = { $0 === body }
+        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile(Self.fixture("pointer-topmost-release").replacingOccurrences(of: #".id("body")"#, with: #".windowPointerPress().id("body")"#)))
+        view.runtime.set("body", .int(1))
+        view.updateNow()
         try release(from: outer, to: inner)
         XCTAssertEqual(view.runtime.value(of: "body"), .int(1))
         XCTAssertEqual(view.runtime.value(of: "child"), .int(0))
@@ -546,19 +564,14 @@ final class InteractionTests: LoomUITestCase {
         let container = NSView(frame: frame)
         window.contentView = container
         container.addSubview(view)
-        let savedDelay = LoomView.longPressDelay
-        LoomView.longPressDelay = 0.025
-        defer { LoomView.longPressDelay = savedDelay }
-        let target = try XCTUnwrap(view.element(id: "target"))
-        view.requiresTopmostPressTarget = { $0 === target }
         let center = CGPoint(x: 20, y: 15)
         let edge = CGPoint(x: 0.75, y: 15)
         let nestedEdge = CGPoint(x: 59.25, y: 15)
 
-        let savedSchedule = LoomView.scheduleLongPressWork
+        let savedSchedule = LoomMacPageView.scheduleLongPressWork
         var pendingLongPress: DispatchWorkItem?
-        LoomView.scheduleLongPressWork = { _, item in pendingLongPress = item }
-        defer { LoomView.scheduleLongPressWork = savedSchedule }
+        LoomMacPageView.scheduleLongPressWork = { _, item in pendingLongPress = item }
+        defer { LoomMacPageView.scheduleLongPressWork = savedSchedule }
 
         func hold(at point: CGPoint, actualDelta: CGPoint, deliverEvent: Bool,
                   coveredByNativeButton: Bool = false, coveringRelease: Bool = false, waitForDeadline: Bool = true,
@@ -600,7 +613,11 @@ final class InteractionTests: LoomUITestCase {
         }
 
         try hold(at: center, actualDelta: CGPoint(x: -2, y: 0), deliverEvent: true, expectLongPress: true)
-        view.usesWindowPointerForPressTarget = { $0 === target }
+        let values = [view.value(of: "taps"), view.value(of: "holds")]
+        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile(Self.fixture("interaction-window-long-press-uses-half-open-native-slop-and-current-target").replacingOccurrences(of: #".id("target")"#, with: #".windowPointerPress().id("target")"#)))
+        view.runtime.set("taps", values[0] ?? .int(0))
+        view.runtime.set("holds", values[1] ?? .int(0))
+        view.updateNow()
         try hold(at: center, actualDelta: .zero, deliverEvent: false, expectLongPress: true)
         try hold(at: center, actualDelta: CGPoint(x: 2, y: 0), deliverEvent: false, expectLongPress: true)
         try hold(at: center, actualDelta: CGPoint(x: -2, y: 0), deliverEvent: true, expectLongPress: false)
@@ -671,12 +688,11 @@ final class InteractionTests: LoomUITestCase {
             window.close()
             replacement.close()
         }
-        let view = try makeView(Self.fixture("interaction-window-long-press-rejects-inactive-target-and-changed-window"), window: window)
-        let savedSchedule = LoomView.scheduleLongPressWork
+        let view = try makeView(Self.fixture("interaction-window-long-press-rejects-inactive-target-and-changed-window").replacingOccurrences(of: #".id("target")"#, with: #".windowPointerPress().id("target")"#), window: window)
+        let savedSchedule = LoomMacPageView.scheduleLongPressWork
         var pendingLongPress: DispatchWorkItem?
-        LoomView.scheduleLongPressWork = { _, item in pendingLongPress = item }
-        defer { LoomView.scheduleLongPressWork = savedSchedule }
-        view.usesWindowPointerForPressTarget = { $0.style.id == "target" }
+        LoomMacPageView.scheduleLongPressWork = { _, item in pendingLongPress = item }
+        defer { LoomMacPageView.scheduleLongPressWork = savedSchedule }
         let point = CGPoint(x: 20, y: 15)
 
         let transitions: [() -> Void] = [
@@ -769,7 +785,7 @@ final class InteractionTests: LoomUITestCase {
             view.runtime.set("offset", .int(offset))
             view.runtime.set("title", .string("Updated balance"))
             view.updateNow()
-            XCTAssertTrue(view.interactionHidden.contains("row"))
+            XCTAssertTrue(view.concealed["row"] != nil)
 
             let updatedRow = try XCTUnwrap(view.element(id: "row"))
             let updatedFrame = view.rect(of: updatedRow)
@@ -781,7 +797,7 @@ final class InteractionTests: LoomUITestCase {
                 XCTAssertEqual(hidden()[0], [true, true])
             } else {
                 XCTAssertNil(source())
-                XCTAssertTrue(view.interactionProxies["row"]?.superview === view)
+                XCTAssertTrue(view.proxies["row"]?.superview === view)
             }
 
             if remainsVisible {
@@ -798,7 +814,7 @@ final class InteractionTests: LoomUITestCase {
                 morph.cancel()
             }
             release()
-            XCTAssertFalse(view.interactionHidden.contains("row"))
+            XCTAssertFalse(view.concealed["row"] != nil)
 
             view.runtime.set("offset", .int(0))
             view.updateNow()
@@ -828,7 +844,7 @@ final class InteractionTests: LoomUITestCase {
 
     private let conditionalSource = try! InteractionTests.fixture("interaction-conditional-source")
 
-    private func unmountTile(_ view: LoomView) {
+    private func unmountTile(_ view: LoomMacPageView) {
         view.runtime.set("shown", .bool(false))
         view.updateNow()
     }
@@ -842,7 +858,7 @@ final class InteractionTests: LoomUITestCase {
         view.updateNow()
         XCTAssertTrue(view.interactionView(id: "tile") === proxy)
         XCTAssertTrue(view.interactionView(id: "anchor") === other)
-        XCTAssertEqual(view.interactionProxies.count, 2)
+        XCTAssertEqual(view.proxies.count, 2)
         XCTAssertTrue(proxy.superview === view)
     }
 
@@ -852,11 +868,11 @@ final class InteractionTests: LoomUITestCase {
         let tile = try XCTUnwrap(view.interactionView(id: "tile"))
         let anchor = try XCTUnwrap(view.interactionView(id: "anchor"))
         unmountTile(view)
-        XCTAssertNotNil(view.interactionProxies["tile"], "nothing is pruned during a render")
+        XCTAssertNotNil(view.proxies["tile"], "nothing is pruned during a render")
         XCTAssertNil(view.interactionView(id: "tile"))
-        XCTAssertNil(view.interactionProxies["tile"])
+        XCTAssertNil(view.proxies["tile"])
         XCTAssertNil(tile.superview)
-        XCTAssertTrue(view.interactionProxies["anchor"] === anchor)
+        XCTAssertTrue(view.proxies["anchor"] === anchor)
         XCTAssertTrue(anchor.superview === view)
     }
 
@@ -866,10 +882,10 @@ final class InteractionTests: LoomUITestCase {
         let tile = try XCTUnwrap(view.interactionView(id: "tile") as? LoomInteractionView)
         let anchor = try XCTUnwrap(view.interactionView(id: "anchor"))
         unmountTile(view)
-        XCTAssertTrue(view.interactionProxies["tile"] === tile)
+        XCTAssertTrue(view.proxies["tile"] === tile)
         _ = view.interactionView(id: "extra")
-        XCTAssertEqual(Set(view.interactionProxies.keys), ["anchor", "extra"])
-        XCTAssertTrue(view.interactionProxies["anchor"] === anchor)
+        XCTAssertEqual(Set(view.proxies.keys), ["anchor", "extra"])
+        XCTAssertTrue(view.proxies["anchor"] === anchor)
         XCTAssertNil(tile.superview)
         XCTAssertNil(tile.host)
     }
@@ -881,11 +897,11 @@ final class InteractionTests: LoomUITestCase {
         tile.isHidden = true
         unmountTile(view)
         _ = view.interactionView(id: "anchor")
-        XCTAssertTrue(view.interactionProxies["tile"] === tile)
+        XCTAssertTrue(view.proxies["tile"] === tile)
         XCTAssertTrue(tile.superview === view)
         tile.isHidden = false
         _ = view.interactionView(id: "extra")
-        XCTAssertNil(view.interactionProxies["tile"])
+        XCTAssertNil(view.proxies["tile"])
         XCTAssertNil(tile.superview)
     }
 
@@ -897,11 +913,11 @@ final class InteractionTests: LoomUITestCase {
         unmountTile(view)
         _ = view.interactionView(id: "anchor")
         _ = view.interactionView(id: "extra")
-        XCTAssertTrue(view.interactionProxies["tile"] === tile)
+        XCTAssertTrue(view.proxies["tile"] === tile)
         XCTAssertTrue(tile.superview === view)
         tile.layer?.opacity = 1
         _ = view.interactionView(id: "tile")
-        XCTAssertNil(view.interactionProxies["tile"])
+        XCTAssertNil(view.proxies["tile"])
     }
 
     func testCallerHoldingAPrunedProxyDoesNotCrash() throws {
@@ -910,14 +926,14 @@ final class InteractionTests: LoomUITestCase {
         let proxy = try XCTUnwrap(view.interactionView(id: "tile") as? LoomInteractionView)
         unmountTile(view)
         XCTAssertNil(view.interactionView(id: "tile"))
-        XCTAssertNil(view.interactionProxies["tile"])
+        XCTAssertNil(view.proxies["tile"])
         XCTAssertNil(proxy.elementSnapshot)
         _ = proxy.copy()
         proxy.isHidden = true
         proxy.isHidden = false
         proxy.layer?.opacity = 0
         proxy.layer?.opacity = 1
-        XCTAssertTrue(view.interactionHidden.isEmpty, "an orphan never holds its former element")
+        XCTAssertTrue(view.concealed.isEmpty, "an orphan never holds its former element")
         view.runtime.set("shown", .bool(true))
         view.updateNow()
         let fresh = try XCTUnwrap(view.interactionView(id: "tile"))
@@ -933,10 +949,10 @@ final class InteractionTests: LoomUITestCase {
         unmountTile(view)
         XCTAssertNil(view.interactionView(id: "tile"))
         _ = view.interactionView(id: "anchor")
-        XCTAssertTrue(view.interactionProxies["tile"] === proxy)
+        XCTAssertTrue(view.proxies["tile"] === proxy)
         XCTAssertTrue(proxy.superview === view)
         view.setInteractionHidden(false, id: "tile")
-        XCTAssertNil(view.interactionProxies["tile"])
+        XCTAssertNil(view.proxies["tile"])
     }
 
     func testProxyOfARetiredLazyRowIsReusedWhenTheRowIsRealisedAgain() throws {
@@ -947,7 +963,6 @@ final class InteractionTests: LoomUITestCase {
             List { for r in rows key r.id { Text("Row \\(r.id)").frame(height: 30).fillWidth().id("r-\\(r.id)") } }
         }.id("s")
         """, window: window)
-        view.lazyKeep = 0
         let scroll = try XCTUnwrap(view.element(id: "s"))
         let proxy = try XCTUnwrap(view.interactionView(id: "r-1"))
         view.scroll(scroll, toOffset: 150 * 30, animated: false)
@@ -958,7 +973,7 @@ final class InteractionTests: LoomUITestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         XCTAssertNil(view.element(id: "r-1"))
-        XCTAssertTrue(view.interactionProxies["r-1"] === proxy, "nothing is pruned while rows retire")
+        XCTAssertTrue(view.proxies["r-1"] === proxy, "nothing is pruned while rows retire")
         view.scroll(scroll, toOffset: 0, animated: false)
         view.updateNow()
         XCTAssertTrue(view.interactionView(id: "r-1") === proxy)
@@ -982,37 +997,40 @@ final class InteractionTests: LoomUITestCase {
         let window = window()
         let images = FakeImageSource()
         let view = try makeView(Self.fixture("interaction-hidden-element-stays-hidden-across-updates-until-shown"), window: window, images: images)
-        let layer = try XCTUnwrap(view.element(id: "thumb")?.renderObject as? CALayer)
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "thumb"))
         view.setInteractionHidden(true, id: "thumb")
         XCTAssertTrue(layer.isHidden)
         let proxy = try XCTUnwrap(view.interactionView(id: "thumb") as? LoomInteractionView)
         XCTAssertTrue(proxy.elementSnapshot === FakeImageSource.image("peer:7"), "an image element snapshots as its own contents")
         view.runtime.set("shift", .int(5))
         view.updateNow()
-        XCTAssertTrue((view.element(id: "thumb")?.renderObject as? CALayer)?.isHidden == true)
+        XCTAssertTrue((view.attachmentLayer(id: "thumb"))?.isHidden == true)
         XCTAssertEqual(view.interactionView(id: "thumb")?.frame, view.rect(of: try XCTUnwrap(view.element(id: "thumb"))))
         view.setInteractionHidden(false, id: "thumb")
-        XCTAssertFalse((view.element(id: "thumb")?.renderObject as? CALayer)?.isHidden ?? true)
-        XCTAssertTrue(view.interactionProxies.isEmpty)
+        XCTAssertFalse((view.attachmentLayer(id: "thumb"))?.isHidden ?? true)
+        XCTAssertTrue(view.proxies.isEmpty)
         window.contentView = nil
         window.close()
     }
 
     func testShiftClickAtTheEndOfSelectableTextIncludesTheLastLetter() throws {
-        let view = try loomView(Self.fixture("interaction-shift-click-at-the-end-of-selectable-text-includes-the-last-letter"), width: 300, height: 40)
+        let view = try openPage(Self.fixture("interaction-shift-click-at-the-end-of-selectable-text-includes-the-last-letter"), width: 300, height: 40)
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "body"))
-        let box = try XCTUnwrap(view.textBox(element))
+        let box = try XCTUnwrap(view.text.box(element, maxWidth: element.frame.width))
         let frame = view.rect(of: element)
         let end = CGPoint(x: frame.minX + box.origins[0].x + CTLineGetOffsetForStringIndex(box.lines[0], 17, nil) - 1, y: frame.midY)
         func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(end, to: nil), modifierFlags: .shift, timestamp: 0,
                                              windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         }
-        view.setTextSelection(element, NSRange(location: 0, length: 5))
+        let start = CGPoint(x: frame.minX + 4, y: frame.midY)
+        send(.leftMouseDown, to: view, start, clicks: 2, at: 1)
+        send(.leftMouseUp, to: view, start, clicks: 2, at: 1.1)
+        XCTAssertEqual(view.selectedPageText?.range, NSRange(location: 0, length: 5))
         view.mouseDown(with: try mouse(.leftMouseDown))
         view.mouseUp(with: try mouse(.leftMouseUp))
-        XCTAssertEqual(view.selectedText, "alpha bravo gamma")
+        XCTAssertEqual(view.selectedPageText?.text, "alpha bravo gamma")
     }
 }
 

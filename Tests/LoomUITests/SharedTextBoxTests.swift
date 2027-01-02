@@ -12,14 +12,14 @@ final class SharedTextBoxTests: XCTestCase {
     }
     """
 
-    private func view(_ theme: LoomTheme = .light) throws -> LoomView {
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), theme: theme, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+    private func view(_ theme: LoomTheme = .light) throws -> LoomMacPageView {
+        let view = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), theme: theme, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         view.updateNow()
         return view
     }
 
-    private func boxes(_ view: LoomView) -> [TextBox] {
-        ["title", "subtitle"].compactMap { view.element(id: $0).flatMap(view.textBox) }
+    private func boxes(_ view: LoomMacPageView) -> [TextBox] {
+        ["title", "subtitle"].compactMap { view.element(id: $0).map { view.text.box($0, maxWidth: $0.frame.width) } }
     }
 
     override func setUp() {
@@ -27,7 +27,7 @@ final class SharedTextBoxTests: XCTestCase {
         LoomSharedTextBoxes.shared.removeAll()
     }
 
-    private func comparison() throws -> (LoomView, TextLayer, TextLayer) {
+    private func comparison() throws -> (LoomMacPageView, CALayer, CALayer) {
         let doc = try LoomCompiler.compile("""
         state paragraph = ""
         ScrollView {
@@ -38,61 +38,63 @@ final class SharedTextBoxTests: XCTestCase {
         }
         """, trust: .app)
         let paragraph = (1...245).map { "Section \($0). View details." }.joined(separator: "\n")
-        let view = LoomView(document: doc, initialState: ["paragraph": .string(paragraph)],
+        let view = openPage(document: doc, initialState: ["paragraph": .string(paragraph)],
                             frame: CGRect(x: 0, y: 0, width: 560, height: 320), trust: .app)
         view.updateNow()
-        let left = try XCTUnwrap(view.element(id: "left")?.renderObject as? TextLayer)
-        let right = try XCTUnwrap(view.element(id: "right")?.renderObject as? TextLayer)
-        XCTAssertTrue(left.box === right.box)
+        let left = try XCTUnwrap(view.attachmentLayer(id: "left"))
+        let right = try XCTUnwrap(view.attachmentLayer(id: "right"))
+        XCTAssertTrue(view.text.box(try XCTUnwrap(view.element(id: "left")), maxWidth: 280) === view.text.box(try XCTUnwrap(view.element(id: "right")), maxWidth: 280))
         XCTAssertGreaterThan(right.bounds.height * right.contentsScale, CGFloat(LoomRuntimeLimits.bitmapSide))
         return (view, left, right)
     }
 
-    private func waitForTiles(_ layer: TextLayer) {
+    private func waitForTiles(_ layer: CALayer) {
         let deadline = Date().addingTimeInterval(2)
-        while !layer.hasTiles && Date() < deadline {
+        while layer.sublayers?.contains(where: { $0.contents != nil }) != true && Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
-        XCTAssertTrue(layer.hasTiles)
+        XCTAssertTrue(layer.sublayers?.contains { $0.contents != nil } == true)
     }
 
     func testTallRepeatedParagraphsRemainVisibleInBothColumns() throws {
         let (view, left, right) = try comparison()
-        let generation = right.generation
+        let text = try XCTUnwrap(view.element(id: "right"))
+        let path = Value.list(sequence(first: text, next: \.parent).reversed().flatMap { [Value.int(Int($0.node)), .int(0), .null] })
+        let generation = view.text.layouts
         for length in 1...7 {
-            right.selection = (NSRange(location: 0, length: length), NSColor.systemBlue.cgColor)
+            XCTAssertNotNil(view.session.request([.string("markText"), path, .int(0), .int(length), .int(0xff007aff)]))
+            view.updateNow()
         }
-        XCTAssertEqual(right.generation, generation)
+        XCTAssertEqual(view.text.layouts, generation)
         waitForTiles(right)
-        XCTAssertTrue(left.hasGlyphs)
+        XCTAssertTrue(left.contents != nil || left.sublayers?.contains { $0.contents != nil } == true)
         XCTAssertTrue(right.sublayers?.first is CAShapeLayer)
-        right.selection = nil
-        XCTAssertEqual(right.generation, generation)
+        view.clearTextSelection(inID: "right")
+        view.updateNow()
+        XCTAssertEqual(view.text.layouts, generation)
         XCTAssertFalse(right.sublayers?.first is CAShapeLayer)
-        let snapshot = view.renderedTextSnapshot()
-        XCTAssertTrue(snapshot.isComplete)
-        XCTAssertEqual(snapshot.matches("Section").count, 490)
+        try assertFind(view, ["Section": 490])
     }
 
     func testParagraphTilesAreDroppedWhenLeavingAppTrust() throws {
         let (view, _, right) = try comparison()
         waitForTiles(right)
-        view.trust = .user
-        XCTAssertFalse(right.hasTiles)
-        view.trust = .app
-        waitForTiles(right)
+        view.session.trust = .user
+        view.updateNow()
+        XCTAssertFalse(view.attachmentLayer(id: "right")?.sublayers?.contains { $0.contents != nil } == true)
+        view.session.trust = .app
+        view.updateNow()
+        waitForTiles(try XCTUnwrap(view.attachmentLayer(id: "right")))
     }
 
     func testAnEditSupersedesPendingParagraphTiles() throws {
         let (view, _, right) = try comparison()
-        let generation = right.generation
+        let generation = view.text.layouts
         view.runtime.set("paragraph", .string("A short replacement"))
         view.updateNow()
-        XCTAssertGreaterThan(right.generation, generation)
-        XCTAssertFalse(right.hasTiles)
-        let snapshot = view.renderedTextSnapshot()
-        XCTAssertTrue(snapshot.isComplete)
-        XCTAssertEqual(snapshot.matches("replacement").count, 2)
+        XCTAssertGreaterThan(view.text.layouts, generation)
+        XCTAssertFalse(right.sublayers?.contains { $0.contents != nil } == true)
+        try assertFind(view, ["replacement": 2])
     }
 
     func testNativeTruncationCanReuseTheLocalLineAfterSharedEviction() throws {
@@ -289,7 +291,7 @@ final class SharedTextBoxTests: XCTestCase {
         let second = try view()
         XCTAssertEqual(boxes(first).count, 2)
         XCTAssertEqual(boxes(second).count, 2)
-        XCTAssertEqual(second.textSystem.layouts, 0, "the second view shapes nothing")
+        XCTAssertEqual(second.text.layouts, 0, "the second view shapes nothing")
         for (a, b) in zip(boxes(first), boxes(second)) { XCTAssertTrue(a === b) }
         XCTAssertEqual(boxes(first).map(\.size), boxes(second).map(\.size))
     }
@@ -297,7 +299,7 @@ final class SharedTextBoxTests: XCTestCase {
     func testAnotherPaletteShapesItsOwnBoxes() throws {
         let light = try view(.light)
         let dark = try view(.dark)
-        XCTAssertGreaterThan(dark.textSystem.layouts, 0)
+        XCTAssertGreaterThan(dark.text.layouts, 0)
         for (a, b) in zip(boxes(light), boxes(dark)) { XCTAssertFalse(a === b) }
     }
 
@@ -469,20 +471,20 @@ final class TextHighlightTests: XCTestCase {
         }
         """)
         LoomSharedTextBoxes.shared.removeAll()
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 220, height: 200))
+        let view = openPage(document: document, frame: NSRect(x: 0, y: 0, width: 220, height: 200))
         view.updateNow()
         func boxes() -> [TextBox] {
             var found: [TextBox] = []
-            view.runtime.root.forEachDescendant { if let box = $0.textLayout as? TextBox { found.append(box) } }
+            view.tree.forEachDescendant { if let box = $0.textLayout as? TextBox { found.append(box) } }
             return found
         }
-        let shaped = view.textShapings
+        let shaped = view.text.layouts
         for query in ["s", "st", "sta", "stat", "state", "stat", "station", ""] {
             view.runtime.set("query", .string(query))
             view.updateNow()
             XCTAssertEqual(boxes().map(\.backgrounds.isEmpty), [query == "" || query == "state", query == ""], query)
         }
-        XCTAssertEqual(view.textShapings, shaped)
+        XCTAssertEqual(view.text.layouts, shaped)
     }
 
     func testAHighlightedTextIsTheSameAsOneShapedWithItsColours() throws {

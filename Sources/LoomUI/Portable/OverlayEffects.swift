@@ -117,7 +117,7 @@ extension LoomOverlayEffectHost {
     func playOverlayEffect(_ name: String, at id: String, options: Value, call: LoomCall) {
         let then = Self.handler(options, call: call)
         updateNow()
-        guard let plan = OverlayEffectPlan(rowPage?.observe([.string("effectPlay"), .string(id), options, .bool(isRightToLeftLayout)])),
+        guard let plan = OverlayEffectPlan(presentedPage?.observe([.string("effectPlay"), .string(id), options, .bool(isRightToLeftLayout)])),
               runOverlayEffect(name, plan, then: then) else { then(); return }
     }
 
@@ -125,7 +125,7 @@ extension LoomOverlayEffectHost {
         let then = Self.handler(options, call: call)
         updateNow()
         guard !(LoomStandardLibrary.reduceMotionOverride ?? LoomPlatformView.input.reducesMotion),
-              let plan = OverlayEffectPlan(rowPage?.observe([.string("effectFly"), from, .string(id), options])), runOverlayEffect(name, plan, then: then) else { then(); return }
+              let plan = OverlayEffectPlan(presentedPage?.observe([.string("effectFly"), from, .string(id), options])), runOverlayEffect(name, plan, then: then) else { then(); return }
     }
 }
 

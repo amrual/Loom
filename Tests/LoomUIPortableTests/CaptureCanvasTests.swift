@@ -22,17 +22,4 @@ final class CaptureCanvasTests: XCTestCase {
         XCTAssertEqual(CGPoint(x: -3, y: 100).applying(transform), CGPoint(x: 0, y: 40))
         XCTAssertEqual(CGPoint(x: 7, y: 120).applying(transform), CGPoint(x: 20, y: 0))
     }
-
-    func testACaptureStartsFromThePremultipliedBackground() {
-        func clear(_ components: [CGFloat]?) -> [Double] {
-            let color = LoomCaptureClear(components)
-            return [color.red, color.green, color.blue, color.alpha]
-        }
-        XCTAssertEqual(clear([1, 0.5, 0.25, 0.75]), [0.75, 0.375, 0.1875, 0.75])
-        XCTAssertEqual(clear([0.5, 0.5]), [0.25, 0.25, 0.25, 0.5])
-        XCTAssertEqual(clear([0.25]), [0.25, 0.25, 0.25, 1])
-        XCTAssertEqual(clear([0, 0]), [0, 0, 0, 0])
-        XCTAssertEqual(clear(nil), [1, 1, 1, 1])
-        XCTAssertEqual(clear([]), [1, 1, 1, 1])
-    }
 }

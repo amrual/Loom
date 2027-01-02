@@ -48,18 +48,17 @@ pub(crate) extern "C" fn accept(track: usize, event: u32, id: u64, _: u64, _: u3
     true
 }
 
-static LAYERS: Mutex<Option<HashMap<(usize, u64), Style>>> = Mutex::new(None);
+thread_local! { static LAYERS: std::cell::RefCell<HashMap<(usize, u64), Style>> = std::cell::RefCell::default(); }
 
 pub(crate) extern "C" fn keep_layers(display: usize, event: u32, id: u64, _: u64, _: u32, style: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
-    if matches!(event, 2 | 8 | 9) { LAYERS.lock().unwrap().get_or_insert_default().insert((display, id), style.clone()); }
+    if matches!(event, 2 | 8 | 9) { LAYERS.with_borrow_mut(|layers| layers.insert((display, id), style.clone())); }
     true
 }
 
 pub(crate) fn layers_on_page(handle: u64, display: usize) -> HashMap<(u64, u32, u32), [f64; 4]> {
     let state = crate::find::<Mutex<Presenter>>(handle).unwrap();
     let state = state.lock().unwrap();
-    let sent = LAYERS.lock().unwrap();
-    let sent = sent.as_ref().unwrap();
+    let sent = LAYERS.with_borrow(HashMap::clone);
     let at: HashMap<u64, usize> = state.previous.nodes.iter().enumerate().map(|(at, (id, _))| (*id, at)).collect();
     let mut found = HashMap::new();
     let mut open: Vec<_> = state.previous.nodes.iter().filter(|(id, _)| is_root(*id)).map(|(id, _)| (*id, [0.; 2])).collect();
@@ -339,7 +338,7 @@ fn every_layer_keeps_its_place_through_fast_scrolls_in_both_directions() {
                 assert!(found.is_some_and(|y| (y - place).abs() < 1e-6), "rows {rows}, raised {raised}, turn {turn} at {at}: {found:?} instead of {place}");
             }
             assert!(compared > 2);
-            LAYERS.lock().unwrap().as_mut().unwrap().retain(|key, _| key.0 != 7);
+            LAYERS.with_borrow_mut(|layers| layers.retain(|key, _| key.0 != 7));
             assert!(crate::free(fresh));
         }
         assert!(slid > 50, "{slid}");

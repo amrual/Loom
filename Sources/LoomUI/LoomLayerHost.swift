@@ -176,7 +176,6 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         renderer.layerHostShown = playsMedia
         renderer.updateHostedVisibility()
         guard renderer.hasPlayableMedia else { return }
-        renderer.hostedStartDwell = 0
         renderer.updateInlinePlayback(visible: playsMedia ? content.bounds : nil)
     }
 

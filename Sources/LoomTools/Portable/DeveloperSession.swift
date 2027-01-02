@@ -37,11 +37,11 @@ public final class LoomDeveloperTools {
         themes.isEmpty && profile.name == LoomHostProfile.engine.name ? Self.standaloneTheme : nil
     }
 
-    func compile(_ file: URL, source: String? = nil, registry: LoomLibraries? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil,
+    func compile(_ file: URL, source: String? = nil, registry: LoomLibraries? = nil,
                  warnings: ((CompileError) -> Void)? = nil) throws -> Document {
         try LoomPortableCheck.compileScreen(
             file, source: source, prelude: prelude.get(), registry: registry ?? self.registry, trust: trust,
-            theme: themeVocabulary, performanceChecks: false, localizationReferences: localizationReferences, warnings: warnings
+            theme: themeVocabulary, performanceChecks: false, warnings: warnings
         )
     }
 

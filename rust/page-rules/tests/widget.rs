@@ -516,6 +516,75 @@ fn built_game_art() {
 }
 
 #[test]
+fn built_game_art_validates_actual_kind_and_rejects_duplicate_kind() {
+    let pixels = record(&[("pixels", record(&[]))]);
+    let map = tilemap("", Value::Null);
+    let map_data = match map {
+        Value::Record(fields) => fields.get("map").cloned().unwrap(),
+        _ => unreachable!(),
+    };
+    let expr = |code: Vec<Instr>| {
+        let mut document =
+            page(vec![Node::new(NodeKind::Rect, vec![Prop::new(PropKey::Game, PropValue::Expr(0))], vec![])]);
+        document.state = vec![StateSlot { name: "s".into(), initial: Value::Int(1) }];
+        document.exprs = vec![Expr::new(code)];
+        document
+    };
+    allowed(&expr(vec![
+        Instr::Push(Value::string("sprite")),
+        Instr::Slot(0),
+        Instr::Push(pixels.clone()),
+        Instr::MakeRecord([Rc::from("kind"), Rc::from("frame"), Rc::from("sheet")].into()),
+    ]));
+    allowed(&expr(vec![
+        Instr::Push(Value::string("sprite")),
+        Instr::Slot(0),
+        Instr::JumpIfFalse(5),
+        Instr::Push(Value::Int(1)),
+        Instr::Jump(6),
+        Instr::Push(Value::Int(2)),
+        Instr::Push(pixels.clone()),
+        Instr::MakeRecord([Rc::from("kind"), Rc::from("frame"), Rc::from("sheet")].into()),
+    ]));
+    refused(
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(Value::string("tilemap")),
+            Instr::Push(pixels.clone()),
+            Instr::MakeRecord([Rc::from("kind"), Rc::from("kind"), Rc::from("sheet")].into()),
+        ]),
+        UNSUPPORTED,
+    );
+    refused(
+        &expr(vec![
+            Instr::Push(Value::string("tilemap")),
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(map_data),
+            Instr::MakeRecord([Rc::from("kind"), Rc::from("kind"), Rc::from("map")].into()),
+        ]),
+        UNSUPPORTED,
+    );
+    refused(
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::MakeRecord([Rc::from("wrapped")].into()),
+            Instr::Push(pixels.clone()),
+            Instr::MakeRecord([Rc::from("kind"), Rc::from("sheet")].into()),
+        ]),
+        UNSUPPORTED,
+    );
+    refused(
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(Value::string("other")),
+            Instr::Push(pixels),
+            Instr::MakeRecord([Rc::from("kind"), Rc::from("sheet")].into()),
+        ]),
+        UNSUPPORTED,
+    );
+}
+
+#[test]
 fn values_the_page_does_not_hold_as_constants() {
     let bound = |kind, key, value| {
         let mut document = page(vec![Node::new(kind, vec![Prop::new(key, value)], vec![])]);

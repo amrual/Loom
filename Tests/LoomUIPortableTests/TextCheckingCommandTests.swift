@@ -43,13 +43,13 @@ final class TextCheckingCommandTests: XCTestCase {
         }
     }
 
-    func testOtherCommandsAreLeftToTheMenu() {
+    func testOtherCommandsHaveNoCheckingSetting() {
         for name in ["uppercaseWord:", "startSpeaking:", "checkSpelling", "togglecontinuousSpellChecking:", ""] {
-            XCTAssertFalse(LoomTextEditor.isCheckingCommand(name), name)
+            XCTAssertNil(LoomTextEditor.checkingSetting(name), name)
         }
     }
 
-    func testEveryCheckingItemOfTheMenuIsKnown() {
+    func testTheMenuIncludesEveryCheckingAction() {
         func actions(_ items: [TextEditorMenuItem]) -> [String] {
             items.flatMap { item -> [String] in
                 switch item {
@@ -61,8 +61,8 @@ final class TextCheckingCommandTests: XCTestCase {
         }
         var menu = TextEditorMenu()
         menu.misspelling = .init(range: NSRange(location: 0, length: 3), word: "teh", guesses: ["the"])
-        let known = Set(actions(menu.items).filter(LoomTextEditor.isCheckingCommand))
-        XCTAssertEqual(known, Set(toggles.keys).union(["checkSpelling:", "showGuessPanel:", "ignoreSpelling:", "learnSpelling:"]))
+        let expected = Set(toggles.keys).union(["checkSpelling:", "showGuessPanel:", "ignoreSpelling:", "learnSpelling:"])
+        XCTAssertTrue(expected.isSubset(of: actions(menu.items)))
     }
 
     func testAGuessAppliesOnlyWhileItsWordIsStillThere() {

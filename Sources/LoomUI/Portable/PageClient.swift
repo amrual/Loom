@@ -7,8 +7,8 @@ extension LoomBridgeObject {
         guard var reply = observe([.string("focusRoute"), target, .string(name)]), let takes = reply.byte(), reply.isAtEnd else { return nil }
         return takes == 1
     }
-    func pageRect(_ id: String, _ skipHidden: Bool, _ layoutOnly: Bool, slide: (Value, Double) = (.null, 0)) -> CGRect? {
-        id.isEmpty ? nil : readFrame(layoutOnly ? [.string("frame"), .string(id)] : [.string("rect"), .string(id), .bool(skipHidden), slide.0, .double(slide.1)])
+    func pageRect(_ id: String, _ skipHidden: Bool, _ layoutOnly: Bool) -> CGRect? {
+        id.isEmpty ? nil : readFrame(layoutOnly ? [.string("frame"), .string(id)] : [.string("rect"), .string(id), .bool(skipHidden), .null, .double(0)])
     }
     func readFrame(_ request: [Value]) -> CGRect? {
         guard var reply = observe(request), let frame = reply.rect(), reply.isAtEnd else { return nil }
@@ -35,12 +35,9 @@ public extension LoomView {
         guard layoutEngine.placePage(runtime, in: size) else { return .zero }
         return runtime.root.frame.size
     }
-    internal func pageElement(id: String) -> Element? {
-        return element(id: id)
-    }
-    func clearTextSelection(inID id: String) { if let item = pageElement(id: id) { clearTextSelection(in: item) } }
+    func clearTextSelection(inID id: String) { if let item = element(id: id) { clearTextSelection(in: item) } }
     func attachmentLayer(id: String) -> LoomPlatformLayer? {
-        return pageElement(id: id).flatMap(attachmentLayer(for:))
+        return element(id: id).flatMap(attachmentLayer(for:))
     }
 
     func attachmentLayer(for element: Element) -> LoomPlatformLayer? {
@@ -54,7 +51,7 @@ public extension LoomPageView {
     func shownOpacity(id: String) -> Double? {
         #if LOOM_PORTABLE
         let view = self as? LoomView
-        return view?.pageElement(id: id).flatMap { view?.shownOpacity(of: $0) }
+        return view?.element(id: id).flatMap { view?.shownOpacity(of: $0) }
         #else
         guard let layer = attachmentLayer(id: id) else { return nil }
         return Double((layer.presentation() ?? layer).opacity)
@@ -153,7 +150,7 @@ public extension LoomView {
         return target.map { ($0.style, attachmentLayer(for: $0)) }
     }
     func placement(of item: Element) -> LoomPlacement { LoomPlacement(view: self, target: item) }
-    func placement(id: String) -> LoomPlacement? { pageElement(id: id).map(placement(of:)) }
+    func placement(id: String) -> LoomPlacement? { element(id: id).map(placement(of:)) }
     func placements(_ ids: Set<String>) -> [String: LoomPlacement] {
         var found: [String: LoomPlacement] = [:]
         func collect(_ item: Element) {
@@ -189,30 +186,20 @@ public extension LoomListHost {
     func realizedRowRect(key: Int) -> CGRect? { rowLocation(key: key).flatMap { root.rowPart(key: .int(key), id: $0.id, within: rowScope)?.frame } }
     private func request(_ key: Int, _ query: Value, id: String? = nil) -> [Value]? {
         guard let location = rowLocation(key: key) else { return nil }
-        let slide = root.rowSlide
-        return [.string("motionRow"), rowScope.map(Value.string) ?? .null, .int(key), .string(id ?? location.id), slide.0, .double(slide.1), query]
+        return [.string("motionRow"), rowScope.map(Value.string) ?? .null, .int(key), .string(id ?? location.id), .null, .double(0), query]
     }
     func realizedRowElement(key: Int, forMotion: Bool = false) -> Element? {
         request(key, .string(forMotion ? "target" : "inspect")).flatMap { root.rowTarget($0, inspect: !forMotion) }
     }
     func realizedRowPart(key: Int, id: String) -> Element? { request(key, .string("part"), id: id).flatMap { root.rowTarget($0) } }
     func realizedRowPress(key: Int, at point: CGPoint) -> Element? {
-        #if LOOM_PORTABLE
-        let p = (root as? LoomView)?.projectedPoint(fromView: point) ?? point
-        #else
-        let p = point
-        #endif
-        return request(key, .list([.double(p.x), .double(p.y)])).flatMap { root.rowTarget($0) }
+        return request(key, .list([.double(point.x), .double(point.y)])).flatMap { root.rowTarget($0) }
     }
     func realizedRowFrames(key: Int) -> [(String, CGRect)] {
-        guard let query = request(key, .string("frames")), var r = root.rowPage?.observe(query) else { return [] }
+        guard let query = request(key, .string("frames")), var r = root.presentedPage?.observe(query) else { return [] }
         return r.items(minimum: 36) { r in
             guard let id = r.text(), let rect = r.rect() else { return nil }
-            #if LOOM_PORTABLE
-            return (id, (root as? LoomView)?.viewRect(fromProjection: rect) ?? rect)
-            #else
             return (id, rect)
-            #endif
         } ?? []
     }
     func realizedRowPart(key: Int, last: Bool = false, matching matches: (Element) -> Bool) -> Element? {
@@ -266,25 +253,10 @@ public extension LoomView {
         return list.map { LoomListLayout(view: self, list: $0, pins: nil) }
     }
     internal var presentedPage: LoomBridgeObject? { (runtime.pageSession ?? layoutEngine.hostedSession)?.handle }
-    internal func projectedPoint(fromView point: CGPoint) -> CGPoint { point }
-    internal func projectedRect(fromView rect: CGRect) -> CGRect { rect }
-    internal func viewRect(fromProjection rect: CGRect) -> CGRect { rect }
-    fileprivate static var rowPose: ((Element) -> Void)? { nil }
-    internal var pageSlide: (Value, Double) { (.null, 0) }
 }
 #endif
 
 public extension LoomPageView {
-    #if LOOM_PORTABLE
-    internal var rowPage: LoomBridgeObject? { (self as? LoomView)?.presentedPage ?? rowSession?.handle }
-    #else
-    internal var rowPage: LoomBridgeObject? { rowSession?.handle }
-    #endif
-    #if LOOM_PORTABLE
-    internal var rowSlide: (Value, Double) { (self as? LoomView)?.pageSlide ?? (.null, 0) }
-    #else
-    internal var rowSlide: (Value, Double) { (.null, 0) }
-    #endif
     var pageRightToLeft: Bool {
         #if LOOM_PORTABLE
         return (self as? LoomView)?.layoutEngine.rightToLeft == true
@@ -296,7 +268,7 @@ public extension LoomPageView {
         #if LOOM_PORTABLE
         if let view = self as? LoomView { return view.bindLazyRowResources(prepare: prepare, retire: retire) }
         #endif
-        return rowSession?.bindPageRows(prepare: prepare, retire: retire) == true
+        return runtime.bindPageRows(prepare: prepare, retire: retire)
     }
     #if LOOM_PORTABLE
     func rowRect(of element: Element) -> CGRect { (self as? LoomView)?.rect(of: element) ?? element.frame }
@@ -304,10 +276,11 @@ public extension LoomPageView {
     func rowRect(of element: Element) -> CGRect { element.frame }
     #endif
     internal func rowTarget(_ request: [Value], inspect: Bool = false) -> Element? {
-        guard let page = rowPage, var r = page.observe(request), let revision = r.integer(8), let identity = r.integer(8),
-              let node = r.count(), let frame = r.rect(), let document = rowSession?.document else { return nil }
+        guard let page = presentedPage, var r = page.observe(request), let revision = r.integer(8), let identity = r.integer(8),
+              let node = r.count(), let frame = r.rect() else { return nil }
+        let document = runtime.document
         #if LOOM_PORTABLE
-        let target = inspect ? r.readTree(document, pose: LoomView.rowPose) : r.target(document, node, nil, true)
+        let target = inspect ? r.readTree(document) : r.target(document, node, nil, true)
         #else
         let target = inspect ? r.readTree(document, pose: { LoomLayerHost.notePose($0, LoomLayerHost.localPose($0) != nil) }) : r.target(document, node, nil, true)
         #endif
@@ -318,34 +291,20 @@ public extension LoomPageView {
     }
 
     func rowPart(key: Value, id: String, within scope: String? = nil) -> (frame: CGRect, visible: CGRect)? {
-        #if LOOM_PORTABLE
-        let slide = rowSlide, view = self as? LoomView
-        #else
-        let slide = rowSlide
-        #endif
-        guard var reader = rowPage?.observe([.string("motionRow"), scope.map(Value.string) ?? .null, key, .string(id), slide.0, .double(slide.1)]),
+        guard var reader = presentedPage?.observe([.string("motionRow"), scope.map(Value.string) ?? .null, key, .string(id), .null, .double(0)]),
               reader.integer(8) != nil, let frame = reader.rect(), let visible = reader.rect(), reader.isAtEnd else { return nil }
-        #if LOOM_PORTABLE
-        return (view?.viewRect(fromProjection: frame) ?? frame, view?.viewRect(fromProjection: visible) ?? visible)
-        #else
         return (frame, visible)
-        #endif
     }
 
     typealias DisplayedPart = (identity: UInt64, frame: CGRect, visible: CGRect, movable: Bool)
     #if LOOM_PORTABLE
-    private func shownPart(_ query: String, _ id: String) -> LoomRustReader? { (self as? LoomView).map { $0.part(query, id) } ?? rowSession?.handle?.observe([.string(query), .string(id)]) }
+    private func shownPart(_ query: String, _ id: String) -> LoomRustReader? { (self as? LoomView).map { $0.part(query, id) } ?? runtime.handle?.observe([.string(query), .string(id)]) }
     #else
-    private func shownPart(_ query: String, _ id: String) -> LoomRustReader? { rowSession?.handle?.observe([.string(query), .string(id)]) }
+    private func shownPart(_ query: String, _ id: String) -> LoomRustReader? { runtime.handle?.observe([.string(query), .string(id)]) }
     #endif
     func displayedPart(id: String) -> DisplayedPart? {
         guard var r = shownPart("surface", id), let key = r.integer(8), let frame = r.rect(), let visible = r.rect(), let movable = r.byte() else { return nil }
-        #if LOOM_PORTABLE
-        let view = self as? LoomView, place = { view?.viewRect(fromProjection: $0) ?? $0 }
-        #else
-        let place = { (frame: CGRect) in frame }
-        #endif
-        return (key, place(frame), place(visible), movable != 0)
+        return (key, frame, visible, movable != 0)
     }
     func namedParts(in id: String) -> [String] {
         guard var r = shownPart("namedParts", id) else { return [] }
@@ -358,22 +317,12 @@ public extension LoomPageView {
         (self as? LoomMacPageView)?.dropPress()
         #endif
     }
-    func keepSpokenRow(_ id: String) { _ = rowSession?.handle?.observe([.string("keepSpokenRow"), .string(id)]) }
-    internal var rowSession: LoomRustSession? {
-        #if LOOM_PORTABLE
-        return (self as? LoomView)?.runtime
-        #else
-        return (self as? LoomMacPageView)?.session
-        #endif
-    }
+    func keepSpokenRow(_ id: String) { _ = runtime.handle?.observe([.string("keepSpokenRow"), .string(id)]) }
+    internal var rowSession: LoomRustSession? { runtime }
 
-    var pageDocument: Document? { rowSession?.document }
+    var pageDocument: Document? { runtime.document }
     internal func hitQuery(_ name: String, _ point: CGPoint) -> LoomRustReader? {
-        #if LOOM_PORTABLE
-        return ((self as? LoomView)?.presentedPage ?? rowSession?.handle)?.observe([.string(name), .double(point.x), .double(point.y)])
-        #else
-        return rowSession?.handle?.observe([.string(name), .double(point.x), .double(point.y)])
-        #endif
+        presentedPage?.observe([.string(name), .double(point.x), .double(point.y)])
     }
     func hitID(at point: CGPoint, where matches: (String) -> Bool) -> String? {
         guard var reply = hitQuery("hitIDs", point) else { return nil }
@@ -398,17 +347,17 @@ public extension LoomPageView {
         return linkTarget(at: point) == nil ? nil : (self as? LoomView)?.surface.text(at: point)?.link
         #endif
     }
-    var pageEnvironment: LoomEnvironment? { rowSession?.environment }
-    func publish(_ name: String, _ value: Value) { rowSession?.publish(name, value) }
-    var userActions: UInt64 { (rowSession ?? runtime).userActions }
-    var userActionUptime: Double { (rowSession ?? runtime).userActionUptime }
-    var isHandlingDirectInput: Bool { (rowSession ?? runtime).isHandlingDirectInput }
-    func stopSources() { rowSession?.stopSources() }
-    func cancelScheduledActions() { rowSession?.cancelScheduledActions() }
-    func cancelPendingAwaits() { rowSession?.cancelPendingAwaits() }
+    var pageEnvironment: LoomEnvironment? { runtime.environment }
+    func publish(_ name: String, _ value: Value) { runtime.publish(name, value) }
+    var userActions: UInt64 { runtime.userActions }
+    var userActionUptime: Double { runtime.userActionUptime }
+    var isHandlingDirectInput: Bool { runtime.isHandlingDirectInput }
+    func stopSources() { runtime.stopSources() }
+    func cancelScheduledActions() { runtime.cancelScheduledActions() }
+    func cancelPendingAwaits() { runtime.cancelPendingAwaits() }
 
     func revealRow(_ key: String, within scope: String, topInset: CGFloat, direction: Int? = nil, previous: String? = nil) {
-        guard let page = rowPage,
+        guard let page = presentedPage,
               var reader = page.observe([.string("keyboardRow"), .string(scope), .string(key), .double(topInset), direction.map(Value.int) ?? .null, previous.map(Value.string) ?? .null]),
               let y = reader.double(), reader.isAtEnd else { return }
         scrollRows(in: scope, to: y, animated: false)
@@ -418,7 +367,7 @@ public extension LoomPageView {
         #if LOOM_PORTABLE
         if let view = self as? LoomView { return view.scrollElement(id: scope).flatMap(view.listLayout) }
         #endif
-        guard let page = rowSession?.handle, var scroll = page.observe([.string("scrollInstance"), .string(scope)]), let instance = scroll.count(),
+        guard let page = runtime.handle, var scroll = page.observe([.string("scrollInstance"), .string(scope)]), let instance = scroll.count(),
               let rows = LoomPinRows(page.observe([.string("pinRows"), .int(instance), .string("mounted")])) else { return nil }
         #if LOOM_PORTABLE
         return LoomListLayout(view: nil, list: nil, pins: rows)
@@ -427,36 +376,26 @@ public extension LoomPageView {
         #endif
     }
 
-    func renderedRows(presentation: Bool = false) -> [LoomRenderedRow] { rows(nil, presentation, []) }
+    func renderedRows(presentation _: Bool = false) -> [LoomRenderedRow] { rows(nil, []) }
     func visibleRows(within scope: String? = nil) -> [LoomRenderedRow] {
         #if LOOM_PORTABLE
         let view = self as? LoomView
-        let r = view?.projectedRect(fromView: visibleRect) ?? visibleRect, top = Double(view?.scrollerInsets.top ?? 0)
+        let r = visibleRect, top = Double(view?.scrollerInsets.top ?? 0)
         #else
         let r = visibleRect, top = 0.0
         #endif
-        return rows(scope, true, [.double(r.minX), .double(r.minY), .double(r.width), .double(r.height), .double(top)])
+        return rows(scope, [.double(r.minX), .double(r.minY), .double(r.width), .double(r.height), .double(top)])
     }
     func renderedRow(at point: CGPoint, within scope: String? = nil) -> LoomRenderedRow? {
-        #if LOOM_PORTABLE
-        let p = (self as? LoomView)?.projectedPoint(fromView: point) ?? point
-        #else
-        let p = point
-        #endif
-        return rows(scope, true, [.double(p.x), .double(p.y)]).first
+        return rows(scope, [.double(point.x), .double(point.y)]).first
     }
-    private func rows(_ scope: String?, _ presentation: Bool, _ filter: [Value]) -> [LoomRenderedRow] {
-        let slide = presentation ? rowSlide : (.null, 0)
-        guard let page = rowPage,
-              var reader = page.observe([.string("renderedRows"), scope.map(Value.string) ?? .null, slide.0, .double(slide.1)] + filter) else { return [] }
+    private func rows(_ scope: String?, _ filter: [Value]) -> [LoomRenderedRow] {
+        guard let page = presentedPage,
+              var reader = page.observe([.string("renderedRows"), scope.map(Value.string) ?? .null, .null, .double(0)] + filter) else { return [] }
         var rows: [LoomRenderedRow] = []
         while !reader.isAtEnd {
             guard let node = reader.count().flatMap(Int32.init(exactly:)), let index = reader.count(), let key = reader.value(), let rect = reader.rect() else { return [] }
-            #if LOOM_PORTABLE
-            rows.append(LoomRenderedRow(node: node, index: index, key: key, rect: (self as? LoomView)?.viewRect(fromProjection: rect) ?? rect))
-            #else
             rows.append(LoomRenderedRow(node: node, index: index, key: key, rect: rect))
-            #endif
         }
         return rows
     }

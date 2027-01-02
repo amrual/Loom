@@ -1,4 +1,5 @@
 import Foundation
+import LoomWireBytes
 
 public enum LoomCMSVerifierInterface {
     public static let bundleName = "LoomCMSVerifier.xpc"
@@ -46,21 +47,20 @@ public struct LoomCMSSignerRecord: Equatable {
     }
 
     public static func decode(_ data: Data) -> LoomCMSSignerRecord? {
-        let bytes = [UInt8](data)
-        guard bytes.count >= 9, bytes.count <= 9 + maxSignatureBytes + maxAttributeBytes,
-              Array(bytes[0..<4]) == magic, let algorithm = Algorithm(rawValue: bytes[4]) else { return nil }
-        let signatureCount = Int(bytes[5]) << 8 | Int(bytes[6])
-        guard signatureCount <= bytes.count - 9 else { return nil }
-        let attributesAt = 7 + signatureCount
-        let attributesCount = Int(bytes[attributesAt]) << 8 | Int(bytes[attributesAt + 1])
-        guard attributesAt + 2 + attributesCount == bytes.count else { return nil }
-        let attributes = attributesCount == 0 ? nil : Data(bytes[(attributesAt + 2)...])
-        return LoomCMSSignerRecord(algorithm: algorithm, signature: Data(bytes[7..<attributesAt]), signedAttributes: attributes)
+        let start = data.startIndex
+        guard (9...9 + maxSignatureBytes + maxAttributeBytes).contains(data.count),
+              data.starts(with: magic), let algorithm = Algorithm(rawValue: data[start + 4]) else { return nil }
+        let signatureCount = Int(LoomWireBytes.word(data, at: start + 5, as: UInt16.self).byteSwapped)
+        guard signatureCount <= data.count - 9 else { return nil }
+        let attributesAt = start + 7 + signatureCount
+        let attributesCount = Int(LoomWireBytes.word(data, at: attributesAt, as: UInt16.self).byteSwapped)
+        guard attributesCount == data.endIndex - attributesAt - 2 else { return nil }
+        return LoomCMSSignerRecord(algorithm: algorithm, signature: data[(start + 7)..<attributesAt],
+                                   signedAttributes: attributesCount == 0 ? nil : data[(attributesAt + 2)...])
     }
 
     private static func append(_ field: Data, to out: inout Data) {
-        out.append(UInt8(truncatingIfNeeded: field.count >> 8))
-        out.append(UInt8(truncatingIfNeeded: field.count))
+        LoomWireBytes.append(UInt16(field.count).byteSwapped, to: &out)
         out.append(field)
     }
 }

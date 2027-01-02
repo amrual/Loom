@@ -105,7 +105,7 @@ public extension LoomPageView {
 #if LOOM_PORTABLE
 public extension LoomView {
     func visualStyle(ofElement id: String) -> ElementStyle? {
-        return pageElement(id: id)?.style
+        return element(id: id)?.style
     }
 
     func element(id: String) -> Element? {

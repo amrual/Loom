@@ -21,13 +21,3 @@ enum LoomRowSearch {
         return nil
     }
 }
-
-struct LoomRowWindow {
-    let lower: CGFloat
-    let upper: CGFloat
-
-    init(top: CGFloat, viewport: CGFloat, padding: CGFloat) {
-        lower = top - viewport * padding
-        upper = top + viewport * (1 + padding)
-    }
-}

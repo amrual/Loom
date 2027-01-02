@@ -33,6 +33,7 @@ const OPENED: u8 = 8;
 const TAKEN: u8 = 1;
 const KEEPS: u8 = 2;
 const TYPES: u8 = 4;
+const CURSORS: u32 = 19;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Turn {
@@ -54,6 +55,9 @@ pub(super) struct Host {
     keeps: Cell<bool>,
     types: Cell<bool>,
     scrolls: Cell<bool>,
+    pub(super) cursor: Cell<Option<u32>>,
+    pub(super) place: Cell<[f64; 2]>,
+    pub(super) holds_cursor: Cell<bool>,
     offered: RefCell<Vec<String>>,
     pub(super) waiting: Waiting,
 }
@@ -240,13 +244,17 @@ impl Page {
             return false;
         }
         let answer = loom_bridge::ask_children(self.0.id, [&[OFFER, kind], told].concat());
-        let flags = match answer.as_deref() {
-            Some(&[flags @ 0..=7]) => flags,
-            _ => 0,
+        let (flags, cursor) = match answer.as_deref() {
+            Some(&[flags @ 0..=7]) => (flags, None),
+            Some(&[flags @ 0..=7, a, b, c, d]) if kind == POINTER && u32::from_le_bytes([a, b, c, d]) < CURSORS => (flags, Some(u32::from_le_bytes([a, b, c, d]))),
+            _ => (0, None),
         };
         host.keeps.set(flags & KEEPS != 0);
         host.types.set(flags & TYPES != 0);
         self.follow_host_editor();
+        if kind == POINTER {
+            host.cursor.set(cursor);
+        }
         flags & TAKEN != 0
     }
 
@@ -353,11 +361,18 @@ impl Page {
     }
 
     pub(super) fn host_takes_pointer(&self, kind: u32, at: [f64; 2], button: u32, clicks: u32, modifiers: u32) -> bool {
-        if !self.0.host.keeps.get() && (self.has_popup() || self.shows_menu()) || button == 3 && field::composes() {
+        let host = &self.0.host;
+        let before = host.cursor.take();
+        if !host.keeps.get() && (self.has_popup() || self.shows_menu()) || button == 3 && field::composes() {
             return false;
         }
         let told = [kind, button, clicks, modifiers].map(u32::to_le_bytes).concat();
         let is_taken = self.ask_host(POINTER, &[told, at.map(f64::to_le_bytes).concat()].concat());
+        host.place.set(at);
+        host.cursor.set(host.cursor.get().filter(|_| kind < 3));
+        if host.cursor.get() != before {
+            window::loom_host_redraw();
+        }
         if is_taken && self.0.hands.pointer.get().is_some() && !self.0.hands.is_pressed.get() {
             self.leave_all(None);
         }

@@ -12,30 +12,26 @@ final class WireWordsTests: XCTestCase {
         return seed
     }
 
-    private func oneByteAtATime<Word: FixedWidthInteger & UnsignedInteger>(_ words: [Word]) -> [UInt8] {
-        words.flatMap { word in (0..<MemoryLayout<Word>.size).map { UInt8(truncatingIfNeeded: word >> (8 * $0)) } }
-    }
-
-    private func check<Element, Word: FixedWidthInteger & UnsignedInteger>(
-        _ values: [Element], _ append: ([Element], inout Data) -> Void, _ word: (Element) -> Word, line: UInt = #line
-    ) {
-        let expected = oneByteAtATime(values.map(word))
+    private func check(_ values: [UInt32], line: UInt = #line) {
+        let expected = values.flatMap { word in
+            (0..<4).map { UInt8(truncatingIfNeeded: word >> (8 * $0)) }
+        }
         let content: [UInt8] = [7, 0, 255, 1, 128]
         for start in [Data(), Data(content), Data([9, 9, 9] + content).dropFirst(3)] {
             var data = start
-            append(values, &data)
+            LoomWireBytes.appendWords(values, to: &data)
             XCTAssertEqual([UInt8](data), [UInt8](start) + expected, "\(values.count) values", line: line)
-            append(values, &data)
+            LoomWireBytes.appendWords(values, to: &data)
             XCTAssertEqual([UInt8](data), [UInt8](start) + expected + expected, "\(values.count) values twice", line: line)
             XCTAssertEqual(start.count, start.isEmpty ? 0 : content.count, line: line)
         }
-        XCTAssertEqual(LoomWireBytes.fallbackBytes(values, convert: word), expected, "\(values.count) values", line: line)
+        XCTAssertEqual(LoomWireBytes.fallbackBytes(values), expected, "\(values.count) values", line: line)
     }
 
     func testWordsAreWrittenInLittleEndianOrderAfterTheContent() {
         for count in Array(0...17) + [255, 1024, 4099] {
             let bits = (0..<count).map { _ in UInt32(truncatingIfNeeded: random()) }
-            check(bits, { LoomWireBytes.appendWords($0, to: &$1) }, { $0 })
+            check(bits)
         }
     }
 
@@ -44,7 +40,7 @@ final class WireWordsTests: XCTestCase {
         var data = Data([1, 2, 3])
         LoomWireBytes.appendWords(words, to: &data)
         XCTAssertEqual(LoomWireBytes.words32(data, in: 3..<data.count), words)
-        XCTAssertEqual(LoomWireBytes.fallbackWords(data, in: 3..<data.count, as: UInt32.self) { $0 }, words)
+        XCTAssertEqual(LoomWireBytes.fallbackWords(data, in: 3..<data.count) { $0 }, words)
     }
 
     func testTextIsRefusedExactlyWhenItsBytesWouldChange() {

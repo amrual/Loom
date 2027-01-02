@@ -68,9 +68,4 @@ final class AllocatorReliefTests: XCTestCase {
         bench.run(until: 120)
         XCTAssertEqual(bench.released, (101 ... 110).map(Double.init))
     }
-
-    func testOnlyALargeScreenAsksForIt() {
-        XCTAssertTrue(LoomAllocatorRelief.paysOff(closedLayers: 100))
-        XCTAssertFalse(LoomAllocatorRelief.paysOff(closedLayers: 99))
-    }
 }

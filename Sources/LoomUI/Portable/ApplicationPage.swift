@@ -355,13 +355,11 @@ public extension LoomPageView {
 
 extension LoomPageView {
     #if LOOM_PORTABLE
-    var presentedPage: LoomBridgeObject? { (self as? LoomView)?.presentedPage ?? rowSession?.handle }
+    var presentedPage: LoomBridgeObject? { (self as? LoomView)?.presentedPage ?? runtime.handle }
     var firstScrollIdentity: UInt64? { (self as? LoomView)?.firstScroll()?.scrollInstance ?? LoomPageScroll(presentedPage)?.identity }
-    func menuPoint(fromScreen point: CGPoint) -> CGPoint { let local = self.point(fromScreen: point); return (self as? LoomView)?.projectedPoint(fromView: local) ?? local }
     #else
-    var presentedPage: LoomBridgeObject? { rowSession?.handle }
+    var presentedPage: LoomBridgeObject? { runtime.handle }
     var firstScrollIdentity: UInt64? { LoomPageScroll(presentedPage)?.identity }
-    func menuPoint(fromScreen point: CGPoint) -> CGPoint { self.point(fromScreen: point) }
     #endif
 }
 
@@ -463,10 +461,12 @@ public final class LoomApplicationPage: PageEvents {
         }
         perform {
             let typing = host.hostedTyping
+            let interrupted = host.landing?.reply
             page = try Page(id, destination, LoomReloadState.slots(of: old), .init(), self)
             if hasStarted { startSources() }
             host.updateNow()
             if let typing { host.resume(typing) }
+            interrupted?(false)
         }
     }
 
@@ -490,7 +490,7 @@ public final class LoomApplicationPage: PageEvents {
         page?.session?.handle(name, arguments, directInput: directInput) ?? false
         #endif
     }
-    public func value(of slot: String) -> LoomApp.Value? { platformView?.rowSession?.value(of: slot) }
+    public func value(of slot: String) -> LoomApp.Value? { platformView?.runtime.value(of: slot) }
 
     public func listHeight(measureOutside: LoomApp.Value?) -> CGFloat {
         var reply = page?.session?.handle?.observe([.string("listHeight"), measureOutside ?? .null, .bool(measureOutside?.isTruthy == true)])

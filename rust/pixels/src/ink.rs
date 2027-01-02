@@ -69,6 +69,12 @@ impl Ink {
     }
 
     pub fn fill(&mut self, shape: &Outline, color: [f32; 4]) {
+        if let (Outline::Rect(edges), None) = (shape, &self.state.cover)
+            && edges.iter().all(|&edge| edge as i32 as f64 == edge)
+        {
+            self.canvas.fill_rect(&self.state.area.shared(&around(*edges)), color);
+            return;
+        }
         let cover = self.cover(shape);
         self.blend(color, cover);
     }
@@ -255,6 +261,37 @@ fn around([left, top, right, bottom]: [f64; 4]) -> Area {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rectangle_fills_match_coverage_runs_with_clips_and_masks() {
+        let canvas = Canvas::new(-4, -3, 21, 13).unwrap();
+        for masked in [false, true] {
+            let mut ink = Ink::new(canvas.empty(), canvas.whole());
+            ink.clip(&Outline::Rect([-3., -2., 14., 8.]));
+            if masked {
+                ink.clip(&Outline::Rect([-1.75, -0.5, 11.25, 6.75]));
+            }
+            let mut reference = ink.clone();
+            for edges in [
+                [-2., 0., 4., 1.],
+                [-6., -1., 9., 7.],
+                [10., 2., 18., 9.],
+                [-8., -3., 20., 14.],
+                [4., 2., 4., 6.],
+                [18., 0., 23., 5.],
+                [6., 4., 1., 2.],
+                [0.0005, 0., 4., 2.],
+                [-0.25, 0.5, 9.75, 4.25],
+            ] {
+                for color in [[0.; 4], [0.2, 0.1, 0.4, 0.5], [0.3, 0.6, 0.9, 1.]] {
+                    ink.fill(&Outline::Rect(edges), color);
+                    reference.blend(color, reference.cover_rect(edges));
+                    assert_eq!(ink.canvas().pixels(), reference.canvas().pixels(), "{edges:?} {masked}");
+                    assert_eq!(ink.canvas().used(), reference.canvas().used(), "{edges:?} {masked}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn clipped_masks_match_individual_samples_at_the_edges_and_inside() {

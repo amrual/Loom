@@ -26,21 +26,3 @@ struct LoomCaptureCanvas: Equatable {
         return transform.translatedBy(x: offset.x, y: offset.y)
     }
 }
-
-struct LoomCaptureClear: Equatable {
-    let red: Double
-    let green: Double
-    let blue: Double
-    let alpha: Double
-
-    init(_ components: [CGFloat]?) {
-        guard let c = components?.map({ Double($0) }), let gray = c.first else {
-            (red, green, blue, alpha) = (1, 1, 1, 1)
-            return
-        }
-        alpha = c.count >= 4 ? c[3] : c.count > 1 ? c[1] : 1
-        red = gray * alpha
-        green = (c.count >= 4 ? c[1] : gray) * alpha
-        blue = (c.count >= 4 ? c[2] : gray) * alpha
-    }
-}

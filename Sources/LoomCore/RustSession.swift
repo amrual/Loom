@@ -660,8 +660,7 @@ public final class LoomRustSession {
         while let id = lists.integer(8), let list = instances[id] {
             for case let .move(key, _, from) in ops {
                 guard let i = lazyIndex(of: key, in: list, hint: from), let rows = list.lazyRows, rows.indices.contains(i) else { continue }
-                let offset = list.rowOffsets.indices.contains(i) ? list.rowOffsets[i] : 0
-                moves.append(LoomLazyRowMove(list: list, key: key, row: rows[i], oldOffset: offset, oldIndex: i))
+                moves.append(LoomLazyRowMove(list: list, key: key, oldIndex: i))
             }
         }
         return moves

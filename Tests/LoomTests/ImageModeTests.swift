@@ -32,6 +32,22 @@ final class ImageModeTests: XCTestCase {
         XCTAssertEqual(LoomImagePlacement.center.rect(of: CGSize(width: 10, height: 6), in: frame), CGRect(x: 25, y: 37, width: 10, height: 6))
     }
 
+    func testPlacementOfSmallPicturesInBothOrientations() {
+        let box = CGRect(x: 0, y: 0, width: 40, height: 40)
+        let wide = CGSize(width: 20, height: 10)
+        let tall = CGSize(width: 10, height: 20)
+        XCTAssertEqual(LoomImagePlacement.center.rect(of: wide, in: box), CGRect(x: 10, y: 15, width: 20, height: 10))
+        XCTAssertEqual(LoomImagePlacement.center.rect(of: tall, in: box), CGRect(x: 15, y: 10, width: 10, height: 20))
+        XCTAssertEqual(LoomImagePlacement.fit.rect(of: wide, in: box), CGRect(x: 0, y: 10, width: 40, height: 20))
+        XCTAssertEqual(LoomImagePlacement.fit.rect(of: tall, in: box), CGRect(x: 10, y: 0, width: 20, height: 40))
+        XCTAssertEqual(LoomImagePlacement.fill.rect(of: wide, in: box), CGRect(x: -20, y: 0, width: 80, height: 40))
+        XCTAssertEqual(LoomImagePlacement.fill.rect(of: tall, in: box), CGRect(x: 0, y: -20, width: 40, height: 80))
+        XCTAssertEqual(LoomImagePlacement("resize")?.rect(of: wide, in: box), box)
+        for name in ["left", "right", "top", "bottom", "topLeft", "topRight", "bottomLeft", "bottomRight"] {
+            XCTAssertNil(LoomImagePlacement(name))
+        }
+    }
+
     func testASlicedPictureKeepsItsCorners() throws {
         let frame = CGRect(x: 10, y: 20, width: 70, height: 40), size = CGSize(width: 40, height: 20)
         let parts = LoomImagePlacement.slice(Insets(top: 2, leading: 3, bottom: 4, trailing: 5)).parts(of: size, in: frame)

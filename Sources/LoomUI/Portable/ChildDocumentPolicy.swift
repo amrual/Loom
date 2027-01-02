@@ -12,9 +12,4 @@ extension LoomChildDocumentPolicy {
         }
         return initial
     }
-
-    static func mediaRegistration(hasDocuments: Bool, hasFactory: Bool) -> Bool? {
-        if hasDocuments { return true }
-        return hasFactory ? nil : false
-    }
 }

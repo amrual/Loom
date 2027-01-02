@@ -1,19 +1,6 @@
 import Foundation
 import LoomCore
 
-protocol LoomPageRows {
-    func heldPosition(_ scroll: Element) -> LoomScrollPosition?
-    func holdPosition(_ position: LoomScrollPosition?, _ scroll: Element?, _ update: Bool, _ once: Bool)
-}
-
-#if LOOM_PORTABLE
-extension LoomView {
-    var rowPage: LoomPageRows? {
-        return nil
-    }
-}
-#endif
-
 extension LoomHeldRow {
     init?(firstShownIn scroll: Element, of runtime: LoomRustSession) {
         for rows in runtime.lazyForEaches {
@@ -173,7 +160,7 @@ public extension LoomPageView {
 
     func scrollView(_ name: String) -> (any LoomScrollMetrics)? {
         #if LOOM_PORTABLE
-        if let view = self as? LoomView { return view.scrollElement(id: name) ?? view.pageElement(id: name).flatMap { $0.kind == .hscroll ? $0 : nil } }
+        if let view = self as? LoomView { return view.scrollElement(id: name) ?? view.element(id: name).flatMap { $0.kind == .hscroll ? $0 : nil } }
         #endif
         return LoomPageScroll(rowSession?.handle, named: name)
     }
@@ -256,11 +243,9 @@ public extension LoomView {
     func scrollPosition() -> LoomScrollPosition? { firstScroll().flatMap { scrollPosition(of: $0) } }
     func scrollPosition(id: String) -> LoomScrollPosition? { scrollElement(id: id).flatMap { scrollPosition(of: $0) } }
     func scrollPosition(of scroll: Element) -> LoomScrollPosition? {
-        if let rowPage { return rowPage.heldPosition(scroll) }
         return LoomHeldRow(firstShownIn: scroll, of: runtime).map { LoomScrollPosition(key: $0.key, offset: $0.offset) }
     }
     func setScrollPosition(_ position: LoomScrollPosition?, in scroll: Element? = nil, updateImmediately: Bool = true) {
-        if let rowPage { return rowPage.holdPosition(position, scroll ?? firstScroll(), updateImmediately, false) }
         #if DEBUG
         if LoomView.anchorLog { NSLog("loom.anchor hold %@ offset %.1f", position.map { "\($0)" } ?? "release", (scroll ?? firstScroll())?.scrollOffset.y ?? -1) }
         #endif
@@ -273,7 +258,6 @@ public extension LoomView {
         setScrollPosition(position, in: scroll, updateImmediately: updateImmediately); return true
     }
     func anchorNextUpdate(_ position: LoomScrollPosition, in scroll: Element) {
-        if let rowPage { return rowPage.holdPosition(position, scroll, false, true) }
         heldRows.set(position.row, in: scroll, once: true)
     }
 }
@@ -285,13 +269,7 @@ extension LoomView {
     static let anchorLog = ProcessInfo.processInfo.environment["TG_LOOM_ANCHOR_LOG"] == "1"
     #endif
     func releaseHeldPositionForNavigation(_ scroll: Element? = nil) {
-        if let rowPage { return rowPage.holdPosition(nil, scroll, false, false) }
         heldRows.release(scroll, firstScroll: scrollIndex.first(in: runtime))
-    }
-    func land(_ position: LoomScrollPosition, in scroll: Element) -> CGFloat {
-        if let rowPage { rowPage.holdPosition(position, scroll, true, true) }
-        else { anchorNextUpdate(position, in: scroll); updateNow() }
-        return scroll.scrollPosition
     }
     private func visitHeldRows(_ visit: (Element, LoomHeldRow, ObjectIdentifier?) -> Void) {
         if let row = heldRows.first, let scroll = scrollIndex.first(in: runtime) { visit(scroll, row, nil) }

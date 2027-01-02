@@ -4,16 +4,17 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class NavigationResumeTests: XCTestCase {
-    private func make(trust: LoomTrust = .untrusted) throws -> (LoomView, NSWindow, Element) {
-        let view = try loomView(#"""
+final class NavigationResumeTests: LoomUITestCase {
+    private func make(trust: LoomTrust = .untrusted) throws -> (LoomMacPageView, NSWindow, Element) {
+        hold(LoomFrameClock.assumeVisible, true) { LoomFrameClock.assumeVisible = $0 }
+        let view = try openPage(#"""
         state ids = range(0, 400)
         state tick = 0
         ZStack(alignment: .topLeading) {
             ScrollView {
                 List(spacing: 0) {
                     for i in ids key i {
-                        Rect().fill(i % 2 == 0 ? "#3366cc" : "#66cc33").frame(height: 40).fillWidth().id("row_\(i)")
+                        Rect().fill(i % 2 == 0 ? "#3366cc" : "#66cc33").frame(height: 40).fillWidth().onTap { tick = i }.id("row_\(i)")
                     }
                 }.fillWidth()
             }.fillWidth().fillHeight().id("feed")
@@ -26,59 +27,36 @@ final class NavigationResumeTests: XCTestCase {
         return (view, window, scroll)
     }
 
-    private func pump(_ seconds: Double) {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
-            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.004))
-        }
-    }
-
-    private func update(_ view: LoomView, _ tick: Int) {
-        view.runtime.set("tick", .int(tick))
-        view.updateNow()
-    }
-
     private func replaceDuringJump(replaceAgain: Bool) throws {
         let (view, window, scroll) = try make(trust: .app)
         defer { window.close() }
-        var alarms: [() -> Void] = [], answers: [Bool] = []
+        var answers: [Bool] = []
         let context = LoomUIContext(theme: .dark, localize: { $0 })
-        var bound: [Document] = []
         let next = try LoomCompiler.compile("ScrollView { Rect().frame(height: 4000) }.fillWidth().fillHeight()")
         let last = try LoomCompiler.compile(#"ScrollView { Rect().frame(height: 3000) }.fillWidth().fillHeight().id("third")"#)
-        view.scheduleScrollCompletion = { alarms.append($1) }
-        view.scroll(scroll, toOffset: 200, animated: true, duration: 1) { landed in
+        view.jumpRows(in: "feed", to: 200, duration: 1) { landed in
             answers.append(landed)
             XCTAssertEqual(view.runtime.document, next)
-            XCTAssertEqual(bound, [next])
             XCTAssertTrue(view.theme.isDark)
             if replaceAgain {
-                view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: last) { current in
-                    XCTAssertEqual(current.runtime.document, last)
-                    bound.append(current.runtime.document)
-                }
+                view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: last)
             } else {
                 view.updateNow()
-                guard let list = view.firstScroll() else { return XCTFail("Missing replacement list") }
-                view.scroll(list, toOffset: 150, animated: true, duration: 1) { answers.append($0) }
+                view.jumpRows(in: "", to: 150, duration: 1) { answers.append($0) }
             }
         }
         XCTAssertTrue(answers.isEmpty)
-        let old = alarms, oldOffset = scroll.scrollPosition
-        XCTAssertFalse(old.isEmpty)
-        view.update(context: context, document: next) { current in
-            XCTAssertEqual(current.runtime.document, next)
-            bound.append(current.runtime.document)
-        }
-        XCTAssertEqual(answers, [false])
-        for alarm in old { alarm() }
+        view.updateNow()
+        let oldOffset = scroll.scrollPosition
+        view.update(context: context, document: next)
         XCTAssertEqual(answers, [false])
         XCTAssertEqual(view.runtime.document, replaceAgain ? last : next)
-        XCTAssertEqual(bound, replaceAgain ? [next, last] : [next])
         XCTAssertEqual(view.theme.isDark, !replaceAgain)
-        for alarm in alarms { alarm() }
-        XCTAssertEqual(answers, replaceAgain ? [false] : [false, true])
         view.updateNow()
+        _ = view.display.advance(to: Date().timeIntervalSince1970 + 2)
+        view.needsLayout = true
+        view.updateNow()
+        XCTAssertEqual(answers, replaceAgain ? [false] : [false, true])
         if replaceAgain {
             XCTAssertGreaterThan(try XCTUnwrap(view.scrollElement(id: "third")).maxScrollOffset, 0)
         } else {
@@ -91,7 +69,7 @@ final class NavigationResumeTests: XCTestCase {
     func testAClosingReplyCanReplaceTheDocumentAgain() throws { try replaceDuringJump(replaceAgain: true) }
 
     func testAConditionalScrollAcceptsAJumpBeforeSwiftLayout() throws {
-        let view = try loomView("""
+        let view = try openPage("""
         state shown = false
         ZStack { if shown { ScrollView { Rect().frame(height: 4000) }.fillWidth().fillHeight().id("feed") } }
         """, width: 200, height: 120, trust: .app, encoded: true)
@@ -102,140 +80,134 @@ final class NavigationResumeTests: XCTestCase {
         XCTAssertNil(view.scrollElement(id: "feed"))
         view.runtime.set("shown", .bool(true))
         view.updateNow()
-        view.rustPage?.flushPendingSync()
-        XCTAssertTrue(view.rustDeferredLayout)
-        let scroll = try XCTUnwrap(view.scrollElement(id: "feed"))
-        XCTAssertNotNil(scroll.scrollInstance)
-        view.scroll(scroll, toOffset: 200, animated: false)
-        view.rustPage?.flushPendingSync()
-        XCTAssertEqual(scroll.scrollPosition, 200)
-        XCTAssertTrue(view.rustDeferredLayout)
+        view.jumpRows(in: "feed", to: 200, duration: 0)
+        view.updateNow()
+        XCTAssertEqual(view.pageScroll?.scrollOffset.y, 200)
     }
 
     func testFarFlightHitsTheMovingRowAndReplacesItsTrack() throws {
-        let (view, window, scroll) = try make()
+        let (view, window, _) = try make()
         defer { window.close() }
-        let linear = LoomTiming.named("linear")
-        view.scroll(scroll, toOffset: 3200, animated: true, duration: 10, timing: linear)
-        XCTAssertEqual(scroll.scrollOffset.y, 3200)
-        let hit = view.hit(scroll, CGPoint(x: 100, y: 20)) { $0.style.id.hasPrefix("row_") == true }
-        XCTAssertEqual(hit?.0.style.id, "row_70")
-        let before = view.visualScrollOffset(of: scroll).y
-        view.scroll(scroll, toOffset: 3000, animated: true, duration: 10, timing: linear)
-        XCTAssertEqual(view.visualScrollOffset(of: scroll).y, before, accuracy: 2)
-        view.scroll(scroll, toOffset: 0, animated: false)
-        XCTAssertNil(view.scrollFlight(of: scroll))
+        view.jumpRows(in: "feed", to: 3200, duration: 10, timing: .named("linear"))
+        view.updateNow()
+        XCTAssertEqual(LoomPageScroll(view.session.handle)?.goal, 3200)
+        XCTAssertEqual(view.interactiveRegion(at: CGPoint(x: 100, y: 20))?.id, "row_70")
+        let before = try XCTUnwrap(view.pageScroll).scrollOffset.y
+        view.jumpRows(in: "feed", to: 3000, duration: 10, timing: .named("linear"))
+        view.updateNow()
+        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, before, accuracy: 2)
+        view.jumpRows(in: "feed", to: 0, duration: 0)
+        XCTAssertNil(LoomPageScroll(view.session.handle)?.goal)
     }
 
     func testFlightSamplesOnlyThePreparedWindows() throws {
-        let (view, window, scroll) = try make()
+        let (view, window, _) = try make()
         defer { window.close() }
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
-        layer.content.speed = 0
-        layer.content.timeOffset = 10
-        view.scroll(scroll, toOffset: 12000, animated: true, duration: 1, timing: .named("linear"))
-        let renders = view.renderer.renders
-        let measures = view.layoutEngine.measureCount
+        view.jumpRows(in: "feed", to: 12000, duration: 1, timing: .named("linear"))
+        view.updateNow()
+        let start = Date().timeIntervalSince1970
+        let passes = view.renderPasses
         XCTAssertNil(view.element(id: "row_150"))
         for frame in 0..<60 {
-            layer.content.timeOffset = 10 + Double(frame) / 60
-            let expected = 11600 + CGFloat(frame) * 400 / 60
-            XCTAssertEqual(view.visualScrollOffset(of: scroll).y, expected, accuracy: 0.01)
-            XCTAssertEqual(scroll.scrollOffset.y, 12000)
-            XCTAssertEqual(view.renderer.renders, renders)
-            XCTAssertEqual(view.layoutEngine.measureCount, measures)
+            _ = view.display.advance(to: start + Double(frame) / 60)
+            let scroll = try XCTUnwrap(LoomPageScroll(view.session.handle))
+            XCTAssertEqual(scroll.scrollOffset.y, 11600 + CGFloat(frame) * 400 / 60, accuracy: 1)
+            XCTAssertEqual(scroll.goal, 12000)
+            XCTAssertEqual(view.renderPasses, passes)
         }
-        XCTAssertEqual(layer.content.animationKeys()?.filter { $0.hasPrefix("loom.scroll.") }.count, 1)
     }
 
     func testRepeatedDestinationJoinsTheExistingFlight() throws {
-        let (view, window, scroll) = try make()
+        let (view, window, _) = try make()
         defer { window.close() }
-        view.scroll(scroll, toOffset: 3200, animated: true, duration: 2)
-        var delay: Double?
-        view.scheduleScrollCompletion = { interval, _ in delay = interval }
-        var completed = false
-        view.scroll(scroll, toOffset: 3200, animated: true) { _ in completed = true }
-        XCTAssertFalse(completed)
-        XCTAssertGreaterThan(try XCTUnwrap(delay), 1)
+        view.jumpRows(in: "feed", to: 3200, duration: 2)
+        view.updateNow()
+        let start = Date().timeIntervalSince1970
+        var completed: Bool?
+        view.jumpRows(in: "feed", to: 3200, duration: 0.3) { completed = $0 }
+        view.updateNow()
+        _ = view.display.advance(to: start + 1)
+        XCTAssertNil(completed)
+        _ = view.display.advance(to: start + 2.01)
+        XCTAssertEqual(completed, true)
     }
 
     func testBottomFlightRetargetsOnInsertWithoutMovingItsDeadline() throws {
         let (view, window, scroll) = try make()
         defer { window.close() }
-        view.scroll(scroll, toOffset: scroll.maxScrollOffset, animated: true, duration: 2, timing: .named("linear"))
-        let end = CACurrentMediaTime() + (try XCTUnwrap(view.scrollFlight(of: scroll))).remaining
-        let before = view.visualScrollOffset(of: scroll).y
-        view.runtime.set("ids", .list((0..<401).map { .int($0) }))
+        view.jumpRows(in: "feed", to: scroll.maxScrollOffset, duration: 2, timing: .named("linear"))
         view.updateNow()
-        XCTAssertEqual(scroll.scrollOffset.y, scroll.maxScrollOffset, accuracy: 0.5)
-        XCTAssertEqual(CACurrentMediaTime() + (try XCTUnwrap(view.scrollFlight(of: scroll))).remaining, end, accuracy: 0.001)
-        XCTAssertEqual(view.visualScrollOffset(of: scroll).y, before, accuracy: 10)
+        let start = Date().timeIntervalSince1970
+        let before = try XCTUnwrap(view.pageScroll).scrollOffset.y
+        set(view, "ids", .list((0..<401).map { .int($0) }))
+        let changed = try XCTUnwrap(LoomPageScroll(view.session.handle))
+        XCTAssertEqual(changed.goal, changed.maxScrollOffset)
+        XCTAssertEqual(changed.scrollOffset.y, before, accuracy: 10)
+        _ = view.display.advance(to: start + 2.001)
+        XCTAssertNil(LoomPageScroll(view.session.handle)?.goal)
+        XCTAssertEqual(view.pageScroll?.scrollOffset.y, changed.maxScrollOffset)
     }
 
     func testADocumentUpdateDuringAnAnimatedScrollReportsNoScroll() throws {
-        let (view, window, scroll) = try make()
+        let (view, window, _) = try make()
         defer { window.close() }
         var reports = 0
-        _ = view.addScrollObserver { _ in reports += 1 }
-        view.scroll(scroll, toOffset: 3000, animated: true, duration: 0.4)
-        XCTAssertGreaterThan(reports, 0, "the animated scroll itself is reported")
-        pump(0.1)
-        XCTAssertNotNil(view.scrollFlight(of: scroll))
+        view.followPageScroll { _ in reports += 1 }
+        view.jumpRows(in: "feed", to: 3000, duration: 0.4)
+        view.updateNow()
+        _ = view.display.advance(to: Date().timeIntervalSince1970 + 0.1)
+        XCTAssertGreaterThan(reports, 0)
         reports = 0
-        update(view, 1)
-        XCTAssertEqual(reports, 0, "re-rendering mid-animation is not a scroll")
-        XCTAssertEqual(scroll.scrollOffset.y, 3000, accuracy: 0.5)
+        set(view, "tick", .int(1))
+        XCTAssertEqual(reports, 0)
+        XCTAssertEqual(LoomPageScroll(view.session.handle)?.goal, 3000)
         XCTAssertEqual(view.element(id: "tick")?.style.text, "tick 1")
     }
 
     func testDocumentUpdatesKeepTheAnimatedScrollEndTime() throws {
-        let (view, window, scroll) = try make()
+        let (view, window, _) = try make()
         defer { window.close() }
-        view.scroll(scroll, toOffset: 3000, animated: true, duration: 0.3)
-        let end = CACurrentMediaTime() + (try XCTUnwrap(view.scrollFlight(of: scroll))).remaining
-        let deadline = Date().addingTimeInterval(1.5)
-        var tick = 0
-        while CACurrentMediaTime() < end + 0.12, Date() < deadline {
-            pump(0.03)
-            tick += 1
-            update(view, tick)
-            if let flight = view.scrollFlight(of: scroll) {
-                XCTAssertLessThanOrEqual(CACurrentMediaTime() + flight.remaining, end + 0.001, "update \(tick) moved the end of the scroll")
-            }
+        view.jumpRows(in: "feed", to: 3000, duration: 0.3)
+        view.updateNow()
+        let start = Date().timeIntervalSince1970
+        for tick in 1...9 {
+            _ = view.display.advance(to: start + 0.03 * Double(tick))
+            set(view, "tick", .int(tick))
+            XCTAssertEqual(LoomPageScroll(view.session.handle)?.goal, 3000)
         }
-        XCTAssertGreaterThan(tick, 5)
-        XCTAssertNil(view.scrollFlight(of: scroll), "the scroll ended on time while updates kept coming")
-        XCTAssertEqual(scroll.scrollOffset.y, 3000, accuracy: 0.5)
+        _ = view.display.advance(to: start + 0.301)
+        XCTAssertNil(LoomPageScroll(view.session.handle)?.goal)
+        XCTAssertEqual(view.pageScroll?.scrollOffset.y, 3000)
     }
 
     func testAnInstantScrollDuringAnAnimatedScrollIsNotUndoneByTheNextUpdate() throws {
-        let (view, window, scroll) = try make()
+        let (view, window, _) = try make()
         defer { window.close() }
-        view.scroll(scroll, toOffset: 3000, animated: true, duration: 0.4)
-        pump(0.1)
-        XCTAssertNotNil(view.scrollFlight(of: scroll))
-        view.scroll(scroll, toOffset: 600, animated: false)
-        XCTAssertEqual(scroll.scrollOffset.y, 600, accuracy: 0.5)
-        update(view, 1)
-        XCTAssertEqual(scroll.scrollOffset.y, 600, accuracy: 0.5, "the update kept the instant scroll")
-        pump(0.5)
-        update(view, 2)
-        XCTAssertEqual(scroll.scrollOffset.y, 600, accuracy: 0.5)
+        view.jumpRows(in: "feed", to: 3000, duration: 0.4)
+        view.updateNow()
+        let start = Date().timeIntervalSince1970
+        _ = view.display.advance(to: start + 0.1)
+        XCTAssertNotNil(LoomPageScroll(view.session.handle)?.goal)
+        view.jumpRows(in: "feed", to: 600, duration: 0)
+        XCTAssertEqual(view.pageScroll?.scrollOffset.y, 600)
+        set(view, "tick", .int(1))
+        XCTAssertEqual(view.pageScroll?.scrollOffset.y, 600)
+        _ = view.display.advance(to: start + 0.6)
+        set(view, "tick", .int(2))
+        XCTAssertEqual(view.pageScroll?.scrollOffset.y, 600)
     }
 
     func testAnUpdateDuringAnAnimatedScrollStillLandsOnTheTarget() throws {
-        let (view, window, scroll) = try make()
+        let (view, window, _) = try make()
         defer { window.close() }
-        let display = ListTestRenderer.offscreen(view.layer)
-        defer { withExtendedLifetime(display) {} }
-        view.scroll(scroll, toOffset: 3000, animated: true, duration: 0.3)
-        pump(0.08)
-        update(view, 1)
-        XCTAssertEqual(scroll.scrollOffset.y, 3000, accuracy: 0.5)
-        XCTAssertNotNil(view.scrollFlight(of: scroll), "the resumed scroll is still animating")
-        pump(0.4)
-        XCTAssertNil(view.scrollFlight(of: scroll))
-        XCTAssertEqual(scroll.scrollOffset.y, 3000, accuracy: 0.5)
+        view.jumpRows(in: "feed", to: 3000, duration: 0.3)
+        view.updateNow()
+        let start = Date().timeIntervalSince1970
+        _ = view.display.advance(to: start + 0.08)
+        set(view, "tick", .int(1))
+        XCTAssertEqual(LoomPageScroll(view.session.handle)?.goal, 3000)
+        _ = view.display.advance(to: start + 0.4)
+        XCTAssertNil(LoomPageScroll(view.session.handle)?.goal)
+        XCTAssertEqual(view.pageScroll?.scrollOffset.y, 3000)
     }
 }

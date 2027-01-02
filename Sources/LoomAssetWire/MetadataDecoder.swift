@@ -135,7 +135,7 @@ public enum LoomAssetMetadataDecoder {
         func decodeNil(forKey key: Key) throws -> Bool { try value(key).isNull }
         func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T {
             let value = try value(key)
-            if value.isPlain(type) { return try value.plain(type) }
+            if let result = value.plain(type) { return result }
             return try input.child(value, key: key).decode(type)
         }
         func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type, forKey key: Key) throws -> KeyedDecodingContainer<NestedKey> {
@@ -171,8 +171,7 @@ public enum LoomAssetMetadataDecoder {
         }
 
         mutating func decode<T: Decodable>(_ type: T.Type) throws -> T {
-            guard !isAtEnd, values[currentIndex].isPlain(type) else { return try next { try $0.decode(type) } }
-            let result = try values[currentIndex].plain(type)
+            guard !isAtEnd, let result = values[currentIndex].plain(type) else { return try next { try $0.decode(type) } }
             currentIndex += 1
             return result
         }
@@ -205,28 +204,14 @@ public enum LoomAssetMetadataDecoder {
 }
 
 private extension LoomAssetValue {
-    func isPlain<T>(_ type: T.Type) -> Bool {
+    func plain<T>(_ type: T.Type) -> T? {
         switch self {
-        case .string: return type == String.self
-        case .int: return type == Int.self
-        case .double: return type == Double.self
-        case .bool: return type == Bool.self
-        default: return false
+        case let .string(value) where type == String.self: return value as? T
+        case let .int(value) where type == Int.self: return value as? T
+        case let .double(value) where type == Double.self: return value as? T
+        case let .bool(value) where type == Bool.self: return value as? T
+        default: return nil
         }
-    }
-
-    @inline(never)
-    func plain<T>(_ type: T.Type) throws -> T {
-        let result: T?
-        switch self {
-        case let .string(value): result = value as? T
-        case let .int(value): result = value as? T
-        case let .double(value): result = value as? T
-        case let .bool(value): result = value as? T
-        default: result = nil
-        }
-        guard let result else { throw LoomAssetValuePayload.Failure.malformed }
-        return result
     }
 
     var isNull: Bool {

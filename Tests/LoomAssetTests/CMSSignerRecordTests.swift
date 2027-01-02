@@ -16,6 +16,8 @@ final class CMSSignerRecordTests: XCTestCase {
     func testRecordsRoundTripAndRejectTrailingOrTruncatedBytes() throws {
         for record in try records() {
             XCTAssertEqual(LoomCMSSignerRecord.decode(record.encoded), record)
+            let slice = (Data([1, 2]) + record.encoded).dropFirst(2)
+            XCTAssertEqual(LoomCMSSignerRecord.decode(slice), record)
             XCTAssertNil(LoomCMSSignerRecord.decode(record.encoded + Data([0])))
             XCTAssertNil(LoomCMSSignerRecord.decode(record.encoded.dropLast()))
         }

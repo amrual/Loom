@@ -1,17 +1,6 @@
 import Foundation
 import LoomCore
 
-public struct LoomPluginNeeds: OptionSet {
-    public let rawValue: UInt8
-
-    public init(rawValue: UInt8) {
-        self.rawValue = rawValue
-    }
-
-    public static let transforms = LoomPluginNeeds(rawValue: 1)
-    public static let hitMapping = LoomPluginNeeds(rawValue: 2)
-}
-
 enum LoomPluginHostPlan {
     static func keyName(keyCode: UInt16, charactersIgnoringModifiers: String?) -> String {
         keyCode == 48 ? "tab" : LoomKeyNames.navigation(keyCode) ?? (charactersIgnoringModifiers ?? "").lowercased()

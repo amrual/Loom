@@ -1,7 +1,7 @@
 use loom_compiler::{NodeKind, PropKey};
 use loom_runtime::{
-    document::{ActionOp, Instruction},
-    model::{Node, PropertyValue, TableRange},
+    document::ActionOp,
+    model::{Node, PropertyValue, TableRange, Value},
 };
 
 use crate::{
@@ -110,19 +110,22 @@ fn asset<'a>(page: &'a Page<'a>, name: &str, value: PropertyValue) -> Option<Fie
             page.record(fields.get(name)?)
         }
         PropertyValue::Expression(expr) => {
-            let code = page.code(expr)?;
-            let [Instruction::Push(first), .., Instruction::Push(data), Instruction::Record(_)] = code else {
-                return None;
+            let fields = crate::effects::expression_fields(page, expr)?;
+            let same = |entry: Option<&(&str, Option<Value>)>, expected: &str| {
+                entry.is_some_and(|(key, _)| loom_strings::equal(key, expected))
             };
-            if page.text(*first) != Some(kind) {
+            if !same(fields.first(), "kind")
+                || !same(fields.last(), name)
+                || fields.iter().any(|(key, _)| loom_strings::equal(key, other))
+                || fields.iter().filter(|(key, _)| loom_strings::equal(key, "kind")).count() != 1
+            {
                 return None;
             }
-            let keys: Vec<_> = page.built_keys(expr)?.collect();
-            let same = |a: Option<&&str>, b: &str| a.is_some_and(|a| loom_strings::equal(a, b));
-            if !same(keys.first(), "kind") || !same(keys.last(), name) || page.builds(expr, other) {
+            let effective_kind = fields.first()?.1?;
+            if page.text(effective_kind) != Some(kind) {
                 return None;
             }
-            page.record(*data)
+            page.record(fields.last()?.1?)
         }
         _ => None,
     }

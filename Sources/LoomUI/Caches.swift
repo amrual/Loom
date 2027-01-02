@@ -33,10 +33,6 @@ public enum LoomCaches {
         relief.request(after: delay)
     }
 
-    static func relievesAllocator(closedLayers: Int) -> Bool {
-        LoomAllocatorRelief.paysOff(closedLayers: closedLayers)
-    }
-
     static func watchMemoryPressure() {
         guard pressure == nil else { return }
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)

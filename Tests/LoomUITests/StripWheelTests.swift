@@ -69,6 +69,24 @@ final class StripWheelTests: XCTestCase {
         XCTAssertEqual(page.scrollOffset.y, 20)
     }
 
+    func testAnElasticStripHoldsItsLeadingEdgeWhileFingersRest() throws {
+        let elastic = Self.source.replacingOccurrences(of: "}.id(\"strip\")", with: "}.id(\"strip\").elastic(\"leading\")")
+        let view = try rendered(elastic, width: 300, height: 400)
+        let first = try XCTUnwrap(view.pageRect(id: "t0"))
+        view.scrollWheel(with: wheel(dx: 80, phase: 1), at: onStrip)
+        view.scrollWheel(with: wheel(dx: 80, phase: 2), at: onStrip)
+        let pulled = try XCTUnwrap(view.pageRect(id: "t0"))
+        XCTAssertGreaterThan(pulled.minX, first.minX)
+        for height in [410, 400] {
+            view.setFrameSize(CGSize(width: 300, height: height))
+            view.updateNow()
+            XCTAssertTrue(view.fingersRest)
+            XCTAssertEqual(try XCTUnwrap(view.pageRect(id: "t0")).minX, pulled.minX)
+        }
+        view.scrollWheel(with: wheel(phase: 4), at: onStrip)
+        XCTAssertFalse(view.fingersRest)
+    }
+
     func testAnElasticStripStretchesUnderTheFingersAndComesBack() throws {
         let elastic = StripWheelTests.source.replacingOccurrences(of: "}.id(\"strip\")", with: "}.id(\"strip\").elastic(\"leading\")")
         let view = try rendered(elastic, width: 300, height: 400)

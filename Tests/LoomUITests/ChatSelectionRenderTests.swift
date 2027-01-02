@@ -1,4 +1,5 @@
 import AppKit
+import CLoomMacDisplay
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
@@ -37,7 +38,7 @@ final class ChatSelectionRenderTests: LoomUITestCase {
                             if m.text != "" { Text(m.text).font(size: 14).id("body-\\(m.id)") }
                             HStack(spacing: 6) {
                                 if count(m.reactions) > 0 {
-                                    Text(m.reactions[0].emoji).font(size: 14).keyframes(scale: [1, 1.2, 1], duration: 0.45, restart: m.reactions[0].count)
+                                    Text(m.reactions[0].emoji).font(size: 14).keyframes(scale: [1, 1.2, 1], duration: 0.45, restart: m.reactions[0].count).id("emoji-\\(m.id)")
                                 }
                                 Spacer()
                                 Text(m.time).font(size: 11).id("time-\\(m.id)")
@@ -74,37 +75,37 @@ final class ChatSelectionRenderTests: LoomUITestCase {
         }
     }
 
-    @MainActor private func host(selecting: Bool = false, picked: [Value] = [], theme: LoomTheme = .light) throws -> LoomView {
+    @MainActor private func host(selecting: Bool = false, picked: [Value] = [], theme: LoomTheme = .light) throws -> LoomMacPageView {
         let document = try LoomCompiler.compile(ChatSelectionRenderTests.source, trust: .app)
-        let view = LoomView(document: document, theme: theme, initialState: [
+        let view = openPage(document: document, theme: theme, initialState: [
             "messages": .list(ChatSelectionRenderTests.messages()),
             "selecting": .bool(selecting),
             "picked": .list(picked)
         ], frame: CGRect(x: 0, y: 0, width: 960, height: 720), trust: .app, rendersInitially: false)
-        view.textSystem.sharedBoxes = nil
+        view.text.sharedBoxes = nil
         return shown(view)
     }
 
-    @MainActor private func textBoxes(_ view: LoomView) -> [String] {
-        var out: [String] = []
-        func visit(_ e: Element) {
-            if e.kind == .text, let layer = e.renderObject as? TextLayer {
-                out.append("\(e.style.id) \(layer.box?.string ?? "") \(layer.bounds.size)")
-            }
-            for c in e.children { visit(c) }
+    @MainActor private func textBoxes(_ view: LoomMacPageView) -> [String: String] {
+        var out: [String: String] = [:]
+        for e in view.elements(where: { $0.kind == .text }) {
+            guard let layer = view.attachmentLayers(id: e.style.id).first else { continue }
+            let box = view.text.box(e, maxWidth: layer.bounds.width)
+            out[e.style.id] = "\(box.string) \(layer.bounds.size)"
         }
-        visit(view.runtime.root)
-        return out.sorted()
+        XCTAssertFalse(out.isEmpty)
+        return out
     }
 
     @MainActor func testSelectingSlidesRowsWithoutRepaintingBubbleText() throws {
         for theme in [LoomTheme.light, LoomTheme.dark] {
             let view = try host(theme: theme)
             let beforeBoxes = textBoxes(view)
-            let before = view.renderCounters
+            let before = beforeBoxes.keys.compactMap { view.attachmentLayer(id: $0) }.compactMap { ($0.contents ?? LoomMacKeptPaint($0)) as AnyObject? }
             set(view, "selecting", .bool(true))
-            let deltaPainted = view.renderCounters.painted - before.painted
-            let deltaSkipped = view.renderCounters.skippedRevisits - before.skippedRevisits
+            let after = beforeBoxes.keys.compactMap { view.attachmentLayer(id: $0) }.compactMap { ($0.contents ?? LoomMacKeptPaint($0)) as AnyObject? }
+            let deltaSkipped = after.filter { current in before.contains { current === $0 } }.count
+            let deltaPainted = max(before.count, after.count) - deltaSkipped
             XCTAssertGreaterThan(deltaSkipped, 0)
             XCTAssertLessThan(deltaPainted, 40)
             XCTAssertEqual(textBoxes(view), beforeBoxes)
@@ -116,13 +117,13 @@ final class ChatSelectionRenderTests: LoomUITestCase {
     @MainActor func testPickingARowPaintsChromeWithoutReshapingBubbleText() throws {
         let view = try host(selecting: true)
         let beforeBoxes = textBoxes(view)
-        let before = view.renderCounters
+        let before = view.text.layouts
         set(view, "picked", .list([.int(8)]))
         XCTAssertEqual(textBoxes(view), beforeBoxes)
-        XCTAssertLessThan(view.renderCounters.painted - before.painted, 12)
+        XCTAssertLessThan(view.text.layouts - before, 12)
         let fresh = try host(selecting: true, picked: [.int(8)])
         XCTAssertEqual(try pixels(view), try pixels(fresh))
-        view.theme = .dark
+        view.replaceTheme(.dark)
         view.updateNow()
         let dark = try host(selecting: true, picked: [.int(8)], theme: .dark)
         XCTAssertEqual(try pixels(view), try pixels(dark))

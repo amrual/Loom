@@ -20,9 +20,6 @@ public protocol LoomViewPlugin: AnyObject {
     func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool
     func didScroll(_ view: LoomView, _ scroll: Element)
     func hitTransform(for element: Element) -> LoomPluginTransform?
-    var needs: LoomPluginNeeds { get }
-    var transformOrder: Int { get }
-    var ownsPose: Bool { get }
     var renderOrder: Int { get }
     var blocksScrollFastPath: Bool { get }
 }
@@ -40,9 +37,6 @@ extension LoomViewPlugin {
     public func didScroll(_ view: LoomView, _ scroll: Element) {}
     public func windowChanged(_ view: LoomView) {}
     public func hitTransform(for element: Element) -> LoomPluginTransform? { nil }
-    public var needs: LoomPluginNeeds { [] }
-    public var transformOrder: Int { 100 }
-    public var ownsPose: Bool { false }
     public var renderOrder: Int { 100 }
     public var blocksScrollFastPath: Bool { true }
 }

@@ -77,9 +77,8 @@ public enum LoomAssetValuePayload {
     public static func decode(_ data: Data, limits: Limits) throws -> LoomAssetValue {
         guard loom_asset_values_check([UInt8](data), data.count, limits.bridged) else { throw Failure.malformed }
         let body = data.startIndex + 16
-        let header = LoomWireBytes.words32(data, in: data.startIndex..<body)
-        let count = Int(header[1])
-        let poolStart = data.endIndex - Int(header[3])
+        let count = Int(LoomWireBytes.word(data, at: data.startIndex + 4, as: UInt32.self))
+        let poolStart = data.endIndex - Int(LoomWireBytes.word(data, at: data.startIndex + 12, as: UInt32.self))
         let words = LoomWireBytes.words32(data, in: body..<poolStart)
         return try Decoder(words: words, edges: count * nodeWords, pool: [UInt8](data[poolStart...])).value(at: count - 1)
     }
@@ -136,42 +135,36 @@ public enum LoomAssetValuePayload {
         mutating func append(_ value: LoomAssetValue, depth: Int) throws -> Int {
             guard depth <= limits.depth, remaining > 0 else { throw Failure.malformed }
             remaining -= 1
-            let index: Int
             switch value {
-            case .null: index = node(.null)
-            case let .bool(value): index = node(value ? .yes : .no)
-            case let .int(value): index = node(.int, bits: UInt64(bitPattern: Int64(value)))
+            case .null: return node(.null)
+            case let .bool(value): return node(value ? .yes : .no)
+            case let .int(value): return node(.int, bits: UInt64(bitPattern: Int64(value)))
             case let .double(value):
                 guard value.isFinite else { throw Failure.malformed }
-                index = node(.double, bits: value.bitPattern)
+                return node(.double, bits: value.bitPattern)
             case let .string(value):
                 let location = try string(value)
-                index = node(.string, first: location.offset, count: location.count)
+                return node(.string, first: location.offset, count: location.count)
             case let .list(values):
                 guard values.count <= remaining else { throw Failure.malformed }
-                var children: [Int] = []
-                children.reserveCapacity(values.count)
-                for child in values { children.append(try append(child, depth: depth + 1)) }
+                let children = try values.map { try append($0, depth: depth + 1) }
                 let start = edgeCount
                 for child in children { edge(child, keyStart: 0, keyCount: 0) }
-                index = node(.list, first: start, count: children.count)
+                return node(.list, first: start, count: children.count)
             case let .record(values):
                 guard values.count <= remaining else { throw Failure.malformed }
                 let keys = values.keys.sorted()
-                var children: [Int] = []
-                children.reserveCapacity(keys.count)
-                for key in keys {
+                let children = try keys.map { key in
                     guard let value = values[key] else { throw Failure.malformed }
-                    children.append(try append(value, depth: depth + 1))
+                    return try append(value, depth: depth + 1)
                 }
                 let start = edgeCount
                 for (key, child) in zip(keys, children) {
                     let location = try string(key)
                     edge(child, keyStart: location.offset, keyCount: location.count)
                 }
-                index = node(.record, first: start, count: children.count)
+                return node(.record, first: start, count: children.count)
             }
-            return index
         }
 
         mutating func string(_ text: String) throws -> (offset: Int, count: Int) {

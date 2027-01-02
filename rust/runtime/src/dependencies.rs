@@ -71,11 +71,87 @@ impl Consumer {
     }
 }
 
+enum Readers {
+    Empty,
+    One(usize),
+    Two([usize; 2]),
+    Many(Vec<usize>),
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<Readers>() <= size_of::<Vec<usize>>());
+
+impl Readers {
+    fn as_slice(&self) -> &[usize] {
+        match self {
+            Self::Empty => &[],
+            Self::One(id) => std::slice::from_ref(id),
+            Self::Two(ids) => ids,
+            Self::Many(ids) => ids,
+        }
+    }
+
+    fn capacity(&self) -> usize {
+        match self {
+            Self::Many(ids) => ids.capacity(),
+            _ => 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        match self {
+            Self::Many(ids) => ids.clear(),
+            _ => *self = Self::Empty,
+        }
+    }
+
+    fn push(&mut self, id: usize) {
+        match self {
+            Self::Empty => *self = Self::One(id),
+            Self::One(first) => *self = Self::Two([*first, id]),
+            Self::Two(pair) => {
+                let mut ids = Vec::with_capacity(4);
+                ids.extend_from_slice(pair);
+                ids.push(id);
+                *self = Self::Many(ids);
+            }
+            Self::Many(ids) => ids.push(id),
+        }
+    }
+
+    fn insert(&mut self, id: usize) {
+        if let Self::Many(ids) = self {
+            let pos = ids.partition_point(|&c| c < id);
+            ids.insert(pos, id);
+        } else {
+            self.push(id);
+            match self {
+                Self::Two(pair) => pair.sort_unstable(),
+                Self::Many(ids) => ids.sort_unstable(),
+                _ => (),
+            }
+        }
+    }
+
+    fn retain(&mut self, keep: impl FnMut(&usize) -> bool) {
+        if let Self::Many(ids) = self {
+            ids.retain(keep);
+        } else {
+            let mut ids = self.as_slice().iter().copied().filter(keep);
+            *self = match (ids.next(), ids.next()) {
+                (Some(a), Some(b)) => Self::Two([a, b]),
+                (Some(a), None) => Self::One(a),
+                _ => Self::Empty,
+            };
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Dependencies {
     consumers: Vec<Consumer>,
     rebuild: Vec<bool>,
-    by_slot: Vec<Vec<usize>>,
+    by_slot: Vec<Readers>,
 }
 
 fn sort_window(consumers: &mut [Consumer], split: usize) {
@@ -101,12 +177,12 @@ impl Dependencies {
     pub(crate) fn clear(&mut self) {
         self.consumers.clear();
         self.rebuild.clear();
-        self.by_slot.iter_mut().for_each(Vec::clear);
+        self.by_slot.iter_mut().for_each(Readers::clear);
     }
 
     pub(crate) fn capacity_bytes(&self) -> usize {
         self.consumers.capacity() * size_of::<Consumer>()
-            + self.by_slot.capacity() * size_of::<Vec<usize>>()
+            + self.by_slot.capacity() * size_of::<Readers>()
             + self
                 .by_slot
                 .iter()
@@ -219,12 +295,12 @@ impl Dependencies {
     }
 
     fn index(&mut self) {
-        self.by_slot.iter_mut().for_each(Vec::clear);
+        self.by_slot.iter_mut().for_each(Readers::clear);
         for (index, consumer) in self.consumers.iter().enumerate() {
             for slot in consumer.reads.slots() {
                 let slot = slot.0 as usize;
                 if self.by_slot.len() <= slot {
-                    self.by_slot.resize_with(slot + 1, Vec::new);
+                    self.by_slot.resize_with(slot + 1, || Readers::Empty);
                 }
                 self.by_slot[slot].push(index);
             }
@@ -256,12 +332,12 @@ impl Dependencies {
         if !sorted {
             self.consumers.sort_by_key(|consumer| consumer.property);
         }
-        self.by_slot.iter_mut().for_each(Vec::clear);
+        self.by_slot.iter_mut().for_each(Readers::clear);
         for (index, consumer) in self.consumers.iter().enumerate() {
             for slot in consumer.reads.slots() {
                 let slot = slot.0 as usize;
                 if self.by_slot.len() <= slot {
-                    self.by_slot.resize_with(slot + 1, Vec::new);
+                    self.by_slot.resize_with(slot + 1, || Readers::Empty);
                 }
                 self.by_slot[slot].push(index);
             }
@@ -321,7 +397,7 @@ impl Dependencies {
         for &slot in reads.slots() {
             let slot = slot.0 as usize;
             if self.by_slot.len() <= slot {
-                self.by_slot.resize_with(slot + 1, Vec::new);
+                self.by_slot.resize_with(slot + 1, || Readers::Empty);
             }
             self.by_slot[slot].push(index);
         }
@@ -336,7 +412,7 @@ impl Dependencies {
         let affected = |slot: &SlotId| {
             self.by_slot
                 .get(slot.0 as usize)
-                .map(Vec::as_slice)
+                .map(Readers::as_slice)
                 .unwrap_or_default()
         };
         if let [slot] = slots {
@@ -379,11 +455,9 @@ impl Dependencies {
         for s in reads.iter().filter(|s| !old.contains(s)) {
             let s = s.0 as usize;
             if self.by_slot.len() <= s {
-                self.by_slot.resize_with(s + 1, Vec::new);
+                self.by_slot.resize_with(s + 1, || Readers::Empty);
             }
-            let list = &mut self.by_slot[s];
-            let pos = list.partition_point(|&c| c < id);
-            list.insert(pos, id);
+            self.by_slot[s].insert(id);
         }
         self.consumers[id].reads = updated;
     }
@@ -610,6 +684,31 @@ mod tests {
         }
         let high = Reads::new(&[SlotId(0), SlotId(u32::MAX)]);
         assert_eq!(high.slots(), slots(&[0, u32::MAX]));
+    }
+
+    #[test]
+    fn a_slot_keeps_two_readers_inline_and_reuses_a_larger_buffer() {
+        let mut deps = Dependencies::default();
+        for i in 0..4 {
+            deps.add(i, i as usize, PropertyValue::Constant(Value::Null), &mut slots(&[i % 2]));
+        }
+        assert_eq!(deps.by_slot[0].capacity(), 0);
+        assert_eq!(deps.by_slot[1].capacity(), 0);
+        deps.replace(1, Reads::new(&[SlotId(0)]));
+        assert_eq!(deps.by_slot[0].as_slice(), [0, 1, 2]);
+        assert_eq!(deps.by_slot[1].as_slice(), [3]);
+        let capacity = deps.by_slot[0].capacity();
+        assert!(capacity >= 3);
+        deps.replace(0, Reads::new(&[SlotId(1)]));
+        assert_eq!(deps.by_slot[1].as_slice(), [0, 3]);
+        deps.truncate(2);
+        assert_eq!(deps.affected_by(&slots(&[0, 1])).as_ref(), [0, 1]);
+        deps.clear();
+        assert!(deps.affected_by(&slots(&[0, 1])).is_empty());
+        deps.add(0, 0, PropertyValue::Constant(Value::Null), &mut slots(&[0, 1]));
+        assert_eq!(deps.by_slot[0].capacity(), capacity);
+        assert_eq!(deps.by_slot[1].capacity(), 0);
+        assert_eq!(deps.affected_by(&slots(&[0, 1])).as_ref(), [0]);
     }
 
     #[test]

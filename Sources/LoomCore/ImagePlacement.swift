@@ -1,5 +1,4 @@
 import Foundation
-import LoomGeometry
 
 public enum LoomImagePlacement: Equatable {
     case fit, fill, stretch, center
@@ -54,7 +53,14 @@ public enum LoomImagePlacement: Equatable {
 
     public func rect(of size: CGSize, in frame: CGRect) -> CGRect {
         guard size.width > 0, size.height > 0, self != .stretch else { return frame }
-        return LoomContentsOverflow.placed(size, gravity: self == .fit ? .aspect : self == .center ? .center : .fill, in: frame)
+        var picture = size
+        if self != .center {
+            let x = frame.width / size.width, y = frame.height / size.height
+            let scale = self == .fit ? min(x, y) : max(x, y)
+            picture = CGSize(width: size.width * scale, height: size.height * scale)
+        }
+        return CGRect(x: frame.midX - picture.width / 2, y: frame.midY - picture.height / 2,
+                      width: picture.width, height: picture.height)
     }
 
     public func parts(of size: CGSize, in frame: CGRect, snapped: (CGPoint) -> CGPoint = { $0 }) -> [(target: CGRect, picture: CGRect)] {

@@ -25,13 +25,10 @@ final class ChildDocumentPolicyTests: XCTestCase {
         XCTAssertTrue(LoomChildDocumentPolicy.writeChanges(from: missing, to: .record(["ratio": .double(1)])) { XCTAssertEqual($0, "ratio"); XCTAssertEqual($1, .double(1)) })
     }
 
-    func testThemeRegistrationAndMeasurement() {
+    func testThemeAndMeasurement() {
         XCTAssertFalse(LoomChildDocumentPolicy.shouldApplyTheme(previous: nil, next: 1))
         XCTAssertFalse(LoomChildDocumentPolicy.shouldApplyTheme(previous: 1, next: 1))
         XCTAssertTrue(LoomChildDocumentPolicy.shouldApplyTheme(previous: 1, next: 2))
-        XCTAssertTrue(LoomChildDocumentPolicy.mediaRegistration(hasDocuments: true, hasFactory: false) == true)
-        XCTAssertNil(LoomChildDocumentPolicy.mediaRegistration(hasDocuments: false, hasFactory: true))
-        XCTAssertEqual(LoomChildDocumentPolicy.mediaRegistration(hasDocuments: false, hasFactory: false), false)
         XCTAssertEqual(LoomChildDocumentPolicy.measurementWidth(42.5), 42.5)
         XCTAssertEqual(LoomChildDocumentPolicy.measurementWidth(.infinity), 10_000)
     }

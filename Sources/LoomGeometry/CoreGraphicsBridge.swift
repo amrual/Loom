@@ -29,14 +29,7 @@ public extension CGSize {
 
 public extension CGRect {
     @inlinable func applying(_ t: LoomTransform) -> CGRect {
-        if t.isIdentity || isNull { return self }
-        let a = origin.applying(t)
-        let b = CGPoint(x: origin.x + size.width, y: origin.y).applying(t)
-        let c = CGPoint(x: origin.x, y: origin.y + size.height).applying(t)
-        let d = CGPoint(x: origin.x + size.width, y: origin.y + size.height).applying(t)
-        let left = min(a.x, b.x, c.x, d.x)
-        let top = min(a.y, b.y, c.y, d.y)
-        return CGRect(x: left, y: top, width: max(a.x, b.x, c.x, d.x) - left, height: max(a.y, b.y, c.y, d.y) - top)
+        t.isIdentity ? self : box { $0.applying(t) }
     }
 }
 #endif

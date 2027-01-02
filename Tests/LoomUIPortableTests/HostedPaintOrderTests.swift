@@ -6,34 +6,28 @@ import XCTest
 final class HostedPaintOrderTests: XCTestCase {
     private final class View {}
 
-    private func names(_ body: String, drawn: (Element) -> Bool) throws -> [String] {
-        let runtime = LoomTestPage(document: try LoomCompiler.compile(body), trust: .app)
-        let root = try XCTUnwrap(runtime.root)
-        let ranks = HostedPaintOrder(from: root, hosts: { $0.kind == .media }, isDrawn: drawn).ranks
-        var found: [(Int, String)] = []
-        root.forEachDescendant { e in if let rank = ranks[ObjectIdentifier(e)] { found.append((rank, e.style.id)) } }
-        XCTAssertEqual(found.count, ranks.count)
-        XCTAssertEqual(found.map(\.0).sorted(), Array(0..<ranks.count))
-        return found.sorted { $0.0 < $1.0 }.map(\.1)
-    }
-
-    func testARowWithItsOwnLayerKeepsItsViewsTogether() throws {
-        let rows = "ZStack { for i in range(0, 3) key i { Media(\"m\").id(\"m\\(i)\").zIndex([5, 0, 1][i]) }; Media(\"top\").id(\"top\").zIndex(2) }"
-        XCTAssertEqual(try names(rows, drawn: { $0.kind.isTransparent }), ["m0", "m1", "m2", "top"])
-    }
-
-    func testANewViewGoesBelowTheNextOneOrAboveTheLast() {
-        let views = (0..<4).map { _ in View() }
-        func place(_ rank: Int, among ranks: [Int]) -> (Int, Bool)? {
-            var neighbour = HostedPaintOrder.Neighbour<View>(of: rank)
-            for other in ranks { neighbour.add(views[other], rank: other) }
-            return neighbour.place.flatMap { place in views.firstIndex { $0 === place.view }.map { ($0, place.above) } }
+    #if LOOM_PORTABLE
+    func testMountedViewsFollowThePagesOrderAcrossAnInsertion() throws {
+        let document = try LoomCompiler.compile("""
+        meta nativesFollowPaintOrder = true
+        state order = ["one", "two"]
+        ZStack {
+            for name in order key name { Media(name).id(name).frame(width: 30, height: 30) }
+            Media("top").id("top").frame(width: 30, height: 30).zIndex(2)
         }
-        XCTAssertTrue(try XCTUnwrap(place(1, among: [3, 0, 2])) == (2, false))
-        XCTAssertTrue(try XCTUnwrap(place(3, among: [1, 2, 0])) == (2, true))
-        XCTAssertTrue(try XCTUnwrap(place(0, among: [3])) == (3, false))
-        XCTAssertNil(place(2, among: []))
+        """)
+        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }),
+                            frame: CGRect(x: 0, y: 0, width: 120, height: 60), media: { _, _ in LoomHostedControl(LoomHostView()) }, trust: .app)
+        func check(_ names: [String]) throws {
+            view.updateNow()
+            let expected = try names.map { ObjectIdentifier(try XCTUnwrap(view.nativeView(id: $0))) }
+            XCTAssertEqual(view.subviews.map(ObjectIdentifier.init).filter(expected.contains), expected)
+        }
+        try check(["one", "two", "top"])
+        view.set("order", .list([.string("two"), .string("new"), .string("one")]))
+        try check(["two", "new", "one", "top"])
     }
+    #endif
 
     func testOnlyHostedViewsChangePlaces() throws {
         let views = (0..<5).map { _ in View() }

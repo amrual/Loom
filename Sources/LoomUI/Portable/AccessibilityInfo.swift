@@ -14,18 +14,3 @@ struct LoomRecital {
 struct LoomAccessibilityInfo: Equatable {
     var role: LoomAccessibilityRole, label: String, value: LoomAccessibilityValue? = nil, help: String? = nil, enabled: Bool
 }
-
-protocol LoomAccessibilityHost: AnyObject {
-    var runtime: LoomRustSession { get }
-    var trust: LoomTrust { get }
-    func isInteractive(_ e: Element) -> Bool
-}
-
-extension LoomAccessibilityHost {
-    func accessibilityPressAction(for element: Element) -> Int32? { element.accessibilityPressAction(trust: trust) }
-
-    func valueWhileBusy(_ value: LoomAccessibilityValue?, of e: Element, loading: String) -> LoomAccessibilityValue? {
-        guard runtime.hasBusy, e.isInBusySubtree, isInteractive(e) else { return value }
-        return LoomAccessibilityValue.whileBusy(value, loading: loading)
-    }
-}

@@ -165,6 +165,10 @@ impl Map {
         self.anchors.iter().filter(|anchor| anchor.row == row && anchor.column < column).count()
     }
 
+    fn column_of(&self, row: usize, index: usize) -> usize {
+        self.anchors.iter().find(|anchor| anchor.at == (row, index)).map_or(index, |anchor| anchor.column)
+    }
+
     fn covering(&self, mut wanted: impl FnMut(&Anchor) -> bool) -> impl Iterator<Item = &Anchor> {
         self.anchors.iter().filter(move |anchor| wanted(anchor))
     }
@@ -368,18 +372,26 @@ impl Editor {
             })
         };
         let (from, to) = (cell_of(self.from())?, cell_of(self.to())?);
-        Some(((from.0.min(to.0), from.0.max(to.0)), (from.1.min(to.1), from.1.max(to.1))))
+        Some((from, to))
     }
 
     pub(crate) fn set_column_alignment(&mut self, alignment: Alignment) {
         let selected = self.selected_cells();
         self.edit_table(|editor, table, caret| {
-            let (first, last) = editor.structural(true).or(selected.map(|cells| cells.1)).unwrap_or((caret.1, caret.1));
-            for row in &mut table.rows {
-                let cells = row.cells.iter_mut().enumerate();
-                cells.filter(|(column, _)| (first..=last).contains(column)).for_each(|(_, cell)| {
-                    cell.alignment = alignment;
-                });
+            let map = Map::new(table);
+            let (first, last) = if let Some(columns) = editor.structural(true) {
+                columns
+            } else if let Some((from, to)) = selected {
+                let (a, b) = (map.column_of(from.0, from.1), map.column_of(to.0, to.1));
+                (a.min(b), a.max(b))
+            } else {
+                let column = map.column_of(caret.0, caret.1);
+                (column, column)
+            };
+            for anchor in &map.anchors {
+                if anchor.column <= last && anchor.column + anchor.column_span > first {
+                    table.rows[anchor.at.0].cells[anchor.at.1].alignment = alignment;
+                }
             }
         });
     }
@@ -387,17 +399,23 @@ impl Editor {
     pub(crate) fn set_cell_background(&mut self, color: Option<Color>) {
         let selected = self.selected_cells();
         self.edit_table(|editor, table, caret| {
+            let map = Map::new(table);
             let all = (0, usize::MAX);
             let (rows, columns) = match (editor.structural(false), editor.structural(true)) {
                 (Some(rows), _) => (rows, all),
                 (None, Some(columns)) => (all, columns),
-                (None, None) => selected.unwrap_or(((caret.0, caret.0), (caret.1, caret.1))),
+                (None, None) => {
+                    let (from, to) = selected.unwrap_or((*caret, *caret));
+                    let (a, b) = (map.column_of(from.0, from.1), map.column_of(to.0, to.1));
+                    ((from.0.min(to.0), from.0.max(to.0)), (a.min(b), a.max(b)))
+                }
             };
-            for (row, cells) in table.rows.iter_mut().enumerate() {
-                for (column, cell) in cells.cells.iter_mut().enumerate() {
-                    if (rows.0..=rows.1).contains(&row) && (columns.0..=columns.1).contains(&column) {
-                        cell.background = color;
-                    }
+            for anchor in &map.anchors {
+                if (rows.0..=rows.1).contains(&anchor.row)
+                    && anchor.column <= columns.1
+                    && anchor.column + anchor.column_span > columns.0
+                {
+                    table.rows[anchor.at.0].cells[anchor.at.1].background = color;
                 }
             }
         });
@@ -455,7 +473,12 @@ impl Editor {
         let count = if columns { model.column_widths.len() } else { model.rows.len() };
         let Some(most) = count.checked_sub(1) else { return };
         let (first, last) = (first.min(most), last.min(most));
-        let (row, column) = cell(first);
+        let (row, column) = if columns {
+            let map = Map::new(model);
+            map.anchor(0, first).map_or((0, first), |anchor| anchor.at)
+        } else {
+            cell(first)
+        };
         let Some(position) = self.document.cell_start(start, model, row, column) else { return };
         self.set_caret(position);
         if self.active_table().is_none() {

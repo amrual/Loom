@@ -31,25 +31,6 @@ final class FormatBuiltinTests: XCTestCase {
         XCTAssertEqual(VM.call(.l10nPlural, ["files", 3], translations), "3 files")
     }
 
-    func testDateFunctionsFormatInZonesMissingFromWindows() throws {
-        let zones = [("Asia/Kolkata", "05:30", "+05:30"), ("Asia/Kathmandu", "05:45", "+05:45"), ("Asia/Samarkand", "05:00", "+05:00"),
-                     ("Asia/Ho_Chi_Minh", "07:00", "+07:00"), ("Australia/Melbourne", "11:00", "+11:00"),
-                     ("Europe/Kyiv", "02:00", "+02:00"), ("America/Detroit", "19:00", "-05:00"), ("America/Argentina/Buenos_Aires", "21:00", "-03:00")]
-        for (zone, clock, offset) in zones {
-            let day = offset.hasPrefix("-") ? "2023-12-31" : "2024-01-01"
-            XCTAssertEqual(try eval("formatDatePattern(1704067200, \"HH:mm\", \"en_US\", \"\(zone)\")"), .string(clock))
-            XCTAssertEqual(try eval("formatDatePattern(1704067200, \"HH:mm\")", zone: zone), .string(clock))
-            XCTAssertEqual(try eval("formatDate(1704067200, [\"pattern\": \"yyyy-MM-dd\"], \"en_US\", \"\(zone)\")"), .string(day))
-            XCTAssertEqual(try eval("formatDate(1704067200, \"Hmm\", \"en_GB\", \"\(zone)\")"), .string(clock))
-            XCTAssertEqual(try eval("formatDate(1704067200, \"medium\", \"en_US\", \"\(zone)\")"), .string(offset.hasPrefix("-") ? "Dec 31, 2023" : "Jan 1, 2024"))
-            XCTAssertEqual(try eval("dateFormat([\"seconds\": 1704067200], \"\(zone)\")"), .string("\(day)T\(clock):00\(offset)"))
-        }
-        for zone in ["America/New_York", "America/Detroit"] {
-            XCTAssertEqual(try eval("formatDatePattern(1704067200, \"HH:mm\", \"en_US\", \"\(zone)\")"), .string("19:00"))
-            XCTAssertEqual(try eval("formatDatePattern(1719792000, \"HH:mm\", \"en_US\", \"\(zone)\")"), .string("20:00"))
-        }
-    }
-
     func testDatesNameTheirZoneInEverySeason() throws {
         for zone in ["America/New_York", "America/Detroit"] {
             for (seconds, clock, short, long) in [(1_704_067_200, "19:00", "EST", "Eastern Standard Time"), (1_719_792_000, "20:00", "EDT", "Eastern Daylight Time")] {

@@ -4,45 +4,12 @@ import LoomApp
 import LoomBridge
 import LoomCore
 
-package protocol LoomPageHolder: LoomPlatformView {
-    var page: Page? { get set }
-    var session: LoomRustSession { get set }
-    var text: TextSystem { get }
-    var reducedMotion: Bool { get }
-    var dragThreshold: CGFloat { get }
-    var held: (work: DispatchWorkItem, point: CGPoint)? { get set }
-    var windowPress: CGPoint? { get set }
-    var pressesEntry: Bool { get set }
-    var makeRevealIcon: LoomRevealIconFactory? { get }
-    var onRevealChange: ((String?) -> Void)? { get }
-    var rowIcons: [String: (holder: LoomPlatformLayer, icon: LoomRevealIcon)] { get set }
-    var rowIconSerial: Int { get set }
-    var rowsRest: Double { get set }
-    var reveal: (flags: UInt8, id: String)? { get set }
-    func pressReachesWindow(_ cursor: CGPoint?) -> Bool
-    var preservesPointerFocus: ((CGPoint) -> Bool)? { get }
-    func takeFocus()
-    func guardTyping(focused: Bool?)
-    func showCursor(_ name: String, at point: CGPoint)
-    func tickReveal()
-    var surface: [LoomApp.Value] { get }
-    var secretInputs: [String: (field: LoomSecretField, input: LoomFieldSecretInput)] { get }
-    var composition: LoomApp.Value? { get set }
-    func putText(_ text: String)
-    func copySelection(_ text: String, _ pieces: [LoomCopiedPiece])
-    func traverse(forward: Bool) -> Bool
-    func substitute(after typed: String)
-    func beep()
-    var slots: LoomPageSlots { get }
-    var placed: [UInt64: (stamp: LoomHostedStamp, style: Style?, frame: CGRect, clips: [ObjectIdentifier])] { get set }
-    var reusableMedia: [String: [LoomNativeControl]] { get set }
-}
-
 package struct LoomCopiedPiece {
     let instance: Int, range: NSRange, startsLine: Bool
 }
 
-package extension LoomPageHolder {
+#if !LOOM_PORTABLE
+package extension LoomMacPageView {
     var isRevealActive: Bool { (reveal?.flags ?? 0) & 2 != 0 }
     var isRevealOpen: Bool { (reveal?.flags ?? 0) & 4 != 0 }
     var isTrackingReveal: Bool { (reveal?.flags ?? 0) & 8 != 0 }
@@ -248,6 +215,7 @@ package extension LoomPageHolder {
         return hosted
     }
 }
+#endif
 
 package extension LoomRustSession {
     static func holding(_ document: Document, _ context: LoomUIContext, _ values: [String: LoomApp.Value], _ text: TextSystem, _ trust: LoomTrust,

@@ -113,6 +113,31 @@ impl Row {
         }).collect()
     }
 
+    pub(super) fn dimmed(&self, id: ImageId, factor: f32) -> Option<Rc<Self>> {
+        let mut items = Vec::with_capacity(self.items.len());
+        for item in &self.items {
+            let mut copy = item.copied()?;
+            if let Shape::Image(draw) = &mut copy.shape && draw.data.id == id {
+                draw.opacity *= factor;
+            }
+            items.push(copy);
+        }
+        let mut blocks = text::batch::Retained::default();
+        blocks.replace(items.iter().filter_map(|item| match item.shape {
+            Shape::Text(id, ..) => Some(id),
+            _ => None,
+        }));
+        Some(Rc::new(Self {
+            items: items.into_boxed_slice(),
+            outer: self.outer,
+            ink: self.ink,
+            inner: self.inner,
+            pictures: self.pictures.clone(),
+            texts: self.texts,
+            _blocks: blocks,
+        }))
+    }
+
     pub(in crate::desktop) fn near(&self, by: Point<Pixels>, viewport: Bounds<Pixels>) -> bool {
         (self.ink + by).intersects(&viewport.dilate(px(48.)))
     }

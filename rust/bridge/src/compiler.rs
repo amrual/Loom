@@ -78,7 +78,7 @@ pub(crate) fn request(input: &[u8], ask: Ask<'_>) -> LoomBridgeAnswer {
             Some("scaling") => return crate::vectors::scaling(ask(3, Vec::new())),
             Some("drawing") => return crate::svg::compile(config.get("limits"), ask(3, Vec::new())),
             Some(
-                name @ ("digest" | "preludeSections" | "preludeNames"),
+                name @ ("builtinModule" | "digest" | "preludeSections" | "preludeNames"),
             ) => {
                 return bytes(|| {
                     screens::source(name, str::from_utf8(&ask(3, Vec::new())?).ok()?)
@@ -361,7 +361,9 @@ mod tests {
         assert_eq!(ask("preludeSections", base), "");
         assert!(ask("preludeSections", &format!("{base}\n//@family chat\nlet a = 1")).contains("chat"));
         assert!(ask("preludeNames", base).contains("Card"));
-        for name in ["digest", "preludeSections", "preludeNames"] {
+        assert!(ask("builtinModule", "loom:vec2").starts_with("func add("));
+        assert_ne!(run(r#"{"operation":"builtinModule"}"#, b"loom:unknown").state, crate::DONE);
+        for name in ["builtinModule", "digest", "preludeSections", "preludeNames"] {
             let named = format!(r#"{{"operation":"{name}"}}"#);
             assert_ne!(run(&named, b"\xff").state, crate::DONE, "{name}");
         }

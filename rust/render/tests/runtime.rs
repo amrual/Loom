@@ -2400,6 +2400,34 @@ fn check_svg_stroke(modifiers: &str, expected: VectorStroke<'_>) {
 }
 
 #[test]
+fn a_percentage_frame_fits_an_inline_vector_on_its_unspecified_axis() {
+    use loom_render::{bindings::{PageScene, Prepared}, vector::{VectorDrawing, path_bounds}};
+    let drawing = r##"Svg("""<svg width="40" height="20"><rect width="40" height="20" fill="#ff0000"/></svg>""")"##;
+    let bytes = compiled(&format!(r#"VStack(spacing: 0) {{
+    ZStack {{ {drawing}.frame(width: 50%).id("width") }}.frame(width: 200, height: 80)
+    ZStack {{ {drawing}.frame(height: 50%).id("height") }}.frame(width: 200, height: 80)
+    ZStack {{ {drawing}.frame(width: 50%, height: 50%).id("both") }}.frame(width: 200, height: 80)
+}}"#));
+    let surface = PageSurface { viewport: Size { width: 200., height: 240. }, ..Default::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let view = page.snapshot().unwrap();
+    let scene = PageScene::new(&view, Prepared::default());
+    let frame = scene.frame();
+    for (name, width, height, ink_width) in [("width", 100., 50., 100.), ("height", 80., 40., 80.), ("both", 100., 40., 80.)] {
+        let element = view.layout.element(page.named_instance(name).unwrap() as usize).unwrap();
+        let (i, layer) = frame.display.layers.iter().enumerate().find(|(_, layer)| layer.element == element).unwrap();
+        assert_eq!((layer.frame.width, layer.frame.height), (width, height), "{name}");
+        let op = *frame.display.ops(i).iter().find(|op| matches!(op, Op::Vector { .. })).unwrap();
+        let (pictures, trust) = frame.resources.vector_source(layer).unwrap();
+        let vector = VectorDrawing::from_op(pictures, op, trust).unwrap();
+        let list = vector.list();
+        let [path] = list.paths else { panic!("expected one SVG rectangle: {name}") };
+        let ink = path_bounds(path.verbs.slice(list.verbs).unwrap(), path.coordinates.slice(list.coordinates).unwrap(), path.transform, false).unwrap().unwrap();
+        assert!((ink.width - ink_width).abs() <= 0.01 && (ink.height - height).abs() <= 0.01, "{name}: {ink:?}");
+    }
+}
+
+#[test]
 fn svg_stroke_modifiers_change_only_the_parts_they_name() {
     use loom_runtime::display::{Cap, Join};
 

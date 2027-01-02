@@ -354,3 +354,57 @@ fn a_reveal_finds_a_row_by_its_present_place_and_name() {
     let list = stage.list().2;
     assert_eq!(stage.page(|live| live.page.session().lazy_rows(list).unwrap().0), 640);
 }
+
+#[test]
+fn a_nested_row_returns_with_its_pictures_and_controls_after_a_live_resize() {
+    let mut stage = Stage::open(r#"
+        meta lazyMargin = 0
+        state items = range(80)
+        ScrollView {
+            List(spacing: 0) {
+                for i in items key i {
+                    HStack {
+                        Media("clip").frame(width: 10, height: 10)
+                        Text("row \(i)").id("label\(i)")
+                        for k in [1, 2] key k { Image("spot").frame(width: 6, height: 6).id("spot\(i)-\(k)") }
+                        Toggle(value: false).id("switch\(i)")
+                    }.frame(height: 40).fillWidth().id("row\(i)")
+                }.rowHeight(40)
+            }
+        }.id("scroll")
+    "#);
+    stage.size = [320., 160.];
+    stage.draw(0., &[]);
+    let check = |stage: &Stage| {
+        let row = stage.element("row1");
+        let parts = ["label1", "spot1-1", "spot1-2", "switch1"].map(|name| stage.element(name));
+        stage.page(|live| {
+            let page = live.page.snapshot().unwrap();
+            let commands = &page.display.drawing().unwrap().commands;
+            for part in parts {
+                let tree = &page.layout.layout.tree;
+                let parent = |&element: &u32| Some(tree.n(element).parent).filter(|&e| e != NIL);
+                assert!(std::iter::successors(Some(part), parent).any(|e| e == row));
+                assert!(commands.iter().any(|command| command.element == part), "missing element {part}");
+            }
+        });
+    };
+    check(&stage);
+    stage.scroll_by(1800.);
+    assert!(stage.draws_what_is_in_sight("away").iter().all(|item| item.index != 1 || !item.is_drawn));
+    stage.change("items", List(&super::stage::numbers(1..80)));
+    stage.size[0] = 410.;
+    stage.draw(0.1, &[]);
+    assert!(stage.draws_what_is_in_sight("resized").iter().all(|item| item.index != 0 || !item.is_drawn));
+    stage.size[1] = 40.;
+    stage.scroll_by(-1800.);
+    check(&stage);
+    for width in [240., 320., 390.] {
+        stage.size[0] = width;
+        stage.draw(stage.time + 0.01, &[]);
+        check(&stage);
+        let rows = stage.draws_what_is_in_sight("back");
+        assert!(rows.iter().any(|item| item.index == 0 && item.is_drawn));
+        assert!(rows.iter().all(|item| item.index < 12));
+    }
+}

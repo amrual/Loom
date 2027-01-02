@@ -16,13 +16,13 @@ pub(crate) const BUILTIN_NAMES: [&str; 7] =
 
 pub fn builtin_module(path: &str) -> Option<&'static str> {
     Some(match path {
-        "loom:vec3" => include_str!("../../modules/vec3.loom"),
-        "loom:vec2" => include_str!("../../modules/vec2.loom"),
-        "loom:flight" => include_str!("../../modules/flight.loom"),
-        "loom:wind" => include_str!("../../modules/wind.loom"),
-        "loom:chase" => include_str!("../../modules/chase.loom"),
-        "loom:steer" => include_str!("../../modules/steer.loom"),
-        "loom:weather" => include_str!("../../modules/weather.loom"),
+        "loom:vec3" => include_str!("../../../../Sources/LoomCompiler/Docs/modules/vec3.loom"),
+        "loom:vec2" => include_str!("../../../../Sources/LoomCompiler/Docs/modules/vec2.loom"),
+        "loom:flight" => include_str!("../../../../Sources/LoomCompiler/Docs/modules/flight.loom"),
+        "loom:wind" => include_str!("../../../../Sources/LoomCompiler/Docs/modules/wind.loom"),
+        "loom:chase" => include_str!("../../../../Sources/LoomCompiler/Docs/modules/chase.loom"),
+        "loom:steer" => include_str!("../../../../Sources/LoomCompiler/Docs/modules/steer.loom"),
+        "loom:weather" => include_str!("../../../../Sources/LoomCompiler/Docs/modules/weather.loom"),
         _ => return None,
     })
 }

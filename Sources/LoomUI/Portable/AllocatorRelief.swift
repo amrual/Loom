@@ -13,10 +13,6 @@ final class LoomAllocatorRelief {
         self.release = release
     }
 
-    static func paysOff(closedLayers: Int) -> Bool {
-        closedLayers >= 100
-    }
-
     func request(after delay: Double) {
         let due = now() + delay
         latest = max(latest, due)

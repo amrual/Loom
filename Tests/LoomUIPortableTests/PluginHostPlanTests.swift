@@ -26,12 +26,4 @@ final class PluginHostPlanTests: XCTestCase {
         let mixed = [("first", 100), ("earlyA", 10), ("earlyB", 10), ("late", 200)]
         XCTAssertEqual(LoomPluginHostPlan.orderedByRenderOrder(mixed, order: \.1).map(\.0), ["earlyA", "earlyB", "first", "late"])
     }
-
-    func testPluginNeedsOptionSetCombinesFlags() {
-        var needs: LoomPluginNeeds = []
-        XCTAssertFalse(needs.contains(.transforms))
-        needs.insert(.transforms)
-        needs.insert(.hitMapping)
-        XCTAssertEqual(needs.rawValue, 3)
-    }
 }

@@ -842,6 +842,148 @@ fn a_colour_goes_to_the_selected_column_and_typing_drops_the_selection() {
 }
 
 #[test]
+fn alignment_and_background_follow_visual_columns_with_row_spans() {
+    let mut editor = editor(vec![row_spanning(2)], 0, 0);
+    let red = Color { red: 1., green: 0., blue: 0., alpha: 1. };
+    let blue = Color { red: 0., green: 0., blue: 1., alpha: 1. };
+    let alignments = |editor: &Editor| {
+        let Kind::Table(table) = &editor.document().blocks[0].kind else { panic!("a table") };
+        table.rows.iter().map(|row| row.cells.iter().map(|cell| cell.alignment).collect::<Vec<_>>()).collect::<Vec<_>>()
+    };
+    let backgrounds = |editor: &Editor| {
+        let Kind::Table(table) = &editor.document().blocks[0].kind else { panic!("a table") };
+        table.rows.iter().map(|row| row.cells.iter().map(|cell| cell.background).collect::<Vec<_>>()).collect::<Vec<_>>()
+    };
+
+    select_columns(&mut editor, 0, 0);
+    editor.execute(Command::SetColumnAlignment(Alignment::Right));
+    assert_eq!(
+        alignments(&editor),
+        vec![
+            vec![Alignment::Right, Alignment::Center],
+            vec![Alignment::Center],
+            vec![Alignment::Right, Alignment::Center],
+        ]
+    );
+    editor.execute(Command::SetCellBackground(Some(red)));
+    assert_eq!(
+        backgrounds(&editor),
+        vec![vec![Some(red), None], vec![None], vec![Some(red), None]]
+    );
+
+    select_columns(&mut editor, 1, 1);
+    editor.execute(Command::SetColumnAlignment(Alignment::Left));
+    assert_eq!(
+        alignments(&editor),
+        vec![
+            vec![Alignment::Right, Alignment::Left],
+            vec![Alignment::Left],
+            vec![Alignment::Right, Alignment::Left],
+        ]
+    );
+    editor.execute(Command::SetCellBackground(Some(blue)));
+    assert_eq!(
+        backgrounds(&editor),
+        vec![vec![Some(red), Some(blue)], vec![Some(blue)], vec![Some(red), Some(blue)]]
+    );
+
+    let mut caret_editor = editor_at_row_span_cells();
+    caret_editor.execute(Command::SetColumnAlignment(Alignment::Right));
+    assert_eq!(
+        alignments(&caret_editor),
+        vec![
+            vec![Alignment::Center, Alignment::Right],
+            vec![Alignment::Right],
+            vec![Alignment::Center, Alignment::Right],
+        ]
+    );
+
+    let green = Color { red: 0., green: 1., blue: 0., alpha: 1. };
+    let mut range_editor = editor_selecting_mid_to_right();
+    range_editor.execute(Command::SetCellBackground(Some(green)));
+    assert_eq!(
+        backgrounds(&range_editor),
+        vec![vec![None, None], vec![Some(green)], vec![None, Some(green)]]
+    );
+}
+
+fn editor_at_row_span_cells() -> Editor {
+    let mut editor = editor(vec![row_spanning(2)], 0, 0);
+    let table_id = editor.document().blocks[0].id.clone();
+    editor.execute(Command::SelectTable { table: table_id, columns: false, first: 1, last: 1 });
+    let pos = editor.selection().1;
+    editor.execute(Command::Select { anchor: pos, head: pos });
+    editor
+}
+
+fn editor_selecting_mid_to_right() -> Editor {
+    let mut editor = editor(vec![row_spanning(2)], 0, 0);
+    let table_id = editor.document().blocks[0].id.clone();
+    editor.execute(Command::SelectTable { table: table_id.clone(), columns: false, first: 1, last: 1 });
+    let mid = editor.selection().1;
+    editor.execute(Command::SelectTable { table: table_id, columns: false, first: 2, last: 2 });
+    editor.execute(Command::Tab { backwards: false });
+    let right = editor.selection().1;
+    editor.execute(Command::Select { anchor: mid, head: right });
+    editor
+}
+
+#[test]
+fn alignment_background_and_column_selection_follow_visual_columns_with_column_spans() {
+    let mut block = table(["wide", "end"]);
+    let Kind::Table(model) = &mut block.kind else { unreachable!() };
+    model.column_widths = vec![120., 120., 120.];
+    model.rows[0].cells[0].column_span = 2;
+    let template = model.rows[0].cells[1].clone();
+    let cell = |id: &str, text: &str| {
+        let mut cell = template.clone();
+        cell.id = BlockId(id.into());
+        cell.blocks = vec![paragraph(&format!("{id}p"), text)];
+        cell
+    };
+    model.rows.push(Row { id: BlockId("r1".into()), height: None, cells: vec![cell("c0", "0"), cell("c1", "1"), cell("c2", "2")] });
+
+    let mut editor = editor(vec![block], 0, 0);
+    let red = Color { red: 1., green: 0., blue: 0., alpha: 1. };
+    let alignments = |editor: &Editor| {
+        let Kind::Table(table) = &editor.document().blocks[0].kind else { panic!("a table") };
+        table.rows.iter().map(|row| row.cells.iter().map(|cell| cell.alignment).collect::<Vec<_>>()).collect::<Vec<_>>()
+    };
+    let backgrounds = |editor: &Editor| {
+        let Kind::Table(table) = &editor.document().blocks[0].kind else { panic!("a table") };
+        table.rows.iter().map(|row| row.cells.iter().map(|cell| cell.background).collect::<Vec<_>>()).collect::<Vec<_>>()
+    };
+
+    select_columns(&mut editor, 1, 1);
+    editor.execute(Command::SetColumnAlignment(Alignment::Right));
+    assert_eq!(
+        alignments(&editor),
+        vec![
+            vec![Alignment::Right, Alignment::Center],
+            vec![Alignment::Center, Alignment::Right, Alignment::Center],
+        ]
+    );
+    editor.execute(Command::SetCellBackground(Some(red)));
+    assert_eq!(
+        backgrounds(&editor),
+        vec![vec![Some(red), None], vec![None, Some(red), None]]
+    );
+
+    let table_id = editor.document().blocks[0].id.clone();
+    editor.execute(Command::SelectTable { table: table_id, columns: true, first: 2, last: 2 });
+    let pos = editor.selection().1;
+    editor.execute(Command::Select { anchor: pos, head: pos });
+    editor.execute(Command::SetColumnAlignment(Alignment::Left));
+    assert_eq!(
+        alignments(&editor),
+        vec![
+            vec![Alignment::Right, Alignment::Left],
+            vec![Alignment::Center, Alignment::Right, Alignment::Left],
+        ]
+    );
+}
+
+#[test]
 fn a_caret_key_and_select_all_drop_the_selected_column() {
     let mut editor = editor(vec![table(["a", "b"])], 0, 0);
     for command in [Command::Tab { backwards: false }, Command::SelectAll] {

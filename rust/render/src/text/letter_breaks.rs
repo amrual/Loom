@@ -206,7 +206,7 @@ pub fn length_of_line(
         return None;
     }
     let count = fitting();
-    if count <= 0 {
+    if count <= 0 || count > length - start {
         return None;
     }
     text.line_end(start, start + count).map(|end| end - start)
@@ -283,5 +283,15 @@ mod tests {
         let unit = |at: isize| units[at as usize];
         assert_eq!(length_of_line(unit, 7, 4, 1., || 3), None);
         assert_eq!(length_of_line(unit, 7, 4, f64::NAN, || 3), None);
+    }
+
+    #[test]
+    fn a_count_past_the_end_is_left_to_the_system() {
+        assert_eq!(count("one two three", 4, 9), Some(9));
+        assert_eq!(count("one two three", 4, 10), None);
+        assert_eq!(count("one two three", 4, isize::MAX), None);
+        let units: Vec<u16> = "one two three".encode_utf16().collect();
+        let unit = |at: isize| units.get(at as usize).copied().unwrap_or(u16::from(b'a'));
+        assert_eq!(length_of_line(unit, units.len() as isize, 4, 100., || 10), None);
     }
 }

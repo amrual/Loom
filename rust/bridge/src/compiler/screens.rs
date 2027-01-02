@@ -126,6 +126,7 @@ pub(crate) fn build(config: &Record, ask: Ask<'_>) -> Option<Vec<u8>> {
 pub(crate) fn source(operation: &str, text: &str) -> Option<Vec<u8>> {
     let mut out = Output::default();
     match operation {
+        "builtinModule" => return Some(loom_compiler::builtin_module(text)?.as_bytes().to_vec()),
         "digest" => return Some(screen_build::digest(text).into_bytes()),
         "preludeSections" => {
             let sections: Vec<_> = Prelude::sources(text).collect();

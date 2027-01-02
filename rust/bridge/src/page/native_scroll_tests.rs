@@ -367,13 +367,16 @@ fn replay(own_frames: bool, follows: Follows) {
         let compare = |host: &Host, tick: &Tick, index: usize| {
             assert_eq!(host.offset(), tick.origin, "{name} tick {index}");
             let velocity = match (host.last.flags & 6, &host.last.course) {
-                (2, Some((_, values))) => Some(values[1]),
-                (4, Some((_, values))) => Some(values[2]),
-                _ => None,
+                (2, Some((_, values))) => values[1],
+                (4, Some((_, values))) => values[2],
+                (0, None) if tick.event.is_none_or(|(_, _, phase)| phase == ENDED) => {
+                    assert_eq!(tick.velocity, 0., "{name} tick {index}");
+                    assert!(host.glide().is_none());
+                    0.
+                }
+                _ => panic!("{name} tick {index}: missing velocity"),
             };
-            if let Some(velocity) = velocity {
-                assert!((velocity - tick.velocity).abs() <= 0.01 + tick.velocity.abs() * 1e-5, "{name} tick {index}: {velocity} {}", tick.velocity);
-            }
+            assert!((velocity - tick.velocity).abs() <= 0.01 + tick.velocity.abs() * 1e-5, "{name} tick {index}: {velocity} {}", tick.velocity);
         };
         let first = get(setup, "initDelta").items()[1].number().round();
         host.event(100., first, BEGAN, 0, true, get(setup, "initTimestamp").number());
@@ -382,6 +385,7 @@ fn replay(own_frames: bool, follows: Follows) {
         let mut release = None;
         for (index, tick) in ticks.iter().enumerate().skip(1) {
             let Some((delta, time, phase)) = tick.event else {
+                assert!(release.is_some(), "{name}: missing event before lift");
                 compare(&host, tick, index);
                 continue;
             };
@@ -406,6 +410,8 @@ fn replay(own_frames: bool, follows: Follows) {
         }
         glides += 1;
         let values = host.glide().unwrap_or_else(|| panic!("{name}: no glide")).to_vec();
+        assert_eq!(values.len(), 12, "{name}");
+        assert!(per_frame.len() > 1, "{name}");
         let seed = get(momentum, "initialVelocity").items()[1].number();
         let duration = get(momentum, "durationUntilStop").number();
         assert_eq!(values[0], release, "{name}");

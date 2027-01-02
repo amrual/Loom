@@ -67,9 +67,25 @@ public final class LoomAssetClient {
         let reservedBytes = input.count + operation.replyBytes(forInput: input.count)
         let (activeTransport, activeGeneration, requestId) = try reserve(reservedBytes)
         defer { release(reservedBytes) }
+        guard let frame = LoomAssetWireMessage.encodeRequest(input, operation: operation,
+                                                             requestId: requestId, generation: activeGeneration) else {
+            throw Failure.malformed
+        }
         let result = Reply()
-        Self.send(input, operation: operation, requestId: requestId, generation: activeGeneration,
-                  over: activeTransport, completion: result.resolve)
+        activeTransport.send(frame) { responseData in
+            guard let responseData else {
+                result.resolve(.failure(.unavailable))
+                return
+            }
+            switch LoomAssetWireMessage.decodeReply(responseData, expectedOperation: operation,
+                                                    requestId: requestId, generation: activeGeneration) {
+            case let .success(output)?: result.resolve(.success(output))
+            case .status(.malformed)?: result.resolve(.failure(.malformed))
+            case .status(.busy)?: result.resolve(.failure(.busy))
+            case .status(.unavailable)?: result.resolve(.failure(.unavailable))
+            case .status(.success)?, nil: result.resolve(.failure(.invalidReply))
+            }
+        }
         guard let outcome = result.wait(until: deadline) else {
             invalidate(activeTransport, retryDelay: 2)
             throw Failure.unavailable
@@ -84,30 +100,6 @@ public final class LoomAssetClient {
             throw Failure.unavailable
         }
         return output
-    }
-
-    private static func send(_ input: Data, operation: LoomAssetServiceInterface.Operation, requestId: UInt64, generation: UInt64,
-                             over transport: LoomAssetWireTransport,
-                             completion: @escaping (Result<LoomAssetDecodedOutput, Failure>) -> Void) {
-        guard let frame = LoomAssetWireMessage.encodeRequest(input, operation: operation,
-                                                             requestId: requestId, generation: generation) else {
-            completion(.failure(.malformed))
-            return
-        }
-        transport.send(frame) { responseData in
-            guard let responseData else {
-                completion(.failure(.unavailable))
-                return
-            }
-            switch LoomAssetWireMessage.decodeReply(responseData, expectedOperation: operation,
-                                                    requestId: requestId, generation: generation) {
-            case let .success(output)?: completion(.success(output))
-            case .status(.malformed)?: completion(.failure(.malformed))
-            case .status(.busy)?: completion(.failure(.busy))
-            case .status(.unavailable)?: completion(.failure(.unavailable))
-            case .status(.success)?, nil: completion(.failure(.invalidReply))
-            }
-        }
     }
 
     private func reserve(_ count: Int) throws -> (LoomAssetWireTransport, UInt64, UInt64) {

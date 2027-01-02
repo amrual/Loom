@@ -6660,6 +6660,86 @@ fn a_packed_row_status_loop_plays_without_restaging_the_page() {
 }
 
 #[test]
+fn a_packed_row_status_outline_fades_and_plays_without_restaging_the_page() {
+    use media::frame_pictures::{answer_frames, loom_frames_deliver, loom_frames_take_ask};
+    let _guard = exclusive();
+    crate::desktop::text::tests::install_bundled();
+    fn open_row_outline(document: &str, scale: f64, flags: u8) -> u64 {
+        extern "C" fn measure(_: u64, kind: u32, request: u64, _: usize) {
+            if matches!(kind, 0 | 1 | 6 | 10 | 27) {
+                let reply = [b"LPI1\x06\x02\0\0\0".to_vec(), [40_i64, 16].map(|side| [vec![3], side.to_le_bytes().to_vec()].concat()).concat()].concat();
+                loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
+            }
+        }
+        let int = |value: i64| [vec![3], value.to_le_bytes().to_vec()].concat();
+        let num = |value: f64| [vec![4], value.to_le_bytes().to_vec()].concat();
+        let list = |items: &[Vec<u8>]| [vec![6], (items.len() as u32).to_le_bytes().to_vec(), items.concat()].concat();
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        let bytes = loom_compiler::compile(document, &options).unwrap().document.encoded().unwrap();
+        let surface = list(&[int(200), int(100), num(10.), num(scale), int(1), int(i64::from(flags) | 4096 | (1 << 28)), vec![0], int(1)]);
+        let config = [b"LPI1".to_vec(), list(&[surface, list(&[]), list(&[]), vec![7, 0, 0, 0, 0], vec![0]])].concat();
+        let page = loom_bridge::loom_page_open_hosted(bytes.as_ptr(), bytes.len(), 2, config.as_ptr(), config.len(), 1, Some(measure)).answer;
+        assert_eq!((page.state, page.reason), (0, 0));
+        page.id
+    }
+    let document = r##"ScrollView {
+        List(spacing: 0) {
+            for i in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] key i {
+                HStack(spacing: 4) {
+                    if i == 0 {
+                        Media("frames:rowoutline:loop").frame(width: 16, height: 16)
+                    }
+                    Rect().fill("#223344").frame(width: 16, height: 16)
+                    Rect().fill("#334455").frame(width: 16, height: 16)
+                    Text("row").font(size: 11)
+                }.frame(height: 24).fillWidth().background("#112233")
+            }.rowHeight(24)
+        }
+    }.scrollIndicators(false).fillWidth().fillHeight()"##;
+    let mut stand = PageStand::new(Page { document, open: open_row_outline, ..PAGE }, 1.);
+    never_key(SPINS.get().unwrap().0, true);
+    stand.0.repaint();
+    let (len, parts) = SHOWN.with_borrow(|s| {
+        let scene = &s.as_ref().unwrap().scene;
+        (scene.len(), scene.played_parts())
+    });
+    assert_eq!((len, parts), (12, 1));
+    let stages = STAGED.get();
+    let initial = stand.0.pixels();
+    let mut key = [0u8; 32];
+    let open_ask = loom_frames_take_ask(key.as_mut_slice().into());
+    assert_eq!(open_ask.kind, 1);
+    let outline_ask = loom_frames_take_ask(key.as_mut_slice().into());
+    assert_eq!(outline_ask.kind, 4);
+    let silhouette = [255u8; 16 * 16 * 4];
+    assert!(loom_frames_deliver(outline_ask, 64, silhouette.as_slice().into()));
+    stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+    emoji_tick(&mut stand, 1);
+    let with_outline = stand.0.pixels();
+    assert_ne!(with_outline, initial);
+    assert_eq!(STAGED.get(), stages);
+    media::frame_pictures::loom_frames_opened(b"rowoutline".as_slice().into(), 16, 16, 4, 10, false);
+    stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+    emoji_tick(&mut stand, 2);
+    answer_frames(4, 10);
+    stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+    let mut animated = false;
+    let mut prev = with_outline;
+    for step in 3..=30 {
+        emoji_tick(&mut stand, step);
+        let px = stand.0.pixels();
+        if step > 10 && px != prev { animated = true; }
+        prev = px;
+    }
+    assert!(animated);
+    assert_eq!(STAGED.get(), stages);
+    never_key(SPINS.get().unwrap().0, false);
+}
+
+#[test]
 fn an_elastic_edge_bounce_runs_in_rust_and_drops_redundant_hosted_wake() {
     use loom_bridge::Input;
     let _guard = exclusive();

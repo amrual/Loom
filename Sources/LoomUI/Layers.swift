@@ -74,14 +74,8 @@ final class LoomLayer: CALayer {
     var hostedPlaying = false
     var hostedShown = false
     var hostedSize: CGSize?
-    var hostedVisibleSince: CFTimeInterval = 0
-    weak var hostedPlaybackAncestor: Element?
-    var hostedRect = CGRect.null
-    var hostedGeneration = -1
-    weak var hostedScrollContent: CALayer?
-    var hostedScrollID: ObjectIdentifier?
+    var hostedRect: CGRect?
     var playingHostIndex: Int?
-    static var geometryGeneration = 0
 
     var pressTransform: CATransform3D?
     private(set) var modelCornerRadius: CGFloat = 0

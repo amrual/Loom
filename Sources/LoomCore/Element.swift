@@ -519,9 +519,7 @@ public protocol LoomRuntimeDelegate: AnyObject {
 package struct LoomLazyRowMove {
     package let list: Element
     package let key: Value
-    package let row: Element?
-    package let oldOffset: CGFloat
-    var oldIndex: Int? = nil
+    let oldIndex: Int
 }
 
 public struct UpdateResult {

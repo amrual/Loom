@@ -3825,7 +3825,7 @@ fn inline_vectors_match_vector_pixels_for_shades_clips_filters_and_scaled_stroke
         .unwrap()
     };
 
-    let cases: [(&str, &str, [f32; 2], Frame, Option<Rgba>); 8] = [
+    let cases: [(&str, &str, [f32; 2], Frame, Option<Rgba>); 9] = [
         (
             "radial-repeat",
             r##"<svg viewBox="0 0 32 24"><defs><radialGradient id="g" gradientUnits="userSpaceOnUse" cx="8" cy="12" r="10" spreadMethod="repeat"><stop offset="0.2" stop-color="#ff0000"/><stop offset="0.8" stop-color="#0000ff"/></radialGradient></defs><rect width="32" height="24" fill="url(#g)"/></svg>"##,
@@ -3882,6 +3882,13 @@ fn inline_vectors_match_vector_pixels_for_shades_clips_filters_and_scaled_stroke
             Frame { x: 6., y: 5., width: 48., height: 36. },
             None,
         ),
+        (
+            "tint-source-alpha",
+            r##"<svg viewBox="0 0 40 10"><defs><linearGradient id="g"><stop stop-color="#000000" stop-opacity="0.6"/><stop offset="1" stop-color="#000000" stop-opacity="0.6"/></linearGradient></defs><rect width="10" height="10" fill="transparent"/><rect x="10" width="10" height="10" fill="#0000004D"/><rect x="20" width="10" height="10" fill="url(#g)"/><rect x="30" width="10" height="10" fill="#000000"/></svg>"##,
+            [40., 10.],
+            Frame { x: 0., y: 0., width: 40., height: 10. },
+            Some([1., 0., 0., 1.]),
+        ),
     ];
 
     for (name, svg, [w, h], vec_frame, tint) in cases {
@@ -3904,6 +3911,13 @@ fn inline_vectors_match_vector_pixels_for_shades_clips_filters_and_scaled_stroke
             .unwrap();
             assert_eq!(inline.bgra(), reference.as_slice(), "{name} at {scale}x");
             assert!(inline.bgra().iter().any(|&b| b != 0), "{name} drew nothing at {scale}x");
+
+            if name == "tint-source-alpha" {
+                for (x, alpha) in [(5, 0), (15, 77), (25, 153), (35, 255)] {
+                    let i = (5 * scale * w as usize + x) * scale * 4;
+                    assert_eq!(&inline.bgra()[i..i + 4], &[0, 0, alpha, alpha], "x={x} at {scale}x");
+                }
+            }
 
             if name == "scaled-stroked-dashed" {
                 let stride = (w as usize) * scale;

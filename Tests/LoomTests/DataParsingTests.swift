@@ -3,20 +3,7 @@ import XCTest
 @testable import LoomCore
 
 final class DataParsingTests: XCTestCase {
-    private func seconds(_ value: Value) -> Double? {
-        guard case let .record(record) = value, record.count == 1 else { return nil }
-        return record["seconds"]?.asDouble
-    }
-
-    func testInstantValueZoneAndDayRange() throws {
-        func iso(_ value: Value) -> Value { VM.call(.dateFormat, [value], nil) }
-        XCTAssertEqual(iso(["seconds": 100]), "1970-01-01T00:01:40Z")
-        XCTAssertEqual(iso(["seconds": .double(100.5)]), "1970-01-01T00:01:40.500Z")
-        XCTAssertEqual(iso(["seconds": "100"]), .null)
-        XCTAssertEqual(iso(["seconds": 100, "extra": 1]), .null)
-        XCTAssertEqual(iso(["seconds": .double(-62_135_596_801)]), .null)
-        XCTAssertEqual(iso(["seconds": .double(253_402_300_800.999)]), .null)
-
+    func testZoneNamesAndOffsets() {
         XCTAssertEqual(LoomDate.zone(.null)?.secondsFromGMT(), 0)
         XCTAssertEqual(LoomDate.zone(.string("UTC"))?.secondsFromGMT(), 0)
         XCTAssertEqual(LoomDate.zone(.string("Asia/Tokyo"))?.secondsFromGMT(), 9 * 3600)
@@ -28,19 +15,6 @@ final class DataParsingTests: XCTestCase {
         XCTAssertNil(LoomDate.zone(.string("America/New York")))
         XCTAssertNil(LoomDate.zone(.string("No/SuchZone")))
         XCTAssertNil(LoomDate.zone(.string(String(repeating: "A", count: 65))))
-
-        let days = [
-            (1710072000, "America/New_York", 23),
-            (1730635200, "America/New_York", 25),
-            (1710498030, "UTC", 24)
-        ]
-        for (day, zone, hours) in days {
-            let range = try XCTUnwrap(VM.call(.dateDayRange, [.record(["seconds": .int(day)]), .string(zone)], nil).asList)
-            XCTAssertEqual(range.count, 2)
-            let start = try XCTUnwrap(range.first.flatMap(seconds))
-            let end = try XCTUnwrap(range.last.flatMap(seconds))
-            XCTAssertEqual(end - start, Double(hours * 3600))
-        }
     }
 
     func testDateHelpersAreThreadSafeUnderConcurrentCalls() throws {

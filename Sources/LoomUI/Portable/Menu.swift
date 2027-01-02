@@ -541,7 +541,7 @@ public final class LoomMenuPresenter {
         let mouse = LoomMenuScreen.pointer
         let spots = levels.map { level in
             let shown = level.content.presentedPage
-            let point = shown == nil ? .zero : level.content.menuPoint(fromScreen: mouse)
+            let point = shown == nil ? .zero : level.content.point(fromScreen: mouse)
             return LoomMenuPointerSpot(page: shown?.id ?? 0, x: point.x, y: point.y, inside: level.contains(mouse))
         }
         let (step, path) = send(LoomMenuEventDue, spots: spots, room: levels.count)
@@ -588,13 +588,8 @@ public final class LoomMenuPresenter {
 
     static func pointerRows(in content: any LoomPageView, entries: [LoomMenuEntry], at point: CGPoint, includingHighlight: Bool) -> (hovered: Int?, highlighted: Int?) {
         guard let page = content.presentedPage else { return (nil, nil) }
-        #if LOOM_PORTABLE
-        let p = (content as? LoomView)?.projectedPoint(fromView: point) ?? point
-        #else
-        let p = point
-        #endif
         let flags = String(bytes: entries.map { 64 &+ ($0.menuFlags & 63) }, encoding: .utf8) ?? ""
-        guard var reader = page.observe([.string("menuRows"), .string(flags), .double(p.x), .double(p.y), .bool(includingHighlight)]),
+        guard var reader = page.observe([.string("menuRows"), .string(flags), .double(point.x), .double(point.y), .bool(includingHighlight)]),
               let hovered = reader.count(), let highlighted = reader.count() else { return (nil, nil) }
         return (hovered == Int(UInt32.max) ? nil : hovered, highlighted == Int(UInt32.max) ? nil : highlighted)
     }
@@ -610,7 +605,7 @@ public final class LoomMenuPresenter {
         let child = levels.dropFirst(index + 1).first
         var page: UInt64 = 0, point = CGPoint.zero
         if let shown = level.content.presentedPage {
-            (page, point) = (shown.id, level.content.menuPoint(fromScreen: mouse))
+            (page, point) = (shown.id, level.content.point(fromScreen: mouse))
         }
         let submenu = child?.frame.insetBy(dx: LoomMenuPlacement.inset, dy: LoomMenuPlacement.inset) ?? .zero
         let step = send(LoomMenuEventPointer, index) {

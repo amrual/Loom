@@ -106,10 +106,6 @@ extension LoomTextEditor {
         }
     }
 
-    static func isCheckingCommand(_ name: String) -> Bool {
-        checkingSetting(name) != nil || ["checkSpelling:", "showGuessPanel:", "ignoreSpelling:", "learnSpelling:", "changeSpelling:"].contains(name)
-    }
-
     func performTextAction(_ name: String) -> Bool? {
         if let change = TextEditorCaseChange(rawValue: name) { return changeCase(change) }
         if let key = Self.checkingSetting(name) { self[keyPath: key].toggle(); return true }

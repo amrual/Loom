@@ -34,6 +34,7 @@ const COPIED: u8 = 2;
 const RETURNED: u8 = 16;
 const HOVER_CHANGED: u8 = 1;
 const HOVERED_VIEW_LEFT: u8 = 4;
+const KEEPS_CURSOR: u8 = 2;
 
 pub(super) struct Reader<'a>(pub(super) &'a [u8]);
 
@@ -128,6 +129,7 @@ pub(super) struct Hands {
     pub(super) pinched: Cell<[Option<u64>; 2]>,
     pub(super) stand: Cell<Option<Stand>>,
     cursor: Cell<Option<u32>>,
+    chosen: Cell<Option<u32>>,
     shown: RefCell<String>,
     drawn: RefCell<(String, [u32; 4])>,
 }
@@ -138,7 +140,7 @@ impl Hands {
     }
 
     pub(super) fn cursor(&self) -> Option<u32> {
-        self.cursor.get()
+        self.chosen.get().or(self.cursor.get())
     }
 
     pub(super) fn editor(&self) -> Option<Editor> {
@@ -404,7 +406,10 @@ impl Page {
                 return self.show_field(true);
             }
             let cursor = look.get(1..).and_then(|look| Reader(look).count()).filter(|&cursor| cursor != NONE);
+            let keeps_own = look.first().is_some_and(|look| look & KEEPS_CURSOR != 0);
+            let chosen = self.0.host.cursor.get().filter(|_| !keeps_own && self.0.host.place.get() == at);
             hands.cursor.set(cursor);
+            hands.chosen.set(chosen);
         }
         self.show_field(true);
     }
@@ -728,6 +733,7 @@ impl Page {
 
     fn leave(&self, at: Option<[f64; 2]>) {
         self.0.hands.pointer.set(None);
+        self.0.hands.chosen.set(None);
         let from = at.map(point);
         let exit = [Input::Int(control::HOVER), Input::Null];
         let exit = from.map_or_else(|| exit.to_vec(), |from| [&exit[..], &from].concat());
