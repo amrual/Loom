@@ -1354,13 +1354,26 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public func lead(_ framed: @escaping (() -> Void) -> Void = { $0() }) -> UInt64? {
-        screen.arranged = { [weak self] size, scale, time in framed { self?.arrange(in: size, scale: scale, time: time) } }
+        screen.arranged = { [weak self] size, scale, time in
+            framed {
+                self?.arrange(in: size, scale: scale, time: time)
+                self?.tellTyping()
+            }
+        }
         stirs = { [weak self] in
             guard self?.screen.stirHostedPage() == true, let window = self?.window else { return }
             RenderWindows.redraw(window, reason: 61)
         }
         return screen.leadPage()
     }
+
+    public func tellTyping() {
+        followText()
+        let wasTold = session != 0
+        if !publishText(on: screen), wasTold { RenderWindows.current.publish(RenderedField(session: 0)) }
+    }
+
+    public func stopTyping() { if isTyping || typing != nil { window.makeFirstResponder(nil) } }
 
     func followTree() {
         guard stirs != nil else { return }

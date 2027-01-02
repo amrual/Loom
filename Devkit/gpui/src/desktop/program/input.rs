@@ -262,7 +262,7 @@ impl Page {
     fn retract(&self) -> bool {
         let is_retracted = self.0.hands.editor.take().is_some();
         if is_retracted {
-            field::loom_host_field(0, false, c"".into(), false, 0, 0, NONE, NONE, 0., 0., 0., 0.);
+            field::leave_to_host();
         }
         is_retracted
     }
@@ -291,7 +291,7 @@ impl Page {
         (typist, is_moved)
     }
 
-    fn rest(&self) {
+    pub(super) fn rest(&self) {
         for page in self.tree() {
             page.rest_own();
         }
@@ -320,18 +320,19 @@ impl Page {
         })?;
         let editor = Editor { lease, field, typing };
         if hands.editor.replace(Some(editor)) != Some(editor) {
-            let session = SESSIONS.get().wrapping_add(1).max(1);
+            let session = (SESSIONS.get() + 1) % field::OWN;
             SESSIONS.set(session);
-            hands.session.set(session);
+            hands.session.set(session | field::OWN);
             if let Some(window) = running() {
                 window.release_held();
+                window.host_stops_typing();
             }
         }
         let show = |text: &str, is_secret, [anchor, caret, from, to]: [u32; 4], frame: [f64; 4]| {
             let frame = hands.stand.get().map_or(frame, |stand| stand.out(frame));
             let [x, y, width, height] = frame.map(|side| side as f32);
             let text = field::sanitized_c_box(text)?;
-            field::loom_host_field(hands.session.get(), false, text.as_ref(), is_secret, anchor, caret, from, to, x, y, width, height);
+            field::show_own(hands.session.get(), text.as_ref(), is_secret, [anchor, caret, from, to], [x, y, width, height]);
             Some(())
         };
         if typing != Typing::Text {
@@ -917,13 +918,17 @@ impl Page {
         if self.shows_menu() {
             return self.type_in_menu(edit.text);
         }
+        let is_for_host = field::is_of_host(edit.session) || field::host_writes();
+        if is_for_host && (self.host_takes_text(&edit) || !field::is_offered()) {
+            return;
+        }
         let (typist, is_moved) = self.hand_keys();
         let Some(typist) = typist else { return };
         if is_moved {
             return typist.publish();
         }
         if typist.0.hands.editor.get().is_none() {
-            if self.host_takes_text(&edit) {
+            if !is_for_host && self.host_takes_text(&edit) {
                 return;
             }
             if edit.kind == PASTE {
@@ -1041,7 +1046,10 @@ fn asked(session: u32) -> Option<Page> {
     running()?.tree().into_iter().find(|page| page.0.hands.session.get() == session)
 }
 
-pub(super) extern "C" fn rect(session: u32, start: u32, end: u32) -> LoomHostRect {
+pub(in super::super) extern "C" fn rect(session: u32, start: u32, end: u32) -> LoomHostRect {
+    if field::is_of_host(session) {
+        return running().and_then(|page| page.host_place(session, start, end)).unwrap_or_default();
+    }
     let found = asked(session).and_then(|page| {
         let answer = if start == NONE {
             page.editor(&[Input::Text("bounds")])
@@ -1057,7 +1065,10 @@ pub(super) extern "C" fn rect(session: u32, start: u32, end: u32) -> LoomHostRec
     })
 }
 
-pub(super) extern "C" fn index(session: u32, x: f32, y: f32) -> u32 {
+pub(in super::super) extern "C" fn index(session: u32, x: f32, y: f32) -> u32 {
+    if field::is_of_host(session) {
+        return running().and_then(|page| page.host_index(session, x, y)).unwrap_or(NONE);
+    }
     let found = asked(session).and_then(|page| {
         let at = [x.into(), y.into()];
         let [x, y] = match page.0.hands.stand.get() {

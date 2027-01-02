@@ -124,7 +124,7 @@ impl Page {
     }
 
     fn deliver_text(&self, text: &str, is_repeated: bool, physical: u32) {
-        self.type_text(Edit { kind: if is_repeated { REPEATED_TEXT } else { 0 }, range: None, text, selected: None, physical });
+        self.type_text(Edit { kind: if is_repeated { REPEATED_TEXT } else { 0 }, range: None, text, selected: None, physical, session: 0 });
     }
 }
 

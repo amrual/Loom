@@ -240,6 +240,8 @@ impl Drop for Shown {
 #[cfg(feature = "capture")]
 pub use steps::Mouse;
 pub(super) use guest::{enter, invite, leave, swap, uninvite};
+#[cfg(all(test, feature = "capture"))]
+pub(super) use input::{index, rect};
 pub use loom_strings::characters;
 
 #[derive(Clone)]

@@ -1130,6 +1130,11 @@ mod tests {
             } else if about[0] == 5 && let Some(answer) = OFFERS.with_borrow(Clone::clone) {
                 loom_bridge::loom_page_answer(request, answer.as_ptr(), answer.len());
             }
+            if about[0] == 6 {
+                loom_bridge::loom_page_answer(request, [3_f64, 4., 1., 16.].map(f64::to_le_bytes).concat().as_ptr(), 32);
+            } else if about[0] == 7 {
+                loom_bridge::loom_page_answer(request, 2_u32.to_le_bytes().as_ptr(), 4);
+            }
             if about == [3] && let Some(notice) = NOTICE.get() {
                 loom_bridge::loom_page_answer(request, notice.as_ptr(), notice.len());
             }
@@ -1986,7 +1991,7 @@ mod tests {
         offers().iter().filter_map(|told| match told[1] {
             2 if told[2] & 15 < 2 => Some(format!("{}{}", ["", "2:"][usize::from(told[2] & 15)], String::from_utf8_lossy(&told[7..]))),
             3 => Some(format!("up:{}", String::from_utf8_lossy(&told[6..]))),
-            4 => Some(format!("text:{}", String::from_utf8_lossy(&told[10..]))),
+            4 => Some(format!("text:{}", String::from_utf8_lossy(&told[30..]))),
             _ => None,
         }).collect()
     }
@@ -2175,6 +2180,96 @@ mod tests {
             press_key(cx, window, "left");
             assert_eq!(asked_keys(), ["left"], "a taken key is asked once");
             OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    fn host_types_in(cx: &mut TestAppContext, window: AnyWindowHandle, session: u32, text: &std::ffi::CStr) {
+        loom_host_select_window(7);
+        let end = text.count_bytes() as u32;
+        field::loom_host_field(session, false, text.into(), false, end, end, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        loom_host_select_window(0);
+        draw(cx, window);
+    }
+
+    fn typed_in(window: u32) -> Option<(bool, String)> {
+        loom_host_select_window(window);
+        let shown = field::published().map(|(session, _, text, ..)| (field::is_of_host(session), text));
+        loom_host_select_window(0);
+        shown
+    }
+
+    #[test]
+    fn the_editor_of_the_host_gets_its_letters_also_while_a_button_of_the_page_is_focused() {
+        two(|cx, _, _| {
+            let page = page_of(7, "state taps = 0\nRect().frame(width: 200, height: 100).onTap { taps = taps + 1 }");
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            press_key(cx, window, "tab");
+            offers();
+            press_key(cx, window, "a->a");
+            press_key(cx, window, "backspace");
+            assert!(asked_keys().is_empty(), "a page that has the focus keeps its letters");
+            host_types_in(cx, window, 5, c"host");
+            assert_eq!(typed_in(7), Some((true, "host".into())));
+            offers();
+            type_letter(cx, window, "b");
+            press_key(cx, window, "backspace");
+            let told = offers();
+            let text = told.iter().find(|told| told[1] == 4).unwrap();
+            assert_eq!((&text[10..14], &text[30..]), (&5_u32.to_le_bytes()[..], &b"b"[..]));
+            assert!(told.iter().any(|told| told[1] == 2 && told[7..] == *b"backspace"));
+            host_types_in(cx, window, 0, c"");
+            assert_eq!(typed_in(7), None);
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn of_the_host_and_its_page_only_the_last_to_take_the_focus_types() {
+        two(|cx, _, _| {
+            let page = page_of(7, "state draft = \"\"\nTextField(\"Draft\", text: $draft).frame(width: 200, height: 100).onChange { emit(\"changed\", \"draft is \\(newValue)!\") }");
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            host_types_in(cx, window, 5, c"host");
+            offers();
+            click(cx, window);
+            assert!(offers().iter().any(|told| told[1..] == [6]), "the host is told that the page types");
+            assert_eq!(typed_in(7), Some((false, String::new())));
+            host_types_in(cx, window, 5, c"late");
+            assert_eq!(typed_in(7), Some((false, String::new())), "the host says nothing new");
+            TOLD.take();
+            offers();
+            type_letter(cx, window, "z");
+            assert!(heard(&["draft is z!"]));
+            assert!(asked_keys().is_empty());
+            host_types_in(cx, window, 6, c"next");
+            draw(cx, window);
+            assert_eq!(typed_in(7), Some((true, "next".into())));
+            TOLD.take();
+            offers();
+            type_letter(cx, window, "q");
+            assert_eq!(asked_keys(), ["text:q"]);
+            assert!(!heard(&["draft is"]));
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn the_host_places_the_caret_and_the_index_of_its_own_editor() {
+        two(|cx, _, _| {
+            let page = page_of(7, TAPS);
+            open_pages(cx, &[(7, page)]);
+            host_types_in(cx, handle(7).unwrap(), 5, c"host");
+            ABOUT.take();
+            loom_host_select_window(7);
+            let place = program::rect(5, 1, 2);
+            let index = program::index(5, 8., 9.);
+            loom_host_select_window(0);
+            assert_eq!((place.found, [place.x, place.y, place.w, place.h], index), (true, [3., 4., 1., 16.], 2));
+            let told = ABOUT.take();
+            assert_eq!(told[0], [&[6][..], &[5_u32, 1, 2].map(u32::to_le_bytes).concat()].concat());
+            assert_eq!(told[1], [&[7][..], &5_u32.to_le_bytes(), &[8_f64, 9.].map(f64::to_le_bytes).concat()].concat());
             assert!(loom_bridge::loom_bridge_free(page));
         });
     }

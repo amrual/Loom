@@ -670,6 +670,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var refreshingInputs = false
     var arranged: ((CGSize, Double, Double) -> Void)?
     public var offered: (([UInt8]) -> UInt8)?
+    public var located: (([UInt8]) -> [UInt8]?)?
     private(set) var isLed = false
     private var isAnswering = false
     public var title: String
@@ -2172,6 +2173,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func answerWindow(_ question: [UInt8]) -> [UInt8]? {
         if question == [3] { return Array((inputCaptureHint ?? PointerLock.hint ?? "").utf8) }
+        if question.first == 6 || question.first == 7 { return located?(question) }
         if question.first == 5 { return offered.map { [$0(Array(question.dropFirst()))] } }
         guard question.first == 4, question.count == 33, !isAnswering else { return nil }
         isAnswering = true

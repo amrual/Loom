@@ -4833,7 +4833,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         LoomView.windowBridge.setKeyHandler(window, self, 103, .low, nil) { event in heard.append("f11 \(event.isARepeat)"); return .invoked }
         XCTAssertNotNil(Desktop.main.lead())
         func key(_ turn: UInt8, _ name: String, _ modifiers: UInt32 = 0) -> UInt8? { offer([2, turn] + whole(modifiers) + Array(name.utf8)) }
-        func text(_ text: String, kind: UInt32 = 0) -> UInt8? { offer([4] + whole(kind) + whole(0) + Array(text.utf8)) }
+        func text(_ text: String, kind: UInt32 = 0) -> UInt8? { offer([4] + whole(kind) + whole(0) + whole(0) + [UInt8](repeating: 255, count: 16) + Array(text.utf8)) }
         XCTAssertEqual(text("ab c"), 5)
         XCTAssertEqual(editor.string, "ab c")
         XCTAssertEqual([key(0, "backspace"), key(1, "backspace")], [4, 5])
@@ -4843,7 +4843,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(offer([5]), 5)
         XCTAssertEqual(key(1, "f11", 32), 5)
         XCTAssertEqual(heard, ["f11 true"])
-        for broken: [UInt8] in [[2], [2, 1, 0], [3, 0], [4] + whole(0) + whole(0), [4] + whole(0) + whole(0) + [255], [2, 1] + whole(0) + [255], [5, 0]] {
+        for broken: [UInt8] in [[2], [2, 1, 0], [3, 0], [4] + whole(0) + whole(0), [4] + [UInt8](repeating: 0, count: 28) + [255], [2, 1] + whole(0) + [255], [5, 0]] {
             XCTAssertEqual(offer(broken), 4, "\(broken)")
         }
         XCTAssertEqual(editor.string, "ab one two")

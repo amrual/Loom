@@ -182,10 +182,30 @@ private func stageTurnsPicture(_ p: CGPoint, dx: Double, dy: Double, precise: Bo
     !precise && zooms == (modifiers & 16 != 0) && Desktop.stage?.turnsPicture(at: p, dx: dx, dy: dy, modifiers: modifiers) == true
 }
 
+private extension [UInt8] {
+    func whole(_ at: Int) -> UInt32 { self[at ..< at + 4].reversed().reduce(0) { $0 << 8 | UInt32($1) } }
+    func number(_ at: Int) -> Double { Double(bitPattern: self[at ..< at + 8].reversed().reduce(0) { $0 << 8 | UInt64($1) }) }
+}
+
+private func fieldPlace(_ session: UInt32, _ range: Range<Int>?) -> CGRect? {
+    range.map { Desktop.stage?.caret(session, $0) ?? Desktop.screen?.caret(session, $0) } ?? Desktop.stage?.fieldFrame(session) ?? Desktop.screen?.fieldFrame(session)
+}
+
+private func fieldIndex(_ session: UInt32, _ point: CGPoint) -> UInt32? { (Desktop.stage?.index(session, point) ?? Desktop.screen?.index(session, point)).map(UInt32.init) }
+
+func located(_ asked: [UInt8]) -> [UInt8]? {
+    func bytes(_ number: some FixedWidthInteger) -> [UInt8] { stride(from: 0, to: number.bitWidth, by: 8).map { UInt8(truncatingIfNeeded: number >> $0) } }
+    switch (asked.first, asked.count) {
+    case (6, 13): return fieldPlace(asked.whole(1), span(asked.whole(5), asked.whole(9))).map { [$0.minX, $0.minY, $0.width, $0.height].flatMap { bytes(Double($0).bitPattern) } }
+    case (7, 21): return fieldIndex(asked.whole(1), CGPoint(x: asked.number(5), y: asked.number(13))).map(bytes)
+    default: return nil
+    }
+}
+
 func offered(_ told: [UInt8]) -> UInt8 {
     defer { RunLoopAlarm.follow() }
-    func whole(_ at: Int) -> UInt32 { told[at ..< at + 4].reversed().reduce(0) { $0 << 8 | UInt32($1) } }
-    func number(_ at: Int) -> Double { Double(bitPattern: told[at ..< at + 8].reversed().reduce(0) { $0 << 8 | UInt64($1) }) }
+    defer { Desktop.stage?.tellTyping() }
+    let (whole, number) = (told.whole, told.number)
     var taken = false, keeps = false
     switch (told.first, told.count) {
     case (0, 33):
@@ -212,11 +232,12 @@ func offered(_ told: [UInt8]) -> UInt8 {
         taken = takesOfferedKey(told[1] & 15, name, modifiers: whole(2), isWriting: told[1] & 16 != 0, holdsText: told[1] & 32 != 0)
     case (3, 6...):
         taken = String(bytes: told[5...], encoding: .utf8).map { Desktop.stage?.offersKeyUp($0, physical: whole(1)) == true } ?? false
-    case (4, 10...):
-        guard let text = String(bytes: told[9...], encoding: .utf8) else { break }
-        let (kind, physical) = (whole(1), whole(5))
-        taken = kind == 4 ? stageTypes(kind, text: text, physical: physical) : text.reduce(false) { stageTypes(kind, text: String($1), physical: physical) || $0 }
+    case (4, 29...):
+        guard let text = String(bytes: told[29...], encoding: .utf8) else { break }
+        let (kind, physical, session) = (whole(1), whole(5), whole(9))
+        taken = kind == 4 || session != 0 ? stageTypes(kind, session: session, range: span(whole(13), whole(17)), text: text, selected: span(whole(21), whole(25)), physical: physical) : text.reduce(false) { stageTypes(kind, text: String($1), physical: physical) || $0 }
     case (5, 1): taken = Desktop.stage?.mayMoveText != false
+    case (6, 1): Desktop.stage?.stopTyping()
     default: break
     }
     return (taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0)
@@ -363,11 +384,10 @@ func listen() {
         Desktop.screen?.stopWheel()
         typeText(kind, session: session, range: span(start, end), text: String(cString: text), selected: span(from, to), physical: physical)
     }, { session, start, end in
-        let rect = span(start, end).map { Desktop.stage?.caret(session, $0) ?? Desktop.screen?.caret(session, $0) } ?? Desktop.stage?.fieldFrame(session) ?? Desktop.screen?.fieldFrame(session)
+        let rect = fieldPlace(session, span(start, end))
         return LoomHostRect(x: Float(rect?.minX ?? 0), y: Float(rect?.minY ?? 0), w: Float(rect?.width ?? 0), h: Float(rect?.height ?? 0), found: rect != nil)
     }, { session, x, y in
-        let point = CGPoint(x: Double(x), y: Double(y))
-        return (Desktop.stage?.index(session, point) ?? Desktop.screen?.index(session, point)).map(UInt32.init) ?? .max
+        fieldIndex(session, CGPoint(x: Double(x), y: Double(y))) ?? .max
     })
     loom_host_on_drop({ Desktop.screen?.files.append(String(cString: $0)) }, { kind, x, y in
         defer { RunLoopAlarm.follow() }

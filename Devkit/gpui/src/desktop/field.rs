@@ -31,6 +31,7 @@ pub(super) struct Edit<'a> {
     pub(super) text: &'a str,
     pub(super) selected: Option<Range<usize>>,
     pub(super) physical: u32,
+    pub(super) session: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -40,8 +41,8 @@ enum Edits {
 }
 
 impl Edits {
-    fn give(self, session: u32, edit: Edit<'_>) {
-        let physical = edit.physical;
+    fn give(self, edit: Edit<'_>) {
+        let (physical, session) = (edit.physical, edit.session);
         let host = match self {
             Self::Program(give) => return give(edit),
             Self::Host(host) => host,
@@ -116,16 +117,55 @@ struct Native {
 thread_local! {
     static HOOKS: Door<Hooks> = const { Door::new() };
     static FIELD: RefCell<Field> = RefCell::default();
+    static HOST: RefCell<Field> = RefCell::default();
+    static HOST_BEGAN: Cell<bool> = const { Cell::new(false) };
     static NATIVE: RefCell<Native> = RefCell::default();
 }
 
 #[derive(Default)]
 pub struct Kept {
     field: Field,
+    host: Field,
     native: Native,
 }
 
+pub(super) const OWN: u32 = 1 << 31;
+
+pub(super) fn is_of_host(session: u32) -> bool {
+    session != 0 && session & OWN == 0
+}
+
+pub(super) fn host_writes() -> bool {
+    active() && FIELD.with_borrow(|f| is_of_host(f.session))
+}
+
+pub(super) fn is_offered() -> bool {
+    FIELD.with_borrow(|f| f.offered)
+}
+
+pub(super) fn host_has_field() -> bool {
+    HOST.with_borrow(|host| host.session != 0)
+}
+
+pub(super) fn host_began() -> bool {
+    HOST_BEGAN.take()
+}
+
+pub(super) fn leave_to_host() {
+    FIELD.with_borrow_mut(|f| {
+        if !is_of_host(f.session) {
+            HOST.with_borrow(|host| f.sync_from(host));
+        }
+    });
+}
+
+pub(super) fn forget_host() {
+    HOST.take();
+    HOST_BEGAN.set(false);
+}
+
 pub fn swap(kept: &mut Kept) {
+    HOST.with_borrow_mut(|f| std::mem::swap(f, &mut kept.host));
     FIELD.with_borrow_mut(|f| std::mem::swap(f, &mut kept.field));
     NATIVE.with_borrow_mut(|n| std::mem::swap(n, &mut kept.native));
 }
@@ -134,7 +174,7 @@ pub fn range(start: u32, end: u32) -> Option<Range<usize>> {
     (start != NONE && start <= end).then_some(start as usize..end as usize)
 }
 
-fn ends(range: Option<Range<usize>>) -> (u32, u32) {
+pub(super) fn ends(range: Option<Range<usize>>) -> (u32, u32) {
     let unit = |v: usize| u32::try_from(v).unwrap_or(NONE - 1).min(NONE - 1);
     range.map_or((NONE, NONE), |r| (unit(r.start), unit(r.end)))
 }
@@ -154,7 +194,7 @@ pub(super) fn sanitized_c_box(text: &str) -> Option<char_p::Box> {
 
 fn edit(kind: u32, session: u32, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>) {
     let Some(hooks) = HOOKS.get().filter(|_| session != 0) else { return };
-    hooks.edit.give(session, Edit { kind, range, text, selected, physical: 0 });
+    hooks.edit.give(Edit { kind, range, text, selected, physical: 0, session });
 }
 
 pub fn slice(text: &str, range: Range<usize>) -> (Range<usize>, String) {
@@ -225,7 +265,7 @@ pub fn paste_keyboard(text: &str, is_plain: bool) {
 
 fn without_session(kind: u32, text: &str, physical: u32) {
     if let Some(hooks) = HOOKS.get() {
-        hooks.edit.give(0, Edit { kind, range: None, text, selected: None, physical });
+        hooks.edit.give(Edit { kind, range: None, text, selected: None, physical, session: 0 });
     }
 }
 
@@ -463,29 +503,53 @@ pub fn loom_host_field(
     w: f32,
     h: f32,
 ) {
+    let shown = (session, offered, text, secure, [anchor, caret, marked_start, marked_end], [x, y, w, h]);
+    if !super::door::leads_to_page() {
+        return FIELD.with_borrow_mut(|f| publish(f, shown));
+    }
+    let before = HOST.with_borrow_mut(|f| {
+        let before = if f.offered { 0 } else { f.session };
+        publish(f, shown);
+        before
+    });
+    if session != 0 && !offered && session != before {
+        HOST_BEGAN.set(true);
+    }
+    FIELD.with_borrow_mut(|f| {
+        if f.session & OWN == 0 {
+            HOST.with_borrow(|host| f.sync_from(host));
+        }
+    });
+}
+
+pub(super) fn show_own(session: u32, text: char_p::Ref<'_>, secure: bool, places: [u32; 4], frame: [f32; 4]) {
+    FIELD.with_borrow_mut(|f| publish(f, (session | OWN, false, text, secure, places, frame)));
+}
+
+type Published<'a> = (u32, bool, char_p::Ref<'a>, bool, [u32; 4], [f32; 4]);
+
+fn publish(f: &mut Field, (session, offered, text, secure, [anchor, caret, marked_start, marked_end], [x, y, w, h]): Published<'_>) {
     if offered {
-        FIELD.set(Field { session, offered, ..Default::default() });
+        *f = Field { session, offered, ..Default::default() };
         return;
     }
     let rect = bounds(point(px(x), px(y)), size(px(w), px(h)));
     let marked = range(marked_start, marked_end);
     let text = text.to_str();
-    FIELD.with_borrow_mut(|f| {
-        if f.text != text {
-            f.text.clear();
-            f.text.push_str(text);
-        }
-        if text.is_empty() && f.text.capacity() > MAX_IDLE_FIELD_TEXT {
-            f.text.shrink_to_fit();
-        }
-        f.session = session;
-        f.offered = false;
-        f.secure = secure;
-        f.anchor = anchor as usize;
-        f.caret = caret as usize;
-        f.marked = marked;
-        f.rect = rect;
-    });
+    if f.text != text {
+        f.text.clear();
+        f.text.push_str(text);
+    }
+    if text.is_empty() && f.text.capacity() > MAX_IDLE_FIELD_TEXT {
+        f.text.shrink_to_fit();
+    }
+    f.session = session;
+    f.offered = false;
+    f.secure = secure;
+    f.anchor = anchor as usize;
+    f.caret = caret as usize;
+    f.marked = marked;
+    f.rect = rect;
 }
 
 #[cfg(test)]

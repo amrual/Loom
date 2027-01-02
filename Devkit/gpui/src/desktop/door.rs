@@ -27,6 +27,10 @@ impl<T: Copy> Doors<T> for LocalKey<Door<T>> {
     }
 }
 
+pub(super) fn leads_to_page() -> bool {
+    IS_PAGE.get()
+}
+
 pub fn lead_to_page(is_page: bool) -> bool {
     IS_PAGE.replace(is_page)
 }
