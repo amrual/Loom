@@ -82,11 +82,7 @@ final class HostedPointerTests: HostedStageTestCase {
     }
 
     private func pressAndMove(_ x: Float) -> [String] {
-        heard = []
-        mouse(1, x, 50, 0, 1, 0)
-        mouse(0, x + 1, 50, 1, 1, 0)
-        mouse(2, x + 1, 50, 0, 1, 0)
-        draw()
+        ledSteps([{ loom_host_send_mouse(0, x, 50, false, 1) }, {}, { self.heard = [] }] + [(1, x), (3, x + 1), (2, x + 1)].map { kind, x in { loom_host_send_mouse(kind, x, 50, false, 1) } } + [{}])
         return heard
     }
 
