@@ -328,7 +328,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private struct Waiting { weak var view: LoomView? }
 
     public static var makeSurface: ((LoomViewSurfaceRequest) -> LoomViewSurface?)?
-    public static var releasePointerLocks: () -> Void = {}
+    public static var releasePointerLocks: () -> Void = { _ = LoomPointerLockBridge.call([.string("holds"), .int(0), .bool(true)]) }
     private static var waiting: [Waiting] = []
 
     private var contextEnvironment: ContextEnvironment

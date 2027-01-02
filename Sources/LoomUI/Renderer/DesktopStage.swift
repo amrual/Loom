@@ -240,6 +240,14 @@ extension Screen: LoomWordSurface {
 
     public var holdsSwipedRow: Bool { painter.swipes.open != nil }
     public var isReordering: Bool { rustHoldsRow }
+    public var holdsPointer: Bool { pointerLock(release: false) }
+    public func releasePointerLock() { if pointerLock(release: true) { redraw(61) } }
+
+    private func pointerLock(release: Bool) -> Bool {
+        guard let page = runtime.handle?.id else { return false }
+        var answer = LoomPointerLockBridge.call([.string("holds"), .int(Int(truncatingIfNeeded: page)), .bool(release)])
+        return answer?.byte() == 1
+    }
     public var allowsSwipe: ((CGFloat) -> Bool)? {
         get { painter.swipes.allows }
         set { painter.swipes.allows = newValue }

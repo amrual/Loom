@@ -46,6 +46,27 @@ final class LedPageHostTests: XCTestCase {
         LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 80, height: 40), trust: .app)
     }
 
+    func testTheHostEndsThePointerLockTheEngineHolds() throws {
+        let row = try page(), other = try page()
+        try show(row)
+        window.root.addSubview(other)
+        let held = try XCTUnwrap(row.runtime.handle?.id)
+        func lock() { XCTAssertNotNil(LoomPointerLockBridge.begin(page: held, window: 1, at: .zero, time: 1, scale: 1, system: false, locked: true)) }
+        lock()
+        XCTAssertTrue(row.pointerLocked)
+        XCTAssertFalse(other.pointerLocked)
+        other.releasePointerLock()
+        XCTAssertTrue(row.pointerLocked)
+        row.releasePointerLock()
+        XCTAssertFalse(row.pointerLocked)
+        lock()
+        row.focusChanged(false)
+        XCTAssertFalse(row.pointerLocked)
+        lock()
+        LoomPlatformView.releaseActivePointerLock()
+        XCTAssertFalse(row.pointerLocked)
+    }
+
     func testARefusedDirectionStaysFromThePageAndGoesToTheViewsAround() throws {
         let around = try page(), holder = LoomHostView(frame: CGRect(x: 0, y: 0, width: 80, height: 40)), row = try page()
         holder.addSubview(row)

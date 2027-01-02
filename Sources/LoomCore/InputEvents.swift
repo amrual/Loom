@@ -158,7 +158,7 @@ public enum LoomDeveloperInput {
 }
 
 package enum LoomPointerLockBridge {
-    private static func call(_ args: [Value]) -> LoomRustReader? {
+    package static func call(_ args: [Value]) -> LoomRustReader? {
         let packet = [UInt8]("LPS1".utf8) + LoomRustPacket(.list([.string("pointerLock")] + args), compact: true).bytes
         guard let bytes = try? loom_page_input(0, packet, packet.count).bytes() else { return nil }
         return LoomRustReader(bytes)
