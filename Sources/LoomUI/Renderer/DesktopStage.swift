@@ -163,6 +163,7 @@ extension Screen: LoomWordSurface {
     public func wear(_ theme: LoomTheme) {
         images.wear(theme)
         if let palette = try? Palette(theme) { wear(palette) }
+        hostingView.flatMap(DesktopStage.holding)?.stirs?()
         RenderWindows.current.redraw(57)
     }
 
