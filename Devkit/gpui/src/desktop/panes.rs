@@ -1568,6 +1568,46 @@ mod tests {
         assert_eq!(HOST_FRAMES.replace(0), 0);
     }
 
+    extern "C" fn types_in_the_field(index: u32) -> f64 {
+        match index {
+            0 => {
+                for kind in [0, 1, 2] {
+                    window::loom_host_send_mouse(kind, 100., 50., false, 1);
+                }
+                0.
+            }
+            1 => {
+                for letter in [c"s", c"3", c"c"] {
+                    window::loom_host_send_key(letter.into(), true, false);
+                }
+                0.
+            }
+            _ => -1.,
+        }
+    }
+
+    #[test]
+    fn a_picture_of_a_led_window_holds_nothing_of_a_hidden_field_or_a_protected_view() {
+        const RED: &str = "Rect().fill(\"#ff0000\").fillWidth().fillHeight()";
+        let _guard = media::tests::exclusive();
+        let field = format!("ZStack {{ {RED}\n{SECRET} }}");
+        let sources = [
+            (RED.to_owned(), two_steps as extern "C" fn(u32) -> f64, true),
+            (field.clone(), two_steps, true),
+            (field, types_in_the_field, false),
+            (format!("{RED}.preventsCapture()"), two_steps, false),
+            (format!("ZStack {{ {RED}\nRect().fill(\"#ff0000\").frame(width: 50, height: 50).preventsCapture() }}"), two_steps, false),
+        ];
+        for (source, step, is_shown) in sources {
+            let page = page_of(7, &source);
+            loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
+            let picture = captured_by_host([200., 100.], step);
+            assert_eq!(reddish(&picture) > 0, is_shown, "{source}");
+            assert!(loom_bridge::loom_bridge_free(page));
+        }
+        assert_eq!(HOST_FRAMES.replace(0), 0);
+    }
+
     #[test]
     fn a_page_that_no_picture_takes_does_not_stay_seated() {
         two(|_, _, _| {
