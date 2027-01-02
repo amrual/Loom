@@ -51,7 +51,7 @@ fn curve_in_with_animation(mut error: CompileError, source: &str) -> CompileErro
     let line = error.line.checked_sub(1).and_then(|at| source.lines().nth(at as usize)).unwrap_or_default();
     let mut columns = crate::text::columns(line);
     let before: String = columns.by_ref().take((error.column as usize).saturating_sub(1)).collect();
-    let unclosed = columns.next().is_none_or(|next| next == "{");
+    let unclosed = columns.next().is_none_or(|next| matches!(next, "{" | "}" | "]"));
     let argument = before.rsplit_once("withAnimation(").is_some_and(|(_, rest)| !rest.contains(')'));
     if error.message == "expected ')'" && argument && !unclosed {
         error.message =

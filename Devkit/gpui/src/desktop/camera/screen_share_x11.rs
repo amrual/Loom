@@ -170,11 +170,13 @@ impl Window {
     fn source(self, own: u32) -> Option<Source> {
         let normal = self.normal.unwrap_or(!matches!(self.instance.as_str(), "gnome-panel" | "desktop_window"));
         let listed = self.number != 0 && self.shown && normal && !self.skips_taskbar && self.process != Some(own);
-        (listed && !self.name.is_empty() && self.width > 0 && self.height > 0).then_some(Source {
+        let has_name = !self.name.is_empty();
+        let title = if self.full_name.is_empty() { self.name } else { self.full_name };
+        (listed && has_name && title.chars().any(|c| !c.is_whitespace()) && self.width > 0 && self.height > 0).then_some(Source {
             number: self.number,
             width: self.width,
             height: self.height,
-            title: if self.full_name.is_empty() { self.name } else { self.full_name },
+            title,
         })
     }
 }

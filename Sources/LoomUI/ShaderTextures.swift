@@ -281,7 +281,7 @@ final class LoomShaderTextures {
         h.combine(bounds.origin.x); h.combine(bounds.origin.y); h.combine(bounds.width); h.combine(bounds.height)
         if let loom = layer as? LoomLayer {
             h.combine(loom.owner?.styleStamp)
-            if loom.modelShadowOpacity > 0 { h.combine(loom.shadowColor) }
+            if loom.shadowOpacity > 0 { h.combine(loom.shadowColor) }
             if loom.hostedPlaying { playing = true }
         }
         if let live = layer as? LiveTextLayer { h.combine(live.version) }

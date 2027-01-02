@@ -1194,8 +1194,9 @@ impl<'doc> Page<'doc> {
         &self.session
     }
 
-    pub fn follow_frame_ticks(&mut self, follows: bool) {
+    pub fn follow_frame_ticks(&mut self, follows: bool, layer_emitters: bool) {
         self.session.follow_frame_ticks(follows);
+        self.layout.layer_emitters = layer_emitters;
     }
 
     pub fn frame_tick(&mut self) {
@@ -5262,6 +5263,7 @@ impl<'doc> Page<'doc> {
             surface.now,
             |instance| view.drawn_frame(instance),
         );
+        state.drops.remember(self.revision, point, contents);
         Ok(())
     }
 
@@ -5270,13 +5272,11 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<()> {
-        if !self
-            .interaction
-            .as_ref()
-            .is_some_and(|state| state.drops.is_due(surface.now))
-        {
-            return Ok(());
+        let Some(state) = &mut self.interaction else { return Ok(()) };
+        if let Some((point, contents)) = state.drops.take_moved(self.revision) {
+            return self.safely(|page| page.drag_over_live(point, &contents, surface, host));
         }
+        if !state.drops.is_due(surface.now) { return Ok(()) }
         self.safely(|page| {
             let Some(pending) = page
                 .interaction

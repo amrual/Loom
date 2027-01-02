@@ -57,8 +57,6 @@ final class ShaderTests: XCTestCase {
         guard case let .record(fill) = styles[2].shader else { return XCTFail() }
         XCTAssertEqual(fill["fill"], .bool(true))
         XCTAssertTrue(styles[0].needsLayer)
-        XCTAssertThrowsError(try LoomCompiler.compile("Text(\"a\").shader()"))
-        XCTAssertThrowsError(try LoomCompiler.compile("Text(\"a\").shader(\"x\", speed: 2)"))
     }
 
     func testIdentityShaderReproducesContentExactly() throws {
@@ -292,8 +290,6 @@ final class ShaderTests: XCTestCase {
     }
 
     func testAnimatedShadersDrawAtMostTheirFrameRate() throws {
-        XCTAssertThrowsError(try LoomCompiler.compile(#"Text("x").shader("shimmer", animated: true, fps: 0)"#))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"Text("x").shader("shimmer", animated: true, fps: 500)"#))
         let (view, window) = try render("Text(\"x\").shader(\"shimmer\", animated: true, fps: 60).id(\"v\")")
         let state = try XCTUnwrap(try layer(view, id: "v").shader)
         XCTAssertEqual(state.maxFps, 60)

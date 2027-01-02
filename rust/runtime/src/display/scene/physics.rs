@@ -293,13 +293,17 @@ pub struct PhysicsTicks {
 }
 
 impl super::Scene {
+    pub(super) fn existing_physics(&self) -> Option<std::sync::MutexGuard<'_, Simulations>> {
+        std::sync::LazyLock::get(&self.simulations)?.lock().ok()
+    }
+
     pub(crate) fn physics_worlds(&self) -> Option<Arc<std::sync::Mutex<Simulations>>> {
-        let held = self.simulations.lock().is_ok_and(|sims| !sims.worlds.is_empty());
+        let held = self.existing_physics().is_some_and(|sims| !sims.worlds.is_empty());
         held.then(|| self.simulations.clone())
     }
 
     pub fn physics_keys(&self, keys: &std::collections::BTreeSet<String>) -> bool {
-        let Ok(mut sims) = self.simulations.lock() else { return false };
+        let Some(mut sims) = self.existing_physics() else { return false };
         let input = loom_scene_2d::held_input(keys);
         let mut drives = false;
         for sim in sims.worlds.values_mut() {
@@ -312,7 +316,7 @@ impl super::Scene {
     }
 
     pub fn body_displacement(&self, id: InstanceId) -> Option<[f64; 2]> {
-        let sims = self.simulations.lock().ok()?;
+        let sims = self.existing_physics()?;
         sims.worlds.values().find_map(|sim| {
             let Some(member) = sim.members.get(&id) else {
                 return sim.softs.iter().find(|body| body.id == id).map(|body| body.shift);
@@ -323,23 +327,26 @@ impl super::Scene {
     }
 
     pub(crate) fn physics_drives_clock(&self, ticking: bool) -> bool {
-        self.simulations.lock().is_ok_and(|sims| {
+        self.existing_physics().is_some_and(|sims| {
             sims.worlds.values().any(|sim| !sim.blocked && !sim.config.paused && (ticking || sim.config.time_scale > 0.))
         })
     }
 
     pub fn physics_paused(&self) -> bool {
-        self.simulations.lock().is_ok_and(|sims| {
+        self.existing_physics().is_some_and(|sims| {
             sims.primary.and_then(|id| sims.worlds.get(&id)).is_some_and(|sim| sim.blocked || sim.config.paused)
         })
     }
 
     pub(crate) fn physics_changed(&self) -> bool {
-        self.simulations.lock().is_ok_and(|s| s.changed)
+        self.existing_physics().is_some_and(|s| s.changed)
     }
 
     pub fn physics_stats(&self) -> Option<(usize, usize, i64, u64, bool, bool)> {
-        let sims = self.simulations.lock().ok()?;
+        let Some(shared) = std::sync::LazyLock::get(&self.simulations) else {
+            return Some((0, 0, 0, 0, false, false));
+        };
+        let sims = shared.lock().ok()?;
         let sim = sims.primary.and_then(|id| sims.worlds.get(&id));
         Some((
             sims.worlds.len(), sim.map_or(0, |s| s.world.body_count()),
@@ -350,15 +357,15 @@ impl super::Scene {
     }
 
     pub fn broken_body(&self, id: InstanceId) -> bool {
-        self.simulations.lock().is_ok_and(|sims| sims.worlds.values().any(|s| s.shattered.contains_key(&id)))
+        self.existing_physics().is_some_and(|sims| sims.worlds.values().any(|s| s.shattered.contains_key(&id)))
     }
 
     pub fn body_camera(&self, id: InstanceId) -> Option<[f64; 3]> {
-        self.simulations.lock().ok()?.worlds.get(&id)?.camera
+        self.existing_physics()?.worlds.get(&id)?.camera
     }
 
     pub fn body_pose(&self, id: InstanceId) -> Option<[f64; 4]> {
-        self.simulations.lock().ok()?.worlds.values().find_map(|sim| {
+        self.existing_physics()?.worlds.values().find_map(|sim| {
             if let Some(member) = sim.members.get(&id) {
                 let pose = sim.world.interpolated_transform(member.id, sim.shown_alpha);
                 let dx = f64::from(pose.p.x) * f64::from(sim.config.scale) - member.layout[0];
@@ -370,7 +377,7 @@ impl super::Scene {
     }
 
     pub fn physics_ticks(&self, now: f64) -> Option<PhysicsTicks> {
-        let sims = self.simulations.lock().ok()?;
+        let sims = self.existing_physics()?;
         let sim = sims.worlds.get(&sims.primary?)?;
         Some(sim.ticks(now))
     }
@@ -1214,16 +1221,42 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_frames_leave_physics_unallocated_until_the_first_world() {
+        let mut scene = super::super::Scene::default();
+        assert!(!scene.set_physics_budget(None, budget::Input { actions: 0, focused: true, visible: true }));
+        assert!(scene.physics_worlds().is_none());
+        assert!(!scene.physics_drives_clock(true));
+        assert!(!scene.physics_paused());
+        assert!(!scene.physics_changed());
+        assert!(!scene.physics_keys(&Default::default()));
+        assert_eq!(scene.physics_stats(), Some((0, 0, 0, 0, false, false)));
+        assert_eq!(scene.physics_usage().unwrap().worlds, 0);
+        assert!(scene.physics_run(false).is_none());
+        assert!(scene.physics_ticks(0.).is_none());
+        assert!(scene.body_pose(ITEM).is_none());
+        assert!(scene.body_displacement(ITEM).is_none());
+        assert!(std::sync::LazyLock::get(&scene.simulations).is_none());
+
+        scene.simulations.lock().unwrap().begin(WORLD, FRAME, config(), Trust::App, 0.);
+        let shared = scene.physics_worlds().unwrap();
+        assert!(Arc::ptr_eq(&shared, &scene.simulations));
+        assert_eq!(scene.physics_stats().unwrap().0, 1);
+        shared.lock().unwrap().finish();
+        scene.existing_physics().unwrap().finish();
+        assert!(scene.physics_worlds().is_none());
+        assert_eq!(scene.physics_stats().unwrap().0, 0);
+        assert!(Arc::ptr_eq(&shared, &scene.simulations));
+    }
+
+    #[test]
     fn positional_audio_follows_the_body_relative_to_its_original_offset() {
         let mut sims = Simulations::default();
         sims.begin(WORLD, FRAME, config(), Trust::App, 0.);
         sims.place(WORLD, ITEM, item(None), V2::new(0.5, 0.25), 0.).unwrap();
         let sim = sims.worlds.get_mut(&WORLD).unwrap();
         sim.world.set_transform(sim.members[&ITEM].id, V2::new(1.25, 0.), 0.);
-        let scene = super::super::Scene {
-            simulations: Arc::new(std::sync::Mutex::new(sims)),
-            ..Default::default()
-        };
+        let scene = super::super::Scene::default();
+        *scene.simulations.lock().unwrap() = sims;
         assert_eq!(scene.body_displacement(ITEM), Some([37.5, -12.5]));
         assert_eq!(scene.body_displacement(WORLD), None);
     }
@@ -1262,10 +1295,8 @@ mod tests {
         sims.begin(WORLD, FRAME, config(), Trust::App, 0.);
         sims.place(WORLD, ITEM, box_item, V2::new(0.12, 0.12), 0.).unwrap();
         sims.finish();
-        let scene = super::super::Scene {
-            simulations: Arc::new(std::sync::Mutex::new(sims)),
-            ..Default::default()
-        };
+        let scene = super::super::Scene::default();
+        *scene.simulations.lock().unwrap() = sims;
         let send = |phase: u32, x| scene.physics_pointer(phase | 16, [x, 36.], |_| Some([20., 30.]));
         assert!(send(4, 5.).is_none());
         assert_eq!(send(4, 26.).unwrap().0, "");

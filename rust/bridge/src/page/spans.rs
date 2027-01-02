@@ -399,6 +399,16 @@ mod tests {
             (4, 1, color | 1 << 5, vec![string("red")]),
         ];
         assert_eq!(simple(&rich, "rich"), Some(expected("a b c", runs)));
+
+        let background = ("background", Text("#00000020"));
+        let topic = [("text", Text("Topic\n")), background, ("block", Bool(true))];
+        let message = [("text", Text("Bob: hi")), background];
+        let runs = vec![
+            (0, 6, 1 << 19 | 1 << 4, vec![string("#00000020")]),
+            (6, 7, 1 << 19, vec![string("#00000020")]),
+        ];
+        let found = composed(List(&[Record(&topic), Record(&message)]), "", Null, "", encode);
+        assert_eq!(found, Some(expected("Topic\nBob: hi", runs)));
     }
 
     #[test]

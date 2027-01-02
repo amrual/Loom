@@ -176,8 +176,6 @@ open class LoomLayerSlot {
     }
 }
 
-private final class LoomSlotMask: CAGradientLayer {}
-
 public enum LoomSlotSurface {
     public static func apply(_ plan: LoomSlotSurfacePlan, to view: LoomHost) {
         guard let view = view.appKitView, let layer = view.layer else { return }
@@ -187,30 +185,27 @@ public enum LoomSlotSurface {
         if layer.masksToBounds != plan.masksToBounds { layer.masksToBounds = plan.masksToBounds }
         layer.loomContinuousCorners = plan.continuousCorners
         guard let content = view.subviews.first?.layer else { return }
+        let mask = (content.mask as? CAGradientLayer).flatMap { $0.name == LoomSlotFade.maskName ? $0 : nil }
         guard let fade = plan.fade else {
-            if content.mask is LoomSlotMask { content.mask = nil }
+            if mask != nil { content.mask = nil }
             return
         }
-        LoomLayerTransaction.still { apply(fade, to: content) }
-    }
-
-    private static func apply(_ fade: LoomSlotFade, to content: CALayer) {
-        let gradient: LoomSlotMask
-        if let current = content.mask as? LoomSlotMask {
-            gradient = current
-        } else {
-            gradient = LoomSlotMask()
-            gradient.colors = LoomSlotFade.strengths.map { CGColor(gray: 0, alpha: CGFloat($0)) }
-            content.mask = gradient
+        LoomLayerTransaction.still {
+            let gradient = mask ?? CAGradientLayer()
+            if mask == nil {
+                gradient.name = LoomSlotFade.maskName
+                gradient.colors = LoomSlotFade.strengths.map { CGColor(gray: 0, alpha: CGFloat($0)) }
+                content.mask = gradient
+            }
+            let frame = CGRect(origin: .zero, size: content.bounds.size)
+            if gradient.frame != frame { gradient.frame = frame }
+            guard let track = fade.step(from: gradient.locations?.map(\.doubleValue), shown: gradient.presentation()?.locations?.map(\.doubleValue)) else { return }
+            let locations = track.to.map { NSNumber(value: $0) }
+            if let from = track.from, let curve = fade.curve {
+                gradient.add(curve.animation(keyPath: "locations", from: from.map { NSNumber(value: $0) }, to: locations), forKey: "locations")
+            }
+            gradient.locations = locations
         }
-        let frame = CGRect(origin: .zero, size: content.bounds.size)
-        if gradient.frame != frame { gradient.frame = frame }
-        guard let track = fade.step(from: gradient.locations?.map(\.doubleValue), shown: gradient.presentation()?.locations?.map(\.doubleValue)) else { return }
-        let locations = track.to.map { NSNumber(value: $0) }
-        if let from = track.from, let curve = fade.curve {
-            gradient.add(curve.animation(keyPath: "locations", from: from.map { NSNumber(value: $0) }, to: locations), forKey: "locations")
-        }
-        gradient.locations = locations
     }
 }
 

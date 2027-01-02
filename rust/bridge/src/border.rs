@@ -3550,6 +3550,36 @@ mod field_edit {
         edit.replace_range(&field_rules(None), None, text, EditKind::Other).ok()?.then(|| edit.text().as_bytes().to_vec())
     }
 
+    #[test]
+    fn field_edits_keep_pattern_spellings_distinct_across_repeated_calls() {
+        for (first, second) in [("\u{e9}", "e\u{301}"), ("o\u{308}", "\u{f6}")] {
+            for _ in 0..2 {
+                assert_eq!(typed(first, first).as_deref(), Some(first.as_bytes()));
+                assert_eq!(typed(second, second).as_deref(), Some(second.as_bytes()));
+                assert_eq!(typed(second, first), None);
+                assert_eq!(typed(first, second), None);
+            }
+        }
+    }
+
+    #[test]
+    fn field_edits_require_complete_repeats_and_ignore_malformed_patterns() {
+        for (pattern, text, accepted) in [
+            ("ab|c", "abcab", true),
+            ("ab|c", "abca", false),
+            ("[0-9]*", "a", false),
+            ("[", "unchanged", true),
+            ("[#0-9a-fA-F]", "#a1F", true),
+            ("[#0-9a-fA-F]", "#g", false),
+            ("[^\\n\\r]", "one line", true),
+            ("[^\\n\\r]", "two\nlines", false),
+            ("[0-9.,]", "1,5.0", true),
+            ("[0-9.]", "1,5", false),
+        ] {
+            assert_eq!(typed(text, pattern).as_deref(), accepted.then_some(text.as_bytes()), "{pattern} on {text:?}");
+        }
+    }
+
     control_calls! {
         fn loom_field_edit(text: *const u8, len: usize, allow: *const u8, size: usize) -> LoomBridgeAnswer = FAILED_ANSWER,
             code_text(text, len, FAILED_ANSWER, |s| code_text(allow, size, FAILED_ANSWER, |a| crate::bytes(|| typed(s, a))));

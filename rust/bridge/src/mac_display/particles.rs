@@ -184,3 +184,34 @@ fn hosted_emitter_placement_and_playback_do_not_restart_cells() {
     assert_eq!(&paused[paused.len() - 8..], &0_f64.to_le_bytes());
     assert!(crate::free(id));
 }
+
+#[test]
+fn an_embedded_layer_hosts_plain_and_paused_particles_without_a_budget() {
+    use crate::page::{Output, motion_tests, step};
+    let source = r#"state on = false
+        Particles(playing: on, duration: 0.5, birthRate: 4, lifetime: 2).frame(width: 80, height: 40)"#;
+    let page = motion_tests::hosted(motion_tests::test_page(source));
+    let mut packet = b"LPS1LPI1".to_vec();
+    packet.extend([6, 3, 0, 0, 0, 5, 6, 0, 0, 0]);
+    packet.extend_from_slice(b"render");
+    packet.extend([6, 8, 0, 0, 0]);
+    for n in [80_i64, 40, 1, 1, 2, 16 | 1024, 0, 2] {
+        packet.push(3);
+        packet.extend(n.to_le_bytes());
+    }
+    packet.extend([6, 0, 0, 0, 0]);
+    let reply = step(page, Some(&packet), Output::Advance);
+    assert_eq!(reply.state, crate::DONE);
+    if reply.id != 0 { assert!(crate::free(reply.id)); }
+    for on in [false, true] {
+        motion_tests::turn(page, on);
+        crate::page::with_display(page, |s, labels| {
+            let tree = super::Presenter::default().collect_frame(s, 2., &mut None, Some(labels)).unwrap();
+            let emitter = &tree.nodes.iter().find(|(_, n)| n.style.kind == 13).unwrap().1;
+            let bytes = labels.label(emitter.resource_instance).unwrap();
+            assert_eq!(bytes[0], super::Kind::Particles as u8);
+            assert_eq!(emitter.style.args[0], f64::from(on));
+        }).unwrap();
+    }
+    assert!(crate::free(page));
+}

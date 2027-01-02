@@ -1015,7 +1015,10 @@ fn prepending_older_history_keeps_the_first_visible_message_and_bottom_distance(
     };
     let first = |view: &View| view.tops().into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
     publish(&mut view, 101);
-    view.scroll_to(view.furthest(view.named("history")) - 1500.);
+    let scroll = view.named("history");
+    let delta = view.furthest(scroll) - 1500. - view.offset(scroll)[1];
+    view.page.scroll_by_key(view.identity(scroll), delta, false).unwrap();
+    view.layout();
     let before = first(&view);
     publish(&mut view, 1);
     let after = first(&view);
@@ -1037,9 +1040,9 @@ ScrollView {
     }
 }.id("feed")"#;
     let mut view = View::new(source, &[], Opening { size: [300., 400.], ..CHAT });
-    let instance = view.page.named_instance("feed").unwrap();
-    let scroll = loom_runtime::page::Scroll { instance, distance: 120. };
-    view.page.step(&[], &[scroll], view.surface, &mut view.letters).unwrap();
+    let owner = view.identity(view.named("feed"));
+    view.page.scroll_by_key(owner, 120., false).unwrap();
+    view.page.step(&[], &[], view.surface, &mut view.letters).unwrap();
     assert_eq!(view.offset(view.named("feed"))[1], 120.);
     assert_eq!(view.value("phases"), Value::list(vec![]));
 }

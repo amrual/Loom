@@ -427,3 +427,38 @@ fn await_in_an_argument_that_nothing_reads_is_rejected() {
         panic!("{source}: {}", error.message);
     }
 }
+
+#[test]
+fn match_lookup_uses_the_calling_modules_symbol() {
+    let builtin_in_module = concat!(
+        "enum Kind { one, two(string) }\n",
+        "func label() = match(Kind.two(\"hi\"), Kind.two, t => t, \"none\")\n",
+    );
+    let user_in_module = concat!(
+        "func match(a, b, c, d) = a + b + c + d\n",
+        "func total() = match(1, 2, 3, 4)\n",
+    );
+    let async_in_module = concat!(
+        "import api\n",
+        "enum Kind { one, two(string) }\n",
+        "component Card() {\n",
+        "    Button(\"Go\") { let value = match(Kind.one, Kind.two, t => t, await api.fetch(1)) }\n",
+        "}\n",
+    );
+    let modules = [
+        ("./builtin.loom", builtin_in_module),
+        ("./user.loom", user_in_module),
+        ("./async.loom", async_in_module),
+    ];
+    let mut failures = Vec::new();
+    for (name, source) in [
+        ("builtin_in_module", "import B from \"./builtin.loom\"\nfunc match(x) = x + 1\nText(B.label())"),
+        ("user_in_module", "import U from \"./user.loom\"\nText(str(U.total()))"),
+        ("async_in_module", "import A from \"./async.loom\"\nfunc match(x) = x + 1\nA.Card()"),
+    ] {
+        if let Err(err) = compile_with_modules(source, &modules) {
+            failures.push(format!("{name}: {}", err.message));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

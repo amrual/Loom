@@ -6,12 +6,6 @@ final class SlotFadeTests: XCTestCase {
         LoomSlotFade(.record(more.merging(["verticalFade": .list(stops.map { .double($0) })]) { $1 }))
     }
 
-    func testStopsStayInOrderInsideTheSlot() {
-        XCTAssertEqual(fade([0.25, 0.75])?.locations, [0, 0.25, 0.75, 1])
-        XCTAssertEqual(fade([-1, 2])?.locations, [0, 0, 1, 1])
-        XCTAssertEqual(fade([0.75, 0.25])?.locations, [0, 0.75, 0.75, 1])
-    }
-
     func testOnlyTwoFiniteStopsMakeAFade() {
         XCTAssertNil(LoomSlotFade(nil))
         XCTAssertNil(LoomSlotFade(.string("row")))

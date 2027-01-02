@@ -700,7 +700,8 @@ impl Codegen<'_> {
             code.push(Instr::MakeRecord(["$enum", "$case", "$payload"].into_iter().map(Rc::from).collect()));
             return Ok(());
         }
-        if name == "match" && !self.user_functions.contains_key(name) {
+        let resolved = self.symbol(name, scope.module());
+        if name == "match" && !self.user_functions.contains_key(&resolved) {
             refuse(Kind::Function, "match", Some(l))?;
             return self.emit_match(args, scope, code, l);
         }
@@ -722,7 +723,6 @@ impl Codegen<'_> {
                 l,
             );
         }
-        let resolved = self.symbol(name, scope.module());
         if self.file.function_types.get(&resolved).is_some_and(|t| t.is_higher_order()) {
             return self.emit_higher_order(name, args, scope, code, l);
         }

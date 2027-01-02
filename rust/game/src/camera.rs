@@ -216,6 +216,9 @@ impl CameraRig {
     }
 
     pub fn step_shake(&mut self, dt: f32) {
+        if dt <= 0.0 || !dt.is_finite() {
+            return;
+        }
         self.shake_offset = [0.0; 3];
         if self.trauma.is_nan() || self.trauma <= 0.0 {
             return;

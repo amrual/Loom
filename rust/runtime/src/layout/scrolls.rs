@@ -4,6 +4,10 @@ use super::style::{Justify, LayoutStyle, flag, max, min, or};
 use super::tree::{EMPTY_REVEAL, NIL, NO_REVEAL, Point, bit};
 use crate::model::Frame;
 
+fn centered_offset(f: Frame, viewport: f64, max_x: f64) -> f64 {
+    min(max(f.x + f.width / 2.0 - viewport / 2.0, 0.0), max_x)
+}
+
 fn page_slot(page: usize, selected: usize) -> usize {
     if page > selected {
         selected + 1
@@ -174,6 +178,17 @@ impl Layout {
         frame
     }
 
+    pub(super) fn centered_reveal(&mut self, e: u32) -> Option<f64> {
+        let state = *self.scroll(e)?;
+        if self.style(e).justify != Justify::CenterNamed || state.target >= EMPTY_REVEAL || state.target != state.revealed {
+            return None;
+        }
+        let target = self.find(e, state.target)?;
+        let viewport = self.n(e).frame.width;
+        let max_x = max(0.0, state.content.width - viewport);
+        Some(centered_offset(self.reveal_frame(target, e), viewport, max_x))
+    }
+
     fn visible_reveal(&mut self, e: u32, width: f64) -> Option<u32> {
         let state = *self.scroll(e)?;
         if state.revealed >= EMPTY_REVEAL || state.revealed != state.target {
@@ -228,7 +243,7 @@ impl Layout {
         let visible = state.offset.x;
         let offset;
         if self.style(e).justify == Justify::CenterNamed {
-            offset = min(max(f.x + f.width / 2.0 - viewport / 2.0, 0.0), max_x);
+            offset = centered_offset(f, viewport, max_x);
             if offset == visible {
                 return;
             }
