@@ -2,6 +2,7 @@
 @_spi(LoomDesktop) @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
+import LoomUI
 import XCTest
 
 final class HeldKeysTests: ScreenTestCase {
@@ -186,6 +187,23 @@ final class HeldKeysTests: ScreenTestCase {
         let released = try walked("--key-down", "right", "--wait", "0.5", "--key-up", "right", "--wait", "2")
         XCTAssertGreaterThan(released, 40)
         XCTAssertGreaterThan(try walked("--key-down", "right", "--wait", "1"), released + 10)
+    }
+
+    func testAWaitWithARunningGameMovesTheClockByItsSeconds() throws {
+        DesktopStage.install()
+        prepareDesktopText()
+        hold(Desktop.ahead, Desktop.ahead) { Desktop.ahead = $0 }
+        defer { Desktop.leaveStage() }
+        let source = "state late = false\n" + Self.platformer + ".onAppear { after(3) { late = true } }"
+        for (waits, fired) in [(["--wait", "2"], false), (["--wait", "2", "--wait", "2"], true)] {
+            let window = LoomViewWindow(size: size)
+            let view = try LoomView(document: LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: window.root.bounds, trust: .app)
+            window.root.addSubview(view)
+            let stage = try DesktopStage(window, title: "Game")
+            stage.show()
+            XCTAssertTrue(try Desktop.run(stage.screen, Options(["game.loom"] + waits + ["--shot", folder.appendingPathComponent("wait.png").path])))
+            XCTAssertEqual(view.runtime.value(of: "late"), .bool(fired), "\(waits)")
+        }
     }
     #endif
 }
