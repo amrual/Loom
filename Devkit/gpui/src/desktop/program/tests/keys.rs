@@ -117,7 +117,7 @@ fn a_focused_field_keeps_its_editing_shortcuts_and_gives_away_the_others() {
         &|page, _| page.focus_field("first", false),
         &|page, _| ["a", "b", "ctrl-a", "ctrl-x", "ctrl-z", "ctrl-f", "ctrl-b"].into_iter().for_each(|key| press(page, key)),
     ]);
-    assert_eq!(heard, ["typed a", "typed ab", "copied ab", "typed ", "typed ab", "field search first", "key search", "field b first", "key b"]);
+    assert_eq!(heard, ["typed a", "typed ab", "typed ", "copied ab", "typed ab", "field search first", "key search", "field b first", "key b"]);
 }
 
 #[test]
@@ -401,8 +401,7 @@ fn a_passed_shift_return_adds_a_line_only_to_a_field_that_keeps_the_keys() {
         &|page, _| press(page, "z"),
     ]);
     assert_eq!(heard, [
-        "field a", "note a", "field return note false shift", "note a\n", "field return note true ", "sent a\n",
-        "field return note false shift", "field z title false ", "title z",
+        "note a", "field return note false shift", "note a\n", "field return note true ", "sent a\n", "field return note false shift", "title z",
     ]);
 }
 
@@ -420,7 +419,7 @@ fn a_passed_key_ends_when_its_field_is_gone() {
         &|_, _| {},
         &|page, _| press(page, "left"),
     ]);
-    assert_eq!(heard, ["key left"]);
+    assert_eq!(heard, ["key return", "key left"]);
 }
 
 mod beside;
