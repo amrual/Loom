@@ -305,6 +305,23 @@ fn a_cancelled_long_press_does_not_cancel_the_button_of_a_row() {
 }
 
 #[test]
+fn closing_an_open_row_does_not_press_it() {
+    for x in [150., 210.] {
+        let mut rows = Rows::open(&format!(r#"
+            ZStack(alignment: .topLeading) {{
+                Rect().fillWidth().fillHeight().onPress {{ emit("behind") }}.onTap {{ emit("tap") }}
+                Rect().frame(width: 180, height: 50).onPress {{ emit("press", pressed) }}.reveal({OPTIONS}) {{ }}
+            }}.fillWidth().fillHeight()
+        "#));
+        rows.settle(FIRST, 80.);
+        assert_eq!(rows.places().len(), 1);
+        let heard = rows.click([x, 25.]);
+        rows.pass(1.);
+        assert_eq!((heard, rows.places()), (vec![], vec![]), "{x}");
+    }
+}
+
+#[test]
 fn the_release_of_a_tab_beside_an_open_row_selects_it() {
     let mut rows = Rows::open(&format!(r#"
         meta tabGroup = "tabs"
