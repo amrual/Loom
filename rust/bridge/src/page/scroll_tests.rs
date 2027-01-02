@@ -2069,6 +2069,48 @@ fn the_tab_ring_tracks_scroll_and_reflow_until_concealed() {
 }
 
 #[test]
+fn what_the_app_told_a_page_stays_when_the_window_program_renders_it() {
+    use crate::{Environment, Opening, View, command_page, open_page};
+    use crate::page::{motion_tests::rect, with_page_surface};
+
+    let bytes = test_document(r#"ScrollView { Rect().frame(width: 200, height: 36).id("text") }.fillWidth().fillHeight()"#);
+    let view = View {
+        size: [280., 168.], scale: 1., now: 0., is_dark: false, is_right_to_left: false, is_fixture: false, is_capturing: false,
+        is_active: true, is_key: true, reduces_transparency: false, reduces_motion: false, blurs: true, is_spoken: false, forbids_selection: false,
+    };
+    for _ in 0..2 {
+        let (page, _) = open_page(Opening {
+            bytes: &bytes, trust: Trust::App, state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(),
+            view, sounds: Some(None), fonts: &[],
+        }).unwrap();
+        let window = || view.with(|settings| {
+            command_page(page, &[Input::Text("render"), settings, Input::List(&[])]).unwrap();
+        });
+        let app = |edges: Option<[f64; 2]>, below: f64| view.with(|settings| {
+            let Input::List(words) = settings else { panic!("the settings are a list") };
+            let mut words = words.to_vec();
+            let [top, bottom] = edges.map_or([Input::Null; 2], |edges| edges.map(Input::Double));
+            (words[8], words[9]) = (top, bottom);
+            let style = [6., 8., 2., 3., 0., 0., 1., 0.25].map(Input::Double);
+            let style = [&style[..], &[Input::Null]].concat();
+            words.extend([Input::Null, if below > 0. { Input::List(&style) } else { Input::Null }, Input::Double(below)]);
+            command_page(page, &[Input::Text("render"), Input::List(&words), Input::List(&[])]).unwrap();
+        });
+        let told = || (
+            rect(page, "text").y,
+            with_page_surface(page, |surface| (surface.draws_below, surface.indicator.map(|style| style.width))).unwrap(),
+        );
+        for (edges, below, expected) in [(Some([56., 0.]), 40., (56., (40., Some(6.)))), (Some([30., 0.]), 20., (30., (20., Some(6.)))), (None, 0., (0., (0., None)))] {
+            app(edges, below);
+            assert_eq!(told(), expected);
+            window();
+            assert_eq!(told(), expected);
+        }
+        assert!(crate::free(page));
+    }
+}
+
+#[test]
 fn list_writes_replace_even_rows_added_by_the_page() {
     use super::stage::packet;
     use Input::{Int, List, Record, Text};

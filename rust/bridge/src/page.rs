@@ -542,7 +542,7 @@ fn indicator(value: Input<'_>) -> Option<Option<loom_runtime::controls::scroll::
 fn insets(value: Input<'_>) -> Option<Option<[f64; 2]>> {
     match list(value)?.get(8..)? {
         &[] => Some(None),
-        &[Input::Null, Input::Null, ref extra @ ..] if (1..=7).contains(&extra.len()) => Some(None),
+        &[Input::Null | Input::Bool(true), Input::Null, ref extra @ ..] if (1..=7).contains(&extra.len()) => Some(None),
         &[top, bottom, ref extra @ ..] if extra.len() <= 7 => Some(Some([number(top)?, number(bottom)?])),
         _ => None,
     }

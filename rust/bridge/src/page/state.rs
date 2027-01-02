@@ -1110,12 +1110,18 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         .collect::<Option<Vec<_>>>()?;
                     let mut surface = surface(settings)?;
                     if surface.layout_only { surface.now = live.surface.now; }
+                    let keeps_app_words = matches!(list(settings)?.get(8), Some(Input::Bool(true)));
                     let (insets, rows, pause) = (insets(settings)?, host_rows(settings)?, loop_pause(settings)?);
+                    if keeps_app_words {
+                        (surface.indicator, surface.draws_below) = (live.surface.indicator, live.surface.draws_below);
+                    }
                     if let Some((colors, backdrop)) = appearance {
                         live.page.validate_render(surface, &scrolls, insets).ok()?;
                         theme(live, colors, backdrop)?;
                     }
-                    live.page.set_host_insets(insets).ok()?;
+                    if !keeps_app_words {
+                        live.page.set_host_insets(insets).ok()?;
+                    }
                     live.page.set_scroller_insets(scroller_insets(settings)?);
                     live.page.set_looks_ahead(looks_ahead(settings));
                     let flags: u32 = integer(*list(settings)?.get(5)?)?;
