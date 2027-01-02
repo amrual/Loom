@@ -277,7 +277,7 @@ func perform(_ step: Options.Step, at index: Int) -> Double {
     case let .click(x, y): press(x, y, false)
     case let .tap(id):
         do {
-            guard let p = try Desktop.holder(of: id)?.tapPoint(id) else { return }
+            guard let p = try Desktop.holder(of: id)?.tapPoint(id) else { return 0 }
             press(Double(p.x), Double(p.y), false)
         } catch {
             Desktop.problem = Desktop.problem ?? error
