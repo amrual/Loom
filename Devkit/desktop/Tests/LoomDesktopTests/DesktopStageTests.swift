@@ -1083,21 +1083,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func settle() { stageFrames(size, 4, step: 0.5) }
 
-    override func sendLed(_ events: @escaping () -> Void) { ledSteps([events]) }
-
-    private func ledSteps(_ steps: [() -> Void]) {
-        let size = window.root.bounds.size
-        guard let page = Desktop.main.lead() else { return XCTFail("the stage leads no page") }
-        loom_host_open_window(0, "Loom", Float(size.width), Float(size.height), false, false, page)
-        var next = 0
-        XCTAssertNoThrow(try captureData(size, step: { _ in
-            guard next < steps.count else { return false }
-            steps[next]()
-            next += 1
-            return true
-        }))
-    }
-
     private func ledPress(_ p: CGPoint, secondary: Bool = false, clicks: UInt32 = 1) throws {
         sendLed { for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), secondary, clicks) } }
         settle()
