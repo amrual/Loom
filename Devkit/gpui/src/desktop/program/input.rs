@@ -653,6 +653,9 @@ impl Page {
         if !self.0.is_inner {
             self.hand_on_press();
             loom_bridge::take_passed_press();
+            if matches!((kind, button, clicks), (1, 0, _) | (4, _, 1)) {
+                self.end_lost_drags(modifiers);
+            }
         }
         let hands = &self.0.hands;
         if kind == 0 && hands.resting.get().is_some_and(|(rested, _)| rested != at) {
@@ -689,6 +692,14 @@ impl Page {
             _ => return self.own_pointer(kind, at, button, clicks, modifiers),
         };
         self.held_pointer(pointer, at, clicks, modifiers);
+    }
+
+    fn end_lost_drags(&self, modifiers: u32) {
+        for page in self.tree() {
+            if let Some(Point { x, y }) = page.with(|page| page.left_drag_point()).flatten() {
+                page.touch([x, y], modifiers, &drag(control::DRAG_END, [x, y], modifiers));
+            }
+        }
     }
 
     fn held_pointer(&self, pointer: Pointer, at: [f64; 2], clicks: u32, modifiers: u32) -> bool {
