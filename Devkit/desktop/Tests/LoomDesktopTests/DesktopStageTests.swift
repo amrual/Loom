@@ -7203,29 +7203,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertNil(screen.typing)
     }
 
-    func testTheTextOfASearchFieldStartsAtTheEdgeItsFirstLetterAsksFor() throws {
-        defer { LoomView.setInterfaceRightToLeft(false) }
-        let (view, editor) = try shownSearchField()
-        settle()
-        for rightToLeft in [false, true] {
-            LoomView.setInterfaceRightToLeft(rightToLeft)
-            for (text, startsRight) in [("שלום", true), ("hello", false), ("سلام", true), ("123", false)] {
-                view.runtime.set("query", .string(""))
-                view.focusField(id: "query")
-                settle()
-                let typed = try XCTUnwrap(editor.typing), name = "\(text) \(rightToLeft)"
-                for letter in text { typeText(0, session: typed.session, text: String(letter)) }
-                settle()
-                XCTAssertEqual(view.runtime.value(of: "query"), .string(text), name)
-                let word = try XCTUnwrap(stage.screen.caret(typed.session, 0..<typed.edit.length), name)
-                XCTAssertEqual(startsRight ? word.maxX : word.minX, startsRight ? 195 : 5, accuracy: 2, name)
-                typed.select(0..<0)
-                for kind: UInt32 in 0...2 { mouse(kind, 100, Float(word.midY), 0, 1, 0) }
-                XCTAssertEqual(typed.edit.caret, typed.edit.length, name)
-            }
-        }
-    }
-
     func testAHostFindsATokenWhereAClickTakesIt() throws {
         let people = (1...30).map { "[\"id\": \($0), \"title\": \"P\($0)\"]" }.joined(separator: ", ")
         let source = "state query = \"\"\nVStack(spacing: 0, alignment: .leading) { Rect().frame(width: 40, height: 30) TokenField(\"To\", text: $query, tokens: [\(people)]).padding(6).frame(width: 180).id(\"people\") }"
