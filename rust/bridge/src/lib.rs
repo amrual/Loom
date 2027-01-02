@@ -67,6 +67,7 @@ pub use border::{answer, answer_into, loom_bridge_free, loom_page_advance, loom_
 #[doc(hidden)]
 pub use border::{loom_page_accessibility_action, loom_bridge_read, loom_page_answer, loom_page_input, loom_page_motion, loom_page_observe, loom_page_open_hosted};
 pub use page::pointer_lock::{PointerCaptureHost, pointer_lock, set_pointer_capture};
+pub use page::press_pass::{passed_press, set_press_wake, take_passed_press};
 
 use std::{
     any::Any,

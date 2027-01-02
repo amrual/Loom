@@ -71,6 +71,19 @@ final class LedPageHostTests: XCTestCase {
         XCTAssertTrue(wheel(0, 10))
     }
 
+    func testAPressPassedOnOutsideAnOfferIsHandedOnByTheEngine() throws {
+        let around = try page(), row = try page()
+        around.frame = CGRect(x: 0, y: 0, width: 80, height: 40)
+        try show(around)
+        around.addSubview(row)
+        var pressed: LoomInputEvent?
+        row.onHostPrimaryPointer = { event, _ in pressed = pressed ?? event; return false }
+        _ = offer(0, [], [1, 0, 1, 0], [40, 20])
+        around.deliver(try XCTUnwrap(pressed))
+        XCTAssertEqual(LoomPointerLockBridge.passPress(0), row.runtime.handle?.id)
+        XCTAssertEqual(LoomPointerLockBridge.passPress(0), 0)
+    }
+
     func testTheHostEndsThePointerLockTheEngineHolds() throws {
         let row = try page(), other = try page()
         try show(row)

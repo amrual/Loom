@@ -765,6 +765,9 @@ impl Page {
         let now = if view.is_capturing { 0. } else { time } + self.0.ahead.get();
         self.run_timers(now);
         self.move_clock(now);
+        if !self.0.is_inner {
+            self.hand_on_press();
+        }
         self.run_menu();
         self.release_typing();
         self.step_look();

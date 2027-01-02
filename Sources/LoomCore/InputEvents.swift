@@ -164,6 +164,14 @@ package enum LoomPointerLockBridge {
         return LoomRustReader(bytes)
     }
 
+    @discardableResult
+    package static func passPress(_ page: UInt64) -> UInt64? {
+        let packet = [UInt8]("LPS1".utf8) + LoomRustPacket(.list([.string("passesPress"), u64(page)]), compact: true).bytes
+        guard let bytes = try? loom_page_input(0, packet, packet.count).bytes() else { return nil }
+        var reader = LoomRustReader(bytes)
+        return reader.integer(8)
+    }
+
     private static func readLook(_ reader: inout LoomRustReader) -> [Value]? {
         guard let dx = reader.double(), let dy = reader.double(), let locked = reader.byte() else { return nil }
         return [.double(dx), .double(dy), .bool(locked != 0)]

@@ -241,6 +241,12 @@ extension Screen: LoomWordSurface {
     public static var passedToPage = false
 
     public func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
+        if event.eventKind == .primaryDown, LoomPlatformView.input.currentEvent !== event, let host = hostingView, let hit = host.window?.root.hitTest(event.locationInWindow) {
+            let chain = sequence(first: hit, next: \.superview)
+            if chain.contains(where: { $0 === host }), let page = chain.prefix(while: { $0 !== host }).lazy.compactMap({ ($0 as? LoomView)?.runtime.handle?.id }).first {
+                LoomPointerLockBridge.passPress(page)
+            }
+        }
         switch event.eventKind {
         case .moved, .entered, .exited, .primaryDown, .primaryDragged, .primaryUp: Screen.passedToPage = true
         case .scroll:

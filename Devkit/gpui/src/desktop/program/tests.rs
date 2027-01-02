@@ -1207,6 +1207,112 @@ fn a_page_gives_its_pointer_to_the_inner_page_under_it() {
     assert_eq!(picture.get_pixel(50, 60).0, [0, 255, 0, 255]);
 }
 
+fn pass_press(from: &Page) {
+    let name = "passesPress";
+    let packet = [&b"LPS1LPI1\x06\x02\0\0\0\x05"[..], &(name.len() as u32).to_le_bytes(), name.as_bytes(), &[3], &from.0.id.to_le_bytes()].concat();
+    let answer = loom_bridge::loom_page_input(0, packet.as_ptr(), packet.len());
+    loom_bridge::loom_bridge_free(answer.id);
+}
+
+#[test]
+fn a_held_press_goes_to_the_page_around_when_its_own_inner_page_asks() {
+    const AROUND: &str = r#"VStack(spacing: 0) { Media("inner").frame(width: 100, height: 100) }.frame(width: 100, height: 100).onDrag { emit("outer drag") }"#;
+    const WITHIN: &str = r#"Rect().fill(.blue).fillWidth().fillHeight().onDrag { emit("drag") }"#;
+    for asks_as_inner in [true, false] {
+        let heard = Heard::default();
+        let mut inside = None;
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        let (outer, _) = film(AROUND, [100., 100.], |index, page| {
+            match index {
+                0 => inside = Some(put_inside(page, "inner", WITHIN, &heard, "inner")),
+                1 => hold(page, 50., 20.),
+                2 => mouse_at(page, 50., 40., true),
+                3 => {
+                    before = heard.take();
+                    pass_press(if asks_as_inner { inside.as_ref().unwrap() } else { page });
+                }
+                4 => mouse_at(page, 50., 60., true),
+                5 => {
+                    after = heard.take();
+                    let_go(page, 50., 60.);
+                }
+                _ => return false,
+            }
+            true
+        });
+        assert!(!before.is_empty(), "{asks_as_inner}");
+        assert_eq!(after.is_empty(), asks_as_inner, "{after:?}");
+        assert_eq!(!outer.is_empty(), asks_as_inner, "{outer:?}");
+    }
+}
+
+#[test]
+fn a_passed_press_waits_for_the_window_that_holds_it_and_not_past_its_next_pointer_event() {
+    const AROUND: &str = r#"VStack(spacing: 0) { Media("inner").frame(width: 100, height: 100) }.frame(width: 100, height: 100).onDrag { emit("outer drag") }"#;
+    const WITHIN: &str = r#"Rect().fill(.blue).fillWidth().fillHeight().onDrag { emit("drag") }"#;
+    let bytes = loom_compiler::compile(WITHIN, &Options {
+        trust: loom_compiler::Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false,
+    }).unwrap().document.encoded().unwrap();
+    let (mut inside, mut other) = (None, None);
+    let mut left = None;
+    let (outer, _) = film(AROUND, [100., 100.], |index, page| {
+        match index {
+            0 => {
+                inside = Some(put_inside(page, "inner", WITHIN, &Heard::default(), "inner"));
+                let document = Document {
+                    bytes: &bytes, trust: Trust::App, is_dark: false, is_right_to_left: false, background: None, glass: None,
+                    state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(), pictures: Rc::new(|_| None),
+                    models: Vec::new(), sounds: None, fonts: None, menu: None, is_fixture: false, checks_words: false,
+                };
+                other = Some(Page::start(document, [100., 100.], 1., true, Box::new(Inner(Heard::default(), "other"))).unwrap());
+            }
+            1 => hold(page, 50., 20.),
+            2 => mouse_at(page, 50., 40., true),
+            3 => {
+                pass_press(inside.as_ref().unwrap());
+                other.as_ref().unwrap().hand_on_press();
+            }
+            4 => mouse_at(page, 50., 60., true),
+            5 => {
+                let_go(page, 50., 60.);
+                pass_press(other.as_ref().unwrap());
+                mouse_at(page, 55., 65., false);
+            }
+            6 => left = Some(loom_bridge::passed_press()),
+            _ => return false,
+        }
+        true
+    });
+    assert!(!outer.is_empty(), "{outer:?}");
+    assert_eq!(left, Some(None));
+}
+
+#[test]
+fn a_press_passed_to_the_page_around_does_not_select_protected_text() {
+    const WITHIN: &str = r#"Rect().fillWidth().fillHeight().onDrag { emit("drag") }"#;
+    for (protection, is_selected) in [("", true), (".preventsCapture()", false)] {
+        let source = format!(r#"ZStack(alignment: .topLeading) {{
+            Text("WWWWWWWWWW").selectable(){protection}.frame(width: 100, height: 40)
+            Media("inner").frame(width: 100, height: 40)
+        }}.frame(width: 100, height: 40, alignment: .topLeading)"#);
+        let mut inside = None;
+        let mut copied = None;
+        film(&source, [100., 40.], |index, page| {
+            match index {
+                0 => inside = Some(put_inside(page, "inner", WITHIN, &Heard::default(), "inner")),
+                1 => hold(page, 10., 20.),
+                2 => pass_press(inside.as_ref().unwrap()),
+                3 => mouse_at(page, 90., 20., true),
+                4 => let_go(page, 90., 20.),
+                5 => copied = loom_bridge::ask_page(page.0.id, &[Input::Text("selectionCopy")]),
+                _ => return false,
+            }
+            true
+        });
+        assert_eq!(copied.is_some(), is_selected, "{protection}");
+    }
+}
+
 mod gestures;
 mod hosted_page;
 mod inner_hover;

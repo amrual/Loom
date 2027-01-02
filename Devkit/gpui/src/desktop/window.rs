@@ -2869,6 +2869,7 @@ pub fn loom_host_attend(work: extern "C" fn()) {
     ATTEND.set(Some(work));
     loom_bridge::set_sound_card(audio::card);
     loom_bridge::set_pointer_capture(super::pointer_lock::host_capture());
+    loom_bridge::set_press_wake(|| loom_host_redraw());
     #[cfg(target_os = "windows")]
     prepare(|| gpui_platform::current_platform(false));
 }
@@ -3030,6 +3031,7 @@ pub(super) fn run(title: String, [width, height]: [f32; 2], place_file: Option<(
         answer_with(hooks);
     }
     loom_bridge::set_pointer_capture(super::pointer_lock::host_capture());
+    loom_bridge::set_press_wake(|| loom_host_redraw());
     #[cfg(target_os = "windows")]
     super::trace::install();
     #[cfg(target_os = "windows")]
