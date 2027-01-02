@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::window::loom_host_capture;
+use crate::desktop::window::{install_hooks, loom_host_capture};
 use loom_render::{TableRange, geometry::Affine};
 use safer_ffi::prelude::char_p;
 use std::{
@@ -487,7 +487,8 @@ fn captures(out: &std::path::Path, mut compare: impl FnMut(usize, &str, &str, f3
             let cpath = char_p::new(path.to_str().unwrap());
             let is_drawn = {
                 let _guard = media::tests::exclusive();
-                loom_host_capture(cpath.as_ref(), 96., 72., scale, frame, mouse, scroll, key, step)
+                install_hooks(frame, mouse, scroll, key);
+                loom_host_capture(cpath.as_ref(), 96., 72., scale, frame, step)
             };
             assert!(is_drawn);
             assert_eq!(ERROR.take(), None);
@@ -783,16 +784,14 @@ fn measure(fixture: Fixture) {
     std::fs::create_dir_all(&out).unwrap();
     let dest = out.join("bench.png");
     let path = char_p::new(dest.to_str().unwrap());
+    install_hooks(bench_frame, mouse, scroll, key);
     assert!(loom_host_capture(
         path.as_ref(),
         96.,
         72.,
         1.,
         bench_frame,
-        mouse,
-        scroll,
-        key,
-        bench_step
+        bench_step,
     ));
     assert_eq!(ERROR.take(), None);
     let times = TIMES.take();

@@ -1783,7 +1783,8 @@ mod capture_tests {
         let seq = CAPTURE_SEQ.fetch_add(1, Ordering::Relaxed);
         let file = std::env::temp_dir().join(format!("loom-glass-{}-{seq}.png", std::process::id()));
         let path = CString::new(file.to_str().unwrap()).unwrap();
-        assert!(window::loom_host_capture(path.as_c_str().into(), w, h, 1., frame, mouse, scroll, key, step));
+        window::install_hooks(frame, mouse, scroll, key);
+        assert!(window::loom_host_capture(path.as_c_str().into(), w, h, 1., frame, step));
         let bytes = std::fs::read(&file).unwrap();
         let _ = std::fs::remove_file(&file);
         ACTIVE.set(None);

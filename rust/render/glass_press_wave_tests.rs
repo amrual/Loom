@@ -521,15 +521,13 @@ fn capture_page(
     let seq = CAPTURE_SEQ.fetch_add(1, Ordering::Relaxed);
     let file = std::env::temp_dir().join(format!("loom-gpw-{}-{seq}.png", std::process::id()));
     let path = CString::new(file.to_str().unwrap()).unwrap();
+    window::install_hooks(frame, mouse, scroll, key);
     let ok = window::loom_host_capture(
         path.as_c_str().into(),
         w,
         h,
         scale,
         frame,
-        mouse,
-        scroll,
-        key,
         step,
     );
     ACTIVE.take();

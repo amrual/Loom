@@ -654,7 +654,8 @@ pub(super) mod tests {
         let _guard = exclusive();
         let file = std::env::temp_dir().join(format!("loom-{tag}-{}.png", std::process::id()));
         let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
-        assert!(crate::desktop::window::loom_host_capture(path.as_c_str().into(), 256., 128., 1., draw, no_mouse, no_scroll, no_key, stop_now));
+        crate::desktop::window::install_hooks(draw, no_mouse, no_scroll, no_key);
+        assert!(crate::desktop::window::loom_host_capture(path.as_c_str().into(), 256., 128., 1., draw, stop_now));
         std::fs::remove_file(file).unwrap();
     }
 

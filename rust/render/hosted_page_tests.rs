@@ -382,7 +382,8 @@ fn film(page: Page, steps: Vec<Step>) -> (Page, Vec<Vec<String>>, Vec<u8>) {
     SHOWN.set(Some(Show { page, steps, calls: Vec::new() }));
     let file = std::env::temp_dir().join(format!("loom-hosted-page-{}.png", std::process::id()));
     let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
-    assert!(window::loom_host_capture(path.as_c_str().into(), width, height, scale, frame, mouse, scroll, key, step));
+    window::install_hooks(frame, mouse, scroll, key);
+    assert!(window::loom_host_capture(path.as_c_str().into(), width, height, scale, frame, step));
     let picture = std::fs::read(&file).unwrap();
     std::fs::remove_file(file).unwrap();
     let Show { page, calls, .. } = SHOWN.take().unwrap();
