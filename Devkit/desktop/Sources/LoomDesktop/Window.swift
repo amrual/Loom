@@ -88,7 +88,7 @@ enum Desktop {
                 }
                 let step = Desktop.steps[Int(index)]
                 perform(step, at: Int(index))
-                if case let .wait(seconds) = step { return seconds }
+                if case let .wait(seconds) = step { return max(0, seconds) }
                 return 0
             })
             if let problem { throw problem }
