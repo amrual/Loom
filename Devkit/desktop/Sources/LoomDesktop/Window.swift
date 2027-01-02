@@ -46,15 +46,20 @@ enum Desktop {
         return shownAt
     }
 
-    static func wait(_ seconds: Double, at index: Int) {
+    @discardableResult static func wait(_ seconds: Double, at index: Int) -> Double {
         let end = playsUntil ?? shownAt + seconds
         if screen?.playsGame == true, end - shownAt > gameFrame {
-            (playsUntil, nextFrame) = (end, shownAt + gameFrame)
+            (playsUntil, shownAt) = (end, shownAt + gameFrame)
+            nextFrame = shownAt
             steps.insert(.wait(seconds), at: index + 1)
+            return gameFrame
         } else if playsUntil != nil {
-            (playsUntil, nextFrame) = (nil, end)
+            let rest = end - shownAt
+            (playsUntil, shownAt, nextFrame) = (nil, end, end)
+            return rest
         } else {
             ahead += seconds
+            return seconds
         }
     }
 
@@ -82,9 +87,7 @@ enum Desktop {
                     return -1
                 }
                 let step = Desktop.steps[Int(index)]
-                perform(step, at: Int(index))
-                if case let .wait(seconds) = step { return max(0, seconds) }
-                return 0
+                return max(0, perform(step, at: Int(index)))
             }
             if let problem { throw problem }
             return captured
@@ -272,7 +275,7 @@ func cutPicture() {
     }
 }
 
-func perform(_ step: Options.Step, at index: Int) {
+func perform(_ step: Options.Step, at index: Int) -> Double {
     func press(_ x: Double, _ y: Double, _ secondary: Bool) {
         for kind: UInt32 in 0...2 { loom_host_send_mouse(kind, Float(x), Float(y), secondary, 1) }
     }
@@ -280,7 +283,7 @@ func perform(_ step: Options.Step, at index: Int) {
     case let .click(x, y): press(x, y, false)
     case let .tap(id):
         do {
-            guard let p = try Desktop.holder(of: id)?.tapPoint(id) else { return }
+            guard let p = try Desktop.holder(of: id)?.tapPoint(id) else { return 0 }
             press(Double(p.x), Double(p.y), false)
         } catch {
             Desktop.problem = Desktop.problem ?? error
@@ -303,8 +306,10 @@ func perform(_ step: Options.Step, at index: Int) {
     case let .keyUp(name): if !loom_host_send_key_up(HostKeystroke.name(name)) { Log.warn("unknown key \(name)") }
     case let .files(x, y, paths, released): loom_host_send_files(Float(x), Float(y), paths.joined(separator: "\n"), released)
     case let .wait(seconds):
-        Desktop.wait(seconds, at: index)
-        Desktop.pause?(seconds)
+        let moved = Desktop.wait(seconds, at: index)
+        Desktop.pause?(moved)
+        return moved
     }
+    return 0
 }
 #endif
