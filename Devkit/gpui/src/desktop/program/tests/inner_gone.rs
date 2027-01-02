@@ -50,12 +50,12 @@ fn change(page: &Page, gone: &'static str) {
 fn a_drag_in_an_inner_page_that_went_away_changes_nothing() {
     for view in CONTROLS {
         let [start, end] = if view.contains("vertical") { [[15., 10.], [15., 12.]] } else { [HELD_AT, [185., 20.]] };
-        let drag = |gone: &'static str| {
+        let drag = |gone: &'static str, moves: bool| {
             played(AROUND, &control(view), &[
                 &|page| hold(page, start[0], start[1]),
                 &|page| change(page, gone),
                 &|_| (),
-                &|page| {
+                &|page| if moves {
                     mouse_at(page, end[0], end[1], true);
                     let_go(page, end[0], end[1]);
                 },
@@ -63,9 +63,9 @@ fn a_drag_in_an_inner_page_that_went_away_changes_nothing() {
                 &|_| (),
             ])
         };
-        assert!(!drag("").is_empty(), "{view}");
+        assert_ne!(drag("", true), drag("", false), "{view}");
         for gone in WAYS {
-            assert_eq!(drag(gone), Vec::<String>::new(), "{gone} {view}");
+            assert_eq!(drag(gone, true), drag(gone, false), "{gone} {view}");
         }
     }
 }
