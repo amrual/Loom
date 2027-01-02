@@ -43,7 +43,7 @@ fn file_name_of(path: &Path) -> String {
 }
 
 impl<C: Compiler> ScreenResolver<C> {
-    /// `LoomScreenResolver.versioning`'s `baselineModules`, else the bundled folder of the screen.
+    /// The `baseline_modules` of a resolver that tracks versions, else the bundled folder of the screen.
     pub fn baseline_modules_for(
         &self,
         id: &str,

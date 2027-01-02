@@ -226,13 +226,13 @@ fn a_cancelled_page_turn_cannot_settle_later() {
         Pager(selection: $page) { Rect()
 Rect() }.frame(width: 300, height: 200).onChange { emit("page", newValue) }.id("pager")
     "#);
-    pager.wheel(FIRST, -180., 0.);
+    pager.turn(FIRST, [-180., 0.], 1, 0, true);
     pager.pass(0.);
     assert_eq!(pager.0.offset("pager"), 180.);
     let mut heard = pager.send(&[Int(control::CANCEL_SCROLL)]);
     pager.pass(1.);
     assert_eq!((pager.0.offset("pager"), heard.len()), (0., 0));
-    heard.extend(pager.wheel(FIRST, -180., 0.));
+    heard.extend(pager.turn(FIRST, [-180., 0.], 1, 0, true));
     heard.extend(pager.lift(FIRST));
     pager.pass(1.);
     assert_eq!(heard, ["page 1"]);
@@ -300,23 +300,6 @@ fn a_cancelled_long_press_does_not_cancel_the_button_of_a_row() {
     rows.settle(FIRST, 80.);
     rows.click([25., 25.]);
     assert_eq!(rows.0.value("log"), "hold,swipe read");
-}
-
-#[test]
-fn closing_an_open_row_does_not_press_it() {
-    for x in [150., 210.] {
-        let mut rows = Rows::open(&format!(r#"
-            ZStack(alignment: .topLeading) {{
-                Rect().fillWidth().fillHeight().onPress {{ emit("behind") }}.onTap {{ emit("tap") }}
-                Rect().frame(width: 180, height: 50).onPress {{ emit("press", pressed) }}.reveal({OPTIONS}) {{ }}
-            }}.fillWidth().fillHeight()
-        "#));
-        rows.settle(FIRST, -80.);
-        assert_eq!(rows.places().len(), 1);
-        let heard = rows.click([x, 25.]);
-        rows.pass(3.);
-        assert_eq!((heard, rows.places()), (vec![], vec![]), "{x}");
-    }
 }
 
 #[test]

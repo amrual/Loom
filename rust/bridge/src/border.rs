@@ -3782,25 +3782,23 @@ use loom_render::text::block_layout;
 numbers!(block_layout::Options block_layout::Block block_layout::Backdrop);
 
 control_calls! {
-    fn loom_label_lay(id:u64, ask:label::Ask, mark:labels::Marked, options:*const block_layout::Options,
+    fn loom_label_lay(id:u64, text:*const u8, length:usize, ask:label::Ask, mark:labels::Marked, options:*const block_layout::Options,
                       described:usize, blocks:*const block_layout::Block, total:usize,
-                      wanted_start:isize, wanted_length:isize, letters:*const label::Letter, count:usize,
                       rows:*mut label::Row, row_room:usize, placed:*mut Placed, places:usize, runs:*mut Run, run_room:usize,
                       boxes:*mut block_layout::Backdrop, box_room:usize)
         -> labels::Lay = labels::Lay::default(), {
-        let inputs = [span(letters, count), span(options, described), span(blocks, total)];
+        let inputs = [span(text, length), span(options, described), span(blocks, total)];
         let outputs = [span(rows, row_room), span(placed, places), span(runs, run_room), span(boxes, box_room)];
         if !apart(&inputs, &outputs) {
             labels::Lay::default()
         } else {
-            let wanted = label::Wanted { start: wanted_start, length: wanted_length };
             lend_optional(options, described, |options| lend_optional(blocks, total, |items| {
                 let blocks = labels::Blocks { options: options?.first(), items: items? };
-                lend_optional(letters, count, |letters| lend_optional_written(rows, row_room, |rows| {
+                lend_optional(text, length, |text| lend_optional_written(rows, row_room, |rows| {
                     lend_optional_written(placed, places, |placed| lend_optional_written(runs, run_room, |runs| {
                         lend_optional_written(boxes, box_room, |boxes| {
-                            let buffers = labels::Buffers { rows: rows?, placed: placed?, runs: runs? };
-                            Some(labels::lay(id, ask, mark, blocks, (wanted, letters?), buffers, boxes?))
+                            let mut buffers = labels::Buffers { rows: rows?, placed: placed?, runs: runs? };
+                            Some(labels::lay(id, text?, ask, mark, blocks, &mut buffers, boxes?))
                         })
                     }))
                 }))
@@ -3812,7 +3810,7 @@ control_calls! {
 use loom_render::text::label;
 use crate::labels;
 use loom_render::text::line_geometry::{Placed, Run};
-numbers!(Placed Run label::Letter label::Span label::Look label::Row);
+numbers!(Placed Run labels::Face label::Span label::Look label::Row);
 
 fn lend_optional_written<T: Number, R>(data: *mut T, length: usize, work: impl FnOnce(Option<&mut [T]>) -> R) -> R {
     if length == 0 {
@@ -3833,29 +3831,62 @@ fn apart(inputs: &[std::ops::Range<usize>], outputs: &[std::ops::Range<usize>]) 
 }
 
 #[cfg(test)]
-fn held(advances: &[f64], parts: &[line_fit::Reading]) -> LoomBridgeAnswer {
-    let units = vec![97u16; advances.len()];
-    let letters: Vec<_> = advances.iter().enumerate()
-        .map(|(location, &advance)| label::Letter { location: location as isize, length: 1, advance, color: false }).collect();
-    let spans = [label::Span { end: advances.len() as isize, style: 0 }];
-    let looks = [label::Look { attached: true, ..Default::default() }];
-    loom_label_open(units.as_ptr(), units.len(), letters.as_ptr(), letters.len(), spans.as_ptr(), 1, looks.as_ptr(), 1,
-                    parts.as_ptr(), parts.len())
+fn opened(
+    text: &str,
+    names: &str,
+    faces: &[labels::Face],
+    spans: &[label::Span],
+    looks: &[label::Look],
+) -> LoomBridgeAnswer {
+    loom_label_open(
+        text.as_ptr(),
+        text.len(),
+        names.as_ptr(),
+        names.len(),
+        faces.as_ptr(),
+        faces.len(),
+        spans.as_ptr(),
+        spans.len(),
+        looks.as_ptr(),
+        looks.len(),
+    )
+}
+
+#[cfg(test)]
+fn held(advances: &[f64], letter: &str) -> LoomBridgeAnswer {
+    let mut widths = advances.to_vec();
+    widths.dedup();
+    let looks: Vec<_> = widths
+        .iter()
+        .map(|&width| label::Look {
+            attached: true,
+            width,
+            ..Default::default()
+        })
+        .collect();
+    let spans: Vec<_> = advances
+        .iter()
+        .zip(1..)
+        .map(|(advance, end)| label::Span {
+            end,
+            style: widths.iter().position(|width| width == advance).unwrap() as isize,
+        })
+        .collect();
+    opened(&letter.repeat(advances.len()), "", &[], &spans, &looks)
 }
 
 #[cfg(test)]
 fn held_line(id: u64, location: isize, length: isize, row: &mut label::Row, placed: &mut [Placed], runs: &mut [Run]) -> labels::Lay {
     let ask = label::Ask { start: location, length, ..Default::default() };
-    loom_label_lay(id, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0, 0, 0,
-                   std::ptr::null(), 0, row, 1, placed.as_mut_ptr(), placed.len(), runs.as_mut_ptr(), runs.len(),
+    loom_label_lay(id, std::ptr::null(), 0, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0,
+                   row, 1, placed.as_mut_ptr(), placed.len(), runs.as_mut_ptr(), runs.len(),
                    std::ptr::null_mut(), 0)
 }
 
 #[cfg(test)]
 #[test]
 fn loom_label_line_uses_only_the_requested_slice() {
-    let parts = [line_fit::Reading { end: 4, level: 1, paragraph: 0 }];
-    let text = held(&[5., 7., 8., 20.], &parts);
+    let text = held(&[5., 7., 8., 20.], "\u{5d0}");
     let (mut row, mut placed, mut runs) = (label::Row::default(), [Placed::default(); 2], [Run::default(); 2]);
     let mut measure = |location, placed: &mut [Placed]| held_line(text.id, location, 2, &mut row, placed, &mut runs);
     assert_eq!(measure(1, &mut placed).width, 15.);
@@ -3885,7 +3916,7 @@ fn loom_label_line_uses_only_the_requested_slice() {
         loom_render::text::line_geometry::hit(&placed, 0., row.location).character,
         3
     );
-    let plain = held(&[5., 7., 8., 20.], &[]);
+    let plain = held(&[5., 7., 8., 20.], "a");
     let found = held_line(plain.id, 0, 2, &mut row, &mut [], &mut []);
     assert_eq!((found.width, row.logical), (12., 0));
     assert!(loom_bridge_free(text.id) && loom_bridge_free(plain.id));
@@ -3894,11 +3925,11 @@ fn loom_label_line_uses_only_the_requested_slice() {
 #[cfg(test)]
 #[test]
 fn loom_label_keeps_requires_a_held_text() {
-    let text = held(&[7.], &[]);
+    let text = held(&[7.], "a");
     let keeps = |id| {
         let ask = label::Ask { length: 1, width: 7., ..Default::default() };
-        loom_label_lay(id, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0, 0, 0,
-                       std::ptr::null(), 0, std::ptr::null_mut(), 0, std::ptr::null_mut(), 0, std::ptr::null_mut(), 0,
+        loom_label_lay(id, std::ptr::null(), 0, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0,
+                       std::ptr::null_mut(), 0, std::ptr::null_mut(), 0, std::ptr::null_mut(), 0,
                        std::ptr::null_mut(), 0).keeps
     };
     assert_eq!(keeps(0).upper, 0.);
@@ -3909,13 +3940,13 @@ fn loom_label_keeps_requires_a_held_text() {
 #[cfg(test)]
 #[test]
 fn loom_label_lay_refuses_missing_short_and_overlapping_storage() {
-    let (text, mark) = (held(&[6., 6.], &[]), held(&[2.], &[]));
+    let (text, mark) = (held(&[6., 6.], "a"), held(&[2.], "a"));
     let ask = label::Ask { length: 2, width: 8., ..Default::default() };
     let marked = labels::Marked { id: mark.id, start: 0, length: 1 };
     let (mut rows, mut placed, mut runs) = ([label::Row::default(); 1], [Placed::default(); 3], [Run::default(); 3]);
     let (row, spot, run) = (rows.as_mut_ptr(), placed.as_mut_ptr(), runs.as_mut_ptr());
-    let lay = |rows: *mut label::Row, places, letters: *const label::Letter, count| {
-        loom_label_lay(text.id, ask, marked, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0, letters, count,
+    let lay = |rows: *mut label::Row, places, shown: *const u8, length| {
+        loom_label_lay(text.id, shown, length, ask, marked, std::ptr::null(), 0, std::ptr::null(), 0,
                        rows, 1, spot, places, run, 3, std::ptr::null_mut(), 0)
     };
     let none = std::ptr::null();
@@ -3933,7 +3964,7 @@ fn loom_label_lay_refuses_missing_short_and_overlapping_storage() {
 #[cfg(test)]
 #[test]
 fn loom_label_lay_places_the_prefix_but_only_returns_glyphs_for_new_lines() {
-    let text = held(&[10.; 5], &[]);
+    let text = held(&[10.; 5], "a");
     let ask = label::Ask {
         start: 2, above: 1, length: -1, width: 75., height: 15., spacing: 1., natural: true,
         cuts_only_when_text_remains: true, keeps_widest_line: true, ..Default::default()
@@ -3942,8 +3973,8 @@ fn loom_label_lay_places_the_prefix_but_only_returns_glyphs_for_new_lines() {
     rows[0] = label::Row { length: 2, width: 20., contains_rtl: true, ..Default::default() };
     let (mut placed, mut runs) = ([Placed::default(); 3], [Run::default(); 3]);
     let mut lay = |rows: &mut [label::Row]| {
-        loom_label_lay(text.id, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0, 0, 0,
-                       std::ptr::null(), 0, rows.as_mut_ptr(), rows.len(), placed.as_mut_ptr(), placed.len(), runs.as_mut_ptr(), runs.len(),
+        loom_label_lay(text.id, std::ptr::null(), 0, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0,
+                       rows.as_mut_ptr(), rows.len(), placed.as_mut_ptr(), placed.len(), runs.as_mut_ptr(), runs.len(),
                        std::ptr::null_mut(), 0)
     };
     assert!(!lay(&mut []).laid);
@@ -3958,14 +3989,14 @@ fn loom_label_lay_places_the_prefix_but_only_returns_glyphs_for_new_lines() {
 #[cfg(test)]
 #[test]
 fn loom_label_lay_flows_a_text_with_blocks_and_answers_its_boxes() {
-    let text = held(&[10.; 5], &[]);
+    let text = held(&[10.; 5], "a");
     let options = block_layout::Options { length: 5, width: 35., line_height: 20., spacing: 2., ..Default::default() };
     let blocks = [block_layout::Block { start: 0, length: 2, padding: 4., ..Default::default() }];
     let ask = label::Ask { length: -1, width: 35., ..Default::default() };
     let (mut rows, mut placed, mut runs) = ([label::Row::default(); 5], [Placed::default(); 5], [Run::default(); 5]);
     let mut boxes = [block_layout::Backdrop::default(); 1];
     let mut lay = |blocks: *const block_layout::Block, boxes: *mut block_layout::Backdrop, room| {
-        loom_label_lay(text.id, ask, labels::Marked::default(), &options, 1, blocks, 1, 0, 0, std::ptr::null(), 0,
+        loom_label_lay(text.id, std::ptr::null(), 0, ask, labels::Marked::default(), &options, 1, blocks, 1,
                        rows.as_mut_ptr(), 5, placed.as_mut_ptr(), 5, runs.as_mut_ptr(), 5, boxes, room)
     };
     let short = lay(blocks.as_ptr(), std::ptr::null_mut(), 0);
@@ -3981,20 +4012,20 @@ fn loom_label_lay_flows_a_text_with_blocks_and_answers_its_boxes() {
 #[cfg(test)]
 #[test]
 fn loom_label_refuses_a_freed_or_foreign_text() {
-    let text = held(&[5.], &[]);
+    let text = held(&[5.], "a");
     let other = crate::keep(|_| 0, || Some(7u32)).id;
     let (mut row, mut placed, mut runs) = (label::Row::default(), [Placed::default(); 1], [Run::default(); 1]);
     assert_eq!(held_line(text.id, 0, 1, &mut row, &mut placed, &mut runs).glyphs, 1);
     assert!(loom_bridge_free(text.id));
     assert!(!loom_bridge_free(text.id));
-    let next = held(&[9.], &[]);
+    let next = held(&[9.], "a");
     assert!(next.id != text.id);
     for id in [text.id, other, 0, u64::MAX] {
         row = label::Row::default();
         assert!(!held_line(id, 0, 1, &mut row, &mut placed, &mut runs).laid);
         let ask = label::Ask { length: -1, width: 100., ..Default::default() };
-        let lay = loom_label_lay(id, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0, 0, 0,
-                                 std::ptr::null(), 0, &mut row, 1, placed.as_mut_ptr(), 1, runs.as_mut_ptr(), 1,
+        let lay = loom_label_lay(id, std::ptr::null(), 0, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0,
+                                 &mut row, 1, placed.as_mut_ptr(), 1, runs.as_mut_ptr(), 1,
                                  std::ptr::null_mut(), 0);
         assert_eq!((lay.laid, lay.lines, row.length), (false, 0, 0));
     }
@@ -4003,35 +4034,164 @@ fn loom_label_refuses_a_freed_or_foreign_text() {
 
 #[cfg(test)]
 #[test]
-fn a_label_finds_its_reading_directions_itself_when_none_are_given() {
-    let units: Vec<u16> = "ab \u{5d0}\u{5d1}".encode_utf16().collect();
-    let letters: Vec<_> = (0..5).map(|location| label::Letter { location, length: 1, advance: 10., color: false }).collect();
-    let spans = [label::Span { end: 5, style: 0 }];
-    let opened = |parts: &[line_fit::Reading]| {
-        let text = loom_label_open(units.as_ptr(), 5, letters.as_ptr(), 5, spans.as_ptr(), 1, [label::Look::default()].as_ptr(), 1,
-                                   parts.as_ptr(), parts.len());
-        let (mut row, mut placed, mut runs) = (label::Row::default(), [Placed::default(); 5], [Run::default(); 5]);
-        assert_eq!(held_line(text.id, 0, 5, &mut row, &mut placed, &mut runs).glyphs, 5);
-        assert!(loom_bridge_free(text.id));
-        (row.contains_rtl, placed.map(|glyph| glyph.location))
+fn a_label_shapes_each_run_with_its_own_face_and_finds_its_reading_directions() {
+    let faces = [
+        labels::Face {
+            size: 10.,
+            family: 4,
+            features: 4,
+            monospaced: true,
+            ..Default::default()
+        },
+        labels::Face {
+            size: 20.,
+            monospaced: true,
+            ..Default::default()
+        },
+    ];
+    let spans = [
+        label::Span { end: 3, style: 0 },
+        label::Span { end: 4, style: 1 },
+        label::Span { end: 5, style: 2 },
+        label::Span { end: 6, style: 3 },
+    ];
+    let looks = [
+        label::Look::default(),
+        label::Look {
+            font: 1,
+            ..Default::default()
+        },
+        label::Look {
+            font: 1,
+            kern: 3.,
+            ..Default::default()
+        },
+        label::Look {
+            attached: true,
+            width: 30.,
+            ..Default::default()
+        },
+    ];
+    let text = opened(
+        "ab \u{5d0}\u{5d1}\u{fffc}",
+        "Facetnum",
+        &faces,
+        &spans,
+        &looks,
+    );
+    let (mut row, mut placed, mut runs) = (
+        label::Row::default(),
+        [Placed::default(); 6],
+        [Run::default(); 6],
+    );
+    assert_eq!(
+        held_line(text.id, 0, 6, &mut row, &mut placed, &mut runs).glyphs,
+        6
+    );
+    assert_eq!(
+        placed.map(|glyph| (glyph.location, glyph.advance)),
+        [(0, 6.2), (1, 6.2), (2, 6.2), (4, 15.4), (3, 12.4), (5, 30.)]
+    );
+    assert!(row.contains_rtl && loom_bridge_free(text.id));
+    for names in ["Face", "Facetnu", ""] {
+        assert_eq!(opened("ab", names, &faces, &spans, &looks).id, 0, "{names}");
+    }
+    assert_eq!(
+        opened("ab", "Fac\u{e9}num", &faces[..1], &spans, &looks).id,
+        0
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn a_label_shapes_a_part_of_a_run_again_from_the_text_it_is_lent() {
+    let word = "a\u{1f468}\u{200d}\u{1f469}b";
+    let faces = [labels::Face {
+        size: 10.,
+        monospaced: true,
+        ..Default::default()
+    }];
+    let spans = [
+        label::Span { end: 4, style: 0 },
+        label::Span { end: 7, style: 1 },
+    ];
+    let text = opened(word, "", &faces, &spans, &[label::Look::default(); 2]);
+    let (mut rows, mut placed, mut runs) = (
+        [label::Row::default(); 1],
+        [Placed::default(); 7],
+        [Run::default(); 7],
+    );
+    let mut lay = |start, length, text_lent: &[u8]| {
+        let ask = label::Ask {
+            start,
+            length,
+            ..Default::default()
+        };
+        let laid = loom_label_lay(
+            text.id,
+            text_lent.as_ptr(),
+            text_lent.len(),
+            ask,
+            labels::Marked::default(),
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            rows.as_mut_ptr(),
+            1,
+            placed.as_mut_ptr(),
+            7,
+            runs.as_mut_ptr(),
+            7,
+            std::ptr::null_mut(),
+            0,
+        );
+        let shown = placed[..laid.glyphs.min(7)]
+            .iter()
+            .map(|glyph| (glyph.location, glyph.length, glyph.style, glyph.advance))
+            .collect::<Vec<_>>();
+        (laid.laid, shown)
     };
-    assert_eq!(opened(&[]), (true, [0, 1, 2, 4, 3]));
-    assert_eq!(opened(&[line_fit::Reading { end: 5, level: 0, paragraph: 0 }]), (false, [0, 1, 2, 3, 4]));
+    assert_eq!(
+        lay(0, 7, b""),
+        (true, vec![(0, 1, 0, 6.2), (1, 5, 0, 10.), (6, 1, 1, 6.2)])
+    );
+    for lent in [&b""[..], "a\u{1f468}".as_bytes(), &[0xff; 11]] {
+        assert!(!lay(0, 5, lent).0);
+    }
+    assert_eq!(
+        lay(0, 5, word.as_bytes()),
+        (true, vec![(0, 1, 0, 6.2), (1, 3, 0, 10.), (4, 1, 1, 6.2)])
+    );
+    assert_eq!(lay(0, 5, b""), lay(0, 5, word.as_bytes()));
+    assert!(loom_bridge_free(text.id));
 }
 
 #[cfg(test)]
 #[test]
 fn loom_label_open_refuses_missing_storage() {
-    let units = [9u16];
-    let letters = [label::Letter { length: 1, ..Default::default() }];
-    let spans = [label::Span { end: 1, style: 0 }];
-    let looks = [label::Look::default()];
-    let open = |units: *const u16, letters: *const label::Letter| {
-        loom_label_open(units, 1, letters, 1, spans.as_ptr(), 1, looks.as_ptr(), 1, std::ptr::null(), 0)
+    let faces = [labels::Face::default()];
+    let (spans, looks) = ([label::Span { end: 1, style: 0 }], [label::Look::default()]);
+    let open = |text: *const u8, faces: *const labels::Face| {
+        loom_label_open(
+            text,
+            1,
+            std::ptr::null(),
+            0,
+            faces,
+            1,
+            spans.as_ptr(),
+            1,
+            looks.as_ptr(),
+            1,
+        )
     };
-    assert_eq!(open(std::ptr::null(), letters.as_ptr()), REFUSED_ANSWER);
-    assert_eq!(open(units.as_ptr(), std::ptr::null()), REFUSED_ANSWER);
-    let text = open(units.as_ptr(), letters.as_ptr());
+    assert_eq!(open(std::ptr::null(), faces.as_ptr()), REFUSED_ANSWER);
+    assert_eq!(open(b"\t".as_ptr(), std::ptr::null()), REFUSED_ANSWER);
+    assert_eq!(open(b"\xff".as_ptr(), faces.as_ptr()).id, 0);
+    let tagged = [labels::Face { features: 3, ..labels::Face::default() }];
+    assert!(labels::fonts(&tagged, "a\0b").is_none() && labels::fonts(&tagged, "abc").is_some());
+    let text = open(b"\t".as_ptr(), faces.as_ptr());
     assert!(text.id != 0 && crate::find::<label::Label>(text.id).unwrap().tabs());
     let (mut row, mut placed, mut runs) = (label::Row::default(), [Placed::default()], [Run::default()]);
     assert_eq!(held_line(text.id, 0, 2, &mut row, &mut placed, &mut runs).glyphs, 1);
@@ -4051,24 +4211,20 @@ use loom_render::text::{editor::{self, HOST}, line_fit};
 numbers!(isize line_fit::Shaped line_fit::Reading);
 
 control_calls! {
-    fn loom_label_open(units:*const u16, length:usize, letters:*const label::Letter, count:usize,
-                       spans:*const label::Span, span_count:usize, looks:*const label::Look, look_count:usize,
-                       parts:*const line_fit::Reading, readings:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
-        lend_optional(units, length, |units| lend_optional(letters, count, |letters| {
-            lend_optional(spans, span_count, |spans| lend_optional(looks, look_count, |looks| {
-                lend_optional(parts, readings, |readings| crate::keep(|_| 0, || {
-                    let units = units?;
-                    let (text, host) = (String::from_utf16_lossy(units), HOST.get());
-                    let breaks = host.map(|host| (host.breaks)(&text));
-                    let found = readings?;
-                    let estimate = || host.map_or_else(|| editor::readings(&text), |host| (host.readings)(&text));
-                    let readings = if found.is_empty() { &estimate() } else { found };
-                    label::Label::open(label::Source {
-                        units, letters: letters?, spans: spans?, looks: looks?, breaks: breaks.as_deref(), readings,
-                    })
-                }))
-            }))
-        }))
+    fn loom_label_open(text:*const u8, length:usize, names:*const u8, size:usize, faces:*const labels::Face, count:usize,
+                       spans:*const label::Span, span_count:usize, looks:*const label::Look, look_count:usize)
+        -> LoomBridgeAnswer = FAILED_ANSWER, {
+        lend_optional(text, length, |text| lend_optional(names, size, |names| lend_optional(faces, count, |faces| {
+            lend_optional(spans, span_count, |spans| lend_optional(looks, look_count, |looks| crate::keep(|_| 0, || {
+                let (text, host) = (std::str::from_utf8(text?).ok()?, HOST.get());
+                let (units, breaks) = (text.encode_utf16().collect::<Vec<_>>(), host.map(|host| (host.breaks)(text)));
+                let readings = host.map_or_else(|| editor::readings(text), |host| (host.readings)(text));
+                let fonts = labels::fonts(faces?, std::str::from_utf8(names?).ok()?)?;
+                label::Label::open(label::Source {
+                    units: &units, spans: spans?, looks: looks?, fonts, breaks: breaks.as_deref(), readings: &readings,
+                })
+            })))
+        })))
     };
 }
 

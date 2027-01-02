@@ -282,7 +282,7 @@ final class ScreenResolverTests: XCTestCase {
         let cache = LoomOverrideCompileCache()
         let document = try compile(base)
         func get(_ source: String = "a", prelude: String? = nil, trust: LoomTrust = .user, refuses: Bool = false, _ result: @escaping () throws -> Document) -> Document? {
-            try? cache.document(id: "news", source: Data(source.utf8), prelude: prelude, trust: trust, refusesSensitive: refuses, compile: result)
+            try? cache.document(id: "news", source: Data(source.utf8), prelude: prelude, trust: trust, refusesSensitive: refuses) { _ in try result() }
         }
         XCTAssertEqual(get { document }, document)
         XCTAssertEqual(get { throw Broken() }, document)
@@ -302,7 +302,7 @@ final class ScreenResolverTests: XCTestCase {
     func testTheCompileCacheDropsItsOldestScreen() throws {
         let cache = LoomOverrideCompileCache(), document = try compile(base)
         func get(_ id: Int) throws {
-            _ = try cache.document(id: String(id), source: Data(), prelude: nil, trust: .user) { document }
+            _ = try cache.document(id: String(id), source: Data(), prelude: nil, trust: .user) { _ in document }
         }
         let limit = LoomOverrideCompileCache.maximumEntries
         for id in 0...limit { try get(id) }
