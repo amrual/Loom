@@ -119,12 +119,23 @@ final class PresentedWindowsTests: XCTestCase {
     }
 
     func testTheGroundOfAWindowHasTheColorOfItsPageAlsoWhileThePageFades() throws {
-        let window = try self.window(theme: .dark), page = try XCTUnwrap(window.root.subviews.first), host = try show(window)
-        page.cornerRadius = 20
         for opacity in [1, 0] as [CGFloat] {
+            let window = try self.window(theme: .dark), page = try XCTUnwrap(window.root.subviews.first as? LoomView)
+            page.cornerRadius = 20
             page.alphaValue = opacity
-            let shown = try host.perform { try XCTUnwrap(TestPNG.decode(paintedData(CGSize(width: 100, height: 40)) { _ in frame(100, 40, 1, 1) })) }
-            XCTAssertLessThan(shown.rgb(1, 1).r, 80, "\(opacity)")
+            _ = try show(window)
+            func ground(frames: Int) throws -> Int {
+                var left = frames - 1
+                let shot = try captureData(CGSize(width: 100, height: 40), frame: { _ in }, step: { _ in defer { left -= 1 }; return left > 0 })
+                return Int(try XCTUnwrap(TestPNG.decode(shot)).rgb(1, 1).r)
+            }
+            XCTAssertLessThan(try ground(frames: 1), 80, "first \(opacity)")
+            XCTAssertLessThan(try ground(frames: 4), 80, "later \(opacity)")
+            page.theme = .light
+            XCTAssertGreaterThan(try ground(frames: 4), 200, "light \(opacity)")
+            page.theme = .dark
+            XCTAssertLessThan(try ground(frames: 4), 80, "dark again \(opacity)")
+            window.orderOut(nil)
         }
     }
 
