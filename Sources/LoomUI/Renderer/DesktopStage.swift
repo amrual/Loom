@@ -1568,7 +1568,13 @@ public final class DesktopStage: LoomWindowSystem {
             return value
         }
         let next = Value.list(placed.map(record))
-        if let page = placed.lazy.compactMap(\.document).first?.surface as? Screen, page.background.a == 1 { screen.background = page.background }
+        if let page = placed.lazy.compactMap(\.document).first?.surface as? Screen, page.background.a == 1 {
+            if screen.themeIdentity != page.themeIdentity {
+                screen.wear(page.theme)
+                if screen.isLed { _ = screen.updateHostedPage(screen.size, scale: screen.scale, time: screen.clock.now) }
+            }
+            screen.background = page.background
+        }
         (pictures, turn, records, slots) = (drawn, turn + 1, nextRecords, nextSlots)
         for (id, child) in before where hosted[id] !== child {
             screen.nested[id] = nil
