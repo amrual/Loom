@@ -67,49 +67,57 @@ pub(super) fn command(
     Some(writer.0)
 }
 
-pub(super) fn named(page: Snapshot<'_, '_>, args: &[Input<'_>]) -> Option<Vec<u8>> {
+pub(super) fn press(page: Snapshot<'_, '_>, name: &str, modifiers: u32) -> Option<Option<(bool, bool)>> {
     use loom_runtime::controls::held_keys::{REPEAT, plays};
     let doc = page.session.document();
     let handler = |name: &str| doc.handlers.iter().find(|h| doc.constants.string(h.name) == Some(name));
     let key = handler("key");
-    let mut writer = Writer(Vec::new());
     let mut held = page.session.scene_keys()?;
-    match args {
-        [Input::Text(name), Input::Int(modifiers)] => {
-            let modifiers = u32::try_from(*modifiers).ok()?;
-            let scene = page.display.drawing()?;
-            let two = scene.physics_stats()?.0 != 0;
-            let three = page.session.has_visible_scene();
-            if !two && !three {
-                return Some(writer.0);
-            }
-            let [flat, deep] = &mut *held;
-            let (keys, next) = if two {
-                (flat, three.then_some(deep))
-            } else {
-                (deep, None)
-            };
-            let mut taken = false;
-            let mut offer = false;
-            if plays(modifiers) {
-                if modifiers & REPEAT != 0 {
-                    taken = keys.code(name).is_some_and(|code| keys.taken(code));
-                } else {
-                    offer = key.is_some();
-                    let code = keys.press_named(name, offer || two && handler("keyUp").is_some())?;
-                    taken = two && scene.physics_keys(&keys.names()) && *name != "escape";
-                    if taken {
-                        keys.set_taken(code, true);
-                    } else if !offer && let Some(next) = next {
-                        next.press_named(name, false)?;
-                    }
-                }
-            }
-            if taken || key.is_some() {
-                writer.byte(taken.into())?;
-                writer.byte(offer.into())?;
+    let scene = page.display.drawing()?;
+    let two = scene.physics_stats()?.0 != 0;
+    let three = page.session.has_visible_scene();
+    if !two && !three {
+        return Some(None);
+    }
+    let [flat, deep] = &mut *held;
+    let (keys, next) = if two {
+        (flat, three.then_some(deep))
+    } else {
+        (deep, None)
+    };
+    let mut taken = false;
+    let mut offer = false;
+    if plays(modifiers) {
+        if modifiers & REPEAT != 0 {
+            taken = keys.code(name).is_some_and(|code| keys.taken(code));
+        } else {
+            offer = key.is_some();
+            let code = keys.press_named(name, offer || two && handler("keyUp").is_some())?;
+            taken = two && scene.physics_keys(&keys.names()) && name != "escape";
+            if taken {
+                keys.set_taken(code, true);
+            } else if !offer && let Some(next) = next {
+                next.press_named(name, false)?;
             }
         }
+    }
+    Some((taken || key.is_some()).then_some((taken, offer)))
+}
+
+pub(super) fn named(page: Snapshot<'_, '_>, args: &[Input<'_>]) -> Option<Vec<u8>> {
+    let mut writer = Writer(Vec::new());
+    if let [Input::Text(name), Input::Int(modifiers)] = args {
+        if let Some((taken, offer)) = press(page, name, u32::try_from(*modifiers).ok()?)? {
+            writer.byte(taken.into())?;
+            writer.byte(offer.into())?;
+        }
+        return Some(writer.0);
+    }
+    let doc = page.session.document();
+    let handler = |name: &str| doc.handlers.iter().find(|h| doc.constants.string(h.name) == Some(name));
+    let key = handler("key");
+    let mut held = page.session.scene_keys()?;
+    match args {
         [Input::Text(name), Input::Bool(false)] => {
             if held[0].code(name).is_some() && page.session.has_visible_scene() {
                 held[1].press_named(name, false)?;
@@ -222,6 +230,24 @@ Physics(gravity: [0, 1500], bounds: false) {
                 v.string(id).unwrap().to_owned()
             })
             .collect()
+    }
+
+    #[test]
+    fn focus_route_offers_a_scene_press_once_and_never_navigates_after_it_takes_the_key() {
+        game(PLATFORMER, |g| {
+            run(g, 30);
+            let route = |g: &mut LivePage, repeat, game| {
+                super::super::queries::answer(0, g, &[
+                    Text("focusRoute"), Int(124), if game { Text("right") } else { Input::Null },
+                    Int(0), Bool(repeat), Bool(true), Bool(true), Bool(false), Bool(game), Text("right"),
+                ], &mut super::super::Reason::Invalid).unwrap()
+            };
+            for game in [false, true] {
+                assert_eq!(route(g, false, game), [2, 4]);
+                assert_eq!(route(g, true, game), [2]);
+                assert_eq!(named(g.page.snapshot().unwrap(), &[Text("right")]).unwrap()[0], 1);
+            }
+        });
     }
 
     #[test]

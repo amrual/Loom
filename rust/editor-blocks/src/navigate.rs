@@ -126,6 +126,10 @@ impl Editor {
     /// the start of the next one.
     fn line(&self, region: &Text, local: usize) -> (usize, usize, usize) {
         let text: Vec<u16> = self.text_of(region).encode_utf16().collect();
+        Self::line_in(&text, local)
+    }
+
+    fn line_in(text: &[u16], local: usize) -> (usize, usize, usize) {
         let breaks = |&at: &usize| matches!(text[at], 10 | 0x2029) || text[at] == 13 && text.get(at + 1) != Some(&10);
         let local = local.min(text.len());
         let start = (0..local).rfind(breaks).map_or(0, |at| at + 1);
@@ -217,12 +221,26 @@ impl Editor {
         let Some((region, local)) = self.document.text(self.head).filter(|_| !self.has_selection()) else {
             return plain(self);
         };
-        let (start, end, _) = self.line(&region, local);
-        let edge = self.target(movement).max(region.start + start).min(region.start + end);
+        let text: Vec<u16> = self.text_of(&region).encode_utf16().collect();
+        let (start, mut end, _) = Self::line_in(&text, local);
+        if end > start && text.get(end) == Some(&10) && text[end - 1] == 13 {
+            end -= 1;
+        }
+        let edge = self.target(movement).clamp(region.start + start, region.start + end);
         if edge == self.head {
             return plain(self);
         }
-        let (from, to) = (self.head.min(edge), self.head.max(edge));
+        let letter = composed_sequence(&text, local);
+        let head = if letter.start < local && local < letter.end {
+            if edge < self.head { letter.end } else { letter.start }
+        } else {
+            local
+        };
+        let head = region.start + head.clamp(start, end);
+        if edge == head {
+            return plain(self);
+        }
+        let (from, to) = (head.min(edge), head.max(edge));
         self.editing(Joins::Deleting, false, |editor| editor.replace_text(from, to, true, ""));
     }
 

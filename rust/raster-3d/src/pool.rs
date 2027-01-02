@@ -126,6 +126,20 @@ impl Pool {
     }
 }
 
+fn drain_workers(workers: &mut [Worker]) {
+    for worker in workers {
+        if let Ok(mut slot) = worker.job.lock()
+            && let Some(job) = slot.take()
+        {
+            worker.output = job.result;
+            continue;
+        }
+        if let Ok(Ok(out)) = worker.returns.recv() {
+            worker.output = out;
+        }
+    }
+}
+
 impl crate::Renderer {
     pub(crate) fn parallel(
         &mut self,
@@ -138,17 +152,41 @@ impl crate::Renderer {
         self.pool.resize(count - 1)?;
         self.lanes.resize_with(1, Lane::default);
         let frame = &self.frame;
-        for worker in &mut self.pool.workers {
+        let mut dispatched = 0;
+        for index in 0..self.pool.workers.len() {
+            let worker = &mut self.pool.workers[index];
             let job = Job {
                 frame: Arc::clone(frame),
                 scene: Arc::clone(scene),
                 step: count,
                 result: std::mem::take(&mut worker.output),
             };
-            *worker.job.lock().map_err(|_| Error::Worker)? = Some(job);
-            if let Err(TrySendError::Disconnected(_)) = worker.wake.as_ref().ok_or(Error::Worker)?.try_send(()) {
-                return Err(Error::Worker);
+            let status = match worker.job.lock() {
+                Ok(mut slot) => {
+                    *slot = Some(job);
+                    let woken = worker
+                        .wake
+                        .as_ref()
+                        .is_some_and(|wake| !matches!(wake.try_send(()), Err(TrySendError::Disconnected(_))));
+                    if woken {
+                        Ok(())
+                    } else {
+                        if let Some(job) = slot.take() {
+                            worker.output = job.result;
+                        }
+                        Err(Error::Worker)
+                    }
+                }
+                Err(_) => {
+                    worker.output = job.result;
+                    Err(Error::Worker)
+                }
+            };
+            if let Err(err) = status {
+                drain_workers(&mut self.pool.workers[..dispatched]);
+                return Err(err);
             }
+            dispatched += 1;
         }
         let block = frame.width * BAND;
         let size = frame.width * frame.height;
@@ -201,5 +239,52 @@ impl crate::Renderer {
             worker.output = out;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn failed_dispatch_drains_earlier_workers_and_reclaims_failed_job() {
+        let mut renderer = crate::Renderer::default();
+        let scene = Arc::new(Scene::default());
+        let mut frame = Frame::default();
+        frame.width = 8;
+        frame.height = 32;
+        frame.clear = 0x1122_3344;
+        frame.ascii = true;
+        frame.bands = vec![Vec::new(); 2];
+        renderer.frame = Arc::new(frame);
+        renderer.pool.resize(2).unwrap();
+        renderer.pool.workers[1].wake = None;
+        let size = 8 * 32;
+        let mut pixels = vec![0u8; size * 4];
+        let mut depth = vec![0.0f32; size];
+        let mut info = vec![[0u8; 4]; size];
+        let status = renderer.parallel(&scene, 3, &mut pixels, &mut depth, &mut info);
+        assert!(matches!(status, Err(Error::Worker)));
+        assert!(renderer.pool.workers[0].job.lock().unwrap().is_none());
+        assert!(renderer.pool.workers[1].job.lock().unwrap().is_none());
+        assert!(matches!(
+            renderer.pool.workers[0].returns.recv_timeout(Duration::from_millis(50)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        assert!(renderer.pool.workers[1].returns.try_recv().is_err());
+        let mut frame2 = Frame::default();
+        frame2.width = 16;
+        frame2.height = 32;
+        frame2.clear = 0x5566_7788;
+        frame2.ascii = true;
+        frame2.bands = vec![Vec::new(); 2];
+        renderer.frame = Arc::new(frame2);
+        let size2 = 16 * 32;
+        let mut pixels2 = vec![0u8; size2 * 4];
+        let mut depth2 = vec![0.0f32; size2];
+        let mut info2 = vec![[0u8; 4]; size2];
+        renderer.parallel(&scene, 2, &mut pixels2, &mut depth2, &mut info2).unwrap();
+        assert!(pixels2.as_chunks::<4>().0.iter().all(|&p| p == 0x5566_7788u32.to_le_bytes()));
     }
 }

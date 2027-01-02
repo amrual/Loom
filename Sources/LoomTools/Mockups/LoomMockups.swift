@@ -87,7 +87,6 @@ public final class LoomMockupFolder {
     public func mockup(named name: String) -> LoomMockup? { entries(name).first }
 
     public func state(_ name: String) throws -> [String: Value] {
-        guard mockup(named: name) != nil else { throw LoomMockupError("No mockup named \(name).") }
         guard let raw = try? LoomToolRequest.run("mockup", ["action": "state", "directory": directory.path, "name": name]),
               let text = String(data: raw, encoding: .utf8) else {
             throw LoomMockupError("\(name).json must be a JSON object.")
@@ -157,25 +156,11 @@ public final class LoomMockupImages: LoomImageSource {
     private let folder: LoomMockupFolder
     public typealias Decode = (URL, @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest
 
-    private struct FileStamp: Equatable {
-        private static let keys: Set<URLResourceKey> = [.fileResourceIdentifierKey, .generationIdentifierKey, .isRegularFileKey, .isSymbolicLinkKey]
-        let identifier: AnyHashable
-        let generation: AnyHashable
-
-        init?(_ url: URL) {
-            guard let values = try? url.resourceValues(forKeys: Self.keys), values.isRegularFile == true, values.isSymbolicLink != true,
-                  let identifier = values.fileResourceIdentifier as? AnyHashable,
-                  let generation = values.generationIdentifier as? AnyHashable else { return nil }
-            self.identifier = identifier
-            self.generation = generation
-        }
-    }
-
     private final class CachedImage {
-        let stamp: FileStamp
+        let stamp: String?
         let image: CGImage
 
-        init(stamp: FileStamp, image: CGImage) {
+        init(stamp: String?, image: CGImage) {
             self.stamp = stamp
             self.image = image
         }
@@ -210,7 +195,7 @@ public final class LoomMockupImages: LoomImageSource {
         guard let url = url(name) else { update(nil, false); return nil }
         if let decode { return decode(url, update) }
         let key = url.path as NSString
-        let stamp = FileStamp(url)
+        let stamp = mockupQuery(String.self, "stamp", ["directory": folder.directory.path, "name": name])
         if let cached = images.object(forKey: key) {
             if cached.stamp == stamp {
                 update(cached.image, false)

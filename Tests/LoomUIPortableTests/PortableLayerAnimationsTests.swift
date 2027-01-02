@@ -62,13 +62,6 @@ final class PortableLayerAnimationsTests: XCTestCase {
 
     private func end(_ name: String) -> (Bool) -> Void { { [unowned self] in ends.append("\(name) \($0)") } }
 
-    private func frames(_ count: Int) -> [CGFloat] {
-        (0 ..< count).map { _ in
-            wait(1.0 / 60)
-            return layer.shownFrame.midX
-        }
-    }
-
     func testAMirrorStoppedOrReplacedHalfwayEndsAsBeforeAndCompletesOnce() throws {
         let source = "VStack { Rect().id(\"a\").keyframes(opacity: [0.25, 0.75], duration: 1); Rect().id(\"b\").keyframes(opacity: [0.5, 0.5], duration: 1) }"
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }),
@@ -104,58 +97,6 @@ final class PortableLayerAnimationsTests: XCTestCase {
             XCTAssertEqual(done, [cut, 0])
             view.forgetKeyframeMirrors()
         }
-    }
-
-    func testAnInterruptedSpringGoesOnFromTheScreen() throws {
-        layer.apply(spring, keyPath: "position", from: CGPoint(x: 40, y: 40), to: CGPoint(x: 140, y: 40), removeOnCompletion: false, completion: end("there"))
-        let there = frames(8), shown = try XCTUnwrap(layer.presentation()).position
-        XCTAssertEqual(shown.x, try XCTUnwrap(there.last), accuracy: 1e-9)
-        XCTAssertTrue((60 ... 135).contains(shown.x))
-        layer.apply(spring, keyPath: "position", from: shown, to: CGPoint(x: 40, y: 40), completion: end("back"))
-        XCTAssertEqual(layer.shownFrame.midX, shown.x, accuracy: 1e-9)
-        let back = frames(60), steps = zip([shown.x] + back, back).map { abs($1 - $0) }
-        XCTAssertLessThan(steps.max() ?? 100, 14, "no jump")
-        XCTAssertEqual(ends, ["there false", "back true"])
-        XCTAssertEqual(layer.shownFrame, layer.frame)
-    }
-
-    func testASpringLeftWithoutAStartGoesOnFromTheScreen() {
-        let play: (CGFloat) -> Void = { [layer, spring] in layer.apply(spring, keyPath: "transform.scale", to: $0, key: "grow", removeOnCompletion: false) }
-        play(2)
-        wait(0.1)
-        let shown = layer.shownScale.width
-        XCTAssertTrue((1.1 ... 1.9).contains(shown))
-        layer.apply(spring, keyPath: "transform.scale", to: 1, key: "shrink")
-        XCTAssertEqual(layer.shownScale.width, shown, accuracy: 1e-9)
-        wait(1.0 / 240)
-        XCTAssertEqual(layer.shownScale.width, shown, accuracy: 0.05)
-    }
-
-    func testAnInterruptedAdditiveSpringGoesOnFromTheScreen() {
-        layer.apply(spring, keyPath: "position", from: CGPoint(x: -20, y: 0), to: CGPoint.zero, key: "first", additive: true, completion: end("first"))
-        wait(0.05)
-        let shown = layer.shownFrame.midX
-        layer.position.x = 100
-        layer.removeAnimation(forKey: "first")
-        layer.apply(spring, keyPath: "position", from: CGPoint(x: shown - 100, y: 0), to: CGPoint.zero, key: "second", additive: true, completion: end("second"))
-        XCTAssertEqual(layer.shownFrame.midX, shown, accuracy: 1e-9)
-        let path = [shown] + frames(90)
-        XCTAssertLessThan(zip(path, path.dropFirst()).map { abs($1 - $0) }.max() ?? 100, 12)
-        XCTAssertEqual(path.last, 100)
-        XCTAssertEqual(ends, ["first false", "second true"])
-    }
-
-    func testTwoAdditiveAnimationsAndTheModelUnderThemAddUp() {
-        let linear = LoomCurve.named("linear", 1)
-        layer.apply(linear, keyPath: "position", from: CGPoint(x: 100, y: 0), to: CGPoint.zero, key: "across", additive: true)
-        layer.apply(linear, keyPath: "position", from: CGPoint(x: 0, y: 40), to: CGPoint.zero, key: "down", additive: true)
-        wait(0.5)
-        XCTAssertEqual(layer.shownFrame, CGRect(x: 70, y: 40, width: 40, height: 40))
-        layer.position = CGPoint(x: 10, y: 10)
-        XCTAssertEqual(layer.shownFrame, CGRect(x: 40, y: 10, width: 40, height: 40))
-        layer.removeAnimation(forKey: "across")
-        XCTAssertEqual(layer.shownFrame, CGRect(x: -10, y: 10, width: 40, height: 40))
-        XCTAssertEqual(layer.animationKeys(), ["down"])
     }
 
     func testCompletionsOfRemovedLayersAndAnimationsSayTheyDidNotFinish() {

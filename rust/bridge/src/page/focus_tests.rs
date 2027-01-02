@@ -278,3 +278,36 @@ fn a_click_on_a_person_leaves_the_host_the_text_of_the_field_left() {
         }
     }
 }
+
+#[test]
+fn tabs_skip_detached_pages_and_cannot_fire_a_stale_button() {
+    let source = r#"
+state page = 0
+state used = ""
+VStack(spacing: 0) {
+    Button("Before") {}.id("before")
+    Pager(selection: $page) {
+        VStack { Button("First page") { used = "first" }.id("first") }
+        VStack { Button("Second page") { used = "second" }.id("second") }
+    }.frame(height: 160).id("pager")
+    Button("After") {}.id("after")
+}
+"#;
+    let mut view = Pointer::load(super::motion_tests::test_document(source), loom_runtime::model::Trust::App, 400., 330.);
+    for name in ["before", "first", "after"] {
+        assert_eq!(view.tab(), Some(view.named(name)));
+    }
+    let layout = view.page.snapshot().unwrap().layout;
+    let pager = layout.element(view.named("pager") as usize).unwrap();
+    assert_eq!(layout.layout.tree.offset(pager).x, 0.);
+    view.send(&[Touch::Traverse { forward: false }]);
+    assert_eq!(view.focused(), Some(view.named("first")));
+    view.set(0, Input::Int(1));
+    view.send(&[Touch::Key("return")]);
+    assert_eq!(view.state()[1], "");
+    view.send(&[Touch::Focus(Some(view.named("before")))]);
+    assert_eq!(view.tab(), Some(view.named("second")));
+    view.send(&[Touch::Key("return")]);
+    assert_eq!(view.state()[1], "second");
+    assert_eq!(view.tab(), Some(view.named("after")));
+}

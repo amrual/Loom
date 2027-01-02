@@ -52,9 +52,12 @@ fn a_word_goes_with_the_space_behind_it_on_windows_only() {
     }
     type_field(id, Typed::Select([0, 0]));
     key(id, 124, None, WORD);
-    assert_eq!(shown(id).1.end, if is_windows { 4 } else { 3 });
+    let start = if is_windows { 4 } else { 3 };
+    assert_eq!(shown(id).1, start..start);
     key(id, 124, None, WORD | SHIFT);
     assert_eq!(shown(id).2, if is_windows { "two " } else { " two" });
+    key(id, 123, None, WORD | SHIFT);
+    assert_eq!(shown(id).1, start..4);
     type_field(id, Typed::Select([0, 0]));
     key(id, 117, None, WORD);
     assert_eq!(

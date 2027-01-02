@@ -73,6 +73,14 @@ impl<'a> Page<'a> {
         Ok(Self { prepared })
     }
 
+    pub(crate) fn state_names(&self) -> impl Iterator<Item = &str> {
+        self.prepared
+            .compiled
+            .state
+            .iter()
+            .map(|slot| slot.name.as_ref())
+    }
+
     fn play<T>(
         &self,
         scenario: &Scenario,

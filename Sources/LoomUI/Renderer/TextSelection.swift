@@ -51,19 +51,6 @@ extension Typesetter {
         var text: String { content.spans.map(\.text).joined() }
         var string: String { text == "\u{200b}" ? "" : text }
 
-        private var lineHeight: CGFloat { CGFloat(content.lineHeight ?? (block.ascent + block.descent).rounded(.down)) }
-
-        var backgrounds: [(figure: LoomBackgroundFigure, color: Ink)] {
-            guard !content.backgrounds.isEmpty else { return [] }
-            let lines = (0..<block.lines).map { line in
-                (NSRange(location: block.start(line), length: block.end(line) - block.start(line)), CGPoint(x: block.lead(line, width: width, align: align), y: block.baselines[line]))
-            }
-            return LoomSpanBackground.figures(content.backgrounds, lines: lines, lineHeight: lineHeight, metrics: { block.lineMetrics[$0] }) { line, range, _ in
-                let extent = block.extent(line, range.location..<NSMaxRange(range))
-                return (CGFloat(extent.left), CGFloat(extent.right), CGFloat(extent.gap))
-            }
-        }
-
         func rects(_ range: Range<Int>) -> [CGRect] {
             block.rects(range.lowerBound, range.upperBound) { CGPoint(x: Double(origin.x) + block.lead($0, width: width, align: align), y: Double(origin.y)) }
         }

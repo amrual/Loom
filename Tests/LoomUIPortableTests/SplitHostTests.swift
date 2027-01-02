@@ -283,29 +283,6 @@ final class SplitHostTests: XCTestCase {
         shows(nil)
     }
 
-    func testAMotionWaitsForThePendingLayout() {
-        let columns = Columns(width: 1400), split = columns.split
-        split.clockNow = { columns.time }
-        split.setTrailing(pane: Pane(), width: 320, minimumLeadingWidth: 380, animated: true)
-        split.layout()
-        split.needsLayout = true
-        columns.time = 9
-        split.stepAnimations()
-        XCTAssertEqual(columns.chat.slot.1, 0)
-        XCTAssertTrue(split.needsLayout)
-        split.layout()
-        XCTAssertEqual(columns.chat.slot.1, 320)
-    }
-
-    func testTheSideOfTheListFollowsTheReadingDirection() {
-        let columns = Columns(width: 1000)
-        columns.split.userInterfaceLayoutDirection = .rightToLeft
-        columns.split.layout()
-        XCTAssertEqual(frame(columns.list).minX, 700)
-        XCTAssertEqual(columns.chat.slot.0, 0)
-        XCTAssertEqual(columns.chat.slot.1, 300)
-    }
-
     func testASidePanelTakesItsPlaceAndLeavesIt() {
         let columns = Columns(width: 1400), info = Pane()
         columns.split.setTrailing(pane: info, width: 320, minimumLeadingWidth: 380)
@@ -434,15 +411,6 @@ final class SplitHostTests: XCTestCase {
         XCTAssertEqual([0, 0.1].map { columns.seam(after: $0) }, [365, 390])
         columns.split.stepAnimations()
         XCTAssertEqual(columns.resizes, [.began, .ended])
-    }
-
-    func testColumnsThatKeepTheirWidthDoNotSlide() {
-        let columns = Columns(width: 1400)
-        columns.addFolders(90)
-        columns.fold(90)
-        XCTAssertFalse(columns.split.isAnimating)
-        XCTAssertFalse(columns.split.runs)
-        XCTAssertEqual(columns.resizes, [])
     }
 
     func testAListThatComesWithTheNewWidthStandsBesideTheChatAtOnce() {

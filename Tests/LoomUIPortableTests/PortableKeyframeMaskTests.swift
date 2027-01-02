@@ -113,21 +113,6 @@ final class PortableKeyframeMaskTests: HeldMotionTestCase {
         XCTAssertEqual(try [alpha(layer, 90, 40), alpha(layer, 0, 0)], [1, 0])
     }
 
-    func testEachTrackFollowsItsCurve() throws {
-        let view = page()
-        var eased = frames(["maskWidth": [0, 100], "maskHeight": [0, 100], "maskX": [-40, 40]])
-        eased.trackCurves = ["maskWidth": .named("easeIn"), "maskX": .named("easeOut")]
-        view.applyKeyframes(eased, options(), completion: nil)
-        pass(0.25)
-        let mask = try XCTUnwrap(view.shownMask)
-        func value(_ name: String) throws -> CGFloat { CGFloat(LoomKeyframeTrack(try XCTUnwrap(eased.values[name]), in: eased, named: name).value(at: 0.25)) }
-        XCTAssertEqual(mask.frame.width, try value("maskWidth"), accuracy: 1e-3)
-        XCTAssertLessThan(mask.frame.width, 20)
-        XCTAssertEqual(mask.frame.height, 25, accuracy: 1e-3)
-        XCTAssertEqual(mask.frame.midX - 50, try value("maskX"), accuracy: 1e-3)
-        XCTAssertGreaterThan(mask.frame.midX - 50, -15)
-    }
-
     func testADelayShowsTheFirstFrameAndAHeldReverseEndsOnIt() {
         let view = page()
         view.applyKeyframes(frames(["maskWidth": [20, 60]], autoreverse: true, delay: 1), options(holds: true), completion: nil)

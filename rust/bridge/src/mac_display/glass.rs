@@ -18,6 +18,7 @@ const HOSTED: u32 = 1 << 15;
 const KEEP: u32 = 1 << 28;
 const UNCHANGED: u32 = 1 << 29;
 const REPLACE_BLENDING: u32 = 1 << 30;
+const RESIZE_TIERS: u32 = 1 << 30;
 const LIMIT: u32 = 8;
 
 const FOLLOWS_WINDOW: u32 = 2;
@@ -190,6 +191,9 @@ impl Pool {
         if let Some(last) = old.map(|o| &o.style).filter(|s| s.kind == super::GLASS_GROUP) {
             if last.args[0] == next.args[0] {
                 kept = last.args[2] as u32;
+                if last.args[1] != next.args[1] || last.frame[3] != next.frame[3] {
+                    flags |= RESIZE_TIERS;
+                }
             } else {
                 flags = self.park_tiers(last) << 15;
             }
@@ -409,6 +413,23 @@ mod tests {
             assert_eq!(replace & KEEP, 0);
             assert_eq!(pool.take(&old.style), (replace >> 22) & 63);
             assert!(pool.parked.is_empty());
+        }
+    }
+
+    #[test]
+    fn tier_layout_tracks_the_retained_width_and_current_height_only() {
+        let mut pool = Pool::default();
+        let mut old = super::super::glass_host(1, 1, 0, super::super::Frame { x: 0., y: 0., width: 200., height: 80. }, 8.);
+        old.style.args[2] = 1.;
+        let mut next = old.clone();
+        next.style.frame[2] = 180.;
+        assert_eq!(pool.prepare(Some(&old), &next), 0);
+        for (width, height) in [(300., 90.), (340., 90.), (260., 70.), (260., 0.), (0., 0.)] {
+            next.style.args[1] = width;
+            next.style.frame[3] = height;
+            assert_eq!(pool.prepare(Some(&old), &next), RESIZE_TIERS);
+            assert_eq!(pool.prepare(Some(&next), &next), 0);
+            old = next.clone();
         }
     }
 

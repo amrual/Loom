@@ -3266,7 +3266,7 @@ impl Controls {
         self.pager_step.take()
     }
 
-    fn can_begin_paging(
+    pub(crate) fn can_begin_paging(
         &mut self,
         scene: &Scene<'_>,
         instance: u32,

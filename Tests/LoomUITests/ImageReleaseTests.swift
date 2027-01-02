@@ -61,19 +61,6 @@ final class ImageReleaseTests: LoomUITestCase {
         return (view, window)
     }
 
-    func testADocumentSetsTheHostOptionsOfItsView() throws {
-        let options = openPage(document: try LoomCompiler.compile("""
-        meta imageReleaseDelay = 5
-        meta nativesFollowAncestorScale = true
-        Rect()
-        """))
-        XCTAssertEqual(options.session.document.meta["imageReleaseDelay"]?.asFiniteDouble, 5)
-        XCTAssertTrue(options.session.document.meta["nativesFollowAncestorScale"]?.isTruthy == true)
-        let plain = openPage(document: try LoomCompiler.compile("Rect()"))
-        XCTAssertNil(plain.session.document.meta["imageReleaseDelay"]?.asFiniteDouble)
-        XCTAssertFalse(plain.session.document.meta["nativesFollowAncestorScale"]?.isTruthy == true)
-    }
-
     private func layer(_ view: LoomMacPageView, _ id: String = "photo") throws -> CALayer {
         try XCTUnwrap(view.attachmentLayer(id: id))
     }

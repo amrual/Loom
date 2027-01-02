@@ -81,20 +81,20 @@ pub(super) fn asked(live: &mut LivePage, question: &[Input<'_>]) -> Option<Vec<u
             }
             place(&mut w, selection)?;
         }
-        [Input::List(_), Input::Text("substring"), start, end] => {
+        [Input::Text("substring"), start, end] => {
             let (units, text) = editor.part(integer(start)?..integer(end)?)?;
             w.count(units.start)?;
             w.count(units.len())?;
             w.string(&text)?;
         }
-        [Input::List(_), Input::Text("bounds")] => drop(place(&mut w, editor.typing().0)?),
-        [Input::List(_), Input::Text(name @ ("undo:" | "redo:"))] => w.byte(editor.turns_back(name == "undo:").into())?,
-        [Input::List(_), start @ Input::Int(_), end] => {
+        [Input::Text("bounds")] => drop(place(&mut w, editor.typing().0)?),
+        [Input::Text(name @ ("undo:" | "redo:"))] => w.byte(editor.turns_back(name == "undo:").into())?,
+        [start @ Input::Int(_), end] => {
             let units = place(&mut w, integer(start)?..integer(end)?)?;
             w.count(units.start)?;
             w.count(units.len())?;
         }
-        [Input::List(_), x, y, Input::Null] => {
+        [x, y, Input::Null] => {
             let at = super::interaction::point(x, y)?;
             w.count(editor.unit_at(at.x - field.x, at.y - field.y))?;
         }

@@ -886,6 +886,28 @@ mod tests {
     }
 
     #[test]
+    fn a_spring_without_a_start_uses_the_presented_scale() {
+        let mut clock = Clock(0);
+        let spring = Curve::spring(0.4, 0.2, 0.);
+        let CurveKind::Spring { mass, stiffness, damping, spring_duration } = spring.kind else { panic!() };
+        let scale = |now, place, key, to: f64, flags| {
+            let mut words = head(now, place, 0, key, IS_CURVE | HAS_MODEL | FROM_SHOWN | flags, "transform.scale");
+            words.push(5);
+            words.extend(bits(&Matrix::IDENTITY.0));
+            words.extend([1, 0, to.to_bits(), (1 << 8) | 1]);
+            words.extend(bits(&[mass, stiffness, damping, spring_duration, spring.duration, 0.]));
+            words
+        };
+        let place = clock.ask(&scale(0., NEW, 1, 2., STAYS | FILLS_AFTER)).place;
+        let shown = clock.tick(0.1).blocks[0].parts[0].3[0];
+        assert!((1.1..=1.9).contains(&shown));
+        let shrink = clock.ask(&scale(0.1, place, 2, 1., 0));
+        assert!((shrink.blocks[0].parts[0].3[0] - shown).abs() <= 1e-9);
+        let next = clock.tick(0.1 + 1. / 240.).blocks[0].parts[0].3[0];
+        assert!((next - shown).abs() <= 0.05);
+    }
+
+    #[test]
     fn covered_runs_are_told_apart() {
         let mut clock = Clock(0);
         let place = clock.ask(&fade(0.0, NEW, 0, 1, 0, 0.2, 0.2)).place;

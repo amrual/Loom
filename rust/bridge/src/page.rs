@@ -13,6 +13,7 @@ mod carried;
 mod effects;
 mod facts;
 mod flight_deck;
+mod haptics;
 mod formats;
 pub use effects::{effect_seen, picture_shown};
 mod frame;
@@ -143,6 +144,7 @@ struct LivePage {
     audio: audio::Audio,
     selection: Option<selection::Selection>,
     drag_revision: Option<u64>,
+    outgoing_text: Option<interaction::OutgoingText>,
     editing: (Option<loom_runtime::identity::InstanceId>, u64),
     spelling: Vec<spelling::Field>,
     spelling_stamps: u64,
@@ -319,6 +321,7 @@ impl LivePage {
             audio: audio::Audio::default(),
             selection: None,
             drag_revision: None,
+            outgoing_text: None,
             editing: (None, 0),
             spelling: Vec::new(),
             spelling_stamps: 0,
@@ -915,7 +918,11 @@ impl Hosted {
         let inst = session.instances().get(item.instance as usize);
         let id = inst.map(|i| i.identity);
         let body = &self.scratch[8..];
-        if let Some(cache) = self.texts.get(body) {
+        if let Some(cache) = self.texts.get(body)
+            && !inst.and_then(|i| i.properties.slice(session.properties()))
+                .and_then(|props| loom_runtime::layout::host_text::host_text_ref(props, session.values()))
+                .is_some_and(|(_, generation)| generation == 0)
+        {
             if let Some((answer, broke)) = cache.find(width, floored) {
                 self.last_broke = id.map(|id| (id, broke));
                 return Some(answer);
@@ -3257,6 +3264,103 @@ pub(crate) fn recited_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f
 }
 
 #[test]
+fn repainting_unversioned_host_text_measures_the_current_registration() {
+    use Input::{Int, Text};
+    thread_local! { static HEIGHT: std::cell::Cell<i64> = const { std::cell::Cell::new(16) }; }
+    extern "C" fn measure(_: u64, kind: u32, request: u64, _: usize) {
+        if kind == host::TEXT {
+            let reply = stage::packet(b"LPI1", &[Int(70), Int(HEIGHT.get())]);
+            assert!(host::answer(request, Some(&reply)));
+        }
+    }
+    for root in ["", r#".background(.accent).cornerRadius(10, curve: "drawn").id("flat")"#] {
+        let source = format!(r##"
+            state paintColor = "#112233"
+            ZStack {{
+                Text(spans: [["text": "Span fallback", "host": "chat/paint"]]).frame(width: 300).color(paintColor).id("t")
+            }}{root}
+        "##);
+        HEIGHT.set(16);
+        let mut stage = stage::Stage::ready_measured_by(&source, measure);
+        stage.on_mac = true;
+        stage.size = [300., 300.];
+        stage.draw(0., &[]);
+        let element = stage.element("t");
+        let height = |stage: &stage::Stage| stage.page(|live| live.page.snapshot().unwrap().layout.layout.tree.n(element).frame.height);
+        assert_eq!(height(&stage), 16.);
+        for (color, before, after) in [("#334455", 16, 64), ("#556677", 64, 17), ("#112233", 17, 32)] {
+            HEIGHT.set(after);
+            stage.set("paintColor", Text(color));
+            assert_eq!(height(&stage), before as f64);
+            stage.draw(1., &[]);
+            assert_eq!(height(&stage), after as f64);
+        }
+    }
+}
+
+#[test]
+fn voiceover_measures_the_hosted_service_link_with_its_drawn_lines() {
+    use Input::{Bool, Double, Int, List, Null, Text};
+    extern "C" fn measure(_: u64, kind: u32, request: u64, _: usize) {
+        let reply = match kind {
+            host::TEXT => stage::packet(b"LPI1", &[Int(250), Int(32)]),
+            host::SHOWN_TEXT => stage::packet(b"LPI1", &[
+                Bool(false), Text("Open details today\nThis notice has two lines."),
+                List(&[List(&[Int(5), Int(7), Text("details")])]), List(&[]),
+            ]),
+            host::TEXT_ROWS => stage::packet(b"LPI1", &[
+                List(&[Int(0), Int(0), Int(16), List(&stage::numbers((0..=19).map(|i| i * 8)))]),
+                List(&[Int(19), Int(16), Int(16), List(&stage::numbers((0..=26).map(|i| i * 8)))]),
+            ]),
+            _ => return,
+        };
+        assert!(host::answer(request, Some(&reply)));
+    }
+    let source = r#"
+        meta accessibilityLinkFrames = true
+        meta hitTestDepthContainer = "stack"
+        state covered = false
+        ZStack(alignment: .topLeading) {
+            Button { Text("Cover") }.frame(width: 250, height: 40).id("cover").zIndex(1).hidden(!covered)
+            Text(spans: [["text": "Open details today", "host": "notice/details"]]).id("body")
+        }.id("stack")
+    "#;
+    let mut stage = stage::Stage::ready_measured_by(source, measure);
+    stage.size = [250., 80.];
+    stage.on_mac = true;
+    stage.draw(0., &[]);
+    let body = stage.instance("body");
+    let check = |stage: &stage::Stage, height: i64| {
+        let hit = |x, y| {
+            let tree = query(stage.id, &[
+                Text("accessTree"), Bool(false), Int(0), Int(0), Int(250), Int(height), Int(0), Null,
+                Double(x), Double(y), Null, List(&[]), List(&[]), Bool(true),
+            ]).unwrap();
+            u32::from_le_bytes(tree[tree.len() - 4..].try_into().unwrap())
+        };
+        let top = stage::Reply(&query(stage.id, &[Text("frame"), Text("body")]).unwrap()).numbers::<4>()[1];
+        let y = top + 4.;
+        assert_eq!(hit(68., y), 1);
+        assert_eq!(hit(1., y), 0);
+        let revision = stage.page(|live| live.page.snapshot().unwrap().revision);
+        let frame = query(stage.id, &[Text("linkFrame"), Int(revision as i64), Int(body.into()), Int(5), Int(12),
+            Bool(true), Int(0), Int(0), Int(250), Int(height)]).unwrap();
+        let [x, y, w, h] = stage::Reply(&frame).numbers();
+        assert_eq!([x, y, w], [40., top, 56.]);
+        assert!(h > 0. && h <= height.min(16) as f64);
+        if height == 8 { assert_eq!(hit(68., y + h + 1.), 0); }
+    };
+    check(&stage, 80);
+    stage.draw(1., &[("covered", Bool(true))]);
+    let tree = query(stage.id, &[Text("accessTree"), Bool(false), Int(0), Int(0), Int(250), Int(80), Int(0), Null,
+        Int(68), Int(24), Null, List(&[]), List(&[]), Bool(true)]).unwrap();
+    assert_eq!(u32::from_le_bytes(tree[tree.len() - 4..].try_into().unwrap()), 0);
+    stage.size[1] = 8.;
+    stage.draw(2., &[("covered", Bool(false))]);
+    check(&stage, 8);
+}
+
+#[test]
 fn voiceover_finds_both_lines_of_a_wrapped_link() {
     use Input::{Bool, Double, Int, List, Null, Text};
     extern "C" fn measure<const RTL: bool>(_: u64, kind: u32, request: u64, _: usize) {
@@ -3293,9 +3397,10 @@ fn voiceover_finds_both_lines_of_a_wrapped_link() {
     }
 }
 
-fn link_rows(snapshot: &loom_runtime::page::Snapshot<'_, '_>, metrics: &Measurements, instance: u32) -> Option<loom_runtime::controls::typing::Rows> {
+fn link_rows(snapshot: &loom_runtime::page::Snapshot<'_, '_>, metrics: &Measurements, shown: &ShownTexts, instance: u32) -> Option<loom_runtime::controls::typing::Rows> {
     let spot = snapshot.layout.text_spot(snapshot.session, instance, loom_runtime::controls::Point::default()).ok()??;
-    interaction::measured_rows(snapshot, metrics, instance, spot.inner, &spot.text, None)
+    let text = shown.get(&instance).map_or(spot.text.as_str(), |registered| registered.text.as_str());
+    interaction::measured_rows(snapshot, metrics, instance, spot.inner, text, None)
 }
 
 fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f64,y:f64,focus:u64,recited:&[u32],shown:ShownTexts,direct:bool)->Option<Vec<u8>> {
@@ -3459,7 +3564,7 @@ fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f
                 out.count(links.len())?;
                 if direct && live.display_link && !links.is_empty() && hit as usize == row
                     && let Some((x, y)) = local
-                    && let Some(rows) = link_rows(&snapshot, &live.metrics, node.instance)
+                    && let Some(rows) = link_rows(&snapshot, &live.metrics, &live.hosted_texts, node.instance)
                     && (rows.area.x..rows.area.x + rows.area.width).contains(&x)
                     && (rows.area.y..rows.area.y + rows.area.height).contains(&y)
                     && let Some(line) = rows.rows.iter().find(|line| (line.y..line.y + line.height).contains(&y))
@@ -3765,7 +3870,7 @@ pub(crate) fn advance_display(id: u64, now: f64) -> Option<bool> {
     live.page.frame_tick();
     let snap = live.page.snapshot().ok()?;
     if !live.display_link || !snap.layout.follows(snap.session) { return None }
-    if live.media.playback.held() || live.page.holds_effects() || snap.layout.asks_for_more() || live.page.owes_document_events(now) { return Some(false) }
+    if live.media.playback.held() || crate::split::moves(live.split) || live.page.holds_effects() || snap.layout.asks_for_more() || live.page.owes_document_events(now) { return Some(false) }
     tick(live, now, Output::Advance)?;
     if matches!(live.awaited_scroll, Some(AwaitedScroll::Jump(_))) { live.collect_landings(); }
     audio::follow(live);
@@ -5213,7 +5318,11 @@ mod appearance_tests;
 #[cfg(test)]
 mod child_swap_tests;
 #[cfg(test)]
+mod layer_content_tests;
+#[cfg(test)]
 mod code_cells_tests;
+#[cfg(test)]
+mod bound_code_tests;
 #[cfg(test)]
 mod pointer_tests;
 #[cfg(test)]
@@ -5224,6 +5333,8 @@ mod press_tests;
 mod spoken_tests;
 #[cfg(test)]
 mod reading_tests;
+#[cfg(test)]
+mod rich_span_tests;
 #[cfg(test)]
 mod access_tests;
 #[cfg(test)]

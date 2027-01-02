@@ -12,7 +12,7 @@ use crate::{
     runner::Fonts,
 };
 use loom_compiler::{NodeKind, PropKey};
-use loom_runtime::model::Frame;
+use loom_runtime::{layout::tree::bit, model::Frame};
 
 pub fn all(screen: &Screen, rows: &[Row]) -> Vec<Finding> {
     let mut issues = insets(rows);
@@ -228,6 +228,10 @@ pub fn validate(screen: &Screen, rows: &[Row], safe: Frame) -> Vec<Finding> {
         }
         let leading = is(i, NodeKind::Vstack)
             && super::string(screen, row.index, PropKey::Align) == "leading";
+        let rtl = leading
+            && page
+                .element(row.index)
+                .is_some_and(|e| page.layout.tree.n(e).has(bit::RTL));
         let mut prior = None;
         for &next in &children[i] {
             let [x, y, w, h] = frame(next);
@@ -239,12 +243,22 @@ pub fn validate(screen: &Screen, rows: &[Row], safe: Frame) -> Vec<Finding> {
                 if a < x + w && x < a + c && b < y + h && y < b + d {
                     flag(next, "overlap", format!("Intersects {}", rows[prev].name()))
                 }
-                if leading && (a - x).abs() > 1. {
-                    flag(
-                        next,
-                        "alignment",
-                        format!("Left edge {x:?} vs {a:?} of {}", rows[prev].name()),
-                    )
+                if leading {
+                    let (edge, current, previous) = if rtl {
+                        ("Right", x + w, a + c)
+                    } else {
+                        ("Left", x, a)
+                    };
+                    if (current - previous).abs() > 1. {
+                        flag(
+                            next,
+                            "alignment",
+                            format!(
+                                "{edge} edge {current:?} vs {previous:?} of {}",
+                                rows[prev].name()
+                            ),
+                        )
+                    }
                 }
             }
             prior = Some(next);

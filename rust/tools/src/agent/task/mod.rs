@@ -176,18 +176,12 @@ impl<'a> Task<'a> {
         Page::new(compiled, &format!("{}.loom", self.id), self.env)
     }
 
-    fn check(&self, source: &str) -> std::result::Result<Compiled, String> {
+    fn check(&self, source: &str, original: &Page<'_>) -> Result<Compiled> {
         let compiled = self
             .compile(source)
             .map_err(|e| shortened(&problem(&e, source, self.file)))?;
-        let base = self
-            .compile(&self.source)
-            .map_err(|_| format!("no screen {}", self.id))?;
-        let missing = base
-            .document
-            .state
-            .iter()
-            .map(|slot| slot.name.as_ref())
+        let missing = original
+            .state_names()
             .filter(|name| {
                 !compiled
                     .document
@@ -203,10 +197,7 @@ impl<'a> Task<'a> {
         }
     }
 
-    fn review(&self, candidate: Compiled, goal: &Goal) -> Result<Review> {
-        let original = self
-            .compile(&self.source)
-            .map_err(|e| describe(&e, self.file))?;
+    fn review(&self, before: &Page<'_>, candidate: Compiled, goal: &Goal) -> Result<Review> {
         let presentation = candidate
             .document
             .meta
@@ -214,7 +205,6 @@ impl<'a> Task<'a> {
             .and_then(Value::as_str)
             .unwrap_or("screen")
             .to_owned();
-        let before = self.page(original)?;
         let after = self.page(candidate)?;
         let scenario = self.scenario()?;
         let mut review = Review {
@@ -311,7 +301,6 @@ impl<'a> Task<'a> {
         let page = self.page(compiled)?;
         let mut issues = relevant(page.preview(&scenario, false)?, &goal);
         issues.extend(relevant(page.preview(&scenario, true)?, &goal));
-        drop(page);
         report.before = issues.len();
         report.remaining = issues.len();
         if issues.is_empty() {
@@ -349,7 +338,7 @@ impl<'a> Task<'a> {
             entry.set("step", Value::Int(step));
             entry.set("before", Value::Int(report.remaining as i64));
             entry.set("decision", Value::string("discard"));
-            let accepted = self.attempt(&edits, &best, &goal, report.remaining, &mut entry);
+            let accepted = self.attempt(&page, &edits, &best, &goal, report.remaining, &mut entry);
             entry.set("edits", edits);
             let accepted = accepted.unwrap_or_else(|failure| {
                 entry.set("failure", Value::string(&failure));
@@ -387,6 +376,7 @@ impl<'a> Task<'a> {
 
     fn attempt(
         &self,
+        original: &Page<'_>,
         edits: &Value,
         best: &str,
         goal: &Goal,
@@ -395,8 +385,10 @@ impl<'a> Task<'a> {
     ) -> Result<Option<(String, Vec<Finding>)>> {
         let source =
             ast::apply(best, edits.as_list().unwrap_or_default()).map_err(|e| shortened(&e))?;
-        let compiled = self.check(&source)?;
-        let review = self.review(compiled, goal).map_err(|e| shortened(&e))?;
+        let compiled = self.check(&source, original)?;
+        let review = self
+            .review(original, compiled, goal)
+            .map_err(|e| shortened(&e))?;
         entry.set("tests", Value::Int(review.tests as i64));
         entry.set("remaining", Value::Int(review.remaining.len() as i64));
         entry.set("passed", Value::Bool(review.passed));

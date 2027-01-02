@@ -675,6 +675,97 @@ fn a_reset_and_a_closed_window_drop_what_waits() {
 }
 
 #[test]
+fn a_scroll_pans_the_picture_and_command_scroll_zooms() {
+    use Input::{Bool, Double};
+    let mut picture = Picture::new([100., 100.]);
+    picture.room = [200., 200.];
+    picture.flipped = true;
+    picture.reset();
+    let scroll = |picture: &mut Picture, dx, dy, command| {
+        let turn = [
+            Double(dx), Double(dy), Bool(command), Bool(false), Bool(false),
+            Bool(true), Bool(true), Double(100.), Double(100.),
+        ];
+        picture.ask("wheel", &turn);
+        assert!(!matches!(picture.field("passes"), Value::Bool(true)));
+    };
+    scroll(&mut picture, 0., 40., true);
+    assert_ne!(picture.zoom(), 1.);
+    picture.reset();
+    picture.set("most", Double(8.));
+    for _ in 0..3 {
+        picture.add(1., [100., 100.]);
+    }
+    let [x, y, _, _] = picture.body;
+    scroll(&mut picture, 15., 0., false);
+    assert_eq!(picture.body[..2], [x + 15., y]);
+    scroll(&mut picture, 0., -12., false);
+    assert_eq!(picture.body[..2], [x + 15., y - 12.]);
+}
+
+#[test]
+fn a_nonfinite_limit_or_width_keeps_the_picture() {
+    let mut picture = Picture::new([100., 100.]);
+    picture.room = [200., 200.];
+    picture.flipped = true;
+    let check_width = |picture: &mut Picture| {
+        picture.ask("fitted", &[]);
+        assert!(picture.frame("fitted").unwrap()[2].is_finite());
+        assert!(picture.body[2].is_finite());
+    };
+    for limit in [0., f64::INFINITY, f64::NAN] {
+        picture.reset();
+        picture.set("most", Input::Double(limit));
+        picture.step(0.5);
+        picture.wait(1.);
+        check_width(&mut picture);
+    }
+    picture.resize([f64::NAN, 100.]);
+    check_width(&mut picture);
+}
+
+#[test]
+fn detaching_on_zoom_cancels_the_pending_pinch_size() {
+    for wait in [0., 0.4] {
+        let mut picture = Picture::new([100., 100.]);
+        picture.room = [200., 200.];
+        picture.flipped = true;
+        picture.reset();
+        picture.pinch(1., [100., 100.], "ended");
+        let mut reports = picture.stall(wait, |picture, _| picture.leave());
+        reports.extend(picture.wait_and(0.4, |picture, _| picture.leave()));
+        assert_eq!(reports, [Report::Zoom(2.)]);
+    }
+}
+
+#[test]
+fn the_size_callback_decides_which_zoom_is_reported() {
+    for action in ["leave", "reset", "add"] {
+        let mut picture = Picture::new([100., 100.]);
+        picture.room = [200., 200.];
+        picture.flipped = true;
+        picture.reset();
+        picture.smart([100., 100.]);
+        let reports = picture.wait_and(0.3, |picture, report| {
+            if let Report::Size(_) = report {
+                match action {
+                    "leave" => picture.leave(),
+                    "reset" => { picture.reset(); }
+                    "add" => { picture.add(1., [0., 0.]); }
+                    _ => unreachable!(),
+                }
+            }
+        });
+        let size = Report::Size([300., 300.]);
+        if action == "add" {
+            assert_eq!(reports, [size, Report::Zoom(4.)]);
+        } else {
+            assert_eq!(reports, [size]);
+        }
+    }
+}
+
+#[test]
 fn a_call_of_the_app_decides_about_the_report_after_it() {
     for late in [false, true] {
         let hear = |picture: &mut Picture, call: fn(&mut Picture, &Report)| {

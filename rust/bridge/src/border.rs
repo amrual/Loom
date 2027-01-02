@@ -3657,18 +3657,18 @@ use crate::menu;
 mod text_checking {
     use super::{FAILED_ANSWER, LoomBridgeAnswer, guard, lend, lend_optional, lend_written, spelling};
     use crate::{page::spelling as field, text_editor};
-    use loom_runtime::controls::text_checking::{self as checking, Span};
+    use loom_runtime::controls::{editor_menu, text_checking::{self as checking, Span}};
 
     #[repr(C)]
     #[derive(Default)]
-    struct Flags { marked: bool, pending: bool, next: Span }
+    struct Flags { marked: bool, pending: bool, update_typing: bool, next: Span, count: usize }
 
     fn flags(editor: u64, scope: Span, rows: &mut [isize], caret: Option<isize>, length: isize, selection: Span, pending: bool) -> Flags {
         let (count, skipped) = checking::classify(rows, caret, length);
         if selection.location >= 0 {
             let words = rows[..count * 4].as_chunks::<4>().0.iter().filter(|row| row[0] == checking::SPELLING);
             let next = checking::next(words.map(|row| Span::new(row[1], row[2])), selection);
-            return Flags { marked: false, pending, next: next.unwrap_or_default() };
+            return Flags { pending, next: next.unwrap_or_default(), ..Flags::default() };
         }
         let marked = editor != 0 && text_editor::edit(editor, |editor| {
             if let Some(skipped) = skipped {
@@ -3677,7 +3677,7 @@ mod text_checking {
             editor.marks.checked(scope.clamp(length), &rows[..count * 4]);
             !editor.marks.runs().is_empty()
         });
-        Flags { marked, pending, next: Span::default() }
+        Flags { marked, pending, ..Flags::default() }
     }
 
     control_calls! {
@@ -3703,14 +3703,31 @@ mod text_checking {
                 }
             }).unwrap_or(Span::new(checking::NOT_FOUND, 0))
         };
-        fn loom_checking_classify(editor:u64,scope:Span,speller:u64,rows:*mut isize,count:usize,typing:bool,caret:isize,length:isize,selection:Span) -> Flags = Flags::default(), {
+        fn loom_checking_classify(request:u32,editor:u64,scope:Span,speller:u64,rows:*mut isize,count:usize,typing:bool,caret:isize,length:isize,selection:Span) -> Flags = Flags::default(), {
             let typed = typing.then_some(caret);
-            if speller == 0 {
-                lend_written(rows, count.saturating_mul(4), |rows| flags(editor, scope, rows.unwrap_or_default(), typed, length, selection, false))
-            } else {
-                text_editor::checked(editor, speller, scope, typed)
+            match request {
+                0 if speller != 0 => text_editor::checked(editor, speller, scope, typed)
                     .map(|(mut rows, pending)| flags(editor, scope, &mut rows, typed, length, selection, pending))
-                    .unwrap_or_default()
+                    .unwrap_or_default(),
+                0 => lend_written(rows, count.saturating_mul(4), |rows| {
+                    flags(editor, scope, rows.unwrap_or_default(), typed, length, selection, false)
+                }),
+                1 => lend_written(rows, count.saturating_mul(4), |rows| {
+                    let Some(rows) = rows else { return Flags::default() };
+                    let (order, candidates) = rows.split_at_mut(count);
+                    let count = checking::plan(candidates, caret, length, (!typing).then_some(scope), order);
+                    Flags { count, ..Flags::default() }
+                }),
+                2 => lend_written(rows, count.saturating_mul(3), |rows| {
+                    let edits = rows.unwrap_or_default().as_chunks::<3>().0.iter().map(|&[at, old, new]| {
+                        (at as usize..at.saturating_add(old) as usize, new as usize)
+                    });
+                    let bounds = |r: Span| r.location as usize..r.end() as usize;
+                    let adjusted = editor_menu::adjusted(bounds(selection), bounds(scope), edits);
+                    let next = Span::new(adjusted.range.start as isize, adjusted.range.len() as isize);
+                    Flags { next, update_typing: adjusted.update_typing, ..Flags::default() }
+                }),
+                _ => Flags::default(),
             }
         };
         fn loom_checking_mark(editor:u64,index:isize) -> text_editor::Mark = text_editor::Mark::default(), text_editor::mark(editor, index);
@@ -3758,13 +3775,13 @@ mod text_checking {
     fn rows_are_read_in_place_and_null_buffers_only_count() {
         let editor = crate::text_editor::tests::opened("one two\nthree 👍 four\n", 200.);
         let mut rows = [1, 0, 2, 3, 2, 10, 1, 2, 1, 0, 30, 4, 7, 7, 7, 7];
-        let found = loom_checking_classify(editor, Span::new(0, 20), 0, rows.as_mut_ptr(), 3, true, 31, 20, Span::new(-1, 0));
+        let found = loom_checking_classify(0, editor, Span::new(0, 20), 0, rows.as_mut_ptr(), 3, true, 31, 20, Span::new(-1, 0));
         assert!(found.marked);
         assert_eq!(rows[..8], [1, 2, 3, 0, 2, 11, 2, 0]);
         assert_eq!(rows[12..], [7, 7, 7, 7]);
         assert_eq!(loom_checking_rechecks(editor, false, false, Span::new(31, 0)), Span::new(checking::NOT_FOUND, 0));
         assert_eq!(loom_checking_rechecks(editor, false, false, Span::new(0, 0)), Span::new(30, 4));
-        let empty = loom_checking_classify(0, Span::default(), 0, std::ptr::null_mut(), 2, false, 0, 20, Span::default());
+        let empty = loom_checking_classify(0, 0, Span::default(), 0, std::ptr::null_mut(), 2, false, 0, 20, Span::default());
         assert_eq!((empty.marked, empty.next), (false, Span::default()));
         let dots = |places: &mut [f64]| checking::dots([10., 30.], 14., [0., 20.], 0., 0., places);
         let (y, count) = dots(&mut []);
@@ -3773,12 +3790,20 @@ mod text_checking {
         assert_eq!((count, y, checking::DOT), (5, 26., 2.5));
         assert_eq!((filled.1, places), (5, [0., 4., 8., 12., 16., 0.]));
         let mut words = [1, 0, 5, 3, 1, 0, 15, 1];
-        let wrap = loom_checking_classify(0, Span::default(), 0, words.as_mut_ptr(), 2, false, 0, 20, Span::new(18, 2));
+        let wrap = loom_checking_classify(0, 0, Span::default(), 0, words.as_mut_ptr(), 2, false, 0, 20, Span::new(18, 2));
         assert_eq!(wrap.next, Span::new(5, 3));
-        let mut order = [9; 3];
-        let plan = [2, 0, 4, 0, 4, 1, 1, 2, 2];
-        assert_eq!(checking::plan(&plan, 5, 1, &mut order), 2);
-        assert_eq!(order, [1, 0, 9]);
+        let mut plan = [9, 9, 9, 2, 0, 4, 0, 4, 1, 1, 2, 2];
+        let planned = loom_checking_classify(1, 0, Span::default(), 0, plan.as_mut_ptr(), 3, true, 5, 1, Span::default());
+        assert_eq!(planned.count, 2);
+        assert_eq!(plan[..3], [1, 0, 9]);
+        let scope = Span::new(2, 8);
+        let mut edits = [6, 2, 5, 2, 1, 0];
+        let selected = loom_checking_classify(2, 0, scope, 0, edits.as_mut_ptr(), 2, false, 0, 12, scope);
+        assert_eq!(selected.next, Span::new(2, 10));
+        assert!(!selected.update_typing);
+        let caret = loom_checking_classify(2, 0, scope, 0, edits.as_mut_ptr(), 2, false, 0, 12, Span::new(7, 0));
+        assert_eq!(caret.next, Span::new(10, 0));
+        assert!(caret.update_typing);
         assert_eq!(loom_typing_caret(10, [0, 3, 5, 10, 2, 9].as_ptr(), 2, 99, 0, 0), 19);
         assert!(crate::free(editor));
     }

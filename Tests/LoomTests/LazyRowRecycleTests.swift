@@ -448,6 +448,55 @@ final class LazyRowRecycleTests: XCTestCase {
         XCTAssertEqual(first(.text, visibleSecond)?.style.text, "b")
     }
 
+    func testLeaseRequiresTheOriginalTrustedLazyList() throws {
+        let source = """
+        state rows = []
+        ScrollView { List { for row in rows key row.k { Text(row.k).frame(height: row.h) } } }
+        """
+        let trusted = try runtime(source)
+        let owned = try list(trusted)
+        let other = try runtime(source)
+        let foreign = try list(other)
+        let untrusted = try runtime(source, trust: .untrusted)
+        var admitted = 0
+        let prepare: (LoomLazyRowLifetime, Value) -> Void = { _, _ in admitted += 1 }
+        XCTAssertFalse(untrusted.bindLazyRowResources(to: try list(untrusted), prepare: prepare, retire: { _ in }))
+        XCTAssertFalse(untrusted.bindLazyRowResources(to: owned, prepare: prepare, retire: { _ in }))
+        XCTAssertFalse(trusted.bindLazyRowResources(to: foreign, prepare: prepare, retire: { _ in }))
+        XCTAssertTrue(trusted.bindLazyRowResources(to: owned, prepare: prepare, retire: { _ in }))
+        XCTAssertFalse(trusted.bindLazyRowResources(to: owned, prepare: prepare, retire: { _ in }))
+        trusted.lazyAllowed = false
+        trusted.set("rows", .list((0..<6).map { .record(["k": .string("r\($0)"), "h": .int(40), "rev": .int(1)]) }))
+        _ = trusted.flush()
+        XCTAssertEqual(admitted, 0)
+    }
+
+    func testAnImmediateRebindRetiresOnlyTheFormerLease() throws {
+        for (count, next) in [(12, 0), (100, 99)] {
+            let rt = try runtime("List { for i in range(\(count)) key i { Text(str(i)).frame(height: 40) } }")
+            let rows = try list(rt)
+            var made: [LoomLazyRowLifetime] = []
+            var ended: [LoomLazyRowLifetime] = []
+            XCTAssertTrue(rt.bindLazyRowResources(to: rows, prepare: { [weak rt, weak rows] life, _ in
+                guard let rt, let rows else { return }
+                made.append(life)
+                XCTAssertNil(rt.realize(rows, row: 0))
+                XCTAssertNil(rt.realize(rows, row: 1))
+            }, retire: { ended.append($0) }))
+            let original = try XCTUnwrap(rt.realize(rows, row: 0))
+            _ = rt.flush()
+            let first = try XCTUnwrap(made.first)
+            rt.unrealize(rows, row: 0)
+            XCTAssertTrue(ended.isEmpty)
+            XCTAssertTrue(rt.realize(rows, row: next) === original)
+            XCTAssertEqual(made.count, 2)
+            XCTAssertNotEqual(first, made.last)
+            _ = rt.flush()
+            rt.finishLazyRowRemovals()
+            XCTAssertEqual(ended, [first])
+        }
+    }
+
     func testReboundRowReadsStateFlushedByResourceRetirement() throws {
         let rt = try runtime("""
         state draft = "old"

@@ -6,5 +6,5 @@ mod images;
 mod presentation;
 
 pub use folder::{Mockup, MockupError, MockupFolder, Stamps, Watch, changed_entries, changed_names, is_valid_name};
-pub use images::{IMAGE_PREFIX, image_bytes, image_handled, image_path};
+pub use images::{IMAGE_PREFIX, image_bytes, image_handled, image_path, image_stamp};
 pub use presentation::Presentation;

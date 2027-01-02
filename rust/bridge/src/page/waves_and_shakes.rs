@@ -79,7 +79,7 @@ impl Stage {
         })
     }
 
-    fn code(&self) -> CodeFieldSample {
+    pub(super) fn code(&self) -> CodeFieldSample {
         let at = self.instance("code");
         self.page(|live| live.page.snapshot().unwrap().display.drawing().unwrap().code_field(at).unwrap().clone())
     }

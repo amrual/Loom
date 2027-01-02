@@ -1,0 +1,10 @@
+state offset = 0
+state section = 0
+VStack(spacing: 0) {
+    Text("section \(section)").frame(height: 20).id("label")
+    ScrollView(offset: $offset) {
+        List(spacing: 0) {
+            for i in range(400) key i { Text("Row \(i)").frame(height: 24 + (i % 4) * 8).fillWidth().id("row_\(i)") }
+        }.fillWidth()
+    }.fillWidth().grow(1).onChange(of: floor(offset / 100)) { section = newValue }.id("feed")
+}.fillWidth().fillHeight()

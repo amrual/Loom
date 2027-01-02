@@ -56,30 +56,6 @@ enum TextEditorUnderline {
     case clause
 }
 
-struct TextEditorGiven {
-    struct Line {
-        struct Cell {
-            var range: NSRange
-            var minX: CGFloat
-            var maxX: CGFloat
-            var isRightToLeft: Bool
-        }
-
-        var range: NSRange
-        var rect: CGRect
-        var used: CGRect
-        var baseline: CGFloat
-        var cells: [Cell]
-        var carets: [(index: Int, x: CGFloat)] = []
-        var turned: [NSRange] = []
-    }
-
-    var used: CGRect
-    var extra: CGRect
-    var lines: [Line]
-    var heights: CGPoint
-}
-
 class TextEditorLines {
     static let unlimited: CGFloat = 10_000_000
     static let lineBreaks = CharacterSet(charactersIn: "\n\u{B}\u{C}\r\u{85}\u{2028}\u{2029}")
@@ -139,7 +115,10 @@ class TextEditorLines {
 
     var typingFonts: (typed: LoomFont, plain: LoomFont) { (typing.font, typing.plain) }
 
-    func given() -> TextEditorGiven? { nil }
+    func writeLayout(to packet: inout TextEditorPacket) {
+        packet.flag(false)
+        packet.flag(false)
+    }
 
     func noteEdit(_ range: NSRange, length: Int) {
         isStale = true
@@ -238,7 +217,6 @@ class TextEditorLines {
         let unstyled = index(LoomFont.named("Helvetica", size: 12) ?? .systemFont(ofSize: 12)), plain = index(typing.plain)
         let typed = styles.count
         styles.append((index(typing.font), [:], typing.paragraph, 0))
-        let given = given()
         var packet = TextEditorPacket()
         packet.byte(formatted ? 5 : 0)
         packet.range(NSRange(location: change.start, length: change.old))
@@ -272,27 +250,7 @@ class TextEditorLines {
         packet.count(typed)
         packet.count(plain)
         packet.number(typing.caret)
-        packet.some(given?.heights) { $0.point($1) }
-        packet.some(given) { packet, given in
-            packet.rect(given.used)
-            packet.rect(given.extra)
-            packet.list(given.lines) { packet, line in
-                packet.range(line.range)
-                packet.rect(line.rect)
-                packet.rect(line.used)
-                packet.number(line.baseline)
-                packet.list(line.cells) { packet, cell in
-                    packet.range(cell.range)
-                    packet.numbers(cell.minX, cell.maxX)
-                    packet.flag(cell.isRightToLeft)
-                }
-                packet.list(line.carets) { packet, caret in
-                    packet.count(caret.index)
-                    packet.number(caret.x)
-                }
-                packet.list(line.turned) { $0.range($1) }
-            }
-        }
+        writeLayout(to: &packet)
         packet.count(marks.1)
         packet.append(marks.0)
         return packet

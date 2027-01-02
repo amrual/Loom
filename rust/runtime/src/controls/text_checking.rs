@@ -201,27 +201,34 @@ pub fn typing_kinds(quote: bool, separator: bool, settings: u32) -> u32 {
     settings & (typed | DASH | boundary)
 }
 
-pub fn plan(rows: &[isize], caret: isize, typed: isize, order: &mut [usize]) -> usize {
+pub fn plan(rows: &[isize], caret: isize, typed: isize, scope: Option<Span>, order: &mut [isize]) -> usize {
     let (rows, _) = rows.as_chunks::<3>();
     let before = caret.saturating_sub(typed);
-    let mut accepted: Vec<(usize, Span)> = Vec::new();
+    let span = |i: isize| {
+        let [_, location, length] = rows[i as usize];
+        Span::new(location, length)
+    };
+    let mut count = 0;
     for (at, &[kind, location, length]) in rows.iter().enumerate() {
         let range = Span::new(location, length);
-        let fits = match kind {
-            0 => range.location <= caret.saturating_sub(1) && range.end() >= caret,
-            1 => range.end() >= before,
-            2 | 3 => range.end() == before,
-            _ => false,
+        let fits = if let Some(scope) = scope {
+            length == 0 || location >= scope.location && range.end() <= scope.end()
+        } else {
+            let fits = match kind {
+                0 => location <= caret.saturating_sub(1) && range.end() >= caret,
+                1 => range.end() >= before,
+                2 | 3 => range.end() == before,
+                _ => false,
+            };
+            fits && !order[..count].iter().any(|&i| span(i).overlaps(range))
         };
-        if fits && !accepted.iter().any(|kept| kept.1.overlaps(range)) {
-            accepted.push((at, range));
+        if fits {
+            let Some(slot) = order.get_mut(count) else { break };
+            *slot = at as isize;
+            count += 1;
         }
     }
-    accepted.sort_by(|first, second| second.1.location.cmp(&first.1.location));
-    let count = accepted.len().min(order.len());
-    for (place, kept) in order.iter_mut().zip(&accepted) {
-        *place = kept.0;
-    }
+    order[..count].sort_unstable_by_key(|&i| (std::cmp::Reverse(span(i).location), i));
     count
 }
 

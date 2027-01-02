@@ -2923,6 +2923,9 @@ impl PageLayout {
         let paint = &self.paints[e as usize];
         let was_reached = tree.n(e).has(bit::REACHED);
         let repaints = !self.reaches.is_empty() && *paint != next.paint;
+        let refresh_host = kind == Kind::Text && side & side::REFRESHED != 0
+            && paint.foreground != next.paint.foreground && session.trust() == crate::model::Trust::App
+            && matches!(super::host_text::host_text_ref(props, session.values()), Some((_, 0)));
         let clips = paint.clips != next.paint.clips;
         let lifts = paint.depth != next.paint.depth;
         self.raised += usize::from(next.paint.depth != 0.0);
@@ -3017,7 +3020,7 @@ impl PageLayout {
         if font_changed && tree.n(e).kids.count != 0 {
             tree.invalidate_subtree(e);
         }
-        let mut layout = restyled || rewritten || font_changed;
+        let mut layout = restyled || rewritten || font_changed || refresh_host;
         let mut change = ParentChange::None;
         if restyled {
             if tree.n(e).parent == NIL

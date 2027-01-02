@@ -63,6 +63,8 @@ fn response(request: &Value) -> Option<Value> {
             .map_or(Value::Null, |path| Value::string(&path.to_string_lossy())),
         "image-data" => mockups::image_bytes(&folder()?, name?)
             .map_or(Value::Null, |bytes| Value::string(&loom_wire_bytes::encode_base64(&bytes))),
+        "stamp" => mockups::image_stamp(&folder()?, name?)
+            .map_or(Value::Null, |stamp| Value::string(&stamp)),
         "state" => match folder()?.state(name?) {
             Ok(record) => Value::Record(record),
             Err(error) => Value::string(&error.to_string()),

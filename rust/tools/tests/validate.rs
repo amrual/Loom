@@ -94,6 +94,38 @@ fn both(lines: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn leading_alignment_follows_the_direction_of_the_stack() {
+    let stack = r#"VStack(align: .leading, spacing: 4) {
+    Rect().width(60).height(20).id("thin")
+    Rect().width(80).height(20).id("wide")
+    Rect().width(75).height(20).offset(x: 5).id("shifted")
+}.width(100)"#;
+    let forced = format!("{stack}.layoutDirection(.leftToRight)");
+    let mock = r#"{"scenarios":{"rtl":{"direction":"rtl"}}}"#;
+    let folder = Folder::new(
+        "validate-leading",
+        &[
+            ("leading.loom", stack),
+            ("leading.mock.json", mock),
+            ("override.loom", &forced),
+            ("override.mock.json", mock),
+        ],
+    );
+    assert_eq!(
+        folder.findings("leading.loom --width 100"),
+        both(&["alignment | shifted | leading.loom:4:5 | Left edge 5.0 vs 0.0 of wide"])
+    );
+    assert_eq!(
+        folder.findings("leading.loom --width 100 --scenario rtl"),
+        both(&["alignment | shifted | leading.loom:4:5 | Right edge 95.0 vs 100.0 of wide"])
+    );
+    assert_eq!(
+        folder.findings("override.loom --width 100 --scenario rtl"),
+        both(&["alignment | shifted | override.loom:4:5 | Left edge 5.0 vs 0.0 of wide"])
+    );
+}
+
+#[test]
 fn places_are_judged_after_the_actions_of_the_scenario() {
     let mock = r#"{"scenarios":{"tapped":{"actions":[{"tap":"tap"}],"theme":"dark"}}}"#;
     let folder = Folder::new(

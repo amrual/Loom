@@ -159,7 +159,7 @@ final class ToggleLensTests: LoomUITestCase {
             XCTAssertNil(shown.lens)
             XCTAssertEqual(shown.knob?.opacity, 1)
         }
-        XCTAssertEqual(view.thumbLenses.mounted.count, 0)
+        XCTAssertEqual(view.mountedLensCount, 0)
         view.mouseUp(with: mouse(.leftMouseUp, at: toggle, in: view))
         XCTAssertNil(shown.lens)
         XCTAssertEqual(shown.knob?.opacity, 1)

@@ -514,6 +514,19 @@ fn set_hint_beside_caret(label: &mut loom_runtime::controls::field_label::FieldL
     }
 }
 
+const BITMAP_SIDE: f64 = 8192.;
+const BITMAP_PIXELS: f64 = 4096. * 4096.;
+
+fn tall_text(size: [f64; 2], scale: f64, hosted: bool) -> bool {
+    let [horizontal, vertical] = loom_render::page_text::OUTSET;
+    let height = (size[1] * scale).ceil() + (vertical * 2. * scale).floor();
+    if height <= BITMAP_SIDE || !hosted && height > 8. * (BITMAP_SIDE / 2.) {
+        return false;
+    }
+    let width = (size[0] * scale).ceil() + (horizontal * 2. * scale).floor();
+    (1. ..=BITMAP_SIDE).contains(&width) && width * height <= BITMAP_PIXELS
+}
+
 fn snapped_text(frame: Frame, scale: f64) -> Frame {
     let placed = snapped(frame, scale);
     let points = |v: f64| (v + 1e-6).floor();
@@ -915,6 +928,7 @@ pub(crate) fn uniform_radius(radii: [f64; 4]) -> Option<f64> {
 
 const RESIZE_FROM_BOTTOM: u32 = 1 << 10;
 const BOTTOM_CONTENT: u32 = 1 << 12;
+const TILED_TEXT: u32 = 1 << 12;
 const SHAPED_TEXT: u32 = 1 << 7;
 const ANIMATED_TEXT: u32 = 1 << 11;
 const FIXED_LETTERS: u32 = 1 << 16;
@@ -3157,6 +3171,14 @@ impl Presenter {
                                 style.flags |= SHAPED_TEXT;
                                 node.resource = s.layout.theme.generation();
                             }
+                            if direct && style.flags & SHAPED_TEXT != 0 && (style.frame[3] + 2. * loom_render::page_text::OUTSET[1]) * scale > BITMAP_SIDE
+                                && s.session.trust() == loom_runtime::model::Trust::App
+                                && text_path.is_none() && !props.iter().any(|p| p.key == 244)
+                                && tall_text([style.frame[2], style.frame[3]], scale,
+                                    loom_runtime::layout::host_text::host_text_ref_from_spans(spans, values).is_some())
+                            {
+                                style.flags |= TILED_TEXT;
+                            }
                             if (counter || roll.is_some())
                                 && shown_letters.is_none() && spans == Value::Null
                                 && [244, 265, 272].into_iter().all(|key| last(key) == Value::Null)
@@ -4457,6 +4479,38 @@ fn scrolling_a_whole_pixel_picture_across_zero_keeps_its_size() {
                 assert_eq!(placed.y + placed.height, ((21. - offset) * scale).round() / scale);
             }
         }
+    }
+}
+
+#[test]
+fn tall_text_keeps_retina_resolution_within_the_bitmap_budget() {
+    for (size, hosted) in [([300., 4180.], true), ([280., 4655.], false)] {
+        assert!(!tall_text(size, 1., hosted));
+        assert!(tall_text(size, 2., hosted));
+        assert!(!tall_text([size[0], 4090.], 2., hosted));
+        assert!(tall_text([size[0], 4090.5], 2., hosted));
+        assert!(!tall_text([1022., 4090.5], 2., hosted));
+        assert!(!tall_text([f64::INFINITY, size[1]], 2., hosted));
+    }
+    assert!(!tall_text([100., 16379.], 2., false));
+    assert!(tall_text([100., 16379.], 2., true));
+}
+
+#[test]
+fn only_direct_app_paragraphs_request_strips_at_retina_scale() {
+    use crate::page::{host::tests::{hosted_document, hosted_untrusted_document}, motion_tests::test_document};
+    let doc = test_document(r#"ScrollView { Text("First\nLast").frame(width: 280, height: 4900).selectable() }"#);
+    for (page, trusted) in [(hosted_document(&doc, 1), true), (hosted_untrusted_document(&doc, 1), false)] {
+        for scale in [1., 2.] {
+            let tree = crate::page::with_display(page, |s, labels| {
+                labels.direct = true;
+                Presenter::default().collect_frame(s, scale, &mut None, Some(labels))
+            }).flatten().unwrap();
+            let text = tree.nodes.iter().map(|(_, node)| node).find(|n| n.style.kind == 9).unwrap();
+            assert_eq!(text.style.frame[3], 4900.);
+            assert_eq!(text.style.flags & TILED_TEXT != 0, trusted && scale == 2.);
+        }
+        assert!(crate::free(page));
     }
 }
 

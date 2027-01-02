@@ -309,7 +309,10 @@ impl Holder {
                     self.right = press;
                 }
                 let step = self.step(self.under, pointer, at);
-                self.take_keys_by(step);
+                let is_slot_declined = pointer == Pointer::Press && self.under.is_some_and(|held| with(self.page, |page| page.declines_focus_for_identity(held.media).ok()) == Some(true));
+                if !is_slot_declined {
+                    self.take_keys_by(step);
+                }
                 steps.push(step);
             }
             Pointer::Release | Pointer::RightRelease => {

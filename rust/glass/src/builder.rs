@@ -1189,9 +1189,13 @@ impl Builder {
                     let values = pack_foreground_content(f, scale, width, height, rect);
                     (Binding::Frame, values)
                 } else if let Some(content) = &g.content {
-                    if content.rgba.len() as i64 != content.width * content.height * 4
-                        || content.width <= 0
+                    if content.width <= 0
                         || content.height <= 0
+                        || content
+                            .width
+                            .checked_mul(content.height)
+                            .and_then(|n| n.checked_mul(4))
+                            != Some(content.rgba.len() as i64)
                     {
                         return self.fail();
                     }
@@ -1410,8 +1414,8 @@ impl Builder {
             let (w, h) = (mask.width, mask.height);
             if w <= 0
                 || h <= 0
-                || w >= MAX_SIDE
-                || h >= MAX_SIDE
+                || w >= MAX_SIDE - 1
+                || h >= MAX_SIDE - 1
                 || mask.coverage.len() as i64 != w * h
             {
                 return self.fail();
@@ -1492,5 +1496,77 @@ impl Builder {
             );
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::program_controls::offset;
+
+    #[test]
+    fn vibrant_rejects_masks_that_exceed_max_side_after_padding() {
+        let canvas = Size::new(16.0, 16.0);
+        let rect = Rect::new(0.0, 0.0, 16.0, 16.0);
+        let frame = Frame::window([16, 16]);
+        for (width, height, expected) in [
+            (MAX_SIDE - 2, 1, true),
+            (1, MAX_SIDE - 2, true),
+            (MAX_SIDE - 1, 1, false),
+            (1, MAX_SIDE - 1, false),
+        ] {
+            let mut builder = Builder::new(frame);
+            let mask = Mask {
+                coverage: vec![255; (width * height) as usize],
+                width,
+                height,
+                rect,
+            };
+            let ok = builder.vibrant(Vibrant::new(offset(0.0)), Some(mask), canvas, 1.0, 2.2);
+            assert_eq!(ok, expected, "width={width} height={height}");
+            assert_eq!(builder.finish().is_some(), expected, "width={width} height={height}");
+        }
+    }
+
+    #[test]
+    fn glass_rejects_invalid_or_overflowing_content_dimensions() {
+        let rect = Rect::new(0.0, 0.0, 16.0, 16.0);
+        let mut scene =
+            crate::Recipe::default().scene("glass", Size::new(16.0, 16.0), 1.0, &[(rect, 4.0)], 1.0);
+        scene.foreground = Some(crate::Foreground::default());
+        let plan = Plan::new(&scene, 0.0).unwrap();
+        let frame = Frame::window(plan.root_pixels);
+        for (width, height, len) in [
+            (0, 1, 0),
+            (1, 0, 0),
+            (-1, -1, 4),
+            (-1, i64::MIN, 0),
+            (i64::MAX, 2, 0),
+            ((1 << 62) + 1, 1, 4),
+            (1, 1, 0),
+        ] {
+            let mut builder = Builder::new(frame);
+            let mut glass = Glass::new(plan.clone());
+            glass.parts = Parts::FRINGE;
+            glass.content = Some(ContentPixels {
+                rgba: vec![0; len],
+                width,
+                height,
+                rect: [0.0, 0.0, 16.0, 16.0],
+            });
+            assert!(!builder.glass(&glass, None), "width={width} height={height} len={len}");
+            assert!(builder.finish().is_none(), "width={width} height={height} len={len}");
+        }
+        let mut builder = Builder::new(frame);
+        let mut glass = Glass::new(plan);
+        glass.parts = Parts::FRINGE;
+        glass.content = Some(ContentPixels {
+            rgba: vec![0; 4],
+            width: 1,
+            height: 1,
+            rect: [0.0, 0.0, 16.0, 16.0],
+        });
+        assert!(builder.glass(&glass, None));
+        assert!(builder.finish().is_some());
     }
 }

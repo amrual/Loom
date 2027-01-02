@@ -101,6 +101,12 @@ pub enum Command {
     Redo,
     Newline,
     Tab,
+    Upper,
+    Lower,
+    Capitalize,
+    ReplaceQuotes,
+    ReplaceDashes,
+    ReplaceText,
 }
 
 pub fn command(selector: &str, secure: bool, rich: bool) -> Command {
@@ -118,10 +124,110 @@ pub fn command(selector: &str, secure: bool, rich: bool) -> Command {
         "redo:" => Redo,
         "insertNewline:" | "insertLineBreak:" | "insertParagraphSeparator:" | "insertNewlineIgnoringFieldEditor:" => Newline,
         "insertTab:" | "insertTabIgnoringFieldEditor:" => Tab,
+        "uppercaseWord:" => Upper,
+        "lowercaseWord:" => Lower,
+        "capitalizeWord:" => Capitalize,
+        "replaceQuotesInSelection:" => ReplaceQuotes,
+        "replaceDashesInSelection:" => ReplaceDashes,
+        "replaceTextInSelection:" => ReplaceText,
         name if Unit::erased_by(name).is_some() => Erase,
         name if Motion::selector(name).is_some() => Move,
         _ => Host,
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Item {
+    Separator,
+    Command(&'static str, &'static str),
+    Submenu(&'static str, &'static [Item]),
+    Share,
+    LookUp,
+    NoGuesses,
+    Guess(usize),
+    Ignore,
+    Learn,
+}
+
+pub const WRITING: &[Item] = {
+    use Item::*;
+    &[
+        Submenu("Spelling and Grammar", &[
+            Command("Show Spelling and Grammar", "showGuessPanel:"),
+            Command("Check Document Now", "checkSpelling:"),
+            Separator,
+            Command("Check Spelling While Typing", "toggleContinuousSpellChecking:"),
+            Command("Check Grammar With Spelling", "toggleGrammarChecking:"),
+            Command("Correct Spelling Automatically", "toggleAutomaticSpellingCorrection:"),
+        ]),
+        Submenu("Substitutions", &[
+            Command("Replace Quotes", "replaceQuotesInSelection:"),
+            Command("Replace Dashes", "replaceDashesInSelection:"),
+            Command("Replace Text", "replaceTextInSelection:"),
+            Separator,
+            Command("Show Substitutions", "orderFrontSubstitutionsPanel:"),
+            Separator,
+            Command("Smart Copy/Paste", "toggleSmartInsertDelete:"),
+            Command("Smart Quotes", "toggleAutomaticQuoteSubstitution:"),
+            Command("Smart Dashes", "toggleAutomaticDashSubstitution:"),
+            Command("Smart Links", "toggleAutomaticLinkDetection:"),
+            Command("Data Detectors", "toggleAutomaticDataDetection:"),
+            Command("Text Replacement", "toggleAutomaticTextReplacement:"),
+        ]),
+        Submenu("Transformations", &[
+            Command("Make Upper Case", "uppercaseWord:"),
+            Command("Make Lower Case", "lowercaseWord:"),
+            Command("Capitalize", "capitalizeWord:"),
+        ]),
+        Submenu("Speech", &[
+            Command("Start Speaking", "startSpeaking:"),
+            Command("Stop Speaking", "stopSpeaking:"),
+        ]),
+    ]
+};
+
+impl Item {
+    pub fn action(&self) -> &'static str {
+        match self {
+            Self::Command(_, action) => action,
+            Self::Submenu(_, items) => items[0].action(),
+            Self::LookUp => "lookUpInDictionary:",
+            Self::Guess(_) => "applySpellingGuess:",
+            Self::Ignore => "ignoreSpelling:",
+            Self::Learn => "learnSpelling:",
+            _ => "",
+        }
+    }
+}
+
+pub fn menu(guesses: Option<usize>, lookup: bool, share: bool, spelling_only: bool, mut emit: impl FnMut(Item)) {
+    use Item::*;
+    if let Some(count) = guesses {
+        if count == 0 {
+            emit(NoGuesses);
+        }
+        for index in 0..count.min(MAX_GUESSES) {
+            emit(Guess(index));
+        }
+        [Separator, Ignore, Learn, Separator].into_iter().for_each(&mut emit);
+    }
+    if spelling_only {
+        return;
+    }
+    if lookup {
+        emit(LookUp);
+        emit(Separator);
+    }
+    emit(Command("Cut", "cut:"));
+    emit(Command("Copy", "copy:"));
+    emit(Command("Paste", "paste:"));
+    emit(Command("Paste and Match Style", "pasteAsPlainText:"));
+    emit(Separator);
+    if share {
+        emit(Share);
+        emit(Separator);
+    }
+    WRITING.iter().copied().for_each(emit);
 }
 
 pub const MAX_GUESSES: usize = 8;
@@ -133,13 +239,6 @@ pub fn valid_lookup(word: &str) -> bool {
 }
 pub fn mapped_run(start: usize, prefix: usize) -> Range<usize> {
     start..start.max(prefix)
-}
-pub fn replacement_order(ranges: &[Range<usize>], scope: Range<usize>, out: &mut Vec<usize>) {
-    out.clear();
-    out.extend(ranges.iter().enumerate().filter_map(|(i, r)| {
-        (r.is_empty() || scope.start <= r.start && r.end <= scope.end).then_some(i)
-    }));
-    out.sort_unstable_by_key(|&i| (std::cmp::Reverse(ranges[i].start), i));
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selection {
@@ -188,7 +287,85 @@ mod tests {
     }
 
     #[test]
+    fn plain_editing_menu_and_writing_submenus() {
+        use Item::*;
+        let mut rows = Vec::new();
+        menu(None, false, false, false, |item| rows.push(item));
+        assert_eq!(&rows[..5], &[
+            Command("Cut", "cut:"), Command("Copy", "copy:"), Command("Paste", "paste:"),
+            Command("Paste and Match Style", "pasteAsPlainText:"), Separator,
+        ]);
+        assert_eq!(&rows[5..], WRITING);
+        let headings = ["Spelling and Grammar", "Substitutions", "Transformations", "Speech"];
+        assert_eq!(WRITING.len(), headings.len());
+        for (item, heading) in WRITING.iter().zip(headings) {
+            let Submenu(title, items) = item else { panic!() };
+            assert_eq!(*title, heading);
+            let Command(_, first) = items[0] else { panic!() };
+            assert_eq!(item.action(), first);
+            assert_ne!(items.last(), Some(&Separator));
+        }
+    }
+
+    #[test]
+    fn lookup_precedes_editing_and_share_precedes_writing() {
+        use Item::*;
+        let mut rows = Vec::new();
+        menu(None, true, true, false, |item| rows.push(item));
+        assert_eq!(rows[..2], [LookUp, Separator]);
+        assert_eq!(rows[0].action(), "lookUpInDictionary:");
+        assert_eq!(rows[2..7], [Command("Cut", "cut:"), Command("Copy", "copy:"), Command("Paste", "paste:"),
+            Command("Paste and Match Style", "pasteAsPlainText:"), Separator]);
+        assert_eq!(rows[7..9], [Share, Separator]);
+        assert_eq!(&rows[9..], WRITING);
+    }
+
+    #[test]
+    fn guesses_keep_their_order_and_offer_every_checking_action() {
+        use Item::*;
+        let mut rows = Vec::new();
+        menu(Some(2), false, false, false, |item| rows.push(item));
+        assert_eq!(rows[..6], [Guess(0), Guess(1), Separator, Ignore, Learn, Separator]);
+        assert_eq!(rows[1].action(), "applySpellingGuess:");
+        let mut plain = Vec::new();
+        menu(None, false, false, false, |item| plain.push(item));
+        assert_eq!(rows[6..], plain);
+        let mut actions = Vec::new();
+        for item in rows.drain(..) {
+            if let Submenu(_, items) = item {
+                actions.extend(items.iter().map(Item::action));
+            } else {
+                actions.push(item.action());
+            }
+        }
+        for action in [
+            "toggleContinuousSpellChecking:", "toggleGrammarChecking:", "toggleAutomaticSpellingCorrection:",
+            "toggleAutomaticQuoteSubstitution:", "toggleAutomaticDashSubstitution:", "toggleAutomaticTextReplacement:",
+            "toggleSmartInsertDelete:", "toggleAutomaticLinkDetection:", "toggleAutomaticDataDetection:",
+            "checkSpelling:", "showGuessPanel:", "ignoreSpelling:", "learnSpelling:",
+        ] {
+            assert!(actions.contains(&action), "{action}");
+        }
+        menu(Some(0), false, false, true, |item| rows.push(item));
+        assert_eq!(rows, [NoGuesses, Separator, Ignore, Learn, Separator]);
+        rows.clear();
+        menu(Some(20), false, false, true, |item| rows.push(item));
+        assert_eq!(rows.iter().position(|item| *item == Separator), Some(8));
+    }
+
+    #[test]
     fn command_matrix() {
+        for (selector, expected) in [
+            ("uppercaseWord:", Command::Upper),
+            ("lowercaseWord:", Command::Lower),
+            ("capitalizeWord:", Command::Capitalize),
+            ("cut:", Command::Cut),
+            ("replaceQuotesInSelection:", Command::ReplaceQuotes),
+            ("replaceDashesInSelection:", Command::ReplaceDashes),
+            ("replaceTextInSelection:", Command::ReplaceText),
+        ] {
+            assert_eq!(command(selector, false, false), expected);
+        }
         for (name, edit, len, speak, allowed) in [
             ("uppercaseWord:", true, 5, false, true),
             ("uppercaseWord:", false, 5, false, false),
@@ -234,9 +411,11 @@ mod tests {
     }
     #[test]
     fn descending_indices_inside_scope() {
-        let mut out = vec![];
-        replacement_order(&[0..3, 2..4, 5..8, 9..13, 10..12], 2..10, &mut out);
-        assert_eq!(out, [2, 1]);
+        use crate::controls::text_checking::{Span, plan};
+        let mut out = [0; 5];
+        let rows = [0, 0, 3, 0, 2, 2, 0, 5, 3, 0, 9, 4, 0, 10, 2];
+        let count = plan(&rows, 0, 0, Some(Span::new(2, 8)), &mut out);
+        assert_eq!(out[..count], [2, 1]);
     }
     #[test]
     fn adjusted_caret_and_expanded_ranges() {
@@ -264,12 +443,12 @@ mod tests {
     }
     #[test]
     fn replacement_order_with_no_matches_and_tied_starts() {
-        let mut out = vec![];
-        replacement_order(&[], 2..6, &mut out);
-        assert_eq!(out, [0usize; 0]);
-        replacement_order(&[0..1], 2..6, &mut out);
-        assert_eq!(out, [0usize; 0]);
-        replacement_order(&[0..1, 3..5, 3..4], 2..6, &mut out);
-        assert_eq!(out, [1, 2]);
+        use crate::controls::text_checking::{Span, plan};
+        let mut out = [0; 3];
+        let scope = Some(Span::new(2, 4));
+        assert_eq!(plan(&[], 0, 0, scope, &mut out), 0);
+        assert_eq!(plan(&[0, 0, 1], 0, 0, scope, &mut out), 0);
+        let count = plan(&[0, 0, 1, 0, 3, 2, 0, 3, 1], 0, 0, scope, &mut out);
+        assert_eq!(out[..count], [1, 2]);
     }
 }

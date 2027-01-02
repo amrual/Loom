@@ -31,7 +31,7 @@ fn told(stage: &Stage, sensitive: bool) -> Vec<Told> {
 }
 
 impl Stage {
-    fn sent(&self, event: &[Input<'_>]) -> (u8, Vec<String>) {
+    pub(super) fn sent(&self, event: &[Input<'_>]) -> (u8, Vec<String>) {
         self.events([0., 0.], &[event])
     }
 
@@ -47,7 +47,7 @@ impl Stage {
         heard
     }
 
-    fn typed_text(&self, text: &str) -> Vec<String> {
+    pub(super) fn typed_text(&self, text: &str) -> Vec<String> {
         self.sent(&[Int(12), Text(text)]).1
     }
 
@@ -78,9 +78,10 @@ impl Stage {
         (across / 48.) as usize
     }
 
-    fn click_cell(&self, cell: u32) {
+    pub(super) fn click_cell(&self, cell: u32) {
         let place = self.look("code").frame;
-        let x = place.x + ((place.width - 204.) / 2.).round() + 10. + f64::from(cell) * 48. + 20.;
+        let width = 48. * f64::from(self.code().count) + 12.;
+        let x = place.x + ((place.width - width) / 2.).round() + 30. + f64::from(cell) * 48.;
         let y = place.y + place.height / 2.;
         self.press([x, y]);
         self.sent(&[Int(16), Null, Input::Double(x), Input::Double(y), Int(1), Bool(false)]);

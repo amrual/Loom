@@ -70,7 +70,6 @@ const ALIGN_KEY: u16 = 28;
 const LINE_LIMIT_KEY: u16 = 27;
 const DIRECTION_KEY: u16 = 257;
 const VALUE_KEY: u16 = 30;
-const ITEMS_KEY: u16 = 39;
 pub(super) const KEYFRAMES_KEY: u16 = 72;
 const POSITION_KEY: u16 = 193;
 const ANIMATION_KEY: u16 = 43;
@@ -101,7 +100,7 @@ fn is_text_measure_key(key: u16, keep_ink: bool) -> bool {
             | 107
             | 108
             | 125
-            | 131..=134
+            | 131
             | 139
             | 145
             | 151
@@ -120,7 +119,6 @@ fn is_text_measure_key(key: u16, keep_ink: bool) -> bool {
             | 271
             | 272
             | 286
-            | 291
     ) || (keep_ink && key == INK_KEY)
 }
 
@@ -1127,7 +1125,7 @@ fn append_rows(
                     if held.is_some() && p.key == 41 && p.value != Value::Bool(true) { continue; }
                     if counter && (matches!(p.key, 27 | 131..=134 | 145 | 216 | 271) || p.key == 28 && moved.is_some() || p.key == 53 && p.value != Value::Bool(true)) { continue; }
                     if let Rows::Label { wraps, every_line, .. } = rows && (matches!(p.key, ALIGN_KEY | DIRECTION_KEY) || wraps && p.key == LINE_LIMIT_KEY && (every_line || p.value == Value::Int(1))) { continue; }
-                    if matches!(p.key, ITEMS_KEY | 66 | 116 | 154 | 155 | 162 | 163 | 201 | 206..=211 | 221 | 222 | 260 | 280 | 291) {
+                    if !super::style::native_property(p.key) {
                         continue;
                     }
                     if p.action.is_none() && !replaced(p.key) && (matches!(rows, Rows::Inspection { .. })
@@ -2197,6 +2195,56 @@ pub(crate) mod tests {
         assert!(has(&rows(Kind::StepSlider), &whole(VALUE_KEY, 3)));
         assert_eq!(state(5), Value::Int(0));
         assert!(crate::free(page.id));
+    }
+
+    #[test]
+    fn native_rows_keep_the_label_but_leave_tooltips_and_gesture_limits_on_the_page() {
+        let bytes = crate::page::motion_tests::test_document(r#"
+            Text("open").tooltip("explanation").longPressDelay(20).dragThreshold(3)
+        "#);
+        use loom_runtime::{binary::DecodeProfile, document::decode, model::Trust};
+        let session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        assert!(session.properties().iter().any(|p| p.key == 189));
+        for append in [append_element, append_target, append_inspected, append_text_measure] {
+            let mut row = Vec::new();
+            append(&session, 0, &mut row).unwrap();
+            assert_eq!(&row[..5], &[Kind::Text as u8, 1, 0, 0, 0]);
+            assert!(row.ends_with(b"open"));
+        }
+    }
+
+    #[test]
+    fn shader_modifiers_keep_their_arguments_and_send_only_the_layer_decision() {
+        let bytes = crate::page::motion_tests::test_document(r#"
+            state amp = 4
+            VStack {
+                Text("a").shader("wave", amp, 40, [1, 2], .accent, animated: true)
+                Text("b").colorEffect("grayscale", 1)
+                MetalView("aurora", animated: true).frame(width: 40, height: 40)
+            }
+        "#);
+        use loom_runtime::{binary::DecodeProfile, document::decode, model::Trust};
+        let session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let values = session.values();
+        let shaders = session.properties().iter()
+            .filter(|p| p.key == loom_compiler::PropKey::Shader as u16)
+            .map(|p| p.value).collect::<Vec<_>>();
+        assert_eq!(shaders.len(), 3);
+        let field = |shader: Value, name: &str| {
+            let Value::Record(id) = shader else { panic!() };
+            let (keys, fields) = values.record(id).unwrap();
+            fields[keys.iter().position(|k| values.string(*k).unwrap() == name).unwrap()]
+        };
+        let Value::String(name) = field(shaders[0], "value") else { panic!() };
+        assert_eq!(values.string(name).unwrap(), "wave");
+        assert_eq!(field(shaders[0], "animated"), Value::Bool(true));
+        let Value::List(args) = field(shaders[0], "args") else { panic!() };
+        assert_eq!(args.count, 4);
+        assert_eq!(field(shaders[2], "fill"), Value::Bool(true));
+        let mut row = Vec::new();
+        append_inspected(&session, 1, &mut row).unwrap();
+        assert!(row.ends_with(&[0xfe, 0x3f, 6]));
+        assert!(!row.windows(4).any(|w| w == b"wave"));
     }
 
     #[test]

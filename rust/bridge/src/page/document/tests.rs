@@ -299,6 +299,11 @@ fn nodes_tell_what_lists_and_scroll_areas_need_from_a_host() {
             .find(|(_, kind)| *kind == NodeKind::ForEach)
             .map(|(facts, _)| facts & (ROWS_SIZED | ROW_KEY_IS_LOCAL))
     };
+    let rows = r#"state rows = []
+state prefix = "prefix"
+ScrollView { List { for row in rows key row.k { Text(row.k).frame(height: row.h) } } }"#;
+    assert_eq!(list(rows), Some(ROW_KEY_IS_LOCAL));
+    assert_eq!(list(&rows.replace("key row.k", "key prefix + row.k")), Some(0));
     let items = "state items = [1]\nstate base = 2\non go { base = 3 }\n";
     assert_eq!(list(&format!("{items}VStack {{ for i in items key i {{ Text(i) }} }}")), Some(ROW_KEY_IS_LOCAL));
     assert_eq!(list(&format!("{items}VStack {{ for i in items key i + base {{ Text(i) }} }}")), Some(0));

@@ -239,6 +239,108 @@ fn loaded(steps: &[&str]) -> Stage {
 }
 
 #[test]
+fn wallet_reopens_before_the_password_departure_is_collected() {
+    let mut stage = loaded(&["push C", "wait 500", "push B", "wait 500"]);
+    assert!(ask(&stage, &[Text("completion")]).is_empty());
+    let back = action(&stage, &[Text("back"), Bool(true)]).2[0].2;
+    let close = [Text("answer"), Int(back), Bool(true)];
+    assert_eq!(action(&stage, &close).2[0], ('B', "removed".into(), 0, 1));
+    stage.draw(stage.time, &[]);
+    play(&mut stage, "wait 500");
+    assert!(ask(&stage, &[Text("completion")]).is_empty());
+    assert_eq!(action(&stage, &[]).2[0], ('B', "didDisappear".into(), 1, 1));
+
+    let mut reopen = SLOW;
+    reopen[1] = Bool(true);
+    reopen[5] = Int(2);
+    let allow = action(&stage, &reopen).2[1].2;
+    let calls = action(&stage, &[Text("answer"), Int(allow), Bool(true)]).2;
+    assert_eq!(calls.last(), Some(&('B', "display".into(), 0, 2)));
+    stage.draw(stage.time, &[]);
+    completion(&stage, 3, "shown", &[[66, 1]]);
+    assert_eq!(action(&stage, &close), (false, None, vec![]));
+    assert!(!action(&stage, &[Text("back"), Bool(true)]).0);
+    play(&mut stage, "wait 500");
+    assert_eq!(action(&stage, &[]).2[1], ('B', "didAppear".into(), 1, 2));
+    completion(&stage, 4, "shown", &[]);
+    assert!(ask(&stage, &[Text("completion")]).is_empty());
+    assert!(has(&stage, "page:66:2"));
+    assert!(!has(&stage, "page:66:1"));
+}
+
+#[test]
+fn a_skin_box_routes_the_push_without_starting_a_turn() {
+    let mut box_page = loaded(&[]);
+    let main = loaded(&[]);
+    assert!(ask(&box_page, &[Text("completion")]).is_empty());
+    let mut push = SLOW;
+    push[2] = Bool(true);
+    let calls = action(&box_page, &push).2;
+    let [('B', name, ticket, 1)] = calls.as_slice() else { panic!("{calls:?}") };
+    assert_eq!(name, "intercept");
+    open_ready(&main, 66, &[]);
+    assert_eq!(action(&box_page, &[Text("answer"), Int(*ticket), Bool(true)]), (true, None, vec![]));
+    box_page.draw(1., &[]);
+    assert_eq!(order(&main), [65, 66]);
+    assert_eq!(order(&box_page), [65]);
+    assert!(ask(&box_page, &[Text("completion")]).is_empty());
+}
+
+#[test]
+fn discard_confirmation_continues_only_the_latest_push() {
+    let mut stage = loaded(&[]);
+    let mut push = SLOW;
+    push[1] = Bool(true);
+    let first = action(&stage, &push).2[1].2;
+    stage.draw(1., &[]);
+    assert_eq!(order(&stage), [65]);
+    push[4] = Int(67);
+    let second = action(&stage, &push).2[1].2;
+    assert_eq!(action(&stage, &[Text("answer"), Int(first), Bool(true)]), (false, None, vec![]));
+    let calls = action(&stage, &[Text("answer"), Int(second), Bool(true)]).2;
+    assert_eq!(calls.last(), Some(&('C', "display".into(), 0, 1)));
+    assert_eq!(order(&stage), [65, 67]);
+}
+
+#[test]
+fn empty_back_dismisses_the_sheet_and_returns_focus_to_its_host() {
+    let host = loaded(&[]);
+    let sheet = loaded(&[]);
+    let field = [Text("field"), Int(1), Int(65), Int(1), Null];
+    action(&host, &[Text("field"), Int(1), Int(65), Int(1), Int(42)]);
+    action(&host, &[Text("covered"), Bool(true)]);
+    assert!(ask(&host, &field).is_empty());
+    let back = action(&sheet, &[Text("back"), Bool(true)]).2[0].2;
+    let calls = action(&sheet, &[Text("answer"), Int(back), Bool(true)]).2;
+    assert_eq!(calls, [('A', "empty".into(), 0, 1)]);
+    action(&host, &[Text("covered"), Bool(false)]);
+    assert_eq!(ask(&host, &field), 42u64.to_le_bytes());
+    assert_eq!(order(&sheet), [65]);
+}
+
+#[test]
+fn display_can_push_again_before_the_first_arrival() {
+    let mut stage = loaded(&[]);
+    let mut push = SLOW;
+    push[1] = Bool(true);
+    let allow = action(&stage, &push).2[1].2;
+    let calls = action(&stage, &[Text("answer"), Int(allow), Bool(true)]).2;
+    assert_eq!(calls.last(), Some(&('B', "display".into(), 0, 1)));
+    push[4] = Int(67);
+    let nested = action(&stage, &push).2;
+    assert_eq!(nested[0], ('B', "detach".into(), 0, 1));
+    let next = action(&stage, &[Text("answer"), Int(nested[1].2), Bool(true)]).2;
+    assert_eq!(next.last(), Some(&('C', "display".into(), 0, 1)));
+    assert!(!action(&stage, &[Text("back"), Bool(true)]).0);
+    stage.draw(0., &[]);
+    stage.draw(1., &[]);
+    let end = action(&stage, &[]).2;
+    let arrivals: Vec<_> = end.iter().filter(|call| call.1 == "didAppear").map(|call| call.0).collect();
+    assert_eq!(arrivals, ['C']);
+    assert_eq!(order(&stage), [65, 66, 67]);
+}
+
+#[test]
 fn clearing_also_cancels_the_pending_deadline() {
     let mut stage = loaded(&[]);
     let ticket = action(&stage, &SLOW).2[1].2;

@@ -550,6 +550,10 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) fn slide_in(pane: u64, width: f64) -> LoomSplitAsk {
+        LoomSplitAsk { kind: 14, pane, request: LoomSplitRequest { width, animated: true, ..Default::default() }, ..Default::default() }
+    }
+
     const LIVE: LoomSplitInsets = LoomSplitInsets { top: 0., leading: 0., bottom: 0., trailing: 0., is_live: true };
 
     fn two_panes() -> u64 {
