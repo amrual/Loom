@@ -30,3 +30,82 @@ fn releases_follow_the_handlers_of_the_document() {
         assert_eq!(heard, expected);
     }
 }
+
+const SCENE: &str = "Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])) { Mesh(.box) }.frame(width: 320, height: 160)";
+
+fn played(source: &str, steps: &[&dyn Fn(&Page)]) -> (Vec<String>, image::RgbaImage) {
+    film(source, [320., 240.], |index, page| steps.get(index as usize).inspect(|step| step(page)).is_some())
+}
+
+#[test]
+fn a_game_hears_each_key_once_and_its_release() {
+    for game in [PLATFORMER, SCENE] {
+        let (heard, _) = played(&format!("on key(code, down) {{ emit(\"key\", code, down) }}\n{game}"), &[
+            &|page| {
+                for (name, is_held) in [("left", false), ("left", true), ("shift-w", false), ("w", true), ("enter", false)] {
+                    page.press_key(name, is_held);
+                }
+            },
+            &|page| {
+                for name in ["right", "w", "enter", "left", "left"] {
+                    page.lift_key(name);
+                }
+            },
+            &|page| {
+                page.press_key("w", true);
+                page.press_key("w", false);
+            },
+        ]);
+        let told = |code: &str, down: bool| format!(r#"key Text("{code}") Bool({down})"#);
+        let pressed = [("left", true), ("w", true), ("return", true), ("w", false), ("return", false), ("left", false), ("w", true)];
+        assert_eq!(heard, pressed.map(|(code, down)| told(code, down)), "{game}");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn shortcuts_stay_out_of_a_game() {
+    let source = format!("import p2d\non look() {{ emit(\"held\", join(p2d.keys(), \" \")) }}\n{PLATFORMER}");
+    let (heard, moved) = played(&source, &[
+        &|page| {
+            for name in ["ctrl-w", "ctrl-right", "alt-right", "super-right"] {
+                page.press_key(name, false);
+            }
+        },
+        &|page| page.wait(0.2),
+        &|page| _ = page.handle("look", &[]),
+    ]);
+    assert_eq!(heard, [r#"held Text("")"#]);
+    let (_, resting) = played(&source, &[&|_| {}, &|page| page.wait(0.2), &|_| {}]);
+    assert!(moved == resting);
+    for game in [PLATFORMER, SCENE] {
+        let (heard, _) = played(&format!("on key(code, down) {{ emit(\"key\", code) }}\n{game}"), &[&|page| {
+            for (name, is_held) in [("ctrl-f", false), ("ctrl-right", false), ("shift-right", false), ("ctrl-right", true)] {
+                page.press_key(name, is_held);
+            }
+            page.lift_key("right");
+        }]);
+        assert_eq!(heard, ["search", "right", "right"].map(|code| format!(r#"key Text("{code}")"#)), "{game}");
+    }
+}
+
+#[test]
+fn a_document_reads_the_keys_that_are_held() {
+    for (game, library) in [(PLATFORMER, "p2d"), (SCENE, "g3d")] {
+        let source = format!("import {library}\non look() {{ emit(\"held\", join({library}.keys(), \" \")) }}\n{game}");
+        let look = |page: &Page| _ = page.handle("look", &[]);
+        let (heard, _) = played(&source, &[
+            &look,
+            &|page| {
+                page.press_key("right", false);
+                page.press_key("a", false);
+            },
+            &look,
+            &|page| _ = page.lift_key("right"),
+            &look,
+            &|page| _ = page.lift_key("a"),
+            &look,
+        ]);
+        assert_eq!(heard, ["", "a right", "a", ""].map(|held| format!(r#"held Text("{held}")"#)), "{library}");
+    }
+}
