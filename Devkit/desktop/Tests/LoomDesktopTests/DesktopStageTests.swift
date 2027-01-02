@@ -4916,7 +4916,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         old.setAttributedText(NSAttributedString(string: draft, attributes: old.typingAttributes))
         old.select(NSRange(location: draft.utf16.count, length: 0))
         settle()
-        var holds: [LoomTypingHold] = [], shown: [String] { [old.string, new.string] }
+        var holds: [LoomTypingHold] = []
+        var shown: [String] { [old.string, new.string] }
         ledSteps([{
             for letter in text {
                 if holds.count < clicks { holds.append(LoomTypingHold()) }
