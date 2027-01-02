@@ -265,3 +265,60 @@ fn the_middle_button_pastes_at_its_place_and_not_over_the_selection() {
         play(&source, steps);
     }
 }
+
+const COMPOSER: &str = r#"
+    state draft = ""
+    VStack(spacing: 0) {
+        TextField("Composer", text: $draft).frame(width: 300, height: 40).onChange { emit("composed", newValue) }
+        Media("inner").frame(width: 300, height: 160)
+    }
+"#;
+
+const DECLINING: &str = r#"
+    meta acceptsFocus = false
+    state query = ""
+    VStack(spacing: 0) {
+        TextField("Search", text: $query).frame(width: 300, height: 40).onChange { emit("found", newValue) }
+        TextField("Off", text: $query).disabled(true).frame(width: 300, height: 40)
+        Rect().fill(.blue).frame(width: 300, height: 80)
+    }
+"#;
+
+#[test]
+fn a_page_that_declines_focus_takes_the_keys_only_for_a_press_on_its_own_editable_field() {
+    let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
+    let compiled = |source: &str| loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+    let relay = r#"
+        meta acceptsFocus = false
+        Media("deeper").frame(width: 300, height: 160)
+    "#;
+    for is_nested in [false, true] {
+        let (declining, relay) = (compiled(DECLINING), compiled(relay));
+        let heard = Heard::default();
+        let told = heard.clone();
+        let (composed, _) = film(COMPOSER, [300., 200.], |index, page| {
+            let within = |bytes| Within { bytes, trust: Trust::App, state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(), passes_through: false };
+            match index {
+                0 => click(page, 20., 20.),
+                1 if is_nested => {
+                    let middle = page.embed("inner", within(&relay), Inner(told.clone(), "middle")).unwrap();
+                    middle.embed("deeper", within(&declining), Inner(told.clone(), "inner")).unwrap();
+                }
+                1 => _ = page.embed("inner", within(&declining), Inner(told.clone(), "inner")).unwrap(),
+                3 => press(page, "a"),
+                4 => click(page, 20., 160.),
+                5 => press(page, "b"),
+                6 => click(page, 20., 100.),
+                7 => press(page, "c"),
+                8 => click(page, 20., 60.),
+                9 => press(page, "d"),
+                10 => click(page, 20., 160.),
+                11 => press(page, "e"),
+                _ => return index < 13,
+            }
+            true
+        });
+        assert_eq!(composed, [r#"composed Text("a")"#, r#"composed Text("ab")"#, r#"composed Text("abc")"#], "{is_nested}");
+        assert_eq!(heard.take(), [r#"inner found Text("d")"#, r#"inner found Text("de")"#], "{is_nested}");
+    }
+}
