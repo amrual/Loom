@@ -24,9 +24,14 @@ impl Page {
     fn field_under(&self, at: [f64; 2]) -> Option<i64> {
         let found = with_page(self.0.id, |page| {
             let field = FIELDS.iter().find_map(|&kind| page.field_at(kind as u8, spot(at)).ok()?)?;
+            let mut is_uncovered = false;
+            let _ = page.visit_uncovered_hits(spot(at), |_| true, |hit, session, _| {
+                is_uncovered |= session.instances().get(hit.instance as usize).is_some_and(|node| node.identity.0 == field);
+                Some(())
+            });
             let (_, menu) = page.menu_hits(spot(at), None).ok()?;
             let owner = menu.and_then(|hit| Some(page.snapshot().ok()?.session.instances().get(hit.instance as usize)?.identity.0));
-            (owner != Some(field)).then_some(field as i64)
+            (is_uncovered && owner != Some(field)).then_some(field as i64)
         });
         found?
     }
@@ -115,11 +120,7 @@ impl Page {
     }
 
     fn open_edits(&self, at: [f64; 2]) {
-        let offer = with_page(self.0.id, |page| {
-            let field = page.focused_identity()?;
-            page.edit_offer(field, page.field_edit()?, None).ok()
-        });
-        if let Some(offer) = offer.flatten() {
+        if let Some(offer) = with_page(self.0.id, |page| page.field_offer(None, None).ok()).flatten() {
             self.show_menu(at, offer, None);
         }
     }
