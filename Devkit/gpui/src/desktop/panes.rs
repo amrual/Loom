@@ -1553,19 +1553,22 @@ mod tests {
     #[test]
     fn a_cursor_answer_may_also_say_that_the_field_keeps_its_focus() {
         two(|cx, _, _| {
-            let page = page_of(7, "state name = \"\"\nVStack(spacing: 0) { TextField(\"Name\", text: $name).frame(width: 200, height: 40) Rect().frame(width: 200, height: 60) }");
+            let page = page_of(7, "state name = \"\"\nstate note = \"\"\nVStack(spacing: 0) { TextField(\"Name\", text: $name).frame(width: 200, height: 40) TextField(\"Note\", text: $note).frame(width: 200, height: 40) }");
             VIEWS.set(vec![(7, Vec::new())]);
             HIDDEN.set(true);
             open_pages(cx, &[(7, page)]);
             let window = handle(7).unwrap();
             draw(cx, window);
+            let focused = || field::published().map(|(session, ..)| session);
             for (flags, keeps) in [(8, true), (0, false)] {
                 OFFERS.set(Some(vec![0]));
-                click_at(cx, window, CROSS);
-                assert!(field::published().is_some(), "{flags}");
-                assert_eq!(hovers(cx, window, answer(flags, APP), PLAIN_GROUND, None), APP, "{flags}");
-                click_at(cx, window, PLAIN_GROUND);
-                assert_eq!(field::published().is_some(), keeps, "{flags}");
+                click_at(cx, window, 20.);
+                let before = focused();
+                assert!(before.is_some(), "{flags}");
+                hovers(cx, window, answer(flags, APP), 60., None);
+                assert_eq!(shown_cursor(), APP, "{flags}");
+                click_at(cx, window, 60.);
+                assert_eq!(focused() == before, keeps, "{flags}");
             }
             HIDDEN.take();
             VIEWS.take();
