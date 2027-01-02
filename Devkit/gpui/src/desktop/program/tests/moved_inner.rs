@@ -521,3 +521,41 @@ fn the_second_button_keeps_a_slider_drag_in_an_inner_page() {
     }
     assert!(seen.iter().all(|changes| changes.len() == 2 && changes[0].ends_with("0.16") && changes[1].ends_with("3.0")), "window then inner page, second press outside and inside the slider: {seen:?}");
 }
+
+#[test]
+fn an_inner_page_keeps_the_insets_of_the_app_while_the_window_draws_it() {
+    let source = r#"state shift = 0
+        VStack(spacing: 0) { Rect().frame(width: 10, height: shift); Media("inner").frame(width: 280, height: 168) }.fillWidth().fillHeight()"#;
+    let alert = r#"state tall = false
+        ScrollView { VStack(spacing: 0) {
+            Rect().frame(width: 200, height: tall ? 60 : 36).id("text")
+            HStack(spacing: 10) { Rect().frame(width: 120, height: 40).id("no"); Rect().frame(width: 120, height: 40).id("yes") }
+        } }.fillWidth().fillHeight()"#;
+    let tops = |page: &Page| ["text", "no", "yes"].map(|id| page.element_frame(id).map(|frame| frame.y));
+    let heard = Heard::default();
+    let held = RefCell::new(None::<Page>);
+    let seen = RefCell::new(Vec::new());
+    let open = |page: &Page| {
+        let inner = embed(page, "inner", alert, &heard, false);
+        inner.with(|inner| inner.set_host_insets(Some([56., 0.])).unwrap());
+        *held.borrow_mut() = Some(inner);
+    };
+    watched(source, [300., 300.], |index, page, _| {
+        match index {
+            0 | 5 => open(page),
+            2 | 7 => seen.borrow_mut().push(tops(held.borrow().as_ref().unwrap())),
+            3 => {
+                page.set("shift", Input::Double(20.));
+                held.borrow().as_ref().unwrap().set("tall", Input::Bool(true));
+            }
+            4 => {
+                seen.borrow_mut().push(tops(held.borrow().as_ref().unwrap()));
+            }
+            _ => (),
+        }
+        page.wait(1. / 60.);
+        index < 8
+    });
+    let short = [Some(56.), Some(92.), Some(92.)];
+    assert_eq!(*seen.borrow(), [short, [Some(56.), Some(116.), Some(116.)], short]);
+}
