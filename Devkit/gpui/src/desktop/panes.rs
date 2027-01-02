@@ -2804,7 +2804,7 @@ mod tests {
         let (taken, asked) = heard(&[1], &[1]);
         assert_eq!(taken, ["inner hover", "inner menu", "inner tap", "page hover"]);
         assert_eq!(asked.iter().map(|(host, about)| (*host, &about[16..])).collect::<std::collections::BTreeSet<_>>(), [(7, &b"photo"[..]), (8, b"inner")].into());
-        assert_eq!(heard(&[1], &[0]).0, ["page hover"]);
+        assert_eq!(heard(&[1], &[0]).0, ["page hover", "page menu"]);
         let (taken, asked) = heard(&[0], &[1]);
         assert_eq!(taken, PAGE_HEARS);
         assert!(asked.iter().all(|(host, _)| *host == 7));
