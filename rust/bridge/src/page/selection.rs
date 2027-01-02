@@ -2,7 +2,7 @@ use super::{LivePage, Measurements, frame::Writer, input::*, interaction::{scala
 use crate::find_text;
 use loom_compiler::PropKey;
 use loom_runtime::{
-    controls::{Point, batch::{Input as Control, TimedInput}, keyboard::{COMMAND, CONTROL, OPTION, SHIFT}, shown_text},
+    controls::{Point, batch::{Input as Control, TimedInput}, keyboard::{COMMAND, CONTROL, OPTION, SHIFT}, page::PointerRoute, shown_text},
     identity::InstanceId,
     layout::page::{MarkedText, TextSpot},
     model::{Frame, Value},
@@ -739,7 +739,8 @@ impl LivePage {
                 snap.layout.text_spot(snap.session, target.instance, target.local).ok()?
             })
         } else {
-            self.metrics.presses.get_mut(index).and_then(Option::take)
+            let taken = matches!(self.page.pointer_route_with_platform(point, true, false, false, |_, _| false), Ok(PointerRoute::Editor(_)));
+            self.metrics.presses.get_mut(index).and_then(Option::take).filter(|_| !taken)
         };
         if shift && spot.is_none() && let Some(selection) = &mut self.selection
             && self.page.text_is_covered(point, selection.spot.instance).ok()?

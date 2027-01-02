@@ -5,6 +5,7 @@ use loom_compiler::{Options, libraries::{Libraries, Library}};
 
 mod text_menus;
 mod held_rules;
+mod window_menus;
 
 type Heard = Rc<RefCell<Vec<String>>>;
 
