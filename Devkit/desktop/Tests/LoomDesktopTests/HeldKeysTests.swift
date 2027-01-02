@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @_spi(LoomDesktop) @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -29,22 +28,18 @@ final class HeldKeysTests: ScreenTestCase {
     }
 
     #if LOOM_CAPTURE
-    private func shoot(_ source: String, _ steps: [String]) throws -> [UInt8] {
+    private func shoot(_ source: String, _ steps: [String]) throws -> Data {
         let picture = folder.appendingPathComponent("picture.png")
         XCTAssertTrue(try runLed(make(source), Options(["game.loom"] + steps + ["--scale", "1", "--shot", picture.path])))
-        let id = loom_image_open(picture.path)
-        defer { loom_image_close(id) }
-        var bytes = [UInt8](repeating: 0, count: Int(size.width * size.height) * 4)
-        XCTAssertTrue(loom_image_copy(id, &bytes, bytes.count))
-        return bytes
+        return try Data(contentsOf: picture)
     }
 
     func testAShotHoldsKeysAcrossItsSteps() throws {
         _ = try shoot(Self.report + Self.scene, ["--key", "left", "--type", "a", "--key-down", "shift+w", "--key-down", "up", "--key-up", "w"])
         XCTAssertEqual(take(), ["key left true", "key left false", "key a true", "key a false", "key w true", "key up true", "key w false"])
         func walked(_ steps: String...) throws -> Int {
-            let bytes = try shoot(Self.platformer, steps), row = 180 * Int(size.width) * 4
-            return try XCTUnwrap((0 ..< Int(size.width)).first { bytes[row + $0 * 4 + 2] > 200 && bytes[row + $0 * 4 + 1] < 100 }) - 20
+            let picture = try XCTUnwrap(TestPNG.decode(shoot(Self.platformer, steps)))
+            return try XCTUnwrap((0 ..< picture.width).first { picture.rgb($0, 180).r > 200 && picture.rgb($0, 180).g < 100 }) - 20
         }
         XCTAssertEqual(try walked("--wait", "1"), 0)
         let released = try walked("--key-down", "right", "--wait", "0.5", "--key-up", "right", "--wait", "2")
