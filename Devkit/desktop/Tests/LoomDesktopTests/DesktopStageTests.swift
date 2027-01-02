@@ -4953,16 +4953,22 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAnOpeningThatNeverEndsGivesTheKeysBackAndACompositionNeverWaits() throws {
         let typed = try typedEditor(), hold = LoomTypingHold(limit: 0.05)
-        typeText(0, session: typed.session, text: "ab")
-        XCTAssertEqual(typed.editor.string, "")
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
-        XCTAssertEqual(typed.editor.string, "ab")
-        let next = LoomTypingHold()
-        typeText(1, session: typed.session, text: "ni")
-        settle()
-        typeText(0, session: typed.session, text: "你")
-        XCTAssertEqual(typed.editor.string, "ab你")
-        withExtendedLifetime(hold) { next.end(opened: false) }
+        var next: LoomTypingHold?
+        ledSteps([{
+            for letter in ["a", "b"] { loom_host_send_text(0, letter, .max, .max) }
+        }, {
+            XCTAssertEqual(typed.editor.string, "")
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        }, {}, {
+            XCTAssertEqual(typed.editor.string, "ab")
+            next = LoomTypingHold()
+            loom_host_send_text(1, "ni", .max, .max)
+        }, {
+            loom_host_send_text(0, "你", .max, .max)
+        }, {}, {
+            XCTAssertEqual(typed.editor.string, "ab你")
+        }])
+        withExtendedLifetime(hold) { next?.end(opened: false) }
     }
 
     private func offer(_ body: [UInt8]) -> UInt8? { stage.screen.runtime.answersWindow?([5] + body)?.first }
@@ -7908,7 +7914,7 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func tabStops(_ walk: [String: LoomView], _ count: Int, shift: Bool = false, settling frames: Int = 0) throws -> [String] {
         try (0..<count).map { _ in
-            sendLed { _ = loom_host_send_key(shift ? "shift-tab" : "tab", false, false) }
+            ledSteps([{ _ = loom_host_send_key(shift ? "shift-tab" : "tab", false, false) }, {}, {}])
             for _ in 0 ..< frames { stage.draw(in: CGSize(width: 600, height: 400)) }
             return holder(walk) ?? "none"
         }
