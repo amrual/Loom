@@ -4541,6 +4541,27 @@ fn table_rows_check_the_live_press_policy_on_release() {
 }
 
 #[test]
+fn later_clicks_of_a_sequence_do_not_activate_a_table_row() {
+    for (table, modifier, count) in [(true, "", 1), (true, ".tapOnPress()", 1), (false, "", 2)] {
+        let page = PointerPage::open(&format!(r#"meta tableRowPointerActivation = {table}
+            state taps = 0
+            state doubles = 0
+            Rect().frame(width: 100, height: 50).background(.accent).onTap {{ taps += 1 }}.onDoubleTap {{ doubles += 1 }}{modifier}"#));
+        let at = page.center();
+        let press = |clicks: usize| {
+            page.send(0, at, &[int(clicks)]);
+            page.send(1, at, &[vec![0], vec![1], int(clicks)]);
+        };
+        let read = |slot| ask(page.0, &[text("read"), int(slot)]).unwrap();
+        press(1);
+        press(2);
+        assert_eq!((read(0), read(1)), (int(count), int(1)), "{table} {modifier}");
+        press(1);
+        assert_eq!(read(0), int(count + 1), "{table} {modifier}");
+    }
+}
+
+#[test]
 fn overlapping_tabs_send_a_pick_after_release_and_wait_for_the_page() {
     use loom_runtime::session::Input;
     let page = PointerPage::open(r#"Segments(titles: ["First", "Second"], selected: 0, overlapping: true).id("target")"#);
