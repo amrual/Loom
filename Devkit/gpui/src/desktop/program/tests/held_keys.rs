@@ -31,6 +31,8 @@ fn releases_follow_the_handlers_of_the_document() {
     }
 }
 
+const HELD_CONTROL: u32 = 2 | 16 | HELD;
+
 const SCENE: &str = "Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])) { Mesh(.box) }.frame(width: 320, height: 160)";
 
 fn played(source: &str, steps: &[&dyn Fn(&Page)]) -> (Vec<String>, image::RgbaImage) {
@@ -42,9 +44,11 @@ fn a_game_hears_each_key_once_and_its_release() {
     for game in [PLATFORMER, SCENE] {
         let (heard, _) = played(&format!("on key(code, down) {{ emit(\"key\", code, down) }}\n{game}"), &[
             &|page| {
-                for name in ["left", "left", "shift-w", "w", "enter"] {
-                    page.press_key(name, true);
-                }
+                page.press_key("left", true);
+                page.key("left", HELD);
+                page.press_key("shift-w", true);
+                page.key("w", HELD);
+                page.press_key("enter", true);
             },
             &|page| {
                 for name in ["right", "w", "enter", "left", "left"] {
@@ -80,9 +84,10 @@ fn shortcuts_stay_out_of_a_game() {
     assert!(moved == resting);
     for game in [PLATFORMER, SCENE] {
         let (heard, _) = played(&format!("on key(code, down) {{ emit(\"key\", code) }}\n{game}"), &[&|page| {
-            for name in ["ctrl-f", "ctrl-right", "shift-right", "ctrl-right"] {
+            for name in ["ctrl-f", "ctrl-right", "shift-right"] {
                 page.press_key(name, true);
             }
+            page.key("right", HELD_CONTROL);
             page.lift_key("right");
         }]);
         assert_eq!(heard, ["search", "right", "right"].map(|code| format!(r#"key Text("{code}")"#)), "{game}");
