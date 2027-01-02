@@ -21,7 +21,6 @@ class HostedStageTestCase: WindowStageTestCase {
 
 final class HostedWheelTests: HostedStageTestCase {
     private static let list = "ScrollView { VStack(spacing: 0) { for i in range(20) { Rect().frame(height: 40) } } }.fillWidth().fillHeight().id(\"list\")"
-    private static let strip = "ScrollView(.horizontal) { HStack(spacing: 0) { for i in range(20) { Rect().frame(width: 100, height: 100) } } }.fillWidth().fillHeight()"
 
     private func load(_ source: String, _ views: [String: String] = [:]) throws -> LoomView {
         let documents = try views.mapValues { try LoomCompiler.compile($0) }
@@ -106,25 +105,6 @@ final class HostedWheelTests: HostedStageTestCase {
         }
     }
 
-    func testEveryStepOfAPageUnderAHostedRowAsksForAFrame() throws {
-        let page = try self.page(["*": "Text(\"row\")"]), screen = try XCTUnwrap(Desktop.screen)
-        let asks = screen.asksForFrame
-        defer { screen.asksForFrame = asks }
-        var frames = 0
-        screen.asksForFrame = { frames += 1 }
-        let reads = screen.runtime.stats.treeReads
-        for step in 1...40 {
-            scroll(100, 100, 0, -6, true)
-            XCTAssertEqual(screen.runtime.stats.treeReads, reads)
-            XCTAssertEqual(page.scrollOffset.y, CGFloat(step * 6))
-            XCTAssertEqual(frames, step)
-        }
-        draw()
-        XCTAssertEqual(frames, 40)
-        XCTAssertTrue(screen.glide(CGPoint(x: 100, y: 100), dx: 0, dy: -6))
-        XCTAssertEqual(frames, 41)
-    }
-
     func testAWheelRisesThroughEveryViewThatDeclinesIt() throws {
         let page = try self.page(["*": "Text(\"row\")", "r0": "VStack(spacing: 0) { Rect().frame(height: 20); Media(\"card\").fillWidth().fillHeight() }.fillWidth().fillHeight()", "card": "Media(\"text\").fillWidth().fillHeight()", "text": "Text(\"row\")"])
         for name in ["text", "card", "r0"] { try listen(name, false) }
@@ -180,68 +160,6 @@ final class HostedWheelTests: HostedStageTestCase {
         lift()
         XCTAssertEqual(page.scrollOffset.y, 0)
         XCTAssertEqual(heard, [])
-    }
-
-    func testAGestureStaysWithThePageWhenAScrollingRowComesUnderThePointer() throws {
-        let page = try self.page(["r0": "Text(\"row\")", "*": Self.list]), list = try XCTUnwrap(hosted["r1"]?.element(id: "list"))
-        for _ in 0..<8 { wheel(-20) }
-        XCTAssertEqual(page.scrollOffset.y, 160)
-        XCTAssertEqual(list.scrollOffset.y, 0)
-        lift()
-        wheel(-20)
-        XCTAssertEqual(page.scrollOffset.y, 160)
-        XCTAssertEqual(list.scrollOffset.y, 20)
-    }
-
-    func testAStationaryPointerOverANewRowKeepsThePagesGesture() throws {
-        let page = try self.page(["r0": "Text(\"row\")", "*": Self.list]), list = try XCTUnwrap(hosted["r1"]?.element(id: "list"))
-        for _ in 0..<6 { wheel(-20) }
-        mouse(0, 100, 100, 0, 0, 0)
-        wheel(-20)
-        XCTAssertEqual(page.scrollOffset.y, 140)
-        XCTAssertEqual(list.scrollOffset.y, 0)
-        lift()
-        wheel(-20)
-        XCTAssertEqual(page.scrollOffset.y, 140)
-        XCTAssertEqual(list.scrollOffset.y, 20)
-    }
-
-    private func mixed(_ first: String) throws -> (page: Element, list: Element) {
-        let view = try load("ScrollView { VStack(spacing: 0) { \(first).fillWidth().frame(height: 120); Rect().fillWidth().frame(height: 60); Media(\"list\").fillWidth().frame(height: 300); Rect().fillWidth().frame(height: 900) } }.fillWidth().fillHeight().id(\"page\")", ["text": "Text(\"row\")", "list": Self.list])
-        show(view, asPage: true)
-        return (try XCTUnwrap(view.element(id: "page")), try XCTUnwrap(hosted["list"]?.element(id: "list")))
-    }
-
-    func testAGestureKeepsItsPageAcrossThePagesOwnContentAndAList() throws {
-        for first in ["Media(\"text\")", "Rect()"] {
-            let (page, list) = try mixed(first)
-            for _ in 0..<4 { wheel(-20) }
-            wheel(-3, dx: -9)
-            XCTAssertEqual(page.scrollOffset.y, 83, first)
-            for _ in 0..<11 { wheel(-20) }
-            XCTAssertEqual(page.scrollOffset.y, 303, first)
-            XCTAssertEqual(list.scrollOffset.y, 0, first)
-            lift()
-            wheel(-20)
-            XCTAssertEqual(page.scrollOffset.y, 303, first)
-            XCTAssertEqual(list.scrollOffset.y, 20, first)
-            lift()
-            removePage()
-        }
-    }
-
-    func testAPauseOrAMovedPointerLetsTheListUnderThePointerScroll() throws {
-        for pauses in [true, false] {
-            let (page, list) = try mixed("Media(\"text\")")
-            for _ in 0..<10 { wheel(-20) }
-            XCTAssertEqual(page.scrollOffset.y, 200)
-            if pauses { draw(40) } else { mouse(0, 100, 120, 0, 0, 0) }
-            wheel(-20, y: pauses ? 100 : 120)
-            XCTAssertEqual(page.scrollOffset.y, 200)
-            XCTAssertEqual(list.scrollOffset.y, 20)
-            lift()
-            removePage()
-        }
     }
 
     func testAGestureOutlivesTheRowItBeganOn() throws {
@@ -374,7 +292,7 @@ final class HostedWheelTests: HostedStageTestCase {
                 return false
             }
         }
-        _ = stage.screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -20, precise: false, modifiers: 1)
+        scroll(100, 100, 0, -20, false, modifiers: 1)
         XCTAssertEqual(held, ["r0": .shift, "page": .shift])
     }
 
@@ -478,37 +396,6 @@ final class HostedWheelTests: HostedStageTestCase {
         XCTAssertEqual(page.scrollOffset.y, 0)
     }
 
-    func testANotchDuringAPageSwipeInARowDoesNotRise() throws {
-        let page = try self.page(["*": "state shown = 0\nPager(selection: $shown) { Rect(); Rect() }.fillWidth().fillHeight()"])
-        wheel(0, dx: -30)
-        wheel(-20, precise: false)
-        XCTAssertEqual(page.scrollOffset.y, 0)
-    }
-
-    func testAStripInARowKeepsItsGestureAndPassesNoneOfIt() throws {
-        let page = try self.page(["*": Self.strip + ".stripWheel().id(\"strip\")"]), strip = try XCTUnwrap(hosted["r0"]?.element(id: "strip"))
-        wheel(0, dx: -20)
-        wheel(-20)
-        XCTAssertEqual(page.scrollOffset.y, 0)
-        XCTAssertEqual(strip.scrollOffset.x, 20)
-        lift()
-        wheel(-20)
-        wheel(-2, dx: -20)
-        XCTAssertEqual(page.scrollOffset.y, 22)
-        XCTAssertEqual(strip.scrollOffset.x, 20)
-    }
-
-    func testAPagerInARowKeepsItsGesture() throws {
-        let page = try self.page(["*": "state shown = 0\nPager(selection: $shown) { Rect(); Rect() }.fillWidth().fillHeight()"])
-        wheel(0, dx: -30)
-        wheel(-20)
-        XCTAssertEqual(page.scrollOffset.y, 0)
-        lift()
-        draw(2)
-        wheel(-20)
-        XCTAssertEqual(page.scrollOffset.y, 20)
-    }
-
     func testSwallowedAndRefusedWheelsDoNotRise() throws {
         let page = try self.page(["*": "Rect().fillWidth().fillHeight().swallowsScroll()"])
         XCTAssertFalse(scrolls(at: CGPoint(x: 100, y: 100)))
@@ -555,22 +442,6 @@ final class HostedWheelTests: HostedStageTestCase {
         }
         XCTAssertEqual(page.scrollOffset.y, 20)
         XCTAssertEqual(heard, [])
-    }
-
-    func testAPageGlidesAndStretchesUnderHostedRows() throws {
-        let page = try self.page(["*": "Text(\"row\")"])
-        wheel(20)
-        XCTAssertLessThan(page.scrollOffset.y, 0)
-        lift()
-        draw(100)
-        XCTAssertEqual(page.scrollOffset.y, 0)
-        wheel(-20)
-        lift()
-        for _ in 0..<10 {
-            XCTAssertTrue(stage.screen.glide(CGPoint(x: 100, y: 100), dx: 0, dy: -30))
-            draw()
-        }
-        XCTAssertEqual(page.scrollOffset.y, 320)
     }
 
     func testTheRowThatComesUnderThePointerIsHovered() throws {

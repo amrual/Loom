@@ -367,3 +367,24 @@ fn a_finger_stops_the_glide_of_a_notch() {
     let places = places.into_inner();
     assert!(places.last().is_some_and(|&last| last < 120.), "{places:?}");
 }
+
+#[test]
+fn an_open_edit_menu_keeps_the_finger_from_a_slider() {
+    let source = r#"state v = 0.0
+        state t = ""
+        VStack(spacing: 0) { Slider(value: $v, min: 0, max: 100).frame(width: 200, height: 20).onChange { v = newValue; emit("value") }; TextField("Name", text: $t).frame(width: 200, height: 30); Spacer() }"#;
+    let open = RefCell::new(Vec::new());
+    let note: &dyn Fn(&Page, &Heard) = &|page, _| open.borrow_mut().push(page.shows_menu() || page.has_popup());
+    let (heard, _) = run(source, [200., 200.], &[
+        &|page, _| page.click([100., 35.], true),
+        note,
+        &|page, _| finger(page, TouchPhase::Started, 100., 10.),
+        &|page, _| finger(page, TouchPhase::Ended, 100., 10.),
+        note,
+        &|page, _| press(page, "escape"),
+        &|page, _| finger(page, TouchPhase::Started, 150., 10.),
+        &|page, _| finger(page, TouchPhase::Ended, 150., 10.),
+    ]);
+    assert_eq!(open.into_inner(), [true, true]);
+    assert_eq!(heard.iter().filter(|line| *line == "value").count(), 1, "{heard:?}");
+}

@@ -26,12 +26,6 @@ extension Screen {
         return count
     }
 
-    func click(_ p: CGPoint, to end: CGPoint? = nil, moving: Bool = false, button: UInt32 = 0, clicks: Int = 1, modifiers: UInt32 = 0) {
-        down(p, button: button, clicks: clicks, modifiers: modifiers)
-        if moving, let end { move(end, held: true) }
-        up(end ?? p, button: button, clicks: clicks, modifiers: modifiers)
-    }
-
     func hear(_ event: @escaping (String, [Value]) -> Void) {
         emitted = { event($0, $1); return true }
     }
@@ -264,8 +258,7 @@ class WindowStageTestCase: OpenStageTestCase {
     }
 
     func lift() {
-        guard stage.endScroll(.ended) != true else { return }
-        _ = stage.screen.lift()
+        _ = stage.endScroll(.ended)
     }
 }
 
@@ -418,6 +411,7 @@ func pictureData(_ source: String, _ size: CGSize, _ options: [String] = [], tru
 let swiftMotionFixtures = (0..<3).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
     .appendingPathComponent(LoomSystem.current == .windows ? "fixtures/windows" : "fixtures")
 private(set) var capture: (frame: ((Double) -> Void)?, step: (Int) -> Bool)?
+private var captureWait = 0.0
 
 func presentFrame(_ screen: Screen, _ size: CGSize, scale: Double = 1) {
     let previous = capture
@@ -426,13 +420,14 @@ func presentFrame(_ screen: Screen, _ size: CGSize, scale: Double = 1) {
     loom_host_stage_frame(Float(size.width), Float(size.height), Float(scale), 0) { _, _, scale, _ in capture?.frame?(Double(scale)) }
 }
 
-func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)? = nil, step: @escaping (Int) -> Bool = { _ in false }) throws -> Data {
+func captureData(_ size: CGSize, _ scale: Double = 1, wait: Double = 0, frame: ((Double) -> Void)? = nil, step: @escaping (Int) -> Bool = { _ in false }) throws -> Data {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
     capture = (frame, step)
+    captureWait = wait
     defer { capture = nil; try? FileManager.default.removeItem(at: file) }
     XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), Float(scale), { width, height, scale, time in
         if let paint = capture?.frame { paint(Double(scale)) } else { LoomDesktopTests.frame(width, height, scale, time) }
-    }, { capture?.step(Int($0)) == true ? 0 : -1 }))
+    }, { capture?.step(Int($0)) == true ? captureWait : -1 }))
     return try Data(contentsOf: file)
 }
 

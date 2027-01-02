@@ -213,3 +213,41 @@ fn a_wheel_gesture_of_the_outer_list_stays_with_it_when_an_inner_list_comes_unde
         assert_eq!([color(&picture, [50, 10]), color(&picture, [50, 90])], seen, "{is_moved} {pauses}");
     }
 }
+
+fn words(events: Vec<String>) -> Vec<String> {
+    events.iter().map(|event| event.replace("Double(", "").replace("Int(", "").replace("Bool(", "").replace(".0)", "").replace(')', "")).collect()
+}
+
+fn dragged(window: &str, child: &str, from: [f32; 2], to: [f32; 2], tapped: Option<[f32; 2]>) -> (Vec<String>, Vec<String>) {
+    let heard = Heard::default();
+    let (outer, _) = film(window, [200., 200.], |index, page| {
+        match (index, tapped) {
+            (0, _) => _ = put_inside(page, "screen:child", child, &heard, "child"),
+            (1, _) => hold(page, from[0], from[1]),
+            (2, _) => mouse_at(page, to[0], to[1], true),
+            (3, _) => let_go(page, to[0], to[1]),
+            (4, Some([x, y])) => click(page, x, y),
+            _ => return false,
+        }
+        true
+    });
+    (words(outer), words(heard.take()))
+}
+
+#[test]
+fn an_inner_page_takes_the_drag_over_it_at_its_own_place() {
+    let window = r#"VStack(spacing: 0) { Rect().frame(width: 200, height: 50); Media("screen:child").frame(width: 200, height: 150) }"#;
+    let child = r#"Rect().fillWidth().fillHeight().onTap { emit("tap") }.onDrag { emit("drag", dx, dy, x, y, ended) }"#;
+    let (outer, inner) = dragged(window, child, [30., 60.], [30., 20.], None);
+    assert_eq!(outer, [""; 0]);
+    assert_eq!(inner, ["child drag 0 -40 30 10 false", "child drag 0 -40 30 10 true"]);
+}
+
+#[test]
+fn a_handle_above_an_inner_page_takes_the_drag_and_a_disabled_one_leaves_the_tap() {
+    let window = r#"ZStack(alignment: .topLeading) { Media("screen:child").frame(width: 200, height: 200); Rect().frame(width: 8, height: 200).onDrag { emit("resize", dx, ended) }; Rect().frame(width: 8, height: 200).margin(leading: 100).onDrag { emit("off") }.disabled() }"#;
+    let child = r#"Rect().fillWidth().fillHeight().onTap { emit("tap") }"#;
+    let (outer, inner) = dragged(window, child, [4., 100.], [60., 100.], Some([104., 100.]));
+    assert_eq!(outer, ["resize 56 false", "resize 56 true"]);
+    assert_eq!(inner, ["child tap"]);
+}

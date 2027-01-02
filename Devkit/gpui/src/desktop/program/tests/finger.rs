@@ -49,8 +49,7 @@ const ROWS: &str = r#"for row in ["a", "b", "c"] key row { Rect().frame(width: 2
 
 #[test]
 fn a_held_finger_moves_a_row_and_a_held_still_one_opens_its_menu() {
-    let hold = false;
-    {
+    for hold in [false, true] {
         let source = scrolling(&format!(r#"{ROWS}.onMove(hold: {hold}) {{ emit("move", from, to) }}"#));
         let heard = touched(&source, &[
             Finger(DOWN, 100., 10., false), Finger(HELD, 100., 10., true), Finger(MOVED, 100., 60., true), Settle,
@@ -89,7 +88,7 @@ fn a_dragged_view_waits_for_the_hold_only_where_the_finger_has_another_use() {
             acts.push(Finger(HELD, 50., 20., true));
         }
         acts.extend([Finger(MOVED, 90., 20., true), Finger(UP, 90., 20., false)]);
-        touched(&source, &acts);
+        assert_eq!(touched(&source, &acts), [r#"drag Text("40") Bool(false)"#, r#"drag Text("40") Bool(true)"#], "{source}");
     }
 }
 
@@ -105,7 +104,8 @@ fn a_held_finger_runs_the_long_press_of_a_dragged_view_and_not_its_menu() {
     ]);
     assert_eq!(heard, ["hold", "tap"]);
     for source in [on_view, around] {
-        for (holds, x, heard_here) in [(false, 56., vec!["tap"]), (true, 56., vec!["hold"])] {
+        let dragged = vec!["hold", r#"drag Text("40") Bool(false)"#, r#"drag Text("40") Bool(true)"#];
+        for (holds, x, heard_here) in [(false, 56., vec!["tap"]), (true, 56., vec!["hold"]), (true, 90., dragged)] {
             let mut acts = vec![Finger(DOWN, 50., 20., true), Finger(MOVED, 56., 20., true)];
             if holds {
                 acts.extend([Finger(HELD, 56., 20., true), Settle]);
@@ -113,5 +113,45 @@ fn a_held_finger_runs_the_long_press_of_a_dragged_view_and_not_its_menu() {
             acts.extend([Finger(MOVED, x, 20., true), Finger(UP, x, 20., false), Settle]);
             assert_eq!(touched(&source, &acts), heard_here, "{holds} {x} {source}");
         }
+    }
+}
+
+#[test]
+fn a_slider_in_a_list_follows_a_finger_at_once() {
+    let source = format!("state v = 0.0\n{}", scrolling(r#"Slider(value: $v, min: 0, max: 100).frame(width: 200, height: 20).onChange { v = newValue; emit("value", str(round(newValue / 25))) }"#));
+    let mut heard = touched(&source, &[
+        Finger(DOWN, 50., 10., true), Finger(MOVED, 150., 90., true), Finger(UP, 100., 90., false), Finger(MOVED, 20., 10., false),
+        Finger(DOWN, 50., 100., false), Finger(HELD, 50., 100., false),
+    ]);
+    heard.dedup();
+    assert_eq!(heard, [r#"value Text("1")"#, r#"value Text("3")"#, r#"value Text("2")"#]);
+}
+
+#[test]
+fn a_seek_bar_hears_the_start_and_the_end_of_a_finger() {
+    let source = r#"Slider(20.0, min: 0, max: 100, lineWidth: 4).frame(width: 200, height: 20).onScrub { emit("scrub", phase) }.onChange { emit("seek", str(round(newValue))) }"#;
+    let heard = touched(source, &[Finger(DOWN, 50., 10., true), Finger(MOVED, 100., 10., true), Finger(UP, 100., 10., false)]);
+    for phase in ["start", "end"] {
+        assert_eq!(heard.iter().filter(|line| **line == format!(r#"scrub Text("{phase}")"#)).count(), 1, "{heard:?}");
+    }
+    assert_eq!(heard.iter().rev().find(|line| line.starts_with("seek")).map(String::as_str), Some(r#"seek Text("50")"#), "{heard:?}");
+}
+
+#[test]
+fn controls_and_disabled_views_leave_the_finger_to_taps_and_scrolls() {
+    let row = "Rect().frame(width: 200, height: 40)";
+    for (state, view) in [
+        ("", format!("{row}.onTap {{ }}")),
+        ("", format!("{row}.onDrag {{ }}.disabled()")),
+        ("", "Slider(0.5).frame(width: 200, height: 40)".into()),
+        ("", "Toggle(true).frame(width: 200, height: 40).onChange { }".into()),
+        ("state v = 0.5\n", "Slider(value: $v).frame(width: 200, height: 40).disabled()".into()),
+        ("state v = 0.5\n", "Slider(value: $v).frame(width: 200, height: 40).disabled().onTap { }".into()),
+        ("state t = \"\"\n", r#"VStack { TextField("Name", text: $t).frame(width: 200, height: 40) }.onDrag { }"#.into()),
+        ("", format!("ZStack {{ {row}.onDrag {{ }}.yieldsToControls(); {row}.onTap {{ }} }}")),
+        ("", format!("VStack {{ for i in [1, 2] key i {{ {row}.moveDisabled() }}.onMove {{ }} }}")),
+    ] {
+        let source = format!("{state}ZStack(alignment: .topLeading) {{ {view} }}.frame(width: 200, height: 200)");
+        touched(&source, &[Finger(DOWN, 100., 20., false), Finger(HELD, 100., 20., false)]);
     }
 }
