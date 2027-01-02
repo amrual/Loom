@@ -367,3 +367,70 @@ fn a_finger_stops_the_glide_of_a_notch() {
     let places = places.into_inner();
     assert!(places.last().is_some_and(|&last| last < 120.), "{places:?}");
 }
+
+#[test]
+fn an_open_edit_menu_keeps_the_finger_from_a_slider() {
+    let source = r#"state v = 0.0
+        state t = ""
+        VStack(spacing: 0) { Slider(value: $v, min: 0, max: 100).frame(width: 200, height: 20).onChange { v = newValue; emit("value") }; TextField("Name", text: $t).frame(width: 200, height: 30); Spacer() }"#;
+    let open = RefCell::new(Vec::new());
+    let note: &dyn Fn(&Page, &Heard) = &|page, _| open.borrow_mut().push(page.shows_menu() || page.has_popup());
+    let (heard, _) = run(source, [200., 200.], &[
+        &|page, _| page.click([100., 35.], true),
+        note,
+        &|page, _| finger(page, TouchPhase::Started, 100., 10.),
+        &|page, _| finger(page, TouchPhase::Ended, 100., 10.),
+        note,
+        &|page, _| press(page, "escape"),
+        &|page, _| finger(page, TouchPhase::Started, 150., 10.),
+        &|page, _| finger(page, TouchPhase::Ended, 150., 10.),
+    ]);
+    assert_eq!(open.into_inner(), [true, true]);
+    assert_eq!(heard.iter().filter(|line| *line == "value").count(), 1, "{heard:?}");
+}
+
+#[test]
+fn a_finger_asks_each_inner_page_at_its_own_place() {
+    let window = r#"VStack(spacing: 0, alignment: .leading) {
+        Rect().frame(width: 200, height: 10)
+        HStack(spacing: 0) { Rect().frame(width: 60, height: 20); Media("one").frame(width: 100, height: 20) }
+        Rect().frame(width: 200, height: 10)
+        HStack(spacing: 0) { Rect().frame(width: 60, height: 40); Media("two").frame(width: 100, height: 40) }
+        Rect().frame(width: 200, height: 20)
+        HStack(spacing: 0) { Rect().frame(width: 60, height: 60); Media("three").frame(width: 100, height: 60) }
+    }.frame(width: 200, height: 200, alignment: .topLeading)"#;
+    let slider = r#"state v = 0.0
+        Slider(value: $v, min: 0, max: 100).frame(width: 100, height: 20).onChange { v = newValue; emit("value", str(round(newValue / 10))) }"#;
+    let card = r#"Rect().frame(width: 100, height: 40).onDrag { emit("drag", str(round(dx)), ended) }"#;
+    let list = r#"ScrollView { VStack(spacing: 0) { Media("row").frame(width: 100, height: 40); Rect().frame(width: 100, height: 260) } }.fillWidth().fillHeight()"#;
+    let kept = Heard::default();
+    run(window, [200., 200.], &[
+        &|page, _| {
+            _ = put_inside(page, "one", slider, &kept, "slider");
+            _ = put_inside(page, "two", card, &kept, "card");
+            let held = put_inside(page, "three", list, &kept, "list");
+            _ = put_inside(&held, "row", card, &kept, "row");
+        },
+        &|_, _| (),
+        &|page, _| finger(page, TouchPhase::Started, 30., 20.),
+        &|page, _| finger(page, TouchPhase::Ended, 30., 20.),
+        &|page, _| finger(page, TouchPhase::Started, 110., 20.),
+        &|page, _| finger(page, TouchPhase::Ended, 110., 20.),
+        &|page, _| finger(page, TouchPhase::Started, 80., 60.),
+        &|page, _| finger(page, TouchPhase::Moved, 100., 60.),
+        &|page, _| finger(page, TouchPhase::Ended, 100., 60.),
+        &|page, _| finger(page, TouchPhase::Started, 80., 120.),
+        &|page, _| long(page, 80., 120.),
+        &|page, _| finger(page, TouchPhase::Moved, 100., 120.),
+        &|page, _| finger(page, TouchPhase::Ended, 100., 120.),
+    ]);
+    assert_eq!(kept.take(), [
+        r#"slider value Text("5")"#,
+        r#"card drag Text("20") Bool(false)"#, r#"card drag Text("20") Bool(true)"#,
+        r#"row drag Text("20") Bool(false)"#, r#"row drag Text("20") Bool(true)"#,
+    ]);
+}
+
+fn long(page: &Page, x: f32, y: f32) {
+    page.input(PlatformInput::LongPress(gpui::LongPressEvent { position: at(x, y), phase: TouchPhase::Started, ..Default::default() }));
+}

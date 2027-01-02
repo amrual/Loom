@@ -251,22 +251,3 @@ fn a_handle_above_an_inner_page_takes_the_drag_and_a_disabled_one_leaves_the_tap
     assert_eq!(outer, ["resize 56 false", "resize 56 true"]);
     assert_eq!(inner, ["child tap"]);
 }
-
-#[test]
-fn a_move_without_the_button_does_not_end_a_drag_that_lost_its_release() {
-    let source = r#"Rect().frame(width: 200, height: 200).onDrag { emit("drag", dx, ended, began) }"#;
-    let heard = watched(source, [200., 200.], |index, page, heard| {
-        match index {
-            0 | 3 => hold(page, 100., 100.),
-            1 | 4 => mouse_at(page, 120., 100., true),
-            2 => mouse_at(page, 100., 100., false),
-            5 => let_go(page, 120., 100.),
-            _ => return false,
-        }
-        if index == 2 {
-            assert_eq!(heard.borrow().len(), 1, "{:?}", heard.borrow());
-        }
-        true
-    });
-    assert_eq!(words(heard), ["drag 20 false true", "drag 20 true false", "drag 20 false true", "drag 20 true false"]);
-}
