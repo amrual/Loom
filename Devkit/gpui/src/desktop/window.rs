@@ -1,7 +1,7 @@
 pub(super) mod contact;
 mod wheel;
 
-use super::{access, audio, carry, door::{Door, Doors}, drag_out, drops, field, frame, frame_log::{self, Why}, glass, glide::{Momentum, TrackpadFling}, held_keys, media, panes, place, shield, stage, stay, surface, text, wheel_press, wm};
+use super::{access, audio, carry, door::{self, Door, Doors}, drag_out, drops, field, frame, frame_log::{self, Why}, glass, glide::{Momentum, TrackpadFling}, held_keys, media, panes, place, shield, stage, stay, surface, text, wheel_press, wm};
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
@@ -3067,7 +3067,9 @@ pub fn loom_host_capture(
 #[cfg(feature = "capture")]
 pub(super) fn capture([width, height]: [f32; 2], scale: f32, hooks: Hooks, mut step: impl FnMut(u32) -> bool) -> gpui::Result<Option<image::RgbaImage>> {
     let _capturing = Capturing::begin();
-    HOOKS.set(None);
+    if !door::leads_to_page() {
+        HOOKS.set(None);
+    }
     CUT.set(None);
     drag_out::released();
     let result = (|| -> gpui::Result<Option<image::RgbaImage>> {
@@ -3075,7 +3077,9 @@ pub(super) fn capture([width, height]: [f32; 2], scale: f32, hooks: Hooks, mut s
         let extent = size(px(width.clamp(16., 8192.)), px(height.clamp(16., 8192.)));
         let window: gpui::AnyWindowHandle = cx.open_headless_window(extent, screen)?.into();
         cx.platform().window(window).unwrap().simulate_scale_factor_change(scale.clamp(1., 4.));
-        HOOKS.set(Some(hooks));
+        if !door::leads_to_page() {
+            HOOKS.set(Some(hooks));
+        }
         let draw = |cx: &mut gpui::TestAppContext| -> gpui::Result<()> {
             for _ in 0..16 {
                 cx.update_window(window, |_, window, cx| {

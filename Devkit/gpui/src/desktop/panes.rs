@@ -1478,6 +1478,53 @@ mod tests {
         SHIELD.take();
     }
 
+    thread_local! {
+        static HOST_FRAMES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    extern "C" fn counted_frame(_: f32, _: f32, _: f32, _: f64) {
+        HOST_FRAMES.set(HOST_FRAMES.get() + 1);
+    }
+
+    extern "C" fn two_steps(index: u32) -> bool {
+        index < 2
+    }
+
+    fn captured_by_host([width, height]: [f32; 2]) -> image::RgbaImage {
+        let path = std::env::temp_dir().join(format!("loom-led-capture-{}-{width}.png", std::process::id()));
+        let named = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        assert!(window::loom_host_capture(named.as_c_str().into(), width, height, 2., counted_frame, mouse, scroll, key, two_steps));
+        let picture = image::open(&path).unwrap().into_rgba8();
+        std::fs::remove_file(path).unwrap();
+        picture
+    }
+
+    fn reddish(picture: &image::RgbaImage) -> usize {
+        picture.pixels().filter(|pixel| pixel.0[0] > 200 && pixel.0[1] < 60).count()
+    }
+
+    #[test]
+    fn a_picture_taken_after_a_page_was_invited_is_drawn_by_the_page_and_not_by_the_host() {
+        let _guard = media::tests::exclusive();
+        let page = page_of(7, "Rect().fill(\"#ff0000\").fillWidth().fillHeight()");
+        for round in 0..2 {
+            loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
+            let picture = captured_by_host([200., 100.]);
+            assert_eq!(HOST_FRAMES.replace(0), 0, "round {round}");
+            assert!(reddish(&picture) > 400 * 100, "round {round}");
+            assert!(loom_bridge::seat_page(page).is_some(), "the page is free after the picture, round {round}");
+            loom_bridge::unseat_page(page);
+        }
+        assert!(loom_bridge::loom_bridge_free(page));
+    }
+
+    #[test]
+    fn a_picture_without_a_page_is_still_drawn_by_the_host() {
+        let _guard = media::tests::exclusive();
+        captured_by_host([200., 101.]);
+        assert!(HOST_FRAMES.replace(0) > 0);
+    }
+
     #[test]
     fn guarded_content_of_a_page_or_an_inner_page_shields_its_window() {
         const GUARDED: &str = "state isShown = 1\nif isShown != 0 { Rect().preventsCapture().frame(width: 20, height: 20) }\nMedia(\"inner\").frame(width: 20, height: 20)";
