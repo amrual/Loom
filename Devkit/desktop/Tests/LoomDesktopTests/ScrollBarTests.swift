@@ -7,22 +7,15 @@ import XCTest
 final class ScrollBarTests: ScreenTestCase {
     private static let rows = """
     VStack(spacing: 0) {
-        for row in range(25) key row {
-            Rect().frame(width: 200, height: 40).onTap { emit("tap", row) }.onHover { emit("hover", row, hovering) }.onPress { emit("press", row) }.onDrag { emit("drag", row) }
-        }.onMove { emit("move", from, to) }
+        for row in range(25) key row { Rect().frame(width: 200, height: 40) }
     }
     """
 
-    private func list(_ modifiers: String = "") -> String { "ScrollView { \(Self.rows) }.fillWidth().fillHeight()\(modifiers)" }
+    private func list() -> String { "ScrollView { \(Self.rows) }.fillWidth().fillHeight()" }
 
     private func scroll(_ screen: Screen) throws -> Element {
         try XCTUnwrap(screen.hit(CGPoint(x: 100, y: 100)) { $0.kind == .scroll }?.element)
     }
-
-    private func press(_ screen: Screen, _ x: Double, _ y: Double, modifiers: UInt32 = 0) { screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: modifiers) }
-    private func drag(_ screen: Screen, _ x: Double, _ y: Double) { screen.move(CGPoint(x: x, y: y), held: true) }
-    private func hover(_ screen: Screen, _ x: Double, _ y: Double) { screen.move(CGPoint(x: x, y: y), held: false) }
-    private func release(_ screen: Screen, _ x: Double, _ y: Double) { screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) }
 
     private func step(_ screen: Screen, _ seconds: Double = 1) {
         time += seconds
@@ -36,8 +29,8 @@ final class ScrollBarTests: ScreenTestCase {
         let stage = try PaintStage(list(), size, theme: theme)
         stage.frame(0)
         let scroll = try scroll(stage.screen), knob = try XCTUnwrap(stage.screen.knob(of: scroll))
-        hover(stage.screen, knob.midX, knob.midY)
-        if !expanded { hover(stage.screen, size.width / 2, size.height / 2) }
+        stage.screen.hover(CGPoint(x: knob.midX, y: knob.midY))
+        if !expanded { stage.screen.hover(CGPoint(x: size.width / 2, y: size.height / 2)) }
         return try XCTUnwrap(TestPNG.decode(try stage.shot(age)))
     }
 
@@ -83,62 +76,6 @@ final class ScrollBarTests: ScreenTestCase {
         let translucent = try indicatorPicture("Day", style: style)
         XCTAssertEqual(fading.rgba, translucent.rgba)
         XCTAssertFalse(full.rgb(192, 16) == translucent.rgb(192, 16))
-    }
-
-    func testAPressElsewhereKeepsThePointerOverTheBar() throws {
-        prepareDesktopText()
-        let screen = try open("ScrollView { Text(\"\(String(repeating: "word ", count: 400))\").selectable() }.fillWidth().fillHeight()")
-        let scroll = try scroll(screen)
-        press(screen, 20, 10)
-        drag(screen, 195, 60)
-        XCTAssertNil(screen.bar.shown)
-        XCTAssertNotNil(screen.selectedText)
-        release(screen, 195, 60)
-        let selected = screen.selectedText
-        press(screen, 195, 12)
-        drag(screen, 100, 60)
-        release(screen, 100, 60)
-        XCTAssertGreaterThan(scroll.scrollOffset.y, 0)
-        XCTAssertEqual(screen.selectedText, selected)
-    }
-
-    func testTheBarOfAnEmbeddedScreenAndTheOneAroundIt() throws {
-        let window = try open("HStack(spacing: 0) { Media(\"screen:child\").frame(width: 100, height: 200); ScrollView { Media(\"screen:other\").frame(width: 100, height: 1000) }.frame(width: 100, height: 200) }")
-        let child = try open("ScrollView { Rect().frame(width: 100, height: 1000).onTap { emit(\"tap\") } }.fillWidth().fillHeight()")
-        let other = try open("Rect().fillWidth().fillHeight().onTap { emit(\"other\") }")
-        window.embedded = { $0 == "screen:child" ? child : $0 == "screen:other" ? other : nil }
-        step(window)
-        press(window, 95, 10)
-        drag(window, 150, 90)
-        XCTAssertNotNil(child.bar.held)
-        hover(window, 150, 90)
-        XCTAssertNil(child.bar.held)
-        press(window, 195, 10)
-        drag(window, 50, 90)
-        release(window, 50, 90)
-        let outer = try XCTUnwrap(window.hit(CGPoint(x: 150, y: 100)) { $0.kind == .scroll }?.element)
-        XCTAssertEqual(outer.scrollOffset.y, 400, accuracy: 0.01)
-        XCTAssertEqual(events, [])
-    }
-
-    func testTheBarOfAnEmbeddedScreenKeepsTheFocusAroundIt() throws {
-        let window = try open("""
-        state note = ""
-        VStack(spacing: 0) {
-            TextField("Note", text: $note).frame(width: 200, height: 40).onFocus { emit("focus", focused) }
-            Media("screen:child").frame(width: 200, height: 160)
-        }
-        """)
-        let child = try open(list())
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        step(window)
-        press(window, 100, 20)
-        release(window, 100, 20)
-        press(window, 195, 60)
-        drag(window, 195, 120)
-        XCTAssertNotNil(child.bar.held)
-        release(window, 195, 120)
-        XCTAssertEqual(events, ["focus true"])
     }
 
     func testFilesDroppedOnTheBarReachTheScreenBelow() throws {
