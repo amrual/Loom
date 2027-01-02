@@ -501,3 +501,28 @@ fn a_slot_that_lets_the_pointer_through_and_a_view_around_an_inner_page_keep_the
         &|w| assert_eq!(w.take(), ["window around true"]),
     ]);
 }
+
+#[test]
+fn the_row_that_a_glide_brings_under_the_pointer_is_hovered() {
+    let source = r#"ScrollView { VStack(spacing: 0) { for i in range(10) key i { Media("r\(i)").fillWidth().frame(height: 200) } } }.fillWidth().fillHeight()"#;
+    let kid = r#"Rect().fillWidth().fillHeight().onHover { emit("over", hovering) }"#;
+    let slots = (0..10).map(|i| format!("r{i}")).collect::<Vec<_>>();
+    let kids = slots.iter().map(|slot| (slot.as_str(), kid)).collect::<Vec<_>>();
+    let glide = |w: &Stage| assert!(w.page.glide([100., 100.], [0., -30.]));
+    stage(source, [400., 300.], &kids, &[
+        &|w| w.pointer(100., 100.),
+        &|w| {
+            assert_eq!(w.take(), ["r0 over true"]);
+            w.wheel(100., 100., -120.);
+        },
+        &|w| {
+            assert_eq!(w.take(), ["r0 over false", "r1 over true"]);
+            w.wheel(100., 100., -20.);
+            let delta = gpui::ScrollDelta::Pixels(gpui::Point::default());
+            w.page.input(PlatformInput::Scroll(gpui::ScrollEvent { position: at(100., 100.), delta, touch_phase: gpui::TouchPhase::Ended, ..Default::default() }));
+            w.take();
+        },
+        &glide, &glide, &glide, &glide, &glide, &glide,
+        &|w| assert_eq!(w.take(), ["r1 over false", "r2 over true"]),
+    ]);
+}

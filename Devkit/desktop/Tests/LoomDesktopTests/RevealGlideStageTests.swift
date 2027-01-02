@@ -249,13 +249,14 @@ final class RevealGlideStageTests: OpenStageTestCase {
     }
 
     func testAJumpOfTheHostAndARevealStartWhereRustLeftTheListAsInSwift() throws {
-        let kept = Screen.rollsWheel
-        defer { Screen.rollsWheel = kept }
-        Screen.rollsWheel = false
         typealias Act = (LoomView, Screen, Element) -> Void
-        let p = CGPoint(x: 30, y: 60), rest: Act = { _, _, _ in }, lift: Act = { _, screen, _ in _ = screen.lift() }
-        func wheel(_ dy: Double) -> Act { { _, screen, _ in _ = screen.scroll(p, dx: 0, dy: dy, precise: true) } }
-        func glide(_ dy: Double) -> Act { { _, screen, _ in _ = screen.glide(p, dx: 0, dy: dy) } }
+        let p = CGPoint(x: 30, y: 60), rest: Act = { _, _, _ in }
+        func wheel(_ dy: Double, phase: Int = 0, momentum: Int = 0) -> Act { { _, screen, _ in
+            let step: [Value] = [.int(3), .double(30), .double(60), .double(0), .double(dy), .int(phase), .int(momentum), .bool(true), .int(0), .bool(false)]
+            _ = screen.hostedPage?.send([[.int(9), .bool(false), .bool(false)], [.int(24), .bool(false)], [.int(23), .bool(true)], step], at: p, modifiers: 0)
+        } }
+        func glide(_ dy: Double) -> Act { wheel(dy, momentum: 4) }
+        let lift = wheel(0, phase: 8)
         func by(_ dy: CGFloat) -> Act { { view, _, list in view.scroll(list, by: dy) } }
         func to(_ y: CGFloat, _ animated: Bool) -> Act { { view, _, list in view.scroll(list, toOffset: y, animated: animated) } }
         func reveal(_ row: Int, flash: Bool = false) -> Act { { view, _, _ in XCTAssertTrue(view.reveal(id: "row-\(row)", flash: flash)) } }

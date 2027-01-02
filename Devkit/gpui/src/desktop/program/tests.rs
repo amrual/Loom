@@ -1367,6 +1367,7 @@ mod row_swipes;
 mod row_wheel;
 mod spoilers;
 mod chart_cursor;
+mod glide;
 
 fn put_inside(page: &Page, slot: &str, source: &str, heard: &Heard, name: &'static str) -> Page {
     let bytes = loom_compiler::compile(source, &Options {

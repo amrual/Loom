@@ -4233,6 +4233,30 @@ mod tests {
     }
 
     #[test]
+    fn a_locked_game_hears_the_wheel_and_the_pinch_from_its_page() {
+        const GAME: &str = "Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }.onScroll { emit(\"wheeled\") }.onMagnify { emit(\"pinched\") }";
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, true);
+            click_at(cx, window, 30.);
+            assert!(trial::IS_LOCKED.get());
+            draw(cx, window);
+            TOLD.take();
+            let position = point(px(100.), px(30.));
+            let delta = gpui::ScrollDelta::Pixels(point(px(-40.), px(0.)));
+            VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollWheelEvent { position, delta, ..Default::default() });
+            for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Moved] {
+                let pinch = gpui::PinchEvent { position, delta: 0.5, phase, ..Default::default() };
+                cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::Pinch(pinch), cx)).unwrap();
+            }
+            draw(cx, window);
+            let told = TOLD.take();
+            let heard = |name: &str| told.iter().any(|(_, told)| told.windows(name.len()).any(|part| part == name.as_bytes()));
+            assert_eq!([heard("wheeled"), heard("pinched")], [true, true]);
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
     fn a_pressed_wheel_scrolls_nothing_under_a_locked_pointer() {
         const GAME: &str = "ScrollView { Rect().frame(width: 200, height: 400).onLook { emit(\"look\", dx, dy, locked) } }.frame(width: 200, height: 100)";
         two(|cx, _, _| {

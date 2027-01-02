@@ -500,6 +500,26 @@ fn a_list_glides_only_while_its_momentum_runs() {
     assert_eq!(app.fingers(), [none, none]);
 }
 
+#[test]
+fn a_glide_moves_a_list_untouched_until_a_relative_move_of_the_app_stops_it() {
+    let mut app = App::open(r#"
+        ScrollView { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50) } } }.id("feed").fillWidth().fillHeight()
+    "#, LISTS, 0, 0);
+    let feed = app.named("feed");
+    for _ in 0..3 {
+        app.scroll(0., -20.);
+    }
+    app.lift();
+    for _ in 0..3 {
+        assert!(app.glide(0., -20.));
+    }
+    let held = app.identity(feed);
+    assert_eq!((app.offsets(feed), app.glides(), app.fingers()), (vec![0., 120.], held, [held as u64, 0]));
+    app.jump(feed, 30., true);
+    assert_eq!((app.offsets(feed), app.fingers()), (vec![0., 150.], [0, 0]));
+    assert!(!app.glide(0., -20.));
+}
+
 const FEED: &str = r#"
     state live = ""
     on liveScroll(phase) { if phase != "changed" { live = live + phase + "," } }
