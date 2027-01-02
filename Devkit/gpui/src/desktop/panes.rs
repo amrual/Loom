@@ -1553,7 +1553,7 @@ mod tests {
     #[test]
     fn a_cursor_answer_may_also_say_that_the_field_keeps_its_focus() {
         two(|cx, _, _| {
-            let page = page_with(7, "import ui\nstate value = 50.0\nVStack(spacing: 0) { Rect().frame(width: 200, height: 40).onTap { ui.focus(\"level\") } Slider(value: $value, in: 0...100).id(\"level\").frame(width: 200, height: 40) Rect().frame(width: 200, height: 20) }", &[]);
+            let page = page_with(7, "import ui\nstate value = 50.0\nVStack(spacing: 0) { Rect().frame(width: 200, height: 40).onTap { ui.focus(\"level\") } Slider(value: $value, min: 0, max: 100).id(\"level\").frame(width: 200, height: 40) Rect().frame(width: 200, height: 20) }", &[]);
             VIEWS.set(vec![(7, Vec::new())]);
             HIDDEN.set(true);
             open_pages(cx, &[(7, page)]);
