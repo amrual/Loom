@@ -109,6 +109,7 @@ extension Screen: LoomWordSurface {
 
     public func focusInput(_ element: Element, selectAll: Bool) -> Bool {
         guard !element.style.disabled else { return false }
+        if isLed { return true }
         if drawsRustPage { return hostedPage?.handles([element]).first.map { findRustField(.int($0.id), selectAll ? 1 : 0) } == true }
         return focus(element, selectAll: selectAll)
     }

@@ -271,6 +271,9 @@ impl Page {
         let is_retracted = self.0.hands.editor.take().is_some();
         if is_retracted {
             field::leave_to_host();
+            if let Some(window) = running() {
+                window.tell_typing(self.0.id, None);
+            }
         }
         is_retracted
     }
@@ -333,7 +336,7 @@ impl Page {
             hands.session.set(session | field::OWN);
             if let Some(window) = running() {
                 window.release_held();
-                window.host_stops_typing();
+                window.tell_typing(self.0.id, Some([field, lease]));
             }
         }
         let show = |text: &str, is_secret, [anchor, caret, from, to]: [u32; 4], frame: [f64; 4]| {

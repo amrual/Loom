@@ -143,10 +143,6 @@ pub(super) fn is_offered() -> bool {
     FIELD.with_borrow(|f| f.offered)
 }
 
-pub(super) fn host_has_field() -> bool {
-    HOST.with_borrow(|host| host.session != 0)
-}
-
 pub(super) fn host_began() -> bool {
     HOST_BEGAN.take()
 }

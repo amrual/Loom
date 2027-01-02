@@ -2140,6 +2140,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func askAgain() { if isLed, stirHostedPage() { redraw(61) } }
 
+    public func pageTypes(_ told: [UInt8]) {
+        var told = LoomRustReader(told, start: 1)
+        guard let page = told.integer(8), let child = nested.values.first(where: { $0.toldPage == page }) else { return }
+        let editor = told.integer(8).flatMap { field in told.integer(8).map { Value.list([page, field, $0].map { .int(Int(truncatingIfNeeded: $0)) }) } }
+        child.hostFocus?(editor.flatMap(child.runtime.editingField))
+    }
+
     func stirHostedPage() -> Bool { runtime.request([.string("mediaChanged"), .list([]), .bool(true)]) != nil }
 
     private func follow(window told: [UInt8]) {

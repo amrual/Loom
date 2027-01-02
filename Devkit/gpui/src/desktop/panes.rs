@@ -2508,7 +2508,7 @@ mod tests {
             host_types_in(cx, window, 5, c"host");
             offers();
             click(cx, window);
-            assert!(offers().iter().any(|told| told[1..] == [6]), "the host is told that the page types");
+            assert!(offers().iter().any(|told| told[1] == 6 && told.len() == 26), "the host is told that the page types");
             assert_eq!(typed_in(7), Some((false, String::new())));
             host_types_in(cx, window, 5, c"late");
             assert_eq!(typed_in(7), Some((false, String::new())), "the host says nothing new");
@@ -2525,6 +2525,28 @@ mod tests {
             type_letter(cx, window, "q");
             assert_eq!(asked_keys(), ["text:q"]);
             assert!(!heard(&["draft is"]));
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn the_host_is_told_which_field_of_its_page_takes_the_focus_and_loses_it() {
+        two(|cx, _, _| {
+            let page = page_of(7, "state one = \"\"\nstate two = \"\"\nVStack(spacing: 0) { TextField(\"One\", text: $one).frame(width: 200, height: 40)\nTextField(\"Two\", text: $two).frame(width: 200, height: 40)\nRect().frame(width: 200, height: 20).onTap { }.focusable(true) }");
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            let told = |cx: &mut TestAppContext, y: f32| {
+                offers();
+                click_at(cx, window, y);
+                offers().into_iter().filter(|told| told[1] == 6).map(|told| told[2..].to_vec()).collect::<Vec<_>>()
+            };
+            let one = told(cx, 20.);
+            let two = told(cx, 60.);
+            let [one, two] = [one, two].map(|told| told.last().cloned().expect("a field with the focus is told"));
+            assert_eq!([&one[..8], &two[..8]], [&page.to_le_bytes()[..]; 2]);
+            assert_eq!([one.len(), two.len()], [24, 24]);
+            assert_ne!(one[8..16], two[8..16], "each field is named");
+            assert_eq!(told(cx, 90.), [page.to_le_bytes().to_vec()], "a field that loses the focus is told without one");
             assert!(loom_bridge::loom_bridge_free(page));
         });
     }

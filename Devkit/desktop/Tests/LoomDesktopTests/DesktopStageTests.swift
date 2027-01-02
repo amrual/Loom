@@ -4884,6 +4884,32 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(editor.string, "ab one two")
     }
 
+    func testALedWindowGivesTheFocusOfItsPageToTheAppUntilTheFieldLosesIt() throws {
+        let app = try plainEditor(at: 200, text: nil).view
+        let view = try LoomView(document: LoomCompiler.compile(#"TextField("Name").id("name")"#), context: context(.standard), frame: CGRect(x: 0, y: 120, width: 200, height: 40), trust: .app)
+        window.root.addSubview(view)
+        XCTAssertNotNil(Desktop.main.lead())
+        XCTAssertNotNil(windowAnswer(stage.screen, size, 1))
+        let child = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(view.element(id: "name"))
+        let page = try XCTUnwrap(child.toldPage)
+        let target = try XCTUnwrap(child.hostedPage?.handles([field]).first?.id)
+        _ = child.hostedPage?.send([[.int(16), .int(target), .int(0)]], at: .zero, modifiers: 0)
+        var reply = try XCTUnwrap(child.hostedPage?.observe([.string("editing")]))
+        let lease = try XCTUnwrap(reply.integer(8)), _ = reply.count(), id = try XCTUnwrap(reply.integer(8))
+        func bytes(_ number: UInt64) -> [UInt8] { (0 ..< 8).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) } }
+        var focused: Element? { (window.focusTarget as? LoomViewInput)?.element }
+        _ = offer([6] + bytes(page) + bytes(UInt64(id)) + bytes(UInt64(lease)))
+        XCTAssertTrue(focused === field)
+        XCTAssertNil(Screen.rustTypist)
+        _ = offer([6] + bytes(page))
+        XCTAssertNil(focused)
+        window.makeFirstResponder(app)
+        _ = offer([6] + bytes(page))
+        XCTAssertTrue(window.focusedTextInput === app, "a field of the page that lost the focus takes none from the app")
+        _ = offer([6] + bytes(page) + bytes(UInt64(id)) + bytes(UInt64(lease)))
+        XCTAssertTrue(focused === field, "the app's editor gives way to the field of the page")
+    }
+
     func testALedWindowTellsItsPageThatTypingWaitsAndWhetherTheChatOpened() throws {
         _ = try typedEditor()
         LoomTypingHold().end(opened: false)
