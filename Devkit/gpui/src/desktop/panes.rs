@@ -2105,7 +2105,7 @@ mod tests {
     fn a_secret_text_and_one_the_host_keeps_in_place_never_wait() {
         for is_secret in [true, false] {
             two(|cx, _, _| {
-                let page = page_of(7, &format!("state word = \"\"\nTextField(\"Word\", text: $word).secure({is_secret}).frame(width: 200, height: 100)"));
+                let page = page_of(7, &format!("state word = \"\"\nTextField(\"Word\", text: $word).id(\"word\"){}.frame(width: 200, height: 100)", if is_secret { ".secure(true).secretField(\"pin\")" } else { "" }));
                 open_pages(cx, &[(7, page)]);
                 let window = handle(7).unwrap();
                 OFFERS.set(Some(vec![1]));
@@ -2122,12 +2122,13 @@ mod tests {
                     draw(cx, window);
                     let shown = cx.update_window(window, |_, window, _| {
                         enter(window);
-                        field::published().map(|(_, secure, text, ..)| (secure, text.chars().count()))
-                    }).unwrap();
-                    shown.unwrap()
+                        field::published().map(|(_, secure, text, ..)| (secure, text.len()))
+                    }).unwrap().unwrap();
+                    let kept = loom_bridge::with_page(page, |page| page.secret_text("pin").map_or(0, |text| text.len())).unwrap();
+                    (shown.0, shown.1 + kept)
                 };
                 assert_eq!(typed(cx), (is_secret, 0));
-                type_letter(cx, window, "c");
+                press_key(cx, window, "c->c");
                 assert_eq!(typed(cx), (is_secret, usize::from(is_secret)));
                 ends_waiting(cx, page, window, 0);
                 assert_eq!(typed(cx), (is_secret, 1));
