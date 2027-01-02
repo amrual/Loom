@@ -23,7 +23,6 @@ package struct LoomGestureState {
     package weak var magnifyTarget: Element?, rotateTarget: Element?
     package var magnifyResolved = false, rotateResolved = false
     package var pinchMonitor: LoomEventMonitor?
-    package var scrollPoint: CGPoint = .zero
     var pinchPoint: CGPoint = .zero
 
     package init() {}

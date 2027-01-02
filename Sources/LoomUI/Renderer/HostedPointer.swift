@@ -56,7 +56,6 @@ extension Screen {
 
     func lookAgain(at p: CGPoint?) {
         stirred = false
-        if let p, usesWheelFrames, nested.isEmpty, hoveredChild == nil { return followCursor(p, scrolling: true) }
         let child = p.flatMap { self.child($0) }, holders = child.map(self.holders) ?? []
         if child !== hoveredChild || !holders.elementsEqual(hoveredHolders, by: ===) {
             let previous = underPointer
@@ -114,17 +113,12 @@ extension Screen {
 
     private func stopInput(at point: CGPoint?) {
         exitChildren(at: point)
-        scrollRouter.reset()
         painter.swipes.lift()
         painter.leftPress = painter.pressed
     }
 
     func hoverAfterScroll(_ p: CGPoint) {
         if top.scrollingByTouch { return }
-        if usesWheelFrames, nested.isEmpty, hoveredChild == nil {
-            if parent?.hoveredHolders.contains(where: { $0 === self }) == true { parent?.movesUnderPointer = true }
-            return followCursor(p, scrolling: true)
-        }
         parent?.movesUnderPointer = true
         stirred = false
         if frameRoot?.drawing != true { drawnPlaces.2 = nil }

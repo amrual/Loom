@@ -67,11 +67,7 @@ enum Desktop {
         followWindows()
         if options.shot != nil, Shot.start == nil { Shot.begin(at: LoomHostClock.now, date: Date().timeIntervalSince1970, drivesTimers: pause == nil) }
         GlassHost.capturing = options.shot != nil
-        Screen.rollsWheel = options.shot == nil
-        defer {
-            Shot.end()
-            Screen.rollsWheel = false
-        }
+        defer { Shot.end() }
         if let page = main.lead() { loom_host_open_window(0, screen.title, width, height, false, false, page) }
         if let shot = options.shot {
             #if LOOM_CAPTURE
