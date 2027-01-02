@@ -34,6 +34,8 @@ mod code_tests;
 #[cfg(test)]
 mod disabled_tests;
 #[cfg(test)]
+mod swipe_rule_tests;
+#[cfg(test)]
 mod state_tests;
 #[cfg(test)]
 mod document_tests;
