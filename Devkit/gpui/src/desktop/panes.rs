@@ -2038,6 +2038,27 @@ mod tests {
         });
     }
 
+    #[test]
+    fn a_page_that_holds_secrets_asks_its_host_in_the_frame_of_every_change() {
+        two(|cx, _, _| {
+            let pages = [page_of(7, TAPS), page_of(9, TAPS)];
+            SHIELD.set(vec![(7, Some(0)), (9, Some(16))]);
+            open_pages(cx, &[(7, pages[0]), (9, pages[1])]);
+            for (id, page, asks) in [(7, pages[0], false), (9, pages[1], true)] {
+                let window = handle(id).unwrap();
+                draw(cx, window);
+                ASKED.set(0);
+                draw(cx, window);
+                assert_eq!(ASKED.get(), 0, "{id}: a repaint asks nothing");
+                stir(page);
+                draw(cx, window);
+                assert_eq!(ASKED.get() > 0, asks, "{id}");
+            }
+            SHIELD.take();
+            assert!(pages.into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
     fn told_hosts() -> Vec<u64> {
         let mut hosts = TOLD.take().iter().filter(|(_, told)| told.windows(6).any(|part| part == b"tapped")).map(|(host, _)| *host).collect::<Vec<_>>();
         hosts.dedup();
@@ -2163,7 +2184,7 @@ mod tests {
                 is_shielded
             };
             assert!(shielded(cx), "a host that has not answered yet");
-            for (bits, expected) in [(Some(0), false), (Some(2), true), (Some(0), false), (Some(4), false), (Some(8), false), (Some(12), true), (Some(0), false), (Some(16), true), (Some(0), false), (None, true), (Some(0), false)] {
+            for (bits, expected) in [(Some(0), false), (Some(2), true), (Some(0), false), (Some(4), false), (Some(8), false), (Some(12), true), (Some(0), false), (Some(16), false), (Some(18), true), (Some(0), false), (Some(32), true), (Some(0), false), (None, true), (Some(0), false)] {
                 SHIELD.set(vec![(7, bits)]);
                 assert_eq!(shielded(cx), expected, "{bits:?}");
             }
@@ -2184,7 +2205,7 @@ mod tests {
         let guarded = format!("{RED}.preventsCapture()");
         let _guard = media::tests::exclusive();
         for (source, own, inner, expected) in [
-            (RED, Some(0), None, true), (RED, Some(2), None, false), (RED, None, None, false), (RED, Some(12), None, false), (RED, Some(16), None, false), (&guarded, Some(0), None, false),
+            (RED, Some(0), None, true), (RED, Some(2), None, false), (RED, None, None, false), (RED, Some(12), None, false), (RED, Some(16), None, true), (RED, Some(18), None, false), (RED, Some(32), None, false), (&guarded, Some(0), None, false),
             (RED, Some(0), Some(Some(0)), true), (RED, Some(0), Some(Some(2)), false), (RED, Some(0), Some(None), false), (RED, Some(2), Some(Some(0)), false), (&guarded, Some(0), Some(Some(0)), false),
         ] {
             let shown = page_of(8, source);

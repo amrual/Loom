@@ -33,9 +33,10 @@ final class DesktopSecretInput: LoomSecretHolder {
         guard let current = previous ?? (canAttach ? screen.input(name, secretOnly: true) : nil) else { return }
         element = current
         let limit = current.kind == .codeField ? Field.limit(current) : nil
-        if limit != codeLimit || previous == nil && !secretText.isEmpty {
+        let typed = secretText, text = previous == nil && typed.isEmpty ? screen.painter.texts[.secret(name)] : typed
+        if limit != codeLimit || previous == nil && !text.isEmpty {
             codeLimit = limit
-            screen.setText(.secret(name), secretText)
+            screen.setText(.secret(name), text)
         }
         guard canAttach, !field.isAttached else { return }
         field.attach(self) { [weak self] in
