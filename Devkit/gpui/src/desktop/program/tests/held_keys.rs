@@ -90,7 +90,8 @@ fn shortcuts_stay_out_of_a_game() {
                 page.press_key(name, true);
             }
         }, &|page| page.key("right", HELD_CONTROL), &|page| _ = page.lift_key("right")]);
-        assert_eq!(heard, ["search", "right", "right"].map(|code| format!(r#"key Text("{code}")"#)), "{game}");
+        let told = [r#""search") List([Text("ctrl")])"#, r#""right") List([])"#, r#""right") Bool(true)"#, r#""right") Bool(false)"#];
+        assert_eq!(heard, told.map(|told| format!("key Text({told}")), "{game}");
     }
 }
 
