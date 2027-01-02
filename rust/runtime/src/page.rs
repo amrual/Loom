@@ -4455,7 +4455,8 @@ impl<'doc> Page<'doc> {
         let edit = typed.map(|typing| typing.editor.edit.clone());
         let empty = TextEdit::new("", 0, false);
         let at = self.session.instances().iter().position(|node| node.identity == field).ok_or(Error::InvalidReference)?;
-        if edit.is_none() && !self.is_code(at as u32) {
+        let is_locked = self.interaction.as_ref().and_then(|state| state.view.targets().get(at)).is_none_or(|target| target.control.disabled);
+        if edit.is_none() && (is_locked || !self.is_code(at as u32)) {
             return Err(Error::InvalidReference);
         }
         self.edit_offer(field, edit.as_ref().unwrap_or(&empty), correction)

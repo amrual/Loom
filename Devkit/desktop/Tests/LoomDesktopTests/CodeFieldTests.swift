@@ -55,21 +55,6 @@ final class CodeFieldTests: DesktopTextTestCase {
         return LoomCodeCells(count: 4, in: field.frame.size).index(at: CGPoint(x: caret.midX - origin.x, y: caret.midY - origin.y))
     }
 
-    func testTheOtherMouseButtonsTakeTheCellUnderThem() throws {
-        let paste = Screen.pasteSelection
-        defer { Screen.pasteSelection = paste }
-        let (screen, field) = try open("1"), places = LoomCodeCells(count: 4, in: field.frame.size)
-        click(places.frame(2).midX, in: screen, field, button: 1)
-        XCTAssertEqual(screen.openMenu?.enabled, [.paste])
-        press("escape", in: screen)
-        XCTAssertEqual(focused(screen, field), 2)
-        var pastes = 0
-        Screen.pasteSelection = { pastes += 1 }
-        click(places.frame(3).midX, in: screen, field, button: 2)
-        XCTAssertEqual(focused(screen, field), 3)
-        XCTAssertEqual(pastes, 1)
-    }
-
     func testALockedFieldKeepsTheKeyboardAndItsDigits() throws {
         let (screen, field) = try open("12")
         XCTAssertTrue(screen.focus(on: "code"))

@@ -115,11 +115,7 @@ impl Page {
     }
 
     fn open_edits(&self, at: [f64; 2]) {
-        let offer = with_page(self.0.id, |page| {
-            let field = page.focused_identity()?;
-            page.edit_offer(field, page.field_edit()?, None).ok()
-        });
-        if let Some(offer) = offer.flatten() {
+        if let Some(offer) = with_page(self.0.id, |page| page.field_offer(None, None).ok()).flatten() {
             self.show_menu(at, offer, None);
         }
     }
