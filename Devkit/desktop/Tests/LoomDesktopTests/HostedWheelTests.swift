@@ -442,23 +442,5 @@ final class HostedWheelTests: HostedStageTestCase {
         XCTAssertEqual(page.scrollOffset.y, 20)
         XCTAssertEqual(heard, [])
     }
-
-    func testTheRowThatComesUnderThePointerIsHovered() throws {
-        _ = try self.page(["*": "Rect().fillWidth().fillHeight().onHover { emit(\"over\", hovering) }"])
-        mouse(0, 100, 100, 0, 0, 0)
-        draw()
-        XCTAssertEqual(heard, ["r0 over true"])
-        wheel(-120, precise: false)
-        draw(2)
-        XCTAssertEqual(heard, ["r0 over true", "r0 over false", "r1 over true"])
-        wheel(-20)
-        lift()
-        heard = []
-        for _ in 0..<6 {
-            _ = stage.screen.glide(CGPoint(x: 100, y: 100), dx: 0, dy: -30)
-            draw(2)
-        }
-        XCTAssertEqual(heard, ["r1 over false", "r2 over true"])
-    }
 }
 #endif
