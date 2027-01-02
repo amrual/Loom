@@ -2,11 +2,11 @@
 
 use loom_compiler::{Options, libraries::Libraries};
 use loom_runtime::access::AccessHost;
+use loom_runtime::controls::Point;
 use loom_runtime::display::{Grid, HostWallpaper};
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
 use loom_runtime::layout::page::{TextHost, TextItem};
-use loom_runtime::layout::tree::Point;
 use loom_runtime::model::{SlotId, Trust};
 use loom_runtime::page::{HostPlacement, LoopPause, Page, Scroll, Surface};
 use loom_runtime::session::{Event, Input};
@@ -171,7 +171,7 @@ impl Chat {
 
     fn play(later: bool, steps: &[Step]) -> Self {
         let items = messages("");
-        let items = items.iter().map(|text| Input::String(text)).collect();
+        let items = items.iter().map(|text| Input::Text(text)).collect();
         let mut chat = Self::open(THREAD, THREAD_SIZE, items, later);
         chat.frame(0);
         for (index, step) in steps.iter().enumerate() {
@@ -181,7 +181,7 @@ impl Chat {
                 Step::Scroll(distance) => chat.scroll(*distance),
                 Step::Replace => {
                     let texts = messages("Reply to ");
-                    let items: Vec<_> = texts.iter().map(|text| Input::String(text)).collect();
+                    let items: Vec<_> = texts.iter().map(|text| Input::Text(text)).collect();
                     chat.send(Event::Set(SlotId(0), Input::List(&items)));
                 }
             }
@@ -288,15 +288,14 @@ ZStack {{
 
 fn presented(chat: &Chat) -> Vec<String> {
     let shown = chat.page.snapshot().unwrap();
-    let Some(scene) = shown.display.drawing() else { return vec![] };
     shown
         .display
         .layers
         .iter()
         .filter(|layer| layer.frame.y < 400.0 && layer.frame.y + layer.frame.height > 0.0)
         .map(|layer| {
-            let (look, ..) = scene.presentation(layer.element);
-            format!("{:.2} {:.2} {:.2} {:.2}", look.frame.y, look.frame.height, look.opacity, look.turn.scale_x)
+            let (look, ..) = shown.layout.presentation(layer.element);
+            format!("{:.2} {:.2} {:.2} {:.2}", look.frame.y, look.frame.height, look.opacity, look.turn.scale[0])
         })
         .collect()
 }
