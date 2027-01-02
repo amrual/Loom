@@ -1102,19 +1102,18 @@ final class DesktopStageTests: LayerWindowTestCase {
         rows.onEmit = { _, _ in heard.append("rows") }
         [rows, bar].forEach(root.addSubview)
         try show(root)
-        func answers(_ rule: () -> Void) throws -> [String] {
-            heard = []
+        func answers(_ rule: () -> Void) -> [String] {
             rule()
             settle()
-            try ledClick("full", in: rows)
+            ledSteps([{ loom_host_send_mouse(0, 200, 300, false, 1) }, {}, { heard = [] }, { for kind: UInt32 in 1...2 { loom_host_send_mouse(kind, 200, 300, false, 1) } }, {}])
             return heard
         }
-        XCTAssertEqual(try answers {}, [])
-        XCTAssertEqual(try answers { bar.allowsHitTest = { $0.y < 10 } }, ["rows"])
-        XCTAssertEqual(try answers { bar.allowsHitTest = { $0.y > 10 } }, [])
-        XCTAssertEqual(try answers { (bar.allowsHitTest, bar.hitTestRegions) = (nil, []) }, ["rows"])
-        XCTAssertEqual(try answers { (bar.hitTestRegions, bar.hostHitTest) = (nil, { _, _ in nil }) }, ["rows"])
-        XCTAssertEqual(try answers { bar.hostHitTest = { $1() } }, [])
+        XCTAssertEqual(answers {}, [])
+        XCTAssertEqual(answers { bar.allowsHitTest = { $0.y < 10 } }, ["rows"])
+        XCTAssertEqual(answers { bar.allowsHitTest = { $0.y > 10 } }, [])
+        XCTAssertEqual(answers { (bar.allowsHitTest, bar.hitTestRegions) = (nil, []) }, ["rows"])
+        XCTAssertEqual(answers { (bar.hitTestRegions, bar.hostHitTest) = (nil, { _, _ in nil }) }, ["rows"])
+        XCTAssertEqual(answers { bar.hostHitTest = { $1() } }, [])
     }
 
     private func context(_ libraries: LoomLibraries) -> LoomUIContext {
