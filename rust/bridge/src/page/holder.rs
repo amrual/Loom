@@ -39,14 +39,7 @@ pub struct Slot {
 pub struct Held {
     pub page: u64,
     pub passes_through: bool,
-    pub hit: Hit,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Hit {
-    Takes,
-    Nothing,
-    Asks,
+    pub asks: bool,
 }
 
 const HIT: u8 = 8;
@@ -376,9 +369,8 @@ impl Holder {
         })?;
         for (name, media, blocks, local) in under {
             if let Some(held) = inner(&name, local)
-                && held.hit != Hit::Nothing
                 && (!held.passes_through || pointer::takes_pointer(held.page, local.x, local.y, 0)?)
-                && (held.hit != Hit::Asks || self.answers(&name, local))
+                && (!held.asks || self.answers(&name, local))
             {
                 return Some(Some((Inner { page: held.page, media }, local)));
             }
@@ -477,7 +469,7 @@ mod tests {
     }
 
     fn held(inner: &[(&str, bool, PointerPage)], name: &str) -> Option<Held> {
-        inner.iter().find(|held| held.0 == name).map(|held| Held { page: held.2.0, passes_through: held.1, hit: Hit::Takes })
+        inner.iter().find(|held| held.0 == name).map(|held| Held { page: held.2.0, passes_through: held.1, asks: false })
     }
 
     fn told(page: &'static str, pointer: Pointer, x: f64, y: f64) -> Told {

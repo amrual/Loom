@@ -2666,7 +2666,7 @@ mod tests {
             open_pages(cx, &[(7, outer)]);
             let window = handle(7).unwrap();
             assert_eq!(labelled(&heard_rows(cx, window)), ["Above", "Shown", "Below"]);
-            for unknown in [4, 6, 48, 64, 255] {
+            for unknown in [4, 6, 20, 32, 64, 255] {
                 HELD_AS.set(unknown);
                 HELD.set(vec![(7, "elsewhere", inner)]);
                 stir(outer);
@@ -2765,35 +2765,33 @@ mod tests {
     const PHOTO_HEARS: [&str; 4] = ["page hover", "photo hover", "photo menu", "photo tap"];
 
     #[test]
-    fn a_held_page_takes_the_pointer_unless_its_row_says_nothing() {
-        let (heard, asked) = photo_over_page((2, None));
+    fn a_held_page_that_asks_nothing_takes_the_pointer() {
+        let (heard, asked) = photo_over_page((2, Some(&[0])));
         assert_eq!((heard, asked), (PHOTO_HEARS.map(String::from).to_vec(), Vec::new()));
-        let (heard, asked) = photo_over_page((18, Some(&[1])));
-        assert_eq!((heard, asked), (PAGE_HEARS.map(String::from).to_vec(), Vec::new()));
     }
 
     #[test]
     fn a_held_page_that_asks_its_host_takes_the_pointer_only_on_yes() {
-        let (heard, asked) = photo_over_page((34, Some(&[1])));
+        let (heard, asked) = photo_over_page((18, Some(&[1])));
         assert_eq!(heard, PHOTO_HEARS);
         assert!(!asked.is_empty());
         for (host, about) in asked {
             assert_eq!((host, &about[..]), (7, &*[&100_f64.to_le_bytes()[..], &50_f64.to_le_bytes(), b"photo"].concat()));
         }
-        assert_eq!(photo_over_page((34, Some(&[0]))).0, PAGE_HEARS);
+        assert_eq!(photo_over_page((18, Some(&[0]))).0, PAGE_HEARS);
     }
 
     #[test]
     fn a_cut_unknown_or_malformed_answer_gives_the_held_page_nothing() {
         for answer in [None, Some(&[][..]), Some(&[2]), Some(&[255]), Some(&[1, 1]), Some(&[1, 0])] {
-            assert_eq!(photo_over_page((34, answer)).0, PAGE_HEARS, "{answer:?}");
+            assert_eq!(photo_over_page((18, answer)).0, PAGE_HEARS, "{answer:?}");
         }
     }
 
     #[test]
     fn a_held_page_inside_a_held_page_is_asked_of_the_page_that_holds_it() {
         let documents = [format!("{HEARS}{SCROLLS}"), format!("{HEARS}{AROUND_VIEW}"), format!("{HEARS}Text(\"photo\"){LAYS}")];
-        let heard = |photo: &[u8], inner: &[u8]| used(&["page", "photo", "inner"], &documents, &[(34, Some(photo)), (34, Some(inner))]);
+        let heard = |photo: &[u8], inner: &[u8]| used(&["page", "photo", "inner"], &documents, &[(18, Some(photo)), (18, Some(inner))]);
         let (taken, asked) = heard(&[1], &[1]);
         assert_eq!(taken, ["inner hover", "inner menu", "inner tap", "page hover"]);
         assert_eq!(asked.iter().map(|(host, about)| (*host, &about[16..])).collect::<std::collections::BTreeSet<_>>(), [(7, &b"photo"[..]), (8, b"inner")].into());

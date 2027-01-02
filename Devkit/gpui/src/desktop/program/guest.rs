@@ -1,5 +1,4 @@
 use super::{super::{access, door::lead_to_page, drag_out, field::{self, Edit, LoomHostRect}, text::private, window}, Call, Embedded, Input, Own, input::{COMMAND, CONTROL, OPTION, PASTE, PLATFORM, Reader}, Page, Program, RUNNING, View, hooks, panels, system::System, waiting::Waiting};
-use loom_bridge::Hit;
 use loom_render::word_dust::HostedWord;
 use std::{cell::{Cell, RefCell}, collections::HashMap};
 
@@ -66,8 +65,7 @@ pub(super) struct Host {
 
 const PASSES_THROUGH: u8 = 1;
 const READ_BY_HOST: u8 = 2;
-const TAKES_NOTHING: u8 = 16;
-const ASKS_HOST: u8 = 32;
+const ASKS_HOST: u8 = 16;
 
 const LIFTED: u8 = 0;
 const VIEW: u8 = 1;
@@ -410,7 +408,7 @@ impl Page {
         let count = answer.count()?;
         let child = |answer: &mut Reader<'_>| {
             let (slot, id) = (answer.text()?, answer.whole()? as u64);
-            let kind @ (0..=3 | 16..=19 | 32..=35) = answer.byte()? else { return None };
+            let kind @ (0..=3 | 16..=19) = answer.byte()? else { return None };
             Some((slot, id, kind))
         };
         let children = (0..count).map(|_| child(&mut answer)).collect::<Option<Vec<_>>>()?;
@@ -490,12 +488,11 @@ impl Page {
             let old = left.iter().position(|old| old.page.0.id == id).map(|at| left.swap_remove(at).page);
             let size = self.0.view.get().size.map(|side| side as f32);
             if let Some(page) = old.or_else(|| Self::seat(id, size, true)) {
-                let [passes_through, is_read_by_host] = [PASSES_THROUGH, READ_BY_HOST].map(|told| kind & told != 0);
+                let [passes_through, is_read_by_host, asks] = [PASSES_THROUGH, READ_BY_HOST, ASKS_HOST].map(|told| kind & told != 0);
                 if is_read_by_host {
                     page.tree().iter().for_each(|page| drop(page.0.described.take()));
                 }
-                let hit = if kind & TAKES_NOTHING != 0 { Hit::Nothing } else if kind & ASKS_HOST != 0 { Hit::Asks } else { Hit::Takes };
-                held.push(Embedded { slot, passes_through, hit, closes_with_slot: false, is_read_by_host, page });
+                held.push(Embedded { slot, passes_through, asks, closes_with_slot: false, is_read_by_host, page });
             }
         }
         self.0.inner.replace(held);
