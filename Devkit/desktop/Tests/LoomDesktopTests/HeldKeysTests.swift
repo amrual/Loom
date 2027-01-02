@@ -174,7 +174,7 @@ final class HeldKeysTests: ScreenTestCase {
     private func shoot(_ source: String, _ steps: [String]) throws -> Screen {
         let screen = try make(source)
         let picture = folder.appendingPathComponent("picture.png")
-        XCTAssertTrue(try Desktop.run(screen, Options(["game.loom"] + steps + ["--shot", picture.path])))
+        XCTAssertTrue(try runLed(screen, Options(["game.loom"] + steps + ["--shot", picture.path])))
         return screen
     }
 

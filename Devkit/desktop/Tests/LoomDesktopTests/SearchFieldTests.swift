@@ -55,7 +55,7 @@ final class SearchFieldTests: ScreenTestCase {
             let page = folder.appendingPathComponent("page.loom"), file = folder.appendingPathComponent("shot.png")
             try Data("state query = \"a\"\nVStack { \(field).frame(width: 300, height: 30) }".utf8).write(to: page)
             let options = try Options([page.path, "--icons", folder.path, "--size", "300x30", "--shot", file.path])
-            XCTAssertTrue(try Desktop.run(Screen(options), options))
+            XCTAssertTrue(try runLed(Screen(options), options))
             return try Data(contentsOf: file)
         }
         let search = "SearchField(\"Find\", text: $query)", tinted = search + ".tint(.red)"

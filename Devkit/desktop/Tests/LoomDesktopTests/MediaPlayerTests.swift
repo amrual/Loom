@@ -22,7 +22,7 @@ final class MediaPlayerTests: XCTestCase {
         if let emitted { screen.emitted = { emitted($1); return true } }
         if let isActive { screen.painter.keyWindow = { isActive(Desktop.ahead) } }
         defer { Desktop.ahead = 0 }
-        XCTAssertTrue(try Desktop.run(screen, options))
+        XCTAssertTrue(try runLed(screen, options))
         return (try Data(contentsOf: picture), screen)
     }
 
