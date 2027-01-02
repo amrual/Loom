@@ -214,7 +214,7 @@ impl Page {
         }
         let calls = self.tree().into_iter().map(|page| (loom_bridge::focus_call(page.0.id), page));
         let Some((_, target)) = calls.filter(|(call, _)| *call != 0).max_by_key(|(call, _)| *call) else { return false };
-        let is_typing = target.focus_of().is_some();
+        let is_typing = !Rc::ptr_eq(&self.0, &target.0) && target.focus_of().is_some();
         let is_led = is_typing && self.lead_keys_to(&target);
         if is_typing && !is_led && !drops_unshown {
             return false;

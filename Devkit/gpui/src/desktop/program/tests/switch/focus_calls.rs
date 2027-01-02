@@ -22,8 +22,8 @@ const SECRET: &str = r#"
     TextField("Name", text: $text).secure().id("field").frame(width: 200, height: 40).onChange { emit("typed", newValue) }
 "#;
 
-fn focused_on_appear(field: &str) -> String {
-    format!("on appear() {{ ui.focus(\"field\") }}\n{field}")
+fn focusing(page: &Page, slot: &str, source: &str, heard: &Heard) {
+    embed(page, slot, source, heard, "two ").focus_field("field", false);
 }
 
 fn composing(field: &'static str, then: &[Step<'_>]) -> Vec<String> {
@@ -39,9 +39,8 @@ fn composing(field: &'static str, then: &[Step<'_>]) -> Vec<String> {
 fn a_page_that_focuses_its_field_as_it_appears_takes_the_keys() {
     for first in [FIELD, SECRET] {
         for second in [FIELD, SECRET] {
-            let sheet = focused_on_appear(second);
             let heard = composing(first, &[
-                &|page, heard| _ = embed(page, "two", &sheet, heard, "two "),
+                &|page, heard| focusing(page, "two", second, heard),
                 &|_, _| {},
                 &|page, _| {
                     assert!(!edits(&page.0.inner.borrow()[0].page), "the former field is left");
@@ -56,9 +55,8 @@ fn a_page_that_focuses_its_field_as_it_appears_takes_the_keys() {
 
 #[test]
 fn the_last_focus_wins_and_a_field_that_stays_focused_takes_nothing_back() {
-    let sheet = focused_on_appear(FIELD);
     let heard = composing(FIELD, &[
-        &|page, heard| _ = embed(page, "two", &sheet, heard, "two "),
+        &|page, heard| focusing(page, "two", FIELD, heard),
         &|_, _| {},
         &|page, _| presses(page, &["b"]),
         &|page, _| click(page, 20., 20.),
@@ -73,9 +71,8 @@ fn the_last_focus_wins_and_a_field_that_stays_focused_takes_nothing_back() {
 
 #[test]
 fn a_press_made_after_a_focus_call_keeps_the_keys() {
-    let sheet = focused_on_appear(FIELD);
     let heard = composing(FIELD, &[
-        &|page, heard| _ = embed(page, "two", &sheet, heard, "two "),
+        &|page, heard| focusing(page, "two", FIELD, heard),
         &|page, _| click(page, 20., 20.),
         &|page, _| presses(page, &["b"]),
     ]);
@@ -84,9 +81,8 @@ fn a_press_made_after_a_focus_call_keeps_the_keys() {
 
 #[test]
 fn a_page_that_is_not_shown_takes_no_keys_by_focusing_its_field() {
-    let sheet = focused_on_appear(FIELD);
     let heard = composing(FIELD, &[
-        &|page, heard| _ = embed(page, "nowhere", &sheet, heard, "two "),
+        &|page, heard| focusing(page, "nowhere", FIELD, heard),
         &|_, _| {},
         &|page, _| presses(page, &["b"]),
     ]);
@@ -96,12 +92,11 @@ fn a_page_that_is_not_shown_takes_no_keys_by_focusing_its_field() {
 #[test]
 fn the_keys_of_a_page_that_focused_itself_go_nowhere_once_it_closes() {
     for (first, second) in [(FIELD, SECRET), (SECRET, FIELD)] {
-        let sheet = focused_on_appear(second);
         let heard = run(CLOSING, [200., 100.], &[
             &|page, heard| _ = embed(page, "one", first, heard, "one "),
             &|page, _| click(page, 20., 20.),
             &|page, _| presses(page, &["a"]),
-            &|page, heard| _ = embed(page, "two", &sheet, heard, "two "),
+            &|page, heard| focusing(page, "two", second, heard),
             &|_, _| {},
             &|page, _| presses(page, &["b"]),
             &|page, _| _ = page.set("sheet", Input::Bool(false)),
@@ -136,9 +131,8 @@ fn a_press_on_the_field_of_a_page_opened_over_another_brings_the_keys() {
 #[test]
 fn a_press_on_an_empty_place_leaves_the_field_its_page_focused_when_the_app_keeps_focus() {
     for second in [FIELD, SECRET] {
-        let sheet = focused_on_appear(second);
         let heard = composing(FIELD, &[
-            &|page, heard| _ = embed(page, "two", &sheet, heard, "two "),
+            &|page, heard| focusing(page, "two", second, heard),
             &|_, _| {},
             &|page, _| {
                 super::super::super::guest::FIELD_KEEPS_FOCUS.set(true);
