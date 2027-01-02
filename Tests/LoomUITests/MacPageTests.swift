@@ -172,6 +172,10 @@ final class MacPageTests: XCTestCase, PageEvents {
                 XCTAssertEqual(style.font.size, size)
                 inks.append("\(style.spans) \(style.font) \(String(describing: style.foreground))")
             }
+            let page = try XCTUnwrap((host as? LoomMacPageView)?.session.handle)
+            var bytes = [UInt8](repeating: 255, count: 4096)
+            var reader = try XCTUnwrap(page.elementReader(0, into: &bytes))
+            XCTAssertEqual(reader.rows()?.count, 1)
             XCTAssertNil(host.visualStyle(ofElement: "absent"))
         }
         XCTAssertEqual(Array(inks.prefix(2)), Array(inks.suffix(2)))

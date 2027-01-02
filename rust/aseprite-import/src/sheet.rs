@@ -182,16 +182,14 @@ impl Document<'_> {
             let col = frame % columns;
             let row = frame / columns;
             let step = |n: usize, size: usize| {
-                (n as isize)
-                    .saturating_mul((size as isize).saturating_add(spacing))
-                    .saturating_add(margin)
+                (n as i128) * (size as i128 + spacing as i128) + margin as i128
             };
             let (ox, oy) = (step(col, fw), step(row, fh));
             for (y, src) in canvas.chunks_exact(self.width).enumerate() {
-                let start = (y as isize)
-                    .saturating_add(oy)
-                    .saturating_mul(width as isize)
-                    .saturating_add(ox);
+                let row_start = usize::try_from(oy + y as i128)
+                    .ok()
+                    .filter(|&py| py < height)
+                    .map(|py| py * width);
                 for (x, &color) in src.iter().enumerate() {
                     if color & 255 == 0 {
                         continue;
@@ -203,8 +201,11 @@ impl Document<'_> {
                     }
                     let id = slot.1;
                     if id <= 60 && x < fw && y < fh {
-                        let place = start.saturating_add(x as isize);
-                        match usize::try_from(place).ok().and_then(|p| indices.get_mut(p)) {
+                        let place = usize::try_from(ox + x as i128)
+                            .ok()
+                            .filter(|&px| px < width)
+                            .and_then(|px| row_start.map(|start| start + px));
+                        match place.and_then(|p| indices.get_mut(p)) {
                             Some(index) => *index = id,
                             None => outside = true,
                         }

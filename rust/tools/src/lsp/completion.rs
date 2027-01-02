@@ -37,6 +37,7 @@ const COLOR_CALLS: &[&str] = &[
     "disabledTint",
     "caretColor",
 ];
+const LOCALIZATION_CALLS: &[&str] = &["l10n", "tr", "l10nPlural"];
 const IMAGE_CALLS: &[&str] = &[
     "Image",
     "RowIcon",
@@ -409,7 +410,7 @@ impl Data<'_> {
             values(&names, detail, partial)
         };
         match callee {
-            "l10n" | "tr" | "l10nPlural" => {
+            _ if call.argument == 0 && LOCALIZATION_CALLS.contains(&callee) => {
                 let found = ranked((self.localized_keys)(), partial, LIMIT, |s| s);
                 let items = found.into_iter().map(|search| {
                     let name = &search.name;
@@ -1298,10 +1299,12 @@ impl Data<'_> {
         }
         let name_end = self.units.name_end(range.end);
         let marker = TypeCompletion::MARKER;
-        let head = self.units.text(0..range.start) + marker;
+        let mut probe = self.units.text(0..range.start) + marker;
+        let prefix_len = probe.len();
+        probe.push_str(&self.units.text(name_end..self.units.len()));
         let found = self
-            .members(&(head.clone() + &self.units.text(name_end..self.units.len())))
-            .or_else(|| self.members_of_prefix(head))?;
+            .members(&probe)
+            .or_else(|| self.members_of_prefix(probe, prefix_len))?;
         let items = found.fields.into_iter().map(|(name, detail)| {
             let entry = if found.is_enum {
                 let summary = format!("Case {name} of {detail}.");
@@ -1352,8 +1355,10 @@ impl Data<'_> {
         error.completion.map(|m| *m)
     }
 
-    fn members_of_prefix(&self, prefix: String) -> Option<TypeCompletion> {
-        let tokens = crate::Lexer::new(&prefix, 0, 1).tokens().ok()?;
+    fn members_of_prefix(&self, mut probe: String, prefix_len: usize) -> Option<TypeCompletion> {
+        let tokens = crate::Lexer::new(&probe[..prefix_len], 0, 1)
+            .tokens()
+            .ok()?;
         let mut closers = Vec::new();
         let mut conditionals = vec![0usize];
         for (i, token) in tokens.iter().enumerate() {
@@ -1386,13 +1391,18 @@ impl Data<'_> {
             }
         }
         let end: String = closers.iter().rev().collect();
-        self.members(&(prefix.clone() + &end)).or_else(|| {
-            let open = *conditionals.last()?;
-            if open == 0 {
-                return None;
+        if probe[prefix_len..] != end {
+            probe.replace_range(prefix_len.., &end);
+            if let Some(fields) = self.members(&probe) {
+                return Some(fields);
             }
-            self.members(&(prefix + &" : nil".repeat(open) + &end))
-        })
+        }
+        let open = *conditionals.last()?;
+        if open == 0 {
+            return None;
+        }
+        probe.insert_str(prefix_len, &" : nil".repeat(open));
+        self.members(&probe)
     }
 
     pub fn edits(&self, prefix: &Range<usize>) -> Edits<'_> {
@@ -1616,8 +1626,9 @@ impl Data<'_> {
             .unwrap_or(units.len());
         let range = start + 1..end.max(start + 1);
         let key = units.text(range.clone());
-        let call = enclosing_call(units, start, false)?.callee;
-        let entry = if matches!(&*call, "l10n" | "tr" | "l10nPlural") {
+        let call = enclosing_call(units, start, false)?;
+        let callee = call.callee.as_str();
+        let entry = if call.argument == 0 && LOCALIZATION_CALLS.contains(&callee) {
             Entry {
                 returns: Some("string".into()),
                 ..Entry::new(
@@ -1628,7 +1639,7 @@ impl Data<'_> {
                     format!("Localized string key \"{key}\"."),
                 )
             }
-        } else if IMAGE_CALLS.contains(&&*call) {
+        } else if IMAGE_CALLS.contains(&callee) {
             Entry::new(
                 &key,
                 "string",
@@ -1927,13 +1938,13 @@ impl<'a> Edits<'a> {
     pub fn of(&self, item: &Item) -> (Range<usize>, String) {
         self.word
             .as_ref()
-            .and_then(|word| word.replacement(item, self.prefix.start))
+            .and_then(|word| word.replacement(item, self.prefix.end))
             .unwrap_or_else(|| (self.prefix.clone(), item.insert.clone()))
     }
 }
 
 impl Word<'_> {
-    fn replacement(&self, item: &Item, from: usize) -> Option<(Range<usize>, String)> {
+    fn replacement(&self, item: &Item, cursor: usize) -> Option<(Range<usize>, String)> {
         let (label, insert) = (item.label.as_str(), item.insert.as_str());
         let next = self.next.as_deref();
         let short = || Some((self.name.clone(), label.to_owned()));
@@ -1976,8 +1987,8 @@ impl Word<'_> {
         let is_member = next == Some(".") && self.next_start == self.name.end;
         (item.retriggers
             && rest == Some(".")
-            && equal(&self.identifier, label)
-            && is_member)
-            .then(|| (from..self.name.end + 1, insert.to_owned()))
+            && is_member
+            && (cursor == self.name.end || equal(&self.identifier, label)))
+        .then(|| (self.name.start..self.name.end + 1, insert.to_owned()))
     }
 }

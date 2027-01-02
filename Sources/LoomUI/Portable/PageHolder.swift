@@ -164,8 +164,7 @@ package extension LoomMacPageView {
         return values
     }
 
-    func hostSlots(factory: (Element) -> LoomNativeControlFactory?, child: (Element) -> LoomNativeControl?, isReleased: (Element) -> Bool,
-                   _ show: (LoomNativeControl, LoomPageSlots.Mount, CGRect, CGRect?, _ isNew: Bool) -> (level: Int, clips: [ObjectIdentifier])?) -> [(rank: Int, view: LoomPlatformView)]? {
+    func hostSlots(_ show: (LoomNativeControl, LoomPageSlots.Mount, CGRect, CGRect?, _ isNew: Bool) -> (level: Int, clips: [ObjectIdentifier])?) -> [(rank: Int, view: LoomPlatformView)]? {
         var hosted: [(rank: Int, view: LoomPlatformView)] = [], shown = placed
         placed.removeAll(keepingCapacity: true)
         for (id, mount) in slots.mounts {
@@ -174,9 +173,9 @@ package extension LoomMacPageView {
             if element.renderObject is LoomHostedLayer { continue }
             let isField = element.kind == .textField
             let existing = element.renderObject as? LoomNativeControl
-            if existing == nil, isReleased(element) { continue }
+            if existing == nil, releasedNatives.contains(element) { continue }
             weak var made: LoomNativeControl?
-            guard let control = existing ?? (isField ? nil : child(element) ?? reusableMedia[element.style.image]?.popLast()) ?? factory(element)?(element.slot, { [weak self] value in
+            guard let control = existing ?? (isField ? nil : pendingChildViews.take(for: element) ?? makeChildDocumentControl(element.slot) ?? reusableMedia[element.style.image]?.popLast()) ?? (isField ? makeHostField : media)?(element.slot, { [weak self] value in
                 guard let self, let made, let element = slots.mounts.values.first(where: { $0.element.renderObject === made })?.element else { return }
                 if element.kind == .textField {
                     LoomNativeControlChange.apply(value, to: element, in: session) { _ in [] }

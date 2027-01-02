@@ -363,3 +363,7 @@ mod mark_tests {
         assert_eq!(ends, 2);
     }
 }
+
+#[cfg(test)]
+#[path = "selection_shape_step_tests.rs"]
+mod step_tests;

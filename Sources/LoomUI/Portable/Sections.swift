@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -26,10 +27,10 @@ public final class LoomSections {
     private var monitor: LoomEventMonitor?
     private var laidOutRightToLeft = false
 
-    init(frame: CGRect, host: Host, selected: Int, hostsContent: Bool) {
-        self.host = host
-        pages = SectionPages(count: host.contents.count, selected: selected)
-        self.hostsContent = hostsContent
+    private init(frame: CGRect, pages: SectionPages, contents: [LoomPlatformView?]?) {
+        self.pages = pages
+        host = Host(contents ?? Array(repeating: nil, count: pages.count))
+        hostsContent = contents == nil
         let source = LoomSectionSlotSource()
 #if LOOM_PORTABLE
         view = LoomView(document: LoomPlans.sections, frame: frame, media: { element, _ in source.sections.flatMap { $0.pages.index(ofSlot: element.image).flatMap($0.host.slot) } }, trust: .app)
@@ -124,7 +125,7 @@ public final class LoomSections {
         guard !pages.isAttached(index) else { return }
         preparePage?(index)
         host.contents[index]?.frame = parked ? bounds : pageFrame(index)
-        host.contents[index]?.alphaValue = LoomSectionsPlan.contentAlpha(isParked: parked)
+        host.contents[index]?.alphaValue = parked ? 0 : 1
         pages.attach(index, parked: parked)
         render()
     }
@@ -179,24 +180,24 @@ public final class LoomSections {
         LoomLayerTransaction.commit()
     }
 
-    private func canBeginPaging(towards delta: CGFloat, at point: CGPoint) -> Bool {
-        guard pages.neighbor(towards: delta) != nil, let p = pointInView(routesWheelExternally ? point : nil), bounds.contains(p) else { return false }
-        return canPage?(p) ?? true
-    }
-
     @discardableResult
     public func handleScrollEvent(_ event: LoomInputEvent) -> Bool {
-        let sign: CGFloat = rightToLeft ? -1 : 1
-        let (consumed, step) = paging.handle(event, inverted: LoomPlatformView.isScrollInverted) { canBeginPaging(towards: $0 * sign, at: event.locationInWindow) }
+        let phase = event.eventPhase
+        let width = paging.isPaging && phase.contains(.ended) ? bounds.width : 0
+        let frame = LoomPagingFrame(selected: Int64(selectedIndex), count: Int64(pages.count), offset: pages.offset, width: width,
+                                    disabled: false, rtl: rightToLeft, sections: true, hasVelocity: false, velocity: 0)
+        let (consumed, step) = paging.handle(event, inverted: LoomPlatformView.isScrollInverted, frame: frame, phase: phase) { _ in
+            guard let p = pointInView(routesWheelExternally ? event.locationInWindow : nil), bounds.contains(p) else { return false }
+            return canPage?(p) ?? true
+        }
         switch step {
         case .none: break
         case let .begin(delta):
             catchSettle()
-            track(CGFloat(delta) * sign)
-        case let .track(delta): track(CGFloat(delta) * sign)
+            track(CGFloat(delta))
+        case let .track(delta): track(CGFloat(delta))
         case .cancel: settle(to: selectedIndex, animated: true)
-        case let .release(velocity, _):
-            let target = pages.target(width: bounds.width, velocity: CGFloat(velocity) * sign)
+        case let .release(velocity, target):
             if target != selectedIndex, let requestSelection {
                 requestSelection(target)
             } else {
@@ -248,11 +249,11 @@ extension LoomSections {
 
     public convenience init(frame: CGRect, pages: [LoomPlatformView], selected: Int = 0) {
         precondition(!pages.isEmpty)
-        self.init(frame: frame, host: Host(pages), selected: selected, hostsContent: false)
+        self.init(frame: frame, pages: SectionPages(count: pages.count, selected: selected), contents: pages)
     }
 
     public convenience init(frame: CGRect, count: Int, selected: Int = 0) {
-        self.init(frame: frame, host: Host(Array(repeating: nil, count: LoomSectionsPlan.clampedPageCount(count))), selected: selected, hostsContent: true)
+        self.init(frame: frame, pages: SectionPages(count: count, selected: selected), contents: nil)
     }
 
     public static func hosting(_ view: LoomPlatformView) -> LoomSections? {
@@ -282,8 +283,8 @@ extension LoomSections {
         if let content {
             content.removeFromSuperview()
             content.frame = placement == .page ? pageFrame(index) : CGRect(origin: .zero, size: bounds.size)
-            content.alphaValue = LoomSectionsPlan.contentAlpha(isParked: placement == .parked)
-            host.preservePositionAnimation(from: previous, to: content, placement: placement)
+            content.alphaValue = placement == .parked ? 0 : 1
+            if placement != .detached, let previous { host.preservePositionAnimation(from: previous, to: content) }
         }
         if pages.isAttached(index) { render() }
     }

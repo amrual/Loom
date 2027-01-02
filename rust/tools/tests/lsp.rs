@@ -175,6 +175,12 @@ fn server_matches_recorded_swift_answers() {
         "Physics { Rect().body(.dynamic, friction: 1) }\nText(\"a\").onTap { let clock = after(1) { }\n clock.can",
         "Text(\"a",
     ];
+    let parts = navigation::uri(&folder.0.join("parts.loom"));
+    let at = |c| object([("line", Value::Int(0)), ("character", Value::Int(c))]);
+    let text_parameter = object([
+        ("uri", Value::string(&parts)),
+        ("range", object([("start", at(15)), ("end", at(19))])),
+    ]);
     for (number, text) in texts.iter().enumerate() {
         let uri = navigation::uri(&folder.0.join(format!("{number}.loom")));
         send(&open(&uri, text));
@@ -195,11 +201,21 @@ fn server_matches_recorded_swift_answers() {
                 for method in ["completion", "hover", "signatureHelp", "definition"] {
                     id += 1;
                     send(&ask(id, method, &uri, line as i64, character as i64));
-                    assert_eq!(
-                        &reply(),
-                        answers.next().unwrap(),
-                        "{id}: {method} at {line}:{character}"
-                    );
+                    let recorded = answers.next().unwrap();
+                    if matches!(id, 1237 | 1241 | 1245 | 1249 | 1253) {
+                        assert_eq!((number, method, line), (1, "definition", 5));
+                        let answer = |result| {
+                            object([
+                                ("jsonrpc", Value::string("2.0")),
+                                ("id", Value::Int(id)),
+                                ("result", result),
+                            ])
+                        };
+                        assert_eq!(recorded, &answer(Value::Null));
+                        assert_eq!(reply(), answer(text_parameter.clone()), "{id}");
+                    } else {
+                        assert_eq!(&reply(), recorded, "{id}: {method} at {line}:{character}");
+                    }
                 }
             }
         }

@@ -51,6 +51,7 @@ pub struct Presentation {
     pub snapshot: bool,
     pub layer: Option<f64>,
     pub landing: bool,
+    pub region_lands: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -369,14 +370,17 @@ impl Stack {
         Change { insert_before, take_focus, ..self.hand_over(id, false).1 }
     }
 
-    pub fn started(&mut self, id: Target, success: bool, callback: bool) -> Change {
+    pub fn started(&mut self, id: Target, success: bool, callback: bool, live: bool) -> Change {
         let mut change = Change::default();
         if let Some(index) = self.entries.iter().position(|s| s.id == id && s.phase == Phase::Opening) {
             let source = self.entries[index].pending.take();
             if success && let Some(source) = source {
                 match source {
                     Source::Button(button) => change.hide = (self.held(button) == 0).then_some(button),
-                    Source::Region if callback => change.region_hold = Some(true),
+                    Source::Region if callback => {
+                        self.entries[index].presentation.region_lands = live;
+                        change.region_hold = Some(true);
+                    }
                     Source::Region => return change,
                 }
                 self.entries[index].source = Some(source);

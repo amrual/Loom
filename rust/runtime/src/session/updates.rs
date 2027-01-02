@@ -136,11 +136,29 @@ fn retain_consumers(mut ids: Cow<'_, [usize]>, mut keep: impl FnMut(usize) -> bo
     Cow::Owned(out)
 }
 
+pub(super) fn written_slots<'a>(written: &[SlotId], local: &'a mut [SlotId]) -> Cow<'a, [SlotId]> {
+    if written.len() > local.len() {
+        let mut slots = written.to_vec();
+        slots.sort_unstable_by_key(|slot| slot.0);
+        slots.dedup();
+        return Cow::Owned(slots);
+    }
+    let mut count = 0;
+    for &slot in written {
+        if !local[..count].contains(&slot) {
+            local[count] = slot;
+            count += 1;
+        }
+    }
+    let slots = &mut local[..count];
+    slots.sort_unstable_by_key(|slot| slot.0);
+    Cow::Borrowed(slots)
+}
+
 impl Turn<'_, '_> {
     pub(super) fn update_written(&mut self, tree: &FrameState) -> Option<Update> {
-        let mut written = self.state.written.clone();
-        written.sort_unstable_by_key(|slot| slot.0);
-        written.dedup();
+        let mut local = [SlotId(0); 8];
+        let written = written_slots(&self.state.written, &mut local);
         if written.iter().any(|&slot| tree.dependencies.rebuilds(slot)) {
             return None;
         }
@@ -328,5 +346,19 @@ fn a_refused_update_leaves_the_results_of_the_step() {
         let rewinds = page.frame.arena.rewinds;
         page.step(&[Event::Handler("turns", &[Input::Int(value), Input::Int(mode)])]).unwrap();
         assert_eq!(page.frame.arena.rewinds, rewinds, "mode {mode}");
+    }
+}
+
+#[test]
+fn written_slots_preserve_the_log_and_order_distinct_ids() {
+    let log = [u32::MAX, 4, 0, 4, 7, 2, 7, 1, 0, 5].map(SlotId);
+    let mut local = [SlotId(0); 8];
+    for len in 0..=log.len() {
+        let mut expected = log[..len].to_vec();
+        expected.sort_unstable_by_key(|slot| slot.0);
+        expected.dedup();
+        let slots = written_slots(&log[..len], &mut local);
+        assert_eq!(slots.as_ref(), expected);
+        assert_eq!(matches!(slots, Cow::Borrowed(_)), len <= 8);
     }
 }

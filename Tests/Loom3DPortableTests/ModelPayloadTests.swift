@@ -4,6 +4,21 @@ import LoomModelPayload
 import XCTest
 
 final class ModelPayloadTests: XCTestCase {
+    func testPreviewLimitPresets() {
+        XCTAssertEqual(ModelPreviewLimits.standard.words, [
+            64 << 20, 4096, 1024, 32, 1_500_000, 2_000_000, 1024, 48 << 20,
+            128 << 20, 256, 64, 16_384, 500_000, 256, 256, UInt64(Float(3600).bitPattern)
+        ])
+        XCTAssertEqual(ModelPreviewLimits.plugin.words, [
+            4 << 20, 256, 128, 8, 100_000, 150_000, 512, 8 << 20,
+            16 << 20, 128, 64, 4096, 65_536, 64, 128, UInt64(Float(600).bitPattern)
+        ])
+        XCTAssertEqual(ModelPreviewLimits.untrusted.words, [
+            2 << 20, 64, 32, 4, 25_000, 35_000, 256, 4 << 20,
+            8 << 20, 64, 16, 2048, 16_384, 32, 128, UInt64(Float(300).bitPattern)
+        ])
+    }
+
     func testASummaryReadsASliceAndNamesEachRefusal() throws {
         let words: [UInt32] = [
             0x334d4754, 1, 0, 0, 1,

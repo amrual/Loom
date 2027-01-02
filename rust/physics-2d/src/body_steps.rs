@@ -67,8 +67,9 @@ pub(crate) fn run_local(
                 let turn = M4::above(turn * turn, most_turn * most_turn).pick(limit, turn);
                 let squared = x * x + y * y;
                 let less = M4::above(squared, most * most).pick(most / squared.sqrt(), F4::ONE);
+                let (cx, cy) = clamp_linear(x, y, most, squared, less);
                 let moves = M4::any_bit(flags, DYNAMIC);
-                let out = transpose([moves.pick(x * less, vx), moves.pick(y * less, vy), moves.pick(turn, w), F4::ZERO]);
+                let out = transpose([moves.pick(cx, vx), moves.pick(cy, vy), moves.pick(turn, w), F4::ZERO]);
                 for (lane, &i) in chunk.iter().enumerate() {
                     local[i as usize].motion = out[lane];
                 }
@@ -115,12 +116,33 @@ fn velocities(most_linear: f32, most_angular: f32, bodies: &[i32], speeds: &[Spe
         let turn = M4::above(turn * turn, most_turn * most_turn).pick(limit, turn);
         let squared = x * x + y * y;
         let less = M4::above(squared, most * most).pick(most / squared.sqrt(), F4::ONE);
+        let (cx, cy) = clamp_linear(x, y, most, squared, less);
         let moves = M4::any_bit(flags.0.map(f32::to_bits), DYNAMIC);
-        let out = transpose([moves.pick(x * less, vx), moves.pick(y * less, vy), moves.pick(turn, w), F4::ZERO]);
+        let out = transpose([moves.pick(cx, vx), moves.pick(cy, vy), moves.pick(turn, w), F4::ZERO]);
         for (state, F4([vx, vy, w, _])) in held.into_iter().flatten().zip(out) {
             state.set_velocity_row(vx, vy, w);
         }
     }
+}
+
+#[inline]
+pub(crate) fn clamp_linear_lane(x: f32, y: f32, most: f32) -> (f32, f32) {
+    let (dx, dy, limit) = (f64::from(x), f64::from(y), f64::from(most));
+    let length = (dx * dx + dy * dy).sqrt();
+    if length > limit { (((dx / length) * limit) as f32, ((dy / length) * limit) as f32) } else { (x, y) }
+}
+
+#[inline]
+fn clamp_linear(x: F4, y: F4, most: F4, squared: F4, less: F4) -> (F4, F4) {
+    let (mut cx, mut cy) = (x * less, y * less);
+    if squared.0.contains(&f32::INFINITY) {
+        for lane in 0..LANES {
+            if squared.0[lane] == f32::INFINITY && x.0[lane].is_finite() && y.0[lane].is_finite() {
+                (cx.0[lane], cy.0[lane]) = clamp_linear_lane(x.0[lane], y.0[lane], most.0[lane]);
+            }
+        }
+    }
+    (cx, cy)
 }
 
 fn places(h: f32, bodies: &[i32], states: &[SharedState]) {
@@ -218,6 +240,47 @@ mod tests {
                 }
                 assert_eq!(states[i as usize].load(), state, "{i} of {count}");
             }
+        }
+    }
+
+    #[test]
+    fn linear_speed_clamp_preserves_direction_when_squared_speed_overflows() {
+        let most = 400.0;
+        let most_turn = 90.0;
+        let cases = [
+            (V2::new(1.67e20, 0.0), V2::new(most, 0.0)),
+            (V2::new(-3e38, 3e38), V2::new(-most / 2.0_f32.sqrt(), most / 2.0_f32.sqrt())),
+            (V2::new(0.0, -3e38), V2::new(0.0, -most)),
+            (V2::new(1e20, 2e20), V2::new(most / 5.0_f32.sqrt(), 2.0 * most / 5.0_f32.sqrt())),
+        ];
+        let bodies = [0, 1, 2, 3];
+        let mut speeds = [Speeds::default()];
+        for lane in 0..LANES {
+            speeds[0].damping.0[lane] = 1.0;
+            speeds[0].turn_damping.0[lane] = 1.0;
+        }
+        let stage = BodyStage::Velocities { most_linear: most, most_angular: most_turn };
+        let initial = |i: usize| BodyState { v: cases[i].0, flags: AWAKE | DYNAMIC, ..BodyState::default() };
+
+        let states: Vec<_> = (0..LANES).map(|i| SharedState::from(initial(i))).collect();
+        run(stage, &bodies, &speeds, &states);
+        for (i, &(_, expected)) in cases.iter().enumerate() {
+            let v = states[i].load().v;
+            assert!(
+                (v.x - expected.x).abs() < 1e-3 && (v.y - expected.y).abs() < 1e-3,
+                "run lane {i}: got {v:?}, expected {expected:?}"
+            );
+        }
+
+        let shared: Vec<_> = (0..LANES).map(|i| SharedState::from(initial(i))).collect();
+        let mut local: Vec<_> = shared.iter().map(|s| LocalState { motion: s.motion(), place: s.place() }).collect();
+        run_local(stage, &bodies, &speeds, &shared, &mut local);
+        for (i, &(_, expected)) in cases.iter().enumerate() {
+            let v = V2::new(local[i].motion.0[0], local[i].motion.0[1]);
+            assert!(
+                (v.x - expected.x).abs() < 1e-3 && (v.y - expected.y).abs() < 1e-3,
+                "run_local lane {i}: got {v:?}, expected {expected:?}"
+            );
         }
     }
 }

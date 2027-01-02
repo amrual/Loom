@@ -145,8 +145,12 @@ impl Random {
         Self(stream.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (number as u64).wrapping_mul(0xd1b5_4a32_d192_ed03))
     }
 
-    pub fn unit(&mut self) -> f64 {
+    fn advance(&mut self) {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    }
+
+    pub fn unit(&mut self) -> f64 {
+        self.advance();
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
@@ -155,6 +159,15 @@ impl Random {
 
     pub fn spread(&mut self) -> f64 {
         self.unit() * 2. - 1.
+    }
+
+    fn varied(&mut self, base: f64, range: f64) -> f64 {
+        if range == 0. && base.to_bits() != (-0.0_f64).to_bits() {
+            self.advance();
+            base
+        } else {
+            base + range * self.spread()
+        }
     }
 
     fn edge(&mut self) -> f64 {
@@ -576,7 +589,7 @@ impl Flow {
                             ^ (index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
                             ^ number.wrapping_mul(0xd1b5_4a32_d192_ed03),
                     );
-                    let life = (cell.rates.lifetime + cell.rates.lifetime_range * r.spread()).max(0.01);
+                    let life = r.varied(cell.rates.lifetime, cell.rates.lifetime_range).max(0.01);
                     if age >= life {
                         continue;
                     }
@@ -585,17 +598,17 @@ impl Flow {
                         position += 1;
                     }
                     let Some(&(_, area)) = self.sources.get(position) else { continue };
-                    let speed = cell.velocity[0] + cell.velocity[1] * r.spread();
-                    let angle = cell.angle[0] + cell.angle[1] * r.spread();
+                    let speed = r.varied(cell.velocity[0], cell.velocity[1]);
+                    let angle = r.varied(cell.angle[0], cell.angle[1]);
                     let [x, y] = emitter.place(area, &mut r);
-                    let spin = cell.spin[0] + cell.spin[1] * r.spread();
-                    let scale = cell.scale[0] + cell.scale[1] * r.spread() + cell.scale[2] * age;
+                    let spin = r.varied(cell.spin[0], cell.spin[1]);
+                    let scale = r.varied(cell.scale[0], cell.scale[1]) + cell.scale[2] * age;
                     let color = if emitter.keys.is_empty() {
                         let mut ink = color;
                         for c in &mut ink[..3] {
-                            *c = (*c + cell.spread * r.spread()).clamp(0., 1.);
+                            *c = r.varied(*c, cell.spread).clamp(0., 1.);
                         }
-                        ink[3] = (ink[3] + cell.alpha[0] * r.spread() + cell.alpha[1] * age).clamp(0., 1.);
+                        ink[3] = (r.varied(ink[3], cell.alpha[0]) + cell.alpha[1] * age).clamp(0., 1.);
                         ink
                     } else {
                         emitter.color_at(age / life)
@@ -765,6 +778,20 @@ mod tests {
         let mut random = Random(0);
         assert_eq!(random.spread(), 0.8833108082136426 * 2. - 1.);
         assert_eq!(random.spread(), 0.43152799704850997 * 2. - 1.);
+    }
+
+    #[test]
+    fn fixed_properties_keep_the_next_particle_samples_in_step() {
+        for seed in [0, 1, u64::MAX] {
+            let (mut actual, mut expected) = (Random(seed), Random(seed));
+            for base in [0., -0., 1., -2.5, 0.375] {
+                for range in [0., -0., 1., 0., 0., 0.5, -1.] {
+                    let value = base + range * expected.spread();
+                    assert_eq!(actual.varied(base, range).to_bits(), value.to_bits());
+                }
+            }
+            assert_eq!(actual.unit(), expected.unit());
+        }
     }
 
     fn emitter() -> Emitter {

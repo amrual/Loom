@@ -279,14 +279,14 @@ fn stays(session: &Session<'_>, at: usize) -> bool {
 }
 
 fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
-    let found = ancestry_within(page, at, false, &[])?;
+    let found = ancestry_within(page, at, false, false, &[])?;
     let session = page.session;
     let flies = |&i: &u32| session.instances()[i as usize].properties.slice(session.properties())
         .is_some_and(|props| props.iter().any(|p| p.key == 73 && p.value != Value::Null));
     (stays(session, at) || is_hosted_field(page, at) || !found.ancestors.iter().skip(1).any(flies)).then_some(found)
 }
 
-fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented: &[Input<'_>]) -> Option<Ancestry> {
+fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, still: bool, presented: &[Input<'_>]) -> Option<Ancestry> {
     let session = page.session;
     let instances = session.instances();
     instances.get(at)?;
@@ -338,7 +338,7 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented
                     Some(value) if value.is_finite() && value >= 0. => scale = value.min(COORDINATE),
                     _ => found.unsupported = true,
                 },
-                146 | 147 if controls && i == at && parent.kind == Kind::Media as u8 && number() == Some(-1.) => {}
+                146 | 147 if (controls || still) && i == at && parent.kind == Kind::Media as u8 && number() == Some(-1.) => {}
                 146 | 147 | 47 => match number() {
                     Some(value) if value.is_finite() => {
                         found.turns |= value != if p.key == 47 { 0. } else { 1. };
@@ -511,8 +511,8 @@ fn ordered(page: &mut Page<'_>, kinds: &[Input<'_>], controls: bool, shields: bo
         || !protected_ancestor(snapshot.session, at as usize));
     order.retain(|&at| if mounts(at) {
         snapshot.layout.element(at as usize).is_some_and(|e| !snapshot.layout.is_hidden(e))
-            && ancestry_within(&snapshot, at as usize, controls, &[]).is_some()
-    } else { !skip(&snapshot, at as usize) && ancestry_within(&snapshot, at as usize, false, &[]).is_some() });
+            && ancestry_within(&snapshot, at as usize, controls, false, &[]).is_some()
+    } else { !skip(&snapshot, at as usize) && ancestry_within(&snapshot, at as usize, false, false, &[]).is_some() });
     order.retain(|&at| {
         let keep = controls && page.snapshot().is_ok_and(|s| s.session.instances()[at as usize].kind == Kind::Media as u8);
         !page.is_on_hidden_page(at, keep)
@@ -1211,7 +1211,7 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, n
     let id = item.identity.0;
     w.byte(item.kind)?; w.put(&id.to_le_bytes())?;
     if !controls && item.kind == Kind::TextField as u8 && !is_hosted_field(&page.snapshot().ok()?, at) { return Some(Placed { frame: None, spot: Spot::Still }) }
-    let mut found = ancestry_within(&page.snapshot().ok()?, at, controls, presented)?;
+    let mut found = ancestry_within(&page.snapshot().ok()?, at, controls, still, presented)?;
     let is_media = item.kind == Kind::Media as u8;
     let media = controls && is_media;
     if controls {

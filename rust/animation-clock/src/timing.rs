@@ -91,7 +91,7 @@ impl Timing {
 
     pub fn settling(mass: f64, stiffness: f64, damping: f64) -> f64 {
         let omega = (stiffness / mass).sqrt();
-        let zeta = damping / (2.0 * (stiffness * mass).sqrt());
+        let zeta = residual::damping_ratio(mass, stiffness, damping);
         let decay = if zeta < 1.0 {
             zeta * omega
         } else {
@@ -108,7 +108,7 @@ impl Timing {
         let stiffness = if stiffness <= 0.0 { 100.0 } else { stiffness };
         let damping = if damping < 0.0 { 10.0 } else { damping };
         let natural = (stiffness / mass).sqrt();
-        let ratio = damping / (2.0 * (stiffness * mass).sqrt());
+        let ratio = residual::damping_ratio(mass, stiffness, damping);
         let rest = 0.001;
         if ratio.is_nan() || ratio <= 0.0 {
             return f32::MAX as f64;
@@ -180,7 +180,12 @@ impl Timing {
             Kind::Spring { mass, stiffness, damping, spring_duration } => {
                 let m = swift::max(0.001, mass);
                 let omega = (swift::max(0.0, stiffness) / m).sqrt();
-                let zeta = damping / (2.0 * swift::max(0.0001, stiffness * m).sqrt());
+                let product = stiffness * m;
+                let zeta = if product.is_infinite() && stiffness.is_finite() && stiffness > 0.0 && m.is_finite() {
+                    residual::damping_ratio(m, stiffness, damping)
+                } else {
+                    damping / (2.0 * swift::max(0.0001, product).sqrt())
+                };
                 Curve::Spring { omega, zeta, spring_duration }
             }
         };

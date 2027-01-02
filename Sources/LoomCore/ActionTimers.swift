@@ -16,10 +16,6 @@ public enum LoomTimerKind: UInt8 {
     case after, every, debounce, throttle
 }
 
-public enum LoomTimerTarget: Hashable {
-    case discard, bind, local(Int32), state(Int32)
-}
-
 final class LoomActionTimers {
     static var scheduleFactory: ((LoomTimerKind, Double, @escaping () -> Void) -> () -> Void)?
 

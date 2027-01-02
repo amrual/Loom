@@ -11,7 +11,6 @@ extension CGRect {
 protocol LoomHitPoseHost {
     static func localPose(_ e: Element) -> LoomTransform3D?
     static func isPosed(_ e: Element) -> Bool
-    func pluginPose(_ e: Element) -> LoomTransform3D?
 }
 
 extension LoomHitPoseHost {
@@ -27,39 +26,8 @@ extension LoomHitPoseHost {
         return CGPoint(x: box.minX + box.width * anchor.x, y: box.minY + box.height * anchor.y)
     }
 
-    func pluginPose(_ e: Element) -> LoomTransform3D? { nil }
-
-    func drawnPose(_ e: Element) -> CGAffineTransform? {
-        guard let t = pluginPose(e), t.m14 == 0, t.m24 == 0, t.m44 == 1 else { return Self.pose(e) }
-        return Self.affine(t, about: CGPoint(x: e.frame.midX, y: e.frame.midY))
-    }
-
     @inline(__always) static func isTranslation(_ t: LoomTransform3D) -> Bool {
         t.m11 == 1 && t.m12 == 0 && t.m21 == 0 && t.m22 == 1 && t.m14 == 0 && t.m24 == 0 && t.m44 == 1
-    }
-
-    static func unpose(_ e: Element, _ p: CGPoint) -> CGPoint? {
-        guard let t = localPose(e) else { return p }
-        if isTranslation(t) { return CGPoint(x: p.x - t.m41, y: p.y - t.m42) }
-        return localPoint(p, t, about: poseCenter(e))
-    }
-
-    private static func localPoint(_ p: CGPoint, _ t: LoomTransform3D, about center: CGPoint) -> CGPoint? {
-        let sx = p.x - center.x, sy = p.y - center.y
-        let affine = t.m14 == 0 && t.m24 == 0 && t.m44 == 1
-        let xx = affine ? t.m11 : t.m11 - sx * t.m14
-        let yx = affine ? t.m21 : t.m21 - sx * t.m24
-        let xy = affine ? t.m12 : t.m12 - sy * t.m14
-        let yy = affine ? t.m22 : t.m22 - sy * t.m24
-        let det = xx * yy - yx * xy
-        guard det != 0, det.isFinite else { return nil }
-        let vx = sx * t.m44 - t.m41, vy = sy * t.m44 - t.m42
-        let x = (vx * yy - yx * vy) / det
-        let y = (xx * vy - vx * xy) / det
-        let point = CGPoint(x: center.x + x, y: center.y + y)
-        if affine { return point.x.isFinite && point.y.isFinite ? point : nil }
-        guard x.isFinite, y.isFinite, x * t.m14 + y * t.m24 + t.m44 > 0 else { return nil }
-        return point.x != -CGFloat.greatestFiniteMagnitude ? point : nil
     }
 
     static func pose(_ e: Element) -> CGAffineTransform? {
@@ -105,25 +73,5 @@ extension LoomHitPoseHost {
             r = r.offsetBy(dx: a.frame.minX, dy: a.frame.minY)
             if let t = pose(a) { r = r.applying(t) }
         }
-    }
-
-    func drawnFrameInRoot(_ e: Element) -> CGRect {
-        e.frameInRoot(from: drawnPose(e).map(e.frame.applying) ?? e.frame, pose: drawnPose)
-    }
-
-    func drawnPoint(_ p: CGPoint, in e: Element) -> CGPoint? {
-        var local = p
-        if let parent = e.layoutParent {
-            guard let point = drawnPoint(p, in: parent) else { return nil }
-            local = parent.kind.isScroll ? CGPoint(x: point.x + parent.scrollOffset.x, y: point.y + parent.scrollOffset.y) : point
-        }
-        if e.kind.isTransparent { return local }
-        guard let q = e.hitFlags & Self.hitPosed != 0 ? Self.unpose(e, local) : local else { return nil }
-        return CGPoint(x: q.x - e.frame.minX, y: q.y - e.frame.minY)
-    }
-
-    func drawnContains(_ e: Element, _ p: CGPoint) -> Bool {
-        guard let q = drawnPoint(p, in: e) else { return false }
-        return CGRect(origin: .zero, size: e.frame.size).contains(q)
     }
 }

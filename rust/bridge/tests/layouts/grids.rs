@@ -277,7 +277,8 @@ fn a_sticky_header_that_was_never_measured_has_the_height_of_the_others() {
     let list = view.element(view.lists()[0]);
     for (top, y) in [(160., 160.), (190., 172.), (270., 258.)] {
         let snapshot = view.page.snapshot().unwrap();
-        let (row, by) = snapshot.layout.header_at(list, snapshot.viewport, top).unwrap();
+        let (row, by, mixed) = snapshot.layout.header_at(list, snapshot.viewport, top).unwrap();
+        assert!(!mixed);
         assert_eq!(view.geometry().offsets[row as usize] + by, y);
     }
 }

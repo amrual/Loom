@@ -135,9 +135,9 @@ extension LoomDeveloperSession {
         case "advance":
             try test.mocks.advance(number, settle: settle)
         case "expect":
-            if let source = plan["expression"]?.asString,
-               let failure = try LoomCompiler.expectationFailure(source, functions: functionNames, resolve: resolve) {
-                throw LoomToolError(failure)
+            if let source = plan["expression"]?.asString {
+                let reply = try CompilerReply.request(["operation": "evaluate", "source": source, "functions": Array(functionNames), "expect": true], fixture: resolve)
+                if let failure = reply.fixtureError { throw LoomToolError(failure) }
             }
         case "expectEvent", "expectCall":
             let source = command == "expectEvent" ? test.events : test.mocks.calls

@@ -83,10 +83,14 @@ extension Element: LoomScrollMetrics {}
 final class LoomPageScroll: LoomScrollMetrics {
     let identity: UInt64, scrollOffset: CGPoint, contentSize: CGSize, frame: CGRect, contentInsetTop: CGFloat, contentInsetBottom: CGFloat, contentLead: CGFloat
     let goal: CGFloat?
-    init?(_ page: LoomBridgeObject?, named name: String = "") {
-        guard var reply = page?.observe([.string("scrollView"), name.isEmpty ? .null : .string(name)]), let id = reply.integer(8),
+    let flags: UInt8
+    init?(_ page: LoomBridgeObject?, named name: String = "", report: Value? = nil) {
+        let target: Value = name.isEmpty ? .null : .string(name)
+        guard var reply = page?.observe(report.map { [.string("scrollView"), target, $0] } ?? [.string("scrollView"), target]),
+              let status = report == nil ? 0 : reply.byte(), let id = reply.integer(8),
               let x = reply.double(), let y = reply.double(), let content = reply.size(), let size = reply.size(),
               let top = reply.double(), let bottom = reply.double(), let lead = reply.double() else { return nil }
+        flags = status
         (identity, scrollOffset, contentSize, frame) = (id, CGPoint(x: x, y: y), content, CGRect(origin: .zero, size: size))
         (contentInsetTop, contentInsetBottom, contentLead, goal) = (top, bottom, lead, reply.double().map { CGFloat($0) })
     }

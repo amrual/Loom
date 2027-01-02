@@ -1915,6 +1915,12 @@ impl DesktopPages {
         self.last().and_then(DesktopPage::next_frame)
     }
 
+    pub(crate) fn paces_shader(&self, handle: u64) -> bool {
+        self.last().is_some_and(|page| page.shown(handle).any(|id| {
+            loom_bridge::with_page_snapshot(id, |s| s.display.drawing().is_some_and(|scene| scene.shader_due.is_some())) == Some(true)
+        }))
+    }
+
     #[cfg(feature = "capture")]
     pub(crate) fn scene_frame(&self, handle: u64, index: usize, pixels: &mut [u8]) -> Option<[usize; 4]> {
         let (page, native) = self.pages.iter().find_map(|(id, _, page)| {
@@ -2617,13 +2623,15 @@ impl DesktopPage {
         std::iter::once(&self.root).chain(children).filter_map(|page| page.players.next_frame()).reduce(f64::min)
     }
 
+    fn shown(&self, handle: u64) -> impl Iterator<Item = u64> + '_ {
+        let children = self.children.iter().enumerate().filter(|(slot, _)| self.active_children.has(*slot));
+        std::iter::once(handle).chain(children.map(|(_, child)| child.1))
+    }
+
     pub(crate) fn wait(&self, handle: u64, time: f64) -> f64 {
-        let children = self.children.iter().enumerate();
-        let shown = children.filter(|(slot, _)| self.active_children.has(*slot));
         let parts = std::iter::once(&self.presenter).chain(self.others.iter().map(|(other, _)| other).filter(|other| other.hides != 0));
         let turns = parts.clone().all(|part| part.turns);
-        std::iter::once(handle)
-            .chain(shown.map(|(_, child)| child.1))
+        self.shown(handle)
             .map(|page| loom_bridge::page_wait(page, time, turns).unwrap_or(0.))
             .chain(parts.filter_map(|part| part.wake).map(|wake| (wake - time).max(0.)))
             .fold(f64::INFINITY, f64::min)

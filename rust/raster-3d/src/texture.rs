@@ -367,6 +367,32 @@ impl Page {
         let height = (self.height / 2).max(1);
         let mut rgba = Vec::new();
         rgba.try_reserve_exact(width * height * 4).map_err(|_| Error::Limit)?;
+        if self.width == width * 2
+            && self.height == height * 2
+            && self.rgba.len() == self.width * self.height * 4
+        {
+            rgba.resize(width * height * 4, 0);
+            let src = self.rgba.as_chunks::<4>().0;
+            let dst = rgba.as_chunks_mut::<4>().0;
+            for (src_pair, dst_row) in
+                src.chunks_exact(self.width * 2).zip(dst.chunks_exact_mut(width))
+            {
+                let (top, bottom) = src_pair.split_at(self.width);
+                for ((out, top_pair), bot_pair) in
+                    dst_row.iter_mut().zip(top.as_chunks::<2>().0).zip(bottom.as_chunks::<2>().0)
+                {
+                    *out = from_fn(|i| {
+                        ((u16::from(top_pair[0][i])
+                            + u16::from(top_pair[1][i])
+                            + u16::from(bot_pair[0][i])
+                            + u16::from(bot_pair[1][i])
+                            + 2)
+                            >> 2) as u8
+                    });
+                }
+            }
+            return Ok(Self { width, height, rgba });
+        }
         for y in 0..height {
             let rows = (y * self.height / height)..((y + 1) * self.height / height);
             for x in 0..width {
@@ -415,5 +441,80 @@ impl Page {
         let x = Axis::clamped(uv[0], extent[0], self.width);
         let y = Axis::clamped(uv[1], extent[1], self.height);
         self.bilinear(x, y, |p| p.map(f32::from)).map(|v| v / 255.)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reduced_reference(page: &Page) -> Page {
+        let width = (page.width / 2).max(1);
+        let height = (page.height / 2).max(1);
+        let mut rgba = Vec::with_capacity(width * height * 4);
+        for y in 0..height {
+            let rows = (y * page.height / height)..((y + 1) * page.height / height);
+            for x in 0..width {
+                let columns = (x * page.width / width)..((x + 1) * page.width / width);
+                let count = (rows.len() * columns.len()) as u32;
+                let mut sum = [count / 2; 4];
+                for row in rows.clone() {
+                    for column in columns.clone() {
+                        let pixel = page.pixel(column, row);
+                        for i in 0..4 {
+                            sum[i] += pixel[i] as u32;
+                        }
+                    }
+                }
+                rgba.extend_from_slice(&sum.map(|v| (v / count) as u8));
+            }
+        }
+        Page { width, height, rgba }
+    }
+
+    #[test]
+    fn reduced_matches_reference_for_even_odd_and_unit_pages() {
+        let mut seed = 0x517c_c1b7_2722_0a95u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as u8
+        };
+        let corners = [0u8, 1, 2, 127, 128, 253, 254, 255];
+        for (w, h) in [
+            (2, 2),
+            (4, 4),
+            (6, 4),
+            (16, 16),
+            (32, 20),
+            (1, 1),
+            (1, 2),
+            (2, 1),
+            (1, 4),
+            (4, 1),
+            (3, 3),
+            (5, 4),
+            (4, 5),
+            (7, 5),
+        ] {
+            let rgba: Vec<u8> = (0..w * h * 4)
+                .map(|i| if i < 16 { corners[i % corners.len()] } else { next() })
+                .collect();
+            let page = Page { width: w, height: h, rgba };
+            let got = page.reduced().unwrap();
+            let expected = reduced_reference(&page);
+            assert_eq!((got.width, got.height, got.rgba), (expected.width, expected.height, expected.rgba), "{w}x{h}");
+        }
+        let full: Vec<u8> = (0..16 * 16 * 4).map(|i| corners[(i / 3 + i) % corners.len()]).collect();
+        let tex = Texture::sprite(16, 16, full.clone()).unwrap();
+        let mut ref_pages = vec![Page { width: 16, height: 16, rgba: full }];
+        while let Some(last) = ref_pages.last().filter(|p| p.width > 1 || p.height > 1) {
+            ref_pages.push(reduced_reference(last));
+        }
+        assert_eq!(tex.levels(), ref_pages.len());
+        for (level, expected) in ref_pages.iter().enumerate() {
+            assert_eq!(tex.page(level).rgba, expected.rgba, "level {level}");
+        }
     }
 }

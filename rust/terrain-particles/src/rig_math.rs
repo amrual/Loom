@@ -133,13 +133,13 @@ fn unit(v: Vec3) -> Vec3 {
 #[inline]
 pub fn unit_quat(q: Quat) -> Quat {
     let len = dot4(q, q);
-    if !APPLE_SIMD {
+    if len == 0.0 {
+        IDENTITY
+    } else if APPLE_SIMD {
+        scale(q, reciprocal_root(len))
+    } else {
         let len = len.sqrt();
         q.map(|x| x / len)
-    } else if len == 0.0 {
-        IDENTITY
-    } else {
-        scale(q, reciprocal_root(len))
     }
 }
 
@@ -570,6 +570,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn unit_quat_returns_identity_when_squared_length_is_zero() {
+        let zero_cases = [
+            [0.0, 0.0, 0.0, 0.0],
+            [-0.0, 0.0, -0.0, -0.0],
+            [1e-23, 0.0, 0.0, 0.0],
+            [f32::from_bits(1), 0.0, 0.0, 0.0],
+        ];
+        for q in zero_cases {
+            assert_eq!(unit_quat(q), IDENTITY, "q={q:?}");
+        }
+        let subnormal_len = unit_quat([1e-20, 0.0, 0.0, 0.0]);
+        assert!(subnormal_len[0].is_finite() && (subnormal_len[0] - 1.0).abs() < 1e-4);
+        assert_eq!(subnormal_len[1..], [0.0, 0.0, 0.0]);
+        assert_eq!(slerp_from_identity([0.0, 0.0, 0.0, 0.0], 1.0), IDENTITY);
+        assert_eq!(slerp(IDENTITY, [-0.0, 0.0, -0.0, -0.0], 1.0), IDENTITY);
+        assert!(unit_quat([f32::NAN, 0.0, 0.0, 1.0]).iter().all(|v| v.is_nan()));
+        let inf = unit_quat([f32::INFINITY, 0.0, 0.0, 1.0]);
+        assert!(inf[0].is_nan() && inf[1..] == [0.0, 0.0, 0.0]);
+        let scaled = unit_quat([0.0, 3.0, 0.0, 4.0]);
+        assert!((scaled[1] - 0.6).abs() < 1e-6);
+        assert!((scaled[3] - 0.8).abs() < 1e-6);
+        assert_eq!(unit_quat([-0.0, -0.0, -0.0, -0.0]), IDENTITY);
     }
 }
 

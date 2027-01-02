@@ -15,7 +15,7 @@ fn play(source: &str, size: [f32; 2], steps: &Steps<'_>) -> Vec<String> {
     heard
 }
 
-fn selected(page: &Page) -> Option<String> {
+pub(super) fn selected(page: &Page) -> Option<String> {
     loom_bridge::selected_text(page.0.id)
 }
 
@@ -54,15 +54,15 @@ fn button(page: &Page, button: MouseButton, [x, y]: [f32; 2], clicks: usize) {
     page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: clicks }));
 }
 
-fn left(page: &Page, at: [f32; 2], clicks: usize) {
+pub(super) fn left(page: &Page, at: [f32; 2], clicks: usize) {
     button(page, MouseButton::Left, at, clicks);
 }
 
-fn right(page: &Page, at: [f32; 2]) {
+pub(super) fn right(page: &Page, at: [f32; 2]) {
     button(page, MouseButton::Right, at, 1);
 }
 
-fn drag(page: &Page, from: [f32; 2], to: &[[f32; 2]], clicks: usize, modifiers: Modifiers) {
+pub(super) fn drag(page: &Page, from: [f32; 2], to: &[[f32; 2]], clicks: usize, modifiers: Modifiers) {
     let pressed = MouseButton::Left;
     let position = at(from[0], from[1]);
     page.input(PlatformInput::MouseDown(MouseDownEvent { button: pressed, position, modifiers, click_count: clicks, first_mouse: false }));

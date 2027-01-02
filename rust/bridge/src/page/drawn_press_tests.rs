@@ -1,7 +1,7 @@
 use super::stage::{Reply, Stage};
 use loom_runtime::{controls::keyboard::{OPTION, SHIFT}, session::{Input, Input::{Bool, Double, Int, List, Text}}};
 
-fn pointer(stage: &Stage, kind: i64, [x, y]: [f64; 2], rest: &[Input<'_>], modifiers: u32) -> Vec<u8> {
+pub(super) fn pointer(stage: &Stage, kind: i64, [x, y]: [f64; 2], rest: &[Input<'_>], modifiers: u32) -> Vec<u8> {
     let event = [&[Int(kind), Double(x), Double(y)], rest].concat();
     stage.ask(&[Text("pointer"), List(&event), Double(x), Double(y), Int(i64::from(modifiers)), Double(stage.time), Bool(false), Double(3.), Double(0.)])
 }
@@ -151,7 +151,7 @@ fn a_press_with_the_hosts_word_on_focus_is_answered_as_by_the_field_request() {
     }
 }
 
-fn place(stage: &Stage, name: &str) -> loom_runtime::model::Frame {
+pub(super) fn place(stage: &Stage, name: &str) -> loom_runtime::model::Frame {
     let element = stage.element(name);
     stage.page(|live| {
         let layout = live.page.snapshot().unwrap().layout;

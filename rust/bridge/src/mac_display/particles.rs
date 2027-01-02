@@ -203,14 +203,20 @@ fn an_embedded_layer_hosts_plain_and_paused_particles_without_a_budget() {
     let reply = step(page, Some(&packet), Output::Advance);
     assert_eq!(reply.state, crate::DONE);
     if reply.id != 0 { assert!(crate::free(reply.id)); }
+    let mut presenter = super::Presenter::default();
     for on in [false, true] {
         motion_tests::turn(page, on);
         crate::page::with_display(page, |s, labels| {
-            let tree = super::Presenter::default().collect_frame(s, 2., &mut None, Some(labels)).unwrap();
+            labels.direct = true;
+            let stamp = (s.session_id, s.revision, s.resources, 2_f64.to_bits(), (false, false));
+            let tree = presenter.collect_frame(s, 2., &mut None, Some(labels)).unwrap();
             let emitter = &tree.nodes.iter().find(|(_, n)| n.style.kind == 13).unwrap().1;
             let bytes = labels.label(emitter.resource_instance).unwrap();
             assert_eq!(bytes[0], super::Kind::Particles as u8);
+            assert_eq!(bytes[1], if on { 5 } else { 7 });
             assert_eq!(emitter.style.args[0], f64::from(on));
+            presenter.previous = tree;
+            presenter.stamp = Some(stamp);
         }).unwrap();
     }
     assert!(crate::free(page));

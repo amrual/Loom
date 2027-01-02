@@ -3699,21 +3699,18 @@ impl Presenter {
                 && let Some(labels) = labels.as_deref_mut()
             {
                 let previous = place.1.and_then(|at| known.nodes.get(at)).map(|(_, n)| n)
-                    .filter(|n| n.style.kind == kind && n.style.flags == node.style.flags);
-                if let Some(old) = previous.filter(|n| n.look == node.look && n.style.frame[2..] == node.style.frame[2..]
-                    && self.stamp.is_some_and(|stamp| stamp.2 == s.resources && stamp.3 == scale.to_bits()))
-                {
+                    .filter(|n| n.style.kind == kind && n.style.flags == node.style.flags)
+                    .filter(|_| self.stamp.is_some_and(|stamp| stamp.0 == s.session_id && stamp.2 == s.resources && stamp.3 == scale.to_bits()));
+                if let Some(old) = previous.filter(|n| n.look == node.look && n.style.frame[2..] == node.style.frame[2..]) {
                     node.resource = old.resource;
                     node.style.args[0] = old.style.args[0];
                 } else {
                     let [_, _, width, height] = node.style.frame;
-                    let kept = previous.filter(|_| !labels.direct).map(|n| (n.resource, n.style.args[0] != 0.));
+                    let kept = previous.map(|n| (n.resource, n.style.args[0] != 0.));
                     let (bytes, cells, playing) = crate::page::host::emitter(&s, cmd.element, prop_value(82), [width, height], kept)?;
                     node.resource_instance = labels.keep(bytes)?;
-                    if !labels.direct {
-                        node.resource = cells;
-                        node.style.args[0] = f64::from(playing);
-                    }
+                    node.resource = cells;
+                    node.style.args[0] = f64::from(playing);
                 }
             }
             if node.style.kind == 42 && node.style.args[1] != 0. {

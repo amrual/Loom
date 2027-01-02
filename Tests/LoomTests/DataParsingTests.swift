@@ -15,6 +15,7 @@ final class DataParsingTests: XCTestCase {
         XCTAssertNil(LoomDate.zone(.string("America/New York")))
         XCTAssertNil(LoomDate.zone(.string("No/SuchZone")))
         XCTAssertNil(LoomDate.zone(.string(String(repeating: "A", count: 65))))
+        XCTAssertEqual(builtin("formatDatePattern", [0, "HH:mm", "en", "GMT+05:30"], nil), .null)
     }
 
     func testDateHelpersAreThreadSafeUnderConcurrentCalls() throws {

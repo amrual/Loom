@@ -1385,24 +1385,27 @@ impl Codegen<'_> {
                 }
                 (e.clone(), scope.clone())
             }
-            Ast::Call(name, args, _) if members && name == "slice" && args.len() == 3 => {
-                if let (Ast::List(items), origin) = self.resolve_members(&args[0], scope, depth + 1, true)
-                    && let (Ast::Literal(Value::Int(from)), _) = self.resolve_members(&args[1], scope, depth + 1, true)
-                    && let (Ast::Literal(Value::Int(to)), _) = self.resolve_members(&args[2], scope, depth + 1, true)
-                {
-                    let start = from.clamp(0, items.len() as i64);
-                    let end = to.clamp(start, items.len() as i64);
-                    return (Ast::List(items[start as usize..end as usize].to_vec()), origin);
-                }
-                (e.clone(), scope.clone())
-            }
             Ast::Call(name, args, l) => {
                 if self.closure(&Ast::Ident(name.clone(), *l), scope).is_some()
                     || self.enum_constructor(name, args, scope).is_some()
                 {
                     return (e.clone(), scope.clone());
                 }
-                match self.inlined_body(&self.symbol(name, scope.module()), args, scope, depth + 1) {
+                let symbol = self.symbol(name, scope.module());
+                if members && name == "slice" && args.len() == 3 && !self.user_functions.contains_key(&symbol) {
+                    if let (Ast::List(items), origin) = self.resolve_members(&args[0], scope, depth + 1, true)
+                        && let (Ast::Literal(Value::Int(from)), _) =
+                            self.resolve_members(&args[1], scope, depth + 1, true)
+                        && let (Ast::Literal(Value::Int(to)), _) =
+                            self.resolve_members(&args[2], scope, depth + 1, true)
+                    {
+                        let start = from.clamp(0, items.len() as i64);
+                        let end = to.clamp(start, items.len() as i64);
+                        return (Ast::List(items[start as usize..end as usize].to_vec()), origin);
+                    }
+                    return (e.clone(), scope.clone());
+                }
+                match self.inlined_body(&symbol, args, scope, depth + 1) {
                     Some((body, s, _)) => self.resolve_members(&body.body, &s, depth + 1, members),
                     None => (e.clone(), scope.clone()),
                 }

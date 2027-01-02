@@ -549,9 +549,12 @@ impl PageLayout {
             edit.to_mut().select(0, 0);
         }
         let refilled = |typing: &Typing| {
-            update.is_none() && !typed.is_empty() && typing.editor.edit.text().is_empty()
-                && typing.editor.edit.marked().is_none() && Element::from_code(node.kind) == Some(Element::TextField)
-                && takes_removal(session, instance)
+            if update.is_some() { return false; }
+            if typing.editor.edit.marked().is_some() {
+                return edit.marked().is_none();
+            }
+            !typed.is_empty() && typing.editor.edit.text().is_empty()
+                && Element::from_code(node.kind) == Some(Element::TextField) && takes_removal(session, instance)
         };
         if let Some((typing, system)) = typing
             && (waiting.is_some() || typing.identity == identity && (typing.secure() != secure || typing.secret != secret || refilled(typing)))

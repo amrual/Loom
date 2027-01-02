@@ -6,7 +6,7 @@ thread_local! {
     pub(super) static LAYOUTS: Cell<usize> = const { Cell::new(0) };
 }
 
-struct Page {
+pub(super) struct Page {
     id: u64,
     view: View,
     native: NativePage,
@@ -24,6 +24,10 @@ impl Page {
     }
 
     fn open_with_appearance(source: &str, is_dark: bool) -> Self {
+        Self::open_sized(source, [220., 120.], is_dark)
+    }
+
+    pub(super) fn open_sized(source: &str, size: [f64; 2], is_dark: bool) -> Self {
         crate::desktop::text::tests::install_bundled();
         answer_pages();
         let options = loom_compiler::Options {
@@ -41,7 +45,7 @@ impl Page {
             .encoded()
             .unwrap();
         let view = View {
-            size: [220., 120.],
+            size,
             scale: 1.,
             now: 0.,
             is_dark,
@@ -86,7 +90,7 @@ impl Page {
         });
     }
 
-    fn paint(&mut self) {
+    pub(super) fn paint(&mut self) {
         loom_bridge::with_page_snapshot(self.id, |snapshot| {
             self.native.shot_scene(&snapshot).unwrap();
         })
@@ -229,9 +233,16 @@ impl Page {
         .unwrap()
     }
 
-    fn select(&self, nth: usize, [x, y]: [f64; 2], mode: i64) -> Option<String> {
-        use Input::{Double, Int, List, Null, Text};
-        let (way, frame) = loom_bridge::with_page_snapshot(self.id, |snapshot| {
+    fn select(&self, nth: usize, point: [f64; 2], mode: i64) -> Option<String> {
+        let frame = self.text(nth).1;
+        let (on_text, selected) = self.marked(nth, [point[0] - frame.x, point[1] - frame.y], mode)?;
+        assert!(on_text);
+        Some(selected)
+    }
+
+    fn text(&self, nth: usize) -> (Vec<Input<'static>>, loom_bridge::Frame) {
+        use Input::{Int, Null};
+        loom_bridge::with_page_snapshot(self.id, |snapshot| {
             let items = snapshot.session.instances();
             let index = items
                 .iter()
@@ -252,19 +263,23 @@ impl Page {
             steps.reverse();
             (steps.concat(), frame)
         })
-        .unwrap();
+        .unwrap()
+    }
+
+    pub(super) fn marked(&self, nth: usize, [x, y]: [f64; 2], mode: i64) -> Option<(bool, String)> {
+        use Input::{Double, Int, List, Null, Text};
+        let way = self.text(nth).0;
         let query = [
             Int(mode),
-            Double(x - frame.x),
-            Double(y - frame.y),
+            Double(x),
+            Double(y),
             Null,
             Null,
         ];
         let reply = loom_bridge::ask_page(self.id, &[Text("markText"), List(&way), List(&query)])?;
         let read = |at: usize| u32::from_le_bytes(reply[at..at + 4].try_into().unwrap()) as usize;
-        assert_eq!(reply[0], 1);
         let body = std::str::from_utf8(&reply[13..13 + read(9)]).unwrap();
-        Some(body[read(1)..read(5)].to_owned())
+        Some((reply[0] == 1, body[read(1)..read(5)].to_owned()))
     }
 }
 

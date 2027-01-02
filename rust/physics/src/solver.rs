@@ -10,8 +10,8 @@ use crate::joint_solver::{
 #[cfg(target_arch = "x86_64")]
 use crate::math::Fused;
 use crate::math::{
-    F4, M3, Multiply, Portable, Quat, SWIFT_FLOAT_PI, V3, any_perpendicular, integrate_quat,
-    transpose4, world_inertia,
+    F4, M3, Multiply, Portable, Quat, SWIFT_FLOAT_PI, V3, any_perpendicular, clamp_vector,
+    integrate_quat, transpose4, world_inertia,
 };
 use crate::shapes::LANES;
 use crate::softness::ContactSoftness;
@@ -1443,16 +1443,10 @@ impl SolveJob {
             }
             let w4 = st.w4.load();
             let step = self.velocity_steps[k];
-            let mut v = v4.xyz() * step.linear.0[3] + step.linear.xyz();
-            let mut w = w4.xyz() * step.angular.0[3] + step.angular.xyz();
-            let ww = w.len_sq();
-            if ww > max_angular * max_angular {
-                w *= max_angular / ww.sqrt();
-            }
-            let vv = v.len_sq();
-            if vv > max_linear * max_linear {
-                v *= max_linear / vv.sqrt();
-            }
+            let v = v4.xyz() * step.linear.0[3] + step.linear.xyz();
+            let w = w4.xyz() * step.angular.0[3] + step.angular.xyz();
+            let w = clamp_vector(w, max_angular);
+            let v = clamp_vector(v, max_linear);
             st.v4.store(F4::from_v3(v, v4.0[3]));
             st.w4.store(F4::from_v3(w, 0.0));
         }
@@ -1690,16 +1684,10 @@ pub(crate) fn solve_step_with_runner<R>(
                     continue;
                 }
                 let step = ws.velocity_steps[k];
-                let mut v = states[i].v() * step.linear.0[3] + step.linear.xyz();
-                let mut w = states[i].w() * step.angular.0[3] + step.angular.xyz();
-                let ww = w.len_sq();
-                if ww > max_angular * max_angular {
-                    w *= max_angular / ww.sqrt();
-                }
-                let vv = v.len_sq();
-                if vv > max_linear * max_linear {
-                    v *= max_linear / vv.sqrt();
-                }
+                let v = states[i].v() * step.linear.0[3] + step.linear.xyz();
+                let w = states[i].w() * step.angular.0[3] + step.angular.xyz();
+                let w = clamp_vector(w, max_angular);
+                let v = clamp_vector(v, max_linear);
                 states[i].set_v(v);
                 states[i].set_w(w);
             }

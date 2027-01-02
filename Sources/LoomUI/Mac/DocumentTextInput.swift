@@ -416,10 +416,8 @@ extension LoomSections.Host {
         layer.add(slide, forKey: "position")
     }
 
-    func preservePositionAnimation(from previous: NSView?, to content: NSView, placement: SectionPages.Placement) {
-        if let running = previous?.layer?.animation(forKey: "position"),
-           LoomSectionsPlan.shouldPreserveRunningAnimation(isDetached: placement == .detached, hasRunningAnimation: true),
-           let layer = content.layer {
+    func preservePositionAnimation(from previous: LoomPlatformView, to content: LoomPlatformView) {
+        if let running = previous.layer?.animation(forKey: "position"), let layer = content.layer {
             layer.add(running, forKey: "position")
         }
     }
@@ -439,7 +437,7 @@ extension LoomSections {
         (view as? LoomMacPageView)?.hostAccessibilityChildren = { [weak self] fallback in self?.accessibilityChildren() ?? fallback() }
         guard hostsContent else { return }
         (view as? LoomMacPageView)?.hostAccessibilityHitTest = { [weak self] point, fallback in
-            guard let self, LoomSectionsPlan.shouldHandleAccessibilityHit(hasWindow: self.isInWindow, pageOrderCount: self.pages.order.count) else { return fallback() }
+            guard let self, self.isInWindow, self.pages.order.count > 1 else { return fallback() }
             guard let selected = self.host.contents[self.selectedIndex], selected.superview === self.view,
                   selected.accessibilityFrame().contains(point) else {
                 return self.view
