@@ -590,3 +590,54 @@ fn an_immediate_drag_can_begin_and_end_on_release() {
     stage.told_by(1, [22., 20.], &[Null, Bool(false)]);
     assert_eq!(stage.value("log"), "[[true, true]]");
 }
+
+impl Stage {
+    fn tab(&self, forward: bool) -> Vec<String> {
+        let pair: [&[Input]; 2] = [&[Int(5), Bool(forward)], &[Int(19)]];
+        self.events([0.; 2], if self.on_mac { &pair[..1] } else { &pair }).1
+    }
+}
+
+#[test]
+fn tab_scrolls_every_list_around_what_it_chose() {
+    for on_mac in [true, false] {
+        let mut stage = open(include_str!("../../../../Tests/Fixtures/interaction-tab-reveals-the-focused-button-through-nested-scroll-views.loom"));
+        (stage.on_mac, stage.size) = (on_mac, [300., 400.]);
+        stage.draw(1., &[]);
+        for (forward, offsets) in [(true, [0., 0.]), (true, [104., 148.]), (false, [104., 0.])] {
+            stage.tab(forward);
+            stage.draw(2., &[]);
+            assert_eq!(["inner", "outer"].map(|name| stage.offset(name)), offsets, "{on_mac} {forward}");
+        }
+    }
+}
+
+#[test]
+fn tab_shows_a_target_almost_as_tall_as_its_list_once() {
+    for on_mac in [true, false] {
+        let mut stage = open(r#"ScrollView { VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 100)
+            Button("Tall") {}.frame(width: 200, height: 196)
+            Rect().frame(width: 200, height: 300)
+        } }.frame(width: 200, height: 200).id("list")"#);
+        stage.on_mac = on_mac;
+        stage.wheel(MIDDLE, 0., -300.);
+        assert_eq!(stage.offset("list"), 300.);
+        stage.tab(true);
+        assert_eq!(stage.offset("list"), 92., "{on_mac}");
+    }
+}
+
+#[test]
+fn a_tab_from_the_window_is_not_offered_to_the_document() {
+    for on_mac in [true, false] {
+        let mut stage = open(r#"import ui
+on key(name) { emit("key", name); ui.pass() }
+ScrollView { VStack(spacing: 0) {
+    Rect().frame(width: 200, height: 300)
+    Button("Last") {}.frame(width: 200, height: 30)
+} }.frame(width: 200, height: 200).id("list")"#);
+        stage.on_mac = on_mac;
+        assert_eq!((stage.tab(true), stage.offset("list")), (vec![], 130.), "{on_mac}");
+    }
+}

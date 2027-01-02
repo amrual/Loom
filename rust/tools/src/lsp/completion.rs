@@ -399,7 +399,9 @@ impl Data<'_> {
                 return values(&options, &parameter.name, partial);
             }
         }
-        if matches!(callee, "transition" | "accessibilityRole") && is_comparison(start, self.units) {
+        if matches!(callee, "transition" | "accessibility" | "accessibilityRole")
+            && is_comparison(start, self.units)
+        {
             return vec![];
         }
         let known = || {
@@ -450,6 +452,7 @@ impl Data<'_> {
                 partial,
             ),
             "cursor" | "contentTransition" => known(),
+            "accessibility" if call.label.as_deref() != Some("role") => vec![],
             "accessibility" | "accessibilityRole" => values(
                 &[
                     "button",

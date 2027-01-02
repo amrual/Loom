@@ -1570,6 +1570,9 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 if rows.len() == 1 && let Control::MovePress { point, .. } = event && let Some(event) = hover_of_held_move(&guard.as_ref()?.page, point) {
                     events.push(TimedInput { time: surface.now, event });
                 }
+                if rows.len() == 1 && matches!(event, Control::Traverse { .. }) {
+                    events.push(TimedInput { time: surface.now, event: Control::RevealFocus });
+                }
             }
             let updates = Measurements::new(*measurements)?;
             let live = guard.as_mut()?;
@@ -10732,7 +10735,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             }
             reported(id, now.get(), &[List(&[Int(5), Bool(true)])]);
             for (key, held, taps) in [("return", false, "0 "), ("return", true, "0 0 "), ("space", false, "0 0 0 "), ("space", true, "0 0 0 ")] {
-                assert_eq!(press(&[Text(key), Bool(held), Bool(false)]), (!arrows || held && key == "space", step), "{key}");
+                assert_eq!(press(&[Text(key), Bool(held), Bool(false)]), (!arrows || held && key == "space", 0.), "{key}");
                 assert_eq!(slot(id, 1), taps, "{key}");
             }
             assert_eq!(press(&[Text("pageDown"), Bool(true), Bool(false)]).0, arrows);

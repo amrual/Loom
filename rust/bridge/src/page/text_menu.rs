@@ -1,11 +1,6 @@
-use super::{frame::Writer, input::*, interaction::{scalar, shown_word}, selection::{union, without}};
-use crate::find_text;
+use super::{frame::Writer, input::*, selection::without};
 use loom_runtime::{controls::shown_text, session::Input};
 use std::ops::Range;
-
-const STILL_PRESSED: u8 = 0;
-const NOTHING: u8 = 1;
-const SELECTED: u8 = 2;
 
 const SELECTS: u8 = 1;
 const NAMES_LINK: u8 = 2;
@@ -21,7 +16,6 @@ fn span(value: Input<'_>) -> Option<Range<usize>> {
 pub(super) fn answer(request: &[Input<'_>]) -> Option<Option<Vec<u8>>> {
     match request {
         [Input::Text("textMenu"), args @ ..] => Some(menu(args)),
-        [Input::Text("textDrag"), args @ ..] => Some(drag(args)),
         _ => None,
     }
 }
@@ -102,52 +96,6 @@ pub(super) fn menu_without(args: &[Input<'_>], covered: &[Range<usize>]) -> Opti
     let fallback = if selection_only { Some(String::new()) } else { copy(&(0..length)) };
     w.string(&copied.or_else(|| header.map(str::to_owned)).or(fallback)?)?;
     w.string(&name.unwrap_or_default())?;
-    Some(w.0)
-}
-
-fn drag(args: &[Input<'_>]) -> Option<Vec<u8>> {
-    let &[press, words, Input::Bool(whole), ends, lines] = args else { return None };
-    if let &[x, y, px, py] = list(press)?
-        && find_text::pressed(scalar(x)?, scalar(y)?, scalar(px)?, scalar(py)?)
-    {
-        return Some(vec![STILL_PRESSED]);
-    }
-    let words = if let Input::Text(text) = words { Some(text).filter(|text| !text.is_empty()) } else { None };
-    let range = match (words, list(ends)?) {
-        (Some(text), _) if whole => Some(0..text.encode_utf16().count()),
-        (_, []) => None,
-        (words, &[a, i, b, j]) => {
-            let (a, i, b, j): (isize, isize, isize, isize) = (integer(a)?, integer(i)?, integer(b)?, integer(j)?);
-            let first = a.min(b);
-            let line = |at: isize| -> Option<(isize, isize)> {
-                let line: &[Input<'_>] = list(*list(lines)?.get(usize::try_from(at - first).ok()?)?)?;
-                let &[lower, upper] = line else { return None };
-                Some((integer(lower)?, integer(upper)?))
-            };
-            if let Some(text) = words {
-                let last = text.encode_utf16().count() - 1;
-                let word = |at, index: isize| {
-                    let (lower, upper) = line(at)?;
-                    let index = usize::try_from(index.min(upper - 1).max(lower)).ok()?.min(last);
-                    shown_word(text, index, true)
-                };
-                Some(union(word(a, i)?, word(b, j)?))
-            } else {
-                let mut selected = (isize::MAX, isize::MAX);
-                for at in first..=a.max(b) {
-                    selected = find_text::select_piece(selected, at, line(at)?, (a, i), (b, j))?;
-                }
-                (selected.0 != isize::MAX).then_some(usize::try_from(selected.0).ok()?..usize::try_from(selected.1).ok()?)
-            }
-        }
-        _ => return None,
-    };
-    let mut w = Writer(Vec::new());
-    w.byte(if range.is_some() { SELECTED } else { NOTHING })?;
-    if let Some(range) = range {
-        w.count(range.start)?;
-        w.count(range.len())?;
-    }
     Some(w.0)
 }
 

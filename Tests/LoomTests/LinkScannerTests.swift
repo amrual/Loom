@@ -12,10 +12,8 @@ final class LinkScannerTests: XCTestCase {
         XCTAssertEqual(detected("john@example.com", mentions: true), ["john@example.com"])
     }
 
-    func testLinkRunsSplitTextAroundLinks() {
-        let runs = textLinkRuns(in: "Site: https://example.com/a, mail john@example.com!")
-        XCTAssertEqual(runs.map(\.text), ["Site: ", "https://example.com/a", ", mail ", "john@example.com", "!"])
-        XCTAssertEqual(runs.map(\.linked), [false, true, false, true, false])
+    func testLinksEndBeforeThePunctuationAfterThem() {
+        XCTAssertEqual(detected("Site: https://example.com/a, mail john@example.com!").sorted(), ["https://example.com/a", "john@example.com"])
     }
 
     func testEarlierColonsDoNotHideLinksWithoutADot() {
@@ -27,11 +25,9 @@ final class LinkScannerTests: XCTestCase {
             ("From: Anna, re: the wiki: http://localhost/x", ["http://localhost/x"]),
             ("cc:a/b tg://settings", ["tg://settings"]),
             ("Wiki: a/b, note: c//d", []),
+            ("Open: tg://resolve?domain=durov", ["tg://resolve?domain=durov"]),
         ]
         for (text, expected) in cases { XCTAssertEqual(detected(text), expected, text) }
-        let runs = textLinkRuns(in: "Open: tg://resolve?domain=durov")
-        XCTAssertEqual(runs.map(\.text), ["Open: ", "tg://resolve?domain=durov"])
-        XCTAssertEqual(runs.map(\.linked), [false, true])
         #endif
     }
 

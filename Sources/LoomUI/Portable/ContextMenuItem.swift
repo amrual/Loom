@@ -15,20 +15,12 @@ open class ContextMenuItem: NSObject {
 
     public enum State { case on, off }
 
-    public private(set) var entry: LoomMenuEntry
-    public var title: String {
-        get { entry.title }
-        set { entry.title = newValue; redraw() }
-    }
-    public var isEnabled: Bool {
-        get { entry.enabled }
-        set { entry.enabled = newValue; redraw() }
-    }
-    public var isSeparatorItem: Bool { entry.separator }
+    public var title: String { didSet { redraw() } }
+    public var isEnabled = true { didSet { redraw() } }
+    public private(set) var isSeparatorItem = false
     public static func separator() -> ContextMenuItem {
         let item = ContextMenuItem("")
-        item.entry.separator = true
-        item.entry.data = .record(["separator": .bool(true)])
+        item.isSeparatorItem = true
         return item
     }
     public var isHidden = false { didSet { redraw() } }
@@ -77,7 +69,7 @@ open class ContextMenuItem: NSObject {
         (self.handler, self.hover, self.destructive, self.itemImage) = (handler, hover, destructive, itemImage)
         (self.removeTail, self.overrideWidth, keyEquivalentValue) = (removeTail, overrideWidth, keyEquivalent)
         (self.titleSpans, self.locked, self.image, self.state) = (titleSpans, locked, image, state ?? .off)
-        entry = LoomMenuEntry(title: LoomMenuVisibilityPolicy.title(title, removeTail: removeTail))
+        self.title = LoomMenuVisibilityPolicy.title(title, removeTail: removeTail)
         super.init()
     }
 

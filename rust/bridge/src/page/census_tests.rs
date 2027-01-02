@@ -418,6 +418,42 @@ fn views_that_overlap_count_until_the_last_one_leaves() {
 }
 
 #[test]
+fn only_a_rewritten_lazy_list_reports_a_style_refresh() {
+    let mut page = Page::open(r#"
+        state count = 400
+        state shift = 0
+        ScrollView {
+            VStack {
+                Rect().frame(height: 10 + shift)
+                List { for n in range(count) key n { Rect().frame(height: 20) } }
+            }
+        }
+    "#);
+    let refreshed = |page: &mut Page| {
+        let bytes = page.read("hostElements");
+        let mut records = &bytes[25..];
+        let count = u32_field(&mut records);
+        let mut lists = Vec::new();
+        for _ in 0..count {
+            records = &records[8..];
+            let rows = u32_field(&mut records);
+            let flags = records[0];
+            assert_eq!(flags & (1 | 16 | 32), 0);
+            if rows != u32::MAX {
+                lists.push((rows, flags & 4 != 0));
+            }
+            records = &records[1..];
+        }
+        lists
+    };
+    assert_eq!(refreshed(&mut page), [(400, true)]);
+    page.set("shift", Input::Int(5));
+    assert_eq!(refreshed(&mut page), [(400, false)]);
+    page.set("count", Input::Int(390));
+    assert_eq!(refreshed(&mut page), [(390, true)]);
+}
+
+#[test]
 fn a_replaced_list_counts_its_new_rows() {
     let mut page = Page::open(r#"
         state names = ["a", "b"]

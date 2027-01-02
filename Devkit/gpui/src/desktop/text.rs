@@ -141,8 +141,6 @@ struct Line {
     has_rtl: bool,
 }
 
-#[derive_ReprC]
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LoomTextGlyph {
     pub(crate) left: f32,
@@ -3327,7 +3325,6 @@ pub fn loom_text_extent(id: u32, line: u32, start: u32, end: u32) -> LoomTextExt
     read_line(id, line, |l| l.extent(start as usize..end as usize))
 }
 
-#[ffi_export]
 pub fn loom_text_glyph(id: u32, line: u32, byte: u32) -> LoomTextGlyph {
     read_line(id, line, |l| l.glyph(byte as usize))
 }

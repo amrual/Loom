@@ -47,14 +47,14 @@ final class FrameReelsTests: XCTestCase {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.002))
                 shown = reels.show(element, name: name, width: side, height: side, isShown: true, isReduced: false)
             }
-            guard !shown.pictures.isEmpty, shown.seconds > 0 else {
+            guard !shown.pictures.isEmpty, shown.reel.seconds > 0 else {
                 XCTFail("\(name) stands after \(seen.count) frames")
                 return seen
             }
-            if shown.piece == 0 { return (0..<wanted).map { shown.pictures[$0 % shown.pictures.count] } }
-            if number == 0 { started = Date().addingTimeInterval(-shown.elapsed) }
-            XCTAssertEqual(shown.number, number)
-            seen += shown.pictures.prefix(shown.piece)
+            if shown.reel.piece == 0 { return (0..<wanted).map { shown.pictures[$0 % shown.pictures.count] } }
+            if number == 0 { started = Date().addingTimeInterval(-shown.reel.elapsed) }
+            XCTAssertEqual(shown.reel.number, UInt64(number))
+            seen += shown.pictures.prefix(Int(shown.reel.piece))
             reels.pump()
             number += 1
         }

@@ -3,7 +3,7 @@ use crate::desktop::text::tests as engine;
 use std::{mem, sync::Mutex};
 
 const PAGE: [f64; 2] = [400., 900.];
-const TEXTS: [u32; 9] = [0, 8, 10, 14, 19, 20, 22, 23, 25];
+const TEXTS: [u32; 12] = [0, 8, 10, 14, 19, 20, 22, 23, 25, 28, 30, 31];
 
 static ASKED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static LETTERS: Mutex<Vec<u8>> = Mutex::new(Vec::new());
@@ -950,6 +950,225 @@ fn a_cut_a_right_to_left_and_a_protected_text_are_found_at_their_painted_letters
     let link = |range| Some(("https://a.b".to_owned(), range));
     let wanted = [("one two three four", None), ("see one", link(4..7)), ("see one", link(4..7)), ("ראה שלום", link(7..15))];
     assert_eq!(found.collect::<Vec<_>>(), wanted.map(|(text, link)| (text.to_owned(), link)));
+}
+
+#[test]
+fn a_page_reads_its_painted_letters_for_a_search_without_the_shell() {
+    const UNSUPPORTED: u8 = 2;
+    let _guard = exclusive();
+    let page = opened(r##"VStack(alignment: .leading) {
+        Text("office fix").id("first")
+        Text(spans: [["text": "open "], ["text": "secret", "spoiler": true], ["text": " clear", "color": "#ff000000"], ["text": " end"]])
+        Text("start a very long hidden middle part end").lineLimit(1).truncation(.middle).frame(width: 110)
+        Text("one\ntwo")
+        Text("")
+        Text("needle").foreground("#00000000")
+        Text("a￼b")
+        VStack { Text("PIN") }.preventsCapture()
+        Text("covered").id("covered")
+    }"##, vec![0]);
+    let read = |limit| {
+        assert_eq!(observed(&page, &[text("findTexts"), list(&[text("covered")]), vec![2]]), Some(Vec::new()));
+        let reply = observed(&page, &[text("findGlyphs"), vec![0], int(limit), list(&[])]).unwrap();
+        let mut reader = Reader(&reply);
+        let (generation, omitted) = (reader.count() as i64, reader.byte());
+        let segments: Vec<_> = (0..reader.count()).map(|_| (reader.count(), reader.text())).collect();
+        (generation, omitted, segments)
+    };
+    let (generation, omitted, found) = read(1000);
+    assert_eq!(omitted, UNSUPPORTED);
+    let shown: Vec<_> = found.iter().map(|(start, string)| (*start, string.as_str())).collect();
+    let [first, open, end, head, tail, lines, before, after, guarded] = shown[..] else { panic!("{shown:?}") };
+    assert_eq!([first, open, end, lines], [(0, "office fix"), (0, "open "), (17, " end"), (0, "one\ntwo")]);
+    assert_eq!([before, after, guarded], [(0, "a"), (2, "b"), (0, "PIN")]);
+    assert!(head.0 == 0 && head.1.starts_with("start") && tail.0 > 20 && tail.1.ends_with("end"), "{shown:?}");
+    let marks = |segment, start, length| {
+        let reply = observed(&page, &[text("findMarks"), int(generation), list(&[int(segment), int(start), int(length)]), vec![0]]).unwrap();
+        let mut reader = Reader(&reply);
+        (reader.count() == 1).then(|| {
+            let text = reader.count();
+            (text, (0..reader.count()).map(|_| std::array::from_fn(|_| reader.number())).collect::<Vec<[f64; 4]>>())
+        })
+    };
+    let (text, whole) = marks(0, 0, 10).unwrap();
+    let letters: Vec<_> = (0..10).map(|at| marks(0, at, 1).unwrap().1[0]).collect();
+    assert!(text == 0 && whole.len() == 1 && letters.iter().all(|letter| letter[2] > 0.));
+    assert!((letters[9][0] + letters[9][2] - whole[0][0] - whole[0][2]).abs() < 0.01);
+    assert!(letters.windows(2).all(|pair| pair[0] == pair[1] || (pair[0][0] + pair[0][2] - pair[1][0]).abs() < 0.5), "{letters:?}");
+    assert_eq!(marks(5, 3, 1), None);
+    let (_, lines) = marks(5, 0, 7).unwrap();
+    assert!(lines.len() == 2 && lines[0][1] < lines[1][1]);
+    let (_, omitted, few) = read(4);
+    assert_eq!((omitted & 4, few), (4, vec![(0, "offi".to_owned())]));
+    assert_eq!(asked_texts(), 0);
+}
+
+fn found_texts(page: &Page) -> Vec<(usize, String)> {
+    observed(page, &[text("findTexts"), list(&[]), flag(true)]).unwrap();
+    let reply = observed(page, &[text("findGlyphs"), vec![0], int(1 << 20), list(&[])]).unwrap();
+    let mut reader = Reader(&reply);
+    (reader.count(), reader.byte());
+    (0..reader.count()).map(|_| (reader.count(), reader.text())).collect()
+}
+
+#[test]
+fn a_search_reads_a_spoiler_once_it_is_open() {
+    let _guard = exclusive();
+    let (mut page, _) = words_page(r##"Text(spans: [["text": "open "], ["text": "secret", "spoiler": true], ["text": " clear", "color": "#ff000000", "spoiler": true], ["text": " end"]])"##);
+    assert_eq!(found_texts(&page), [(0, "open ".to_owned()), (17, " end".to_owned())]);
+    let covered = inside(&mut page, 0, 0.4);
+    page.click(covered);
+    page.frame(5.);
+    assert_eq!(found_texts(&page), [(0, "open secret".to_owned()), (17, " end".to_owned())]);
+}
+
+#[test]
+fn a_found_word_is_marked_and_revealed() {
+    let _guard = exclusive();
+    let page = opened(r#"ScrollView { VStack(alignment: .leading, spacing: 0) {
+        Text("first")
+        Rect().frame(width: 10, height: 3000)
+        Text("a needle")
+        Rect().frame(width: 10, height: 3000)
+    } }"#, vec![0]);
+    assert_eq!(found_texts(&page), [(0, "first".to_owned()), (0, "a needle".to_owned())]);
+    let asked = |name, arguments: &[Vec<u8>]| observed(&page, &[&[text(name), int(1)], arguments].concat()).unwrap();
+    let matches = asked("findMatches", &[text("needle")]);
+    let mut reader = Reader(&matches);
+    let place = [reader.count(), reader.count(), reader.count()];
+    assert_eq!((place, reader.0.len()), ([1, 2, 6], 0));
+    let place = list(&place.map(|number| int(number as i64)));
+    let marks = asked("findMarks", &[place.clone(), vec![0]]);
+    let mut reader = Reader(&marks);
+    assert_eq!([reader.count(), reader.count(), reader.count()], [1, 1, 1]);
+    let [x, _, width, height] = std::array::from_fn(|_| reader.number());
+    assert!(x > 0. && width > 0. && height > 0., "{x} {width} {height}");
+    let targets = asked("findReveal", &[place, test_page::num(2.)]);
+    let mut reader = Reader(&targets);
+    assert_eq!(reader.count(), 1);
+    let (_, across, y) = (reader.count(), reader.byte(), reader.number());
+    assert_eq!((across, reader.0.len()), (0, 0));
+    assert!((2100. ..3100.).contains(&y), "{y}");
+}
+
+#[test]
+fn a_closed_spoiler_stays_out_of_a_search_in_a_mixed_line() {
+    let _guard = exclusive();
+    for [before, covered, after] in [["", "שלום", " עולם"], ["עולם ", "שלום", ""], ["abc ", "שלום", " עולם"], ["שלום ", "abc", " עולם"], ["abc שלום ", "עולם 12", " def"]] {
+        let spans = format!(r#"["text": "{before}"], ["text": "{covered}", "spoiler": true], ["text": "{after}"]"#);
+        let (page, _) = words_page(&format!("Text(spans: [{spans}])"));
+        let length = |text: &str| text.encode_utf16().count();
+        let units: Vec<_> = [before, covered, after].concat().encode_utf16().collect();
+        let (from, to) = (length(before), length(before) + length(covered));
+        let mut found = Vec::new();
+        for (at, string) in found_texts(&page) {
+            assert!(string.encode_utf16().eq(units[at..at + length(&string)].iter().copied()), "{spans}");
+            found.extend(at..at + length(&string));
+        }
+        found.sort_unstable();
+        assert!(found.iter().copied().eq((0..from).chain(to..units.len())), "{spans} {found:?}");
+    }
+}
+
+#[test]
+fn a_long_line_and_many_marks_are_read_in_linear_time() {
+    let _guard = exclusive();
+    let spans = r#"["text": seen], ["text": covered, "spoiler": true], "#.repeat(256);
+    let source = format!("state seen = \"\"\nstate covered = \"\"\nText(spans: [{spans}]).lineLimit(1)");
+    let mut page = placed(Page::shown([2_000_000., 100.], test_page::open_with(&source, &[], vec![0], app, &["drawsTexts"])));
+    let seen = "a".repeat(200);
+    page.set("seen", text(&seen));
+    page.set("covered", text(&"b".repeat(200)));
+    page.frame(1.);
+    let started = std::time::Instant::now();
+    let found = found_texts(&page);
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+    assert!(found.iter().map(|(at, string)| (*at, string)).eq((0..256).map(|at| (at * 400, &seen))));
+}
+
+#[test]
+fn letters_are_refused_after_the_page_has_changed() {
+    let _guard = exclusive();
+    for changed in [r#"Text("PIN").secretText("key")"#, r#"Text("PIN").opacity(0)"#] {
+        let mut page = opened(&format!("state is_changed = false\non change() {{ is_changed = true }}\nVStack {{ if is_changed {{ {changed} }} else {{ Text(\"A\") }} }}"), vec![0]);
+        let list_texts = |page: &Page| assert!(observed(page, &[text("findTexts"), list(&[]), flag(true)]).is_some());
+        let read = |page: &Page| observed(page, &[text("findGlyphs"), vec![0], int(10), list(&[])]);
+        let texts = |reply: Vec<u8>| {
+            let mut reader = Reader(&reply);
+            (reader.count(), reader.byte());
+            (0..reader.count()).map(|_| (reader.count(), reader.text())).collect::<Vec<_>>()
+        };
+        list_texts(&page);
+        assert_eq!(texts(read(&page).unwrap()), [(0, "A".to_owned())]);
+        page.send(&[int(1), text("change"), list(&[])]);
+        assert_eq!(read(&page), None, "{changed}");
+        for generation in [1, 2] {
+            for old in [[text("findMatches"), int(generation), text("A")].as_slice(), &[text("findMarks"), int(generation), list(&[int(0), int(0), int(1)]), vec![0]]] {
+                assert!(observed(&page, old).unwrap_or_default().is_empty(), "{changed} {generation}");
+            }
+        }
+        list_texts(&page);
+        assert_eq!(texts(read(&page).unwrap()), [], "{changed}");
+    }
+}
+
+#[test]
+fn every_found_letter_stands_where_it_is_painted_and_selected() {
+    let _guard = exclusive();
+    let wide = [".textAlign(.natural).fillWidth()", ".textAlign(.trailing).fillWidth()"];
+    for (line, modifiers) in [("plain text", ""), ("שלום עולם", ""), ("one שלום two", ""), ("abc שלום", wide[0]), ("abc שלום", wide[1])] {
+        let (page, [left, top, ..]) = words_page(&format!("Text(\"{line}\"){modifiers}.selectable()"));
+        let (mut page, _, picture) = film(page, Vec::new());
+        let picture = pixels(&picture);
+        let inked: Vec<_> = picture.enumerate_pixels().filter(|(.., pixel)| *pixel != picture.get_pixel(399, 899)).map(|(x, ..)| f64::from(x)).collect();
+        let mut places = Vec::new();
+        observed(&page, &[text("findTexts"), list(&[]), flag(true)]).unwrap();
+        let reply = observed(&page, &[text("findGlyphs"), vec![0], int(99), list(&[])]).unwrap();
+        let generation = Reader(&reply).count() as i64;
+        for (at, letter) in line.chars().enumerate() {
+            let reply = observed(&page, &[text("findMarks"), int(generation), list(&[int(0), int(at as i64), int(1)]), vec![0]]).unwrap();
+            let mut reader = Reader(&reply);
+            assert_eq!((reader.count(), reader.count(), reader.count()), (1, 0, 1), "{line} {at}");
+            let [x, y, width, height] = std::array::from_fn(|_| reader.number());
+            places.extend([left + x, left + x + width]);
+            let [from, to] = [0.1, 0.9].map(|part| [left + x + width * part, top + y + height / 2.]);
+            assert_eq!(dragged(&mut page, from, to), letter.to_string(), "{line} {at}");
+        }
+        let edges = |places: &[f64]| [places.iter().copied().fold(f64::MAX, f64::min), places.iter().copied().fold(0., f64::max)];
+        let (ink, letters) = (edges(&inked), edges(&places));
+        assert!((ink[0] - letters[0]).abs() < 2. && (ink[1] + 1. - letters[1]).abs() < 2., "{line} {modifiers} {ink:?} {letters:?}");
+    }
+}
+
+#[test]
+fn covered_letters_take_no_room_of_a_search() {
+    let _guard = exclusive();
+    for (before, limit, omitted, found) in [(r#"Text("A")"#, 1, 0, 1), (r#"Text("A")"#, 0, 4, 0), ("", 0, 0, 0)] {
+        let page = opened(&format!(r#"VStack {{ {before} Text(spans: [["text": "B", "spoiler": true]]) }}"#), vec![0]);
+        observed(&page, &[text("findTexts"), list(&[]), flag(true)]).unwrap();
+        let reply = observed(&page, &[text("findGlyphs"), vec![0], int(limit), list(&[])]).unwrap();
+        let mut reader = Reader(&reply);
+        assert_eq!((reader.count(), reader.byte(), reader.count()), (1, omitted, found));
+    }
+}
+
+#[test]
+fn a_search_finds_all_letters_of_a_text_with_padding() {
+    let _guard = exclusive();
+    let page = opened(r#"VStack(alignment: .leading) { Text("a needle").padding(h: 10, v: 6) }"#, vec![0]);
+    for is_whole in [false, true] {
+        observed(&page, &[text("findTexts"), list(&[]), flag(is_whole)]).unwrap();
+        let reply = observed(&page, &[text("findGlyphs"), vec![0], int(100), list(&[])]).unwrap();
+        let mut reader = Reader(&reply);
+        let generation = reader.count() as i64;
+        assert_eq!((reader.byte(), reader.count(), reader.count(), reader.text()), (0, 1, 0, "a needle".to_owned()));
+        let reply = observed(&page, &[text("findMarks"), int(generation), list(&[int(0), int(0), int(8)]), vec![0]]).unwrap();
+        let mut reader = Reader(&reply);
+        assert_eq!((reader.count(), reader.count(), reader.count()), (1, 0, 1));
+        let [x, y] = std::array::from_fn(|_| reader.number());
+        let [left, top] = if is_whole { [10., 6.] } else { [0.; 2] };
+        assert!((x - left).abs() < 1.5 && (y - top).abs() < 1.5, "{x} {y}");
+    }
 }
 
 fn host_letters(shown: &str, rows: &[&[(i64, i64, f64, f64, bool)]]) -> Vec<u8> {

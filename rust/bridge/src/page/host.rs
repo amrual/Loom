@@ -960,23 +960,22 @@ impl HostedMotion {
 
 impl HandedMotion {
     fn write(&self, own: Option<&HostedMotion>, w: &mut Writer) -> Option<()> {
-        let curves = [("move", own.and_then(|own| own.moves)), ("glide", own.and_then(|own| own.glides))];
+        let moves = own.and_then(|own| own.moves);
+        let glides = own.and_then(|own| own.glides);
         let enters = !self.enter.is_empty();
         let level = self.level.filter(|_| enters);
-        w.fields(usize::from(enters) + usize::from(level.is_some()) + usize::from(self.exit.is_some()) + usize::from(self.grows_from_pivot) + curves.iter().filter(|c| c.1.is_some()).count())?;
-        if enters {
-            w.string("enter")?;
-            Handed::hosted(&self.enter, false, w)?;
-        }
-        if let Some(level) = level { w.number("level", level)?; }
-        if let Some(exit) = self.exit { w.string("exit")?; for number in exit { w.u64(number)?; } }
-        if self.grows_from_pivot {
-            w.string("growsFromPivot")?;
-            w.byte(2)?;
-        }
-        for (name, curve) in curves {
-            if let Some(curve) = curve { w.curve(name, curve)?; }
-        }
+        let flags = 0x80 | u8::from(enters)
+            | u8::from(level.is_some()) << 1
+            | u8::from(self.exit.is_some()) << 2
+            | u8::from(self.grows_from_pivot) << 3
+            | u8::from(moves.is_some()) << 4
+            | u8::from(glides.is_some()) << 5;
+        w.byte(flags)?;
+        if enters { Handed::hosted(&self.enter, false, w)?; }
+        if let Some(level) = level { w.floats(&[level])?; }
+        if let Some(exit) = self.exit { for number in exit { w.u64(number)?; } }
+        if let Some(curve) = moves { w.curve(curve)?; }
+        if let Some(curve) = glides { w.curve(curve)?; }
         Some(())
     }
 }

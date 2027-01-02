@@ -3,7 +3,7 @@ use loom_bridge::{Point, capture_hint, command_page, pointer_lock, tell_page_hos
 
 const ACTIVATE: i64 = 3;
 const ON_LOOK: i64 = 247;
-const PRIMARY_DOWN: i64 = 1;
+const PRIMARY_DOWN: i64 = 0;
 const BARRED: u32 = super::input::CONTROL | super::input::OPTION | super::input::PLATFORM;
 const ANY_WINDOW: Input<'static> = Input::Int(0);
 const NO_FEED: [Input<'static>; 4] = [Input::Bool(false), Input::Int(0), Input::Int(0), Input::Bool(false)];

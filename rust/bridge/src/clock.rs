@@ -31,7 +31,7 @@ impl ParsedCurve {
         Self { points: timing.control_points(), kind, ..Self::default() }
     }
 
-    fn curve((duration, curve): (f64, Option<loom_motion::Curve>)) -> Self {
+    pub(crate) fn curve((duration, curve): (f64, Option<loom_motion::Curve>)) -> Self {
         use loom_motion::{CurveKind, Timing};
         let Some(curve) = curve else { return Self { duration, ..Self::default() } };
         let value = match curve.kind {

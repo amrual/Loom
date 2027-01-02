@@ -1373,6 +1373,14 @@ impl Measurements {
         Some(found.and_then(|found| found.link).map(|link| link.bytes).filter(|bytes| !bytes.is_empty()))
     }
 
+    fn holds_any_letters(&self) -> bool {
+        self.hosted.as_ref().is_some_and(|host| host.has_own_spots(host.measures_texts()))
+    }
+
+    fn holds_letters(&self, instance: u32, session: &Session<'_>) -> bool {
+        self.hosted.as_ref().is_some_and(|host| host.has_own_spots(host.measures(instance, session)))
+    }
+
     fn covered(&mut self, spot: &TextSpot, session: &Session<'_>) -> bool {
         if spot.uncovered > 0. || spot.spans == Value::Null && !spot.text.contains("||") {
             return false;

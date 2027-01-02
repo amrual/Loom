@@ -430,12 +430,6 @@ extension Screen: LoomWordSurface {
         return Typesetter(palette: type.palette, images: images)
     }
 
-    public func placedText(_ element: Element, revealed: Bool, by measurer: TextMeasurer) -> LoomShownText? {
-        guard let type = measurer as? Typesetter, !element.frame.isEmpty, type.hosted(element) == nil else { return nil }
-        let placed = type.placed(element)
-        return LoomShownText(string: placed.string, glyphs: placed.glyphs(revealed: revealed).map { .init(range: $0.range, rect: $0.rect, line: $0.line) })
-    }
-
     public func revealsText(of element: Element) -> Bool { type.spoilers.reveals(element) }
 
     public func highlight(_ highlights: [LoomTextHighlight]) {

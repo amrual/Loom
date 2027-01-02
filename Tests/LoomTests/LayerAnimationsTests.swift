@@ -24,6 +24,5 @@ final class LayerAnimationsTests: XCTestCase {
         for (mass, stiffness, damping, duration) in measured {
             XCTAssertEqual(LoomCurve.settlingDuration(mass: mass, stiffness: stiffness, damping: damping) / duration, 1, accuracy: 1e-9, "\(mass) \(stiffness) \(damping)")
         }
-        XCTAssertEqual(LoomCurve(kind: .spring(mass: 1, stiffness: 1, damping: 1, springDuration: 3), duration: 0.5, delay: 0).playingDuration, 0.5)
     }
 }

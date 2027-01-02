@@ -5392,6 +5392,34 @@ fn a_host_clock_fires_only_the_live_timer_and_keeps_the_actions_in_rust() {
 }
 
 #[test]
+fn wall_observation_tracks_all_running_sources_when_the_tick_stays_first() {
+    let page = motion_tests::test_page(r#"
+        import time
+        state a = false
+        state b = false
+        state one = 0 from time.now(60000, a)
+        state two = 0 from time.now(120000, b)
+        state tick = 0 from time.tick(100)
+        Rect()
+    "#);
+    ask(page, &[text("suspend"), vec![1]]).unwrap();
+    let now = || list(&[num(10.), num(1000.25)]);
+    let initial = ask(page, &[text("resume"), now()]).unwrap();
+    let tag = |reply: &[u8]| {
+        let slots = u32::from_le_bytes(reply[12..16].try_into().unwrap());
+        reply[20 + slots as usize * 4]
+    };
+    assert_eq!(tag(&initial), 10);
+    for (slot, enabled, expected) in [(0, 2, 11), (1, 2, 11), (0, 1, 11), (1, 1, 10)] {
+        let event = list(&[int(0), int(slot), vec![enabled]]);
+        let reply = ask(page, &[text("send"), now(), event]).unwrap();
+        assert_eq!(tag(&reply), expected);
+        assert_eq!(reply[4..12], initial[4..12]);
+    }
+    assert!(crate::free(page));
+}
+
+#[test]
 fn a_page_runs_its_clocks_by_the_time_of_the_host() {
     let page = motion_tests::test_page(r#"
         import time

@@ -175,12 +175,6 @@ final class PagerTests: PagerSwipeTestCase {
         XCTAssertNil(p1.renderObject)
     }
 
-    func testFlingSwitchesOnVelocity() throws {
-        let view = try make()
-        drag(view, [(0, PagerTests.began, 0), (-30, PagerTests.changed, 16), (-30, PagerTests.changed, 32), (-30, PagerTests.changed, 48), (0, PagerTests.ended, 60)])
-        XCTAssertEqual(int(view, "page"), 1, "faster than 180 pt/s over the last 0.1 s in the drag direction")
-    }
-
     func testMomentumAfterTheReleaseIsSwallowedAndAVerticalGestureScrollsThePage() throws {
         let view = try make(), p0 = try element(view, "p0"), pager = try element(view, "pager")
         drag(view, [(0, PagerTests.began, 0), (-30, PagerTests.changed, 16), (-30, PagerTests.changed, 32), (0, PagerTests.ended, 600)])
@@ -629,22 +623,6 @@ final class PagerTests: PagerSwipeTestCase {
         XCTAssertTrue(layers.contains { $0.animation(forKey: "transform.translation.x") is CAKeyframeAnimation })
     }
 
-    func testSegmentsBoundsNumericSelectionFromDecodedDocuments() throws {
-        let source = """
-        state selection = 0.0
-        Segments(titles: ["One", "Two", "Three"], selected: selection).id("tabs")
-        """
-        let view = try rendered(source, width: 400, height: 330, encoded: true)
-        let selections: [(Double, Int?)] = [
-            (.greatestFiniteMagnitude, 2), (-.greatestFiniteMagnitude, 0),
-            (1.75, 1), (.infinity, 2), (0, 0), (.nan, 0), (-.infinity, 0), (2, 2),
-        ]
-        for (value, expected) in selections {
-            set(view, "selection", .double(value))
-            XCTAssertEqual(try segmentSelection(view).index, expected, "\(value)")
-        }
-    }
-
     func testTheBinaryFormatKeepsThePagerPositionAndOnPage() throws {
         let compiled = try LoomCompiler.compile(PagerTests.source)
         let decoded = try Document(data: compiled.encoded())
@@ -653,12 +631,6 @@ final class PagerTests: PagerSwipeTestCase {
         let view = openPage(document: decoded, frame: NSRect(x: 0, y: 0, width: 400, height: 330))
         view.updateNow()
         XCTAssertTrue(view.element(id: "pager")?.isPager == true)
-    }
-
-    func testAValueSelectionSwitchesThroughOnChange() throws {
-        let view = try make(PagerTests.source.replacingOccurrences(of: "Pager(selection: $page) {", with: "Pager(selection: page) {").replacingOccurrences(of: "}.onPage {", with: "}.onChange { page = newValue }.onPage {"), native: false)
-        drag(view, [(0, PagerTests.began, 0), (-60, PagerTests.changed, 16), (-60, PagerTests.changed, 32), (-60, PagerTests.changed, 48), (0, PagerTests.ended, 600)])
-        XCTAssertEqual(int(view, "page"), 1)
     }
 
     func testOwnsHorizontalSwipeOverARevealRowEdgeAndAnOverflowingStrip() throws {

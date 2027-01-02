@@ -3174,7 +3174,8 @@ pub(super) fn run(title: String, [width, height]: [f32; 2], place_file: Option<(
                             }
                             if signalled {
                                 frame_log::count(frame_log::Work::Signal);
-                                if !(NEXT.with_borrow(Option::is_some) && window.is_visible() && contact::flight::FLIGHT.get().is_none()) {
+                                let draws = NEXT.with_borrow(Option::is_some) && !PENDING.with_borrow(|p| p.picture);
+                                if !(draws && window.is_visible() && contact::flight::FLIGHT.get().is_none()) {
                                     settle(window, cx);
                                 }
                             } else if surface::request_redraw() {

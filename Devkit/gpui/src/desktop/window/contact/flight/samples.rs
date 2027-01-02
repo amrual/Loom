@@ -4,6 +4,7 @@ use std::{collections::VecDeque, time::{Duration, Instant}};
 const GAP: Duration = Duration::from_millis(40);
 const HISTORY: Duration = Duration::from_millis(100);
 const MAX: usize = 20;
+const MIN_SPEED: f64 = 50.;
 
 #[derive(Default)]
 pub(super) struct Samples {
@@ -52,16 +53,30 @@ impl Samples {
     }
 
     fn point(&mut self, phase: TouchPhase, y: f32, mut time: Instant) -> Option<(f64, f32)> {
-        if let Some(&(last, _)) = self.points.back() {
-            time = time.max(last);
-            if time - last > GAP { self.points.clear(); }
-        }
         if !y.is_finite() {
             self.id = None;
             return None;
         }
+        let previous = self.points.back().copied();
+        let gap = previous.map(|(last, _)| {
+            time = time.max(last);
+            time - last
+        });
         match phase {
             TouchPhase::Started | TouchPhase::Moved => {
+                if let (Some((_, last_y)), Some(gap)) = (previous, gap)
+                    && gap > GAP
+                {
+                    let moved = gap <= HISTORY
+                        && (f64::from(y - last_y) / gap.as_secs_f64()).abs() >= MIN_SPEED;
+                    if moved {
+                        while self.points.len() > 1 {
+                            self.points.pop_front();
+                        }
+                    } else {
+                        self.points.clear();
+                    }
+                }
                 while self.points.len() >= MAX || self.points.front().is_some_and(|&(first, _)| time - first > HISTORY) {
                     self.points.pop_front();
                 }
@@ -70,9 +85,23 @@ impl Samples {
             }
             TouchPhase::Ended => {
                 self.id = None;
-                let dy = y - self.points.back()?.1;
-                let speed = -self.velocity()? as f32;
-                (speed.is_finite() && speed.abs() >= 50. && dy.is_finite() && dy * speed <= 0.)
+                let (_, last_y) = previous?;
+                let dy = y - last_y;
+                if !dy.is_finite() {
+                    return None;
+                }
+                let gap = gap?;
+                let tail = (gap >= Duration::from_millis(1)).then(|| -f64::from(dy) / gap.as_secs_f64());
+                let speed = if gap > GAP {
+                    let tail = tail.filter(|&speed| gap <= HISTORY * 2 && speed.is_finite() && speed.abs() >= MIN_SPEED)?;
+                    if let Some(velocity) = self.velocity() && velocity * -tail < 0. {
+                        return None;
+                    }
+                    tail as f32
+                } else {
+                    self.velocity().map(|velocity| -velocity).or(tail)? as f32
+                };
+                (speed.is_finite() && speed.abs() >= MIN_SPEED as f32 && dy * speed <= 0.)
                     .then_some((f64::from(speed.clamp(-8000., 8000.)), dy))
             }
             TouchPhase::Cancelled => {
@@ -145,5 +174,45 @@ mod tests {
         input(1, Started, 0, 10.);
         input(1, Moved, 10, 180.);
         assert_eq!(input(1, Ended, 11, 180.), Some((-8000., 0.)));
+    }
+
+    #[test]
+    fn delayed_swipes_with_history_and_long_release_gap_keep_their_fling_speed() {
+        let end = Instant::now();
+        let mut samples = Samples::default();
+        let mut input = |id, phase, at: u64, y| samples.push(&TouchEvent {
+            id: TouchId(id), phase, timestamp: Some(end - Duration::from_millis(200 - at)),
+            position: point(px(0.), px(y)), ..Default::default()
+        }, end);
+
+        input(1, Started, 0, 640.);
+        input(1, Moved, 18, 517.);
+        input(1, Moved, 38, 380.);
+        let (speed, dy) = input(1, Ended, 94, 160.).expect("56 ms moving release must fling");
+        assert!(speed > 3500. && speed < 4500., "speed={speed}");
+        assert_eq!(dy, -220.);
+
+        input(2, Started, 0, 640.);
+        input(2, Moved, 14, 544.);
+        input(2, Moved, 28, 448.);
+        let (speed, dy) = input(2, Ended, 119, 160.).expect("91 ms moving release must fling");
+        assert!(speed > 3000. && speed < 3500., "speed={speed}");
+        assert_eq!(dy, -288.);
+
+        input(3, Started, 0, 640.);
+        input(3, Moved, 14, 544.);
+        input(3, Moved, 28, 448.);
+        assert!(input(3, Ended, 119, 448.).is_none());
+
+        input(4, Started, 0, 640.);
+        input(4, Moved, 14, 544.);
+        input(4, Moved, 28, 448.);
+        assert!(input(4, Ended, 119, 500.).is_none());
+
+        input(5, Started, 0, 640.);
+        input(5, Moved, 52, 284.);
+        let (speed, dy) = input(5, Ended, 62, 284.).expect("52 ms moving batch must keep speed");
+        assert!(speed > 6500. && speed < 7100., "speed={speed}");
+        assert_eq!(dy, 0.);
     }
 }

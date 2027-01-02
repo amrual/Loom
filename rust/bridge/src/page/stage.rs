@@ -102,6 +102,7 @@ pub(super) struct Stage {
     pub(super) reduces_motion: bool,
     pub(super) right_to_left: bool,
     pub(super) is_fixture: bool,
+    pub(super) on_mac: bool,
     pub(super) time: f64,
     pub(super) slots: Vec<String>,
     asked: Option<Curve>,
@@ -203,7 +204,7 @@ impl Stage {
         ]);
         let page = open_hosted(Some(&bytes), access, Some(&config), host::Asker::new(linked, measure));
         assert_eq!(page.state, crate::DONE, "{source}");
-        Self { id: page.id, size: [200.; 2], reduces_motion: false, right_to_left: false, is_fixture: false, time: 0., slots, asked: None, scrolls: Vec::new() }
+        Self { id: page.id, size: [200.; 2], reduces_motion: false, right_to_left: false, is_fixture: false, on_mac: false, time: 0., slots, asked: None, scrolls: Vec::new() }
     }
 
     pub(super) fn ready(source: &str) -> Self {
@@ -225,7 +226,7 @@ impl Stage {
     }
 
     pub(super) fn surface(&self) -> [Input<'static>; 8] {
-        let flags = 16 | 512 | 4096 | if self.right_to_left { 2 } else { 0 } | if self.reduces_motion { 4 } else { 0 } | if self.is_fixture { 256 } else { 0 };
+        let flags = 16 | if self.on_mac { 1 << 24 | 1 << 25 } else { 512 | 4096 } | if self.right_to_left { 2 } else { 0 } | if self.reduces_motion { 4 } else { 0 } | if self.is_fixture { 256 } else { 0 };
         let [width, height] = self.size.map(Input::Double);
         [width, height, Input::Double(self.time), Input::Int(1), Input::Int(1), Input::Int(flags), Input::Null, Input::Int(0)]
     }
