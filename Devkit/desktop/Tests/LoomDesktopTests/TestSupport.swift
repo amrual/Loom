@@ -361,7 +361,11 @@ func windowQuestion(_ size: CGSize, _ time: Double) -> [UInt8] {
     [4] + [Double(size.width), Double(size.height), 1, time].flatMap { number in (0 ..< 8).map { UInt8(truncatingIfNeeded: number.bitPattern >> ($0 * 8)) } }
 }
 
-func windowAnswer(_ screen: Screen, _ size: CGSize, _ time: Double) -> UInt8? { screen.runtime.answersWindow?(windowQuestion(size, time))?.last }
+func windowAnswer(_ screen: Screen, _ size: CGSize, _ time: Double) -> UInt8? {
+    guard let answer = screen.runtime.answersWindow?(windowQuestion(size, time)) else { return nil }
+    func number(at start: Int) -> Int { (0 ..< 4).reduce(0) { $0 | Int(answer[start + $1]) << ($1 * 8) } }
+    return answer[(0 ..< number(at: 0)).reduce(4) { at, _ in at + 4 + number(at: at) + 9 }]
+}
 
 func showAsDrawn(_ screens: [Screen]) throws {
     for page in screens.compactMap(\.runtime.pageSession?.handle) { _ = try page.present(page.scope(), success: true) }

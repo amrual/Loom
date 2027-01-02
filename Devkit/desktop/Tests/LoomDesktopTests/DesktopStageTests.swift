@@ -23,12 +23,47 @@ final class DesktopStageTests: LayerWindowTestCase {
         let size = CGSize(width: 60, height: 40)
         let (_, view, stage) = try makeStage("Rect()", size: size, title: "Views")
         func tellsViews(at time: Double) -> Bool? {
-            stage.screen.runtime.answersWindow?(windowQuestion(size, time))?.last.map { $0 & 1 == 1 }
+            windowAnswer(stage.screen, size, time).map { $0 & 1 == 1 }
         }
         XCTAssertNotNil(stage.lead())
         XCTAssertEqual(tellsViews(at: 1), true)
         view.removeFromSuperview()
         XCTAssertEqual(tellsViews(at: 2), false)
+    }
+
+    func testAWindowTellsNothingOfASecretPageToPresentOrToBlink() throws {
+        let size = CGSize(width: 60, height: 40)
+        let (_, view, stage) = try makeStage(#"Rect().frame(width: 20, height: 20).id("card")"#, size: size, title: "Planes")
+        stage.arrange(in: size, scale: 1, time: 1)
+        let screen = stage.screen, source = try XCTUnwrap(view.surface as? Screen), card = try XCTUnwrap(view.element(id: "card"))
+        screen.raised = ["card.presented": RaisedLayer(screen: source, presented: .init(element: card, origin: CGPoint(x: 3, y: 4), isForeground: true, takes: { _ in false }))]
+        screen.wordLayers = ["card.blink": (nil, (7, 0..<1))]
+        func tells(_ entry: [UInt8]) -> Bool { screen.runtime.answersWindow?(windowQuestion(size, 1))?.firstRange(of: entry) != nil }
+        func bytes(_ number: UInt64, _ count: Int = 8) -> [UInt8] { (0..<count).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) } }
+        func entry(_ slot: String, _ kind: UInt8) -> [UInt8] { bytes(UInt64(slot.utf8.count), 4) + Array(slot.utf8) + [kind] }
+        XCTAssertTrue(tells(entry("card.presented", 3)))
+        let page = try XCTUnwrap(source.hostedPage), handle = try XCTUnwrap(page.handle), root = try XCTUnwrap(page.handles([card]).first).id
+        let presented = entry("card.presented", 3) + bytes(handle) + bytes(UInt64(root)) + bytes(Double(3).bitPattern) + bytes(Double(4).bitPattern) + [1]
+        XCTAssertTrue(tells(presented))
+        XCTAssertTrue(tells(entry("card.blink", 4) + bytes(7, 4)))
+        source.isSecret = true
+        XCTAssertFalse(tells(entry("card.presented", 3)))
+        XCTAssertTrue(tells(entry("card.blink", 4)))
+        screen.isSecret = true
+        XCTAssertFalse(tells(entry("card.blink", 4)))
+    }
+
+    func testAPresentedElementThatPreventsCaptureGuardsItsWindow() throws {
+        let size = CGSize(width: 60, height: 40)
+        func guards(_ source: String) throws -> Bool {
+            let (_, view, stage) = try makeStage(source, size: size, title: "Guard")
+            stage.arrange(in: size, scale: 1, time: 1)
+            let screen = stage.screen, shown = try XCTUnwrap(view.surface as? Screen), card = try XCTUnwrap(view.element(id: "card"))
+            screen.raised = ["card.presented": RaisedLayer(screen: shown, presented: .init(element: card, origin: .zero, isForeground: false, takes: { _ in false }))]
+            return screen.showsGuarded
+        }
+        XCTAssertFalse(try guards(#"Rect().frame(width: 20, height: 20).id("card")"#))
+        XCTAssertTrue(try guards(#"Rect().frame(width: 20, height: 20).preventsCapture().id("card")"#))
     }
 
     func testAStageStirsItsPageOnlyWhenItsViewsMoved() throws {
@@ -86,7 +121,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         stage.stirs = { stirs += 1 }
         func tellsShield() -> Bool? {
             time += 1
-            return stage.screen.runtime.answersWindow?(windowQuestion(size, time))?.last.map { $0 & 2 == 2 }
+            return windowAnswer(stage.screen, size, time).map { $0 & 2 == 2 }
         }
         XCTAssertEqual(tellsShield(), false)
         let sources: [(String, (Bool) -> Void)] = [
