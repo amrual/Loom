@@ -147,7 +147,7 @@ impl Page {
                 let told_views = self.describe_view(slot, [x + left, y + top, width, height], waits || !told.is_enabled);
                 views.extend(told_views);
             }
-            if item.identity >> NUMBER != 0 {
+            if item.identity >> NUMBER != 0 || told.media.is_some() {
                 continue;
             }
             let [value, low, high] = told.range.unwrap_or_default();

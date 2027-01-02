@@ -5170,6 +5170,27 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(heard, ["tap", "press"])
     }
 
+    func testALedWindowReadsAndPressesAViewThatOnlyItsPageDraws() throws {
+        let outer = try document("VStack { Media(\"slot\").frame(width: 80, height: 40) }", height: 80)
+        try show(outer)
+        XCTAssertNotNil(Desktop.main.lead())
+        let fresh = try document("state word = \"4321\"\nVStack { Rect().frame(width: 80, height: 20).onTap { emit(\"tap\") }.accessibilityLabel(\"drawn\").accessibility(role: \"button\"); TextField(\"Password\", text: $word).secure(true).frame(width: 80, height: 20) }")
+        let other = try button("other"), screen = try XCTUnwrap(outer.surface as? Screen)
+        var heard: [String] = []
+        fresh.onEmit = { name, _ in heard.append(name) }
+        screen.embedded = { $0 == "slot" ? fresh.surface as? Screen : nil }
+        XCTAssertFalse(gather().isEmpty)
+        XCTAssertTrue(told().contains("drawn"))
+        XCTAssertFalse(rows.map { "\($0.value.label)|\($0.value.value)|\($0.value.help)" }.joined().contains("4321"))
+        XCTAssertTrue(rows.allSatisfy { $0.value.role != .secret || $0.value.value.isEmpty && $0.value.text == nil })
+        try press(told: "drawn")
+        XCTAssertEqual(heard, ["tap"])
+        screen.embedded = { $0 == "slot" ? other.surface as? Screen : nil }
+        XCTAssertFalse(gather().isEmpty)
+        try press(told: "drawn")
+        XCTAssertEqual(heard, ["tap"], "a closed view takes nothing")
+    }
+
     func testALedWindowPressesOnlyWhatTheLastAnswerOfItsSlotTold() throws {
         let inner = try button("drawn")
         var heard: [String] = []
