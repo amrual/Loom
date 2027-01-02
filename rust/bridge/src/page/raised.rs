@@ -20,6 +20,7 @@ pub(super) struct State {
     marks: Set<InstanceId>,
     pub(super) unraised: Set<InstanceId>,
     host: u64,
+    planes: Vec<InstanceId>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -388,7 +389,17 @@ pub(super) enum Over {
     Part(InstanceId),
 }
 
-pub(super) fn draw_in(page: &mut Page<'_>, state: &State, planes: &[Over], presented: &[InstanceId]) -> Option<bool> {
+pub(super) fn part(page: &mut Page<'_>, state: &State, scroll: Option<InstanceId>) -> Option<u8> {
+    let Some(scroll) = scroll else {
+        let uses = page.snapshot().ok()?.session.document().tree.properties.iter().any(|p| p.key == ABOVE_NATIVES);
+        return Some(if uses { 2 } else { 0 });
+    };
+    let at = state.planes.iter().take(28).position(|&known| known == scroll);
+    Some(at.map_or(0, |at| at as u8 + 3))
+}
+
+pub(super) fn draw_in(page: &mut Page<'_>, state: &mut State, planes: &[Over], presented: &[InstanceId]) -> Option<bool> {
+    state.planes = planes.iter().map(|&(Over::Scroll(id) | Over::Part(id))| id).collect();
     let parts = {
         let page = page.snapshot().ok()?;
         let values = page.session.values();

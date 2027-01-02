@@ -1197,6 +1197,14 @@ impl<'a> Values<'a> {
     }
 
     #[inline]
+    pub(crate) fn bytes(self, id: StringId) -> Result<&'a [u8]> {
+        match self.arena.dynamic_str_span(id) {
+            Some((start, end)) => self.arena.text.as_bytes().get(start..end).ok_or(Error::InvalidReference),
+            None => self.string(id).map(str::as_bytes),
+        }
+    }
+
+    #[inline]
     pub(crate) fn string_size(self, id: StringId) -> Result<usize> {
         match self.arena.dynamic_str_span(id) {
             Some((start, end)) => Ok(end - start),

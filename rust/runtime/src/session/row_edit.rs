@@ -317,7 +317,14 @@ fn is_plain_same(value: Value, same_constants: bool) -> bool {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn same(a: Values<'_>, x: Value, b: Values<'_>, y: Value, depth: usize) -> Option<bool> {
+    #[cfg(test)]
+    TEST_WALKS.with(|c| c.set(c.get() + 1));
     let same_constants = std::ptr::eq(a.constants, b.constants);
     let same_arena = std::ptr::eq(a.arena, b.arena) && same_constants;
     if x == y && (same_arena || is_plain_same(x, same_constants)) {
@@ -334,7 +341,14 @@ pub(super) fn same(a: Values<'_>, x: Value, b: Values<'_>, y: Value, depth: usiz
             if x == y && (same_arena || is_plain_same(x, same_constants)) {
                 continue;
             }
-            if !same(a, x, b, y, depth + 1)? {
+            let equal = match (x, y) {
+                (Value::String(x), Value::String(y)) if depth < COMPARED_DEPTH => {
+                    (same_constants && x == y && x.0 < crate::values::DYNAMIC)
+                        || a.bytes(x).ok()? == b.bytes(y).ok()?
+                }
+                _ => same(a, x, b, y, depth + 1)?,
+            };
+            if !equal {
                 return Some(false);
             }
         }
@@ -632,6 +646,30 @@ mod tests {
     use super::*;
     use crate::binary::Constants;
     use crate::values::Arena;
+
+    #[test]
+    fn a_row_compares_its_texts_in_one_walk() {
+        let constants = Constants::from_strings(vec!["id", "title", "note"]);
+        let (mut before, mut after) = (Arena::default(), Arena::default());
+        before.app = true;
+        after.app = true;
+        let row = |arena: &mut Arena, note: &str| {
+            Input::Record(&[("id", Input::Int(7)), ("title", Input::Text("a chat")), ("note", Input::Text(note))])
+                .value(&constants, arena)
+                .unwrap()
+        };
+        let old = row(&mut before, "hello");
+        let equal = row(&mut after, "hello");
+        let changed = row(&mut after, "bye");
+        let a = Values { constants: &constants, arena: &before };
+        let b = Values { constants: &constants, arena: &after };
+
+        TEST_WALKS.with(|c| c.set(0));
+        assert_eq!(same(a, old, b, equal, 0), Some(true));
+        assert_eq!(TEST_WALKS.with(|c| c.get()), 1);
+        assert_eq!(same(a, old, b, changed, 0), Some(false));
+        assert_eq!(same(a, old, b, equal, COMPARED_DEPTH), None);
+    }
 
     #[test]
     fn same_handles_shared_and_distinct_arenas_and_constants() {

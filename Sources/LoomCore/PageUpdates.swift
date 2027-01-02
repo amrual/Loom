@@ -160,9 +160,5 @@ public final class LoomLayoutSession {
 
     public func buildMoreRows() { openingStep = max(openingStep, 1) }
     public func buildAllRows() { openingStep = 2 }
-    public func awaitsRows(in scroll: Element, _ viewport: CGSize) -> Bool {
-        guard awaitsRows, let id = scroll.scrollInstance else { return false }
-        return runtime.pageSession?.handle?.observe([.string("awaitsRows"), .int(Int(truncatingIfNeeded: id))])?.firstFlag == true
-    }
 }
 #endif

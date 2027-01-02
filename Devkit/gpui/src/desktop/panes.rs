@@ -1102,6 +1102,7 @@ mod tests {
         static LINKS: Cell<usize> = const { Cell::new(0) };
         static SHIELD: RefCell<Vec<(u64, Option<u8>)>> = RefCell::default();
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
+        static PLANES: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static SPOKEN: RefCell<Vec<(&'static str, u64, &'static str)>> = RefCell::default();
         static NOTICE: Cell<Option<&'static str>> = const { Cell::new(None) };
         static ABOUT: RefCell<Vec<Vec<u8>>> = RefCell::default();
@@ -1152,7 +1153,8 @@ mod tests {
             let shield = SHIELD.with_borrow(|shield| shield.iter().find(|(at, _)| *at == host).map_or(Some(0), |(_, bits)| *bits));
             let Some(shield) = shield else { return };
             let has_views = [u8::from(views.is_some()) | shield];
-            let reply = [&(held.len() as u32).to_le_bytes(), &*held.concat(), &has_views, &*views.unwrap_or_default()].concat();
+            let planes = PLANES.with_borrow(|planes| planes.iter().find(|(at, _)| *at == host).map(|(_, planes)| planes.clone())).unwrap_or_else(|| 0_u32.to_le_bytes().into());
+            let reply = [&(held.len() as u32).to_le_bytes(), &*held.concat(), &has_views, &*planes, &*views.unwrap_or_default()].concat();
             loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
         } else if kind == 29 {
             let Some((page, text)) = PHRASE.with_borrow(|phrase| phrase.iter().find(|(at, ..)| *at == host).map(|&(_, page, text)| (page, text))) else { return };
@@ -1794,6 +1796,271 @@ mod tests {
             assert!(loom_bridge::seat_page(other).is_some());
             HELD.take();
             assert!([outer, one, other].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    fn entry(slot: &str, kind: u8, body: &[&[u8]]) -> Vec<u8> {
+        [&(slot.len() as u32).to_le_bytes(), slot.as_bytes(), &[kind], &body.concat()].concat()
+    }
+
+    fn lifted(slot: &str, page: u64) -> Vec<u8> {
+        entry(slot, 0, &[&page.to_le_bytes()])
+    }
+
+    fn raised(slot: &str, page: u64) -> Vec<u8> {
+        entry(slot, 1, &[&page.to_le_bytes()])
+    }
+
+    fn scrolled(slot: &str, page: u64, scroll: u64) -> Vec<u8> {
+        entry(slot, 2, &[&page.to_le_bytes(), &scroll.to_le_bytes()])
+    }
+
+    fn presented(slot: &str, page: u64, root: u64, origin: [f64; 2], is_foreground: bool) -> Vec<u8> {
+        entry(slot, 3, &[&page.to_le_bytes(), &root.to_le_bytes(), &origin.map(f64::to_le_bytes).concat(), &[is_foreground.into()]])
+    }
+
+    fn planes(entries: &[Vec<u8>]) -> Vec<u8> {
+        [(entries.len() as u32).to_le_bytes().to_vec(), entries.concat()].concat()
+    }
+
+    fn named(page: u64, name: &str) -> u64 {
+        let answer = loom_bridge::ask_page(page, &[Input::Text("lentRow"), Input::Text(name)]).unwrap();
+        u64::from_le_bytes(answer[..8].try_into().unwrap())
+    }
+
+    fn photograph(cx: &mut TestAppContext, window: AnyWindowHandle) -> impl Fn(u32, u32) -> [u8; 3] + use<> {
+        for _ in 0..3 {
+            draw(cx, window);
+        }
+        let image = cx.update_window(window, |_, window, _| window.render_to_image().unwrap()).unwrap();
+        let width = image.size().width.0 as u32;
+        let (scale, bytes) = (width / 200, image.into_bytes());
+        move |x, y| {
+            let [blue, green, red, _] = bytes.as_chunks::<4>().0[(y * scale * width + x * scale) as usize];
+            [red, green, blue]
+        }
+    }
+
+    fn pictured(planted: impl FnOnce() -> (u64, Vec<(&'static str, u64)>, Vec<u8>, Vec<u64>), test: impl FnOnce(&dyn Fn(u32, u32) -> [u8; 3]) + 'static) {
+        watched(planted, |cx, window| test(&photograph(cx, window)));
+    }
+
+    fn watched(planted: impl FnOnce() -> (u64, Vec<(&'static str, u64)>, Vec<u8>, Vec<u64>), test: impl FnOnce(&mut TestAppContext, AnyWindowHandle) + 'static) {
+        panes_in(window::capture_context, 1, |cx, _, _| {
+            let (outer, held, entries, mut pages) = planted();
+            HELD.set(held.iter().map(|&(slot, page)| (7, slot, page)).collect());
+            PLANES.set(vec![(7, entries)]);
+            open_pages(cx, &[(7, outer)]);
+            test(cx, handle(7).unwrap());
+            HELD.take();
+            PLANES.take();
+            pages.push(outer);
+            assert!(pages.into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    const RED_DOT: [u8; 3] = [255, 0, 0];
+    const GREEN_DOT: [u8; 3] = [0, 255, 0];
+    const BLUE_DOT: [u8; 3] = [0, 0, 255];
+    const YELLOW_DOT: [u8; 3] = [255, 255, 0];
+    const MAGENTA_DOT: [u8; 3] = [255, 0, 255];
+    const WHITE_DOT: [u8; 3] = [255, 255, 255];
+    const LAYERED: &str = r##"ZStack(alignment: .topLeading) {
+        Rect().fill("#ff0000").frame(width: 100, height: 100).belowNatives()
+        Rect().fill("#00ff00").frame(width: 80, height: 40)
+        Rect().fill("#0000ff").frame(width: 20, height: 20).aboveNatives()
+    }.frame(width: 100, height: 100)"##;
+    const VIEW: &str = r##"Rect().fill("#ffff00").frame(width: 60, height: 60)"##;
+
+    fn stack(slots: &str) -> String {
+        format!("ZStack(alignment: .topLeading) {{ {slots} }}.frame(width: 200, height: 100, alignment: .topLeading)")
+    }
+
+    const OVER_VIEW: &str = r#"Media("page").frame(width: 100, height: 100)
+        Media("view").frame(width: 60, height: 60)
+        Media("page.lifted").frame(width: 100, height: 100)
+        Media("page.raised").frame(width: 100, height: 100)"#;
+
+    #[test]
+    fn a_lifted_element_lies_above_the_view_and_the_view_above_the_page() {
+        pictured(|| {
+            let [outer, page, view] = [page_of(7, &stack(OVER_VIEW)), page_of(8, LAYERED), page_of(9, VIEW)];
+            let entries = planes(&[lifted("page.lifted", page), raised("page.raised", page)]);
+            (outer, vec![("page", page), ("view", view)], entries, vec![page, view])
+        }, |pixel| {
+            assert_eq!(pixel(40, 30), GREEN_DOT, "lifted over the view");
+            assert_eq!(pixel(50, 50), YELLOW_DOT, "the view over the page");
+            assert_eq!(pixel(10, 10), BLUE_DOT, "the raised part is not under the view");
+            assert_eq!(pixel(80, 80), RED_DOT, "the page");
+        });
+    }
+
+    #[test]
+    fn a_page_names_the_parts_of_its_view_and_of_its_scroll_views() {
+        two(|_, _, _| {
+            let [plain, scrolls] = [page_of(8, VIEW), page_of(9, SCROLLS)];
+            let [one, two] = ["one", "two"].map(|name| named(scrolls, name));
+            let part = |page, scroll: Option<u64>| {
+                let scroll = scroll.map_or(Input::Null, |id| Input::Int(id as i64));
+                loom_bridge::ask_page(page, &[Input::Text("raisedPart"), scroll]).unwrap()[0]
+            };
+            assert_eq!((part(plain, None), part(scrolls, None)), (0, 2), "a view of its own only over natives");
+            assert_eq!(part(scrolls, Some(one)), 0, "a scroll view the page was not asked to raise");
+            let over = [two, one].into_iter().flat_map(|id| [Input::Int(0), Input::Int(id as i64)]).collect::<Vec<_>>();
+            assert!(loom_bridge::ask_page(scrolls, &[Input::Text("raiseInScrolls"), Input::List(&over), Input::List(&[])]).is_some());
+            assert_eq!((part(scrolls, Some(two)), part(scrolls, Some(one))), (3, 4));
+            assert!([plain, scrolls].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    const SCROLLS: &str = r##"ZStack(alignment: .topLeading) {
+        ScrollView { Rect().fill("#00ff00").frame(width: 30, height: 30).aboveNatives() }.frame(width: 50, height: 100).id("one")
+        ScrollView { Rect().fill("#0000ff").frame(width: 30, height: 30).aboveNatives() }.frame(width: 50, height: 100).margin(leading: 50).id("two")
+    }.frame(width: 100, height: 100, alignment: .topLeading)"##;
+
+    #[test]
+    fn each_scroll_host_of_a_page_has_its_own_part() {
+        pictured(|| {
+            let slots = r#"Media("page").frame(width: 100, height: 100)
+                Media("page.two").frame(width: 100, height: 100)
+                Media("view").frame(width: 100, height: 100)
+                Media("page.one").frame(width: 100, height: 100)"#;
+            let [outer, page, view] = [page_of(7, &stack(slots)), page_of(8, SCROLLS), page_of(9, r##"Rect().fill("#ffff00").frame(width: 100, height: 100)"##)];
+            let [one, two] = ["one", "two"].map(|name| named(page, name));
+            let list = |ids: &[u64]| ids.iter().flat_map(|&id| [Input::Int(0), Input::Int(id as i64)]).collect::<Vec<_>>();
+            let over = list(&[one, two]);
+            assert!(loom_bridge::ask_page(page, &[Input::Text("hostedPlanes"), Input::Int(1), Input::List(&[]), Input::List(&[])]).is_some());
+            assert_eq!(loom_bridge::ask_page(page, &[Input::Text("raiseInScrolls"), Input::List(&over), Input::List(&[])]).unwrap(), [1]);
+            let entries = planes(&[scrolled("page.two", page, two), scrolled("page.one", page, one)]);
+            (outer, vec![("page", page), ("view", view)], entries, vec![page, view])
+        }, |pixel| {
+            assert_eq!(pixel(10, 10), GREEN_DOT, "the first scroll view is drawn in the slot over the view");
+            assert_eq!(pixel(60, 10), YELLOW_DOT, "the second stays under the view");
+        });
+    }
+
+    const CARD: &str = r##"ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#ff00ff").frame(width: 40, height: 40)
+            Rect().fill("#00ff00").frame(width: 10, height: 10).aboveNatives()
+        }.id("card")
+    }.frame(width: 100, height: 100, alignment: .topLeading)"##;
+    const SHOWN: &str = r#"Media("view.presented").frame(width: 100, height: 100)
+        Media("view").frame(width: 30, height: 30)
+        Media("view.foreground").frame(width: 100, height: 100)"#;
+
+    #[test]
+    fn a_presented_element_stands_at_its_origin_behind_the_view_and_in_front_of_it() {
+        pictured(|| {
+            let [outer, source, view] = [page_of(7, &stack(SHOWN)), page_of(8, CARD), page_of(9, VIEW)];
+            let card = named(source, "card");
+            let entries = planes(&[presented("view.foreground", source, card, [20., 10.], true), presented("view.presented", source, card, [20., 10.], false)]);
+            (outer, vec![("view", view)], entries, vec![source, view])
+        }, |pixel| {
+            assert_eq!(pixel(25, 15), GREEN_DOT, "the foreground part in front");
+            assert_eq!(pixel(25, 25), YELLOW_DOT, "the rest behind the view");
+            assert_eq!(pixel(55, 45), MAGENTA_DOT, "behind, past the view, at its origin");
+            assert_eq!(pixel(65, 45), WHITE_DOT, "nothing past its size");
+        });
+    }
+
+    #[test]
+    fn a_presented_element_that_prevents_capture_is_not_in_the_picture_of_an_unshielded_window() {
+        for (card, is_protected) in [(".id(\"card\")", false), (".preventsCapture().id(\"card\")", true)] {
+            pictured(move || {
+                let slots = r#"Media("card.presented").frame(width: 100, height: 100)"#;
+                let [outer, source] = [page_of(7, &stack(slots)), page_of(8, &CARD.replace(".id(\"card\")", card))];
+                let entries = planes(&[presented("card.presented", source, named(source, "card"), [0., 0.], false)]);
+                (outer, Vec::new(), entries, vec![source])
+            }, move |pixel| assert_eq!(pixel(25, 25) == MAGENTA_DOT, !is_protected, "{is_protected}"));
+        }
+    }
+
+    #[test]
+    fn the_part_over_natives_has_a_slot_of_its_own_above_the_view() {
+        pictured(|| {
+            let slots = r#"Media("page").frame(width: 100, height: 100)
+                Media("page.lifted").frame(width: 100, height: 100)
+                Media("view").frame(width: 60, height: 60)
+                Media("page.raised").frame(width: 100, height: 100)"#;
+            let [outer, page, view] = [page_of(7, &stack(slots)), page_of(8, LAYERED), page_of(9, VIEW)];
+            let entries = planes(&[lifted("page.lifted", page), raised("page.raised", page)]);
+            (outer, vec![("page", page), ("view", view)], entries, vec![page, view])
+        }, |pixel| {
+            assert_eq!(pixel(10, 10), BLUE_DOT, "the raised part over the view");
+            assert_eq!(pixel(40, 30), YELLOW_DOT, "the lifted part under it");
+        });
+    }
+
+    #[test]
+    fn a_blink_and_dust_reach_the_renderer() {
+        pictured(|| {
+            let slots = r#"Media("caret").frame(width: 20, height: 40)
+                Media("words").frame(width: 100, height: 40).margin(leading: 40)"#;
+            let outer = page_of(7, &stack(slots));
+            let numbers = |values: &[f64]| values.iter().flat_map(|value| value.to_le_bytes()).collect::<Vec<_>>();
+            let red = 0xff0000ff_u32.to_le_bytes();
+            let blink = entry("caret", 4, &[&red, &numbers(&[0., 1e9])]);
+            let word = [numbers(&[0., 0., 100., 40., 6000.]), 7_u64.to_le_bytes().to_vec(), numbers(&[-100., 1e9])].concat();
+            let dust = entry("words", 5, &[&numbers(&[100., 40.]), &red, &numbers(&[1.]), &[1], &1_u32.to_le_bytes(), &word]);
+            (outer, Vec::new(), planes(&[blink, dust]), Vec::new())
+        }, |pixel| {
+            assert_eq!(pixel(10, 20), RED_DOT, "the blink");
+            let specks = (40..140).flat_map(|x| (0..40).map(move |y| (x, y))).filter(|&(x, y)| pixel(x, y) != WHITE_DOT).count();
+            assert!(specks > 20, "{specks}");
+        });
+    }
+
+    #[test]
+    fn the_dust_of_words_moves_by_the_clock_of_the_window_without_another_answer() {
+        for is_frozen in [false, true] {
+            watched(move || {
+                let outer = page_of(7, &stack(r#"Media("words").frame(width: 100, height: 40)"#));
+                let numbers = |values: &[f64]| values.iter().flat_map(|value| value.to_le_bytes()).collect::<Vec<_>>();
+                let word = [numbers(&[0., 0., 100., 40., 6000.]), 7_u64.to_le_bytes().to_vec(), numbers(&[500., 1e9])].concat();
+                let head = [numbers(&[100., 40.]), 0xff0000ff_u32.to_le_bytes().to_vec(), numbers(&[0.])].concat();
+                let dust = entry("words", 5, &[&head, &[is_frozen.into()], &1_u32.to_le_bytes(), &word]);
+                (outer, Vec::new(), planes(&[dust]), Vec::new())
+            }, move |cx, window| {
+                let specks = |pixel: &dyn Fn(u32, u32) -> [u8; 3]| (0..100).flat_map(|x| (0..40).map(move |y| (x, y))).filter(|&(x, y)| pixel(x, y) != WHITE_DOT).count();
+                assert_eq!(specks(&photograph(cx, window)), 0, "the word has not begun");
+                let asked = ASKED.get();
+                cx.advance_clock(std::time::Duration::from_secs(1000));
+                let later = specks(&photograph(cx, window));
+                assert_eq!(later > 20, !is_frozen, "{is_frozen} {later}");
+                assert_eq!(ASKED.get(), asked, "the host was not asked again");
+            });
+        }
+    }
+
+    #[test]
+    fn an_answer_with_a_count_or_a_length_past_its_end_is_refused_whole() {
+        two(|cx, _, _| {
+            let [outer, inner] = [page_of(7, OUTER), page_of(8, TAPS)];
+            HELD.set(vec![(7, "inner", inner)]);
+            let word = entry("w", 5, &[&[0; 16], &[0; 4], &[0; 8], &[1], &u32::MAX.to_le_bytes()]);
+            let whole = planes(&[lifted("slot", inner), entry("w", 5, &[&[0; 29], &1_u32.to_le_bytes(), &[0; 64]])]);
+            let broken = [
+                u32::MAX.to_le_bytes().to_vec(),
+                [1_u32.to_le_bytes().to_vec(), u32::MAX.to_le_bytes().to_vec()].concat(),
+                planes(&[word]),
+                planes(&[entry("slot", 6, &[])]),
+            ];
+            let cuts = (0..whole.len()).step_by(3).chain([whole.len() - 1]).map(|end| whole[..end].to_vec());
+            for (index, entries) in broken.into_iter().chain(cuts).enumerate() {
+                PLANES.set(vec![(7, entries)]);
+                open_pages(cx, &[(7, outer)]);
+                assert!(loom_bridge::seat_page(inner).is_some(), "{index}");
+                loom_bridge::unseat_page(inner);
+                close(cx, handle(7).unwrap());
+            }
+            PLANES.set(vec![(7, whole)]);
+            open_pages(cx, &[(7, outer)]);
+            assert!(loom_bridge::seat_page(inner).is_none(), "a whole answer is taken");
+            PLANES.take();
+            HELD.take();
+            close(cx, handle(7).unwrap());
+            assert!([outer, inner].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
         });
     }
 

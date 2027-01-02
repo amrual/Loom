@@ -2369,7 +2369,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 _ => None,
             }).collect::<Option<Vec<_>>>()?;
             let presented = super::interaction::missed_layers(presented)?;
-            w.byte(super::raised::draw_in(page, &live.raised, &planes, &presented)?.into())?;
+            w.byte(super::raised::draw_in(page, &mut live.raised, &planes, &presented)?.into())?;
+        }
+        [Input::Text("raisedPart"), scroll] => {
+            let scroll = match scroll {
+                Input::Int(id) => Some(loom_runtime::identity::InstanceId(id as u64)),
+                _ => None,
+            };
+            w.byte(super::raised::part(page, &live.raised, scroll)?)?;
         }
         [Input::Text("found"), Input::List(marks)] => {
             let marks = marks.iter().map(|&mark| found_mark(mark)).collect::<Option<Vec<_>>>()?;
@@ -3728,9 +3735,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("placedTree")] => {
             let snapshot = page.snapshot().ok()?;
             write_row_tree(snapshot.session, snapshot.layout, 0, &mut w)?;
-        }
-        [Input::Text("awaitsRows"), Input::Int(id)] => {
-            w.byte(page.snapshot().ok()?.layout.awaits_rows_in(loom_runtime::identity::InstanceId(id as u64)).into())?;
         }
         [Input::Text("finishResize")] => w.byte(page.finish_host_resize().into())?,
         [Input::Text("staleText"), Input::List(ordinals)] => {

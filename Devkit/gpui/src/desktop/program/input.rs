@@ -47,6 +47,14 @@ impl Reader<'_> {
         self.take().map(|[flag]| flag != 0)
     }
 
+    pub(super) fn byte(&mut self) -> Option<u8> {
+        self.take().map(|[byte]| byte)
+    }
+
+    pub(super) fn number(&mut self) -> Option<f64> {
+        self.take().map(f64::from_le_bytes)
+    }
+
     pub(super) fn count(&mut self) -> Option<u32> {
         self.take().map(u32::from_le_bytes)
     }

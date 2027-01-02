@@ -3170,6 +3170,7 @@ impl PageLayout {
                     && motion.lent
                     && !motion.runs()
                     && is_near(motion.origin(), [x, y])
+                    && (motion.size.target.0[0] == width || !self.layout.tree.n(e).has(bit::RTL))
                     && is_hollow_of(
                         &self.poses,
                         e,

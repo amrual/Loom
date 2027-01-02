@@ -462,6 +462,73 @@ mod tests {
     }
 
     #[test]
+    fn a_fall_with_gaps_expands_every_track_from_its_source_parameters() {
+        use Input::{Double, List, Record, Text};
+        let glyphs = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"];
+        let glyph_values = glyphs.map(Text);
+        let grid = |from: f64, to: f64| {
+            let first = (from / 0.015).floor();
+            let count = ((to / 0.015).ceil() - first - 1.).max(0.) as usize;
+            std::iter::once(from).chain((0..count).map(|i| (first + 1. + i as f64) * 0.015)).chain([to]).collect::<Vec<_>>()
+        };
+        let expanded = |first: f64, middle: &[f64], last: [f64; 2]| {
+            std::iter::once(first).chain(middle.iter().copied()).chain(last).collect::<Vec<_>>()
+        };
+        for (start, fall, travel, line) in [(0.31_f64, 0.42, 30.77, 15.38), (0.29, 0.34, 24.2, 0.), (0.5, 0.3, 46.1, 15.38)] {
+            let cut = start + fall * 0.55;
+            let end = start + fall * 0.72;
+            let first_tick = (start / 0.045 + 0.0001).floor();
+            let first_span = [Double(start), Double(cut - 0.000001)];
+            let second_span = [Double(cut + 0.000001), Double(end)];
+            let spans = [List(&first_span), List(&second_span)];
+            let source = [
+                ("spans", List(&spans)),
+                ("step", Double(0.015)), ("start", Double(start)), ("duration", Double(fall)),
+                ("travel", Double(travel)), ("limit", Double(13.8)), ("line", Double(line)),
+                ("scale", Double(0.04)), ("enter", Double(0.4)), ("head", Double(0.8)),
+                ("path", List(&[Double(1.9), Double(0.9)])), ("speed", List(&[Double(5.7), Double(1.8)])),
+                ("above", Double(1.)), ("first", Double(2.)), ("per", Double(1.2)), ("most", Double(14.)),
+                ("tick", Double(0.045)), ("firstTick", Double(first_tick)), ("glyphs", List(&glyph_values)),
+                ("length", Double(2.1)), ("base", Double(7.)),
+            ];
+            let record = [
+                ("fall", Record(&source)), ("duration", Double(2.1)),
+                ("copies", Record(&[("weights", List(&[List(&[Double(0.8)])])), ("color", Text("secondary"))])),
+            ];
+            let mut times = grid(start, cut - 0.000001);
+            times.extend(grid(cut + 0.000001, end));
+            let (mut ys, mut alphas, mut lengths, mut counts, mut texts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), vec![""]);
+            for &t in &times {
+                let u = (t - start) / fall;
+                let path = 1. + 1.9 * (u - 1.) * (u - 1.) * (u - 1.) + 0.9 * (u - 1.) * (u - 1.);
+                let length = ((5.7 * (u - 1.) * (u - 1.) + 1.8 * (u - 1.)).max(0.) * travel / fall * 0.04).min(13.8);
+                let enter = if line > 0. { (travel * path / line).clamp(0., 1.) } else { (u.max(0.) / 0.4).min(1.) };
+                ys.push(travel * (path - 1.) + 7.);
+                alphas.push(if line > 0. { enter * enter } else { enter });
+                lengths.push(length);
+                counts.push(if length > 1. { (2. + (length / 1.2).floor()).min(14.) } else { 1. });
+                let tick = ((t / 0.045 + 0.0001).floor() - first_tick) as isize;
+                texts.push(if tick >= 0 && tick < glyphs.len() as isize { glyphs[tick as usize] } else { "" });
+            }
+            texts.extend(["", ""]);
+            let moments = times.iter().map(|t| (t / 2.1).clamp(0., 1.)).collect::<Vec<_>>();
+            with_plan(Record(&record), |_, plan| {
+                let track = |name| plan.numbers.iter().find(|(key, _)| *key == name).unwrap().1.as_slice();
+                assert_eq!(track("y"), expanded(ys[0], &ys, [7.; 2]).as_slice());
+                let opacity = alphas.iter().map(|a| a * 0.8).collect::<Vec<_>>();
+                assert_eq!(track("opacity"), expanded(0., &opacity, [0.; 2]).as_slice());
+                assert_eq!(plan.texts.iter().map(|text| text.as_ref()).collect::<Vec<_>>(), texts);
+                assert_eq!(plan.options.times.unwrap(), expanded(0., &moments, [moments[moments.len() - 1], 1.]));
+                let copies = plan.copies.unwrap();
+                assert_eq!(copies.count, (counts.iter().copied().fold(0., f64::max) - 1.).max(1.) as usize);
+                assert_eq!(copies.spacing, expanded(lengths[0], &lengths, [0.; 2]));
+                assert_eq!(copies.counts, expanded(counts[0], &counts, [0.; 2]));
+                assert_eq!(copies.alpha, expanded(0., &alphas, [0.; 2]));
+            }).unwrap();
+        }
+    }
+
+    #[test]
     fn a_record_of_the_host_keeps_its_lists_and_its_parameters() {
         use Input::{Double, Int, List};
         let params = [("color", List(&[Int(0), Double(0.5), Int(1)])), ("endX", List(&[Int(0), Int(1)])), ("endY", List(&[Int(0), Int(2)]))];

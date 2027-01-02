@@ -79,6 +79,38 @@ fn vertical_deltas_move_the_strip_and_never_the_list() {
     assert_eq!(screen.offset("page").y, 0.);
 }
 
+#[test]
+fn outside_the_strip_the_list_scrolls() {
+    let mut screen = open(12, "", false, false);
+    screen.scroll(at(150., 200.), 0., -40., true);
+    assert_eq!(screen.offset("page").y, 40.);
+    assert_eq!(strip(&screen), 0.);
+}
+
+#[test]
+fn two_wheel_lines_move_the_strip_24_points() {
+    use loom_runtime::controls::{batch::Input as Touch, wheel::Phase};
+
+    let mut surface = size(WIDTH, 400.);
+    surface.host_row_tracks = true;
+    let mut screen = Screen::open(&strip_page(12, "", false), surface);
+    screen.input(&[
+        Touch::WheelRules { rolls: false, embedded: false },
+        Touch::Wheel {
+            point: ON_STRIP,
+            dx: 0.,
+            dy: -2.,
+            phase: Phase::None,
+            momentum: Phase::None,
+            precise: false,
+            modifiers: 0,
+            inverted: false,
+        },
+    ]);
+    assert_eq!(strip(&screen), 24.);
+    assert_eq!(screen.offset("page").y, 0.);
+}
+
 // testTheFirstFrameIsAlreadyRevealed
 #[test]
 fn the_first_frame_is_already_revealed() {

@@ -7460,6 +7460,63 @@ MetalView("waves", shade, animated: true, clock: ["speed": 0.5, "boost": 1, "boo
 }
 
 #[test]
+fn a_call_background_boosts_its_clock_while_its_palette_tweens() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_motion::Curve;
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let source = r##"
+        state index = 0
+        let sets = [["#568FD6", "#626ED5", "#A667D5", "#7664DA"], ["#ACBD65", "#459F8D", "#53A4D1", "#3E917A"], ["#C0508D", "#F09536", "#CE5081", "#FC7C4C"]]
+        MetalView("meshGradient", sets[index][0], sets[index][1], sets[index][2], sets[index][3], 0, [1, 1, 0], [-0.1, -0.1, 1.2, 1.2],
+                  animated: true, animatesArgs: true, clock: ["speed": 0.5, "boost": 0.5, "boostDuration": 2, "key": index])
+            .frame(width: 40, height: 30).animation(duration: 0.3, curve: "easeInOut").id("bg")
+    "##;
+    let compile = |source: &str| loom_compiler::compile(source, &Options {
+        trust: loom_compiler::Trust::User, prelude: None, libraries: &Libraries::standard(),
+        resolver: None, source_id: None, lints: false, pixels: false,
+    }).unwrap().document.encoded().unwrap();
+    let bytes = compile(source);
+    let surface = Surface { viewport: Size { width: 40., height: 30. }, now: 10., ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::User, &[], &[], surface, &mut Room).unwrap();
+    for frame in 1..=30 {
+        page.step(&[], &[], Surface { now: 10. + f64::from(frame) / 30., ..surface }, &mut Room).unwrap();
+    }
+    let shot = page.snapshot().unwrap();
+    let shaders = &shot.display.drawing().unwrap().shaders;
+    assert_eq!(shaders.len(), 1);
+    let phase = f64::from(shaders[0].seconds);
+    let first = shaders[0].arguments;
+    assert!((phase - 0.5).abs() <= 0.02, "initial phase {phase}");
+
+    let ease = Curve::named("easeInOut", 1., 0.);
+    let mut telegram = phase;
+    let mut early = None;
+    for frame in 1..=75 {
+        let events: &[Event<'_>] = if frame == 1 { &[Event::Set(SlotId(0), Input::Int(2))] } else { &[] };
+        let shot = page.step(events, &[], Surface { now: 10. + f64::from(30 + frame) / 30., ..surface }, &mut Room).unwrap();
+        let shaders = &shot.display.drawing().unwrap().shaders;
+        assert_eq!(shaders.len(), 1);
+        let progress = (f64::from(frame) / 60.).min(1.);
+        telegram += (0.5 / 30.) * (1. + 0.5 * (1. - ease.progress(progress)));
+        if frame == 5 {
+            early = Some(shaders[0].arguments);
+        }
+    }
+    let shot = page.snapshot().unwrap();
+    let shader = &shot.display.drawing().unwrap().shaders[0];
+    assert!((f64::from(shader.seconds) - telegram).abs() <= 0.02, "phase {} vs {telegram}", shader.seconds);
+    assert_ne!(early.unwrap(), first);
+    assert_ne!(early.unwrap(), shader.arguments);
+
+    let target_bytes = compile(r##"MetalView("meshGradient", "#C0508D", "#F09536", "#CE5081", "#FC7C4C", 0, [1, 1, 0], [-0.1, -0.1, 1.2, 1.2])"##);
+    let target = Page::open_bytes(&target_bytes, Trust::User, &[], &[], surface, &mut Room).unwrap();
+    let shown = target.snapshot().unwrap();
+    let shaders = &shown.display.drawing().unwrap().shaders;
+    assert_eq!(shaders.len(), 1);
+    assert_eq!(shader.arguments, shaders[0].arguments);
+}
+
+#[test]
 fn a_place_shader_puts_the_instances_of_a_fill_where_it_says() {
     use loom_render::scene_pictures::ScenePictures;
     use loom_runtime::page::{Page, Surface};

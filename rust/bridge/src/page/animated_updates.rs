@@ -974,6 +974,7 @@ fn a_row_from_right_to_left_moves_at_every_change_as_in_a_mirror() {
     for (view, is_asked) in [
         (format!("HStack(spacing: 4) {{ {start}\nif on {{ {new} }}\n{end}\nif late {{ {late} }} }}"), true),
         (format!("HStack(spacing: 4) {{ {start}\nif on {{ {new} }}\n{end} }}"), true),
+        (format!("VStack(alignment: .leading) {{ HStack(spacing: 4) {{ {start}\nif on {{ {new} }}\n{end} }} }}"), true),
         (format!("HStack(spacing: 4) {{ {start}\nif !on {{ {new} }}\n{end} }}.background(\"#0000ff\")"), true),
         (format!("HStack(spacing: 4) {{ {}{slow}\n{end}{slow} }}", picture("start", "on ? 60 : 20")), false),
         (format!("ZStack(alignment: .trailing) {{ {end}{slow} }}.frame(width: on ? 60 : 20){slow}"), false),

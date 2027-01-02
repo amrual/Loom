@@ -3,7 +3,7 @@ import LoomCore
 import LoomCoreAnimation
 
 public final class LoomKeyframePlayer {
-    public typealias Target = LoomKeyframePlaybackTarget<SimpleLayer>
+    public typealias Target = LoomKeyframePlaybackTarget<any LoomKeyframeTarget>
 
     private let view: LoomView?
 
