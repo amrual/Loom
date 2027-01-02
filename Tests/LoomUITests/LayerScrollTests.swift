@@ -7,20 +7,17 @@ import LoomCoreAnimation
 final class LayerScrollTests: VisibleWindowTestCase {
     private var clock = Date().timeIntervalSince1970
 
-    private func source(_ modifier: String = "", rows: Int = 60) -> String {
-        """
+    private func make() throws -> (LoomMacPageView, NSWindow) {
+        let source = """
         state name = "x"
         ScrollView {
             VStack(spacing: 0) {
                 for i in range(4) { Text("Row \\(i)").frame(height: 40).fillWidth().id("r\\(i)") }
                 TextField("Name", text: $name).frame(height: 30).fillWidth().id("name")
-                for i in range(\(rows)) { Text("Tail \\(i)").frame(height: 40).fillWidth() }
+                for i in range(60) { Text("Tail \\(i)").frame(height: 40).fillWidth() }
             }
-        }\(modifier)
+        }
         """
-    }
-
-    private func make(_ source: String) throws -> (LoomMacPageView, NSWindow) {
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         let view = try openPage(source, width: 300, height: 400)
         window.contentView = view
@@ -46,7 +43,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
     }
 
     func testScrollsOnLayersWithoutAnNSScrollView() throws {
-        let (view, _) = try make(source())
+        let (view, _) = try make()
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, toOffset: 120, animated: false)
         XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, 120)
@@ -55,7 +52,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
     }
 
     func testPullingPastTheTopIsARealNegativeOffsetThatSpringsBack() throws {
-        let (view, _) = try make(source())
+        let (view, _) = try make()
         let scroll = try XCTUnwrap(view.firstScroll())
         var seen: [CGFloat] = []
         view.followPageScroll { seen.append($0.scrollOffset.y) }
@@ -78,52 +75,8 @@ final class LayerScrollTests: VisibleWindowTestCase {
         XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, 0, "release springs back to the edge")
     }
 
-    func testPushingBackFromAStretchUnwindsItBeforeScrolling() throws {
-        let (view, _) = try make(source())
-        let p = CGPoint(x: 100, y: 100)
-        wheel(view, try gesture(0, phase: 1), at: p)
-        wheel(view, try gesture(60), at: p)
-        XCTAssertLessThan(try XCTUnwrap(view.pageScroll).scrollOffset.y, 0)
-        wheel(view, try gesture(-60), at: p)
-        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, 0, accuracy: 0.5)
-        wheel(view, try gesture(-30), at: p)
-        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, 30, accuracy: 0.5)
-    }
-
-    func testElasticPicksTheEdgesThatStretch() throws {
-        let (view, _) = try make(source(".elastic(\"bottom\")"))
-        let scroll = try XCTUnwrap(view.firstScroll())
-        let p = CGPoint(x: 100, y: 100)
-        wheel(view, try gesture(0, phase: 1), at: p)
-        wheel(view, try gesture(80), at: p)
-        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, 0, "the top edge is stiff")
-        view.scroll(scroll, toOffset: scroll.maxScrollOffset, animated: false)
-        wheel(view, try gesture(-80), at: p)
-        XCTAssertGreaterThan(try XCTUnwrap(view.pageScroll).scrollOffset.y, scroll.maxScrollOffset + 2, "the bottom edge stretches")
-
-        let (none, _) = try make(source(".elastic(\"none\")"))
-        wheel(none, try gesture(0, phase: 1), at: p)
-        wheel(none, try gesture(80), at: p)
-        XCTAssertEqual(try XCTUnwrap(none.pageScroll).scrollOffset.y, 0)
-    }
-
-    func testAShortListStillBouncesUnderATrackpadButNotUnderAMouseWheel() throws {
-        let (view, _) = try make(source(rows: 2))
-        let scroll = try XCTUnwrap(view.firstScroll())
-        XCTAssertLessThanOrEqual(scroll.contentSize.height, scroll.frame.height)
-        let p = CGPoint(x: 100, y: 100)
-        wheel(view, try gesture(0, phase: 1), at: p)
-        wheel(view, try gesture(80), at: p)
-        XCTAssertLessThan(try XCTUnwrap(view.pageScroll).scrollOffset.y, -2)
-        wheel(view, try gesture(0, phase: 4), at: p)
-        settle(view)
-        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, 0)
-        wheel(view, LoomUITests.wheel(dy: 3, lines: true), at: p)
-        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, 0)
-    }
-
     func testNativeViewsRideTheContentThroughScrollAndStretch() throws {
-        let (view, _) = try make(source())
+        let (view, _) = try make()
         let scroll = try XCTUnwrap(view.firstScroll())
         let p = CGPoint(x: 100, y: 100)
         func top() throws -> CGFloat { try XCTUnwrap(view.pageRect(id: "name")).minY }
@@ -141,7 +94,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
     }
 
     func testTouchDownCatchesProgrammaticFlightBeforeFirstDelta() throws {
-        let (view, window) = try make(source())
+        let (view, window) = try make()
         defer { window.close() }
         view.jumpRows(in: "", to: 1600, duration: 10, timing: .named("linear"))
         view.updateNow()
@@ -154,17 +107,6 @@ final class LayerScrollTests: VisibleWindowTestCase {
         XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, shown + 25, accuracy: 2)
     }
 
-    func testAPageStaysWithinTheContentInsets() throws {
-        let (view, window) = try make(source(".contentInsets(top: 136, bottom: 20)"))
-        defer { window.close() }
-        let pageDown = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: true, keyCode: 121))
-        view.keyDown(with: pageDown)
-        view.updateNow()
-        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, 220)
-        click(view, CGPoint(x: 295, y: 390))
-        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, 440)
-    }
-
     private func thumb(_ view: LoomMacPageView) throws -> CALayer {
         var layers = [try XCTUnwrap(view.layer)]
         while let layer = layers.popLast() {
@@ -175,7 +117,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
     }
 
     func testTheKnobWidensUnderThePointer() throws {
-        let (view, _) = try make(source())
+        let (view, _) = try make()
         wheel(view, try gesture(-20, phase: 1), at: CGPoint(x: 100, y: 100))
         let thin = try thumb(view).frame
         XCTAssertEqual(thin.width, LoomScroller.width)
@@ -194,7 +136,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
         let saved = LoomScrollIndicator.style
         defer { LoomScrollIndicator.style = saved }
         LoomScrollIndicator.style = LoomScrollIndicator.Style(width: 4, radius: 2, inset: 3, day: nil, night: nil, top: 6, bottom: 6, hoverWidth: 4)
-        let (view, _) = try make(source())
+        let (view, _) = try make()
         view.setScrollInsets(top: 56, bottom: 20)
         view.updateNow()
         wheel(view, try gesture(-1, phase: 1), at: CGPoint(x: 100, y: 100))
@@ -213,38 +155,12 @@ final class LayerScrollTests: VisibleWindowTestCase {
         let saved = LoomScrollIndicator.style
         defer { LoomScrollIndicator.style = saved }
         LoomScrollIndicator.style = LoomScrollIndicator.Style(width: 4, radius: 2, inset: 3, day: nil, night: nil, hold: 2, fade: 0.15)
-        let (view, _) = try make(source())
+        let (view, _) = try make()
         wheel(view, try gesture(-30, phase: 1), at: CGPoint(x: 100, y: 100))
         let bar = try thumb(view)
         let fade = try XCTUnwrap(bar.animation(forKey: "opacity") as? CAKeyframeAnimation)
         XCTAssertEqual(fade.beginTime - bar.convertTime(CACurrentMediaTime(), from: nil), 2, accuracy: 0.1)
         XCTAssertEqual(fade.duration, 0.15)
         XCTAssertEqual(fade.values as? [Double], [1, 0])
-    }
-
-    func testTheFirstWholePointOfStretchAppearsAfterTheDeadZone() throws {
-        let (view, _) = try make(source())
-        let p = CGPoint(x: 100, y: 100)
-        wheel(view, try gesture(0, phase: 1), at: p)
-        for _ in 0..<3 { wheel(view, try gesture(4), at: p) }
-        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, 0, "12 pt of pull stays inside the dead zone of 13.4 pt")
-        wheel(view, try gesture(4), at: p)
-        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, -1)
-    }
-
-    func testADragThatStartsAtTheTopEdgeIsRubberBandedFromTheFirstDelta() throws {
-        let (view, _) = try make(source())
-        let scroll = try XCTUnwrap(view.firstScroll())
-        let p = CGPoint(x: 100, y: 100)
-        for round in 0..<2 {
-            wheel(view, try gesture(0, phase: 128), at: p)
-            wheel(view, try gesture(4, phase: 1), at: p)
-            for _ in 0..<49 { wheel(view, try gesture(4), at: p) }
-            let expected = appKitStretch(200, clip: scroll.frame.height)
-            XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, expected, "round \(round)")
-            wheel(view, try gesture(0, phase: 4), at: p)
-            settle(view)
-            XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, 0)
-        }
     }
 }

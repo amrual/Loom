@@ -1,19 +1,5 @@
 import Foundation
 
-package struct LoomBackdropStyle {
-    package let backdrop: Value, mask: Value, pathData: String
-
-    package init(backdrop: Value = .null, mask: Value = .null, pathData: String = "") {
-        self.backdrop = backdrop
-        self.mask = mask
-        self.pathData = pathData
-    }
-
-    package init(_ s: borrowing Style) {
-        self.init(backdrop: s.backdrop, mask: s.mask, pathData: s.pathData)
-    }
-}
-
 extension Element {
     func actionLocals(_ action: Int32, _ arguments: [Value]) -> [Value] {
         if storedStyle.onTap == action, storedStyle.onChange != action, !storedStyle.tapPoint { return Array(locals) }

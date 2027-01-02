@@ -176,7 +176,7 @@ final class LoomDeveloperToolsTests: XCTestCase {
         let secondScenario = try scenarios.resolve("second")
         XCTAssertEqual(secondScenario.state["title"], .string("Base"))
         XCTAssertEqual(secondScenario.state["count"], .int(2))
-        let demoDoc = try LoomDeveloperTools().compile(demoScreen)
+        let demoDoc = try LoomCompiler.compile(String(contentsOf: demoScreen, encoding: .utf8), libraries: LoomLibraries.standard, sourceID: demoScreen.path)
         XCTAssertNoThrow(try darkScenario.validate(document: demoDoc, registry: LoomLibraries.standard))
 
         let graySpace = CGColorSpaceCreateDeviceGray()

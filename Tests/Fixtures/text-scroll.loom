@@ -1,0 +1,23 @@
+state count = 10000
+state messages = [
+    "Short one",
+    "A message that is long enough to wrap onto a second line in a narrow column of a chat list",
+    "Hi",
+    "This is a much longer message that keeps going and going so that it wraps over three or even four lines when the list is about four hundred points wide, which is typical",
+    "Meeting at 5?",
+    "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.",
+    "ok"
+]
+ScrollView {
+    List {
+        for i in range(count) {
+            HStack(spacing: 10, alignment: .top) {
+                Circle().frame(width: 36, height: 36).fill(.accent)
+                VStack(spacing: 2, alignment: .leading) {
+                    HStack { Text("Sender number \(i)").font(.headline); Spacer(); Text("12:\(i % 60)").color(.secondary) }
+                    Text("\(messages[i % 7]) #\(i)")
+                }
+            }.padding(h: 14, v: 7).id("row-\(i)")
+        }
+    }
+}.id("chat")

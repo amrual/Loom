@@ -576,7 +576,7 @@ pub(super) struct Changes {
     scratch: Vec<u8>,
     keys: std::collections::HashMap<u64, Key>,
     mark: Option<ScrollMark>,
-    asked: (Vec<i64>, std::collections::HashSet<u64>, [bool; 3], Option<(Option<u64>, bool)>),
+    asked: (Vec<i64>, std::collections::HashSet<u64>, [bool; 3], Option<u8>, Option<(Option<u64>, bool)>),
     order: Vec<(u32, Spot)>,
 }
 
@@ -733,13 +733,13 @@ impl Changes {
     #[cfg(test)]
     pub(super) fn all(&self) -> Vec<(u64, Vec<u8>)> { self.records.iter().map(|(id, record)| (*id, record.clone())).collect() }
 
-    pub(super) fn write(&mut self, page: &mut Page<'_>, now: f64, kinds: &[Input<'_>], since: u64, controls: bool, presented: &[Input<'_>], shields: bool, still: &[Input<'_>], native_cube: bool, mode: &str, mut hosted_views: Option<(&mut HostedViews, u64)>, placement: Option<(Option<u64>, bool)>, w: &mut Writer) -> Option<()> {
+    pub(super) fn write(&mut self, page: &mut Page<'_>, now: f64, kinds: &[Input<'_>], since: u64, controls: bool, presented: &[Input<'_>], shields: bool, still: &[Input<'_>], native_cube: bool, follow: Option<u8>, mode: &str, mut hosted_views: Option<(&mut HostedViews, u64)>, placement: Option<(Option<u64>, bool)>, w: &mut Writer) -> Option<()> {
         let moves = mode == "mediaUpdates";
         let apart = mode == "movingMedia";
         let still: std::collections::HashSet<_> = still.iter().filter_map(|id| if let Input::Int(id) = id { Some(*id as u64) } else { None }).collect();
         let reset = since != self.cursor;
         let follows = !controls && !apart && !shields && presented.is_empty();
-        let asked = (kinds.iter().filter_map(|kind| if let Input::Int(kind) = kind { Some(*kind) } else { None }).collect(), still, [controls, shields, native_cube], placement);
+        let asked = (kinds.iter().filter_map(|kind| if let Input::Int(kind) = kind { Some(*kind) } else { None }).collect(), still, [controls, shields, native_cube], follow, placement);
         let distance = self.mark.as_ref().filter(|_| !reset && !apart && self.asked == asked).and_then(|mark| page.snapshot().ok()?.scrolled_since(mark));
         self.asked = asked;
         let mut spots = std::mem::take(&mut self.order);
@@ -811,7 +811,7 @@ impl Changes {
             RECORDS.set(RECORDS.get() + 1);
             scratch.0.clear();
             scratch.count(rank)?;
-            let Placed { frame, spot } = record(page, now, at, controls, apart, cohort.as_mut().map(|c| &mut c.seen), self.asked.1.contains(&id), scroll, hosted_views.as_mut().map(|(all, source)| (&mut **all, *source, !self.records.contains_key(&id))), presented, placement, &mut self.reads, Some(&mut self.playback), &mut scratch)?;
+            let Placed { frame, spot } = record(page, now, at, controls, apart, follow, cohort.as_mut().map(|c| &mut c.seen), self.asked.1.contains(&id), scroll, hosted_views.as_mut().map(|(all, source)| (&mut **all, *source, !self.records.contains_key(&id))), presented, placement, &mut self.reads, Some(&mut self.playback), &mut scratch)?;
             let rode = self.records.get_mut(&id).filter(|_| !reset).and_then(|before| rode(before, &scratch.0, &spot, w));
             ridden += u32::from(rode.is_some());
             let spot = if follows { spot } else { Spot::Changes };
@@ -901,7 +901,7 @@ pub(super) fn write(page: &mut Page<'_>, now: f64, kinds: &[Input<'_>], w: &mut 
     let order = ordered(page, kinds, false, false)?;
     w.count(order.len())?;
     let mut reads = Reads::new();
-    for at in order { record(page, now, at, false, false, None, false, None, None, &[], None, &mut reads, None, w)?; }
+    for at in order { record(page, now, at, false, false, None, None, false, None, None, &[], None, &mut reads, None, w)?; }
     Some(())
 }
 
@@ -1210,7 +1210,7 @@ fn rounded(values: &Values<'_>, (corners, radius): (Value, f64), frame: &Frame) 
     (loom_render::border::fitted_corners(*frame, radii, 0., false), is_continuous)
 }
 
-fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, native_owners: Option<&mut std::collections::HashSet<u64>>, still: bool, scroll: Option<u32>, mut hosted_views: Option<(&mut HostedViews, u64, bool)>, presented: &[Input<'_>], route: Option<(Option<u32>, bool)>, reads: &mut Reads, playback: Option<&mut PlaybackPace>, w: &mut Writer) -> Option<Placed> {
+fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, follow: Option<u8>, native_owners: Option<&mut std::collections::HashSet<u64>>, still: bool, scroll: Option<u32>, mut hosted_views: Option<(&mut HostedViews, u64, bool)>, presented: &[Input<'_>], route: Option<(Option<u32>, bool)>, reads: &mut Reads, playback: Option<&mut PlaybackPace>, w: &mut Writer) -> Option<Placed> {
     let at = at as usize;
     let item = page.snapshot().ok()?.session.instances().get(at)?;
     let id = item.identity.0;
@@ -1219,9 +1219,20 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, n
     let mut found = ancestry_within(&page.snapshot().ok()?, at, controls, still, presented)?;
     let is_media = item.kind == Kind::Media as u8;
     let media = controls && is_media;
+    let mut scrolled = false;
     if controls || route.is_some() {
-        let scroll = found.clips.iter().position(|clip| clip.kind == 2).unwrap_or(found.clips.len());
-        for clip in &mut found.clips[scroll..] { if clip.kind == 1 { clip.kind = 4; } }
+        let scroll = found.clips.iter().position(|clip| clip.kind == 2);
+        if let Some(flags) = follow {
+            let host = u64::from(flags);
+            scrolled = if scroll.is_none() && found.host.is_some() {
+                super::raised::container(&page.snapshot().ok()?, at as u32, host).is_some()
+            } else {
+                super::raised::follows_scroll(host, is_media, scroll.map(|_| Kind::Scroll))
+            };
+        }
+        if let Some(start) = scroll {
+            for clip in &mut found.clips[start..] { if clip.kind == 1 { clip.kind = 4; } }
+        }
     }
     if media && found.clips.iter().any(|clip| matches!(clip.kind, 1 | 4)) {
         let detached = page.is_on_hidden_page(at as u32, false);
@@ -1469,6 +1480,9 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, n
             };
         }
         w.byte(placement)?;
+    } else if follow.is_some() {
+        handed_motion.scrolled = scrolled;
+        w.byte(u8::from(scrolled))?;
     } else {
         w.count(found.scrolls.len())?;
         for scroll in found.scrolls { w.u32(scroll)?; }
@@ -3257,11 +3271,11 @@ fn a_failed_answer_leaves_no_hosted_view_behind() {
     let live = guard.as_mut().unwrap();
     let mut changes = Changes::default();
     let kinds = [Input::Int(Kind::Media as i64)];
-    let mut ask = |w: &mut Writer| changes.write(&mut live.page, 0.5, &kinds, 0, false, &[], false, &[], false, "movingMedia", None, None, w);
+    let mut ask = |w: &mut Writer| changes.write(&mut live.page, 0.5, &kinds, 0, false, &[], false, &[], false, None, "movingMedia", None, None, w);
     let mut whole = Writer(Vec::new());
     ask(&mut whole).unwrap();
     let mut changes = Changes::default();
-    let mut ask = |w: &mut Writer| changes.write(&mut live.page, 0.5, &kinds, 0, false, &[], false, &[], false, "movingMedia", None, None, w);
+    let mut ask = |w: &mut Writer| changes.write(&mut live.page, 0.5, &kinds, 0, false, &[], false, &[], false, None, "movingMedia", None, None, w);
     assert!(ask(&mut Writer(vec![0; (32 << 20) - whole.0.len() + 1])).is_none());
     let mut again = Writer(Vec::new());
     ask(&mut again).unwrap();
@@ -3780,6 +3794,34 @@ fn pose_of(tracks: &[Track], time: f64) -> [f64; 4] {
 fn assert_pose(tracks: &[Track], time: f64, wanted: [f64; 4]) {
     let found = pose_of(tracks, time);
     assert!(found.iter().zip(wanted).zip([0.002, 0.0625, 0.0625, 0.002]).all(|((a, b), by)| (a - b).abs() <= by), "{found:?} is not {wanted:?} at {time}");
+}
+
+#[test]
+fn portable_slot_motion_follows_only_the_requested_vertical_scrolls() {
+    for (container, vertical) in [("ScrollView", true), ("ScrollView(.horizontal)", false), ("ZStack", false)] {
+        let stage = super::stage::Stage::ready(&format!(r#"{container} {{
+            Media("m").frame(width: 50, height: 40).transition("fade|fade")
+        }}"#));
+        let kinds = [Input::Int(Kind::Media as i64)];
+        let ask = |cursor, flags| super::queries::query(stage.id, &[
+            Input::Text("mediaUpdates"), Input::List(&kinds), Input::Int(cursor), Input::Bool(true),
+            Input::List(&[]), Input::Bool(false), Input::List(&[]), Input::Bool(false), Input::Int(flags),
+        ]);
+        let mut cursor = 0;
+        for flags in [0, 4, 0, 8, 0] {
+            let packet = ask(cursor, flags).unwrap();
+            cursor = i64::from_le_bytes(packet[..8].try_into().unwrap());
+            let record = stage.page(|live| live.media.all().pop().unwrap().1);
+            let scrolled = vertical && flags != 0;
+            assert_eq!(record[66], u8::from(scrolled));
+            assert_eq!(record.windows(3).any(|b| b[..2] == 0x3fffu16.to_le_bytes() && b[2] & 0x84 == 0x84), !scrolled);
+            let repeat = ask(cursor, flags).unwrap();
+            cursor = i64::from_le_bytes(repeat[..8].try_into().unwrap());
+            assert_eq!(ask(cursor, flags).unwrap().len(), 16);
+        }
+        assert!(ask(cursor, 16).is_none());
+        assert!(ask(cursor, -1).is_none());
+    }
 }
 
 #[test]

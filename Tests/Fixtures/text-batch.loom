@@ -1,0 +1,11 @@
+state round = 0
+VStack(spacing: 4, alignment: .leading) {
+    for i in range(2) key i {
+        HStack(spacing: 6) {
+            Text("Row \(i) of round \(round) has a preview that is cut after its second line because the row is narrow").font(size: 13).lineLimit(2).id("text0-\(i)")
+            Spacer()
+            Text("\(i)").font(size: 12).id("text1-\(i)")
+        }.frame(height: 40).fillWidth()
+        Text("Row \(i) of round \(round) fills the column and wraps as often as it has to").font(size: 13).fillWidth().id("text2-\(i)")
+    }
+}

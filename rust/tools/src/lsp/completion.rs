@@ -399,8 +399,10 @@ impl Data<'_> {
                 return values(&options, &parameter.name, partial);
             }
         }
-        if matches!(callee, "transition" | "accessibility" | "accessibilityRole")
-            && is_comparison(start, self.units)
+        if matches!(
+            callee,
+            "transition" | "accessibility" | "accessibilityRole" | "formatDate"
+        ) && is_comparison(start, self.units)
         {
             return vec![];
         }
@@ -433,6 +435,7 @@ impl Data<'_> {
                 });
                 items.collect()
             }
+            "formatDate" if call.argument + usize::from(call.is_modifier) != 1 => vec![],
             "formatDate" => values(
                 &[
                     "short",

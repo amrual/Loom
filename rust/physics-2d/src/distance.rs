@@ -113,9 +113,22 @@ fn solve3(s0: &mut SimplexVertex, s1: &mut SimplexVertex, s2: &mut SimplexVertex
     let d23_1 = dot(w3, e23);
     let d23_2 = -dot(w2, e23);
     let n123 = cross(e12, e13);
-    let d123_1 = n123 * cross(w2, w3);
-    let d123_2 = n123 * cross(w3, w1);
-    let d123_3 = n123 * cross(w1, w2);
+    let (c1, c2, c3) = (cross(w2, w3), cross(w3, w1), cross(w1, w2));
+    let (mut d123_1, mut d123_2, mut d123_3) = (n123 * c1, n123 * c2, n123 * c3);
+    if !(d123_1 + d123_2 + d123_3).is_finite()
+        || !d123_1.is_finite()
+        || !d123_2.is_finite()
+        || !d123_3.is_finite()
+    {
+        let sign = if n123 > 0.0 {
+            1.0
+        } else if n123 < 0.0 {
+            -1.0
+        } else {
+            0.0
+        };
+        (d123_1, d123_2, d123_3) = (sign * c1, sign * c2, sign * c3);
+    }
     if d12_2 <= 0.0 && d13_2 <= 0.0 {
         s0.weight = 1.0;
         return 1;
@@ -183,5 +196,43 @@ mod tests {
         let triangle = Vertices::from_points(&[V2::new(-2.0, -1.0), V2::new(2.0, -1.0), V2::new(0.0, 1.0)]);
         let point = Vertices::from_points(&[V2::ZERO]);
         assert_eq!(distance(&triangle, 3, &point, 1), (V2::ZERO, V2::ZERO, 0.0));
+    }
+
+    #[test]
+    fn large_simplex_does_not_overflow_to_nan() {
+        for scale in [2.5e9_f32, 1e10_f32, 1e12_f32] {
+            let point = Vertices::from_points(&[V2::new(scale * 0.1, 0.0)]);
+            let ccw = Vertices::from_points(&[
+                V2::new(-scale, -scale),
+                V2::new(scale, -scale),
+                V2::new(0.0, scale),
+            ]);
+            let cw = Vertices::from_points(&[
+                V2::new(scale, -scale),
+                V2::new(-scale, -scale),
+                V2::new(0.0, scale),
+            ]);
+            let on_edge = Vertices::from_points(&[
+                V2::new(-scale, 0.0),
+                V2::new(scale, 0.0),
+                V2::new(0.0, scale),
+            ]);
+            for (interior, triangle) in [(true, ccw), (true, cw), (false, on_edge)] {
+                let (pa, pb, dist) = distance(&triangle, 3, &point, 1);
+                let target = point.get(0);
+                assert!(pa.x.is_finite() && pa.y.is_finite(), "scale={scale} pa={pa:?}");
+                assert!(pb.x.is_finite() && pb.y.is_finite(), "scale={scale} pb={pb:?}");
+                if interior {
+                    assert_eq!(dist, 0.0, "scale={scale} pa={pa:?} pb={pb:?}");
+                } else {
+                    assert!(dist <= scale * 1e-6, "scale={scale} dist={dist} pa={pa:?} pb={pb:?}");
+                }
+                assert!(
+                    (pa.x - target.x).abs() <= scale * 1e-5
+                        && (pa.y - target.y).abs() <= scale * 1e-5,
+                    "scale={scale} pa={pa:?} target={target:?}"
+                );
+            }
+        }
     }
 }

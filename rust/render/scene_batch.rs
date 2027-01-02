@@ -131,7 +131,7 @@ mod desktop_lens;
 pub(in super::super) use desktop_lens::Press;
 #[path = "kept_walk.rs"]
 mod kept_walk;
-pub(super) use kept_walk::{KeptWalk, Rows, note};
+pub(super) use kept_walk::{KeptWalk, RowCapture, RowSource, Rows, note};
 #[path = "scroll_edge.rs"]
 mod scroll_edge;
 pub(super) use scroll_edge::Bending;
@@ -1351,9 +1351,14 @@ impl Painter<'_> {
                 at = next.min(range_end);
                 continue;
             }
-            if at >= batch.next_row && let Some(end) = self.kept_row(batch, canvas, at, range_end)? {
-                at = end;
-                continue;
+            if at >= batch.next_row {
+                if let Some(end) = self.kept_row(batch, canvas, at, range_end)? {
+                    at = end;
+                    continue;
+                }
+            }
+            if batch.depth == 0 && batch.recording_row.as_ref().is_some_and(|row| row.at == at && !row.handled) {
+                return Ok(());
             }
             if batch.hosted_depth == 0 && !self.departing.is_empty() {
                 for (drawn, &(before, picture)) in self

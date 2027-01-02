@@ -375,6 +375,51 @@ fn accessibility_roles_stay_out_of_spoken_text_and_comparisons() {
 }
 
 #[test]
+fn date_styles_are_offered_for_the_style_argument() {
+    let styles = [
+        "short",
+        "medium",
+        "long",
+        "full",
+        "time",
+        "dateTime",
+        "shortDateTime",
+        "longDateTime",
+        "mediumDateTime",
+        "dateTimeSeconds",
+        "d MMM yyyy",
+        "MMMM d",
+    ];
+    for usage in [
+        r#"Text(formatDate(0, "§", "en_US", "UTC"))"#,
+        r#"Text(formatDate(0, style: "§"))"#,
+        r#"Text(formatDate(0, mode == "time" ? "§" : "short"))"#,
+        r#"Text(formatDate(0, mode == "time" ? "time" : "§"))"#,
+        r#"Text((0).formatDate("§"))"#,
+    ] {
+        assert_eq!(labels(usage, false), styles, "{usage}");
+    }
+    assert_eq!(
+        labels(r#"Text(formatDate(0, "sh§"))"#, false),
+        ["short", "shortDateTime"]
+    );
+}
+
+#[test]
+fn date_styles_stay_out_of_other_arguments_and_comparisons() {
+    for usage in [
+        r#"Text(formatDate("§"))"#,
+        r#"Text(formatDate(0, "medium", "§", "UTC"))"#,
+        r#"Text(formatDate(0, "medium", "en_US", "§"))"#,
+        r#"Text(formatDate(0, style: "short", locale: "§"))"#,
+        r#"Text((0).formatDate("medium", "§"))"#,
+        r#"Text(formatDate(0, mode == "§" ? "time" : "short"))"#,
+    ] {
+        assert_eq!(labels(usage, false), [""; 0], "{usage}");
+    }
+}
+
+#[test]
 fn a_span_offers_its_kerning_and_its_pill() {
     for name in ["kerning", "pill"] {
         let usage = format!(r#"Text {{ Span("a").{name}§ }}"#);

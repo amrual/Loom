@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 
@@ -16,15 +17,9 @@ enum LoomIconDisplayStep: Equatable {
 
 enum LoomIconImagePlan {
     static func acceptsVectorSize(_ size: CGSize) -> Bool {
-        size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0
-    }
-
-    static func shouldPrepare(scale: Int, rastered: Set<Int>) -> Bool {
-        (scale == 1 || scale == 2) && !rastered.contains(scale)
-    }
-
-    static func matchingMaskIndex(pixelsWide: Int, pixelsHigh: Int, maskSizes: [(width: Int, height: Int)]) -> Int? {
-        guard pixelsWide > 0 else { return nil }
-        return maskSizes.firstIndex { $0.width == pixelsWide && $0.height == pixelsHigh }
+        var icon = LoomIconRequest()
+        icon.size = (Double(size.width), Double(size.height))
+        _ = loom_picture_layer_open(.init(), 1, false, nil, &icon)
+        return icon.valid
     }
 }

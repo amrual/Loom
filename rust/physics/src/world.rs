@@ -1487,12 +1487,26 @@ impl World {
         let fc = b.faces.len();
         let fvc = b.face_verts.len();
         let ec = b.edges.len();
+        let mut next_fv = 0usize;
+        let valid_faces = b.faces.iter().all(|f| {
+            if f.count < 3
+                || (f.count as usize) > vc
+                || usize::try_from(f.first) != Ok(next_fv)
+            {
+                return false;
+            }
+            next_fv = match next_fv.checked_add(f.count as usize) {
+                Some(end) if end <= fvc => end,
+                _ => return false,
+            };
+            true
+        }) && next_fv == fvc;
         if vc < 3
             || vc > MAX_POLY_VERTICES
             || fc == 0
             || fc > MAX_POLY_FACES
             || b.planes.len() != fc
-            || !b.faces.iter().all(|f| f.count >= 3 && (f.count as usize) <= vc)
+            || !valid_faces
             || !b.face_verts.iter().all(|&v| v >= 0 && (v as usize) < vc)
             || ec > 4 * MAX_POLY_VERTICES
             || !b.edges.iter().all(|e| {

@@ -958,36 +958,77 @@ ScrollView {
         }
     }.padding(12)
 }.fillWidth().fillHeight()"#;
-    for (source, count, size, steps, minimum, budget) in [
-        (messages, 400, [300., 480.], 60, 60, 2.),
-        (grid, 500, [360., 600.], 80, 120, 1.5),
+    let grouped = r#"state head = []
+state pinned = []
+state rest = []
+ScrollView {
+    List(spacing: 0) {
+        for row in head key row.id {
+            Text(row.body).padding(h: 12, v: 8).fillWidth()
+        }
+        if count(pinned) > 0 {
+            VStack(spacing: 0) {
+                for row in pinned key row.id {
+                    Text(row.body).padding(h: 12, v: 8).fillWidth()
+                }
+            }.fillWidth()
+        }
+        for row in rest key row.id {
+            VStack(spacing: 2, alignment: .leading) {
+                Text(row.title).font(size: 14, weight: "medium").lineLimit(1)
+                Text(row.body).font(size: 13).fillWidth()
+            }.padding(h: 12, v: 8).fillWidth().id(row.id)
+        }
+    }
+}.fillWidth().fillHeight()"#;
+    for (source, count, size, steps, minimum, budget, delta) in [
+        (messages, 400, [300., 480.], 60, 60, 2., 6000),
+        (grid, 500, [360., 600.], 80, 120, 1.5, 6000),
+        (grouped, 400, [300., 480.], 60, 60, 2., 240),
+        (grid, 500, [360., 600.], 80, 120, 1.5, 400),
     ] {
-        let items = list((0..count).map(|id: i64| {
-            let body = if id % 2 == 1 { "Short message" } else {
-                "Message with enough words to wrap across multiple lines when the window narrows and unwrap when it widens again"
+        let grouped_row = |i: i64| {
+            let body = if i % 2 == 0 { format!("Short message {i}") } else {
+                format!("Message {i} with enough words to wrap across multiple lines when the window narrows and unwrap when it widens again")
             };
-            record([("id", id.into()), ("title", format!("Item {id}").as_str().into()), ("body", body.into())])
-        }));
-        let mut view = View::new(source, &[("items", items)], Opening {
+            record([("id", format!("r{i}").as_str().into()), ("title", format!("Row {i}").as_str().into()), ("body", body.as_str().into())])
+        };
+        let state = if source == grouped {
+            vec![("head", list([grouped_row(0)])), ("pinned", list((1..5).map(grouped_row))), ("rest", list((5..405).map(grouped_row)))]
+        } else {
+            let items = list((0..count).map(|id: i64| {
+                let body = if id % 2 == 1 { "Short message" } else {
+                    "Message with enough words to wrap across multiple lines when the window narrows and unwrap when it widens again"
+                };
+                record([("id", id.into()), ("title", format!("Item {id}").as_str().into()), ("body", body.into())])
+            }));
+            vec![("items", items)]
+        };
+        let mut view = View::new(source, &state, Opening {
             size, letters: LetterKind { breaks_words: true, ..PLAIN }, ..CHAT
         });
-        view.build(0..240);
-        let realized = view.rows(0).len();
+        let rest = view.lists().len() - 1;
+        let node = view.session().instances()[view.lists()[rest]].node.0;
+        view.page.set_host_rows(vec![loom_runtime::session::HostRows::sparse(node, (0..240).collect()).unwrap()]);
+        view.layout();
+        let realized = view.rows(rest).len();
         assert!(realized > minimum);
-        view.scroll_to(6000.);
+        for offset in (delta..=6000).step_by(delta) {
+            view.scroll_to(offset as f64);
+        }
         let (anchor, top) = view.tops().into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
         let before = view.measures();
         for step in 1..=steps {
             view.surface.viewport.width = size[0] + f64::from(step);
             let options = loom_runtime::page::HostPlacement {
                 curve: None, heights: vec![], holds_hidden_pages: false, resize: true, reflow: false,
-                margin: 250., least_pass_limit: 16_384, measures_per_view: 64, fractional: false,
+                margin: if delta == 6000 { 250. } else { 200. }, least_pass_limit: 16_384, measures_per_view: 64, fractional: false,
             };
             view.page.place_host_frames(&mut view.letters, view.surface, options, &[], vec![], (false, 0, None)).unwrap();
         }
         let measured = (view.measures() - before) as f64 / f64::from(steps);
         assert!(measured < realized as f64 * budget, "{measured} per step for {realized} kept rows");
-        if source == messages {
+        if source != grid {
             assert!((view.tops()[&anchor] - top).abs() <= 0.5);
             assert!(view.page.finish_host_resize());
         } else {
@@ -995,10 +1036,12 @@ ScrollView {
         }
         view.size[0] = view.surface.viewport.width;
         view.layout();
+        assert!(!view.page.finish_host_resize());
         assert!(!view.page.snapshot().unwrap().layout.layout.has_deferred_resize());
-        if source == messages {
+        if source != grid {
             assert!((view.tops()[&anchor] - top).abs() <= 0.5);
         } else {
+            assert!(!view.rows(0).is_empty());
             for index in view.rows(0) {
                 let cell = view.named(&index.to_string());
                 assert!((view.frame(cell)[2] - (440. - 24. - 16.) / 3.).abs() <= 0.5);

@@ -2602,3 +2602,118 @@ fn selecting_either_side_of_a_soft_wrap_is_read_back_on_that_line() {
         page.needs_render = true;
     }
 }
+
+#[test]
+fn rows_with_nested_exit_sources_pack_replay_and_exit_identically() {
+    let _guard = exclusive();
+    let size = [260., 280.];
+    let source = r##"
+state rows = []
+state badge = true
+state pulse = false
+VStack(spacing: 0) {
+    Rect().fill(pulse ? "#3390ec" : "#2288ee").frame(height: 8).fillWidth().animation(0.2)
+    ScrollView {
+        List {
+            for row in rows key row {
+                HStack(spacing: 8) {
+                    ZStack {
+                        Rect().fill("#3390ec").frame(width: 36, height: 36).cornerRadius(18)
+                        if badge && row % 2 == 0 {
+                            Rect().fill("#34c759").frame(width: 10, height: 10).cornerRadius(5)
+                        }
+                    }
+                    .frame(width: 36, height: 36)
+                    .clip()
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 4) {
+                            Text("Chat " + row).font(size: 13, weight: "bold")
+                            if badge && row % 3 == 0 {
+                                Rect().fill("#ff9500").frame(width: 14, height: 10).cornerRadius(3)
+                            }
+                        }
+                        HStack(spacing: 4) {
+                            Text("Preview line for row " + row).font(size: 11).color("secondary")
+                            if row % 2 == 1 {
+                                Rect().fill("#8e8e93").frame(width: 18, height: 12).cornerRadius(6)
+                            }
+                        }
+                    }
+                    .frame(width: 180, height: 40, alignment: .leading)
+                    .clip()
+                }
+                .padding(6)
+                .frame(width: 260, height: 52)
+                .background(row % 2 == 0 ? "#ffffff" : "#f4f4f6")
+                .transition("|fade/0.15/easeOut")
+            }
+        }
+    }
+    .fillWidth().grow()
+}
+.fillWidth().fillHeight()
+"##;
+    let initial = numbers(0..40);
+    let without_second = numbers((0..40).filter(|&i| i != 2));
+    let run = |steps: usize, reuses: bool, act: fn(usize, &mut HostPage, &[u8])| -> (Vec<u8>, usize, (usize, usize)) {
+        let mut page = HostPage::open(source, size, 2., &[("rows", initial.clone()), ("badge", flag(true)), ("pulse", flag(false))]);
+        page.set_list_children(true, reuses);
+        let without = without_second.clone();
+        let (pixels, page) = run_capture(
+            page,
+            size,
+            steps,
+            60.,
+            None,
+            move |page, step| act(step, page, &without),
+            |_| {},
+        );
+        let (sources, nested) = loom_bridge::with_painted_page(page.id, |s| {
+            s.display.drawing().map_or((0, 0), |d| {
+                let first_scope = d.exits.sources.iter().map(|src| src.scope).min().unwrap_or(0);
+                let nested = d.exits.sources.iter().filter(|src| src.scope > first_scope).count();
+                (d.exits.sources.len(), nested)
+            })
+        }).unwrap_or((0, 0));
+        (pixels, page.replayed_rows(), (sources, nested))
+    };
+    let scroll_only = |step: usize, page: &mut HostPage, _: &[u8]| {
+        if step >= 1 {
+            page.scroll([130., 140.], 0., -8., true);
+        }
+    };
+    let painted = run(10, false, scroll_only);
+    let replayed = run(10, true, scroll_only);
+    assert!(replayed.2.0 >= 15 && replayed.2.1 >= 6, "expected nested exit sources, got {:?}", replayed.2);
+    assert_eq!(painted.1, 0);
+    assert!(replayed.1 >= 25, "expected rows with nested exit sources to pack and replay, got {}", replayed.1);
+    assert_eq!(replayed.0, painted.0, "scroll pixels differed");
+
+    let exit_inner_child = |step: usize, page: &mut HostPage, _: &[u8]| {
+        if step < 4 {
+            page.scroll([130., 140.], 0., -4., true);
+        } else if step == 4 {
+            page.set_animated(0.15, "badge", flag(false));
+        }
+    };
+    for steps in [6, 9, 14] {
+        let painted = run(steps, false, exit_inner_child);
+        let replayed = run(steps, true, exit_inner_child);
+        assert!(replayed.1 > 0, "expected replay before inner exit at step {steps}");
+        assert_eq!(replayed.0, painted.0, "inner child exit differed at step {steps}");
+    }
+
+    let exit_whole_row = |step: usize, page: &mut HostPage, without: &[u8]| {
+        if step < 4 {
+            page.scroll([130., 140.], 0., -4., true);
+        } else if step == 4 {
+            page.set_animated(0.15, "rows", without.to_vec());
+        }
+    };
+    for steps in [6, 9, 14] {
+        let painted = run(steps, false, exit_whole_row);
+        let replayed = run(steps, true, exit_whole_row);
+        assert!(replayed.1 > 0, "expected replay before row exit at step {steps}");
+        assert_eq!(replayed.0, painted.0, "whole row exit differed at step {steps}");
+    }
+}

@@ -2,7 +2,7 @@ use super::super::super::swap;
 use crate::desktop::{media::runtime_samples::{copy, dimensions}, shader_fill};
 use super::super::{Batch, DisplayList, Stage, runtime_batch, soft::panel};
 use super::{Error, NativePage, PageResources, Prepared, TextureHosts, resources::{DecodedPicture, Face, NamedPictures, ShapedText}};
-use crate::desktop::media::named_pictures::StandIns;
+use crate::desktop::media::{loom_image_stamp, named_pictures::{HostPicture, StandIns, registered_image_epoch}};
 use loom_render::{
     Kind,
     bindings::SceneEffect,
@@ -64,6 +64,48 @@ struct HeldAsset {
 }
 
 #[derive(Default)]
+struct HeldSprites {
+    images: Vec<(String, (u32, u32))>,
+    epoch: u64,
+}
+
+impl HeldSprites {
+    fn stamped(image: HostPicture) -> (u32, u32) {
+        if image.ticket == 0 { (image.id, loom_image_stamp(image.id)) } else { (0, 0) }
+    }
+
+    fn changed(&self) -> bool {
+        !self.images.is_empty() && self.epoch != registered_image_epoch()
+            || self.images.iter().any(|(_, image)| loom_image_stamp(image.0) != image.1)
+    }
+
+    fn refresh(&mut self, pictures: &mut NamedPictures, frames: &mut ScenePictures) -> bool {
+        let epoch = registered_image_epoch();
+        let mut awaits = false;
+        if self.changed() {
+            self.images.retain(|(name, held)| {
+                if !frames.holds_sprite(name) { return false; }
+                let image = pictures.sprite_image(name);
+                if image.awaits_sprite() {
+                    awaits = true;
+                    return true;
+                }
+                let is_same = image.ticket == 0 && *held == Self::stamped(image);
+                if !is_same { frames.forget_sprite(name); }
+                is_same
+            });
+        }
+        if !awaits { self.epoch = epoch; }
+        awaits
+    }
+
+    fn hold(&mut self, name: &str, image: HostPicture) {
+        self.images.retain(|(held, _)| held != name);
+        self.images.push((name.to_owned(), Self::stamped(image)));
+    }
+}
+
+#[derive(Default)]
 struct ElementTextures {
     held: Vec<HeldTexture>,
     turn: u64,
@@ -74,6 +116,7 @@ struct ElementTextures {
 pub(super) struct DesktopScenes {
     elements: ElementTextures,
     assets: Vec<HeldAsset>,
+    sprites: HeldSprites,
     programs: Vec<Program>,
     pub(super) frames: ScenePictures,
     pub(super) owner: u64,
@@ -139,9 +182,13 @@ impl DesktopScenes {
     }
 
     pub fn assets_changed(&self) -> bool {
+        self.sprites.changed() || self.textures_changed()
+    }
+
+    fn textures_changed(&self) -> bool {
         self.files.has_arrived()
             || self.files.is_due(std::time::Instant::now())
-            || self.assets.iter().any(|asset| crate::desktop::media::loom_image_stamp(asset.image.0) != asset.image.1)
+            || self.assets.iter().any(|asset| loom_image_stamp(asset.image.0) != asset.image.1)
     }
 
     pub(super) fn request_models(&mut self, snapshot: &Snapshot<'_, '_>) {
@@ -190,19 +237,19 @@ impl DesktopScenes {
         #[cfg(feature = "capture")]
         { self.frames.draw_seconds = crate::desktop::window::SCENE_DRAW_SECONDS.get(); }
         if hosts.changed { self.invalidate_textures(); }
-        if self.assets_changed() { self.frames.await_sprite(); }
+        if self.textures_changed() { self.frames.await_sprite(); }
+        let mut awaiting = self.sprites.refresh(pictures, &mut self.frames);
         self.frames.glyph_mask = Some(glyph_mask);
         self.frames.glyph_atlas = Some(glyph_atlas);
         self.frames.direct_glyph_atlas = true;
         self.frames.runs_on_card = Some(crate::desktop::media::fill::is_ready);
         let missing = std::cell::RefCell::new(missing);
-        let (elements, assets) = (&mut self.elements, &mut self.assets);
+        let (elements, assets, sprites) = (&mut self.elements, &mut self.assets, &mut self.sprites);
         elements.turn += 1;
         let turn = elements.turn;
         let stands_in = pictures.stands_in.clone();
         let accent = packed(snapshot.layout.theme.token("accent"), 1.);
         let pictures = std::cell::RefCell::new(pictures);
-        let mut awaiting = false;
         let updated =
             self.frames
                 .prepare_with_panel_images(
@@ -216,10 +263,10 @@ impl DesktopScenes {
                         ).map(Some)
                     },
                     |name| {
-                        pictures
-                            .borrow_mut()
-                            .sprite(name, &mut awaiting)
-                            .and_then(|(w, h, rgba)| PanelTexture::sprite(w, h, rgba).ok())
+                        let image = pictures.borrow_mut().sprite_image(name);
+                        awaiting |= image.awaits_sprite();
+                        sprites.hold(name, image);
+                        NamedPictures::sprite(image).and_then(|(w, h, rgba)| PanelTexture::sprite(w, h, rgba).ok())
                     },
                     |asked| {
                         if let Some(size) = asked.asset {
@@ -1764,6 +1811,81 @@ ZStack(alignment: .topLeading) {{
         let shot = PanelShot::open(&format!("import weather from \"loom:weather\"\n{rain}"));
         assert!(ink(&shot) > 100);
         assert!(shot.bytes() > 200 * 200 * 4);
+    }
+
+    #[cfg(feature = "capture")]
+    thread_local! { static SHEET: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) }; }
+
+    #[cfg(feature = "capture")]
+    extern "C" fn sheet(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
+        SHEET.get().map_or(HostPicture { miss: 1, ..HostPicture::default() }, |id| HostPicture { id, borrowed: true, scale: 1., ..HostPicture::default() })
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_still_scene_shows_the_new_picture_under_the_same_name() {
+        use crate::desktop::media::{loom_image_close, loom_image_create, loom_image_push, named_pictures::{loom_host_page_image_source, loom_host_page_registered_image_changed}};
+        let _guard = exclusive();
+        let [red, blue, green] = [[255, 0, 0, 255], [0, 0, 255, 255], [0, 255, 0, 255_u8]];
+        let fill = |id, first: [u8; 4], last: [u8; 4]| assert!(loom_image_push(id, 4, 1, Some([first, first, last, last].concat().as_slice().into())));
+        for (options, nodes) in [
+            ("", r#"Emitter3D(image: "resource:particles.png", frames: [2, 1], rate: 2, life: 3, velocity: 0, size: 0.5, warmUp: 0.6)"#),
+            (", linear: true", r##"Light(.ambient, intensity: 1); Mesh(.plane).size([8, 1, 2]).position([2, 0, 0]).rotation([90, 0, 0]).material(.gloss("#ffffff", texture: ["asset": "resource:particles.png", "filter": "nearest"]))"##),
+        ] {
+            let [id, other] = [(); 2].map(|()| loom_image_create());
+            SHEET.set(Some(id));
+            loom_host_page_image_source(Some(sheet));
+            let mut shot = PanelShot::open(&format!("Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), paused: true{options}) {{ {nodes} }}.frame(width: 200, height: 200)"));
+            let empty = shot.pixel(100, 100);
+            let mut next = || {
+                shot.draw(0.);
+                let image = shot.pages.pages[0].2.root.scenes.frames.images()[0].pixels.clone();
+                (shot.pixel(100, 100), image)
+            };
+            for (first, last) in [(red, blue), (blue, red)] {
+                fill(id, first, last);
+                let (seen, drawn) = next();
+                assert_eq!(seen, first, "{nodes}");
+                loom_host_page_registered_image_changed();
+                assert!(Arc::ptr_eq(&drawn, &next().1), "{nodes}");
+            }
+            SHEET.set(Some(other));
+            loom_host_page_registered_image_changed();
+            assert_eq!(next().0, blue, "{nodes}");
+            fill(other, green, red);
+            assert_eq!(next().0, green, "{nodes}");
+            SHEET.set(None);
+            loom_host_page_registered_image_changed();
+            assert_eq!(next().0, empty, "{nodes}");
+            loom_host_page_image_source(None);
+            [id, other].into_iter().for_each(|id| loom_image_close(id));
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_page_does_not_wait_for_the_picture_of_a_scene_that_left() {
+        use crate::desktop::media::{loom_image_close, loom_image_create, loom_image_push, named_pictures::{loom_host_page_image_source, loom_host_page_registered_image_changed}};
+        let _guard = exclusive();
+        let [id, other] = [(); 2].map(|()| loom_image_create());
+        assert!(loom_image_push(id, 1, 1, Some([255, 0, 0, 255].as_slice().into())));
+        SHEET.set(Some(id));
+        loom_host_page_image_source(Some(sheet));
+        let mut shot = PanelShot::open("state shown = true\non leave() { shown = false }\nZStack { if shown { Scene3D(paused: true) { Emitter3D(image: \"resource:particles.png\", rate: 2, life: 3, warmUp: 0.6) }.frame(width: 200, height: 200) } }");
+        let waits = |shot: &PanelShot| shot.pages.pages[0].2.root.scenes.awaits();
+        assert!(!waits(&shot));
+        SHEET.set(Some(other));
+        loom_host_page_registered_image_changed();
+        for time in [0.1, 0.2] {
+            shot.draw(time);
+            assert!(waits(&shot), "{time}");
+        }
+        shot.send("leave", 0.3);
+        shot.draw(0.3);
+        shot.draw(0.4);
+        assert!(!waits(&shot));
+        loom_host_page_image_source(None);
+        [id, other].into_iter().for_each(|id| loom_image_close(id));
     }
 
     #[cfg(feature = "capture")]

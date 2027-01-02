@@ -43,9 +43,20 @@ typedef struct {
     double top, bottom, duration, first, start, end, last;
     bool changes, moves;
 } LoomGradientTrack;
+typedef struct {
+    LoomControlRect launch, snapshot;
+    double radius, now, until, next, duration;
+    bool usesOverlay, animating, releaseOverlay, hasSnapshot, mask, covered, drawn, sample, fade, sampled, polling, drop;
+} LoomFlightTrack;
+typedef struct {
+    LoomControlRect frame, bounds, local, smooth;
+    double corners[4], radius, singleRadius, pathY, scaleY, layerRadius;
+    size_t count;
+    bool flipsY, overflows, unlimited, continuous, adds, matches, rounded, drawn, finish;
+} LoomHostedClip;
 LoomBridgeAnswer loom_layer_tracks(const uint8_t *_Nullable record, size_t count, LoomLayerSurface surface, uint8_t *_Nullable out, size_t capacity,
                                    LoomRowTrack *_Nullable row, const intptr_t *_Nullable entries, const bool *_Nullable clipping, LoomRowPart *_Nullable parts, size_t length,
-                                   LoomRowBatch *_Nullable batch, LoomRowEvent event, LoomGradientTrack *_Nullable gradient);
+                                   LoomRowBatch *_Nullable batch, LoomRowEvent event, LoomGradientTrack *_Nullable gradient, LoomFlightTrack *_Nullable flight, LoomHostedClip *_Nullable clip);
 LoomBridgeAnswer loom_host_keyframes(const uint8_t *_Nonnull input, size_t count, uint8_t *_Nonnull out, size_t capacity);
 LoomParsedCurve loom_curve_value(const uint8_t *_Nonnull data, size_t length);
 LoomParsedCurve loom_curve_continue(LoomParsedCurve curve, double distance, double remaining, double next);

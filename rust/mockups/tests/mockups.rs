@@ -84,7 +84,12 @@ fn list_and_mockup_follow_the_folder() {
     let state = folder.state("Alpha").unwrap();
     assert_eq!(state.get("name"), Some(&Value::String("x".into())));
     assert!(folder.state("zeta").unwrap().get("name").is_none());
-    assert!(folder.state("missing").is_err());
+    // The bridge answers the same sentence Swift used to throw before its state check; the mockup
+    // path relies on it, so the exact text is part of the contract.
+    assert_eq!(
+        folder.state("missing").unwrap_err().to_string(),
+        "No mockup named missing."
+    );
     fs::write(dir.join("Broken.loom"), "").unwrap();
     fs::write(dir.join("Broken.json"), "[1]").unwrap();
     assert_eq!(folder.state("Broken").unwrap_err().to_string(), "Broken.json must be a JSON object.");

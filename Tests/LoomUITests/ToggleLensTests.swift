@@ -1,4 +1,5 @@
 import AppKit
+import CLoomMacDisplay
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
@@ -84,7 +85,7 @@ final class ToggleLensTests: LoomUITestCase {
             if glassy {
                 let glass = try XCTUnwrap(shown.glass)
                 XCTAssertTrue(glass.root.superlayer === shown.lens)
-                XCTAssertEqual(try XCTUnwrap(glass.stage.state?.progress), 1, accuracy: 1e-3)
+                XCTAssertEqual(try XCTUnwrap(glass.surface?.backdrop.opacity), 1, accuracy: 1e-3)
                 XCTAssertNotNil(glass.surface)
                 assertOver(shown.lensFrame, lifted)
             } else {
@@ -104,7 +105,7 @@ final class ToggleLensTests: LoomUITestCase {
             show(view, at: start + 5)
             XCTAssertEqual(shown.knob?.opacity, 1)
             XCTAssertNil(shown.lens, "lens \(lens)")
-            XCTAssertEqual(view.thumbLenses.mounted.count, 0)
+            XCTAssertEqual(view.mountedLensCount, 0)
         }
     }
 
@@ -367,7 +368,7 @@ final class ToggleLensTests: LoomUITestCase {
         if LoomLensLayers.available {
             assertOver(shown.lensFrame, shown.knobFrame)
             XCTAssertEqual(shown.knob?.opacity, 0)
-            XCTAssertEqual(view.thumbLenses.mounted.count, 1)
+            XCTAssertEqual(view.mountedLensCount, 1)
         }
         view.runtime.set("round", .int(1))
         view.updateNow()
@@ -378,7 +379,7 @@ final class ToggleLensTests: LoomUITestCase {
         XCTAssertEqual(reused.knobFrame, rest)
         XCTAssertNil(reused.lens)
         XCTAssertEqual(reused.knob?.opacity, 1)
-        XCTAssertEqual(view.thumbLenses.mounted.count, 0)
+        XCTAssertEqual(view.mountedLensCount, 0)
         view.mouseUp(with: mouse(.leftMouseUp, at: next, in: view))
         XCTAssertEqual(reused.knobFrame, rest)
         show(view, at: start + 2)
@@ -397,11 +398,10 @@ struct MountedSwitch {
         guard let root = view.layer else { return [] }
         let area = view.rect(of: toggle).insetBy(dx: -12, dy: -12)
         var found: [CALayer] = []
-        let hosts = view.thumbLenses.mounted.values.map(\.host)
         func visit(_ layer: CALayer) {
             let frame = root.convert(layer.bounds, from: layer)
             if layer !== root, !frame.isEmpty, area.contains(frame) { found.append(layer) }
-            if !hosts.contains(where: { $0 === layer }) { layer.sublayers?.forEach(visit) }
+            if !(LoomMacKeptPaint(layer) is LoomLensLayers) { layer.sublayers?.forEach(visit) }
         }
         visit(root)
         return found
@@ -413,10 +413,9 @@ struct MountedSwitch {
     var knob: CALayer? { parts.last { $0.shadowOpacity > 0 } }
     var track: CALayer? { parts.first { $0.shadowOpacity == 0 } }
     var lens: CALayer? { layers.first { $0 !== knob && $0 !== track } }
-    var glass: LoomLensLayers? { view.thumbLenses.mounted.values.first { $0.host === lens }?.lens }
+    var glass: LoomLensLayers? { lens.flatMap { LoomMacKeptPaint($0) as? LoomLensLayers } }
     var lensFrame: CGRect? {
-        guard let lens, let frame = glass?.stage.state?.frame else { return nil }
-        return view.layer?.convert(frame, from: lens)
+        frame(glass?.surface?.surface)
     }
     var knobFrame: CGRect? { frame(knob) }
     var trackFrame: CGRect? { frame(track) }

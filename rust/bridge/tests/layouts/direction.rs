@@ -176,3 +176,12 @@ on by(points) { scroll.by("s", points, false) }"#;
         }
     }
 }
+
+#[test]
+fn page_direction_is_visible_to_document_text() {
+    let source = r#"VStack { Text(env.rtl ? "right" : "left").id("t") }"#;
+    for (rtl, expected) in [(false, "left"), (true, "right")] {
+        let page = open(source, &[("env.rtl", rtl.into())], [100., 60.], rtl);
+        assert_eq!(page.property_of("t"), expected);
+    }
+}

@@ -23,9 +23,82 @@ pub fn drop_look(scale: f64, duration: f64, fade: f64, spring: bool, elapsed: f6
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Track {
+    launch: crate::scroll::ControlRect,
+    snapshot: crate::scroll::ControlRect,
+    radius: f64,
+    now: f64,
+    until: f64,
+    next: f64,
+    duration: f64,
+    uses_overlay: bool,
+    animating: bool,
+    release_overlay: bool,
+    has_snapshot: bool,
+    mask: bool,
+    covered: bool,
+    drawn: bool,
+    sample: bool,
+    fade: bool,
+    sampled: bool,
+    polling: bool,
+    drop: bool,
+}
+
+impl Track {
+    pub(crate) fn plan(&mut self) {
+        self.release_overlay = !self.uses_overlay && !self.animating;
+        self.snapshot = flights::parked_frame(self.has_snapshot.then_some(self.snapshot.into()), self.launch.into()).into();
+        self.mask = self.radius > 0.;
+        self.duration = flights::STAND_IN_FADE_DURATION;
+        self.drop = !self.covered;
+        self.fade = self.covered && (self.now >= self.until || self.sampled && self.drawn);
+        self.sample = self.covered && !self.fade && !self.sampled;
+        if self.covered && self.sampled && !self.fade && !self.polling {
+            self.polling = true;
+            self.next = flights::STAND_IN_POLL_INTERVAL;
+        }
+    }
+}
+
 #[cfg(test)]
 mod landing_tests {
     use super::*;
+
+    #[test]
+    fn frames_and_lifecycles() {
+        use crate::scroll::ControlRect;
+        let mut t = Track {
+            snapshot: ControlRect { x: 1., y: 2., width: 3., height: 4. },
+            launch: ControlRect { x: 5., y: 6., width: 7., height: 8. },
+            has_snapshot: true,
+            radius: 4.,
+            covered: true,
+            now: 1.,
+            until: 2.,
+            ..Track::default()
+        };
+        let frame = |r: ControlRect| [r.x, r.y, r.width, r.height];
+        t.plan();
+        assert_eq!(frame(t.snapshot), [1., 2., 3., 4.]);
+        assert!(t.mask && t.release_overlay && !t.fade && t.sample);
+        t.has_snapshot = false;
+        t.radius = 0.;
+        t.uses_overlay = true;
+        t.now = 2.;
+        t.plan();
+        assert_eq!(frame(t.snapshot), [5., 6., 7., 8.]);
+        assert!(!t.mask && !t.release_overlay && t.fade && !t.sample);
+        t.uses_overlay = false;
+        t.animating = true;
+        t.now = 1.;
+        t.sampled = true;
+        t.drawn = true;
+        t.plan();
+        assert!(!t.release_overlay && t.fade);
+    }
 
     #[test]
     fn target_clipping_and_normalized_ghost_crop() {

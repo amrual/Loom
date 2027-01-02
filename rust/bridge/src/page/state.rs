@@ -185,7 +185,8 @@ pub(super) fn outcome(live: &mut LivePage, before: u64, mut out: frame::Writer) 
     }
     live.page.take_scroll_effects().ok()?;
     live.page.hold_effects(false);
-    let landed = live.page.take_landed_scrolls();
+    live.collect_landings();
+    let landed = std::mem::take(&mut live.display_landings);
     if !landed.is_empty() {
         let count = u32::from_le_bytes(out.0[at..at + 4].try_into().ok()?) + landed.len() as u32;
         out.0[at..at + 4].copy_from_slice(&count.to_le_bytes());

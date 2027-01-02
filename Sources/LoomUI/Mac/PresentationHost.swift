@@ -40,6 +40,7 @@ public final class LoomPresentationHost: NSView {
 }
 
 extension LoomFlights {
+    static let dropKey = "loom.flight.drop"
     static var overlays: [ObjectIdentifier: LoomPresentationHost] = [:]
 
     static func unclippedHost(frame: CGRect) -> LoomPresentationHost {
@@ -67,23 +68,32 @@ extension LoomFlights {
         guard let window else { return }
         let key = ObjectIdentifier(window)
         guard let overlay = overlays[key] else { return }
-        guard LoomPresentationHostPlan.shouldReleaseOverlay(
-            usesOverlay: registry?.observe([.string("parked"), .string("window"), .int(Int(bitPattern: key))])?.firstFlag == true,
-            hasDropAnimation: overlay.layer?.sublayers?.contains(where: { $0.animation(forKey: LoomPresentationHostPlan.dropKey) != nil }) == true
-        ) else { return }
+        var track = LoomFlightTrack()
+        track.usesOverlay = registry?.observe([.string("parked"), .string("window"), .int(Int(bitPattern: key))])?.firstFlag == true
+        if !track.usesOverlay {
+            track.animating = overlay.layer?.sublayers?.contains { $0.animation(forKey: dropKey) != nil } == true
+        }
+        _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, &track, nil)
+        guard track.releaseOverlay else { return }
         overlay.removeFromSuperview()
         overlays[key] = nil
     }
 
     static func park(_ launch: LoomFlightLaunch, in window: LoomHostWindow) -> CALayer? {
         guard let snapshot = launch.snapshot, let overlay = overlay(in: window), let layer = overlay.layer else { return nil }
+        var track = LoomFlightTrack()
+        track.launch = LoomControlRect(launch.frame)
+        track.hasSnapshot = launch.snapshotFrame != nil
+        track.snapshot = LoomControlRect(launch.snapshotFrame)
+        track.radius = launch.cornerRadius
+        _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, &track, nil)
         let parked = CALayer()
         parked.contents = snapshot
         parked.contentsGravity = .resize
         parked.cornerRadius = launch.cornerRadius
-        parked.masksToBounds = LoomPresentationHostPlan.shouldMaskParked(cornerRadius: launch.cornerRadius)
+        parked.masksToBounds = track.mask
         LoomLayerTransaction.still {
-            parked.frame = overlay.convert(LoomPresentationHostPlan.parkedFrame(snapshotFrame: launch.snapshotFrame, launchFrame: launch.frame), from: nil)
+            parked.frame = overlay.convert(track.snapshot.tokenRect, from: nil)
             layer.addSublayer(parked)
         }
         return parked
@@ -101,7 +111,7 @@ extension LoomFlights {
         group.duration = drop.span
         group.fillMode = .forwards
         group.isRemovedOnCompletion = false
-        parked.add(group, forKey: LoomPresentationHostPlan.dropKey)
+        parked.add(group, forKey: dropKey)
         LoomLayerTransaction.commit()
     }
 
@@ -134,20 +144,20 @@ enum LoomFlightStandIns {
     static func check() {
         let pass = queue.check(at: CACurrentMediaTime(), covers: { $0.superlayer === $1 }, isDrawn: { hasVisiblePixels($0.contents) || $0.sublayers?.contains { $0.name != ImageLayer.placeholderName && hasVisiblePixels($0.contents) } == true })
         for poster in pass.dropped { poster.removeFromSuperlayer() }
-        for poster in pass.fading { fade(poster) }
+        for poster in pass.fading { fade(poster, duration: pass.duration) }
         guard pass.schedulesNext else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + LoomPresentationHostPlan.standInPollInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + pass.next) {
             queue.pollFired()
             check()
         }
     }
 
-    static func fade(_ poster: CALayer) {
+    static func fade(_ poster: CALayer, duration: Double) {
         LoomLayerTransaction.begin(animated: false)
         CATransaction.setCompletionBlock { [weak poster] in poster?.removeFromSuperlayer() }
         poster.opacity = 0
-        let fade = CABasicAnimation("opacity", from: 1, to: 0, seconds: LoomPresentationHostPlan.standInFadeDuration, curve: .init(name: .easeInEaseOut))
-        poster.add(fade, forKey: LoomPresentationHostPlan.standInFadeKey)
+        let fade = CABasicAnimation("opacity", from: 1, to: 0, seconds: duration, curve: .init(name: .easeInEaseOut))
+        poster.add(fade, forKey: "loom.flight.standIn")
         LoomLayerTransaction.commit()
     }
 

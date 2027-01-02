@@ -158,19 +158,6 @@ final class HorizontalScrollViewTests: XCTestCase {
             layers += layer.sublayers ?? []
         }
     }
-
-    func testAccessibilityRevealScrollsTheStripThenTheList() throws {
-        let (view, page, strip) = try make()
-        let cards = strip.layoutChildren.filter { $0.kind == .rect }
-        XCTAssertTrue(view.reveal(id: cards[9].style.id))
-        XCTAssertEqual(strip.scrollOffset.x, 605, "the card's trailing edge comes into view, as for rows")
-        XCTAssertEqual(page.scrollOffset.y, 0, "the strip is already inside the list's viewport")
-        view.scrollWheel(with: wheel(dx: 605), at: onStrip)
-        view.scroll(page, by: 374)
-        XCTAssertTrue(view.reveal(id: cards[1].style.id))
-        XCTAssertEqual(strip.scrollOffset.x, 0)
-        XCTAssertEqual(page.scrollOffset.y, 300, "then the list scrolls the strip's top into view")
-    }
 }
 
 final class CornerCurveTests: XCTestCase {

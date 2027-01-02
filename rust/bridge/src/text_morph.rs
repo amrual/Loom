@@ -45,8 +45,8 @@ pub(crate) struct LoomTextMorphEdit {
     leave: f64,
     show: f64,
     reveal: [f64; 4],
-    atlas_width: usize,
-    atlas_height: usize,
+    pub atlas_width: usize,
+    pub atlas_height: usize,
 }
 
 #[repr(C)]
@@ -378,50 +378,7 @@ pub(crate) struct LoomTextMorphLayer {
 }
 
 /// Where a letter stands in its text and in the picture of the letters.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct LoomTextMorphCell {
-    frame: [f64; 4],
-    contents: [f64; 4],
-}
-
-impl LoomTextMorphCell {
-    fn normalize(&mut self, width: f64, height: f64) {
-        let [x, y, w, h] = self.frame;
-        self.contents = [x / width, y / height, w / width, h / height];
-    }
-}
-
-pub(crate) fn pack(cells: &mut [LoomTextMorphCell], limit: usize) -> Option<LoomTextMorphEdit> {
-    if cells.is_empty() { return Some(LoomTextMorphEdit::default()); }
-    let mut widest = 0.;
-    let mut area = 0.;
-    let limit = limit.min(4096) as f64;
-    for cell in &*cells {
-        let [_, _, width, height] = cell.frame;
-        if !(width > 0. && height > 0. && width <= limit && height <= limit) { return None; }
-        widest = f64::max(widest, width);
-        area += (width + 1.) * (height + 1.);
-    }
-    let side = limit.min(widest + (area.sqrt() * 1.15).floor().max(1.));
-    let (mut x, mut y, mut row, mut width) = (0., 0., 0., 0.);
-    for cell in &mut *cells {
-        let [_, _, w, h] = cell.frame;
-        if x > 0. && x + w > side {
-            x = 0.;
-            y += row + 1.;
-            row = 0.;
-        }
-        if y + h > limit { return None; }
-        cell.frame = [x, y, w, h];
-        width = f64::max(width, x + w);
-        row = f64::max(row, h);
-        x += w + 1.;
-    }
-    let height = y + row;
-    for cell in cells { cell.normalize(width, height); }
-    Some(LoomTextMorphEdit { atlas_width: width as usize, atlas_height: height as usize, ..Default::default() })
-}
+pub(crate) use loom_render::glyph_atlas::TextCell as LoomTextMorphCell;
 
 /// A background or a highlight of a text that an app laid out.
 #[repr(C)]
@@ -738,39 +695,11 @@ mod tests {
         assert!(slices(&[b'a' as u16, b'b' as u16], &[line, line], &[0., 1., 0., 1.], size, [Raster::default(); 2], [0.; 2], true, &mut output).is_none());
     }
 
-    #[test]
-    fn packed_glyphs_stay_inside_and_apart() {
-        let empty = pack(&mut [], 4096).unwrap();
-        assert_eq!([empty.atlas_width, empty.atlas_height], [0, 0]);
-        let sizes = (0..60).map(|i| [(5 + i * 7 % 23) as f64, (6 + i * 5 % 17) as f64]);
-        let mut cells: Vec<_> = sizes.clone().map(|[w, h]| LoomTextMorphCell {
-            frame: [0., 0., w, h], contents: [0.; 4],
-        }).collect();
-        let plan = pack(&mut cells, 4096).unwrap();
-        for (index, [w, h]) in sizes.enumerate() {
-            let [x, y, width, height] = cells[index].frame;
-            assert_eq!([width, height], [w, h]);
-            assert!(x >= 0. && y >= 0.);
-            assert!(x + w <= plan.atlas_width as f64 && y + h <= plan.atlas_height as f64);
-            for other in &cells[index + 1..] {
-                let [left, top, wide, high] = other.frame;
-                assert!(left >= x + w + 1. || left + wide + 1. <= x || top >= y + h + 1. || top + high + 1. <= y);
-            }
-        }
-        assert!(pack(&mut cells, 20).is_none());
-    }
-
-    #[test]
-    fn atlas_cell_has_the_size_of_the_frame_in_pixels() {
-        let mut cell = LoomTextMorphCell { frame: [12., 12., 12., 12.], contents: [0.; 4] };
-        cell.normalize(48., 24.);
-        assert_eq!(cell.contents, [0.25, 0.5, 0.25, 0.5]);
-    }
-
     fn cells(letters: &[LoomTextMorphLetter]) -> Vec<LoomTextMorphCell> {
         let cell = |(at, letter): (usize, &LoomTextMorphLetter)| LoomTextMorphCell {
             frame: [letter.x, letter.y - 8., 8., 10.],
             contents: [at as f64 / 10., 0., 0.1, 1.],
+            ..Default::default()
         };
         letters.iter().enumerate().map(cell).collect()
     }

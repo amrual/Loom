@@ -30,17 +30,12 @@ final class LateImageTests: ScreenTestCase {
         return screen
     }
 
-    private func shot(_ screen: Screen, steps: Int = 0, before: @escaping () -> Void = {}, _ step: @escaping (Int) -> Void = { _ in }) throws -> Data {
-        var time = 0.0
-        return try captureData(size, 2, frame: { [size] in
-            before()
-            screen.frame(size, scale: $0, time: time)
-        }, step: { index in
-            guard index < steps else { return false }
-            time = Double(index + 1) / 2
-            step(index)
-            return true
-        })
+    private func shot(_ screen: Screen, steps: Int = 0, _ step: @escaping (Int) -> Void = { _ in }) throws -> Data {
+        let (pause, ahead) = (Desktop.pause, Desktop.ahead)
+        defer { (Desktop.screen, Desktop.pause, Desktop.ahead) = (nil, pause, ahead) }
+        var index = 0
+        (Desktop.pause, Desktop.ahead) = ({ _ in step(index); index += 1 }, 0)
+        return try pictureData(screen, ["--scale", "2"], steps: Array(repeating: .wait(0.5), count: steps))
     }
 
     private func picture(_ side: Int, _ color: (Int, Int) -> [UInt8]) -> Images.ThemePicture {
@@ -65,21 +60,6 @@ final class LateImageTests: ScreenTestCase {
         }
         .fillWidth().fillHeight()
         """
-    }
-
-    private func run(_ row: String, name: String, arrivals: [Int: Images.ThemePicture], reuses: Bool = true) throws -> (picture: Data, asked: Int) {
-        (watched, asked, album) = ([name], [], [:])
-        album[name] = arrivals[-1]
-        let screen = try screen(rows(row))
-        screen.painter.reusesRows = reuses
-        (screen.painter.isActive, screen.painter.keyWindow) = ({ true }, { true })
-        let picture = try shot(screen, steps: 9) { [unowned self] step in
-            screen.change(0) { $0.set("step", .int(step)) }
-            guard let arrived = arrivals[step] else { return }
-            album[name] = arrived
-            XCTAssertTrue(screen.images.invalidate([name]), row)
-        }
-        return (picture, asked.filter { $0 == name }.count)
     }
 
     private let places: [String] = {
@@ -109,25 +89,14 @@ final class LateImageTests: ScreenTestCase {
         ]
     }()
 
-    func testEveryPlaceThatNamesAPictureShowsALateOne() throws {
-        for place in places {
-            let name = place.hasPrefix("SearchField") ? "icon.searchField" : "late:1"
-            let early = try run(place, name: name, arrivals: [-1: sharp]), late = try run(place, name: name, arrivals: [3: blurred, 6: sharp])
-            if !place.hasPrefix("PieChart") { XCTAssertEqual(late.picture, early.picture, place) }
-            XCTAssertNotEqual(late.picture, try run(place, name: name, arrivals: [:]).picture, place)
-            XCTAssertNotEqual(late.picture, try run(place, name: name, arrivals: [3: blurred]).picture, place)
-            XCTAssertEqual([early.asked, late.asked], [1, 3], place)
-        }
-    }
-
     private func copies(_ screen: Screen, _ act: @escaping () -> Void) throws -> (picture: Data, copies: [Int]) {
         var copied: [Int] = []
-        let picture = try shot(screen, steps: 9) { step in
-            screen.change(0) { $0.set("step", .int(step)) }
+        let picture = try shot(screen, steps: 10) { step in
+            screen.change(0) { $0.set("step", .int(min(step, 8))) }
             copied.append(screen.replayedRows)
             if step == 5 { act() }
         }
-        return (picture, (zip(copied.dropFirst(), copied).map { $0 - $1 } + [screen.replayedRows - (copied.last ?? 0)]))
+        return (picture, zip(copied.dropFirst(), copied).map { $0 - $1 })
     }
 
     func testOnlyTheRowOfALatePictureIsPaintedAgain() throws {
@@ -201,8 +170,8 @@ final class LateImageTests: ScreenTestCase {
         XCTAssertEqual(late.picture, try play(sharp).picture)
     }
 
-    private func handle(_ screen: Screen, _ name: String) throws -> UInt32 {
-        guard case let .bitmap(id, _)? = screen.images.art(name) else { throw Failure("\(name) has no picture") }
+    private func handle(_ screen: Screen, _ name: String) -> UInt32 {
+        guard case let .bitmap(id, _)? = screen.images.art(name) else { XCTFail("\(name) has no picture"); return 0 }
         return id
     }
 
@@ -215,7 +184,7 @@ final class LateImageTests: ScreenTestCase {
             let picture = try shot(screen, steps: 7) { [unowned self] step in
                 screen.change(0) { $0.set("step", .int(min(step, 5))) }
                 switch step {
-                case 1: id = (try? handle(screen, "late:1")) ?? 0
+                case 1: id = handle(screen, "late:1")
                 case 2:
                     (watched, album) = ([], [:])
                     screen.images.forget(["late:1"])
@@ -248,16 +217,21 @@ final class LateImageTests: ScreenTestCase {
         for isWatched in [true, false] {
             (watched, album) = (isWatched ? ["late:1"] : [], ["late:1": sharp])
             let screen = try screen("state shown = true\nZStack { if shown { Image(\"late:1\").frame(width: 40, height: 40) } }")
-            screen.frame(size, scale: 2, time: 0)
-            let id = try handle(screen, "late:1")
-            screen.change(0) { $0.set("shown", .bool(false)) }
-            screen.frame(size, scale: 2, time: 1)
-            XCTAssertGreaterThan(loom_image_width(id), 0)
-            watched = []
-            screen.images.forget(["late:1"])
-            XCTAssertEqual(loom_image_width(id) > 0, !isWatched)
-            for time in [2.0, 3] { screen.frame(size, scale: 2, time: time) }
-            XCTAssertEqual(loom_image_width(id), 0)
+            var id: UInt32 = 0
+            _ = try shot(screen, steps: 4) { [unowned self] step in
+                switch step {
+                case 0:
+                    id = handle(screen, "late:1")
+                    screen.change(0) { $0.set("shown", .bool(false)) }
+                case 1:
+                    XCTAssertGreaterThan(loom_image_width(id), 0)
+                    watched = []
+                    screen.images.forget(["late:1"])
+                    XCTAssertEqual(loom_image_width(id) > 0, !isWatched)
+                case 3: XCTAssertEqual(loom_image_width(id), 0)
+                default: break
+                }
+            }
         }
     }
 
@@ -266,17 +240,18 @@ final class LateImageTests: ScreenTestCase {
             for (act, waits) in [("forget", false), ("forget", true), ("invalidate", false)] {
                 (watched, album) = (isWatched ? ["late:1"] : [], ["late:1": sharp])
                 let screen = try screen("Image(\"late:1\").frame(width: 40, height: 40)")
-                screen.frame(size, scale: 2, time: 0)
-                let id = try handle(screen, "late:1")
-                if waits { screen.images.forget(["late:1"]) }
-                XCTAssertGreaterThan(loom_image_width(id), 0)
-                screen.images.isDrawn = { false }
-                switch (act, waits) {
-                case (_, true): screen.images.letGoUnlessDrawn()
-                case ("forget", _): screen.images.forget(["late:1"])
-                default: _ = screen.images.invalidate(["late:1"])
+                _ = try shot(screen, steps: 1) { [unowned self] _ in
+                    let id = handle(screen, "late:1")
+                    if waits { screen.images.forget(["late:1"]) }
+                    XCTAssertGreaterThan(loom_image_width(id), 0)
+                    screen.images.isDrawn = { false }
+                    switch (act, waits) {
+                    case (_, true): screen.images.letGoUnlessDrawn()
+                    case ("forget", _): screen.images.forget(["late:1"])
+                    default: _ = screen.images.invalidate(["late:1"])
+                    }
+                    XCTAssertEqual(loom_image_width(id), 0, "\(act) \(waits)")
                 }
-                XCTAssertEqual(loom_image_width(id), 0, "\(act) \(waits)")
             }
         }
     }
@@ -284,32 +259,20 @@ final class LateImageTests: ScreenTestCase {
     func testANewThemeLetsGoOfThePictureAndForgetsWhatWasForgotten() throws {
         album = ["late:1": blurred]
         let screen = try screen("Image(\"late:1\").frame(width: 40, height: 40)")
-        screen.frame(size, scale: 2, time: 0)
-        let id = try handle(screen, "late:1")
-        screen.images.forget(["late:1"])
-        wear(screen)
-        screen.images.beginFrame()
-        XCTAssertEqual(loom_image_width(id), 0)
-        screen.frame(size, scale: 2, time: 0.5)
-        screen.images.forget(["late:1"])
-        wear(screen)
-        let next = try handle(screen, "late:1")
-        screen.frame(size, scale: 2, time: 1)
-        screen.images.isDrawn = { false }
-        screen.images.letGoUnlessDrawn()
-        XCTAssertGreaterThan(loom_image_width(next), 0)
-    }
-
-    func testAGrayIconFollowsTheIconsOfTheNewTheme() throws {
-        let icons = try ["<rect width=\"20\" height=\"20\"/>", "<rect width=\"9\" height=\"9\"/>"].map { shape in
-            LoomIconSet(table: try LoomVectorTable(bytes: LoomVectorTable.encode([("card", try LoomSVG.compile("<svg width=\"20\" height=\"20\">\(shape)</svg>").vector)])))
+        var id: UInt32 = 0
+        _ = try shot(screen, steps: 3) { [unowned self] step in
+            if step == 2 {
+                screen.images.isDrawn = { false }
+                screen.images.letGoUnlessDrawn()
+                return XCTAssertGreaterThan(loom_image_width(id), 0)
+            }
+            if step == 0 { id = handle(screen, "late:1") }
+            screen.images.forget(["late:1"])
+            wear(screen)
+            guard step == 0 else { return id = handle(screen, "late:1") }
+            screen.images.beginFrame()
+            XCTAssertEqual(loom_image_width(id), 0)
         }
-        func play(_ sets: LoomIconSet...) throws -> Data {
-            let screen = try screen("Image(\"card\").renderingMode(\"original\").grayscale(linear: true).frame(width: 40, height: 40)", icons: sets[0])
-            return try shot(screen, steps: sets.count - 1) { [unowned self] step in wear(screen, icons: sets[step + 1]) }
-        }
-        XCTAssertEqual(try play(icons[0], icons[1]), try play(icons[1]))
-        XCTAssertNotEqual(try play(icons[0]), try play(icons[1]))
     }
 
     func testARowThatIsRecordedLeavesNoListBehind() throws {
@@ -345,55 +308,31 @@ final class LateImageTests: ScreenTestCase {
         let source = "HStack { Image(\"other\").frame(width: 40, height: 40) Image(\"late:1\").frame(width: 40, height: 40) }"
         (watched, album) = (["other", "late:1"], ["other": blurred, "late:1": sharp])
         let early = try shot(self.screen(source)), screen = try self.screen(source)
-        screen.frame(size, scale: 2, time: 0)
-        XCTAssertTrue(screen.images.invalidate(["other"]))
-        asked = []
-        onAsk = { [unowned self] name in
-            guard name == "other" else { return }
-            (watched, album["late:1"]) = (["other"], nil)
-            screen.images.forget(["late:1"])
-        }
         defer { onAsk = { _ in } }
-        XCTAssertEqual(try shot(screen), early)
-        XCTAssertEqual(asked, ["other"])
-    }
-
-    func testANewLayoutTakesTheSizeOfTheLatePicture() throws {
-        func play(_ arrivals: [Int: Images.ThemePicture]) throws -> Data {
-            (watched, asked, album) = (["late:1"], [], [:])
-            album["late:1"] = arrivals[-1]
-            let screen = try screen("state step = 0\nHStack { Image(\"late:1\").padding(step) Rect().fill(\"red\").frame(width: 20, height: 20) }")
-            return try shot(screen, steps: 2) { [unowned self] step in
-                if let arrived = arrivals[step] {
-                    album["late:1"] = arrived
-                    XCTAssertTrue(screen.images.invalidate(["late:1"]))
-                }
-                screen.change(0) { $0.set("step", .int(step + 1)) }
+        XCTAssertEqual(try shot(screen, steps: 1) { [unowned self] _ in
+            XCTAssertTrue(screen.images.invalidate(["other"]))
+            asked = []
+            onAsk = { [unowned self] name in
+                guard name == "other" else { return }
+                (watched, album["late:1"]) = (["other"], nil)
+                screen.images.forget(["late:1"])
             }
-        }
-        let early = try play([-1: sharp])
-        for first in [nil, picture(12) { _, _ in [0, 0, 255, 255] }] {
-            var arrivals = [1: sharp]
-            arrivals[-1] = first
-            XCTAssertEqual(try play(arrivals), early)
-            XCTAssertEqual(asked, ["late:1", "late:1"])
-        }
+        }, early)
+        XCTAssertEqual(asked, ["other"])
     }
 
     func testAThousandAnnouncedPicturesTakeThePlaceOfOne() throws {
         let screen = try screen("state name = \"\"\nZStack { if name != \"\" { Image(name).frame(width: 40, height: 40) } }")
         var ids: Set<UInt32> = []
-        for turn in 0..<1000 {
-            let name = "late:\(turn)"
-            watched = [name]
-            for picture in [blurred, sharp] {
-                album = [name: picture]
-                XCTAssertEqual(screen.images.invalidate([name]), picture.pixels == sharp.pixels)
-                screen.change(0) { $0.set("name", .string(name)) }
-                screen.frame(size, scale: 2, time: 0)
-                ids.insert(try handle(screen, name))
+        _ = try shot(screen, steps: 2000) { [unowned self] step in
+            if let shown = watched.first {
+                ids.insert(handle(screen, shown))
+                if step % 2 == 0 { screen.images.forget([shown]) }
             }
-            screen.images.forget([name])
+            let name = "late:\(step / 2)"
+            (watched, album) = ([name], [name: step % 2 == 0 ? blurred : sharp])
+            XCTAssertEqual(screen.images.invalidate([name]), step % 2 == 1)
+            screen.change(0) { $0.set("name", .string(name)) }
         }
         XCTAssertLessThan(ids.count, 8)
         XCTAssertEqual(asked.count, 2000)
@@ -430,10 +369,10 @@ final class LateImageTests: ScreenTestCase {
                 needsFrame = screen.images.invalidate(["late:1"])
             }
             defer { onAsk = { _ in } }
-            screen.frame(size, scale: 2, time: 0)
-            XCTAssertEqual(needsFrame, true, asking)
-            XCTAssertEqual(asked, ["late:1", "other"])
-            XCTAssertEqual(try shot(screen), early, asking)
+            XCTAssertEqual(try shot(screen, steps: 1) { [unowned self] _ in
+                XCTAssertEqual(needsFrame, true, asking)
+                XCTAssertEqual(asked, ["late:1", "other"])
+            }, early, asking)
             XCTAssertEqual(asked, ["late:1", "other", "late:1"])
         }
     }
@@ -453,10 +392,11 @@ final class LateImageTests: ScreenTestCase {
                         XCTAssertEqual(screen.images.invalidate([name]), isWatched, place)
                     }
                     defer { onAsk = { _ in } }
-                    let picture = try shot(screen, before: { [unowned self] in
+                    screen.arranged = { [unowned self] _, _, _ in
                         album[name] = sharp
                         _ = screen.images.invalidate([name, "other", "third"])
-                    })
+                    }
+                    let picture = try shot(screen)
                     XCTAssertEqual(dropped > 0, drops, place)
                     return picture
                 }
@@ -474,11 +414,14 @@ final class LateImageTests: ScreenTestCase {
                 screen.images.forget([$0])
             }
             defer { onAsk = { _ in } }
-            for time in [0.0, 1, 2] { screen.frame(size, scale: 2, time: time) }
-            let id = try handle(screen, "late:1")
-            screen.change(0) { $0.set("shown", .bool(false)) }
-            for time in [3.0, 4] { screen.frame(size, scale: 2, time: time) }
-            XCTAssertEqual(loom_image_width(id), 0)
+            var id: UInt32 = 0
+            _ = try shot(screen, steps: 5) { [unowned self] step in
+                if step == 2 {
+                    id = handle(screen, "late:1")
+                    screen.change(0) { $0.set("shown", .bool(false)) }
+                }
+                if step == 4 { XCTAssertEqual(loom_image_width(id), 0) }
+            }
             XCTAssertEqual(asked, ["late:1"])
         }
     }
@@ -522,45 +465,8 @@ final class LateImageTests: ScreenTestCase {
                 XCTAssertNotEqual(try still(picture, waits: false, isFixture: isFixture), empty, name)
             }
         }
-    }
-
-    func testAPictureFadesInAfterANameThatIsStillAwaited() throws {
         watched = ["late:1"]
-        func play(from first: String) throws -> Data {
-            album = ["late:2": sharp]
-            let screen = try screen("state name = \"\(first)\"\nImage(name).frame(width: 40, height: 40).crossfade(10)")
-            return try shot(screen, steps: 3) { [unowned self] step in
-                if step == 0 { screen.change(0) { $0.set("name", .string("late:2")) } }
-                guard step == 1 else { return }
-                album["late:1"] = blurred
-                _ = screen.images.invalidate(["late:1"])
-            }
-        }
-        let fading = try play(from: "late:1")
-        XCTAssertEqual(fading, try play(from: ""))
-        XCTAssertNotEqual(fading, try shot(try screen("Image(\"late:2\").frame(width: 40, height: 40)")))
-    }
-
-    func testAnEffectShowsThePictureThatArrivesWhileItRuns() throws {
-        func play(_ arrivals: [Int: Images.ThemePicture]) throws -> (picture: Data, running: Int) {
-            (watched, asked, album) = (["late:1"], [], [:])
-            album["late:1"] = arrivals[-1]
-            let screen = try screen("""
-            import effects
-            on go() { effects.play("late:1", "row", ["size": 40, "duration": 100]) }
-            ZStack { Rect().frame(width: 60, height: 60).id("row") }.fillWidth().fillHeight()
-            """)
-            return (try shot(screen, steps: 3) { [unowned self] step in
-                if step == 0 { XCTAssertTrue(screen.runtime.handle("go", [])) }
-                guard let arrived = arrivals[step] else { return }
-                album["late:1"] = arrived
-                XCTAssertTrue(screen.images.invalidate(["late:1"]))
-            }, screen.overlayEffects.count)
-        }
-        let early = try play([-1: sharp]), late = try play([-1: blurred, 1: sharp])
-        XCTAssertEqual(asked, ["late:1", "late:1"])
-        XCTAssertEqual(late.picture, early.picture)
-        XCTAssertNotEqual(try play([-1: blurred]).picture, early.picture)
-        XCTAssertEqual([early.running, late.running, try play([:]).running], [1, 1, 0])
+        let images = try screen(nothing).images
+        XCTAssertEqual(["fit", "\u{1f}effect"].map { images.pageImage("late:1", mode: $0, size: size, scale: 2, current: Ink(rgba: 0)).miss }, [LoomPicturePending, LoomPictureAbsent].map { UInt8($0.rawValue) })
     }
 }

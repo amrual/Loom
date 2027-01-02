@@ -10,6 +10,13 @@ typedef struct {
     double radius;
     uint32_t color;
 } LoomVectorPlacement;
+typedef struct {
+    double size[2], destination[2], transform[4], scale;
+    intptr_t pixels[2], masks[2][2], first, last, selected;
+    uint8_t action, prepared;
+    bool device, valid;
+} LoomIconRequest;
+static const uint8_t LoomIconSize = 0, LoomIconScales = 1, LoomIconPrepare = 2, LoomIconMask = 3;
 LoomBridgeAnswer loom_picture_vector(size_t width, size_t height, uint32_t current, uint64_t tint, LoomVectorPlacement placement, const uint8_t *_Nonnull vector, size_t length);
 typedef struct { size_t width, height, stride; } LoomPictureRows;
 LoomBridgeAnswer loom_picture_png(LoomPictureRows rows, bool rgba, const uint8_t *_Nullable pixels, size_t length);
@@ -72,6 +79,6 @@ typedef struct {
     double idle, contentHeight;
     uint32_t rate;
 } LoomPictureTarget;
-LoomPictureCanvas loom_picture_layer_open(LoomPictureRect frame, double requested, bool fit, LoomPictureTarget *_Nullable target);
+LoomPictureCanvas loom_picture_layer_open(LoomPictureRect frame, double requested, bool fit, LoomPictureTarget *_Nullable target, LoomIconRequest *_Nullable icon);
 LoomBridgeAnswer loom_picture_context_render(const uint8_t *_Nullable packet, size_t length);
 #endif

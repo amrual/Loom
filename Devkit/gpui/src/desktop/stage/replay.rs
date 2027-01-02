@@ -57,8 +57,12 @@ impl Replay {
     }
 
     pub(super) fn cut(&mut self, whole: &Bounds<Pixels>, clip: &Bounds<Pixels>) {
+        self.cut_within(whole, clip, clip);
+    }
+
+    pub(super) fn cut_within(&mut self, whole: &Bounds<Pixels>, outer: &Bounds<Pixels>, limit: &Bounds<Pixels>) {
         if let Some(open) = &mut self.open {
-            open.is_cut |= *clip == open.outer && (!is_within(whole, clip) || whole == clip);
+            open.is_cut |= *outer == open.outer && (!is_within(whole, limit) || whole == limit);
         }
     }
 
@@ -301,6 +305,7 @@ impl Stage {
 
     fn replay(&mut self, start: usize, end: usize, by: Point<Pixels>) -> Option<LoomStretch> {
         let outer = *self.clips.last()?;
+        let limit = self.inner_clip(outer);
         let last = self.replay.last.clone()?;
         let items = last.items.get(start..end)?;
         let count = self.frame.packed + self.frame.items.len();
@@ -309,7 +314,7 @@ impl Stage {
         }
         if let [Item { shape: Shape::Row(row, offset), curve, .. }] = items {
             let offset = *offset + by;
-            if !row.fits(self.frame.packed, offset, &outer) || count + row.len() > super::MAX_ITEMS {
+            if !row.fits(self.frame.packed, offset, &outer, &limit) || count + row.len() > super::MAX_ITEMS {
                 return None;
             }
             let start = self.frame.items.len() as u32;

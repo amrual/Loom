@@ -75,6 +75,7 @@ fn arrows_move_a_focused_vertical_slider_until_it_is_busy() {
     view.set(1, Input::Bool(true));
     view.key("up");
     assert_eq!(view.state()[0], "0.25");
+    assert_eq!(view.state()[2], "0");
 }
 
 #[test]
@@ -132,10 +133,41 @@ fn tab_brings_a_button_into_view_through_nested_scroll_views() {
     assert!(view.drawn("nested").y > 400.);
     view.send(&[Touch::Traverse { forward: true }, Touch::RevealFocus]);
     let [button, inner, outer] = ["nested", "inner", "outer"].map(|name| view.drawn(name));
+    assert_eq!(inner.y + 160. - button.y, 104.);
     assert_eq!((view.drawn("first").y - place.y, inner.y), (-148., 304.));
     for list in [inner, outer] {
         assert!(button.y >= list.y && button.y + button.height <= list.y + list.height, "{button:?} {list:?}");
     }
     view.send(&[Touch::Traverse { forward: false }, Touch::RevealFocus]);
     assert_eq!(view.drawn("first"), place);
+}
+
+#[test]
+fn a_segment_release_uses_the_selection_after_the_press() {
+    for (options, start, next, inside, picks, rests) in [
+        ("", 1, 2, true, "1", "1"),
+        ("", 0, 1, true, "", "1"),
+        ("", 0, 2, false, "", "2"),
+        (", overlapping: true", 0, 2, true, "", "2"),
+    ] {
+        let mut view = Pointer::open(&format!(r#"
+            state tab = {start}
+            state picks = ""
+            ZStack {{ Segments(titles: ["One", "Two", "Three"], selected: tab{options}).onChange {{ picks = picks + "\(newValue)"; tab = newValue }}.id("tabs") }}
+        "#));
+        view.surface.reduces_motion = true;
+        let id = view.page.snapshot().unwrap().session.instances()[view.named("tabs") as usize].identity;
+        let tab = view.page.strip_slots(id).unwrap()[1];
+        let tabs = view.drawn("tabs");
+        let point = at(tabs.x + tab.x + tab.width / 2., tabs.y + tab.y + tab.height / 2.);
+        view.down(point);
+        view.set(0, Input::Int(next));
+        view.up(if inside { point } else { at(point.x, tabs.y + tabs.height + 30.) });
+        assert_eq!(view.state(), [rests, picks], "{start} {next} {options}");
+        let shown = view.page.snapshot().unwrap();
+        let (_, pill, _) = shown.display.drawing().unwrap().strip_selection(id).unwrap();
+        let slot = view.page.strip_slots(id).unwrap()[rests.parse::<usize>().unwrap()];
+        let pill = pill.unwrap();
+        assert!((pill.x + pill.width / 2. - slot.x - slot.width / 2.).abs() <= 0.5);
+    }
 }

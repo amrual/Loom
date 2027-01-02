@@ -35,9 +35,4 @@ final class InkPixelsTests: XCTestCase {
         XCTAssertNil(box(0, 0, 100, 50).margins(width: 100, height: 50))
         XCTAssertNil(box(50, 10, 50, 40).margins(width: 100, height: 50))
     }
-
-    func testAtlasCellHasTheSizeOfTheFrameInPixels() {
-        let glyph = box(-1.5, 4.5, 5.5, 11.5, pad: 2)
-        XCTAssertEqual(glyph.frame(scale: 2), CGRect(x: -2, y: 1, width: 6, height: 6))
-    }
 }

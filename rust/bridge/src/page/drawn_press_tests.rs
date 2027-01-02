@@ -616,3 +616,17 @@ fn escape_cancels_a_row_reorder_on_the_mac() {
     drag();
     assert_eq!(up(), ["move 0 2"]);
 }
+
+#[test]
+fn escape_cancels_a_running_drag_on_the_mac() {
+    let stage = Stage::ready_raw(r#"Rect().frame(width: 200, height: 200).onDrag { emit("drag") }"#);
+    let drag = |x| Reply(&pointer(&stage, 6, [x, 50.], &[Double(3.)], 0)).emitted();
+    let up = || Reply(&pointer(&stage, 1, [150., 50.], &[Input::Null, Bool(false)], 0)).emitted();
+    pointer(&stage, 0, [50., 50.], &[Int(1)], 0);
+    assert_eq!(drag(80.), ["drag"]);
+    let route = crate::page::queries::query(stage.id, &[Text("focusRoute"), Int(53), Input::Null, Int(0), Bool(false), Bool(true), Bool(true), Bool(true)]).unwrap();
+    assert_eq!(route[0], 64);
+    stage.events([0., 0.], &[&[Int(4), Text("escape"), Bool(false), Bool(false)]]);
+    assert_eq!(drag(150.), Vec::<String>::new());
+    assert_eq!(up(), Vec::<String>::new());
+}

@@ -87,7 +87,7 @@ public struct LoomRowMotionPolicy {
         row.inner = captured?.inner.isEmpty == false
         row.viewport = viewport
         row.visible = visible
-        let answer = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, &row, entryDirectives, clippingDirectives, &parts, parts.count, nil, LoomRowEvent(), nil)
+        let answer = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, &row, entryDirectives, clippingDirectives, &parts, parts.count, nil, LoomRowEvent(), nil, nil, nil)
         precondition(answer.state == LOOM_BRIDGE_DONE)
         return row
     }
@@ -97,7 +97,7 @@ package extension LoomRowBatch {
     mutating func update(_ kind: UInt8, keep: CGFloat = 0, height: CGFloat = 0, token: UInt64 = 0, motion: Bool = false,
                          fading: Bool = false, rescaling: Bool = false, present: Bool = false, fadeOut: Bool = false) {
         let event = LoomRowEvent(keep: keep, height: height, token: token, kind: kind, motion: motion, fading: fading, rescaling: rescaling, present: present, fadeOut: fadeOut)
-        let reply = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, &self, event, nil)
+        let reply = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, &self, event, nil, nil, nil)
         precondition(reply.state == LOOM_BRIDGE_DONE)
     }
 }

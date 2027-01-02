@@ -1,0 +1,54 @@
+func kind(i) = i % 4 == 0 ? "voice" : i % 4 == 1 ? "file" : i % 4 == 2 ? "sticker" : "text"
+state messages = map(range(1, 9), i => [
+    "id": i,
+    "out": i % 2 == 0,
+    "kind": kind(i),
+    "sender": "Ada",
+    "text": kind(i) == "sticker" ? "" : "A longer message body that still fits in the bubble",
+    "time": "12:0\(i % 10)",
+    "peaks": map(range(8), j => 0.4),
+    "progress": 0.5,
+    "reactions": i % 2 == 0 ? [["emoji": "🔥", "count": 3]] : []
+])
+state selecting = false
+state picked = []
+ScrollView {
+    List(spacing: 0) {
+        for m in messages key m.id {
+            let on = contains(picked, m.id)
+            HStack(spacing: 0) {
+                ZStack {
+                    Circle().fill(on ? .accent : .clear).border(on ? .accent : .white, 1.5).frame(width: 22, height: 22)
+                    if on { Image("checkmark").frame(width: 10, height: 10) }
+                }.frame(width: selecting ? 44 : 0, height: 22).opacity(selecting ? 1 : 0).clip()
+                HStack(spacing: 8, alignment: .bottom) {
+                    if m.out { Spacer() } else { Spacer().frame(width: 34, height: 1) }
+                    VStack(spacing: 5, alignment: .leading) {
+                        if !m.out { Text(m.sender).font(size: 13, weight: "semibold").lineLimit(1).id("sender-\(m.id)") }
+                        if m.kind == "voice" {
+                            Path("M0 0h2v20h-2z").fill("accent@0.4").frame(width: 180, height: 20)
+                        } else if m.kind == "file" {
+                            RadialProgress("fetching", progress: m.progress).frame(width: 34, height: 34)
+                        } else if m.kind == "sticker" {
+                            Media("sticker:1").frame(width: 80, height: 80)
+                        }
+                        if m.text != "" { Text(m.text).font(size: 14).id("body-\(m.id)") }
+                        HStack(spacing: 6) {
+                            if count(m.reactions) > 0 {
+                                Text(m.reactions[0].emoji).font(size: 14).keyframes(scale: [1, 1.2, 1], duration: 0.45, restart: m.reactions[0].count).id("emoji-\(m.id)")
+                            }
+                            Spacer()
+                            Text(m.time).font(size: 11).id("time-\(m.id)")
+                        }
+                    }.padding(h: 12, v: 8).frame(maxWidth: 400)
+                        .background(m.out ? .accent : .card)
+                        .cornerRadius(18)
+                        .shadow(color: .black, radius: 3, y: 1, opacity: 0.08)
+                    if !m.out { Spacer() }
+                }.padding(h: 12, top: 8, bottom: 2).fillWidth()
+                    .background(on ? "accent@0.16" : "clear")
+                    .grow()
+            }.fillWidth()
+        }
+    }
+}.grow()

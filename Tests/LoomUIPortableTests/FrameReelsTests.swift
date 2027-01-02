@@ -1,4 +1,5 @@
 #if !os(Android)
+import CLoomBridge
 import Foundation
 import XCTest
 @testable import LoomUI
@@ -36,25 +37,30 @@ final class FrameReelsTests: XCTestCase {
             }
         }
         let element = reels.element()
+        var view = LoomReelView()
+        view.width = Double(side)
+        view.height = Double(side)
+        view.scale = 1
+        view.shown = true
         defer { reels.forget(element) }
         var seen: [Int] = [], number = 0, started = Date()
         while seen.count < wanted {
             if number > 0 { RunLoop.main.run(until: started.addingTimeInterval(Double(seen.count) / 30 + 1.0 / 60)) }
-            var shown = reels.show(element, name: name, width: side, height: side, isShown: true, isReduced: false)
+            var shown = reels.show(element, name: name, view: view)
             let limit = Date().addingTimeInterval(10)
-            while shown.pictures.isEmpty, Date() < limit {
+            while shown.plan.flags & 32 != 0 || shown.pictures.isEmpty, Date() < limit {
                 reels.pump()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.002))
-                shown = reels.show(element, name: name, width: side, height: side, isShown: true, isReduced: false)
+                shown = reels.show(element, name: name, view: view)
             }
-            guard !shown.pictures.isEmpty, shown.reel.seconds > 0 else {
+            guard !shown.pictures.isEmpty, shown.plan.seconds > 0 else {
                 XCTFail("\(name) stands after \(seen.count) frames")
                 return seen
             }
-            if shown.reel.piece == 0 { return (0..<wanted).map { shown.pictures[$0 % shown.pictures.count] } }
-            if number == 0 { started = Date().addingTimeInterval(-shown.reel.elapsed) }
-            XCTAssertEqual(shown.reel.number, UInt64(number))
-            seen += shown.pictures.prefix(Int(shown.reel.piece))
+            if shown.plan.piece == 0 { return (0..<wanted).map { shown.pictures[$0 % shown.pictures.count] } }
+            if number == 0 { started = Date().addingTimeInterval(-shown.plan.elapsed) }
+            XCTAssertEqual(Int(shown.plan.number), number)
+            seen += shown.pictures.prefix(Int(shown.plan.piece))
             reels.pump()
             number += 1
         }

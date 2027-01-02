@@ -4878,3 +4878,46 @@ fn large_impulse_and_force_on_tiny_body_clamp_speed_instead_of_zeroing() {
         assert_approx(ang.z, max_angular, 1e-2, &format!("{label} angular z"));
     }
 }
+
+#[test]
+fn add_poly_rejects_invalid_face_vertex_ranges() {
+    use loom_physics::shapes::Face;
+
+    let mut w = make_world(1);
+    let tetra = [
+        V3::new(0.0, 0.0, 0.0),
+        V3::new(1.0, 0.0, 0.0),
+        V3::new(0.0, 1.0, 0.0),
+        V3::new(0.0, 0.0, 1.0),
+    ];
+    let valid = HullBuilder::hull(&tetra).expect("valid tetrahedron");
+    assert!(w.add_poly(&valid, false) >= 0);
+
+    let mut negative_first = valid.clone();
+    negative_first.faces[0] = Face { first: -1, count: 3 };
+    assert_eq!(w.add_poly(&negative_first, false), -1);
+
+    let mut out_of_bounds = valid.clone();
+    let last = out_of_bounds.faces.len() - 1;
+    out_of_bounds.faces[last].first += 1;
+    assert_eq!(w.add_poly(&out_of_bounds, false), -1);
+
+    let mut overlapping_short = valid.clone();
+    for face in &mut overlapping_short.faces {
+        face.first = 0;
+    }
+    overlapping_short.face_verts.truncate(3);
+    assert_eq!(w.add_poly(&overlapping_short, false), -1);
+
+    let mut overlapping_same_len = valid.clone();
+    overlapping_same_len.faces[1].first = 0;
+    assert_eq!(w.add_poly(&overlapping_same_len, false), -1);
+
+    let mut reordered = valid.clone();
+    reordered.faces.swap(0, 1);
+    assert_eq!(w.add_poly(&reordered, false), -1);
+
+    let mut trailing = valid.clone();
+    trailing.face_verts.push(0);
+    assert_eq!(w.add_poly(&trailing, false), -1);
+}

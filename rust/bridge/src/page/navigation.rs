@@ -101,6 +101,10 @@ fn held(row: Input<'_>) -> Option<(f64, Option<Input<'_>>)> {
 }
 
 pub(super) fn fly(id: u64, page: &mut Page<'_>, owner: InstanceId, jump: &[Input<'_>]) -> Option<Vec<u8>> {
+    Some(vec![u8::from(start_jump(id, page, owner, jump)? != 0)])
+}
+
+pub(super) fn start_jump(id: u64, page: &mut Page<'_>, owner: InstanceId, jump: &[Input<'_>]) -> Option<u64> {
     let &[target, duration, scale, timing, row] = jump else { return None };
     let (timed, points) = bezier(timing)?;
     let (row_offset, key) = held(row)?;
@@ -127,7 +131,7 @@ pub(super) fn fly(id: u64, page: &mut Page<'_>, owner: InstanceId, jump: &[Input
     if decision.ticket.number != 0 && !decision.join {
         page.place_navigation(decision.ticket, shown, decision.target, limit, number(scale)?, 0.);
     }
-    Some(vec![u8::from(decision.ticket.number != 0)])
+    Some(decision.ticket.number)
 }
 
 #[cfg(test)]
@@ -1286,6 +1290,94 @@ ScrollView {
             Text("tick \(tick)").id("tick")
         }.fillWidth().fillHeight()
     "##;
+
+    #[test]
+    fn a_mac_jump_can_land_on_the_display_link_before_the_next_render() {
+        use crate::page::queries::query;
+        use Input::{Bool, Double, Int, List, Null, Text};
+        let mut stage = Stage::ready_raw(r#"ScrollView { Rect().frame(width: 200, height: 2400) }.id("list")"#);
+        stage.on_mac = true;
+        stage.draw(1., &[]);
+        let jump = [Int(400), Double(0.4), Int(1), Null, Null];
+        assert_eq!(query(stage.id, &[Text("scrollFlight"), Text("list"), List(&jump), Bool(true), Bool(false)]).unwrap(), [1]);
+        stage.draw(2., &[]);
+        assert_eq!(crate::page::advance_display(stage.id, 2.5), Some(true));
+        assert_eq!(stage.offset("list"), 400.);
+        let reply = query(stage.id, &[Text("scrollView"), Null, Bool(true)]).unwrap();
+        assert_eq!(reply[0] & 6, 6);
+        assert_eq!(frame(&mut stage, 2.6), [(1, true)]);
+        assert!(frame(&mut stage, 2.7).is_empty());
+    }
+
+    #[test]
+    fn mac_page_jump_targets_a_scroll_that_just_appeared() {
+        use Input::{Bool, Int, List, Null, Text};
+        let mut stage = Stage::open(r#"
+            state shown = false
+            ZStack { if shown { ScrollView { Rect().frame(height: 4000) }.fillWidth().fillHeight().id("feed") } }
+        "#);
+        stage.size = [200., 120.];
+        stage.draw(0., &[]);
+        assert!(stage.page(|live| live.page.named_instance("feed")).is_none());
+        stage.draw(0., &[("shown", Bool(true))]);
+        let order = [Int(200), Int(0), Int(1), Null, Null];
+        let request = [Text("scrollFlight"), Text("feed"), List(&order), Bool(true), Bool(false)];
+        assert_eq!(crate::page::queries::query(stage.id, &request), Some(vec![2]));
+        frame(&mut stage, 0.);
+        assert_eq!(stage.offset("feed"), 200.);
+    }
+
+    #[test]
+    fn mac_page_jump_hits_the_moving_row_and_replaces_the_track() {
+        use crate::page::queries::query;
+        use Input::{Bool, Int, List, Null, Text};
+        let mut stage = Stage::open_document(FEED, crate::page::motion_tests::compiled(FEED), 0);
+        stage.size = [300., 400.];
+        stage.draw(0., &[]);
+        let id = stage.id;
+        let line = [0., 0., 1., 1.].map(Input::Double);
+        let jump = |target, duration| {
+            let order = [Int(target), Int(duration), Int(1), List(&line), Null];
+            query(id, &[Text("scrollFlight"), Text("feed"), List(&order), Bool(true), Bool(false)]).unwrap()
+        };
+        assert_eq!(jump(3200, 10), [1]);
+        frame(&mut stage, 1.);
+        assert_eq!(goal(&stage, "feed"), Some(3200.));
+        let hit = query(id, &[Text("tap"), Int(100), Int(20), Bool(true)]).unwrap();
+        assert_eq!(Reply(&hit).text(), "row_70");
+        let before = stage.offset("feed");
+        assert_eq!(jump(3000, 10), [1]);
+        frame(&mut stage, 1.);
+        crate::page::stage::within(stage.offset("feed"), before, 2.);
+        assert_eq!(jump(0, 0), [2]);
+        assert_eq!(goal(&stage, "feed"), None);
+    }
+
+    #[test]
+    fn mac_page_jump_is_superseded_by_an_instant_move_through_the_next_updates() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+        let mut stage = Stage::open_document(FEED, crate::page::motion_tests::compiled(FEED), 0);
+        stage.size = [300., 400.];
+        stage.draw(0., &[]);
+        let id = stage.id;
+        let jump = |target, duration| {
+            let order = [Int(target), Double(duration), Int(1), Null, Null];
+            let request = [Text("scrollFlight"), Text("feed"), List(&order), Bool(true), Bool(false)];
+            crate::page::queries::query(id, &request).unwrap()
+        };
+        assert_eq!(jump(3000, 0.4), [1]);
+        frame(&mut stage, 1.);
+        frame(&mut stage, 1.1);
+        assert_eq!(goal(&stage, "feed"), Some(3000.));
+        assert_eq!(jump(600, 0.), [2]);
+        frame(&mut stage, 1.1);
+        assert_eq!(stage.offset("feed"), 600.);
+        stage.draw(1.1, &[("tick", Int(1))]);
+        assert_eq!(stage.offset("feed"), 600.);
+        frame(&mut stage, 1.6);
+        stage.draw(1.6, &[("tick", Int(2))]);
+        assert_eq!(stage.offset("feed"), 600.);
+    }
 
     #[test]
     fn feed_jump_keeps_its_deadline_through_one_or_many_updates() {

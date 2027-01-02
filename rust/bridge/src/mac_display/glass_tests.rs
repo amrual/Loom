@@ -252,7 +252,11 @@ fn text_and_image_backdrops_have_their_own_paint_and_change_independently() {
             let row = element_into(id, resource, &mut bytes);
             assert_eq!(row.state, crate::DONE);
             let row = &bytes[..row.length];
-            assert_eq!(row.windows(5).any(|s| s == b"glass"), glass);
+            if glass {
+                assert_eq!(&row[11..17], &[0; 6]);
+                assert_eq!(row.len(), if panel.style.flags & (1 << 15) != 0 { 25 } else { 50 });
+            }
+            assert!(!row.windows(5).any(|s| s == b"glass"));
             assert_eq!(
                 row.windows(5).any(|s| s == b"Title") || row.windows(4).any(|s| s == b"icon"),
                 !glass
@@ -382,6 +386,46 @@ fn inactive_motion_tracks_keep_the_interactive_panes_in_one_blending_group() {
     let group = &groups[0].1;
     assert_eq!(group.style.args[0], 5.);
     assert_eq!(group.children.len(), 3);
+}
+
+#[test]
+fn thumb_lens_advances_only_on_changes_and_restarts_after_removal() {
+    let plan = |x, progress, scale, width| {
+        let mut style = Style::default();
+        style.thumb_lens(Frame { x: 0., y: 0., width, height: 40. }, [x, 20., 40., 30., progress, scale]);
+        style
+    };
+    let first = plan(10., 0., 2., 200.);
+    let mut shown = None::<Style>;
+    let advance = |shown: &mut Option<Style>, next: &Style| {
+        if shown.as_ref().is_some_and(|old| matches!(old.change(next), Change::Same)) {
+            return false;
+        }
+        *shown = Some(next.clone());
+        true
+    };
+    assert!(advance(&mut shown, &first));
+    assert!(!advance(&mut shown, &first));
+    for next in [
+        plan(10., 1., 2., 200.),
+        plan(60., 0., 2., 200.),
+        plan(10., 0., 1., 200.),
+        plan(10., 0., 2., 80.),
+    ] {
+        assert!(advance(&mut shown, &next));
+        assert!(shown.as_ref() == Some(&next));
+    }
+    shown = None;
+    assert!(shown.is_none());
+    assert!(advance(&mut shown, &first));
+    let raised = plan(10., 0.5, 2., 80.);
+    assert_eq!(raised.color, [-32., -32., 144., 114.]);
+    assert_eq!(raised.flags, 3);
+    assert_eq!(first.flags, 5);
+    assert_eq!(plan(10., f64::NAN, 2., 80.).flags, 0);
+    let mut empty = Style::default();
+    empty.thumb_lens(Frame { x: 0., y: 0., width: 80., height: 40. }, [10., 20., 0., 30., 0.5, 2.]);
+    assert_eq!(empty.flags, 1);
 }
 
 #[test]

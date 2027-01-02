@@ -22,12 +22,58 @@ thread_local! {
 }
 
 #[repr(C)]
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub struct ReelFrame {
+    pub picture: u64,
+    pub time: f64,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy, PartialEq)]
+pub struct Installation {
+    first: u64,
+    count: u32,
+    piece: u32,
+    width: u32,
+    height: u32,
+    preview: bool,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct View {
+    width: f64,
+    height: f64,
+    scale: f64,
+    installed: Installation,
+    shown: bool,
+    reduced: bool,
+    changed: bool,
+    resized: bool,
+    same_source: bool,
+    same_tint: bool,
+}
+
+#[repr(C)]
 #[derive(Default)]
-pub struct LoomReelTrack {
-    pub first: u64,
-    pub count: u32,
-    pub start: f64,
-    pub duration: f64,
+pub struct Track {
+    offset: f64,
+    duration: f64,
+    start: usize,
+    count: usize,
+    number: u64,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Outline {
+    kind: u32,
+    radius: f64,
+    edge: f64,
+    length: f64,
+    from: f64,
+    to: f64,
+    seconds: f64,
 }
 
 #[repr(C)]
@@ -44,59 +90,112 @@ pub struct LoomReel {
     pub seconds: f64,
     pub elapsed: f64,
     pub step: f64,
-    pub current: LoomReelTrack,
-    pub next: LoomReelTrack,
-    pub still: u32,
-    pub repeats: f32,
-    pub wake: f64,
-    pub retry: f64,
-    pub tint: bool,
+    width: u32,
+    height: u32,
+    clear: bool,
+    cancel_outline: bool,
+    tint: bool,
+    reuse: bool,
+    rest: usize,
+    wake: f64,
+    repeats: f32,
+    retire_before: u64,
+    installation: Installation,
+    outline: Outline,
+    current: Track,
+    following: Track,
+}
+
+impl View {
+    fn pixels(&self, points: f64) -> u32 {
+        let scaled = (points * self.scale).round();
+        if scaled.is_finite() { scaled.max(1.) as u32 } else { u32::MAX }
+    }
+
+    fn placeholder(&self) -> Outline {
+        let width = self.width;
+        let mut outline = Outline { kind: 1, radius: 4_f64.min(width.min(self.height) / 2.), ..Outline::default() };
+        if !self.reduced && width > 0. {
+            outline.seconds = 1.5;
+            if width <= 48. {
+                outline.kind = 2;
+                outline.edge = width / 2. / (width + 320.);
+            } else {
+                outline.kind = 3;
+                outline.from = -160.;
+                outline.to = width + 160.;
+                outline.length = 2. * (width + 320.);
+                outline.edge = 160. / outline.length;
+            }
+        }
+        outline
+    }
 }
 
 impl LoomReel {
-    fn time(&self, position: u64) -> f64 {
-        let length = u64::from(self.length);
-        (position / length) as f64 * self.seconds + (position % length) as f64 * self.step
-    }
-
-    fn track(&self, first: u64, count: u32) -> LoomReelTrack {
-        let start = self.time(first);
-        LoomReelTrack { first, count, start, duration: self.time(first + u64::from(count)) - start }
-    }
-
-    fn plan(&mut self, name: &str) {
-        let wake = |delay: f64| (delay + 0.005).max(0.01);
-        if self.flags & HELD_BACK != 0 {
-            self.retry = wake(0.25);
+    fn plan(&mut self, name: &str, view: View, frames: &mut [ReelFrame]) {
+        let mut keep = false;
+        self.tint = false;
+        let mut first = self.passes == 0;
+        for part in name.split(':') {
+            match part {
+                "keep" => keep = true,
+                "end=first" => first = true,
+                "tint" => self.tint = self.flags & TINTABLE != 0,
+                _ => {}
+            }
+        }
+        let installed = view.installed.first != 0;
+        self.clear = view.changed && !(installed && keep);
+        self.cancel_outline = self.clear || !view.shown || view.resized;
+        if self.flags & HELD_BACK != 0 { self.wake = 0.255; }
+        if self.flags & PREVIEW != 0 && installed && !self.clear {
+            self.count = 0;
+            return;
         }
         if self.count == 0 {
-            return;
-        }
-        self.tint = self.flags & TINTABLE != 0 && name.split(':').any(|part| part == "tint");
-        if self.seconds <= 0. || self.length == 0 {
-            return;
-        }
-        let end = if self.passes == 0 { f64::INFINITY } else { self.seconds * f64::from(self.passes) - self.elapsed };
-        if self.piece > 0 {
-            let first = self.number * u64::from(self.piece);
-            let next = first + u64::from(self.piece);
-            self.current = self.track(first, self.count.min(self.piece));
-            if self.count > self.piece {
-                self.next = self.track(next, self.count - self.piece);
-            }
-            self.wake = wake((self.time(next) - self.elapsed).min(end));
-        } else {
-            if end.is_finite() {
-                self.wake = wake(end);
-            }
-            if self.count > 1 {
-                self.current = self.track(0, self.count);
-                self.repeats = if self.passes == 0 { f32::INFINITY } else { self.passes as f32 };
-                if self.passes > 0 && !name.split(':').any(|part| part == "end=first") {
-                    self.still = self.count - 1;
+            if view.shown && (!installed || self.clear) && self.width <= 2048 && self.height <= 2048 {
+                let mut parts = name.split(':').skip(1);
+                let key = match parts.next() {
+                    Some("data") => parts.next().unwrap_or("data"),
+                    other => other.unwrap_or_default(),
+                };
+                if (1..=loom_motion::MAX_KEY_BYTES).contains(&key.len()) {
+                    self.outline = view.placeholder();
                 }
             }
+            return;
         }
+        let count = self.count as usize;
+        let frames = &mut frames[..count];
+        self.installation = if self.piece == 0 {
+            Installation { first: frames[0].picture, count: self.count, preview: self.flags & PREVIEW != 0, ..Installation::default() }
+        } else {
+            Installation { first: u64::MAX, piece: self.piece, width: self.width, height: self.height, ..Installation::default() }
+        };
+        self.reuse = view.same_source && (!self.tint || view.same_tint) && view.installed == self.installation;
+        if self.seconds <= 0. || self.length == 0 { return; }
+        let mut next = if self.passes == 0 { f64::INFINITY } else { self.seconds * f64::from(self.passes) };
+        self.repeats = if self.passes == 0 { f32::INFINITY } else { self.passes as f32 };
+        if self.piece == 0 && !first { self.rest = count - 1; }
+        if self.piece > 0 || count > 1 {
+            let length = u64::from(self.length);
+            let time = |at: u64| (at / length) as f64 * self.seconds + (at % length) as f64 * self.step;
+            let piece = if self.piece == 0 { count } else { self.piece as usize };
+            self.retire_before = self.number.saturating_sub(1);
+            for (i, (track, part)) in [&mut self.current, &mut self.following].into_iter().zip(frames.chunks_mut(piece)).enumerate() {
+                let number = self.number + i as u64;
+                let at = number * piece as u64;
+                let begin = time(at);
+                let duration = time(at + part.len() as u64) - begin;
+                *track = Track { offset: begin - self.elapsed, duration, start: i * piece, count: part.len(), number };
+                for (index, frame) in part.iter_mut().enumerate() {
+                    frame.time = (time(at + index as u64) - begin) / duration;
+                }
+            }
+            if self.piece > 0 { next = next.min(time((self.number + 1) * piece as u64)); }
+        }
+        if next.is_finite() { self.wake = (next - self.elapsed + 0.005).max(0.01); }
     }
 }
 
@@ -125,15 +224,16 @@ fn now() -> f64 {
     START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
-pub(crate) fn show(element: u64, name: &str, width: u32, height: u32, is_shown: bool, is_reduced: bool, numbers: &mut [u64]) -> LoomReel {
-    show_at(now(), element, name, width, height, is_shown, is_reduced, numbers)
+pub(crate) fn show(element: u64, name: &str, view: View, numbers: &mut [ReelFrame]) -> LoomReel {
+    show_at(now(), element, name, view, numbers)
 }
 
-fn show_at(now: f64, element: u64, name: &str, width: u32, height: u32, is_shown: bool, is_reduced: bool, numbers: &mut [u64]) -> LoomReel {
+fn show_at(now: f64, element: u64, name: &str, view: View, numbers: &mut [ReelFrame]) -> LoomReel {
     STORE.with_borrow_mut(|store| {
-        store.clock_at(now, true, is_reduced);
-        let reel = store.reel(0, element, name, width, height, is_shown, numbers.len());
-        let mut answer = LoomReel { passes: reel.passes, seconds: reel.seconds, step: reel.step, elapsed: reel.elapsed, piece: reel.piece as u32, number: reel.number, length: reel.length as u32, ..Default::default() };
+        let (width, height) = (view.pixels(view.width), view.pixels(view.height));
+        store.clock_at(now, true, view.reduced);
+        let reel = store.reel(0, element, name, width, height, view.shown, numbers.len());
+        let mut answer = LoomReel { width, height, passes: reel.passes, seconds: reel.seconds, step: reel.step, elapsed: reel.elapsed, piece: reel.piece as u32, number: reel.number, length: reel.length as u32, ..Default::default() };
         if reel.tintable {
             answer.flags |= TINTABLE;
         }
@@ -159,11 +259,11 @@ fn show_at(now: f64, element: u64, name: &str, width: u32, height: u32, is_shown
                 answer.flags |= PREVIEW;
             }
             for (number, &index) in numbers.iter_mut().zip(reel.frames.iter().chain(&reel.preview)) {
-                *number = store.picture(key, index).map_or(0, |picture| picture.0);
+                *number = ReelFrame { picture: store.picture(key, index).map_or(0, |picture| picture.0), time: 0. };
                 answer.count += 1;
             }
         }
-        answer.plan(name);
+        answer.plan(name, view, numbers);
         answer
     })
 }
@@ -312,47 +412,54 @@ pub(crate) fn effect_count() -> usize {
 }
 
 #[cfg(test)]
+pub(crate) fn visible(side: u32) -> View {
+    View { width: side.into(), height: side.into(), scale: 1., shown: true, ..View::default() }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_whole_reel_keeps_the_requested_end_and_wakes_after_its_last_pass() {
+        let mut frames = [ReelFrame::default(); 4];
         let mut reel = LoomReel { count: 4, length: 4, seconds: 1., step: 0.25, passes: 2, elapsed: 0.25, flags: TINTABLE, ..Default::default() };
-        reel.plan("frames:a:tint");
-        assert_eq!((reel.current.count, reel.current.duration, reel.next.count), (4, 1., 0));
-        assert_eq!((reel.still, reel.repeats, reel.wake, reel.tint), (3, 2., 1.755, true));
-        let mut first = LoomReel { still: 0, ..reel };
-        first.plan("frames:a:end=first");
-        assert_eq!((first.still, first.tint), (0, false));
+        reel.plan("frames:a:tint", visible(8), &mut frames);
+        assert_eq!((reel.current.count, reel.current.duration, reel.following.count), (4, 1., 0));
+        assert_eq!((reel.rest, reel.repeats, reel.wake, reel.tint), (3, 2., 1.755, true));
+        let mut first = LoomReel { rest: 0, ..reel };
+        first.plan("frames:a:end=first", visible(8), &mut frames);
+        assert_eq!((first.rest, first.tint), (0, false));
         let mut looping = LoomReel { passes: 0, wake: 0., ..first };
-        looping.plan("frames:a:loop");
-        assert_eq!((looping.still, looping.repeats, looping.wake), (0, f32::INFINITY, 0.));
+        looping.plan("frames:a:loop", visible(8), &mut frames);
+        assert_eq!((looping.rest, looping.repeats, looping.wake), (0, f32::INFINITY, 0.));
     }
 
     #[test]
     fn the_next_piece_wraps_at_the_pass_boundary_and_the_last_can_be_short() {
+        let mut frames = [ReelFrame::default(); 4];
         let mut reel = LoomReel { count: 4, length: 5, seconds: 1., step: 0.22, piece: 2, number: 1, elapsed: 0.5, ..Default::default() };
-        reel.plan("frames:a:loop");
-        assert_eq!((reel.current.first, reel.next.first, reel.next.start), (2, 4, 0.88));
-        assert!((reel.next.duration - 0.34).abs() < 1e-12);
+        reel.plan("frames:a:loop", visible(8), &mut frames);
+        assert_eq!((reel.current.number * u64::from(reel.piece), reel.following.number * u64::from(reel.piece), reel.following.offset + reel.elapsed), (2, 4, 0.88));
+        assert!((reel.following.duration - 0.34).abs() < 1e-12);
         assert_eq!(reel.wake, 0.385);
         let mut last = LoomReel { count: 1, length: 5, seconds: 1., step: 0.22, piece: 2, number: 2, elapsed: 0.999, passes: 1, ..Default::default() };
-        last.plan("frames:a:once");
-        assert_eq!((last.current.count, last.next.count, last.wake), (1, 0, 0.01));
+        last.plan("frames:a:once", visible(8), &mut frames);
+        assert_eq!((last.current.count, last.following.count, last.wake), (1, 0, 0.01));
         let mut waiting = LoomReel { flags: HELD_BACK, ..Default::default() };
-        waiting.plan("frames:a");
-        assert_eq!((waiting.current.count, waiting.wake, waiting.retry), (0, 0., 0.255));
+        waiting.plan("frames:a", visible(8), &mut frames);
+        assert_eq!((waiting.current.count, waiting.wake), (0, 0.255));
     }
 
     #[test]
     fn a_panel_reopened_before_its_files_arrive_shows_every_picture() {
         let mut key = [0; 64];
-        let mut pictures = [0; 8];
+        let mut pictures = [ReelFrame::default(); 8];
         let info = FrameInfo { width: 64, height: 64, frames: 8, rate: 30, tintable: false };
         let names: Vec<_> = (0..100).map(|i| format!("frames:k{i}:{}:tint", if i < 8 { "still" } else { "loop" })).collect();
         let mut first = Vec::new();
         for (i, name) in names.iter().enumerate() {
-            assert_eq!(show(i as u64, name, 60, 60, true, false, &mut pictures).count, 0);
+            assert_eq!(show(i as u64, name, visible(60), &mut pictures).count, 0);
             let ask = take_ask(&mut key);
             assert_eq!(ask.kind, 1);
             first.push((key[..ask.key_length as usize].to_vec(), ask.request));
@@ -365,7 +472,7 @@ mod tests {
             assert_eq!(take_ask(&mut key).kind, 3);
         }
         for (i, name) in names.iter().enumerate() {
-            show(100 + i as u64, name, 60, 60, true, false, &mut pictures);
+            show(100 + i as u64, name, visible(60), &mut pictures);
         }
         forget(0);
         opened(first[1].1, &first[1].0, None);
@@ -378,12 +485,12 @@ mod tests {
                     0 => break,
                     1 if id == b"k99" => late = Some(ask.request),
                     1 => opened(ask.request, id, Some(info)),
-                    2 => assert!(delivered(ask.request, 240, &vec![255; 240 * 60 * ask.count as usize], &mut pictures)),
+                    2 => assert!(delivered(ask.request, 240, &vec![255; 240 * 60 * ask.count as usize], &mut [0; 8])),
                     _ => panic!("unexpected close"),
                 }
             }
             for (i, name) in names.iter().enumerate() {
-                show(100 + i as u64, name, 60, 60, true, false, &mut pictures);
+                show(100 + i as u64, name, visible(60), &mut pictures);
             }
             if let Some(request) = late.take() {
                 opened(request, b"k99", Some(info));
@@ -391,8 +498,8 @@ mod tests {
         }
         let mut blank = Vec::new();
         for (i, name) in names.iter().enumerate() {
-            let reel = show(100 + i as u64, name, 60, 60, true, false, &mut pictures);
-            if reel.count == 0 || pictures[..reel.count as usize].contains(&0) {
+            let reel = show(100 + i as u64, name, visible(60), &mut pictures);
+            if reel.count == 0 || pictures[..reel.count as usize].iter().any(|frame| frame.picture == 0) {
                 blank.push(i);
             }
             forget(100 + i as u64);
@@ -402,13 +509,13 @@ mod tests {
 
     #[test]
     fn a_loop_reaches_the_host_as_numbers_and_leaves_as_released_ones() {
-        let (mut key, mut numbers, mut reel) = ([0; 64], [0; 16], LoomReel::default());
+        let (mut key, mut numbers, mut reel) = ([0; 64], [ReelFrame::default(); 16], LoomReel::default());
         let mut taken = Vec::new();
         for _ in 0..8 {
-            reel = show(7, "frames:a:loop", 8, 8, true, false, &mut numbers);
+            reel = show(7, "frames:a:loop", visible(8), &mut numbers);
             if taken.len() == 4 {
                 assert_eq!(reel.count, 1);
-                assert_eq!(numbers[0], taken[0]);
+                assert_eq!(numbers[0].picture, taken[0]);
                 assert_eq!(reel.flags, TINTABLE | PREVIEW);
                 assert_eq!(reel.seconds, 0.);
             }
@@ -424,15 +531,15 @@ mod tests {
             }
         }
         assert_eq!((reel.count, reel.passes, reel.flags), (6, 0, TINTABLE | LOADED));
-        assert_eq!(numbers[..6], taken[..]);
+        assert_eq!(numbers[..6].iter().map(|frame| frame.picture).collect::<Vec<_>>(), taken);
         forget(7);
-        assert_eq!(released(&mut numbers), 0, "a loop stays while there is room");
+        assert_eq!(released(&mut [0; 16]), 0, "a loop stays while there is room");
     }
 
     fn settle(number: u64, name: &str, info: Option<FrameInfo>) -> (LoomReel, Vec<u32>) {
-        let (mut key, mut numbers, mut reel, mut asks) = ([0; 64], [0; 16], LoomReel::default(), Vec::new());
+        let (mut key, mut numbers, mut reel, mut asks) = ([0; 64], [ReelFrame::default(); 16], LoomReel::default(), Vec::new());
         for _ in 0..8 {
-            reel = show(number, name, 8, 8, true, false, &mut numbers);
+            reel = show(number, name, visible(8), &mut numbers);
             let ask = take_ask(&mut key);
             asks.push(ask.kind);
             match ask.kind {
@@ -482,23 +589,23 @@ mod tests {
         assert_ne!(flight, played);
         assert_eq!((effect_note(flight, ENDED), effect_note(played, ENDED), effect_note(flight, FAILED)), (false, true, true));
         settle(flight, "frames:a:loop", Some(FrameInfo { width: 8, height: 8, frames: 6, rate: 30, tintable: false }));
-        let mut numbers = [0; 16];
+        let mut numbers = [ReelFrame::default(); 16];
         let later = now() + 0.1;
-        assert!(show_at(later, flight, "frames:a:loop", 8, 8, true, false, &mut numbers).elapsed > 0.05);
+        assert!(show_at(later, flight, "frames:a:loop", visible(8), &mut numbers).elapsed > 0.05);
         assert!(effect_end(flight) && effect_end(played) && !effect_end(flight));
         assert_eq!(effect_count(), 0);
-        assert!(show_at(later, flight, "frames:a:loop", 8, 8, true, false, &mut numbers).elapsed < 0.01, "the store has forgotten the flight");
+        assert!(show_at(later, flight, "frames:a:loop", visible(8), &mut numbers).elapsed < 0.01, "the store has forgotten the flight");
     }
 
     fn walk(element: u64, name: &str, side: u32, frames: usize, wanted: usize) -> Vec<u64> {
-        let (mut key, mut numbers) = ([0; 64], vec![0; 1024]);
+        let (mut key, mut numbers) = ([0; 64], vec![ReelFrame::default(); 1024]);
         let mut made_for = std::collections::HashMap::new();
         let mut seen = Vec::new();
         let mut number = 0;
         while seen.len() < wanted {
             let now = 1. + seen.len() as f64 / 30. + if number > 0 { 1. / 60. } else { 0. };
             let reel = loop {
-                let reel = show_at(now, element, name, side, side, true, false, &mut numbers);
+                let reel = show_at(now, element, name, visible(side), &mut numbers);
                 let mut asked = false;
                 loop {
                     let ask = take_ask(&mut key);
@@ -522,7 +629,7 @@ mod tests {
                 }
             };
             assert!(reel.count > 0 && reel.seconds > 0., "{name} {side}: stands");
-            let shown = numbers[..reel.count as usize].iter().map(|picture| made_for[picture]);
+            let shown = numbers[..reel.count as usize].iter().map(|frame| made_for[&frame.picture]);
             if reel.piece == 0 {
                 return shown.cycle().take(wanted).collect();
             }
@@ -531,6 +638,83 @@ mod tests {
         }
         seen.truncate(wanted);
         seen
+    }
+
+    #[test]
+    fn a_loaded_reel_runs_without_a_page_revision_and_rests_after_scrolling_away() {
+        let name = "frames:clip:once";
+        let mut key = [0; 64];
+        let mut frames = [ReelFrame::default(); 16];
+        let mut view = visible(8);
+        let waiting = show_at(1., 8, name, view, &mut frames);
+        assert_eq!((waiting.count, waiting.outline.kind, waiting.wake), (0, 2, 0.));
+        let ask = take_ask(&mut key);
+        opened(ask.request, b"clip", Some(FrameInfo { width: 8, height: 8, frames: 4, rate: 4, tintable: false }));
+        show_at(1., 8, name, view, &mut frames);
+        let ask = take_ask(&mut key);
+        assert!(delivered(ask.request, 32, &[0; 1024], &mut [0; 4]));
+        let start = show_at(1., 8, name, view, &mut frames);
+        assert_eq!((start.current.count, start.rest, start.wake, start.repeats), (4, 3, 1.005, 1.));
+        assert_eq!(frames[..4].iter().map(|f| f.time).collect::<Vec<_>>(), [0., 0.25, 0.5, 0.75]);
+        view.installed = start.installation;
+        view.same_source = true;
+        assert!(show_at(1.1, 8, name, view, &mut frames).reuse);
+        view.shown = false;
+        let hidden = show_at(1.3, 8, name, view, &mut frames);
+        assert!(!hidden.reuse && hidden.cancel_outline);
+        assert_eq!((hidden.count, hidden.current.count, hidden.wake), (1, 0, 0.));
+        assert_eq!(show_at(3., 8, name, view, &mut frames).flags & ENDED, 0);
+        view.shown = true;
+        let resumed = show_at(4., 8, name, view, &mut frames);
+        assert_eq!((resumed.current.count, resumed.flags & ENDED, resumed.end_frame), (0, ENDED, 3));
+        assert_eq!(show_at(4.1, 8, name, view, &mut frames).flags & ENDED, 0);
+        forget(8);
+    }
+
+    #[test]
+    fn pieces_span_pass_boundaries_and_keep_the_previous_piece_until_the_next() {
+        let mut frames = [ReelFrame { picture: 7, time: 0. }; 4];
+        let mut reel = LoomReel {
+            count: 4, piece: 2, number: 2, length: 3, seconds: 1., step: 0.4, elapsed: 1.5,
+            ..LoomReel::default()
+        };
+        reel.plan("frames:a:loop", visible(8), &mut frames);
+        assert_eq!((reel.current.number, reel.following.number, reel.retire_before), (2, 3, 1));
+        assert_eq!((reel.current.start, reel.following.start), (0, 2));
+        assert!((reel.current.offset + 0.1).abs() < 1e-6);
+        assert!((reel.current.duration - 0.6).abs() < 1e-6);
+        assert!((frames[1].time - 2. / 3.).abs() < 1e-6);
+        assert_eq!((reel.following.offset, reel.wake), (0.5, 0.505));
+        assert!(reel.repeats.is_infinite());
+    }
+
+    #[test]
+    fn outlines_follow_motion_size_and_source_changes() {
+        let mut view = visible(24);
+        let waiting = |view: View, name| {
+            let mut reel = LoomReel { width: view.pixels(view.width), height: view.pixels(view.height), ..LoomReel::default() };
+            reel.plan(name, view, &mut []);
+            reel
+        };
+        let name = "frames:new:still:keep";
+        let small = waiting(view, name);
+        assert_eq!((small.outline.kind, small.outline.radius, small.outline.seconds), (2, 4., 1.5));
+        view.width = 56.;
+        let wide = waiting(view, name);
+        assert_eq!((wide.outline.kind, wide.outline.length, wide.outline.to), (3, 752., 216.));
+        view.reduced = true;
+        assert_eq!(waiting(view, name).outline.kind, 1);
+        view.changed = true;
+        view.installed.first = 3;
+        let kept = waiting(view, name);
+        assert!(!kept.clear && kept.outline.kind == 0);
+        assert!(waiting(view, "frames:new:still").clear);
+        view.installed.first = 0;
+        view.width = 2048.5;
+        assert_eq!(waiting(view, name).outline.kind, 0);
+        assert_eq!(view.pixels(f64::NAN), u32::MAX);
+        assert_eq!(view.pixels(-1.), 1);
+        assert_eq!(view.pixels(2.5), 3);
     }
 
     #[test]

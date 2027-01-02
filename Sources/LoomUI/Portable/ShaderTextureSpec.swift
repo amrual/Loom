@@ -6,7 +6,7 @@ package final class LoomTextureReservation {
     static var allocated: Int {
         var target = LoomPictureTarget()
         target.action = LOOM_TARGET_USAGE
-        _ = loom_picture_layer_open(.init(), 1, false, &target)
+        _ = loom_picture_layer_open(.init(), 1, false, &target, nil)
         return target.bytes
     }
 
@@ -15,7 +15,7 @@ package final class LoomTextureReservation {
         target.width = width
         target.height = height
         target.action = mipmapped ? LOOM_TARGET_MIPMAP : LOOM_TARGET_RESERVE
-        id = loom_picture_layer_open(.init(), 1, false, &target).answer.id
+        id = loom_picture_layer_open(.init(), 1, false, &target, nil).answer.id
         guard id != 0 else { return nil }
     }
 

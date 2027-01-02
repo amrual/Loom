@@ -239,6 +239,20 @@ fn content_outside_a_scroll_is_raised_over_the_screen() {
 }
 
 #[test]
+fn hosted_view_uses_only_the_nearest_vertical_scroll() {
+    let stage = Stage::ready(r#"ScrollView { ScrollView { Rect().id("child") }.id("inner") }"#);
+    let (child, inner) = (stage.instance("child"), stage.instance("inner"));
+    stage.page(|live| {
+        let page = live.page.snapshot().unwrap();
+        let nearest = container(&page, child, HOSTED_FOLLOWS);
+        assert_eq!(nearest, Some(inner));
+        assert!(!follows_scroll(MEDIA_FOLLOWS | HOSTED_FOLLOWS, false, Some(Kind::HScroll)));
+        assert!(!follows_scroll(MEDIA_FOLLOWS | HOSTED_FOLLOWS, false, None));
+        assert_eq!(container(&page, child, MEDIA_FOLLOWS), None);
+    });
+}
+
+#[test]
 fn content_of_a_vertical_scroll_moves_with_it() {
     let rows = list("List", RAISED);
     for (source, in_lists, wanted) in [

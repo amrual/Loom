@@ -209,7 +209,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
                 followFades()
             }
             if let self, !renderer.liveGlassGroups.isEmpty { renderer.placeGlassGroups() }
-            self?.thumbLenses.drop(all: false)
             self?.loadPassedPictures()
             self?.finishPresentedShaders()
             self?.reportScroll()
@@ -225,7 +224,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         }
         display.glassPress = LoomPageLayers.pressPane
         display.bindGradients(to: renderer.gradientSpaces)
-        thumbLenses.show(on: display)
+        LoomLensLayers.show(on: display)
         display.maskImage = { [weak self] name, use in
             if let image = self?.text.theme.images?(name) { use(image) }
             else if LoomImageNames.isWatched(name) { self?.awaitedMasks.insert(name) }
@@ -702,7 +701,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
     package var pausesWhenInactive = false { didSet { if pausesWhenInactive != oldValue { syncInactivePause() } } }
     private weak var followedWindow: NSWindow?
-    let thumbLenses = LoomThumbLenses()
     func windowStateChanged() {
         syncInactivePause()
         guardTyping()
@@ -1172,7 +1170,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             session.setStructuralAnimation(structuralAnimation)
             if rigidListRows || listMoveBackdrop != nil { configureRowMoves() }
         }
-        thumbLenses.drop(all: false)
         if mounted {
             loadPassedPictures()
             finishPresentedShaders()

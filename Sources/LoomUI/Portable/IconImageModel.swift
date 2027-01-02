@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -40,7 +41,7 @@ final class LoomIconImageModel<Mask: LoomIconPixels, Raster: AnyObject>: @unchec
 
     private let lock = NSRecursiveLock()
     private(set) var source: Source?
-    private var rastered: Set<Int> = []
+    private var rastered: UInt8 = 0
     private var masks: [Mask] = []
 
     func start(_ source: Source) { self.source = source }
@@ -51,20 +52,39 @@ final class LoomIconImageModel<Mask: LoomIconPixels, Raster: AnyObject>: @unchec
         return body()
     }
 
-    var scales: [Int] { exclusively { rastered.sorted() } }
+    var scales: [Int] {
+        exclusively {
+            var icon = LoomIconRequest()
+            icon.action = LoomIconPrepare
+            icon.prepared = rastered
+            _ = loom_picture_layer_open(.init(), 1, false, nil, &icon)
+            return icon.first == 0 ? [] : Array(icon.first...icon.last)
+        }
+    }
 
     func prepare(scale: Int, draw: (Source) -> Picture?) {
         exclusively {
-            guard LoomIconImagePlan.shouldPrepare(scale: scale, rastered: rastered), let source, let picture = draw(source) else { return }
+            var icon = LoomIconRequest()
+            icon.action = LoomIconPrepare
+            icon.scale = Double(scale)
+            icon.prepared = rastered
+            _ = loom_picture_layer_open(.init(), 1, false, nil, &icon)
+            guard icon.valid, let source, let picture = draw(source) else { return }
             if case let .mask(mask) = picture { masks.append(mask) }
-            rastered.insert(scale)
+            rastered |= icon.prepared
         }
     }
 
     func mask(width: Int, height: Int) -> Mask? {
         exclusively {
-            let sizes = masks.map { (width: $0.pixelsWide, height: $0.pixelsHigh) }
-            return LoomIconImagePlan.matchingMaskIndex(pixelsWide: width, pixelsHigh: height, maskSizes: sizes).map { masks[$0] }
+            guard let first = masks.first else { return nil }
+            var icon = LoomIconRequest()
+            icon.action = LoomIconMask
+            icon.pixels = (width, height)
+            icon.masks.0 = (first.pixelsWide, first.pixelsHigh)
+            if masks.count > 1 { icon.masks.1 = (masks[1].pixelsWide, masks[1].pixelsHigh) }
+            _ = loom_picture_layer_open(.init(), 1, false, nil, &icon)
+            return icon.selected < 0 ? nil : masks[icon.selected]
         }
     }
 }

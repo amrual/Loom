@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCompiler
 import LoomCore
@@ -61,7 +62,10 @@ final class IconImageModelTests: XCTestCase {
     func testChoosingAPictureCanPrepareScalesOnTheSameThread() throws {
         let model = try model()
         let scales: [Int] = model.exclusively {
-            for scale in LoomIconRasterPolicy.scales(density: nil) { model.prepare(scale: scale) { _ in .colored } }
+            var icon = LoomIconRequest()
+            icon.action = LoomIconScales
+            _ = loom_picture_layer_open(.init(), 1, false, nil, &icon)
+            for scale in icon.first...icon.last { model.prepare(scale: scale) { _ in .colored } }
             return model.scales
         }
         XCTAssertEqual(scales, [1, 2])
