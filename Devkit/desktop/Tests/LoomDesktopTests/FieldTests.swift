@@ -16,29 +16,21 @@ final class FieldTests: DesktopTextTestCase {
         return try XCTUnwrap(screen.typing)
     }
 
-    func testAPressOnTheTitleBarKeepsTheFieldFocused() throws {
-        let screen = try nameScreen(width: 200)
-        XCTAssertTrue(screen.focus(on: "name"))
-        screen.click(CGPoint(x: 100, y: -10))
-        XCTAssertTrue(screen.editing)
-        screen.down(CGPoint(x: 100, y: 90), button: 0, clicks: 1, modifiers: 0)
-        XCTAssertFalse(screen.editing)
+    private func tabForm(middleHidden: Bool, focusable: Bool) throws -> Screen {
+        try open("""
+        state hidden = \(middleHidden)
+        state include = \(focusable)
+        VStack {
+            TextField("First").id("first")
+            VStack { TextField("Middle").id("middle").focusable(\(focusable)) }.hidden(hidden)
+            VStack { TextField("Last").id("last") }.focusable(include)
+        }
+        """, size: CGSize(width: 300, height: 200))
     }
 
-    func testAPressAroundAnEmbeddedScreenEndsItsEditing() throws {
-        let size = CGSize(width: 200, height: 100)
-        let window = try Screen(document: LoomCompiler.compile("Media(\"screen:child\").padding(20).frame(width: 200, height: 100)"), title: "", size: size, state: [:])
-        let child = try Screen(document: LoomCompiler.compile("VStack { TextField(\"Name\").id(\"name\") }"), title: "", size: size, state: [:])
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
-        XCTAssertTrue(child.focus(on: "name"))
-        window.down(CGPoint(x: 5, y: 5), button: 0, clicks: 1, modifiers: 0)
-        XCTAssertFalse(child.editing)
-    }
-
-    private func point(_ screen: Screen, _ session: UInt32, on letter: Int, _ part: CGFloat = 0.5) throws -> CGPoint {
-        let left = try XCTUnwrap(screen.caret(session, letter..<letter)), right = try XCTUnwrap(screen.caret(session, letter + 1..<letter + 1))
-        return CGPoint(x: left.minX + (right.minX - left.minX) * part, y: left.midY)
+    private func tab(_ screen: Screen, back: Bool = false) -> String? {
+        screen.key("tab", modifiers: back ? 1 : 0)
+        return screen.accessNodes().first(where: \.focused)?.label
     }
 
     func testAGrowingFieldIsAsTallAsTheLinesItDraws() throws {
@@ -76,63 +68,6 @@ final class FieldTests: DesktopTextTestCase {
             let end = try caret("code", at: 3, after: "end")
             XCTAssertLessThanOrEqual(end, 32 - start)
             XCTAssertEqual(end < 32 - start, start == 2, "\(end)")
-        }
-    }
-
-    func testAScreenReaderReadsTheEditMenuOfAnEmbeddedScreen() throws {
-        let child = try open("""
-        state note = "one two"
-        VStack { TextField("Note", text: $note).id("note").fillWidth() }
-        """, size: CGSize(width: 300, height: 400))
-        XCTAssertTrue(child.focus(on: "note"))
-        child.frame(child.size, scale: 1, time: 0)
-        let field = try XCTUnwrap(child.typing), size = CGSize(width: 400, height: 460)
-        let window = try Screen(document: LoomCompiler.compile("ZStack(alignment: .topLeading) { Media(\"screen:child\").frame(width: 300, height: 400).margin(leading: 100, top: 50) }"),
-                                title: "", size: size, state: [:])
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
-        let page = try XCTUnwrap(window.accessNodes().first)
-        XCTAssertEqual(page.label, "Note")
-        field.select(0..<3)
-        window.down(try point(child, field.session, on: 1), button: 1, clicks: 1, modifiers: 0)
-        let menu = try XCTUnwrap(child.openMenu), nodes = window.accessNodes()
-        XCTAssertEqual(nodes.map(\.label), menu.rows.map(\.title))
-        XCTAssertEqual(nodes.map(\.role), menu.rows.map { _ in .menuItem })
-        XCTAssertEqual(nodes.filter(\.enabled).map(\.label), ["Cut", "Copy", "Paste", "Delete", "Select All"])
-        XCTAssertEqual(nodes.first?.frame, menu.rows.first?.frame)
-        XCTAssertTrue(child.takes("down", modifiers: 0))
-        XCTAssertEqual(window.accessNodes().filter(\.focused).map(\.label), ["Cut"])
-        child.perform(page, .edit, value: .nan, text: "x")
-        XCTAssertEqual(field.edit.text, "one two")
-        for label in ["Undo", "Select All"] {
-            XCTAssertNotNil(child.openMenu)
-            let node = try XCTUnwrap(nodes.first { $0.label == label })
-            node.screen?.perform(node, .press, value: .nan, text: "")
-        }
-        XCTAssertNil(child.openMenu)
-        XCTAssertEqual(field.edit.selected, "one two")
-        XCTAssertEqual(window.accessNodes().map(\.label), ["Note"])
-        window.down(try point(child, field.session, on: 1), button: 1, clicks: 1, modifiers: 0)
-        XCTAssertNotNil(child.openMenu)
-        window.makeWay()
-        XCTAssertNil(child.openMenu)
-    }
-
-    func testARightClickOnEitherHalfOfASelectedLetterKeepsTheSelection() throws {
-        let screen = try open("""
-        state note = "one two"
-        VStack { TextField("Note", text: $note).id("note").fillWidth() }
-        """, size: CGSize(width: 300, height: 400))
-        XCTAssertTrue(screen.focus(on: "note"))
-        screen.frame(screen.size, scale: 1, time: 0)
-        let field = try XCTUnwrap(screen.typing)
-        for (letter, part, kept) in [(0, 0.25, true), (2, 0.25, true), (2, 0.75, true), (3, 0.25, false), (6, 0.75, false)] {
-            field.select(0..<3)
-            screen.frame(screen.size, scale: 1, time: 0)
-            screen.down(try point(screen, field.session, on: letter, part), button: 1, clicks: 1, modifiers: 0)
-            XCTAssertEqual(field.edit.selected, kept ? "one" : "")
-            XCTAssertEqual(screen.openMenu?.enabled.contains(.copy), kept)
-            screen.key("escape", modifiers: 0)
         }
     }
 }

@@ -35,6 +35,11 @@ fn caret_box(page: &Page) -> [f64; 4] {
     page.0.hands.caret.get()
 }
 
+fn range_box(page: &Page, start: i64, end: i64) -> [f64; 4] {
+    let answer = page.editor(&[Input::Int(start), Input::Int(end)]).unwrap();
+    crate::desktop::program::input::Reader(&answer).frame().unwrap()
+}
+
 #[test]
 fn a_click_beside_a_dot_puts_the_caret_between_whole_characters() {
     const OFFSETS: [usize; 4] = [0, 1, 2, 3];
@@ -51,6 +56,8 @@ fn a_click_beside_a_dot_puts_the_caret_between_whole_characters() {
                 4 => {
                     carets.push(caret_box(page));
                     assert_eq!(caret(page), 3, "{is_right_to_left}");
+                    let [x, _, width, _] = range_box(page, 0, 7);
+                    assert!(x <= carets[0][0] && x + width >= carets[3][0], "{is_right_to_left} {x} {width} {carets:?}");
                 }
                 _ => {
                     let probe = (index - 5) as usize;
@@ -116,7 +123,7 @@ fn a_long_password_works_at_both_ends() {
                         at = caret_box(page);
                         assert_eq!(caret(page), end, "{is_right_to_left} {name}");
                         let shown = page.element_frame("password").unwrap();
-                        assert!(at[0] >= shown.x && at[0] + at[2] <= shown.x + shown.width, "{at:?} {shown:?}");
+                        assert!(at[0] >= shown.x + 10. && at[0] + at[2] <= shown.x + shown.width - 10., "{at:?} {shown:?}");
                         page.press_key(away, false);
                     }
                     2 => {

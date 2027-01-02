@@ -280,6 +280,24 @@ fn a_removed_or_forgotten_secret_is_gone_when_the_field_comes_back() {
     assert_eq!(field.secret().as_deref(), Some(""));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_hidden_secret_is_gone_when_the_field_is_shown_again() {
+    for has_focus in [true, false] {
+        let page = Page::open("state hidden = false\nVStack { CodeField(count: 4).secretField(\"pin\").id(\"code\").hidden(hidden) }", LAYERS);
+        let field = Field::of(page);
+        field.type_digits("12");
+        if !has_focus { field.send(&[int(16), int(-1)]); }
+        field.render(1., 300);
+        assert_eq!(field.secret().as_deref(), Some("12"));
+        field.page.set(0, flag(true));
+        field.render(2., 300);
+        field.page.set(0, flag(false));
+        field.render(3., 300);
+        assert_eq!((field.secret().as_deref(), field.cells()), (Some(""), BLANK.to_vec()), "{has_focus}");
+    }
+}
+
 #[test]
 fn a_closed_page_tells_no_code() {
     let field = Field::open(SECRET, LAYERS);

@@ -972,6 +972,9 @@ mod page_fields;
 mod pinch;
 mod press;
 mod return_key;
+mod code_field;
+mod double_click;
+mod field_affix;
 mod secret_dots;
 mod selection_look;
 mod timers;
@@ -1327,6 +1330,7 @@ mod gestures;
 mod hosted_page;
 mod inner_hover;
 mod wheel_in_rows;
+mod moved_inner;
 
 #[cfg(feature = "desktop-tools")]
 mod middle_press;

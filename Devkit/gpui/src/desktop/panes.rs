@@ -3954,6 +3954,51 @@ mod tests {
     }
 
     #[test]
+    fn a_return_that_the_host_takes_is_not_heard_by_a_field_of_its_page() {
+        let named = "meta returnKey = \"submit\"\nstate note = \"\"\nstate draft = \"\"\nstate sent = \"\"\non submit() { sent = sent + \"!\" }\n";
+        let plain = "state note = \"\"\nstate draft = \"\"\nstate sent = \"\"\n";
+        let fields = "VStack(spacing: 10) { TextField(\"Note\", text: $note).frame(width: 200, height: 30)\nTextField(\"Draft\", text: $draft).lineLimit(4).frame(width: 200, height: 40) }";
+        for (head, sends) in [(named, "!"), (plain, "")] {
+            two(|cx, _, _| {
+                let page = page_of(7, &format!("{head}{fields}"));
+                open_pages(cx, &[(7, page)]);
+                let window = handle(7).unwrap();
+                let written = |slot: usize| loom_bridge::with_page_snapshot(page, |page| page.session.values().text(page.session.state()[slot]).unwrap().to_owned()).unwrap();
+                let returns = |cx: &mut TestAppContext, is_taken: bool| {
+                    OFFERS.set(is_taken.then(|| vec![1]));
+                    offers();
+                    press_key(cx, window, "enter");
+                    draw(cx, window);
+                    OFFERS.take();
+                    asked_keys()
+                };
+                let both = vec!["enter".to_owned(), "2:enter".to_owned()];
+                click_at(cx, window, 25.);
+                ["o", "n", "e"].into_iter().for_each(|letter| type_letter(cx, window, letter));
+                assert_eq!(returns(cx, false), both);
+                assert_eq!(written(2), sends, "{head}");
+                assert_eq!(returns(cx, true), ["enter"]);
+                assert_eq!(written(2), sends, "{head}");
+                click_at(cx, window, 70.);
+                ["t", "w", "o"].into_iter().for_each(|letter| type_letter(cx, window, letter));
+                assert_eq!([written(0), written(1)], ["one", "two"], "{head}");
+                assert_eq!(returns(cx, true), ["enter"]);
+                assert_eq!(written(2), sends, "{head}");
+                assert_eq!([written(1), written(2)], ["two", sends], "{head}");
+                assert_eq!(returns(cx, false), both);
+                assert_eq!(written(2), sends, "{head}");
+                assert_eq!([written(1), written(2)], ["two", sends], "{head}");
+                for key in ["shift-enter", "escape", "backspace"] {
+                    press_key(cx, window, key);
+                    draw(cx, window);
+                }
+                assert_eq!([written(0), written(1)], ["one", "two\n"], "{head}");
+                assert!(loom_bridge::loom_bridge_free(page));
+            });
+        }
+    }
+
+    #[test]
     fn a_text_typed_into_a_composition_does_not_wait() {
         two(|cx, _, _| {
             let page = page_of(7, "state draft = \"\"\nTextField(\"Draft\", text: $draft).frame(width: 200, height: 100)");
@@ -4785,7 +4830,7 @@ mod tests {
                 (ABOUT.take().into_iter().filter(|about| about.starts_with(&[5, 8])).collect::<Vec<_>>(), format!("{:?}", TOLD.take().into_iter().map(|(_, told)| String::from_utf8_lossy(&told).into_owned()).collect::<Vec<_>>()))
             };
             let enter = || FileDropEvent::ContentEntered { position, kinds: ExternalContentKinds { text: true, image: false } };
-            let submit = || FileDropEvent::ContentSubmit { position, item: gpui::ClipboardItem::new_string("a dropped word".to_owned()) };
+            let submit = || FileDropEvent::ContentSubmit { position, item: gpui::ClipboardItem::new_string("a word from outside".to_owned()) };
             let offer = |phase: u8, text: &str| [&[5, 8, phase][..], &50_f64.to_le_bytes(), &40_f64.to_le_bytes(), text.as_bytes()].concat();
 
             OFFERS.set(Some(vec![1]));
@@ -4794,8 +4839,8 @@ mod tests {
             assert!(asked.contains(&offer(0, "")), "{asked:?}");
             assert!(!told.contains("hover"), "{told}");
             let (asked, told) = send(cx, vec![submit()]);
-            assert!(asked.contains(&offer(1, "a dropped word")), "{asked:?}");
-            assert!(!told.contains("a dropped word"), "{told}");
+            assert!(asked.contains(&offer(1, "a word from outside")), "{asked:?}");
+            assert!(!told.contains("a word from outside"), "{told}");
 
             OFFERS.set(Some(vec![0]));
             let (_, told) = send(cx, vec![enter()]);
@@ -4808,7 +4853,7 @@ mod tests {
 
             OFFERS.set(Some(vec![0]));
             let (_, told) = send(cx, vec![enter(), submit()]);
-            assert!(told.contains("a dropped word"), "{told}");
+            assert!(told.contains("a word from outside"), "{told}");
 
             OFFERS.set(Some(vec![1]));
             let paths = gpui::ExternalPaths(vec!["/tmp/dropped.png".into()].into());
@@ -4830,10 +4875,10 @@ mod tests {
             HELD.set(vec![(7, "inner", inner)]);
             open_pages(cx, &[(7, page)]);
             let position = point(px(50.), px(40.));
-            for event in [FileDropEvent::ContentEntered { position, kinds: ExternalContentKinds { text: true, image: false } }, FileDropEvent::ContentSubmit { position, item: gpui::ClipboardItem::new_string("a dropped word".to_owned()) }] {
+            for event in [FileDropEvent::ContentEntered { position, kinds: ExternalContentKinds { text: true, image: false } }, FileDropEvent::ContentSubmit { position, item: gpui::ClipboardItem::new_string("a word from outside".to_owned()) }] {
                 cx.update_window(handle(7).unwrap(), |_, window, cx| window.dispatch_event(PlatformInput::FileDrop(event), cx)).unwrap();
             }
-            let told: Vec<_> = TOLD.take().into_iter().filter(|(_, told)| told.windows(14).any(|part| part == b"a dropped word")).map(|(host, _)| host).collect();
+            let told: Vec<_> = TOLD.take().into_iter().filter(|(_, told)| told.windows(19).any(|part| part == b"a word from outside")).map(|(host, _)| host).collect();
             assert_eq!(told, [7]);
             HELD.take();
             assert!(loom_bridge::loom_bridge_free(page));

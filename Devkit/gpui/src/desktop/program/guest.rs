@@ -64,8 +64,8 @@ pub(super) struct Host {
     keeps: Cell<bool>,
     pub(super) types: Cell<bool>,
     scrolls: Cell<bool>,
-    pub(super) asked_document: Cell<bool>,
     pub(super) finger: Cell<bool>,
+    pub(super) asked_document: Cell<bool>,
     pub(super) cursor: Cell<Option<u32>>,
     pub(super) place: Cell<[f64; 2]>,
     pub(super) holds_cursor: Cell<bool>,
@@ -257,7 +257,8 @@ impl Page {
         }
         let answer = loom_bridge::ask_children(self.0.id, [&[OFFER, kind], told].concat());
         let (flags, cursor) = match answer.as_deref() {
-            Some(&[flags @ 0..=15]) => (flags, None),
+            Some(&[flags @ 0..=7]) => (flags, None),
+            Some(&[flags @ 8..=15]) if kind == KEY || kind == POINTER => (flags, None),
             Some(&[flags @ 0..=15, a, b, c, d]) if kind == POINTER && u32::from_le_bytes([a, b, c, d]) < CURSORS => (flags, Some(u32::from_le_bytes([a, b, c, d]))),
             _ => (0, None),
         };

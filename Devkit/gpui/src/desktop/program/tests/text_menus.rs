@@ -889,3 +889,32 @@ fn a_right_click_on_the_header_of_a_linked_code_block_selects_nothing() {
         ]);
     }
 }
+
+#[test]
+fn a_middle_click_takes_the_code_cell_under_it_and_pastes() {
+    let source = r#"
+        state code = "1"
+        ZStack(alignment: .topLeading) { CodeField(count: 4, code: $code).id("code").accessibilityLabel("Login code") }
+            .frame(width: 300, height: 120, alignment: .topLeading)
+    "#;
+    let cell = |page: &Page, label: &str| {
+        let rows = read_aloud(page);
+        let [x, y, width, height] = row(&rows, label).frame;
+        [x + width / 2., y + height / 2.]
+    };
+    let focused = |page: &Page| {
+        let rows = read_aloud(page);
+        let focused = rows.iter().filter(|row| row.flags & screen_access::FOCUSED != 0);
+        focused.map(|row| row.texts[0].clone()).collect::<Vec<_>>()
+    };
+    play(source, [300., 120.], &[
+        &|page| {
+            asked();
+            button(page, MouseButton::Middle, cell(page, "Digit 4 of 4"), 1);
+        },
+        &|page| {
+            assert_eq!(focused(page), ["Digit 4 of 4"]);
+            assert_eq!(asked(), ["paste"]);
+        },
+    ]);
+}

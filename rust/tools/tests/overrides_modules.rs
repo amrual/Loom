@@ -1,7 +1,10 @@
 //! Port of the cases of `ModuleOverrideTests` that don't go through the agent tools: the module catalog, the
 //! module overrides a screen imports, the checks of a module change, the locks and the reapplication after an update.
 
-use loom_compiler::{Document, Trust};
+use loom_compiler::{
+    Document, Trust,
+    changes::paths::{path_text, resolved_file},
+};
 use loom_tools::overrides::{
     Outcome, State, Versioning,
     compile_cache::CompileCache,
@@ -273,6 +276,33 @@ fn an_override_of_a_screen_that_imports_a_bundled_module_compiles() {
     let (document, origin, bundled) = host.shown("news.home");
     assert!(matches!(origin, Origin::Override(_)), "{origin:?}");
     assert!(document.nodes.len() == bundled.nodes.len());
+}
+
+#[test]
+fn an_importer_outside_the_folder_is_refused_though_its_module_is_inside() {
+    let parent =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("importer-{}", std::process::id()));
+    let folder = parent.join("screens");
+    fs::create_dir_all(folder.join("parts")).unwrap();
+    fs::create_dir_all(parent.join("other")).unwrap();
+    fs::write(folder.join("post.loom"), POST).unwrap();
+    let modules = file_resolver(&folder, None, Rc::new(|_| true), None);
+    let root = path_text(&resolved_file(&folder));
+
+    let inside = format!("{root}/parts/row.loom");
+    assert_eq!(modules("../post.loom", Some(&inside)).unwrap().text, POST);
+    for outside in [
+        format!("{root}/../other/row.loom"),
+        "parts/row.loom".to_owned(),
+    ] {
+        let answer = modules("../screens/post.loom", Some(&outside)).map(|source| source.text);
+        assert_eq!(
+            answer,
+            Err("module importer leaves the source directory".to_owned()),
+            "{outside}"
+        );
+    }
+    let _ = fs::remove_dir_all(&parent);
 }
 
 #[test]

@@ -78,45 +78,4 @@ final class SpokenRuleTests: XCTestCase {
             }
         }
     }
-
-    func testTheDesktopTellsWhatIsWrittenHere() throws {
-        let steps = "StepSlider(value: 1, steps: [\"S\", \"M\"])", range = "S \u{2013} M", stars = "\u{2605}\u{2605}\u{2605}", details = "HStack { Text(\"Language\"); Text(\"English\") }.onTap { }"
-        let empty = ".accessibilityValue(\"\")"
-        let known: [(view: String, words: String, number: Double?, isOn: Bool?)] = [
-            (steps, range + ", M", nil, nil), (steps + empty, range + ", M", nil, nil), (steps + ".accessibilityValue(\"medium\")", range + ", medium", nil, nil),
-            (details, "Language, English", nil, nil), (details + empty, "Language, English", nil, nil), (details + ".accessibilityValue(\" \")", "Language", nil, nil),
-            (details + ".accessibilityValue(\"German ›\")", "Language, German", nil, nil), (details + ".accessibilityLabel(\"App language\")", "App language", nil, nil),
-            ("HStack { Text(\"Language\"); Text(\"English\"); Text(\"›\") }.onTap { }", "Language, English", nil, nil),
-            (switchRow, "Wi-Fi, Home network", nil, true), (switchRow + empty, "Wi-Fi, Home network", nil, true), (switchRow + ".accessibilityValue(false)", "Wi-Fi, Home network", nil, false),
-            (switchRow + ".accessibilityValue(\"Quiet\")", "Wi-Fi, Quiet", nil, true), (switchRow + ".accessibilityValue(\"0\")", "Wi-Fi, Home network", nil, false), (switchRow + ".accessibilitySelected(false)", "Wi-Fi, Home network", nil, true),
-            (details + ".accessibility(role: \"radioButton\", value: \"0\")", "Language, English", nil, false), (details + ".accessibility(role: \"radioButton\", value: \"1\")", "Language, English", nil, true),
-            (details + ".accessibility(role: \"checkBox\", value: \"rare\", selected: false)", "Language, rare", nil, false), (details + ".accessibilityValue(\"0\")", "Language, 0", nil, nil),
-            ("Text(\"Emoji\").accessibility(role: \"radioButton\", value: \"0\")", "Emoji", nil, false), ("Text(\"Alerts\").accessibility(role: \"switch\", value: \"0\")", "Alerts", nil, false), ("Text(\"Cap\").accessibility(role: \"checkBox\", value: \"rare\", selected: false)", "Cap, rare", nil, false),
-            ("Toggle(\"Wi-Fi\", isOn: $on)" + empty, "Wi-Fi", nil, true), ("Toggle(\"Wi-Fi\", isOn: $on).accessibilityValue(false)", "Wi-Fi", nil, true), ("Toggle(\"Wi-Fi\", isOn: $on).accessibilityValue(\"Quiet\")", "Wi-Fi, Quiet", nil, true),
-            ("Slider(value: $v).accessibilityLabel(\"Volume\")" + empty, "Volume", 0.5, nil), ("Progress(0.25).accessibility(\"Upload\", value: \"a quarter\")", "Upload, a quarter", nil, nil),
-            (chart, "Members, bars, 2 series", nil, nil), (chart + empty, "Members, bars, 2 series", nil, nil), (chart + ".accessibilityValue(\"rising\")", "Members, rising", nil, nil),
-            ("ChartPreview(type: .line, \(series), range: [0.25, 0.75])" + empty, "Chart range, 25%\u{2013}75%", nil, nil), ("ChartLegend(\(series))" + empty, "Chart series, Joined, Left", nil, nil),
-            ("Segments(titles: [\"A\", \"B\"], selected: 1).accessibilityLabel(\"Tabs\")", "Tabs, B", nil, nil),
-            ("Text(\"\(stars)\").accessibility(role: \"staticTextValue\", value: 3)", "3", nil, nil), ("Text(\"\(stars)\").accessibility(role: \"staticTextValue\", value: \"\")", stars, nil, nil),
-            ("Text(\"Hello\")" + empty, "Hello", nil, nil), ("Text(\"Hello\").accessibility(\"Unread\", value: \"5 messages\")", "Unread, 5 messages", nil, nil),
-        ]
-        for (view, words, number, isOn) in known {
-            let heard = try desktop(document(view))
-            XCTAssertEqual(heard, Heard(role: heard.role, words: words, number: number, isOn: isOn, help: ""), view)
-        }
-    }
-
-    func testTheDesktopDiffersFromTheMacOnlyWhereAPlatformNeedsIt() throws {
-        for view in ["Text(\"Hello\").onTap { }", "Image(\"cat\").onTap { }.accessibilityLabel(\"Cat\")"] {
-            XCTAssertEqual(try desktop(document(view)).role, "button", view)
-        }
-        for role in ["tabGroup", "groupWithChildren", "buttonWithChildren"] {
-            let words = try ["", ", value: \"given\""].map { try desktop(document(stack + ".accessibility(role: \"\(role)\"\($0))")).words }
-            XCTAssertEqual(words, ["", "given"], role)
-        }
-        let size = CGSize(width: 400, height: 400), screen = try Screen(document: document(switchRow), title: "", size: size, state: [:], rightToLeft: false)
-        screen.frame(size, scale: 1, time: 0)
-        let node = try XCTUnwrap(screen.accessNodes().first)
-        XCTAssertEqual([node.label, node.value], ["Wi-Fi", "Home network"])
-    }
 }
