@@ -891,7 +891,6 @@ impl Page {
         let is_shifted = modifiers & SHIFT != 0;
         match (kind, button) {
             (0, _) if hands.holds_body.get() && self.move_body(if button == 1 { BODY_DRAG } else { BODY_UP }, at) => hands.pointer.set(Some(at)),
-            (2, 0) if hands.holds_body.replace(false) => _ = self.move_body(BODY_UP, at),
             (0, 1) if hands.is_pressed.get() => {
                 hands.pointer.set(Some(at));
                 let moved = [Input::Int(control::MOVE_PRESS), x, y, Input::Double(PressTravel::DRAG_THRESHOLD)];
@@ -912,10 +911,6 @@ impl Page {
                 self.touch(at, modifiers, &[Input::Int(control::HOVER), x, y, Input::Null, Input::Bool(false)]);
             }
             (1, 0) if self.starts_look(at, modifiers) => self.rest_own(),
-            (1, 0) if self.grabs_body(at) => {
-                hands.pointer.set(Some(at));
-                hands.holds_body.set(true);
-            }
             (1, 0) => {
                 hands.pointer.set(Some(at));
                 hands.is_pressed.set(true);
@@ -925,6 +920,7 @@ impl Page {
                 let rows = [Input::List(&keeps), Input::List(&press), Input::List(&[Input::Int(control::DRAG_BEGIN), x, y])];
                 self.give(at, flags(modifiers), None, &rows[usize::from(!super::guest::FIELD_KEEPS_FOCUS.get())..]);
                 match self.closed_search(at) {
+                    _ if self.grabs_body(at) => hands.holds_body.set(true),
                     _ if self.read(|page| page.session.declines_focus()) == Some(true) => (),
                     Some(field) => self.type_row(&[Input::Int(typing::FOCUS), Input::Int(field as i64), Input::Int(0)]),
                     None => self.focus(Input::Null, at, clicks, is_shifted),
@@ -934,6 +930,9 @@ impl Page {
             (2, 0) if hands.is_pressed.replace(false) => {
                 let released = [Input::Int(control::RELEASE), x, y, Input::Null, Input::Bool(false), Input::Int(clicks.into())];
                 self.give(at, flags(modifiers), None, &[Input::List(&released), Input::List(&drag(control::DRAG_END, at, modifiers))]);
+                if hands.holds_body.replace(false) {
+                    self.move_body(BODY_UP, at);
+                }
                 hands.look_anew();
                 self.publish();
                 self.offer_selection(hands.before_press.take(), clicks > 1 || is_shifted);

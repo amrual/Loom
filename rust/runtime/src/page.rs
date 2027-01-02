@@ -7124,6 +7124,7 @@ pub mod flights;
 pub mod hosted;
 pub(crate) mod row_drag;
 mod scene_input;
+pub use scene_input::SceneEvent;
 
 pub mod row_pins;
 mod code_input;
