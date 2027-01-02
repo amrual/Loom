@@ -1150,8 +1150,7 @@ public final class DesktopStage: LoomWindowSystem {
         if followedTarget !== window.focusTarget {
             followedTarget = window.focusTarget
             window.keepField(for: window.router.front?.owner)
-            let holder = (followedTarget as? LoomViewInput)?.view ?? followedTarget as? LoomHostView
-            for view in order where followedTarget.map({ $0 !== window && holder?.isDescendant(of: view) != true }) == true {
+            for view in order where followedTarget.map({ $0 !== window && (($0 as? LoomViewInput)?.view ?? $0 as? LoomHostView)?.isDescendant(of: view) != true }) == true {
                 if let screen = view.surface as? Screen, screen.holdsKeyboard, view.window === window, view.isReachable { screen.releaseKeyboard() }
             }
         }
