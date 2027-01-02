@@ -4,21 +4,9 @@ import LoomCore
 public extension LoomView {
     var statePublisher: (String, Value) -> Void { pageSession.publish }
     var pageDocument: Document { runtime.document }
-    var pageEnvironment: LoomEnvironment? { runtime.environment }
-    var pageLibraries: LoomLibraries? { runtime.libraries }
     var secretSlotNames: Set<String> { runtime.secretSlotNames }
     var pageError: String? { runtime.lastActionError }
-    var limitExceeded: String? { pageSession.exceeded }
-    var elementCount: Int { pageSession.liveElements }
     var pendingAwaitCount: Int { runtime.pendingAwaitCount }
-    var defaultAwaitTimeout: Double {
-        get { runtime.defaultAwaitTimeout }
-        set { runtime.defaultAwaitTimeout = newValue }
-    }
-    func stopSources() { pageSession.stopSources() }
-    func cancelScheduledActions() { pageSession.cancelScheduledActions() }
-    func animateNextUpdate(_ duration: Double, curve: LoomCurve?) { runtime.animateNextFlush(duration, curve: curve) }
-    func flushState() { _ = runtime.flush() }
     func forEachDescendant(_ body: (Element) -> Void) { runtime.root.forEachDescendant(body) }
     func element(atPath path: String) -> Element? {
         guard var node = runtime.root else { return nil }
@@ -130,7 +118,7 @@ public extension LoomPageView {
         set { rowSession?.defaultAwaitTimeout = newValue }
     }
     func flushState() {
-        if let view = self as? LoomView { view.flushState() } else { updateNow() }
+        if let view = self as? LoomView { _ = view.runtime.flush() } else { updateNow() }
     }
     func redactor() -> LoomRedactor { (rowSession ?? runtime).redactor() }
     func update(theme context: LoomUIContext) {

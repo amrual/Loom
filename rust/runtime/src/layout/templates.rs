@@ -84,8 +84,7 @@ struct NodeTemplate {
     kind: Kind,
     style_id: u32,
     paint: Paint,
-    pose: Pose,
-    pose_still: bool,
+    pose: Option<u32>,
     has_text_morph: bool,
     has_watched_key: bool,
     has_image_fade: bool,
@@ -111,11 +110,12 @@ struct NodeTemplate {
     dyn_flags: u8,
 }
 
-const _: () = assert!(size_of::<NodeTemplate>() <= 264);
+const _: () = assert!(size_of::<NodeTemplate>() <= 216);
 
 pub(super) struct NodeTemplates {
     slots: TemplateSlots,
     templates: Vec<NodeTemplate>,
+    poses: Vec<Pose>,
     dyn_indices: Vec<u16>,
     fx_dyn_indices: Vec<u16>,
     fx_keys: Vec<u8>,
@@ -129,6 +129,7 @@ impl Default for NodeTemplates {
         Self {
             slots: TemplateSlots::default(),
             templates: Vec::new(),
+            poses: Vec::new(),
             dyn_indices: Vec::new(),
             fx_dyn_indices: Vec::new(),
             fx_keys: Vec::new(),
@@ -160,6 +161,7 @@ impl NodeTemplates {
         for template in self.templates.drain(..) {
             tree.release_style_id(template.style_id);
         }
+        self.poses.clear();
         self.slots.clear();
         self.dyn_indices.clear();
         self.fx_dyn_indices.clear();
@@ -196,6 +198,7 @@ impl NodeTemplates {
             theme,
             const_inks,
             template,
+            &self.poses,
             &self.dyn_indices,
             &self.fx_dyn_indices,
             &mut self.fx_keys,
@@ -229,6 +232,7 @@ impl NodeTemplates {
             tree,
             node_id,
             kind,
+            &mut self.poses,
             &mut self.dyn_indices,
             &mut self.fx_dyn_indices,
         );
@@ -308,6 +312,7 @@ fn build_template(
     tree: &mut Tree,
     node_id: NodeId,
     kind: Kind,
+    poses: &mut Vec<Pose>,
     dyn_indices: &mut Vec<u16>,
     fx_dyn_indices: &mut Vec<u16>,
 ) -> Result<Option<NodeTemplate>> {
@@ -659,7 +664,11 @@ fn build_template(
     } else {
         tree.intern_default_style()
     };
-    let pose_still = pose.is_still();
+    let pose = (!pose.is_still()).then(|| {
+        let index = poses.len() as u32;
+        poses.push(pose);
+        index
+    });
     let content_hash = content_hasher.finish();
     let font_hash = font_hasher.finish();
     let dyn_len = (dyn_indices.len() - dyn_start) as u16;
@@ -681,7 +690,6 @@ fn build_template(
         style_id,
         paint,
         pose,
-        pose_still,
         has_text_morph,
         has_watched_key,
         has_image_fade,
@@ -906,6 +914,7 @@ fn eval_template(
     theme: &mut Theme,
     const_inks: &mut ConstInks,
     t: &mut NodeTemplate,
+    poses: &[Pose],
     dyn_indices: &[u16],
     fx_dyn_indices: &[u16],
     fx_keys: &mut Vec<u8>,
@@ -914,6 +923,7 @@ fn eval_template(
     limits: &MotionLimits,
 ) -> Result<FastDescribed> {
     let values = session.values();
+    let mut pose = t.pose.map(|i| poses[i as usize]).unwrap_or_default();
     if t.dyn_len == 0 {
         let effects = read_template_effects(
             t,
@@ -938,8 +948,8 @@ fn eval_template(
             value: t.value,
             insets: t.insets,
             paint,
-            pose: t.pose,
-            pose_still: t.pose_still,
+            pose,
+            pose_still: t.pose.is_none(),
             has_text_morph: t.has_text_morph,
             has_watched_key: t.has_watched_key,
             has_image_fade: t.has_image_fade,
@@ -983,8 +993,8 @@ fn eval_template(
             value: t.value,
             insets: t.insets,
             paint,
-            pose: t.pose,
-            pose_still: t.pose_still,
+            pose,
+            pose_still: t.pose.is_none(),
             has_text_morph: t.has_text_morph,
             has_watched_key: t.has_watched_key,
             has_image_fade: t.has_image_fade,
@@ -996,7 +1006,6 @@ fn eval_template(
     }
 
     let mut paint = t.paint;
-    let mut pose = t.pose;
     let mut hasher = t.content_hasher;
     let mut font_hasher = t.font_hasher;
     let mut transition = t.transition;
@@ -1094,7 +1103,7 @@ fn eval_template(
         limits,
     )?;
     paint.apply_effects(effects.as_deref());
-    let pose_still = if check_pose { pose.is_still() } else { t.pose_still };
+    let pose_still = if check_pose { pose.is_still() } else { t.pose.is_none() };
     let content = if check_content { hasher.finish() } else { t.content_hash };
     let font = if check_font { font_hasher.finish() } else { t.font_hash };
     Ok(FastDescribed {
@@ -1167,6 +1176,47 @@ mod tests {
                 assert_eq!(seen_pose & ob, 0, "duplicate pose bit for key {key}");
                 seen_pose |= ob;
             }
+        }
+    }
+
+    #[test]
+    fn only_a_nondefault_base_pose_uses_storage_across_dynamic_offsets() {
+        use crate::binary::DecodeProfile;
+        use crate::document::decode;
+        use crate::model::{Node, NodeTable, Property, SlotId, TableRange, Trust};
+
+        let data = parse_hex(include_str!("../../tests/fixtures/nested-lists.txt").trim_end());
+        let (mut tree, mut templates) = (Tree::default(), NodeTemplates::default());
+        for x in [0.0_f64, -0.0, 12.5] {
+            let mut doc = decode(&data, DecodeProfile::Bundled).unwrap();
+            (doc.handlers, doc.sources, doc.root) = (Vec::new(), Vec::new(), NodeId(0));
+            doc.tree = NodeTable {
+                nodes: vec![Node {
+                    kind: Kind::Rect as u8,
+                    locals: 0,
+                    properties: TableRange { start: 0, count: 2 },
+                    children: TableRange { start: 0, count: 0 },
+                }],
+                children: Vec::new(),
+                properties: vec![
+                    Property { key: 44, value: PropertyValue::Constant(Value::Double(x)) },
+                    Property { key: 45, value: PropertyValue::Binding(SlotId(0)) },
+                ],
+            };
+            let session = Session::open(doc, Trust::App).unwrap();
+            let mut props = session.properties().to_vec();
+            let (mut theme, mut inks) = (Theme::standard(false), ConstInks::default());
+            for y in [3.0, 0.0] {
+                props[1].value = Value::Double(y);
+                let fast = templates.describe_fast(
+                    &session, &mut theme, &mut inks, &mut tree, NodeId(0), Kind::Rect, &props, &MotionLimits::TRUSTED,
+                ).unwrap().unwrap();
+                assert_eq!(fast.pose.offset.map(f64::to_bits), [x.to_bits(), y.to_bits()]);
+                assert_eq!(fast.pose_still, fast.pose.is_still());
+                assert_eq!(templates.poses.len(), usize::from(x.to_bits() != 0));
+            }
+            templates.clear(&mut tree);
+            assert!(templates.poses.is_empty());
         }
     }
 

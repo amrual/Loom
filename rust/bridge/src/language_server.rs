@@ -62,6 +62,13 @@ use loom_tools::runner::deliveries;
 mod matching;
 #[cfg(feature = "language-server")]
 use loom_tools::find as matching;
+#[cfg(not(feature = "language-server"))]
+#[allow(dead_code)]
+#[path = "../../tools/src/recording.rs"]
+mod recording;
+#[cfg(feature = "language-server")]
+use loom_tools::recording;
+mod recordings;
 
 #[cfg(all(test, feature = "page-tests"))]
 #[path = "../../tools/tests/support/mod.rs"]
@@ -178,7 +185,10 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
     use loom_compiler::language::Fields;
     use std::sync::Mutex;
     if kind == 5 {
-        let request = loom_compiler::json::read(input, 12, 2, true);
+        let request = loom_compiler::json::read(input, 65_536, 8, true);
+        if let Some(request) = request.as_ref().filter(|r| r.string("action") == Some("recordingOpen")) {
+            return recordings::open(request);
+        }
         #[cfg(feature = "page-tests")]
         if let Some(request) = request.as_ref().filter(|r| r.string("action") == Some("open")) {
             return live::open(request);
@@ -252,6 +262,9 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
                         }
                         if request.string("operation") == Some("repair") {
                             return Some(repair::call(&request));
+                        }
+                        if request.string("operation") == Some("recording") {
+                            return Some(recordings::call(&request));
                         }
                         if request.string("operation") == Some("screens") {
                             return Some(Ok(screens(request.string("root")?)));

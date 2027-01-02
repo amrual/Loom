@@ -908,6 +908,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         retired.delegate = nil
         (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
         contextEnvironment = ContextEnvironment(context)
+        activeElement = nil
         surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
         surface.report(to: self)
         ([self] + rowPinFollowers.live).forEach { $0.surface.pinRows(of: $0.rowPinSource?.surface) }
@@ -1279,6 +1280,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         let theme = documentTheme, page = live.count > 1 ? runtime : nil
         for element in live {
             if let page, runtime !== page { return }
+            if !released.isEmpty, released[ObjectIdentifier(element)]?.element === element { continue }
             let control = slots.mount(element, frame: place(of: element), theme: theme)
             slots.host(of: element)?.hostView.map { _ = house($0, of: element) }
             clipSlot(element)
@@ -1632,8 +1634,6 @@ extension LoomView: LoomHitWalkHost {
         let s = e.style
         return s.offsetX != 0 || s.offsetY != 0 || s.rotation != 0 || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1
     }
-
-    static func escapesFrame(_ e: Element) -> Bool { !e.kind.isScroll && !e.style.clip }
 
     static func localPose(_ e: Element) -> LoomTransform3D? {
         let s = e.style, angle = s.rotation * .pi / 180, x = s.scale * s.scaleX, y = s.scale * s.scaleY

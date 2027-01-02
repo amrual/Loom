@@ -414,36 +414,38 @@ extern "C" fn loom_vector_plan(
     output: *mut Layout,
     length: usize,
 ) -> LoomVectorPlan {
-    let mut result = LoomVectorPlan::default();
-    let state = pass(
-        (pens, pen_count),
-        (glyphs, count),
-        (retained, retained_count),
-        (output, length),
-        true,
-        |pens, glyphs, retained, out| {
-            if out.len() != glyphs.len() || !(1..=8).contains(&path.copies) || !glyphs.is_empty() && !retained.is_empty() {
-                return false;
-            }
-            let layouts = text_path::layouts(&text, pens, glyphs, 1, tracking);
-            let mut measured = Vec::new();
-            let clusters = if layouts.is_empty() {
-                retained
-            } else {
-                measured.reserve_exact(layouts.len() * path.copies as usize);
-                for copy in 0..path.copies {
-                    measured.extend(layouts.iter().map(|item| Cluster { distance: item.distance, copy }));
+    guard(LoomVectorPlan { state: FAILED, ..Default::default() }, || {
+        let mut result = LoomVectorPlan::default();
+        let state = pass(
+            (pens, pen_count),
+            (glyphs, count),
+            (retained, retained_count),
+            (output, length),
+            true,
+            |pens, glyphs, retained, out| {
+                if out.len() != glyphs.len() || !(1..=8).contains(&path.copies) || !glyphs.is_empty() && !retained.is_empty() {
+                    return false;
                 }
-                out[..layouts.len()].copy_from_slice(&layouts);
-                &measured
-            };
-            result = crate::vectors::plan(path, clusters, animate, carried);
-            result.layouts = layouts.len();
-            true
-        },
-    );
-    if state != DONE { result.state = state }
-    result
+                let layouts = text_path::layouts(&text, pens, glyphs, 1, tracking);
+                let mut measured = Vec::new();
+                let clusters = if layouts.is_empty() {
+                    retained
+                } else {
+                    measured.reserve_exact(layouts.len() * path.copies as usize);
+                    for copy in 0..path.copies {
+                        measured.extend(layouts.iter().map(|item| Cluster { distance: item.distance, copy }));
+                    }
+                    out[..layouts.len()].copy_from_slice(&layouts);
+                    &measured
+                };
+                result = crate::vectors::plan(path, clusters, animate, carried);
+                result.layouts = layouts.len();
+                true
+            },
+        );
+        if state != DONE { result.state = state }
+        result
+    })
 }
 
 numbers!(LoomVectorPoint LoomVectorRect);

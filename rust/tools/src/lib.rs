@@ -43,6 +43,7 @@ mod process_clock;
 pub use process_clock::windows_system_directory;
 pub mod profile;
 pub mod protocol;
+pub mod recording;
 pub mod runner;
 pub mod sandbox;
 pub mod scaffold;

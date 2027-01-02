@@ -89,9 +89,3 @@ public enum LoomRuntimeLimits {
         return remaining >= 0
     }
 }
-
-extension Value {
-    @_spi(LoomTools) public func traceSize(limit: Int) -> Int? {
-        LoomRuntimeLimits.externalSize(self, byteLimit: limit)
-    }
-}

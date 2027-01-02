@@ -26,7 +26,15 @@ fn host_profile(path: &Path) -> Result<Value, String> {
 }
 
 pub(super) fn call(request: &Value) -> Option<Result<String, String>> {
-    let read = match request.string("operation")? {
+    let operation = request.string("operation")?;
+    if operation == "hostProfileWrite" {
+        return Some(
+            field(request, "path")
+                .and_then(|path| loom_tools::export::write_profile(Path::new(path), request))
+                .map(|()| "true".into()),
+        );
+    }
+    let read = match operation {
         "hostProfile" => host_profile,
         "library" => |path: &Path| profile::manifest(path).map(|(_, manifest)| manifest),
         _ => return None,
@@ -68,5 +76,52 @@ mod tests {
         assert_eq!(read.field("libraries").as_list().unwrap()[0], json::parse(library).unwrap());
         assert_eq!(ask("library", &folder.join("shop.json")), json::parse(library).ok_or_else(String::new));
         assert_eq!(profile("../a.md").unwrap_err(), "../a.md is outside the profile");
+    }
+
+    #[test]
+    fn a_written_profile_loads_back_with_docs_libraries_contracts_and_reference() {
+        let folder = super::super::support::Folder::new();
+        let mut docs = Record::empty();
+        docs.set("shop-guide", Value::string("# Shop"));
+        docs.set("../escape", Value::string("ignored"));
+        let contracts = json::parse(
+            r#"{"Btn":{"name":"RealBtn","family":"test","version":1,"summary":"","parameters":[],"events":{},"ids":[],"roles":[],"sizes":{},"protected":false,"variants":[],"sample":""}}"#,
+        )
+        .unwrap();
+        let lib = json::parse(
+            r#"{"name":"shop","summary":"Shop","functions":[{"name":"shop.price","parameters":["item"],"parameterDetails":[{"name":"item","type":"string","nullable":false}],"optional":0,"kind":"pure","access":"public","summary":"Price"}]}"#,
+        )
+        .unwrap();
+        let std_lib = json::parse(r#"{"name":"time","summary":"Time","functions":[]}"#).unwrap();
+        let request = object([
+            ("operation", Value::string("hostProfileWrite")),
+            ("path", Value::string(folder.join("").to_str().unwrap())),
+            ("name", Value::string("Shop")),
+            ("prelude", Value::string("component Price() { Text(\"1\") }")),
+            ("preludeDocs", Value::string("# Prelude")),
+            ("referencePrelude", Value::string("component Ref() { Text(\"r\") }")),
+            ("docs", Value::Record(docs)),
+            ("libraries", Value::list(vec![lib, std_lib])),
+            ("contracts", contracts),
+        ]);
+        assert_eq!(call(&request).unwrap().unwrap(), "true");
+        assert!(!folder.join("docs/../escape.md").exists());
+        assert!(!folder.join("libraries/time.json").exists());
+        let loaded = ask("hostProfile", &folder.join("")).unwrap();
+        assert_eq!(loaded.string("name"), Some("Shop"));
+        assert_eq!(loaded.string("prelude"), Some("component Price() { Text(\"1\") }"));
+        assert_eq!(loaded.string("preludeDocs"), Some("# Prelude"));
+        assert_eq!(loaded.string("referencePrelude"), Some("component Ref() { Text(\"r\") }"));
+        assert_eq!(loaded.field("docs").string("shop-guide"), Some("# Shop"));
+        assert_eq!(loaded.field("docs").string("../escape"), None);
+        assert_eq!(loaded.field("libraries").as_list().unwrap().len(), 1);
+        assert_eq!(
+            loaded.field("libraries").as_list().unwrap()[0].string("name"),
+            Some("shop")
+        );
+        assert_eq!(
+            loaded.field("contracts").field("Btn").string("name"),
+            Some("RealBtn")
+        );
     }
 }

@@ -40,7 +40,7 @@ public struct LoomMenuBubble {
 extension LoomMenuGrowth {
     package init(from anchor: CGPoint, in bounds: CGRect, at position: CGPoint = CGPoint(x: 0.5, y: 0.5), flipped: Bool, strip: Bool = false) {
         self.init()
-        (shape, width, height) = (LoomControlRect(bounds), bounds.width, bounds.height)
+        (shape, width, height) = (.init(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height), bounds.width, bounds.height)
         (x, y, anchorX, anchorY) = (anchor.x, anchor.y, position.x, position.y)
         (seconds, self.flipped, self.strip) = (.nan, flipped, strip)
     }

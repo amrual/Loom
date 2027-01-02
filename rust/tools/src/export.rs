@@ -216,6 +216,101 @@ fn save(
     )
 }
 
+fn pretty_sorted(value: &Value) -> String {
+    crate::json::pretty_with(value, encode, loom_strings::key_order)
+}
+
+fn is_topic_name(topic: &str) -> bool {
+    !topic.is_empty()
+        && topic.len() <= 64
+        && topic
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+pub fn write_profile(folder: &Path, request: &Value) -> Result<(), String> {
+    let name = request.string("name").ok_or("profile name must be text")?;
+    let standard = Libraries::standard();
+    let mut libs = BTreeMap::new();
+    for entry in request.field("libraries").as_list().unwrap_or(&[]) {
+        let key = entry.string("name").ok_or("name must be text")?;
+        if key.is_empty()
+            || key == "."
+            || key.contains("..")
+            || key.contains(['/', '\\', ':', '\0'])
+        {
+            return Err(format!("invalid library name {key}"));
+        }
+        if !standard.has_library(key) {
+            libs.insert(key.to_owned(), manifest(entry));
+        }
+    }
+    if folder.join("libraries").is_symlink() {
+        return Err("libraries is outside the profile".into());
+    }
+    fs::create_dir_all(folder.join("libraries")).map_err(|e| e.to_string())?;
+    let mut paths = Vec::with_capacity(libs.len());
+    for (key, value) in libs {
+        let path = format!("libraries/{key}.json");
+        write(folder, &path, pretty_sorted(&value).as_bytes())?;
+        paths.push(Value::string(&path));
+    }
+    let mut file = Record::empty();
+    file.set("libraries", Value::list(paths));
+    file.set("name", Value::string(name));
+    if let Some(encoded) = request.string("icons") {
+        let bytes = loom_wire_bytes::decode_base64(encoded.as_bytes()).ok_or("invalid icons")?;
+        write(folder, "icons.lvt", &bytes)?;
+        file.set("icons", Value::string("icons.lvt"));
+    }
+    if let Some(text) = request.string("prelude") {
+        write(folder, "prelude.loom", text.as_bytes())?;
+        file.set("prelude", Value::string("prelude.loom"));
+    }
+    if let Some(text) = request.string("preludeDocs") {
+        write(folder, "prelude.md", text.as_bytes())?;
+        file.set("preludeDocs", Value::string("prelude.md"));
+    }
+    if let Some(entries) = request.field("docs").as_record() {
+        let mut topics = BTreeMap::new();
+        for (topic, value) in entries.iter() {
+            if is_topic_name(topic)
+                && let Some(text) = value.as_str()
+            {
+                topics.insert(topic.to_string(), text.to_owned());
+            }
+        }
+        if !topics.is_empty() {
+            let mut docs = Record::empty();
+            for (topic, text) in topics {
+                let path = format!("docs/{topic}.md");
+                write(folder, &path, text.as_bytes())?;
+                docs.set(&topic, Value::string(&path));
+            }
+            file.set("docs", Value::Record(docs));
+        }
+    }
+    if let Some(contracts) = request.field("contracts").as_record()
+        && !contracts.is_empty()
+    {
+        write(
+            folder,
+            "contracts.json",
+            pretty_sorted(&Value::Record(contracts.clone())).as_bytes(),
+        )?;
+        file.set("contracts", Value::string("contracts.json"));
+    }
+    if let Some(text) = request.string("referencePrelude") {
+        write(folder, "reference.loom", text.as_bytes())?;
+        file.set("referencePrelude", Value::string("reference.loom"));
+    }
+    write(
+        folder,
+        "profile.json",
+        pretty_sorted(&Value::Record(file)).as_bytes(),
+    )
+}
+
 pub fn command(args: &[String]) -> Result<String, String> {
     let (dir, options) = args
         .split_first()
@@ -549,5 +644,52 @@ mod tests {
         args.extend(["--reference".into(), active.display().to_string()]);
         assert!(!contracts::command(&args, crate::runner::Fonts::Fixed).unwrap().1);
         fs::remove_dir_all(root).unwrap()
+    }
+
+    #[test]
+    fn write_profile_writes_icons_docs_libraries_contracts_and_rejects_invalid_names() {
+        let root = std::env::temp_dir().join(format!("loom-write-profile-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mut docs = Record::empty();
+        docs.set("shop-guide", Value::string("# Shop"));
+        docs.set("../bad", Value::string("escape"));
+        let lib = json::parse(
+            r#"{"name":"shop","summary":"Shop","functions":[{"name":"shop.price","parameters":["item"],"optional":0,"kind":"pure","access":"public","summary":"Price"}]}"#,
+        )
+        .unwrap();
+        let std_lib = json::parse(r#"{"name":"time","summary":"Time","functions":[]}"#).unwrap();
+        let mut req = Record::empty();
+        req.set("name", Value::string("Shop"));
+        req.set("icons", Value::string("AQID"));
+        req.set("prelude", Value::string("component P() { Text(\"1\") }"));
+        req.set("preludeDocs", Value::string("# Prelude"));
+        req.set("referencePrelude", Value::string("component R() { Text(\"2\") }"));
+        req.set("docs", Value::Record(docs));
+        req.set("libraries", Value::list(vec![lib, std_lib]));
+        write_profile(&root, &Value::Record(req)).unwrap();
+
+        assert_eq!(fs::read(root.join("icons.lvt")).unwrap(), vec![1, 2, 3]);
+        assert!(root.join("libraries/shop.json").exists());
+        assert!(!root.join("libraries/time.json").exists());
+        assert!(root.join("docs/shop-guide.md").exists());
+        assert!(!root.join("docs/../bad.md").exists());
+        assert_eq!(fs::read_to_string(root.join("prelude.loom")).unwrap(), "component P() { Text(\"1\") }");
+        assert_eq!(fs::read_to_string(root.join("prelude.md")).unwrap(), "# Prelude");
+        assert_eq!(fs::read_to_string(root.join("reference.loom")).unwrap(), "component R() { Text(\"2\") }");
+
+        let mut bad_lib = Record::empty();
+        bad_lib.set("name", Value::string("Bad"));
+        bad_lib.set(
+            "libraries",
+            Value::list(vec![json::parse(r#"{"name":"../escape","summary":"","functions":[]}"#).unwrap()]),
+        );
+        assert!(write_profile(&root, &Value::Record(bad_lib)).is_err());
+
+        let mut bad_icons = Record::empty();
+        bad_icons.set("name", Value::string("Bad"));
+        bad_icons.set("icons", Value::string("not!base64"));
+        assert!(write_profile(&root, &Value::Record(bad_icons)).is_err());
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }

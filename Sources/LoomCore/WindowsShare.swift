@@ -39,12 +39,4 @@ package extension URL {
         return target
         #endif
     }
-
-    var allowsAtomicWrites: Bool {
-        #if os(Windows)
-        !resolvedFile.path.hasPrefix("//")
-        #else
-        true
-        #endif
-    }
 }

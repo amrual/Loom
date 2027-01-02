@@ -93,8 +93,9 @@ struct LoomHostedDocument<Host: LoomHitWalkHost> {
     func takesClick(at point: CGPoint) -> Bool { hit(point, where: isClickable) != nil }
 
     func click(at point: CGPoint) -> Bool {
-        let target = hit(point, where: isClickable)
-        (host as? LoomView)?.activeElement = target?.element
+        let target = hit(point, where: isClickable), view = host as? LoomView
+        if let view, view.runtime !== runtime { return false }
+        view?.activeElement = target?.element
         guard let (e, local) = target else { return false }
         if runtime.hasBusy, e.isInBusySubtree { return false }
         if e.kind == .toggle {

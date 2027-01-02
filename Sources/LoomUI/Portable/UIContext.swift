@@ -32,6 +32,10 @@ public struct LoomUIContext {
     public var maximumElements = LoomRuntimeLimits.elements
     public var virtualizesLists = true
     public var libraries: LoomLibraries = .standard
+    public enum SandboxHost: String {
+        case miniApp = "miniapp"
+    }
+    public var sandboxHost: SandboxHost?
     public var pageRules: String?
     public var format: ((String, [Value]) -> String?)?
     public var copyText: LoomTextCopier?

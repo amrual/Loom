@@ -65,6 +65,55 @@ final class DirectPageAddonLimitsTests: LoomUITestCase {
         XCTAssertEqual(direct.session.document, doc)
     }
 
+    func testMiniAppRequiresMatchingUserHostAndPreservesLimitsOnReload() throws {
+        let document = try LoomCompiler.compile("Text(\"start\")", trust: .user)
+        let frame = CGRect(x: 0, y: 0, width: 200, height: 80)
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        func application(_ id: String, _ trust: LoomTrust = .user) -> LoomApplicationPage {
+            LoomApplicationPage(id: id, document: document, context: context, initialState: [:], frame: frame, trust: trust)
+        }
+        func destination(_ id: String, _ trust: LoomTrust = .user) throws -> Page {
+            let target = LoomView.destination(id: id, document: document, context: context, frame: frame, trust: trust) { (host: LoomPlatformView) in
+                XCTAssertEqual((host as? LoomMacPageView)?.session.trust, .user)
+            }
+            return try Page(id, target, [:], .init(), nil)
+        }
+        context.platform.directPage = "miniapp"
+        XCTAssertNotNil(application("miniapp").view)
+        XCTAssertThrowsError(try destination("miniapp"))
+        context.sandboxHost = .miniApp
+        XCTAssertNotNil(application("miniapp", .untrusted).view)
+        XCTAssertThrowsError(try destination("miniapp", .untrusted))
+        for id in ["miniapp.other", "addon", "studio.preview", "game", "widget"] {
+            context.platform.directPage = id
+            XCTAssertNotNil(application(id).view)
+            XCTAssertThrowsError(try destination(id))
+        }
+        context.platform.directPage = nil
+        let app = application("miniapp")
+        let direct = try XCTUnwrap(app.platformView as? LoomMacPageView)
+        XCTAssertEqual(direct.session.trust, .user)
+        XCTAssertEqual(direct.effectBudget, .plugin)
+        try destination("miniapp").close()
+        let replacement = try LoomCompiler.compile("Text(\"next\")", trust: .user)
+        var refused = false
+        app.onFailure = { refused = $0.reason == .refused }
+        context.sandboxHost = nil
+        app.reload(context: context, document: replacement)
+        XCTAssertTrue(refused)
+        XCTAssertEqual(direct.session.document, document)
+        context.sandboxHost = .miniApp
+        app.reload(context: context, document: replacement)
+        XCTAssertEqual(direct.session.document, replacement)
+        XCTAssertEqual(direct.session.trust, .user)
+        context.maximumElements = 20
+        let large = try LoomCompiler.compile("state count = 1\nVStack { for i in range(count) key i { Rect().frame(width: 20, height: 2) } }", trust: .user)
+        let limited = LoomApplicationPage(id: "miniapp", document: large, context: context, initialState: [:], frame: frame, trust: .user)
+        limited.platformView.set("count", .int(60))
+        limited.platformView.updateNow()
+        XCTAssertNotNil(limited.platformView.limitExceeded)
+    }
+
     func testAppOnlyMeasuresUpdatesWhileObserved() throws {
         let view = try openPage("state count = 0\nText(count)", trust: .app)
         XCTAssertEqual(view.metrics.lastLayout, 0)
