@@ -297,7 +297,7 @@ final class HostedPointerTests: HostedStageTestCase {
             stage.screen.dropFiles(at: CGPoint(x: 10, y: 50))
             XCTAssertEqual(heard.last, "kid drop", "\(z) \(part)")
             for (x, offset) in [(10, wheel), (50, wheel + 30)] as [(Float, CGFloat)] {
-                LoomDesktopTests.scroll(x, 50, 0, -30, true)
+                scroll(x, 50, 0, -30, true)
                 draw()
                 XCTAssertEqual(hosted["kid"]?.element(id: "list")?.scrollOffset.y, offset, "\(z) \(part)")
             }
@@ -346,7 +346,7 @@ final class HostedPointerTests: HostedStageTestCase {
     func testAWheelOverAViewWithATooltipShowsNoneOfTheRow() throws {
         _ = try showList(Self.tippedKid)
         XCTAssertEqual(rest(50, 30), ["kid tip"])
-        _ = LoomDesktopTests.scroll(50, 30, 0, -20, false)
+        scroll(50, 30, 0, -20, false)
         for _ in 0..<4 {
             draw(1, step: 0.5)
             XCTAssertFalse(tips.contains { $0.hasPrefix("row") }, "\(tips)")
@@ -357,7 +357,7 @@ final class HostedPointerTests: HostedStageTestCase {
         for glides in [false, true] {
             let page = try showList(Self.tippedKid, first: Self.plain)
             XCTAssertEqual(rest(50, 30), ["row 0"])
-            LoomDesktopTests.scroll(50, 30, 0, glides ? -6 : -40, glides)
+            scroll(50, 30, 0, glides ? -6 : -40, glides)
             if glides { XCTAssertTrue(stage.screen.glide(CGPoint(x: 50, y: 30), dx: 0, dy: -34)) }
             for _ in 0..<4 {
                 draw(1, step: 0.5)
@@ -374,7 +374,7 @@ final class HostedPointerTests: HostedStageTestCase {
         _ = try showList(Self.tippedKid, first: Self.plain + ".onHover { emit(\"hover\", hovering) }.onTap { emit(\"tap\") }")
         XCTAssertEqual(move(50, 30), ["kid0 hover true"])
         mouse(1, 50, 30, 0, 1, 0)
-        LoomDesktopTests.scroll(50, 30, 0, -40, false)
+        scroll(50, 30, 0, -40, false)
         heard = []
         draw(3)
         XCTAssertEqual(heard, [])
@@ -390,7 +390,7 @@ final class HostedPointerTests: HostedStageTestCase {
         mouse(1, 50, 30, 0, 1, 0)
         heard = []
         for step: Float in [-40, -10] {
-            LoomDesktopTests.scroll(50, 30, 0, step, false)
+            scroll(50, 30, 0, step, false)
             draw(4, step: 0.5)
             XCTAssertEqual(tips, [])
             XCTAssertEqual(heard, [])
