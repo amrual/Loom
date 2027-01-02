@@ -2067,3 +2067,53 @@ fn the_tab_ring_tracks_scroll_and_reflow_until_concealed() {
     view.set(1, Input::Bool(true));
     assert!(ring(&mut view).is_none());
 }
+
+#[test]
+fn what_the_app_told_a_page_stays_when_the_window_program_renders_it() {
+    use crate::{Environment, Opening, View, command_page, open_page};
+    use crate::page::{motion_tests::rect, program::with_page, with_page_surface};
+
+    let bytes = test_document(r##"
+        ScrollView { VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 36).id("text")
+            Rect().fill("#008844").frame(width: 10, height: 10).keyframes(opacity: [1, 0.2], duration: 1, repeat: true)
+        } }.fillWidth().fillHeight()
+    "##);
+    let view = View {
+        size: [280., 168.], scale: 1., now: 0., is_dark: false, is_right_to_left: false, is_fixture: false, is_capturing: false,
+        is_active: true, is_key: true, reduces_transparency: false, reduces_motion: false, blurs: true, is_spoken: false, forbids_selection: false,
+    };
+    for _ in 0..2 {
+        let (page, _) = open_page(Opening {
+            bytes: &bytes, trust: Trust::App, state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(),
+            view, sounds: Some(None), fonts: &[],
+        }).unwrap();
+        let window = || view.with(|settings| {
+            command_page(page, &[Input::Text("render"), settings, Input::List(&[])]).unwrap();
+        });
+        let app = |edges: Option<[f64; 2]>, pauses: bool, below: f64| view.with(|settings| {
+            let Input::List(words) = settings else { panic!("the settings are a list") };
+            let mut words = words.to_vec();
+            let [top, bottom] = edges.map_or([Input::Null; 2], |edges| edges.map(Input::Double));
+            (words[8], words[9], words[12]) = (top, bottom, Input::Bool(pauses));
+            words.extend([Input::Null, Input::Null, Input::Double(below)]);
+            command_page(page, &[Input::Text("render"), Input::List(&words), Input::List(&[])]).unwrap();
+        });
+        let told = || (
+            rect(page, "text").y,
+            with_page(page, |page| page.host_motion_schedule().0).unwrap(),
+            with_page_surface(page, |surface| surface.draws_below).unwrap(),
+        );
+        for (edges, pauses, below, expected) in [
+            (Some([56., 0.]), true, 40., (56., false, 40.)),
+            (Some([30., 0.]), false, 20., (30., true, 20.)),
+            (None, true, 0., (0., false, 0.)),
+        ] {
+            app(edges, pauses, below);
+            assert_eq!(told(), expected);
+            window();
+            assert_eq!(told(), expected);
+        }
+        assert!(crate::free(page));
+    }
+}
