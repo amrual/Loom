@@ -4973,6 +4973,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertNotNil(windowAnswer(stage.screen, size, 1))
         XCTAssertNotNil(windowAnswer(try XCTUnwrap(view.surface as? Screen), size, 2))
         let child = try XCTUnwrap(inner.surface as? Screen), field = try XCTUnwrap(inner.element(id: "name"))
+        XCTAssertNotNil(windowAnswer(child, size, 3))
         _ = offer([6] + (try edits(field, in: child)))
         XCTAssertTrue((window.focusTarget as? LoomViewInput)?.element === field)
     }
