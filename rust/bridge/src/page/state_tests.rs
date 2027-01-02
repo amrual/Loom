@@ -2677,6 +2677,20 @@ fn slider_input_delivers_every_vertical_wheel_step() {
         assert_ne!(flags & 4, 0);
     }
     assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), list(&[num(0.6), num(1.)]));
+
+    let bound = PointerPage::at_size(r#"
+        state level = 0.5
+        state got = []
+        Slider(value: $level, vertical: true).onChange { got.append(newValue) }
+    "#, 0, [40, 100], 1., 0);
+    let told = [num(0.6), num(0.6 - 14.0 / 60.), num(1.)];
+    for (dy, precise, level, changes) in [(6, true, 0, 1), (-560, false, 1, 2), (60, true, 2, 3), (60, true, 2, 3)] {
+        let result = bound.send(3, [20., 50.], &[int(0), int(dy), int(0), int(0), vec![if precise { 2 } else { 1 }], int(0), vec![1]]);
+        let [.., flags, 0, 0, 0, 0, _, _, _, _, _, _, _, _, _, _, _, _] = result.as_slice() else { panic!("invalid wheel reply") };
+        assert_ne!(flags & 4, 0, "{dy}");
+        assert_eq!(ask(bound.0, &[text("read"), int(0)]).unwrap(), told[level], "{dy}");
+        assert_eq!(ask(bound.0, &[text("read"), int(1)]).unwrap(), list(&told[..changes]), "{dy}");
+    }
 }
 
 #[test]
