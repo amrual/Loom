@@ -133,6 +133,7 @@ pub(super) struct Hands {
     sweeps: Cell<bool>,
     begins: Cell<bool>,
     is_swept: Cell<bool>,
+    is_unphased: Cell<bool>,
     is_finger: Cell<bool>,
     resting: Cell<Option<([f64; 2], u64)>>,
     rests: Cell<u64>,
@@ -571,7 +572,17 @@ impl Page {
         }
     }
 
+    fn is_over_pager(&self, [x, y]: [f64; 2]) -> bool {
+        let ground = self.0.holder.borrow().ground(Point { x, y }, self.0.has_views.get(), |slot, at| self.held_at(slot, at));
+        self.ask(&[Input::Text("hitPager"), Input::Double(x), Input::Double(y)]).is_some()
+            || matches!(ground, Ground::Inner(page, at) if self.held(page).is_some_and(|page| page.is_over_pager([at.x, at.y])))
+    }
+
     pub(super) fn scroll(&self, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) {
+        if is_precise && !self.0.hands.is_swept.get() && by[0].abs() > by[1].abs() && self.is_over_pager(at) {
+            self.begin_sweep(true, false);
+            self.0.hands.is_unphased.set(true);
+        }
         self.await_rest(at, is_precise);
         if self.has_popup() {
             self.over_popup(at, |page, at| page.scroll(at, by, is_precise, modifiers));
@@ -603,7 +614,7 @@ impl Page {
     fn await_rest(&self, at: [f64; 2], is_precise: bool) {
         let hands = &self.0.hands;
         hands.resting.set(None);
-        if self.0.is_inner || !is_precise || hands.is_finger.get() || !window::ends_scroll_at_rest() {
+        if self.0.is_inner || !is_precise || hands.is_finger.get() || !(hands.is_unphased.get() || window::ends_scroll_at_rest()) {
             return;
         }
         let rest = hands.rests.get() + 1;
@@ -626,6 +637,7 @@ impl Page {
         self.0.hands.is_finger.set(is_finger);
         self.0.hands.begins.set(is_started);
         self.0.hands.is_swept.set(is_started);
+        self.0.hands.is_unphased.set(false);
     }
 
     fn lift(&self, velocity: [f64; 2]) -> bool {
