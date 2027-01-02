@@ -1222,7 +1222,11 @@ extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifie
         if is_taken {
             return;
         }
+        let typed_over = page.host_types().then(|| page.selected_in_tree());
         page.pointer(told, at, button, clicks, modifiers);
+        if typed_over.is_some_and(|before| page.selected_in_tree().is_some_and(|now| before.as_ref() != Some(&now))) {
+            page.yield_typing();
+        }
         if matches!(told, 1 | 2) {
             page.end_passed_press();
         }

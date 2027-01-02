@@ -264,6 +264,11 @@ pub(super) fn take_asked() -> Vec<String> {
 }
 
 #[cfg(test)]
+pub(super) fn note_asked(asked: &str) {
+    ASKED.with_borrow_mut(|all| all.push(asked.into()));
+}
+
+#[cfg(test)]
 pub(super) fn set_test_left(left: bool) {
     LEFT.set(left);
 }

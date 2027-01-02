@@ -649,6 +649,23 @@ fn a_mouse_selection_in_text_is_offered() {
 }
 
 #[test]
+fn a_new_selection_of_a_page_takes_the_typing_from_a_view_of_the_app() {
+    let [end, _] = spot(WORDS, [300., 120.], 20., "world");
+    play(WORDS, [300., 120.], &[
+        &|page| page.0.host.types.set(true),
+        &|page| left(page, LEFT, 1),
+        &|_| assert_eq!(asked(), NOTHING),
+        &|page| drag(page, [1., 20.], &[[end, 20.]], 1, Modifiers::default()),
+        &|_| assert!(asked().contains(&"yield".to_owned())),
+        &|page| mouse_at(page, end, 20., false),
+        &|_| assert_eq!(asked(), NOTHING),
+        &|page| page.0.host.types.set(false),
+        &|page| left(page, LEFT, 2),
+        &|_| assert_eq!(asked(), ["offer Hello"]),
+    ]);
+}
+
+#[test]
 fn dragging_back_to_the_press_offers_only_what_is_still_selected() {
     let (from, near) = ([3., 20.], [4.5, 20.]);
     play(WORDS, [300., 120.], &[

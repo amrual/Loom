@@ -10,6 +10,10 @@ impl Page {
         self.selected_in_field().or_else(|| loom_bridge::selected_text(self.0.id)).filter(|text| !text.is_empty())
     }
 
+    pub(super) fn selected_in_tree(&self) -> Option<String> {
+        self.tree().iter().find_map(Self::selected_now)
+    }
+
     fn selected_in_field(&self) -> Option<String> {
         let hands = &self.0.hands;
         let editor = hands.editor().filter(|editor| editor.typing == Typing::Text)?;

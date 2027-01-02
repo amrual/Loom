@@ -1134,10 +1134,6 @@ public final class DesktopStage: LoomWindowSystem {
         return false
     }
 
-    public func yieldTyping(to screen: Screen, selected: String?) {
-        if isTyping, let text = screen.selectedText, text != selected { window.makeFirstResponder(order.last { $0.selectedText == text }) }
-    }
-
     private typealias Editor = (view: LoomView, input: LoomDocumentTextInput)
 
     private func editor(_ view: LoomView?) -> Editor? { view.flatMap { view in view.documentTextInput.map { (view, $0) } } }
