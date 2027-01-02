@@ -28,7 +28,9 @@ struct ViewTree {
         let picture = view.paintedPicture, clips = view.shownClips, mask = view.shownMask
         var rest = [Double(view.shownCornerRadius), view.masksToBounds ? 1 : 0, view.contentsFade?.start ?? 0, Double(view.frameCenterRotation), Double(clips.rounded.count), Double(mask?.radius ?? 0)]
         rest += Self.numbers(picture?.frame) + Self.numbers(clips.viewport) + Self.numbers(mask?.frame) + Self.numbers(view.shownContent)
+        if let blink = view.blink { rest += [blink.lowerBound, blink.upperBound] }
         add(view, view.shownFrame, view.shownOpacity, view.shownScale, view.shownColor, rest)
+        if let element = (view as? LoomPresentationHost)?.presented?.element { look.append(ObjectIdentifier(element).hashValue) }
         if let picture { look.append(ObjectIdentifier(picture.image).hashValue) }
         if let page = document?.surface as? Screen, let handle = page.hostedPage?.handle, handle != page.toldPage { look.append(handle.hashValue) }
         defer { look.append(0) }
@@ -50,6 +52,13 @@ struct ViewTree {
         let picture = layer.paintedPicture, mask = layer.shownMask
         var rest = [Double(layer.cornerRadius), Double(layer.zPosition), layer.masksToBounds ? 1 : 0, layer.contentsFade?.start ?? 0, Double(layer.shownTurn), Double(mask?.radius ?? 0)]
         rest += Self.numbers(mask?.frame) + Self.numbers(layer.shownContent)
+        if let dust = layer as? LoomDustLayer {
+            rest.append(dust.isFrozen ? 1 : 0)
+            for word in dust.words {
+                rest += [Double(word.rect.minX), Double(word.rect.minY), Double(word.rect.width), Double(word.rect.height)]
+                rest += [Double(word.births), Double(word.seed), Double(word.from), Double(word.until)]
+            }
+        }
         add(layer, layer.shownFrame, layer.shownOpacity, layer.shownScale, layer.paintedFill, rest)
         if let image = picture?.image, layer.updatePicture == nil { look.append(ObjectIdentifier(image).hashValue) }
         defer { look.append(0) }

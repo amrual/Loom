@@ -155,6 +155,38 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(stage.screen.size, size)
     }
 
+    func testAChangeOnlyInABlinkADustOrAPresentedElementStirsThePageOnce() throws {
+        let size = CGSize(width: 60, height: 40)
+        let (window, view, stage) = try makeStage(#"ZStack { Rect().frame(width: 10, height: 10).id("one"); Rect().frame(width: 10, height: 10).id("two") }"#, size: size, title: "Stirs")
+        let caret = LoomHostView(frame: CGRect(x: 1, y: 1, width: 2, height: 10)), dust = SpoilerDust.make(), area = CGRect(x: 0, y: 0, width: 40, height: 20)
+        let host = LoomPresentationHost(frame: CGRect(x: 20, y: 0, width: 10, height: 10))
+        func cover(_ width: CGFloat) { SpoilerDust.update(dust, rect: area, color: .white, wordRects: [CGRect(x: 0, y: 0, width: width, height: 10)], birthRate: 100) }
+        cover(10)
+        for added in [caret, LoomLayerView(dust), host] { window.root.addSubview(added) }
+        let one = try XCTUnwrap(view.element(id: "one")), two = try XCTUnwrap(view.element(id: "two"))
+        view.setPresentationHosts([(one, host)])
+        XCTAssertNotNil(stage.lead())
+        XCTAssertTrue(stage.screen.stirHostedPage())
+        var stirs = 0
+        stage.stirs = { stirs += 1 }
+        for time in 1 ... 2 {
+            _ = stage.screen.runtime.answersWindow?(windowQuestion(size, Double(time)))
+            stage.stirIfMoved()
+        }
+        let changes: [(String, () -> Void)] = [
+            ("blink", { caret.blink = 1 ..< 2 }), ("blink again", { caret.blink = 2 ..< 3 }), ("no blink", { caret.blink = nil }),
+            ("words", { cover(30) }), ("frozen", { SpoilerDust.freeze(dust, true) }), ("presented", { view.setPresentationHosts([(two, host)]) }),
+        ]
+        for (name, change) in changes {
+            stirs = 0
+            change()
+            stage.stirIfMoved()
+            XCTAssertEqual(stirs, 1, name)
+            stage.stirIfMoved()
+            XCTAssertEqual(stirs, 1, name)
+        }
+    }
+
     func testPictureCacheReleasesDetachedSource() throws {
         let (_, view, stage) = try makeStage("Rect()", size: CGSize(width: 60, height: 40), title: "Picture")
         weak var marker: Pictures?
