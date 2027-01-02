@@ -4036,6 +4036,12 @@ impl<'doc> Page<'doc> {
         Ok((look, tip))
     }
 
+    pub fn cover_hover(&mut self, slot: Option<InstanceId>) {
+        if let Some(state) = &mut self.interaction {
+            state.controls.covered = slot;
+        }
+    }
+
     pub fn hears_pointer(&self, point: Point) -> bool {
         self.layout.hears_pointer([point.x, point.y], self.display.drawing())
     }

@@ -453,3 +453,49 @@ fn a_held_handle_of_an_inner_page_keeps_its_pointer_over_the_outer_page() {
     assert!(kinds[0] != 0 && kinds[2] != 0 && kinds[0] != kinds[2], "{kinds:?}");
     assert_eq!(kinds[1], kinds[0], "{kinds:?}");
 }
+
+#[test]
+fn a_view_beneath_an_inner_page_beside_it_is_not_hovered_through_it() {
+    let source = r#"
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 200, height: 200).onHover { emit("under", hovering) }
+            Media("child").frame(width: 100, height: 100)
+        }
+    "#;
+    let child = r#"Rect().fillWidth().fillHeight().onHover { emit("hover", hovering) }"#;
+    stage(source, [200., 200.], &[("child", child)], &[
+        &|w| w.pointer(150., 150.),
+        &|w| assert_eq!(w.take(), ["window under true"]),
+        &|w| w.pointer(50., 50.),
+        &|w| assert_eq!(w.take(), ["window under false", "child hover true"]),
+        &|w| w.pointer(150., 150.),
+        &|w| assert_eq!(w.take(), ["child hover false", "window under true"]),
+    ]);
+}
+
+#[test]
+fn a_slot_that_lets_the_pointer_through_and_a_view_around_an_inner_page_keep_their_hover() {
+    let through = r#"
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 200, height: 200).onHover { emit("under", hovering) }
+            Media("child").frame(width: 100, height: 100)
+        }
+    "#;
+    let around = r#"VStack(spacing: 0) { Media("child").frame(width: 200, height: 200) }.onHover { emit("around", hovering) }"#;
+    let child = r#"Rect().fillWidth().fillHeight()"#;
+    let bytes = loom_compiler::compile(child, &Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false })
+        .unwrap().document.encoded().unwrap();
+    stage(through, [200., 200.], &[], &[
+        &|w| {
+            let environment = Environment::new(&[], &[]).unwrap();
+            let within = Within { bytes: &bytes, trust: Trust::App, state: &[], functions: &[], environment, passes_through: true };
+            w.page.embed("child", within, Inner(w.heard.clone(), "child")).unwrap();
+        },
+        &|w| w.pointer(50., 50.),
+        &|w| assert_eq!(w.take(), ["window under true"]),
+    ]);
+    stage(around, [200., 200.], &[("child", child)], &[
+        &|w| w.pointer(50., 50.),
+        &|w| assert_eq!(w.take(), ["window around true"]),
+    ]);
+}

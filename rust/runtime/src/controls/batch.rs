@@ -733,6 +733,7 @@ pub struct Controls {
     hover_point: Point,
     hover_color: Option<u32>,
     hover_content: Option<u32>,
+    pub(crate) covered: Option<crate::identity::InstanceId>,
     press_look: Option<u32>,
     press_point: Option<(u32, Point)>,
     scroll: ScrollRoute,
@@ -3988,9 +3989,15 @@ impl Controls {
         let mut targets = HoverTargets::new(questions);
         let mut bar = BarHits::default();
         if !targets.complete() && !self.holds_bar() {
+            let mut slot = None;
             self.walk.first(&scene.tree, scene.root, p, |hit| {
                 let bar_checked = self.bars_are_frozen || bar.take(scene, hit);
-                if let Some(t) = scene.targets.get(hit.instance as usize) {
+                if let Some(t) = scene.targets.get(hit.instance as usize)
+                    && slot.is_none_or(|slot| scene.above(slot).any(|at| at == hit.instance))
+                {
+                    if self.covered == Some(t.identity) {
+                        slot = Some(hit.instance);
+                    }
                     targets.take(HoverCandidate {
                         instance: hit.instance,
                         local: hit.point,

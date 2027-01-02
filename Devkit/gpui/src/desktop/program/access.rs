@@ -191,7 +191,7 @@ impl Page {
         self.with(|page| page.focused_identity()).flatten()
     }
 
-    fn hand_to(&self, target: &Self) {
+    pub(super) fn hand_to(&self, target: &Self) {
         self.lead_keys_to(target);
         self.tree().iter().filter(|page| !Rc::ptr_eq(&page.0, &target.0)).for_each(Self::rest_own);
         if let Some(typist) = self.hand_keys().0 {

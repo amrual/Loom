@@ -4,7 +4,7 @@ mod places;
 mod wheel;
 
 pub use access::place_spoken;
-pub use wheel::{Offer, Roll, scroll_places};
+pub use wheel::{Offer, Roll, keeps_wheel, scroll_places};
 
 use super::{PageHandle, pointer};
 use loom_runtime::{controls::Point, display::Affine, identity::InstanceId, layout::tree::NIL, model::Frame, page::Page};
@@ -290,6 +290,7 @@ impl Holder {
                 }
             }
             Pointer::Leave => {
+                self.cover(None);
                 if let Some(old) = self.under.take() {
                     steps.push(Step { page: old.page, pointer, at: None });
                 }
@@ -346,6 +347,7 @@ impl Holder {
     }
 
     fn enter(&mut self, target: Option<Inner>, at: Point, steps: &mut Vec<Step>) {
+        self.cover(target);
         if self.under == target {
             return;
         }
@@ -356,6 +358,13 @@ impl Holder {
             steps.push(self.step(None, Pointer::Move { held: false }, at));
         }
         self.under = target;
+    }
+
+    fn cover(&self, target: Option<Inner>) {
+        with(self.page, |page| {
+            page.cover_hover(target.map(|held| held.media));
+            Some(())
+        });
     }
 
     fn step(&self, target: Option<Inner>, pointer: Pointer, at: Point) -> Step {

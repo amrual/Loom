@@ -368,7 +368,7 @@ pub fn media_played(id: u64, instance: u32, event: loom_motion::MediaEvent) {
 }
 
 pub use pointer::{window_finger, window_pointer, window_scroll};
-pub use holder::{Ground, Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, holds_slot, inner_slots, place_spoken, scroll_places};
+pub use holder::{Ground, Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, holds_slot, inner_slots, keeps_wheel, place_spoken, scroll_places};
 
 type PageHandle = Mutex<Option<Box<LivePage>>>;
 

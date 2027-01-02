@@ -38,6 +38,10 @@ pub fn scroll_places(page: u64, at: Point) -> Vec<[f64; 2]> {
     }).unwrap_or_default()
 }
 
+pub fn keeps_wheel(page: u64, at: Point, horizontal: bool) -> bool {
+    with(page, |page| page.wheel_hit(Some(at), horizontal, false, None).ok()?).is_some()
+}
+
 impl Holder {
     pub fn roll(&mut self, roll: Roll, at: Point, by: [f64; 2], now: f64, inner: impl Fn(&str) -> Option<Held>) -> Vec<Offer> {
         if matches!(roll, Roll::Notch | Roll::Finger) {

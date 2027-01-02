@@ -289,3 +289,26 @@ fn an_own_menu_of_selectable_text_wins_over_copy() {
     });
     assert_eq!(heard, ["own"]);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_middle_click_pastes_into_a_field_of_the_window_while_an_inner_page_has_the_keys() {
+    let (outer, heard) = run(HOLDS, INNER_FIELD, |index, page, _| {
+        match index {
+            0 => click(page, 100., 130.),
+            1 => {
+                take_asked();
+                button(page, MouseButton::Middle, [100., 20.], 1);
+            }
+            2 => {
+                assert_eq!(take_asked(), ["paste"]);
+                window::loom_host_paste(false);
+                page.commit("new ");
+            }
+            3 => {}
+            _ => return false,
+        }
+        true
+    });
+    assert_eq!((outer, heard), (vec![r#"outer typed Text("new ")"#.to_owned()], Vec::new()));
+}

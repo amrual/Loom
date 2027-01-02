@@ -178,8 +178,13 @@ impl Scene<'_> {
         let hit = HitWalk::default().first(&self.tree, self.root, point, |_| true)?.instance;
         let around = [Some(hit), self.tree.nodes[hit as usize].parent];
         around.into_iter().flatten().filter(|_| hit != self.root).find_map(|id| {
-            self.input_within(instances, id, 2, &is_selected).filter(|&field| self.opens_field(instances, field))
+            self.input_within(instances, id, 2, &is_selected).filter(|&field| self.opens_field(instances, field) || self.takes_search(instances, field))
         })
+    }
+
+    fn takes_search(&self, instances: &[Instance], id: u32) -> bool {
+        let control = &self.targets[id as usize].control;
+        Kind::from_code(instances[id as usize].kind) == Some(Kind::SearchField) && !control.disabled && !control.busy
     }
 
     fn input_within(
