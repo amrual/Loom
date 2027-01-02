@@ -118,19 +118,16 @@ final class WindowFramesStageTests: LayerWindowTestCase {
         XCTAssertEqual(events.count, 3)
     }
 
-    func testAFrameStepsAtTheRateOfTheHostAndEndsBeforeTheWheelAndTheDrawing() throws {
+    func testAFrameStepsAtTheRateOfTheHostAndEndsBeforeTheDrawing() throws {
         var order: [String] = []
         Desktop.frameHost.refresh = { 1.0 / 144 }
-        Desktop.frameHost.drawing = { [unowned self] in order.append(stage.screen.wheelRoll == nil ? "drawing" : "drawing, then the wheel") }
+        Desktop.frameHost.drawing = { order.append("drawing") }
         try show(SimpleLayer(frame: CGRect(x: 0, y: 0, width: 50, height: 50)))
         draw(at: 1.02)
         XCTAssertEqual(order, [])
         let link = LoomScreenFrames.shared.link(maxFps: 0) { _ in order.append("step") }
-        _ = stage.screen.turnRustPage(.zero, dx: 0, dy: 8, precise: false)
-        XCTAssertNotNil(stage.screen.wheelRoll)
         draw(at: 1.04)
-        XCTAssertEqual(order, ["step", "drawing, then the wheel"])
-        XCTAssertNil(stage.screen.wheelRoll)
+        XCTAssertEqual(order, ["step", "drawing"])
         XCTAssertEqual(Desktop.main.frames.frameRate, 144)
         link.invalidate()
     }

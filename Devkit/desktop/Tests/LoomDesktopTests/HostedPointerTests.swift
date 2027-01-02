@@ -293,7 +293,7 @@ final class HostedPointerTests: HostedStageTestCase {
             let page = try showList(Self.tippedKid, first: Self.plain)
             XCTAssertEqual(rest(50, 30), ["row 0"])
             LoomDesktopTests.scroll(50, 30, 0, glides ? -6 : -40, glides)
-            if glides { XCTAssertTrue(stage.screen.glide(CGPoint(x: 50, y: 30), dx: 0, dy: -34)) }
+            if glides { LoomDesktopTests.scroll(50, 30, 0, -34, true) }
             for _ in 0..<4 {
                 draw(1, step: 0.5)
                 XCTAssertFalse(tips.contains("row 1"), "\(glides) \(tips)")

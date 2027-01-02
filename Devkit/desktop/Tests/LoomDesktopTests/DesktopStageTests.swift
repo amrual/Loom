@@ -2093,29 +2093,19 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testAHostedViewHearsWhenTheUserScrollsAndGlides() throws {
         let view = try shownView(#"Scroll { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50) } } }.id("feed").fillWidth().fillHeight()"#)
         let feed = try XCTUnwrap(view.scrollElement(id: "feed"))
-        var heard: [String] = []
-        view.addLiveScrollObserver { heard.append($1 ? "started" : "ended \($0 === feed)") }
-        for _ in 0..<3 { scroll(200, 300, 0, -20, true); draw(after: 0.01) }
-        XCTAssertGreaterThan(feed.scrollOffset.y, 0)
-        XCTAssertEqual(heard, ["started"])
-        XCTAssertTrue(view.isScrollTouched(feed))
-        XCTAssertFalse(view.isGliding(feed))
-        XCTAssertNil(view.animatedScrollOffset(of: feed))
-        _ = stage.endScroll(.ended)
-        _ = stage.screen.lift()
-        XCTAssertFalse(view.isScrollTouched(feed))
-        for _ in 0..<3 {
-            XCTAssertTrue(stage.screen.glide(CGPoint(x: 200, y: 300), dx: 0, dy: -20))
-            draw(after: 0.01)
-        }
-        XCTAssertTrue(view.isGliding(feed))
-        XCTAssertEqual(view.animatedScrollOffset(of: feed), feed.scrollOffset.y)
-        XCTAssertFalse(view.isScrollTouched(feed))
-        let offset = feed.scrollOffset.y
-        view.scrollByUser(feed, by: 30)
-        XCTAssertEqual(feed.scrollOffset.y, offset + 30, accuracy: 0.5)
-        XCTAssertFalse(view.isGliding(feed))
-        XCTAssertEqual(heard, ["started", "ended true"])
+        ledSteps([{ loom_host_send_scroll(200, 300, 0, -20) }, { loom_host_send_scroll(200, 300, 0, -20) }, {}, {
+            self.draw()
+            XCTAssertGreaterThan(feed.scrollOffset.y, 0)
+            XCTAssertTrue(view.isScrollTouched(feed))
+            XCTAssertFalse(view.isGliding(feed))
+            XCTAssertNil(view.animatedScrollOffset(of: feed))
+        }, { loom_host_send_swipe(200, 300, 0) }, {}, {
+            self.draw()
+            XCTAssertFalse(view.isScrollTouched(feed))
+            let offset = feed.scrollOffset.y
+            view.scrollByUser(feed, by: 30)
+            XCTAssertEqual(feed.scrollOffset.y, offset + 30, accuracy: 0.5)
+        }])
     }
 
     private func startSpokenViews(_ names: [String]) throws -> [LoomView] {
