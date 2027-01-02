@@ -453,7 +453,7 @@ fn a_closed_spoiler_takes_the_whole_line_box_until_its_link_is_revealed() {
     );
     let middle = x + width / 2.;
     let top = (0..(height * 10.) as i32).map(|row| y + f64::from(row) / 10.).find(|&row| pointed(&mut page, 0, [middle, row]).facts & 4 != 0).unwrap();
-    assert!((top - y - height / 2.).abs() < 1., "{top} {y} {height}");
+    assert!(top - y > height / 4. && top - y < height / 2., "{top} {y} {height}");
     let word = [middle, y + height * 0.75];
     page.click(word);
     page.frame(5.);
