@@ -54,10 +54,17 @@ fn keyed_splice<'a>(session: &Session<'_>, slot: Input<'_>, field: Input<'_>, ch
 fn hear_media(live: &mut LivePage, now: f64, wall: Option<f64>, hosted: bool, tracing: bool) -> loom_runtime::values::Result<bool> {
     use loom_motion::MediaEvent;
     const ON_CHANGE: u16 = 36;
-    let played = std::mem::take(&mut live.played);
+    let mut played = std::mem::take(&mut live.played);
+    let instances = live.page.session().instances();
+    played.retain_mut(|(at, id, _)| {
+        if instances.get(*at as usize).is_some_and(|item| item.identity == *id) { return true; }
+        let Some(index) = instances.iter().position(|item| item.identity == *id) else { return false };
+        *at = index as u32;
+        true
+    });
     if played.is_empty() { return Ok(false); }
     let count = |n: usize| Input::Int(n as i64);
-    let records: Vec<_> = played.iter().map(|&(_, event)| match event {
+    let records: Vec<_> = played.iter().map(|&(_, _, event)| match event {
         MediaEvent::Loaded { frames } => vec![("event", Input::Text("load")), ("frames", count(frames))],
         MediaEvent::Reached { frame } => vec![("event", Input::Text("frame")), ("frame", count(frame))],
         MediaEvent::Looped { frame } => vec![("event", Input::Text("loop")), ("frame", count(frame))],
@@ -66,7 +73,7 @@ fn hear_media(live: &mut LivePage, now: f64, wall: Option<f64>, hosted: bool, tr
     }).collect();
     let values: Vec<_> = records.iter().map(|record| [Input::Record(record)]).collect();
     let events = played.iter().zip(&values)
-        .map(|(&(instance, _), arguments)| Event::ActivateWith { instance, property: ON_CHANGE, arguments })
+        .map(|(&(instance, _, _), arguments)| Event::ActivateWith { instance, property: ON_CHANGE, arguments })
         .collect();
     live.page.with_session(|s| {
         s.set_wall(now, wall);

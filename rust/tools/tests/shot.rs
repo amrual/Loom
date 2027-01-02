@@ -18,23 +18,14 @@ fn captures_a_page_to_png_at_two_times_backing() {
     let shot = result.unwrap();
     assert_eq!((shot.width, shot.height), (240, 180));
     assert!(shot.layers > 0);
-    assert_eq!(&shot.png[..8], b"\x89PNG\r\n\x1a\n");
-    let chunk_size = u32::from_be_bytes(shot.png[33..37].try_into().unwrap()) as usize;
-    assert_eq!(&shot.png[37..41], b"IDAT");
-    let row_size = 1 + 4 * shot.width as usize;
-    let rgba = loom_wire_bytes::inflate_zlib(
-        &shot.png[41..41 + chunk_size],
-        row_size * shot.height as usize,
-    )
-    .unwrap();
-    assert!(rgba.chunks_exact(row_size).all(|row| {
-        row[0] == 0
-            && row[1..]
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .all(|pixel| *pixel == [220, 66, 66, 255])
-    }));
+    let decoded = loom_wire_bytes::decode_png(&shot.png).unwrap();
+    assert_eq!((decoded.width, decoded.height), (shot.width, shot.height));
+    assert!(decoded
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|pixel| *pixel == [220, 66, 66, 255]));
 }
 
 #[test]
@@ -58,12 +49,8 @@ Rect().fill(picked ? "#266ac4" : "#dc4242").fillWidth().fillHeight().id("tile").
     fs::remove_file(file).unwrap();
     let shot = result.unwrap();
     assert!(shot.layers > 0);
-    let size = u32::from_be_bytes(shot.png[33..37].try_into().unwrap()) as usize;
-    let row_size = 1 + 4 * shot.width as usize;
-    let rgba =
-        loom_wire_bytes::inflate_zlib(&shot.png[41..41 + size], row_size * shot.height as usize)
-            .unwrap();
-    assert_eq!(&rgba[1..5], &[38, 106, 196, 255]);
+    let decoded = loom_wire_bytes::decode_png(&shot.png).unwrap();
+    assert_eq!(&decoded.pixels[..4], &[38, 106, 196, 255]);
 }
 
 #[test]

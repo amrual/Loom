@@ -154,7 +154,7 @@ struct LivePage {
     told_swipes: swipes::Swipes,
     key_calls: Vec<swipes::KeyCall>,
     activation: Option<(u64, u32)>,
-    played: Vec<(u32, loom_motion::MediaEvent)>,
+    played: Vec<(u32, InstanceId, loom_motion::MediaEvent)>,
     told: Option<(u64, u64, bool)>,
     recited: Vec<u32>,
     told_runs: Vec<(u32, loom_text_tools::FieldTextRuns)>,
@@ -381,7 +381,9 @@ pub fn page_presented(id: u64, revision: u64) -> bool {
 
 pub fn media_played(id: u64, instance: u32, event: loom_motion::MediaEvent) {
     if let Some(handle) = find::<PageHandle>(id) && let Ok(mut guard) = handle.try_lock() && let Some(live) = guard.as_mut() {
-        live.played.push((instance, event));
+        if let Some(item) = live.page.session().instances().get(instance as usize) {
+            live.played.push((instance, item.identity, event));
+        }
     }
 }
 

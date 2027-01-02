@@ -794,14 +794,9 @@ fn png_ihdr(bytes: &[u8]) -> (u32, u32) {
 }
 
 fn png_first_pixel(bytes: &[u8], width: u32, height: u32) -> [u8; 4] {
-    let chunk_size = u32::from_be_bytes(bytes[33..37].try_into().unwrap()) as usize;
-    assert_eq!(&bytes[37..41], b"IDAT");
-    let row_size = 1 + 4 * width as usize;
-    let rgba =
-        loom_wire_bytes::inflate_zlib(&bytes[41..41 + chunk_size], row_size * height as usize)
-            .unwrap();
-    assert_eq!(rgba[0], 0);
-    rgba[1..5].try_into().unwrap()
+    let decoded = loom_wire_bytes::decode_png(bytes).expect("a decodable shot png");
+    assert_eq!((decoded.width, decoded.height), (width, height));
+    decoded.pixels[..4].try_into().unwrap()
 }
 
 #[test]
