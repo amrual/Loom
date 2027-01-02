@@ -2181,7 +2181,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             guard sides.allSatisfy(\.isFinite) else { return }
             var nodes = Self.placeHosts(slotNodes(slot, readsSensitive: reads, in: CGRect(x: sides[0], y: sides[1], width: sides[2], height: sides[3]), waits: question[1] == 1), readsSensitive: reads)
             Access.joinHosts(&nodes)
-            nodes.removeAll { $0.screen?.isReadSecretly != false }
             slotRows[slot] = Dictionary((question[1] == 1 ? [] : nodes).map { (Described(id: $0.id | Access.hostRow, part: $0.part), $0) }, uniquingKeysWith: { first, _ in first })
             for node in nodes { node.send(marked: Access.hostRow) }
         } else if question.count >= 25, question[0] == 2, let text = String(bytes: question[25...], encoding: .utf8) {

@@ -5030,33 +5030,38 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(told(), ["drawn"])
     }
 
-    func testALedWindowNeverTellsASecretPage() throws {
-        let inner = try button("drawn")
-        inner.hostAccessibilityIsElement = { true }
-        inner.setAccessibilityLabel("Passcode")
-        _ = try ledSlot(inner)
-        XCTAssertEqual(told(), ["Passcode", "drawn"])
-        try XCTUnwrap(stage.screen.nested["slot"]).isSecret = true
-        XCTAssertEqual(told(), [])
-    }
-
-    func testALedWindowNeverTellsAPageThatIsHiddenOrUnreadable() throws {
-        _ = try ledSlot(try button("drawn"))
-        XCTAssertEqual(told(), ["drawn"])
-        try XCTUnwrap(stage.screen.nested["slot"]).isAccessibilityHidden = true
-        XCTAssertEqual(told(), [])
-        for role in ["none", "sensitive"] {
-            _ = try ledSlot(try button("drawn"), ".accessibility(role: \"\(role)\")")
-            XCTAssertEqual(told(), [], role)
+    func testALedWindowTellsASecretPageAsTheWindowThatIsNotLedDoes() throws {
+        let inner = try document("state word = \"4321\"\nVStack { Rect().frame(width: 80, height: 20).onTap { emit(\"tap\") }.accessibilityLabel(\"drawn\").accessibility(role: \"button\"); TextField(\"Password\", text: $word).frame(width: 80, height: 20) }")
+        inner.setAccessibilitySubrole(.secureTextField)
+        let outer = try document("VStack { Media(\"slot\").frame(width: 80, height: 40) }", ["slot": inner], height: 80)
+        try show(outer)
+        func facts(_ nodes: [Access.Node]) -> [String] {
+            nodes.map { "\($0.label)|\($0.value)|\($0.help)|\($0.allowed.rawValue)|\($0.names)|\($0.role)|\($0.selectedWord ?? "")|\($0.text == nil)|\($0.range == nil)" }.sorted()
         }
+        let today = facts(stage.screen.accessNodes().filter { $0.screen !== stage.screen })
+        XCTAssertNotNil(Desktop.main.lead())
+        XCTAssertNotNil(gather())
+        XCTAssertTrue(told().contains("drawn"))
+        let rows = try XCTUnwrap(stage.screen.slotRows["slot"]).values
+        XCTAssertEqual(facts(Array(rows)), today)
+        XCTAssertFalse(facts(Array(rows)).joined().contains("4321"))
+        XCTAssertTrue(rows.allSatisfy { $0.value.isEmpty && $0.text == nil && $0.selectedWord == nil })
     }
 
-    func testALedWindowNeverTellsAPageThatItsHostLeavesOut() throws {
+    func testALedWindowNeverTellsAPageThatIsHiddenUnreadableOrLeftOut() throws {
         let outer = try ledSlot(try button("drawn"))
         XCTAssertEqual(told(), ["drawn"])
         outer.usesAccessibilityRowProxy = { $0.style.id == "slot" }
         outer.accessibilityRowProxyPolicy = { ("slot", false, nil) }
-        XCTAssertEqual(told(), [])
+        XCTAssertEqual(told(), [], "left out")
+        outer.usesAccessibilityRowProxy = nil
+        XCTAssertEqual(told(), ["drawn"])
+        try XCTUnwrap(stage.screen.nested["slot"]).isAccessibilityHidden = true
+        XCTAssertEqual(told(), [], "hidden")
+        for role in ["none", "sensitive"] {
+            _ = try ledSlot(try button("drawn"), ".accessibility(role: \"\(role)\")")
+            XCTAssertEqual(told(), [], role)
+        }
     }
 
     func testACompositionThatTheProgramEndsStartsANewInputSession() throws {
