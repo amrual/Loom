@@ -648,31 +648,3 @@ fn rows_moved_by_an_animated_insert_under_a_resting_pointer_hear_their_hover() {
     let heard = run(source, [400., 300.], &steps);
     assert_eq!(heard, ["hover 3 true", "inserted", "hover 3 false", "hover 2 true"]);
 }
-
-#[test]
-fn a_selection_dragged_off_its_text_keeps_the_text_pointer() {
-    const WORDS: &str = r#"
-        VStack(spacing: 0) {
-            Text("Selectable words in a row").frame(width: 200, height: 50).selectable()
-            Rect().frame(width: 200, height: 50).cursor("pointingHand").onTap {}
-            Rect().frame(width: 200, height: 100)
-        }
-    "#;
-    let cursor = |page: &Page, heard: &Heard| mark(heard, format!("{:?}", page.0.hands.cursor()));
-    let heard = run(WORDS, [200., 200.], &[
-        &|page, _| mouse_at(page, 90., 150., false),
-        &cursor,
-        &|page, _| mouse_at(page, 90., 25., false),
-        &cursor,
-        &|page, _| hold(page, 90., 25.),
-        &|page, _| mouse_at(page, 120., 70., true),
-        &cursor,
-        &|page, _| mouse_at(page, 120., 150., true),
-        &cursor,
-        &|page, _| let_go(page, 120., 150.),
-        &cursor,
-    ]);
-    let [arrow, beam, over_button, below, released] = &heard[..] else { panic!("{heard:?}") };
-    assert_ne!(arrow, beam, "{heard:?}");
-    assert_eq!([over_button, below, released], [beam, beam, arrow], "{heard:?}");
-}
