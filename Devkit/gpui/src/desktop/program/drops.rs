@@ -13,6 +13,7 @@ pub(super) struct Dropped {
     kinds: i64,
     paths: Vec<String>,
     text: String,
+    picture: Option<(String, Vec<u8>)>,
 }
 
 impl Page {
@@ -24,14 +25,25 @@ impl Page {
         match kind {
             _ if self.offers_app(kind, at, dropped) => self.drag_leave(dropped, &mut told),
             MOVED => _ = self.drag_over(at, dropped, &mut told),
-            LANDED => _ = self.drag_land(at, dropped, &mut told),
+            LANDED => self.land(at, dropped, &mut told),
             _ => self.drag_leave(dropped, &mut told),
         }
         drop(held);
         told.iter().for_each(Self::changed);
     }
 
-    fn offers_app(&self, kind: u32, at: [f64; 2], Dropped { kinds, paths, text }: &Dropped) -> bool {
+    fn land(&self, at: [f64; 2], dropped: &Dropped, told: &mut Vec<Self>) {
+        let Dropped { kinds, paths, text, picture } = dropped;
+        let text = (*kinds & TEXT != 0).then_some(text.as_str());
+        let picture = picture.as_ref().map(|(kind, bytes)| (kind.as_str(), bytes.as_slice()));
+        let is_written = paths.is_empty() && self.drag_over(at, dropped, told) && drops::write_board(text, picture);
+        self.drag_land(at, dropped, told);
+        if is_written {
+            drops::write_board(None, None);
+        }
+    }
+
+    fn offers_app(&self, kind: u32, at: [f64; 2], Dropped { kinds, paths, text, .. }: &Dropped) -> bool {
         let text = (kind != LEFT && *kinds == TEXT && paths.is_empty()).then_some(text.as_bytes());
         let phase = if text.is_some() { kind } else { LEFT };
         let told = [&[phase as u8][..], &at.map(f64::to_le_bytes).concat(), text.unwrap_or_default()].concat();
@@ -108,10 +120,11 @@ impl Page {
         }
     }
 
-    fn give_drop(&self, phase: &str, at: [f64; 2], Dropped { kinds, paths, text }: &Dropped, told: &mut Vec<Self>) -> bool {
+    fn give_drop(&self, phase: &str, at: [f64; 2], Dropped { kinds, paths, text, .. }: &Dropped, told: &mut Vec<Self>) -> bool {
+        let board = if paths.is_empty() && *kinds != 0 { drops::board() } else { "" };
         let paths = paths.iter().map(|path| Input::Text(path)).collect::<Vec<_>>();
         let [x, y] = point(at);
-        let command = [Input::Text("drop"), Input::Text(phase), x, y, Input::Int(*kinds), Input::List(&paths), Input::Text(text), Input::Text("")];
+        let command = [Input::Text("drop"), Input::Text(phase), x, y, Input::Int(*kinds), Input::List(&paths), Input::Text(text), Input::Text(board)];
         let reply = loom_bridge::command_page(self.0.id, &command);
         self.collect();
         told.push(self.clone());
@@ -139,10 +152,11 @@ fn path(path: &str) {
     }
 }
 
-fn carry(text: Option<&str>, has_picture: bool) {
+fn carry(text: Option<&str>, picture: Option<(&str, &[u8])>) {
     if let Some(page) = running() {
-        let kinds = if text.is_some() { TEXT } else { 0 } | if has_picture { IMAGE } else { 0 };
-        page.0.hands.dropped.replace(Dropped { kinds, paths: Vec::new(), text: text.unwrap_or_default().to_owned() });
+        let kinds = if text.is_some() { TEXT } else { 0 } | if picture.is_some() { IMAGE } else { 0 };
+        let picture = picture.map(|(kind, bytes)| (kind.to_owned(), bytes.to_vec()));
+        page.0.hands.dropped.replace(Dropped { kinds, paths: Vec::new(), text: text.unwrap_or_default().to_owned(), picture });
     }
 }
 
