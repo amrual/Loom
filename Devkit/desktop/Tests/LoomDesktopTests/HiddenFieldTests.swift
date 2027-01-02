@@ -9,12 +9,16 @@ final class HiddenFieldTests: DesktopTextTestCase {
     private let secure = [(".secure(hidden)", ", text: $word"), (".secure(hidden)", "")]
     private let role = [(".secretField(hidden ? \"key\" : \"\")", ""), (".secretField(hidden ? \"key\" : \"\").secure(hidden)", "")]
 
-    private func page(_ modifiers: String, _ binding: String, _ way: String) throws -> Screen {
+    private func page(_ modifiers: String, _ binding: String, _ way: String, then: @escaping (Screen) -> Void = { _ in }) throws -> Screen {
         let screen = try open("state hidden = false\nstate word = \"\"\nVStack { TextField(\"Input\"\(binding))\(modifiers).id(\"field\").fillWidth(); TextField(\"Other\").id(\"other\").fillWidth() }")
         let e = try element(screen, "field")
-        if way == "click" { screen.click(screen.window(e).apply(CGPoint(x: 30, y: e.frame.height / 2))) } else { XCTAssertTrue(screen.focus(on: "field")) }
-        draw(screen)
-        type("open", screen)
+        let typed = { self.draw(screen); self.type("open", screen); then(screen) }
+        if way == "click" {
+            try pressLed(screen, screen.window(e).apply(CGPoint(x: 30, y: e.frame.height / 2)), size, then: typed)
+        } else {
+            XCTAssertTrue(screen.focus(on: "field"))
+            typed()
+        }
         return screen
     }
 
@@ -39,10 +43,11 @@ final class HiddenFieldTests: DesktopTextTestCase {
                 weak var closed: Screen?
                 weak var texts: FieldTexts?
                 func visit() throws {
-                    let screen = try page(modifiers, binding, way)
+                    let screen = try page(modifiers, binding, way) {
+                        self.hide(true, $0)
+                        $0.unfocus()
+                    }
                     (closed, texts) = (screen, screen.painter.texts)
-                    hide(true, screen)
-                    screen.unfocus()
                 }
                 try visit()
                 XCTAssertNil(closed, name)
@@ -52,4 +57,18 @@ final class HiddenFieldTests: DesktopTextTestCase {
             }
         }
     }
+}
+
+func pressLed(_ screen: Screen, _ p: CGPoint, _ size: CGSize, then: @escaping () -> Void) throws {
+    let page = try XCTUnwrap(screen.leadPage()), shown = Desktop.screen
+    Desktop.screen = screen
+    defer { Desktop.screen = shown }
+    loom_host_open_window(0, "Loom", Float(size.width), Float(size.height), false, false, page)
+    var next = 0
+    _ = try captureData(size, step: { _ in
+        if next == 0 { for kind: UInt32 in 0...2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), false, 1) } }
+        if next == 1 { then() }
+        next += 1
+        return next < 3
+    })
 }

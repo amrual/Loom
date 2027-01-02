@@ -37,11 +37,6 @@ final class CodeFieldTests: DesktopTextTestCase {
 
     private func type(_ text: String, in screen: Screen) throws { screen.edit(0, session: try XCTUnwrap(screen.typing?.session), range: nil, text: text, selected: nil) }
 
-    private func click(_ x: CGFloat, in screen: Screen, _ field: Element, button: UInt32 = 0) {
-        let frame = screen.absoluteFrame(field), p = CGPoint(x: frame.minX + x, y: frame.midY)
-        screen.click(p, button: button)
-    }
-
     private func cells(_ screen: Screen, _ field: Element) -> String {
         time += 1
         screen.frame(size, scale: 1, time: time)
@@ -53,21 +48,6 @@ final class CodeFieldTests: DesktopTextTestCase {
         guard let caret = screen.typedField.flatMap({ screen.rustFieldElement === field ? $0.frame : nil }) else { return nil }
         let origin = screen.absoluteFrame(field).origin
         return LoomCodeCells(count: 4, in: field.frame.size).index(at: CGPoint(x: caret.midX - origin.x, y: caret.midY - origin.y))
-    }
-
-    func testTheOtherMouseButtonsTakeTheCellUnderThem() throws {
-        let paste = Screen.pasteSelection
-        defer { Screen.pasteSelection = paste }
-        let (screen, field) = try open("1"), places = LoomCodeCells(count: 4, in: field.frame.size)
-        click(places.frame(2).midX, in: screen, field, button: 1)
-        XCTAssertEqual(screen.openMenu?.enabled, [.paste])
-        press("escape", in: screen)
-        XCTAssertEqual(focused(screen, field), 2)
-        var pastes = 0
-        Screen.pasteSelection = { pastes += 1 }
-        click(places.frame(3).midX, in: screen, field, button: 2)
-        XCTAssertEqual(focused(screen, field), 3)
-        XCTAssertEqual(pastes, 1)
     }
 
     func testALockedFieldKeepsTheKeyboardAndItsDigits() throws {

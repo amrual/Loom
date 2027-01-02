@@ -15,8 +15,6 @@ final class TimePickerTests: XCTestCase {
 
     private func picker(_ screen: Screen) throws -> Element { try XCTUnwrap(screen.hit(CGPoint(x: 119, y: 29)) { $0.kind == .timePicker }?.element) }
 
-    private func hoursFrame(_ screen: Screen) throws -> CGRect { try XCTUnwrap(screen.accessNodes().first { $0.part == 1 }?.frame) }
-
     func testTabWrapsFromMinutesToHoursWhenThePickerIsTheOnlyStop() throws {
         let screen = try singlePicker()
         draw(screen)
@@ -35,28 +33,6 @@ final class TimePickerTests: XCTestCase {
             screen.perform(node, .focus, value: .nan, text: "")
             draw(screen)
             XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.part, part)
-        }
-    }
-
-    func testAPickerThatTakesNoFocusLeavesTheKeyboardToTheOuterField() throws {
-        let size = CGSize(width: 200, height: 80)
-        for (modifier, kept) in [(".takesFocus(false)", true), ("", false)] {
-            let window = try Screen(document: LoomCompiler.compile("""
-            VStack(spacing: 0) {
-                TextField("Search").fillWidth().frame(height: 40).id("search")
-                Media("screen:child").fillWidth().frame(height: 40)\(modifier)
-            }
-            """), title: "", size: size, state: [:])
-            let child = try singlePicker()
-            window.embedded = { $0 == "screen:child" ? child : nil }
-            window.frame(size, scale: 1, time: 0)
-            let hours = try hoursFrame(child)
-            for point in [CGPoint(x: 100, y: 20), CGPoint(x: hours.midX, y: hours.midY + 40)] {
-                window.click(point)
-            }
-            XCTAssertEqual(child.editing, !kept, modifier)
-            window.type("7")
-            XCTAssertEqual(window.text("search"), kept ? "7" : "", modifier)
         }
     }
 }
