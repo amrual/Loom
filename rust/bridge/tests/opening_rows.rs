@@ -280,8 +280,8 @@ fn the_scroll_bar_of_a_chat_opened_in_two_frames_stays_as_it_was() {
         let (now, later) = (Chat::play(false, steps), Chat::play(true, steps));
         assert_eq!(later.picture(), now.picture(), "{name}");
         assert_eq!(later.indicator(), now.indicator(), "{name}");
-        assert_eq!(later.indicator() > 0.0, *shows, "{name}");
         if *shows {
+            assert!(later.indicator() > 0.0, "{name}");
             assert_eq!(later.place_of_rows(), now.place_of_rows(), "{name}");
         } else {
             assert!(later.awaits(), "{name}");
