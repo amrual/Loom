@@ -238,6 +238,19 @@ extension Screen: LoomWordSurface {
 
     public func completed(_ libraries: LoomLibraries) -> LoomLibraries { installed(in: clock.install(in: libraries, for: document)) }
 
+    public static var passedToPage = false
+
+    public func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
+        switch event.eventKind {
+        case .moved, .entered, .exited, .primaryDown, .primaryDragged, .primaryUp: Screen.passedToPage = true
+        case .scroll:
+            Screen.passedToPage = true
+            return scrollsContent(at: point, wheel: true)
+        default: return false
+        }
+        return true
+    }
+
     public var holdsSwipedRow: Bool { painter.swipes.open != nil }
     public var isReordering: Bool { rustHoldsRow }
     public var holdsPointer: Bool { pointerLock(release: false) }
@@ -2406,7 +2419,9 @@ public final class DesktopStage: LoomWindowSystem {
         _ = page?.readMotion()
         page?.followSwipes()
         guard !view.isTrackingReveal, !allows(event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX) else { return false }
+        let passed = Screen.passedToPage
         view.nextResponder?.scrollWheel(with: event)
+        Screen.passedToPage = passed
         return true
     }
 

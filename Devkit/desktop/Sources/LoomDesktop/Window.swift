@@ -193,6 +193,7 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
     defer { Desktop.stage?.tellTyping() }
     let (whole, number) = (told.whole, told.number)
     var taken = false, keeps = false, cursor: String?
+    Screen.passedToPage = false
     switch (told.first, told.count) {
     case (0, 33):
         let (kind, button, p) = (whole(1), whole(5), CGPoint(x: number(17), y: number(25)))
@@ -232,6 +233,7 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
         Desktop.stage?.screen.pageTypes(told)
     default: break
     }
+    if Screen.passedToPage { (taken, keeps) = (false, false) }
     return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0), cursor)
 }
 

@@ -46,6 +46,31 @@ final class LedPageHostTests: XCTestCase {
         LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 80, height: 40), trust: .app)
     }
 
+    func testAnEventTheHostPassesOnIsNotTakenFromThePage() throws {
+        let around = try page(), row = try page()
+        try show(row)
+        var passes = true
+        around.frame = CGRect(x: 0, y: 0, width: 80, height: 40)
+        row.onHostPrimaryPointer = { event, _ in
+            if passes { around.deliver(event) }
+            return true
+        }
+        row.onHostScrollWheel = { event in
+            if passes { around.deliver(event) }
+            return true
+        }
+        func press() -> UInt8 {
+            let flags = offer(0, [], [1, 0, 1, 0], [40, 20])
+            _ = offer(0, [], [2, 0, 1, 0], [40, 20])
+            return flags
+        }
+        XCTAssertEqual(press() & 3, 0)
+        XCTAssertFalse(wheel(0, 10))
+        passes = false
+        XCTAssertEqual(press() & 1, 1)
+        XCTAssertTrue(wheel(0, 10))
+    }
+
     func testTheHostEndsThePointerLockTheEngineHolds() throws {
         let row = try page(), other = try page()
         try show(row)
