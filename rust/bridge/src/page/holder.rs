@@ -39,7 +39,17 @@ pub struct Slot {
 pub struct Held {
     pub page: u64,
     pub passes_through: bool,
+    pub hit: Hit,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hit {
+    Takes,
+    Nothing,
+    Asks,
+}
+
+const HIT: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ground {
@@ -203,25 +213,17 @@ impl Holder {
     }
 
     pub fn ground(&self, at: Point, holds_views: bool, inner: impl Fn(&str, Point) -> Option<Held>) -> Ground {
-        with(self.page, |page| {
-            let targets = pointer::targets(page, at, None, &[])?;
-            if targets.bar.is_some() { return None; }
-            let mut is_over_view = false;
-            let found = pointer::inner_at(page, targets.children, |name, slot, local| {
-                let refused = Some((!slot.blocks).then_some(None));
-                let Some(held) = inner(name, local) else {
-                    is_over_view |= holds_views;
-                    return refused?;
-                };
-                if held.passes_through && !pointer::takes_pointer(held.page, local.x, local.y, 0)? { return refused? }
-                Some(Some(held.page))
-            })?;
-            Some(match found {
-                Some((next, _, local)) => Ground::Inner(next, local),
-                None if !is_over_view && page.is_window_background(at).ok()? => Ground::Free,
-                None => Ground::Taken,
-            })
-        }).unwrap_or(Ground::Taken)
+        let mut is_over_view = false;
+        let found = self.pick(at, |name, local| {
+            let held = inner(name, local);
+            is_over_view |= holds_views && held.is_none();
+            held
+        });
+        match found {
+            Some(Some((next, local))) => Ground::Inner(next.page, local),
+            Some(None) if !is_over_view && with(self.page, |page| page.is_window_background(at).ok()) == Some(true) => Ground::Free,
+            _ => Ground::Taken,
+        }
     }
 
     pub fn stand(&self, page: u64, inner: impl Fn(&str) -> Option<Held>) -> Option<Stand> {
@@ -359,17 +361,35 @@ impl Holder {
     }
 
     fn choose(&self, at: Point, inner: &impl Fn(&str, Point) -> Option<Held>) -> Option<Inner> {
-        with(self.page, |page| {
+        self.pick(at, inner)?.map(|(held, _)| held)
+    }
+
+    fn pick(&self, at: Point, mut inner: impl FnMut(&str, Point) -> Option<Held>) -> Option<Option<(Inner, Point)>> {
+        let mut under = Vec::new();
+        let is_whole = with(self.page, |page| {
             let targets = pointer::targets(page, at, None, &[])?;
             if targets.bar.is_some() { return None; }
-            let (next, slot, _) = pointer::inner_at(page, targets.children, |name, slot, local| {
-                let refused = Some((!slot.blocks).then_some(None));
-                let Some(held) = inner(name, local) else { return refused? };
-                if held.passes_through && !pointer::takes_pointer(held.page, local.x, local.y, 0)? { return refused? }
-                Some(Some(held.page))
-            })??;
-            Some(Inner { page: next, media: slot.id })
-        })
+            Some(pointer::inner_at(page, targets.children, |name, slot, local| {
+                under.push((name.to_owned(), slot.id, slot.blocks, local));
+                Some(None)
+            }).is_some())
+        })?;
+        for (name, media, blocks, local) in under {
+            if let Some(held) = inner(&name, local)
+                && held.hit != Hit::Nothing
+                && (!held.passes_through || pointer::takes_pointer(held.page, local.x, local.y, 0)?)
+                && (held.hit != Hit::Asks || self.answers(&name, local))
+            {
+                return Some(Some((Inner { page: held.page, media }, local)));
+            }
+            if blocks { return None; }
+        }
+        is_whole.then_some(None)
+    }
+
+    fn answers(&self, name: &str, at: Point) -> bool {
+        let told = [&[HIT][..], &at.x.to_le_bytes(), &at.y.to_le_bytes(), name.as_bytes()].concat();
+        crate::ask_children(self.page, told).as_deref() == Some(&[1])
     }
 
     fn enter(&mut self, target: Option<Inner>, at: Point, steps: &mut Vec<Step>) {
@@ -457,7 +477,7 @@ mod tests {
     }
 
     fn held(inner: &[(&str, bool, PointerPage)], name: &str) -> Option<Held> {
-        inner.iter().find(|held| held.0 == name).map(|held| Held { page: held.2.0, passes_through: held.1 })
+        inner.iter().find(|held| held.0 == name).map(|held| Held { page: held.2.0, passes_through: held.1, hit: Hit::Takes })
     }
 
     fn told(page: &'static str, pointer: Pointer, x: f64, y: f64) -> Told {

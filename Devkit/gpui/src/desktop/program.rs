@@ -15,7 +15,7 @@ mod steps;
 pub(super) mod tests;
 
 use super::{text::private, field, media::named_pictures::set_own, pinch, stage, window};
-use loom_bridge::{CallKind, Held, Holder, Opening, PageCall, Point, Pointer, Slot, Step, View, commands::{self, typing}, Sign, Theme};
+use loom_bridge::{CallKind, Held, Hit, Holder, Opening, PageCall, Point, Pointer, Slot, Step, View, commands::{self, typing}, Sign, Theme};
 pub use super::place::LoomWindowPlace as Place;
 pub use loom_bridge::{open_sounds, Environment, FunctionKind, Input, NamedBinding, Snapshot, Trust};
 pub use loom_render::text::{NamedPicture, PictureSource, TextStyles};
@@ -149,6 +149,7 @@ struct Timer {
 struct Embedded {
     slot: String,
     passes_through: bool,
+    hit: Hit,
     closes_with_slot: bool,
     is_read_by_host: bool,
     page: Page,
@@ -343,7 +344,7 @@ impl Page {
         }
         let mut inner = self.0.inner.borrow_mut();
         inner.retain(|held| held.slot != slot);
-        inner.push(Embedded { slot: slot.to_owned(), passes_through, closes_with_slot: false, is_read_by_host: false, page: page.clone() });
+        inner.push(Embedded { slot: slot.to_owned(), passes_through, hit: Hit::Takes, closes_with_slot: false, is_read_by_host: false, page: page.clone() });
         window::loom_host_redraw();
         Ok(page)
     }
@@ -357,7 +358,7 @@ impl Page {
 
     fn held_in(&self, slot: &str) -> Option<Held> {
         let inner = self.0.inner.borrow();
-        inner.iter().find(|held| held.slot == slot).map(|held| Held { page: held.page.0.id, passes_through: held.passes_through })
+        inner.iter().find(|held| held.slot == slot).map(|held| Held { page: held.page.0.id, passes_through: held.passes_through, hit: held.hit })
     }
 
     fn is_read_by_host(&self, slot: &str) -> bool {

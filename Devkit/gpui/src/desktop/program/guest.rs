@@ -1,4 +1,5 @@
 use super::{super::{access, door::lead_to_page, drag_out, field::{self, Edit, LoomHostRect}, text::private, window}, Call, Embedded, Input, Own, input::{COMMAND, CONTROL, OPTION, PASTE, PLATFORM, Reader}, Page, Program, RUNNING, View, hooks, panels, system::System, waiting::Waiting};
+use loom_bridge::Hit;
 use loom_render::word_dust::HostedWord;
 use std::{cell::{Cell, RefCell}, collections::HashMap};
 
@@ -65,6 +66,8 @@ pub(super) struct Host {
 
 const PASSES_THROUGH: u8 = 1;
 const READ_BY_HOST: u8 = 2;
+const TAKES_NOTHING: u8 = 16;
+const ASKS_HOST: u8 = 32;
 
 const LIFTED: u8 = 0;
 const VIEW: u8 = 1;
@@ -407,7 +410,7 @@ impl Page {
         let count = answer.count()?;
         let child = |answer: &mut Reader<'_>| {
             let (slot, id) = (answer.text()?, answer.whole()? as u64);
-            let kind @ 0..=3 = answer.byte()? else { return None };
+            let kind @ (0..=3 | 16..=19 | 32..=35) = answer.byte()? else { return None };
             Some((slot, id, kind))
         };
         let children = (0..count).map(|_| child(&mut answer)).collect::<Option<Vec<_>>>()?;
@@ -491,7 +494,8 @@ impl Page {
                 if is_read_by_host {
                     page.tree().iter().for_each(|page| drop(page.0.described.take()));
                 }
-                held.push(Embedded { slot, passes_through, closes_with_slot: false, is_read_by_host, page });
+                let hit = if kind & TAKES_NOTHING != 0 { Hit::Nothing } else if kind & ASKS_HOST != 0 { Hit::Asks } else { Hit::Takes };
+                held.push(Embedded { slot, passes_through, hit, closes_with_slot: false, is_read_by_host, page });
             }
         }
         self.0.inner.replace(held);
