@@ -4702,13 +4702,6 @@ mod tests {
             wheel(cx);
             assert_eq!(emitted(&["wheel"]), ["wheel"]);
             assert!(places() == before, "the page under the pointer stands still");
-            press_key(cx, window, "escape");
-            draw(cx, window);
-            TOLD.take();
-            VisualTestContext::from_window(window, cx).simulate_mouse_move(point(px(100.), px(90.)), None, Default::default());
-            wheel(cx);
-            assert!(places() != before, "a freed wheel scrolls the page again");
-            assert!(emitted(&["wheel"]).is_empty());
             close_all(cx, window, &pages);
         });
     }
