@@ -540,7 +540,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var secretInputs: [String: DesktopSecretInput] = [:] { didSet { if secretInputs.isEmpty != oldValue.isEmpty { askAgain() } } }
     private var refreshingInputs = false
     var arranged: ((CGSize, Double, Double) -> Void)?
-    public var offered: (([UInt8]) -> (flags: UInt8, cursor: String?))?
+    public var offered: (([UInt8]) -> (flags: UInt8, cursor: String?, pages: [UInt8]))?
     public var located: (([UInt8]) -> [UInt8]?)?
     private(set) var isLed = false, toldPage: UInt64?, pageLeftInput = false
     public var keyTurn: UInt8 = 0
@@ -1649,7 +1649,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             guard let view = (inLayers[slot] ?? embedded?(slot))?.hostingView else { return nil }
             return [view.reachedHit(at: view.convert(CGPoint(x: number(1), y: number(9)), to: nil)) == nil ? 0 : 1]
         }
-        if question.first == 5 { return offered.map { let answer = $0(Array(question.dropFirst())); return [answer.flags] + (answer.cursor.map { [UInt8(CursorName.kind($0)), 0, 0, 0] } ?? []) } }
+        if question.first == 5 { return offered.map { let answer = $0(Array(question.dropFirst())); return [answer.flags] + answer.pages + (answer.cursor.map { [UInt8(CursorName.kind($0)), 0, 0, 0] } ?? []) } }
         guard question.first == 4, question.count == 33, !isAnswering else { return nil }
         isAnswering = true
         defer { isAnswering = false }

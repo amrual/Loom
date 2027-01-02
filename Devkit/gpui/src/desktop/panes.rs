@@ -3671,6 +3671,86 @@ mod tests {
     }
 
     #[test]
+    fn the_keys_of_a_covered_page_go_to_the_page_of_the_modal_and_come_back() {
+        two(|cx, _, _| {
+            const BELOW: &str = r#"state taps = 0
+                state word = ""
+                VStack(spacing: 0) {
+                    Button("Go") { taps = taps + 1 }.frame(width: 200, height: 30)
+                    TextField("Word", text: $word).frame(width: 200, height: 30)
+                    Media("inner").frame(width: 200, height: 40)
+                }"#;
+            const MODAL: &str = r#"state taps = 0
+                state word = ""
+                VStack(spacing: 0) {
+                    Button("Yes") { taps = taps + 1 }.frame(width: 200, height: 20)
+                    TextField("Reply", text: $word).frame(width: 200, height: 20)
+                }"#;
+            let [below, modal] = [page_of(7, BELOW), page_of(8, MODAL)];
+            HELD.set(vec![(7, "inner", modal)]);
+            open_pages(cx, &[(7, below)]);
+            let window = handle(7).unwrap();
+            let told = || [below, modal].map(|page| loom_bridge::with_page_snapshot(page, |page| format!("{:?} {}", page.session.state()[0], page.session.values().text(page.session.state()[1]).unwrap())).unwrap());
+            let over = |pages: [u64; 2]| Some([&[1][..], &[0, pages[0], pages[1]].map(u64::to_le_bytes).concat()].concat());
+            let pressed = |cx: &mut TestAppContext, keys: &[&'static str]| {
+                let before = told();
+                keys.iter().for_each(|&key| press_key(cx, window, key));
+                let after = told();
+                [after[0] != before[0], after[1] != before[1]]
+            };
+            OFFERS.set(Some(vec![0]));
+            assert_eq!(pressed(cx, &["tab", "enter"]), [true, false]);
+            COVERED.replace(over([modal, modal]));
+            assert_eq!(pressed(cx, &["enter", "space->space"]), [false, false]);
+            assert_eq!(pressed(cx, &["tab", "enter"]), [false, true]);
+            assert_eq!(pressed(cx, &["tab", "a->a"]), [false, true]);
+            assert_eq!(pressed(cx, &["b->b"]), [false, true]);
+            assert!(told()[1].ends_with(" ab"), "{:?}", told());
+            for unknown in [over([u64::MAX, u64::MAX]), Some(vec![1, 2]), None] {
+                COVERED.replace(unknown.clone());
+                ABOUT.take();
+                assert_eq!(pressed(cx, &["c->c", "backspace", "space->space"]), [false, false], "{unknown:?}");
+                assert!(offers().iter().any(|about| about[1] == 2 && about.ends_with(b"space")), "the app hears the keys: {unknown:?}");
+            }
+            COVERED.replace(Some(vec![0]));
+            HELD.take();
+            stir(below);
+            draw(cx, window);
+            assert_eq!(pressed(cx, &["tab", "enter", "tab", "enter"]), [true, false]);
+            assert_eq!(pressed(cx, &["tab", "d->d", "tab", "d->d"]), [true, false]);
+            OFFERS.take();
+            assert!([below, modal].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    #[test]
+    fn a_letter_for_the_field_below_reaches_neither_the_modal_nor_the_app() {
+        two(|cx, _, _| {
+            const BELOW: &str = "state word = \"\"\nVStack(spacing: 0) {\n TextField(\"Word\", text: $word).frame(width: 200, height: 40)\n Media(\"inner\").frame(width: 200, height: 60)\n }";
+            const MODAL: &str = "state word = \"\"\nTextField(\"Reply\", text: $word).frame(width: 200, height: 40)";
+            let [below, modal] = [page_of(7, BELOW), page_of(8, MODAL)];
+            HELD.set(vec![(7, "inner", modal)]);
+            open_pages(cx, &[(7, below)]);
+            let window = handle(7).unwrap();
+            let word = |page: u64| loom_bridge::with_page_snapshot(page, |page| page.session.values().text(page.session.state()[0]).unwrap().to_owned()).unwrap();
+            OFFERS.set(Some(vec![0]));
+            for key in ["tab", "a->a"] {
+                press_key(cx, window, key);
+            }
+            assert_eq!(word(below), "a");
+            let covers = [&[1][..], &[0, modal, modal].map(u64::to_le_bytes).concat()].concat();
+            COVERED.replace(Some(covers));
+            ABOUT.take();
+            press_key(cx, window, "b->b");
+            assert_eq!([word(below), word(modal)], ["a", ""]);
+            assert!(offers().iter().all(|about| about[1] != 4 || about[10..14] == [0; 4]), "the app hears no text of the field");
+            OFFERS.take();
+            HELD.take();
+            assert!([below, modal].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    #[test]
     fn what_was_typed_for_a_secret_field_of_a_page_that_left_never_reaches_the_app() {
         const SECRET: &str = "TextField(\"P\").secure(true).secretField(\"password\").fillWidth().fillHeight()";
         const PLAIN: &str = "TextField(\"P\").fillWidth().fillHeight()";
@@ -3751,6 +3831,46 @@ mod tests {
             VIEWS.take();
             OFFERS.take();
             assert!(loom_bridge::loom_bridge_free(outer));
+        });
+    }
+
+    #[test]
+    fn the_keys_follow_the_page_that_the_app_focused_once() {
+        two(|cx, _, _| {
+            const BELOW: &str = "state word = \"\"\nVStack(spacing: 0) {\n TextField(\"Word\", text: $word).frame(width: 200, height: 40)\n Media(\"inner\").frame(width: 200, height: 60)\n }";
+            const OTHER: &str = "state word = \"\"\nTextField(\"Reply\", text: $word).id(\"reply\").frame(width: 200, height: 40)";
+            let [below, other] = [page_of(7, BELOW), page_of(8, OTHER)];
+            HELD.set(vec![(7, "inner", other)]);
+            open_pages(cx, &[(7, below)]);
+            let window = handle(7).unwrap();
+            let words = || [below, other].map(|page| loom_bridge::with_page_snapshot(page, |page| page.session.values().text(page.session.state()[0]).unwrap().to_owned()).unwrap());
+            let focused = |page: u64| Some([&[0][..], &page.to_le_bytes()].concat());
+            OFFERS.set(Some(vec![0]));
+            for key in ["tab", "a->a"] {
+                press_key(cx, window, key);
+            }
+            COVERED.replace(focused(other));
+            for key in ["tab", "b->b"] {
+                press_key(cx, window, key);
+            }
+            assert_eq!(words(), ["a", "b"]);
+            click_at(cx, window, 20.);
+            press_key(cx, window, "c->c");
+            assert_eq!(words()[1], "b", "the same focus of the app takes the keys once");
+            assert!(words()[0].contains('c'), "{:?}", words());
+            COVERED.replace(focused(below));
+            for key in ["tab", "d->d"] {
+                press_key(cx, window, key);
+            }
+            COVERED.replace(focused(other));
+            for key in ["tab", "e->e"] {
+                press_key(cx, window, key);
+            }
+            assert_eq!(words(), ["d", "e"]);
+            COVERED.replace(Some(vec![0]));
+            OFFERS.take();
+            HELD.take();
+            assert!([below, other].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
         });
     }
 

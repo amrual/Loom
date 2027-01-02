@@ -344,8 +344,70 @@ impl Page {
         self.ask_app(MOVES_TEXT, &[])
     }
 
+    fn app_keys(&self) -> (u64, Option<Option<[u64; 2]>>) {
+        if !self.is_led() {
+            return (0, None);
+        }
+        let answer = loom_bridge::ask_children(self.0.id, vec![OFFER, COVERED]);
+        let Some((&flags @ 0..=15, pages)) = answer.as_deref().and_then(<[u8]>::split_first) else { return (0, Some(None)) };
+        let (pages, rest) = pages.as_chunks::<8>();
+        let pages = pages.iter().copied().map(u64::from_le_bytes).collect::<Vec<_>>();
+        let (focus, modal) = match pages[..] {
+            [] => (0, None),
+            [focus] => (focus, None),
+            [focus, root] => (focus, Some([root, root])),
+            [focus, root, entry] => (focus, Some([root, entry])),
+            _ => return (0, Some(None)),
+        };
+        (focus, (!rest.is_empty() || flags & TAKEN != 0).then_some(modal.filter(|_| rest.is_empty())))
+    }
+
     pub(super) fn is_covered(&self) -> bool {
-        self.is_led() && !matches!(loom_bridge::ask_children(self.0.id, vec![OFFER, COVERED]).as_deref(), Some(&[flags @ 0..=15]) if flags & TAKEN == 0)
+        self.app_keys().1.is_some()
+    }
+
+    pub(super) fn leads_keys(&self) -> (bool, bool) {
+        let (focus, cover) = self.app_keys();
+        let is_new = focus != self.0.hands.app_focus.get();
+        if cover.is_none() && !(focus != 0 && is_new) && self.0.hands.lent.get().is_none() {
+            self.0.hands.app_focus.set(focus);
+            return (true, false);
+        }
+        let of_tree = |id: u64| self.tree().into_iter().find(|page| page.0.id == id);
+        let within = |roots: &[u64], page: &Self| roots.iter().filter_map(|&root| of_tree(root)).any(|root| root.tree().iter().any(|held| held.0.id == page.0.id));
+        let typist = self.hand_keys().0;
+        let was = typist.as_ref().map(|typist| typist.0.id);
+        let focused = of_tree(focus).filter(|_| is_new);
+        if focus == 0 || focused.is_some() {
+            self.0.hands.app_focus.set(focus);
+        }
+        let mut is_open = true;
+        match cover {
+            None => {
+                if let Some([entry, from]) = self.0.hands.lent.take()
+                    && typist.as_ref().is_none_or(|typist| within(&[entry], typist))
+                {
+                    self.0.hands.types.set(true);
+                    self.hand_to(&of_tree(from).unwrap_or_else(|| self.clone()));
+                }
+                if let Some(page) = focused {
+                    self.hand_to(&page);
+                }
+            }
+            Some(Some([root, entry])) => {
+                let inside = |page: &Self| within(&[root, entry], page);
+                let modal = focused.filter(&inside).or_else(|| if typist.as_ref().is_some_and(&inside) { None } else { of_tree(entry).or_else(|| of_tree(root)) });
+                if let Some(modal) = modal {
+                    let from = self.0.hands.lent.take().map(|[_, from]| from).or(was);
+                    self.0.hands.lent.set(Some([entry, from.unwrap_or(self.0.id)]));
+                    self.hand_to(&modal);
+                }
+                is_open = self.hand_keys().0.is_some_and(|typist| inside(&typist));
+            }
+            Some(None) => is_open = false,
+        }
+        let is_moved = cover.is_some() || was != self.hand_keys().0.map(|typist| typist.0.id);
+        (is_open, is_moved)
     }
 
     fn withholds_letters(&self) -> bool {
