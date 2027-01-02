@@ -20,6 +20,7 @@ const KEY: u8 = 2;
 const RELEASE: u8 = 3;
 const TEXT: u8 = 4;
 const MOVES_TEXT: u8 = 5;
+const COVERED: u8 = 7;
 const PAGE_TYPES: u8 = 6;
 const PRESS_ANSWERED: u8 = 7;
 pub(super) const DRAG: u8 = 8;
@@ -329,6 +330,10 @@ impl Page {
         self.ask_app(MOVES_TEXT, &[])
     }
 
+    pub(super) fn is_covered(&self) -> bool {
+        self.is_led() && !matches!(loom_bridge::ask_children(self.0.id, vec![OFFER, COVERED]).as_deref(), Some(&[flags @ 0..=15]) if flags & TAKEN == 0)
+    }
+
     fn withholds_letters(&self) -> bool {
         !field::host_writes() && self.tree().iter().any(|page| page.0.hands.editor().is_some() || page.with(|page| page.focused_identity().is_some()) != Some(false))
     }
@@ -349,6 +354,10 @@ impl Page {
         if is_written && !is_command && self.withholds_letters() {
             return false;
         }
+        self.offers_key(turn, name, modifiers)
+    }
+
+    pub(super) fn offers_key(&self, turn: KeyTurn, name: &str, modifiers: u32) -> bool {
         if turn != KeyTurn::Modifiers {
             self.notes_offer(name.to_owned());
         }
@@ -362,6 +371,11 @@ impl Page {
         if !self.is_led() || edit.text.is_empty() && !is_of_host || self.withholds_letters() {
             return false;
         }
+        self.offers_text(edit)
+    }
+
+    pub(super) fn offers_text(&self, edit: &Edit<'_>) -> bool {
+        let is_of_host = field::is_of_host(edit.session);
         if edit.kind != PASTE && !is_of_host {
             self.notes_offer(edit.text.to_lowercase());
         }

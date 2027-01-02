@@ -1149,6 +1149,7 @@ mod tests {
         static ASKED: Cell<usize> = const { Cell::new(0) };
         static OFFERS: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
         static MOVES_TEXT: Cell<Option<u8>> = const { Cell::new(Some(1)) };
+        static COVERED: RefCell<Option<Vec<u8>>> = RefCell::new(Some(vec![0]));
         static LINKS: Cell<usize> = const { Cell::new(0) };
         static HIDDEN: Cell<bool> = const { Cell::new(false) };
         static SHIELD: RefCell<Vec<(u64, Option<u8>)>> = RefCell::default();
@@ -1197,6 +1198,10 @@ mod tests {
             if about == [5, 5] {
                 if let Some(answer) = MOVES_TEXT.get() {
                     loom_bridge::loom_page_answer(request, [answer].as_ptr(), 1);
+                }
+            } else if about == [5, 7] {
+                if let Some(answer) = COVERED.with_borrow(Clone::clone) {
+                    loom_bridge::loom_page_answer(request, answer.as_ptr(), answer.len());
                 }
             } else if about[0] == 5 && let Some(answer) = OFFERS.with_borrow(Clone::clone) {
                 loom_bridge::loom_page_answer(request, answer.as_ptr(), answer.len());
@@ -3576,6 +3581,52 @@ mod tests {
             click(cx, window);
             assert_eq!(pressed(cx, 8, "tab"), [0, 0]);
             assert_eq!(loom_bridge::with_page(page, |page| page.field_key_target().map(str::to_owned)).flatten().as_deref(), Some("next"));
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn no_key_or_letter_reaches_a_page_under_a_modal_of_the_app() {
+        two(|cx, _, _| {
+            let page = page_of(7, r#"state taps = 0
+                state word = ""
+                VStack(spacing: 0) {
+                    Button("Go") { taps = taps + 1 }.frame(width: 200, height: 100)
+                    TextField("Word", text: $word).frame(width: 200, height: 40)
+                }"#);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            let told = || loom_bridge::with_page_snapshot(page, |page| format!("{:?} {:?}", page.session.state()[0], page.session.values().string(page.session.state()[1]))).unwrap();
+            OFFERS.set(Some(vec![0]));
+            let pressed = |cx: &mut TestAppContext, covered: Option<Vec<u8>>, key: &'static str| {
+                COVERED.replace(covered);
+                let before = told();
+                press_key(cx, window, key);
+                told() != before
+            };
+            press_key(cx, window, "tab");
+            for open in [vec![0], vec![4]] {
+                for key in ["enter", "space->space"] {
+                    assert!(pressed(cx, Some(open.clone()), key), "{open:?} {key}");
+                }
+            }
+            for covered in [Some(vec![1]), Some(vec![5]), None, Some(vec![]), Some(vec![16]), Some(vec![0, 0])] {
+                ABOUT.take();
+                for key in ["enter", "space->space", "tab"] {
+                    assert!(!pressed(cx, covered.clone(), key), "{covered:?} {key}");
+                }
+                assert!(offers().iter().any(|about| about[1] == 2 && about.ends_with(b"space")), "the app hears the keys: {covered:?}");
+            }
+            COVERED.replace(Some(vec![0]));
+            press_key(cx, window, "tab");
+            assert!(pressed(cx, Some(vec![0]), "a->a"));
+            ABOUT.take();
+            for key in ["b->b", "backspace", "ctrl-a", "space->space"] {
+                assert!(!pressed(cx, Some(vec![1]), key), "{key}");
+            }
+            assert!(offers().iter().any(|about| about[1] == 4 && about.ends_with(b"b")), "the app hears the letters");
+            COVERED.replace(Some(vec![0]));
             OFFERS.take();
             assert!(loom_bridge::loom_bridge_free(page));
         });
