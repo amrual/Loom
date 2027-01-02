@@ -3597,7 +3597,7 @@ mod tests {
                 }"#);
             open_pages(cx, &[(7, page)]);
             let window = handle(7).unwrap();
-            let told = || loom_bridge::with_page_snapshot(page, |page| format!("{:?} {:?}", page.session.state()[0], page.session.values().string(page.session.state()[1]))).unwrap();
+            let told = || loom_bridge::with_page_snapshot(page, |page| format!("{:?} {:?}", page.session.state()[0], page.session.values().text(page.session.state()[1]).map(str::to_owned))).unwrap();
             OFFERS.set(Some(vec![0]));
             let pressed = |cx: &mut TestAppContext, covered: Option<Vec<u8>>, key: &'static str| {
                 COVERED.replace(covered);
