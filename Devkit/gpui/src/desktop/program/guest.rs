@@ -23,6 +23,7 @@ const MOVES_TEXT: u8 = 5;
 const PAGE_TYPES: u8 = 6;
 const PRESS_ANSWERED: u8 = 7;
 pub(super) const DRAG: u8 = 8;
+const PINCH: u8 = 9;
 
 thread_local! {
     pub(super) static FIELD_KEEPS_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -393,6 +394,14 @@ impl Page {
             typist.publish();
         }
         is_taken && !carries
+    }
+
+    pub(super) fn host_takes_pinch(&self, is_rotation: bool, phase: u32, at: [f64; 2], amount: f64) -> bool {
+        if self.has_popup() || self.shows_menu() {
+            return false;
+        }
+        let told = [&[u8::from(is_rotation), phase as u8][..], &[at[0], at[1], amount].map(f64::to_le_bytes).concat()].concat();
+        self.ask_host(PINCH, &told)
     }
 
     pub(super) fn end_passed_press(&self) {
