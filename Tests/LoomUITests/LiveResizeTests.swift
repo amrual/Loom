@@ -495,7 +495,7 @@ final class LiveResizeTests: LoomUITestCase {
                 guard plan.mode != 0 else { continue }
                 compactCount += 1
                 guard let fullImg = TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: e.style.padding, align: e.style.textAlign, space: LoomRasterSpace.sRGB),
-                      let compImg = TextRasterizer.raster(plan, box: box, color: color, scale: scale) else {
+                      let compImg = TextRasterizer.raster(plan, box: box) else {
                     XCTFail("missing image for \(e.style.id)")
                     continue
                 }

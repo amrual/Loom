@@ -9,6 +9,7 @@ use loom_motion::{Curve, digit, is_format};
 use std::sync::Arc;
 
 const LIMIT: usize = 4096;
+pub const TEXT_SWAP_DURATION: f64 = 0.22;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -106,9 +107,9 @@ impl Transition {
             }
             "stream" if reduced => return None,
             "stream" => Self::new(SwapMove::Fade, 0.14),
-            "push" | "pushDown" => Self::new(SwapMove::Push(Edge::Bottom), 0.22),
-            "pushUp" => Self::new(SwapMove::Push(Edge::Top), 0.22),
-            _ => Self::new(SwapMove::Fade, 0.22),
+            "push" | "pushDown" => Self::new(SwapMove::Push(Edge::Bottom), TEXT_SWAP_DURATION),
+            "pushUp" => Self::new(SwapMove::Push(Edge::Top), TEXT_SWAP_DURATION),
+            _ => Self::new(SwapMove::Fade, TEXT_SWAP_DURATION),
         })
     }
 
@@ -530,6 +531,126 @@ mod tests {
             active: None,
             place: (0, [0.; 2]),
             outside: false,
+        }
+    }
+
+    #[test]
+    fn text_directions_durations_and_reduced_motion_follow_the_document() {
+        for (name, movement) in [
+            ("fade", SwapMove::Fade),
+            ("textMorph", SwapMove::Fade),
+            ("fadeWithDefaultTiming", SwapMove::Fade),
+            ("numeric", SwapMove::Fade),
+            ("push", SwapMove::Push(Edge::Bottom)),
+            ("pushDown", SwapMove::Push(Edge::Bottom)),
+            ("pushUp", SwapMove::Push(Edge::Top)),
+        ] {
+            for reduced in [false, true] {
+                let swap = Transition::text(name, "3", "12", reduced).unwrap();
+                assert_eq!((swap.movement, swap.duration, swap.eases_out), (movement, 0.22, true));
+            }
+        }
+        for (name, movement, duration) in [
+            ("stream", SwapMove::Fade, 0.14),
+            ("pushNumeric", SwapMove::Push(Edge::Bottom), 0.2),
+        ] {
+            assert_eq!(Transition::text(name, "3", "12", false), Some(Transition::new(movement, duration)));
+            assert_eq!(Transition::text(name, "3", "12", true), None);
+        }
+        assert_eq!(Transition::text("", "3", "12", false), None);
+        assert_eq!(Transition::text("push", "same", "same", false), None);
+    }
+
+    #[test]
+    fn numeric_pushes_read_signs_after_direction_marks() {
+        let movement = |a: &str, b: &str| Transition::text("pushNumeric", a, b, false).map(|t| t.movement);
+        let up = Some(SwapMove::Push(Edge::Bottom));
+        let down = Some(SwapMove::Push(Edge::Top));
+        assert_eq!(movement("1,000", "999"), down);
+        assert_eq!(movement("-3", "\u{2212}4"), down);
+        assert_eq!(movement("one", "two"), None);
+        assert_eq!(movement("05", "5"), None);
+        for mark in ['\u{200e}', '\u{200f}', '\u{61c}'] {
+            let marked = |s| format!("{mark}{s}");
+            assert_eq!(movement(&marked("-6"), &marked("-5")), up);
+            assert_eq!(movement(&marked("-5"), &marked("-6")), down);
+            assert_eq!(movement(&marked("\u{2212}\u{6f5}"), "\u{6f1}"), up);
+            assert_eq!(movement(&marked("-3"), "3"), up);
+            assert_eq!(movement("3", &marked("-3")), down);
+            assert_eq!(movement(&marked("5"), &marked("6")), up);
+        }
+    }
+
+    #[test]
+    fn a_container_tracks_the_reading_direction_and_the_view_duration() {
+        for rtl in [true, false] {
+            let movement = |name| Transition::container(name, 0., rtl).movement;
+            assert_eq!(movement("pushFromLeft"), SwapMove::Push(if rtl { Edge::Right } else { Edge::Left }));
+            assert_eq!(movement("pushFromRight"), SwapMove::Push(if rtl { Edge::Left } else { Edge::Right }));
+            assert_eq!(movement("moveInFromTop"), SwapMove::MoveIn(Edge::Bottom));
+            assert_eq!(movement("fade"), SwapMove::Fade);
+            assert_eq!(movement("flipOrFade"), SwapMove::Fade);
+        }
+        assert_eq!(Transition::container("fade", 0., false), Transition::new(SwapMove::Fade, 0.18));
+        assert_eq!(Transition::container("fade", 0.4, false).duration, 0.4);
+        assert_eq!(Transition::container("flipOrFade", 0.4, false).duration, 0.2);
+        assert!(!Transition::container("fadeWithDefaultTiming", 0., false).eases_out);
+    }
+
+    #[test]
+    fn pushes_move_both_pictures_while_move_in_overlays_the_old_one() {
+        let size = [40., 20.5];
+        for (edge, x, y, way) in [
+            (Edge::Left, -1., 0., size[0]),
+            (Edge::Right, 1., 0., size[0]),
+            (Edge::Top, 0., -1., size[1]),
+            (Edge::Bottom, 0., 1., size[1]),
+        ] {
+            for (progress, old, new) in [(0., 1., 0.), (0.25, 1., 0.5), (0.5, 1., 1.), (0.75, 0.5, 1.), (1., 0., 1.)] {
+                let push = SwapMove::Push(edge).poses(progress, size);
+                let over = SwapMove::MoveIn(edge).poses(progress, size);
+                let gone = (way * progress).round();
+                let left = way - gone;
+                assert_eq!(push[0], SwapPose { offset: [-gone * x, -gone * y], opacity: old });
+                assert_eq!(push[1], SwapPose { offset: [left * x, left * y], opacity: new });
+                assert_eq!(over[0], SwapPose { offset: [0.; 2], opacity: old });
+                assert_eq!(over[1], push[1]);
+            }
+        }
+        for progress in [0., 0.25, 1.] {
+            let [old, new] = SwapMove::Fade.poses(progress, size);
+            assert_eq!(old, SwapPose { offset: [0.; 2], opacity: 1. - progress });
+            assert_eq!(new, SwapPose { offset: [0.; 2], opacity: progress });
+        }
+    }
+
+    #[test]
+    fn swaps_match_the_core_animation_samples() {
+        let size = [30., 20.];
+        let text = |name| Transition::text(name, "1", "2", false).unwrap();
+        let page = |name| Transition::container(name, 0., false);
+        for (share, dx, dy) in [(0.1, 5., 3.), (0.3, 13., 9.), (0.45, 19., 13.), (0.8, 28., 19.)] {
+            let eased = Curve::named("easeOut", 1., 0.).progress(share);
+            for (swap, x, y) in [
+                (text("fade"), 0., 0.),
+                (text("push"), 0., 1.),
+                (text("pushUp"), 0., -1.),
+                (page("fadeWithDefaultTiming"), 0., 0.),
+                (page("pushFromLeft"), -1., 0.),
+                (page("pushFromRight"), 1., 0.),
+                (page("moveInFromTop"), 0., 1.),
+            ] {
+                let progress = swap.progress(share * swap.duration);
+                let [old, new] = swap.movement.poses(progress, size);
+                let expected = if swap.eases_out { eased } else { share };
+                assert!((progress - expected).abs() < 1e-9);
+                assert_eq!(new.offset, [x * (30. - dx), y * (20. - dy)]);
+                let leaves = !matches!(swap.movement, SwapMove::MoveIn(_));
+                assert_eq!(old.offset, if leaves { [-x * dx, -y * dy] } else { [0.; 2] });
+                let factor = if swap.movement == SwapMove::Fade { 1. } else { 2. };
+                assert_eq!(old.opacity, (factor * (1. - progress)).min(1.));
+                assert_eq!(new.opacity, (factor * progress).min(1.));
+            }
         }
     }
 

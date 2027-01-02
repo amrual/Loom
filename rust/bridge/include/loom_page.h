@@ -68,13 +68,15 @@ enum {
     LOOM_FACT_HEARS_PINCH = 1u << 17,
     LOOM_FACT_HEARS_SCROLL = 1u << 18,
     LOOM_FACT_HEARS_LOOK = 1u << 19,
+    LOOM_FACT_KEEPS_TIMERS = 1u << 20,
 };
 /* The page, and what its document uses: the bits above. */
-typedef struct { LoomBridgeAnswer answer; uint32_t facts; LoomBridgeAnswer refusal; } LoomPageOpening;
+typedef struct { LoomBridgeAnswer answer; uint32_t facts; LoomBridgeAnswer refusal; double lazy_margin; } LoomPageOpening;
 /* The reasons of the answer to an opening whose settings end with "check" and a rule set: the page is only read. */
 enum { LOOM_RULES_KEPT = 16, LOOM_RULE_BROKEN = 17, LOOM_RULE_BUDGET = 18 };
 LoomPageOpening loom_page_open_hosted(const uint8_t *_Nonnull document, size_t length, uint32_t trust, const uint8_t *_Nonnull config, size_t config_length, uint64_t host, LoomPageAsk _Nonnull ask);
 bool loom_page_answer(uint64_t request, const uint8_t *_Nonnull answer, size_t length);
+enum { LOOM_ELEMENT_SCROLL_STYLE = 1u << 29 };
 LoomBridgeAnswer loom_page_element_into(uint64_t id, uint32_t instance, uint8_t *_Nonnull buffer, size_t capacity);
 LoomBridgeAnswer loom_page_motion(uint64_t id);
 LoomBridgeAnswer loom_page_accessibility_action(uint64_t id, uint64_t revision, uint32_t row, uint32_t action, const uint8_t *_Nonnull input, size_t length);

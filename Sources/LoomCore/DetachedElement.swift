@@ -1,12 +1,5 @@
 import Foundation
 
-package struct LoomElementRow {
-    package let kind: NodeKind
-    package let properties: [(PropKey, Value)]
-
-    package init(kind: NodeKind, properties: [(PropKey, Value)]) { (self.kind, self.properties) = (kind, properties) }
-}
-
 package struct LoomBackdropStyle {
     package let backdrop: Value, mask: Value, pathData: String
 
@@ -43,27 +36,6 @@ extension Element {
         if previous != nil { field.locals = locals }
         field.styleStamp &+= 1
         return field
-    }
-
-    package static func detached(_ rows: [LoomElementRow], vectors: [LoomVector], contentOnly: Bool) -> (element: Element, ancestors: [Element])? {
-        var chain: [Element] = []
-        for (index, row) in rows.enumerated() {
-            let element = Element(node: 0, kind: row.kind)
-            element.updateStyle { style in
-                for (key, value) in row.properties where !(contentOnly && index == 0 && isBoxKey(key) && !(row.kind == .radialProgress && key == .background)) {
-                    switch key {
-                    case .binding:
-                        style.apply(.value, value)
-                        if row.kind == .text || row.kind == .textField || row.kind.isFieldInput { style.apply(.text, value) }
-                    default: style.apply(key, value, vectors: vectors)
-                    }
-                }
-            }
-            if row.kind == .text || row.kind == .stepSlider || row.kind == .segments, element.storedStyle.layoutDirection == Style.rightToLeftDirection { element.storedDirection = Element.directionRTL }
-            if let child = chain.last { element.children = [child]; child.parent = element }
-            chain.append(element)
-        }
-        return chain.first.map { ($0, Array(chain.dropFirst())) }
     }
 
     package func take(_ next: Element) {
@@ -250,10 +222,31 @@ extension LoomRustReader {
         return elements.first
     }
 
-    package mutating func readLeaf(into style: inout Style, keepsRounding: Bool = false, inspecting: Bool = false, connecting: Bool = false) -> (kind: NodeKind, font: FontSpec, foreground: ColorRef?)? {
-        guard let kind = byte().flatMap(NodeKind.init(rawValue:)), let own = count() else { return nil }
+    package mutating func detached(contentOnly: Bool) -> [Element]? {
+        var chain: [Element] = []
+        while !isAtEnd {
+            var style = Style()
+            guard chain.count < 512, let kind = readStyle(into: &style, inspecting: !contentOnly || !chain.isEmpty, detached: true) else { return nil }
+            let element = Element(node: 0, kind: kind)
+            element.storedStyle = style
+            if kind == .text || kind == .stepSlider || kind == .segments, style.layoutDirection == Style.rightToLeftDirection {
+                element.storedDirection = Element.directionRTL
+            }
+            chain.last?.attach(to: element)
+            chain.append(element)
+        }
+        return chain
+    }
+
+    private mutating func readStyle(into style: inout Style, inspecting: Bool, detached: Bool = false, keepsRounding: Bool = false, connecting: Bool = false) -> NodeKind? {
+        guard let kind = byte().flatMap(NodeKind.init(rawValue:)), let own = propertyCount() else { return nil }
         for _ in 0 ..< own {
             guard let code = integer(2) else { return nil }
+            if code == Self.hostEffects {
+                guard let flags = byte(), (1...63).contains(flags) else { return nil }
+                style.effects = flags
+                continue
+            }
             if code >= 0x4000 {
                 guard let slot = value()?.asInt.flatMap(Int32.init(exactly:)), let key = PropKey(rawValue: UInt16(code & 0x3fff)) else { return nil }
                 if connecting {
@@ -262,17 +255,33 @@ extension LoomRustReader {
                 }
                 continue
             }
-            guard let key = PropKey(rawValue: UInt16(code)), inspecting || kind == .searchField || kind == .textField || !Element.isBoxKey(key) || (keepsRounding && key == .cornerRadius) || (kind == .media && (key == .mask || key == .scaleX || key == .scaleY)) || (kind == .radialProgress && key == .background) else {
+            guard let key = PropKey(rawValue: UInt16(code)) else {
+                if detached { return nil }
                 if code == LoomNativeMotion.property { guard let motion = hostedMotion() else { return nil }; style.hostedMotion = StyleBox(motion); continue }
                 guard skipValue() else { return nil }; continue
+            }
+            if !inspecting && Element.isBoxKey(key) && !(kind == .radialProgress && key == .background) {
+                if detached {
+                    guard value() != nil else { return nil }
+                    continue
+                }
+                if kind != .searchField && kind != .textField && !(keepsRounding && key == .cornerRadius) && !(kind == .media && (key == .mask || key == .scaleX || key == .scaleY)) {
+                    guard skipValue() else { return nil }
+                    continue
+                }
             }
             guard let v = value() else { return nil }
             if key == .binding { style.apply(.value, v); if kind == .text || kind == .textField || kind.isFieldInput { style.apply(.text, v) } }
             else { style.apply(key, v) }
         }
+        return kind
+    }
+
+    package mutating func readLeaf(into style: inout Style, keepsRounding: Bool = false, inspecting: Bool = false, connecting: Bool = false) -> (kind: NodeKind, font: FontSpec, foreground: ColorRef?)? {
+        guard let kind = readStyle(into: &style, inspecting: inspecting, keepsRounding: keepsRounding, connecting: connecting) else { return nil }
         var font = style.font, foreground = style.foreground
         while !isAtEnd {
-            guard byte().flatMap(NodeKind.init(rawValue:)) != nil, let n = count() else { return nil }
+            guard byte().flatMap(NodeKind.init(rawValue:)) != nil, let n = propertyCount() else { return nil }
             var ancFont = FontSpec(), ancFontSet = false, ancFg: ColorRef?
             for _ in 0 ..< n {
                 guard let code = integer(2) else { return nil }

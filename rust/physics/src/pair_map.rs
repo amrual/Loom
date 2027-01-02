@@ -66,6 +66,9 @@ impl PairMap {
 
     #[inline(always)]
     pub fn find(&self, k: u64) -> i32 {
+        if k == Self::EMPTY {
+            return -1;
+        }
         let mut i = Self::hash(k) & self.mask;
         loop {
             let s = self.keys[i];
@@ -80,6 +83,9 @@ impl PairMap {
     }
 
     pub fn insert(&mut self, k: u64, v: i32) {
+        if k == Self::EMPTY {
+            return;
+        }
         if (self.count + 1) * 2 > self.mask + 1 {
             self.rehash((self.mask + 1) * 2);
         }
@@ -96,6 +102,9 @@ impl PairMap {
 
     #[inline(always)]
     pub fn update(&mut self, k: u64, v: i32) {
+        if k == Self::EMPTY {
+            return;
+        }
         let mut i = Self::hash(k) & self.mask;
         while self.keys[i] != k {
             if self.keys[i] == Self::EMPTY {
@@ -107,6 +116,9 @@ impl PairMap {
     }
 
     pub fn remove(&mut self, k: u64) {
+        if k == Self::EMPTY {
+            return;
+        }
         let mut i = Self::hash(k) & self.mask;
         while self.keys[i] != k {
             if self.keys[i] == Self::EMPTY {

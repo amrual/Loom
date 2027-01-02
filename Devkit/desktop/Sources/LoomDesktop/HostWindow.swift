@@ -18,7 +18,6 @@ final class HostWindow: LoomRenderWindow {
     var shown: [Screen] { screen.map { [$0] } ?? [] }
     var menu: DocumentMenu?
     var tookWheelPress = false
-    var movesByBackground = false
     var isBorderless = false
     var floats = false
     var owner: LoomViewWindow?

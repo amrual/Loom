@@ -55,7 +55,7 @@ struct Pending {
     paste_selection: bool,
     wake: Option<f64>,
     hosted_wake: Option<f64>,
-    rust_placed: bool,
+    begun_wake: Option<f64>,
     pace: Option<f64>,
     pace_wait: bool,
     paces_shader: bool,
@@ -264,6 +264,11 @@ pub(super) fn take_asked() -> Vec<String> {
 }
 
 #[cfg(test)]
+pub(super) fn note_asked(asked: &str) {
+    ASKED.with_borrow_mut(|all| all.push(asked.into()));
+}
+
+#[cfg(test)]
 pub(super) fn set_test_left(left: bool) {
     LEFT.set(left);
 }
@@ -451,7 +456,7 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
         PENDING.with_borrow_mut(|p| {
             p.drawing = true;
             p.hosted_wake = None;
-            p.rust_placed = false;
+            p.begun_wake = None;
         });
         hooks(|hooks| {
             #[cfg(feature = "desktop")]
@@ -485,12 +490,11 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
             frame_log::swift(retry);
             collecting_rows(rows, || (hooks.frame)(w, h, window.scale_factor(), time));
         });
-        let fallback_wake = PENDING.with_borrow_mut(|p| {
+        let unplaced_wake = PENDING.with_borrow_mut(|p| {
             p.drawing = false;
-            let wake = p.hosted_wake.take();
-            (!std::mem::take(&mut p.rust_placed)).then_some(wake).flatten()
+            p.hosted_wake.take().into_iter().chain(p.begun_wake.take()).reduce(f64::min)
         });
-        if let Some(wait) = fallback_wake {
+        if let Some(wait) = unplaced_wake {
             loom_host_wake(wait);
         }
         media::read_asked();
@@ -550,6 +554,8 @@ pub fn loom_host_page_begin_at(time: f64, content: bool, view: bool, raised_scro
     if scenes { SCENE_PARTS.set(plays); }
     let raised = (1u32 << raised_scrolls.min(28)) - 1;
     let holds = (u32::from(content) << 1) | (u32::from(view) << 2) | (raised << 3);
+    let unplaced_wake = PENDING.with_borrow_mut(|p| std::mem::replace(&mut p.begun_wake, p.hosted_wake.take()));
+    if let Some(wait) = unplaced_wake { loom_host_wake(wait); }
     RUST_PAGE.with_borrow_mut(|page| {
         page.begin_at(time);
         if holds != 0 { page.split(stage::runtime_render::Split { part: 0, holds }); }
@@ -827,7 +833,7 @@ fn show_rust_page(
     };
     let placement = LoomHostPagePlacement { success: true, guarded, played: false, menu: loom_bridge::shows_edit_menu(handle) };
     PENDING.with_borrow_mut(|p| {
-        p.rust_placed = true;
+        p.begun_wake = None;
         p.paces_shader |= paces_shader && wait <= SOON;
     });
     note_rust_page_shield(guarded);
@@ -1658,13 +1664,13 @@ fn check_window_press(window: &Window, lost: bool) {
         && pane == panes::current()
         && (lost || window.bounds().origin != origin || hovered && !window.is_window_hovered())
     {
-        cancel_press();
+        cancel_press(false);
     }
 }
 
-pub fn cancel_press() {
+pub fn cancel_press(lost_release: bool) {
     WINDOW_PRESS.take();
-    input(|h| (h.mouse)(4, 0., 0., 0, 0, 0));
+    input(|h| (h.mouse)(4, 0., 0., 0, lost_release.into(), 0));
 }
 
 pub fn drag_away() {
@@ -2440,7 +2446,7 @@ fn listen(window: &mut Window) {
                 return;
             }
             if drag_out::lost_release(e.pressed_button) {
-                cancel_press();
+                cancel_press(true);
                 settle(window, cx);
             }
             if frame::moved(e.position, e.pressed_button.is_some(), window, cx) {
@@ -2950,6 +2956,8 @@ pub(super) fn moves_asked() -> Vec<u32> {
 }
 
 pub(super) fn ask_background_drag() {
+    #[cfg(test)]
+    MOVES.with_borrow_mut(|moves| moves.push(0));
     PENDING.with_borrow_mut(|p| p.background_drags = true);
 }
 
@@ -3169,7 +3177,8 @@ pub(super) fn run(title: String, [width, height]: [f32; 2], place_file: Option<(
                             }
                             if signalled {
                                 frame_log::count(frame_log::Work::Signal);
-                                if !(NEXT.with_borrow(Option::is_some) && window.is_visible() && contact::flight::FLIGHT.get().is_none()) {
+                                let draws = NEXT.with_borrow(Option::is_some) && !PENDING.with_borrow(|p| p.picture);
+                                if !(draws && window.is_visible() && contact::flight::FLIGHT.get().is_none()) {
                                     settle(window, cx);
                                 }
                             } else if surface::request_redraw() {

@@ -191,7 +191,7 @@ public final class Painter {
     var placeholderTrack: Ink { palette.ink(.token("track"), "track").faded(0.6) }
 
     func stand(_ name: String) -> Stand {
-        guard !isFixture, images.host == nil, !name.hasPrefix(LoomFlightRecord.ghostPrefix) else { return .empty }
+        guard !isFixture, images.host == nil, !name.hasPrefix(LoomFlights.ghostPrefix) else { return .empty }
         if let known = stands[name] { return known }
         if stands.count >= 1024 { stands.removeAll() }
         let made = Stand(name)

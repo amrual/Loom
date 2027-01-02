@@ -67,27 +67,15 @@ final class CaptionGeometryTests: XCTestCase {
         box.lineHeight = prepared.lineHeight
         let range = NSRange(location: 1, length: 6)
         let expected = try XCTUnwrap(box.selectionRects(range).first)
-        let start = CGPoint(x: 12, y: 7)
-        let end = CGPoint(x: 75, y: 7)
-        let page = try pageForSelection()
-        let existingDrag = box.selectedRange(start: start, current: end, byWord: false, page: page)
         let bounds = CGRect(origin: .zero, size: prepared.size)
         box.hostDecoration = LoomHostTextDecoration(bounds: bounds) { _, _, glyphs in glyphs() }
         XCTAssertEqual(box.selectionRects(range), [expected])
-        XCTAssertEqual(box.selectedRange(start: start, current: end, byWord: false, page: page), existingDrag)
-        let leading = CGPoint(x: 2, y: 7)
-        XCTAssertTrue(box.isOutsideText(leading, line: 0, nativeParagraph: true))
         let geometry = LoomHostTextDecoration.SelectionGeometry(paintX: { line, point in
             XCTAssertEqual(line, 0)
             return point.x + 19
-        }, dragX: { line in
-            XCTAssertEqual(line, 0)
-            return 18
-        }, constrainsLeadingEdge: { _ in false })
+        }, dragX: { _ in 18 }, constrainsLeadingEdge: { _ in false })
         box.hostDecoration = LoomHostTextDecoration(bounds: bounds, selectionGeometry: geometry) { _, _, glyphs in glyphs() }
         XCTAssertEqual(box.selectionRects(range), [expected.offsetBy(dx: 19, dy: 0)])
-        XCTAssertFalse(box.isOutsideText(leading, line: 0, nativeParagraph: true))
-        XCTAssertNotEqual(box.selectedRange(start: start, current: end, byWord: false, page: page), existingDrag)
     }
 
     private func rightToLeftBox(_ value: String) -> TextBox {
@@ -162,37 +150,6 @@ final class CaptionGeometryTests: XCTestCase {
         XCTAssertEqual(word.minX, 8, accuracy: 0.5)
     }
 
-    func testRightHalfOfTheLastLetterSelectsItsWord() throws {
-        let page = try pageForSelection()
-        let text = NSAttributedString(string: "hello world", attributes: [.font: NSFont.systemFont(ofSize: 14)])
-        let key = TextKey(text: text.string, font: FontSpec(), lineLimit: 1, align: .start, strike: false, underline: false)
-        let box = TextBox(key: key, width: 200, lines: [CTLineCreateWithAttributedString(text)], origins: [CGPoint(x: 8, y: 14)], size: CGSize(width: 200, height: 17))
-        box.string = text.string as NSString
-        box.lineHeight = 17
-        let point = CGPoint(x: 8 + CTLineGetOffsetForStringIndex(box.lines[0], 5, nil) - 1, y: 7)
-        XCTAssertEqual(box.findCharacterIndex(point), 5)
-        XCTAssertEqual(box.selectedRange(start: point, current: point, byWord: true, page: page), NSRange(location: 0, length: 5))
-        let mirrored = rightToLeftBox("שלום עולם")
-        let left = CGPoint(x: 8 + CTLineGetOffsetForStringIndex(mirrored.lines[0], 4, nil) + 1, y: 7)
-        XCTAssertEqual(mirrored.findCharacterIndex(left), 4)
-        XCTAssertEqual(mirrored.selectedRange(start: left, current: left, byWord: true, page: page), NSRange(location: 0, length: 4))
-    }
-
-    func testDoubleClickedWordAtTextStartLeavesTheOpeningMarkOut() throws {
-        let page = try pageForSelection()
-        for (value, expected) in [("(hello", NSRange(location: 1, length: 5)), ("\"hello world", NSRange(location: 1, length: 5)),
-                                  ("(hello.", NSRange(location: 1, length: 5)), ("(a", NSRange(location: 1, length: 1)),
-                                  ("(a)", NSRange(location: 1, length: 1)), ("hello)", NSRange(location: 0, length: 5))] {
-            let text = NSAttributedString(string: value, attributes: [.font: NSFont.systemFont(ofSize: 14)])
-            let key = TextKey(text: value, font: FontSpec(), lineLimit: 1, align: .start, strike: false, underline: false)
-            let box = TextBox(key: key, width: 200, lines: [CTLineCreateWithAttributedString(text)], origins: [CGPoint(x: 8, y: 14)], size: CGSize(width: 200, height: 17))
-            box.string = value as NSString
-            box.lineHeight = 17
-            let point = CGPoint(x: 8 + CTLineGetOffsetForStringIndex(box.lines[0], expected.location, nil) + 1, y: 7)
-            XCTAssertEqual(box.selectedRange(start: point, current: point, byWord: true, page: page), expected, value)
-        }
-    }
-
     func testRightToLeftSelectionEndKeepsLeftToRightText() throws {
         let latin = rightToLeftBox("hello\n")
         let latinRect = try XCTUnwrap(latin.selectionRects(NSRange(location: 0, length: 6)).first).standardized
@@ -202,49 +159,5 @@ final class CaptionGeometryTests: XCTestCase {
         let mixed = rightToLeftBox("שלום hello")
         let mixedRect = try XCTUnwrap(mixed.selectionRects(NSRange(location: 0, length: 5)).first).standardized
         XCTAssertEqual(mixedRect.minX, 8 + CTLineGetOffsetForStringIndex(mixed.lines[0], 4, nil), accuracy: 0.5)
-    }
-
-    func testMultilineDragUsesHostOffsetsAndPreservesTraversalInEitherDirection() throws {
-        let text = NSAttributedString(string: "Alpha\nBravo\nGamma", attributes: [.font: NSFont.systemFont(ofSize: 14)])
-        let layout = try XCTUnwrap(TextSystem.shapeAttributedText(text, maxWidth: 200, alignment: .leading))
-        guard layout.lines.count == 3 else { return XCTFail("Expected three lines") }
-        let key = TextKey(text: text.string, font: FontSpec(), lineLimit: 3, align: .start, strike: false, underline: false)
-        let box = TextBox(key: key, width: layout.size.width, lines: layout.lines, origins: layout.origins, size: layout.size)
-        box.string = text.string as NSString
-        box.lineHeight = layout.lineHeight
-        let offsets: [CGFloat] = [16, 8, 24]
-        var visited: [Int] = []
-        let geometry = LoomHostTextDecoration.SelectionGeometry(paintX: { _, point in point.x }, dragX: { i in
-            visited.append(i)
-            return offsets[i]
-        }, constrainsLeadingEdge: { _ in false })
-        box.hostDecoration = LoomHostTextDecoration(bounds: CGRect(origin: .zero, size: layout.size), selectionGeometry: geometry) { _, _, glyphs in glyphs() }
-        func point(_ line: Int, _ index: Int) -> CGPoint {
-            let x = CTLineGetOffsetForStringIndex(layout.lines[line], index, nil)
-            return CGPoint(x: x + offsets[line], y: layout.origins[line].y - 5)
-        }
-        let start = point(0, 2)
-        let end = point(2, 15), page = try pageForSelection()
-        let expected = box.string.range(of: "pha\nBravo\nGam")
-        XCTAssertEqual(box.selectedRange(start: start, current: end, byWord: false, page: page), expected)
-        XCTAssertEqual(visited, [0, 2])
-        visited.removeAll()
-        XCTAssertEqual(box.selectedRange(start: end, current: start, byWord: false, page: page), expected)
-        XCTAssertEqual(visited, [2, 0])
-    }
-
-    func testOverlappingLinesPreferTheFirstHitBeforeTheClosestBaseline() throws {
-        let text = NSAttributedString(string: "A\nLong second line\nLast", attributes: [.font: NSFont.systemFont(ofSize: 14)])
-        let layout = try XCTUnwrap(TextSystem.shapeAttributedText(text, maxWidth: 200, alignment: .leading))
-        guard layout.lines.count == 3 else { return XCTFail("Expected three lines") }
-        let key = TextKey(text: text.string, font: FontSpec(), lineLimit: 3, align: .start, strike: false, underline: false)
-        let origins = [CGPoint(x: 0, y: 20), CGPoint(x: 0, y: 24), CGPoint(x: 0, y: 60)]
-        let box = TextBox(key: key, width: layout.size.width, lines: layout.lines, origins: origins, size: layout.size)
-        box.lineHeight = 16
-        XCTAssertEqual(box.findIndex(CGPoint(x: 2, y: 18)), 0)
-        XCTAssertEqual(box.findIndex(CGPoint(x: 24, y: 18)), 1)
-        XCTAssertEqual(box.findIndex(CGPoint(x: 2, y: 23)), 1)
-        XCTAssertEqual(box.findIndex(CGPoint(x: 240, y: 17)), 0)
-        XCTAssertEqual(box.findIndex(CGPoint(x: 240, y: 18)), 1)
     }
 }

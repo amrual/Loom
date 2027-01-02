@@ -7,13 +7,11 @@ fn turn(page: &Page, x: f32, dx: f32, touch_phase: TouchPhase) {
     page.input(PlatformInput::Scroll(ScrollEvent { position: at(x, 25.), delta: ScrollDelta::Pixels(at(dx, 0.)), touch_phase, ..Default::default() }));
 }
 
-fn swipe(page: &Page, dx: f32) {
-    for _ in 0..10 {
-        page.wait(0.05);
-        turn(page, 150., dx / 10., TouchPhase::Moved);
-    }
-    page.wait(0.2);
-    turn(page, 150., 0., TouchPhase::Ended);
+fn swiped<'a>(moved: &'a dyn Fn(&Page), lifted: &'a dyn Fn(&Page), rest: &[&'a dyn Fn(&Page)]) -> Vec<&'a dyn Fn(&Page)> {
+    let mut steps = vec![moved; 10];
+    steps.push(lifted);
+    steps.extend_from_slice(rest);
+    steps
 }
 
 fn down(page: &Page, x: f32) {
@@ -52,14 +50,14 @@ fn closing_an_open_row_over_an_inner_page_presses_the_inner_page_only_beside_the
         }}.fillWidth().fillHeight()
     "#);
     for (x, wanted) in [(150., vec![]), (210., vec![]), (270., vec!["child child"])] {
-        let heard = run(&outer, r#"Rect().fillWidth().fillHeight().onTap { emit("child") }"#, &[
-            &|page| swipe(page, -80.),
+        let heard = run(&outer, r#"Rect().fillWidth().fillHeight().onTap { emit("child") }"#, &swiped(&|page| turn(page, 150., -8., TouchPhase::Moved), &|page| turn(page, 150., 0., TouchPhase::Ended), &[
+            &|page| page.wait(1.),
             &|page| {
                 down(page, x);
                 up(page, x);
             },
             &|page| page.wait(1.),
-        ]);
+        ]));
         assert_eq!(heard, (vec![], wanted.into_iter().map(str::to_owned).collect()), "x = {x}");
     }
 }
@@ -67,13 +65,13 @@ fn closing_an_open_row_over_an_inner_page_presses_the_inner_page_only_beside_the
 #[test]
 fn a_swipe_drag_of_an_inner_page_is_cancelled_only_once() {
     let (_, heard) = run(r#"Media("screen:child").fillWidth().fillHeight()"#, r#"Rect().fillWidth().fillHeight().onSwipeDrag(leading: true) { emit("drag", phase, translation) }"#, &[
+        &|page| turn(page, 150., 60., TouchPhase::Moved),
         &|page| {
-            turn(page, 150., 60., TouchPhase::Moved);
             page.cancel_rolling();
             page.cancel_rolling();
-            turn(page, 150., 30., TouchPhase::Moved);
-            turn(page, 150., 0., TouchPhase::Ended);
         },
+        &|page| turn(page, 150., 30., TouchPhase::Moved),
+        &|page| turn(page, 150., 0., TouchPhase::Ended),
         &|page| page.wait(1.),
     ]);
     let phases: Vec<_> = heard.iter().map(|event| event.split('"').nth(1).unwrap()).collect();
@@ -87,13 +85,13 @@ fn a_button_pressed_in_an_inner_page_that_went_away_does_not_run() {
         Rect().frame(height: 50).fillWidth().reveal({OPTIONS}) {{ emit("swipe", row, action) }}
     }} }} }}"#);
     for gone in [false, true] {
-        let (_, heard) = run(outer, &list, &[
-            &|page| swipe(page, -100.),
+        let (_, heard) = run(outer, &list, &swiped(&|page| turn(page, 150., -10., TouchPhase::Moved), &|page| turn(page, 150., 0., TouchPhase::Ended), &[
+            &|page| page.wait(1.),
             &|page| down(page, 270.),
             &|page| _ = page.set("gone", Input::Bool(gone)),
             &|page| up(page, 270.),
             &|page| page.wait(1.),
-        ]);
+        ]));
         let wanted = if gone { vec![] } else { vec![r#"child swipe Int(0) Text("archive")"#] };
         assert_eq!(heard, wanted, "gone = {gone}");
     }

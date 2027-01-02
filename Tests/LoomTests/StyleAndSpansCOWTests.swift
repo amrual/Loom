@@ -9,7 +9,7 @@ final class StyleAndSpansCOWTests: XCTestCase {
         XCTAssertEqual(style.columns, 2)
         XCTAssertEqual(style.glassGroup, -1)
         XCTAssertEqual(style.placeholder, "")
-        XCTAssertEqual(style.chartType, "line")
+        XCTAssertEqual(style.checkmark, "")
         XCTAssertEqual(style.accessibilityLabel, "")
         XCTAssertEqual(style.zIndex, 0)
         XCTAssertEqual(style.pressScale, 1)
@@ -39,12 +39,11 @@ final class StyleAndSpansCOWTests: XCTestCase {
         XCTAssertEqual(style.rare.map(ObjectIdentifier.init), rare)
         XCTAssertEqual(style.rare?.v.control.map(ObjectIdentifier.init), control)
 
-        style.chartType = "bar"
-        let chart = ObjectIdentifier(try XCTUnwrap(style.rare?.v.control?.v.chart))
-        style.chartOptions = .int(7)
+        style.checkmark = "bar"
+        XCTAssertEqual(style.rare?.v.control.map(ObjectIdentifier.init), control)
+        style.playback = .int(7)
         XCTAssertEqual(style.rare.map(ObjectIdentifier.init), rare)
         XCTAssertEqual(style.rare?.v.control.map(ObjectIdentifier.init), control)
-        XCTAssertEqual(style.rare?.v.control?.v.chart.map(ObjectIdentifier.init), chart)
 
         style.accessibilityLabel = "label"
         let access = ObjectIdentifier(try XCTUnwrap(style.rare?.v.access))
@@ -78,8 +77,8 @@ final class StyleAndSpansCOWTests: XCTestCase {
         XCTAssertEqual(style.markdown, "bold")
         XCTAssertEqual(style.columns, 4)
         XCTAssertEqual(style.glassGroup, 12)
-        XCTAssertEqual(style.chartType, "bar")
-        XCTAssertEqual(style.chartOptions, .int(7))
+        XCTAssertEqual(style.checkmark, "bar")
+        XCTAssertEqual(style.playback, .int(7))
         XCTAssertEqual(style.accessibilityLabel, "label")
         XCTAssertEqual(style.accessibilityHelp, "help")
         XCTAssertEqual(style.zIndex, 3)
@@ -98,7 +97,7 @@ final class StyleAndSpansCOWTests: XCTestCase {
         original.blur = 2
         original.placeholder = "orig"
         original.columns = 5
-        original.chartType = "area"
+        original.checkmark = "area"
         original.accessibilityLabel = "origLabel"
         original.zIndex = 1
         original.hoverColor = .token("accent")
@@ -109,18 +108,17 @@ final class StyleAndSpansCOWTests: XCTestCase {
         XCTAssertEqual(copy.hashValue, original.hashValue)
         XCTAssertTrue(copy.rare === original.rare)
 
-        copy.chartType = "stacked"
+        copy.checkmark = "stacked"
         XCTAssertFalse(copy.rare === original.rare)
         XCTAssertFalse(copy.rare?.v.control === original.rare?.v.control)
-        XCTAssertFalse(copy.rare?.v.control?.v.chart === original.rare?.v.control?.v.chart)
         XCTAssertTrue(copy.rare?.v.fx === original.rare?.v.fx)
         XCTAssertTrue(copy.rare?.v.text === original.rare?.v.text)
         XCTAssertTrue(copy.rare?.v.access === original.rare?.v.access)
         XCTAssertTrue(copy.rare?.v.motion === original.rare?.v.motion)
         XCTAssertTrue(copy.rare?.v.interact === original.rare?.v.interact)
         XCTAssertTrue(copy.rare?.v.layout === original.rare?.v.layout)
-        XCTAssertEqual(original.chartType, "area")
-        XCTAssertEqual(copy.chartType, "stacked")
+        XCTAssertEqual(original.checkmark, "area")
+        XCTAssertEqual(copy.checkmark, "stacked")
         XCTAssertNotEqual(copy, original)
 
         copy.blur = 8
@@ -135,7 +133,7 @@ final class StyleAndSpansCOWTests: XCTestCase {
         XCTAssertEqual(original.blur, 2)
         XCTAssertEqual(original.placeholder, "orig")
         XCTAssertEqual(original.columns, 5)
-        XCTAssertEqual(original.chartType, "area")
+        XCTAssertEqual(original.checkmark, "area")
         XCTAssertEqual(original.accessibilityLabel, "origLabel")
         XCTAssertEqual(original.zIndex, 1)
         XCTAssertEqual(original.hoverColor, .token("accent"))
@@ -146,7 +144,7 @@ final class StyleAndSpansCOWTests: XCTestCase {
         rebuilt.hoverColor = .token("highlight")
         rebuilt.zIndex = 9
         rebuilt.accessibilityLabel = "copyLabel"
-        rebuilt.chartType = "stacked"
+        rebuilt.checkmark = "stacked"
         rebuilt.columns = 5
         rebuilt.placeholder = "copy"
         rebuilt.blur = 8

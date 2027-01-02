@@ -211,7 +211,7 @@ public final class Images {
                 return note.art
             }
         }
-        if name.hasPrefix(LoomFlightRecord.ghostPrefix) { return nil }
+        if name.hasPrefix(LoomFlights.ghostPrefix) { return nil }
         let note = Note()
         note.frame = frame
         notes[name] = note

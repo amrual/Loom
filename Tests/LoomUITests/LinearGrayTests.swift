@@ -1,6 +1,5 @@
 import AppKit
 import XCTest
-@testable import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
 
@@ -43,7 +42,7 @@ final class LinearGrayTests: XCTestCase {
     }
 
     private func picture(_ view: LoomMacPageView) throws -> CGImage {
-        let layer = try XCTUnwrap(view.attachmentLayer(id: "i"))
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "i")?.sublayers?.first)
         return try XCTUnwrap(layer.contents) as! CGImage
     }
 

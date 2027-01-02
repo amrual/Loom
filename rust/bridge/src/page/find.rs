@@ -71,6 +71,7 @@ struct Texts {
     leaves: Vec<Leaf>,
     segments: Vec<Segment>,
     omitted: u8,
+    revisions: [u64; 2],
 }
 
 #[derive(PartialEq)]
@@ -278,13 +279,15 @@ fn reading(answer: Input<'_>, clip: Frame, room: usize) -> Option<Reading> {
         reading.omitted = LIMIT;
     }
     reading.cost = cost.min(room);
-    let seen = glyphs.into_iter().filter(|glyph| {
-        let Frame { x, y, width, height } = glyph.frame;
-        let is_drawn = [x, y, width, height].iter().all(|n| n.is_finite()) && height > 0.;
-        is_drawn && !glyph.units.is_empty() && units.get(glyph.units.clone()).is_some_and(|units| !units.contains(&0xfffc))
-    });
+    let seen = glyphs.into_iter().filter(|glyph| is_drawn(glyph, &units));
     reading.pieces = pieces(&units, seen.filter_map(|glyph| cut(glyph, clip)).collect());
     Some(reading)
+}
+
+fn is_drawn(glyph: &Glyph, units: &[u16]) -> bool {
+    let Frame { x, y, width, height } = glyph.frame;
+    let is_drawn = [x, y, width, height].iter().all(|n| n.is_finite()) && height > 0.;
+    is_drawn && !glyph.units.is_empty() && units.get(glyph.units.clone()).is_some_and(|units| !units.contains(&0xfffc))
 }
 
 enum Letters<'a> {
@@ -566,9 +569,9 @@ fn rectangles(w: &mut Writer, rects: &[Frame]) -> Option<()> {
 }
 
 impl Find {
-    fn begin(&mut self, walk: Walk) {
+    fn begin(&mut self, walk: Walk, revisions: [u64; 2]) {
         self.generation = self.generation.wrapping_add(1);
-        self.texts = Texts { leaves: walk.leaves, segments: Vec::new(), omitted: walk.omitted };
+        self.texts = Texts { leaves: walk.leaves, segments: Vec::new(), omitted: walk.omitted, revisions };
     }
 
     fn segment(&self, generation: Input<'_>, place: &[Input<'_>]) -> Option<(usize, Range<usize>)> {
@@ -630,6 +633,10 @@ impl Find {
             left -= found.cost;
             readings.push(found);
         }
+        self.shown_segments(readings)
+    }
+
+    fn shown_segments(&mut self, readings: Vec<Reading>) -> Option<Vec<u8>> {
         self.keep(readings);
         let mut w = Writer(Vec::new());
         w.u32(self.generation)?;
@@ -864,7 +871,7 @@ impl LivePage {
     pub(super) fn find(&mut self, name: &str, args: &[Input<'_>]) -> Option<Option<Vec<u8>>> {
         Some(match (name, args) {
             ("findTexts", &[Input::List(hidden), Input::Bool(has_trees)]) => self.find_texts(hidden, has_trees),
-            ("findGlyphs", &[Input::Null, limit, Input::List(answers)]) => self.find.read(integer(limit).unwrap_or(0), answers),
+            ("findGlyphs", &[Input::Null, limit, Input::List(answers)]) => self.find_glyphs(integer(limit).unwrap_or(0), answers),
             ("findOrder", &[id]) => self.find.order(id),
             ("findStep", &[id, from, to, Input::Bool(forward)]) => self.find.step(id, from, to, forward),
             ("findMatches", &[generation, Input::Text(query)]) => self.find.matches(generation, query),
@@ -893,7 +900,8 @@ impl LivePage {
         let session = snapshot.session;
         let mut walk = leaves(session, snapshot.layout, 0, has_trees, &hidden)?;
         let mut w = Writer(Vec::new());
-        for leaf in &walk.leaves {
+        let asks = !has_trees || !self.metrics.holds_any_letters();
+        for leaf in walk.leaves.iter().filter(|_| asks) {
             if has_trees {
                 w.u64(leaf.identity.0)?;
                 continue;
@@ -909,8 +917,30 @@ impl LivePage {
             })?;
         }
         name_rows(&snapshot, &self.find.searches, &mut walk.leaves)?;
-        self.find.begin(walk);
+        self.find.begin(walk, [snapshot.revision, session.revision()]);
         Some(w.0)
+    }
+
+    fn find_glyphs(&mut self, limit: usize, answers: &[Input<'_>]) -> Option<Vec<u8>> {
+        if !answers.is_empty() || !self.metrics.holds_any_letters() {
+            return self.find.read(limit, answers);
+        }
+        let snapshot = self.page.snapshot().ok()?;
+        let listed = self.find.texts.revisions;
+        if [snapshot.revision, snapshot.session.revision()] != listed {
+            self.find.begin(Walk { leaves: Vec::new(), omitted: 0 }, listed);
+            return None;
+        }
+        let mut left = limit.min(MOST_GLYPHS);
+        let mut readings = Vec::with_capacity(self.find.texts.leaves.len());
+        for leaf in &self.find.texts.leaves {
+            let is_open = snapshot.layout.is_uncovered(snapshot.layout.element(leaf.instance as usize)?);
+            let found = self.metrics.holds_letters(leaf.instance, snapshot.session).then(|| finder::read_letters(&snapshot, &mut self.metrics, leaf, is_open, left));
+            let found = found.flatten().unwrap_or(Reading { pieces: Vec::new(), cost: 0, omitted: UNSUPPORTED, is_open });
+            left -= found.cost;
+            readings.push(found);
+        }
+        self.find.shown_segments(readings)
     }
 
     fn find_open(&mut self, node: Input<'_>, query: &str, basis: Input<'_>, has_trees: bool, kept: Option<Input<'_>>, open: &[Input<'_>]) -> Option<Vec<u8>> {

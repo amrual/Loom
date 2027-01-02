@@ -340,7 +340,7 @@ final class HostTextRichTests: HostTextTestCase {
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         let plan = TextRasterizer.plan(box, color: CGColor(gray: 0, alpha: 1), size: host.size, scale: 1, inset: Insets(), align: .start, space: space)
         var delivered = false
-        TextRasterizer.shared.draw(plan, box: box, color: CGColor(gray: 0, alpha: 1), scale: 1, async: true) { drawing in
+        TextRasterizer.shared.draw(plan, box: box, async: true) { drawing in
             XCTAssertTrue(Thread.isMainThread)
             guard case .image = drawing else { return XCTFail("no image") }
             delivered = true

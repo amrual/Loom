@@ -39,9 +39,17 @@ struct Schedule {
 }
 
 control_calls! {
-    fn loom_pacer_step(state:*mut FramePacer, timestamp:f64, period:f64, end:f64, work:f64, native_period:f64) -> bool = false,
+    fn loom_pacer_step(state:*mut FramePacer, timestamp:f64, period:f64, end:f64, work:f64, native_period:f64, resume:bool) -> bool = false,
         lend_written(state, 1, |states| {
             let Some([pacer]) = states else { return false };
+            if resume {
+                if pacer.divisor == 0 {
+                    *pacer = FramePacer::default();
+                } else {
+                    pacer.resume(timestamp);
+                }
+                return false;
+            }
             pacer.frame(timestamp, clock::clamped_frame_period(period), end, work, native_period)
         });
     fn loom_clock_schedule(screen:f32, cap:f32, threshold:f32, automatic:bool, rate:f64, capped:bool, divisor:i64, fast:bool,
@@ -308,6 +316,24 @@ fn fast_frames_use_the_native_choice() {
 
 #[cfg(test)]
 #[test]
+fn the_link_resumes_with_the_clock_history() {
+    let mut pacer = FramePacer::default();
+    pacer.divisor = 0;
+    pacer.recovery_delay = 0.;
+    assert!(!loom_pacer_step(&mut pacer, 1., 0., 0., 0., 0., true));
+    assert_eq!(pacer, FramePacer::default());
+    for pause in [0.1, 1., 1.01] {
+        let mut active = pacer;
+        loom_pacer_step(&mut active, 1., 0.01, 1.02, 0.02, 0.01, false);
+        let mut expected = active;
+        expected.resume(1. + pause);
+        assert!(!loom_pacer_step(&mut active, 1. + pause, 0., 0., 0., 0., true));
+        assert_eq!(active, expected);
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn the_pacer_clamps_the_period_of_a_link() {
     for delta in [f64::NAN, f64::NEG_INFINITY, -1., 0., 1e-4, 1. / 480., 0.004, 1. / 60., 0.1, 0.2, 3., f64::INFINITY] {
         let (mut raw, mut clamped) = (FramePacer::default(), FramePacer::default());
@@ -315,7 +341,7 @@ fn the_pacer_clamps_the_period_of_a_link() {
         for frame in 0..200 {
             let start = 1. + f64::from(frame) / 120.;
             let work = f64::from(frame % 7) * 0.002;
-            let steps = [(&mut raw, delta), (&mut clamped, period)].map(|(pacer, period)| loom_pacer_step(pacer, start, period, start + work, work, 1. / 120.));
+            let steps = [(&mut raw, delta), (&mut clamped, period)].map(|(pacer, period)| loom_pacer_step(pacer, start, period, start + work, work, 1. / 120., false));
             assert_eq!(steps[0], steps[1], "{delta}, {frame}");
             let states = [&raw, &clamped].map(|pacer| format!("{pacer:?}"));
             assert_eq!(states[0], states[1], "{delta}, {frame}");

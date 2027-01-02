@@ -325,7 +325,7 @@ pub(super) fn inside_layers(handle: u64, page: u64, node: u32, ordinal: u32) -> 
             }).collect());
         }
         let is_scroll = node == u32::MAX;
-        let at = if is_scroll {
+        let at = if is_scroll || node == u32::MAX - 2 {
             ordinal as usize
         } else {
             (0..list.len()).filter(|&at| list[at].node.0 == node).find(|&at| super::name(list, at) == ordinal)?

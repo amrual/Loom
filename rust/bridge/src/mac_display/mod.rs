@@ -1,5 +1,5 @@
 mod counters;
-mod glass;
+pub(crate) mod glass;
 pub(crate) mod effects;
 mod steps;
 mod wave;
@@ -4729,9 +4729,10 @@ fn panel_packets_resolve_corners_and_fade_changes() {
         let material = panel(84.);
         assert_eq!(number(material), 20.);
         assert_eq!(&material[8..12], &[11, 1, 0, 1]);
-        assert_eq!(&material[16..20], b"menu");
-        assert_eq!(number(&material[20..]), 20.);
-        assert_eq!(material[28], 11);
+        assert_eq!(&material[12..14], &[0, 0]);
+        assert_eq!(&material[18..22], b"menu");
+        assert_eq!(number(&material[22..]), 20.);
+        assert_eq!(material[30], 11);
         for (width, blur, edge, flags) in [(82., limit, 40., 7), (80., 0., 1., 6)] {
             let fade = panel(width);
             assert_eq!(fade[11], 2);
@@ -5347,6 +5348,11 @@ fn the_layer_of_a_text_is_found_by_its_name() {
     assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
     let shown = |wanted: bool| names.iter().filter(move |name| name.0 == wanted).map(|&(_, node, ordinal)| anchor(id.id, page, node, ordinal)).collect::<Vec<_>>();
     let found = shown(true);
+    for (at, &(_, node, ordinal)) in names.iter().enumerate() {
+        let by_name = slide::inside_layers(id.id, page, node, ordinal).unwrap();
+        assert_eq!(slide::inside_layers(id.id, page, u32::MAX - 2, at as u32), Some(by_name));
+    }
+    assert!(slide::inside_layers(id.id, page, u32::MAX - 2, names.len() as u32).is_none());
     assert!(shown(false).iter().all(Option::is_none));
     assert!(names.iter().all(|&(_, node, _)| anchor(id.id, page, node, 4000).is_none()));
     let state = find::<Mutex<Presenter>>(id.id).unwrap();

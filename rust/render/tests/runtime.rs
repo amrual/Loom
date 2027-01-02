@@ -3694,6 +3694,101 @@ fn hsl_uses_the_css_hue_saturation_and_lightness_boundaries() {
 }
 
 #[test]
+fn audio_library_is_public_and_type_checked() {
+    use loom_compiler::{
+        Options, Trust as Access, compile, json, language::Fields,
+        libraries::{Libraries, STANDARD},
+    };
+    use loom_runtime::host::{Binding, Kind};
+
+    let audio = STANDARD.lines().map(|line| json::read(line.as_bytes(), 65_536, 24, true).unwrap())
+        .find(|library| library.string("name") == Some("audio")).unwrap();
+    let functions = audio.field("functions").as_list().unwrap();
+    for name in [
+        "audio.play", "audio.playAt", "audio.playOn", "audio.start", "audio.stop", "audio.set",
+        "audio.music", "audio.stopMusic", "audio.volume", "audio.pause", "audio.resume",
+        "audio.stopAll", "audio.preload", "audio.duration", "audio.playing", "audio.voices",
+    ] {
+        assert!(functions.iter().any(|f| f.string("name") == Some(name)), "{name}");
+    }
+    for function in functions {
+        assert_eq!(function.string("access"), Some("public"));
+        assert_eq!(function.string("permission"), Some("audio"));
+    }
+    let libraries = Libraries::standard();
+    let mut options = Options {
+        trust: Access::Untrusted,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let source = "import audio\non key(code) { audio.play(\"builtin:coin\", 0.5) }\nText(\"x\")";
+    let bytes = compile(source, &options).unwrap().document.encoded().unwrap();
+    let play = Binding {
+        name: "audio.play",
+        kind: Kind::Action,
+        access: Trust::Untrusted,
+        min_arguments: 1,
+        max_arguments: 4,
+        replies: &[],
+    };
+    Session::open_restricted(&bytes, Trust::Untrusted, &[], &[play]).unwrap();
+    options.trust = Access::App;
+    for call in ["audio.play()", "audio.nothing()"] {
+        let source = format!("import audio\non key(code) {{ {call} }}\nText(\"x\")");
+        assert!(compile(&source, &options).is_err(), "{call}");
+    }
+}
+
+#[test]
+fn audio_permissions_signatures_and_completions() {
+    use loom_compiler::{
+        Trust as Access, documentation::catalog, json,
+        language::{Hints, completion::Data, entries::{Entry, Library}, index::Index, symbols::Symbols, units::Units},
+        libraries::{Libraries, STANDARD},
+    };
+
+    let manifests = STANDARD.lines().map(|line| {
+        Library::declared(&json::read(line.as_bytes(), 65_536, 24, true).unwrap()).into()
+    });
+    let entries = catalog::with(|raw| raw.iter().map(Entry::bundled).collect());
+    let index = Index::new("Loom", "", "", manifests, entries);
+    let audio = &index.libraries["audio"];
+    assert!(!audio.functions.is_empty());
+    for entry in &audio.functions {
+        let f = &entry.function;
+        assert_eq!(f.access, Access::Untrusted, "{}", f.name);
+        assert_eq!(f.permission.as_deref(), Some("audio"), "{}", f.name);
+    }
+    assert!(index.modifier_docs.contains_key("audio"));
+    assert!(index.modifier_docs["sound"].signature.contains("trigger?"));
+    let libraries = Libraries::standard();
+    for (source, prefix) in [("import audio\non key(code) { audio.pl", "play"), ("Text(\"x\").sou", "sound")] {
+        let units = Units::new(source);
+        let data = Data {
+            source,
+            units: &units,
+            symbols: &Symbols::new(source, &units),
+            index: &index,
+            hints: &Hints::default(),
+            localized_keys: &|| &[],
+            trust: Access::App,
+            prelude: None,
+            libraries: &libraries,
+            modules: &Default::default(),
+            resolver: &|_, _| unreachable!(),
+            has_modules: false,
+            source_id: None,
+            cursor: source.encode_utf16().count(),
+        };
+        assert!(data.complete().1.iter().any(|item| item.label.starts_with(prefix)), "{source}");
+    }
+}
+
+#[test]
 fn colour_modifiers_fold_and_leave_state_values_dynamic() {
     use loom_compiler::{Options, PropKey, PropValue, Value, libraries::Libraries};
     use PropKey::{Background, BorderColor, BorderWidth, Foreground};

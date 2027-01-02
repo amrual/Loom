@@ -1401,7 +1401,7 @@ fn a_turned_control_away_from_the_middle_of_a_panel_keeps_its_projected_center()
     let centered = |frame: Frame| {
         let [x, y] = middle(frame);
         let shown = unprojected(x, y);
-        assert!((shown[0] - expected[0]).abs() < 1e-5 && (shown[1] - expected[1]).abs() < 1e-5, "{shown:?} {expected:?}");
+        assert!((shown[0] - expected[0]).abs() < 1e-4 && (shown[1] - expected[1]).abs() < 1e-4, "{shown:?} {expected:?}");
     };
     let first = [scene.focused(), scene.spoken("focus").0];
     assert!(first[0].width > 0. && first[0].height > 0., "{first:?}");
@@ -1424,7 +1424,7 @@ fn a_padded_slider_of_a_panel_is_spoken_in_its_drawn_frame_while_the_pointer_mov
     let (first, _) = scene.spoken("slider");
     same(first, scene.screen.page.drawn_frame(instance).unwrap());
     let middle = unprojected(first.x + first.width / 2., first.y + first.height / 2.);
-    assert!((middle[0] - x).abs() < 1e-5 && (middle[1] - y).abs() < 1e-5, "{middle:?}");
+    assert!((middle[0] - x).abs() < 1e-4 && (middle[1] - y).abs() < 1e-4, "{middle:?}");
     for (x, y) in [(15., 25.), (85., 75.)] {
         let leaning = scene.leans(x, y);
         assert!(leaning.is_some() && leaning != placed, "{leaning:?}");

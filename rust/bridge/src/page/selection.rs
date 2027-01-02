@@ -2,7 +2,7 @@ use super::{LivePage, Measurements, frame::Writer, input::*, interaction::{scala
 use crate::find_text;
 use loom_compiler::PropKey;
 use loom_runtime::{
-    controls::{Point, batch::{Input as Control, TimedInput}, keyboard::{COMMAND, CONTROL, OPTION, SHIFT}, shown_text},
+    controls::{Point, batch::{Input as Control, TimedInput}, keyboard::{COMMAND, CONTROL, OPTION, SHIFT}, page::PointerRoute, shown_text},
     identity::InstanceId,
     layout::page::{MarkedText, TextSpot},
     model::{Frame, Value},
@@ -739,7 +739,8 @@ impl LivePage {
                 snap.layout.text_spot(snap.session, target.instance, target.local).ok()?
             })
         } else {
-            self.metrics.presses.get_mut(index).and_then(Option::take)
+            let taken = matches!(self.page.pointer_route_with_platform(point, true, false, false, |_, _| false), Ok(PointerRoute::Editor(_)));
+            self.metrics.presses.get_mut(index).and_then(Option::take).filter(|_| !taken)
         };
         if shift && spot.is_none() && let Some(selection) = &mut self.selection
             && self.page.text_is_covered(point, selection.spot.instance).ok()?
@@ -1262,4 +1263,35 @@ fn a_pointer_past_the_end_of_a_line_is_not_on_its_line_break() {
     assert_eq!([true, false].map(|under| line.offset(&glyphs, -9., under, Tie::Start)), [0, 3]);
     let line = Line { glyphs: 0..1, ..line };
     assert_eq!(line.offset(&glyphs, -9., true, Tie::Start), 3);
+}
+
+#[test]
+fn a_mark_on_nonselectable_preview_text_does_not_enable_copy_on_double_click() {
+    use super::{drawn_press_tests::pointer, queries::query, stage::Stage};
+    use Input::{Bool, Int, List, Null, Text};
+
+    let mut stage = Stage::open(r#"Text("Mock protected preview").selectable(false).id("body")"#);
+    stage.size = [220., 60.];
+    stage.draw(0., &[]);
+    let body = stage.instance("body");
+    let way = stage.page(|live| {
+        let instances = live.page.session().instances();
+        instances.iter().take(body as usize + 1).flat_map(|item| [Int(item.node.0.into()), Int(0), Null]).collect::<Vec<_>>()
+    });
+    assert_eq!(query(stage.id, &[Text("markText"), List(&way), Int(0), Int(4), Int(0xff007aff)]), Some(vec![1]));
+    stage.page(|live| {
+        let mark = live.page.snapshot().unwrap().layout.marked_text(body).unwrap();
+        assert_eq!((mark.from, mark.to), (0, 4));
+        assert_eq!(&live.page.snapshot().unwrap().layout.text_spot(live.page.session(), body, Point::default()).unwrap().unwrap().text[..4], "Mock");
+    });
+    assert_eq!(query(stage.id, &[Text("markText")]), Some(vec![1]));
+    let center = [110., 30.];
+    stage.time = 1.;
+    pointer(&stage, 0, center, &[Int(2)], 0);
+    stage.time = 2.;
+    pointer(&stage, 1, center, &[Null, Bool(false)], 0);
+    for command in ["selectionMenu", "selectionCopy"] {
+        assert!(query(stage.id, &[Text(command)]).is_none());
+    }
+    stage.page(|live| assert!(live.selection.is_none()));
 }

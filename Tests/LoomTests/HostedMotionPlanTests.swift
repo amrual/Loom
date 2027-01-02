@@ -39,7 +39,14 @@ final class HostedMotionPlanTests: XCTestCase {
         }
         func packed(_ value: Value) -> [UInt8] { Array(LoomRustPacket(value).bytes.dropFirst(4)) }
         let points: [Value] = [3, 1000, 500, 0.5].map(Value.double)
-        let whole = row(fields([("enter", count(3) + track(6, [[0, 0.5], [1, 1]]) + track(11, [[0, -7, 12], [1, 0, 0]]) + track(9, [[0, 0], [1, 1]])), ("level", [4] + double(0.3)), ("exit", [7, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0]), ("growsFromPivot", [2]), ("move", packed(curve("easeOut"))), ("glide", packed(curve("spring", points)))]))
+        let easeOut = [UInt8(3)] + double(0.4) + double(0.1)
+        let spring = [UInt8(7)] + [0.4, 0.1, 3, 1000, 500, 0.5].flatMap(double)
+        var motion = [UInt8(0xbf)] + count(3)
+        motion += track(6, [[0, 0.5], [1, 1]])
+        motion += track(11, [[0, -7, 12], [1, 0, 0]])
+        motion += track(9, [[0, 0], [1, 1]])
+        motion += double(0.3) + [7, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0]
+        let whole = row(motion + easeOut + spring)
         let style = try XCTUnwrap(decode(whole)), read = try XCTUnwrap(style.hostedMotion?.v)
         XCTAssertEqual(style.image, "clip")
         XCTAssertEqual([read.move, read.glide], [LoomCurve(kind: .timing("easeOut"), duration: 0.4, delay: 0.1), LoomCurve(kind: .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5), duration: 0.4, delay: 0.1)])
@@ -56,7 +63,11 @@ final class HostedMotionPlanTests: XCTestCase {
         XCTAssertEqual(read.level, 0.3)
         XCTAssertEqual(read.exit, [7, 9])
         XCTAssertTrue(read.tracks(leaves: true, size: size, anchor: .zero, flipped: true, from: .identity, opacity: 1).isEmpty)
-        XCTAssertNil(try XCTUnwrap(decode(row(fields([("move", packed(curve("easeOut")))])))).hostedMotion?.v.exit)
+        XCTAssertNil(try XCTUnwrap(decode(row([0x90] + easeOut))).hostedMotion?.v.exit)
+        for broken in [[0xc0], [0x81, 0], [0x81] + count(1), [0x81] + count(1 << 30), [0x82] + double(1),
+                       [0x84, 1], [0x90, 0] + double(1) + double(0), [0x90, 6], [0xa0, 7], [0x90, 8] + spring.dropFirst()] as [[UInt8]] {
+            XCTAssertNil(decode(row(broken)))
+        }
         for end in whole.indices {
             XCTAssertNil(decode(Array(whole[..<end])), "\(end)")
         }

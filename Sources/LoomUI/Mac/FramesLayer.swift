@@ -1,4 +1,5 @@
 import AppKit
+import CLoomBridge
 import LoomCore
 import LoomCoreAnimationCA
 
@@ -85,7 +86,7 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
         timer = nil
         if let preview = shown.preview, installed.isEmpty || installed == "outline" { shown.pictures = [preview] }
         var pictures = shown.pictures
-        if let color, shown.isTintable, !pictures.isEmpty {
+        if let color, shown.reel.tint, !pictures.isEmpty {
             let key = (color.components ?? []).map { String(Double($0).bitPattern) }.joined(separator: ",")
             pictures = reels.coloured(shown, key) { ImageLayer.tinted($0, color) } ?? []
         }
@@ -103,7 +104,7 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
             }
             let tinting = pictures.isEmpty && !shown.pictures.isEmpty
             reels.wait(number, key: tinting ? "" : key) { [weak self] in self?.refresh() }
-            if shown.isHeldBack { wake(in: 0.25) }
+            if shown.reel.retry > 0 { wake(in: shown.reel.retry) }
         } else {
             show(pictures, shown)
         }
@@ -177,59 +178,56 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
     }
 
     private func show(_ pictures: [CGImage], _ shown: LoomReels<CGImage>.Shown) {
-        let key = "\(name) \(shown.numbers.first ?? 0) \(pictures.count) \(color?.components ?? [])"
-        let end = shown.passes > 0 ? shown.seconds * Double(shown.passes) - shown.elapsed : .infinity
-        guard shown.seconds > 0, shown.piece > 0 || pictures.count > 1 else {
-            if shown.seconds > 0, end.isFinite { wake(in: end) }
-            guard installed != key else { return }
+        let reel = shown.reel
+        let streaming = reel.piece > 0
+        let identity = streaming ? "\(name) \(pixels) \(reel.piece) \(color?.components ?? [])"
+                                 : "\(name) \(shown.numbers.first ?? 0) \(pictures.count) \(color?.components ?? [])"
+        if reel.wake > 0 { wake(in: reel.wake) }
+        if installed != identity || !streaming && reel.current.count > 0 && layer.animation(forKey: "loom.frames") == nil {
             stop()
-            installed = key
-            if layer.contents as AnyObject? !== pictures.first { layer.contents = pictures.first }
-            return
-        }
-        let now = layer.convertTime(CACurrentMediaTime(), from: nil), start = now - shown.elapsed
-        if shown.piece == 0 {
-            if end.isFinite { wake(in: end) }
-            guard installed != key || layer.animation(forKey: "loom.frames") == nil else { return }
-            stop()
-            installed = key
-            let animation = keyframes(pictures, times: (0...pictures.count).map(shown.time(of:)), begin: start)
-            animation.repeatCount = shown.passes == 0 ? .infinity : Float(shown.passes)
-            let still = shown.passes == 0 || name.split(separator: ":").contains("end=first") ? pictures.first : pictures.last
-            if layer.contents as AnyObject? !== still { layer.contents = still }
-            layer.add(animation, forKey: "loom.frames")
-            return
-        }
-        let identity = "\(name) \(pixels) \(shown.piece) \(color?.components ?? [])"
-        if installed != identity {
-            layer.removeAllAnimations()
             installed = identity
-            if layer.contents as AnyObject? !== pictures.first { layer.contents = pictures.first }
+            let still = pictures[Int(reel.still)]
+            if layer.contents as AnyObject? !== still { layer.contents = still }
+        } else if !streaming {
+            return
         }
-        for part in 0..<2 {
-            let from = part * shown.piece
-            guard from < pictures.count else { break }
-            let piece = Array(pictures[from..<min(from + shown.piece, pictures.count)])
-            let number = shown.number + part
-            let name = "loom.frames.\(number)"
-            guard layer.animation(forKey: name) == nil else { continue }
-            let first = number * shown.piece
-            let times = (first...first + piece.count).map { shown.time(of: $0) - shown.time(of: first) }
-            let animation = keyframes(piece, times: times, begin: start + shown.time(of: first))
-            animation.fillMode = .forwards
-            animation.isRemovedOnCompletion = false
-            layer.add(animation, forKey: name)
+        guard reel.current.count > 0 else { return }
+        let start = layer.convertTime(CACurrentMediaTime(), from: nil) - reel.elapsed
+        func install(_ track: LoomReelTrack, offset: Int, key: String) {
+            if streaming && layer.animation(forKey: key) != nil { return }
+            let count = Int(track.count)
+            let animation = CAKeyframeAnimation(keyPath: "contents")
+            animation.values = streaming ? Array(pictures[offset..<offset + count]) : pictures
+            let length = UInt64(reel.length)
+            animation.keyTimes = (track.first...track.first + UInt64(count)).map { position in
+                let time = Double(position / length) * reel.seconds + Double(position % length) * reel.step
+                return NSNumber(value: (time - track.start) / track.duration)
+            }
+            animation.calculationMode = .discrete
+            animation.duration = track.duration
+            animation.beginTime = start + track.start
+            if streaming {
+                animation.fillMode = .forwards
+                animation.isRemovedOnCompletion = false
+            } else {
+                animation.repeatCount = reel.repeats
+            }
+            layer.add(animation, forKey: key)
+        }
+        install(reel.current, offset: 0, key: streaming ? "loom.frames.\(reel.number)" : "loom.frames")
+        guard streaming else { return }
+        if reel.next.count > 0 {
+            install(reel.next, offset: Int(reel.current.count), key: "loom.frames.\(reel.number + 1)")
         }
         for key in layer.animationKeys() ?? [] where key.hasPrefix("loom.frames.") {
-            if let number = Int(key.dropFirst("loom.frames.".count)), number < shown.number - 1 {
+            if let number = Int(key.dropFirst("loom.frames.".count)), number < Int(reel.number) - 1 {
                 layer.removeAnimation(forKey: key)
             }
         }
-        wake(in: min(shown.time(of: (shown.number + 1) * shown.piece) - shown.elapsed, end))
     }
 
     private func wake(in seconds: Double) {
-        let next = Timer(timeInterval: max(0.01, seconds + 0.005) + LoomFramesLayer.lateness, repeats: false) { [weak self] _ in self?.refresh() }
+        let next = Timer(timeInterval: seconds + LoomFramesLayer.lateness, repeats: false) { [weak self] _ in self?.refresh() }
         RunLoop.main.add(next, forMode: .common)
         timer = next
     }
@@ -237,16 +235,6 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
     private func stop() {
         installed = ""
         layer.removeAllAnimations()
-    }
-
-    private func keyframes(_ pictures: [CGImage], times: [Double], begin: Double) -> CAKeyframeAnimation {
-        let animation = CAKeyframeAnimation(keyPath: "contents")
-        animation.values = pictures
-        animation.keyTimes = times.map { NSNumber(value: $0 / times[pictures.count]) }
-        animation.calculationMode = .discrete
-        animation.duration = times[pictures.count]
-        animation.beginTime = begin
-        return animation
     }
 
     private static func images(_ frames: LoomFrameBytes, width: Int, height: Int, count: Int) -> [CGImage]? {

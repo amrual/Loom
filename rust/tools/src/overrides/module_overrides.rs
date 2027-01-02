@@ -110,13 +110,12 @@ pub fn file_resolver(
     Rc::new(move |path: &str, importer: Option<&str>| -> Answer {
         let base = match importer {
             Some(importer) => {
-                let Some(relative) = importer.strip_prefix(&prefix) else {
+                let importer = Path::new(importer);
+                let source = resolved_file(importer);
+                if !importer.is_absolute() || !path_text(&source).starts_with(&prefix) {
                     return Err("module importer leaves the source directory".into());
-                };
-                root.join(relative)
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_default()
+                }
+                source.parent().map(Path::to_path_buf).unwrap_or_default()
             }
             None => root.clone(),
         };
@@ -156,7 +155,7 @@ pub fn file_resolver(
             e == "ase" || e == "aseprite"
         });
         let text = if binary {
-            String::new()
+            loom_wire_bytes::encode_base64(&bytes)
         } else {
             String::from_utf8(bytes.clone())
                 .map_err(|_| "module must be UTF-8 and at most 1 MiB".to_string())?

@@ -429,3 +429,29 @@ fn a_passed_key_ends_when_its_field_is_gone() {
 
 mod beside;
 mod inside;
+mod fields;
+
+#[test]
+fn a_press_on_a_segment_takes_the_keys_from_the_focused_view() {
+    const TABS: &str = r#"
+        state tab = 0
+        VStack(spacing: 0) { Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").id("tabs") }.frame(width: 400, height: 100)
+    "#;
+    film(TABS, [400., 100.], |index, page| {
+        match index {
+            0 => press(page, "tab"),
+            1 => {
+                assert!(page.with(|page| page.focused_identity()).flatten().is_some());
+                hold(page, 200., 50.);
+            }
+            2 => {
+                assert!(page.with(|page| page.focused_identity()).flatten().is_none());
+                let interaction = page.ask(&[Input::Text("segmentInteraction"), Input::Text("tabs")]).unwrap();
+                assert_ne!(interaction[0], 0, "the strip follows the press");
+            }
+            3 => let_go(page, 200., 50.),
+            _ => return false,
+        }
+        true
+    });
+}

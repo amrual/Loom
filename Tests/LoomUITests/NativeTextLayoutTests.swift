@@ -1,12 +1,46 @@
 import AppKit
 import CoreText
 import XCTest
-import LoomApp; @testable import LoomCompiler
+import LoomApp
+@testable import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
 
-final class CoreTextBackendTests: XCTestCase {
+func textPixels(_ box: TextBox, size: CGSize, color: UInt32 = 0x112233) throws -> Data {
+    let image = try XCTUnwrap(TextRasterizer.draw(
+        box,
+        color: LoomTheme.rgb(color),
+        size: size,
+        scale: 2,
+        inset: Insets(),
+        align: .start,
+        space: LoomRasterSpace.sRGB
+    ))
+    return try XCTUnwrap(image.dataProvider?.data as Data?)
+}
+
+func drawnTextGlyphs(_ line: CTLine) -> [(CGGlyph, CGPoint)] {
+    line.glyphRuns.flatMap { run in
+        var ids = [CGGlyph](repeating: 0, count: run.glyphCount)
+        var positions = [CGPoint](repeating: .zero, count: run.glyphCount)
+        run.read(&ids, &positions)
+        return Array(zip(ids, positions))
+    }
+}
+
+func assertTextGeometry(_ box: TextBox, _ expected: TextBox, _ label: String = "", file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertEqual(box.size, expected.size, label, file: file, line: line)
+    XCTAssertEqual(box.origins, expected.origins, label, file: file, line: line)
+    XCTAssertEqual(box.truncated, expected.truncated, label, file: file, line: line)
+    XCTAssertEqual(box.lines.count, expected.lines.count, label, file: file, line: line)
+    for (a, b) in zip(box.lines, expected.lines) {
+        XCTAssertTrue(drawnTextGlyphs(a).elementsEqual(drawnTextGlyphs(b), by: ==), label, file: file, line: line)
+    }
+}
+
+final class NativeTextLayoutTests: LoomUITestCase {
     private let font = FontSpec(size: 13, weight: "regular")
+    private let backend = LoomCoreTextBackend()
 
     func testDocumentSpansKeepNativeDefaultsAndRunBoundaries() {
         typealias Label = LoomCoreTextBackend.Label
@@ -61,10 +95,9 @@ final class CoreTextBackendTests: XCTestCase {
             box.lines.map { line in
                 let range = line.characterRange
                 let runs = (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).map { run -> String in
-                    let count = CTRunGetGlyphCount(run), all = CFRange(location: 0, length: count)
+                    let count = run.glyphCount
                     var ids = [CGGlyph](repeating: 0, count: count), places = [CGPoint](repeating: .zero, count: count)
-                    CTRunGetGlyphs(run, all, &ids)
-                    CTRunGetPositions(run, all, &places)
+                    run.read(&ids, &places)
                     let font = (CTRunGetAttributes(run) as NSDictionary)[NSAttributedString.Key.font] as? NSFont
                     return "\(font?.fontName ?? "") \(font?.pointSize ?? 0) \(ids) \(places) \(run.characterRange) \(run.stringIndices)"
                 }
@@ -99,8 +132,8 @@ final class CoreTextBackendTests: XCTestCase {
     }
 
     func testReadersOfAStreamedTextSeeTheSamePlacesAsInAFreshLayout() throws {
-        func reads(_ box: TextBox) throws -> [(name: String, result: String)] {
-            let length = box.string.length, lines = Array(box.lines.indices), page = try pageForSelection()
+        func reads(_ box: TextBox) -> [(name: String, result: String)] {
+            let length = box.string.length, lines = Array(box.lines.indices)
             let ranges = stride(from: 0, to: length, by: 29).map { NSRange(location: $0, length: min(37, length - $0)) }
             let points = lines.flatMap { line in stride(from: CGFloat(-7), to: box.width + 20, by: 53).map { CGPoint(x: $0, y: box.origins[line].y - 4) } }
             let words = LoomRichText(string: box.string as String, runs: ranges.map { range in
@@ -111,9 +144,6 @@ final class CoreTextBackendTests: XCTestCase {
             let recolored = box.highlighted(box.key, words, font: .systemFont(ofSize: 14), theme: .light)
             return [
                 ("lines", "\(lines.map(box.lineRange))"),
-                ("hits", "\(points.map { box.findCharacterIndex($0) }) \(points.map { box.findCharacterIndex($0, underPoint: true) })"),
-                ("words", "\(points.map { box.selectedRange(start: $0, current: $0, byWord: true, page: page) })"),
-                ("drags", "\(zip(points, points.dropFirst(9)).map { box.selectedRange(start: $0, current: $1, byWord: true, page: page) })"),
                 ("links", "\(points.map { box.linkHit(at: $0) })"),
                 ("selection", "\(ranges.map { box.selectionRects($0) })"),
                 ("spoilers", "\(box.spoilerRects())"),
@@ -127,10 +157,6 @@ final class CoreTextBackendTests: XCTestCase {
                 ("widths", "\(stride(from: box.width, to: box.width + 60, by: 1).map(box.serves))"),
                 ("colours", "\(recolored?.lines.map { $0.glyphRuns.flatMap { $0.parts(of: recolored?.colorRanges ?? []) }.map(\.glyphs) } as Any)"),
             ]
-        }
-        func pixels(_ box: TextBox) throws -> Data {
-            let image = try XCTUnwrap(TextRasterizer.draw(box, color: LoomTheme.rgb(0x112233), size: CGSize(width: 290, height: box.size.height), scale: 2, inset: Insets(), align: .start, space: LoomRasterSpace.sRGB))
-            return try XCTUnwrap(image.dataProvider?.data as Data?)
         }
         let styles: [[String: Value]] = [
             [:], ["link": .string("https://example.org")], ["background": .string("#20a0ff60")], ["spoiler": .bool(true)], ["code": .bool(true)], ["strike": .bool(true)],
@@ -150,8 +176,9 @@ final class CoreTextBackendTests: XCTestCase {
                 cold.sharedBoxes = nil
                 let fresh = try XCTUnwrap(cold.layout(key, width: 290, generation: nil))
                 XCTAssertLessThan(CTLineGetStringRange(try XCTUnwrap(box.lines.last)).location, box.lineRange(box.lines.count - 1).location)
-                for (streamed, expected) in zip(try reads(box), try reads(fresh)) { XCTAssertEqual(streamed.result, expected.result, "\(streamed.name), step \(step)") }
-                XCTAssertEqual(try pixels(box), try pixels(fresh), "step \(step)")
+                for (streamed, expected) in zip(reads(box), reads(fresh)) { XCTAssertEqual(streamed.result, expected.result, "\(streamed.name), step \(step)") }
+                let size = CGSize(width: 290, height: box.size.height)
+                XCTAssertEqual(try textPixels(box, size: size), try textPixels(fresh, size: CGSize(width: 290, height: fresh.size.height)), "step \(step)")
             }
         }
     }
@@ -237,7 +264,6 @@ final class CoreTextBackendTests: XCTestCase {
     }
 
     func testLineModesAndNativeStylesDoNotShareLayouts() throws {
-        let backend = LoomCoreTextBackend()
         let native = NSFont.systemFont(ofSize: 13)
         var request = LoomTextRequest("First line\nSecond line with more text", font: font, maxWidth: 120, lineLimit: 1)
         let standard = try XCTUnwrap(backend.coreLayout(request, theme: .light))
@@ -262,7 +288,6 @@ final class CoreTextBackendTests: XCTestCase {
     }
 
     func testCompactKeepsFirstRunDirectionAndUnadjustedBaseline() throws {
-        let backend = LoomCoreTextBackend()
         let native = try XCTUnwrap(NSFont(name: "Georgia", size: 14))
         for text in ["abc שלום", "שלום abc", "שלום", "a\tb  ", "🎨"] {
             var request = LoomTextRequest(text, font: font, maxWidth: 310)
@@ -283,7 +308,6 @@ final class CoreTextBackendTests: XCTestCase {
     }
 
     func testSingleLineFollowsTheBaselinePolicyOfPrepareSingleLine() throws {
-        let backend = LoomCoreTextBackend()
         let native = try XCTUnwrap(NSFont(name: "Georgia", size: 14))
         for text in ["12:45", "Today", "שלום abc"] {
             let attributed = NSAttributedString(string: text, attributes: [.font: native, .foregroundColor: NSColor.red])
@@ -301,7 +325,6 @@ final class CoreTextBackendTests: XCTestCase {
     }
 
     func testPlainSpansLayOutAsTheAttributedStringTheyReplace() {
-        let backend = LoomCoreTextBackend()
         for text in ["Hello", "A longer caption that wraps across several lines of the row", "כותרת ארוכה מאוד שנשברת לשורות", "🤡 General 東京 News   "] {
             for width: CGFloat in [40, 120, 400] {
                 for limit in [0, 1, 2] {
@@ -323,7 +346,6 @@ final class CoreTextBackendTests: XCTestCase {
         var emoji = LoomRun(location: 10, length: 2)
         emoji.emoji = "5368324170671202286"
         let rich = LoomRichText(string: "Bold link 🙂 tail", runs: [bold, LoomRun(location: 4, length: 1), link, LoomRun(location: 9, length: 1), emoji, LoomRun(location: 12, length: 5)])
-        let backend = LoomCoreTextBackend()
         let layout = try XCTUnwrap(backend.coreLayout(LoomTextRequest(text: LoomParsedSpans(rich), font: font, maxWidth: 300), theme: .light))
         let attributed = try XCTUnwrap(LoomSpanShaper.attributed(rich, font: font, color: nil, theme: .light, resolvesInk: true))
         let expected = TextSystem.shapeAttributedText(attributed.text, maxWidth: 300, alignment: .natural)
@@ -337,16 +359,17 @@ final class CoreTextBackendTests: XCTestCase {
     }
 
     func testEqualSpansShareOneCachedLayout() {
-        let backend = LoomCoreTextBackend()
         var run = LoomRun(location: 0, length: 5)
         run.italic = true
-        let first = backend.coreLayout(LoomTextRequest(text: LoomParsedSpans(LoomRichText(string: "Hello world", runs: [run, LoomRun(location: 5, length: 6)])), font: font, maxWidth: 200), theme: .light)
-        let second = backend.coreLayout(LoomTextRequest(text: LoomParsedSpans(LoomRichText(string: "Hello world", runs: [run, LoomRun(location: 5, length: 6)])), font: font, maxWidth: 200), theme: .light)
+        func request(_ width: CGFloat) -> LoomTextRequest {
+            let text = LoomRichText(string: "Hello world", runs: [run, LoomRun(location: 5, length: 6)])
+            return LoomTextRequest(text: LoomParsedSpans(text), font: font, maxWidth: width)
+        }
+        let first = backend.coreLayout(request(200), theme: .light)
         XCTAssertNotNil(first)
-        XCTAssertTrue(first === second)
+        XCTAssertTrue(first === backend.coreLayout(request(200), theme: .light))
         XCTAssertEqual(backend.shapedCount, 1)
-        let narrower = backend.coreLayout(LoomTextRequest(text: LoomParsedSpans(LoomRichText(string: "Hello world", runs: [run, LoomRun(location: 5, length: 6)])), font: font, maxWidth: 30), theme: .light)
-        XCTAssertFalse(first === narrower)
+        XCTAssertFalse(first === backend.coreLayout(request(30), theme: .light))
         let night = backend.coreLayout(LoomTextRequest("Hello world", font: font, maxWidth: 200), theme: .dark)
         let day = backend.coreLayout(LoomTextRequest("Hello world", font: font, maxWidth: 200), theme: .light)
         XCTAssertFalse(night === day)
@@ -354,7 +377,6 @@ final class CoreTextBackendTests: XCTestCase {
     }
 
     func testCanonicalEquivalencePreservesUTF16Positions() throws {
-        let backend = LoomCoreTextBackend()
         let a = try XCTUnwrap(backend.coreLayout(LoomTextRequest("é", font: font), theme: .light))
         let b = try XCTUnwrap(backend.coreLayout(LoomTextRequest("e\u{301}", font: font), theme: .light))
         XCTAssertEqual(a.lineGeometry.first?.range.length, 1)
@@ -362,7 +384,6 @@ final class CoreTextBackendTests: XCTestCase {
     }
 
     func testBaselinePolicyParticipatesInCacheIdentity() throws {
-        let backend = LoomCoreTextBackend()
         var request = LoomTextRequest("Body", font: FontSpec(size: 15))
         let aligned = try XCTUnwrap(backend.coreLayout(request, theme: .light))
         request.alignsToSystemBaseline = false
@@ -372,7 +393,6 @@ final class CoreTextBackendTests: XCTestCase {
     }
 
     func testTruncationPreservesLineLimitAndGlyphCount() throws {
-        let backend = LoomCoreTextBackend()
         var request = LoomTextRequest("A", font: FontSpec(size: 13), maxWidth: 155, lineLimit: 2)
         let short = try XCTUnwrap(backend.coreLayout(request, theme: .light))
         XCTAssertEqual(short.lineGeometry.first?.glyphCount, 1)
@@ -405,7 +425,6 @@ final class CoreTextBackendTests: XCTestCase {
     }
 
     func testTruncationGeometryAndHitTesting() throws {
-        let backend = LoomCoreTextBackend()
         let text = "A caption that is much too long for its row"
         let layout = try XCTUnwrap(backend.coreLayout(LoomTextRequest(text, font: font, maxWidth: 80, lineLimit: 1), theme: .light))
         XCTAssertTrue(layout.truncated)
@@ -450,7 +469,6 @@ final class CoreTextBackendTests: XCTestCase {
     }
 
     func testNativeFacesStyleRunsWithTheHostFontsAndInks() throws {
-        let backend = LoomCoreTextBackend()
         let base = NSFont.systemFont(ofSize: 13)
         let faces = LoomCoreTextBackend.NativeFaces(bold: .boldSystemFont(ofSize: 13), italic: NSFont(name: "Georgia-Italic", size: 13)!,
                                                     boldItalic: NSFont(name: "Georgia-BoldItalic", size: 13)!, mono: .monospacedSystemFont(ofSize: 13, weight: .regular),
@@ -505,33 +523,16 @@ final class CoreTextBackendTests: XCTestCase {
     }
 }
 
-final class PreparedTextSharingTests: XCTestCase {
-    private func renderPixels(_ box: TextBox, width: CGFloat = 240, height: CGFloat = 64) throws -> Data {
-        let image = try XCTUnwrap(TextRasterizer.draw(
-            box,
-            color: LoomTheme.rgb(0x112233),
-            size: CGSize(width: width, height: height),
-            scale: 2,
-            inset: Insets(),
-            align: .start,
-            space: LoomRasterSpace.sRGB
-        ))
-        return try XCTUnwrap(image.dataProvider?.data as Data?)
-    }
-
+final class PreparedTextSharingTests: LoomUITestCase {
     private func assertBoxParity(_ actual: TextBox, _ expected: TextBox, width: CGFloat = 240, height: CGFloat = 64, label: String) throws {
-        XCTAssertEqual(actual.size, expected.size, label)
-        XCTAssertEqual(actual.origins, expected.origins, label)
-        XCTAssertEqual(actual.truncated, expected.truncated, label)
+        assertTextGeometry(actual, expected, label)
         XCTAssertEqual(actual.wrapped, expected.wrapped, label)
         XCTAssertEqual(actual.lineHeight, expected.lineHeight, label)
-        XCTAssertEqual(actual.lines.count, expected.lines.count, label)
-        XCTAssertEqual(actual.drawnGlyphs, expected.drawnGlyphs, label)
-        XCTAssertEqual(actual.drawnPositions, expected.drawnPositions, label)
         XCTAssertEqual(actual.inks, expected.inks, label)
         XCTAssertEqual(actual.backgroundInks, expected.backgroundInks, label)
         XCTAssertEqual(actual.emojis.count, expected.emojis.count, label)
-        XCTAssertEqual(try renderPixels(actual, width: width, height: height), try renderPixels(expected, width: width, height: height), label)
+        let size = CGSize(width: width, height: height)
+        XCTAssertEqual(try textPixels(actual, size: size), try textPixels(expected, size: size), label)
     }
 
     private func richSpans() -> Value {
@@ -577,20 +578,9 @@ final class PreparedTextSharingTests: XCTestCase {
             TextKey(text: "Short", font: FontSpec(size: 13), lineLimit: 1, align: .end, strike: false, underline: false),
         ]
 
-        let checkWidths: [Int: [CGFloat]] = [
-            0: [.greatestFiniteMagnitude, 140, 84],
-            1: [.greatestFiniteMagnitude, 140, 96],
-            2: [.greatestFiniteMagnitude, 140],
-            3: [.greatestFiniteMagnitude, 140, 72],
-            4: [.greatestFiniteMagnitude, 140],
-            5: [.greatestFiniteMagnitude, 140],
-            6: [.greatestFiniteMagnitude, 140],
-            7: [.greatestFiniteMagnitude, 140],
-        ]
-
-        for (index, widths) in checkWidths.sorted(by: { $0.key < $1.key }) {
-            let key = keys[index]
-            for width in widths {
+        let extra: [Int: [CGFloat]] = [0: [84], 1: [96], 3: [72]]
+        for (index, key) in keys.enumerated() {
+            for width in [CGFloat.greatestFiniteMagnitude, 140] + (extra[index] ?? []) {
                 let actual = try XCTUnwrap(kept.box(for: key, width: width), "missing box \(index) @\(width)")
                 let expected = try XCTUnwrap(direct.layout(key, width: width, generation: nil))
                 try assertBoxParity(actual, expected, width: 240, height: 120, label: "key \(index) @\(width)")
@@ -750,20 +740,16 @@ final class PreparedTextSharingTests: XCTestCase {
 
     func testLabelFastASCIIAndNewlinePredicates() {
         let font = NSFont.systemFont(ofSize: 13)
-        XCTAssertTrue(LoomCoreTextBackend.Label("Hello", font: font).startsWithLetter(at: 0))
-        XCTAssertTrue(LoomCoreTextBackend.Label("Привет", font: font).startsWithLetter(at: 0))
-        XCTAssertFalse(LoomCoreTextBackend.Label("123", font: font).startsWithLetter(at: 0))
-        XCTAssertFalse(LoomCoreTextBackend.Label("", font: font).startsWithLetter(at: 0))
-        XCTAssertFalse(LoomCoreTextBackend.Label("Single line", font: font).containsNewline)
-        XCTAssertTrue(LoomCoreTextBackend.Label("Line 1\nLine 2", font: font).containsNewline)
-        XCTAssertTrue(LoomCoreTextBackend.Label("Line 1\rLine 2", font: font).containsNewline)
-        XCTAssertTrue(LoomCoreTextBackend.Label("Line 1\u{2028}Line 2", font: font).containsNewline)
+        for (text, letter) in [("Hello", true), ("Привет", true), ("123", false), ("", false)] {
+            XCTAssertEqual(LoomCoreTextBackend.Label(text, font: font).startsWithLetter(at: 0), letter)
+        }
+        for line in ["Single line", "Line 1\nLine 2", "Line 1\rLine 2", "Line 1\u{2028}Line 2", "a\u{1000A}😀b", ""] {
+            XCTAssertEqual(LoomCoreTextBackend.Label(line, font: font).containsNewline, line.rangeOfCharacter(from: .newlines) != nil)
+        }
         for unit in (UInt16(0)...0x3000).filter({ $0 < 0x100 || $0 > 0x2000 }) + [0xFEFF, 0xFFFF] {
             guard let scalar = Unicode.Scalar(unit) else { continue }
             XCTAssertEqual(LoomCoreTextBackend.Label("a\(scalar)b", font: font).containsNewline, CharacterSet.newlines.contains(scalar), "\(unit)")
         }
-        XCTAssertFalse(LoomCoreTextBackend.Label("a\u{1000A}😀b", font: font).containsNewline)
-        XCTAssertFalse(LoomCoreTextBackend.Label("", font: font).containsNewline)
     }
 
     func testPlainEllipsisCacheHandlesManyFontsAndReset() throws {
@@ -823,7 +809,7 @@ final class PreparedTextSharingTests: XCTestCase {
     }
 }
 
-final class CaretOffsetTests: XCTestCase {
+final class CaretOffsetTests: LoomUITestCase {
     private static let latin = ["the", "meeting", "To", "AVATAR", "office", "fi", "Wave,", "y.", "(ok)", "12:45", "naïve", "Zoë", "—", "…", "it’s", "«да»", "L’Oréal", "x=1;", "->"]
     private static let cyrillic = ["привет", "завтра", "в", "девять", "Где", "ТУ", "Ёж", "Україна", "р.", "к,"]
     private static let marks = ["e\u{301}clair", "a\u{308}\u{323}b", "и\u{306}", "o\u{338}", "\u{301}", "x\u{20DD}", "е\u{483}"]

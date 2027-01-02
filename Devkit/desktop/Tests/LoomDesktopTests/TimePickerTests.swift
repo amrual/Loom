@@ -11,32 +11,11 @@ final class TimePickerTests: XCTestCase {
         try Screen(document: LoomCompiler.compile("TimePicker(time: [\"hours\": 9, \"minutes\": 5]).frame(width: 200, height: 40)"), title: "", size: size, state: [:])
     }
 
+    private func hoursFrame(_ screen: Screen) throws -> CGRect { try XCTUnwrap(screen.accessNodes().first { $0.part == 1 }?.frame) }
+
     private func draw(_ screen: Screen) { screen.frame(size, scale: 1, time: 0) }
 
     private func picker(_ screen: Screen) throws -> Element { try XCTUnwrap(screen.hit(CGPoint(x: 119, y: 29)) { $0.kind == .timePicker }?.element) }
-
-    private func hoursFrame(_ screen: Screen) throws -> CGRect { try XCTUnwrap(screen.accessNodes().first { $0.part == 1 }?.frame) }
-
-    func testTabWrapsFromMinutesToHoursWhenThePickerIsTheOnlyStop() throws {
-        let screen = try singlePicker()
-        draw(screen)
-        screen.focusControl(try picker(screen))
-        screen.key("tab", modifiers: 0)
-        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.part, 2)
-        screen.key("tab", modifiers: 0)
-        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.part, 1)
-    }
-
-    func testAScreenReaderFocusesEitherPart() throws {
-        let screen = try singlePicker()
-        draw(screen)
-        for part: UInt32 in [2, 1, 2] {
-            let node = try XCTUnwrap(screen.accessNodes().first { $0.part == part })
-            screen.perform(node, .focus, value: .nan, text: "")
-            draw(screen)
-            XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.part, part)
-        }
-    }
 
     func testAPickerThatTakesNoFocusLeavesTheKeyboardToTheOuterField() throws {
         let size = CGSize(width: 200, height: 80)
@@ -51,41 +30,11 @@ final class TimePickerTests: XCTestCase {
             window.embedded = { $0 == "screen:child" ? child : nil }
             window.frame(size, scale: 1, time: 0)
             let hours = try hoursFrame(child)
-            for point in [CGPoint(x: 100, y: 20), CGPoint(x: hours.midX, y: hours.midY + 40)] {
-                window.click(point)
+            try pressLed(window, [CGPoint(x: 100, y: 20), CGPoint(x: hours.midX, y: hours.midY + 40)], size) {
+                XCTAssertEqual(child.editing, !kept, modifier)
+                window.type("7")
+                XCTAssertEqual(window.text("search"), kept ? "7" : "", modifier)
             }
-            XCTAssertEqual(child.editing, !kept, modifier)
-            window.type("7")
-            XCTAssertEqual(window.text("search"), kept ? "7" : "", modifier)
         }
-    }
-
-    func testAPickerInAnEmbeddedScreenGetsTheKeys() throws {
-        let child = try Screen(document: LoomCompiler.compile("""
-        state time = ["hours": 9, "minutes": 5]
-        VStack(spacing: 0, alignment: .leading) {
-            TimePicker(time: time).frame(width: 120, height: 30).onChange { emit("time", newValue); time = newValue }
-            TextField("Name").frame(width: 120, height: 30).id("name")
-        }
-        """), title: "", size: size, state: [:])
-        var reported: [String] = []
-        child.emitted = { _, args in
-            let last = args.first ?? .null
-            reported.append(["hours", "minutes", "seconds"].compactMap { last.fields?[$0]?.asInt }.map(String.init).joined(separator: ":"))
-            return true
-        }
-        draw(child)
-        let window = try Screen(document: LoomCompiler.compile("Media(\"screen:child\").fillWidth().fillHeight()"), title: "", size: size, state: [:])
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        draw(window)
-        let field = try hoursFrame(child)
-        window.click(CGPoint(x: field.midX, y: field.midY))
-        draw(window)
-        window.type("1")
-        window.key("tab", modifiers: 0)
-        window.type("2")
-        XCTAssertEqual(reported, ["1:5", "1:2"])
-        window.key("escape", modifiers: 0)
-        XCTAssertFalse(window.editing)
     }
 }

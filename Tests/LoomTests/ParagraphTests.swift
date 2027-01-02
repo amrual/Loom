@@ -126,22 +126,22 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(line.glyphExtent(of: NSRange(location: 0, length: 3)), LoomLineExtent(minX: 0, maxX: 30))
     }
 
-    func testTruncationKeepsTheAskedEnd() {
+    func testTruncationKeepsTheAskedEnd() throws {
         let content = content("abcdefgh")
-        let line = content.breaker().rest(at: 0)
-        func shown(_ truncation: LoomTextTruncation, width: CGFloat) -> [Int] {
-            let result = line.fitted(in: width, truncation: truncation, token: { content.mark("…", font: font, color: ink) }) { line.cut(to: width, truncation: truncation, mark: $0) } ?? line
+        let line = content.breaker().rest(at: 0), mark = content.mark("…", font: font, color: ink)
+        func shown(_ truncation: LoomTextTruncation, width: CGFloat) throws -> [Int] {
+            let result = try content.breaker().lastLine(width: width, truncation: truncation, mark: mark)
             XCTAssertEqual(result.characterRange, NSRange(location: 0, length: 8))
             return result.glyphs.map { $0.isToken ? -1 : $0.range.location }
         }
-        XCTAssertEqual(shown(.end, width: 81), [0, 1, 2, 3, 4, 5, 6, 7])
-        XCTAssertEqual(shown(.end, width: 80), [0, 1, 2, 3, 4, 5, 6, 7])
-        XCTAssertEqual(shown(.end, width: 79), [0, 1, 2, 3, 4, 5, -1])
-        XCTAssertEqual(shown(.end, width: 30), [0, 1, -1])
-        XCTAssertEqual(shown(.start, width: 50), [-1, 4, 5, 6, 7])
-        XCTAssertEqual(shown(.middle, width: 50), [0, 1, -1, 6, 7])
-        XCTAssertEqual(shown(.end, width: 1), [-1])
-        let cut = line.cut(to: 50, truncation: .end, mark: content.mark("…", font: font, color: ink))
+        XCTAssertEqual(try shown(.end, width: 81), [0, 1, 2, 3, 4, 5, 6, 7])
+        XCTAssertEqual(try shown(.end, width: 80), [0, 1, 2, 3, 4, 5, 6, 7])
+        XCTAssertEqual(try shown(.end, width: 79), [0, 1, 2, 3, 4, 5, -1])
+        XCTAssertEqual(try shown(.end, width: 30), [0, 1, -1])
+        XCTAssertEqual(try shown(.start, width: 50), [-1, 4, 5, 6, 7])
+        XCTAssertEqual(try shown(.middle, width: 50), [0, 1, -1, 6, 7])
+        XCTAssertEqual(line.cut(to: 1, truncation: .end, mark: mark).glyphs.map(\.isToken), [true])
+        let cut = line.cut(to: 50, truncation: .end, mark: mark)
         XCTAssertEqual(cut.caret(at: 4).primary, 40)
         XCTAssertEqual(cut.caret(at: 6).primary, 0)
         XCTAssertEqual(cut.caret(at: 8).primary, 0)
@@ -361,39 +361,35 @@ final class ParagraphTests: XCTestCase {
 
     func testTruncatedKeepsTheTokenInsideTheWidth() throws {
         let line = content("abcdefgh").breaker().rest(at: 0), token = content("…").breaker().rest(at: 0)
-        func truncated(to width: CGFloat) -> LoomClusterLine? { line.fitted(in: width, truncation: .end, token: { token }) { _ in nil } }
-        XCTAssertTrue(truncated(to: 80) === line)
-        let cut = try XCTUnwrap(truncated(to: 45))
+        XCTAssertTrue(line.truncated(to: 80, token: token) === line)
+        let cut = try XCTUnwrap(line.truncated(to: 45, token: token))
         XCTAssertEqual(cut.metrics.width, 40)
         XCTAssertEqual(cut.glyphs.map(\.isToken), [false, false, false, true])
         XCTAssertEqual(cut.cut, 3 ..< 8)
-        XCTAssertNil(truncated(to: 5))
+        XCTAssertNil(line.truncated(to: 5, token: token))
     }
 
     func testEveryPathAgreesOnCuttingTheLastLine() throws {
         func paths(_ text: String, box: CGFloat) throws -> [String] {
             let breaker = content(text).breaker(), line = breaker.rest(at: 0), mark = content("\u{2026}").breaker().rest(at: 0)
-            func shown(_ result: LoomClusterLine?, _ truncated: Bool = false) -> String {
+            func shown(_ result: LoomClusterLine?) -> String {
                 let marks = result?.glyphs.filter(\.isToken).count
-                return (marks == nil ? "none" : result === mark || marks == result?.glyphs.count ? "mark" : marks == 0 ? "whole" : "cut") + (truncated ? "+" : "")
+                return (marks == nil ? "none" : result === mark || marks == result?.glyphs.count ? "mark" : marks == 0 ? "whole" : "cut")
             }
             let last = try breaker.lastLine(width: box, truncation: .end, mark: mark)
             #if canImport(AppKit) && canImport(CoreText)
             let menlo = CTFontCreateWithName("Menlo" as CFString, 13, nil), original = LoomTypesetter.line(text, font: menlo), token = LoomTypesetter.line("\u{2026}", font: menlo)
-            let room = LoomTypesetter.lineWidth(original) * (box / line.metrics.inkWidth), fitted = LoomTypesetter.truncate(original, maxWidth: room, truncation: .end, token: { token })
-            let drawn = [fitted.line, LoomTypesetter.truncated(original, width: room, truncation: .end, token: token)].map { result -> String in
-                let count = result.map(CTLineGetGlyphCount)
-                return count == nil ? "none" : count == CTLineGetGlyphCount(original) ? "whole" : count == CTLineGetGlyphCount(token) ? "mark" : "cut"
-            }
+            let room = LoomTypesetter.lineWidth(original) * (box / line.metrics.inkWidth)
+            let count = LoomTypesetter.truncated(original, width: room, truncation: .end, token: token).map(CTLineGetGlyphCount)
+            let drawn = count == nil ? "none" : count == CTLineGetGlyphCount(original) ? "whole" : count == CTLineGetGlyphCount(token) ? "mark" : "cut"
             #else
-            let fitted = LoomTypesetter.truncate(line, maxWidth: box, truncation: .end, token: { mark })
-            let drawn = [shown(fitted.line), shown(LoomTypesetter.truncated(line, width: box, truncation: .end, token: mark))]
+            let drawn = shown(LoomTypesetter.truncated(line, width: box, truncation: .end, token: mark))
             #endif
-            return [shown(line.fitted(in: box, truncation: .end, token: { mark }) { _ in nil }), shown(last), drawn[0] + (fitted.truncated ? "+" : ""), drawn[1]]
+            return [shown(line.truncated(to: box, token: mark)), shown(last), drawn]
         }
-        XCTAssertEqual(try paths("abcdefgh", box: 80), ["whole", "whole", "whole", "whole"])
-        XCTAssertEqual(try paths("abcdefgh", box: 79.75), ["cut", "cut", "cut+", "cut"])
-        XCTAssertEqual(try paths("abcdefgh", box: 5), ["none", "whole", "mark+", "none"])
-        XCTAssertEqual(try paths("abcdef  ", box: 70), ["whole", "whole", "whole", "whole"])
+        XCTAssertEqual(try paths("abcdefgh", box: 80), ["whole", "whole", "whole"])
+        XCTAssertEqual(try paths("abcdefgh", box: 79.75), ["cut", "cut", "cut"])
+        XCTAssertEqual(try paths("abcdefgh", box: 5), ["none", "whole", "none"])
+        XCTAssertEqual(try paths("abcdef  ", box: 70), ["whole", "whole", "whole"])
     }
 }

@@ -228,6 +228,10 @@ pub(crate) mod trial {
         pub static MOVES: RefCell<Vec<(f64, f64)>> = const { RefCell::new(Vec::new()) };
     }
 
+    pub(crate) fn take_desk() {
+        super::LOCK.set(Some(super::Lock::Held));
+    }
+
     pub(crate) fn host_capture() -> loom_bridge::PointerCaptureHost {
         loom_bridge::PointerCaptureHost {
             lock: || {

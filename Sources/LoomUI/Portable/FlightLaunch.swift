@@ -14,5 +14,12 @@ public struct LoomFlightLaunch {
     }
 
     public var isVisible: Bool { frame.width > 0 && frame.height > 0 }
-    public var wait: Double { max(0.05, timeout) }
+}
+
+extension LoomRustSession {
+    package func flightSource(_ name: String, in root: Element?) -> (Element, CGRect)? {
+        guard let root, root === self.root, var reply = handle?.observe([.string("flightSource"), .string(name), .string("mount")]),
+              let frame = reply.rect(), let id = reply.integer(8), reply.isAtEnd, let source = projectedElement(instance: id) else { return nil }
+        return (source, frame)
+    }
 }

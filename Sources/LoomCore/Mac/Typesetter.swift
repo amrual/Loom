@@ -376,13 +376,6 @@ extension LoomTypesetter {
         return (size, manager.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil))
     }
 
-    public static func truncate(_ original: CTLine, maxWidth: CGFloat, truncation: CTLineTruncationType,
-                                token: () -> CTLine) -> (line: CTLine, truncated: Bool) {
-        guard lineWidth(original) > maxWidth else { return (original, false) }
-        let ellipsis = token()
-        return (CTLineCreateTruncatedLine(original, Double(maxWidth), truncation, ellipsis) ?? ellipsis, true)
-    }
-
     package static func truncated(_ line: CTLine, width: CGFloat, truncation: CTLineTruncationType, token: CTLine) -> CTLine? {
         lineWidth(line) > width ? CTLineCreateTruncatedLine(line, Double(width), truncation, token) : line
     }

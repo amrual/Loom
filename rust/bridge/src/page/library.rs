@@ -800,8 +800,14 @@ impl Library {
 }
 
 impl Library {
-    pub(super) fn released_rows(&self, session: &loom_runtime::session::Session<'_>, nodes: &[u32]) -> Option<Vec<u64>> {
+    pub(super) fn released_rows(&self, session: Option<&loom_runtime::session::Session<'_>>) -> Option<Vec<u64>> {
         let mut held = self.leased.lock().ok()?;
+        let Some(session) = session else {
+            held.clear();
+            return Some(Vec::new());
+        };
+        let nodes = session.leased_lists();
+        if nodes.is_empty() { return Some(held.drain().collect()); }
         let live: std::collections::HashSet<_> = session.instances().iter().filter(|i| i.kind == 19 && nodes.contains(&i.node.0)).map(|i| i.identity.0).collect();
         let gone = held.difference(&live).copied().collect();
         held.retain(|id| live.contains(id));

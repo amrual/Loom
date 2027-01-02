@@ -142,6 +142,8 @@ fn a_scroll_view_is_found_by_its_id_and_the_first_one_without_it() {
         state tab = "inbox"
         ScrollView { Rect().frame(height: 900) }.frame(width: 100, height: 100).id(tab)
     "#, 200., 300.);
+    assert!(view.page.scroll_instance(Some("inbox")).is_some());
+    assert_eq!(view.page.scroll_instance(Some("archive")), None);
     for (name, other) in [("inbox", "archive"), ("archive", "inbox")] {
         view.write(&[("tab", Input::Text(name))]);
         assert!(view.page.scroll_instance(Some(name)).is_some());
@@ -152,11 +154,13 @@ fn a_scroll_view_is_found_by_its_id_and_the_first_one_without_it() {
 #[test]
 fn only_the_scroll_view_that_fits_is_found() {
     let view = Pointer::sized(fixture!("scroll-target-choices"), 200., 300.);
-    for (name, found) in [("nothing", false), ("wideScroll", true), ("narrowScroll", false)] {
+    for (name, found) in [("nothing", false), ("nothing", false), ("wideScroll", true), ("narrowScroll", false)] {
         assert_eq!(view.page.scroll_instance(Some(name)).is_some(), found, "{name}");
     }
 
     let mut view = Pointer::sized(fixture!("scroll-target-width"), 400., 300.);
+    assert_eq!(view.page.scroll_instance(Some("wide")), None);
+    assert_eq!(view.page.scroll_instance(None), Some(view.named("narrow")));
     for (width, shown, other) in [(400., "narrow", "wide"), (600., "wide", "narrow")] {
         view.resize(width, 300.);
         assert_eq!(view.page.scroll_instance(Some(other)), None);
@@ -463,6 +467,23 @@ fn a_wheel_lets_the_held_row_go_from_an_inner_list_while_the_outer_one_turns() {
     assert!(view.offset("outer").y < 50.);
     view.write(&[("first", Input::Int(-3))]);
     assert_eq!(view.offset("list").y, 0.);
+}
+
+#[test]
+fn of_rows_with_one_key_the_one_found_last_stays_held() {
+    for (start, offset, held) in [(0., 0., 80.), (480., 0., 480.), (480., 160., 320.)] {
+        let mut view = Pointer::sized(r#"
+            state rows = []
+            ScrollView { List(spacing: 0) { for row in rows key row % 5 { Rect().frame(width: 200, height: 40) } } }.frame(height: 200).id("list")
+        "#, 200., 200.);
+        view.write_rows(&[("rows", 0..30)]);
+        view.move_to("list", start);
+        view.hold_at(view.named("list"), 2, offset);
+        view.step(&[], &[]);
+        assert_eq!(view.offset("list").y, held);
+        view.write_rows(&[("rows", 0..40)]);
+        assert_eq!(view.offset("list").y, held);
+    }
 }
 
 #[test]
@@ -1662,4 +1683,38 @@ fn a_fast_lift_and_a_still_lift_return_from_the_edge_differently() {
     };
     let (fast, still) = (release(-2500.), release(0.));
     assert!(fast < still, "{fast} is not further than {still}");
+}
+
+#[test]
+fn mac_page_scrolls_to_the_row_after_the_handler_changes_heights() {
+    use Input::Text;
+    let mut page = Stage::open(r#"
+        import scroll
+        state open = false
+        state early = ""
+        on early(v) { scroll.to(v, "top", false) }
+        on go(id) { open = true  scroll.to(id, "top", false, 7) }
+        on down() { scroll.by("list", 40, false) }
+        on top() { scroll.to("list", "top", false) }
+        on offset() { scroll.toOffset("list", 300, false) }
+        ScrollView {
+            VStack(spacing: 0) {
+                for row in range(0, 60) key row { Rect(.accent).frame(height: open && row < 10 ? 60 : 30).id("row_\(row)") }
+            }
+        }.id("list").fillWidth().fillHeight()
+    "#);
+    page.on_mac = true;
+    page.size = [220., 200.];
+    page.draw(0., &[]);
+    let row = [Text("row_20")];
+    for (name, args, expected) in [
+        ("early", &row[..], 600.),
+        ("go", &row[..], 907.),
+        ("down", &[], 947.),
+        ("offset", &[], 300.),
+        ("top", &[], 0.),
+    ] {
+        handle(&mut page, name, args);
+        assert_eq!(page.offset("list"), expected, "{name}");
+    }
 }

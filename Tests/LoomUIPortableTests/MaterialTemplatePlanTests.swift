@@ -42,11 +42,4 @@ final class MaterialTemplatePlanTests: XCTestCase {
             XCTAssertEqual(color.alpha, 1.0, accuracy: 0.001)
         }
     }
-
-    func testCloneFallbackOrder() {
-        XCTAssertEqual(LoomMaterialTemplatePlan.cloneAttempts(inactive: false, behindWindow: false), [.exact])
-        XCTAssertEqual(LoomMaterialTemplatePlan.cloneAttempts(inactive: true, behindWindow: false), [.exact, .activeVariant])
-        XCTAssertEqual(LoomMaterialTemplatePlan.cloneAttempts(inactive: false, behindWindow: true), [.exact, .withinWindowVariant])
-        XCTAssertEqual(LoomMaterialTemplatePlan.cloneAttempts(inactive: true, behindWindow: true), [.exact, .activeVariant, .withinWindowVariant])
-    }
 }

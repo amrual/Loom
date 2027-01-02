@@ -135,7 +135,7 @@ final class ScopedImageCacheTests: XCTestCase {
         clock.now += 31
         cache.sweep()
         XCTAssertEqual(cache.volatileCount, 120)
-        XCTAssertLessThanOrEqual(cache.volatileRegionCount, 120 * 32 * 32 * 4 / LoomPurgeableImages.sharedRegionLimit + 1)
+        XCTAssertLessThanOrEqual(cache.volatileRegionCount, 120 * 32 * 32 * 4 / (256 * 1024) + 1)
         for key in [0, 57, 119] {
             XCTAssertEqual(cache.image(forKey: key).map { bytesOf($0.0) }, originals[key])
         }
@@ -215,7 +215,7 @@ final class ScopedImageCacheTests: XCTestCase {
     func testParkedImagesStayOutOfTheFootprint() throws {
         let images = (0..<24).map { filledImage(side: 512, seed: UInt8($0)) }
         let bytes = images.count * 512 * 512 * 4
-        let sources = images.map { ($0, bytesOf($0)) }
+        let sources = images.map { ($0, bytesOf($0), UInt8(0)) }
         guard let before = footprintBytes() else { throw XCTSkip("footprint is unavailable") }
         let stores = sources.compactMap { LoomPurgeableImages(copying: [$0]) }
         guard let after = footprintBytes() else { throw XCTSkip("footprint is unavailable") }

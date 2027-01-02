@@ -42,6 +42,7 @@ const OPENED: u8 = 8;
 const TAKEN: u8 = 1;
 const KEEPS: u8 = 2;
 const TYPES: u8 = 4;
+const ASKED_DOCUMENT: u8 = 8;
 const CURSORS: u32 = 19;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,9 +63,10 @@ pub(super) enum KeyTurn {
 #[derive(Default)]
 pub(super) struct Host {
     keeps: Cell<bool>,
-    types: Cell<bool>,
+    pub(super) types: Cell<bool>,
     scrolls: Cell<bool>,
     pub(super) finger: Cell<bool>,
+    pub(super) asked_document: Cell<bool>,
     pub(super) cursor: Cell<Option<u32>>,
     pub(super) place: Cell<[f64; 2]>,
     pub(super) holds_cursor: Cell<bool>,
@@ -256,12 +258,14 @@ impl Page {
         }
         let answer = loom_bridge::ask_children(self.0.id, [&[OFFER, kind], told].concat());
         let (flags, cursor) = match answer.as_deref() {
-            Some(&[flags @ 0..=15]) => (flags, None),
+            Some(&[flags @ 0..=7]) => (flags, None),
+            Some(&[flags @ 8..=15]) if kind == KEY || kind == POINTER => (flags, None),
             Some(&[flags @ 0..=15, a, b, c, d]) if kind == POINTER && u32::from_le_bytes([a, b, c, d]) < CURSORS => (flags, Some(u32::from_le_bytes([a, b, c, d]))),
             _ => (0, None),
         };
         host.keeps.set(flags & KEEPS != 0);
         host.types.set(flags & TYPES != 0);
+        host.asked_document.set(flags & ASKED_DOCUMENT != 0);
         self.follow_host_editor();
         if kind == POINTER {
             host.cursor.set(cursor);
@@ -283,6 +287,12 @@ impl Page {
             field::host_began();
         }
         self.ask_app(PAGE_TYPES, &[&page.to_le_bytes()[..], &editor.map_or(Vec::new(), |editor| editor.map(i64::to_le_bytes).concat())].concat());
+    }
+
+    pub(super) fn yield_typing(&self) {
+        #[cfg(test)]
+        window::note_asked("yield");
+        self.ask_app(PAGE_TYPES, &[0; 24]);
     }
 
     pub(super) fn host_place(&self, session: u32, start: u32, end: u32) -> Option<LoomHostRect> {
@@ -401,6 +411,8 @@ impl Page {
         if self.has_popup() || self.shows_menu() {
             return false;
         }
+        #[cfg(test)]
+        window::note_asked(&format!("pinch {is_rotation} {phase} {at:?} {amount}"));
         let told = [&[u8::from(is_rotation), phase as u8][..], &[at[0], at[1], amount].map(f64::to_le_bytes).concat()].concat();
         self.ask_host(PINCH, &told)
     }

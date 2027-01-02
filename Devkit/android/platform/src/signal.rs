@@ -21,9 +21,17 @@ fn uptime() -> Duration {
     Duration::new(u64::try_from(time.tv_sec).unwrap_or(0), u32::try_from(time.tv_nsec).unwrap_or(0))
 }
 
+pub fn clock() -> (Duration, Instant) {
+    (uptime(), Instant::now())
+}
+
+pub fn instant_from((now_uptime, now): (Duration, Instant), uptime_nanos: i64) -> Option<Instant> {
+    let age = now_uptime.saturating_sub(Duration::from_nanos(u64::try_from(uptime_nanos).ok()?));
+    now.checked_sub(age)
+}
+
 pub fn instant(uptime_nanos: i64) -> Option<Instant> {
-    let age = uptime().saturating_sub(Duration::from_nanos(u64::try_from(uptime_nanos).ok()?));
-    Instant::now().checked_sub(age)
+    instant_from(clock(), uptime_nanos)
 }
 
 extern "C" fn receive(refreshed: c_long, _data: *mut c_void) {

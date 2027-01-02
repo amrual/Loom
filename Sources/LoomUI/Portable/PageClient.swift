@@ -31,10 +31,6 @@ public extension LoomDocumentHost {
 public extension LoomView {
     func redactor() -> LoomRedactor { runtime.redactor() }
     func measurePage(in size: CGSize) -> CGSize { layoutEngine.proposedSize(runtime, size) }
-    func layoutPage(in size: CGSize) -> CGSize {
-        guard layoutEngine.placePage(runtime, in: size) else { return .zero }
-        return runtime.root.frame.size
-    }
     func clearTextSelection(inID id: String) { if let item = element(id: id) { clearTextSelection(in: item) } }
     func attachmentLayer(id: String) -> LoomPlatformLayer? {
         return element(id: id).flatMap(attachmentLayer(for:))

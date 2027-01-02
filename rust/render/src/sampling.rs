@@ -264,29 +264,100 @@ static ENCODE: LazyLock<Vec<(f32, f32)>> = LazyLock::new(|| {
         .collect()
 });
 
-fn gray(r: u8, g: u8, b: u8, a: u8) -> u8 {
-    let alpha = f32::from(a);
+static DECODE: LazyLock<[(f32, f32); 256]> = LazyLock::new(|| {
     let linear = &*LINEAR;
-    let light = |c: u8| {
-        if a == 255 {
-            linear[c as usize]
-        } else {
-            decode((f32::from(c) / alpha).min(1.))
-        }
-    };
-    let y = 0.2225 * light(r) + 0.7169 * light(g) + 0.0606 * light(b);
-    let level = if y <= 0.0031308 {
-        y * 12.92 * alpha
+    std::array::from_fn(|i| {
+        let x = i as f32 / 255.;
+        let slope = (linear[(i + 1).min(255)] - linear[i]) / ((i + 1) as f32 / 255. - x);
+        (linear[i] - slope * x, slope)
+    })
+});
+const WHOLE_SHIFT: f32 = 12_582_912.;
+const NEAR_MARGIN: f32 = 1. / 32.;
+
+fn near_level(r: u8, g: u8, b: u8, a: u8) -> f32 {
+    let alpha = f32::from(a);
+    let [r, g, b] = if a == 255 {
+        let linear = &*LINEAR;
+        [r, g, b].map(|v| linear[v as usize])
     } else {
-        let (offset, slope) = ENCODE[((y.to_bits() >> 17) - BASE) as usize];
-        let near = (offset + y * slope) * alpha;
-        if (near.fract() - 0.5).abs() < 1. / 32. {
-            encode(y) * alpha
+        let scale = 1. / alpha;
+        let lines = &*DECODE;
+        [r, g, b].map(|v| {
+            let part = (f32::from(v) * scale).min(1.);
+            let line = (part * 255. - 0.5 + WHOLE_SHIFT).to_bits() & 255;
+            let (offset, slope) = lines[line as usize];
+            offset + slope * part
+        })
+    };
+    let y = 0.2225 * r + 0.7169 * g + 0.0606 * b;
+    if y <= 0.0031308 {
+        return y * 12.92 * alpha;
+    }
+    let (offset, slope) = ENCODE[((y.to_bits() >> 17) - BASE) as usize];
+    (offset + y * slope) * alpha
+}
+
+#[cold]
+fn exact_gray(r: u8, g: u8, b: u8, a: u8) -> f32 {
+    let alpha = f32::from(a);
+    let light = |v: u8| {
+        if a == 255 {
+            LINEAR[v as usize]
         } else {
-            near
+            decode((f32::from(v) / alpha).min(1.))
         }
     };
-    level.round().min(alpha) as u8
+    encode(0.2225 * light(r) + 0.7169 * light(g) + 0.0606 * light(b)) * alpha
+}
+
+fn gray(r: u8, g: u8, b: u8, a: u8) -> u8 {
+    let near = near_level(r, g, b, a);
+    let whole = near + WHOLE_SHIFT;
+    if (near - (whole - WHOLE_SHIFT)).abs() < 0.5 - NEAR_MARGIN {
+        whole.to_bits() as u8
+    } else {
+        exact_gray(r, g, b, a).round().min(f32::from(a)) as u8
+    }
+}
+
+#[test]
+fn gray_approximation_stays_inside_the_rounding_margin() {
+    for a in [255u8, 254, 200, 128, 77, 20, 3, 2, 1] {
+        let levels: Vec<u8> = (0..=40)
+            .step_by(if a == 255 { 1 } else { 8 })
+            .chain((41..=255).step_by(if a == 255 { 6 } else { 19 }))
+            .chain([255])
+            .collect();
+        for &r in &levels {
+            for &g in &levels {
+                for &b in &levels {
+                    let expected = exact_gray(r, g, b, a);
+                    let error = (near_level(r, g, b, a) - expected).abs();
+                    assert!(error < NEAR_MARGIN / 3., "{r} {g} {b} {a}: {error}");
+                    assert_eq!(gray(r, g, b, a), expected.round().min(f32::from(a)) as u8);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn adjacent_colors_are_distinguished_by_their_exact_gray_levels() {
+    let first = [40, 90, 180, 200];
+    let brighter = [210, 250, 230, 200];
+    for channel in 0..4 {
+        let mut second = first;
+        second[channel] = 255;
+        for colors in [[first, second, first], [second, first, second], [brighter, second, brighter]] {
+            let mut pixels = colors.concat();
+            gray_bgra(&mut pixels, [3, 1], 12).unwrap();
+            for (pixel, [b, g, r, a]) in pixels.chunks_exact(4).zip(colors) {
+                let expected = exact_gray(r, g, b, a).round().min(f32::from(a)) as u8;
+                assert_eq!(pixel, [expected, expected, expected, a]);
+            }
+        }
+    }
 }
 
 pub fn gray_rgba(color: u32) -> u32 {

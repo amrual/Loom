@@ -879,21 +879,20 @@ fn open_screens_lead_and_opening_claims_one_later_screen() {
     plan.disk = Some(Arc::new(root.cache()));
     let (pass, ..) = plan.begin("p", "file", None).unwrap();
     let list = screen_names(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]);
-    assert_eq!(plan.list(pass, &list, Ids::from(["c".into(), "k".into()])), Some(true));
+    assert_eq!(plan.list(pass, &list, Ids::from(["c".into(), "k".into()]), 4), Some((true, 2)));
     assert_eq!(plan.opening("h"), Some((pass, 7)));
     assert_eq!(plan.opening("h"), None);
     assert_eq!(plan.opening("k"), None);
     let work = plan.pass(pass).unwrap();
-    assert_eq!(work.batch(true, 4), 2);
-    assert_eq!(work.next(true), Some(2));
-    assert_eq!(work.next(true), Some(10));
-    assert_eq!(work.next(true), None);
-    assert_eq!(work.batch(false, 20), 8);
-    assert_eq!(std::iter::from_fn(|| work.next(false)).collect::<Vec<_>>(), [0, 1, 3, 4, 5, 6, 8]);
-    assert_eq!(work.batch(false, 0), 1);
-    assert_eq!(work.next(false), Some(9));
-    assert_eq!(work.next(false), Some(11));
-    assert_eq!(work.batch(false, 1), 0);
+    assert_eq!(work.next_item(), Some(2));
+    assert_eq!(work.next_item(), Some(10));
+    assert_eq!(work.next_item(), None);
+    assert_eq!(plan.batch(pass, 20), Some(8));
+    assert_eq!(std::iter::from_fn(|| plan.pass(pass).unwrap().next_item()).collect::<Vec<_>>(), [0, 1, 3, 4, 5, 6, 8]);
+    assert_eq!(plan.batch(pass, 0), Some(1));
+    assert_eq!(plan.pass(pass).unwrap().next_item(), Some(9));
+    assert_eq!(plan.pass(pass).unwrap().next_item(), Some(11));
+    assert_eq!(plan.batch(pass, 1), Some(0));
     assert_eq!(plan.complete(pass).unwrap().0.screens, 12);
 }
 
@@ -904,7 +903,7 @@ fn a_superseded_pass_cannot_publish_or_requeue_its_work() {
     let mut plan = Plan::default();
     plan.disk = Some(Arc::new(root.cache()));
     let (old, ..) = plan.begin("p", "file", None).unwrap();
-    plan.list(old, &screen_names(&["a"]), Ids::new());
+    assert_eq!(plan.list(old, &screen_names(&["a"]), Ids::new(), 2), Some((true, 0)));
     let (new, ..) = plan.begin("q", "file", Some(Ids::from(["b".into()]))).unwrap();
     assert!(plan.pass(new).unwrap().wanted.is_none());
     assert!(plan.opening("a").is_none());
@@ -925,9 +924,8 @@ fn failed_preparations_retry_three_times_and_never_replace_the_active_table() {
     plan.record(active, "a", "", ResultKind::Unaffected, false).unwrap();
     let open = Served::from([("a".into(), "one".into()), ("absent".into(), "".into())]);
     let next = plan.prepare("q", "skin", &open).unwrap();
-    plan.list(next, &screen_names(&["a", "b"]), Ids::new());
+    assert_eq!(plan.list(next, &screen_names(&["a", "b"]), Ids::new(), 4), Some((false, 1)));
     let pass = plan.pass(next).unwrap();
-    assert_eq!(pass.batch(true, 4), 1);
     for retry in [true, true, true, false] {
         pass.compile(0, "key".into(), "folder/");
         pass.module(0, "folder/row.loom", "digest".into()).unwrap();

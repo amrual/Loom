@@ -16,7 +16,7 @@ typedef struct {
     int64_t recovery_count, recovery_warm, probe;
 } LoomPacer;
 
-bool loom_pacer_step(LoomPacer *_Nonnull state, double timestamp, double period, double end, double work, double native_period);
+bool loom_pacer_step(LoomPacer *_Nonnull state, double timestamp, double period, double end, double work, double native_period, bool resume);
 
 typedef struct { float minimum, maximum, preferred; bool valid; } LoomRateChoice;
 typedef struct { LoomRateChoice choice; double timer; int64_t divisor; float nativeRate; bool pace; double shared; } LoomClockSchedule;

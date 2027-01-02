@@ -1,8 +1,26 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+import LoomCompiler
+import LoomCore
 import XCTest
 
-final class SearchFieldTests: XCTestCase {
+final class SearchFieldTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 30) }
+
+    private func value(_ screen: Screen) -> String? {
+        events = []
+        screen.send("read")
+        return events.last
+    }
+
+    private static func bound(_ query: String, _ options: String = "", chrome: Bool = true) -> String {
+        """
+        state query = "\(query)"
+        on read() { emit("query", query) }
+        VStack { SearchField("Search", text: $query, chrome: \(chrome))\(options) }
+        """
+    }
+
     func testThemeIconsTintOnlyTheMagnifierAndTokenClearButton() throws {
         let folder = try temporaryFolder()
         func icon(_ name: String, _ color: String) throws {

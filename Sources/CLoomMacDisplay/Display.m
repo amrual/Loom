@@ -3580,7 +3580,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 layer.sublayers = @[content];
             }
             BOOL media = s->kind == LoomMacResourceMedia;
-            double radius = s->radii[0];
+            double radius = s->kind == LoomMacResourceGlass ? 0 : s->radii[0];
             CACornerMask corners = kAllCorners;
             if (media) uniformCorners(s->radii, &radius, &corners);
             BOOL smooth = media && (s->flags & 256), clips = radius > 0 || (media && (s->flags & 512));

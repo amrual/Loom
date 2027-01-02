@@ -1,5 +1,5 @@
 use loom_compiler::{Lexer, Token, TokenKind, features};
-use loom_strings::canonical;
+use loom_strings::{canonical, equal};
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
@@ -777,6 +777,10 @@ impl Scan {
         let mut aliases = HashSet::new();
         let mut view_body = None;
         let mut action_end = 0;
+        enum Inputs {
+            Modifier(&'static [&'static str], bool),
+            Handler(Vec<usize>),
+        }
         let mut events = Vec::new();
         self.components = (1..self.pieces.len())
             .filter(|&i| self.word(i - 1) == Some("component"))
@@ -794,7 +798,7 @@ impl Scan {
                 {
                     action_end = close;
                     if let Some((inputs, drag)) = self.event_inputs(i) {
-                        events.push((i..close + 1, inputs, drag));
+                        events.push((i..close + 1, Inputs::Modifier(inputs, drag)));
                     }
                 }
                 self.blocks.push((i, close));
@@ -921,6 +925,7 @@ impl Scan {
                     }
                     let parameters_name = i + 1;
                     let mut parameters = Vec::new();
+                    let mut handler_body = None;
                     let mut generics = Vec::new();
                     let last = match kind {
                         Kind::Component | Kind::Function | Kind::Handler => {
@@ -960,6 +965,9 @@ impl Scan {
                                 Some("{") => {
                                     if kind != Kind::Component {
                                         bodies.insert(at);
+                                    }
+                                    if kind == Kind::Handler {
+                                        handler_body = Some(at);
                                     }
                                     self.close(at)
                                 }
@@ -1004,7 +1012,7 @@ impl Scan {
                     {
                         self.type_annotation(i + 3);
                     }
-                    for i in parameters {
+                    for &i in &parameters {
                         if matches!(kind, Kind::Component | Kind::Function) {
                             let name = self.pieces[parameters_name].range.start;
                             self.names
@@ -1015,6 +1023,11 @@ impl Scan {
                             self.type_annotation(i + 2);
                         }
                         self.scoped(vec![i], Kind::Parameter, self.ends[i], last)
+                    }
+                    if let Some(open) = handler_body
+                        && !parameters.is_empty()
+                    {
+                        events.push((open..last + 1, Inputs::Handler(parameters)));
                     }
                 }
                 _ => {}
@@ -1113,20 +1126,35 @@ impl Scan {
                     self.after_name(i, owner.is_some()),
                 )
             };
-            if let Some((span, inputs, drag)) = events.peek()
+            if let Some((span, inputs)) = events.peek()
                 && span.contains(&i)
-                && (inputs.contains(&word) || *drag && word == "action")
+                && match inputs {
+                    Inputs::Modifier(names, drag) => {
+                        names.contains(&word) || *drag && word == "action"
+                    }
+                    Inputs::Handler(args) => {
+                        !type_annotation
+                            && self.writes(i)
+                            && args
+                                .iter()
+                                .any(|&p| self.word(p).is_some_and(|s| equal(s, word)))
+                    }
+                }
                 && owner.is_none()
                 && annotation != Some(Annotation::Declared)
                 && next != Some("(")
-                && !(qualification == Qualification::Call && aliases.contains(word))
+                && !(qualification == Qualification::Call
+                    && aliases.contains(canonical(word).as_ref()))
                 && !self
                     .names
                     .local_in(word, self.pieces[span.start].range.start, range.start)
             {
                 if type_annotation {
                     annotation = Some(Annotation::DecodeInput);
-                } else if self.writes(i) || prev == Some("$") {
+                } else if matches!(inputs, Inputs::Handler(_))
+                    || self.writes(i)
+                    || prev == Some("$")
+                {
                     qualification = Qualification::EventTarget;
                 } else {
                     continue;
@@ -1224,7 +1252,7 @@ impl Names {
             .or_else(|| self.exported(r))
     }
     fn local_in(&self, word: &str, start: usize, at: usize) -> bool {
-        let Some(bindings) = self.indices.get(word) else {
+        let Some(bindings) = self.indices.get(canonical(word).as_ref()) else {
             return false;
         };
         let to = bindings

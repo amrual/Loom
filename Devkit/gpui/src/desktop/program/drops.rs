@@ -35,7 +35,17 @@ impl Page {
         let text = (kind != LEFT && *kinds == TEXT && paths.is_empty()).then_some(text.as_bytes());
         let phase = if text.is_some() { kind } else { LEFT };
         let told = [&[phase as u8][..], &at.map(f64::to_le_bytes).concat(), text.unwrap_or_default()].concat();
-        self.ask_app(DRAG, &told)
+        self.ask_app(DRAG, &told) && text.is_some()
+    }
+
+    fn shields(&self, [x, y]: [f64; 2], kinds: i64) -> bool {
+        let [width, height] = self.0.view.get().size;
+        let area = [0., 0., width, height].map(Input::Double);
+        let Some(answer) = self.ask(&[&[Input::Text("dropShield")][..], &area].concat()) else { return false };
+        let mut answer = Reader(&answer);
+        let is_kind = answer.byte().is_some_and(|shielded| i64::from(shielded) & kinds != 0);
+        let frame = answer.pair().zip(answer.pair());
+        is_kind && frame.is_some_and(|([left, top], [width, height])| (left..left + width).contains(&x) && (top..top + height).contains(&y))
     }
 
     fn drag_over(&self, at: [f64; 2], dropped: &Dropped, told: &mut Vec<Self>) -> bool {
@@ -46,7 +56,8 @@ impl Page {
         self.forget_heard();
         self.ask_views(Point { x, y }, Asks::Drag);
         let offers = self.0.holder.borrow_mut().drag(Point { x, y }, |slot| self.held_in(slot));
-        let taker = offers.into_iter().find(|offer| {
+        let is_shielded = self.shields(at, dropped.kinds);
+        let taker = offers.into_iter().filter(|offer| !is_shielded || offer.page == self.0.id).find(|offer| {
             let at = [offer.at.x, offer.at.y];
             if offer.page == self.0.id {
                 return self.give_drop("over", at, dropped, told);
@@ -72,7 +83,8 @@ impl Page {
         self.leave_lost_drag(told);
         let [x, y] = at;
         let offers = self.0.holder.borrow_mut().drop_offers(Point { x, y }, |slot| self.held_in(slot));
-        offers.into_iter().any(|offer| {
+        let is_shielded = self.shields(at, dropped.kinds);
+        offers.into_iter().filter(|offer| !is_shielded || offer.page == self.0.id).any(|offer| {
             let at = [offer.at.x, offer.at.y];
             if offer.page == self.0.id {
                 return self.give_drop("land", at, dropped, told);

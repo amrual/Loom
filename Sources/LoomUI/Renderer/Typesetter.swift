@@ -146,10 +146,6 @@ public final class TextBlock {
     }
 
     func x(_ line: Int, _ byte: Int) -> Double { Double(loom_text_x(id, UInt32(line), UInt32(byte))) }
-    func glyph(_ line: Int, _ byte: Int) -> (left: Double, right: Double) {
-        let glyph = loom_text_glyph(id, UInt32(line), UInt32(byte))
-        return (Double(glyph.left), Double(glyph.right))
-    }
     func start(_ line: Int) -> Int { rows.indices.contains(line) ? Int(rows[line].start) : 0 }
     func end(_ line: Int) -> Int { rows.indices.contains(line) ? Int(rows[line].end) : 0 }
 

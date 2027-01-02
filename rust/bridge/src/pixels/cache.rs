@@ -112,24 +112,14 @@ pub fn evicts(orphaned: bool, used: f64, other_orphaned: bool, other_used: f64) 
     }
 }
 
-#[cfg(test)]
-pub fn regions(lengths: &mut [isize], limit: isize) -> usize {
-    if lengths.is_empty() {
-        return 0;
+fn place_slice(bytes: &mut usize, length: usize, limit: usize) -> u8 {
+    if *bytes == 0 || bytes.checked_add(length).is_none_or(|total| total > limit) {
+        *bytes = length;
+        1
+    } else {
+        *bytes += length;
+        2
     }
-    let mut regions = 0;
-    let mut bytes = 0i128;
-    for index in 0..lengths.len() {
-        let length = lengths[index] as i128;
-        if index > 0 && bytes + length > limit as i128 {
-            lengths[regions] = index as isize;
-            regions += 1;
-            bytes = 0;
-        }
-        bytes += length;
-    }
-    lengths[regions] = lengths.len() as isize;
-    regions + 1
 }
 
 #[repr(C)]
@@ -152,7 +142,12 @@ pub struct Probe {
     pub rejected: bool,
     pub park: bool,
     pub release: bool,
+    pub region: u8,
+    pub padding: u8,
 }
+
+const INDIVIDUAL: isize = 8 * 1024;
+const SHARED_REGION_LIMIT: usize = 256 * 1024;
 
 struct Entry {
     key: isize,
@@ -479,9 +474,12 @@ impl Book {
         probes: &mut [Probe],
     ) -> Change {
         let mut freed = 0;
+        let mut shared_bytes = 0;
         for (slot, probe) in probes.iter_mut().enumerate() {
             probe.park = false;
             probe.release = false;
+            probe.region = 0;
+            probe.padding = 0;
             let Some(entry) = self.slots[slot].as_mut() else {
                 continue;
             };
@@ -510,13 +508,18 @@ impl Book {
             }
             let parks =
                 probe.storable && self.policy.can_park(entry.picture.sample, entry.rejected);
-            if pressure && (!parks || entry.picture.cost < 8 * 1024) {
+            if pressure && (!parks || entry.picture.cost < INDIVIDUAL) {
                 freed += entry.picture.cost;
                 probe.release = true;
             } else if parks && (pressure || self.policy.idle(entry.used, now)) {
                 probe.generation = entry.generation;
                 probe.used = entry.used;
                 probe.park = true;
+                let bytes = entry.picture.cost as usize;
+                probe.padding = ((64 - bytes % 64) % 64) as u8;
+                if bytes < INDIVIDUAL as usize {
+                    probe.region = place_slice(&mut shared_bytes, bytes, SHARED_REGION_LIMIT);
+                }
             }
         }
         for (slot, probe) in probes.iter().enumerate() {
@@ -624,11 +627,16 @@ mod tests {
 
     #[test]
     fn packing_keeps_whole_entries_even_when_sums_do_not_fit_a_host_integer() {
-        let pack = |input: &[isize], limit| {
-            let mut data = input.to_vec();
-            let count = regions(&mut data, limit);
-            data.truncate(count);
-            data
+        let pack = |input: &[isize], limit: isize| {
+            let mut ends = Vec::new();
+            let mut used = 0;
+            for (index, &length) in input.iter().enumerate() {
+                if place_slice(&mut used, length as usize, limit as usize) == 1 && index > 0 {
+                    ends.push(index);
+                }
+            }
+            if !input.is_empty() { ends.push(input.len()); }
+            ends
         };
         assert!(pack(&[], 10).is_empty());
         assert_eq!(pack(&[4, 6], 10), [2]);
@@ -997,6 +1005,25 @@ mod book_tests {
         b.sweep(24., false, true, &mut probes);
         assert!(probes.iter().all(|p| !p.park));
         assert_eq!(b.resident, 18_000);
+    }
+
+    #[test]
+    fn small_slices_share_a_region_across_individual_images_and_break_after_256_kib() {
+        let mut b = book();
+        b.policy.bytes = 1 << 20;
+        b.policy.count = 100;
+        for key in 1..=67 {
+            let bytes = match key { 2 => 8192, 66 => 127, 67 => 8191, _ => 4096 };
+            put(&mut b, key, key as usize, bytes, 0.);
+        }
+        let probes = inspect(&mut b, 21.);
+        assert!(probes.iter().all(|p| p.park));
+        assert_eq!(probes[0].region, 1);
+        assert_eq!(probes[1].region, 0);
+        assert!(probes[2..65].iter().all(|p| p.region == 2 && p.padding == 0));
+        assert_eq!((probes[65].region, probes[65].padding), (1, 1));
+        assert_eq!((probes[66].region, probes[66].padding), (2, 1));
+        assert_eq!(std::mem::size_of::<Probe>(), 32);
     }
 
     #[test]

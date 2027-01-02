@@ -374,6 +374,34 @@ impl Session<'_> {
         Ok(false)
     }
 
+    pub(crate) fn projected_row(&mut self, layout: &crate::layout::page::PageLayout, within: Option<InstanceId>, name: &str) -> Option<(InstanceId, u32)> {
+        if let Some(list) = within.filter(|id| self.frame.lists.contains_key(id)) {
+            return self.row_with_id(list, name).ok()?.map(|row| (list, row));
+        }
+        if within.is_none() && self.frame.lists.len() == 1 {
+            let id = *self.frame.lists.keys().next()?;
+            return self.row_with_id(id, name).ok()?.map(|row| (id, row));
+        }
+        let mut lists = Vec::new();
+        for (&id, list) in &self.frame.lists {
+            if list.count == 0 { continue; }
+            if let Some(scope) = within {
+                let mut ancestor = self.frame.instances[list.instance as usize].parent;
+                while let Some(at) = ancestor {
+                    let item = &self.frame.instances[at as usize];
+                    if item.identity == scope { break; }
+                    ancestor = item.parent;
+                }
+                if ancestor.is_none() { continue; }
+            }
+            let inactive = layout.element(list.instance as usize)
+                .is_some_and(|e| layout.layout.tree.is_live(e) && layout.identity(e) == id && layout.is_left_out(e, false));
+            lists.push((inactive, id));
+        }
+        lists.sort_unstable_by_key(|&(inactive, id)| (inactive, id.0));
+        lists.into_iter().find_map(|(_, id)| self.row_with_id(id, name).ok()?.map(|row| (id, row)))
+    }
+
     pub fn row_with_id(&mut self, list: InstanceId, id: &str) -> Result<Option<u32>> {
         let found = self.frame.lists.get(&list).ok_or(Error::InvalidReference)?;
         let (count, items) = (found.count, found.items);

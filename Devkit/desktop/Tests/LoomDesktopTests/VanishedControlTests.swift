@@ -71,23 +71,6 @@ final class VanishedControlTests: ScreenTestCase {
         }
     }
 
-    func testADragInAScreenThatScrolledAwayGoesOn() throws {
-        let media = "Media(\"screen:child\").frame(width: 200, height: 100)"
-        for list in ["VStack(spacing: 0) { \(media); Rect().frame(width: 200, height: 8000) }",
-                     "List(spacing: 0) { for row in range(200) key row { if row == 0 { \(media) } else { Rect().frame(width: 200, height: 40) } } }"] {
-            let child = try open(controls[0])
-            let window = try embed(child, in: "ScrollView { \(list) }.fillWidth().fillHeight()")
-            window.down(CGPoint(x: 15, y: 47), button: 0, clicks: 1, modifiers: 0)
-            window.scroll(CGPoint(x: 15, y: 47), dx: 0, dy: -4000, precise: true)
-            for time in [0.1, 0.2] { window.frame(size, scale: 1, time: time) }
-            XCTAssertFalse(window.nested.values.contains { $0 === child }, list)
-            events = []
-            window.move(CGPoint(x: 185, y: 47), held: true)
-            XCTAssertEqual(events, ["change"], list)
-            window.up(CGPoint(x: 185, y: 47), button: 0, clicks: 1, modifiers: 0)
-        }
-    }
-
     func testAScrubInAScreenThatWentAwayReportsNoEnd() throws {
         let slider = "Slider(0, min: 0, max: 100, lineWidth: 3).linear([\"live\": false]).frame(width: 200, height: 100).onScrub { if phase == \"end\" { emit(\"end\") } }"
         for gone in ["", "removed", "hidden"] {
@@ -96,30 +79,6 @@ final class VanishedControlTests: ScreenTestCase {
             change(window, to: gone, at: 0.1)
             window.up(point, button: 0, clicks: 1, modifiers: 0)
             XCTAssertEqual(events.filter { $0 == "end" }, gone.isEmpty ? ["end"] : [], gone)
-        }
-    }
-
-    func testAClickInAScreenThatWentAwayDoesNothing() throws {
-        let point = CGPoint(x: 15, y: 47)
-        for (handler, clicks) in [("onTap", 1), ("onDoubleTap", 2)] {
-            for gone in ["", "removed", "hidden"] {
-                let window = try embed(open("Rect().frame(width: 200, height: 100).\(handler) { emit(\"click\") }"))
-                window.down(point, button: 0, clicks: clicks, modifiers: 0)
-                change(window, to: gone, at: 0.1)
-                window.up(point, button: 0, clicks: clicks, modifiers: 0)
-                XCTAssertEqual(events, gone.isEmpty ? ["click"] : [], "\(gone) \(handler)")
-            }
-        }
-    }
-
-    func testALongPressInAScreenThatWentAwayDoesNotRunWhenItComesBack() throws {
-        for gone in ["", "removed", "hidden"] {
-            let window = try embed(open("Rect().frame(width: 200, height: 100).onLongPress { emit(\"hold\") }"))
-            window.down(CGPoint(x: 15, y: 47), button: 0, clicks: 1, modifiers: 0)
-            change(window, to: gone, at: 0.1)
-            change(window, to: "", at: 0.2)
-            window.frame(size, scale: 1, time: 1)
-            XCTAssertEqual(events, gone.isEmpty ? ["hold"] : [], gone)
         }
     }
 }

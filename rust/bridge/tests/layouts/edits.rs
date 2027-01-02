@@ -412,6 +412,7 @@ ScrollView {
 #[test]
 fn ai_chat_traces_replay_one_list_update_per_timestamp() {
     use loom_compiler::Record;
+    use loom_runtime::{layout::request::{Aim, ScrollRequest}, page::Scroll, session::Input};
     use std::{collections::HashSet, fs, path::Path};
 
     fn number(value: &Value) -> f64 {
@@ -442,7 +443,7 @@ fn ai_chat_traces_replay_one_list_update_per_timestamp() {
     let source = r#"state rows = []
 ScrollView { List(spacing: 0) {
     for row in rows key row.id { Rect().frame(height: row.height).id(row.id) }
-} }.anchor(.bottom).fillHeight()"#;
+} }.anchor(.bottom).fillHeight().id("feed")"#;
     for path in paths {
         let trace = loom_compiler::json::parse(&fs::read_to_string(&path).unwrap()).unwrap();
         let trace = trace.as_record().unwrap();
@@ -470,7 +471,79 @@ ScrollView { List(spacing: 0) {
         let time = |event: &Value| integer(event.as_record().unwrap().get("t_ms").unwrap());
         let mut previous = -1;
         let mut updates = 0;
-        for batch in events.chunk_by(|a, b| time(a) == time(b)) {
+        let mut gestures = Vec::<std::vec::IntoIter<f64>>::new();
+        let mut reading: Option<(i64, f64)> = None;
+        let mut stable = std::collections::BTreeMap::<String, f64>::new();
+        let mut left_bottom = false;
+        let mut clock = 0.;
+        let scroll = view.first(Kind::Scroll);
+        let instance = view.page.scroll_instance(None).unwrap();
+        let windows: Vec<_> = expectations.iter().map(|expected| {
+            let fields = expected.as_record().unwrap();
+            (integer(fields.get("from_ms").unwrap()), integer(fields.get("to_ms").unwrap()),
+                fields.get("mode").unwrap().as_str().unwrap(), fields.get("key").and_then(Value::as_str))
+        }).collect();
+        let bottom = |view: &mut View, duration: f64| {
+            let aim = Aim::Offset(view.furthest(scroll));
+            view.page.request_scroll(ScrollRequest { id: "feed".into(), aim, animated: duration > 0., duration: Some(duration) });
+            view.page.step(&[], &[], view.surface, &mut view.letters).unwrap();
+        };
+        let batches = events.chunk_by(|a, b| time(a) == time(b));
+        for batch in batches.chain([&[][..]]) {
+            let until = batch.first().map_or(clock + 500., |event| time(event) as f64);
+            while clock + 1000. / 120. <= until + 1e-8 {
+                clock += 1000. / 120.;
+                let ms = clock as i64;
+                view.surface.now = clock / 1000.;
+                let scrolls: Vec<_> = gestures.iter_mut().filter_map(|g| Some(Scroll { instance, distance: g.next()? })).collect();
+                gestures.retain(|g| g.len() > 0);
+                view.page.step(&[], &scrolls, view.surface, &mut view.letters).unwrap();
+                let y = view.offset(scroll)[1];
+                let limit = view.furthest(scroll);
+                if !scrolls.is_empty() { left_bottom = true }
+                if y >= limit - 0.5 { left_bottom = false }
+                if let Some((end, _)) = reading && ms >= end {
+                    view.page.release_row("feed");
+                    reading = None;
+                    if windows.iter().any(|&(from, _, mode, _)| mode == "pinned_bottom" && (from - end).abs() <= 20) && y < limit - 0.5 {
+                        bottom(&mut view, 0.2);
+                    }
+                }
+                for &(from, to, mode, key) in &windows {
+                    if ms < from || ms >= to { continue }
+                    match mode {
+                        "pinned_bottom" if !left_bottom && gestures.is_empty() => {
+                            let goal = view.page.snapshot().unwrap().layout.scroll_goal(scroll).unwrap_or(y);
+                            assert!(goal >= limit - 0.5, "{name} at {ms} bottom {goal} of {limit}");
+                        }
+                        "reading_anchor" => {
+                            let key = key.unwrap();
+                            let Some(row) = view.page.named_instance(key) else { continue };
+                            let place = view.page.resting_frame_in(row, None).unwrap().y;
+                            if let Some((_, held)) = reading && gestures.is_empty() && (-0.5..=limit + 0.5).contains(&(y + place - held)) {
+                                assert!((place - held).abs() <= 0.500001, "{name} at {ms} {key} moved from {held} to {place}");
+                            } else {
+                                view.page.hold_row(Some(instance), Some(Input::Text(key)), place, false).unwrap();
+                                reading = Some((to, place));
+                            }
+                        }
+                        "stable" => {
+                            let now = view.tops();
+                            if gestures.is_empty() {
+                                for (key, place) in &stable {
+                                    if let Some(at) = now.get(key) {
+                                        assert!((place - at).abs() <= 0.500001, "{name} at {ms} {key} moved from {place} to {at}");
+                                    }
+                                }
+                            }
+                            stable = now;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if batch.is_empty() { break }
+            let mut animated = false;
             let mut edits = Vec::new();
             for event in batch {
                 let t = time(event);
@@ -529,9 +602,20 @@ ScrollView { List(spacing: 0) {
                             }
                         }
                     }
-                    "scroll" | "scroll_to_bottom" => {}
+                    "scroll" => {
+                        let frames = (optional("duration_ms").map_or(0., number) * 0.12).round().max(1.) as i32;
+                        let total = -optional("dy").map_or(0., number);
+                        let weights: Vec<_> = (0..frames).map(|k| if text("kind") == Some("fling") { 0.9_f64.powi(k) } else { 1. }).collect();
+                        let sum = weights.iter().sum::<f64>();
+                        gestures.push(weights.into_iter().map(|w| total * w / sum).collect::<Vec<_>>().into_iter());
+                    }
+                    "scroll_to_bottom" => {
+                        let duration = if optional("anim") == Some(&Value::Bool(false)) { 0. } else { optional("duration_ms").map_or(350., number) / 1000. };
+                        bottom(&mut view, duration);
+                    }
                     other => panic!("{name} unknown op {other}"),
                 }
+                animated |= edits.len() > start && optional("anim") != Some(&Value::Bool(false));
                 rows = applied(&rows, &edits[start..]);
             }
             let keys: HashSet<_> = rows.iter().map(|r| field(r, "id")).collect();
@@ -539,6 +623,7 @@ ScrollView { List(spacing: 0) {
             if !edits.is_empty() {
                 send(&mut view, "rows", None, &edits);
             }
+            view.page.set_structural_animation(if animated { 0.2 } else { 0. });
             view.layout();
             assert_eq!(view.value("rows"), Value::list(rows.clone()), "{name} at {previous}");
             updates += 1;

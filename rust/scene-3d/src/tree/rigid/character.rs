@@ -292,9 +292,44 @@ impl Walker {
     }
 
     pub fn step(&mut self, world: &mut World, body: i32, h: f32) {
-        if world.is_valid(body) && h > 0. {
+        if world.is_valid(body) && h.is_finite() && h > 0. {
             self.state
                 .advance_body(world, body, self.mask, self.gravity, h);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_physics::shapes::Geometry;
+    use loom_physics::world_types::{BodyDef, BodyType, ShapeDef, WorldDef};
+
+    #[test]
+    fn walker_step_ignores_non_finite_and_non_positive_dt() {
+        let mut world = World::new(WorldDef::default());
+        let body = world.create_body(BodyDef::new(BodyType::Kinematic, V3::new(0., 2., 0.), Quat::IDENTITY));
+        world.add_shape(body, &Geometry::Capsule { half_height: 0.5, radius: 0.5 }, ShapeDef::default());
+        let initial_velocity = V3::new(1., 2., 3.);
+        world.set_linear_velocity(body, initial_velocity);
+
+        let settings = Settings { step: 0.3, slope_cos: 0.5, jump: 6.0 };
+        let mut walker = Walker::configured(settings, V3::ZERO, [0.5, 1.0, 0.5], 100.0, 1.0, u32::MAX);
+        walker.walk(4.0, -2.0);
+        walker.jump(Some(5.0));
+
+        for dt in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN, 0.0, -0.0, -1.0] {
+            walker.step(&mut world, body, dt);
+            assert_eq!(world.linear_velocity(body), initial_velocity, "dt={dt}");
+            assert_eq!(walker.state.vy, 0.0, "dt={dt}");
+            assert_eq!(walker.state.last, None, "dt={dt}");
+            assert_eq!(walker.state.jump, 5.0, "dt={dt}");
+        }
+
+        walker.step(&mut world, body, 1.0 / 60.0);
+        let after = world.linear_velocity(body);
+        assert!(after.x.is_finite() && after.y.is_finite() && after.z.is_finite());
+        assert_eq!(walker.state.jump, 0.0);
+        assert!((after.x - 4.0).abs() < 1e-4 && (after.z + 2.0).abs() < 1e-4, "{after:?}");
     }
 }

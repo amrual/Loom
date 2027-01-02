@@ -67,8 +67,11 @@ impl Clocks {
         }
     }
 
-    pub(super) fn follow_wall(&self) -> bool {
-        self.entries.values().any(|clock| matches!(clock.beat, Beat::Now { .. }) && clock.due.is_finite())
+    fn wall_observation(&self) -> Option<bool> {
+        let mut active = self.entries.values()
+            .filter(|clock| matches!(clock.beat, Beat::Now { .. }))
+            .map(|clock| clock.due.is_finite());
+        Some(active.next()? || active.any(|running| running))
     }
 
     pub(super) fn strike(&mut self, now: f64) {
@@ -203,6 +206,10 @@ impl Clocks {
 }
 
 impl Session<'_> {
+    pub fn wall_observation(&self) -> Option<bool> {
+        self.frame.clocks.wall_observation()
+    }
+
     pub fn set_wall(&mut self, now: f64, wall: Option<f64>) {
         if let Some(wall) = wall.filter(|wall| wall.is_finite() && now.is_finite()) {
             self.frame.clocks.set_wall(now, wall);

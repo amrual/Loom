@@ -16,38 +16,29 @@ public final class LoomLazyRowLifetime: Hashable {
 
 final class LazyRowResources {
     struct Binding {
+        let owner: ObjectIdentifier?
         let prepare: (LoomLazyRowLifetime, Value) -> Void
         let retire: (LoomLazyRowLifetime) -> Void
     }
 
-    final class Lease {
-        let lifetime: LoomLazyRowLifetime
-        let retire: (LoomLazyRowLifetime) -> Void
+    typealias Lease = (lifetime: LoomLazyRowLifetime, retire: (LoomLazyRowLifetime) -> Void)
 
-        init(key: Value, binding: Binding) {
-            lifetime = LoomLazyRowLifetime(key: key)
-            retire = binding.retire
-        }
-
-        func end() { retire(lifetime) }
-    }
-
-    var bindings: [ObjectIdentifier: Binding] = [:]
-    var pageLists: [Int32: Binding] = [:]
+    var bindings: [Int32: Binding] = [:]
+    var direct: Binding?
     var pageRows: [UInt64: Lease] = [:]
     var recycled: [Lease] = []
     var preparing = false
     var retiringBatches = 0
 
     var awaitsRetirement: Bool { !recycled.isEmpty }
-    var isActive: Bool { !bindings.isEmpty || !pageLists.isEmpty || !pageRows.isEmpty || awaitsRetirement || retiringBatches > 0 }
+    var isActive: Bool { !bindings.isEmpty || direct != nil || !pageRows.isEmpty || awaitsRetirement || retiringBatches > 0 }
 
     func prepare(_ id: UInt64, binding: Binding, key: Value, item: Value) {
         guard pageRows[id] == nil else { return }
-        let lease = Lease(key: key, binding: binding)
-        pageRows[id] = lease
+        let lifetime = LoomLazyRowLifetime(key: key)
+        pageRows[id] = (lifetime, binding.retire)
         preparing = true
-        binding.prepare(lease.lifetime, item)
+        binding.prepare(lifetime, item)
         preparing = false
     }
 
