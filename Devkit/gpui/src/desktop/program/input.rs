@@ -1176,6 +1176,7 @@ extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifie
             SHOWN_PRESS => 1,
             kind => kind,
         };
+        page.0.host.finger.set(false);
         let was_looking = page.is_looking();
         let Some(at) = page.lead_pointer(told, [x.into(), y.into()], button) else { return };
         let id = super::super::panes::current();
@@ -1241,6 +1242,7 @@ extern "C" fn reset_scroll(is_started: bool, is_finger: bool, _: window::LoomScr
             page.cancel_rolling();
         }
         page.begin_sweep(is_started, is_finger);
+        page.0.host.finger.set(is_started && is_finger);
     }
 }
 

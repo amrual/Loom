@@ -55,6 +55,7 @@ pub(super) struct Host {
     keeps: Cell<bool>,
     types: Cell<bool>,
     scrolls: Cell<bool>,
+    pub(super) finger: Cell<bool>,
     pub(super) cursor: Cell<Option<u32>>,
     pub(super) place: Cell<[f64; 2]>,
     pub(super) holds_cursor: Cell<bool>,
@@ -386,13 +387,14 @@ impl Page {
 
     pub(super) fn host_takes_wheel(&self, turn: Turn, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) -> bool {
         let is_end = matches!(turn, Turn::Ended | Turn::Cancelled);
+        let is_finger = is_precise && if is_end { self.0.host.finger.take() } else { self.0.host.finger.get() };
         if is_end && !self.0.host.scrolls.take() || self.has_popup() || self.shows_menu() {
             return false;
         }
-        let told = [&[turn as u8, is_precise.into()][..], &modifiers.to_le_bytes(), &[at, by].concat().into_iter().flat_map(f64::to_le_bytes).collect::<Vec<_>>()].concat();
+        let told = [&[turn as u8, u8::from(is_precise) | u8::from(is_finger && turn == Turn::First) << 1][..], &modifiers.to_le_bytes(), &[at, by].concat().into_iter().flat_map(f64::to_le_bytes).collect::<Vec<_>>()].concat();
         let is_taken = self.ask_host(WHEEL, &told);
         if !is_end && is_precise {
-            self.0.host.scrolls.set(is_taken);
+            self.0.host.scrolls.set(is_taken || is_finger);
         }
         is_taken
     }
