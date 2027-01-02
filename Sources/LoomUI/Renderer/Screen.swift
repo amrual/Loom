@@ -241,7 +241,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 if keepsFocus || top || !missed.isEmpty { event += [.bool(false), .bool(top), .bool(keepsFocus)] + (missed.isEmpty ? [] : [.list(missed)]) }
             }
             hostedPage?.ready(for: kind)
-            if kind == 0, let heard = hostActivation, let e = hostedPage?.target([.string("tap"), .double(p.x), .double(p.y)]) { heard(e) }
             guard let flags = pagePointer(event, p, modifiers) else { return false }
             if kind == 0 { swipePress = flags & 4 != 0 }
             if kind == 0, hostedPage?.keyTarget != nil { hostedPage?.followKeys() }
@@ -254,7 +253,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             let top = hostingView?.requiresTopmostPressTarget.flatMap { check in hostedPage?.target([.string("tap"), .double(p.x), .double(p.y)]).map(check) } == true
             if keepsFocus || !missed.isEmpty || top { routed[0].append(.list([.bool(keepsFocus), .list(missed), .bool(top)])) }
         }
-        guard let data = hostedPage?.send(routed, at: p, modifiers: modifiers, activation: hostActivation), data.count >= 9 else { return false }
+        guard let data = hostedPage?.send(routed, at: p, modifiers: modifiers), data.count >= 9 else { return false }
         if events.first?.first == .int(0) { swipePress = data[4] & 4 != 0 }
         let end = 9 + 5 * (0..<4).reduce(0) { $0 | Int(data[5 + $1]) << (8 * $1) }
         guard end < data.count else {
@@ -448,7 +447,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var hostedTexts: [String: HostedText] = [:]
     static let hostedTextLimit = 512
     var hostFocus: ((Element?) -> Void)?
-    var hostActivation: ((Element) -> Void)?
     var maySelect: (() -> Bool)?
     weak var textHost: ScreenTextHost?
     var offersSelected = true
@@ -1318,7 +1316,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public func pick(_ e: Element, _ index: Int) {
-        hostActivation?(e)
         if Double(index) != currentValue(e.style) { change(e, .int(index)) }
         if let action = e.style.onTap { runtime.perform(action: action, on: e, arguments: [.int(index)], directInput: true) }
     }

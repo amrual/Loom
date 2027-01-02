@@ -299,7 +299,7 @@ extension Screen {
     private func sendRust(_ events: [[Value]], modifiers: UInt32 = 0, followsTab: Bool = false, lands: Bool = false) -> Bool {
         defer { redraw(200) }
         let edit = !followsTab && !lands && events.first?.first?.asInt.map { (11...15).contains($0) || $0 == 18 || $0 == 21 } == true
-        let answer = hostedPage?.send(events, at: .zero, modifiers: modifiers, editor: edit ? typing.field.identity : nil, activation: hostActivation)
+        let answer = hostedPage?.send(events, at: .zero, modifiers: modifiers, editor: edit ? typing.field.identity : nil)
         top.readEditMenu()
         guard let data = answer, data.count > 4, events.first?.first != .int(5) else { return false }
         return receiveRust(data, at: 4)

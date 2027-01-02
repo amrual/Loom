@@ -406,7 +406,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var rowPinFollowers = LoomWeakSet<LoomView>()
     public override var needsLayout: Bool { didSet { if needsLayout { enqueue() } } }
     var explicitLayoutDirection: LoomInterfaceDirection?
-    public internal(set) weak var activeElement: Element?
     public var onKeyboardFocus: ((Bool) -> Void)?
     public var requiresHorizontalRevealStart = false
     public var onClaimedRevealScroll: ((LoomInputEvent) -> Void)?
@@ -883,7 +882,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         retired.delegate = nil
         (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
         contextEnvironment = ContextEnvironment(context)
-        activeElement = nil
         surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
         surface.report(to: self)
         ([self] + rowPinFollowers.live).forEach { $0.surface.pinRows(of: $0.rowPinSource?.surface) }

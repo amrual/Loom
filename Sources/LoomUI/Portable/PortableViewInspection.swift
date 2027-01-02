@@ -91,8 +91,6 @@ public extension LoomView {
 
     internal func isBuilt(_ element: Element) -> Bool { committed && element.isShown(in: runtime.root) && element.isOnShownPage }
 
-    func elementActivated(_ element: Element) { activeElement = element }
-
     func fieldFocused(_ element: Element?) {
         guard let window else { return }
         if let element {

@@ -270,7 +270,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         return editChoice
     }
 
-    func send(_ events: [[Value]], at p: CGPoint, modifiers: UInt32, editor: Value? = nil, activation: ((Element) -> Void)? = nil) -> [UInt8]? {
+    func send(_ events: [[Value]], at p: CGPoint, modifiers: UInt32, editor: Value? = nil) -> [UInt8]? {
         guard ready(for: events.first?.first?.asInt), let page, let surface = currentSurface else { return nil }
         let report = events.first?.first?.asInt.map { (0...7).contains($0) || (11...19).contains($0) && $0 != 17 || $0 == 21 } == true
         let at: [Value] = [.double(Double(p.x)), .double(Double(p.y)), .int(Int(modifiers))] + (report ? [.bool(true)] + (editor.map { [$0] } ?? []) : [])
@@ -281,7 +281,6 @@ final class RustHostedPage: ElementBodies, HostTextCache {
             var copy = LoomRustReader(data, start: 5)
             if let text = copy.text() { _ = Screen.copyVisible(text) }
         }
-        if let activation, let kind = events.first?.first?.asInt, [0, 1, 4].contains(kind), let e = target([.string("activation")]) { activation(e) }
         guard !report || session?.acceptInput(&data, events: events) == true else { return nil }
         if let kind = events.first?.first?.asInt, kind == 5 || kind == 26 || keyTarget != nil && [0, 4].contains(kind) { followKeys() }
         if events.first?.first == .int(0) { hasLiftedRow = false }

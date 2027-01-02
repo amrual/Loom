@@ -4119,9 +4119,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
         """, CGRect(x: 0, y: 0, width: 200, height: 120), context: LoomUIContext(theme: .light, localize: { $0 }))
         var activated: [String] = []
-        view.onEmit = { [weak view] name, _ in activated.append(name + ":" + (view?.activeElement?.style.id ?? "")) }
+        view.onEmit = { [weak view] name, _ in activated.append(name + ":" + (view?.openingID ?? "") + (view.flatMap { view in view.element(id: view.openingID ?? "").map { view.activeElementRect == view.rect(of: $0) } } == true ? "" : "?")) }
         for key in ["tab", "enter", "tab", "space", "tab", "enter"] {
-            try press(key)
+            sendLed { _ = loom_host_send_key(HostKeystroke.name(key), false, false) }
+            settle()
         }
         XCTAssertEqual(activated, ["open:row", "photo:photo", "open:row"])
     }
@@ -6096,16 +6097,18 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
         """
         let view = try shownView(source, CGRect(x: 0, y: 0, width: 200, height: 120), context: LoomUIContext(theme: .light, localize: { $0 }))
+        func ledPress(_ p: CGPoint) { sendLed { for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), false, 1) } }; settle() }
+        func ledClick(_ id: String) throws { let rect = view.rect(of: try XCTUnwrap(view.element(id: id), id)); ledPress(view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)) }
         var clicked: [String] = []
-        view.onEmit = { [weak view] name, _ in clicked.append(name + ":" + (view?.activeElement?.style.id ?? "")) }
-        XCTAssertNil(view.activeElement)
-        try click("row", in: view)
+        view.onEmit = { [weak view] name, _ in clicked.append(name + ":" + (view?.openingID ?? "") + (view.flatMap { view in view.element(id: view.openingID ?? "").map { view.activeElementRect == view.rect(of: $0) } } == true ? "" : "?")) }
+        XCTAssertNil(view.openingID)
+        XCTAssertNil(view.activeElementRect)
+        try ledClick("row")
         XCTAssertEqual(clicked, ["open:row"])
-        XCTAssertTrue(view.activeElement === view.element(id: "row"))
-        try click("selector", in: view)
+        try ledClick("selector")
         XCTAssertEqual(clicked, ["open:row", "press:selector"])
         let tabs = view.rect(of: try XCTUnwrap(view.element(id: "tabs"))), other = view.convert(CGPoint(x: tabs.minX + tabs.width * 0.75, y: tabs.midY), to: nil)
-        press(other)
+        ledPress(other)
         XCTAssertEqual(clicked, ["open:row", "press:selector", "side:tabs"])
     }
 

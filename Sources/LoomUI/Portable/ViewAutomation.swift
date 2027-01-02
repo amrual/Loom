@@ -56,7 +56,6 @@ extension LoomView {
 
     func activate(_ e: Element, directInput: Bool = false, action: Int32? = nil, at local: CGPoint? = nil) {
         guard LoomPointerPress.canActivate(e, isBusy: runtime.hasBusy && e.isInBusySubtree) else { return }
-        activeElement = e
         guard runtime.writeToggle(e, to: e.style.value == 0, allowsChange: action == nil, directInput: directInput) else { return }
         if let a = action ?? e.style.onTap { runtime.perform(action: a, on: e, arguments: action == nil ? tapPointArguments(e, local) : [], directInput: directInput) }
     }

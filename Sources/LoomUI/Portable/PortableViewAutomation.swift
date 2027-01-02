@@ -9,7 +9,6 @@ extension LoomElementInspector {
         self = view.surface.elementInspector(in: view.bounds, isInteractive: view.isInteractive) ?? LoomElementInspector(
             runtime: view.runtime,
             bounds: view.bounds,
-            activeElement: view.activeElement,
             drawnFrameInRoot: view.rect,
             isInteractive: view.isInteractive,
             inspectionColor: { LoomTheme.srgbComponents(view.theme.color($0, default: "text"))?.map { CGFloat($0) } },

@@ -6367,7 +6367,7 @@ impl<'doc> Page<'doc> {
                 let mut chosen = Vec::new();
                 let mut picked_values: Vec<(u32, String)> = Vec::new();
                 for &change in changes {
-                    if let Change::Activate { instance, .. } = change
+                    if let Change::Activate { instance, .. } | Change::Pick { instance, .. } = change
                         && let Some(target) = interaction.view.targets().get(instance as usize)
                     {
                         interaction.activation = Some((self.revision, target.identity));

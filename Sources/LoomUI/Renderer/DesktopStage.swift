@@ -456,7 +456,6 @@ extension Screen: LoomWordSurface {
             }
         }
         hostFocus = { [weak self] in self?.hostingView?.fieldFocused($0) }
-        hostActivation = { [weak self] in self?.hostingView?.elementActivated($0) }
         type.hostedText = { [weak self] in self?.hostedText($0) }
         isHeldFromCapture = { [weak self] in self?.hostingView.map { view in sequence(first: view as LoomHostView) { $0.superview }.contains(where: \.preventsCapture) } == true }
         isWithheld = { [weak self] in self?.hostingView?.isWithheldFromAccessibility(readsSensitive: $0) == true }

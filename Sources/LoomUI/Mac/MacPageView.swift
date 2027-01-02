@@ -1555,10 +1555,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
 
     package private(set) var menuEvent: NSEvent?, activationEvent: NSEvent?
-    package var activeElementRect: CGRect? {
-        guard var r = session.handle?.observe([.string("lentRow"), .bool(true)]), r.integer(8) != nil, r.integer(4) != nil, r.integer(4) != nil, r.byte() != nil else { return nil }
-        return r.rect()
-    }
     private var menuFromKeyboard = false
     package var hostedTextSelection: LoomHostedTextSelection?
     package var onHostPointerMove: ((CGPoint?) -> Void)?

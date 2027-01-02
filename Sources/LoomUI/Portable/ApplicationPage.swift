@@ -273,7 +273,6 @@ public protocol LoomPageView: LoomDocumentHost, LoomSplitPane, LoomHostFramedCon
     var pausesWhenInactive: Bool { get set }
     var menuEvent: LoomPlatformEvent? { get }
     var activationEvent: LoomPlatformEvent? { get }
-    var activeElementRect: CGRect? { get }
     var onEmit: ((String, [Value]) -> Void)? { get set }
     func update(theme context: LoomUIContext)
     func update(context: LoomUIContext, document: Document?)

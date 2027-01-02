@@ -219,16 +219,13 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         XCTAssertFalse(view.hasControl(at: CGPoint(x: 5, y: 50)))
         let hits = surface.hits
         XCTAssertTrue(view.click(at: CGPoint(x: 5, y: 5)))
-        XCTAssertIdentical(view.activeElement, button)
         XCTAssertEqual(surface.hits, hits + 1)
         XCTAssertFalse(view.click(at: CGPoint(x: 5, y: 50)))
-        XCTAssertNil(view.activeElement)
         XCTAssertEqual(surface.hits, hits + 2)
         XCTAssertTrue(view.click(at: CGPoint(x: 5, y: 5)))
         let next = try LoomCompiler.compile("Rect()")
         surface.afterHit = { [unowned self] in self.view.update(context: self.view.context, document: next) }
         XCTAssertFalse(view.click(at: CGPoint(x: 5, y: 5)))
-        XCTAssertNil(view.activeElement)
     }
 
     func testHitsFollowTheClaimsOfTheHost() {
@@ -1115,7 +1112,6 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         view.updateNow()
         XCTAssertEqual([5, 25, 45].map { view.interactiveElement(at: CGPoint(x: 5, y: $0))?.style.id }, ["r0", "r3", "r4"])
         XCTAssertTrue(view.click(at: CGPoint(x: 5, y: 5)))
-        XCTAssertEqual(view.activeElement?.style.id, "r0")
         XCTAssertEqual(taps, [.int(0)])
     }
 

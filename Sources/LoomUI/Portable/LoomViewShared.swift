@@ -64,7 +64,6 @@ public extension LoomView {
         updateNow()
     }
 
-    var activeElementRect: CGRect? { activeElement.map { rect(of: $0) } }
     func update(context: LoomUIContext, document: Document?) { update(context: context, document: document, bindLazyRowResources: nil) }
     func reload(context: LoomUIContext, document: Document) { reload(context: context, document: document, bindLazyRowResources: nil) }
 

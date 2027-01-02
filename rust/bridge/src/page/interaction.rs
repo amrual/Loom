@@ -1619,11 +1619,6 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 }
                 if live.metrics.hosted.is_some() {
                     let by_key = events.iter().any(|input| matches!(input.event, Control::Key(_)));
-                    live.activation = changes.iter().rev().find_map(|change| {
-                        let (Change::Activate { instance, .. } | Change::Pick { instance, .. }) = *change else { return None };
-                        let target = snap.session.instances().get(instance as usize)?;
-                        Some((target.identity.0, target.node.0))
-                    });
                     live.key_calls = changes.iter().filter(|_| by_key).filter_map(|change| super::swipes::key_call(snap.session, change)).collect();
                 }
                 panels.clear();
@@ -9652,6 +9647,20 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(pressed(), [0; 4]);
         assert!(anchor(Text("opening")).is_none());
         assert!(lent(Bool(true)).is_none());
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_click_on_a_segment_names_the_segments_for_what_it_opens() {
+        use Input::{Bool, Int, Null, Text};
+        let id = open(r#"state side = 0
+        VStack(spacing: 0) {
+            Segments(titles: ["One", "Two"], binding: $side).frame(width: 200, height: 30).onTap { emit("side") }.id("tabs")
+        }"#);
+        asked(id, &[Int(0), Int(150), Int(15), Int(1)]);
+        asked(id, &[Int(1), Int(150), Int(15), Null, Bool(false)]);
+        assert_eq!(super::super::queries::query(id, &[Text("openingId")]).unwrap(), [&4_u32.to_le_bytes()[..], b"tabs"].concat());
+        assert!(super::super::queries::query(id, &[Text("lentRow"), Bool(true)]).is_some());
         assert!(crate::free(id));
     }
 
