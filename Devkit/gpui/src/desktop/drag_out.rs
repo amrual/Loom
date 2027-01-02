@@ -198,7 +198,7 @@ pub fn settle(window: &mut Window) {
     }
     set_stage(Stage::Armed);
     if !holds_text() {
-        window::cancel_press();
+        window::cancel_press(false);
     }
     window.refresh();
 }
@@ -299,7 +299,7 @@ pub fn listen(window: &mut Window, cx: &mut App) {
             FileDropEvent::Ended => {
                 released();
                 if carries_text {
-                    window::cancel_press();
+                    window::cancel_press(false);
                 }
             }
             _ => return,
