@@ -25,6 +25,7 @@ pub(super) struct Gesture {
     took_last: Option<Option<Inner>>,
     outer_took: bool,
     stays_outer: bool,
+    touches: bool,
 }
 
 pub fn scroll_places(page: u64, at: Point) -> Vec<[f64; 2]> {
@@ -49,7 +50,7 @@ impl Holder {
         }
         let goes_on = match roll {
             Roll::Notch => false,
-            Roll::Finger => self.gesture.last.is_some_and(|(point, time)| point == at && now - time <= REST),
+            Roll::Finger => self.gesture.last.is_some_and(|(point, time)| self.gesture.touches || now - time <= REST && (point == at || self.gesture.latched.is_some())),
             Roll::Momentum | Roll::Lift => true,
         };
         if !goes_on {
@@ -121,6 +122,10 @@ impl Holder {
 
     pub fn rolled_at(&self) -> Option<Point> {
         self.gesture.last.map(|(at, _)| at)
+    }
+
+    pub fn touch_rolling(&mut self, touches: bool) {
+        self.gesture.touches = touches;
     }
 
     pub fn stop_rolling(&mut self) {
@@ -241,7 +246,7 @@ mod tests {
     #[test]
     fn a_page_that_took_a_gesture_is_asked_first_until_it_ends() {
         for (roll, x, now, first) in [
-            (Roll::Finger, 50., 1.25, "lower"), (Roll::Finger, 50., 1.3, "upper"), (Roll::Finger, 60., 1.1, "upper"), (Roll::Notch, 50., 1.1, "upper"),
+            (Roll::Finger, 50., 1.25, "lower"), (Roll::Finger, 50., 1.3, "upper"), (Roll::Finger, 60., 1.1, "lower"), (Roll::Notch, 50., 1.1, "upper"),
         ] {
             let mut window = Window::open(STACK, true);
             window.roll(Roll::Finger, 50., DOWN, 1.);
@@ -290,7 +295,20 @@ mod tests {
             window.takes("outer");
             assert_eq!(window.roll(Roll::Finger, 50., by, 1.1), ["outer"], "{by:?}");
             assert_eq!(window.roll(Roll::Finger, 50., by, 1.5), ["upper", "lower", "outer"], "{by:?}");
+            window.takes("outer");
+            assert_eq!(window.roll(Roll::Finger, 60., by, 1.6), ["upper", "lower", "outer"], "{by:?}");
         }
+    }
+
+    #[test]
+    fn a_finger_on_the_glass_keeps_its_gesture_through_a_pause_and_a_move() {
+        let mut window = Window::open(STACK, true);
+        window.roll(Roll::Finger, 50., DOWN, 1.);
+        window.takes("outer");
+        window.holder.touch_rolling(true);
+        assert_eq!(window.roll(Roll::Finger, 60., DOWN, 5.), ["outer"]);
+        window.roll(Roll::Lift, 60., [0.; 2], 5.1);
+        assert_eq!(window.roll(Roll::Finger, 60., DOWN, 5.2), ["upper", "lower", "outer"]);
     }
 
     #[test]

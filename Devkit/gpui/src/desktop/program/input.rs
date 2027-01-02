@@ -626,6 +626,7 @@ impl Page {
         self.0.hands.is_finger.set(is_finger);
         self.0.hands.begins.set(is_started);
         self.0.hands.is_swept.set(is_started);
+        self.0.holder.borrow_mut().touch_rolling(is_started && is_finger);
     }
 
     fn lift(&self, velocity: [f64; 2]) -> bool {

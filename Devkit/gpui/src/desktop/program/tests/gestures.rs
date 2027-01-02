@@ -438,7 +438,8 @@ fn an_inner_list_keeps_the_glide_to_its_end() {
         _ = page.glide([100., 50.], [0., -20.]);
         places.borrow_mut().push([offset_at(inner.borrow().as_ref().unwrap(), 50.), offset(page)]);
     };
-    let mut steps = vec![put, &|_, _| (), swipe, swipe, end];
+    let moved: &dyn Fn(&Page, &Heard) = &|page, _| scroll(page, 100., 102., 0., -50.);
+    let mut steps = vec![put, &|_, _| (), swipe, moved, end];
     steps.extend([glide; 4]);
     run(outer, [200., 200.], &steps);
     assert_eq!(places.into_inner(), [[120., 0.], [140., 0.], [150., 0.], [150., 0.]]);
@@ -460,4 +461,25 @@ fn a_short_list_that_stretches_in_a_pager_keeps_its_gesture() {
     });
     let places = places.into_inner();
     assert!(places.len() >= turns.len() * 2 && places.iter().all(|&x| x == 0.), "{places:?}");
+}
+
+#[test]
+fn a_finger_on_the_glass_keeps_its_inner_page_through_a_pause_and_a_move() {
+    let outer = r#"ScrollView { VStack(spacing: 0) { Media("one").frame(width: 200, height: 100); Rect().frame(width: 200, height: 600) } }.frame(width: 200, height: 200)"#;
+    let inner = RefCell::new(None);
+    let places = RefCell::new(Vec::new());
+    let put: &dyn Fn(&Page, &Heard) = &|page, heard| {
+        *inner.borrow_mut() = Some(put_inside(page, "one", "ScrollView { Rect().frame(width: 200, height: 900) }.fillWidth().fillHeight()", heard, "child"));
+    };
+    let down: &dyn Fn(&Page, &Heard) = &|page, _| {
+        page.begin_sweep(true, true);
+        scroll(page, 100., 50., 0., -50.);
+    };
+    let moved: &dyn Fn(&Page, &Heard) = &|page, _| {
+        page.wait(0.5);
+        scroll(page, 100., 150., 0., -50.);
+        places.borrow_mut().push([offset_at(inner.borrow().as_ref().unwrap(), 50.), offset(page)]);
+    };
+    run(outer, [200., 200.], &[put, &|_, _| (), down, moved]);
+    assert_eq!(places.into_inner(), [[100., 0.]]);
 }
