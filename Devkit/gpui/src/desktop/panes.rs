@@ -1755,7 +1755,7 @@ mod tests {
             TextField("Code", text: $code).frame(width: 90, height: 20)
         }"#;
 
-    fn heard(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<(u64, u32, String)> {
+    fn heard_rows(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<(u64, u32, String)> {
         draw(cx, window);
         cx.update_window(window, |_, window, _| {
             enter(window);
@@ -1786,11 +1786,11 @@ mod tests {
             open_pages(cx, &[(7, outer)]);
             let window = handle(7).unwrap();
             draw(cx, window);
-            let own = heard(cx, window);
+            let own = heard_rows(cx, window);
             assert_eq!(labelled(&own), ["Above", "Own button", "Password", "Code", "Below"]);
             HELD_AS.set(2);
             stir(outer);
-            let replaced = heard(cx, window);
+            let replaced = heard_rows(cx, window);
             assert_eq!(labelled(&replaced), ["Above", "Second", "First", "Below"]);
             let asked = ABOUT.take();
             assert_eq!(asked.iter().map(|about| (about[0], about[1], &about[34..])).collect::<Vec<_>>(), [(1, 0, &b"inner"[..])]);
@@ -1798,10 +1798,10 @@ mod tests {
             assert_eq!(told, [[&[2][..], &(1_u64 << 40).to_le_bytes(), &[0; 8], &f64::NAN.to_le_bytes()].concat()]);
             SPOKEN.take();
             stir(outer);
-            assert_eq!(labelled(&heard(cx, window)), ["Above", "Below"]);
+            assert_eq!(labelled(&heard_rows(cx, window)), ["Above", "Below"]);
             HELD_AS.set(0);
             stir(outer);
-            assert_eq!(labelled(&heard(cx, window)), labelled(&own));
+            assert_eq!(labelled(&heard_rows(cx, window)), labelled(&own));
             HELD.take();
             assert!([outer, inner].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
         });
@@ -1816,7 +1816,7 @@ mod tests {
             open_pages(cx, &[(7, outer)]);
             let window = handle(7).unwrap();
             draw(cx, window);
-            let own = heard(cx, window);
+            let own = heard_rows(cx, window);
             let [button, secret] = [&own[1], &own[2]];
             assert_eq!([&*button.2, &*secret.2], ["Own button", "Password"]);
             HELD_AS.set(2);
@@ -1830,7 +1830,7 @@ mod tests {
             draw(cx, window);
             assert!(TOLD.take().is_empty());
             assert_eq!(loom_bridge::with_page_snapshot(inner, |page| format!("{:?}", page.session.state())), state);
-            assert_eq!(labelled(&heard(cx, window)), ["Above", "Shown", "Below"]);
+            assert_eq!(labelled(&heard_rows(cx, window)), ["Above", "Shown", "Below"]);
             assert!(acted(cx, window, secret, 5, "word").is_empty() && TOLD.take().is_empty());
             HELD.take();
             SPOKEN.take();
@@ -1847,16 +1847,16 @@ mod tests {
             HELD_AS.set(2);
             open_pages(cx, &[(7, outer)]);
             let window = handle(7).unwrap();
-            assert_eq!(labelled(&heard(cx, window)), ["Above", "Shown", "Below"]);
+            assert_eq!(labelled(&heard_rows(cx, window)), ["Above", "Shown", "Below"]);
             for unknown in [4, 6, 255] {
                 HELD_AS.set(unknown);
                 HELD.set(vec![(7, "elsewhere", inner)]);
                 stir(outer);
-                assert_eq!(labelled(&heard(cx, window)), ["Above", "Shown", "Below"], "{unknown}");
+                assert_eq!(labelled(&heard_rows(cx, window)), ["Above", "Shown", "Below"], "{unknown}");
             }
             HELD_AS.set(2);
             stir(outer);
-            assert_eq!(labelled(&heard(cx, window)), ["Above", "Below"], "a known one is taken");
+            assert_eq!(labelled(&heard_rows(cx, window)), ["Above", "Below"], "a known one is taken");
             HELD.take();
             SPOKEN.take();
             assert!([outer, inner].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
