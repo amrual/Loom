@@ -410,6 +410,8 @@ impl Page {
         if self.has_popup() || self.shows_menu() {
             return false;
         }
+        #[cfg(test)]
+        window::note_asked(&format!("pinch {is_rotation} {phase} {at:?} {amount}"));
         let told = [&[u8::from(is_rotation), phase as u8][..], &[at[0], at[1], amount].map(f64::to_le_bytes).concat()].concat();
         self.ask_host(PINCH, &told)
     }

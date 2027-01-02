@@ -443,3 +443,26 @@ fn a_finger_asks_each_inner_page_at_its_own_place() {
 fn long(page: &Page, x: f32, y: f32) {
     page.input(PlatformInput::LongPress(gpui::LongPressEvent { position: at(x, y), phase: TouchPhase::Started, ..Default::default() }));
 }
+
+#[test]
+fn the_app_views_are_offered_each_step_of_a_pinch_and_a_turn_before_the_page() {
+    let offers = RefCell::new(Vec::new());
+    let note: &dyn Fn(&Page, &Heard) = &|_, _| offers.borrow_mut().extend(window::take_asked().into_iter().filter(|asked| asked.starts_with("pinch")));
+    let turned = |phase: u32, degrees: f32| move |_: &Page, _: &Heard| crate::desktop::program::gestures::pinched(true, phase, 30., 60., degrees);
+    let (began, cancelled) = (turned(0, 0.), turned(3, 6.));
+    let source = r#"Rect().frame(width: 200, height: 200).onMagnify { emit("page", magnification, ended) }"#;
+    let (page, _) = run(source, [200., 200.], &[
+        &|_, _| _ = window::take_asked(),
+        &|page, _| pinch(page, 30., 60., 0., TouchPhase::Started),
+        &|page, _| pinch(page, 40., 80., 0.5, TouchPhase::Moved),
+        &|page, _| pinch(page, 40., 80., 0., TouchPhase::Ended),
+        &began,
+        &cancelled,
+        note,
+    ]);
+    assert_eq!(offers.into_inner(), [
+        "pinch false 0 [30.0, 60.0] 0.0", "pinch false 1 [40.0, 80.0] 0.5", "pinch false 2 [40.0, 80.0] 0.0",
+        "pinch true 0 [30.0, 60.0] 0.0", "pinch true 3 [30.0, 60.0] 6.0",
+    ]);
+    assert_eq!(page, ["page 0.0 false", "page 0.5 false", "page 0.0 true"]);
+}
