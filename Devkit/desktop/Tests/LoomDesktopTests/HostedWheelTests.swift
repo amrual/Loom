@@ -423,9 +423,9 @@ final class HostedWheelTests: HostedStageTestCase {
         try checkWheelOrder(in: view, ["row", "page"], pageTakesWheel: true)
         XCTAssertFalse(stage.endScroll(.ended))
         heard = []
-        XCTAssertTrue(stage.screen.glide(CGPoint(x: 100, y: 100), dx: 0, dy: -5))
+        XCTAssertTrue(stage.offersGlide(CGPoint(x: 100, y: 100), dx: 0, dy: -5, began: true))
         view.shouldScroll = { _ in false }
-        XCTAssertFalse(stage.screen.glide(CGPoint(x: 100, y: 100), dx: 0, dy: -5))
+        XCTAssertFalse(stage.offersGlide(CGPoint(x: 100, y: 100), dx: 0, dy: -5, began: false))
         XCTAssertEqual(heard, ["page"])
     }
 
