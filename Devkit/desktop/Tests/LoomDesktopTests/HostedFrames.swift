@@ -31,3 +31,4 @@ struct HostedFrames {
         return try XCTUnwrap((frames["\(LoomSystem.current).\(name)"] ?? frames[name])?.dropFirst(frameIndex).first)
     }
 }
+#endif
