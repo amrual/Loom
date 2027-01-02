@@ -61,7 +61,7 @@ pub(super) enum KeyTurn {
 #[derive(Default)]
 pub(super) struct Host {
     keeps: Cell<bool>,
-    types: Cell<bool>,
+    pub(super) types: Cell<bool>,
     scrolls: Cell<bool>,
     pub(super) finger: Cell<bool>,
     pub(super) cursor: Cell<Option<u32>>,

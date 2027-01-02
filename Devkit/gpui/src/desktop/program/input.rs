@@ -1,4 +1,4 @@
-use super::{super::{field, window}, Asks, Input, Note, Page, guest::{KeyTurn, Turn}, running, waiting::Typed};
+use super::{super::{field, window}, Asks, Input, Note, Page, guest::{KeyTurn, Turn}, gestures::{BODY_CANCEL, BODY_DRAG, BODY_UP}, running, waiting::Typed};
 use field::{Edit, LoomHostRect, REPEATED_TEXT};
 use loom_bridge::{Ground, InstanceId, Point, Pointer, PressTravel, Roll, Stand, Step, commands::{self, control, typing}, keyboard, with_page};
 use std::{cell::{Cell, RefCell}, rc::Rc};
@@ -127,6 +127,7 @@ pub(super) struct Hands {
     pub(super) pointer: Cell<Option<[f64; 2]>>,
     pub(super) keyed: Cell<Option<[f64; 2]>>,
     pub(super) is_pressed: Cell<bool>,
+    pub(super) holds_body: Cell<bool>,
     pub(super) is_uncovered: Cell<bool>,
     took_press: Cell<bool>,
     pub(super) turns: Cell<bool>,
@@ -883,6 +884,8 @@ impl Page {
         let [x, y] = point(at);
         let is_shifted = modifiers & SHIFT != 0;
         match (kind, button) {
+            (0, _) if hands.holds_body.get() && self.move_body(if button == 1 { BODY_DRAG } else { BODY_UP }, at) => hands.pointer.set(Some(at)),
+            (2, 0) if hands.holds_body.replace(false) => _ = self.move_body(BODY_UP, at),
             (0, 1) if hands.is_pressed.get() => {
                 hands.pointer.set(Some(at));
                 let moved = [Input::Int(control::MOVE_PRESS), x, y, Input::Double(PressTravel::DRAG_THRESHOLD)];
@@ -903,6 +906,10 @@ impl Page {
                 self.touch(at, modifiers, &[Input::Int(control::HOVER), x, y, Input::Null, Input::Bool(false)]);
             }
             (1, 0) if self.starts_look(at, modifiers) => self.rest_own(),
+            (1, 0) if self.grabs_body(at) => {
+                hands.pointer.set(Some(at));
+                hands.holds_body.set(true);
+            }
             (1, 0) => {
                 hands.pointer.set(Some(at));
                 hands.is_pressed.set(true);
@@ -932,6 +939,9 @@ impl Page {
                     self.drag_right(control::DRAG_END, at, modifiers);
                 }
                 hands.is_pressed.set(false);
+                if hands.holds_body.replace(false) {
+                    self.move_body(BODY_CANCEL, [0.; 2]);
+                }
                 self.touch([0.; 2], 0, &[Input::Int(control::CANCEL_PRESS), Input::Bool(true)]);
             }
             _ => (),
