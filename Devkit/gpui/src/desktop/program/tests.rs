@@ -1327,6 +1327,7 @@ mod gestures;
 mod hosted_page;
 mod inner_hover;
 mod wheel_in_rows;
+mod moved_inner;
 
 #[cfg(feature = "desktop-tools")]
 mod middle_press;
