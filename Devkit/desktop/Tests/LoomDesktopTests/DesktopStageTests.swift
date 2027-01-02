@@ -1098,6 +1098,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         settle()
     }
 
+    private func keys(_ names: [String]) -> [() -> Void] {
+        names.map { name in { _ = loom_host_send_key(HostKeystroke.name(name), false, false) } }
+    }
+
     private func click(_ id: String, in view: LoomView) throws {
         let rect = view.rect(of: try XCTUnwrap(view.element(id: id), id))
         let p = view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
@@ -1433,61 +1437,54 @@ final class DesktopStageTests: LayerWindowTestCase {
             TextField("Next").id("next").frame(width: 200, height: 40)
         }
         """, keys: ["up", "down", "backspace", "enter", "tab"]) { name, args in heard.append(([name] + args.map(\.text)).joined(separator: " ")) }
-        sendLed { loom_host_send_text(0, "ab", .max, .max) }
-        settle()
-        for key in ["up", "down", "backspace", "enter", "tab"] { try ledKey(key) }
-        XCTAssertEqual(heard, ["field up", "field down", "got down", "field delete", "got delete", "field return", "got return", "submit", "field tab", "got tab"])
-        XCTAssertEqual(view.runtime.value(of: "query"), .string("a"))
-        XCTAssertEqual(view.focusedFieldId, "next")
+        ledSteps([{ loom_host_send_text(0, "ab", .max, .max) }] + keys(["up", "down", "backspace", "enter", "tab"]) + [{
+            XCTAssertEqual(heard, ["field up", "field down", "got down", "field delete", "got delete", "field return", "got return", "submit", "field tab", "got tab"])
+            XCTAssertEqual(view.runtime.value(of: "query"), .string("a"))
+            XCTAssertEqual(view.focusedFieldId, "next")
+        }])
     }
 
-    private func composingField(_ source: String = "state query = \"\"\non key(name, modifiers, repeated) { emit(\"got\", name, repeated) }\nSearchField(\"Find\", text: $query).id(\"field\").frame(width: 200, height: 40)", keys: [String] = ["down"], onEmit: ((String, [Value]) -> Void)? = nil) throws -> (view: LoomView, screen: Screen, field: TypedField) {
+    private func composingField(_ source: String = "state query = \"\"\non key(name, modifiers, repeated) { emit(\"got\", name, repeated) }\nSearchField(\"Find\", text: $query).id(\"field\").frame(width: 200, height: 40)", keys: [String] = ["down"], onEmit: ((String, [Value]) -> Void)? = nil) throws -> (view: LoomView, screen: Screen, compose: [() -> Void]) {
         let view = try fieldView(source, keys: keys, onEmit: onEmit), screen = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(screen.typing)
-        sendLed { loom_host_send_text(1, "に", .max, .max) }
-        settle()
-        XCTAssertNotNil(field.edit.marked)
-        return (view, screen, field)
+        return (view, screen, [{ loom_host_send_text(1, "に", .max, .max) }, { XCTAssertNotNil(field.edit.marked) }])
     }
 
     func testHeldDownStaysWithTheFieldAfterComposition() throws {
         var heard: [String] = []
-        let (view, _, _) = try composingField { name, _ in heard.append(name) }
-        sendLed {
+        let (view, _, compose) = try composingField { name, _ in heard.append(name) }
+        ledSteps(compose + [{
             for _ in 0 ..< 4 { _ = loom_host_send_key("down", false, true) }
             _ = loom_host_send_key_up("down")
-        }
-        settle()
-        XCTAssertEqual(heard, [])
-        XCTAssertEqual(view.focusedFieldId, "field")
+        }, {
+            XCTAssertEqual(heard, [])
+            XCTAssertEqual(view.focusedFieldId, "field")
+        }])
     }
 
     func testDownReachesTheScreenAgainAfterRelease() throws {
         var heard: [[Value]] = []
-        _ = try composingField { _, args in heard.append(args) }
-        sendLed {
+        let (_, _, compose) = try composingField { _, args in heard.append(args) }
+        ledSteps(compose + [{
             _ = loom_host_send_key("down", false, false)
             for _ in 0 ..< 2 { _ = loom_host_send_key("down", false, true) }
             _ = loom_host_send_key_up("down")
-        }
-        settle()
+        }])
         XCTAssertEqual(heard, [[.string("down"), .bool(false)], [.string("down"), .bool(true)]])
     }
 
     func testWindowKeysLeaveMarkedTextAndMenusToTheField() throws {
         var heard: [String] = []
-        let (_, screen, _) = try composingField("on key(name) { emit(\"got\", name) }\nTextField(\"Name\").id(\"field\").frame(width: 200, height: 40)", keys: ["down", "enter"]) { name, args in heard.append(args.first?.text ?? name) }
-        try ledKey("down")
-        XCTAssertEqual(heard, [])
-        sendLed { loom_host_send_text(2, "", .max, .max) }
-        settle()
-        try ledPress(try screen.tapPoint("field"), secondary: true)
-        XCTAssertTrue(stage.screen.showsMenu)
-        try ledKey("down")
-        XCTAssertEqual(heard, [])
-        try ledKey("escape")
-        XCTAssertFalse(stage.screen.showsMenu)
-        try ledKey("enter")
-        XCTAssertEqual(heard, ["return"])
+        let (_, screen, compose) = try composingField("on key(name) { emit(\"got\", name) }\nTextField(\"Name\").id(\"field\").frame(width: 200, height: 40)", keys: ["down", "enter"]) { name, args in heard.append(args.first?.text ?? name) }
+        ledSteps(compose + keys(["down"]) + [
+            { XCTAssertEqual(heard, []) },
+            { loom_host_send_text(2, "", .max, .max) },
+            {
+                XCTAssertNoThrow(try screen.tapPoint("field"))
+                guard let p = try? screen.tapPoint("field") else { return }
+                for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), true, 1) }
+            },
+            { XCTAssertTrue(self.stage.screen.showsMenu) },
+        ] + keys(["down"]) + [{ XCTAssertEqual(heard, []) }] + keys(["escape"]) + [{ XCTAssertFalse(self.stage.screen.showsMenu) }] + keys(["enter"]) + [{ XCTAssertEqual(heard, ["return"]) }])
     }
 
     func testWindowKeysWithoutAHandlerStayInTheFocusedView() throws {
@@ -1502,36 +1499,35 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
         """) { name, _ in heard.append(name) }
         let screen = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(screen.typing)
-        for shortcuts in [false, true] {
-            view.routesShortcutKeys = shortcuts
-            draw()
-            XCTAssertTrue(screen.routesKeys)
-            sendLed { loom_host_send_text(0, "abc", .max, .max) }
-            settle()
-            for key in ["home", "right", "delete", "end", "left", "backspace"] { try ledKey(key) }
-            XCTAssertEqual(field.edit.text, "c")
-            for key in ["end", "shift-enter"] { try ledKey(key) }
-            sendLed { loom_host_send_text(0, "d", .max, .max) }
-            settle()
-            try ledKey("up")
-            XCTAssertEqual(field.edit.caret, 1)
-            try ledKey("down")
-            XCTAssertEqual(field.edit.caret, 3)
-            for key in ["enter", "ctrl-a", "backspace"] { try ledKey(key) }
-        }
-        XCTAssertEqual(heard, ["submit", "submit"])
         let pane = Pane(frame: CGRect(x: 0, y: 400, width: 100, height: 50))
-        window.root.addSubview(pane)
-        settle()
-        try ledKey("tab")
-        XCTAssertTrue(pane.steps.isEmpty)
-        XCTAssertEqual(view.focusedFieldId, "code")
         var beeps = 0
         hold(Screen.beep, { beeps += 1 }) { Screen.beep = $0 }
-        for key in ["up", "down"] { try ledKey(key) }
-        XCTAssertEqual(beeps, 2)
-        XCTAssertEqual(view.runtime.value(of: "code"), .string("12"))
-        XCTAssertEqual(heard, ["submit", "submit"])
+        var steps: [() -> Void] = []
+        for shortcuts in [false, true] {
+            steps += [{
+                view.routesShortcutKeys = shortcuts
+                self.draw()
+                XCTAssertTrue(screen.routesKeys)
+            }, { loom_host_send_text(0, "abc", .max, .max) }]
+            steps += keys(["home", "right", "delete", "end", "left", "backspace"]) + [{ XCTAssertEqual(field.edit.text, "c") }]
+            steps += keys(["end", "shift-enter"]) + [{ loom_host_send_text(0, "d", .max, .max) }]
+            steps += keys(["up"]) + [{ XCTAssertEqual(field.edit.caret, 1) }]
+            steps += keys(["down"]) + [{ XCTAssertEqual(field.edit.caret, 3) }]
+            steps += keys(["enter", "ctrl-a", "backspace"])
+        }
+        steps += [{
+            XCTAssertEqual(heard, ["submit", "submit"])
+            self.window.root.addSubview(pane)
+        }]
+        steps += keys(["tab"]) + [{
+            XCTAssertTrue(pane.steps.isEmpty)
+            XCTAssertEqual(view.focusedFieldId, "code")
+        }]
+        ledSteps(steps + keys(["up", "down"]) + [{
+            XCTAssertEqual(beeps, 2)
+            XCTAssertEqual(view.runtime.value(of: "code"), .string("12"))
+            XCTAssertEqual(heard, ["submit", "submit"])
+        }])
     }
 
     func testWindowKeysDeclinedByTheAppReachTheFieldHandler() throws {
@@ -1545,12 +1541,12 @@ final class DesktopStageTests: LayerWindowTestCase {
             heard.append("window")
             return .rejected
         }
-        for shortcuts in [false, true] {
-            view.routesShortcutKeys = shortcuts
-            draw()
-            try ledKey("down")
-            try ledKey("ctrl-l")
-        }
+        ledSteps([false, true].flatMap { shortcuts in
+            [{
+                view.routesShortcutKeys = shortcuts
+                self.draw()
+            }] + self.keys(["down", "ctrl-l"])
+        })
         XCTAssertEqual(heard, ["window", "field down field", "window", "field down field", "field l field"])
     }
 
@@ -1738,17 +1734,23 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testTheKeysStayWithAFieldAndTheBackButtonClosesItsMenuFirst() throws {
         let (_, _, screen) = try pushPage("Field", "VStack { TextField(\"Name\").id(\"name\").frame(width: 200, height: 40) }")
         XCTAssertTrue(screen.focus(on: "name"))
-        try ledKey("alt-left")
-        sendLed { loom_host_send_text(0, "a", .max, .max) }
-        settle()
-        try ledKey("ctrl-[")
-        XCTAssertEqual(screen.activeEditor?.text, "a")
-        XCTAssertEqual(navigation.controller.barTitle, "Field", "Ctrl+[ stays while a text is written")
-        try ledPress(try screen.tapPoint("name"), secondary: true)
-        XCTAssertTrue(stage.screen.showsMenu)
-        pressMouse(3)
-        XCTAssertFalse(stage.screen.showsMenu)
-        XCTAssertEqual(navigation.controller.barTitle, "Field")
+        ledSteps(keys(["alt-left"]) + [{ loom_host_send_text(0, "a", .max, .max) }] + keys(["ctrl-["]) + [
+            {
+                XCTAssertEqual(screen.activeEditor?.text, "a")
+                XCTAssertEqual(self.navigation.controller.barTitle, "Field", "Ctrl+[ stays while a text is written")
+                XCTAssertNoThrow(try screen.tapPoint("name"))
+                guard let p = try? screen.tapPoint("name") else { return }
+                for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), true, 1) }
+            },
+            {
+                XCTAssertTrue(self.stage.screen.showsMenu)
+                for kind: UInt32 in 1 ... 2 { mouse(kind, 5, 5, 3, 1, 0) }
+            },
+            {
+                XCTAssertFalse(self.stage.screen.showsMenu)
+                XCTAssertEqual(self.navigation.controller.barTitle, "Field")
+            },
+        ])
     }
 
     func testBackIsEscapeWhileSomethingModalTakesIt() throws {
@@ -7912,25 +7914,26 @@ final class DesktopStageTests: LayerWindowTestCase {
         ])
     }
 
-    private func tabStops(_ walk: [String: LoomView], _ count: Int, shift: Bool = false, settling frames: Int = 0) throws -> [String] {
-        try (0..<count).map { _ in
-            ledSteps([{ _ = loom_host_send_key(shift ? "shift-tab" : "tab", false, false) }, {}, {}])
-            for _ in 0 ..< frames { stage.draw(in: CGSize(width: 600, height: 400)) }
-            return holder(walk) ?? "none"
-        }
+    private func tabStops(_ walk: [String: LoomView], _ count: Int, shift: Bool = false) -> [String] {
+        tabStops(walk, Array(repeating: shift ? "shift-tab" : "tab", count: count))
+    }
+
+    private func tabStops(_ walk: [String: LoomView], _ names: [String]) -> [String] {
+        var held: [String] = []
+        ledSteps(keys(names).flatMap { key in [key, {}, {}, { held.append(self.holder(walk) ?? "none") }] })
+        return held
     }
 
     func testTabWalksEveryDocumentOfTheWindowInReadingOrderAndShiftTabWalksBack() throws {
         let walk = try appLike()
         try begin(walk, at: "compose")
-        XCTAssertEqual(["compose"] + (try tabStops(walk, 8)), ["compose", "query", "row1", "row2", "tabbar", "title", "message", "send", "compose"])
-        XCTAssertEqual((try tabStops(walk, 4, shift: true)), ["send", "message", "title", "tabbar"])
+        XCTAssertEqual(["compose"] + tabStops(walk, Array(repeating: "tab", count: 8) + Array(repeating: "shift-tab", count: 4)), ["compose", "query", "row1", "row2", "tabbar", "title", "message", "send", "compose", "send", "message", "title", "tabbar"])
     }
 
     func testDocumentsThatDeclineClicksOrLetThemThroughAreStillWalked() throws {
         let walk = try appLike()
         try begin(walk, at: "compose")
-        XCTAssertEqual(try tabStops(walk, 5), ["query", "row1", "row2", "tabbar", "title"])
+        XCTAssertEqual(tabStops(walk, 5), ["query", "row1", "row2", "tabbar", "title"])
     }
 
     func testHiddenAndOutsideDocumentsAreSkipped() throws {
@@ -7943,7 +7946,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         walk["ghost"]?.isHidden = true
         for _ in 0 ..< 3 { stage.draw(in: CGSize(width: 600, height: 400)) }
         try begin(walk, at: "a")
-        XCTAssertEqual((try tabStops(walk, 3)), ["b", "a", "b"])
+        XCTAssertEqual(tabStops(walk, 3), ["b", "a", "b"])
     }
 
     func testTabLeavesATextFieldForTheNextDocumentAfterTheLayoutHasSettled() throws {
@@ -7960,14 +7963,13 @@ final class DesktopStageTests: LayerWindowTestCase {
         })
         if walk["last"] != nil { try begin(walk, at: "last") }
         try begin(walk, at: "field", settling: frames)
-        XCTAssertEqual(try tabStops(walk, 1, settling: 4), ["next"])
-        XCTAssertEqual(try tabStops(walk, 1, shift: true, settling: 4), ["field"])
+        XCTAssertEqual(tabStops(walk, ["tab", "shift-tab"]), ["next", "field"])
     }
 
     func testOneDocumentAloneStillCycles() throws {
         let walk = try walk([(["first", "last"], CGRect(x: 0, y: 0, width: 100, height: 100), true, false)])
         try begin(walk, at: "first")
-        XCTAssertEqual((try tabStops(walk, 3)), ["last", "first", "last"])
+        XCTAssertEqual(tabStops(walk, 3), ["last", "first", "last"])
     }
 
     func testDesktopStageReportsComposingForFieldAndEditorAndResetsCursorForModal() throws {
