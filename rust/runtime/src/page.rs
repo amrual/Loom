@@ -263,6 +263,7 @@ struct Interaction {
     text_action_hover: crate::controls::text_actions::TextActionHover,
     revision: Option<u64>,
     missed: Vec<InstanceId>,
+    passed: Vec<InstanceId>,
     rich_text: Option<(u64, u32, bool)>,
     resting: crate::controls::tooltip::RestingPointer,
     typing: Option<crate::controls::typing::Typing>,
@@ -3433,6 +3434,12 @@ impl<'doc> Page<'doc> {
         state.missed = layers;
     }
 
+    pub fn let_through(&mut self, layers: Vec<InstanceId>) {
+        let state = self.interaction.get_or_insert_with(Box::default);
+        state.view.restore_missed();
+        state.passed = layers;
+    }
+
     pub fn check_press_target(&mut self, window: bool, topmost: bool) {
         if let Some(state) = &mut self.interaction {
             state.controls.check_press_target(window, topmost);
@@ -5479,7 +5486,7 @@ impl<'doc> Page<'doc> {
             interaction.revision = Some(self.revision);
         }
         interaction.view.project_motion(&self.layout);
-        interaction.view.miss(&interaction.missed, &self.layout);
+        interaction.view.miss(&[&interaction.missed[..], &interaction.passed].concat(), &self.layout);
         interaction.view.place_panels(&self.session);
         Ok(())
     }

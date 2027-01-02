@@ -1635,6 +1635,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if question.first == 8, question.count > 17 {
             func number(_ at: Int) -> Double { Double(bitPattern: question[at ..< at + 8].reversed().reduce(0) { $0 << 8 | UInt64($1) }) }
             let slot = String(decoding: question.dropFirst(17), as: UTF8.self)
+            if let shape = mountedLayers.first(where: { Painter.source($0.element) == slot })?.hosted as? LoomHostedHitShape { return [shape.takesPointer(at: CGPoint(x: number(1), y: number(9))) ? 1 : 0] }
             guard let view = (inLayers[slot] ?? embedded?(slot))?.hostingView else { return nil }
             return [view.reachedHit(at: view.convert(CGPoint(x: number(1), y: number(9)), to: nil)) == nil ? 0 : 1]
         }

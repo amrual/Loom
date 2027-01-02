@@ -64,6 +64,26 @@ fn under(page: u64, at: Point) -> Option<(Vec<(String, InstanceId, bool, Point)>
     })
 }
 
+pub fn ask_shapes(page: u64, at: Point, holds: impl Fn(&str) -> bool) {
+    let mut passed = Vec::new();
+    loop {
+        with(page, |page| {
+            page.let_through(passed.clone());
+            Some(())
+        });
+        let found = under(page, at).and_then(|(under, _)| under.into_iter().find(|(name, _, blocks, _)| *blocks && !holds(name)));
+        let Some((name, media, _, local)) = found else { return };
+        if crate::ask_children(page, hit_question(&name, local)).as_deref() != Some(&[0]) {
+            return;
+        }
+        passed.push(media);
+    }
+}
+
+fn hit_question(name: &str, at: Point) -> Vec<u8> {
+    [&[HIT][..], &at.x.to_le_bytes(), &at.y.to_le_bytes(), name.as_bytes()].concat()
+}
+
 fn lets(held: Held, at: Point) -> Option<bool> {
     Some(!held.passes_through || pointer::takes_pointer(held.page, at.x, at.y, 0)?)
 }
@@ -73,8 +93,7 @@ pub fn ask_hits(page: u64, at: Point, mut heard: Vec<Heard>, inner: impl Fn(&str
         if let Some(held) = inner(&name, local) && lets(held, local) == Some(true) {
             let known = heard.iter().find(|told| told.page == held.page && told.at == local).map(|told| told.takes);
             let takes = !held.asks || known.unwrap_or_else(|| {
-                let told = [&[HIT][..], &local.x.to_le_bytes(), &local.y.to_le_bytes(), name.as_bytes()].concat();
-                let takes = crate::ask_children(page, told).as_deref() == Some(&[1]);
+                let takes = crate::ask_children(page, hit_question(&name, local)).as_deref() == Some(&[1]);
                 heard.push(Heard { page: held.page, at: local, takes });
                 takes
             });

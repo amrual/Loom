@@ -682,6 +682,10 @@ impl Page {
             return self.point_at_menu(kind, at);
         }
         self.overhear_pointer(kind, at, button, clicks, modifiers);
+        if matches!((kind, button), (0, 0) | (1, _) | (3, _)) {
+            let [x, y] = at;
+            loom_bridge::ask_shapes(self.0.id, Point { x, y }, |slot| self.held_in(slot).is_some());
+        }
         if self.is_alone() {
             return self.own_pointer(kind, at, button, clicks, modifiers);
         }
