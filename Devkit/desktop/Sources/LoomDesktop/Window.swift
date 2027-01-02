@@ -74,18 +74,22 @@ enum Desktop {
         if let shot = options.shot {
             #if LOOM_CAPTURE
             problem = nil
+            if let page = main.lead() { loom_host_open_window(0, screen.title, width, height, false, false, page) }
+            else { Log.warn("the app draws this capture: its window leads no page") }
             let captured = loom_host_capture(shot, width, height, Float(options.scale), { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
                                          scroll, { key($0, $1, $2) }, { index in
                 deliverReplies()
                 guard Int(index) < Desktop.steps.count else {
                     let extra = Int(index) - Desktop.steps.count
-                    if extra < 16, Desktop.stage?.awaitsPictures() == true || extra == 0 && index > 0 { return true }
+                    if extra < 16, Desktop.stage?.awaitsPictures() == true || extra == 0 && index > 0 { return 0 }
                     saveTree()
                     cutPicture()
-                    return false
+                    return -1
                 }
-                perform(Desktop.steps[Int(index)], at: Int(index))
-                return true
+                let step = Desktop.steps[Int(index)]
+                perform(step, at: Int(index))
+                if case let .wait(seconds) = step { return max(0, seconds) }
+                return 0
             })
             if let problem { throw problem }
             return captured

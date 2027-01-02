@@ -214,6 +214,13 @@ fn running() -> Option<Page> {
     RUNNING.with_borrow(Clone::clone)
 }
 
+#[cfg(feature = "capture")]
+pub(super) fn wait_led(seconds: f64) {
+    if let Some(page) = running().filter(Page::is_led) {
+        page.wait(seconds);
+    }
+}
+
 pub(super) fn checks_window() -> bool {
     running().is_some_and(|page| loom_bridge::with_page(page.0.id, |page| page.checks_window()) == Some(true))
 }
@@ -501,7 +508,7 @@ impl Page {
             call.with(|args| match call.kind {
                 CallKind::Event if self.takes(&call.name, args) => (),
                 CallKind::Event => program.event(self, &call.name, args),
-                CallKind::Source { slot, generation } if call.name == "motion.reduced" && !self.0.view.get().is_capturing => {
+                CallKind::Source { slot, generation } if call.name == "motion.reduced" && (self.0.is_guest || !self.0.view.get().is_capturing) => {
                     self.0.motion_sources.borrow_mut().insert(slot, generation);
                     self.answer(Call(call.kind), Ok(Input::Bool(self.0.system.get().reduces_motion)));
                 }
@@ -679,6 +686,7 @@ impl Page {
     fn frame(&self, size: [f32; 2], scale: f32, time: f64) {
         if self.0.is_guest {
             self.look_as_told();
+            self.0.view.set(View { is_capturing: window::is_capturing(), ..self.0.view.get() });
         }
         let view = self.0.view.get();
         let [is_active, is_key] = if view.is_capturing { [true; 2] } else { [window::loom_host_active(), window::is_key_window()] };

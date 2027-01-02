@@ -779,7 +779,7 @@ mod tests {
         extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
         extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
         extern "C" fn key(_: u32, _: u32, _: u32) {}
-        extern "C" fn stop(_: u32) -> bool { false }
+        extern "C" fn stop(_: u32) -> f64 { -1. }
         let _guard = exclusive();
         let options = loom_compiler::Options {
             trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),

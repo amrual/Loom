@@ -1478,6 +1478,156 @@ mod tests {
         SHIELD.take();
     }
 
+    thread_local! {
+        static HOST_FRAMES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    extern "C" fn counted_frame(_: f32, _: f32, _: f32, _: f64) {
+        HOST_FRAMES.set(HOST_FRAMES.get() + 1);
+    }
+
+    extern "C" fn two_steps(index: u32) -> f64 {
+        if index < 2 { 0. } else { -1. }
+    }
+
+    fn captured_by_host([width, height]: [f32; 2], step: extern "C" fn(u32) -> f64) -> image::RgbaImage {
+        let path = std::env::temp_dir().join(format!("loom-led-capture-{}-{width}.png", std::process::id()));
+        let named = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        assert!(window::loom_host_capture(named.as_c_str().into(), width, height, 2., counted_frame, mouse, scroll, key, step));
+        let picture = image::open(&path).unwrap().into_rgba8();
+        std::fs::remove_file(path).unwrap();
+        picture
+    }
+
+    fn reddish(picture: &image::RgbaImage) -> usize {
+        picture.pixels().filter(|pixel| pixel.0[0] > 200 && pixel.0[1] < 60).count()
+    }
+
+    #[test]
+    fn a_picture_taken_after_a_page_was_invited_is_drawn_by_the_page_and_not_by_the_host() {
+        let _guard = media::tests::exclusive();
+        let page = page_of(7, "Rect().fill(\"#ff0000\").fillWidth().fillHeight()");
+        for round in 0..2 {
+            loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
+            let picture = captured_by_host([200., 100.], two_steps);
+            assert_eq!(HOST_FRAMES.replace(0), 0, "round {round}");
+            assert!(reddish(&picture) > 400 * 100, "round {round}");
+            assert!(loom_bridge::seat_page(page).is_some(), "the page is free after the picture, round {round}");
+            loom_bridge::unseat_page(page);
+        }
+        assert!(loom_bridge::loom_bridge_free(page));
+    }
+
+    extern "C" fn hours_later(index: u32) -> f64 {
+        window::set_test_time(Some(3600. * f64::from(index + 1)));
+        if index < 2 { 0. } else { -1. }
+    }
+
+    #[test]
+    fn a_page_draws_its_picture_at_the_time_of_the_picture_and_not_at_the_time_of_the_day() {
+        let _guard = media::tests::exclusive();
+        let page = page_of(7, "state isLate = false\nRect().fill(isLate ? \"#00ff00\" : \"#ff0000\").fillWidth().fillHeight().onAppear { after(5) { isLate = true } }");
+        window::set_test_time(Some(0.));
+        loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
+        let picture = captured_by_host([200., 100.], hours_later);
+        window::set_test_time(None);
+        assert!(reddish(&picture) > 400 * 100);
+        assert!(loom_bridge::loom_bridge_free(page));
+    }
+
+    extern "C" fn two_waits(index: u32) -> f64 {
+        match index {
+            0 => 4.,
+            1 => 2.,
+            2 | 3 => 0.,
+            _ => -1.,
+        }
+    }
+
+    extern "C" fn a_short_wait(index: u32) -> f64 {
+        match index {
+            0 => 4.,
+            1 => f64::NAN,
+            2 => f64::INFINITY,
+            3 => f64::NEG_INFINITY,
+            _ => -1.,
+        }
+    }
+
+    #[test]
+    fn a_wait_of_a_picture_moves_the_clock_of_the_page_and_its_timer_fires_once_at_its_time() {
+        const COUNTS: &str = "state fired = 0\nRect().fill(fired == 0 ? \"#ff0000\" : fired == 1 ? \"#00ff00\" : \"#0000ff\").fillWidth().fillHeight().onAppear { after(5) { fired = fired + 1 } }";
+        let _guard = media::tests::exclusive();
+        for (step, colour) in [(two_waits as extern "C" fn(u32) -> f64, [0, 255, 0]), (a_short_wait, [255, 0, 0]), (two_steps, [255, 0, 0])] {
+            let page = page_of(7, COUNTS);
+            loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
+            let picture = captured_by_host([200., 100.], step);
+            assert_eq!(picture.get_pixel(picture.width() / 2, picture.height() / 2).0[..3], colour);
+            assert!(loom_bridge::loom_bridge_free(page));
+        }
+        assert_eq!(HOST_FRAMES.replace(0), 0);
+    }
+
+    extern "C" fn types_in_the_field(index: u32) -> f64 {
+        match index {
+            0 => {
+                for kind in [0, 1, 2] {
+                    window::loom_host_send_mouse(kind, 100., 50., false, 1);
+                }
+                0.
+            }
+            1 => {
+                for letter in [c"s", c"3", c"c"] {
+                    window::loom_host_send_key(letter.into(), true, false);
+                }
+                0.
+            }
+            _ => -1.,
+        }
+    }
+
+    #[test]
+    fn a_picture_of_a_led_window_holds_nothing_of_a_hidden_field_or_a_protected_view() {
+        const RED: &str = "Rect().fill(\"#ff0000\").fillWidth().fillHeight()";
+        let _guard = media::tests::exclusive();
+        let field = format!("ZStack {{ {RED}\n{SECRET} }}");
+        let sources = [
+            (RED.to_owned(), two_steps as extern "C" fn(u32) -> f64, true),
+            (field.clone(), two_steps, true),
+            (field, types_in_the_field, false),
+            (format!("{RED}.preventsCapture()"), two_steps, false),
+            (format!("ZStack {{ {RED}\nRect().fill(\"#ff0000\").frame(width: 50, height: 50).preventsCapture() }}"), two_steps, false),
+        ];
+        for (source, step, is_shown) in sources {
+            let page = page_of(7, &source);
+            loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
+            let picture = captured_by_host([200., 100.], step);
+            assert_eq!(reddish(&picture) > 0, is_shown, "{source}");
+            assert!(loom_bridge::loom_bridge_free(page));
+        }
+        assert_eq!(HOST_FRAMES.replace(0), 0);
+    }
+
+    #[test]
+    fn a_page_that_no_picture_takes_does_not_stay_seated() {
+        two(|_, _, _| {
+            let page = page_of(7, TAPS);
+            loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
+            captured_by_host([200., 100.], two_steps);
+            assert!(HOST_FRAMES.replace(0) > 0);
+            assert!(loom_bridge::seat_page(page).is_some());
+            loom_bridge::unseat_page(page);
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_picture_without_a_page_is_still_drawn_by_the_host() {
+        let _guard = media::tests::exclusive();
+        captured_by_host([200., 101.], two_steps);
+        assert!(HOST_FRAMES.replace(0) > 0);
+    }
+
     #[test]
     fn guarded_content_of_a_page_or_an_inner_page_shields_its_window() {
         const GUARDED: &str = "state isShown = 1\nif isShown != 0 { Rect().preventsCapture().frame(width: 20, height: 20) }\nMedia(\"inner\").frame(width: 20, height: 20)";

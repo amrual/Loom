@@ -110,6 +110,7 @@ final class HostWindow: LoomRenderWindow {
         LoomTypingHold.changed = { Desktop.windows.values.forEach { $0.screen?.askAgain() } }
         return stage?.lead { [weak self] arrange in
             self?.perform {
+                Shot.advance(to: Desktop.ahead)
                 Desktop.stepFrames()
                 arrange()
             }

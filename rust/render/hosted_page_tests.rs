@@ -365,13 +365,13 @@ fn film(page: Page, steps: Vec<Step>) -> (Page, Vec<Vec<String>>, Vec<u8>) {
             shown.as_mut().unwrap().page.show();
         });
     }
-    extern "C" fn step(index: u32) -> bool {
+    extern "C" fn step(index: u32) -> f64 {
         SHOWN.with_borrow_mut(|shown| {
             let shown = shown.as_mut().unwrap();
             shown.calls.push(std::mem::take(&mut shown.page.calls));
-            let Some(step) = shown.steps.get(index as usize) else { return false };
+            let Some(step) = shown.steps.get(index as usize) else { return -1. };
             step(&mut shown.page);
-            true
+            0.
         })
     }
     extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
