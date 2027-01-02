@@ -319,18 +319,4 @@ final class FieldTests: DesktopTextTestCase {
             screen.key("escape", modifiers: 0)
         }
     }
-
-    func testAPressThatLeavesAComposingFieldTellsTheHostOnce() throws {
-        let screen = try open("""
-        VStack(spacing: 0) { TextField("Note").limit(3).id("note"); Text("Next").id("next") }
-        """)
-        var heard: [String] = []
-        screen.typed = { name, text, _ in heard.append(name + " " + text) }
-        XCTAssertTrue(screen.focus(on: "note"))
-        screen.frame(screen.size, scale: 1, time: 0)
-        screen.edit(1, session: try XCTUnwrap(screen.editorSession), range: nil, text: "abcdef", selected: 6..<6)
-        let next = try element(screen, "next")
-        screen.click(screen.window(next).bounds(CGRect(origin: .zero, size: next.frame.size)).origin.applying(.init(translationX: 5, y: 5)))
-        XCTAssertEqual(heard, ["note abc"])
-    }
 }

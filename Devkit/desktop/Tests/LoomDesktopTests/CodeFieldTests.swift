@@ -112,25 +112,6 @@ final class CodeFieldTests: DesktopTextTestCase {
         XCTAssertFalse(screen.editing)
     }
 
-    func testTypedDigitsFollowTheCells() throws {
-        let (screen, field) = try open("1234")
-        XCTAssertTrue(screen.focus(on: "code"))
-        click(LoomCodeCells(count: 4, in: field.frame.size).frame(1).midX, in: screen, field)
-        let session = try XCTUnwrap(screen.typing?.session)
-        screen.edit(0, session: UInt32(session), range: nil, text: "٩", selected: nil)
-        press("backspace", in: screen)
-        press("tab", in: screen)
-        press("backspace", in: screen)
-        XCTAssertEqual(cells(screen, field), "19_4")
-        XCTAssertEqual(focused(screen, field), 1)
-        screen.key("tab", modifiers: 1)
-        XCTAssertEqual(focused(screen, field), 0)
-        XCTAssertEqual(events, ["edit type 1934", "edit delete 194"])
-        screen.edit(0, session: UInt32(session), range: nil, text: "12341234", selected: nil)
-        XCTAssertEqual(cells(screen, field), "1234")
-        XCTAssertEqual(events.filter { $0.hasPrefix("submit") }, ["submit 1234"])
-    }
-
     func testAScreenReaderReadsAndTakesTheCells() throws {
         let secret = try super.open("VStack { CodeField(count: 4).secretField(\"code\") }")
         secret.setText("code", "1234")

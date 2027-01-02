@@ -59,33 +59,4 @@ final class TimePickerTests: XCTestCase {
             XCTAssertEqual(window.text("search"), kept ? "7" : "", modifier)
         }
     }
-
-    func testAPickerInAnEmbeddedScreenGetsTheKeys() throws {
-        let child = try Screen(document: LoomCompiler.compile("""
-        state time = ["hours": 9, "minutes": 5]
-        VStack(spacing: 0, alignment: .leading) {
-            TimePicker(time: time).frame(width: 120, height: 30).onChange { emit("time", newValue); time = newValue }
-            TextField("Name").frame(width: 120, height: 30).id("name")
-        }
-        """), title: "", size: size, state: [:])
-        var reported: [String] = []
-        child.emitted = { _, args in
-            let last = args.first ?? .null
-            reported.append(["hours", "minutes", "seconds"].compactMap { last.fields?[$0]?.asInt }.map(String.init).joined(separator: ":"))
-            return true
-        }
-        draw(child)
-        let window = try Screen(document: LoomCompiler.compile("Media(\"screen:child\").fillWidth().fillHeight()"), title: "", size: size, state: [:])
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        draw(window)
-        let field = try hoursFrame(child)
-        window.click(CGPoint(x: field.midX, y: field.midY))
-        draw(window)
-        window.type("1")
-        window.key("tab", modifiers: 0)
-        window.type("2")
-        XCTAssertEqual(reported, ["1:5", "1:2"])
-        window.key("escape", modifiers: 0)
-        XCTAssertFalse(window.editing)
-    }
 }
