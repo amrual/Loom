@@ -566,7 +566,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         prepareDesktopText()
         let source = "ScrollView { List { for i in range(200) key i { Media(\"row\").frame(width: 20, height: 20).id(\"r\\(i)\") } } }"
-        let (_, view, stage) = try makeStage(source, size: CGSize(width: 100, height: 100), title: "List", media: { _, _ in LoomViewSlot(LoomHostView(frame: .zero)) })
+        let (window, view, stage) = try makeStage(source, size: CGSize(width: 100, height: 100), title: "List", media: { _, _ in LoomViewSlot(LoomHostView(frame: .zero)) })
+        self.window = window
         drawFrames(of: stage)
         XCTAssertNil(view.element(id: "r40"))
         sendLed { loom_host_send_scroll(50, 60, 0, -800) }
