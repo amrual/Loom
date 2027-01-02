@@ -379,3 +379,56 @@ fn the_copy_menu_of_a_view_lower_than_itself_stays_whole_in_the_window_and_copie
         true
     });
 }
+
+#[test]
+fn an_open_menu_of_an_inner_page_takes_the_keys_before_its_focused_control() {
+    const CHILD: &str = r#"ZStack(alignment: .topLeading) { VStack(spacing: 0, alignment: .leading) { Button("Press") { emit("pressed") }.id("button").frame(width: 200, height: 40); Text("Copyable").onLink { }.id("text") } }.fillWidth().fillHeight()"#;
+    let heard = Heard::default();
+    let mut inside = None;
+    let mut button_focus = None;
+    let focused = |inside: &Option<Page>| inside.as_ref().and_then(|page| page.with(|page| page.focused_identity()).flatten());
+    take_asked();
+    film(r#"Media("one").fillWidth().fillHeight()"#, [300., 300.], |index, page| {
+        match index {
+            0 => inside = Some(put_inside(page, "one", CHILD, &heard, "one")),
+            1 => {
+                click(page, 250., 250.);
+                press(page, "tab");
+            }
+            2 => {
+                button_focus = focused(&inside);
+                assert!(button_focus.is_some());
+            }
+            3 | 7 => right(page, [10., 48.]),
+            4 => {
+                assert_eq!(offered(page), ["Copy"]);
+                press(page, "enter");
+            }
+            5 => {
+                assert_eq!(offered(page), ["Copy"]);
+                press(page, "space");
+            }
+            6 => {
+                assert_eq!(offered(page), ["Copy"]);
+                press(page, "escape");
+            }
+            8 => {
+                assert_eq!(offered(page), ["Copy"]);
+                assert_eq!(focused(&inside), button_focus);
+                assert!(heard.borrow().is_empty());
+                take_asked();
+                press(page, "down");
+                press(page, "enter");
+            }
+            9 => {
+                assert_eq!(take_asked(), ["copy Copyable"]);
+                assert!(offered(page).is_empty());
+                assert!(heard.borrow().is_empty());
+                press(page, "enter");
+            }
+            10 => assert_eq!(heard.take(), ["one pressed"]),
+            _ => return false,
+        }
+        true
+    });
+}
