@@ -2433,6 +2433,44 @@ mod tests {
     }
 
     #[test]
+    fn named_keys_reach_an_editor_of_the_host_after_the_page_that_held_the_keys_left() {
+        two(|cx, _, _| {
+            let [outer, inner] = [page_of(7, OUTER), page_of(8, TAPS)];
+            VIEWS.set(vec![(7, Vec::new())]);
+            open_pages(cx, &[(7, outer)]);
+            let window = handle(7).unwrap();
+            let heard = |cx: &mut TestAppContext| {
+                ["q", "backspace", "left", "enter", "ctrl-a"].map(|key| {
+                    offers();
+                    press_key(cx, window, key);
+                    offers().into_iter().filter(|told| told[1] == 2 || told[1] == 4).map(|told| (told[1], told[2] & 3)).collect::<Vec<_>>()
+                })
+            };
+            OFFERS.set(Some(vec![5]));
+            click(cx, window);
+            OFFERS.set(Some(vec![4]));
+            let first = heard(cx);
+            HELD.set(vec![(7, "inner", inner)]);
+            stir_host(outer);
+            draw(cx, window);
+            click(cx, window);
+            HELD.take();
+            stir_host(outer);
+            draw(cx, window);
+            OFFERS.set(Some(vec![5]));
+            click(cx, window);
+            OFFERS.set(Some(vec![4]));
+            let key = vec![(2, 0), (2, 1)];
+            let every = [vec![(4, 0)], key.clone(), key.clone(), key.clone(), key];
+            assert_eq!(first, every);
+            assert_eq!(heard(cx)[1..], every[1..], "after the page that held the keys left");
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(outer));
+        });
+    }
+
+    #[test]
     fn a_press_is_offered_to_the_views_of_the_host_first_and_only_while_it_has_some() {
         two(|cx, _, _| {
             let page = page_of(7, TAPS);

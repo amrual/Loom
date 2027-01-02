@@ -1071,7 +1071,12 @@ impl Page {
         if asks && self.host_takes_key(KeyTurn::First, name, modifiers) {
             return;
         }
-        let Some(typist) = self.hand_keys().0 else { return };
+        let Some(typist) = self.hand_keys().0 else {
+            if asks && !self.tree().iter().any(Self::keeps_shortcuts) {
+                self.host_takes_key(KeyTurn::Second, name, modifiers);
+            }
+            return;
+        };
         let before = typist.selected_now();
         if Rc::ptr_eq(&typist.0, &self.0) {
             self.own_key(name, modifiers, None, asks);
