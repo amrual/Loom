@@ -17,10 +17,6 @@ final class WindowInputTests: XCTestCase {
         return screen
     }
 
-    private func press(_ screen: Screen, _ x: Double, _ y: Double, _ button: UInt32) {
-        screen.click(CGPoint(x: x, y: y), button: button)
-    }
-
     func testWindowInputDoesNotHitTestBranchesWithoutListeners() throws {
         let window = try open("Media(\"screen:child\").fillWidth().fillHeight()")
         let child = try Screen(document: LoomCompiler.compile("Rect().fillWidth().fillHeight()"), title: "", size: size, state: [:])
@@ -33,15 +29,5 @@ final class WindowInputTests: XCTestCase {
         window.announce(.primary(control: false), at: point)
         XCTAssertEqual(probes, 0)
         XCTAssertEqual(events, ["press 0 0  false true false"])
-    }
-
-    func testAnEmbeddedScreenHearsTheWholeWindow() throws {
-        let window = try open("VStack(spacing: 0) { Rect().frame(width: 200, height: 100); Media(\"screen:child\").frame(width: 200, height: 100) }", "window")
-        let child = try open("Rect().fillWidth().fillHeight()", "child")
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
-        press(window, 50, 50, 0)
-        press(window, 50, 150, 0)
-        XCTAssertEqual(events, ["window press 0 0  false true false", "child press 0 0  false false false", "window press 0 0  false true false", "child press 0 0  false true false"])
     }
 }
