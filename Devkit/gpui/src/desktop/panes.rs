@@ -2900,6 +2900,7 @@ mod tests {
             assert_ne!(taps_of(page), tapped[0]);
             assert_eq!(taps_of(photo), tapped[1]);
             HITS.set(vec![(7, vec![1])]);
+            ASKED_HITS.take();
             cx.simulate_mouse_move(point(px(100.), px(50.)), None, Default::default());
             cx.run_until_parked();
             assert_eq!(ASKED_HITS.take().len(), 1);
