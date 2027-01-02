@@ -39,3 +39,95 @@ fn menu_and_selection(page: &Page) -> (Vec<String>, Option<std::ops::Range<usize
         (rows.unwrap_or_default(), page.field_edit().map(|edit| edit.selection()))
     }).unwrap()
 }
+
+pub(super) const RUSSIAN: [(&str, &str); 8] = [("VoiceOver.Common.Undo", "Отменить"), ("VoiceOver.Common.Redo", "Повторить"), ("uRl-iY-unG.title", "Вырезать"),
+    ("x3v-GG-iWU.title", "Копировать"), ("gVA-U4-sdL.title", "Вставить"), ("pa3-QI-u2k.title", "Удалить"), ("Ruw-6m-B2m.title", "Выбрать все"),
+    ("Text.Context.Copy.Link", "Копировать ссылку")];
+
+fn translated(strings: &[(&str, &str)], source: &str, step: impl FnMut(u32, &Page) -> bool) {
+    let _guard = exclusive();
+    let libraries = Libraries::standard();
+    let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
+    let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+    let document = Document {
+        bytes: &bytes, trust: Trust::App, is_dark: false, is_right_to_left: false, background: None, glass: None,
+        state: &[], functions: &[], environment: Environment::new(strings, &[]).unwrap(), pictures: Rc::new(|_| None),
+        models: Vec::new(), sounds: None, fonts: None, menu: None, is_fixture: false, checks_words: false,
+    };
+    picture(document, [900., 300.], 1., Told(Heard::default()), step).unwrap();
+}
+
+fn right_click(page: &Page, x: f32, y: f32) {
+    let (button, position, modifiers) = (MouseButton::Right, at(x, y), Modifiers::default());
+    page.input(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false }));
+    page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }));
+}
+
+fn menu_widths(page: &Page) -> (f64, Vec<(String, f64)>) {
+    page.with(|page| {
+        let menu = page.edit_menus().open().unwrap();
+        (menu.frame.width, menu.rows.iter().map(|row| (row.title.clone(), row.frame.width)).collect())
+    }).unwrap()
+}
+
+#[test]
+fn the_shown_menu_of_every_kind_of_field_and_its_reader_are_in_the_language_of_the_app() {
+    let words = RUSSIAN.map(|word| word.1)[..7].to_vec();
+    for modifiers in ["", ".secure()", ".lineLimit(5)"] {
+        let source = format!("state text = \"word\"\nTextField(\"Name\", text: $text){modifiers}.fillWidth().fillHeight()");
+        let mut shown = Vec::new();
+        translated(&RUSSIAN, &source, |index, page| {
+            match index {
+                0 => right_click(page, 5., 150.),
+                1 => {
+                    shown.push(menu_widths(page).1.into_iter().map(|row| row.0).collect::<Vec<_>>());
+                    shown.push(read_aloud(page).into_iter().map(|row| row.texts[0].clone()).collect());
+                }
+                _ => return false,
+            }
+            true
+        });
+        assert_eq!(shown, [words.clone(), words.clone()], "{modifiers}");
+    }
+}
+
+#[test]
+fn the_menu_is_as_wide_as_its_longest_word() {
+    let long = "Выделить ".repeat(20);
+    for (word, expected) in [("All", Some(160.)), ("Выделить весь текст этого поля", None), (long.as_str(), Some(320.))] {
+        let source = format!("state text = \"word\"\nVStack(spacing: 0) {{ if text == \"word\" {{ Text(\"{word}\").fontSize(13).lineLimit(1) }} TextField(\"Name\", text: $text).fillWidth().fillHeight() }}");
+        let (mut written, mut shown) = (0., (0., Vec::new()));
+        translated(&[("Ruw-6m-B2m.title", word)], &source, |index, page| {
+            match index {
+                0 => {
+                    written = read_aloud(page).iter().find(|row| row.texts[0] == word).map_or(0., |row| f64::from(row.frame[2]));
+                    right_click(page, 5., 150.);
+                }
+                1 => shown = menu_widths(page),
+                _ => return false,
+            }
+            true
+        });
+        assert_eq!(shown.0, expected.unwrap_or_else(|| written.ceil() + 30.), "{word}");
+        if expected.is_none() {
+            assert!((131. ..=290.).contains(&written) && shown.1.iter().all(|row| row.1 - 20. >= written), "{written} {shown:?}");
+        }
+    }
+}
+
+#[test]
+fn a_screen_reader_names_the_fields_of_a_time_and_of_a_code_in_the_language_of_the_app() {
+    let source = r#"VStack { TimePicker(time: ["hours": 9, "minutes": 5, "seconds": 7]).frame(width: 120, height: 30) CodeField(count: 2) }"#;
+    let russian = [("VoiceOver.Common.Time", "Время"), ("VoiceOver.Common.Hours", "Часы"), ("VoiceOver.Common.Minutes", "Минуты"), ("VoiceOver.Common.DigitOf", "Цифра %1$d из %2$d")];
+    for (strings, names) in [
+        (&russian[..], ["Время", "Часы", "Минуты", "Seconds", "", "Цифра 1 из 2", "Цифра 2 из 2"]),
+        (&[][..], ["Time", "Hours", "Minutes", "Seconds", "", "Digit 1 of 2", "Digit 2 of 2"]),
+    ] {
+        let mut read = Vec::new();
+        translated(strings, source, |_, page| {
+            read = read_aloud(page).into_iter().map(|row| row.texts[0].clone()).collect::<Vec<_>>();
+            false
+        });
+        assert_eq!(read, names);
+    }
+}
