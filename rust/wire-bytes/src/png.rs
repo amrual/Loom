@@ -20,6 +20,46 @@ pub fn encode(width: u32, height: u32, bgra: &[u8]) -> Option<Vec<u8>> {
     encode_rows(width, height, stride, bgra, false)
 }
 
+const STRAIGHT_RECIP: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut alpha = 0usize;
+    while alpha < 256 {
+        let divisor = if alpha == 0 { 1 } else { alpha as u32 };
+        table[alpha] = (1u32 << 24).div_ceil(divisor);
+        alpha += 1;
+    }
+    table
+};
+
+#[inline]
+fn straight_channel(value: u8, bias: u32, recip: u64) -> u8 {
+    let numerator = u64::from(u32::from(value) * 255 + bias);
+    ((numerator * recip) >> 24).min(255) as u8
+}
+
+#[inline]
+fn convert_bgra_row(src: &[u8], dst: &mut [u8]) {
+    for (&[b, g, r, a], out) in src
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(dst.as_chunks_mut::<4>().0)
+    {
+        *out = if a == 255 {
+            [r, g, b, 255]
+        } else {
+            let bias = u32::from(a / 2);
+            let recip = u64::from(STRAIGHT_RECIP[usize::from(a)]);
+            [
+                straight_channel(r, bias, recip),
+                straight_channel(g, bias, recip),
+                straight_channel(b, bias, recip),
+                a,
+            ]
+        };
+    }
+}
+
 pub fn encode_rows(
     width: u32,
     height: u32,
@@ -41,17 +81,18 @@ pub fn encode_rows(
     let raw_size = width_bytes.checked_add(1)?.checked_mul(height as usize)?;
     let mut raw = Vec::new();
     raw.try_reserve_exact(raw_size).ok()?;
-    for row in pixels[..required].chunks(stride) {
-        raw.push(0);
-        if rgba {
+    if rgba {
+        for row in pixels[..required].chunks(stride) {
+            raw.push(0);
             raw.extend_from_slice(row);
-            continue;
         }
-        for &[b, g, r, a] in row[..width_bytes].as_chunks::<4>().0 {
-            let divisor = u32::from(a).max(1);
-            let straight =
-                |value| ((u32::from(value) * 255 + divisor / 2) / divisor).min(255) as u8;
-            raw.extend([straight(r), straight(g), straight(b), a]);
+    } else {
+        raw.resize(raw_size, 0);
+        for (row, out_row) in pixels[..required]
+            .chunks(stride)
+            .zip(raw.chunks_exact_mut(width_bytes + 1))
+        {
+            convert_bgra_row(&row[..width_bytes], &mut out_row[1..]);
         }
     }
 
@@ -98,6 +139,33 @@ mod tests {
         assert!(encode_rows(1, 2, usize::MAX, &padded, false).is_none());
         assert!(encode_rows(1, 2, 0, &padded, true).is_none());
         assert!(encode(1, 2, &padded).is_none());
+    }
+
+    #[test]
+    fn bgra_unpremultiply_matches_division_for_every_byte_pair() {
+        let mut bgra = Vec::with_capacity(256 * 4);
+        let mut expected = Vec::with_capacity(256 * 4);
+        for alpha in 0..=255u8 {
+            bgra.clear();
+            expected.clear();
+            let divisor = u32::from(alpha).max(1);
+            for value in 0..=255u8 {
+                let g = value.wrapping_mul(37);
+                let r = value.wrapping_mul(113);
+                bgra.extend_from_slice(&[value, g, r, alpha]);
+                let straight = |channel: u8| {
+                    ((u32::from(channel) * 255 + divisor / 2) / divisor).min(255) as u8
+                };
+                expected.extend_from_slice(&[straight(r), straight(g), straight(value), alpha]);
+            }
+            let mut out = vec![0u8; 256 * 4];
+            convert_bgra_row(&bgra, &mut out);
+            assert_eq!(out, expected, "alpha {alpha}");
+            let png = encode(256, 1, &bgra).unwrap();
+            let raw = crate::inflate_zlib(&png[41..png.len() - 16], 256 * 4 + 1).unwrap();
+            assert_eq!(raw[0], 0);
+            assert_eq!(&raw[1..], expected.as_slice(), "encoded alpha {alpha}");
+        }
     }
 
     #[test]

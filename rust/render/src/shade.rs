@@ -520,9 +520,38 @@ impl BuiltinShade<'_> {
     }
 
     fn tint(&self, content: &Content<'_>) -> Vec<u8> {
+        const PART: f32 = 1.0 / 255.0;
+        const COARSE: f32 = f32::from_bits(PART.to_bits() & !0xff);
+        const FINE: f32 = (1.0 / 255.0 - COARSE as f64) as f32;
+        let norm = |v: u8| {
+            let f = f32::from(v);
+            f * COARSE + f * FINE
+        };
         let ([tr, tg, tb, _], amount) = (premultiplied(self.arguments[0], CLEAR), self.number(1, 1.).clamp(0., 1.));
         let mut out = vec![0u8; content.pixels.len() * 4];
         let dst = out.as_chunks_mut::<4>().0;
+        let opaque_lut = (content.pixels.len() >= 1024).then(|| -> [[u8; 256]; 3] {
+            let build = |t: f32| -> [u8; 256] {
+                let ta = t * U8_NORM[255];
+                from_fn(|i| {
+                    let c = U8_NORM[i];
+                    ((c + (ta - c) * amount) * 255. + 0.5) as u8
+                })
+            };
+            [build(tr), build(tg), build(tb)]
+        });
+        let tint_slice = |out_slice: &mut [[u8; 4]], src_slice: &[[u8; 4]]| {
+            for (pixel, &[rb, gb, bb, ab]) in out_slice.iter_mut().zip(src_slice) {
+                let r = norm(rb);
+                let g = norm(gb);
+                let b = norm(bb);
+                let a = norm(ab);
+                let or = ((r + (tr * a - r) * amount) * 255. + 0.5) as u8;
+                let og = ((g + (tg * a - g) * amount) * 255. + 0.5) as u8;
+                let ob = ((b + (tb * a - b) * amount) * 255. + 0.5) as u8;
+                *pixel = [or.min(ab), og.min(ab), ob.min(ab), ab];
+            }
+        };
         let n_workers = par_workers(content.pixels.len().saturating_mul(4), content.rows, 500_000, 350_000).min(6);
         let band = strip_rows(content.rows, n_workers);
         let cols = content.columns;
@@ -530,16 +559,31 @@ impl BuiltinShade<'_> {
             dst.chunks_mut(band * cols).zip(content.pixels.chunks(band * cols)),
             n_workers,
             |(out_chunk, src_chunk)| {
-                for (pixel, &[rb, gb, bb, ab]) in out_chunk.iter_mut().zip(src_chunk) {
-                    let r = f32::from(rb) / 255.;
-                    let g = f32::from(gb) / 255.;
-                    let b = f32::from(bb) / 255.;
-                    let a = f32::from(ab) / 255.;
-                    let or = ((r + (tr * a - r) * amount) * 255. + 0.5) as u8;
-                    let og = ((g + (tg * a - g) * amount) * 255. + 0.5) as u8;
-                    let ob = ((b + (tb * a - b) * amount) * 255. + 0.5) as u8;
-                    let oa = (a * 255. + 0.5) as u8;
-                    *pixel = [or.min(oa), og.min(oa), ob.min(oa), oa];
+                let Some(ref luts) = opaque_lut else {
+                    tint_slice(out_chunk, src_chunk);
+                    return;
+                };
+                let (out_blocks, out_rest) = out_chunk.as_chunks_mut::<16>();
+                let (src_blocks, src_rest) = src_chunk.as_chunks::<16>();
+                for (out_block, src_block) in out_blocks.iter_mut().zip(src_blocks) {
+                    let a0 = src_block[0][3];
+                    if a0 == 255 && src_block.iter().all(|p| p[3] == 255) {
+                        for (pixel, &[rb, gb, bb, _]) in out_block.iter_mut().zip(src_block) {
+                            *pixel = [
+                                luts[0][usize::from(rb)],
+                                luts[1][usize::from(gb)],
+                                luts[2][usize::from(bb)],
+                                255,
+                            ];
+                        }
+                    } else if a0 == 0 && src_block.iter().all(|p| p[3] == 0) {
+                        continue;
+                    } else {
+                        tint_slice(out_block, src_block);
+                    }
+                }
+                if !src_rest.is_empty() {
+                    tint_slice(out_rest, src_rest);
                 }
             },
         );
@@ -2056,6 +2100,96 @@ mod tests {
             let got = shade.draw_base(&content).unwrap();
             let want = ref_draw_base(&shade, &content);
             assert_eq!(got, want, "shade mismatch case={case} kind={kind:?} {w}x{h} density={density:?} mode={mode}");
+        }
+    }
+
+    #[test]
+    fn tint_fast_path_matches_reference_across_sizes_alphas_and_edges() {
+        const PART: f32 = 1.0 / 255.0;
+        const COARSE: f32 = f32::from_bits(PART.to_bits() & !0xff);
+        const FINE: f32 = (1.0 / 255.0 - COARSE as f64) as f32;
+        for ab in 0..=255u8 {
+            let f = f32::from(ab);
+            assert_eq!((f * COARSE + f * FINE).to_bits(), (f / 255.0).to_bits());
+            assert_eq!((f / 255. * 255. + 0.5) as u8, ab);
+        }
+        let baseline_tint = |shade: &BuiltinShade<'_>, content: &Content<'_>| -> Vec<u8> {
+            let ([tr, tg, tb, _], amount) =
+                (premultiplied(shade.arguments[0], CLEAR), shade.number(1, 1.).clamp(0., 1.));
+            let mut out = vec![0u8; content.pixels.len() * 4];
+            for (pixel, &[rb, gb, bb, ab]) in out.as_chunks_mut::<4>().0.iter_mut().zip(content.pixels) {
+                let r = f32::from(rb) / 255.;
+                let g = f32::from(gb) / 255.;
+                let b = f32::from(bb) / 255.;
+                let a = f32::from(ab) / 255.;
+                let or = ((r + (tr * a - r) * amount) * 255. + 0.5) as u8;
+                let og = ((g + (tg * a - g) * amount) * 255. + 0.5) as u8;
+                let ob = ((b + (tb * a - b) * amount) * 255. + 0.5) as u8;
+                let oa = (a * 255. + 0.5) as u8;
+                *pixel = [or.min(oa), og.min(oa), ob.min(oa), oa];
+            }
+            out
+        };
+        let edge_colors: [Color; 9] = [
+            [0.0, 0.0, 0.0, 0.0],
+            [0.2, 0.55, 0.9, 0.85],
+            [1.0, 1.0, 1.0, 1.0],
+            [f32::NAN, 0.5, 0.25, 1.0],
+            [f32::INFINITY, f32::NEG_INFINITY, -0.0, 0.5],
+            [0.3, 0.7, 0.1, f32::NAN],
+            [0.3, 0.7, 0.1, f32::INFINITY],
+            [2.0, -1.0, 0.5, 1.0],
+            [-0.0, -0.0, -0.0, 1.0],
+        ];
+        let edge_amounts = [0.0, 0.25, 0.5, 0.73, 1.0, -0.5, 1.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+        for &(w, h) in &[(1usize, 1usize), (16, 16), (32, 31), (32, 32), (48, 32), (35, 31)] {
+            for mode in 0..3 {
+                let mut pixels = Vec::with_capacity(w * h);
+                for i in 0..w * h {
+                    let ab = match mode {
+                        0 => 255,
+                        1 => 0,
+                        _ => match i / 16 % 4 {
+                            0 => 255,
+                            1 => 0,
+                            _ => match i % 5 {
+                                0 => 0,
+                                1 => 255,
+                                _ => 1 + ((i * 37) % 254) as u8,
+                            },
+                        },
+                    };
+                    let rb = ((i * 53 + 17) % 256) as u8;
+                    let gb = ((i * 97 + 41) % 256) as u8;
+                    let bb = ((i * 131 + 73) % 256) as u8;
+                    pixels.push([rb, gb, bb, ab]);
+                }
+                let content = Content {
+                    pixels: &pixels,
+                    columns: w,
+                    rows: h,
+                    origin: [0.0, 0.0],
+                    density: [1.0, 1.0],
+                };
+                for &color in &edge_colors {
+                    for &amount in &edge_amounts {
+                        let shade = BuiltinShade {
+                            kind: Builtin::Tint,
+                            time: 0.0,
+                            size: [w as f32, h as f32],
+                            arguments: arguments(&[color, [amount, 0.0, 0.0, 0.0]]),
+                            starts: &[],
+                            columns: 0,
+                            passes: &[],
+                        };
+                        let got = shade.draw_base(&content).unwrap();
+                        assert_eq!(got, baseline_tint(&shade, &content), "tint baseline mismatch {w}x{h} mode={mode} color={color:?} amount={amount}");
+                        if !amount.is_nan() {
+                            assert_eq!(got, ref_draw_base(&shade, &content), "tint ref mismatch {w}x{h} mode={mode} color={color:?} amount={amount}");
+                        }
+                    }
+                }
+            }
         }
     }
 }

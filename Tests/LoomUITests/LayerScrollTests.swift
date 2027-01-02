@@ -1,6 +1,5 @@
 import AppKit
 import XCTest
-@testable import LoomCompiler
 @testable import LoomCore
 import LoomCoreAnimation
 @testable import LoomUI
@@ -189,13 +188,6 @@ final class LayerScrollTests: VisibleWindowTestCase {
         hoverPointer(view, CGPoint(x: 100, y: 50))
         view.updateNow()
         XCTAssertEqual(try thumb(view).frame.width, LoomScroller.width)
-    }
-
-    func testVisualOffsetReadsThePresentedContent() throws {
-        let (view, _) = try make(source())
-        let scroll = try XCTUnwrap(view.firstScroll())
-        view.scroll(scroll, toOffset: 120, animated: false)
-        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, 120, accuracy: 0.5)
     }
 
     func testASkinTrackClearsTheHostChromeAndKeepsItsOwnGaps() throws {

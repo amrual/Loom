@@ -38,7 +38,7 @@ impl EditorPopupLayout {
         let below = anchor.min_y() - size.height - gap;
         let use_above = if completion { below < bounds.min_y() } else { above + size.height <= bounds.max_y() };
         let origin = Point {
-            x: bounds.min_x().max(x).min(bounds.max_x() - size.width),
+            x: bounds.min_x().max(x.min(bounds.max_x() - size.width)),
             y: bounds.min_y().max((if use_above { above } else { below }).min(bounds.max_y() - size.height)),
         };
         Rect::new(origin.x, origin.y, size.width, size.height)

@@ -476,3 +476,106 @@ fn vortex_field_falls_back_when_axis_length_is_not_finite() {
     let finite_large = Field::new("vortex", [0.; 3], [1e19, 0., 0.], 2., None).unwrap();
     assert_eq!(finite_large.acceleration([0., 3., 0.]), [0., 0., 6.]);
 }
+
+#[test]
+fn field_acceleration_and_slices_ignore_non_finite_or_overflowing_positions() {
+    let vortex_cases = [
+        [1e20, 0., 0.],
+        [1.5e19, 1.5e19, 0.],
+        [1., 1e20, 0.],
+        [f32::MAX, 0., 0.],
+        [f32::INFINITY, 0., 0.],
+        [f32::NEG_INFINITY, 0., 0.],
+        [1., f32::NAN, 0.],
+        [1e-7, 0., 0.],
+        [0., 0., 0.],
+    ];
+    let radial_cases = [
+        [1e20, 0., 0.],
+        [1.5e19, 1.5e19, 0.],
+        [1., 1e20, 0.],
+        [f32::MAX, 0., 0.],
+        [f32::INFINITY, 0., 0.],
+        [f32::NEG_INFINITY, 0., 0.],
+        [1., f32::NAN, 0.],
+        [0., 0., 0.],
+    ];
+    let fields = [
+        (Field::new("vortex", [0.; 3], [0., 1., 0.], 2., None).unwrap(), true),
+        (Field::new("vortex", [0.; 3], [0., 1., 0.], 2., Some([1e21; 3])).unwrap(), true),
+        (Field::new("radial", [0.; 3], [0., 1., 0.], 5., None).unwrap(), false),
+        (Field::new("radial", [0.; 3], [0., 1., 0.], 5., Some([1e21; 3])).unwrap(), false),
+    ];
+    let finite_cases = [
+        [1e20, 0., 0.],
+        [1.5e19, 1.5e19, 0.],
+        [1., 1e20, 0.],
+        [f32::MAX, 0., 0.],
+        [0., 0., 0.],
+    ];
+    let radial_box = Field::new("radial", [0.; 3], [0., 1., 0.], 5., Some([2.; 3])).unwrap();
+    for &(field, is_vortex) in &fields {
+        let cases: &[[f32; 3]] = if is_vortex { &vortex_cases } else { &radial_cases };
+        for &p in cases {
+            assert_eq!(field.acceleration(p), [0.; 3], "{field:?} p={p:?}");
+        }
+        for p in finite_cases {
+            let mut world = IDENTITY;
+            world[3] = [p[0], p[1], p[2], 1.];
+            let mut single = Emitter::new(&EmitterSpec {
+                velocity: [0.; 2],
+                direction: None,
+                fields: vec![field],
+                ..spec(60., 5.)
+            });
+            single.advance(1. / 60., world, 1);
+            single.advance(1. / 60., world, 1);
+            assert_eq!(single.particles()[0].velocity, [0.; 3], "single {field:?} p={p:?}");
+            let mut pair = Emitter::new(&EmitterSpec {
+                velocity: [0.; 2],
+                direction: None,
+                fields: vec![field, field],
+                ..spec(60., 5.)
+            });
+            pair.advance(1. / 60., world, 1);
+            pair.advance(1. / 60., world, 1);
+            assert_eq!(pair.particles()[0].velocity, [0.; 3], "pair {field:?} p={p:?}");
+        }
+    }
+    assert_eq!(radial_box.acceleration([1e-7, 0., 0.]), [0.0005, 0., 0.]);
+    assert_eq!(radial_box.acceleration([1., f32::NAN, 0.]), [0.; 3]);
+    let mut vortex_large = IDENTITY;
+    vortex_large[3] = [1e19, 0., 0., 1.];
+    let vortex = Field::new("vortex", [0.; 3], [0., 1., 0.], 2., None).unwrap();
+    assert_eq!(vortex.acceleration([1e19, 0., 0.]), [0., 0., -2e19]);
+    let mut single_large = Emitter::new(&EmitterSpec {
+        velocity: [0.; 2],
+        direction: None,
+        fields: vec![vortex],
+        ..spec(60., 5.)
+    });
+    single_large.advance(1. / 60., vortex_large, 1);
+    single_large.advance(1. / 60., vortex_large, 1);
+    let expected_z = (-2e19_f32) * (1. / 60.);
+    assert_eq!(single_large.particles()[0].velocity, [0., 0., expected_z]);
+    let mut runaway = Emitter::new(&EmitterSpec {
+        velocity: [0.; 2],
+        direction: None,
+        area: [1., 0., 0.],
+        fields: vec![Field::new("vortex", [0.; 3], [0., 1., 0.], 10000., None).unwrap()],
+        ..spec(60., 5.)
+    });
+    let mut start = IDENTITY;
+    start[3] = [1., 0., 0., 1.];
+    for step in 0..60 {
+        runaway.advance(1. / 60., start, 1);
+        for particle in runaway.particles() {
+            assert!(
+                particle.velocity.iter().all(|v| v.is_finite()),
+                "step={step} v={:?} p={:?}",
+                particle.velocity,
+                particle.position
+            );
+        }
+    }
+}

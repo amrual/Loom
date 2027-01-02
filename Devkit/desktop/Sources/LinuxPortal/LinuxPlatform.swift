@@ -46,7 +46,7 @@ public final class LinuxPlatform: HostServices {
     public let fonts: PlatformFonts = LinuxFonts()
     public var biometricsAvailable: Bool { fprintVerification?.biometry.isAvailable ?? base.biometricsAvailable }
 
-    init(portal: HostPortalBus?, notifications: PlatformNotifications?, monitors: PlatformScreens?, idle: @escaping () -> TimeInterval, media: PlatformMediaControls? = nil, statusItem: (() -> PlatformStatusItem)? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: (() -> (all: [String], selected: String?)?)? = nil, previewer: LinuxPreviewerBus? = nil, pasteboard: PlatformPasteboard? = nil, workspaceHost: PlatformWorkspace? = nil, control: HostWindowControl = HostWindowControl(), fprint: FprintBus? = nil, session: HostSession? = nil, web: HostWebViews? = nil, shortcuts: DesktopShortcutMonitor? = nil, accessibility: HostAccessibility? = nil, screenCast: PortalScreenCastBus? = nil, appearance: HostAppearance? = nil, environment: [String: String] = ProcessInfo.processInfo.environment, devices: PlatformCaptureDevices = HostCaptureDevices(), camera: ((String, @escaping (PlatformCameraEvent) -> Void) -> PlatformObservation?)? = nil, permissions: PlatformCapturePermissions? = nil, address: @escaping () -> Data? = HostAddress.current, awake: PortalInhibitBus = HostDisplayAwake()) {
+    init(portal: HostPortalBus?, notifications: PlatformNotifications?, monitors: PlatformScreens?, idle: @escaping () -> TimeInterval, media: PlatformMediaControls? = nil, statusItem: (() -> PlatformStatusItem)? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: (() -> (all: [String], selected: String?)?)? = nil, pasteboard: PlatformPasteboard? = nil, workspaceHost: PlatformWorkspace? = nil, control: HostWindowControl = HostWindowControl(), fprint: FprintBus? = nil, session: HostSession? = nil, web: HostWebViews? = nil, shortcuts: DesktopShortcutMonitor? = nil, accessibility: HostAccessibility? = nil, screenCast: PortalScreenCastBus? = nil, appearance: HostAppearance? = nil, environment: [String: String] = ProcessInfo.processInfo.environment, devices: PlatformCaptureDevices = HostCaptureDevices(), camera: ((String, @escaping (PlatformCameraEvent) -> Void) -> PlatformObservation?)? = nil, permissions: PlatformCapturePermissions? = nil, address: @escaping () -> Data? = HostAddress.current, awake: PortalInhibitBus = HostDisplayAwake()) {
         base = Platform.current
         self.web = web
         fprintVerification = fprint.map { FprintUserVerification(bus: $0, deliver: HostMainQueue.async) }
@@ -61,7 +61,7 @@ public final class LinuxPlatform: HostServices {
                 )
             }
             ?? base.workspace
-        filePreviews = previewer.map { [workspace] in LinuxFilePreviews(bus: $0, workspace: workspace, deliver: HostMainQueue.async) } ?? base.filePreviews
+        filePreviews = HostFilePreviews(workspace: workspace)
         filePanels = portal.map { HostFilePanels.make(bus: $0) } ?? base.filePanels
         location = portal.map { HostLocation(bus: $0) } ?? base.location
         network = portal.map { HostNetwork(bus: $0, address: address) } ?? base.network
@@ -156,16 +156,15 @@ public final class LinuxPlatform: HostServices {
         let status = HostStatusItem.connect(deliver: HostMainQueue.async)
         let secrets = HostSecretBus.connect()
         let keyboard = HostKeyboard.connect()
-        let previewer = HostPreviewer.connect()
         let pasteboard = HostPasteboard.connect(schedule: HostMainQueue.async)
         let fprint = HostFprintBus.connect()
         let id = HostFiles.text(loom_host_identify())
-        let platform = LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: systemIdleTime(), media: media, statusItem: status, sounds: HostSounds(), secrets: secrets, keyboard: keyboard, previewer: previewer, pasteboard: pasteboard, fprint: fprint, session: .shared, web: HostWebViews.installed(app: app, before: id), shortcuts: globalShortcuts(),
+        let platform = LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: systemIdleTime(), media: media, statusItem: status, sounds: HostSounds(), secrets: secrets, keyboard: keyboard, pasteboard: pasteboard, fprint: fprint, session: .shared, web: HostWebViews.installed(app: app, before: id), shortcuts: globalShortcuts(),
                                      accessibility: .shared, screenCast: portal, appearance: .shared,
                                      permissions: HostCapturePermissions(bus: portal, base: Platform.current.capturePermissions))
         platform.search = HostSearchBus.install(searchProvider)
         Platform.install(platform)
-        return portal != nil || notifications != nil || monitors != nil || media != nil || status != nil || secrets != nil || keyboard != nil || previewer != nil || pasteboard != nil || fprint != nil
+        return portal != nil || notifications != nil || monitors != nil || media != nil || status != nil || secrets != nil || keyboard != nil || pasteboard != nil || fprint != nil
     }
 }
 

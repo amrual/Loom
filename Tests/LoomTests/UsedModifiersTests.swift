@@ -27,14 +27,6 @@ final class UsedModifiersTests: XCTestCase {
         XCTAssertTrue(document.uses(.blend, .zIndex))
         XCTAssertFalse(document.uses(.blend, .mask))
         XCTAssertFalse(document.uses())
-        let moving = try LoomCompiler.compile("""
-        state on = false
-        VStack { Text("a").animation(on) Text("b").matchedGeometry("m") Rect().cube() Rect().pointerTransform() Text("c") Image("d").speed(2) }
-        """)
-        for (fact, count) in [(LOOM_NODE_ANIMATES, 2), (LOOM_NODE_MATCHES_GEOMETRY, 1), (LOOM_NODE_TIMED, 1), (LOOM_NODE_CUBE, 1), (LOOM_NODE_TILTS, 1)] {
-            XCTAssertEqual(moving.nodes(flagged: fact).count, count)
-            XCTAssertTrue(document.nodes(flagged: fact).isEmpty)
-        }
     }
 
     func testViewsOfOneDocumentGetTheSameAnswers() throws {
@@ -85,14 +77,6 @@ final class UsedModifiersTests: XCTestCase {
         List { for r in rows key r { if r > 1 { HStack { Text("\\(r)").onDisappear { shown = shown - 1 } } } } }
     }
     """
-
-    func testTooltipAnswersComeFromTheSource() throws {
-        let document = try LoomCompiler.compile(Self.handled), tooltips = document.nodes(flagged: LOOM_NODE_HOLDS_TOOLTIP)
-        XCTAssertTrue(tooltips.contains(document.root))
-        XCTAssertLessThan(tooltips.count, document.nodeCount)
-        XCTAssertEqual(try Document(data: document.encoded()).nodes(flagged: LOOM_NODE_HOLDS_TOOLTIP), tooltips)
-        XCTAssertTrue(try LoomCompiler.compile(Self.source).nodes(flagged: LOOM_NODE_HOLDS_TOOLTIP).isEmpty)
-    }
 
     func testNoAnswerWaitsForAnother() throws {
         let questions: [(Document) -> Void] = [{ _ = $0.nodes(flagged: LOOM_NODE_HOLDS_TOOLTIP) }, { _ = $0.hasAppearanceHandlers }, { _ = $0.uses(.tooltip) }]

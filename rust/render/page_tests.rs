@@ -7987,6 +7987,100 @@ fn a_fling_places_one_instance_per_unchanged_row_and_matches_a_fresh_page() {
 }
 
 #[test]
+fn fading_rows_with_translucent_dividers_replay_and_fade_pixel_identically() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let source = r##"
+state rows = range(40)
+state gone = -1
+ZStack(alignment: .topLeading) {
+    Rect().fill("#ffffff").frame(width: 360, height: 800)
+    ScrollView {
+        List {
+            for i in rows key i {
+                if i != gone {
+                    ZStack(alignment: .topLeading) {
+                        HStack(spacing: 9) {
+                            Image("avatar").frame(width: 40, height: 40).cornerRadius(20)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Contact \(i)").font(size: 15).color("#222222")
+                                Text("Preview \(i)").font(size: 12).color("#777777")
+                            }.frame(width: 220)
+                        }.padding(h: 10, v: 12)
+                        Rect().fill("#000000").opacity(0.14).frame(width: 290, height: 1).margin(leading: 70, top: 69)
+                    }.frame(width: 360, height: 70).id("row-\(i)").transition("|fade/0.1/easeOut")
+                }
+            }
+        }
+    }.frame(width: 360, height: 800)
+}.frame(width: 360, height: 800)
+"##;
+    let bytes = scroll_document(source);
+    let mut rows = KeptRows::open(&bytes, 0);
+    HOST_IMAGES.with_borrow_mut(|host| host.shared = shared_image(70));
+    rows.surface.viewport = Size { width: 360., height: 800. };
+    rows.surface.grid.backing = 2.;
+    let instance = {
+        let s = rows.page.snapshot().unwrap();
+        (0..s.session.instances().len()).find(|&i| s.layout.element(i).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll)).unwrap() as u32
+    };
+    let screen = Surface { width: 360., height: 800., scale: 2., effects: true };
+    let mut host = NativeHost::default();
+    let host_bytes = scroll_document(r##"ZStack { Media("list").frame(width: 360, height: 800) }.frame(width: 360, height: 800)"##);
+    let mut outer = Page::open_bytes(&host_bytes, Trust::App, &[], &[], rows.surface, &mut host).unwrap();
+    outer.set_scene_only(true);
+    let mut capture = Capture::open(360., 800., 2.).unwrap();
+    let mut plain_capture = Capture::open(360., 800., 2.).unwrap();
+    let mut presenter = Presenter::default();
+    let mut replayed_total = 0usize;
+    let mut packed_rows = 0usize;
+    let mut saw_fade = false;
+    let mut step_log = Vec::new();
+    for (step, (dt, distance, remove)) in [
+        (0., 0., None),
+        (1. / 60., 20., None),
+        (1. / 60., 20., None),
+        (1. / 60., 20., None),
+        (1. / 60., 20., None),
+        (1. / 60., 20., Some(2)),
+        (0.03, 0., None),
+        (0.03, 15., None),
+        (0.06, 0., None),
+    ].into_iter().enumerate() {
+        rows.surface.now += dt;
+        let events = remove.map(|id| [PageEvent::Set(SlotId(1), StateInput::Int(id))]);
+        let snapshot = rows.page.step(events.as_ref().map_or(&[][..], |e| &e[..]), &[Scroll { instance, distance }], rows.surface, &mut rows.host).unwrap();
+        let child = rows.native.proof_scene(&snapshot).unwrap();
+        let parent = outer.step(&[], &[], rows.surface, &mut host).unwrap();
+        let mut hosted = Vec::new();
+        loom_render::page_paint::PagePaint::new(parent.session).hosted_pages(parent.display, &mut hosted, |_, _| Ok(Some(child.frame()))).unwrap();
+        let scene = loom_render::bindings::PageScene::new(&parent, Prepared { hosted: &hosted, ..Default::default() }).with_scene_generation(step as u64);
+        presenter.update(screen, scene.revision(), scene.frame()).unwrap();
+        let staged = presenter.scene.clone().unwrap();
+        let rep = presenter.rows[0].replayed();
+        let pk = staged.items().iter().filter(|item| matches!(item.shape, Shape::Row(..))).count();
+        let ks = snapshot.display.drawing().map_or(0, |s| s.kept_since(s.turn().saturating_sub(1)).len());
+        let turn = snapshot.display.drawing().map_or(0, |s| s.turn());
+        step_log.push((step, turn, ks, pk, rep, staged.items().len()));
+        replayed_total += rep;
+        packed_rows = packed_rows.max(pk);
+        capture.render(scene.revision(), scene.frame()).unwrap();
+        let got = capture.expose().unwrap();
+        plain_capture.render(child.revision(), child.frame()).unwrap();
+        let expected = plain_capture.expose().unwrap();
+        if step == 6 || step == 7 {
+            saw_fade |= snapshot.display.drawing().is_some_and(|s| !s.exits.samples.is_empty());
+        }
+        assert!(got == expected, "fading row pixels differed at step {step}");
+    }
+    assert!(saw_fade, "expected active fade exit sample");
+    assert!(packed_rows >= 8, "expected packed Shape::Row entries, got {packed_rows} log={step_log:?}");
+    assert!(replayed_total >= 10, "expected replayed rows across scroll, got {replayed_total} log={step_log:?}");
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
 fn system_layers_compose_the_same_rows_and_glass_in_both_themes() {
     use loom_render::presentation::Motion;
     let _guard = media::tests::exclusive();

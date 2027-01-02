@@ -2453,3 +2453,37 @@ fn concurrent_posts_each_complete_once() {
     assert_eq!(completed.len(), 20);
     disconnect(daemon);
 }
+
+#[test]
+fn decode_post_drops_invalid_or_oversized_images_without_failing_post() {
+    let (mut post, text) = pack_post(Some(7), "m1", "Title", None, "Body", None, None, None);
+    let valid_rgba = vec![255u8; 2 * 2 * 4];
+    post.image_width = 2;
+    post.image_height = 2;
+    let valid = decode_post(&post, &text, &valid_rgba).unwrap();
+    assert_eq!(valid.image, Some(RawImage { width: 2, height: 2, rgba: valid_rgba.clone() }));
+
+    let invalid_cases = [
+        (0u32, 2u32, valid_rgba.as_slice()),
+        (2, 0, valid_rgba.as_slice()),
+        (2, 2, &valid_rgba[..12]),
+        (2, 2, &[0u8; 20]),
+        (u32::MAX, u32::MAX, valid_rgba.as_slice()),
+        (4096, 1025, valid_rgba.as_slice()),
+    ];
+    for (width, height, rgba) in invalid_cases {
+        post.image_width = width;
+        post.image_height = height;
+        let decoded = decode_post(&post, &text, rgba).unwrap();
+        assert_eq!(decoded.identifier, "m1");
+        assert_eq!(decoded.image, None, "{width}x{height} len={}", rgba.len());
+    }
+
+    let wide_rgba = vec![0u8; 4097 * 4];
+    post.image_width = 4097;
+    post.image_height = 1;
+    let wide = decode_post(&post, &text, &wide_rgba).unwrap();
+    assert_eq!(wide.image, None);
+    assert!(!pictures::is_valid(4096, 1025, 4096 * 1025 * 4));
+    assert!(pictures::is_valid(2048, 2048, 2048 * 2048 * 4));
+}

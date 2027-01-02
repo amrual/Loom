@@ -69,3 +69,69 @@ pub(super) fn pack_items(types: &[String], files: &[FileEntry]) -> Vec<u8> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncated_and_invalid_utf8_streams_stop_cleanly() {
+        let mut strings = Vec::new();
+        strings.extend_from_slice(&3u32.to_le_bytes());
+        strings.extend_from_slice(b"one");
+        strings.extend_from_slice(&2u32.to_le_bytes());
+        strings.extend_from_slice(&[0xff, 0xfe]);
+        strings.extend_from_slice(&3u32.to_le_bytes());
+        strings.extend_from_slice(b"two");
+        strings.extend_from_slice(&10u32.to_le_bytes());
+        strings.extend_from_slice(b"short");
+        assert_eq!(unpack_strings(&strings), vec!["one".to_owned(), "two".to_owned()]);
+        assert_eq!(unpack_strings(&[1, 2, 3]), Vec::<String>::new());
+
+        let mut files = Vec::new();
+        files.push(0);
+        files.extend_from_slice(&5u32.to_le_bytes());
+        files.extend_from_slice(b"/a/b1");
+        files.push(1);
+        files.extend_from_slice(&2u32.to_le_bytes());
+        files.extend_from_slice(&[0xff, 0x80]);
+        files.push(1);
+        files.extend_from_slice(&4u32.to_le_bytes());
+        files.extend_from_slice(b"/dir");
+        files.push(0);
+        files.extend_from_slice(&9u32.to_le_bytes());
+        files.extend_from_slice(b"/cut");
+        assert_eq!(
+            unpack_files(&files),
+            vec![
+                FileEntry { path: "/a/b1".into(), is_directory: false },
+                FileEntry { path: "/dir".into(), is_directory: true },
+            ]
+        );
+        assert_eq!(unpack_files(&[0, 1, 2, 3]), Vec::<FileEntry>::new());
+    }
+
+    #[test]
+    fn display_path_trims_trailing_slashes_except_root() {
+        let entry = |path: &str, is_directory| FileEntry { path: path.into(), is_directory };
+        assert_eq!(entry("/tmp/folder///", true).display_path(), "/tmp/folder");
+        assert_eq!(entry("/tmp/file.txt", false).display_path(), "/tmp/file.txt");
+        assert_eq!(entry("/", true).display_path(), "/");
+        assert_eq!(entry("///", true).display_path(), "/");
+        assert_eq!(entry("", false).display_path(), "/");
+
+        let packed = pack_items(&["public.file-url".into()], &[entry("/tmp/folder///", true), entry("/", true)]);
+        let mut expected = Vec::new();
+        expected.extend_from_slice(&1u32.to_le_bytes());
+        expected.extend_from_slice(&15u32.to_le_bytes());
+        expected.extend_from_slice(b"public.file-url");
+        expected.extend_from_slice(&2u32.to_le_bytes());
+        expected.push(1);
+        expected.extend_from_slice(&11u32.to_le_bytes());
+        expected.extend_from_slice(b"/tmp/folder");
+        expected.push(1);
+        expected.extend_from_slice(&1u32.to_le_bytes());
+        expected.extend_from_slice(b"/");
+        assert_eq!(packed, expected);
+    }
+}

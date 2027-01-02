@@ -365,6 +365,9 @@ mod tests {
 
     #[test]
     fn header_returns_original_utf8_ranges_without_reading_the_body() {
+        let plain = b"LOOM\x02\0\x02\x01a\x03a.b\0\x01\0\x02\x01\x01";
+        failure(read(plain), plain.len(), "unexpected end");
+        failure(read(&plain[..12]), 10, "string past end");
         let header = b"LOOM\x02\0\x02\x05\xef\xbb\xbf\xc3\xa9\x03a.b\0\x01\0\x02\x01\x01";
         let state = loom_runtime::binary::read_state_table(header, DecodeProfile::Standard).unwrap();
         assert_eq!(state.constants.string(state.title), Some("\u{e9}"));
@@ -431,27 +434,32 @@ mod tests {
 
     #[test]
     fn a_negative_vector_budget_refuses_the_first_vector_and_only_a_vector() {
-        let mut empty = b"LOOM\x05\0\x01\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\x07\0".to_vec();
+        let old = b"LOOM\x05\0\x01\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\x07\0";
+        let page = b"LOOM\x06\0\x01\x01a\x01\x01\0\0\x01\0\0\0\0\0\x01\x05\0\0\0\0\0\0\x07\0";
+        let svg = "<svg width='1' height='1' viewBox='0 0 1 1'/>";
+        let square = loom_svg::compile(svg, &loom_svg::Limits::APP).unwrap().vector.encoded();
         let mut picture = vec![0];
         for value in [1f32, 1., 0., 0., 1., 1.] {
             picture.extend(value.to_le_bytes());
         }
         picture.extend([0; 10]);
-        let single = [&empty[..], &[1], &picture].concat();
-        let two = [&empty[..], &[2], &picture, &picture].concat();
-        empty.push(0);
-        for input in [&empty, &single, &two] {
-            result(read(input));
-        }
-        let negative = -1isize as usize;
-        for vectors in [
-            VectorLimits { max_nodes: negative, ..VectorLimits::APP },
-            VectorLimits { max_points: negative, ..VectorLimits::APP },
-        ] {
-            let read = |input: &[u8]| validate(input, DecodeProfile::Standard.into(), vectors, false);
-            result(read(&empty));
-            for input in [&single, &two] {
-                failure(read(input), single.len(), "vectors over limit");
+        for (prefix, image) in [(&page[..], &square), (&old[..], &picture)] {
+            let empty = [prefix, &[0]].concat();
+            let single = [prefix, &[1], image].concat();
+            let two = [prefix, &[2], image, image].concat();
+            for input in [&empty, &single, &two] {
+                result(read(input));
+            }
+            let negative = -1isize as usize;
+            for vectors in [
+                VectorLimits { max_nodes: negative, ..VectorLimits::APP },
+                VectorLimits { max_points: negative, ..VectorLimits::APP },
+            ] {
+                let read = |input: &[u8]| validate(input, DecodeProfile::Standard.into(), vectors, false);
+                result(read(&empty));
+                for input in [&single, &two] {
+                    failure(read(input), single.len(), "vectors over limit");
+                }
             }
         }
     }

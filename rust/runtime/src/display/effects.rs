@@ -2202,6 +2202,26 @@ mod tests {
     }
 
     #[test]
+    fn variable_blur_limits_radius_and_selects_the_fading_edge() {
+        use crate::session::Input;
+        for (requested, radius, edge, fade, rises) in [(30., 20., 80., "top", true), (-2., 0., 0., "bottom", false)] {
+            let constants = crate::binary::Constants::default();
+            let mut arena = crate::values::Arena::default();
+            let record = Input::Record(&[
+                ("material", Input::Text("variableBlur")), ("blur", Input::Double(requested)),
+                ("edgeSize", Input::Double(edge)), ("fade", Input::Text(fade)),
+            ]).value(&constants, &mut arena).unwrap();
+            let fields = Fields { values: Values { constants: &constants, arena: &arena }, record };
+            let filter = BackdropFilter::read(&fields, record, &mut Theme::standard(false), 20.).unwrap();
+            assert_eq!(filter.blur, radius);
+            let fade = filter.fade().unwrap();
+            assert_eq!(fade.edge.min(40.), if rises { 40. } else { 1. });
+            assert_eq!(fade.rises, rises);
+        }
+        assert!(tinted_backdrop(Some("glass"), false).backdrop().is_none());
+    }
+
+    #[test]
     fn a_tinted_plain_blur_keeps_its_filter_and_panel_fallback() {
         let plain = tinted_backdrop(None, false);
         assert_eq!(plain.backdrop().unwrap().blur, 12.);

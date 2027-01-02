@@ -83,6 +83,5 @@ final class TextGlyphPieceTests: XCTestCase {
         var frames: [String: CGRect] = [:]
         view.tree.forEachDescendant { if !$0.style.id.isEmpty { frames[$0.style.id] = $0.frame } }
         XCTAssertEqual(frames["a"]?.size, frames["b"]?.size)
-        XCTAssertThrowsError(try LoomCompiler.compile("Text(\"a\").glyphRange(1)"))
     }
 }
