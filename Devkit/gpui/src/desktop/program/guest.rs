@@ -211,6 +211,9 @@ impl Page {
     }
 
     pub(super) fn gather(&self) {
+        if self.follow_focus_calls(false) && let Some(typist) = self.hand_keys().0 {
+            typist.publish();
+        }
         let stirs = loom_bridge::stirs(self.0.id);
         let was_stirred = self.0.stirs.replace(stirs) != stirs || !self.0.is_inner && window::follows_link();
         if !self.0.is_guest || !was_stirred && self.0.gathered.get() == Some(self.stirred()) {

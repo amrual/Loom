@@ -192,11 +192,38 @@ impl Page {
     }
 
     pub(super) fn hand_to(&self, target: &Self) {
+        self.forget_focus_calls();
         self.lead_keys_to(target);
-        self.tree().iter().filter(|page| !Rc::ptr_eq(&page.0, &target.0)).for_each(Self::rest_own);
+        self.rest_others(target);
         if let Some(typist) = self.hand_keys().0 {
             typist.publish();
         }
+    }
+
+    fn rest_others(&self, target: &Self) {
+        self.tree().iter().filter(|page| !Rc::ptr_eq(&page.0, &target.0)).for_each(Self::rest_own);
+    }
+
+    pub(super) fn forget_focus_calls(&self) {
+        self.tree().iter().for_each(|page| loom_bridge::forget_focus_call(page.0.id));
+    }
+
+    pub(super) fn follow_focus_calls(&self, drops_unshown: bool) -> bool {
+        if self.0.is_inner {
+            return false;
+        }
+        let calls = self.tree().into_iter().map(|page| (loom_bridge::focus_call(page.0.id), page));
+        let Some((_, target)) = calls.filter(|(call, _)| *call != 0).max_by_key(|(call, _)| *call) else { return false };
+        let is_typing = target.focus_of().is_some();
+        let is_led = is_typing && self.lead_keys_to(&target);
+        if is_typing && !is_led && !drops_unshown {
+            return false;
+        }
+        self.forget_focus_calls();
+        if is_led {
+            self.rest_others(&target);
+        }
+        is_led
     }
 
     fn lead_keys_to(&self, target: &Self) -> bool {
@@ -207,8 +234,7 @@ impl Page {
             inner.into_iter().find(|page| page.lead_keys_to(target))
         };
         let Some(next) = next else { return false };
-        self.0.holder.borrow_mut().give_keys(next.0.id, |slot| self.held_in(slot));
-        true
+        self.0.holder.borrow_mut().give_keys(next.0.id, |slot| self.held_in(slot))
     }
 
     fn describe_menu(&self) {
