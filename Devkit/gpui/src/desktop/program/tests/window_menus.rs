@@ -160,3 +160,37 @@ fn the_menu_key_opens_the_menu_in_the_middle_of_a_padded_control() {
     });
     assert_eq!(heard, ["menu Double(62.0) Double(12.0) Double(62.0) Double(12.0)"]);
 }
+
+#[test]
+fn a_click_outside_a_page_inside_closes_its_menu_and_is_spent() {
+    let source = r#"state text = ""
+        VStack(spacing: 0) {
+            Media("one").frame(width: 300, height: 100)
+            Media("two").frame(width: 300, height: 100)
+            Rect().frame(width: 300, height: 100).onTap { emit("outer tap") }
+        }.frame(width: 300, height: 300)"#;
+    let field = r#"state text = "alpha"
+        TextField("In", text: $text).frame(width: 300, height: 40)"#;
+    let tapped = r#"Rect().fillWidth().fillHeight().onTap { emit("tap") }"#;
+    for (place, height) in [([280., 260.], "outer"), ([280., 160.], "inner")] {
+        let heard = Heard::default();
+        let mut seen = Vec::new();
+        let (outer, _) = film(source, [300., 300.], |index, page| {
+            match index {
+                0 => {
+                    put_inside(page, "one", field, &heard, "one");
+                    put_inside(page, "two", tapped, &heard, "two");
+                }
+                1 => button(page, MouseButton::Right, 20., 50.),
+                2 => seen.push(page.tree().iter().any(|page| page.shows_menu() || page.has_popup())),
+                3 => button(page, MouseButton::Left, place[0], place[1]),
+                4 => seen.push(page.tree().iter().any(|page| page.shows_menu() || page.has_popup())),
+                5 => return false,
+                _ => (),
+            }
+            true
+        });
+        assert_eq!(seen, [true, false], "{height}");
+        assert!(!outer.iter().chain(heard.borrow().iter()).any(|line| line.contains("tap")), "{height}: {outer:?}");
+    }
+}
