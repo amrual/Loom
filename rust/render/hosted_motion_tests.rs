@@ -364,3 +364,59 @@ fn the_app_reads_the_opacity_that_is_shown_and_a_loop_rests_in_a_quiet_window() 
         near(shown[2] - shown[1], known);
     }
 }
+
+#[test]
+fn what_the_app_does_to_a_view_shows_as_the_still_view_it_leaves() {
+    let square = r##"Rect().fill("#c02020").frame(width: 40, height: 40)"##;
+    let other = format!("\n{square}.pressScale(0.8).offset(y: 60).id(\"other\")");
+    let page = |views: &str| {
+        let source = format!(
+            r##"
+                state on = false
+                on turn() {{ withAnimation(0.4) {{ on = !on }} }}
+                ZStack(alignment: .topLeading) {{ {views} }}.fillWidth().fillHeight().background("#ffffff")
+            "##
+        );
+        let mut page = Page::open(&source, SMALL.map(f64::from));
+        (page.flags, page.next) = (SHARP, 1.);
+        page
+    };
+    let shot = |views: &str, acts: &[fn(&mut Page)]| {
+        let steps = acts.iter().map(|&act| {
+            Box::new(move |page: &mut Page| {
+                page.next = page.now + 0.1;
+                act(page);
+            }) as Step
+        });
+        pixels(&play(page(views), steps.collect()).1).into_raw()
+    };
+    let _guard = exclusive();
+    let turn: fn(&mut Page) = |page| page.call("turn");
+    let wait: fn(&mut Page) = |_| ();
+    let press: fn(&mut Page) = |page| page.hold_row(Some(&[2, 0]));
+    let release: fn(&mut Page) = |page| page.hold_row(None);
+    let waits = [wait; 8];
+    for (views, acts, still) in [
+        (r#".offset(x: on ? 100 : 0).animation("linear", duration: 1)"#, vec![turn, wait, |page: &mut Page| page.stop(&[2, 0])], ".offset(x: 100)"),
+        ("", vec![|page: &mut Page| page.conceal(&[plain(&[2, 0])])], ".opacity(0)"),
+        ("", vec![|page: &mut Page| page.conceal(&[plain(&[2, 0])]), |page: &mut Page| page.conceal(&[])], ""),
+        (".pressScale(0.8)", [&[press][..], &waits, &[release], &waits].concat(), ""),
+    ] {
+        let shown = shot(&format!("{square}{views}.id(\"row\"){other}"), &acts);
+        assert!(shown == shot(&format!("{square}{still}{other}"), &[]), "{views}");
+    }
+    let entering = format!("if on {{ {square}.transition(\"fade/1/linear\") }}");
+    let whole = shot(square, &[]);
+    assert!(shot(&entering, &[turn, wait]) != whole);
+    let quiet: fn(&mut Page) = |page| {
+        page.call("turn");
+        page.observe(&[text("skipEntrances")]);
+    };
+    assert!(shot(&entering, &[quiet, wait]) == whole);
+    let mut dim = page(&format!("{square}.opacity(0.3).id(\"row\")"));
+    dim.frame(1.);
+    let opacity = f64::from_le_bytes(dim.observe(&[text("shownOpacity"), plain(&[1, 0])]).try_into().unwrap());
+    assert!((opacity - 0.3).abs() < 0.001, "{opacity}");
+    drop(dim);
+    assert!(shot(&format!("{square}.id(\"row\")"), &[|page| page.pulse("row"), wait]) != whole);
+}

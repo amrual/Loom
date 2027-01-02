@@ -3954,6 +3954,51 @@ mod tests {
     }
 
     #[test]
+    fn a_return_that_the_host_takes_is_not_heard_by_a_field_of_its_page() {
+        let named = "meta returnKey = \"submit\"\nstate note = \"\"\nstate draft = \"\"\nstate sent = \"\"\non submit() { sent = sent + \"!\" }\n";
+        let plain = "state note = \"\"\nstate draft = \"\"\nstate sent = \"\"\n";
+        let fields = "VStack(spacing: 10) { TextField(\"Note\", text: $note).frame(width: 200, height: 30)\nTextField(\"Draft\", text: $draft).lineLimit(4).frame(width: 200, height: 40) }";
+        for (head, sends) in [(named, "!"), (plain, "")] {
+            two(|cx, _, _| {
+                let page = page_of(7, &format!("{head}{fields}"));
+                open_pages(cx, &[(7, page)]);
+                let window = handle(7).unwrap();
+                let written = |slot: usize| loom_bridge::with_page_snapshot(page, |page| page.session.values().text(page.session.state()[slot]).unwrap().to_owned()).unwrap();
+                let returns = |cx: &mut TestAppContext, is_taken: bool| {
+                    OFFERS.set(is_taken.then(|| vec![1]));
+                    offers();
+                    press_key(cx, window, "enter");
+                    draw(cx, window);
+                    OFFERS.take();
+                    asked_keys()
+                };
+                let both = vec!["enter".to_owned(), "2:enter".to_owned()];
+                click_at(cx, window, 25.);
+                ["o", "n", "e"].into_iter().for_each(|letter| type_letter(cx, window, letter));
+                assert_eq!(returns(cx, false), both);
+                assert_eq!(written(2), sends, "{head}");
+                assert_eq!(returns(cx, true), ["enter"]);
+                assert_eq!(written(2), sends, "{head}");
+                click_at(cx, window, 70.);
+                ["t", "w", "o"].into_iter().for_each(|letter| type_letter(cx, window, letter));
+                assert_eq!([written(0), written(1)], ["one", "two"], "{head}");
+                assert_eq!(returns(cx, true), ["enter"]);
+                assert_eq!(written(2), sends, "{head}");
+                assert_eq!([written(1), written(2)], ["two", sends], "{head}");
+                assert_eq!(returns(cx, false), both);
+                assert_eq!(written(2), sends, "{head}");
+                assert_eq!([written(1), written(2)], ["two", sends], "{head}");
+                for key in ["shift-enter", "escape", "backspace"] {
+                    press_key(cx, window, key);
+                    draw(cx, window);
+                }
+                assert_eq!([written(0), written(1)], ["one", "two\n"], "{head}");
+                assert!(loom_bridge::loom_bridge_free(page));
+            });
+        }
+    }
+
+    #[test]
     fn a_text_typed_into_a_composition_does_not_wait() {
         two(|cx, _, _| {
             let page = page_of(7, "state draft = \"\"\nTextField(\"Draft\", text: $draft).frame(width: 200, height: 100)");

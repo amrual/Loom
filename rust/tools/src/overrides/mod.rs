@@ -7,7 +7,6 @@
 pub mod checks;
 pub mod compile_cache;
 pub mod loom_compiler_host;
-pub mod module_catalog;
 pub mod module_overrides;
 pub mod reconciler;
 pub mod resolver;

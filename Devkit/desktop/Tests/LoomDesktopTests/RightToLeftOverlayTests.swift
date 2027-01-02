@@ -13,22 +13,6 @@ final class RightToLeftOverlayTests: DesktopTextTestCase {
         return try XCTUnwrap(screen.openMenu)
     }
 
-    func testTheMenuOfAFieldOpensTowardsTheEndOfTheLine() throws {
-        let p = CGPoint(x: 210, y: 40), left = try menu(at: p, rightToLeft: false), right = try menu(at: p, rightToLeft: true)
-        XCTAssertEqual(left.frame.minX, 210)
-        XCTAssertEqual(right.frame.maxX, 210)
-        for menu in [left, right] {
-            XCTAssertEqual(menu.frame.minY, 40)
-            XCTAssertEqual(menu.rows.map(\.command), LoomEditCommand.editing)
-            for row in menu.rows { XCTAssertTrue(menu.frame.contains(row.frame)) }
-        }
-    }
-
-    func testAMenuWithoutRoomOnItsSideStaysInTheWindow() throws {
-        XCTAssertEqual(try menu(at: CGPoint(x: 100, y: 40), rightToLeft: true).frame.minX, 100)
-        XCTAssertEqual(try menu(at: CGPoint(x: 330, y: 40), rightToLeft: false).frame.maxX, 330)
-    }
-
     func testTheCopyMenuOfATextOpensToTheSameSide() throws {
         let source = "VStack { Text(\"" + Array(repeating: "words", count: 10).joined(separator: " ") + "\").selectable().id(\"text\") }"
         for rightToLeft in [false, true] {

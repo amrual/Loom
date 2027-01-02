@@ -2158,6 +2158,7 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextCon
         guardTyping(focused: false)
         _ = releaseKeys(nil)
         send([.int(16), .null])
+        composition = nil
         return true
     }
 

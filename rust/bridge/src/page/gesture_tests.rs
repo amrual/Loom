@@ -592,9 +592,9 @@ fn an_immediate_drag_can_begin_and_end_on_release() {
 }
 
 impl Stage {
-    fn tab(&self, forward: bool) -> Vec<String> {
+    fn tab(&self, forward: bool) -> (u8, Vec<String>) {
         let pair: [&[Input]; 2] = [&[Int(5), Bool(forward)], &[Int(19)]];
-        self.events([0.; 2], if self.on_mac { &pair[..1] } else { &pair }).1
+        self.events([0.; 2], if self.on_mac { &pair[..1] } else { &pair })
     }
 }
 
@@ -638,6 +638,39 @@ ScrollView { VStack(spacing: 0) {
     Button("Last") {}.frame(width: 200, height: 30)
 } }.frame(width: 200, height: 200).id("list")"#);
         stage.on_mac = on_mac;
-        assert_eq!((stage.tab(true), stage.offset("list")), (vec![], 130.), "{on_mac}");
+        assert_eq!((stage.tab(true).1, stage.offset("list")), (vec![], 130.), "{on_mac}");
     }
+}
+
+#[test]
+fn a_tab_that_moves_the_focus_is_answered_as_taken() {
+    let one = r#"Button("One") {}.frame(width: 200, height: 30)"#;
+    let two = r#"Button("Two") {}.frame(width: 200, height: 30)"#;
+    let field = r#"TextField("Name", text: $text).frame(width: 200, height: 30).id("name")"#;
+    let gap = "Rect().frame(width: 200, height: 300)";
+    for (rows, taken) in [
+        ([one, two], [true; 3]),
+        ([one, field], [true; 3]),
+        ([gap, field], [true, false, false]),
+        ([gap, gap], [false; 3]),
+    ] {
+        for on_mac in [true, false] {
+            let rows = rows.join("\n");
+            let mut stage = open(&format!("state text = \"\"\nScrollView {{ VStack(spacing: 0) {{ {rows} }} }}.frame(width: 200, height: 200)"));
+            stage.on_mac = on_mac;
+            assert_eq!([(); 3].map(|()| stage.tab(true).0 & 1 == 1), taken, "{on_mac} {rows}");
+        }
+    }
+}
+
+#[test]
+fn a_tab_that_only_drops_the_focus_is_not_answered_as_taken() {
+    use loom_runtime::controls::typing::{Found, InputTarget, Typed};
+    super::interaction::tests::install_field_host();
+    let stage = open(r#"state text = ""
+TextField("Name", text: $text).id("name").focusable(false)"#);
+    super::interaction::tests::type_field(stage.id, Typed::Find(InputTarget::Name("name"), Found::Caret));
+    let focus = || stage.page(|live| live.page.focused_identity());
+    assert!(focus().is_some());
+    assert_eq!((stage.tab(true).0 & 1, focus()), (0, None));
 }

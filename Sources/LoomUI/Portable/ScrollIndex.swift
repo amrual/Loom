@@ -40,11 +40,6 @@ extension LoomView {
         updateIfPending(); return scrollIndex.first(in: runtime)
     }
 
-    public func heightOutside(_ scroll: any LoomScrollMetrics) -> CGFloat {
-        let height = bounds.height
-        return max(0, height - scroll.frame.height)
-    }
-
     @discardableResult
     func applyScrollInsets() -> Bool {
         guard let insets = scrollInsets, let scroll = scrollIndex.first(in: runtime), !scroll.hasStyleContentInsets else { return false }

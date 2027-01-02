@@ -27,19 +27,6 @@ final class ShakeTests: DesktopTextTestCase {
         return screen
     }
 
-    func testAWrongKeyOfACodeBeepsAndReturnDoesNot() throws {
-        let screen = try open("""
-        state code = "12"
-        VStack { CodeField(count: 4, code: $code).id("code").onTap { code = "" } }
-        """)
-        XCTAssertTrue(screen.focus(on: "code"))
-        screen.key("left", modifiers: 0)
-        screen.edit(0, session: try XCTUnwrap(screen.typing?.session), range: nil, text: "x", selected: nil)
-        XCTAssertEqual(beeps, 1)
-        screen.key("enter", modifiers: 0)
-        XCTAssertEqual(beeps, 1)
-    }
-
     func testTheTextOfARejectedFieldGivesWayToTheNextTry() throws {
         let screen = try open("""
         VStack(spacing: 0) {

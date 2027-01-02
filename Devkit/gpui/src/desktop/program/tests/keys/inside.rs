@@ -268,3 +268,73 @@ fn a_seek_bar_hears_the_start_and_the_end_of_a_finger() {
     assert_eq!(scrubs, ["scrub start", "scrub end"]);
     assert_eq!(heard.iter().rfind(|event| event.starts_with("seek")).map(String::as_str), Some("seek Int(50)"), "{heard:?}");
 }
+
+const PICKER: &str = r#"TimePicker(time: ["hours": 9, "minutes": 5]).frame(width: 200, height: 40)"#;
+
+fn spoken(page: &Page) -> Vec<loom_bridge::SpokenItem> {
+    let area = loom_bridge::Frame { x: 0., y: 0., width: 200., height: 80. };
+    loom_bridge::spoken_items(page.0.id, false, area).unwrap().1
+}
+
+fn focused_part(page: &Page) -> Option<u32> {
+    spoken(page).into_iter().find(|item| item.told.is_focused).map(|item| item.told.part)
+}
+
+fn hours(page: &Page) -> [f32; 2] {
+    let frame = spoken(page).into_iter().find(|item| item.told.part == 1).unwrap().told.frame;
+    [(frame.x + frame.width / 2.) as f32, (frame.y + frame.height / 2.) as f32]
+}
+
+#[test]
+fn tab_wraps_from_the_minutes_to_the_hours_when_a_time_picker_is_the_only_stop() {
+    let heard = run_sized(PICKER, 60., &[
+        &|page, _| {
+            let [x, y] = hours(page);
+            click(page, x, y);
+        },
+        &|page, heard| {
+            heard.borrow_mut().push(format!("{:?}", focused_part(page)));
+            press(page, "tab");
+        },
+        &|page, heard| {
+            heard.borrow_mut().push(format!("{:?}", focused_part(page)));
+            press(page, "tab");
+        },
+        &|page, heard| heard.borrow_mut().push(format!("{:?}", focused_part(page))),
+    ]);
+    assert_eq!(heard, ["Some(1)", "Some(2)", "Some(1)"]);
+}
+
+#[test]
+fn an_inner_time_picker_gets_the_keys() {
+    let picker = r#"
+        state time = ["hours": 9, "minutes": 5]
+        VStack(spacing: 0, alignment: .leading) {
+            TimePicker(time: time).frame(width: 120, height: 30).onChange { emit("time", newValue.hours, newValue.minutes); time = newValue }
+            TextField("Name").frame(width: 120, height: 30).id("name")
+        }
+    "#;
+    let child = std::cell::RefCell::new(None);
+    let heard = run_sized(r#"Media("screen:child").fillWidth().fillHeight()"#, 60., &[
+        &|page, heard| *child.borrow_mut() = Some(inner(page, picker, heard)),
+        &|_, _| {},
+        &|page, _| {
+            let [x, y] = hours(child.borrow().as_ref().unwrap());
+            click(page, x, y);
+        },
+        &|page, _| press(page, "1"),
+        &|page, _| press(page, "tab"),
+        &|page, _| press(page, "2"),
+        &|page, _| press(page, "escape"),
+        &|page, heard| heard.borrow_mut().push(format!("{:?} {:?}", focused_part(page), focused_part(child.borrow().as_ref().unwrap()))),
+    ]);
+    assert_eq!(heard, ["time Int(1) Int(5)", "time Int(1) Int(2)", "None None"]);
+}
+
+fn inner(page: &Page, source: &str, heard: &Heard) -> Page {
+    let bytes = compiled(source);
+    let environment = Environment::new(&[], &[]).unwrap();
+    let functions = bound();
+    let document = Within { bytes: &bytes, trust: Trust::App, state: &[], functions: &functions, environment, passes_through: false };
+    page.embed("screen:child", document, Keys(heard.clone(), "")).unwrap()
+}

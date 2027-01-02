@@ -17,27 +17,6 @@ final class TimePickerTests: XCTestCase {
 
     private func picker(_ screen: Screen) throws -> Element { try XCTUnwrap(screen.hit(CGPoint(x: 119, y: 29)) { $0.kind == .timePicker }?.element) }
 
-    func testTabWrapsFromMinutesToHoursWhenThePickerIsTheOnlyStop() throws {
-        let screen = try singlePicker()
-        draw(screen)
-        screen.focusControl(try picker(screen))
-        screen.key("tab", modifiers: 0)
-        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.part, 2)
-        screen.key("tab", modifiers: 0)
-        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.part, 1)
-    }
-
-    func testAScreenReaderFocusesEitherPart() throws {
-        let screen = try singlePicker()
-        draw(screen)
-        for part: UInt32 in [2, 1, 2] {
-            let node = try XCTUnwrap(screen.accessNodes().first { $0.part == part })
-            screen.perform(node, .focus, value: .nan, text: "")
-            draw(screen)
-            XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.part, part)
-        }
-    }
-
     func testAPickerThatTakesNoFocusLeavesTheKeyboardToTheOuterField() throws {
         let size = CGSize(width: 200, height: 80)
         for (modifier, kept) in [(".takesFocus(false)", true), ("", false)] {

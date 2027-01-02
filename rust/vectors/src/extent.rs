@@ -12,6 +12,9 @@ struct Extent {
     high: f64,
 }
 
+const MIN_UNSCALED: f64 = 1e-130;
+const MAX_UNSCALED: f64 = 1e150;
+
 impl Extent {
     fn include(&mut self, x: f64) {
         if x < self.low {
@@ -23,23 +26,36 @@ impl Extent {
     }
 
     fn quad(&mut self, p: f64, q: f64, r: f64) {
+        let scale = p.abs().max(q.abs()).max(r.abs());
+        if scale == 0. {
+            return;
+        }
+        let factor = if !(MIN_UNSCALED..=MAX_UNSCALED).contains(&scale) { scale } else { 1. };
+        let (p, q, r) = if factor == 1. { (p, q, r) } else { (p / factor, q / factor, r / factor) };
         let a = p - 2. * q + r;
         if a == 0. {
             return;
         }
         let t = (p - q) / a;
         if t > 0. && t < 1. {
-            self.include(p + t * (2. * (q - p) + t * a));
+            self.include((p + t * (2. * (q - p) + t * a)) * factor);
         }
     }
 
     fn cubic(&mut self, p: f64, q: f64, r: f64, s: f64) {
+        let scale = p.abs().max(q.abs()).max(r.abs()).max(s.abs());
+        if scale == 0. {
+            return;
+        }
+        let factor = if !(MIN_UNSCALED..=MAX_UNSCALED).contains(&scale) { scale } else { 1. };
+        let (p, q, r, s) =
+            if factor == 1. { (p, q, r, s) } else { (p / factor, q / factor, r / factor, s / factor) };
         let a = s - p + 3. * (q - r);
         let b = p - 2. * q + r;
         let c = q - p;
         let mut consider = |t: f64| {
             if t > 0. && t < 1. {
-                self.include(p + t * (3. * c + t * (3. * b + t * a)));
+                self.include((p + t * (3. * c + t * (3. * b + t * a))) * factor);
             }
         };
         if a == 0. {

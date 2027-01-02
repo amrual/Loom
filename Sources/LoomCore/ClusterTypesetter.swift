@@ -10,14 +10,8 @@ extension LoomTypesetter {
 
     public static func lineWidth(_ line: LoomClusterLine) -> CGFloat { line.metrics.inkWidth }
 
-    public static func truncate(_ original: LoomClusterLine, maxWidth: CGFloat, truncation: LoomTextTruncation,
-                                token: () -> LoomClusterLine) -> (line: LoomClusterLine, truncated: Bool) {
-        let line = original.fitted(in: maxWidth, truncation: truncation, token: token) { $0 } ?? original
-        return (line, line !== original)
-    }
-
     package static func truncated(_ line: LoomClusterLine, width: CGFloat, truncation: LoomTextTruncation, token: LoomClusterLine) -> LoomClusterLine? {
-        line.fitted(in: width, truncation: truncation, token: { token }) { _ in nil }
+        line.truncated(to: width, truncation: truncation, token: token)
     }
 }
 
@@ -28,8 +22,6 @@ public struct LoomShapedRun {
 }
 
 extension LoomClusterLine {
-    public func truncated(to width: CGFloat, token: LoomClusterLine) -> LoomClusterLine? { fitted(in: width, truncation: .end, token: { token }) { _ in nil } }
-
     public var runs: [LoomShapedRun] {
         var parts: [(first: Glyphs, range: NSRange)] = []
         for glyph in glyphs {
