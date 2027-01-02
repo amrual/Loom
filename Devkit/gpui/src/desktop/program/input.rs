@@ -918,10 +918,11 @@ impl Page {
                 let press = [Input::Int(control::PRESS), x, y, Input::Int(clicks.into())];
                 let keeps = [Input::Int(control::KEEPS_FOCUS)];
                 let rows = [Input::List(&keeps), Input::List(&press), Input::List(&[Input::Int(control::DRAG_BEGIN), x, y])];
-                self.give(at, flags(modifiers), None, &rows[usize::from(!super::guest::FIELD_KEEPS_FOCUS.get())..]);
+                let keeps_focus = super::guest::FIELD_KEEPS_FOCUS.get();
+                self.give(at, flags(modifiers), None, &rows[usize::from(!keeps_focus)..]);
                 match self.closed_search(at) {
                     _ if self.grabs_body(at) => hands.holds_body.set(true),
-                    _ if self.read(|page| page.session.declines_focus()) == Some(true) => (),
+                    _ if keeps_focus || self.read(|page| page.session.declines_focus()) == Some(true) => (),
                     Some(field) => self.type_row(&[Input::Int(typing::FOCUS), Input::Int(field as i64), Input::Int(0)]),
                     None => self.focus(Input::Null, at, clicks, is_shifted),
                 }
