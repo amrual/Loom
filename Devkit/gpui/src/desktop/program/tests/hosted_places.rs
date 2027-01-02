@@ -47,7 +47,8 @@ fn joined<const N: usize>(parts: [Vec<Act>; N]) -> Vec<Act> {
 fn led(source: &str, names: &[usize], acts: &[Act]) -> (Vec<f64>, Vec<String>) {
     let (mut offsets, mut told) = (Vec::new(), Vec::new());
     film(source, [300., 400.], |index, page| {
-        page.wait(1. / 60.);
+        crate::desktop::window::set_test_time(Some(10. + f64::from(index) / 60.));
+        page.wait(0.);
         let Some(act) = acts.get(index as usize) else {
             told = loom_bridge::with_page_snapshot(page.0.id, |page| {
                 let values = page.session.values();
@@ -70,6 +71,7 @@ fn led(source: &str, names: &[usize], acts: &[Act]) -> (Vec<f64>, Vec<String>) {
         act(page);
         true
     });
+    crate::desktop::window::set_test_time(None);
     (offsets, told)
 }
 
