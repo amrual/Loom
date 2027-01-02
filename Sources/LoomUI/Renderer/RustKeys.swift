@@ -81,7 +81,7 @@ extension Screen {
     private static var wantedSelectsAll = false
     var waitsForInput: Bool { Self.wantedInput.map { e in !drawsRustPage && runtime.root.map { e.isShown(in: $0) } == true } == true }
 
-    func forgetWantedInput() { Self.wantedInput = nil }
+    func forgetWantedInput() { if Self.wantedInput.map(isShown) == true { Self.wantedInput = nil } }
 
     @discardableResult
     func openInput(_ e: Element, selectAll: Bool = false) -> Bool {

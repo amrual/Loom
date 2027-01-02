@@ -8112,6 +8112,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let document = try LoomCompiler.compile("import ui\nstate query = \"\"\non appear() { ui.focus(\"query\") }\nSearchField(\"Find\", text: $query).id(\"query\")", libraries: libraries)
         let child = LoomView(document: document, context: context(libraries), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
         try show(child)
+        XCTAssertTrue(child.handle("appear"))
         XCTAssertNotNil(Desktop.main.lead())
         settle()
         sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
@@ -8120,12 +8121,79 @@ final class DesktopStageTests: LayerWindowTestCase {
         let second = LoomView(document: document, context: context(libraries), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
         let outer = try self.document("VStack { Media(\"slot\").frame(width: 200, height: 40).id(\"slot\") }", height: 80)
         try XCTUnwrap(outer.surface as? Screen).embedded = { $0 == "slot" ? second.surface as? Screen : nil }
+        outer.addSubview(second)
         try show(outer)
+        XCTAssertTrue(second.handle("appear"))
         XCTAssertNotNil(Desktop.main.lead())
         settle()
         sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
         settle()
         XCTAssertEqual(second.runtime.value(of: "query"), .string("lab"), "as a child")
+    }
+
+    func testASecretFieldAPageFocusesAsItAppearsTakesTheLettersOfTheWindow() throws {
+        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
+        libraries.declare(LoomLibrary(name: "ui", summary: "", functions: [LoomFunction("focus", ["id"], kind: .action, access: .app, summary: "")]))
+        libraries.implementAction("ui.focus") { args, call in
+            _ = (call.origin as? LoomView)?.focusField(id: args.first?.asString ?? "")
+        }
+        let document = try LoomCompiler.compile("import ui\non appear() { ui.focus(\"password\") }\nTextField(\"Password\").secure().secretField(\"password\").frame(width: 200, height: 30).id(\"password\")", libraries: libraries)
+        let child = LoomView(document: document, context: context(libraries), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
+        let alone = LoomSecretField()
+        child.bindSecretField("password", alone)
+        try show(child)
+        XCTAssertTrue(child.handle("appear"))
+        XCTAssertNotNil(Desktop.main.lead())
+        settle()
+        sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
+        settle()
+        XCTAssertTrue(alone.text == "lab", "alone")
+        let second = LoomView(document: document, context: context(libraries), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
+        let held = LoomSecretField()
+        second.bindSecretField("password", held)
+        let outer = try self.document("VStack { Media(\"slot\").frame(width: 200, height: 40).id(\"slot\") }", height: 80)
+        try XCTUnwrap(outer.surface as? Screen).embedded = { $0 == "slot" ? second.surface as? Screen : nil }
+        outer.addSubview(second)
+        try show(outer)
+        XCTAssertTrue(second.handle("appear"))
+        XCTAssertNotNil(Desktop.main.lead())
+        settle()
+        sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
+        settle()
+        XCTAssertTrue(held.text == "lab", "as a child")
+    }
+
+    func testAFieldAnotherPageFocusesTakesTheKeysFromAFocusedField() throws {
+        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
+        libraries.declare(LoomLibrary(name: "ui", summary: "", functions: [LoomFunction("focus", ["id"], kind: .action, access: .app, summary: "")]))
+        libraries.implementAction("ui.focus") { args, call in
+            _ = (call.origin as? LoomView)?.focusField(id: args.first?.asString ?? "")
+        }
+        func page(_ body: String, height: CGFloat) throws -> LoomView {
+            let document = try LoomCompiler.compile("import ui\nstate query = \"\"\non appear() { ui.focus(\"query\") }\n\(body)", libraries: libraries)
+            return LoomView(document: document, context: context(libraries), frame: CGRect(x: 0, y: 0, width: 200, height: height), trust: .app)
+        }
+        func type() {
+            sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
+            settle()
+        }
+        for sibling in [false, true] {
+            let composer = try page("VStack { Media(\"slot\").frame(width: 200, height: 40).id(\"slot\") TextField(text: $query).frame(width: 200, height: 30).id(\"query\") }", height: 80)
+            let search = try page("SearchField(\"Find\", text: $query).id(\"query\")", height: 40)
+            try XCTUnwrap(composer.surface as? Screen).embedded = { $0 == "slot" && !sibling ? search.surface as? Screen : nil }
+            try show(composer)
+            XCTAssertTrue(composer.handle("appear"))
+            XCTAssertNotNil(Desktop.main.lead())
+            settle()
+            type()
+            XCTAssertEqual(composer.runtime.value(of: "query"), .string("lab"), "composer, sibling \(sibling)")
+            if sibling { window.root.addSubview(search) } else { composer.addSubview(search) }
+            XCTAssertTrue(search.handle("appear"))
+            settle()
+            type()
+            XCTAssertEqual(search.runtime.value(of: "query"), .string("lab"), "search, sibling \(sibling)")
+            XCTAssertEqual(composer.runtime.value(of: "query"), .string("lab"), "composer after, sibling \(sibling)")
+        }
     }
 
     func testAShownChildThatBecomesProtectedNoLongerStandsForARustPage() throws {
