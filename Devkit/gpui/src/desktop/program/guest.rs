@@ -248,11 +248,11 @@ impl Page {
         }
     }
 
-    pub(super) fn host_stops_typing(&self) {
-        field::host_began();
-        if self.0.host.types.get() || field::host_has_field() {
-            self.ask_app(PAGE_TYPES, &[]);
+    pub(super) fn tell_typing(&self, page: u64, editor: Option<[i64; 2]>) {
+        if editor.is_some() {
+            field::host_began();
         }
+        self.ask_app(PAGE_TYPES, &[&page.to_le_bytes()[..], &editor.map_or(Vec::new(), |editor| editor.map(i64::to_le_bytes).concat())].concat());
     }
 
     pub(super) fn host_place(&self, session: u32, start: u32, end: u32) -> Option<LoomHostRect> {
@@ -343,7 +343,7 @@ impl Page {
     }
 
     pub(super) fn host_takes_pointer(&self, kind: u32, at: [f64; 2], button: u32, clicks: u32, modifiers: u32) -> bool {
-        if !self.0.host.keeps.get() && (self.has_popup() || self.shows_menu()) {
+        if !self.0.host.keeps.get() && (self.has_popup() || self.shows_menu()) || button == 3 && field::composes() {
             return false;
         }
         let told = [kind, button, clicks, modifiers].map(u32::to_le_bytes).concat();

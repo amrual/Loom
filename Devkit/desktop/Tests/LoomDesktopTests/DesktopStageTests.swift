@@ -4918,6 +4918,59 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(editor.string, "ab one two")
     }
 
+    func testALedWindowGivesTheFocusOfItsPageToTheAppUntilTheFieldLosesIt() throws {
+        let app = try plainEditor(at: 200, text: nil).view
+        let view = try LoomView(document: LoomCompiler.compile(#"TextField("Name").id("name")"#), context: context(.standard), frame: CGRect(x: 0, y: 120, width: 200, height: 40), trust: .app)
+        window.root.addSubview(view)
+        XCTAssertNotNil(Desktop.main.lead())
+        XCTAssertNotNil(windowAnswer(stage.screen, size, 1))
+        let child = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(view.element(id: "name"))
+        let editor = try edits(field, in: child), page = Array(editor.prefix(8))
+        var focused: Element? { (window.focusTarget as? LoomViewInput)?.element }
+        _ = offer([6] + editor)
+        XCTAssertTrue(focused === field)
+        XCTAssertNil(Screen.rustTypist)
+        _ = offer([6] + page)
+        XCTAssertNil(focused)
+        window.makeFirstResponder(app)
+        _ = offer([6] + page)
+        XCTAssertTrue(window.focusedTextInput === app, "a field of the page that lost the focus takes none from the app")
+        _ = offer([6] + editor)
+        XCTAssertTrue(focused === field, "the app's editor gives way to the field of the page")
+    }
+
+    private func edits(_ field: Element, in page: Screen) throws -> [UInt8] {
+        let target = try XCTUnwrap(page.hostedPage?.handles([field]).first?.id)
+        _ = page.hostedPage?.send([[.int(16), .int(target), .int(0)]], at: .zero, modifiers: 0)
+        var reply = try XCTUnwrap(page.hostedPage?.observe([.string("editing")]))
+        let lease = try XCTUnwrap(reply.integer(8)), _ = reply.count(), id = try XCTUnwrap(reply.integer(8))
+        return [try XCTUnwrap(page.toldPage), id, lease].flatMap { number in (0 ..< 8).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) } }
+    }
+
+    func testALedWindowGivesTheFocusOfAPageInsideAViewToTheApp() throws {
+        prepareDesktopText()
+        let frame = CGRect(x: 0, y: 0, width: 200, height: 40)
+        let inner = try LoomView(document: LoomCompiler.compile(#"TextField("Name").id("name")"#), context: context(.standard), frame: frame, trust: .app)
+        let view = try LoomView(document: LoomCompiler.compile(#"Media("slot").frame(width: 200, height: 40)"#), context: context(.standard), frame: frame, media: { _, _ in LoomViewSlot(inner) }, trust: .app)
+        try openWindow("Input", with: view)
+        XCTAssertNotNil(Desktop.main.lead())
+        XCTAssertNotNil(windowAnswer(stage.screen, size, 1))
+        XCTAssertNotNil(windowAnswer(try XCTUnwrap(view.surface as? Screen), size, 2))
+        let child = try XCTUnwrap(inner.surface as? Screen), field = try XCTUnwrap(inner.element(id: "name"))
+        _ = offer([6] + (try edits(field, in: child)))
+        XCTAssertTrue((window.focusTarget as? LoomViewInput)?.element === field)
+    }
+
+    func testALedWindowKnowsThatItsPageWritesWhileItIsOfferedAKey() throws {
+        _ = try plainEditor(at: 200, text: nil)
+        var seen: [[Bool]] = []
+        LoomView.windowBridge.setKeyHandler(window, self, 103, .low, nil) { [unowned self] _ in seen.append([stage.screen.editing, stage.isWriting]); return .invoked }
+        XCTAssertNotNil(Desktop.main.lead())
+        for turn: UInt8 in [1, 17, 49] { XCTAssertEqual(offer([2, turn] + whole(0) + Array("f11".utf8)).map { $0 & 1 }, 1) }
+        XCTAssertEqual(seen, [[false, false], [true, false], [true, true]])
+        XCTAssertEqual([stage.screen.editing, stage.isWriting], [false, false], "only while the key is offered")
+    }
+
     func testALedWindowTellsItsPageThatTypingWaitsAndWhetherTheChatOpened() throws {
         _ = try typedEditor()
         LoomTypingHold().end(opened: false)
