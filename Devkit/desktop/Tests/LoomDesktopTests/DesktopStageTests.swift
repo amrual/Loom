@@ -4942,6 +4942,123 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
     }
 
+    private func ledSlot(_ inner: LoomView, _ modifiers: String = "") throws -> LoomView {
+        let outer = try document("VStack { Media(\"slot\").frame(width: 80, height: 40).id(\"slot\")\(modifiers) }", ["slot": inner], height: 80)
+        try show(outer)
+        XCTAssertNotNil(Desktop.main.lead())
+        XCTAssertNotNil(gather())
+        return outer
+    }
+
+    private func button(_ label: String) throws -> LoomView {
+        try document("Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }.accessibilityLabel(\"\(label)\").accessibility(role: \"button\")")
+    }
+
+    private func gather() -> [UInt8]? { stage.screen.runtime.answersWindow?(windowQuestion(size, 100)) }
+
+    private func bytes(_ number: some FixedWidthInteger) -> [UInt8] { (0 ..< number.bitWidth / 8).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) } }
+
+    private func rowsQuestion(_ slot: [UInt8] = Array("slot".utf8), waits: UInt8 = 0, width: Double = 400) -> [UInt8] {
+        [1, waits] + [0, 0, width, 300].flatMap { bytes($0.bitPattern) } + slot
+    }
+
+    private func actQuestion(_ id: UInt64, _ part: UInt32, _ text: [UInt8] = []) -> [UInt8] {
+        [2] + bytes(id) + bytes(part) + bytes(Access.Action.press.rawValue) + bytes(Double.nan.bitPattern) + text
+    }
+
+    private func told(_ question: [UInt8]? = nil) -> [String] {
+        XCTAssertNil(stage.screen.runtime.answersWindow?(question ?? rowsQuestion()))
+        return (stage.screen.slotRows["slot"] ?? [:]).values.map(\.label).sorted()
+    }
+
+    private func press(told label: String) throws {
+        let row = try XCTUnwrap(stage.screen.slotRows["slot"]?.first { $0.value.label == label }?.key)
+        XCTAssertNil(stage.screen.runtime.answersWindow?(actQuestion(row.id, row.part)))
+    }
+
+    func testALedWindowReadsEveryHeldPageByTheRowsOfTheAppAndPressesThem() throws {
+        readSpokenRows()
+        let inner = try button("drawn"), row = SpokenRow("Ann")
+        var heard: [String] = []
+        inner.onEmit = { name, _ in heard.append(name) }
+        row.read.press = { heard.append("press"); return true }
+        _ = try ledSlot(inner)
+        let answer = try XCTUnwrap(gather())
+        XCTAssertEqual(Array(answer[0 ..< 12]), bytes(UInt32(1)) + bytes(UInt32(4)) + Array("slot".utf8))
+        XCTAssertEqual(answer[20], 2)
+        XCTAssertEqual(told(), ["drawn"])
+        let drawn = try XCTUnwrap(stage.screen.slotRows["slot"]?.keys.first)
+        XCTAssertEqual(drawn.id >> 61, 5, "the bit of the rows of the app beside the bit the window gives its own rows")
+        XCTAssertEqual(Access.hostRow, 1 << 63)
+        try press(told: "drawn")
+        XCTAssertEqual(heard, ["tap"])
+        inner.hostedAccessibilityList = LoomHostedAccessibilityList(rows: { [row] })
+        XCTAssertNotNil(gather())
+        XCTAssertEqual(told(), ["Ann"])
+        XCTAssertTrue(try XCTUnwrap(stage.screen.slotRows["slot"]?.keys.first).id >> 63 == 1)
+        try press(told: "Ann")
+        XCTAssertEqual(heard, ["tap", "press"])
+    }
+
+    func testALedWindowPressesOnlyWhatTheLastAnswerOfItsSlotTold() throws {
+        let inner = try button("drawn")
+        var heard: [String] = []
+        inner.onEmit = { name, _ in heard.append(name) }
+        _ = try ledSlot(inner)
+        XCTAssertEqual(told(), ["drawn"])
+        let row = try XCTUnwrap(stage.screen.slotRows["slot"]?.keys.first)
+        for (id, part) in [(row.id + 1, row.part), (row.id, row.part + 1), (row.id & ~Access.hostRow, row.part)] {
+            XCTAssertNil(stage.screen.runtime.answersWindow?(actQuestion(id, part)))
+        }
+        XCTAssertNil(stage.screen.runtime.answersWindow?(Array(actQuestion(row.id, row.part).dropLast())))
+        XCTAssertNil(stage.screen.runtime.answersWindow?(actQuestion(row.id, row.part, [255])))
+        XCTAssertEqual(heard, [])
+        XCTAssertEqual(told(rowsQuestion(waits: 1)), [])
+        XCTAssertNil(stage.screen.runtime.answersWindow?(actQuestion(row.id, row.part)))
+        XCTAssertEqual(heard, [])
+        XCTAssertEqual(told(), ["drawn"])
+        try press(told: "drawn")
+        XCTAssertEqual(heard, ["tap"])
+    }
+
+    func testAMalformedQuestionOfTheScreenReaderAnswersNothing() throws {
+        _ = try ledSlot(try button("drawn"))
+        for broken in [[1], Array(rowsQuestion().prefix(20)), rowsQuestion([]), rowsQuestion([255]), rowsQuestion(waits: 2), rowsQuestion(width: .infinity), rowsQuestion(width: .nan), [2], [2, 0, 0]] {
+            XCTAssertNil(stage.screen.runtime.answersWindow?(broken), "\(broken)")
+            XCTAssertTrue(stage.screen.slotRows.isEmpty, "\(broken)")
+        }
+        XCTAssertEqual(told(), ["drawn"])
+    }
+
+    func testALedWindowNeverTellsASecretPage() throws {
+        let inner = try button("drawn")
+        inner.hostAccessibilityIsElement = { true }
+        inner.setAccessibilityLabel("Passcode")
+        _ = try ledSlot(inner)
+        XCTAssertEqual(told(), ["Passcode", "drawn"])
+        try XCTUnwrap(stage.screen.nested["slot"]).isSecret = true
+        XCTAssertEqual(told(), [])
+    }
+
+    func testALedWindowNeverTellsAPageThatIsHiddenOrUnreadable() throws {
+        _ = try ledSlot(try button("drawn"))
+        XCTAssertEqual(told(), ["drawn"])
+        try XCTUnwrap(stage.screen.nested["slot"]).isAccessibilityHidden = true
+        XCTAssertEqual(told(), [])
+        for role in ["none", "sensitive"] {
+            _ = try ledSlot(try button("drawn"), ".accessibility(role: \"\(role)\")")
+            XCTAssertEqual(told(), [], role)
+        }
+    }
+
+    func testALedWindowNeverTellsAPageThatItsHostLeavesOut() throws {
+        let outer = try ledSlot(try button("drawn"))
+        XCTAssertEqual(told(), ["drawn"])
+        outer.usesAccessibilityRowProxy = { $0.style.id == "slot" }
+        outer.accessibilityRowProxyPolicy = { ("slot", false, nil) }
+        XCTAssertEqual(told(), [])
+    }
+
     func testACompositionThatTheProgramEndsStartsANewInputSession() throws {
         var (editor, session) = try typedEditor()
         for (kind, text) in [(UInt32(1), "ni"), (1, "nih"), (0, "one "), (1, "hao"), (1, ""), (1, "ma")] {

@@ -602,6 +602,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     let themeListeners = LoomThemeListeners()
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
+    var slotRows: [String: [Described: Access.Node]] = [:]
     var hostedOwners = HostedOwners()
     let loadMore = LoomLoadMoreTracker()
     private var unrevealed: Element?

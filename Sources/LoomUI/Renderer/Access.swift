@@ -99,6 +99,7 @@ public struct Access {
     }
 
     static let actionPart: UInt32 = 1 << 31
+    static let hostRow: UInt64 = 1 << 63
 
     static func joinHosts(_ nodes: inout [Node]) {
         func belongs(_ node: Node, to screen: Screen) -> Bool { node.screen.map { sequence(first: $0, next: \.parent).contains { $0 === screen } } == true }
