@@ -353,10 +353,12 @@ fn a_page_swipe_keeps_its_pager_when_a_packet_comes_late() {
         page.wait(0.045);
         pass(page);
     };
-    let mut steps: Vec<&dyn Fn(&Page)> = vec![&pass, &pass, &late, &pass, &pass, &pass];
+    let lift = |page: &Page| swipe(page, 180., 100., 0., TouchPhase::Ended);
+    let mut steps: Vec<&dyn Fn(&Page)> = vec![&pass, &pass, &late, &pass, &pass, &pass, &lift];
     let settled = |page: &Page| page.wait(1.);
     let back = |page: &Page| swipe(page, 100., 100., 120., TouchPhase::Moved);
-    steps.extend([&settled as &dyn Fn(&Page), &settled, &back, &settled, &settled]);
+    let let_go_back = |page: &Page| swipe(page, 100., 100., 0., TouchPhase::Ended);
+    steps.extend([&settled as &dyn Fn(&Page), &settled, &back, &let_go_back, &settled, &settled]);
     assert_eq!(run(source, [200., 200.], &steps), ["turned 1"]);
 }
 
@@ -408,22 +410,25 @@ fn a_bar_of_a_page_inside_and_the_one_around_it_keep_their_drags() {
                 let child = put_inside(page, "child", &ROWS.replace("width: 200", "width: 100"), &heard, "child");
                 inside = Some((child, put_inside(page, "other", "Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }", &heard, "other")));
             }
-            (1, _) => hold(page, 95., 10.),
-            (2, Some((child, _))) => {
+            (1, _) => {}
+            (2, _) => hold(page, 95., 10.),
+            (3, _) => mouse_at(page, 95., 90., true),
+            (4, Some((child, _))) => {
+                assert!(scrolled(child, 50., 100.) > 0.);
                 mouse_at(page, 150., 90., true);
                 kept = scrolled(child, 50., 100.);
                 assert!(kept > 0.);
             }
-            (3, _) => mouse_at(page, 150., 90., false),
-            (4, Some((child, _))) => {
+            (5, _) => mouse_at(page, 150., 90., false),
+            (6, Some((child, _))) => {
                 mouse_at(page, 150., 150., true);
                 assert_eq!(scrolled(child, 50., 100.), kept);
                 let_go(page, 150., 150.);
             }
-            (5, _) => hold(page, 195., 10.),
-            (6, _) => mouse_at(page, 50., 90., true),
-            (7, _) => let_go(page, 50., 90.),
-            (8, Some((child, _))) => assert_eq!((scrolled(page, 150., 100.), scrolled(child, 50., 100.)), (400., kept)),
+            (7, _) => hold(page, 195., 10.),
+            (8, _) => mouse_at(page, 50., 90., true),
+            (9, _) => let_go(page, 50., 90.),
+            (10, Some((child, _))) => assert_eq!((scrolled(page, 150., 100.), scrolled(child, 50., 100.)), (400., kept)),
             _ => return false,
         }
         true
