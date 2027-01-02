@@ -3892,13 +3892,14 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testALedStageIsShieldedByAProtectedPresentedElement() throws {
         let (view, _, part) = try presented()
         draw()
-        let stage = try XCTUnwrap(stage)
+        let stage = try XCTUnwrap(stage), source = try XCTUnwrap(view.surface as? Screen)
         XCTAssertNotNil(stage.lead())
         for order in [LoomHostView.Order.above, .below] {
             let host = try present(part, in: view, order)
             func isShielded() -> Bool? { windowAnswer(stage.screen, size, LoomHostMotion.now()).map { $0 & 2 == 2 } }
             _ = isShielded()
-            XCTAssertEqual(isShielded(), false, "open at the latest in the second frame")
+            try showAsDrawn([source])
+            XCTAssertEqual(isShielded(), false, "open once its page is drawn")
             for protects in [true, false, true] {
                 var stirs = 0
                 stage.stirs = { stirs += 1 }
@@ -3906,7 +3907,8 @@ final class DesktopStageTests: LayerWindowTestCase {
                 view.updateNow()
                 stage.stirIfMoved()
                 XCTAssertGreaterThan(stirs, 0, "\(order) \(protects)")
-                if protects { XCTAssertEqual(isShielded(), true, "\(order) at once") } else { _ = isShielded() }
+                XCTAssertEqual(isShielded(), true, "\(order) \(protects) before its page is drawn")
+                try showAsDrawn([source])
                 XCTAssertEqual(isShielded(), protects, "\(order) \(protects)")
             }
             host.isHidden = true
