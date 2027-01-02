@@ -2190,6 +2190,8 @@ impl<'doc> Page<'doc> {
         visible
     }
 
+    pub fn is_capturing(&self) -> bool { self.surface.capturing }
+
     pub fn revision(&self) -> Result<u64> {
         if self.failed { return Err(Error::PageFault) }
         Ok(self.revision)

@@ -695,7 +695,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("revision")] => w.u64(page.snapshot().ok()?.revision)?,
         [Input::Text("captureAllowed"), Input::Text(name), Input::Bool(subtree)] => {
             let s = page.snapshot().ok()?;
-            if Some(s.revision) != live.presented { *reason = Reason::Pending; return None }
+            if Some(s.revision) != live.presented && !page.is_capturing() { *reason = Reason::Pending; return None }
             let at = if name.is_empty() { None } else { Some(unique(&s, name, None, reason)? as usize) };
             w.byte(u8::from(s.allows_picture(at, subtree)))?;
         }
