@@ -3,9 +3,13 @@ use crate::desktop::window;
 
 type Step<'a> = &'a dyn Fn(&Page, &Heard);
 
+fn size(source: &str) -> [f32; 2] {
+    if source.contains("sticky") { [200., 200.] } else { [320., 480.] }
+}
+
 fn run(source: &str, steps: &[Step<'_>]) {
     let mut next = 0;
-    watched(source, [320., 480.], |_, page, heard| {
+    watched(source, size(source), |_, page, heard| {
         let Some(step) = steps.get(next) else { return false };
         next += 1;
         page.wait(1. / 60.);
@@ -167,4 +171,22 @@ fn a_body_under_another_view_does_not_take_the_press() {
     };
     let check = |_: &Page, heard: &Heard| assert_eq!(*heard.borrow(), ["go", "background"]);
     run(source, &[&rest, &button, &body, &check]);
+}
+
+#[test]
+fn a_click_beside_the_text_of_a_wide_pinned_header_reaches_the_row() {
+    let source = r#"
+        ScrollView { List(spacing: 0) { for i in range(0, 36) key i {
+            if i % 6 == 0 { Text("Head").fillWidth().frame(height: 30).sticky() } else { Rect().fillWidth().frame(height: 40).onTap { emit("row", i) } }
+        } } }.fillWidth().fillHeight()
+    "#;
+    let rest = |_: &Page, _: &Heard| ();
+    let roll = |page: &Page, _: &Heard| page.input(PlatformInput::Scroll(gpui::ScrollEvent { position: at(50., 100.), delta: gpui::ScrollDelta::Pixels(at(0., -100.)), ..Default::default() }));
+    let on_text = |page: &Page, _: &Heard| click(page, 5., 15.);
+    let beside = |page: &Page, heard: &Heard| {
+        assert_eq!(*heard.borrow(), [""; 0]);
+        click(page, 150., 15.);
+    };
+    let check = |_: &Page, heard: &Heard| assert_eq!(*heard.borrow(), ["row Int(3)"]);
+    run(source, &[&rest, &roll, &rest, &on_text, &beside, &check]);
 }

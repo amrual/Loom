@@ -123,15 +123,6 @@ fn a_click_beside_the_label_of_a_clear_header_reaches_the_row() {
 }
 
 #[test]
-fn a_click_beside_the_text_of_a_wide_header_reaches_the_row() {
-    let header = r#"Text("Head").fillWidth().frame(height: 30).sticky()"#;
-    let mut screen = open(&page(&[&headed(header, ROW_TAP)], ""));
-    show(&mut screen, 100.);
-    assert_eq!(clicked(&mut screen, &[(5., 15.)]), [""; 0]);
-    assert_eq!(clicked(&mut screen, &[(150., 15.)]), ["row 3"]);
-}
-
-#[test]
 fn an_invisible_header_lets_clicks_through() {
     let mut screen = open(&list(".opacity(0)", ""));
     show(&mut screen, 100.);

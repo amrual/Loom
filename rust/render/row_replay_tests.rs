@@ -1773,11 +1773,14 @@ fn messages(part: &str, steps: usize, scale: f64, resizes: Range<usize>, reuses:
     let active = if part.contains("moving") {
         ActiveImage::Moving
     } else if part.contains("still") {
-        ActiveImage::LateReady
+        ActiveImage::Hosted
     } else {
         ActiveImage::Absent
     };
     let _images = install_images(active);
+    if part.contains("still") {
+        IMAGES.with_borrow_mut(|bank| bank.hosted = open_fixture_image("sample.png", true));
+    }
     let size = [200., 220.];
     let items = (0..20).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
     let source = format!(
