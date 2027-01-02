@@ -6623,10 +6623,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(menus.last?.selectionRange, NSRange(location: 15, length: 5))
         XCTAssertEqual(menus.last?.selectionOnly, true)
         XCTAssertEqual(menus.last?.attributedText?.attribute(.underlineStyle, at: 0, effectiveRange: nil) as? Int, 1)
-        XCTAssertNil(screen.openMenu)
+        XCTAssertFalse(stage.screen.showsMenu)
         view.textMenu = nil
         try ledPress(today, secondary: true)
-        XCTAssertNotNil(screen.openMenu)
+        XCTAssertTrue(stage.screen.showsMenu)
         XCTAssertEqual(menus.count, 3)
     }
 

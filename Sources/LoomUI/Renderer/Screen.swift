@@ -1813,6 +1813,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func openCopyMenu(_ e: Element, _ pointed: PointedText, _ local: CGPoint, _ p: CGPoint, ofHostOnly: Bool) -> Bool {
         guard pointed.isInside, !pointed.touchesSpoiler else { return false }
+        if ofHostOnly, let held = hostedPage?.selection(e) { painter.selection = held.text }
         let anywhere = textMenuKind(e, pointed) == .anywhere
         if let opened = textHost?.opensTextMenu(e, at: local, pointed, anywhere: anywhere) {
             if opened { hideTooltips() }
