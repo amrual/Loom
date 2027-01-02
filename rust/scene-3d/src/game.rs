@@ -252,7 +252,8 @@ impl GameCamera {
         if let Some(o) = self.override_view {
             c.position = o.eye;
             c.target = o.target;
-            c.up = if length(o.up) > 1e-6 {
+            let up_len = length(o.up);
+            c.up = if up_len.is_finite() && up_len > 1e-6 {
                 normalized(o.up)
             } else {
                 [0., 1., 0.]

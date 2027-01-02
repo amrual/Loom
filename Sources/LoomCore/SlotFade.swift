@@ -2,6 +2,7 @@ import CLoomBridge
 import Foundation
 
 public struct LoomSlotFade: Equatable {
+    package static let maskName = "loom.slotFade"
     public static let strengths: [Double] = [0, 1, 1, 0]
 
     private let top: Double

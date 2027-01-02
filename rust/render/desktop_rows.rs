@@ -951,11 +951,20 @@ impl<'t> Laid<'t> {
         let face = self.font.metrics()?;
         let metrics = vec![(f64::from(face.ascent), f64::from(face.descent)); self.rows.len()];
         let lines = self.query_lines(&metrics, &bands, origin);
-        let mut offsets: Vec<u32> = Vec::new();
-        for (at, c) in request.text.char_indices() {
-            offsets.extend(std::iter::repeat_n(at as u32, c.len_utf16()));
+        let mut offsets = Vec::new();
+        if links.iter().any(|link| !link.range.is_empty()) && !request.text.is_ascii() {
+            for (at, c) in request.text.char_indices() {
+                offsets.extend(std::iter::repeat_n(at as u32, c.len_utf16()));
+            }
+            offsets.push(request.text.len() as u32);
         }
-        offsets.push(request.text.len() as u32);
+        let byte = |unit: usize| {
+            if offsets.is_empty() {
+                (unit <= request.text.len()).then_some(unit as u32)
+            } else {
+                offsets.get(unit).copied()
+            }
+        };
         let mut frames = Vec::with_capacity(links.len());
         let mut headers = self.quotes.iter().flat_map(|quotes| quotes.link_headers(request));
         for link in links {
@@ -968,8 +977,8 @@ impl<'t> Laid<'t> {
                 frames.push(header.map(|(_, frame)| frame));
                 continue;
             }
-            let ends = (offsets.get(link.range.start), offsets.get(link.range.end));
-            let (Some(&start), Some(&end)) = ends else {
+            let ends = (byte(link.range.start), byte(link.range.end));
+            let (Some(start), Some(end)) = ends else {
                 frames.push(None);
                 continue;
             };
@@ -2069,6 +2078,52 @@ mod tests {
         }
         rows(&mut cache, text, &spans, face, 200., Inset::First(0.), 3, Cut::End, Flow::Page(None)).unwrap();
         assert!(cluster_keys_hold("zebra") && cache.holds("zebra"));
+    }
+
+    #[test]
+    fn inline_link_frames_keep_utf16_boundaries_and_request_order() {
+        for text in ["abcdef", "abc😀x", "ébc😀x"] {
+            super::super::content_tests::run(&format!("Text(\"{text}\")"), false, |stage| {
+                let snapshot = stage.page.snapshot().unwrap();
+                let spot = snapshot
+                    .layout
+                    .text_spot(snapshot.session, 0, Default::default())
+                    .unwrap()
+                    .unwrap();
+                let ranges = [
+                    0..2,
+                    5..6,
+                    3..4,
+                    4..5,
+                    3..5,
+                    0..2,
+                    5..7,
+                    0..usize::MAX,
+                    0..0,
+                ];
+                let links = ranges.map(|range| loom_render::text::TextLink {
+                    range,
+                    text: String::new(),
+                    target: "link".into(),
+                    is_answered: true,
+                });
+                let mut host = super::super::DesktopMeasurer::new(1.);
+                let frames = host
+                    .at_spot(spot, snapshot.session, |laid, request| {
+                        laid.link_frames(request, &links)
+                    })
+                    .unwrap();
+                assert_eq!(frames.len(), links.len());
+                assert_eq!(frames[0], frames[5]);
+                let first = frames[0].unwrap();
+                assert!(first.x + first.width < frames[4].unwrap().x);
+                assert!(frames[4].unwrap().x < frames[1].unwrap().x);
+                assert!(frames[3].unwrap().width > 0.);
+                assert_eq!(frames[2].is_some(), text.is_ascii());
+                assert_eq!(frames[3] == frames[4], !text.is_ascii());
+                assert_eq!(frames[6..], [None, None, None]);
+            });
+        }
     }
 
     #[test]

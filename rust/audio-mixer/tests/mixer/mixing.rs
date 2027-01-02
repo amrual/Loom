@@ -282,3 +282,58 @@ fn both_channels_of_a_clip_stay_apart() {
             .all(|value| (value - wanted).abs() < 1e-6)
     );
 }
+
+#[test]
+fn far_and_nonfinite_spatial_offsets_keep_pan_direction() {
+    let clip = level(1.0, 48_000);
+    let center = std::f32::consts::FRAC_1_SQRT_2;
+
+    let mut scene = Scene::new();
+    let player = scene.player(Kind::Spatial);
+    scene.control.set_distance(scene.graph, 60.0, 0.0);
+    scene.control.set_position(player, [1e20, 0.0, 0.0]);
+    scene.start(player, &clip, true);
+    let far_right = scene.render(512)[511];
+
+    scene.control.set_position(player, [f32::INFINITY, 0.0, 0.0]);
+    let infinite = scene.render(512)[511];
+
+    scene.control.set_listener(
+        scene.graph,
+        Listener {
+            position: [0.0; 3],
+            forward: [1e20, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+        },
+    );
+    scene.control.set_position(player, [0.0, 0.0, f32::MAX]);
+    let overflowing_axis = scene.render(512)[511];
+
+    let mut scene = Scene::new();
+    let player = scene.player(Kind::Spatial);
+    scene.control.set_position(player, [1.0, 0.0, 0.0]);
+    scene.control.set_listener(
+        scene.graph,
+        Listener {
+            position: [f32::NAN, 0.0, 0.0],
+            ..Listener::default()
+        },
+    );
+    scene.start(player, &clip, true);
+    let nan_listener = scene.render(512)[511];
+
+    let mut failures = Vec::new();
+    if far_right[0].abs() >= 1e-6 || (far_right[1] - 1.0).abs() >= 1e-6 {
+        failures.push(format!("far right: {far_right:?}"));
+    }
+    if (infinite[0] - center).abs() >= 1e-5 || (infinite[1] - center).abs() >= 1e-5 {
+        failures.push(format!("infinite offset: {infinite:?}"));
+    }
+    if (overflowing_axis[0] - center).abs() >= 1e-5 || (overflowing_axis[1] - center).abs() >= 1e-5 {
+        failures.push(format!("overflowing listener axis: {overflowing_axis:?}"));
+    }
+    if (nan_listener[0] - center).abs() >= 1e-5 || (nan_listener[1] - center).abs() >= 1e-5 {
+        failures.push(format!("nan listener: {nan_listener:?}"));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

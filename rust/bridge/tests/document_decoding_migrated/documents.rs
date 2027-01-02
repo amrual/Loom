@@ -245,11 +245,8 @@ impl Reader<'_, '_> {
             Op::Host(function, count) => Instr::Host(function as i32, count),
             Op::Apply(function, count) => Instr::Apply(function.0 as i32, count),
             Op::Each(op, function, base) => {
-                let op = match op {
-                    0 => EachOp::Map,
-                    1 => EachOp::Filter,
-                    _ => panic!("each {op}"),
-                };
+                use EachOp::*;
+                let op = [Map, Filter, Sum, SortBy, Any, All, Count, Find, FindIndex, MinBy, MaxBy, Reduce, GroupBy][usize::from(op)];
                 Instr::Each(op, function.0 as i32, base)
             }
             Op::Frame(count) => Instr::Frame(count),

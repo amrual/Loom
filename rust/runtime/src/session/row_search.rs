@@ -489,6 +489,19 @@ impl Session<'_> {
         self.lazy_index_in(id, key, hint)
     }
 
+    pub fn row_key_index(&mut self, id: InstanceId, key: Input<'_>, hint: Option<u32>) -> Result<Option<u32>> {
+        if self.trust == Trust::App { return self.lazy_index_in(id, key, hint); }
+        let count = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?.count;
+        let mut storage = Arena::default();
+        let key = key.value(&self.document.constants, &mut storage)?;
+        self.with_row_keys(id, 0..count, |values, keys| {
+            let requested = Values { constants: values.constants, arena: &storage };
+            let matches = |&item: &Value| row_edit::same(values, item, requested, key, 0) == Some(true);
+            hint.filter(|&i| keys.get(i as usize).is_some_and(matches))
+                .or_else(|| keys.iter().position(matches).map(|i| i as u32))
+        })
+    }
+
     pub fn lazy_index_in(&mut self, id: InstanceId, key: Input<'_>, hint: Option<u32>) -> Result<Option<u32>> {
         if self.trust != Trust::App { return Err(Error::AccessDenied); }
         let mut storage = Arena::default();

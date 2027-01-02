@@ -903,7 +903,7 @@ pub(super) fn segments(
         style.color = color;
         style.radii = [frame.height / 2.; 4];
     } else {
-        (track.resource_instance, track.look) = labels.panel(page.session, cmd.instance)?;
+        (track.resource_instance, track.look) = labels.panel(page, cmd.instance, &mut style)?;
         track.resource = page.resources;
     }
     track.style = style;

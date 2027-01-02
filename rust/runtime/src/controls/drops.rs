@@ -276,6 +276,7 @@ pub struct PendingDropScroll {
 #[derive(Debug, Default)]
 pub struct DropTargets {
     held: Vec<InstanceId>,
+    resting: Option<Box<(u64, Point, DropContents)>>,
     list: Option<InstanceId>,
     is_scrolling: bool,
     pending: Option<PendingDropScroll>,
@@ -395,6 +396,16 @@ impl DropTargets {
         });
     }
 
+    pub(crate) fn remember(&mut self, revision: u64, point: Point, contents: &DropContents) {
+        self.resting = (self.list.is_some() && self.pending.is_none() && !self.held.is_empty())
+            .then(|| Box::new((revision, point, contents.clone())));
+    }
+
+    pub(crate) fn take_moved(&mut self, revision: u64) -> Option<(Point, DropContents)> {
+        let (_, point, contents) = *self.resting.take_if(|drag| drag.0 != revision)?;
+        Some((point, contents))
+    }
+
     pub fn take_due(&mut self, now: f64) -> Option<PendingDropScroll> {
         let pending = self.pending.take_if(|pending| now >= pending.due)?;
         self.is_scrolling = true;
@@ -407,6 +418,7 @@ impl DropTargets {
     }
 
     pub fn rest(&mut self) {
+        self.resting = None;
         self.pause();
         self.list = None;
     }

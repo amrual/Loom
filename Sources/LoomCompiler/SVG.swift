@@ -8,17 +8,11 @@ public struct SVGError: Error, CustomStringConvertible {
 
 public enum LoomSVG {
     public static func compile(_ source: String, limits: VectorLimits = .app) throws -> (vector: LoomVector, warnings: [String]) {
-        var steps = 0
-        return try compile(source, limits: limits, steps: &steps)
-    }
-
-    static func compile(_ source: String, limits: VectorLimits, steps: inout Int) throws -> (vector: LoomVector, warnings: [String]) {
         let numbers = [limits.maxNodes, limits.maxPoints, limits.maxStops, limits.maxDepth, limits.maxGradients, limits.maxClips, limits.maxDash, limits.maxSourceBytes, limits.maxUseDepth].map { String(max(0, $0)) }.joined(separator: ",")
         let unreadable = SVGError(message: "the picture could not be read")
         let bytes = LoomCompilerCall.answer(#"{"operation":"drawing","limits":[\#(numbers)]}"#, Array(source.utf8))
         var reply = LoomRustReader(bytes)
-        guard let status = reply.byte(), let measured = reply.integer(8) else { throw unreadable }
-        steps += Int(clamping: measured)
+        guard let status = reply.byte(), reply.slice(8) != nil else { throw unreadable }
 
         func text() throws -> String {
             guard let length = reply.integer(8), let count = Int(exactly: length),

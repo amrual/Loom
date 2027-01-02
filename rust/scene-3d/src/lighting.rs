@@ -116,20 +116,22 @@ impl Phases {
     pub fn advance(&mut self, now: f64, wind: V, target: f32, speed: Option<[f32; 2]>) {
         let flat = [wind[0], 0., wind[2]];
         let s = length(flat);
-        self.direction = if s > 1e-3 {
+        let is_windy = s.is_finite() && s > 1e-3;
+        self.direction = if is_windy {
             normalized(flat)
         } else {
             [0.94, 0., 0.34]
         };
-        let factor = if s > 1e-3 {
+        let factor = if is_windy {
             (0.4 + s * 0.3).min(2.) as f64
         } else {
             1.
         };
+        let wind_len = length(wind);
         let velocity = |g: f64| {
             if let Some(v) = speed {
                 v.map(|x| x.clamp(-100., 100.) as f64)
-            } else if length(wind) > 1e-3 {
+            } else if wind_len.is_finite() && wind_len > 1e-3 {
                 [wind[0] as f64 * g, wind[2] as f64 * g]
             } else {
                 [1.2, 0.4]
@@ -269,5 +271,38 @@ mod tests {
         let mut light = Light::default();
         illuminate(&mut light, [(finite_large, [0.; 3])].into_iter(), false);
         assert_eq!(light.towards_sun, [-1., 0., 0.]);
+    }
+
+    #[test]
+    fn non_finite_or_overflowing_wind_falls_back_to_calm_in_phases_advance() {
+        let mut calm = Phases::default();
+        calm.advance(1., [0.; 3], 1., None);
+        for wind in [
+            [1e20, 0., 0.],
+            [1e20, 0., 1e20],
+            [f32::MAX, 0., 0.],
+            [f32::INFINITY, 0., 0.],
+            [f32::NEG_INFINITY, 0., 0.],
+            [f32::INFINITY, 0., 1.],
+            [f32::NAN, 0., 0.],
+            [0., 1e20, 0.],
+            [0., f32::INFINITY, 0.],
+            [0., 0., 1e-4],
+            [0., 0., 0.],
+        ] {
+            let mut phases = Phases::default();
+            phases.advance(1., wind, 1., None);
+            assert_eq!(phases.direction, calm.direction, "{wind:?}");
+            assert_eq!(phases.wind, calm.wind, "{wind:?}");
+            assert_eq!(phases.clouds, calm.clouds, "{wind:?}");
+            assert_eq!(phases.moving, calm.moving, "{wind:?}");
+            assert!(phases.wave([1., 0., 1.], 0.5).is_finite(), "{wind:?}");
+        }
+        let mut finite_large = Phases::default();
+        finite_large.advance(1., [1e19, 0., 0.], 1., None);
+        assert_eq!(finite_large.direction, [1., 0., 0.]);
+        assert_eq!(finite_large.wind, 2.);
+        assert_eq!(finite_large.clouds, [-(1e19_f32 as f64), 0.]);
+        assert!(finite_large.moving);
     }
 }

@@ -69,14 +69,14 @@ fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
-fn load_directory(profile: &mut Profile, dir: &Path) -> Result<Option<String>, String> {
+fn load_directory(profile: &mut Profile, dir: &Path) -> Result<Option<(PathBuf, String)>, String> {
     let root = dir.canonicalize().map_err(file_error)?;
     let data = metadata(&json_bytes(&resolve(&root, "profile.json")?)?)?;
     required(&data, "name")?.as_str().ok_or("Expected a string")?;
     let path = |v: &Value| resolve(&root, v.as_str().ok_or("Expected a string")?);
     let file = |key: &str| data.get(key).filter(|v| !matches!(v, Value::Null)).map(path).transpose();
     let source = |name: &str| file(name)?.map(|p| read(&p, 16 << 20)).transpose();
-    let prelude = source("prelude")?;
+    let prelude = file("prelude")?.map(|p| Ok::<_, String>((p.clone(), read(&p, 16 << 20)?))).transpose()?;
     source("preludeDocs")?;
     if let Some(v) = data.get("docs").filter(|v| !matches!(v, Value::Null)) {
         for (name, item) in v.as_record().ok_or("Expected a dictionary")?.iter() {
@@ -120,7 +120,6 @@ fn load_directory(profile: &mut Profile, dir: &Path) -> Result<Option<String>, S
 }
 
 pub fn load(
-    input: &str,
     dir: Option<&Path>,
     modules: Option<&Path>,
     prelude: Option<&Path>,
@@ -132,7 +131,8 @@ pub fn load(
         source = load_directory(&mut profile, path).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     if let Some(path) = prelude {
-        source = Some(read(path, 16 << 20).map_err(|_| format!("{}: cannot read the prelude", path.display()))?);
+        let text = read(path, 16 << 20).map_err(|_| format!("{}: cannot read the prelude", path.display()))?;
+        source = Some((path.to_path_buf(), text));
     }
     for path in libraries {
         let library = json_bytes(path)
@@ -140,11 +140,10 @@ pub fn load(
             .map_err(|e| format!("{}: {e}", path.display()))?;
         profile.libraries.declare_if_absent(library);
     }
-    if let Some(text) = source {
+    if let Some((path, text)) = source {
         profile.prelude = Some(Prelude::parse(&text).map_err(|e| {
-            let snippet = read(Path::new(input), 16 << 20).ok().and_then(|source| e.excerpt(&source, 96));
-            let mut result = format!("{input}:{e}");
-            if let Some(s) = snippet {
+            let mut result = format!("{}:{e}", path.display());
+            if let Some(s) = e.excerpt(&text, 96) {
                 result.push('\n');
                 result.push_str(&s)
             }
