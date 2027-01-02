@@ -146,7 +146,7 @@ mod power;
 mod previewer;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod proxy;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod preview;
 #[cfg(target_os = "windows")]
 mod processes;

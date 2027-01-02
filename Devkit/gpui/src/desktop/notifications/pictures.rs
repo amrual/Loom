@@ -58,16 +58,19 @@ pub(super) fn init_folder() -> Option<&'static Path> {
     FOLDER.get_or_init(|| default_cache_dir().and_then(|cache| start_in(&cache))).as_deref()
 }
 
+pub(super) fn is_valid(width: u32, height: u32, bytes: usize) -> bool {
+    width > 0
+        && height > 0
+        && width.max(height) <= MAX_SIDE
+        && u64::from(width) * u64::from(height) <= MAX_PIXELS
+        && (width as usize).checked_mul(height as usize).and_then(|pixels| pixels.checked_mul(4)) == Some(bytes)
+}
+
 fn prepare(width: u32, height: u32, premultiplied: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let side = width.max(height);
-    if width == 0
-        || height == 0
-        || side > MAX_SIDE
-        || u64::from(width) * u64::from(height) > MAX_PIXELS
-        || premultiplied.len() != (width as usize).checked_mul(height as usize)?.checked_mul(4)?
-    {
+    if !is_valid(width, height, premultiplied.len()) {
         return None;
     }
+    let side = width.max(height);
     if side <= SIDE {
         return Some((width, height, premultiplied.to_vec()));
     }

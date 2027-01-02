@@ -116,3 +116,39 @@ fn relative_color_resolves_var_fallback_with_spaces_and_nested_calls() {
     let missing_channels = r#"<svg viewBox="0 0 10 10" style="--_c:hsl(from var(--missing, #cccccc))"><rect width="10" height="10" fill="var(--_c)"/></svg>"#;
     assert!(icon(missing_channels).nodes.is_empty());
 }
+
+#[test]
+fn color_mix_percentage_rejects_hexadecimal_and_trailing_decimal_point() {
+    for invalid in [
+        "color-mix(in srgb, red 0x32%, blue)",
+        "color-mix(in srgb, red 0x1p5%, blue)",
+        "color-mix(in srgb, red, blue 0x32%)",
+        "color-mix(in srgb, red +0x32%, blue)",
+        "color-mix(in srgb, red 50.%, blue)",
+        "color-mix(in srgb, red, blue 0.%)",
+        "color-mix(in srgb, red 5.e1%, blue)",
+        "color-mix(in srgb, red 5.E1%, blue)",
+    ] {
+        let source = format!(
+            r#"<svg viewBox="0 0 10 10" style="--_mix:{invalid}"><rect width="10" height="10" fill="var(--_mix)"/></svg>"#
+        );
+        assert!(icon(&source).nodes.is_empty(), "{invalid}");
+    }
+    for (mixed, expected) in [
+        ("color-mix(in srgb, red 50.0%, blue)", "#800080"),
+        ("color-mix(in srgb, red 5e1%, blue)", "#800080"),
+        ("color-mix(in srgb, red 2.5e1%, blue)", "#4000bf"),
+        ("color-mix(in srgb, red +25%, blue)", "#4000bf"),
+        ("color-mix(in srgb, red .5%, blue)", "#0100fe"),
+        ("color-mix(in srgb, red 0%, blue)", "#0000ff"),
+        ("color-mix(in srgb, red 100%, blue)", "#ff0000"),
+    ] {
+        let source = format!(
+            r#"<svg viewBox="0 0 10 10" style="--_mix:{mixed}"><rect width="10" height="10" fill="var(--_mix)"/></svg>"#
+        );
+        let plain = format!(
+            r#"<svg viewBox="0 0 10 10" style="--_mix:{mixed}"><rect width="10" height="10" fill="{expected}"/></svg>"#
+        );
+        assert_eq!(icon(&source), icon(&plain), "{mixed}");
+    }
+}

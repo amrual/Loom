@@ -593,9 +593,9 @@ impl Layout {
         self.forget_reach(e);
         self.m(e).bits |= bit::TEXT_STALE | bit::PAINT;
         if self.n(e).kind == Kind::HScroll && !self.is_pager(e) {
+            let width = self.n(e).frame.width;
             let state = self.own_scroll(e);
-            state.content = Size::default();
-            state.offset.x = 0.0;
+            state.offset.x = max(0.0, state.content.width - width) - state.offset.x;
             state.revealed = super::tree::NO_REVEAL;
             state.revealed_width = 0.0;
         }

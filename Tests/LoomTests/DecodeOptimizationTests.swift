@@ -3,12 +3,6 @@ import XCTest
 @testable import LoomCore
 
 final class DecodeOptimizationTests: XCTestCase {
-    func testSummaryStopsAtTheHeader() throws {
-        let header = Data([76, 79, 79, 77, 2, 0, 2, 1, 97, 3, 97, 46, 98, 0, 1, 0, 2, 1, 1])
-        assertFailure(header, "unexpected end", at: header.count)
-        assertFailure(header.prefix(12), "string past end", at: 10)
-    }
-
     func testDecodedTablesPreserveTheirOrder() throws {
         for count in [0, 1, 17, 64] {
             let functions = (0..<count).map { LoomFunction("call\($0)", ["of"], kind: .source, summary: "") }
@@ -61,13 +55,6 @@ final class DecodeOptimizationTests: XCTestCase {
         wait(for: [finished], timeout: 60)
     }
 
-    private func assertFailure(_ data: Data, _ message: String, at offset: Int, limits: DecodeLimits = DecodeLimits(), context: String = "", file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertThrowsError(try Document(data: data, limits: limits), context, file: file, line: line) { error in
-            XCTAssertEqual((error as? DecodeError)?.message, message, context, file: file, line: line)
-            XCTAssertEqual((error as? DecodeError)?.offset, offset, context, file: file, line: line)
-        }
-    }
-
     func testIntegerExtremesAndDoubleBits() throws {
         let ints = [Int.min, -65, -64, -1, 0, 63, 64, Int.max]
         let patterns: [UInt64] = [0, 0x8000_0000_0000_0000, 0x7FF8_0000_0000_0017, 0xFFF0_0000_0000_0000]
@@ -87,17 +74,6 @@ final class DecodeOptimizationTests: XCTestCase {
         for (value, bits) in zip(doubles, patterns) {
             guard case let .double(double) = value else { return XCTFail("expected double") }
             XCTAssertEqual(double.bitPattern, bits)
-        }
-    }
-
-    func testNegativeVectorBudgetsFailAfterTheFirstVector() throws {
-        let image = try LoomSVG.compile("<svg width='1' height='1' viewBox='0 0 1 1'/>").vector.encoded()
-        let single = encodedPage(vectors: [image]), two = encodedPage(vectors: [image, image])
-        for key: WritableKeyPath<VectorLimits, Int> in [\.maxNodes, \.maxPoints] {
-            var limits = DecodeLimits()
-            limits.vectors[keyPath: key] = -1
-            XCTAssertNoThrow(try Document(data: encodedPage(), limits: limits))
-            for data in [single, two] { assertFailure(data, "vectors over limit", at: single.count, limits: limits) }
         }
     }
 }

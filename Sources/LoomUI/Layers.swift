@@ -47,16 +47,7 @@ extension CALayer: LoomPausableLayer {
     }
 }
 
-final class LoomLayer: CALayer {
-    private(set) var modelShadowOpacity: Float = 0
-    override var shadowOpacity: Float {
-        get { super.shadowOpacity }
-        set {
-            super.shadowOpacity = newValue
-            modelShadowOpacity = newValue
-        }
-    }
-
+final class LoomLayer: LoomActionlessCALayer {
     private final var ownerLink: ElementLink?
     final var owner: Element? {
         get { ownerLink?.element }
@@ -72,55 +63,11 @@ final class LoomLayer: CALayer {
     var playingHostIndex: Int?
 
     var pressTransform: CATransform3D?
-    private(set) var modelCornerRadius: CGFloat = 0
-    private(set) var modelCornerContinuous = false
-    private(set) var modelMaskedCorners: CACornerMask = LoomCornerRadii.all
-
-    func setCornerCurve(continuous: Bool) {
-        guard continuous != modelCornerContinuous else { return }
-        modelCornerContinuous = continuous
-        loomContinuousCorners = continuous
-    }
-
-    func setMaskedCorners(_ mask: CACornerMask) {
-        guard mask != modelMaskedCorners else { return }
-        modelMaskedCorners = mask
-        maskedCorners = mask
-    }
-
-    override var cornerRadius: CGFloat {
-        get { super.cornerRadius }
-        set {
-            super.cornerRadius = newValue
-            modelCornerRadius = newValue
-        }
-    }
-
-    override init() {
-        super.init()
-        commonInit()
-    }
-
-    override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    func commonInit() {
-        if anchorPoint != CGPoint(x: 0.5, y: 0.5) { anchorPoint = CGPoint(x: 0.5, y: 0.5) }
-    }
-
-    override func action(forKey event: String) -> CAAction? {
-        NSNull()
-    }
-
+    var modelMaskedCorners: CACornerMask { maskedCorners }
     var shader: LoomShaderState?
 }
 
 extension LoomPageLayers {
-    var limits: LoomLimits { LoomLimits.of(trust) }
-
     static let burstKey = "loom.burst"
 
     func applyEmitter(_ layer: LoomLayer, _ reader: inout LoomRustReader) -> Bool {
@@ -143,7 +90,6 @@ extension LoomPageLayers {
             surface.emitter = emitter
             if particleEmitters == nil { particleEmitters = .weakObjects() }
             particleEmitters?.add(emitter)
-            if dustFrozen { SpoilerDust.freeze(emitter, true) }
         }
         emitter.frame = layer.bounds
         emitter.emitterPosition = area.origin
@@ -161,6 +107,7 @@ extension LoomPageLayers {
             emitter.isHidden = hidden != 0
             emitter.emitterCells = cells
             emitter.beginTime = CACurrentMediaTime()
+            if dustFrozen { SpoilerDust.freeze(emitter, true) }
         }
         if action & 4 != 0 {
             emitter.removeAnimation(forKey: Self.burstKey)

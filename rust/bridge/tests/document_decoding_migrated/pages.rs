@@ -89,6 +89,59 @@ fn texts(session: &Session<'_>) -> Vec<String> {
 }
 
 #[test]
+fn all_language_feature_examples_round_trip_byte_for_byte() {
+    let examples = include_str!("../../../tools/tests/fixtures/language_features.txt").replace("\r\n", "\n");
+    let mut count = 0;
+    for program in examples.split("@@ ").skip(1) {
+        let (_, source) = program.split_once('\n').unwrap();
+        let bytes = compiled(source.trim_matches('\n'), CompileTrust::Untrusted).encoded().unwrap();
+        let decoded = decode(&bytes, DecodeProfile::Standard).unwrap();
+        assert_eq!(super::read(&decoded).encoded().unwrap(), bytes);
+        count += 1;
+    }
+    assert_eq!(count, 44);
+}
+
+#[test]
+fn interned_button_actions_round_trip_with_an_async_continuation() {
+    use loom_compiler::{PropKey, PropValue, libraries::Library};
+    let mut libraries = Libraries::standard();
+    libraries.declare(Library::from_json(
+        r#"{"name":"api","summary":"Test API","functions":[{"name":"fetch","parameters":[],"kind":"async","access":"public","summary":"Fetch."}]}"#,
+    ).unwrap());
+    let choices = (0..40)
+        .map(|i| format!(r#"Button("Choice {i}") {{ selected = {i} }}"#))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(r#"import api
+state selected = -1
+VStack {{
+    {choices}
+    Button("Async") {{ await api.fetch(); selected = 99 }}
+    Button("Sync continuation") {{ selected = 99 }}
+    Button("First choice again") {{ selected = 0 }}
+}}"#);
+    let options = Options {
+        trust: CompileTrust::Untrusted,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let document = compile(&source, &options).unwrap().document;
+    super::assert_round_trip(&document);
+    let taps: Vec<_> = document.nodes.iter().filter_map(|node| match node.prop(PropKey::OnTap) {
+        Some(PropValue::Action(index)) => Some(*index),
+        _ => None,
+    }).collect();
+    assert_eq!(taps.len(), 43);
+    assert_eq!(taps[0], taps[42]);
+    assert_ne!(taps[40], taps[41]);
+}
+
+#[test]
 fn a_reloaded_screen_uses_its_own_modifiers_and_handlers() {
     let screen = |row: &str| {
         let source = format!(

@@ -22,18 +22,18 @@ final class VariableBlurTests: XCTestCase {
     }
 
     func testMaskIsSolidThenFadesOverTheEdge() throws {
-        let image = try XCTUnwrap(LoomVariableBlur.maskImage(height: 100, edgeSize: 40, fade: .bottom, scale: 1))
+        let image = try XCTUnwrap(LoomVariableBlur.maskImage(height: 100, edgeSize: 40, fade: .bottom, maskHeight: 100, pixelWidth: 1, pixelHeight: 100))
         XCTAssertEqual(image.height, 100)
         XCTAssertEqual(alpha(image, row: 0), 1, accuracy: 0.01)
         XCTAssertEqual(alpha(image, row: 59), 1, accuracy: 0.01)
         XCTAssertLessThan(alpha(image, row: 99), 0.05)
-        let up = try XCTUnwrap(LoomVariableBlur.maskImage(height: 100, edgeSize: 40, fade: .top, scale: 1))
+        let up = try XCTUnwrap(LoomVariableBlur.maskImage(height: 100, edgeSize: 40, fade: .top, maskHeight: 100, pixelWidth: 1, pixelHeight: 100))
         XCTAssertLessThan(alpha(up, row: 0), 0.05)
         XCTAssertEqual(alpha(up, row: 99), 1, accuracy: 0.01)
     }
 
     func testMaskHeightIsCappedLikeEdgeEffectView() throws {
-        let image = try XCTUnwrap(LoomVariableBlur.maskImage(height: 5000, edgeSize: 60, fade: .bottom, scale: 2))
+        let image = try XCTUnwrap(LoomVariableBlur.maskImage(height: 5000, edgeSize: 60, fade: .bottom, maskHeight: 2048, pixelWidth: 2, pixelHeight: 4096))
         XCTAssertEqual(image.height, 4096)
         XCTAssertEqual(alpha(image, row: 0), 1, accuracy: 0.01)
         XCTAssertLessThan(alpha(image, row: image.height - 1), 0.05)

@@ -199,6 +199,11 @@ pub use timing::{MotionLimits, clamped as bezier_timing, curve, input_curve, nam
 pub use wallpaper::{HostWallpaper, Pattern, Pixels};
 
 impl crate::layout::page::PageLayout {
+    pub fn backdrop_corners(&self, element: u32) -> Option<([f64; 4], bool)> {
+        let corners = self.effects.get(&element)?.corners?;
+        Some((corners.radii, corners.smooth))
+    }
+
     pub fn displaces_backdrop(&self, element: u32) -> bool {
         self.effects.get(&element).is_some_and(|fx| fx.bends_below)
     }

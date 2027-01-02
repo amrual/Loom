@@ -967,12 +967,18 @@ ScrollView {
         let at = view.page.named_instance(&format!("c{id}"))?;
         Some(view.frame(view.element(at as usize)))
     }).collect::<Vec<_>>();
-    view.scroll_to(64.);
+    let scroll = view.first(Kind::Scroll);
+    let owner = view.identity(scroll);
+    view.page.scroll_by_key(owner, 64., false).unwrap();
+    view.layout();
+    assert_eq!(view.offset(scroll)[1], 64.);
     let day = frames(&view);
     assert!(!day.is_empty());
     view.surface.dark = true;
     view.layout();
-    view.scroll_to(68.);
+    view.page.scroll_by_key(owner, 4., false).unwrap();
+    view.layout();
+    assert_eq!(view.offset(scroll)[1], 68.);
     let night = frames(&view);
     assert_eq!(day.len(), night.len());
     for (a, b) in day.iter().zip(night) {

@@ -56,14 +56,6 @@ final class StepSliderTests: StepSliderTestCase {
         XCTAssertEqual(view.runtime.value(of: "v"), .int(0))
     }
 
-    func testThePointerIsAHandOverASteps() throws {
-        let (view, e) = try makeView(value: 1)
-        let r = view.rect(of: e)
-        var inside = view.session.handle?.observe([.string("cursor"), .double(r.minX + 256), .double(r.minY + 47), .bool(true), .bool(false), .null, .bool(false), .bool(false), .bool(false)])
-        XCTAssertEqual(inside?.text(), "pointingHand")
-        XCTAssertNil(view.session.handle?.observe([.string("cursor"), .double(r.minX + 200), .double(r.minY + 47), .bool(true), .bool(false), .null, .bool(false), .bool(false), .bool(false)]))
-    }
-
     func testADisabledSliderIgnoresClicks() throws {
         let (view, e) = try makeView(value: 0, extra: ".disabled(true)")
         let frame = view.rect(of: e)

@@ -346,6 +346,38 @@ fn the_depth_of_a_hosted_view_reaches_across_rows_that_draw_nothing() {
 }
 
 #[test]
+fn drawing_modifiers_check_argument_counts_and_frame_rates() {
+    use super::form_tests::compiled;
+    use loom_compiler::Trust::App;
+    for source in [
+        r#"Text("a").glyphRange(1)"#,
+        r#"Text("a").shader()"#,
+        r#"Text("a").shader("x", speed: 2)"#,
+        r#"Text("x").shader("shimmer", animated: true, fps: 0)"#,
+        r#"Text("x").shader("shimmer", animated: true, fps: 500)"#,
+    ] {
+        assert!(compiled(source, App).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn mosaic_accepts_user_arguments_but_independent_textures_require_app_trust() {
+    use super::form_tests::compiled;
+    use loom_compiler::Trust::{App, Untrusted, User};
+    let noise = r#"MetalView("gradient", textures: [["noise": 7, "width": 4, "height": 4]])"#;
+    for trust in [Untrusted, User] {
+        assert!(compiled(noise, trust).is_err());
+    }
+    assert!(compiled(r#"MetalView("gradient", textures: [[:], [:], [:]])"#, App).is_err());
+    compiled(r#"Rect().fill("red").layerEffect("mosaic", [4, 4], 0.08)"#, User).unwrap();
+    compiled(r#"
+        let starts = map(range(24), (i) => 0.1 + 0.02 * (i % 6) + 0.05 * floor(i / 6))
+        Image("avatar").frame(width: 60, height: 42).cornerRadius(21).clip()
+            .layerEffect("mosaic", [6, 4], 0.08, [2, 4], [0.5, 0.5], textures: [["values": starts, "width": 6, "height": 4]], animated: true)
+    "#, App).unwrap();
+}
+
+#[test]
 fn a_page_of_the_user_opens_with_every_picture_that_the_docs_allow() {
     let shape = "<rect width='9' height='9' fill='red'/>";
     let picture = |content: String| format!("Svg(\"<svg viewBox='0 0 9 9'>{content}</svg>\")");

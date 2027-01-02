@@ -690,6 +690,26 @@ fn only_windows_of_the_taskbar_that_the_engine_can_take_are_listed() {
 }
 
 #[test]
+fn windows_with_whitespace_only_titles_are_omitted() {
+    let listed = |name: &str, full_name: &str| {
+        Window {
+            number: 7,
+            shown: true,
+            name: name.into(),
+            full_name: full_name.into(),
+            width: 800,
+            height: 600,
+            ..Default::default()
+        }
+        .source(4)
+    };
+    assert_eq!(listed("   \t\n ", ""), None);
+    assert_eq!(listed("Name", "  \u{00A0}\t "), None);
+    assert_eq!(listed("  ", "Notes"), Some(Source { number: 7, width: 800, height: 600, title: "Notes".into() }));
+    assert_eq!(listed("  Notes  ", ""), Some(Source { number: 7, width: 800, height: 600, title: "  Notes  ".into() }));
+}
+
+#[test]
 fn screens_are_ordered_from_the_primary_one_and_from_left_to_right() {
     let monitor = |number, name: &str, primary, x, y| Monitor { number, name: name.into(), primary, x, y, width: 10, height: 10 };
     let order = |monitors| ordered(monitors).iter().map(|monitor| monitor.number).collect::<Vec<_>>();

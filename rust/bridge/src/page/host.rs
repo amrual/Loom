@@ -1,3 +1,4 @@
+use crate::mac_display::{Style, DISPLACEMENT};
 use super::{frame::Writer, media_slots::Handed};
 use loom_motion::{Curve, MediaSource, element_transition::{HostedSide, Side, hosted, sides}};
 use loom_runtime::{
@@ -1217,24 +1218,108 @@ pub(crate) fn segment_picture(name: &str) -> Option<Vec<u8>> {
     Some(w.0)
 }
 
-pub(super) fn panel(session: &Session<'_>, instance: u32) -> Option<Vec<u8>> {
-    let item = session.instances().get(instance as usize)?;
-    let props = item.properties.slice(session.properties())?;
-    if item.kind != Kind::Segments as u8 {
-        let surface = props.iter().filter(|p| p.action.is_none() && matches!(p.key, 19 | 80 | 87 | 109 | 199));
-        let mut w = Writer(Vec::new());
-        w.byte(item.kind)?;
-        w.count(surface.clone().count())?;
-        for p in surface {
-            w.put(&p.key.to_le_bytes())?;
-            w.value(session.values(), p.value, 0)?;
+fn mask_pixels(height: f64, scale: f64) -> [usize; 2] {
+    let pixels = |n: f64| n.ceil().clamp(1., 16384.) as usize;
+    if !scale.is_finite() { return [1, 1]; }
+    [pixels(scale), if height.is_finite() { pixels(height * scale) } else { 1 }]
+}
+
+fn backdrop_scale(density: f64, scale: f64) -> f64 {
+    (density / scale.max(1.)).min(1.)
+}
+
+#[test]
+fn panel_packets_bound_blur_pixels_and_capture_density() {
+    assert_eq!(mask_pixels(10.2, 2.), [2, 21]);
+    assert_eq!(mask_pixels(1e20, 2.), [2, 16384]);
+    assert_eq!(mask_pixels(f64::INFINITY, f64::NAN), [1, 1]);
+    assert_eq!(mask_pixels(20., 1e20), [16384, 16384]);
+    assert_eq!(backdrop_scale(1., 2.), 0.5);
+    assert_eq!(backdrop_scale(2., 1.), 1.);
+}
+
+pub(crate) fn panel(page: &Snapshot<'_, '_>, instance: u32, style: &mut Style, before: Option<&Style>) -> Option<Vec<u8>> {
+    let item = page.session.instances().get(instance as usize)?;
+    let element = page.layout.element(instance as usize)?;
+    let props = item.properties.slice(page.session.properties())?;
+    let prop = |key| props.iter().rev().find(|p| p.key == key && p.action.is_none()).map_or(Value::Null, |p| p.value);
+    let values = page.session.values();
+    let field = |record, name| {
+        let Value::Record(id) = record else { return None };
+        let (keys, fields) = values.record(id).ok()?;
+        keys.iter().zip(fields).find_map(|(&key, &value)| (values.string(key) == Ok(name)).then_some(value))
+    };
+    let text = |value| match value {
+        Value::String(id) => values.string(id).ok(),
+        _ => None,
+    };
+    let number = |value| values.double(value).filter(|n| n.is_finite()).unwrap_or_default();
+    let backdrop = prop(87);
+    let segments = item.kind == Kind::Segments as u8;
+    let [_, _, width, height] = style.frame;
+    let flags = style.flags;
+    let limit = (width.min(height) * 0.5).max(0.);
+    let base = if segments { 0. } else { number(prop(19)) };
+    let (radius, corners, smooth) = match page.layout.backdrop_corners(element).filter(|_| !segments) {
+        Some((radii, smooth)) => {
+            let mask = radii.into_iter().zip([1, 2, 8, 4]).fold(0, |mask, (r, bit)| if r > 0. { mask | bit } else { mask });
+            (crate::mac_display::uniform_radius(radii).unwrap_or(base), mask, smooth)
         }
-        return Some(w.0);
+        None => (base, 15, false),
+    };
+    let mut w = Writer(Vec::with_capacity(96));
+    w.floats(&[radius.min(limit)])?;
+    w.byte(corners)?;
+    w.byte(smooth.into())?;
+    w.byte((!segments && values.truth(prop(42)).unwrap_or(false)).into())?;
+    if style.kind != DISPLACEMENT && flags & (1 << 14) == 0 {
+        w.byte(0)?;
+        if segments {
+            segment_glass(&mut w, values, backdrop)?;
+            w.value(values, Value::Null, 0)?;
+            w.string("")?;
+        } else {
+            w.value(values, backdrop, 0)?;
+            w.value(values, prop(79), 0)?;
+            w.string(text(prop(80)).unwrap_or_default())?;
+        }
+    } else if style.kind == DISPLACEMENT {
+        let value = |key| field(backdrop, key).map_or(0., number);
+        let limit = loom_runtime::display::MotionLimits::of(page.session.trust()).blur;
+        style.radii[0] = value("displacement").clamp(0., 256.);
+        style.radii[1] = value("blur").clamp(0., limit);
+        let changed = |i: usize| before.is_none_or(|old| old.radii[i] != style.radii[i]);
+        w.byte(3)?;
+        w.floats(&style.radii[..2])?;
+        w.byte(u8::from(changed(0)) | u8::from(changed(1)) << 1)?;
+    } else if style.args[3] > 0. {
+        let replace = before.is_none_or(|old| old.args[3] == 0. || old.args[0] != style.args[0]);
+        let mask = replace || before.is_none_or(|old| old.frame[3] != height || old.args[1..4] != style.args[1..4]);
+        w.byte(2)?;
+        w.floats(&style.args[..2])?;
+        w.byte(u8::from(style.args[2] != 0.) | u8::from(replace) << 1 | u8::from(mask) << 2)?;
+        let scale = style.args[3];
+        let mask_height = height.clamp(1., 2048.);
+        let [width, rows] = mask_pixels(mask_height, scale);
+        w.floats(&[backdrop_scale(1.5, scale), mask_height])?;
+        w.count(width)?;
+        w.count(rows)?;
+    } else {
+        let name = field(backdrop, "material").and_then(text);
+        let layer = flags & 8 != 0;
+        let mask = field(prop(79), "image").and_then(text).filter(|_| flags & 16 == 0);
+        w.byte(1)?;
+        w.string(name.unwrap_or_default())?;
+        w.floats(&[(if layer { radius } else { base }).clamp(0., limit)])?;
+        w.byte(if layer { corners } else { 15 })?;
+        w.string(mask.unwrap_or_default())?;
     }
-    let backdrop = props.iter().rev().find(|p| p.key == 87 && p.action.is_none()).map(|p| p.value);
-    let values = session.values();
+    Some(w.0)
+}
+
+fn segment_glass(w: &mut Writer, values: Values<'_>, backdrop: Value) -> Option<()> {
     let mut fields = Vec::new();
-    if let Some(Value::Record(id)) = backdrop {
+    if let Value::Record(id) = backdrop {
         let (keys, items) = values.record(id).ok()?;
         for (&key, &value) in keys.iter().zip(items) {
             let name = values.string(key).ok()?;
@@ -1244,10 +1329,6 @@ pub(super) fn panel(session: &Session<'_>, instance: u32) -> Option<Vec<u8>> {
     if !fields.iter().any(|(key, _)| matches!(*key, "radius" | "cornerRadius")) {
         fields.push(("radius", Value::Int(999)));
     }
-    let mut w = Writer(Vec::new());
-    w.byte(Kind::Rect as u8)?;
-    w.count(1)?;
-    w.put(&87u16.to_le_bytes())?;
     w.byte(7)?;
     w.count(fields.len() + 1)?;
     w.string("material")?;
@@ -1257,7 +1338,7 @@ pub(super) fn panel(session: &Session<'_>, instance: u32) -> Option<Vec<u8>> {
         w.string(name)?;
         w.value(values, value, 1)?;
     }
-    Some(w.0)
+    Some(())
 }
 
 pub(crate) fn append_title(title: &str, size: f32, weight: Option<&str>, design: Option<&str>, color: Option<u32>, smooth: bool, centers: bool, bytes: &mut Vec<u8>) -> Option<()> {
