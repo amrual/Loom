@@ -1199,7 +1199,7 @@ mod tests {
                 if let Some(answer) = MOVES_TEXT.get() {
                     loom_bridge::loom_page_answer(request, [answer].as_ptr(), 1);
                 }
-            } else if about == [5, 7] {
+            } else if about == [5, 10] {
                 if let Some(answer) = COVERED.with_borrow(Clone::clone) {
                     loom_bridge::loom_page_answer(request, answer.as_ptr(), answer.len());
                 }

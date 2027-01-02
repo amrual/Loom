@@ -20,11 +20,11 @@ const KEY: u8 = 2;
 const RELEASE: u8 = 3;
 const TEXT: u8 = 4;
 const MOVES_TEXT: u8 = 5;
-const COVERED: u8 = 7;
 const PAGE_TYPES: u8 = 6;
 const PRESS_ANSWERED: u8 = 7;
 pub(super) const DRAG: u8 = 8;
 const PINCH: u8 = 9;
+const COVERED: u8 = 10;
 
 thread_local! {
     pub(super) static FIELD_KEEPS_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
