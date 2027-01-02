@@ -119,7 +119,7 @@ final class RustHostedPinsTests: XCTestCase {
             for (at, top) in [0.0, 130, 505, 640.3].enumerated() {
                 scroll.settleScroll(at: CGFloat(top))
                 _ = try pictureData(over, steps: [.wait(1)])
-                XCTAssertTrue(over.drawsRustPage)
+                XCTAssertTrue(over.isLed)
                 for y in stride(from: 6.0, to: 300, by: 16) {
                     for x in [30.0, 110, 160] {
                         over.runtime.set("hit", .string(""))

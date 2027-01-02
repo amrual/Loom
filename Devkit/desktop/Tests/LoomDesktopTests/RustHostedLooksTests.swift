@@ -24,7 +24,7 @@ final class RustHostedLooksTests: XCTestCase {
         let page = folder.appendingPathComponent("page.loom")
         let screen = try Screen(Options([page.path, "--size", "400,300", "--icons", folder.path]))
         let data = try pictureData(screen, ["--scale", String(scale)], steps: steps)
-        XCTAssertTrue(screen.drawsRustPage)
+        XCTAssertTrue(screen.isLed)
         return data
     }
 

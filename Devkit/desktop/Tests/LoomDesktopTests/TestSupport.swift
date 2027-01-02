@@ -425,7 +425,9 @@ func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)?
 func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     let size = CGSize(width: Double(width), height: Double(height))
     Desktop.stage?.arrange(in: size, scale: Double(scale), time: time)
+    Desktop.stepFrames()
     Desktop.screen?.frame(size, scale: Double(scale), time: time)
+    LeftTimers.stop()
 }
 
 func scrolls(at _: CGPoint, file: StaticString = #filePath, line: UInt = #line) -> Bool {

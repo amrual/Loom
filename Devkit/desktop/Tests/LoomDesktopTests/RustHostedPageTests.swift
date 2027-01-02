@@ -816,7 +816,7 @@ final class RustHostedPageTests: XCTestCase {
                 var told: [String] = []
                 screen.typed = { told.append("\($0) \($1) \($2)") }
                 let picture = try pictureData(screen, steps: [.click(200, 20), .type("abc"), .wait(1), .click(200, 60), .type("de"), .wait(1), .click(20, 220), .wait(1)])
-                XCTAssertTrue(screen.drawsRustPage)
+                XCTAssertTrue(screen.isLed)
                 XCTAssertEqual(told.first { $0.contains("abc") }, "name abc 3")
                 XCTAssertEqual(screen.text("name").prefix(3), "abc")
                 return (picture, [], 0)
