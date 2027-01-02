@@ -36,9 +36,9 @@ final class LedPageHostTests: XCTestCase {
             + numbers.flatMap { number in (0 ..< 8).map { UInt8(truncatingIfNeeded: number.bitPattern >> ($0 * 8)) } }).flags
     }
 
-    private func wheel(_ dx: Double, _ dy: Double, precise: Bool = true) -> Bool {
+    private func wheel(_ dx: Double, _ dy: Double, precise: Bool = true, ends: Bool = true) -> Bool {
         let flags = offer(1, [0, precise ? 1 : 0], [0], [40, 20, dx, dy])
-        if precise { _ = offer(1, [2, 1], [0], [40, 20, 0, 0]) }
+        if precise, ends { _ = offer(1, [2, 1], [0], [40, 20, 0, 0]) }
         return flags & 1 != 0
     }
 
@@ -107,5 +107,36 @@ final class LedPageHostTests: XCTestCase {
         XCTAssertFalse(wheel(-3, 10))
         XCTAssertTrue(wheel(1, 0, precise: false))
         XCTAssertFalse(wheel(-1, 0, precise: false))
+    }
+
+    func testARowThatAsksForASidewaysStartIsNotSwipedByATurningGesture() throws {
+        let row = try page()
+        try show(row)
+        row.requiresHorizontalRevealStart = true
+        XCTAssertFalse(wheel(0, 10, ends: false))
+        XCTAssertTrue(wheel(-10, 0))
+        XCTAssertFalse(wheel(-10, 0, ends: false))
+        XCTAssertFalse(wheel(-10, 2))
+    }
+
+    func testAClaimedRevealIsToldToTheHostAndNotAskedAboutTheWheel() throws {
+        let row = try page("""
+        ScrollView { VStack(spacing: 0) {
+            Rect().fill("#00aaff").frame(height: 40).fillWidth().reveal(trailing: [["id": "pin", "title": "Pin", "color": "#00aa00"]]) { }
+        } }
+        """)
+        try show(row)
+        var asked = 0, claimed = 0
+        row.shouldScroll = { _ in asked += 1; return true }
+        row.onClaimedRevealScroll = { _ in claimed += 1 }
+        XCTAssertFalse(wheel(-30, 0, ends: false))
+        XCTAssertEqual([asked, claimed], [1, 0])
+        let screen = try XCTUnwrap(row.surface as? Screen)
+        for phase in [1, 4] {
+            _ = screen.inputRustPage(at: CGPoint(x: 40, y: 20), events: [[.int(3), .double(40), .double(20), .double(-30), .double(0), .int(phase), .int(0), .bool(true), .int(0), .bool(true)]])
+        }
+        XCTAssertFalse(wheel(-10, 0, ends: false))
+        XCTAssertTrue(row.isTrackingReveal)
+        XCTAssertEqual([asked, claimed], [1, 1])
     }
 }

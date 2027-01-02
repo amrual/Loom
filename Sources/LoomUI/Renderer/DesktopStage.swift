@@ -998,7 +998,7 @@ public final class DesktopStage: LoomWindowSystem {
     private var scrolling = false
     private var gesture: LoomEventPhase = []
     private var step: Input?
-    private var isStepTaken = false
+    private var isStepTaken = false, startsSideways = false
     private var offered: [Offered] = []
     private var isActive = false, wasOccluded = false
     private var cancelRest: () -> Void = {}
@@ -2400,10 +2400,15 @@ public final class DesktopStage: LoomWindowSystem {
         cancelRest()
         if Screen.endsScrollAtRest, !screen.scrollingByTouch { cancelRest = screen.clock.schedule(screen.scrollRouter.gestureTimeout) { [weak self] in _ = self?.endScroll(.ended) } }
         gesture = began ? .began : .changed
-        if began { offered = [] }
+        if began { (offered, startsSideways) = ([], dy == 0 && dx != 0) }
         let step = wheel(gesture, p, dx: dx, dy: dy)
         step.eventModifiers = Screen.flags(modifiers)
         self.step = step
+        if let view = window.root.hitTest(p)?.responderChain.lazy.compactMap({ $0 as? LoomView }).first(where: { $0.onClaimedRevealScroll != nil }), tracksReveal(view) {
+            view.onClaimedRevealScroll?(step)
+            isStepTaken = false
+            return false
+        }
         var reached: [LoomView] = []
         step.onReach = { [weak self] in
             self?.note($0)
@@ -2413,12 +2418,17 @@ public final class DesktopStage: LoomWindowSystem {
         return isStepTaken
     }
 
-    private func turnsAwayReveal(_ view: LoomView, _ event: LoomInputEvent) -> Bool {
-        guard let allows = view.allowsRevealDirection, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else { return false }
+    private func tracksReveal(_ view: LoomView) -> Bool {
         let page = (view.surface as? Screen)?.hostedPage
         _ = page?.readMotion()
         page?.followSwipes()
-        guard !view.isTrackingReveal, !allows(event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX) else { return false }
+        return view.isTrackingReveal
+    }
+
+    private func turnsAwayReveal(_ view: LoomView, _ event: LoomInputEvent) -> Bool {
+        let startsLate = view.requiresHorizontalRevealStart && event === step && !startsSideways
+        guard startsLate || view.allowsRevealDirection != nil, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY), !tracksReveal(view),
+              startsLate || view.allowsRevealDirection?(event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX) == false else { return false }
         let passed = Screen.passedToPage
         view.nextResponder?.scrollWheel(with: event)
         Screen.passedToPage = passed
