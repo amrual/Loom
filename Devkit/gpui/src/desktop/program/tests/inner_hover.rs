@@ -296,6 +296,7 @@ fn an_inner_page_glided_under_the_resting_pointer_is_hovered_instead_of_its_row(
             assert_eq!(w.tips(), ["row 0"]);
             w.wheel(50., 30., -6.);
             assert!(w.page.glide([50., 30.], [0., -34.]));
+            w.page.glide([50., 30.], [0., 0.]);
         },
         &not_the_row, &not_the_row, &not_the_row, &not_the_row,
         &|w| assert_eq!((offset(w), w.tips()), (40., vec!["kid tip".to_owned()])),
