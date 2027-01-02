@@ -98,7 +98,6 @@ final class PagerWheelTests: WindowStageTestCase {
             }.frame(width: 300, height: 100).id("pager")
             """, id: "row")
             let screen = try XCTUnwrap(view.surface as? Screen)
-            screen.painter.swipes.isInverted = { true }
             ledSteps([{ loom_host_send_swipe(280, 25, -80) }, {}])
             XCTAssertEqual(screen.swipedRow?.isOpen, true, edge)
             XCTAssertTrue(view.ownsHorizontalSwipe(atWindowPoint: CGPoint(x: 150, y: 75)) { _ in 0 }, "an open row keeps the swipe of the screen")
