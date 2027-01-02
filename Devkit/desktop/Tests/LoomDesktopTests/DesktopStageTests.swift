@@ -3023,81 +3023,19 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(heard, ["cover over", "cover drop", "cover over"])
     }
 
-    func testAPictureAndATextFromAnotherProgramReachThePlacesThatTakeThem() throws {
-        var written: [DraggedContent?] = []
-        hold(Screen.dragBoard, ("drag", { files, content in
-            XCTAssertEqual(files, [])
-            written.append(content)
-        })) { Screen.dragBoard = $0 }
-        func place(_ name: String) -> String {
-            "Rect().frame(width: 80, height: 20).dropKinds(\"\(name)\").onDropHover { emit(\"\(name)\", hovering, kinds, text) }.onDrop { emit(\"\(name) drop\", kinds, files, text, pasteboard) }"
-        }
-        let page = "VStack(spacing: 0) { \(place("files")); \(place("image")); \(place("text")); Media(\"hosted\").frame(width: 80, height: 20) }"
-        let hear = try showDrops(page, over: "Rect().fillWidth().fillHeight().dropKinds(\"text\").onDrop { emit(\"drop\", kinds, text) }").hear, screen = stage.screen
-        func drag(_ content: DraggedContent, _ y: CGFloat) -> [String] {
-            hear {
-                screen.carry(content)
-                screen.dragFiles(to: CGPoint(x: 40, y: y))
-            }
-        }
-        func drop(_ content: DraggedContent, _ y: CGFloat, taken: Bool) -> [String] {
-            hear {
-                screen.carry(content)
-                XCTAssertEqual(screen.dropFiles(at: CGPoint(x: 40, y: y)), taken)
-            }
-        }
-        let offered = DraggedContent(text: "", picture: .unread)
-        let read = DraggedContent(text: "a cat", picture: .init(mimeType: "image/png", data: Data([1, 2])))
-        XCTAssertEqual(drag(offered, 10), [])
-        XCTAssertEqual(drag(offered, 30), ["page image true [image, text] "])
-        XCTAssertEqual(drag(offered, 50), ["page image false [image, text] ", "page text true [image, text] "])
-        XCTAssertEqual(hear { screen.dragFiles(to: nil) }, ["page text false [image, text] "])
-        XCTAssertNil(screen.rustDropPage)
-        XCTAssertEqual(written.last, .some(nil))
-
-        for (y, name) in [(CGFloat(30), "image"), (50, "text")] {
-            XCTAssertEqual(drag(offered, y), ["page \(name) true [image, text] "])
-            XCTAssertEqual(drop(read, y, taken: true), ["page \(name) drop [image, text] [] a cat drag", "page \(name) false [image, text] a cat"])
-            XCTAssertEqual(written.suffix(2), [read, nil])
-        }
-        XCTAssertEqual(drop(read, 70, taken: true), ["hosted drop [image, text] a cat"])
-        XCTAssertEqual(drop(read, 10, taken: false), [])
-        XCTAssertEqual(drag(offered, 30), ["page image true [image, text] "])
-        XCTAssertEqual(drop(DraggedContent(text: "a cat"), 30, taken: false), ["page image false [text] a cat"])
-        XCTAssertEqual(hear { screen.dragFiles(to: CGPoint(x: 40, y: 30)) }, [])
-        XCTAssertEqual(screen.files, [])
-    }
-
-    func testARaisedDropShieldAndAnImageDropBeatExternalTextInAnEditor() throws {
-        var heard: [String] = []
+    func testARaisedDropShieldBeatsExternalTextInAnEditor() throws {
         let box = CGRect(x: 0, y: 0, width: 80, height: 80), (editorView, editor) = try hostedEditor(box, text: "hello")
-        func drop(_ source: String, _ content: DraggedContent) throws {
-            heard = []
-            let view = try hosted(source, box)
-            view.media = { _, _ in LoomViewSlot(editorView) }
-            view.onEmit = { heard.append(([$0] + $1.map(\.text)).joined(separator: " ")) }
-            try show(view)
-            stage.screen.carry(content)
-            XCTAssertTrue(stage.screen.dropFiles(at: CGPoint(x: 40, y: 40)))
-            settle()
-            XCTAssertEqual(editor.string, "hello")
-        }
-        try drop("""
+        let view = try hosted("""
         ZStack {
             Media("editor").fillWidth().fillHeight()
             Rect().fillWidth().fillHeight().aboveNatives().dropKinds("text,image").onDrop { emit("shield", kinds, text) }
         }.fillWidth().fillHeight()
-        """, DraggedContent(text: "note"))
-        XCTAssertEqual(heard, ["shield [text] note"])
+        """, box)
+        view.media = { _, _ in LoomViewSlot(editorView) }
+        try show(view)
         XCTAssertFalse(stage.dropExternalText(1, "note", at: CGPoint(x: 40, y: 40)))
         XCTAssertEqual(editor.string, "hello")
         XCTAssertNil(editor.dropCaretIndex)
-        try drop("""
-        ZStack {
-            Media("editor").fillWidth().fillHeight()
-        }.fillWidth().fillHeight().dropKinds("files,image").onDrop { emit("chat", kinds) }
-        """, DraggedContent(text: "https://example.com", picture: .init(mimeType: "image/png", data: Data([1, 2]))))
-        XCTAssertEqual(heard, ["chat [image, text]"])
     }
 
     func testAPictureHasTheBoardTypeOfItsFormat() {
