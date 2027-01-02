@@ -8901,7 +8901,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         type_field(id, Typed::Select([0, 0]));
         let mut covered = 0;
         for y in (15..=235).step_by(10) {
-            let click = Point { x: 40., y: f64::from(y) };
+            let click = Point { x: 310., y: f64::from(y) };
             tell_menu(id, &[Int(30), Null, Double(click.x), Double(click.y), Null]);
             covered += crate::with_page_snapshot(id, |s| s.edit_menus[1].unwrap().menu.rows.iter().filter(|row| {
                 let frame = row.frame;

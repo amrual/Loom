@@ -170,16 +170,16 @@ fn an_open_copy_menu_takes_the_keys_and_copies_with_them() {
 
 #[test]
 fn the_copy_menus_are_in_the_language_of_the_app() {
-    let link = r#"Text("[terms](https://example.com/terms)").markdown().selectable().frame(width: 900, height: 300).onLink { emit("link", url) }"#;
-    let text = r#"Text("word").selectable().frame(width: 900, height: 300)"#;
+    let link = r#"ZStack(alignment: .topLeading) { Text("[terms](https://example.com/terms)").markdown().selectable().onLink { emit("link", url) } }.frame(width: 900, height: 300, alignment: .topLeading)"#;
+    let text = r#"ZStack(alignment: .topLeading) { Text("word").selectable() }.frame(width: 900, height: 300, alignment: .topLeading)"#;
     for (source, is_link, title, copied) in [(link, true, "Копировать ссылку", "copied https://example.com/terms"), (text, false, "Копировать", "copied word")] {
         let mut shown = Vec::new();
         let heard = selecting_in(&super::field_menu::RUSSIAN, [900., 300.], source, |index, page, _| {
             match index {
-                0 if is_link => page.click([450., 150.], true),
-                0 => twice(page, [450., 150.]),
+                0 if is_link => page.click([10., 8.], true),
+                0 => twice(page, [10., 8.]),
                 1 if is_link => {}
-                1 => page.click([450., 150.], true),
+                1 => page.click([10., 8.], true),
                 2 => {
                     shown.push(rows(page));
                     shown.push(read_aloud(page).into_iter().map(|row| row.texts[0].clone()).collect());
