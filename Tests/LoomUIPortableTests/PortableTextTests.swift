@@ -4,23 +4,10 @@ import LoomApp; @testable import LoomCore
 @testable import LoomUI
 
 final class PortableTextTests: XCTestCase {
-    private final class DirectionalShaper: LoomTextShaper {
-        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            let units = Array(text.utf16)
-            return units.indices.map { index in
-                let unit = units[index]
-                let newline = unit == 0x0A || unit == 0x0D
-                return LoomGlyphCluster(range: NSRange(location: index, length: 1), advance: newline ? 0 : 10 + style.kern)
-            }
-        }
-    }
-
-    private let font = LoomFont.systemFont(ofSize: 10)
-
-    override func tearDown() { LoomTextShapers.reset() }
+    private let font = LoomFont.tenPointLetters
 
     private func text(_ string: String, kern: CGFloat = 0) -> LoomClusterText {
-        LoomClusterText([.init(string, style: LoomClusterStyle(font: font, kern: kern))], shaper: PlainShaper())
+        LoomClusterText([.init(string, style: LoomClusterStyle(font: font, kern: kern))])
     }
 
     func testWrapsAtWordsAndStacksBaselines() throws {
@@ -40,7 +27,7 @@ final class PortableTextTests: XCTestCase {
     }
 
     func testNaturalAlignmentChecksAllRunsOnTheLastAllowedLine() throws {
-        let text = LoomClusterText([.init("long line\naא", style: LoomClusterStyle(font: font))], shaper: LoomEstimatedTextShaper())
+        let text = LoomClusterText([.init("long line\naא", style: LoomClusterStyle(font: font))])
         let natural = try XCTUnwrap(LoomStackedLines(text, maxWidth: 200, alignment: .natural, lineLimit: 2))
         let last = try XCTUnwrap(natural.lines.last)
         XCTAssertFalse(last.startsRightToLeft)
@@ -78,12 +65,12 @@ final class PortableTextTests: XCTestCase {
 
     func testCompactMixedStylesFittedLastLineAndTokenStyle() throws {
         let red = LoomColor(red: 1, green: 0, blue: 0, alpha: 1), green = LoomColor(red: 0, green: 1, blue: 0, alpha: 1)
-        let blue = LoomColor(red: 0, green: 0, blue: 1, alpha: 1), font12 = LoomFont.systemFont(ofSize: 12)
+        let blue = LoomColor(red: 0, green: 0, blue: 1, alpha: 1), bold = LoomFont.monospacedSystemFont(ofSize: 10 / 0.62, weight: .bold)
         let word = LoomClusterText([
             .init("aaaa ", style: LoomClusterStyle(font: font, color: red)),
-            .init("bbbb ", style: LoomClusterStyle(font: font12, color: blue, kern: 2)),
+            .init("bbbb ", style: LoomClusterStyle(font: bold, color: blue, kern: 2)),
             .init("cccc", style: LoomClusterStyle(font: font, color: green)),
-        ], shaper: PlainShaper())
+        ])
         let shape = try XCTUnwrap(LoomStackedLines(word, maxWidth: 80, lineLimit: 2, mode: .compact))
         XCTAssertEqual(shape.lines.count, 2)
         XCTAssertTrue(shape.truncated)
@@ -96,7 +83,7 @@ final class PortableTextTests: XCTestCase {
         XCTAssertEqual(shown(shape.lines[1]), "bbbb…")
         XCTAssertEqual(shape.lines[1].metrics.width, 60)
         let token = try XCTUnwrap(shape.lines[1].glyphs.first(where: { $0.isToken }))
-        XCTAssertEqual(token.style.font.pointSize, 12)
+        XCTAssertTrue(token.style.font === bold)
         XCTAssertEqual(token.style.color, blue)
         XCTAssertEqual(token.style.kern, 2)
     }
@@ -112,7 +99,7 @@ final class PortableTextTests: XCTestCase {
 
     func testCompactHardBreakFitsAcrossTheBreak() throws {
         let source = "ab\ncdef"
-        let word = LoomClusterText([.init(source, style: LoomClusterStyle(font: font))], shaper: DirectionalShaper())
+        let word = LoomClusterText([.init(source, style: LoomClusterStyle(font: font))])
         let shape = try XCTUnwrap(LoomStackedLines(word, maxWidth: 40, lineLimit: 1, mode: .compact))
         XCTAssertTrue(shape.truncated)
         XCTAssertEqual(shape.lines.count, 1)
@@ -124,7 +111,7 @@ final class PortableTextTests: XCTestCase {
 
     func testAHardBreakEndsTheLastAllowedLineWithTheMark() throws {
         let source = "ab\ncdefgh"
-        let word = LoomClusterText([.init(source, style: LoomClusterStyle(font: font))], shaper: DirectionalShaper())
+        let word = LoomClusterText([.init(source, style: LoomClusterStyle(font: font))])
         func shown(_ line: LoomClusterLine) -> String {
             line.glyphs.map { $0.isToken ? "…" : (source as NSString).substring(with: $0.range) }.joined()
         }
@@ -141,7 +128,7 @@ final class PortableTextTests: XCTestCase {
         let word = LoomClusterText([
             .init(first, style: LoomClusterStyle(font: font, kern: 1)),
             .init(second, style: LoomClusterStyle(font: font)),
-        ], shaper: DirectionalShaper())
+        ])
         let natural = try XCTUnwrap(LoomStackedLines(word, maxWidth: 165, alignment: .natural, lineLimit: 2))
         XCTAssertTrue(natural.truncated)
         XCTAssertEqual(natural.lines.count, 2)
@@ -162,14 +149,17 @@ final class PortableTextTests: XCTestCase {
 
     func testEstimatedShaperCoversEveryUnit() {
         let string = "Hi 👨‍👩‍👧 漢 שלום\n"
-        let shaper = LoomEstimatedTextShaper(), clusters = shaper.clusters(of: string, style: LoomClusterStyle(font: font))
+        let clusters = LoomTextShapers.current.clusters(of: string, style: LoomClusterStyle(font: font))
         XCTAssertEqual(clusters.reduce(0) { $0 + $1.range.length }, string.utf16.count)
         XCTAssertEqual(clusters.last?.advance, 0)
+        let mixed = LoomTextShapers.current.clusters(of: "אבa", style: LoomClusterStyle(font: font))
+        XCTAssertEqual(mixed.map(\.range.location), [0, 1, 2])
+        XCTAssertEqual(mixed.map(\.advance), [10, 10, 10])
     }
 
     func testSingleLinePreservesTokenStyleBaselineLiftAndGlyphHit() throws {
         let blue = LoomColor(red: 0, green: 0, blue: 1, alpha: 1)
-        let styled = LoomClusterText([.init("abcdef", style: LoomClusterStyle(font: font, color: blue, kern: 2, strikethrough: true, underline: true))], shaper: PlainShaper())
+        let styled = LoomClusterText([.init("abcdef", style: LoomClusterStyle(font: font, color: blue, kern: 2, strikethrough: true, underline: true))])
         let cut = try XCTUnwrap(LoomStackedLines(styled, maxWidth: 40, mode: .singleLine))
         let token = try XCTUnwrap(cut.lines[0].glyphs.first(where: \.isToken))
         XCTAssertTrue(cut.truncated && token.style.underline && token.style.strikethrough)
@@ -178,7 +168,7 @@ final class PortableTextTests: XCTestCase {
         XCTAssertEqual(cut.lines[0].glyphIndex(at: 5), 0)
         XCTAssertNil(cut.lines[0].glyphIndex(at: cut.size.width + 5))
         if let serif = LoomFont.named("Georgia", size: 14) {
-            let line = LoomClusterText([.init("Today", style: LoomClusterStyle(font: serif))], shaper: PlainShaper())
+            let line = LoomClusterText([.init("Today", style: LoomClusterStyle(font: serif))])
             let aligned = try XCTUnwrap(LoomStackedLines(line, maxWidth: 200)), unaligned = try XCTUnwrap(LoomStackedLines(line, maxWidth: 200, alignsToSystemBaseline: false))
             let compact = try XCTUnwrap(LoomStackedLines(line, maxWidth: 200, mode: .compact))
             let lift = LoomTextBaseline.lift(serif, lineHeight: aligned.lineHeight, spacing: LoomTextBaseline.spacing(lineHeight: aligned.lineHeight))
@@ -240,8 +230,6 @@ final class PortableTextTests: XCTestCase {
     }
 
     func testLabelKeepsRunsColorsAndSpacers() throws {
-        LoomTextShapers.current = PlainShaper()
-        defer { LoomTextShapers.reset() }
         var spacer = LoomCoreTextBackend.Label.Span(" ", font: font)
         spacer.spacer = .init(width: 33, ascent: 5, descent: 1)
         let label = LoomCoreTextBackend.Label(spans: [.init("ab", font: font, color: .white), spacer, .init("c", font: font)])
@@ -276,8 +264,7 @@ final class PortableTextTests: XCTestCase {
     }
 
     func testARequestWithAHardBreakIsCutAtTheBreak() throws {
-        LoomTextShapers.current = DirectionalShaper()
-        let layout = try XCTUnwrap(LoomCoreTextBackend.shared.coreLayout(LoomTextRequest("ab\ncdefgh", font: FontSpec(size: 10), maxWidth: 40, lineLimit: 1), theme: .light))
+        let layout = try XCTUnwrap(LoomCoreTextBackend.shared.coreLayout(LoomTextRequest("ab\ncdefgh", font: FontSpec(size: 10), maxWidth: 40, lineLimit: 1), theme: .light, nativeFont: font))
         XCTAssertTrue(layout.truncated)
         XCTAssertEqual(layout.size.width, 30)
     }

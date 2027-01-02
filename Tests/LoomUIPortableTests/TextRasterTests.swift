@@ -101,19 +101,7 @@ final class TextRasterTests: XCTestCase {
     }
 
     #if !canImport(CoreText)
-    private final class Shaper: LoomTextShaper {
-        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            var location = 0
-            return text.map { character in
-                defer { location += character.utf16.count }
-                return LoomGlyphCluster(range: NSRange(location: location, length: character.utf16.count), advance: 10, hasColor: character == "\u{1F600}")
-            }
-        }
-    }
-
     func testTheRunsOfALineTellWhichGlyphsAreColored() throws {
-        LoomTextShapers.current = Shaper()
-        defer { LoomTextShapers.reset() }
         var kerned = LoomCoreTextBackend.Label.Span("d", font: .boldSystemFont(ofSize: 13))
         kerned.kern = 2
         let bold = LoomFont.boldSystemFont(ofSize: 13), text = LoomCoreTextBackend.Label(spans: [.init("ab\u{1F600}\u{1F600}c", font: font), kerned])

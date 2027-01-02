@@ -3,22 +3,9 @@ import Foundation
 import LoomBridge
 import LoomGeometry
 
-public struct LoomGlyphCluster: Equatable {
-    public let range: NSRange
-    public let advance: CGFloat
-    public let hasColor: Bool
-
-    public init(range: NSRange, advance: CGFloat, hasColor: Bool = false) {
-        self.range = range
-        self.advance = advance
-        self.hasColor = hasColor
-    }
-}
-
 public typealias LoomReadingPart = LoomBidiPart
 
 public protocol LoomTextShaper: AnyObject {
-    func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster]
     func readingParts(of text: String) -> [LoomReadingPart]
     func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask?
     func face(of font: LoomFont) -> LoomShapedFace?
@@ -49,6 +36,10 @@ public struct LoomTextMask {
 }
 
 extension LoomTextShaper {
+    public func clusters(of text: String, style: LoomClusterStyle) -> [LoomClusterLine.Glyphs] {
+        LoomClusterText([.init(text, style: style)]).breaker().rest(at: 0).glyphs.sorted { $0.range.location < $1.range.location }
+    }
+
     public func readingParts(of text: String) -> [LoomReadingPart] { [] }
     public func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask? { nil }
     public func face(of font: LoomFont) -> LoomShapedFace? { nil }
@@ -60,10 +51,8 @@ public struct LoomClusterStyle {
     public var kern: CGFloat
     public var strikethrough: Bool
     public var underline: Bool
-    public var face = 0
     package var isToken = false
     public var attachment: CGFloat?
-    public var gap: CGFloat = 0
 
     public init(font: LoomFont, color: LoomColor? = nil, kern: CGFloat = 0, strikethrough: Bool = false, underline: Bool = false) {
         self.font = font
@@ -71,10 +60,6 @@ public struct LoomClusterStyle {
         self.kern = kern
         self.strikethrough = strikethrough
         self.underline = underline
-    }
-
-    func shapes(like other: Self) -> Bool {
-        font === other.font && kern == other.kern && face == other.face && attachment == nil && other.attachment == nil
     }
 }
 
@@ -226,19 +211,27 @@ private extension LoomLabelRow {
 public final class LoomClusterBreaker {
     private let object: LoomBridgeObject?
     private let text: LoomClusterText
-    let source: NSString
     public let length: Int
 
-    fileprivate init(_ text: LoomClusterText, parts: [LoomReadingPart]) {
-        let source = text.string as NSString
-        self.source = source
+    fileprivate init(_ text: LoomClusterText) {
         self.text = text
-        length = source.length
-        var units = [unichar](repeating: 0, count: length)
-        source.getCharacters(&units, range: NSRange(location: 0, length: length))
-        let letters = text.letters(in: NSRange(location: 0, length: length), source: source)
-        let spans = text.spans, looks = text.looks
-        object = try? LoomBridgeObject(loom_label_open(units, units.count, letters, letters.count, spans, spans.count, looks, looks.count, parts, parts.count))
+        length = text.length
+        let shaper = LoomTextShapers.current, spans = text.spans
+        var faces: [LoomLabelFace] = [], names: [UInt8] = [], last: LoomFont?
+        let looks = text.styles.map { style in
+            let font = style.font
+            if font !== last {
+                let face = shaper.face(of: font), family = face?.family ?? font.familyName ?? "", features = face?.features ?? ""
+                faces.append(LoomLabelFace(size: face?.size ?? Double(font.pointSize), weight: face?.weight ?? 400, family: family.utf8.count,
+                                           features: features.utf8.count, flags: face?.flags ?? 0, isMonospaced: font.isMonospaced))
+                names += Array(family.utf8) + features.utf8
+                last = font
+            }
+            return LoomLabelLook(ascent: Double(font.ascender), descent: Double(-font.descender), leading: Double(font.leading), kern: Double(style.kern),
+                                 width: Double(style.attachment ?? 0), font: faces.count - 1, attached: style.attachment != nil, token: style.isToken)
+        }
+        object = try? LoomBridgeObject(loom_label_open(text.string, text.string.utf8.count, names, names.count, faces, faces.count, spans, spans.count,
+                                                       looks, looks.count))
     }
 
     fileprivate func call<R>(_ body: (UInt64) -> R) -> R { object?.use(body) ?? body(0) }
@@ -283,18 +276,13 @@ public final class LoomClusterBreaker {
         var placed = [LoomPlacedGlyph](repeating: LoomPlacedGlyph(), count: places)
         var runs = [LoomLabelRun](repeating: LoomLabelRun(), count: places)
         var boxes = [LoomBlockBackdrop](repeating: LoomBlockBackdrop(), count: blocks.count)
-        var wanted = NSRange(), letters: [LoomLabelLetter] = []
         var marked = initialMark
         var answer = LoomLabelLay()
         while true {
             let held = LoomLabelMark(id: marked?.breaker.id ?? 0, start: marked?.characterRange.location ?? 0, length: marked?.characterRange.length ?? 0)
-            answer = call { loom_label_lay($0, ask, held, options, options.count, blocks, blocks.count, wanted.location, wanted.length, letters, letters.count,
+            answer = call { loom_label_lay($0, text.string, text.string.utf8.count, ask, held, options, options.count, blocks, blocks.count,
                                            &rows, rows.count, &placed, placed.count, &runs, runs.count, &boxes, boxes.count) }
-            let next = NSRange(location: answer.wantedStart, length: answer.wantedLength)
-            if next.length > 0, next != wanted {
-                wanted = next
-                letters = text.letters(in: next, source: source)
-            } else if answer.wantsMark, marked == nil, let created = mark(answer.markAt, answer.markStyled) {
+            if answer.wantsMark, marked == nil, let created = mark(answer.markAt, answer.markStyled) {
                 marked = created
             } else if answer.isShort {
                 if rows.count < ask.above + answer.lines {
@@ -350,22 +338,18 @@ public struct LoomClusterText {
     public private(set) var string = ""
     public private(set) var length = 0
     fileprivate var styles: [LoomClusterStyle] = []
-    private var runs: [(range: NSRange, text: String)] = []
-    private let shaper: LoomTextShaper
+    private var runs: [NSRange] = []
 
-    package init(shaper: LoomTextShaper) {
-        self.shaper = shaper
-    }
+    package init() {}
 
-    public init(_ runs: [Run], shaper: LoomTextShaper) {
-        self.init(shaper: shaper)
+    public init(_ runs: [Run]) {
         for run in runs { append(run.text, style: run.style) }
     }
 
     package mutating func append(_ text: String, style: LoomClusterStyle) {
         guard !text.isEmpty else { return }
         let range = NSRange(location: length, length: text.utf16.count)
-        runs.append((range, text))
+        runs.append(range)
         styles.append(style)
         if length == 0 { string = text } else { string.append(text) }
         length += range.length
@@ -373,53 +357,10 @@ public struct LoomClusterText {
 
     public var firstFont: LoomFont? { styles.first?.font }
 
-    public func breaker() -> LoomClusterBreaker {
-        LoomClusterBreaker(self, parts: shaper.readingParts(of: string))
-    }
+    public func breaker() -> LoomClusterBreaker { LoomClusterBreaker(self) }
 
     fileprivate var spans: [LoomLabelSpan] {
-        runs.indices.map { LoomLabelSpan(end: NSMaxRange(runs[$0].range), style: $0) }
-    }
-
-    fileprivate var looks: [LoomLabelLook] {
-        var alike = 0
-        return styles.enumerated().map { index, style in
-            if index > 0, !style.shapes(like: styles[index - 1]) { alike = index }
-            return LoomLabelLook(ascent: Double(style.font.ascender), descent: Double(-style.font.descender), leading: Double(style.font.leading),
-                                 gap: Double(style.gap), alike: alike, attached: style.attachment != nil, token: style.isToken)
-        }
-    }
-
-    private func text(of runs: ClosedRange<Int>, in range: NSRange, source: NSString) -> String {
-        guard range.location == self.runs[runs.lowerBound].range.location, NSMaxRange(range) == NSMaxRange(self.runs[runs.upperBound].range) else {
-            return source.substring(with: range)
-        }
-        return runs.count == 1 ? self.runs[runs.lowerBound].text : self.runs[runs].map(\.text).joined()
-    }
-
-    fileprivate func letters(in selection: NSRange, source: NSString) -> [LoomLabelLetter] {
-        var letters: [LoomLabelLetter] = []
-        letters.reserveCapacity(selection.length)
-        var first = selection.location == 0 ? 0 : runs.prefixEnd { NSMaxRange($0.range) <= selection.location }
-        while first < runs.count, runs[first].range.location < NSMaxRange(selection) {
-            let style = styles[first]
-            var last = first
-            if let width = style.attachment {
-                let range = NSIntersectionRange(selection, runs[first].range)
-                letters.append(LoomLabelLetter(location: range.location, length: range.length, advance: Double(width), hasColor: false))
-                first += 1
-                continue
-            }
-            while last + 1 < runs.count, runs[last + 1].range.location < NSMaxRange(selection), styles[last + 1].shapes(like: style) { last += 1 }
-            let range = NSIntersectionRange(selection, NSUnionRange(runs[first].range, runs[last].range))
-            let part = range.length == length ? string : text(of: first...last, in: range, source: source)
-            for cluster in shaper.clusters(of: part, style: style) {
-                letters.append(LoomLabelLetter(location: range.location + cluster.range.location, length: cluster.range.length,
-                                               advance: Double(cluster.advance), hasColor: cluster.hasColor))
-            }
-            first = last + 1
-        }
-        return letters
+        runs.indices.map { LoomLabelSpan(end: NSMaxRange(runs[$0]), style: $0) }
     }
 
     public func mark(_ text: String, font: LoomFont, color: LoomColor) -> LoomClusterLine {
@@ -427,19 +368,19 @@ public struct LoomClusterText {
     }
 
     func mark(_ text: String, style: LoomClusterStyle) -> LoomClusterLine {
-        LoomClusterText([Run(text, style: style)], shaper: shaper).breaker().rest(at: 0)
+        LoomClusterText([Run(text, style: style)]).breaker().rest(at: 0)
     }
 
     public func style(at location: Int, effectiveRange: inout NSRange) -> LoomClusterStyle? {
         guard location >= 0, location < length else { return nil }
-        let run = runs.prefixEnd { NSMaxRange($0.range) <= location }
-        effectiveRange = runs[run].range
+        let run = runs.prefixEnd { NSMaxRange($0) <= location }
+        effectiveRange = runs[run]
         return styles[run]
     }
 
     public func forEachStyle(in range: NSRange, _ body: (NSRange, LoomClusterStyle) -> Void) {
         for (run, style) in zip(runs, styles) {
-            let part = NSIntersectionRange(run.range, range)
+            let part = NSIntersectionRange(run, range)
             if part.length > 0 { body(part, style) }
         }
     }

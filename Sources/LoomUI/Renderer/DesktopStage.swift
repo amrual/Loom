@@ -1032,7 +1032,6 @@ public final class DesktopStage: LoomWindowSystem {
         screen.session.engine.presentsPlacement = true
         screen.embedded = { [weak self] in self?.hosted[$0] }
         screen.keyScreen = { [weak self] in self?.keyScreen }
-        screen.dropInput = { [weak self] point, text in self?.dropExternalText(text, at: point) ?? false }
         screen.images.host = { [weak self] name, _ in (self?.pictures[name]?.id ?? self?.painted[name]).map { HostPicture(id: $0) } }
         window.system = self
         Self.stages.insert(self)
@@ -2352,7 +2351,9 @@ public final class DesktopStage: LoomWindowSystem {
         return true
     }
 
-    private func dropExternalText(_ text: String?, at p: CGPoint?) -> Bool {
+    public func dropExternalText(_ phase: UInt8, _ told: String, at point: CGPoint) -> Bool {
+        let contents = LoomDropContents(kinds: DropKinds.text), text = phase == 1 ? told : nil
+        let p = phase < 2 && !screen.shieldsDrops(at: point, contents: contents) && screen.dropChild(at: point, contents: contents, raisedOnly: true) == nil ? point : nil
         guard let p, let (view, input) = editor(window.textInput(at: p)), let editor = input as? LoomTypesetEditor, editor.isEditable else {
             endDropEditor()
             return false

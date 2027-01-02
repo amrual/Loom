@@ -231,30 +231,10 @@ pub(super) fn handle(
             ),
             ("screens", int(plan.retained_screens())),
             ("compiles", int(plan.compiles)),
-            ("requests", int(plan.requests)),
             ("count", int(plan.documents.count())),
             ("cost", int(plan.documents.cost())),
             ("scans", int(plan.documents.scans)),
-            ("maxCount", int(plan.documents.max_count)),
-            ("maxCost", int(plan.documents.max_cost)),
-            ("stashLimit", int(plan.stash_limit())),
-            (
-                "stashed",
-                ids(plan.stashed.iter().map(|t| t.prelude.clone())),
-            ),
         ]),
-        "limits" => {
-            if let Some(n) = number(&request, "maxCount") {
-                plan.documents.max_count = n;
-            }
-            if let Some(n) = number(&request, "maxCost") {
-                plan.documents.max_cost = n;
-            }
-            if let Some(n) = number(&request, "stashed") {
-                plan.stash_limit = Some(n);
-            }
-            done
-        }
         "refresh" => {
             plan.generation += 1;
             index(plan.generation)

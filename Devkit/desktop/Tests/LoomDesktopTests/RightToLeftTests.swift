@@ -49,15 +49,15 @@ final class RightToLeftTests: TypesetterTestCase {
     }
 
     func testNumbersSignsAndBracketsOfAMessageStandInReadingOrder() {
-        let shaper = HostTextShaper(), styles = [400.0, 700].map { shaper.style(Face(family: Palette.system, size: 14, weight: $0)) }
+        let styles = [LoomFontWeight.regular, .bold].map { LoomClusterStyle(font: .systemFont(ofSize: 14, weight: $0)) }
         let expected = [("النتيجة 3-2", "2-3 ةجيتنلا"), ("خصم 50%", "%50 مصخ"), ("السعر 20$ فقط", "طقف $20 رعسلا"), ("12:30-14:00 مساء", "ءاسم 12:30-14:00"),
                         ("שלום, John (Smith)!", "!John (Smith) ,םולש"), ("abc (שלום) 12", "abc (םולש) 12"), ("\u{200F}iPhone 15!", "!iPhone 15\u{200F}"), ("price 20$", "price 20$")]
-        XCTAssertEqual(shaper.readingParts(of: "א\0\u{301}\nb").last?.end, 5)
+        XCTAssertEqual(HostTextShaper().readingParts(of: "א\0\u{301}\nb").last?.end, 5)
         for (text, shown) in expected {
             let source = text as NSString
             for cut in 0..<source.length {
                 let runs = [LoomClusterText.Run(source.substring(to: cut), style: styles[0]), .init(source.substring(from: cut), style: styles[1])]
-                let line = LoomClusterText(runs, shaper: shaper).breaker().rest(at: 0)
+                let line = LoomClusterText(runs).breaker().rest(at: 0)
                 let letters = line.glyphs.map { $0.isRightToLeft ? String(source.substring(with: $0.range).reversed()) : source.substring(with: $0.range) }
                 XCTAssertEqual(letters.joined(), shown, "\(cut)")
             }
@@ -89,9 +89,9 @@ final class RightToLeftTests: TypesetterTestCase {
     }
 
     func testALetterAddedToAMessageTurnsTheSignBeforeIt() {
-        let shaper = HostTextShaper(), styles = [400.0, 700].map { shaper.style(Face(family: Palette.system, size: 14, weight: $0)) }
+        let styles = [LoomFontWeight.regular, .bold].map { LoomClusterStyle(font: .systemFont(ofSize: 14, weight: $0)) }
         func order(_ added: String) -> [Int] {
-            LoomClusterText(zip(["ab אב!", added], styles).map { .init($0, style: $1) }, shaper: shaper).breaker().rest(at: 0).glyphs.map(\.range.location)
+            LoomClusterText(zip(["ab אב!", added], styles).map { .init($0, style: $1) }).breaker().rest(at: 0).glyphs.map(\.range.location)
         }
         XCTAssertEqual(order(" "), [0, 1, 2, 4, 3, 5, 6])
         XCTAssertEqual(order(" ג"), [0, 1, 2, 7, 6, 5, 4, 3])

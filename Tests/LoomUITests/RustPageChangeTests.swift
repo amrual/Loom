@@ -3809,16 +3809,15 @@ final class RustPageChangeTests: XCTestCase {
         return now.count - head - tail
     }
 
-    func testAnAnswerGrowingAtItsEndUsesThePreparedLinesInTheSameFrame() throws {
+    func testAnAnswerGrowingAtItsEndGrowsInTheSameFrame() throws {
         let source = "state answer = []\nScrollView { Text(spans: answer).markdown(.rich).font(size: 14).id(\"text\") }"
         let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 260, height: 300)) { $0.text.sharedBoxes = nil }
         var spans = (0..<40).map { Value.record(["text": .string("A long answer in a narrow column, word \($0). "), "italic": .bool($0.isMultiple(of: 2))]) }
         view.runtime.set("answer", .list(spans)); view.updateNow()
-        let height = try XCTUnwrap(view.pageRect("text", skipHidden: false, layoutOnly: true)).height, warmed = view.text.warmed
+        let height = try XCTUnwrap(view.pageRect("text", skipHidden: false, layoutOnly: true)).height
         spans.insert(.record(["text": .string(String(repeating: "another line ", count: 20))]), at: spans.count - 1)
         view.runtime.set("answer", .list(spans)); view.updateNow()
         XCTAssertGreaterThan(try XCTUnwrap(view.pageRect("text", skipHidden: false, layoutOnly: true)).height, height)
-        XCTAssertGreaterThan(view.text.warmed, warmed)
     }
 
     func testOnlyChangedRowsAreSent() throws {

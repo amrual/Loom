@@ -45,9 +45,4 @@ final class LoomPipeline {
         (renderer.scale, layoutEngine.scale, textSystem.scale) = (scale, scale, scale)
         return true
     }
-
-    func recolor(_ theme: LoomTheme, root: Element) {
-        (textSystem.theme, renderer.theme) = (theme, theme)
-    }
-
 }
