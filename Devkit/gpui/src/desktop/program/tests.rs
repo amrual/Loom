@@ -1316,6 +1316,7 @@ fn a_press_passed_to_the_page_around_does_not_select_protected_text() {
 }
 
 mod gestures;
+mod inner_gone;
 mod hosted_page;
 mod inner_hover;
 mod wheel_in_rows;

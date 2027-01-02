@@ -306,3 +306,11 @@ fn handlers_of_the_pointer_hear_the_entry_the_exit_and_the_moves_they_ask_for() 
         assert_eq!(screen.take().len(), 1, "scrub {x}");
     }
 }
+
+#[test]
+fn a_view_that_follows_the_pointer_asks_for_a_frame_at_every_move() {
+    let mut screen = half(r#"ZStack { Rect().frame(width: 100, height: 100).pointerTransform(reference: "card", translation: 10) }.frame(width: 200, height: 100).id("card")"#);
+    for i in 0..5 {
+        assert!(move_asks(&mut screen, 20. + f64::from(i), 20.), "{i}");
+    }
+}
