@@ -4578,6 +4578,7 @@ impl<'doc> Page<'doc> {
             return Ok(());
         }
         self.failed = true;
+        self.layout.holds_openings = true;
         let result = catch_unwind(AssertUnwindSafe(|| {
             self.sync_controls()?;
             let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
@@ -4593,6 +4594,7 @@ impl<'doc> Page<'doc> {
             Ok(())
         }))
         .unwrap_or(Err(Error::PageFault));
+        self.layout.holds_openings = false;
         self.settle(&result);
         result
     }
