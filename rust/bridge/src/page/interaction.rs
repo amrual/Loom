@@ -12526,6 +12526,32 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn a_context_click_and_a_mirrored_wheel_reach_the_document_handlers() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+        let id = hosted(
+            r#"
+            state live = ""
+            state inputs = ""
+            on liveScroll(phase, y, id, t) { if phase == "began" { live += phase + ":" + str(id == null) + ":" + str(t) } }
+            on windowInput(kind, dx) { inputs += kind + ":" + str(dx) + "," }
+            ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight()
+        "#,
+        );
+        let surface = [Int(200), Int(200), Double(3.), Int(1), Int(1), Int(4096 | 2), Null, Int(1)];
+        requested(id, &[Text("render"), List(&surface), List(&[])]);
+        let wheel = [Int(3), Double(100.), Double(100.), Double(7.), Double(-20.), Int(0), Int(0), Bool(false), Int(0), Bool(false)];
+        for event in [&[Int(15), Double(50.), Double(50.)][..], &wheel] {
+            let packet = [List(&surface), List(&[]), List(&[Double(100.), Double(100.), Int(0), Bool(true)]), List(&[List(event)])];
+            let answer = dispatch(id, Some(&[b"LPI1", &written(&packet)[..]].concat()));
+            assert_eq!(answer.state, crate::DONE);
+            assert!(crate::free(answer.id));
+        }
+        assert_eq!(slot(id, 1), "menu:0,scroll:-7,");
+        assert_eq!(slot(id, 0), "began:true:3");
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn a_field_focused_by_a_screen_reader_tells_the_page_once_and_in_order() {
         use Input::{Bool, Int, List, Null, Text};
         install_field_host();
