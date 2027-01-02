@@ -218,24 +218,6 @@ let twoFields = """
 class OpenStageTestCase: DesktopStageTextTestCase {
     var window: LoomViewWindow!
     var stage: DesktopStage!
-    private var isLed = false
-
-    func sendLed(_ events: @escaping () -> Void) {
-        let size = window.root.bounds.size
-        if !isLed {
-            guard let page = Desktop.main.lead() else { return XCTFail("the stage leads no page") }
-            loom_host_open_window(0, "Loom", Float(size.width), Float(size.height), false, false, page)
-            isLed = true
-        }
-        var isSent = false
-        XCTAssertNoThrow(try captureData(size, step: { _ in
-            if isSent { return false }
-            isSent = true
-            events()
-            return true
-        }))
-    }
-
     func sendLed(_ events: @escaping () -> Void) { ledSteps([events]) }
 
     func ledSteps(_ steps: [() -> Void]) {
