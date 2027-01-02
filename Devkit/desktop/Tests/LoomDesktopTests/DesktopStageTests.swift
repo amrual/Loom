@@ -1480,8 +1480,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             { XCTAssertEqual(heard, []) },
             { loom_host_send_text(2, "", .max, .max) },
             {
-                XCTAssertNoThrow(try screen.tapPoint("field"))
-                guard let p = try? screen.tapPoint("field") else { return }
+                guard let p = try? screen.tapPoint("field") else { return XCTFail("field") }
                 for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), true, 1) }
             },
             { XCTAssertTrue(self.stage.screen.showsMenu) },
@@ -1742,8 +1741,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             {
                 XCTAssertEqual(screen.activeEditor?.text, "a")
                 XCTAssertEqual(self.navigation.controller.barTitle, "Field", "Ctrl+[ stays while a text is written")
-                XCTAssertNoThrow(try screen.tapPoint("name"))
-                guard let p = try? screen.tapPoint("name") else { return }
+                guard let p = try? screen.tapPoint("name") else { return XCTFail("name") }
                 for kind: UInt32 in 0 ... 2 { loom_host_send_mouse(kind, Float(p.x), Float(p.y), true, 1) }
             },
             {
