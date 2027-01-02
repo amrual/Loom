@@ -938,6 +938,7 @@ pub(super) struct Source {
     id: u64,
     stops: Vec<(Frame, f64)>,
     items: Range<usize>,
+    row_slice: Option<Range<u32>>,
     media: std::collections::BTreeMap<usize, Hosted>,
     blurs: Vec<Softened>,
     paths: std::collections::BTreeMap<*const Contours, Rc<VectorFill>>,
@@ -1312,6 +1313,81 @@ pub(super) fn walk(
     drawn
 }
 
+fn is_plain_source(source: &drawing::ExitSource) -> bool {
+    !source.is_unseen
+        && !source.lifts
+        && source.fades.is_empty()
+        && source.scales.is_empty()
+        && source.colors.is_empty()
+        && source.matched.is_empty()
+        && source.slides.is_empty()
+        && source.lifted.is_empty()
+}
+
+struct PackedRow {
+    commands: Range<usize>,
+    slot: usize,
+    row_len: u32,
+    cuts: Vec<(u32, u32)>,
+    nested: Vec<super::scene_batch::RowSource>,
+}
+
+impl PackedRow {
+    fn item_at(&self, cmd_offset: u32) -> Option<u32> {
+        let index = self.cuts.binary_search_by_key(&cmd_offset, |&(cmd, _)| cmd).ok()?;
+        Some(self.cuts[index].1)
+    }
+}
+
+fn row_source(
+    batch: &Batch<'_>,
+    scene: &drawing::Scene,
+    source: &drawing::ExitSource,
+    items: Range<usize>,
+    row_slice: Option<Range<u32>>,
+    alpha: f64,
+    outer: Option<gpui::Bounds<gpui::Pixels>>,
+) -> Source {
+    Source {
+        session: scene.session_id,
+        exact: Vec::new(),
+        uncut: Vec::new(),
+        wholes: Vec::new(),
+        waves: Vec::new(),
+        space: batch.exit_space,
+        effects: Effects::Plain,
+        page_alpha: batch.pose.alpha,
+        scroll_snap: batch.scroll_snap,
+        lenses: Vec::new(),
+        joined: Vec::new(),
+        alpha,
+        id: source.id,
+        stops: Vec::new(),
+        alphas: if row_slice.is_some() { Alphas::default() } else { batch.exit_alphas.capture(items.clone()) },
+        items,
+        row_slice,
+        arrivals: Vec::new(),
+        blurs: Vec::new(),
+        media: std::collections::BTreeMap::new(),
+        paths: std::collections::BTreeMap::new(),
+        drops: std::collections::BTreeMap::new(),
+        scales: Vec::new(),
+        fades: Vec::new(),
+        colors: Vec::new(),
+        matched: Vec::new(),
+        slides: Vec::new(),
+        dims: Vec::new(),
+        cuts: Vec::new(),
+        sweeps: Vec::new(),
+        turns: Turns::default(),
+        outer,
+        saved: None,
+        entered: source.entered,
+        ghosts: Vec::new(),
+        lifts: false,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sliced<Draw: FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>>(
     batch: &mut Batch<'_>,
@@ -1356,12 +1432,50 @@ fn sliced<Draw: FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>>(
     }
     cuts.sort_unstable();
     cuts.dedup();
+    if batch.recording_row.is_some() {
+        let mut positions = Vec::with_capacity(cuts.len());
+        for (index, &cut) in cuts.iter().enumerate() {
+            positions.push((stage(|s| s.frame.items.len()), batch.wholes.len()));
+            if let Some(&next) = cuts.get(index + 1) {
+                draw(batch, cut..next)?;
+            }
+        }
+        if batch.exit_space.inverse().is_some() {
+            let outer_clip = stage(|s| s.clips.last().copied());
+            let capture = batch.recording_row.as_mut().unwrap();
+            let (row_at, item_start) = (capture.at, capture.item_start);
+            for source in sources() {
+                let Some(s_idx) = cuts.binary_search(&source.start).ok() else { continue };
+                let Some(e_idx) = cuts.binary_search(&source.end).ok() else { continue };
+                let (s_item, s_whole) = positions[s_idx];
+                let (e_item, e_whole) = positions[e_idx];
+                if e_item >= s_item && source.start >= row_at && source.end <= capture.end {
+                    capture.nested.push(super::scene_batch::RowSource {
+                        start: (source.start - row_at) as u32,
+                        end: (source.end - row_at) as u32,
+                        items_start: (s_item - item_start) as u32,
+                        items_end: (e_item - item_start) as u32,
+                        alpha,
+                        outer: outer_clip,
+                        wholes: s_whole..e_whole,
+                    });
+                }
+            }
+        }
+        return Ok(());
+    }
     let base = batch.lenses.len();
     let keeps_wholes = batch.keeps_wholes;
     batch.keeps_wholes |= sources().next().is_some();
     let mut boundaries = Vec::with_capacity(cuts.len());
     let mut row = 0..0;
+    let mut packed_rows: Vec<PackedRow> = Vec::new();
+    let mut unpacked_nested: Vec<(Range<usize>, usize, Vec<super::scene_batch::RowSource>)> = Vec::new();
+    let mut skip_to = 0usize;
     for (index, &cut) in cuts.iter().enumerate() {
+        if index < skip_to {
+            continue;
+        }
         let (before, held) = (stage(|s| s.frame.items.len()), batch.wholes.len());
         let after = if let Some(ghosts) = ghosts.filter(|_| !scene.exits.samples.is_empty() && !row.contains(&cut)) {
             ghosts.draw(scene, batch, Some(cut), Some(alpha), |sample| sample.scope == Some(scope.start))?;
@@ -1371,6 +1485,54 @@ fn sliced<Draw: FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>>(
         };
         boundaries.push((before..after, held..batch.wholes.len()));
         if let Some(&next) = cuts.get(index + 1).filter(|&&next| next > row.end) {
+            if cut >= row.end
+                && cut >= batch.next_row
+                && batch.depth == 0
+                && batch.marks.depth == 0
+                && scene.exits.samples.is_empty()
+                && let Some(end) = batch.kept.as_ref()
+                    .and_then(|walk| walk.candidate_end(batch.hosted_depth, cut))
+                    .filter(|&end| end >= next && end <= scope.end)
+                && sources().filter(|s| s.start < end && s.end > cut).all(|s| s.start >= cut && s.end <= end && is_plain_source(s))
+                && scene.exits.nested_sources(cut + 1..end).all(|s| s.start >= cut && s.end <= end && is_plain_source(s))
+            {
+                let end_index = cuts.partition_point(|&c| c < end);
+                let mut row_cuts = Vec::with_capacity(end_index - index + 1);
+                row_cuts.extend_from_slice(&cuts[index..end_index]);
+                row_cuts.push(end);
+                batch.recording_row = Some(super::scene_batch::RowCapture::new(cut, end, row_cuts));
+                batch.row = 0..0;
+                let drawn = draw(batch, cut..end);
+                let capture = batch.recording_row.take().unwrap();
+                drawn?;
+                if capture.handled {
+                    if let Some((slot, row_len)) = capture.packed {
+                        for _ in index + 1..end_index {
+                            boundaries.push((slot..slot, held..held));
+                        }
+                        packed_rows.push(PackedRow {
+                            commands: cut..end,
+                            slot,
+                            row_len,
+                            cuts: capture.cut_items,
+                            nested: capture.nested,
+                        });
+                    } else {
+                        for k in 1..(end_index - index) {
+                            let (item_at, wholes_at) = capture.cut_positions[k];
+                            boundaries.push((item_at..item_at, wholes_at..wholes_at));
+                        }
+                        if !capture.nested.is_empty() {
+                            unpacked_nested.push((cut..end, capture.item_start, capture.nested));
+                        }
+                    }
+                    if cuts[end_index] > end {
+                        draw(batch, end..cuts[end_index])?;
+                    }
+                    skip_to = end_index;
+                    continue;
+                }
+            }
             batch.row = 0..0;
             draw(batch, cut.max(row.end)..next)?;
             if !batch.row.is_empty() {
@@ -1392,13 +1554,36 @@ fn sliced<Draw: FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>>(
         }
     }
     let outer_clip = stage(|s| s.clips.last().copied());
-    let source_count = sources().len();
+    let source_count = sources().len()
+        + packed_rows.iter().map(|p| p.nested.len()).sum::<usize>()
+        + unpacked_nested.iter().map(|(_, _, n)| n.len()).sum::<usize>();
     let mut seen_ids = (source_count >= 4 && batch.sources.len() + source_count >= 16).then(|| {
         batch.sources.iter().filter(|kept| kept.session == scene.session_id).map(|kept| kept.id).collect::<std::collections::HashSet<u64>>()
     });
     for source in sources().filter(|source| !row.contains(&source.start)) {
         if source.is_unseen {
             continue;
+        }
+        if !packed_rows.is_empty() {
+            let at = packed_rows.partition_point(|packed| packed.commands.end <= source.start);
+            if let Some(packed) = packed_rows.get(at).filter(|packed| packed.commands.start <= source.start && source.end <= packed.commands.end) {
+                let is_seen = match &seen_ids {
+                    Some(ids) => ids.contains(&source.id),
+                    None => batch.sources.iter().any(|kept| kept.session == scene.session_id && kept.id == source.id),
+                };
+                if !is_seen
+                    && let Some(s) = packed.item_at((source.start - packed.commands.start) as u32)
+                    && let Some(e) = packed.item_at((source.end - packed.commands.start) as u32)
+                    && s < e
+                {
+                    if let Some(ids) = &mut seen_ids {
+                        ids.insert(source.id);
+                    }
+                    let row_slice = (s != 0 || e != packed.row_len).then_some(s..e);
+                    batch.sources.push(row_source(batch, scene, source, packed.slot..packed.slot + 1, row_slice, alpha, outer_clip));
+                }
+                continue;
+            }
         }
         let Range { start, end } = items(&(source.start..source.end))?;
         let held = boundary(source.start)?.1.end..boundary(source.end)?.1.start;
@@ -1451,6 +1636,47 @@ fn sliced<Draw: FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>>(
         let cuts = moving_cuts(batch, marks, scene, source, start..end);
         let dims = if batch.marks.fades.len() <= marks[2] { Vec::new() } else { dims(batch, marks, source, &(start..end)) };
         batch.sources.push(captured(batch, scene, source, start..end, base, held, alpha, outer_clip, Marked { joined, arrivals, scales, fades, colors, matched, slides, dims, cuts, entered: source.entered }));
+    }
+    for packed in &packed_rows {
+        for source in scene.exits.nested_sources(packed.commands.start + 1..packed.commands.end) {
+            let is_seen = match &seen_ids {
+                Some(ids) => ids.contains(&source.id),
+                None => batch.sources.iter().any(|kept| kept.session == scene.session_id && kept.id == source.id),
+            };
+            if is_seen {
+                continue;
+            }
+            let (rs, re) = ((source.start - packed.commands.start) as u32, (source.end - packed.commands.start) as u32);
+            let Some(kept) = packed.nested.iter().find(|k| k.start == rs && k.end == re) else { continue };
+            if kept.items_start < kept.items_end {
+                if let Some(ids) = &mut seen_ids {
+                    ids.insert(source.id);
+                }
+                let row_slice = (kept.items_start != 0 || kept.items_end != packed.row_len)
+                    .then_some(kept.items_start..kept.items_end);
+                batch.sources.push(row_source(batch, scene, source, packed.slot..packed.slot + 1, row_slice, kept.alpha, kept.outer));
+            }
+        }
+    }
+    for (commands, item_start, nested) in &unpacked_nested {
+        for source in scene.exits.nested_sources(commands.start + 1..commands.end) {
+            let is_seen = match &seen_ids {
+                Some(ids) => ids.contains(&source.id),
+                None => batch.sources.iter().any(|kept| kept.session == scene.session_id && kept.id == source.id),
+            };
+            if is_seen {
+                continue;
+            }
+            let (rs, re) = ((source.start - commands.start) as u32, (source.end - commands.start) as u32);
+            let Some(kept) = nested.iter().find(|k| k.start == rs && k.end == re) else { continue };
+            let span = (*item_start + kept.items_start as usize)..(*item_start + kept.items_end as usize);
+            if !span.is_empty() {
+                if let Some(ids) = &mut seen_ids {
+                    ids.insert(source.id);
+                }
+                batch.sources.push(captured(batch, scene, source, span, base, kept.wholes.clone(), kept.alpha, kept.outer, Marked { entered: source.entered, ..Marked::default() }));
+            }
+        }
     }
     for source in sources().filter(|source| source.is_unseen) {
         hold_unseen(batch, scene, source, alpha, draw)?;
@@ -1523,6 +1749,7 @@ fn hold_unseen(
         sweeps,
         turns: Turns::default(),
         items,
+        row_slice: None,
         outer: stage(|s| s.clips.last().copied()),
         saved: None,
         entered: None,
@@ -1789,6 +2016,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         id: source.id,
         stops: if batch.stops.is_empty() { Vec::new() } else { batch.stops.iter().filter(|(at, ..)| (start..end).contains(at)).map(|&(_, area, reach)| (area, reach)).collect() },
         items: start..end,
+        row_slice: None,
         arrivals,
         blurs: if batch.exit_blurs.is_empty() { Vec::new() } else { blurs(batch, scene, source, start..end) },
         media: if batch.exit_media.is_empty() { std::collections::BTreeMap::new() } else { batch.exit_media.range(start..end).map(|(&at, hosted)| (at - start, hosted.clone())).collect() },
@@ -1903,23 +2131,53 @@ pub(super) fn preserve(sources: &mut [Source]) {
             let start = local.items.len();
             let stops = local.stops.len();
             let mut ok = true;
-            for item in items {
-                match copy_shape(&item.shape, &s.frame, &mut local, 0, Default::default(), 1.) {
-                    Ok(shape) => local.items.push(Item {
-                        clip: item.clip,
-                        shape,
-                        curve: item.curve,
-                    }),
-                    Err(_) => {
-                        local.items.truncate(start);
-                        local.stops.truncate(stops);
-                        ok = false;
-                        break;
+            let mut sliced_alphas = None;
+            if let Some(slice) = &source.row_slice
+                && let [Item { shape: Shape::Row(row, by), clip, .. }] = items
+            {
+                let mut alphas = Alphas::default();
+                for &(at, alpha) in row.alphas() {
+                    if at >= slice.start && at < slice.end {
+                        alphas.insert((at - slice.start) as usize, Alpha::Fill(alpha));
+                    }
+                }
+                for item in row.expanded_slice(slice.start as usize..slice.end as usize, *by, clip) {
+                    match copy_shape(&item.shape, &s.frame, &mut local, 0, Default::default(), 1.) {
+                        Ok(shape) => local.items.push(Item {
+                            clip: item.clip,
+                            shape,
+                            curve: item.curve,
+                        }),
+                        Err(_) => {
+                            local.items.truncate(start);
+                            local.stops.truncate(stops);
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok {
+                    sliced_alphas = Some(alphas);
+                }
+            } else {
+                for item in items {
+                    match copy_shape(&item.shape, &s.frame, &mut local, 0, Default::default(), 1.) {
+                        Ok(shape) => local.items.push(Item {
+                            clip: item.clip,
+                            shape,
+                            curve: item.curve,
+                        }),
+                        Err(_) => {
+                            local.items.truncate(start);
+                            local.stops.truncate(stops);
+                            ok = false;
+                            break;
+                        }
                     }
                 }
             }
             if ok {
-                saved.push((slot, start..local.items.len()));
+                saved.push((slot, start..local.items.len(), sliced_alphas));
             }
         }
     });
@@ -1927,9 +2185,15 @@ pub(super) fn preserve(sources: &mut [Source]) {
         return;
     }
     let frame = Rc::new(local);
-    for (slot, range) in saved {
+    for (slot, range, sliced_alphas) in saved {
         let source = &mut sources[slot];
-        source.place(range.start);
+        if let Some(alphas) = sliced_alphas {
+            source.items = range;
+            source.row_slice = None;
+            source.alphas = alphas;
+        } else {
+            source.place(range.start);
+        }
         source.saved = Some(frame.clone());
     }
 }
@@ -2127,18 +2391,32 @@ impl Groups {
                 let expanded = raw_items.iter().any(|item| matches!(item.shape, Shape::Row(..))).then(|| {
                     let mut out = Vec::with_capacity(raw_items.len());
                     let mut alphas = Alphas::default();
-                    for (local, item) in raw_items.iter().enumerate() {
-                        if let Shape::Row(row, by) = &item.shape {
-                            let base = out.len();
-                            for &(at, alpha) in row.alphas() {
-                                alphas.insert(base + at as usize, Alpha::Fill(alpha));
+                    if let Some(slice) = &source.row_slice
+                        && let [Item { shape: Shape::Row(row, by), clip, .. }] = raw_items
+                    {
+                        let start = slice.start as usize;
+                        let end = slice.end as usize;
+                        for &(at, alpha) in row.alphas() {
+                            let at = at as usize;
+                            if at >= start && at < end {
+                                alphas.insert(at - start, Alpha::Fill(alpha));
                             }
-                            out.extend(row.expanded(*by, &item.clip));
-                        } else {
-                            if let Some(&alpha) = source.alphas.get(local) {
-                                alphas.insert(out.len(), alpha);
+                        }
+                        out.extend(row.expanded_slice(start..end, *by, clip));
+                    } else {
+                        for (local, item) in raw_items.iter().enumerate() {
+                            if let Shape::Row(row, by) = &item.shape {
+                                let base = out.len();
+                                for &(at, alpha) in row.alphas() {
+                                    alphas.insert(base + at as usize, Alpha::Fill(alpha));
+                                }
+                                out.extend(row.expanded(*by, &item.clip));
+                            } else {
+                                if let Some(&alpha) = source.alphas.get(local) {
+                                    alphas.insert(out.len(), alpha);
+                                }
+                                out.push(item.copied()?);
                             }
-                            out.push(item.copied()?);
                         }
                     }
                     Some((out, alphas))
@@ -2211,8 +2489,8 @@ impl Groups {
                         let area = loom_render::geometry::Edges::frame(moved).device(scale, false);
                         batch.clips[..batch.depth].iter().any(|clip| clip.reaches(area))
                     };
-                    reaches(from.bounds(rect)) && !(is_plain && source.items.clone().zip(items).all(|(index, item)| match &item.shape {
-                        Shape::Quad(bounds, ..) => whole(index).is_some() || !reaches(Frame {
+                    reaches(from.bounds(rect)) && !(is_plain && items.iter().enumerate().all(|(local, item)| match &item.shape {
+                        Shape::Quad(bounds, ..) => (expanded.is_none() && whole(source.items.start + local).is_some()) || !reaches(Frame {
                             x: f32::from(bounds.origin.x).into(),
                             y: f32::from(bounds.origin.y).into(),
                             width: f32::from(bounds.size.width).into(),
@@ -4029,6 +4307,7 @@ mod tests {
             effects: Effects::Plain,
             stops: Vec::new(),
             items: 1..2,
+            row_slice: None,
             arrivals: Vec::new(),
             paths: Default::default(),
             drops: Default::default(),
@@ -4085,6 +4364,7 @@ mod tests {
             effects: Effects::Plain,
             stops: Vec::new(),
             items: 0..1,
+            row_slice: None,
             scales: Vec::new(),
             fades: Vec::new(),
             matched: Vec::new(),
@@ -4319,6 +4599,7 @@ mod tests {
             effects: Effects::Plain,
             stops: Vec::new(),
             items: 0..1,
+            row_slice: None,
             paths: Default::default(),
             drops: [(0, Frost { own, look, blur, edge: 0. })].into(),
             wholes: Vec::new(),
@@ -4561,6 +4842,7 @@ mod tests {
             effects: Effects::Plain,
             stops: Vec::new(),
             items: 0..1,
+            row_slice: None,
             paths: Default::default(),
             drops: Default::default(),
             arrivals: Vec::new(),

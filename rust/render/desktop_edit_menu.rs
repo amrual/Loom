@@ -152,7 +152,8 @@ fn the_host_edit_menu_uses_its_localized_rows_colors_and_anchor() {
     assert_eq!(list.text.len(), 2);
     menu.right_to_left = false;
     let (_titles, left) = draw_rows(&mut paragraphs, &colors, &menu, pose).unwrap();
-    assert!(list.text[0].x > left.list().text[0].x);
+    assert_eq!(left.list().text[0].x, 25.);
+    assert!(list.text[0].x > 65.);
 }
 
 #[cfg(all(test, feature = "capture"))]

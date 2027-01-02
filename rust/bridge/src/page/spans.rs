@@ -201,6 +201,28 @@ mod tests {
     use Input::{Bool, List, Null, Record, Text};
 
     #[test]
+    fn escaped_and_unpaired_delimiters_leave_only_the_code_concealed() {
+        let parsed = loom_runtime::span_storage::rich_markdown(r"code ||1234|| and \|| a || lone").unwrap();
+        assert_eq!(parsed.text, "code 1234 and || a || lone");
+        let hidden = parsed.runs().filter_map(|(range, style, _)| {
+            loom_runtime::span_storage::inline_style(style).3.then_some(range)
+        }).collect::<Vec<_>>();
+        assert_eq!(hidden, [5..9]);
+        let pieces = [
+            Record(&[("text", Text("a "))]),
+            Record(&[("text", Text("b")), ("spoiler", Bool(true))]),
+            Record(&[("text", Text("c")), ("spoiler", Bool(true)), ("weight", Text("bold"))]),
+        ];
+        composed(List(&pieces), "", Null, "", |values, spans| {
+            let concealed = spans.runs.iter().filter(|run| {
+                values.lookup(run.attributes, "spoiler").unwrap() == Value::Bool(true)
+            }).flat_map(|run| run.location..run.location + run.length);
+            assert!(concealed.eq(2..4));
+            Some(())
+        }).unwrap();
+    }
+
+    #[test]
     fn bold_and_link_runs_are_maximal_and_cover_each_utf16_unit() {
         let pieces = [
             "a", "é", "👍", " ", "**", "**", "**", "*", "[", "](", ")", "[b](u)", "[b](u)",

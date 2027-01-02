@@ -103,7 +103,7 @@ enum LoomElementCapture {
         guard #available(macOS 10.14, *) else { return CARenderer(mtlTexture: texture, options: [kCARendererColorSpace: LoomRasterSpace.sRGB]) }
         cache.action = LOOM_TARGET_RENDERER
         cache.device = Int(bitPattern: ObjectIdentifier(device))
-        _ = loom_picture_layer_open(.init(), 1, false, &cache)
+        _ = loom_picture_layer_open(.init(), 1, false, &cache, nil)
         if cache.reuse != 0, let kept {
             kept.setDestination(texture)
             return kept
@@ -115,11 +115,11 @@ enum LoomElementCapture {
 
     static func releaseRenderer(on worker: DispatchQueue, after delay: Double? = nil) {
         cache.action = LOOM_TARGET_RETIRE
-        _ = loom_picture_layer_open(.init(), 1, false, &cache)
+        _ = loom_picture_layer_open(.init(), 1, false, &cache, nil)
         worker.asyncAfter(deadline: .now() + (delay ?? cache.idle)) { [ticket = cache.generation] in
             cache.action = LOOM_TARGET_RELEASE
             cache.ticket = ticket
-            _ = loom_picture_layer_open(.init(), 1, false, &cache)
+            _ = loom_picture_layer_open(.init(), 1, false, &cache, nil)
             if cache.accepted { kept = nil }
         }
     }
@@ -231,7 +231,7 @@ public enum LoomLayerSnapshot {
     private static func bitmap(_ size: CGSize, scale: CGFloat, action: UInt32, space: CGColorSpace? = nil) -> CGContext? {
         var target = LoomPictureTarget()
         target.action = action
-        let canvas = loom_picture_layer_open(.init(x: 0, y: 0, width: size.width, height: size.height), scale, false, &target)
+        let canvas = loom_picture_layer_open(.init(x: 0, y: 0, width: size.width, height: size.height), scale, false, &target, nil)
         guard canvas.width > 0, canvas.height > 0 else { return nil }
         let context = CGContext(data: nil, width: canvas.width, height: canvas.height, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: space ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: space == nil ? CGImageAlphaInfo.premultipliedLast.rawValue : LoomBitmap.bgra)

@@ -3996,9 +3996,10 @@ impl Controls {
     }
 
     pub(crate) fn look_again(&mut self, scene: &Scene<'_>, p: Point, time: f64) -> bool {
-        let old = (self.hover_color, self.hover_content);
+        let old = (self.hover_color, self.hover_content, self.bars.shown);
+        self.show_bar(scene, Some(p));
         self.look(scene, p, true, time);
-        old != (self.hover_color, self.hover_content)
+        old != (self.hover_color, self.hover_content, self.bars.shown)
     }
 
     fn hover_targets(&mut self, scene: &Scene<'_>, p: Point, questions: u8) -> super::pointer::HoverTargets {

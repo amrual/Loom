@@ -5,6 +5,12 @@ import XCTest
 @testable import LoomRenderer
 
 final class ImageFileTests: XCTestCase {
+    private func draw(_ screen: Screen) {
+        Desktop.screen = screen
+        stageFrames(CGSize(width: 300, height: 800), step: 0)
+        Desktop.screen = nil
+    }
+
     func testIconManifestRecognizesSVGExtensionsWithoutChangingTheFilename() throws {
         let folder = try temporaryFolder()
         let names = ["lower": "Icon.svg", "upper": "Upper.SVG", "mixed": "Mixed.sVg"]
@@ -39,7 +45,7 @@ final class ImageFileTests: XCTestCase {
         VStack { Text("Hi"); if open { Image("later"); Image("user:1"); Image("user:2"); Image("shape"); Image("missing"); Image("../avatar") } }
         """.write(to: page, atomically: true, encoding: .utf8)
         let screen = try Screen(Options([page.path, "--icons", folder.appendingPathComponent("icons").path, "--media", folder.appendingPathComponent("media.json").path]))
-        screen.frame(CGSize(width: 300, height: 800), scale: 1, time: 0)
+        draw(screen)
         XCTAssertEqual(Set(screen.images.handles.keys.map { URL(fileURLWithPath: $0).lastPathComponent }), ["later.png", "avatar.png"])
         guard case .vector? = screen.images.art("shape") else { return XCTFail("Expected a vector icon") }
     }
@@ -58,7 +64,7 @@ final class ImageFileTests: XCTestCase {
             let screen = try Screen(Options([page.path, "--media", folder.appendingPathComponent("media.json").path]))
             var closed: [UInt32] = []
             screen.images.close = { closed.append($0); loom_image_close($0) }
-            screen.frame(CGSize(width: 300, height: 800), scale: 1, time: 0)
+            draw(screen)
             return (screen.images.handles.values.sorted(), { closed.sorted() }, { [weak screen] in screen })
         }
         for _ in 0..<20 {

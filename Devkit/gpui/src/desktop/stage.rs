@@ -724,7 +724,7 @@ pub fn corners(a: f32, b: f32, c: f32, d: f32) -> Corners<Pixels> {
 }
 
 impl Stage {
-    fn inner_clip(&self, clip: Bounds<Pixels>) -> Bounds<Pixels> {
+    pub(super) fn inner_clip(&self, clip: Bounds<Pixels>) -> Bounds<Pixels> {
         self.preparing.filter(|(outer, _)| *outer == clip).map_or(clip, |(_, full)| full)
     }
 
@@ -1721,10 +1721,13 @@ pub fn glass(glass: Glass) {
 pub fn loom_clip_push(x: f32, y: f32, w: f32, h: f32) {
     stage(|s| {
         let clip = rect(x, y, w, h);
-        if let Some(outer) = s.clips.last() {
-            s.replay.cut(&clip, outer);
-        }
-        let clip = s.clips.last().map_or(clip, |c| s.inner_clip(*c).intersect(&clip));
+        let clip = if let Some(&outer) = s.clips.last() {
+            let limit = s.inner_clip(outer);
+            s.replay.cut_within(&clip, &outer, &limit);
+            limit.intersect(&clip)
+        } else {
+            clip
+        };
         s.clips.push(clip);
     });
 }
@@ -1766,8 +1769,9 @@ pub fn loom_group_begin(x: f32, y: f32, w: f32, h: f32, clears: bool) -> bool {
     stage(|s| {
         let bounds = rect(x, y, w, h);
         let Some(clip) = s.visible_clip(Some(bounds)).filter(|_| s.groups.len() < group::MAX_DEPTH) else { return false };
-        s.replay.cut(&bounds, &clip);
-        let bounds = bounds.intersect(&s.inner_clip(clip));
+        let limit = s.inner_clip(clip);
+        s.replay.cut_within(&bounds, &clip, &limit);
+        let bounds = bounds.intersect(&limit);
         s.clips.push(bounds);
         s.groups.push(OpenGroup { bounds, kept: 1, start: s.frame.items.len(), plays: false });
         s.frame.items.push(Item { clip: bounds, shape: Shape::Group(Group::Keep { clears }, bounds), curve: CornerCurve::Circular });

@@ -2,6 +2,10 @@ import Foundation
 import LoomApp; import LoomCore
 import LoomNavigation
 
+public struct LoomFlightWeakElement {
+    package private(set) weak var element: Element?
+}
+
 public protocol LoomFlightHost: AnyObject {
     func launch(_ launch: LoomFlightLaunch) -> Bool
     func launch(_ launch: LoomFlightLaunch, known: [LoomFlightWeakElement], concealsElement: Element?) -> Bool
@@ -22,7 +26,7 @@ extension LoomPageFlightHost {
 }
 
 public enum LoomFlights {
-    public static let ghostPrefix = LoomFlightRecord.ghostPrefix
+    public static let ghostPrefix = "loom.flight:"
     public static let didChangeNotification = Notification.Name("LoomFlightsDidChange")
     public static var reduceMotion: () -> Bool = defaultReduceMotion
     public static var host: (LoomHostWindow) -> LoomFlightHost? = defaultHost
@@ -50,10 +54,17 @@ public enum LoomFlights {
         if keepingLandings, let page = host as? LoomPageFlightHost { page.cancelPending(launch.id, animated: false) }
         else if !keepingLandings || host.isPending(launch.id) { host.cancel(launch.id, animated: false) }
         guard !reduceMotion(), launch.isVisible else { return false }
+        var known: [LoomFlightWeakElement] = []
         #if LOOM_PORTABLE
-        let known = host is LoomPageFlightHost ? [] : LoomView.flightViews(in: window).flatMap { LoomFlightWeakElement.targets(of: launch.id, in: $0.runtime.pageSession, root: $0.runtime.root) }
-        #else
-        let known: [LoomFlightWeakElement] = []
+        if !(host is LoomPageFlightHost) {
+            for view in LoomView.flightViews(in: window) {
+                guard let page = view.runtime.pageSession, page.root === view.runtime.root,
+                      var reply = page.handle?.observe([.string("flightKnown"), .string(launch.id), .string("mount")]) else { continue }
+                while let id = reply.integer(8) {
+                    if let target = page.projectedElement(instance: id) { known.append(.init(element: target)) }
+                }
+            }
+        }
         #endif
         return host.launch(launch, known: known, concealsElement: concealsElement)
     }

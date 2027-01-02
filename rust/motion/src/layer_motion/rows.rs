@@ -384,3 +384,159 @@ mod batch_tests {
         }
     }
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct HostedClip {
+    pub frame: Rect,
+    pub bounds: Rect,
+    pub local: Rect,
+    pub smooth: Rect,
+    pub corners: [f64; 4],
+    pub radius: f64,
+    pub single_radius: f64,
+    pub path_y: f64,
+    pub scale_y: f64,
+    pub layer_radius: f64,
+    pub count: usize,
+    pub flips_y: bool,
+    pub overflows: bool,
+    pub unlimited: bool,
+    pub continuous: bool,
+    pub adds: bool,
+    pub matches: bool,
+    pub rounded: bool,
+    pub drawn: bool,
+    pub finish: bool,
+}
+
+impl HostedClip {
+    pub fn plan(&mut self) {
+        if self.finish {
+            self.rounded &= self.count == 1;
+            self.drawn = self.count == 1 && self.matches && (self.layer_radius - self.single_radius).abs() < 0.5;
+            return;
+        }
+        let r = self.bounds;
+        let f = self.frame;
+        let [a, b, c, d] = self.corners;
+        let uniform = a == b && a == c && a == d;
+        let maximum = a.max(b).max(c).max(d);
+        let radius = if self.unlimited { maximum } else { maximum.min(r.width().min(r.height()) / 2.) };
+        self.radius = radius;
+        self.scale_y = if self.flips_y { -1. } else { 1. };
+        self.path_y = if self.flips_y { f.max_y() - r.min_y() } else { r.min_y() - f.min_y() };
+        self.local = r.moved(-f.min_x(), -f.min_y());
+        if self.flips_y {
+            self.local.origin.y = f.height() - self.local.max_y();
+            self.corners = [c, d, a, b];
+        }
+        let covers = |dx, dy| {
+            r.min_x() + dx <= f.min_x() && r.max_x() - dx >= f.max_x()
+                && r.min_y() + dy <= f.min_y() && r.max_y() - dy >= f.max_y()
+        };
+        self.adds = self.overflows || !(covers(radius, 0.) || covers(0., radius));
+        if !self.adds {
+            return;
+        }
+        self.single_radius = radius;
+        self.smooth = self.local;
+        self.rounded = self.overflows && uniform && radius > 0. && self.continuous;
+        self.matches = !self.overflows && uniform && self.local.min_x().abs() < 0.5
+            && self.local.min_y().abs() < 0.5 && (r.width() - f.width()).abs() < 0.5
+            && (r.height() - f.height()).abs() < 0.5;
+    }
+}
+
+#[cfg(test)]
+mod hosted_clip_tests {
+    use super::*;
+
+    const FRAME: Rect = Rect::new(100., 50., 40., 20.);
+
+    fn clip(bounds: Rect, radius: f64, overflows: bool) -> HostedClip {
+        HostedClip { frame: FRAME, bounds, corners: [radius; 4], overflows, ..HostedClip::default() }
+    }
+
+    #[test]
+    fn radius_stops_at_half_the_short_side() {
+        for (radius, unlimited, expected) in [(4., false, 4.), (40., false, 6.), (40., true, 40.)] {
+            let mut c = clip(Rect::new(0., 0., 30., 12.), radius, false);
+            c.unlimited = unlimited;
+            c.plan();
+            assert_eq!(c.radius, expected);
+        }
+    }
+
+    #[test]
+    fn inside_rounded_bounds_needs_no_clip() {
+        for (dx, dy, radius, overflows, adds) in [
+            (-8., 0., 8., false, false), (0., -8., 8., false, false),
+            (-4., -4., 8., false, true), (1., 0., 0., false, true), (-50., -50., 0., true, true)
+        ] {
+            let mut c = clip(Rect::new(100. + dx, 50. + dy, 40. - 2. * dx, 20. - 2. * dy), radius, overflows);
+            c.plan();
+            assert_eq!(c.adds, adds);
+        }
+    }
+
+    #[test]
+    fn clip_and_path_use_view_coordinates() {
+        let mut c = clip(Rect::new(90., 45., 30., 10.), 0., false);
+        c.plan();
+        assert_eq!(c.local, Rect::new(-10., -5., 30., 10.));
+        assert_eq!((c.path_y, c.scale_y), (-5., 1.));
+        c.flips_y = true;
+        c.plan();
+        assert_eq!(c.local, Rect::new(-10., 15., 30., 10.));
+        assert_eq!((c.path_y, c.scale_y), (25., -1.));
+        c.corners = [1., 2., 3., 4.];
+        c.plan();
+        assert_eq!(c.corners, [3., 4., 1., 2.]);
+    }
+
+    #[test]
+    fn layer_with_same_corners_needs_no_mask() {
+        for (x, layer, uniform, overflows, extra, drawn) in [
+            (0., 6., true, false, 0, true), (0.4, 6.4, true, false, 0, true),
+            (0., 7., true, false, 0, false), (1., 6., true, false, 0, false),
+            (0., 6., false, false, 0, false), (0., 6., true, true, 0, false), (0., 6., true, false, 1, false)
+        ] {
+            let mut c = clip(FRAME.moved(x, 0.), 6., overflows);
+            if !uniform { c.corners[0] = 4.; }
+            c.plan();
+            c.count = usize::from(c.adds) + extra;
+            c.layer_radius = layer;
+            c.finish = true;
+            c.plan();
+            assert_eq!(c.drawn, drawn);
+        }
+        let mut empty = HostedClip { finish: true, ..HostedClip::default() };
+        empty.plan();
+        assert!(!empty.drawn);
+    }
+
+    #[test]
+    fn only_a_single_smooth_overflow_clip_is_continuous() {
+        for (overflows, radius, uniform, continuous, before, after, expected) in [
+            (true, 6., true, true, 0, 0, true), (false, 6., true, true, 0, 0, false),
+            (true, 0., true, true, 0, 0, false), (true, 6., false, true, 0, 0, false),
+            (true, 6., true, false, 0, 0, false), (true, 6., true, true, 1, 0, false),
+            (true, 6., true, true, 0, 1, false),
+        ] {
+            let mut c = clip(FRAME, radius, overflows);
+            c.continuous = continuous;
+            if !uniform { c.corners[0] = 4.; }
+            c.count = before;
+            c.plan();
+            c.count += usize::from(c.adds) + after;
+            c.finish = true;
+            c.plan();
+            assert_eq!(c.rounded, expected);
+            if c.rounded {
+                assert_eq!(c.smooth, Rect::new(0., 0., 40., 20.));
+                assert_eq!(c.single_radius, 6.);
+            }
+        }
+    }
+}

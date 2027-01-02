@@ -5,8 +5,6 @@ public extension LoomRuntimeDelegate {
 }
 
 public extension LoomRustSession {
-    var keepsTimers: Bool { trust == .app && document.meta["keepsTimers"]?.isTruthy == true }
-
     func endTimers() {
         if !keepsTimers { cancelScheduledActions() }
     }

@@ -1,4 +1,5 @@
 import XCTest
+@testable import LoomDesktop
 @testable import LoomRenderer
 
 final class ScrollReadTests: ScreenTestCase {
@@ -10,7 +11,7 @@ final class ScrollReadTests: ScreenTestCase {
         """, held: true)
         let page = try XCTUnwrap(screen.hostedPage)
         XCTAssertTrue(screen.drawsRustPage)
-        XCTAssertTrue(screen.scroll(CGPoint(x: 50, y: 50), dx: 0, dy: -420, precise: true))
+        _ = try pictureData(screen, steps: [.scroll(50, 50, 0, -420)])
         let shown = try XCTUnwrap(page.scrollOffset)
         XCTAssertEqual(shown.y, 420)
         let before = screen.session.lastUpdate

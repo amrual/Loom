@@ -27,6 +27,8 @@ public final class LoomScopedImageCache {
         let image: LoomPixelImage
         let generation: UInt64
         let used: TimeInterval
+        let region: UInt8
+        let padding: UInt8
     }
 
     private struct Prepared {
@@ -44,7 +46,6 @@ public final class LoomScopedImageCache {
         }
     }
 
-    static let volatileMinimumCost = 8 * 1024
     public static func wallClock() -> TimeInterval { Date().timeIntervalSinceReferenceDate }
 
     private let clock: () -> TimeInterval
@@ -224,7 +225,7 @@ public final class LoomScopedImageCache {
                 released.append(picture)
                 pictures[slot] = nil
             } else if probe.park, let image = pictures[slot]?.image {
-                candidates.append(Candidate(slot: slot, image: image, generation: probe.generation, used: probe.used))
+                candidates.append(Candidate(slot: slot, image: image, generation: probe.generation, used: probe.used, region: probe.region, padding: probe.padding))
             }
         }
         if candidates.isEmpty { rescheduleSweepTimer() }
@@ -240,32 +241,26 @@ public final class LoomScopedImageCache {
         func record(_ candidate: Candidate, store: LoomPurgeableImages?, slice: Int = 0) {
             prepared.append(Prepared(slot: candidate.slot, generation: candidate.generation, used: candidate.used, store: store, slice: slice))
         }
+        func parkRegion() {
+            guard !small.isEmpty else { return }
+            let store = LoomPurgeableImages(copying: small.map { ($0.candidate.image, $0.data, $0.candidate.padding) })
+            for (slice, item) in small.enumerated() { record(item.candidate, store: store, slice: slice) }
+            small.removeAll(keepingCapacity: true)
+        }
         for candidate in candidates {
+            if candidate.region == LoomFirstSlice { parkRegion() }
             guard let data = LoomPurgeableImages.pixelData(candidate.image) else {
                 record(candidate, store: nil)
                 continue
             }
-            if candidate.image.bytesPerRow * candidate.image.height < Self.volatileMinimumCost {
-                small.append((candidate, data))
+            if candidate.region == LoomIndividualImage {
+                record(candidate, store: LoomPurgeableImages(copying: [(candidate.image, data, candidate.padding)]))
             } else {
-                record(candidate, store: LoomPurgeableImages(copying: [(candidate.image, data)]))
+                small.append((candidate, data))
             }
         }
         candidates.removeAll()
-        var start = 0
-        while start < small.count {
-            var end = start + 1, bytes = small[start].candidate.image.bytesPerRow * small[start].candidate.image.height
-            while end < small.count {
-                let (next, overflow) = bytes.addingReportingOverflow(small[end].candidate.image.bytesPerRow * small[end].candidate.image.height)
-                if overflow || next > LoomPurgeableImages.sharedRegionLimit { break }
-                (bytes, end) = (next, end + 1)
-            }
-            let batch = small[start..<end]
-            let store = LoomPurgeableImages(copying: batch.map { ($0.candidate.image, $0.data) })
-            for (slice, item) in batch.enumerated() { record(item.candidate, store: store, slice: slice) }
-            start = end
-        }
-        small.removeAll()
+        parkRegion()
 
         var released: [Picture] = []
         lock.lock()

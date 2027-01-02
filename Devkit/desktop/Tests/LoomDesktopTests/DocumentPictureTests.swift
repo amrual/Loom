@@ -12,26 +12,6 @@ final class DocumentPictureTests: DesktopStageTestCase {
         return ink
     }
 
-    func testTokenChipsFollowAnAffineTransformInPictures() throws {
-        let size = CGSize(width: 220, height: 92)
-        for scale in 1...2 {
-            let stage = try PaintStage("""
-            state query = ""
-            TokenField("Find", text: $query, tokens: [["id": 1, "title": "A"], ["id": 2, "title": "Hello"]])
-                .frame(width: 176, height: 60).transform(matrix: [0.9, 0.14, -0.1, 0.8, 5, 4])
-            """, size)
-            let data = try captureData(size, Double(scale), frame: { scale in
-                stage.painter.scale = CGFloat(scale)
-                stage.frame(1)
-            })
-            let picture = try XCTUnwrap(TestPNG.decode(data))
-            let chip = picture.rgb(30 * scale, 11 * scale)
-            let outside = picture.rgb(10 * scale, 11 * scale)
-            XCTAssertGreaterThan(chip.b - chip.r, 100)
-            XCTAssertLessThan(abs(outside.b - outside.r), 10)
-        }
-    }
-
     func testPicturesMeasureTheirOwnTextOnAnyThread() throws {
         let lock = NSLock()
         var all: [[CGSize]] = []

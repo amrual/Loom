@@ -79,12 +79,6 @@ final class LoomHostedGlassSlot {
     }
 }
 
-extension LoomMaterialKey {
-    init(material: Int, dark: Bool, inactive: Bool = false, behindWindow: Bool = false) {
-        self.init(material: material, dark: dark, reduced: LoomMaterialTemplates.reduceTransparency(), inactive: inactive, behindWindow: behindWindow)
-    }
-}
-
 extension LoomMaterialTemplates {
     static let side: CGFloat = LoomMaterialTemplatePlan.side
     static let kept: Set<String> = LoomMaterialTemplatePlan.keptFilters
@@ -174,10 +168,6 @@ extension LoomMaterialTemplates {
     }
 
     static func clone(_ key: LoomMaterialKey) -> CALayer? {
-        key.firstAvailable(cloneExact)
-    }
-
-    private static func cloneExact(_ key: LoomMaterialKey) -> CALayer? {
         if key.reduced {
             guard let color = fill(key) else { return nil }
             let layer = LoomActionlessCALayer()
@@ -195,7 +185,7 @@ extension LoomMaterialTemplates {
 public enum LoomMaterialWarmup {
     public static func warm(_ name: String, dark: Bool, behindWindow: Bool = false) {
         guard let material = LoomMaterialTemplates.material(name) else { return }
-        _ = LoomMaterialTemplates.data(LoomMaterialKey(material: material, dark: dark, behindWindow: behindWindow))
+        _ = LoomMaterialTemplates.data(LoomMaterialKey(material: material, dark: dark, reduced: LoomMaterialTemplates.reduceTransparency(), behindWindow: behindWindow))
     }
 }
 
@@ -204,7 +194,8 @@ final class LoomMaterial {
     let tint = LoomActionlessCALayer()
     private(set) var key: LoomMaterialKey?
     private(set) var backdrop: CALayer?
-    var followsWindow = false
+    var variants: (active: UInt8, inactive: UInt8) = (0, 0)
+    var followsWindow: Bool { variants.active != variants.inactive }
     var activeTint: CGColor?
     var inactiveTint: CGColor?
     private var host: CALayer?
@@ -218,15 +209,23 @@ final class LoomMaterial {
 
     private var full: Bool { key?.keepsWholeView ?? false }
 
-    func configure(key: LoomMaterialKey, tint color: CGColor, inactiveTint flat: CGColor? = nil) {
+    func configure(key: LoomMaterialKey) {
         defer {
-            let shown = key.inactive && LoomMaterialTemplates.captured(key) ? flat ?? color : color
+            let shown = key.inactive && LoomMaterialTemplates.captured(key) ? inactiveTint ?? activeTint : activeTint
             if tint.backgroundColor != shown { tint.backgroundColor = shown }
         }
         guard key != self.key else { return }
         self.key = key
         backdrop?.removeFromSuperlayer()
-        backdrop = LoomMaterialTemplates.clone(key)
+        var attempt = key
+        var plan = key.inactive ? variants.inactive : variants.active
+        while true {
+            backdrop = LoomMaterialTemplates.clone(attempt)
+            if backdrop != nil || plan == 0 { break }
+            plan >>= 2
+            attempt.inactive = plan & 1 != 0
+            attempt.behindWindow = plan & 2 != 0
+        }
         if let b = backdrop {
             b.delegate = LoomActionlessDelegate.shared
             b.autoresizingMask = []
@@ -242,9 +241,9 @@ final class LoomMaterial {
     }
 
     func setInactive(_ inactive: Bool) {
-        guard followsWindow, let key, key.inactive != inactive else { return }
-        let base = activeTint ?? tint.backgroundColor ?? LoomTheme.rgb(0, 0)
-        configure(key: key.with(inactive: inactive), tint: base, inactiveTint: inactiveTint)
+        guard followsWindow, var key, key.inactive != inactive else { return }
+        key.inactive = inactive
+        configure(key: key)
     }
 
     func layout(bounds: CGRect, radius: CGFloat, corners: CACornerMask, image: CGImage?) {
@@ -291,7 +290,7 @@ final class LoomMaterial {
 
     func reset() {
         clearMask()
-        followsWindow = false
+        variants = (0, 0)
         activeTint = nil
         inactiveTint = nil
         if root.maskedCorners != LoomCornerRadii.all { root.maskedCorners = LoomCornerRadii.all }
@@ -303,14 +302,15 @@ final class LoomMaterial {
 }
 
 extension LoomPageLayers {
-    func applyMaterial(_ l: LoomLayer, _ name: String, flags: UInt32, tint: CGColor?, radius: CGFloat, corners: CACornerMask, image: String) {
+    func applyMaterial(_ l: LoomLayer, _ name: String, variants: (active: UInt8, inactive: UInt8), flags: UInt32, tint: CGColor?, radius: CGFloat, corners: CACornerMask, image: String) {
         guard let material = LoomMaterialTemplates.material(name) else {
             if let m = l.surface?.material { recycleMaterial(m) }
             l.surface?.material = nil
             return
         }
-        let follows = flags & 2 != 0
-        let key = LoomMaterialKey(material: material, dark: flags & 1 != 0, inactive: follows && windowInactive, behindWindow: flags & 4 != 0)
+        let plan = windowInactive ? variants.inactive : variants.active
+        let key = LoomMaterialKey(material: material, dark: flags & 1 != 0, reduced: LoomMaterialTemplates.reduceTransparency(),
+                                  inactive: plan & 1 != 0, behindWindow: plan & 2 != 0)
         let surface = l.surfaceIfNeeded()
         let m = surface.material ?? materialPool[key]?.popLast() ?? LoomMaterial()
         if surface.material == nil {
@@ -318,14 +318,14 @@ extension LoomPageLayers {
             surface.material = m
         }
         if m.root.superlayer !== l { l.insertSublayer(m.root, at: 0) }
-        if m.followsWindow != follows {
-            m.followsWindow = follows
-            if follows { followingMaterials.add(m) } else { followingMaterials.remove(m) }
+        let followed = m.followsWindow
+        m.variants = variants
+        if m.followsWindow != followed {
+            if m.followsWindow { followingMaterials.add(m) } else { followingMaterials.remove(m) }
         }
-        let tint = tint ?? LoomTheme.rgb(0, 0)
-        m.activeTint = tint
-        m.inactiveTint = follows && flags & 32 != 0 ? LoomTheme.rgb(0, 0) : nil
-        m.configure(key: key, tint: tint, inactiveTint: m.inactiveTint)
+        m.activeTint = tint ?? LoomTheme.rgb(0, 0)
+        m.inactiveTint = m.followsWindow && flags & 32 != 0 ? LoomTheme.rgb(0, 0) : nil
+        m.configure(key: key)
         m.root.loomCopyCornerCurve(from: l)
         m.layout(bounds: CGRect(origin: .zero, size: l.bounds.size), radius: radius, corners: corners, image: image.isEmpty ? nil : theme.images?(image))
     }

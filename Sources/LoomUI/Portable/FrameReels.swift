@@ -5,17 +5,16 @@ import LoomCore
 
 final class LoomReels<Picture>: @unchecked Sendable {
     struct Shown {
-        var element: UInt64 = 0
-        var pictures: [Picture] = []
-        var preview: Picture?
-        var numbers: [UInt64] = []
-        var reel = LoomReel()
+        let element: UInt64
+        let plan: LoomReel
+        let frames: [LoomReelFrame]
+        var pictures: [Picture]
         var events: [Value] = []
     }
 
     private struct Tint: Hashable {
         let number: UInt64
-        let color: String
+        let color: LoomColor
         func hash(into hasher: inout Hasher) { hasher.combine(number) }
     }
 
@@ -46,7 +45,7 @@ final class LoomReels<Picture>: @unchecked Sendable {
     func forget(_ element: UInt64, key: Substring = "") {
         cancel(element, key: key)
         retainTints([], for: element)
-        _ = loom_reel_show(element, nil, 0, 0, 0, false, false, nil, 0)
+        _ = loom_reel_show(element, nil, 0, .init(), nil, 0)
         pump()
     }
 
@@ -58,30 +57,23 @@ final class LoomReels<Picture>: @unchecked Sendable {
 
     func wait(_ element: UInt64, key: Substring, _ again: @escaping () -> Void) { waiting[key, default: [:]][element] = again }
 
-    func show(_ element: UInt64, name: String, width: Int, height: Int, isShown: Bool, isReduced: Bool) -> Shown {
-        var shown = Shown(element: element)
-        defer { if shown.numbers.isEmpty || !shown.reel.tint { retainTints([], for: element) } }
-        guard let width = UInt32(exactly: width), let height = UInt32(exactly: height), width > 0, height > 0 else { return shown }
-        var numbers = [UInt64](repeating: 0, count: 1024)
+    func show(_ element: UInt64, name: String, view: LoomReelView) -> Shown {
+        var frames = [LoomReelFrame](repeating: .init(), count: 1024)
         let bytes = Array(name.utf8)
-        let reel = loom_reel_show(element, bytes, bytes.count, width, height, isShown, isReduced, &numbers, numbers.count)
+        let reel = loom_reel_show(element, bytes, bytes.count, view, &frames, frames.count)
         release()
-        numbers.removeLast(numbers.count - Int(reel.count))
-        let found = numbers.compactMap { pictures[$0] }
-        if !found.isEmpty, found.count == numbers.count {
-            shown.numbers = numbers
-            if reel.flags & 32 != 0 { shown.preview = found[0] }
-            else { shown.pictures = found }
-        }
-        shown.reel = reel
+        frames.removeLast(frames.count - Int(reel.count))
+        let found = frames.compactMap { pictures[$0.picture] }
+        var shown = Shown(element: element, plan: reel, frames: frames, pictures: found.count == frames.count ? found : [])
+        if shown.pictures.isEmpty || !reel.tint { retainTints([], for: element) }
         if reel.flags & 2 != 0 { shown.events.append(LoomMediaPlaybackEvent.loaded(frames: Int(reel.total))) }
         if reel.flags & 4 != 0 { shown.events.append(LoomMediaPlaybackEvent.ended(frame: Int(reel.end_frame))) }
         if reel.flags & 8 != 0 { shown.events.append(LoomMediaPlaybackEvent.failed()) }
         return shown
     }
 
-    func coloured(_ shown: Shown, _ color: String, _ colour: @escaping (Picture) -> Picture?) -> [Picture]? {
-        let keys = shown.numbers.map { Tint(number: $0, color: color) }
+    func coloured(_ shown: Shown, _ color: LoomColor, _ colour: @escaping (Picture) -> Picture?) -> [Picture]? {
+        let keys = shown.frames.map { Tint(number: $0.picture, color: color) }
         retainTints(Set(keys), for: shown.element)
         let found = keys.compactMap { tints[$0] }
         if found.count == keys.count { return found }

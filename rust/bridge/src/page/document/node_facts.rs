@@ -20,6 +20,7 @@ pub(crate) const HOLDS_SCROLLS: u32 = 1 << 9;
 pub(crate) const ROWS_SIZED: u32 = 1 << 10;
 pub(crate) const ROW_KEY_IS_LOCAL: u32 = 1 << 11;
 pub(crate) const LIVE_SCROLL_STYLE: u32 = 1 << 12;
+pub(crate) const SCROLL_STYLE: [PropKey; 3] = [PropKey::ScrollIndicators, PropKey::ContentInsets, PropKey::ScrollerInsets];
 pub(crate) const STYLED_TEXT: u32 = 1 << 13;
 pub(crate) const HIDES_TEXT: u32 = 1 << 14;
 pub(crate) const HOLDS_MODEL: u32 = 1 << 15;
@@ -74,7 +75,7 @@ fn children<'a>(document: &'a Document<'_>, node: usize) -> impl Iterator<Item =
 }
 
 /// What the list or scroll area of a node needs from the host.
-fn rows_and_scrolling(document: &Document<'_>, node: &Node) -> u32 {
+pub(crate) fn rows_and_scrolling(document: &Document<'_>, node: &Node) -> u32 {
     let property = |key: PropKey| {
         properties(document, node).iter().find(|p| p.key == key as u16).map(|p| p.value)
     };
@@ -104,10 +105,7 @@ fn rows_and_scrolling(document: &Document<'_>, node: &Node) -> u32 {
             };
             sized | if local { ROW_KEY_IS_LOCAL } else { 0 }
         }
-        Some(Kind::Scroll) => {
-            let styles = [PropKey::ScrollIndicators, PropKey::ContentInsets, PropKey::ScrollerInsets];
-            SCROLLS | if styles.into_iter().any(live) { LIVE_SCROLL_STYLE } else { 0 }
-        }
+        Some(Kind::Scroll) => SCROLLS | if SCROLL_STYLE.into_iter().any(live) { LIVE_SCROLL_STYLE } else { 0 },
         Some(Kind::HScroll | Kind::TokenField) => SCROLLS,
         _ => 0,
     }

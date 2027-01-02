@@ -13,7 +13,6 @@ class HostedScrollTestCase: DesktopStageTestCase {
     override func setUp() {
         super.setUp()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
-        hold(Screen.rollsWheel, false) { Screen.rollsWheel = $0 }
         hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
     }
 

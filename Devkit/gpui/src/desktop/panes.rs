@@ -1149,6 +1149,7 @@ mod tests {
         static ASKED: Cell<usize> = const { Cell::new(0) };
         static OFFERS: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
         static MOVES_TEXT: Cell<Option<u8>> = const { Cell::new(Some(1)) };
+        static COVERED: RefCell<Option<Vec<u8>>> = RefCell::new(Some(vec![0]));
         static LINKS: Cell<usize> = const { Cell::new(0) };
         static HIDDEN: Cell<bool> = const { Cell::new(false) };
         static SHIELD: RefCell<Vec<(u64, Option<u8>)>> = RefCell::default();
@@ -1197,6 +1198,10 @@ mod tests {
             if about == [5, 5] {
                 if let Some(answer) = MOVES_TEXT.get() {
                     loom_bridge::loom_page_answer(request, [answer].as_ptr(), 1);
+                }
+            } else if about == [5, 10] {
+                if let Some(answer) = COVERED.with_borrow(Clone::clone) {
+                    loom_bridge::loom_page_answer(request, answer.as_ptr(), answer.len());
                 }
             } else if about[0] == 5 && let Some(answer) = OFFERS.with_borrow(Clone::clone) {
                 loom_bridge::loom_page_answer(request, answer.as_ptr(), answer.len());
@@ -1553,22 +1558,24 @@ mod tests {
     #[test]
     fn a_cursor_answer_may_also_say_that_the_field_keeps_its_focus() {
         two(|cx, _, _| {
-            let page = page_with(7, "import ui\nstate value = 50.0\nVStack(spacing: 0) { Rect().frame(width: 200, height: 40).onTap { ui.focus(\"level\") } Slider(value: $value, min: 0, max: 100).id(\"level\").frame(width: 200, height: 40) Rect().frame(width: 200, height: 20) }", &[]);
+            let page = page_of(7, "VStack(spacing: 0) { Button(\"Press\") { }.frame(width: 200, height: 40) Rect().frame(width: 200, height: 60) }");
             VIEWS.set(vec![(7, Vec::new())]);
             HIDDEN.set(true);
             open_pages(cx, &[(7, page)]);
             let window = handle(7).unwrap();
             draw(cx, window);
+            let focused = || loom_bridge::with_page(page, |page| page.focused_identity()).flatten();
             for (flags, keeps) in [(8, true), (0, false)] {
                 OFFERS.set(Some(vec![0]));
-                click_at(cx, window, 20.);
-                hovers(cx, window, answer(flags, APP), 90., None);
-                assert_eq!(shown_cursor(), APP, "{flags}");
-                click_at(cx, window, 90.);
-                let before = taps(page);
-                VisualTestContext::from_window(window, cx).simulate_keystrokes("right");
+                VisualTestContext::from_window(window, cx).simulate_keystrokes("tab");
                 cx.run_until_parked();
-                assert_eq!(taps(page) != before, keeps, "{flags}");
+                draw(cx, window);
+                let before = focused();
+                assert!(before.is_some(), "{flags}");
+                hovers(cx, window, answer(flags, APP), 80., None);
+                assert_eq!(shown_cursor(), APP, "{flags}");
+                click_at(cx, window, 80.);
+                assert_eq!(focused() == before, keeps, "{flags}");
             }
             HIDDEN.take();
             VIEWS.take();
@@ -3618,6 +3625,52 @@ mod tests {
     }
 
     #[test]
+    fn no_key_or_letter_reaches_a_page_under_a_modal_of_the_app() {
+        two(|cx, _, _| {
+            let page = page_of(7, r#"state taps = 0
+                state word = ""
+                VStack(spacing: 0) {
+                    Button("Go") { taps = taps + 1 }.frame(width: 200, height: 100)
+                    TextField("Word", text: $word).frame(width: 200, height: 40)
+                }"#);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            let told = || loom_bridge::with_page_snapshot(page, |page| format!("{:?} {:?}", page.session.state()[0], page.session.values().text(page.session.state()[1]).unwrap())).unwrap();
+            OFFERS.set(Some(vec![0]));
+            let pressed = |cx: &mut TestAppContext, covered: Option<Vec<u8>>, key: &'static str| {
+                COVERED.replace(covered);
+                let before = told();
+                press_key(cx, window, key);
+                told() != before
+            };
+            press_key(cx, window, "tab");
+            for open in [vec![0], vec![4]] {
+                for key in ["enter", "space->space"] {
+                    assert!(pressed(cx, Some(open.clone()), key), "{open:?} {key}");
+                }
+            }
+            for covered in [Some(vec![1]), Some(vec![5]), None, Some(vec![]), Some(vec![16]), Some(vec![0, 0])] {
+                ABOUT.take();
+                for key in ["enter", "space->space", "tab"] {
+                    assert!(!pressed(cx, covered.clone(), key), "{covered:?} {key}");
+                }
+                assert!(offers().iter().any(|about| about[1] == 2 && about.ends_with(b"space")), "the app hears the keys: {covered:?}");
+            }
+            COVERED.replace(Some(vec![0]));
+            press_key(cx, window, "tab");
+            assert!(pressed(cx, Some(vec![0]), "a->a"));
+            ABOUT.take();
+            for key in ["b->b", "backspace", "ctrl-a", "space->space"] {
+                assert!(!pressed(cx, Some(vec![1]), key), "{key}");
+            }
+            assert!(offers().iter().any(|about| about[1] == 4 && about.ends_with(b"b")), "the app hears the letters");
+            COVERED.replace(Some(vec![0]));
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
     fn typing_waits_while_something_opens_and_is_heard_in_its_order() {
         two(|cx, _, _| {
             let page = page_of(7, TAPS);
@@ -4269,6 +4322,30 @@ mod tests {
     }
 
     #[test]
+    fn a_locked_game_hears_the_wheel_and_the_pinch_from_its_page() {
+        const GAME: &str = "Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }.onScroll { emit(\"wheeled\") }.onMagnify { emit(\"pinched\") }";
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, true);
+            click_at(cx, window, 30.);
+            assert!(trial::IS_LOCKED.get());
+            draw(cx, window);
+            TOLD.take();
+            let position = point(px(100.), px(30.));
+            let delta = gpui::ScrollDelta::Pixels(point(px(-40.), px(0.)));
+            VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollWheelEvent { position, delta, ..Default::default() });
+            for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Moved] {
+                let pinch = gpui::PinchEvent { position, delta: 0.5, phase, ..Default::default() };
+                cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::Pinch(pinch), cx)).unwrap();
+            }
+            draw(cx, window);
+            let told = TOLD.take();
+            let heard = |name: &str| told.iter().any(|(_, told)| told.windows(name.len()).any(|part| part == name.as_bytes()));
+            assert_eq!([heard("wheeled"), heard("pinched")], [true, true]);
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
     fn a_pressed_wheel_scrolls_nothing_under_a_locked_pointer() {
         const GAME: &str = "ScrollView { Rect().frame(width: 200, height: 400).onLook { emit(\"look\", dx, dy, locked) } }.frame(width: 200, height: 100)";
         two(|cx, _, _| {
@@ -4670,6 +4747,102 @@ mod tests {
     }
 
     #[test]
+    fn a_press_that_a_game_captures_does_not_carry_a_bare_window() {
+        for (modifier, carried) in [("", vec![0]), (".onLook { emit(\"look\", dx, dy, locked) }", Vec::new())] {
+            two(|cx, _, _| {
+                super::super::wm::make_borderless(7);
+                let (pages, window) = lock_over(cx, &format!("Rect().fillWidth().fillHeight(){modifier}"), false);
+                window::moves_asked();
+                VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(30.)), MouseButton::Left, Default::default());
+                assert_eq!(trial::IS_LOCKED.get(), !modifier.is_empty());
+                assert_eq!(window::moves_asked(), carried, "{modifier}");
+                VisualTestContext::from_window(window, cx).simulate_mouse_up(point(px(100.), px(30.)), MouseButton::Left, Default::default());
+                close_all(cx, window, &pages);
+            });
+        }
+    }
+
+    #[test]
+    fn a_turn_of_a_locked_pointer_goes_to_the_view_it_was_locked_over() {
+        const TURNS: &str = "VStack(spacing: 0) { Rect().frame(width: 200, height: 60).onLook { emit(\"look\", dx, dy, locked) }.onRotate { emit(\"turn\", \"by \\(degrees) at \\(x) \\(y)\") }\n\
+            Rect().frame(width: 200, height: 40).onRotate { emit(\"elsewhere\") } }";
+        for hosted in [false, true] {
+            two(|cx, _, _| {
+                let (pages, window) = lock_over(cx, TURNS, hosted);
+                click_at(cx, window, 30.);
+                assert!(trial::IS_LOCKED.get(), "{hosted}");
+                TOLD.take();
+                for (phase, degrees) in [(0, 4.), (1, -2.)] {
+                    perform(cx, window, || super::super::pinch::turn_for_test(phase, [100., 80.], degrees));
+                }
+                draw(cx, window);
+                let told = TOLD.take().into_iter().flat_map(|(_, told)| told).collect::<Vec<_>>();
+                for turn in ["by 4 at 100 30", "by -2 at 100 30"] {
+                    assert!(told.windows(turn.len()).any(|part| part == turn.as_bytes()), "{hosted} {turn}");
+                }
+                close_all(cx, window, &pages);
+            });
+        }
+    }
+
+    #[test]
+    fn a_locked_pointer_keeps_its_lock_for_other_keys_and_when_it_leaves_the_window() {
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, true);
+            click_at(cx, window, 30.);
+            TOLD.take();
+            for key in ["left", "ctrl-left"] {
+                press_key(cx, window, key);
+                draw(cx, window);
+                assert!(trial::IS_LOCKED.get(), "{key}");
+                assert_eq!(emitted(&["key", "look"]), ["key"], "{key}");
+            }
+            let event = gpui::MouseExitEvent { position: point(px(100.), px(30.)), ..Default::default() };
+            VisualTestContext::from_window(window, cx).simulate_event(event);
+            draw(cx, window);
+            assert!(trial::IS_LOCKED.get(), "the pointer left");
+            assert!(looks().is_empty());
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
+    fn another_window_takes_no_lock_away_with_its_keys_its_frames_or_its_end() {
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, false);
+            let page = page_of(9, GAME);
+            loom_host_open_window(9, c"Other".into(), 200., 100., false, false, page);
+            cx.update(window::open_asked);
+            cx.run_until_parked();
+            let other = handle(9).unwrap();
+            click_at(cx, window, 30.);
+            TOLD.take();
+            press_key(cx, other, "escape");
+            draw(cx, other);
+            assert!(trial::IS_LOCKED.get(), "escape in another window");
+            close(cx, other);
+            draw(cx, window);
+            assert!(trial::IS_LOCKED.get(), "another window closed");
+            assert!(looks().is_empty());
+            assert!(loom_bridge::loom_bridge_free(page));
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
+    fn a_window_that_loses_the_keys_frees_the_pointer() {
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, true);
+            cx.update_window(window, |_, window, _| window.activate_window()).unwrap();
+            cx.run_until_parked();
+            trial::take_desk();
+            VisualTestContext::from_window(window, cx).deactivate_window();
+            assert!(!super::super::pointer_lock::loom_pointer_locked(), "a window behind others holds no pointer");
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
     fn a_control_above_the_game_takes_the_click() {
         const COVERED: &str = "ZStack(alignment: .topLeading) { Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }\n\
             Rect().frame(width: 200, height: 40).onTap { emit(\"button\") } }";
@@ -4725,6 +4898,16 @@ mod tests {
             wheel(cx);
             assert_eq!(emitted(&["wheel"]), ["wheel"]);
             assert!(places() == before, "the page under the pointer stands still");
+            press_key(cx, window, "escape");
+            draw(cx, window);
+            for touch_phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Moved] {
+                TOLD.take();
+                let event = gpui::ScrollWheelEvent { position: point(px(100.), px(90.)), delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-10.))), touch_phase, ..Default::default() };
+                VisualTestContext::from_window(window, cx).simulate_event(event);
+                draw(cx, window);
+            }
+            assert!(places() != before, "a freed wheel scrolls the page again");
+            assert!(emitted(&["wheel"]).is_empty());
             close_all(cx, window, &pages);
         });
     }
@@ -4839,7 +5022,12 @@ mod tests {
                     let told = TOLD.take();
                     let is_told = told.iter().any(|(_, told)| told.windows(name.len()).any(|part| part == name.as_bytes()));
                     let heard = HEARD.take();
-                    assert_eq!((is_told, heard.iter().any(|heard| heard == kind), heard.is_empty()), (is_page, !is_page, is_page), "{kind}: {heard:?}");
+                    assert_eq!(is_told, is_page, "{kind}: {heard:?}");
+                    let board: &[&str] = if *kind == "content" { &["content", "content"] } else { &[] };
+                    match is_page {
+                        true => assert_eq!(heard, board, "{kind}"),
+                        false => assert!(heard.iter().any(|heard| heard == kind), "{kind}: {heard:?}"),
+                    }
                 }
                 for (kind, event) in &others {
                     send(cx, event.clone());

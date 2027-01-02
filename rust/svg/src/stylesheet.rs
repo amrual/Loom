@@ -284,7 +284,9 @@ fn without_comments(css: &str) -> Cow<'_, str> {
                 i += 1;
             }
             i = bytes.len().min(i + 2);
-            if !matches!(bytes.get(i), Some(b'.' | b'#' | b'[' | b':')) {
+            if !matches!(bytes.get(i), Some(b'.' | b'#' | b'[' | b':'))
+                && !bytes[i..].starts_with(b"/*")
+            {
                 out.push(b' ');
             }
         } else if rest.starts_with(b"<!--") {
@@ -1357,6 +1359,30 @@ mod tests {
         let compiled = crate::compile(svg, &crate::Limits::APP).unwrap();
         let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
         assert_eq!(node.fill, crate::vector::Paint::Color(0xff00_00ff));
+    }
+
+    #[test]
+    fn adjacent_comments_do_not_create_descendant_selector() {
+        for selector in [
+            "rect/*1*//*2*/.a",
+            "rect/*1*//*2*/#a",
+            "rect/*1*//*2*/[id='a']",
+        ] {
+            let svg = format!(
+                "<svg viewBox='0 0 100 100'><style>{selector}{{fill:red}}</style><rect id='a' class='a' width='5' height='5'/></svg>"
+            );
+            let compiled = crate::compile(&svg, &crate::Limits::APP).unwrap();
+            let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
+            assert_eq!(node.fill, crate::vector::Paint::Color(0xff00_00ff), "{selector}");
+        }
+        let descendant = "<svg viewBox='0 0 100 100'><style>g/*1*//*2*/rect{fill:red}</style><g><rect width='5' height='5'/></g></svg>";
+        let compiled = crate::compile(descendant, &crate::Limits::APP).unwrap();
+        let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
+        assert_eq!(node.fill, crate::vector::Paint::Color(0xff00_00ff));
+        let spaced = "<svg viewBox='0 0 100 100'><style>rect/*1*/ /*2*/.a{fill:red}</style><rect class='a' width='5' height='5'/></svg>";
+        let compiled = crate::compile(spaced, &crate::Limits::APP).unwrap();
+        let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
+        assert_eq!(node.fill, crate::vector::Paint::Color(0x0000_00ff));
     }
 
     #[test]

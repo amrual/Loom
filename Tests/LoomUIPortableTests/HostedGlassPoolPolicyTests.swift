@@ -5,18 +5,10 @@ import XCTest
 final class HostedGlassPoolPolicyTests: XCTestCase {
     private typealias Policy = LoomHostedGlassPoolPolicy
 
-    func testClipRadiusFitsTheSmallerSide() {
-        let target = CGSize(width: 20, height: 40)
-        XCTAssertEqual(Policy.clipRadius(18, size: target, clip: true), 10)
-        XCTAssertEqual(Policy.clipRadius(3, size: target, clip: true), 3)
-        XCTAssertEqual(Policy.clipRadius(18, size: target, clip: false), 0)
-    }
-
     func testResolvedImageWinsOverOutline() {
-        let value = Value.record(["image": .string("tile")])
-        guard case .image("tile") = Policy.mask(value, images: { $0 }, hasPath: true),
-              case .outline = Policy.mask(value, images: { _ -> String? in nil }, hasPath: true),
-              case .none = Policy.mask(.null, images: { $0 }, hasPath: false) else { return XCTFail() }
+        guard case .image("tile") = Policy.mask("tile", images: { $0 }, hasPath: true),
+              case .outline = Policy.mask("tile", images: { _ -> String? in nil }, hasPath: true),
+              case .none = Policy.mask(nil, images: { $0 }, hasPath: false) else { return XCTFail() }
     }
 
     func testOutlineShift() {

@@ -1486,3 +1486,30 @@ fn a_change_watcher_passes_taps_to_the_view_below() {
     view.click(at(150., 200.));
     assert_eq!(view.state(), ["0", "1"]);
 }
+
+#[test]
+fn a_window_press_needs_the_same_topmost_target_at_release() {
+    let source = include_str!("../../../../Tests/Fixtures/pointer-topmost-release.loom");
+    let (outside, inside) = (at(89., 25.), at(91., 25.));
+    let release = |view: &mut Pointer, down, point, topmost| {
+        view.down(down);
+        view.page.check_press_target(false, topmost);
+        view.drag(point);
+        view.send(&[
+            Touch::PressHandlerEnd { point: Some(point) },
+            Touch::DragEnd { point, threshold: view.slop, modifiers: 0 },
+            Touch::Release { point, window_local: Some(point), cancelled: false },
+        ]);
+    };
+    let mut plain = Pointer::open(source);
+    release(&mut plain, outside, inside, false);
+    assert_eq!(plain.state(), ["1", "0"]);
+    let mut checked = Pointer::open(&source.replace(".id(\"body\")", ".windowPointerPress().id(\"body\")"));
+    checked.set(0, Input::Int(1));
+    release(&mut checked, outside, inside, true);
+    assert_eq!(checked.state(), ["1", "0"]);
+    release(&mut checked, outside, outside, true);
+    release(&mut checked, inside, inside, true);
+    release(&mut checked, inside, outside, true);
+    assert_eq!(checked.state(), ["2", "1"]);
+}

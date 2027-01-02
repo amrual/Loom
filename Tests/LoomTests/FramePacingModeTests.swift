@@ -16,17 +16,6 @@ final class FramePacingModeTests: XCTestCase {
         XCTAssertNil(LoomFrameRateMode(setting: nil))
     }
 
-    func testSampleDefaults() {
-        let sample = LoomFrameSample(timestamp: 1.0, target: 1.016, start: 1.001, end: 1.008, nativeRate: 60, divisor: 1)
-        XCTAssertEqual(sample.reason, "none")
-        XCTAssertEqual(sample.missedFrames, 0)
-        XCTAssertEqual(sample.overrunFrames, 0)
-        XCTAssertEqual(sample.overdueFrames, 0)
-        XCTAssertEqual(sample.hotFrames, 0)
-        XCTAssertFalse(sample.paced)
-        XCTAssertFalse(sample.capped)
-    }
-
     func testNonFiniteAndExtremeRatesDoNotTrap() {
         XCTAssertNil(LoomFrameRateMode(setting: "inf"))
         XCTAssertNil(LoomFrameRateMode(setting: "nan"))

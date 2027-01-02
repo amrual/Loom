@@ -181,3 +181,245 @@ final class FontDesignTests: XCTestCase {
         XCTAssertNotEqual(before, after)
     }
 }
+
+final class ResizeInkTests: LoomUITestCase {
+    private func liveLayer(_ view: LoomMacPageView, _ id: String) throws -> LiveTextLayer {
+        try XCTUnwrap(view.attachmentLayers(id: id).compactMap { (LoomMacKeptPaint($0) as? (LiveTextLayer, TextBox))?.0 }.first, id)
+    }
+
+    func testLiveResizeKeepsBoxes() throws {
+        let source = """
+        state count = 200
+        ScrollView {
+            List(spacing: 0) {
+                for i in range(count) {
+                    HStack(spacing: 8) {
+                        Text("Title \\(i)").font(size: 14, weight: "medium").lineLimit(1)
+                        Spacer()
+                        Text("12:\\(i % 60)").font(size: 12).color(.secondary).lineLimit(1)
+                    }.padding(h: 12, v: 10).frame(height: 44).fillWidth()
+                }
+            }
+        }
+        """
+        let view = try shown(openPage(source, width: 320, height: 400, encoded: true))
+        view.text.sharedBoxes = nil
+
+        let layouts0 = view.text.layouts
+
+        view.viewWillStartLiveResize()
+        for width in Array(321...380) + (320...379).reversed() {
+            view.setFrameSize(CGSize(width: width, height: 400))
+            view.updateNow()
+        }
+        view.viewDidEndLiveResize()
+
+        XCTAssertEqual(view.text.layouts, layouts0)
+    }
+
+    func testLiveTextIsReadyBeforeTheTransactionCommits() throws {
+        let source = """
+        state caption = "Before"
+        Text(caption).id("label").font(size: 14).lineLimit(1).fillWidth()
+        """
+        let view = openPage(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 320, height: 64), rendersInitially: false)
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        view.updateNow()
+        let live = try liveLayer(view, "label")
+        XCTAssertFalse(live.needsDisplay())
+        XCTAssertNotNil(live.contents)
+        let version = live.version
+        set(view, "caption", .string("After"))
+        XCTAssertEqual(live.version, version + 1)
+        XCTAssertEqual(live.box?.key.text, "After")
+        XCTAssertFalse(live.needsDisplay())
+        XCTAssertNotNil(live.contents)
+        view.updateNow()
+        XCTAssertEqual(live.version, version + 1)
+        XCTAssertFalse(live.needsDisplay())
+    }
+
+    func testBatchedLiveTextMatchesTheDirectDrawBeforeTheTransactionCommits() throws {
+        let source = """
+        state prefix = "Row"
+        VStack(spacing: 4) {
+            for i in range(12) { Text(prefix + " \\(i) with a longer caption").id("row\\(i)").font(size: 13).lineLimit(1).fillWidth() }
+        }.fillWidth()
+        """
+        let view = openPage(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 320, height: 400), rendersInitially: false)
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        view.updateNow()
+        func liveLayers() throws -> [LiveTextLayer] {
+            try (0..<12).map { try liveLayer(view, "row\($0)") }
+        }
+        func assertDrawn(_ layers: [LiveTextLayer], _ expected: String) throws {
+            for (i, live) in layers.enumerated() {
+                XCTAssertFalse(live.needsDisplay())
+                XCTAssertEqual(live.box?.key.text, "\(expected) \(i) with a longer caption")
+                let drawn = try XCTUnwrap(live.contents.map { $0 as! CGImage })
+                let box = try XCTUnwrap(live.box)
+                let direct = try XCTUnwrap(LiveTextLayer.Raster(box: box, color: live.color, offset: live.offset, scale: live.contentsScale, width: drawn.width, height: drawn.height, space: try XCTUnwrap(drawn.colorSpace)).draw())
+                XCTAssertEqual(drawn.dataProvider?.data as Data?, direct.dataProvider?.data as Data?)
+            }
+        }
+        let layers = try liveLayers()
+        try assertDrawn(layers, "Row")
+        let versions = layers.map(\.version)
+        set(view, "prefix", .string("Line"))
+        XCTAssertEqual(try liveLayers().map(\.version), versions.map { $0 + 1 })
+        try assertDrawn(try liveLayers(), "Line")
+    }
+
+    func testSmallLabelsShareACanvasAndMatchAFreshOne() throws {
+        let view = try hostedPage("""
+        VStack(spacing: 4) {
+            for word in ["9", "12:41", "gjpqy", "Wide", "сб"] { Text(word).id(word).font(size: 11).lineLimit(1).fillWidth() }
+        }.fillWidth()
+        """)
+        view.setFrameSize(CGSize(width: 320, height: 160))
+        view.updateNow()
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        for word in ["9", "12:41", "gjpqy", "Wide", "сб"] {
+            let live = try liveLayer(view, word)
+            let box = try XCTUnwrap(live.box)
+            for (width, height) in [(41, 28), (64, 32), (47, 30)] {
+                XCTAssertLessThan(LoomBitmap.rowBytes(width) * height, 16 << 10)
+                let raster = LiveTextLayer.Raster(box: box, color: live.color, offset: CGPoint(x: 1, y: 2), scale: 2, width: width, height: height, space: space)
+                let shared = try XCTUnwrap(raster.draw())
+                let fresh = try XCTUnwrap(LoomRasterSpace.context(width: width, height: height, space: space))
+                fresh.translateBy(x: 0, y: CGFloat(height))
+                fresh.scaleBy(x: 2, y: -2)
+                fresh.translateBy(x: 1, y: 2)
+                box.draw(in: fresh, color: live.color, height: box.size.height, backingScale: 2, isolated: true)
+                XCTAssertEqual([shared.width, shared.height], [width, height])
+                XCTAssertEqual(pixels(shared), pixels(try XCTUnwrap(fresh.makeImage())), word)
+            }
+        }
+    }
+
+    func testLiveTextLayerDoesNotRedrawWhenOnlyContainerWidthChanges() throws {
+        let source = """
+        VStack(spacing: 8) {
+            Text("Leading label").id("lead").padding(h: 12, v: 4).lineLimit(1).fillWidth()
+            Text("Centered label").id("mid").textAlign(.center).padding(h: 12, v: 4).lineLimit(1).fillWidth()
+            Text("Trailing label").id("trail").textAlign(.trailing).padding(h: 12, v: 4).lineLimit(1).fillWidth()
+        }.padding(12).lineLimit(1).fillWidth()
+        """
+        let view = try openPage(source, width: 320, height: 200, encoded: true)
+        let window = keepWindow(frame: view.frame, style: [.titled, .resizable])
+        window.colorSpace = .sRGB
+        window.contentView = view
+        view.updateNow()
+
+        let labels = try ["lead", "mid", "trail"].map { try liveLayer(view, $0) }
+        XCTAssertFalse(labels[0].needsDisplayOnBoundsChange)
+        let versions = labels.map(\.version)
+        let positions = labels.map { $0.frame.minX }
+        view.viewWillStartLiveResize()
+        for width in 321...420 {
+            view.setFrameSize(CGSize(width: width, height: 200))
+            view.updateNow()
+        }
+        XCTAssertEqual(labels.map(\.version), versions)
+        for (i, shift) in [CGFloat(0), 50, 100].enumerated() {
+            XCTAssertEqual(labels[i].frame.minX - positions[i], shift, accuracy: i == 1 ? 1 : 0.5)
+        }
+        for width in (320...419).reversed() {
+            view.setFrameSize(CGSize(width: width, height: 200))
+            view.updateNow()
+        }
+        view.viewDidEndLiveResize()
+        XCTAssertEqual(labels.map(\.version), versions)
+        XCTAssertEqual(labels[2].frame.minX, positions[2], accuracy: 0.5)
+    }
+
+    func testQueuedTextCannotRepaintACollapsedLayer() throws {
+        let view = try openPage("""
+        state width = 172
+        Text("Queued before collapse").font(size: 14).lineLimit(1).frame(width: width, height: 30).id("label")
+        """, width: 172, height: 30)
+        let element = try XCTUnwrap(view.element(id: "label"))
+        let box = view.text.box(element, maxWidth: 172)
+        let label = try XCTUnwrap(view.attachmentLayer(id: "label"))
+        XCTAssertNotNil(LoomMacKeptPaint(label))
+        set(view, "width", .int(0))
+        CATransaction.flush()
+        XCTAssertNil(label.contents)
+        XCTAssertNil(LoomMacKeptPaint(label))
+        set(view, "width", .int(172))
+        let reopened = try XCTUnwrap(view.attachmentLayer(id: "label"))
+        let paint = LoomMacKeptPaint(reopened)
+        let live = paint as? (LiveTextLayer, TextBox)
+        XCTAssertNotNil(reopened.contents ?? live?.0.contents)
+        XCTAssertTrue(((paint as? PaintedText)?.box ?? live?.1) === box)
+    }
+
+    func testCompactRasterMatchesFullDrawPixelForPixelAndSkipsResizeReraster() throws {
+        let source = """
+        VStack(spacing: 6, alignment: .leading) {
+            Text("Default label").id("t0").padding(h: 16, v: 4).fillWidth()
+            Text("Popcorn jumpy Quiz").id("t1").font(size: 17).fillWidth()
+            Text("Ångström Ç ẞ Ệ ỹ ǅ ff").id("t2").font(size: 13, weight: "bold").padding(h: 12, v: 4).fillWidth()
+            Text("العربية لغة").id("t3").textAlign(.trailing).padding(h: 12, v: 4).fillWidth()
+            Text("Trailing plain").id("t4").textAlign(.trailing).fillWidth()
+            Text("Smooth menu title").id("t5").font(size: 13).smoothFonts().padding(h: 8, v: 4).fillWidth()
+            Text("Tap **bold** and [link](https://example.com) here").id("t6").markdown().padding(h: 20, v: 6).fillWidth()
+            Text("Underlined gy").id("t7").underline().padding(h: 10, v: 4).fillWidth()
+            Text("Struck through").id("t8").strikethrough().padding(h: 10, v: 4).fillWidth()
+            Text("Italic lean ff fl").id("t9").font(size: 22).markdown().italic().padding(h: 8, v: 4).fillWidth()
+        }.padding(10).fillWidth()
+        """
+        let doc = try Document(data: LoomCompiler.compile(source).encoded())
+        let view = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 420, height: 600))
+        let window = keepWindow(frame: view.frame, style: [.titled, .resizable])
+        window.colorSpace = .sRGB
+        window.contentView = view
+        view.updateNow()
+
+        let color = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+        let o = TextLayer.outset
+        var compactCount = 0
+        for index in 0..<10 {
+            let e = try XCTUnwrap(view.element(id: "t\(index)"))
+            let box = view.text.box(e, maxWidth: e.frame.width)
+            let size = e.frame.size
+            for scale in [CGFloat(1), 2] {
+                let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: e.style.padding, align: e.style.textAlign, space: LoomRasterSpace.sRGB)
+                guard plan.mode != 0 else { continue }
+                compactCount += 1
+                guard let fullImg = TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: e.style.padding, align: e.style.textAlign, space: LoomRasterSpace.sRGB),
+                      let compImg = TextRasterizer.raster(plan, box: box) else {
+                    XCTFail("missing image for \(e.style.id)")
+                    continue
+                }
+                let ox = Int(o.width * scale)
+                let x = plan.mode == 1 ? ox : fullImg.width - ox - compImg.width
+                let height = fullImg.height - compImg.height
+                XCTAssertEqual(height % 2, 0)
+                let context = try XCTUnwrap(LoomRasterSpace.context(width: fullImg.width, height: fullImg.height, space: LoomRasterSpace.sRGB))
+                context.draw(compImg, in: CGRect(x: x, y: height / 2, width: compImg.width, height: compImg.height))
+                XCTAssertEqual(pixels(fullImg), pixels(try XCTUnwrap(context.makeImage())), e.style.id)
+            }
+        }
+        XCTAssertGreaterThanOrEqual(compactCount, 14)
+
+        hold(TextLayer.drawsIntoStores, false) { TextLayer.drawsIntoStores = $0 }
+        let view2 = openPage(document: doc, frame: NSRect(x: 0, y: 0, width: 420, height: 600))
+        let window2 = keepWindow(frame: view2.frame, style: [.titled, .resizable])
+        window2.colorSpace = .sRGB
+        window2.contentView = view2
+        view2.updateNow()
+
+        let rendered0 = TextRasterizer.shared.rendered
+        view2.viewWillStartLiveResize()
+        for width in Array(421...460) + (420...459).reversed() {
+            view2.setFrameSize(CGSize(width: width, height: 600))
+            view2.updateNow()
+        }
+        view2.viewDidEndLiveResize()
+
+        XCTAssertEqual(TextRasterizer.shared.rendered, rendered0)
+    }
+}

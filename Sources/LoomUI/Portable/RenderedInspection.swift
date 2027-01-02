@@ -6,8 +6,8 @@ public extension LoomPageView {
         #if LOOM_PORTABLE
         if let view = self as? LoomView { return view.visualStyle(ofElement: id) }
         #endif
-        guard !id.isEmpty, let session = rowSession, var reply = session.handle?.observe([.string("style"), .string(id)]), let rows = reply.rows() else { return nil }
-        return Element.detached(rows, vectors: session.document.vectors, contentOnly: false)?.element.style
+        guard !id.isEmpty, let session = rowSession, var reply = session.handle?.observe([.string("style"), .string(id)]) else { return nil }
+        return reply.detached(contentOnly: false)?.first?.style
     }
 
     @discardableResult

@@ -1370,7 +1370,14 @@ pub(crate) fn command_with_desktop(
                 | "loom_read_components"
         ) {
             if let Some(root) = config.root.as_deref() {
-                bundled = files::screens(root, true)
+                let id = match name {
+                    "loom_read_screen" => Some(required(&args, "id")?),
+                    "loom_tree" | "loom_query" | "loom_why" | "loom_budget" => {
+                        Some(required(&args, "screen")?)
+                    }
+                    _ => None,
+                };
+                bundled = files::matching_screens(root, true, id)
             }
             for id in Folder::new(&overrides, None, false).changed_ids() {
                 let path = overrides.join(format!("{id}.loom"));

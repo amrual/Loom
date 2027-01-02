@@ -98,7 +98,7 @@ final class DocumentAudioTests: ScreenTestCase {
         Rect().frame(width: 200, height: 100).onTap { audio.play("builtin:blip") }
         """)
         XCTAssertEqual(loudest(within: 0.1), 0)
-        screen.click(CGPoint(x: 50, y: 50))
+        _ = try pictureData(screen, steps: [.click(50, 50)])
         screen.frame(size, scale: 1, time: 0.1)
         XCTAssertGreaterThan(loudest(within: 0.3), 0.1)
     }

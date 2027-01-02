@@ -1,5 +1,5 @@
 use crate::number::unit;
-use crate::{KeyframeClock, Segments, Size, Track};
+use crate::{KeyframeClock, KeyframeOptions, Segments, Size, Timing, Track};
 
 const LIMIT: f64 = 1e6;
 
@@ -20,7 +20,79 @@ fn bounded(value: f64, fallback: f64) -> f64 {
     if value.is_finite() { value.clamp(-LIMIT, LIMIT) } else { fallback }
 }
 
+fn aligned(values: Vec<f64>, times: Option<&[f64]>, keys: &[f64]) -> Vec<f64> {
+    if values.len() < 2 {
+        return vec![values.first().copied().unwrap_or_default(); keys.len()];
+    }
+    let last = values.len() - 1;
+    let times = times.filter(|times| times.len() == values.len());
+    let time = |i: usize| times.map_or_else(|| i as f64 / last as f64, |times| times[i]);
+    let mut next = 1;
+    keys.iter().map(|&key| {
+        if key <= time(0) {
+            return values[0];
+        }
+        while next <= last && !(key <= time(next)) {
+            next += 1;
+        }
+        if next > last {
+            return values[last];
+        }
+        let start = time(next - 1);
+        let length = time(next) - start;
+        let fraction = if length > 0. { (key - start) / length } else { 1. };
+        values[next - 1] + (values[next] - values[next - 1]) * fraction
+    }).collect()
+}
+
 impl Mirror {
+    pub fn channels(mut input: [Option<(Vec<f64>, Option<Timing>)>; 13], mut options: KeyframeOptions) -> [Option<Channel>; 11] {
+        let mut channels = [const { None }; 11];
+        for index in 4..11 {
+            let Some((mut values, own)) = input[index].take() else { continue };
+            if values.is_empty() {
+                continue;
+            }
+            if index == 4 || index == 5 {
+                for value in values.iter_mut().filter(|value| value.is_finite()) {
+                    *value = if index == 4 { unit(*value) } else { value.max(0.) };
+                }
+            }
+            channels[index] = Some(Channel { segments: Segments::new(values.len(), &options, own), values });
+        }
+        let mut tracks = input.iter().flatten();
+        let Some((first, timing)) = tracks.next() else { return channels };
+        let mut count = first.len();
+        let mut own = *timing;
+        let mut uniform = true;
+        for (values, _) in tracks {
+            uniform &= values.len() == count;
+            count = count.max(values.len());
+            own = None;
+        }
+        if count == 0 {
+            return channels;
+        }
+        let times = if uniform { None } else { options.times.take() };
+        let segments = Segments::new(count, &options, own);
+        let mut samples = |index: usize| {
+            input[index].take().map(|(values, _)| {
+                if uniform { values } else { aligned(values, times.as_deref(), segments.keys()) }
+            })
+        };
+        let scale = samples(11);
+        for (index, channel) in channels[..4].iter_mut().enumerate() {
+            let mut values = samples(index).unwrap_or_else(|| vec![if index < 2 { 0. } else { 1. }; count]);
+            if index >= 2 && let Some(scale) = &scale {
+                for (value, scale) in values.iter_mut().zip(scale) {
+                    *value *= scale;
+                }
+            }
+            *channel = Some(Channel { segments: segments.clone(), values });
+        }
+        channels
+    }
+
     pub fn sample(&self, now: f64) -> ([f64; 11], bool) {
         let progress = self.clock.progress(now);
         (self.at(progress.unwrap_or(self.end)), progress.is_none())
@@ -68,6 +140,44 @@ mod tests {
             values: values.into(),
             segments: Segments::new(N, &KeyframeOptions { timing, ..KeyframeOptions::default() }, None),
         })
+    }
+
+    #[test]
+    fn mixed_transforms_share_one_grid_and_clamp_before_playback() {
+        let mut input = [const { None }; 13];
+        let own = Timing::Bezier([0.25, 0., 0.75, 0.]);
+        input[0] = Some((vec![0., 10., 25.], Some(own)));
+        input[1] = Some((vec![4.], None));
+        input[2] = Some((vec![2., 3., 4., 5., 6.], None));
+        input[4] = Some((vec![-1., 3.], None));
+        input[5] = Some((vec![-1., 5.], None));
+        input[11] = Some((vec![1., 2.], None));
+        let options = KeyframeOptions { times: Some(vec![0., 0.25, 1.]), timing: Timing::LINEAR, ..KeyframeOptions::default() };
+        let channels = Mirror::channels(input, options);
+        let channel = |i: usize| channels[i].as_ref().unwrap();
+        assert_eq!(channel(0).segments.keys(), [0., 0.25, 0.5, 0.75, 1.]);
+        assert!(channel(0).segments.curve(0).is_none());
+        assert_eq!(channel(0).values, [0., 10., 15., 20., 25.]);
+        assert_eq!(channel(1).values, [4.; 5]);
+        assert_eq!(channel(2).values, [2., 3.75, 6., 8.75, 12.]);
+        assert_eq!(channel(3).values, [1., 1.25, 1.5, 1.75, 2.]);
+        assert_eq!(channel(4).values, [0., 1.]);
+        assert_eq!(channel(5).values, [0., 5.]);
+    }
+
+    #[test]
+    fn a_single_scale_keeps_its_times_and_curve_on_both_axes() {
+        let mut input = [const { None }; 13];
+        let points = [0.25, 0., 0.75, 0.];
+        input[11] = Some((vec![0., 1., 2.], Some(Timing::Bezier(points))));
+        let options = KeyframeOptions { times: Some(vec![0., 0.1, 1.]), timing: Timing::LINEAR, ..KeyframeOptions::default() };
+        let channels = Mirror::channels(input, options);
+        for channel in &channels[2..4] {
+            let channel = channel.as_ref().unwrap();
+            assert_eq!(channel.values, [0., 1., 2.]);
+            assert_eq!(channel.segments.keys(), [0., 0.1, 1.]);
+            assert_eq!(channel.segments.curve(0), Some(points));
+        }
     }
 
     #[test]

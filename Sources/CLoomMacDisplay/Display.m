@@ -2786,8 +2786,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             break;
         case 53:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
-            if (display.thumbLens) display.thumbLens(layer, CGRectMake(s->args[0], s->args[1], s->args[2], s->args[3]), s->args[4], s->args[5], s->flags,
-                CGRectMake(s->color[0], s->color[1], s->color[2], s->color[3]), CGRectMake(s->radii[0], s->radii[1], s->radii[2], s->radii[3]), s->inner[0]);
+            if (dl && display.thumbLens) dl->_kept = display.thumbLens(dl, dl->_kept, CGRectMake(s->args[0], s->args[1], s->args[2], s->args[3]),
+                s->args[4], s->args[5], s->flags, CGRectMake(s->color[0], s->color[1], s->color[2], s->color[3]));
             break;
         case 35:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
@@ -3580,7 +3580,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 layer.sublayers = @[content];
             }
             BOOL media = s->kind == LoomMacResourceMedia;
-            double radius = s->radii[0];
+            double radius = s->kind == LoomMacResourceGlass ? 0 : s->radii[0];
             CACornerMask corners = kAllCorners;
             if (media) uniformCorners(s->radii, &radius, &corners);
             BOOL smooth = media && (s->flags & 256), clips = radius > 0 || (media && (s->flags & 512));

@@ -58,11 +58,15 @@ fn standardized(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {
-            Component::ParentDir => {
-                if !out.pop() {
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::RootDir) => {}
+                None | Some(Component::ParentDir | Component::Prefix(_) | Component::CurDir) => {
                     out.push("..");
                 }
-            }
+            },
             Component::CurDir => {}
             other => out.push(other.as_os_str()),
         }
@@ -398,7 +402,51 @@ pub fn source_text(data: &[u8], file_name: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_sensitive, local_imports};
+    use super::{SourceCatalog, is_sensitive, local_imports, standardized};
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn standardized_preserves_root_and_leading_parent_components() {
+        for (input, expected) in [
+            ("../../modules", "../../modules"),
+            ("../../../a/b", "../../../a/b"),
+            ("a/../b", "b"),
+            ("a/../../b", "../b"),
+            ("a/../../../b", "../../b"),
+            ("/..", "/"),
+            ("/../..", "/"),
+            ("/a/../../b", "/b"),
+            ("/a/../../../b", "/b"),
+            ("/a/./b/../c", "/a/c"),
+        ] {
+            assert_eq!(standardized(Path::new(input)), Path::new(expected), "{input}");
+        }
+    }
+
+    #[test]
+    fn update_deduplicates_root_parent_aliases_of_same_folder() {
+        let dir = std::env::temp_dir().join(format!("loom-module-catalog-std-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("main.loom"), "import \"./shared.loom\"\n").unwrap();
+        fs::write(dir.join("other.loom"), "").unwrap();
+        fs::write(dir.join("shared.loom"), "").unwrap();
+        let alias = if cfg!(unix) {
+            PathBuf::from(format!("/x/../..{}", dir.display()))
+        } else {
+            dir.clone()
+        };
+        let mut screens = BTreeMap::new();
+        screens.insert("main".to_owned(), alias.join("main.loom"));
+        screens.insert("other".to_owned(), dir.join("other.loom"));
+        let catalog = SourceCatalog::new();
+        catalog.update(screens, None);
+        let ids = catalog.module_ids();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(ids, vec!["shared".to_owned()]);
+    }
 
     #[test]
     fn a_quote_with_a_mark_does_not_close_an_import() {

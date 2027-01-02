@@ -141,7 +141,10 @@ fn scanned_call(units: &Units, cursor: usize, through_list: bool) -> Option<Call
 pub fn enclosing_call(units: &Units, cursor: usize, through_list: bool) -> Option<Call> {
     let window = units.slice(cursor.saturating_sub(CALL_WINDOW)..cursor);
     let slash = b'/' as u16;
-    if window.contains(&slash) && window.windows(2).any(|pair| pair == [slash, slash] || pair == [slash, b'*' as u16]) {
+    let quote = b'"' as u16;
+    if window.contains(&slash) && window.windows(2).any(|pair| pair == [slash, slash] || pair == [slash, b'*' as u16])
+        || window.contains(&quote) && window.windows(3).any(|triple| triple == [quote, quote, quote])
+    {
         return scanned_call(units, cursor, through_list);
     }
     find_call(units, cursor, through_list, None)
@@ -316,6 +319,20 @@ mod tests {
         ] {
             let units = Units::new(source);
             assert_eq!(receiver_call(&units, units.len() - 1).as_deref(), Some(name), "{source}");
+        }
+    }
+
+    #[test]
+    fn enclosing_call_scans_raw_triple_quoted_strings() {
+        for (source, expected, argument) in [
+            ("Text(\"\"\"a \" (\"\"\", x", "Text", 1),
+            ("Text(\"\"\"a (b\\\"\"\", x", "Text", 1),
+            ("Text(\"\"\"\nfoo(bar", "Text", 0),
+            ("Text(\"\"\"a \"b\" foo(bar", "Text", 0),
+        ] {
+            let units = Units::new(source);
+            let call = enclosing_call(&units, units.len(), false).unwrap_or_else(|| panic!("no call for {source}"));
+            assert_eq!((call.callee.as_str(), call.argument), (expected, argument), "{source}");
         }
     }
 }

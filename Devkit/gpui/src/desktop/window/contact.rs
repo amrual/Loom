@@ -1895,3 +1895,147 @@ fn mid_flight_refills_snap_to_device_pixels_and_replay_rows() {
     TEST_TIME.set(None);
     forget();
 }
+
+#[cfg(all(test, feature = "capture"))]
+#[test]
+fn prepared_strip_rows_with_inner_clips_pack_and_replay_across_flight_refills() {
+    use super::{
+        NEXT, TEST_TIME, capture_context, forget, install_hooks,
+        loom_host_page_begin, loom_host_page_place, screen,
+    };
+    use gpui::{AnyWindowHandle, AppContext, PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point, px, size};
+    thread_local! {
+        static PAGE: Cell<u64> = const { Cell::new(0) };
+    }
+    fn packet(dy: f32) -> Vec<u8> {
+        let list = |items: Vec<Vec<u8>>| [vec![6], (items.len() as u32).to_le_bytes().to_vec(), items.concat()].concat();
+        let number = |value: f64| [vec![4], value.to_le_bytes().to_vec()].concat();
+        let int = |value: i64| [vec![3], value.to_le_bytes().to_vec()].concat();
+        let settings = list(vec![number(360.), number(800.), number(TEST_TIME.get().unwrap()), number(2.), number(1.), int(16 | 4096), vec![0], int(0)]);
+        let moves = if dy == 0. { Vec::new() } else {
+            let scroll = loom_bridge::with_page_snapshot(PAGE.get(), |s| {
+                (0..s.session.instances().len()).find(|&i| s.layout.element(i).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll))
+            }).flatten().unwrap();
+            vec![list(vec![int(scroll as i64), number(-f64::from(dy))])]
+        };
+        [b"LPI1".to_vec(), list(vec![settings, list(vec![]), list(vec![]), list(moves)])].concat()
+    }
+    extern "C" fn frame(w: f32, h: f32, scale: f32, _: f64) {
+        loom_host_page_begin();
+        loom_host_page_place(PAGE.get(), w, h, scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0);
+    }
+    extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
+    extern "C" fn key(_: u32, _: u32, _: u32) {}
+    extern "C" fn scroll(_: f32, _: f32, _: f32, dy: f32, _: bool, _: u32) {
+        let change = packet(dy);
+        assert_eq!(loom_bridge::loom_page_advance(PAGE.get(), change.as_ptr(), change.len()).state, 0);
+        super::redraw_from_host(51);
+    }
+    extern "C" fn glide(_: f32, _: f32, _: f32, dy: f32) -> bool {
+        if dy != 0. {
+            let change = packet(dy);
+            assert_eq!(loom_bridge::loom_page_advance(PAGE.get(), change.as_ptr(), change.len()).state, 0);
+        }
+        true
+    }
+    extern "C" fn lift(_: f64, _: f64, _: super::LoomScrollState) -> bool { false }
+    let _guard = crate::desktop::media::tests::exclusive();
+    forget();
+    crate::desktop::surface::recycle();
+    let options = loom_compiler::Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &loom_compiler::libraries::Libraries::standard(),
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let source = r##"ScrollView { List {
+        for i in range(200) key i {
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    ZStack {
+                        Rect().fill("#2288ee").frame(width: 44, height: 44)
+                    }.frame(width: 44, height: 44).clip()
+                    VStack(spacing: 4) {
+                        Rect().fill("#334455").frame(width: 140, height: 14)
+                        Rect().fill("#778899").frame(width: 180, height: 12)
+                    }.frame(width: 200, height: 44).clip()
+                    Rect().fill("#44aa66").frame(width: 12, height: 12)
+                }.frame(height: 69).fillWidth()
+                Rect().fill("#0000001a").frame(height: 1).fillWidth()
+            }.frame(width: 360, height: 70).background(i % 2 == 0 ? "#ffffff" : "#eeeeee")
+        }
+    } }.frame(width: 360, height: 800)"##;
+    let doc = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+    TEST_TIME.set(Some(1.));
+    let config = packet(0.);
+    let page = loom_bridge::loom_page_open(doc.as_ptr(), doc.len(), 2, config.as_ptr(), config.len());
+    assert_eq!(page.state, 0);
+    assert_eq!(loom_bridge::loom_page_advance(page.id, config.as_ptr(), config.len()).state, 0);
+    PAGE.set(page.id);
+    install_hooks(frame, mouse, scroll, key);
+    super::STEP.set(Some(glide));
+    super::LIFT.set(Some(lift));
+    let mut cx = capture_context();
+    let handle: AnyWindowHandle = cx.open_headless_window(size(px(360.), px(800.)), screen).unwrap().into();
+    let at = point(px(180.), px(400.));
+    cx.update_window(handle, |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    }).unwrap();
+    for (t, phase, dy) in [(1.01, TouchPhase::Started, -20.3), (1.02, TouchPhase::Moved, -80.4), (1.03, TouchPhase::Moved, -80.3)] {
+        cx.advance_clock(Duration::from_millis(10));
+        TEST_TIME.set(Some(t));
+        cx.update_window(handle, |_, window, cx| {
+            window.dispatch_event(PlatformInput::Scroll(ScrollEvent {
+                position: at,
+                source: ScrollSource::Touch,
+                touch_phase: phase,
+                delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                ..Default::default()
+            }), cx);
+            window.refresh();
+            window.draw(cx).clear(cx);
+        }).unwrap();
+    }
+    cx.advance_clock(Duration::from_millis(10));
+    TEST_TIME.set(Some(1.04));
+    cx.update_window(handle, |_, window, cx| {
+        super::scroll_event(&ScrollEvent {
+            position: at,
+            source: ScrollSource::Touch,
+            touch_phase: TouchPhase::Ended,
+            delta: ScrollDelta::Pixels(Default::default()),
+            ..Default::default()
+        }, window, cx);
+        window.refresh();
+        window.draw(cx).clear(cx);
+        assert!(flight::FLIGHT.get().is_some());
+        frame_log::system::open(true);
+        let mut kept_max = 0usize;
+        for t in [1.12, 1.20, 1.28, 1.36] {
+            TEST_TIME.set(Some(t));
+            super::turn_scene(window, cx);
+            if NEXT.with_borrow(Option::is_some) {
+                window.draw(cx).clear(cx);
+            }
+            if let Some((rows, _, _)) = super::RUST_PAGE.with_borrow(|p| p.kept_picture(page.id, 0)) {
+                kept_max = kept_max.max(rows);
+            }
+        }
+        let trace_lines = frame_log::system::lines();
+        frame_log::system::open(false);
+        let replayed_max = trace_lines.iter().filter_map(|line| {
+            line.split_once(" e=")?.1.split_once(' ')?.0.parse::<usize>().ok()
+        }).max().unwrap_or(0);
+        assert!(kept_max >= 18, "expected prepared strip rows with inner clips to pack and keep, got kept_max={kept_max}, lines={trace_lines:?}");
+        assert!(replayed_max >= 70, "expected surviving prepared rows to replay across large flight refills, got e={replayed_max}, kept_max={kept_max}, lines={trace_lines:?}");
+    }).unwrap();
+    assert!(loom_bridge::loom_bridge_free(page.id));
+    super::STEP.set(None);
+    super::LIFT.set(None);
+    TEST_TIME.set(None);
+    forget();
+}

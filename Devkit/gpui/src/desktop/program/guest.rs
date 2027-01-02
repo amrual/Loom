@@ -13,6 +13,7 @@ const GATHER: u8 = 4;
 const OFFER: u8 = 5;
 const PLACE: u8 = 6;
 const INDEX: u8 = 7;
+pub(super) const SCROLLED: u8 = 9;
 
 const POINTER: u8 = 0;
 const WHEEL: u8 = 1;
@@ -24,6 +25,7 @@ const PAGE_TYPES: u8 = 6;
 const PRESS_ANSWERED: u8 = 7;
 pub(super) const DRAG: u8 = 8;
 const PINCH: u8 = 9;
+const COVERED: u8 = 10;
 
 thread_local! {
     pub(super) static FIELD_KEEPS_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -50,6 +52,7 @@ pub(super) enum Turn {
     Left,
     Ended,
     Cancelled,
+    Glide,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -64,6 +67,9 @@ pub(super) struct Host {
     keeps: Cell<bool>,
     pub(super) types: Cell<bool>,
     scrolls: Cell<bool>,
+    hears: Cell<bool>,
+    pub(super) took: Cell<bool>,
+    glid: Cell<bool>,
     pub(super) finger: Cell<bool>,
     pub(super) asked_document: Cell<bool>,
     pub(super) cursor: Cell<Option<u32>>,
@@ -258,7 +264,7 @@ impl Page {
         let answer = loom_bridge::ask_children(self.0.id, [&[OFFER, kind], told].concat());
         let (flags, cursor) = match answer.as_deref() {
             Some(&[flags @ 0..=7]) => (flags, None),
-            Some(&[flags @ 8..=15]) if kind == KEY || kind == POINTER => (flags, None),
+            Some(&[flags @ 8..=15]) if kind == KEY || kind == WHEEL || kind == POINTER => (flags, None),
             Some(&[flags @ 0..=15, a, b, c, d]) if kind == POINTER && u32::from_le_bytes([a, b, c, d]) < CURSORS => (flags, Some(u32::from_le_bytes([a, b, c, d]))),
             _ => (0, None),
         };
@@ -329,6 +335,10 @@ impl Page {
         self.ask_app(MOVES_TEXT, &[])
     }
 
+    pub(super) fn is_covered(&self) -> bool {
+        self.is_led() && !matches!(loom_bridge::ask_children(self.0.id, vec![OFFER, COVERED]).as_deref(), Some(&[flags @ 0..=15]) if flags & TAKEN == 0)
+    }
+
     fn withholds_letters(&self) -> bool {
         !field::host_writes() && self.tree().iter().any(|page| page.0.hands.editor().is_some() || page.with(|page| page.focused_identity().is_some()) != Some(false))
     }
@@ -349,6 +359,10 @@ impl Page {
         if is_written && !is_command && self.withholds_letters() {
             return false;
         }
+        self.offers_key(turn, name, modifiers)
+    }
+
+    pub(super) fn offers_key(&self, turn: KeyTurn, name: &str, modifiers: u32) -> bool {
         if turn != KeyTurn::Modifiers {
             self.notes_offer(name.to_owned());
         }
@@ -362,6 +376,11 @@ impl Page {
         if !self.is_led() || edit.text.is_empty() && !is_of_host || self.withholds_letters() {
             return false;
         }
+        self.offers_text(edit)
+    }
+
+    pub(super) fn offers_text(&self, edit: &Edit<'_>) -> bool {
+        let is_of_host = field::is_of_host(edit.session);
         if edit.kind != PASTE && !is_of_host {
             self.notes_offer(edit.text.to_lowercase());
         }
@@ -410,6 +429,8 @@ impl Page {
         if self.has_popup() || self.shows_menu() {
             return false;
         }
+        #[cfg(test)]
+        window::note_asked(&format!("pinch {is_rotation} {phase} {at:?} {amount}"));
         let told = [&[u8::from(is_rotation), phase as u8][..], &[at[0], at[1], amount].map(f64::to_le_bytes).concat()].concat();
         self.ask_host(PINCH, &told)
     }
@@ -424,12 +445,30 @@ impl Page {
         if is_end && !self.0.host.scrolls.take() || self.has_popup() || self.shows_menu() {
             return false;
         }
-        let told = [&[turn as u8, u8::from(is_precise) | u8::from(is_finger && turn == Turn::First) << 1][..], &modifiers.to_le_bytes(), &[at, by].concat().into_iter().flat_map(f64::to_le_bytes).collect::<Vec<_>>()].concat();
+        let is_first_step = if turn == Turn::Glide { !self.0.host.glid.replace(by != [0.; 2]) } else { is_finger && turn == Turn::First };
+        let told = [&[turn as u8, u8::from(is_precise) | u8::from(is_first_step) << 1][..], &modifiers.to_le_bytes(), &[at, by].concat().into_iter().flat_map(f64::to_le_bytes).collect::<Vec<_>>()].concat();
         let is_taken = self.ask_host(WHEEL, &told);
-        if !is_end && is_precise {
+        if turn == Turn::First {
+            self.0.host.hears.set(self.0.host.asked_document.take());
+            self.0.host.took.set(is_taken && is_precise);
+            self.0.host.glid.set(false);
+        }
+        if !is_end && is_precise && turn != Turn::Glide {
             self.0.host.scrolls.set(is_taken || is_finger);
         }
         is_taken
+    }
+
+    pub(super) fn host_takes_glide(&self, at: [f64; 2], by: [f64; 2]) -> bool {
+        let is_end = by == [0.; 2];
+        if !(if is_end { self.0.host.glid.get() } else { self.0.host.hears.get() }) {
+            return false;
+        }
+        let is_taken = self.host_takes_wheel(Turn::Glide, at, by, true, 0);
+        if !is_taken {
+            self.0.host.glid.set(false);
+        }
+        is_taken && !is_end
     }
 
     fn revision(&self) -> Option<u64> {

@@ -128,9 +128,14 @@ pub(crate) fn substitutions(letters: Option<&[u16]>, shift: usize, quotes: bool,
     bytes_or_empty(|| {
         let letters = letters.filter(|letters| u32::try_from(letters.len()).is_ok())?;
         let table = quote_marks(marks?)?;
-        let marks = |script: Option<Script>| {
-            let code = script.map_or(0, |script| script as u16 + 1);
-            table.iter().find(|entry| entry.0 == code).or(table.first()).map_or(PLAIN_MARKS, |entry| entry.1)
+        let marks = |script: Option<Script>| match script {
+            None => table.first().map_or(PLAIN_MARKS, |entry| entry.2),
+            Some(script) => table
+                .iter()
+                .find(|entry| entry.0 == Some(script))
+                .or_else(|| table.iter().rev().find(|entry| entry.1))
+                .or(table.first())
+                .map_or(PLAIN_MARKS, |entry| entry.2),
         };
         let mut found = if quotes { loom_spelling::quotes(letters, marks) } else { Vec::new() };
         if dashes {
@@ -148,17 +153,19 @@ pub(crate) fn substitutions(letters: Option<&[u16]>, shift: usize, quotes: bool,
 
 const PLAIN_MARKS: QuoteMarks<'static> = QuoteMarks { open: &[0x201C], close: &[0x201D], inner_open: &[0x2018], inner_close: &[0x2019] };
 
-fn quote_marks(mut data: &[u16]) -> Option<Vec<(u16, QuoteMarks<'_>)>> {
+fn quote_marks(mut data: &[u16]) -> Option<Vec<(Option<Script>, bool, QuoteMarks<'_>)>> {
     let mut table = Vec::new();
-    while let Some((&code, rest)) = data.split_first() {
-        data = rest;
+    while !data.is_empty() {
         let mut next = || {
             let (&count, rest) = data.split_first()?;
             let (mark, rest) = rest.split_at_checked(count.into())?;
             data = rest;
             Some(mark)
         };
-        table.push((code, QuoteMarks { open: next()?, close: next()?, inner_open: next()?, inner_close: next()? }));
+        let tag = String::from_utf16(next()?).ok()?;
+        let script = Script::of_tag(&tag);
+        let english = tag.eq_ignore_ascii_case("en");
+        table.push((script, english, QuoteMarks { open: next()?, close: next()?, inner_open: next()?, inner_close: next()? }));
     }
     Some(table)
 }
@@ -213,6 +220,50 @@ mod tests {
         let letters = units("“¿\"");
         let answer = substitutions(Some(&letters), 2, true, false, Some(&[]));
         assert_eq!(take(answer), [0, 2, 1, 1, 0x201D]);
+    }
+
+    #[test]
+    fn typing_substitutions_resolve_quote_marks_from_language_tags_and_script_fallbacks() {
+        let encode = |entries: &[(&str, &str, &str, &str, &str)]| -> Vec<u16> {
+            let mut out = Vec::new();
+            for &(tag, open, close, inner_open, inner_close) in entries {
+                for field in [tag, open, close, inner_open, inner_close] {
+                    let units = units(field);
+                    out.push(units.len() as u16);
+                    out.extend(units);
+                }
+            }
+            out
+        };
+        let apply = |text: &str, entries: &[(&str, &str, &str, &str, &str)]| -> String {
+            let mut letters = units(text);
+            let marks = encode(entries);
+            let rows = take(substitutions(Some(&letters), 0, true, false, Some(&marks)));
+            let mut changes = Vec::new();
+            let mut at = 0;
+            while at + 4 <= rows.len() {
+                let len = rows[at + 3] as usize;
+                let replacement: Vec<u16> = rows[at + 4..at + 4 + len].iter().map(|&u| u as u16).collect();
+                changes.push((rows[at + 1] as usize, rows[at + 2] as usize, replacement));
+                at += 4 + len;
+            }
+            changes.sort_by_key(|change| std::cmp::Reverse(change.0));
+            for (loc, len, rep) in changes {
+                letters.splice(loc..loc + len, rep);
+            }
+            String::from_utf16(&letters).unwrap()
+        };
+        let ru_de = [
+            ("ru", "«", "»", "„", "“"),
+            ("de", "„", "“", "‚", "‘"),
+            ("en", "“", "”", "‘", "’"),
+        ];
+        assert_eq!(apply("Sie sagt \"ja\"", &ru_de), "Sie sagt „ja“");
+        assert_eq!(apply("Он сказал \"да\"", &[("en", "“", "”", "‘", "’"), ("ru", "«", "»", "„", "“")]), "Он сказал «да»");
+        assert_eq!(apply("She says \"yes\"", &[("ru", "«", "»", "„", "“"), ("en", "“", "”", "‘", "’")]), "She says “yes”");
+        assert_eq!(apply("👍 \"👍\"", &ru_de), "👍 «👍»");
+        assert_eq!(apply("தமிழ் \"a\"", &[("ru", "«", "»", "„", "“"), ("en", "“", "”", "‘", "’")]), "தமிழ் “a”");
+        assert_eq!(substitutions(Some(&units("\"a\"")), 0, true, false, Some(&[2, 0x0065])).state, REFUSED);
     }
 
     #[test]

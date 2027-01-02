@@ -931,6 +931,12 @@ impl ExitGroups {
         self.scope_sources[start..end].iter().map(|&(_, i)| &self.sources[i as usize])
     }
 
+    pub fn nested_sources(&self, scopes: Range<usize>) -> impl Iterator<Item = &Source> {
+        let start = self.scope_sources.partition_point(|&(s, _)| s < scopes.start);
+        let end = start + self.scope_sources[start..].partition_point(|&(s, _)| s < scopes.end);
+        self.scope_sources[start..end].iter().map(|&(_, i)| &self.sources[i as usize])
+    }
+
     #[inline(always)]
     pub(crate) fn dresses(&self, element: u32) -> bool {
         !self.dresses.is_empty() && self.dresses.binary_search(&element).is_ok()

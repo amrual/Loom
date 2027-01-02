@@ -500,6 +500,26 @@ fn a_list_glides_only_while_its_momentum_runs() {
     assert_eq!(app.fingers(), [none, none]);
 }
 
+#[test]
+fn a_glide_moves_a_list_untouched_until_a_relative_move_of_the_app_stops_it() {
+    let mut app = App::open(r#"
+        ScrollView { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50) } } }.id("feed").fillWidth().fillHeight()
+    "#, LISTS, 0, 0);
+    let feed = app.named("feed");
+    for _ in 0..3 {
+        app.scroll(0., -20.);
+    }
+    app.lift();
+    for _ in 0..3 {
+        assert!(app.glide(0., -20.));
+    }
+    let held = app.identity(feed);
+    assert_eq!((app.offsets(feed), app.glides(), app.fingers()), (vec![0., 120.], held, [held as u64, 0]));
+    app.jump(feed, 30., true);
+    assert_eq!((app.offsets(feed), app.fingers()), (vec![0., 150.], [0, 0]));
+    assert!(!app.glide(0., -20.));
+}
+
 const FEED: &str = r#"
     state live = ""
     on liveScroll(phase) { if phase != "changed" { live = live + phase + "," } }
@@ -1285,4 +1305,33 @@ fn a_search_field_starts_its_text_at_the_edge_its_first_letter_asks_for() {
             app.write(search, "");
         }
     }
+}
+
+#[test]
+fn a_queued_player_event_stays_with_its_row_when_an_earlier_row_goes_away() {
+    use loom_motion::MediaEvent::{Ended, Loaded};
+    let mut app = App::open(r#"
+        state heard = []
+        state items = ["a", "b", "c"]
+        VStack { for item in items key item {
+            Media("gif:" + item).frame(width: 20, height: 20).onChange { heard = heard + [[item, newValue.event]] }
+        } }
+    "#, [100., 100.], 0, 17);
+    let players = crate::with_page_snapshot(app.id, |s| s.session.instances().iter().enumerate()
+        .filter(|(_, i)| i.kind == loom_runtime::layout::tree::Kind::Media as u8)
+        .map(|(at, _)| at as u32).collect::<Vec<_>>()).unwrap();
+    assert_eq!(players.len(), 3);
+    crate::media_played(app.id, players[0], Ended { frame: 2 });
+    crate::media_played(app.id, players[1], Loaded { frames: 4 });
+    app.event(&[Int(0), Int(1), List(&[Text("b"), Text("c")])]);
+    app.draw(1.1);
+    let hear = |time| app.advance(&[Text("send"), Double(time), List(&[Int(14)]), Bool(false)]).last().copied();
+    assert_eq!(hear(1.1), Some(1));
+    let expected = written(List(&[List(&[Text("b"), Text("load")])]));
+    assert_eq!(app.advance(&[Text("read"), Int(0)]), expected);
+    assert_eq!(hear(1.1), Some(0));
+    crate::media_played(app.id, players[0], Ended { frame: 3 });
+    app.event(&[Int(0), Int(1), List(&[Text("c")])]);
+    assert_eq!(hear(1.2), Some(0));
+    assert_eq!(app.advance(&[Text("read"), Int(0)]), expected);
 }

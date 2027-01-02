@@ -84,7 +84,12 @@ fn list_and_mockup_follow_the_folder() {
     let state = folder.state("Alpha").unwrap();
     assert_eq!(state.get("name"), Some(&Value::String("x".into())));
     assert!(folder.state("zeta").unwrap().get("name").is_none());
-    assert!(folder.state("missing").is_err());
+    // The bridge answers the same sentence Swift used to throw before its state check; the mockup
+    // path relies on it, so the exact text is part of the contract.
+    assert_eq!(
+        folder.state("missing").unwrap_err().to_string(),
+        "No mockup named missing."
+    );
     fs::write(dir.join("Broken.loom"), "").unwrap();
     fs::write(dir.join("Broken.json"), "[1]").unwrap();
     assert_eq!(folder.state("Broken").unwrap_err().to_string(), "Broken.json must be a JSON object.");
@@ -154,6 +159,23 @@ fn image_names_are_owned_by_the_mockup_prefix() {
 }
 
 #[test]
+fn packed_image_bytes_are_a_decodable_png_of_the_written_pixels() {
+    let root = scratch("image-round-trip");
+    let folder = MockupFolder::checkout(&root);
+    let pixels = [
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, //
+        100, 200, 250, 255, 5, 5, 5, 255, 250, 250, 250, 255,
+    ];
+    let png = loom_wire_bytes::encode_png_rows(3, 2, 0, &pixels, true).unwrap();
+    fs::write(folder.directory().join("sample.png"), &png).unwrap();
+
+    let decoded =
+        loom_wire_bytes::decode_png(&image_bytes(&folder, "mockup:sample.png").unwrap()).unwrap();
+    assert_eq!((decoded.width, decoded.height), (3, 2));
+    assert_eq!(decoded.pixels, pixels);
+}
+
+#[test]
 fn watch_reports_a_changed_mockup_and_stops_on_drop() {
     use std::sync::mpsc::channel;
     let root = scratch("watch");
@@ -182,4 +204,24 @@ fn source_follows_the_folder() {
     assert!(format!("{}", folder.source("missing").unwrap_err()).contains("No mockup named missing"));
     fs::create_dir(dir.join("Gallery.loom")).unwrap();
     assert!(format!("{}", folder.source("Gallery").unwrap_err()).contains("No mockup named Gallery"));
+}
+
+#[test]
+fn folder_preserves_root_and_leading_parent_components() {
+    use std::path::Path;
+    for (input, expected) in [
+        ("../../mockups", "../../mockups"),
+        ("../../../a/b", "../../../a/b"),
+        ("a/../b", "b"),
+        ("a/../../b", "../b"),
+        ("a/../../../b", "../../b"),
+        ("/..", "/"),
+        ("/../..", "/"),
+        ("/a/../../mockups", "/mockups"),
+        ("/a/../../../b", "/b"),
+        ("/a/./b/../c", "/a/c"),
+    ] {
+        assert_eq!(MockupFolder::new(input).directory(), Path::new(expected), "{input}");
+    }
+    assert_eq!(MockupFolder::checkout("../..").directory(), Path::new("../../mockups"));
 }

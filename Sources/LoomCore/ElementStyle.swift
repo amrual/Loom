@@ -91,8 +91,7 @@ public struct ElementStyle {
     public var onLook: Int32? { element.storedStyle.onLook }
     public var onFocus: Int32? { element.storedStyle.onFocus }
     public var minHeight: CGFloat? { element.storedStyle.minHeight }
-    public var steps: Value { element.storedStyle.steps }
-    public var markers: Value { element.storedStyle.markers }
+    package var stepCount: Int { element.storedStyle.stepCount }
     public var gradient: Value { element.storedStyle.gradient }
     public var blur: CGFloat { element.storedStyle.blur }
     public var rotation3D: Value { element.storedStyle.rotation3D }
@@ -100,11 +99,8 @@ public struct ElementStyle {
     public var pathData: String { element.storedStyle.pathData }
     public var shader: Value { element.storedStyle.shader }
     package var hasPhysics: Bool { element.storedStyle.hasPhysics }
-    public var body: Value { element.storedStyle.body }
-    public var scene3d: Value { element.storedStyle.scene3d }
-    public var node3d: Value { element.storedStyle.node3d }
+    package var hasBody: Bool { element.storedStyle.hasBody }
     public var sound: Value { element.storedStyle.sound }
-    public var audio: Value { element.storedStyle.audio }
     public var particles: Value { element.storedStyle.particles }
     public var transform: Value { element.storedStyle.transform }
     public var anchor: Value { element.storedStyle.anchor }
@@ -127,7 +123,6 @@ public struct ElementStyle {
     public var lineCap: String { element.storedStyle.lineCap }
     public var lineJoin: String { element.storedStyle.lineJoin }
     public var fillRule: String { element.storedStyle.fillRule }
-    public var aboveNatives: Bool { element.storedStyle.aboveNatives }
     public var scrollIndicators: Bool { element.storedStyle.scrollIndicators }
     package var hasRowPin: Bool { element.storedStyle.hasRowPin }
     public var scrollPath: Value { element.storedStyle.scrollPath }
@@ -161,8 +156,6 @@ public struct ElementStyle {
     public var accessibilityAction: String { element.storedStyle.accessibilityAction }
     public var onAccessibilityPress: Int32? { element.storedStyle.onAccessibilityPress }
     public var vertical: Bool { element.storedStyle.vertical }
-    public var chartType: String { element.storedStyle.chartType }
-    public var chartOptions: Value { element.storedStyle.chartOptions }
     public var preventsCapture: Bool { element.storedStyle.preventsCapture }
     public var cube: Value { element.storedStyle.cube }
     public var hasSurface: Bool { element.storedStyle.hasSurface }

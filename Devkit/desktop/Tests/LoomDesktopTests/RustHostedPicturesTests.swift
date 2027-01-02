@@ -44,7 +44,7 @@ final class RustHostedPicturesTests: DesktopStageTestCase {
             page.runtime.set("top", .int(10))
             draw()
             all += try pictures()
-            _ = inner.scroll(CGPoint(x: 20, y: 40), dx: 0, dy: -45, precise: true)
+            inner.hostedPointer([[.int(3), .double(20), .double(40), .double(0), .double(-45), .int(0), .int(0), .bool(true), .int(0), .bool(true)]], at: CGPoint(x: 20, y: 40), modifiers: 0)
             draw()
             all += try pictures()
             XCTAssertTrue(inner.drawsRustPage, inner.fallbackReason ?? "")
@@ -64,7 +64,7 @@ final class RustHostedPicturesTests: DesktopStageTestCase {
                 all += [pixels(host.snapshotImage(scale: 1)), pixels(LoomElementBacking(try XCTUnwrap(host.element(id: "card")), in: host).picture(scale: 1))]
             }
             try add(5)
-            _ = page.scroll(CGPoint(x: 20, y: 20), dx: 0, dy: -45, precise: true)
+            page.hostedPointer([[.int(3), .double(20), .double(20), .double(0), .double(-45), .int(0), .int(0), .bool(true), .int(0), .bool(true)]], at: CGPoint(x: 20, y: 20), modifiers: 0)
             try add(10)
             host.runtime.set("tint", .string("#ff00ff"))
             try add(15)

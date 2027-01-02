@@ -156,6 +156,25 @@ fn a_whole_letter_is_deleted_either_way() {
 }
 
 #[test]
+fn delete_forward_inside_a_multi_unit_letter_deletes_only_that_letter() {
+    let mut combining = editor(vec![paragraph("p", "e\u{301}ab")], 2, 2);
+    combining.execute(Command::DeleteForward);
+    assert_state(&combining, "'ab'", 1);
+
+    let mut emoji = editor(vec![paragraph("p", "👍ab")], 2, 2);
+    emoji.execute(Command::DeleteForward);
+    assert_state(&emoji, "'ab'", 1);
+
+    let mut zwj = editor(vec![paragraph("p", "👨\u{200d}👩\u{200d}👧ab")], 6, 6);
+    zwj.execute(Command::DeleteForward);
+    assert_state(&zwj, "'ab'", 1);
+
+    let mut in_table = editor(vec![table(["e\u{301}ab", "z"])], 5, 5);
+    in_table.execute(Command::DeleteForward);
+    assert_state(&in_table, "table('ab'|'z')", 4);
+}
+
+#[test]
 fn delete_forward_at_the_end_joins_the_next_paragraph() {
     let mut top = editor(vec![paragraph("p", "ab"), paragraph("q", "cd")], 3, 3);
     top.execute(Command::DeleteForward);

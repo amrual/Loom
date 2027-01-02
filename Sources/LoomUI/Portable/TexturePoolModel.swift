@@ -20,7 +20,7 @@ final class LoomTexturePoolModel<Texture> {
         target.action = action
         target.width = width
         target.height = height
-        _ = loom_picture_layer_open(.init(), 1, false, &target)
+        _ = loom_picture_layer_open(.init(), 1, false, &target, nil)
         if target.discard > 0 { idle.removeFirst(target.discard) }
     }
 

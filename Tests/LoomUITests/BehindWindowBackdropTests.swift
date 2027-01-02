@@ -64,13 +64,44 @@ final class BehindWindowBackdropTests: LoomUITestCase {
         XCTAssertTrue(masked)
     }
 
+    func testMissingTitlebarTemplatesReachTheInactiveWithinWindowLayer() throws {
+        let cache = LoomMaterialTemplates.cache
+        let missing = LoomMaterialTemplates.missing
+        let reduced = LoomMaterialTemplates.reduceTransparency
+        defer {
+            LoomMaterialTemplates.cache = cache
+            LoomMaterialTemplates.missing = missing
+            LoomMaterialTemplates.reduceTransparency = reduced
+        }
+        LoomMaterialTemplates.reduceTransparency = { false }
+        let active = LoomMaterialKey(material: 3, dark: false, reduced: false)
+        var inactive = active
+        inactive.inactive = true
+        var behind = active
+        behind.behindWindow = true
+        var wanted = behind
+        wanted.inactive = true
+        LoomMaterialTemplates.cache = [:]
+        LoomMaterialTemplates.missing = [active, inactive, behind, wanted]
+        let m = try material(#"ZStack { Rect().backdrop(material: "titlebar", appearance: "light", blending: "behindWindow", followsWindow: true).frame(width: 300, height: 60).id("m") }"#)
+        m.setInactive(true)
+        XCTAssertEqual(m.key, wanted)
+        XCTAssertNil(m.backdrop)
+        m.setInactive(false)
+        LoomMaterialTemplates.cache[inactive] = try NSKeyedArchiver.archivedData(withRootObject: CALayer(), requiringSecureCoding: false)
+        m.setInactive(true)
+        XCTAssertNotNil(m.backdrop)
+    }
+
     func testAnUncapturableBehindWindowTemplateFallsBackToTheWithinWindowOne() throws {
         try XCTSkipIf(LoomMaterialTemplates.reduceTransparency())
         let behind = LoomMaterialKey(material: LoomMaterialTemplates.menuRaw, dark: false, reduced: false, behindWindow: true)
         LoomMaterialTemplates.cache[behind] = nil
         LoomMaterialTemplates.missing.insert(behind)
         defer { LoomMaterialTemplates.missing.remove(behind) }
-        let layer = try XCTUnwrap(LoomMaterialTemplates.clone(behind))
+        let m = try material(#"ZStack { Rect().backdrop(material: "menu", appearance: "light", blending: "behindWindow").frame(width: 300, height: 60).id("m") }"#)
+        XCTAssertEqual(m.key, behind)
+        let layer = try XCTUnwrap(m.backdrop)
         let backdrops = backdropLayers(layer)
         XCTAssertFalse(backdrops.isEmpty)
         XCTAssertFalse(backdrops.contains { ($0.value(forKey: "windowServerAware") as? Bool) == true })

@@ -393,15 +393,15 @@ pub(super) fn call(
     op: u8,
     args: &[Value],
 ) -> Result<Value> {
-    if let (68, &[Record(left), Record(right)]) = (op, args) {
-        if let Some(record) = arena.merged(constants, left, right)? {
+    if op == 68 {
+        if let Some(record) = arena.merged(constants, args)? {
             return admit(Values { constants, arena }, record);
         }
         let forms = arena.forms.clone();
         let plain = Default::default();
         let forms = forms.as_deref().unwrap_or(&plain);
         let record = with_forms(constants, arena, op, args, forms)?;
-        arena.learn_merge(constants, left, right, record)?;
+        arena.learn_merge(constants, args, record)?;
         return Ok(record);
     }
     let forms = arena.forms.clone();

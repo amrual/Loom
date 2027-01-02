@@ -176,7 +176,7 @@ final class InlineEmojiTests: OpenStageTestCase {
     func testAPlayingEmojiTakesTheTintOfTheButtonBelowThePointer() throws {
         let view = try show(##"VStack { Button { Text { Span("W").emoji("play") }.font(size: 20).color("#00ff00").hoverTint("#ff0000") }.onTap {}.id("button") }.fillWidth().fillHeight()"##)
         let screen = try XCTUnwrap(view.surface as? Screen)
-        screen.move(try middle(view, "button"), held: false)
+        screen.hover(try middle(view, "button"), cause: .move)
         draw()
         XCTAssertEqual(source.media.map(\.tint), [LoomColor.loomSRGB(red: 0, green: 1, blue: 0, alpha: 1), LoomColor.loomSRGB(red: 1, green: 0, blue: 0, alpha: 1)])
     }

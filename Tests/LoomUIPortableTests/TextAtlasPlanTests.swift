@@ -39,11 +39,12 @@ final class TextAtlasPlanTests: XCTestCase {
         XCTAssertEqual(all.cells[0].frame.tokenRect, CGRect(x: 10, y: 23, width: 7, height: 12))
         XCTAssertEqual(CGPoint(x: all.glyphs[4].x, y: all.glyphs[4].y), CGPoint(x: 14, y: 44))
         XCTAssertEqual(all.cells.count, all.glyphs.count)
-        for (cluster, cell) in zip(all.clusters, all.cells) {
-            XCTAssertEqual(cell.contents.tokenRect.minX * CGFloat(all.width), cluster.clip.minX, accuracy: 0.001)
-            XCTAssertEqual(cell.contents.tokenRect.maxY * CGFloat(all.height), cluster.clip.maxY, accuracy: 0.001)
-            XCTAssertEqual(cluster.shift.x + cell.frame.x * 2, cluster.clip.minX)
-            XCTAssertEqual(cluster.shift.y + cell.frame.y * 2, cluster.clip.minY)
+        XCTAssertEqual(all.clusters.count, all.cells.count)
+        for cell in all.cells {
+            XCTAssertEqual(cell.contents.tokenRect.minX * CGFloat(all.width), cell.clip.tokenRect.minX, accuracy: 0.001)
+            XCTAssertEqual(cell.contents.tokenRect.maxY * CGFloat(all.height), cell.clip.tokenRect.maxY, accuracy: 0.001)
+            XCTAssertEqual(cell.shift_x + cell.frame.x * 2, cell.clip.tokenRect.minX)
+            XCTAssertEqual(cell.shift_y + cell.frame.y * 2, cell.clip.tokenRect.minY)
         }
         XCTAssertEqual(try XCTUnwrap(plan(smooth: true)).cells[0].frame.tokenRect, CGRect(x: 9.5, y: 22.5, width: 8, height: 13))
     }

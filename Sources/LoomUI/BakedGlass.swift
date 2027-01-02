@@ -54,7 +54,7 @@ enum LoomBakedGlass {
 }
 
 extension LoomPageLayers {
-    func applyBakedGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, _ key: LoomBakedGlassKey) {
+    func applyBakedGlass(_ l: LoomLayer, _ path: String, _ key: LoomBakedGlassKey) {
         let size = l.bounds.size
         let surface = l.surfaceIfNeeded()
         let b = surface.baked ?? {
@@ -66,7 +66,7 @@ extension LoomPageLayers {
         if b.superlayer !== l || l.sublayers?.first !== b { l.insertSublayer(b, at: 0) }
         let frame = CGRect(origin: .zero, size: size).insetBy(dx: -LoomBakedGlass.pad, dy: -LoomBakedGlass.pad)
         if b.frame != frame { b.frame = frame }
-        shapeGlass(b, l, s.pathData, offset: LoomBakedGlass.pad)
+        shapeGlass(b, l, path, offset: LoomBakedGlass.pad)
         guard let image = LoomBakedGlass.image(key) else { return }
         if b.contents as CFTypeRef? !== image as CFTypeRef? {
             b.contents = image

@@ -25,13 +25,13 @@ final class GlassOutlineTests: XCTestCase {
         let border = LoomTheme.rgb(0xFFFFFF)
         let size = CGSize(width: 120, height: 40)
         glass.configure(key: day, tint: tint, border: border)
-        glass.layout(size: size, radius: 8)
-        glass.layout(size: size, radius: 12)
+        glass.layout(size: size, radius: 8, bleed: 14, refraction: -20, height: 10)
+        glass.layout(size: size, radius: 12, bleed: 14, refraction: -20, height: 10)
         XCTAssertTrue(glass.root.masksToBounds)
         XCTAssertEqual(glass.root.cornerRadius, 12)
 
         glass.configure(key: night, tint: tint, border: border)
-        glass.layout(size: size, radius: 16)
+        glass.layout(size: size, radius: 16, bleed: 14, refraction: -20, height: 10)
         let layer = try XCTUnwrap(glass.root.sublayers?.first)
         XCTAssertFalse(glass.root.masksToBounds)
         XCTAssertEqual(glass.root.cornerRadius, 0)
@@ -55,7 +55,7 @@ final class GlassOutlineTests: XCTestCase {
         let tint = LoomTheme.rgb(0x567890)
         let other = LoomTheme.rgb(0xABCDEF)
         glass.configure(key: LoomGlassKey(dark: false, tint: [], shaped: true), tint: tint, border: other)
-        glass.layout(size: CGSize(width: 50, height: 30), radius: 8)
+        glass.layout(size: CGSize(width: 50, height: 30), radius: 8, bleed: 10.5, refraction: -15, height: 7.5)
         let path = CGPath(rect: glass.root.bounds, transform: nil)
         glass.outline(path, tint: tint)
         let fill = try XCTUnwrap(glass.root.sublayers?.first as? LoomGlassOutlineMask)
@@ -200,17 +200,8 @@ final class HostedGlassSlotTests: XCTestCase {
     @MainActor func testReusingAPaneOnAnotherBackdropReplacesItsTintAndRadius() throws {
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.makeGlass = { _ in Surface() }
-        let view = openPage(document: try LoomCompiler.compile("""
-        state page = 0
-        ZStack {
-            if page == 0 {
-                Rect().frame(width: 80, height: 40).glass(radius: 8, tint: "#ff0000").id("first")
-            }
-            if page == 2 {
-                Rect().frame(width: 120, height: 50).glass(radius: 20, tint: "#0000ff").id("second")
-            }
-        }
-        """), context: context, frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+        let document = try LoomCompiler.compile(Self.fixture("rust-page-floating-glass"))
+        let view = openPage(document: document, context: context, initialState: ["page": .int(0)], frame: CGRect(x: 0, y: 0, width: 300, height: 200))
         let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
@@ -219,15 +210,22 @@ final class HostedGlassSlotTests: XCTestCase {
         let red = try XCTUnwrap(surface.applied?.tint)
         XCTAssertEqual(surface.applied?.radius, 8)
         set(view, "page", .int(1))
-        view.updateNow()
         XCTAssertNil(first.layer)
         set(view, "page", .int(2))
-        view.updateNow()
         let second = try layer(view, id: "second")
         XCTAssertIdentical(second.surface?.hostedGlass, first)
         XCTAssertIdentical(first.layer?.superlayer, second)
         XCTAssertEqual(surface.applied?.radius, 20)
         XCTAssertNotEqual(try XCTUnwrap(surface.applied?.tint), red)
+        set(view, "page", .int(3))
+        XCTAssertNil(view.mountedLayer("pill"))
+        set(view, "shown", .bool(true))
+        let pill = try layer(view, id: "pill")
+        let host = try XCTUnwrap(pill.surface?.hostedGlass?.layer)
+        XCTAssertEqual(host.bounds.height, 36)
+        XCTAssertEqual(host.convert(host.bounds, to: view.layer), view.pageRect(id: "pill"))
+        XCTAssertEqual(pill.superlayer?.cornerRadius, 0)
+        XCTAssertFalse(try XCTUnwrap(pill.superlayer).masksToBounds)
     }
 
     @MainActor func testMissingOrIncompatibleRootDoesNotAttachGlass() {

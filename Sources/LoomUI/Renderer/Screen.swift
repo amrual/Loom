@@ -460,7 +460,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public var scrollingByTouch = false
     var movesUnderPointer = false { didSet { if movesUnderPointer, !drawing { asksForFrame() } } }
     var asksForFrame: () -> Void = { requestHostFrame(210) }
-    var userScrolled: () -> Void = {}
     var holdsPagerChain: Bool { hostedPage?.holdsPagerChain == true }
     private var swipePress = false
     private var pendingFieldText: [String: String] = [:]
@@ -535,6 +534,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var wordLayers: [String: (dust: LoomDustLayer?, blink: (UInt32, Range<Double>)?)] = [:]
     private var holdsSecretInput: Bool { !secretInputs.isEmpty || painter.texts.holdsSecret || rustFieldElement?.style.secretField.isEmpty == false }
     private var permitsRustDisplay: Bool { !painter.leavesOutProtected && (!GlassHost.capturing || permitsCapture) }
+    var standsLed: Bool { isLed && permitsRustDisplay && sequence(first: self, next: \.parent).allSatisfy { view in view.parent?.nested.values.contains { $0 === view } != false } }
     private var permitsPresentation: Bool { !painter.leavesOutProtected && permitsCapture }
     var permitsCapture: Bool { !isSecret && !isShielded && !isHeldFromCapture() && !holdsSecretInput && type.secrets.isEmpty && !holdsOldSecrets }
     private var secretInputs: [String: DesktopSecretInput] = [:] { didSet { if secretInputs.isEmpty != oldValue.isEmpty { askAgain() } } }
@@ -765,9 +765,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func followFlights(of root: Screen) { painter.flights = root.flights.flatMap { $0.isIdle ? nil : $0 } }
 
-    public func take(_ flights: Flights) {
-        self.flights = flights
-    }
+    public func take(_ flights: Flights) { self.flights = flights }
 
     var isHeldFromCapture: () -> Bool = { false }
     var showsGuarded: Bool {
@@ -1632,9 +1630,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func answerWindow(_ question: [UInt8]) -> [UInt8]? {
         if question.first == 1 || question.first == 2 { answerReader(question) }
         if question == [3] { return Array((inputCaptureHint ?? "Press Esc to exit").utf8) }
+        if question == [9] { hostingView?.userScrolled() }
         if question.first == 6 || question.first == 7 { return located?(question) }
         if question.first == 8, question.count > 17 {
-            func number(_ at: Int) -> Double { Double(bitPattern: question[at ..< at + 8].reversed().reduce(0) { $0 << 8 | UInt64($1) }) }
+            func number(_ at: Int) -> Double { Double(bitPattern: Self.whole(question[at ..< at + 8])) }
             let slot = String(decoding: question.dropFirst(17), as: UTF8.self)
             guard let view = (inLayers[slot] ?? embedded?(slot))?.hostingView else { return nil }
             return [view.reachedHit(at: view.convert(CGPoint(x: number(1), y: number(9)), to: nil)) == nil ? 0 : 1]
@@ -1674,26 +1673,28 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 if source !== self, !seated.values.contains(where: { $0 === source }) { supplyPresentedWall(source) }
                 _ = source.updateHostedPage(source.size, scale: scale, time: clock.now)
                 guard let page = source.hostedPage, let handle = page.handle, let root = page.handles([part.element]).first else { continue }
-                planes.append(text(slot) + [3] + bytes(handle) + bytes(Int64(root.id)) + numbers(part.origin.x, part.origin.y) + [part.isForeground ? 1 : 0])
+                let placement = numbers(part.origin.x, part.origin.y) + [part.isForeground ? 1 : 0]
+                planes.append(text(slot) + [3] + bytes(handle) + bytes(Int64(root.id)) + placement)
                 if !part.isForeground, source.document.has(.media) { planes.append(text(slot) + [6] + bytes(handle)) }
             } else if let owner = layer.screen.hostedPage?.handle {
                 planes.append(text(slot) + (layer.plane.host.map { [2] + bytes(owner) + bytes(Int64($0)) } ?? [1] + bytes(owner)))
             }
         }
         for (slot, (dust, blink)) in wordLayers.sorted(by: { $0.key < $1.key }) {
-            if let (ink, time) = blink, !isReadSecretly {
-                planes.append(text(slot) + [4] + bytes(ink) + numbers(time.lowerBound - clock.mediaOffset, time.upperBound - time.lowerBound))
-            }
+            if let (ink, time) = blink, !isReadSecretly { planes.append(text(slot) + [4] + bytes(ink) + numbers(time.lowerBound - clock.mediaOffset, time.upperBound - time.lowerBound)) }
             guard let layer = dust, let ink = layer.contentsTint.flatMap(Ink.init) else { continue }
-            var entry = text(slot) + [5] + numbers(layer.bounds.width, layer.bounds.height) + bytes(ink.packed) + numbers(layer.time()) + [layer.isFrozen ? 1 : 0] + bytes(UInt32(layer.words.count))
+            var entry = text(slot) + [5] + numbers(layer.bounds.width, layer.bounds.height) + bytes(ink.packed)
+            entry += numbers(layer.time()) + [layer.isFrozen ? 1 : 0] + bytes(UInt32(layer.words.count))
             for word in layer.words {
                 entry += numbers(word.rect.minX, word.rect.minY, word.rect.width, word.rect.height, word.births) + bytes(UInt64(word.seed)) + numbers(word.from, word.until)
             }
             planes.append(entry)
         }
-        if showsGuarded { isShielded = true }
+        let flags: UInt8 = (holdsViews ? 1 : 0) | (isShielded || showsGuarded ? 2 : 0) | (LoomTypingHold.isWaiting ? 4 : LoomTypingHold.hasOpened ? 8 : 0)
         if awaitsAnswer { askAgain() }
-        return bytes(UInt32(pages.count)) + pages.flatMap { text($0.slot) + bytes($0.page) + [$0.kind] } + [(holdsViews ? 1 : 0) | (isShielded ? 2 : 0) | (LoomTypingHold.isWaiting ? 4 : LoomTypingHold.hasOpened ? 8 : 0)] + bytes(UInt32(planes.count)) + planes.flatMap { $0 }
+        var answer = bytes(UInt32(pages.count))
+        for page in pages { answer += text(page.slot) + bytes(page.page) + [page.kind] }
+        return answer + [flags] + bytes(UInt32(planes.count)) + planes.joined()
     }
 
     func submitSecret(_ name: String, _ text: String) {

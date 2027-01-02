@@ -13,7 +13,6 @@ final class RustHostedControlFramesTests: DesktopStageTextTestCase {
     override func setUp() {
         super.setUp()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
-        hold(Screen.rollsWheel, false) { Screen.rollsWheel = $0 }
     }
 
     private func draw(_ screen: Screen, at time: Double = 1) {
@@ -47,7 +46,7 @@ final class RustHostedControlFramesTests: DesktopStageTextTestCase {
             XCTAssertTrue(screen.scrollsTitles(tabs))
             let point = screen.layer(tabs).apply(CGPoint(x: rtl ? 14 : bounds.width - 14, y: bounds.height / 2))
             XCTAssertTrue(screen.strip(at: point) === tabs)
-            _ = screen.scroll(point, dx: rtl ? 1000 : -1000, dy: 0, precise: false)
+            screen.hostedPointer([[.int(3), .double(point.x), .double(point.y), .double(rtl ? 1000 : -1000), .double(0), .int(0), .int(0), .bool(false), .int(0), .bool(false)]], at: point, modifiers: 0)
             draw(screen, at: 1.1)
             XCTAssertNotEqual(screen.segmentFrames(of: tabs), before)
             XCTAssertEqual(screen.segmentFrames(of: other), before)

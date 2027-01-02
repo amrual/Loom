@@ -115,6 +115,9 @@ impl Alac {
         self.place(frames - whole, 0, &mut ends)?;
         let mut parts = parts.into_iter();
         let (packets, mut own) = parts.next().unwrap_or_default();
+        if parts.as_slice().is_empty() {
+            return self.clone().part(packets, &mut own);
+        }
         std::thread::scope(|scope| {
             let others: Vec<_> = parts
                 .map(|(packets, mut own)| {
@@ -223,14 +226,51 @@ impl Alac {
         if mix_shift >= 32 {
             return Err(Error::BadFormat);
         }
-        let predictors: Vec<_> = (0..count).map(|_| Predictor::read(bits)).collect();
-        if shift > 0 {
-            bits.require(frames * count * shift as usize)?;
-            for low in &mut self.low[..frames * count] {
-                *low = bits.read(shift) as i32;
-            }
+        let mut predictors = [Predictor::EMPTY, Predictor::EMPTY];
+        for predictor in &mut predictors[..count] {
+            *predictor = Predictor::read(bits);
         }
-        for (index, predictor) in predictors.into_iter().enumerate() {
+        if shift > 0 {
+            let total = frames * count;
+            bits.require(total * shift as usize)?;
+            let pos = bits.position;
+            let byte_pos = pos >> 3;
+            let bit_off = (pos & 7) as u32;
+            match shift {
+                8 if bit_off == 0 => {
+                    for (low, &b) in self.low[..total]
+                        .iter_mut()
+                        .zip(&bits.bytes[byte_pos..byte_pos + total])
+                    {
+                        *low = i32::from(b);
+                    }
+                }
+                8 => {
+                    let rem = 8 - bit_off;
+                    for (low, pair) in self.low[..total]
+                        .iter_mut()
+                        .zip(bits.bytes[byte_pos..byte_pos + total + 1].windows(2))
+                    {
+                        *low = i32::from((((u16::from(pair[0]) << 8) | u16::from(pair[1])) >> rem) & 0xff);
+                    }
+                }
+                16 if bit_off == 0 => {
+                    for (low, pair) in self.low[..total]
+                        .iter_mut()
+                        .zip(bits.bytes[byte_pos..byte_pos + total * 2].as_chunks::<2>().0)
+                    {
+                        *low = i32::from(u16::from_be_bytes(*pair));
+                    }
+                }
+                _ => {
+                    for low in &mut self.low[..total] {
+                        *low = bits.read(shift) as i32;
+                    }
+                }
+            }
+            bits.position = pos + total * shift as usize;
+        }
+        for (index, predictor) in predictors[..count].iter().enumerate() {
             residuals(
                 bits,
                 &mut self.residuals[..frames],
@@ -247,7 +287,10 @@ impl Alac {
         }
         if count == 2 && mix_weight != 0 {
             let (left, right) = self.planes.split_at_mut(channel + 1);
-            for (a, b) in left[channel][..frames].iter_mut().zip(&mut right[0]) {
+            for (a, b) in left[channel][..frames]
+                .iter_mut()
+                .zip(&mut right[0][..frames])
+            {
                 let sum = a
                     .wrapping_add(*b)
                     .wrapping_sub(mix_weight.wrapping_mul(*b) >> mix_shift);
@@ -255,10 +298,20 @@ impl Alac {
             }
         }
         if shift > 0 {
-            for (index, plane) in self.planes[channel..channel + count].iter_mut().enumerate() {
-                for (sample, low) in plane[..frames]
+            if count == 2 {
+                let (left, right) = self.planes.split_at_mut(channel + 1);
+                for ((a, b), pair) in left[channel][..frames]
                     .iter_mut()
-                    .zip(self.low.iter().skip(index).step_by(count))
+                    .zip(&mut right[0][..frames])
+                    .zip(self.low[..frames * 2].as_chunks::<2>().0)
+                {
+                    *a = (*a << shift) | pair[0];
+                    *b = (*b << shift) | pair[1];
+                }
+            } else {
+                for (sample, low) in self.planes[channel][..frames]
+                    .iter_mut()
+                    .zip(&self.low[..frames])
                 {
                     *sample = (*sample << shift) | low;
                 }
@@ -268,16 +321,51 @@ impl Alac {
     }
 }
 
-fn rice(bits: &mut Bits<'_>, order: u32, scale: u64, width: u32) -> u64 {
-    let window = bits.window();
+#[cold]
+#[inline(never)]
+fn load_window_tail(bytes: &[u8], start: usize, shift: u32) -> u64 {
+    let available = bytes.get(start..).unwrap_or_default();
+    let mut padded = [0u8; 8];
+    padded[..available.len()].copy_from_slice(available);
+    u64::from_be_bytes(padded) << shift
+}
+
+#[inline(always)]
+fn load_window(bytes: &[u8], pos: usize) -> u64 {
+    let start = pos >> 3;
+    let shift = (pos & 7) as u32;
+    if start + 8 <= bytes.len() {
+        let mut word = [0u8; 8];
+        word.copy_from_slice(&bytes[start..start + 8]);
+        u64::from_be_bytes(word) << shift
+    } else {
+        load_window_tail(bytes, start, shift)
+    }
+}
+
+#[inline(always)]
+fn rice_from_window(window: u64, order: u32, scale: u64, width: u32) -> (u64, u32) {
     let ones = window.leading_ones();
     if ones >= 9 {
-        bits.skip((9 + width) as usize);
-        return (window << 9) >> (64 - width);
+        ((window << 9) >> (64 - width), 9 + width)
+    } else {
+        let tail = (window << (ones + 1)).checked_shr(64 - order).unwrap_or(0);
+        let consumed = ones + if tail < 2 { order.max(1) } else { order + 1 };
+        (u64::from(ones) * scale + tail.saturating_sub(1), consumed)
     }
-    let tail = (window << (ones + 1)).checked_shr(64 - order).unwrap_or(0);
-    bits.skip((ones + if tail < 2 { order.max(1) } else { order + 1 }) as usize);
-    u64::from(ones) * scale + tail.saturating_sub(1)
+}
+
+#[inline(always)]
+fn rice_sample(window: u64, order: u32, width: u32) -> (u64, u32) {
+    let ones = window.leading_ones();
+    if ones >= 9 {
+        ((window << 9) >> (64 - width), 9 + width)
+    } else {
+        let tail = (window << (ones + 1)) >> (64 - order);
+        let consumed = ones + order + u32::from(tail >= 2);
+        let base = (u64::from(ones) << order) - u64::from(ones);
+        (base + tail.saturating_sub(1), consumed)
+    }
 }
 
 fn residuals(
@@ -288,12 +376,32 @@ fn residuals(
     mut history: u64,
     limit: u32,
 ) -> Result<(), Error> {
+    let bytes = bits.bytes;
+    let end = bytes.len() * 8;
+    let mut pos = bits.position;
+    let max_bits = (9 + width).max(9 + limit).max(25);
+    let mut window = load_window(bytes, pos);
+    let mut valid = 64 - (pos & 7) as u32;
     let mut index = 0;
     let mut was_zero = 0;
     while index < output.len() {
-        bits.require(0)?;
+        if pos > end {
+            bits.position = pos;
+            return Err(Error::Truncated);
+        }
+        if valid < max_bits {
+            window = load_window(bytes, pos);
+            valid = 64 - (pos & 7) as u32;
+        }
         let order = ((history >> 9) + 3).ilog2().min(limit);
-        let value = rice(bits, order, (1 << order) - 1, width);
+        let (value, consumed) = if order > 0 {
+            rice_sample(window, order, width)
+        } else {
+            rice_from_window(window, 0, 0, width)
+        };
+        window <<= consumed;
+        valid -= consumed;
+        pos = pos.saturating_add(consumed as usize);
         let folded = value + was_zero;
         output[index] = (folded >> 1) as i32 ^ -(folded as i32 & 1);
         index += 1;
@@ -304,38 +412,64 @@ fn residuals(
         };
         was_zero = 0;
         if history < 128 && index < output.len() {
-            let order = history.leading_zeros() - 56 + ((history + 16) >> 6) as u32;
-            let run = rice(bits, order, ((1 << order) - 1) & ((1 << limit) - 1), 16) as usize;
+            if valid < max_bits {
+                window = load_window(bytes, pos);
+                valid = 64 - (pos & 7) as u32;
+            }
+            let rorder = history.leading_zeros() - 56 + ((history + 16) >> 6) as u32;
+            let rscale = ((1 << rorder) - 1) & ((1 << limit) - 1);
+            let (run, consumed) = rice_from_window(window, rorder, rscale, 16);
+            window <<= consumed;
+            valid -= consumed;
+            pos = pos.saturating_add(consumed as usize);
+            let run = run as usize;
             if run > output.len() - index {
+                bits.position = pos;
                 return Err(Error::BadFormat);
             }
-            output[index..index + run].fill(0);
-            index += run;
+            if run > 0 {
+                output[index..index + run].fill(0);
+                index += run;
+            }
             was_zero = u64::from(run < 65535);
             history = 0;
         }
     }
+    bits.position = pos;
     bits.require(0)
 }
 
+#[derive(Clone, Copy)]
 struct Predictor {
     mode: u64,
     shift: u32,
     scale: u64,
-    taps: Vec<i32>,
+    count: usize,
+    taps: [i32; 31],
 }
 
 impl Predictor {
+    const EMPTY: Self = Self {
+        mode: 0,
+        shift: 0,
+        scale: 0,
+        count: 0,
+        taps: [0; 31],
+    };
     fn read(bits: &mut Bits<'_>) -> Self {
         let mode = bits.read(4);
         let shift = bits.read(4) as u32;
         let scale = bits.read(3);
-        let count = bits.read(5);
-        let taps = (0..count).map(|_| bits.signed(16)).collect();
+        let count = bits.read(5) as usize;
+        let mut taps = [0; 31];
+        for tap in &mut taps[..count] {
+            *tap = bits.signed(16);
+        }
         Self {
             mode,
             shift,
             scale,
+            count,
             taps,
         }
     }
@@ -344,12 +478,12 @@ impl Predictor {
             values[i] = (values[i].wrapping_add(values[i - 1]) << spare) >> spare;
         }
     }
-    fn restore(mut self, residuals: &mut [i32], output: &mut [i32], width: u32) {
+    fn restore(self, residuals: &mut [i32], output: &mut [i32], width: u32) {
         let spare = 32 - width;
         if self.mode != 0 {
             Self::sum(residuals, spare);
         }
-        let count = self.taps.len();
+        let count = self.count;
         if count == 0 || count == 31 {
             output.copy_from_slice(residuals);
             if count == 31 {
@@ -370,60 +504,69 @@ impl Predictor {
         }
     }
     fn follow<const N: usize>(&self, residuals: &[i32], output: &mut [i32], spare: u32) {
+        let len = output.len().min(residuals.len());
+        if len <= N + 1 {
+            return;
+        }
         let mut taps: [i32; N] = std::array::from_fn(|k| self.taps[N - 1 - k]);
-        let half = (1i32 << self.shift) / 2;
-        for i in N + 1..output.len().min(residuals.len()) {
-            let (before, after) = output.split_at_mut(i);
-            let Some((&base, recent)) = before[i - N - 1..].split_first() else {
-                return;
-            };
-            let Some(recent) = recent.first_chunk::<N>() else {
-                return;
-            };
-            let deltas: [i32; N] = std::array::from_fn(|k| recent[k].wrapping_sub(base));
-            let sum = (0..N).fold(half, |sum, k| {
-                sum.wrapping_add(taps[k].wrapping_mul(deltas[k]))
-            });
-            let error = residuals[i];
-            let value = error.wrapping_add(base).wrapping_add(sum >> self.shift);
-            after[0] = (value << spare) >> spare;
+        let shift = self.shift;
+        let half = (1i32 << shift) / 2;
+        let mask = (1i32 << shift) - 1;
+        let mut base = output[0];
+        let mut hist: [i32; N] = std::array::from_fn(|k| output[k + 1]);
+        for (&error, out) in residuals[N + 1..len].iter().zip(&mut output[N + 1..len]) {
+            let deltas: [i32; N] = std::array::from_fn(|k| hist[k].wrapping_sub(base));
+            let sum = (0..N).fold(half, |acc, k| acc.wrapping_add(taps[k].wrapping_mul(deltas[k])));
+            let value = (error.wrapping_add(base).wrapping_add(sum >> shift) << spare) >> spare;
+            *out = value;
+            base = hist[0];
+            for k in 0..N - 1 {
+                hist[k] = hist[k + 1];
+            }
+            hist[N - 1] = value;
             let sign = error >> 31;
-            let round = sign & ((1 << self.shift) - 1);
+            let round = sign & mask;
             let mut left = error.wrapping_abs();
-            let sizes: [i32; N] = std::array::from_fn(|k| (deltas[k].abs() + round) >> self.shift);
-            let steps: [i32; N] = std::array::from_fn(|k| {
-                let turned = (deltas[k] ^ sign) - sign;
-                i32::from(turned > 0) - i32::from(turned < 0)
-            });
             for k in 0..N {
-                taps[k] = i32::from((taps[k] + if left > 0 { steps[k] } else { 0 }) as i16);
-                left -= (k as i32 + 1) * sizes[k];
+                if left <= 0 {
+                    break;
+                }
+                let d = deltas[k];
+                let turned = (d ^ sign) - sign;
+                let step = i32::from(turned > 0) - i32::from(turned < 0);
+                taps[k] = i32::from((taps[k] + step) as i16);
+                left -= (k as i32 + 1) * ((d.abs() + round) >> shift);
             }
         }
     }
-    fn apply(&mut self, residuals: &[i32], output: &mut [i32], spare: u32) {
-        let count = self.taps.len();
-        let taps = &mut self.taps[..];
-        let half = (1i32 << self.shift) / 2;
-        for i in count + 1..output.len() {
-            let base = output[i - count - 1];
+    fn apply(mut self, residuals: &[i32], output: &mut [i32], spare: u32) {
+        let count = self.count;
+        let taps = &mut self.taps[..count];
+        taps.reverse();
+        let shift = self.shift;
+        let half = (1i32 << shift) / 2;
+        let len = output.len().min(residuals.len());
+        for i in count + 1..len {
+            let (before, after) = output.split_at_mut(i);
+            let base = before[i - count - 1];
+            let recent = &before[i - count..];
             let mut sum = half;
-            for (k, tap) in taps.iter().enumerate() {
-                sum = sum.wrapping_add(tap.wrapping_mul(output[i - 1 - k].wrapping_sub(base)));
+            for (&tap, &sample) in taps.iter().zip(recent) {
+                sum = sum.wrapping_add(tap.wrapping_mul(sample.wrapping_sub(base)));
             }
             let mut error = residuals[i];
-            output[i] =
-                (error.wrapping_add(base).wrapping_add(sum >> self.shift) << spare) >> spare;
+            let value = (error.wrapping_add(base).wrapping_add(sum >> shift) << spare) >> spare;
+            after[0] = value;
             let sign = error.signum();
             if sign == 0 {
                 continue;
             }
-            for k in (0..count).rev() {
-                let delta = base.wrapping_sub(output[i - 1 - k]);
+            for (k, (tap, &sample)) in taps.iter_mut().zip(recent).enumerate() {
+                let delta = base.wrapping_sub(sample);
                 let step = delta.signum() * sign;
-                taps[k] = i32::from(taps[k].wrapping_sub(step) as i16);
+                *tap = i32::from(tap.wrapping_sub(step) as i16);
                 error = error.wrapping_sub(
-                    ((count - k) as i32).wrapping_mul(step.wrapping_mul(delta) >> self.shift),
+                    ((k + 1) as i32).wrapping_mul(step.wrapping_mul(delta) >> shift),
                 );
                 if error.wrapping_mul(sign) <= 0 {
                     break;
@@ -445,7 +588,7 @@ mod tests {
     }
 
     fn plain(predictor: &mut Predictor, residuals: &[i32], output: &mut [i32], spare: u32) {
-        let count = predictor.taps.len();
+        let count = predictor.count;
         output[0] = residuals[0];
         for i in 1..=count {
             output[i] = (residuals[i].wrapping_add(output[i - 1]) << spare) >> spare;
@@ -453,7 +596,7 @@ mod tests {
         for i in count + 1..output.len() {
             let base = output[i - count - 1];
             let mut sum = (1i32 << predictor.shift) / 2;
-            for (k, tap) in predictor.taps.iter().enumerate() {
+            for (k, tap) in predictor.taps[..count].iter().enumerate() {
                 sum = sum.wrapping_add(tap.wrapping_mul(output[i - 1 - k].wrapping_sub(base)));
             }
             let mut error = residuals[i];
@@ -488,7 +631,10 @@ mod tests {
             let mut residuals: Vec<_> = (0..300)
                 .map(|_| ((next(&mut seed) << 1) as i32) >> (32 - width).max(small))
                 .collect();
-            let taps: Vec<_> = (0..count).map(|_| next(&mut seed) as i32 >> 19).collect();
+            let mut taps = [0; 31];
+            for tap in &mut taps[..count] {
+                *tap = next(&mut seed) as i32 >> 19;
+            }
             let shift = next(&mut seed) as u32 % 16;
             if round % 3 == 0 {
                 for at in (count + 2..300).step_by(count + 5) {
@@ -500,7 +646,8 @@ mod tests {
                 mode: 0,
                 shift,
                 scale: 0,
-                taps: taps.clone(),
+                count,
+                taps,
             };
             let (mut quick, mut slow) = (vec![0; 300], vec![0; 300]);
             plain(&mut predictor(), &residuals, &mut slow, 32 - width);
@@ -516,12 +663,13 @@ mod tests {
             mode: 0,
             shift: 0,
             scale: 0,
-            taps: vec![0],
+            count: 1,
+            taps: [0; 31],
         };
         let (mut quick, mut slow) = ([0; 8], [0; 8]);
         let mut used = predictor();
         plain(&mut used, &residuals, &mut slow, 0);
-        assert_ne!(used.taps, [0]);
+        assert_ne!(used.taps[0], 0);
         predictor().restore(&mut residuals, &mut quick, 32);
         assert_eq!(quick, slow);
     }

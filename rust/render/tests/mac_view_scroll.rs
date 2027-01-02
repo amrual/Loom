@@ -149,6 +149,10 @@ fn revealing_a_card_moves_its_strip_and_then_its_containing_list() {
     };
     reveal(&mut screen, "t9");
     assert_eq!((strip(&screen), screen.offset("page").y), (605., 0.));
+    screen.scroll(ON_STRIP, 605., 0., true);
+    assert_eq!((strip(&screen), screen.offset("page").y), (0., 0.));
+    reveal(&mut screen, "t9");
+    assert_eq!((strip(&screen), screen.offset("page").y), (605., 0.));
     screen.input(&[Touch::ScrollBy { instance: strip_id, distance: -605. }]);
     screen.input(&[Touch::ScrollBy { instance: list_id, distance: 374. }]);
     assert_eq!((strip(&screen), screen.offset("page").y), (0., 374.));

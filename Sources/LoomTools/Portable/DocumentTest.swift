@@ -87,7 +87,7 @@ extension LoomDeveloperSession {
                 .string(command), .string(id), .int(target.map { Int($0.kind.rawValue) } ?? -1),
                 .bool(target?.style.secretField.isEmpty == false), .bool(target?.style.disabled == true),
                 reason.map(Value.string) ?? .null, .int(repeats), issue.map(Value.string) ?? .null,
-                .double(number), .int(target?.style.steps.asList?.count ?? 0),
+                .double(number), .int(target?.style.stepCount ?? 0),
                 .string(plan["selectText"]?.asString ?? "")
             ]))
             _ = try LoomToolRequest.send(3, packet.bytes)

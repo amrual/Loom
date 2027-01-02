@@ -306,9 +306,8 @@ impl Editor {
             return;
         }
         if local < region.length {
-            let (_, end) = self.letter(&region, local);
-            let start = self.letter(&region, local).0;
-            let range = (self.head, self.head + end - start);
+            let (start, end) = self.letter(&region, local);
+            let range = (region.start + start, region.start + end);
             return self.delete_text(self.document.inside_table(self.head), Some(range));
         }
         let paragraph = |block: Option<&Block>| block.is_some_and(|block| matches!(block.kind, Kind::Paragraph(_)));

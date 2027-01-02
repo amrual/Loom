@@ -28,7 +28,7 @@ pub use document::{
     Prop, PropKey, PropValue, Source, StateSlot, TimerTarget,
 };
 pub use expr::{CALL_DEPTH_LIMIT, Expr, Instr, SlotField};
-pub use loom_numbers::BinaryOp;
+pub use loom_numbers::{BinaryOp, parse_hex};
 pub use number::{description as double_description, double_text, parse_double, parse_int};
 pub use ops::{Builtin, EachOp, TimerKind, UnaryOp};
 pub use record::{Record, Shape};

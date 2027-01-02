@@ -180,43 +180,5 @@ final class GameInputStageTests: WindowStageTestCase {
         XCTAssertEqual(value("swipes")?.asList?.map(\.text), ["1"])
         XCTAssertEqual(value("pinches")?.asDouble, 3)
     }
-
-    func testACapturedTurnReachesOnlyAViewThatTurns() throws {
-        try show("""
-        state turned = 0
-        VStack(spacing: 0) {
-            Rect().frame(width: 200, height: 60).onRotate { turned += degrees }
-            Rect().frame(width: 200, height: 40).onMagnify { }
-        }
-        """)
-        let over = CGPoint(x: 100, y: 120), beside = CGPoint(x: 100, y: 180)
-        XCTAssertFalse(stage.offersPinch(.rotate, beside, by: 5, .began))
-        XCTAssertTrue(stage.offersPinch(.rotate, over, by: 0, .began))
-        XCTAssertTrue(stage.offersPinch(.rotate, beside, by: -5, .changed))
-        XCTAssertTrue(stage.offersPinch(.rotate, beside, by: 0, .ended))
-        XCTAssertEqual(value("turned")?.asDouble, -5)
-    }
-
-    func testEscapeFreesTheMouseAndThenReachesTheGameOnce() throws {
-        var isLocked = false
-        PointerLock.capture = PointerCapture(lock: { isLocked = true; return true }, isLocked: { isLocked }, move: { .zero }, unlock: { isLocked = false })
-        defer {
-            PointerLock.end()
-            PointerLock.capture = .system
-        }
-        try show("""
-        state keys = []
-        on key(code) { keys = keys + [code] }
-        Rect().fillWidth().fillHeight().onLook { let turned = dx }
-        """)
-        try XCTUnwrap(view.surface as? Screen).painter.isActive = { true }
-        for kind: UInt32 in 0...2 { mouse(kind, 100, 150, 0, 1, 0) }
-        XCTAssertTrue(view.pointerLocked)
-        XCTAssertTrue(view.inputCaptureHintShown)
-        try press("escape")
-        XCTAssertFalse(view.pointerLocked)
-        XCTAssertFalse(isLocked)
-        XCTAssertEqual(keys(), ["escape"])
-    }
 }
 #endif

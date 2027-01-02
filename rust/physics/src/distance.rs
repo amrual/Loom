@@ -193,7 +193,7 @@ impl Simplex {
             return;
         }
         let vc = d1 * d4 - d3 * d2;
-        if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 && d1 - d3 > 0.0 {
             let s = d1 / (d1 - d3);
             self.v0.a = (1.0 - s) as f32;
             self.v1.a = s as f32;
@@ -210,7 +210,7 @@ impl Simplex {
             return;
         }
         let vb = d5 * d2 - d1 * d6;
-        if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 && d2 - d6 > 0.0 {
             let s = d2 / (d2 - d6);
             self.v1 = self.v2;
             self.v0.a = (1.0 - s) as f32;
@@ -219,7 +219,7 @@ impl Simplex {
             return;
         }
         let va = d3 * d6 - d5 * d4;
-        if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 && (d4 - d3) + (d5 - d6) > 0.0 {
             let s = (d4 - d3) / ((d4 - d3) + (d5 - d6));
             self.v0 = self.v1;
             self.v1 = self.v2;

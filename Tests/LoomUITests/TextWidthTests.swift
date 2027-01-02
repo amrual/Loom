@@ -77,7 +77,7 @@ final class TextWidthTests: RustPageTestCase {
                 guard plan.mode != 0 else { wide.append(name); continue }
                 compact += 1; XCTAssertLessThan(plan.size.width, 200, name)
                 guard let full = TextRasterizer.draw(box, color: ink, size: size, scale: scale, inset: Insets(), align: element.style.textAlign, space: LoomRasterSpace.sRGB),
-                      let small = TextRasterizer.raster(plan, box: box, color: ink, scale: scale) else { return XCTFail(name) }
+                      let small = TextRasterizer.raster(plan, box: box) else { return XCTFail(name) }
                 let all = pixels(full), part = pixels(small), edge = Int(TextLayer.outset.width * scale)
                 let left = plan.mode == 1 ? edge : full.width - edge - small.width, top = (full.height - small.height) / 2
                 var wrong = 0

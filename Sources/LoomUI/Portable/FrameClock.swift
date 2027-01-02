@@ -20,7 +20,7 @@ final class LoomFrameClock {
     private var animationsPaused = false
     private var batchesFrames = false
     private(set) var frames = 0
-    private var pacer: LoomPacer = { var p = LoomPacer(); p.divisor = 1; p.recovery_delay = 2; p.changed_at = -.infinity; return p }()
+    private var pacer = LoomPacer()
     private(set) var paces = false
     private(set) var rateDivisor = 1
     private var pacingGeneration = -1
@@ -237,12 +237,7 @@ final class LoomFrameClock {
         registry.resetLastTimestamps(to: nil)
         (view as? any LoomPageView)?.rowSession?.pauseFrames(for: 0)
         LoomFramePacing.observeSystem()
-        if LoomHostClock.now - pacer.last > 1 {
-            (pacer.late, pacer.missed, pacer.overrun, pacer.overdue, pacer.hot) = (0, 0, 0, 0, 0)
-            (pacer.observed, pacer.projected_run, pacer.recovery_count, pacer.recovery_warm) = (0, 0, 0, 0)
-            (pacer.level, pacer.trend, pacer.peak) = (0, 0, 0)
-        }
-        pacer.last = 0
+        _ = loom_pacer_step(&pacer, LoomHostClock.now, 0, 0, 0, 0, true)
         followScreen()
         if link == nil {
             let t = DispatchSource.makeTimerSource(queue: .main)
@@ -272,7 +267,7 @@ final class LoomFrameClock {
         if pacingGeneration != LoomFramePacing.generation { updateRate() }
         framePeriod = tick.target - tick.timestamp
         isLinkPeriod = true
-        guard paces || LoomFramePacing.probe != nil else {
+        guard paces else {
             deliver(tick.target)
             return
         }
@@ -287,7 +282,7 @@ final class LoomFrameClock {
         framePeriod = timerRate > 0 ? 1 / timerRate : 0
         isLinkPeriod = false
         deliver(start)
-        guard paces || LoomFramePacing.probe != nil, timerRate > 0 else { return }
+        guard paces, timerRate > 0 else { return }
         paced(timestamp: start, target: start + 1 / timerRate, start: start)
     }
 
@@ -301,21 +296,10 @@ final class LoomFrameClock {
     private func paced(timestamp: Double, target: Double, start: Double) {
         let end = LoomHostClock.now
         let native = Double(max(1, nativeRate))
-        if let probe = LoomFramePacing.probe {
-            var sample = LoomFrameSample(timestamp: timestamp, target: target, start: start, end: end, nativeRate: native, divisor: rateDivisor)
-            sample.reason = pacingReason
-            sample.missedFrames = pacer.missed.nonzeroBitCount
-            sample.overrunFrames = pacer.overrun.nonzeroBitCount
-            sample.overdueFrames = pacer.overdue.nonzeroBitCount
-            sample.hotFrames = UInt32(truncatingIfNeeded: pacer.hot).nonzeroBitCount
-            sample.paced = paces
-            sample.capped = LoomFramePacing.systemCapped
-            probe(sample)
-        }
         let work = end - start
         guard paces, link != nil || timer != nil else { return }
         let from = rateDivisor
-        guard loom_pacer_step(&pacer, timestamp, target - timestamp, end, work, 1 / native) else { return }
+        guard loom_pacer_step(&pacer, timestamp, target - timestamp, end, work, 1 / native, false) else { return }
         updateRate()
         LoomGlideTrace.log("frames divisor=\(from)->\(rateDivisor) reason=\(pacingReason) work=\(String(format: "%.2f", pacer.level * 1000))ms trend=\(String(format: "%+.3f", pacer.trend * 1000)) peak=\(String(format: "%.2f", pacer.peak * 1000))ms")
         #if DEBUG
@@ -336,15 +320,9 @@ final class LoomFrameClock {
         let traced = LoomGlideTrace.enabled
         let began = traced ? LoomHostClock.now : 0
         var spent: [String] = []
-        #if DEBUG || LOOM_TEST_CLOCK
-        let ordered = manual
-        #else
-        let ordered = false
-        #endif
         var joined = false
         registry.deliver(
             at: now,
-            ordered: ordered,
             onSubscriberTick: { id, fast, run in
                 if !fast, !joined {
                     joined = true

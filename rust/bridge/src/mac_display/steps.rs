@@ -1409,7 +1409,9 @@ mod tests {
             let mut bytes = [0; 128];
             let row = crate::page::element_into(id, glass.resource_instance, &mut bytes);
             assert_eq!((row.state, row.id), (crate::DONE, 0));
-            assert!(bytes[..row.length].windows(5).any(|word| word == b"glass"));
+            assert_eq!(&bytes[11..17], &[0; 6]);
+            assert_eq!(row.length, if glass.style.flags & (1 << 15) != 0 { 25 } else { 50 });
+            assert!(!bytes[..row.length].windows(5).any(|word| word == b"glass"));
             let pill = nodes().find(|n| n.style.kind == 28 && n.style.color[3] < 0.2).unwrap();
             assert_eq!(pill.style.frame[3], f64::from(height - 6));
             let first = nodes().find(|n| n.name == "Left").unwrap();

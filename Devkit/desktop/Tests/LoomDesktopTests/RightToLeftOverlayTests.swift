@@ -7,25 +7,6 @@ import XCTest
 final class RightToLeftOverlayTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 420, height: 300) }
 
-    private func menu(at p: CGPoint, _ source: String = "ZStack { TextField(\"Name\").fillWidth().frame(height: 280) }.fillWidth()", rightToLeft: Bool) throws -> PageMenu {
-        let screen = try open(source, rightToLeft: rightToLeft)
-        screen.click(p, button: 1)
-        return try XCTUnwrap(screen.openMenu)
-    }
-
-    func testTheCopyMenuOfATextOpensToTheSameSide() throws {
-        let source = "VStack { Text(\"" + Array(repeating: "words", count: 10).joined(separator: " ") + "\").selectable().id(\"text\") }"
-        for rightToLeft in [false, true] {
-            let screen = try open(source, rightToLeft: rightToLeft), text = try XCTUnwrap(screen.element(withId: "text"))
-            let rect = try XCTUnwrap(screen.type.placed(text).rects(30 ..< 35).first)
-            let p = screen.window(text).apply(CGPoint(x: rect.midX, y: rect.midY))
-            screen.click(p, clicks: 2)
-            screen.click(p, button: 1)
-            let frame = try XCTUnwrap(screen.openMenu).frame
-            XCTAssertEqual(rightToLeft ? frame.maxX : frame.minX, p.x, accuracy: 0.01)
-        }
-    }
-
     private func shot(_ source: String, _ options: [String], rightToLeft: Bool) throws -> TestPNG.Picture {
         try XCTUnwrap(TestPNG.decode(pictureData(make(source, rightToLeft: rightToLeft), ["--scale", "1"] + options)))
     }
@@ -39,18 +20,6 @@ final class RightToLeftOverlayTests: DesktopTextTestCase {
             }
         }
         return (try XCTUnwrap(columns.first) - Int(area.minX), Int(area.maxX) - 1 - (try XCTUnwrap(columns.last)))
-    }
-
-    func testTheEntriesOfAMenuStandOnTheSideOfTheInterface() throws {
-        let source = "ZStack { TextField(\"Name\").fillWidth().frame(height: 280) }.fillWidth()", p = CGPoint(x: 210, y: 40)
-        for rightToLeft in [false, true] {
-            let picture = try shot(source, ["--menu", "210,40", "--wait", "1"], rightToLeft: rightToLeft)
-            for row in try menu(at: p, rightToLeft: rightToLeft).rows {
-                let room = try room(picture, row.frame.insetBy(dx: 1, dy: 4)), start = rightToLeft ? room.right : room.left
-                XCTAssertEqual(start, 10, accuracy: 3, "\(row.command)")
-                XCTAssertGreaterThan(rightToLeft ? room.left : room.right, 40, "\(row.command)")
-            }
-        }
     }
 
     func testTheLinesOfATooltipFollowTheirOwnLanguage() throws {

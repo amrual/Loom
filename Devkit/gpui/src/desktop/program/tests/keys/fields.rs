@@ -124,6 +124,10 @@ fn a_screen_reader_does_not_scroll_to_a_removed_person() {
             *held.borrow_mut() = Some((token.id, token.part));
             click(page, x + width - 14.5, y + height / 2.);
         },
+        &|page, _| {
+            let delta = gpui::ScrollDelta::Lines(gpui::point(0., -300.));
+            page.input(PlatformInput::Scroll(gpui::ScrollEvent { position: at(100., 50.), delta, ..Default::default() }));
+        },
         &|page, _| look(page),
         &|page, _| {
             let (id, part) = removed.borrow().unwrap();

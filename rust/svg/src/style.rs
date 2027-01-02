@@ -147,7 +147,7 @@ fn has_empty_comma_component(raw: &str) -> bool {
                 return true;
             }
             (value, comma) = (false, true);
-        } else if !matches!(character, " " | "\t" | "\n" | "\r" | "\u{c}") {
+        } else if !matches!(character, " " | "\t" | "\n" | "\r" | "\r\n" | "\u{c}") {
             value = true;
         }
     }

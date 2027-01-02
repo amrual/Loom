@@ -135,17 +135,18 @@ pub(super) fn is_drawable(area: &Bounds<Pixels>, scale: f32) -> bool {
 pub(in crate::desktop::stage) fn flatten(s: &mut Stage, start: usize, turn: Option<Placement>, clips: &[RoundedArea], opacity: f32) -> bool {
     let Some(mut group) = s.frame.items.get(start..).and_then(|items| Group::gather(items, start, &s.frame.stops, &s.layers.drawn)) else { return false };
     let (scale, Some(&clip)) = (s.scale, s.clips.last()) else { return false };
+    let limit = s.inner_clip(clip);
     let whole = match turn {
-        Some(t) => t.area(edges(&if t.is_flat() { group.bounds } else { whole_pixels(group.bounds, scale).dilate(px(1. / scale)) })).unwrap_or(clip),
+        Some(t) => t.area(edges(&if t.is_flat() { group.bounds } else { whole_pixels(group.bounds, scale).dilate(px(1. / scale)) })).unwrap_or(limit),
         None => group.bounds,
     };
     let whole = whole_pixels(whole, scale);
-    s.replay.cut(&whole, &clip);
-    let place = whole.intersect(&whole_pixels(clip, scale));
+    s.replay.cut_within(&whole, &clip, &limit);
+    let place = whole.intersect(&whole_pixels(limit, scale));
     if !place.is_empty() {
         group.bounds = match turn {
             Some(t) => {
-                let shown = if is_drawable(&group.bounds, scale) { Some(group.bounds) } else { seen(t.flat, &clip).filter(|_| t.is_flat()).map(|seen| group.bounds.intersect(&seen)) };
+                let shown = if is_drawable(&group.bounds, scale) { Some(group.bounds) } else { seen(t.flat, &limit).filter(|_| t.is_flat()).map(|seen| group.bounds.intersect(&seen)) };
                 let Some(shown) = shown.filter(|shown| !shown.is_empty() && is_drawable(shown, scale)) else { return false };
                 whole_pixels(shown, scale).dilate(px(1. / scale))
             }

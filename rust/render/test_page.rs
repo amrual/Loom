@@ -100,7 +100,7 @@ pub(super) fn open_with(
             let kinds = match name.split_once('.').unwrap().0 {
                 "app" => [0, 2, 0, 0],
                 "text" => [0, 0, 0, 4],
-                "scroll" => [1, 0, 1, 4],
+                "scroll" | "effects" => [1, 0, 1, 4],
                 _ => [2, 0, 0, 4],
             };
             list(&[&[text(name)][..], &kinds.map(int)].concat())

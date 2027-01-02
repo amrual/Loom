@@ -25,6 +25,8 @@ mod looks;
 mod motion;
 #[path = "hosted_particle_tests.rs"]
 mod particles;
+#[path = "hosted_picture_tests.rs"]
+mod pictures;
 #[path = "hosted_pointer_tests.rs"]
 mod pointer;
 #[path = "hosted_row_tests.rs"]

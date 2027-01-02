@@ -247,11 +247,15 @@ package struct LoomPageSlots {
     }
 
     mutating func invalidate() { cursor = 0 }
-    mutating func update(_ page: LoomBridgeObject, _ kinds: [Value], _ document: Document, _ children: [String: LoomChildDocument], controls: Bool = false, tracking: Bool = false, presented: [(key: Int, element: Element)] = [], presentation: UInt64? = nil, raises: Bool = false, still: [Value] = [], drawnFaces: Bool = false, follows: (Element) -> Bool, remove: (Element) -> Void) -> Bool? {
+    mutating func update(_ page: LoomBridgeObject, _ kinds: [Value], _ document: Document, _ children: [String: LoomChildDocument], follow: Int? = nil, tracking: Bool = false, presented: [(key: Int, element: Element)] = [], presentation: UInt64? = nil, raises: Bool = false, still: [Value] = [], drawnFaces: Bool = false, follows: (Element) -> Bool, remove: (Element) -> Void) -> Bool? {
         let same = page === source
+        let controls = follow != nil
         let host: Value = controls ? .list(presented.map { .int($0.key) }) : presentation.map { .int(Int(truncatingIfNeeded: $0)) } ?? .null
         var request: [Value] = [.string(controls ? "mediaUpdates" : "mediaSlots"), .list(kinds), .int(same ? cursor : 0), .bool(controls), host, .bool(raises), .list(still)]
-        if drawnFaces { guard controls else { return nil }; request.append(.bool(true)) }
+        if let follow {
+            request.append(.bool(drawnFaces))
+            request.append(.int(follow))
+        }
         guard var data = page.observe(request),
               let next = data.integer(8), let count = data.count(), let released = data.count() else { return nil }
         (edits, movesOnly) = (tracking && same && released != Int(UInt32.max) ? [] : nil, released == 0)
@@ -278,8 +282,7 @@ package struct LoomPageSlots {
             stale.remove(id)
             if kind == .textField, r.isAtEnd { fields[id] = rank; continue }
             guard let index = r.count(), let pin = r.integer(8), let frame = r.rect(), let opacity = r.double(), let flags = r.byte(),
-                  let route = controls ? 0 : r.byte(), let scrolls = controls ? r.count() : 0,
-                  scrolls == 0 || r.slice(4 * scrolls) != nil, let count = r.count() else { return nil }
+                  let route = r.byte(), let count = r.count() else { return nil }
             var chain: [Element] = [], clips: [Clip] = [], style = Style(), pose: LoomTransform3D?, slide: CGPoint?, cube: CubeFace?, cubePresentation: CubePresentation?, tracks: [LoomSlotTrack] = []
             for _ in 0..<count {
                 guard let tag = r.byte() else { return nil }

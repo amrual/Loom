@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomCoreAnimation
@@ -138,7 +139,10 @@ extension LoomPageLayers {
 extension HostedClipPlan {
     static func clip(_ control: LoomNativeControl, at frame: CGRect, ancestors first: Element?, isFlipped: Bool) -> [ObjectIdentifier] {
         let view = control.view
-        var plan = Self(frame: frame, flipsY: view.isFlipped != isFlipped, overflows: control.drawsOutsideFrame)
+        var plan = LoomHostedClip()
+        plan.frame = LoomControlRect(frame)
+        plan.flipsY = view.isFlipped != isFlipped
+        plan.overflows = control.drawsOutsideFrame
         let viewports = control.clipsToScrollViewport
         var paths: [CGPath] = []
         var owners: [ObjectIdentifier] = []
@@ -147,32 +151,44 @@ extension HostedClipPlan {
             ancestor = candidate.parent
             guard let clip = clip(of: candidate, viewports: viewports) else { continue }
             var corners = clip == .viewport ? nil : LoomCornerRadii(candidate.style.corners, fallback: candidate.style.cornerRadius)
-            let maximum = clip == .viewport ? 0 : corners.map { max($0.topLeading, $0.topTrailing, $0.bottomLeading, $0.bottomTrailing) } ?? candidate.style.cornerRadius
-            let rect = candidate.frame
+            let fallback = clip == .viewport ? 0 : candidate.style.cornerRadius
+            plan.bounds = LoomControlRect(candidate.frame)
+            plan.corners.0 = Double(corners?.topLeading ?? fallback)
+            plan.corners.1 = Double(corners?.topTrailing ?? fallback)
+            plan.corners.2 = Double(corners?.bottomLeading ?? fallback)
+            plan.corners.3 = Double(corners?.bottomTrailing ?? fallback)
+            plan.unlimited = corners?.masked == true
+            plan.continuous = corners?.continuous == true
+            _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, &plan)
             if case let .record(spec) = candidate.style.mask, let data = spec["path"]?.asString,
                let path = LoomPathData.path(data) {
-                let place = plan.place(rect)
-                var transform = CGAffineTransform(a: 1, b: 0, c: 0, d: place.scaleY, tx: place.origin.x, ty: place.origin.y)
+                var transform = CGAffineTransform(a: 1, b: 0, c: 0, d: plan.scaleY, tx: plan.local.x, ty: plan.pathY)
                 if let localPath = path.copy(using: &transform) {
-                    plan.addPath()
                     paths.append(localPath)
                     owners.append(ObjectIdentifier(candidate))
                 }
             }
-            let uniform = corners.map { $0.topLeading == $0.topTrailing && $0.topLeading == $0.bottomLeading && $0.topLeading == $0.bottomTrailing } ?? true
-            let radius = radius(maximum, in: rect.size, unlimited: corners?.masked == true)
-            guard let local = plan.addBounds(rect, radius: radius, uniform: uniform, continuous: corners?.continuous ?? false) else { continue }
+            guard plan.adds else { continue }
+            let local = plan.local.tokenRect
             if plan.flipsY, var flipped = corners {
-                (flipped.topLeading, flipped.bottomLeading) = (flipped.bottomLeading, flipped.topLeading)
-                (flipped.topTrailing, flipped.bottomTrailing) = (flipped.bottomTrailing, flipped.topTrailing)
+                flipped.topLeading = plan.corners.0
+                flipped.topTrailing = plan.corners.1
+                flipped.bottomLeading = plan.corners.2
+                flipped.bottomTrailing = plan.corners.3
                 corners = flipped
             }
-            paths.append(corners?.path(local) ?? CGPath(roundedRect: local, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            paths.append(corners?.path(local) ?? CGPath(roundedRect: local, cornerWidth: plan.radius, cornerHeight: plan.radius, transform: nil))
             owners.append(ObjectIdentifier(candidate))
         }
         let maskName = LoomNativeFollow.clipMaskName
         let host = view.layer
-        if let layer = host, layer.masksToBounds, plan.isDrawn(byCornerRadius: layer.cornerRadius) { paths = [] }
+        if !paths.isEmpty {
+            plan.finish = true
+            plan.count = paths.count
+            plan.layerRadius = host?.masksToBounds == true ? host?.cornerRadius ?? .nan : .nan
+            _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, &plan)
+            if plan.drawn { paths = [] }
+        }
         guard !paths.isEmpty else {
             if host?.mask?.name == maskName { host?.mask = nil }
             return owners
@@ -188,7 +204,7 @@ extension HostedClipPlan {
                 parent.mask = mask
             }
             mask.frame = CGRect(origin: .zero, size: frame.size)
-            if let continuous = plan.continuous, shapesContinuousClip(mask, continuous.rect, radius: continuous.radius) {
+            if plan.rounded, shapesContinuousClip(mask, plan.smooth.tokenRect, radius: plan.singleRadius) {
                 if mask.path != nil { mask.path = nil }
             } else {
                 shapesContinuousClip(mask, nil, radius: 0)

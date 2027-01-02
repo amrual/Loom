@@ -203,7 +203,7 @@ fn a_worker_uses_its_own_plan_and_rejects_an_unsolicited_copy() {
     assert!(is_done(open(other.id, setup, &[], &[]).cache));
     let ask = |request: &str, data: &[u8]| store(worker.id, request.as_bytes(), data);
     let begin = r#"{"op":"begin","path":"/skin","key":"p"}"#;
-    let list = r#"{"op":"list","pass":1,"names":["home"],"open":[]}"#;
+    let list = r#"{"op":"list","pass":1,"names":["home"],"open":[],"limit":-1}"#;
     let compiled = r#"{"op":"compiled","pass":1,"item":0,"id":"home","served":"v"}"#;
     let source = r#"{"op":"find","pass":1,"item":0,"id":"home","served":"v","folder":"","prelude":"p","source":7,"compares":false,"keepsSensitive":false}"#;
     let read = |cache, key: &str| {
@@ -212,7 +212,11 @@ fn a_worker_uses_its_own_plan_and_rejects_an_unsolicited_copy() {
     };
     assert!(is_refused(ask(compiled, b"outside")));
     taken(ask(begin, &[]));
-    taken(ask(list, &[]));
+    assert_eq!(taken(ask(list, &[])), br#"{"full":true,"workers":0}"#);
+    assert_eq!(taken(ask(r#"{"op":"batch","pass":1,"limit":0}"#, &[])), br#"{"index":1}"#);
+    assert_eq!(taken(ask(r#"{"op":"next","pass":1}"#, &[])), br#"{"index":0}"#);
+    assert!(is_refused(ask(r#"{"op":"next","pass":1}"#, &[])));
+    assert_eq!(taken(ask(r#"{"op":"batch","pass":1,"limit":1}"#, &[])), br#"{"index":0}"#);
     assert!(is_refused(ask(compiled, b"outside")));
     assert_eq!(taken(ask(source, b"Text(1)")), br#"{"compile":true}"#);
     taken(ask(compiled, b"local"));

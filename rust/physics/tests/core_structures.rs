@@ -401,6 +401,31 @@ fn pair_map_operations_rehash_and_backward_shift() {
     assert_eq!(map.find(pair_key(10, 20)), -1);
 }
 
+#[test]
+fn pair_map_ignores_empty_sentinel() {
+    let mut map = PairMap::with_capacity(4);
+    let initial_bytes = map.bytes();
+    assert_eq!(map.find(PairMap::EMPTY), -1);
+    map.update(PairMap::EMPTY, 99);
+    assert_eq!(map.find(PairMap::EMPTY), -1);
+    map.remove(PairMap::EMPTY);
+    assert!(map.is_empty());
+    assert_eq!(map.len(), 0);
+
+    for value in 0..32 {
+        map.insert(PairMap::EMPTY, value);
+    }
+    assert!(map.is_empty());
+    assert_eq!(map.len(), 0);
+    assert_eq!(map.bytes(), initial_bytes);
+    assert_eq!(map.find(PairMap::EMPTY), -1);
+
+    map.insert(pair_key(1, 2), 7);
+    map.remove(PairMap::EMPTY);
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.find(pair_key(1, 2)), 7);
+}
+
 #[derive(Clone, Debug)]
 struct MockState {
     flags: u32,

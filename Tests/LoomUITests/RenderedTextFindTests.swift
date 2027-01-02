@@ -225,3 +225,131 @@ func assertFind(_ view: LoomMacPageView, _ expected: [String: Int], segments: [S
         if let source, count == 1 { XCTAssertEqual(ranges.first, (source as NSString).range(of: query), file: file, line: line) }
     }
 }
+
+extension PageInteractionTests {
+    func testSelectingTallLiveTextKeepsGlyphsAndSearchResults() throws {
+        let source = try Self.fixture("interaction-selecting-tall-live-text-keeps-glyphs-and-search-results")
+        let view = try shown(openPage(source, width: 300, height: 400))
+        let content = (1...245).map { "Section \($0). View details." }.joined(separator: "\n")
+        set(view, "content", .string(content))
+        let element = try XCTUnwrap(view.element(id: "body"))
+        let layer = try XCTUnwrap(view.attachmentLayer(id: "body"))
+        let path = Value.list(sequence(first: element, next: \.parent).reversed().flatMap { [Value.int(Int($0.node)), .int(0), .null] })
+        let box = view.text.box(element, maxWidth: layer.bounds.width)
+        XCTAssertGreaterThan(layer.bounds.height * 2, CGFloat(LoomRuntimeLimits.bitmapSide))
+        XCTAssertNotNil(TextRasterizer.tallBitmap(size: layer.bounds.size, scale: 2, outset: box.outset))
+        let layouts = view.text.layouts
+        try assertFind(view, ["Section": 245])
+        func select(_ count: Int) throws -> CGRect {
+            let selection = Value.list([.int(-4), .int(4), .int(10), .list([.int(0), .int(count)]), .null])
+            XCTAssertNotNil(view.session.request([.string("markText"), path, selection], observing: true))
+            view.needsLayout = true
+            view.updateNow()
+            XCTAssertEqual(view.selectedPageText?.text, String(content.prefix(count)))
+            XCTAssertEqual(view.text.layouts, layouts)
+            XCTAssertTrue(view.text.box(element, maxWidth: layer.bounds.width) === box)
+            let fill = try XCTUnwrap(view.attachmentLayers(id: "body").compactMap { $0 as? CAShapeLayer }.first)
+            return try XCTUnwrap(fill.path).boundingBox
+        }
+        let first = try select(7)
+        try assertFind(view, ["Section": 245])
+        XCTAssertGreaterThan(try select(32).height, first.height)
+        layer.bounds.size.height = 4200
+        layer.setNeedsLayout()
+        let visible = box.origins.filter { $0.y < layer.bounds.maxY }.count
+        try assertFind(view, ["Section": visible])
+        XCTAssertGreaterThan(visible, 0)
+        XCTAssertLessThan(visible, 245)
+        let fill = try select(content.utf8.count)
+        XCTAssertLessThanOrEqual(fill.maxY, layer.bounds.maxY)
+        XCTAssertGreaterThan(fill.maxY, layer.bounds.maxY - 20)
+        view.clearTextSelection(inID: "body")
+        view.updateNow()
+        XCTAssertFalse(view.attachmentLayers(id: "body").contains { $0 is CAShapeLayer })
+        XCTAssertTrue(view.text.box(element, maxWidth: layer.bounds.width) === box)
+        try assertFind(view, ["Section": visible])
+    }
+
+    func testChangedTextDropsItsSelection() throws {
+        let view = try hostedPage(Self.fixture("interaction-changed-text-drops-its-selection"))
+        let element = try XCTUnwrap(view.element(id: "body"))
+        let point = CGPoint(x: element.frame.minX + 5, y: element.frame.midY)
+        send(.leftMouseDown, to: view, point, clicks: 2, at: 1)
+        send(.leftMouseUp, to: view, point, clicks: 2, at: 1.1)
+        XCTAssertEqual(view.selectedPageText?.text, "First")
+
+        set(view, "content", .string("Other answer"))
+
+        XCTAssertNil(view.selectedPageText?.text)
+        XCTAssertNil(view.selectedPageText?.range)
+    }
+
+    func testSelectionSwitchesAtThePaddedBitmapLimit() throws {
+        let view = try hostedPage(#"state h = 20\#nText("Selection").font(size: 16).selectable().frame(height: h).id("body")"#)
+        let limit = CGFloat(LoomRuntimeLimits.bitmapSide) / 2 - 2 * TextLayer.outset.height
+        for (height, scale, tall) in [(limit, 2, false), (limit + 0.5, 2, true), (limit + 0.5, 1, false), (limit + 0.5, 2, true)] {
+            _ = view.prepareScale(.init(percent: 100, backing: CGFloat(scale)))
+            set(view, "h", .double(height))
+            view.renderAtNewScale()
+            let size = CGSize(width: try XCTUnwrap(view.attachmentLayer(id: "body")).bounds.width, height: height)
+            let padded = TextRasterizer.bitmapSize(size, scale: CGFloat(scale), outset: TextLayer.outset)
+            let overflow = TextRasterizer.tallBitmap(size: size, scale: CGFloat(scale), outset: TextLayer.outset)
+            XCTAssertEqual(padded == nil, tall)
+            XCTAssertEqual(overflow != nil, tall)
+            if height == limit { XCTAssertEqual(padded?.1, LoomRuntimeLimits.bitmapSide) }
+            XCTAssertNotNil(view.attachmentLayer(id: "body"))
+        }
+    }
+
+    func testTextDragKeepsTheRasterWhileTheSelectedRangeStaysTheSame() throws {
+        hold(TextLayer.drawsIntoStores, false) { TextLayer.drawsIntoStores = $0 }
+        let view = try hostedPage(#"Text("Sphinx of black quartz, judge my vow.").font(size: 16).selectable().id("body")"#)
+        let element = try XCTUnwrap(view.element(id: "body"))
+        let text = try XCTUnwrap(view.attachmentLayer(id: "body"))
+        let frame = view.rect(of: element)
+        let start = CGPoint(x: frame.minX + 4, y: frame.midY)
+        let end = CGPoint(x: frame.minX + 45, y: frame.midY)
+        view.mouseDown(with: event(view, .leftMouseDown, start))
+        view.mouseDragged(with: event(view, .leftMouseDragged, end))
+        view.updateNow()
+        let range = try XCTUnwrap(view.selectedPageText?.range)
+        let generation = try XCTUnwrap(text.contents as AnyObject?)
+        let shown = try pixels(view)
+        view.mouseDragged(with: event(view, .leftMouseDragged, end))
+        XCTAssertEqual(view.selectedPageText?.range, range)
+        XCTAssertTrue(text.contents as AnyObject? === generation)
+        XCTAssertEqual(try pixels(view), shown)
+        let path = Value.list(sequence(first: element, next: \.parent).reversed().flatMap { [Value.int(Int($0.node)), .int(0), .null] })
+        let rectangle = Value.list([.int(4), .int(0), .int(41), .int(16)])
+        let mark = [Value.string("markText"), path, .int(range.location), .int(NSMaxRange(range)), .int(0xffff0000), .list([rectangle])]
+        XCTAssertNotNil(view.session.request(mark, observing: true))
+        view.needsLayout = true
+        view.updateNow()
+        let changed = try pixels(view)
+        XCTAssertNotEqual(changed, shown)
+        view.mouseDragged(with: event(view, .leftMouseDragged, end))
+        XCTAssertNotEqual(try pixels(view), changed)
+        let next = CGPoint(x: end.x + 30, y: end.y)
+        view.mouseDragged(with: event(view, .leftMouseDragged, next))
+        XCTAssertNotEqual(view.selectedPageText?.range, range)
+        XCTAssertNotEqual(try pixels(view), shown)
+        view.mouseUp(with: event(view, .leftMouseUp, next))
+    }
+
+    func testShiftClickAtTheEndOfSelectableTextIncludesTheLastLetter() throws {
+        let view = try openPage(Self.fixture("interaction-shift-click-at-the-end-of-selectable-text-includes-the-last-letter"), width: 300, height: 40)
+        view.updateNow()
+        let element = try XCTUnwrap(view.element(id: "body"))
+        let box = view.text.box(element, maxWidth: element.frame.width)
+        _ = try XCTUnwrap(box.lines.first)
+        let frame = view.rect(of: element)
+        let end = CGPoint(x: frame.minX + box.origins[0].x + CTLineGetOffsetForStringIndex(box.lines[0], 17, nil) - 1, y: frame.midY)
+        let start = CGPoint(x: frame.minX + 4, y: frame.midY)
+        send(.leftMouseDown, to: view, start, clicks: 2, at: 1)
+        send(.leftMouseUp, to: view, start, clicks: 2, at: 1.1)
+        XCTAssertEqual(view.selectedPageText?.range, NSRange(location: 0, length: 5))
+        view.mouseDown(with: event(view, .leftMouseDown, end, flags: .shift))
+        view.mouseUp(with: event(view, .leftMouseUp, end, flags: .shift))
+        XCTAssertEqual(view.selectedPageText?.text, "alpha bravo gamma")
+    }
+}

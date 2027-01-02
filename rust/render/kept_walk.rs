@@ -8,7 +8,7 @@ use crate::desktop::{
         stage, Shape,
     },
 };
-use gpui::{Bounds, Pixels};
+use gpui::{Bounds, Pixels, point, px};
 use loom_render::{
     drawing::{Command, Effect, MaskKind, Scene, Step},
     planes::Part,
@@ -23,6 +23,45 @@ thread_local! {
 }
 
 #[derive(Clone)]
+pub(in super::super) struct RowSource {
+    pub start: u32,
+    pub end: u32,
+    pub items_start: u32,
+    pub items_end: u32,
+    pub alpha: f64,
+    pub outer: Option<Bounds<Pixels>>,
+    pub wholes: Range<usize>,
+}
+
+pub(in super::super) struct RowCapture {
+    pub at: usize,
+    pub end: usize,
+    pub item_start: usize,
+    pub row_cuts: Vec<usize>,
+    pub handled: bool,
+    pub packed: Option<(usize, u32)>,
+    pub cut_items: Vec<(u32, u32)>,
+    pub cut_positions: Vec<(usize, usize)>,
+    pub nested: Vec<RowSource>,
+}
+
+impl RowCapture {
+    pub(in super::super) fn new(at: usize, end: usize, row_cuts: Vec<usize>) -> Self {
+        Self {
+            at,
+            end,
+            item_start: 0,
+            row_cuts,
+            handled: false,
+            packed: None,
+            cut_items: Vec::new(),
+            cut_positions: Vec::new(),
+            nested: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone)]
 struct Row {
     command: u32,
     count: u32,
@@ -32,8 +71,12 @@ struct Row {
     stretch: LoomStretch,
     pictures: Range<usize>,
     alphas: Range<usize>,
+    cuts: Range<usize>,
+    sources: Range<usize>,
+    row_len: u32,
     age: u8,
     is_still: bool,
+    is_packed: bool,
     has_path: bool,
     is_refused: bool,
 }
@@ -47,6 +90,8 @@ pub(in super::super) struct Rows {
     pictures: Vec<[u32; 3]>,
     seen: Vec<[u32; 3]>,
     alphas: Vec<(u32, super::super::exit_groups::Alpha)>,
+    cuts: Vec<(u32, u32)>,
+    sources: Vec<RowSource>,
     kept: Vec<KeptRange>,
     children: Vec<Rows>,
 }
@@ -62,6 +107,8 @@ impl Rows {
         self.rows.clear();
         self.pictures.clear();
         self.alphas.clear();
+        self.cuts.clear();
+        self.sources.clear();
         self.children.clear();
     }
 
@@ -94,6 +141,8 @@ impl<'a> KeptWalk<'a> {
         now.rows.clear();
         now.pictures.clear();
         now.alphas.clear();
+        now.cuts.clear();
+        now.sources.clear();
         now.kept.clear();
         now.drawn = Some((surface, session));
         let Some(scene) = scene else {
@@ -143,6 +192,10 @@ impl<'a> KeptWalk<'a> {
 
     pub(in super::super) fn first(&self) -> usize {
         self.now.kept.first().map_or(usize::MAX, |kept| kept.first as usize)
+    }
+
+    pub(in super::super) fn candidate_end(&self, hosted_depth: usize, at: usize) -> Option<usize> {
+        (self.depth == hosted_depth).then(|| self.starting_at(at).0.map(|kept| at + kept.count as usize)).flatten()
     }
 
     fn starting_at(&self, at: usize) -> (Option<KeptRange>, usize) {
@@ -261,11 +314,10 @@ impl Painter<'_> {
         {
             return Ok(None);
         }
-        let walk = batch.kept.as_mut().unwrap();
-        let last = walk.last;
+        let last = batch.kept.as_ref().unwrap().last;
         let old = last.previous(&kept).filter(|old| old.look == look && old.age < LONGEST);
         if let Some(old) = old.filter(|old| old.is_refused) {
-            walk.now.rows.push(Row { command: kept.first, age: old.age + 1, ..old.clone() });
+            batch.kept.as_mut().unwrap().now.rows.push(Row { command: kept.first, age: old.age + 1, ..old.clone() });
             return Ok(None);
         }
         let commands = &self.scene.commands[at..end];
@@ -278,8 +330,7 @@ impl Painter<'_> {
         {
             return Ok(None);
         }
-        let walk = batch.kept.as_mut().unwrap();
-        let first = walk.now.pictures.len();
+        let first = batch.kept.as_ref().unwrap().now.pictures.len();
         let mut old = old;
         if !self.scene.masks.is_empty() {
             for command in commands {
@@ -294,16 +345,27 @@ impl Painter<'_> {
                 });
             }
         }
+        let has_capture = batch.recording_row.as_ref().is_some_and(|cap| cap.at == at && cap.end == end);
         if let Some(old) = old {
             let pictures = &last.pictures[old.pictures.clone()];
             let [dx, dy] = [0, 1].map(|axis| (origin[axis] - old.origin[axis]) * scale);
             let is_whole = [dx, dy].iter().all(|d| (d - d.round()).abs() < 0.001);
             let is_seen = old.clip == clip && (!old.is_still || dx == 0. && dy == 0.);
             if old.has_path && (dx != 0. || dy != 0.) {
-                walk.now.rows.push(Row { command: kept.first, is_refused: true, ..old.clone() });
+                batch.kept.as_mut().unwrap().now.rows.push(Row { command: kept.first, is_refused: true, ..old.clone() });
                 return Ok(None);
             }
-            if is_whole && is_seen && pictures.iter().all(|&[id, tint, stamp]| media::loom_image_keep(id, tint) == stamp) {
+            let saved_cuts = &last.cuts[old.cuts.clone()];
+            let saved_sources = &last.sources[old.sources.clone()];
+            let cuts_match = !has_capture || {
+                let cap = batch.recording_row.as_ref().unwrap();
+                cap.row_cuts.iter().all(|&c| saved_cuts.binary_search_by_key(&((c - at) as u32), |&(cmd, _)| cmd).is_ok())
+                    && self.scene.exits.nested_sources(at + 1..end).all(|s| {
+                        let (rs, re) = ((s.start - at) as u32, (s.end - at) as u32);
+                        saved_sources.iter().any(|k| k.start == rs && k.end == re)
+                    })
+            };
+            if cuts_match && is_whole && is_seen && pictures.iter().all(|&[id, tint, stamp]| media::loom_image_keep(id, tint) == stamp) {
                 let [dx, dy] = [dx, dy].map(|d| (d.round() / scale) as f32);
                 let stretch = loom_replay(last.number, old.stretch.start, old.stretch.end, dx, dy);
                 if stretch.whole {
@@ -312,12 +374,27 @@ impl Painter<'_> {
                     for &(offset, alpha) in saved_alphas {
                         batch.exit_alphas.insert(stretch.start as usize + offset as usize, alpha);
                     }
+                    let shift = point(px(dx), px(dy));
+                    let shifted_sources: Vec<RowSource> = saved_sources.iter().map(|source| {
+                        let outer = source.outer.map(|outer| if outer == old.clip { clip } else { outer + shift });
+                        RowSource { outer, wholes: 0..0, ..source.clone() }
+                    }).collect();
+                    let (first_cut, first_source) = {
+                        let now = &mut batch.kept.as_mut().unwrap().now;
+                        let first_cut = now.cuts.len();
+                        now.cuts.extend_from_slice(saved_cuts);
+                        let first_source = now.sources.len();
+                        now.sources.extend(shifted_sources.iter().cloned());
+                        (first_cut, first_source)
+                    };
                     let row = Row {
                         command: kept.first,
                         origin,
                         stretch,
                         pictures: first..first + pictures.len(),
                         alphas: first_alpha..first_alpha + saved_alphas.len(),
+                        cuts: first_cut..first_cut + saved_cuts.len(),
+                        sources: first_source..first_source + shifted_sources.len(),
                         age: old.age + 1,
                         ..old.clone()
                     };
@@ -325,14 +402,30 @@ impl Painter<'_> {
                     now.pictures.extend_from_slice(pictures);
                     now.alphas.extend_from_slice(saved_alphas);
                     now.rows.push(row);
+                    if has_capture {
+                        let wholes_now = batch.wholes.len();
+                        let cap = batch.recording_row.as_mut().unwrap();
+                        cap.handled = true;
+                        cap.item_start = stretch.start as usize;
+                        if old.is_packed {
+                            cap.packed = Some((stretch.start as usize, old.row_len));
+                            cap.cut_items = saved_cuts.to_vec();
+                        } else {
+                            cap.cut_positions = cap.row_cuts.iter().map(|&c| {
+                                let i = saved_cuts.binary_search_by_key(&((c - at) as u32), |&(cmd, _)| cmd).unwrap();
+                                (stretch.start as usize + saved_cuts[i].1 as usize, wholes_now)
+                            }).collect();
+                        }
+                        cap.nested = shifted_sources;
+                    }
                     batch.spend(commands.len())?;
                     return Ok(Some(end));
                 }
             }
         }
-        let mut row = Row { command: kept.first, count: kept.count, look, origin, clip, stretch: LoomStretch::default(), pictures: 0..0, alphas: 0..0, age: 0, is_still: false, has_path: false, is_refused: true };
+        let mut row = Row { command: kept.first, count: kept.count, look, origin, clip, stretch: LoomStretch::default(), pictures: 0..0, alphas: 0..0, cuts: 0..0, sources: 0..0, row_len: 0, age: 0, is_still: false, is_packed: false, has_path: false, is_refused: true };
         if !commands.iter().all(repeats) || commands.iter().any(|c| matches!(c.step, Step::Group { end: until, .. } if until as usize > end)) {
-            walk.now.rows.push(row);
+            batch.kept.as_mut().unwrap().now.rows.push(row);
             return Ok(None);
         }
         let seen = std::mem::take(&mut batch.kept.as_mut().unwrap().now.seen);
@@ -341,17 +434,46 @@ impl Painter<'_> {
         let item_start = stage(|s| s.frame.items.len());
         let before = extras(batch);
         record(kept.count as usize >= MIN_ITEMS);
-        let result = self.walk_steps(batch, at..end, canvas);
+        let mut cut_items = Vec::new();
+        let mut cut_positions = Vec::new();
+        let result = if has_capture {
+            let row_cuts = {
+                let cap = batch.recording_row.as_mut().unwrap();
+                cap.handled = true;
+                cap.item_start = item_start;
+                std::mem::take(&mut cap.row_cuts)
+            };
+            cut_items.reserve(row_cuts.len());
+            cut_positions.reserve(row_cuts.len());
+            let mut walked = Ok(());
+            for pair in row_cuts.windows(2) {
+                let items_now = stage(|s| s.frame.items.len());
+                cut_positions.push((items_now, batch.wholes.len()));
+                cut_items.push(((pair[0] - at) as u32, (items_now - item_start) as u32));
+                walked = self.walk_steps(batch, pair[0]..pair[1], canvas);
+                if walked.is_err() { break; }
+            }
+            if walked.is_ok() {
+                let items_now = stage(|s| s.frame.items.len());
+                cut_positions.push((items_now, batch.wholes.len()));
+                cut_items.push(((end - at) as u32, (items_now - item_start) as u32));
+            }
+            walked
+        } else {
+            self.walk_steps(batch, at..end, canvas)
+        };
         let mut stretch = loom_record_end();
         let mut seen = SEEN.take().unwrap_or_default();
         let is_alone = extras(batch) == before;
         batch.next_row = next;
         result?;
+        let mut packed_slot = None;
+        let row_len = stretch.end.saturating_sub(stretch.start);
         if is_alone && stretch.whole && seen.iter().all(|picture| picture[2] != 0) {
             let entries = batch.exit_alphas.entries();
             let alpha_from = entries.partition_point(|e| e.1 < item_start);
             let row_alphas = &entries[alpha_from..];
-            let pack = batch.hosted_depth > 0 || self.scene.exits.sources.is_empty();
+            let pack = batch.hosted_depth > 0 || self.scene.exits.sources.is_empty() || has_capture;
             let packed_alphas: Box<[(u32, f64)]> = if pack && !row_alphas.is_empty() {
                 row_alphas.iter().filter_map(|&(alpha, at)| match alpha {
                     super::super::exit_groups::Alpha::Fill(value) => Some(((at - item_start) as u32, value)),
@@ -367,6 +489,7 @@ impl Painter<'_> {
             });
             let first_alpha = batch.kept.as_ref().unwrap().now.alphas.len();
             if retained {
+                packed_slot = Some((stretch.start as usize, row_len));
                 if !row_alphas.is_empty() {
                     batch.exit_alphas.truncate(item_start);
                 }
@@ -374,9 +497,45 @@ impl Painter<'_> {
                 let stored: Vec<_> = row_alphas.iter().map(|&(alpha, at)| ((at - item_start) as u32, alpha)).collect();
                 batch.kept.as_mut().unwrap().now.alphas.extend(stored);
             }
+            let (first_cut, first_source, saved_source_count) = {
+                let nested: &[RowSource] = if has_capture {
+                    &batch.recording_row.as_ref().unwrap().nested
+                } else {
+                    &[]
+                };
+                let now = &mut batch.kept.as_mut().unwrap().now;
+                let first_cut = now.cuts.len();
+                now.cuts.extend_from_slice(&cut_items);
+                let first_source = now.sources.len();
+                for source in nested {
+                    if !now.sources[first_source..].iter().any(|k| k.start == source.start && k.end == source.end) {
+                        now.sources.push(RowSource { wholes: 0..0, ..source.clone() });
+                    }
+                }
+                (first_cut, first_source, now.sources.len() - first_source)
+            };
             let walk = batch.kept.as_mut().unwrap();
             walk.now.pictures.append(&mut seen);
-            row = Row { stretch, pictures: first..walk.now.pictures.len(), alphas: first_alpha..walk.now.alphas.len(), is_still: stretch.cut, has_path, is_refused: false, ..row };
+            row = Row {
+                stretch,
+                pictures: first..walk.now.pictures.len(),
+                alphas: first_alpha..walk.now.alphas.len(),
+                cuts: first_cut..first_cut + cut_items.len(),
+                sources: first_source..first_source + saved_source_count,
+                row_len,
+                is_still: stretch.cut,
+                is_packed: retained,
+                has_path,
+                is_refused: false,
+                ..row
+            };
+        }
+        if has_capture {
+            let cap = batch.recording_row.as_mut().unwrap();
+            cap.handled = true;
+            cap.packed = packed_slot;
+            cap.cut_items = cut_items;
+            cap.cut_positions = cut_positions;
         }
         let walk = batch.kept.as_mut().unwrap();
         walk.now.rows.push(row);

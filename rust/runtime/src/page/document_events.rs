@@ -101,6 +101,10 @@ impl Page<'_> {
         }
     }
 
+    pub fn take_user_turned(&mut self) -> bool {
+        std::mem::take(&mut self.user_turned)
+    }
+
     pub fn holds_live_scroll(&self) -> bool {
         self.document_events.live_scroll.as_ref().is_some_and(|live| live.precise)
             && self.interaction.as_ref().is_some_and(|state| state.controls.has_fingers_on_trackpad())

@@ -37,7 +37,7 @@ struct LoomLayerCanvas {
 
 extension LoomLayerCanvas {
     init?(covering frame: CGRect, scale: CGFloat? = nil) {
-        layout = loom_picture_layer_open(LoomPictureRect(frame), scale ?? 1, scale != nil, nil)
+        layout = loom_picture_layer_open(LoomPictureRect(frame), scale ?? 1, scale != nil, nil, nil)
         guard let opened = try? LoomBridgeObject(layout.answer) else { return nil }
         layer = opened
     }

@@ -188,7 +188,7 @@ open class SimpleLayer: LoomHostLayer {
         var target = LoomPictureTarget()
         target.action = LOOM_TARGET_PLACE
         target.picture = LoomLayerImage(width: Double(picture.width), height: Double(picture.height), scale: contentsScale, gravity: contentsGravity.rawValue, minifyNearest: minificationFilter == .nearest, magnifyNearest: magnificationFilter == .nearest)
-        let placed = loom_picture_layer_open(LoomPictureRect(runFrame), Self.screenScale, false, &target)
+        let placed = loom_picture_layer_open(LoomPictureRect(runFrame), Self.screenScale, false, &target, nil)
         return (placed.frame.rect, target.nearest)
     }
 
@@ -345,8 +345,7 @@ open class SimpleLayer: LoomHostLayer {
 
     public func animateContents() {
         guard isInHierarchy, picture != nil else { return }
-        let now = LoomHostMotion.now()
-        animationPlayer.add("arrival", [.number(0), .number(1)], begin: now, duration: LoomLayerTrack.contentsDuration, content: .arrival(now), forKey: "contents")
+        animationPlayer.add("arrival", [.number(0), .number(1)], begin: LoomHostMotion.now(), duration: LoomLayerTrack.contentsDuration, forKey: "contents")
     }
 
     public func removeAnimation(forKey key: String) {

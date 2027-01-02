@@ -110,6 +110,40 @@ pub(super) struct Stage {
 }
 
 #[test]
+fn updated_text_batches_keep_the_frames_of_a_fresh_page() {
+    for (source, rows, columns, rounds) in [
+        (include_str!("../../../../Tests/Fixtures/text-batch.loom"), 2, 3, 3),
+        (include_str!("../../../../Tests/Fixtures/text-batch.loom"), 14, 3, 3),
+        (include_str!("../../../../Tests/Fixtures/text-batch.loom"), 30, 3, 3),
+        (include_str!("../../../../Tests/Fixtures/text-equal-widths.loom"), 20, 3, 2),
+        (include_str!("../../../../Tests/Fixtures/text-hard-break.loom"), 20, 2, 1),
+    ] {
+        let source = source.replace("range(2)", &format!("range({rows})"));
+        let open = |source: &str| {
+            let mut page = Stage::open(source);
+            page.size = [260., 900.];
+            page.draw(0., &[]);
+            page
+        };
+        let mut page = open(&source);
+        for round in 1..=rounds {
+            page.draw(round as f64, &[("round", Input::Int(round))]);
+            let fresh = open(&source.replace("state round = 0", &format!("state round = {round}")));
+            for row in 0..rows {
+                for column in 0..columns {
+                    let id = format!("text{column}-{row}");
+                    let frame = |page: &Stage| {
+                        let at = page.instance(&id);
+                        page.page(|live| live.page.control_frame(at).unwrap())
+                    };
+                    assert_eq!(frame(&page), frame(&fresh), "{id} in round {round}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn shader_fill_unresolved_does_not_wake() {
     let mut stage = Stage::open(r#"MetalView("packaged", animated: true).frame(width: 60, height: 60)"#);
     stage.draw(0., &[]);
@@ -161,7 +195,7 @@ impl Drop for Stage {
         }
         if kind == host::LETTER_FRAMES {
             let question = find::<Vec<u8>>(request).unwrap();
-            let count = u32::from_le_bytes(question[32..36].try_into().unwrap()) / 2;
+            let count = u32::from_le_bytes(question[32..36].try_into().unwrap());
             let frames: Vec<_> = (0..count).map(|at| [Input::Int(0), Input::Double(f64::from(at) * 10.), Input::Double(0.), Input::Double(9.), Input::Double(16.)]).collect();
             let frames: Vec<_> = frames.iter().map(|frame| Input::List(frame)).collect();
             assert!(host::answer(request, Some(&packet(b"LPI1", &frames))));

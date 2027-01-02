@@ -2128,6 +2128,23 @@ impl PointerPage {
                 host::HOSTED_ACTIONS if hit == 3 => list(&[list(&[
                     text("Copy"), text("code"), int(9), int(1), int(2), int(15), int(10),
                 ])]),
+                host::HOSTED_ACTIONS | host::TEXT_HIT if hit == 5 => {
+                    let peer = [vec![7, 1, 0, 0, 0], text("peer")[1..].to_vec(), int(42)].concat();
+                    let mention = [num(30.2529296875), int(0), num(36.00390625), int(18)];
+                    let copy = [int(250), int(0), int(40), int(16)];
+                    if kind == host::HOSTED_ACTIONS {
+                        list(&[
+                            list(&[&[text("@alex"), text("mention"), peer][..], &mention].concat()),
+                            list(&[&[text("Copy"), text("copy"), text("code")][..], &copy].concat()),
+                        ])
+                    } else {
+                        let parts = list(&[
+                            list(&[vec![1], text("mention"), peer, text("pointingHand"), list(&[list(&mention)])]),
+                            list(&[vec![2], text("copy"), text("code"), text("crosshair"), list(&[list(&copy)])]),
+                        ]);
+                        list(&[vec![1], vec![0], list(&[int(0), int(0), parts])])
+                    }
+                }
                 host::TEXT_HIT | host::SPOILER_HIT if hit == 4 => {
                     POINTER_TEXT_CALLS.set(POINTER_TEXT_CALLS.get() + 1);
                     return;
@@ -2952,6 +2969,125 @@ fn spoken_text_action_on_text() {
 #[test]
 fn spoken_text_action_on_container() {
     check_spoken_text_action(true);
+}
+
+#[test]
+fn mention_and_copy_dispatch_only_the_hit_action() {
+    let page = PointerPage::at_size(r#"
+        state seen = []
+        state taps = 0
+        ZStack(alignment: .topLeading) {
+            Text(spans: [["text": "Ping @alex about the build", "host": "body", "gen": 1]])
+                .font(size: 13).frame(width: 300, height: 16).id("target")
+        }.onTap { taps += 1 }.onTextAction { seen.append([phase, id]) }
+    "#, 5, [320, 80], 1., 0);
+    let [x, y] = page.center();
+    let mention = [x - 150. + 30.2529296875 + 36.00390625 / 2., y + 1.];
+    let copy = [x - 150. + 270., y];
+    let plain = [x - 150. + 3., y];
+    let value = |slot| ask(page.0, &[text("read"), int(slot)]).unwrap();
+    let event = |phase, id| list(&[text(phase), text(id)]);
+    let hover = |at| page.send(2, at, &[vec![0], vec![1]]);
+    hover(mention);
+    hover([mention[0] + 1., mention[1]]);
+    let mut seen = vec![event("enter", "mention")];
+    assert_eq!(value(0), list(&seen));
+    let cursor = hover(copy);
+    assert!(cursor.windows(9).any(|w| w == b"crosshair"));
+    seen.extend([event("exit", "mention"), event("enter", "copy")]);
+    assert_eq!(value(0), list(&seen));
+    hover([-1., -1.]);
+    seen.push(event("exit", "copy"));
+    assert_eq!(value(0), list(&seen));
+    let click = |at| {
+        page.send(0, at, &[int(1)]);
+        page.send(1, at, &[vec![0], vec![1]]);
+    };
+    click(mention);
+    seen.push(event("tap", "mention"));
+    assert_eq!(value(0), list(&seen));
+    assert_eq!(value(1), int(0));
+    use Input::{Double, Text};
+    assert_eq!(super::queries::query(page.0, &[Text("inlineAction"), Double(plain[0]), Double(plain[1])]), None);
+    click(plain);
+    assert_eq!(value(0), list(&seen));
+    assert_eq!(value(1), int(1));
+}
+
+#[test]
+fn hosted_mention_and_copy_keep_their_spoken_labels_and_rights() {
+    use loom_runtime::{access::{Allowed, ToldRole}, model::Frame};
+    use super::input::{integer, list as items, packet, text as label};
+    for disabled in [true, false] {
+        let page = PointerPage::at_size(&format!(r#"
+            ZStack(alignment: .topLeading) {{
+                Text(spans: [["text": "Ping @alex about the build", "host": "body", "gen": 1]])
+                    .font(size: 13).frame(width: 300, height: 16).disabled({disabled})
+            }}.onTextAction {{ }}
+        "#), 5, [320, 80], 1., 0);
+        let area = Frame { x: 0., y: 0., width: 320., height: 80. };
+        let data = read(super::told(page.0, false, area)).unwrap();
+        packet(&data, |root| {
+            let rows = items(root)?;
+            assert_eq!(rows.len(), 3);
+            assert_eq!(label(items(rows[0])?[12])?, "Ping @alex about the build");
+            for (row, name) in rows[1..].iter().zip(["@alex", "Copy"]) {
+                let link = items(*row)?;
+                assert_eq!(label(link[12])?, name);
+                assert_eq!(integer::<u32>(link[2])?, ToldRole::Link as u32);
+                let rights = Allowed(integer(link[3])?);
+                assert_eq!(rights.has(Allowed::PRESS), !disabled);
+                assert_eq!(rights.has(Allowed::MENU), !disabled);
+            }
+            Some(())
+        }).unwrap();
+    }
+}
+
+#[test]
+fn only_one_spoiler_reveal_reaches_the_document() {
+    let page = PointerPage::at_size(r#"
+        state shown = false
+        state reveals = 0
+        state phases = ""
+        VStack {
+            Text(spans: [["text": "Code "], ["text": "123456", "spoiler": !shown]]).id("target")
+        }.padding(leading: 10, top: 10).onTextAction {
+            phases = phases + phase + ":" + id + ";"
+            if phase == "reveal" { shown = true reveals += 1 }
+        }
+    "#, 2, [400, 200], 1., 0);
+    let value = |slot| ask(page.0, &[text("read"), int(slot)]).unwrap();
+    let click = |at| {
+        page.send(0, at, &[int(1)]);
+        page.send(1, at, &[vec![0], vec![1]]);
+    };
+    click([-1., -1.]);
+    assert_eq!(value(1), int(0));
+    let at = page.center();
+    for _ in 0..2 {
+        click(at);
+        assert_eq!(value(1), int(1));
+        assert_eq!(value(2), text("reveal:spoiler;"));
+    }
+}
+
+#[test]
+fn disabled_spoiler_hit_goes_to_the_row() {
+    let page = PointerPage::at_size(r#"
+        state taps = 0
+        VStack {
+            HStack {
+                Text("Your code is ||123456||, keep it").id("target").markdown(.rich).disabled(true)
+            }.padding(10).onTap { taps = taps + 1 }
+        }
+    "#, 2, [400, 200], 1., 0);
+    let at = page.center();
+    use loom_runtime::session::Input::{Double, Text};
+    assert_eq!(super::queries::query(page.0, &[Text("concealed"), Double(at[0]), Double(at[1])]), None);
+    page.send(0, at, &[int(1)]);
+    page.send(1, at, &[vec![0], vec![1]]);
+    assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), int(1));
 }
 
 #[test]
@@ -6835,6 +6971,60 @@ fn rows_that_the_mac_moves_itself_are_the_same_in_a_rigid_list() {
     assert_eq!((&free[2..], &rigid[2..]), (&end[2..], &end[2..]));
     assert!(free[..2] != end[..2] && rigid[..2] == end[..2], "{free:?} {rigid:?}");
     assert_ne!(play(0, false)[0][2..], end[2..]);
+}
+
+#[test]
+fn field_projection_includes_repeated_lists_but_leaves_plain_rows_alone() {
+    let host = PointerPage::at_size(r#"
+        state value = ""
+        VStack {
+            for group in [0, 1] key group {
+                ScrollView { List { for n in range(60) key n {
+                    if n == 50 { TextField(text: $value) } else { Text("row") }
+                } } }.frame(height: 40)
+            }
+            ScrollView { List { for n in range(60) key n { Text("plain") } } }.frame(height: 40)
+        }
+    "#, 1, [220, 120], 1., 0);
+    let windows = || crate::with_page_snapshot(host.0, |s| {
+        s.session.instances().iter().filter_map(|i| s.session.lazy_rows(i.identity).map(|(_, range)| range)).collect::<Vec<_>>()
+    }).unwrap();
+    let before = windows();
+    assert_eq!(before.len(), 3);
+    assert!(before.iter().all(|range| range.len() < 60));
+    ask(host.0, &[text("projectChanges"), text("fields")]).unwrap();
+    assert_eq!(windows(), [0..60, 0..60, before[2].clone()]);
+    ask(host.0, &[text("projectChanges"), text("fields")]).unwrap();
+    assert_eq!(windows(), [0..60, 0..60, before[2].clone()]);
+}
+
+#[test]
+fn the_row_query_prefers_the_fitting_list_and_obeys_a_host_scope() {
+    let host = PointerPage::at_size(r#"
+        ViewThatFits {
+            ScrollView { List { for n in range(500) key n { Text("one").id("row-" + n) } } }.frame(width: 3000)
+            ScrollView { List { for n in range(500) key n { Text("two").id("row-" + n) } } }
+        }
+    "#, 1, [200, 30], 1., 0);
+    let page = host.0;
+    let lists = crate::with_page_snapshot(page, |s| {
+        let items = s.session.instances();
+        items.iter().filter_map(|i| {
+            s.session.lazy_rows(i.identity)?;
+            Some((i.identity.0, items[i.parent? as usize].identity.0))
+        }).collect::<Vec<_>>()
+    }).unwrap();
+    assert_eq!(lists.len(), 2);
+    let find = |scope| {
+        let packet = super::queries::query(page, &[Input::Text("listRow"), scope, Input::Text("row-497")]).unwrap();
+        if packet.len() == 8 { return None; }
+        assert_eq!(&packet[16..], &497u32.to_le_bytes());
+        Some(u64::from_le_bytes(packet[8..16].try_into().unwrap()))
+    };
+    assert_eq!(find(Input::Null), Some(lists[1].0));
+    assert_eq!(find(Input::Int(lists[0].1 as i64)), Some(lists[0].0));
+    assert_eq!(find(Input::Int(lists[1].0 as i64)), Some(lists[1].0));
+    assert_eq!(find(Input::Int(-1)), None);
 }
 
 #[test]

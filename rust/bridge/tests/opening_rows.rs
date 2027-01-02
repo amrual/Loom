@@ -3,6 +3,8 @@
 use loom_compiler::{Options, libraries::Libraries};
 use loom_runtime::access::AccessHost;
 use loom_runtime::controls::Point;
+use loom_runtime::controls::actions::Tap;
+use loom_runtime::controls::batch::{Input as Held, TimedInput};
 use loom_runtime::display::{Grid, HostWallpaper, Step as Drawn};
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
@@ -146,6 +148,11 @@ impl Chat {
         self.page.step(&[], scrolls, surface, &mut Words).unwrap();
     }
 
+    fn hear(&mut self, event: Held<'_>) {
+        let (input, surface) = (TimedInput { time: self.now, event }, self.surface());
+        self.page.step_inputs(&[], &[input], surface, &mut Words, |_, _, _| Tap::default()).unwrap();
+    }
+
     fn send(&mut self, event: Event<'_>) {
         self.page.with_session(|session| session.step(&[event])).unwrap();
     }
@@ -186,7 +193,9 @@ impl Chat {
                 Step::Open => chat.send(Event::Set(SlotId(1), Input::Bool(true))),
                 Step::Wait => {}
                 Step::Rest => {
-                    chat.page.pointer_look(Point { x: 955.0, y: 700.0 }).unwrap();
+                    chat.page.set_keeps_hovered(true);
+                    chat.page.set_looks_again(true);
+                    chat.hear(Held::Hover { point: Point { x: 955.0, y: 700.0 }, leave_local: None, content_changed: false });
                 }
                 Step::Scroll(distance) => chat.scroll(*distance),
                 Step::Replace => {
@@ -257,6 +266,15 @@ fn a_chat_scrolled_while_it_opens_has_the_picture_of_one_opened_whole() {
 }
 
 #[test]
+fn a_resting_pointer_sees_the_bar_without_finishing_an_opening() {
+    use Step::{Open, Rest, Wait};
+    let first = Chat::play(true, &[Rest, Open]);
+    assert!(first.awaits());
+    assert!(first.indicator() > 0.0);
+    assert!(!Chat::play(true, &[Rest, Open, Wait]).awaits());
+}
+
+#[test]
 fn the_scroll_bar_of_a_chat_opened_in_two_frames_stays_as_it_was() {
     use Step::{Open, Replace, Rest, Scroll, Wait};
     let (up, back) = (Scroll(-160.0), Scroll(400.0));
@@ -271,8 +289,8 @@ fn the_scroll_bar_of_a_chat_opened_in_two_frames_stays_as_it_was() {
         let (now, later) = (Chat::play(false, steps), Chat::play(true, steps));
         assert_eq!(later.picture(), now.picture(), "{name}");
         assert_eq!(later.indicator(), now.indicator(), "{name}");
-        assert_eq!(later.indicator() > 0.0, *shows, "{name}");
         if *shows {
+            assert!(later.indicator() > 0.0, "{name}");
             assert_eq!(later.place_of_rows(), now.place_of_rows(), "{name}");
         } else {
             assert!(later.awaits(), "{name}");

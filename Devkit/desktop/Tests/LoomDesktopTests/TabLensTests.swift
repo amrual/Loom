@@ -67,7 +67,7 @@ final class TabLensTests: XCTestCase {
 
     private func item(_ index: Int, _ shift: Int = 0) -> CGPoint { CGPoint(x: 20 + 4 + 98 * index + 49 + shift, y: 50) }
     private func frame(_ screen: Screen, after pause: Double) { time += pause; screen.frame(size, scale: 2, time: time) }
-    private func press(_ screen: Screen, _ p: CGPoint) { screen.down(p, button: 0, clicks: 1, modifiers: 0) }
+    private func press(_ screen: Screen, _ p: CGPoint) throws { _ = try pictureData(screen, steps: [.mouse(1, p.x, p.y)]) }
 
     func testTheLensNeedsTheWishOfTheAppAndGlassThatWorks() throws {
         let cases: [(name: String, wish: Bool, wanted: GlassBackend, supported: Bool, reduced: Bool)] = [
@@ -78,7 +78,7 @@ final class TabLensTests: XCTestCase {
             TabGroup.lensEnabled = { wish }
             (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency) = (wanted, { supported }, reduced)
             let screen = try open()
-            press(screen, item(1))
+            try press(screen, item(1))
             XCTAssertEqual(screen.hostedPage?.hasLens, name == "all agree", name)
             XCTAssertEqual(screen.hostedPage?.tabLens(at: 0) != nil, name == "all agree", name)
         }

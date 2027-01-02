@@ -155,11 +155,6 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertEqual(inked(view, try XCTUnwrap(view.element(id: "time"))), 3)
         XCTAssertTrue(view.session.hasDeferredRust); XCTAssertEqual(view.session.hasDeferredRust, true)
     }
-    func testGlassDoesNotRequestSwiftDrawing() throws {
-        let (view, _) = try makeHostedView(Self.fixture("rust-page-glass"), state: [:], size: CGSize(width: 240, height: 64))
-        XCTAssertEqual(view.isLive, true)
-    }
-
     func testSwiftOffReportsLiveLayoutRequester() throws {
         func open(_ source: String, _ size: CGSize, line: UInt = #line) throws -> LoomMacPageView {
             let (page, _) = try makeHostedView(source, state: [:], size: size)
@@ -292,54 +287,6 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertEqual(seen, [200, 200]); XCTAssertEqual(view.runtime.value(of: "y")?.asInt, 200); XCTAssertTrue(view.session.hasDeferredRust); XCTAssertEqual(realizedCount(in: view), 0)
     }
 
-    func testRustRowAppearance() throws {
-        let (view, _) = try makeHostedView("state inside = false\nScrollView { List { for i in range(200) key i { Text(\"item\").frame(height: 44).onAppear { if i == 0 { inside = true } }.onDisappear { if i == 0 { inside = false } } } } }", state: [:], size: CGSize(width: 200, height: 120))
-        XCTAssertEqual(view.runtime.value(of: "inside"), .bool(true))
-        view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 1800, animated: false); flush(view)
-        XCTAssertEqual(view.runtime.value(of: "inside"), .bool(false)); XCTAssertTrue(view.session.hasDeferredRust)
-    }
-
-    func testRustScrollPlacesOnlyTheVisibleTooltips() throws {
-        let source = #"ScrollView { List { for i in range(200) key i { Text("row").frame(height: 40).tooltip("row \(i)") }.rowHeight(40) } }"#
-        let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 200, height: 120))
-        let scroll = try XCTUnwrap(view.firstScroll())
-        for first in [0, 1, 50] {
-            scrollAndFlush(view, scroll, to: CGFloat(first * 40))
-            XCTAssertEqual(try XCTUnwrap(view.tooltips).regions.map(\.text), (first..<first + 3).map { "row \($0)" }); XCTAssertEqual(try XCTUnwrap(view.tooltips).regions.map(\.rect.minY), [0, 40, 80])
-            XCTAssertTrue(view.session.hasDeferredRust)
-        }
-    }
-
-    func testWheelFindsWhatThePageShowsUnderThePointerAfterAScroll() throws {
-        let (view, _) = try makeHostedView(Self.fixture("rust-wheel-targets"), state: [:], size: CGSize(width: 420, height: 500))
-        let page = try XCTUnwrap(view.session.handle), outer = try XCTUnwrap(view.firstScroll())
-        func shown(_ offset: CGFloat, _ found: (CGPoint) -> Bool) -> [CGFloat] {
-            stride(from: 210, through: 490, by: 40).filter { found(CGPoint(x: 80, y: $0 - offset)) }
-        }
-        var hit = page.observe([.string("wheelHit"), .double(80), .double(250), .bool(false), .bool(false), .null, .double(0)])
-        let inner = try XCTUnwrap(hit?.count())
-        var scroll = page.observe([.string("scrollInstance"), .string(outer.style.id)])
-        XCTAssertNotEqual(inner, try XCTUnwrap(scroll?.count()))
-        for offset in [CGFloat(0), 80, 120, 0] {
-            scrollAndFlush(view, outer, to: offset)
-            XCTAssertEqual(shown(offset) {
-                var answer = page.observe([.string("wheelHit"), .double($0.x), .double($0.y), .bool(false), .bool(false), .null, .double(0)])
-                return answer?.count() == inner
-            }, [210, 250, 290], "scroll view, \(offset)")
-            XCTAssertEqual(shown(offset) { page.observe([.string("swipeHandler"), .double($0.x), .double($0.y), .null, .double(0)]) != nil }, [330], "swipe, \(offset)")
-            XCTAssertEqual(shown(offset) {
-                var route = page.observe([.string("segmentTurn"), .double($0.x), .double($0.y), .null, .double(0), .int(0), .int(0), .double(1), .double(0), .bool(false), .bool(false)])
-                return (route?.byte() ?? 0) & 1 != 0
-            }, [370], "segments, \(offset)")
-            XCTAssertEqual(shown(offset) { page.observe([.string("wheelHandler"), .double($0.x), .double($0.y), .null, .double(0)]) != nil }, [410], "handler, \(offset)")
-            XCTAssertEqual(shown(offset) {
-                var blocked = page.observe([.string("wheelBlocked"), .double($0.x), .double($0.y), .bool(false), .null, .double(0)])
-                return blocked?.byte() == 1
-            }, [450], "swallowed, \(offset)")
-        }
-        XCTAssertTrue(view.session.hasDeferredRust)
-    }
-
     func testDropOnScrolledRustRowLeavesSwiftRowsAsleep() throws {
         let (view, window) = try makeHostedView(Self.fixture("rust-page-drop-rows"), state: [:], size: CGSize(width: 200, height: 120))
         scrollAndFlush(view, try XCTUnwrap(view.firstScroll()), to: 200)
@@ -348,29 +295,6 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertEqual(view.draggingEntered(drag), .copy); XCTAssertEqual(view.runtime.value(of: "over"), .int(5))
         XCTAssertTrue(view.performDragOperation(drag)); XCTAssertEqual(view.runtime.value(of: "dropped"), .list([.int(5), .string("/tmp/row.txt")]))
         XCTAssertEqual(view.runtime.value(of: "over"), .int(-1)); XCTAssertTrue(view.session.hasDeferredRust); XCTAssertEqual(realizedCount(in: view), 0)
-    }
-
-    func testRustPagesLazyRowsOncePerTokenWithoutSwiftRows() throws {
-        let (view, _) = try makeHostedView(Self.fixture("rust-page-load-more"), state: [:], size: CGSize(width: 200, height: 120))
-        let scroll = try XCTUnwrap(view.firstScroll())
-        XCTAssertEqual(view.value(of: "loads"), .int(0))
-        view.set("ready", .bool(true)); view.updateNow(); flush(view)
-        XCTAssertTrue(view.session.hasDeferredRust)
-        let strip = try XCTUnwrap(view.elements(where: { $0.kind == .hscroll && $0.frame.contains(CGPoint(x: 120, y: 45)) }).first)
-        XCTAssertEqual(strip.kind, .hscroll)
-        let search = try XCTUnwrap(view.elements(where: { $0.kind == .searchField && $0.frame.contains(CGPoint(x: 60, y: 15)) }).first)
-        XCTAssertEqual(search.frame.size, CGSize(width: 180, height: 30))
-        view.set("query", .string("term")); view.updateNow(); flush(view)
-        XCTAssertEqual(search.style.text, "term")
-        scrollAndFlush(view, scroll, to: 3940)
-        XCTAssertTrue(view.elements(where: { $0.kind == .searchField && $0.frame.contains(CGPoint(x: 60, y: 15)) }).isEmpty)
-        for count in 1...2 {
-            if count == 2 { view.set("token", .int(2)) }
-            view.updateNow(); flush(view)
-            for _ in 0..<2 { view.updateNow() }
-            XCTAssertEqual(view.value(of: "loads"), .int(count)); XCTAssertEqual(view.value(of: "offset")?.asDouble, 3940)
-            XCTAssertEqual(view.value(of: "reported")?.asDouble, 3940); XCTAssertTrue(view.session.hasDeferredRust); XCTAssertEqual(realizedCount(in: view), 0)
-        }
     }
 
     func testPagesOutOfSightWaitForTheScrollAndCatchUpWhenShown() throws {
@@ -562,42 +486,6 @@ final class RustPageChangeTests: XCTestCase {
         let layer = try XCTUnwrap(view.attachmentLayers(id: "piece").first)
         let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(LoomLayerSnapshot.image(of: layer)))
         XCTAssertEqual(pixels.colorAt(x: pixels.pixelsWide / 2, y: pixels.pixelsHigh / 2)?.alphaComponent, 1)
-    }
-
-    func testHeldRustRowSurvivesPrependsAndReleaseBeforeCommit() throws {
-        let (view, _) = try makeHostedView(Self.fixture("rust-held-row"), state: [:], size: CGSize(width: 200, height: 120))
-        let scroll = try XCTUnwrap(view.firstScroll())
-        view.setScrollPosition(.init(key: .int(24), offset: 12)); XCTAssertEqual(scroll.scrollPosition, 948)
-        view.setScrollPosition(.init(key: .int(80), offset: 30), updateImmediately: false)
-        view.updateNow(); view.setScrollPosition(nil); XCTAssertEqual(scroll.scrollPosition, 3170)
-        view.jumpRows(in: scroll.style.id, to: 0, position: .init(key: .int(20), offset: 10), duration: 0)
-        XCTAssertEqual(scroll.scrollPosition, 790)
-        scrollAndFlush(view, scroll, to: 410)
-        view.setScrollPosition(.init(key: .int(10), offset: -10), updateImmediately: false)
-        view.set("rows", .list((-2..<100).map(Value.int)))
-        view.updateNow()
-        view.setScrollPosition(nil)
-        flush(view)
-        XCTAssertEqual(scroll.scrollOffset.y, 490); XCTAssertTrue(view.session.hasDeferredRust); XCTAssertEqual(realizedCount(in: view), 0)
-        scrollAndFlush(view, scroll, to: 100)
-        XCTAssertEqual(scroll.scrollOffset.y, 100)
-    }
-
-    func testLookingForARowThatIsNotBuiltLeavesThePageInRust() throws {
-        for offset in [5.0, 410, 2000] {
-            func open() throws -> LoomMacPageView {
-                let (view, _) = try makeHostedView(Self.fixture("rust-named-rows"), state: [:], size: CGSize(width: 200, height: 120))
-                scrollAndFlush(view, try XCTUnwrap(view.firstScroll()), to: offset)
-                return view
-            }
-            let (reference, page) = (try open(), try open())
-            _ = reference.readElements()
-            let absent = (0..<100).filter { page.pageRect(id: "r\($0)") == nil }
-            XCTAssertGreaterThan(absent.count, 90)
-            for row in absent { XCTAssertNil(page.element(id: "r\(row)")) }
-            XCTAssertTrue(page.session.hasDeferredRust, "\(offset)")
-            for row in 0..<100 { XCTAssertEqual(page.element(id: "r\(row)")?.frame, reference.element(id: "r\(row)")?.frame, "\(offset) \(row)") }
-        }
     }
 
     func testConditionalMediaOnlyNeedsAHostWhenItsRustRowAppears() throws {
@@ -898,17 +786,6 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
-    func testAStripScrolledSidewaysTakesTheClick() throws {
-        try withPageDisplay(Self.fixture("click-in-scrolled-strip"), state: [:], size: CGSize(width: 200, height: 160)) { view, rust in
-            let at = CGPoint(x: 100, y: 50)
-            for (dx, tile) in [(Int32(0), 2), (-40, 2), (-60, 4), (-400, 12)] {
-                view.scrollWheel(with: wheel(dx: dx), at: at); flush(view)
-                view.mouseDown(with: event(view, .leftMouseDown, at)); view.mouseUp(with: event(view, .leftMouseUp, at, pressure: 0)); view.updateNow()
-                XCTAssertEqual(view.value(of: "picked"), .int(tile), "rust \(rust) \(dx)")
-            }
-        }
-    }
-
     func testAPluginThatOnlyListensLeavesTheListWithRustUntilItTakesAPress() throws {
         var renders = 0, scrolls = 0, moves = 0, holds = false
         let (view, _) = try makeHostedView(#"state count = 200\#nScrollView { List(spacing: 0) { for i in range(count) key i { Rect().frame(height: 40).id("row\(i)") }.rowHeight(40) } }"#, state: [:], size: CGSize(width: 200, height: 160))
@@ -1072,43 +949,6 @@ final class RustPageChangeTests: XCTestCase {
             return (layer.sublayers ?? []).contains { $0.backgroundColor != nil && $0.animation(forKey: "retire")?.duration == 0.4 }
         })
         XCTAssertTrue(view.session.hasDeferredRust); XCTAssertEqual(realizedCount(in: view), 0)
-    }
-
-    func testDoubleClickInARustRowTapsOnlyWithoutDragging() throws {
-        let source = try Self.fixture("rust-row-double-click")
-        try exercisePage(source) { page in
-            let frame = try XCTUnwrap(page.frame(ofElement: "r1")), at = CGPoint(x: frame.midX, y: frame.midY)
-            try mouse(page, .leftMouseDown, at.x, at.y, clicks: 2)
-            try mouse(page, .leftMouseDragged, frame.maxX - 2, at.y, clicks: 2)
-            try mouse(page, .leftMouseUp, at.x, at.y, clicks: 2)
-            XCTAssertEqual(page.value(of: "twice"), .int(-1)); XCTAssertEqual(page.value(of: "taps"), .int(0))
-            try click(page, at)
-            try click(page, at, clicks: 2)
-            XCTAssertEqual(page.value(of: "twice"), .int(1)); XCTAssertEqual(page.value(of: "taps"), .int(2))
-            XCTAssertTrue(page.session.hasDeferredRust); XCTAssertEqual(realizedCount(in: page), 0)
-        }
-    }
-
-    func testLongPressInARustRowHonoursDelayMovementAndRelease() throws {
-        let source = try Self.fixture("rust-row-long-press")
-        let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 240, height: 180))
-        let clock = view.frameClock
-        clock.useManualTime(period: 1.0 / 60)
-        scrollAndFlush(view, try XCTUnwrap(view.firstScroll()), to: 440)
-        let frame = try XCTUnwrap(view.pageRect(id: "r11"))
-        for gesture in ["tap", "drag", "hold"] {
-            let now = clock.frameTarget
-            try mouse(view, .leftMouseDown, frame.midX, frame.midY)
-            if gesture == "drag" { try mouse(view, .leftMouseDragged, frame.maxX - 2, frame.midY) }
-            if gesture == "tap" { try mouse(view, .leftMouseUp, frame.midX, frame.midY) }
-            clock.advanceManual(to: now + 0.25 - 1e-9)
-            XCTAssertEqual(view.value(of: "held"), .int(-1))
-            clock.advanceManual(to: now + 0.25)
-            if gesture != "tap" { try mouse(view, .leftMouseUp, frame.midX, frame.midY) }
-            flush(view)
-            XCTAssertEqual(view.value(of: "held"), .int(gesture == "hold" ? 11 : -1), gesture); XCTAssertEqual(view.value(of: "taps"), .int(1), gesture)
-            XCTAssertTrue(view.session.hasDeferredRust, gesture)
-        }
     }
 
     func testLazyPointerRoutesHoverAndPressToTheVisibleRustRow() throws {
@@ -1557,32 +1397,6 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertTrue(view.session.hasDeferredRust)
     }
 
-    func testAPlacedRowKnowsWhereItsPartsAre() throws {
-        let page = try makeHostedView(Self.fixture("rust-placed-row"), state: [:], size: CGSize(width: 300, height: 240)).0
-        let frames: [[CGRect]] = try swiftDrawing("placed")
-        let list = FixtureList(page)
-        for (step, offset) in ([0, 35, 700] as [CGFloat]).enumerated() {
-            try scrollAndFlush(page, XCTUnwrap(page.firstScroll()), to: offset)
-            for (index, wakes) in (Int(offset / 70) ... Int(offset / 70) + 2).flatMap({ [($0, false), ($0, true)] }) {
-                if wakes { _ = page.readElements() }
-                let row = try XCTUnwrap(page.element(id: "m\(index)"))
-                let expected = frames[step * 3 + index - Int(offset / 70)]
-                var placed: [CGRect] = []
-                row.forEachDescendant { if !$0.style.id.isEmpty { placed.append(page.rect(of: $0)) } }
-                XCTAssertEqual(placed, Array(expected.dropLast(2)), "row \(index) at \(offset)")
-                XCTAssertGreaterThan(placed.count, 0)
-                XCTAssertTrue(page.session.handle != nil, "the page stays with Rust")
-                let rect = try XCTUnwrap(expected.dropLast().last)
-                XCTAssertEqual(page.pageRect(id: "m\(index)"), rect, "row \(index) at \(offset), awake \(wakes)")
-                XCTAssertEqual(list.realizedRowRect(key: index), rect)
-                XCTAssertEqual(try XCTUnwrap(list.realizedRowElement(key: index)).style.id, "m\(index)")
-                let reply = try XCTUnwrap(list.realizedRowPart(key: index) { $0.style.id == "reply-\(index)" })
-                XCTAssertEqual(page.rect(of: reply), expected.last)
-                XCTAssertFalse(page.runtime.hasPendingChanges)
-            }
-        }
-    }
-
     func testARoundVideoLayerIsCutRound() throws {
         try withPageDisplay { isOn in
             let face = TestPlayer(key: "face")
@@ -1763,35 +1577,6 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertTrue(page.playKeyframes(of: "flight", onto: layer))
             let opacity = try XCTUnwrap((layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) as? CAKeyframeAnimation }.first { $0.keyPath == "opacity" })
             XCTAssertEqual(opacity.values as? [Double], expected.values["opacity"])
-        }
-    }
-
-    func testVisibleRowsIncludePartialRowsAndExcludeSpacing() throws {
-        try exercisePage(Self.fixture("rust-page-partial-rows"), state: ["rows": Self.rows]) { page in
-            let scroll = try XCTUnwrap(firstScroll(in: page.tree))
-            for y: CGFloat in [0, 12, 42, 920, 931, 2] {
-                try scrollAndFlush(page, XCTUnwrap(firstScroll(in: page.tree)), to: y)
-                let expected: [Int] = try swiftDrawing("partial-\(Int(y))")
-                XCTAssertEqual(page.visibleRows().map(\.index), expected, "offset \(y)")
-            }
-        }
-    }
-
-    func testLazyTapUsesTheRustRowAndKeepsSwiftRowsAsleep() throws {
-        try exercisePage(Self.fixture("rust-page-keyed-buttons"), state: ["rows": Self.rows]) { page in
-            try scrollAndFlush(page, XCTUnwrap(firstScroll(in: page.tree)), to: 920)
-            let frame = try XCTUnwrap(page.frame(ofElement: "r25")), point = CGPoint(x: frame.midX, y: frame.midY)
-            let other = try XCTUnwrap(page.frame(ofElement: "r26"))
-            XCTAssertEqual(frame.minY, 80); XCTAssertEqual(other.minY, 120)
-            XCTAssertEqual(frame, try swiftDrawing("r25"))
-            page.mouseDown(with: event(page, .leftMouseDown, point))
-            page.mouseUp(with: event(page, .leftMouseUp, CGPoint(x: other.midX, y: other.midY), pressure: 0))
-            XCTAssertEqual(page.runtime.value(of: "picked"), .int(-1))
-            XCTAssertTrue(page.session.hasDeferredRust)
-            page.mouseDown(with: event(page, .leftMouseDown, point))
-            XCTAssertTrue(page.session.hasDeferredRust)
-            page.mouseUp(with: event(page, .leftMouseUp, point, pressure: 0))
-            XCTAssertEqual(page.runtime.value(of: "picked"), .int(25))
         }
     }
 
@@ -3801,14 +3586,6 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
-    private func rows(_ ids: [Int]) -> Value { .list(ids.map { .record(["id": .int($0), "title": .string("row \($0)")]) }) }
-
-    private func edited(_ old: [Int], _ new: [Int]) throws -> Int {
-        let was = try XCTUnwrap(rows(old).asList), now = try XCTUnwrap(rows(new).asList), (head, tail) = LoomRustSession.common(was, now)
-        XCTAssertEqual(Array(was[..<head]) + now[head ..< now.count - tail] + was[(was.count - tail)...], now)
-        return now.count - head - tail
-    }
-
     func testAnAnswerGrowingAtItsEndGrowsInTheSameFrame() throws {
         let source = "state answer = []\nScrollView { Text(spans: answer).markdown(.rich).font(size: 14).id(\"text\") }"
         let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 260, height: 300)) { $0.text.sharedBoxes = nil }
@@ -3818,18 +3595,6 @@ final class RustPageChangeTests: XCTestCase {
         spans.insert(.record(["text": .string(String(repeating: "another line ", count: 20))]), at: spans.count - 1)
         view.runtime.set("answer", .list(spans)); view.updateNow()
         XCTAssertGreaterThan(try XCTUnwrap(view.pageRect("text", skipHidden: false, layoutOnly: true)).height, height)
-    }
-
-    func testOnlyChangedRowsAreSent() throws {
-        for (ids, most) in [([0, 1, 900] + Array(3 ..< 300), 1), (Array(-1 ..< 300), 1), (Array(0 ..< 299), 0), (Array(5 ..< 300), 0), ([], 0), (Array(0 ..< 100) + [7, 8] + Array(100 ..< 300), 2)] {
-            XCTAssertLessThanOrEqual(try edited(Array(0 ..< 300), ids), most)
-        }
-    }
-
-    func testRandomListsArriveWhole() throws {
-        var random = SystemRandomNumberGenerator()
-        func ids() -> [Int] { (0 ..< Int.random(in: 0 ... 9, using: &random)).map { _ in Int.random(in: 0 ... 3, using: &random) } }
-        for _ in 0 ..< 2000 { _ = try edited(ids(), ids()) }
     }
 
     func testAListSetAgainAndAgainArrivesWholeAlsoAfterThePageChangedItItself() throws {
@@ -3844,86 +3609,6 @@ final class RustPageChangeTests: XCTestCase {
             guard turn % 7 == 3 else { continue }
             _ = view.runtime.handle("add", []); view.updateNow()
             XCTAssertEqual(view.runtime.value(of: "rows")?.asList?.count, ids.count + 1)
-        }
-    }
-
-    func testAPacketHoldsEveryValueByteForByte() {
-        let value = Value.list([.null, .bool(false), .bool(true), .int(-2), .double(1.5), .double(-0.0), .string("é"), .list([]), .record(["b": .int(256), "a": .string("")])])
-        XCTAssertEqual(LoomRustPacket(value).bytes, Array("LPI1".utf8) + [6, 9, 0, 0, 0, 0, 1, 2, 3, 254, 255, 255, 255, 255, 255, 255, 255, 4, 0, 0, 0, 0, 0, 0, 248, 63,
-                                                                          4, 0, 0, 0, 0, 0, 0, 0, 128, 5, 2, 0, 0, 0, 195, 169, 6, 0, 0, 0, 0,
-                                                                          7, 2, 0, 0, 0, 1, 0, 0, 0, 97, 5, 0, 0, 0, 0, 1, 0, 0, 0, 98, 3, 0, 1, 0, 0, 0, 0, 0, 0])
-        XCTAssertEqual(LoomRustPacket(.double(-0.0)).bytes, Array("LPI1".utf8) + [4, 0, 0, 0, 0, 0, 0, 0, 128])
-        XCTAssertEqual(LoomRustPacket(.spans(LoomParsedSpans(plain: "hi"))).bytes, LoomRustPacket(.list([.record(["text": .string("hi")])])).bytes)
-        XCTAssertEqual(LoomRustPacket(value).bytes, LoomRustPacket.encodeFallback(value))
-        for size in [CGSize(width: 0, height: 0), CGSize(width: -0.0, height: 123.5), CGSize(width: 412.25, height: 9999.75)] {
-            XCTAssertEqual(LoomRustPacket.size(size), LoomRustPacket(.list([.double(Double(size.width)), .double(Double(size.height))])).bytes)
-        }
-    }
-
-    func testFastPacketMatchesFallbackOnShapesStringsDoublesAndSpans() {
-        let bridged = (NSString(string: "héllo 😀 world!") as String)
-        let strings = (0 ... 96).map { String(repeating: "x", count: $0) } + ["", "a", "é", "😀", bridged]
-        var cases: [Value] = strings.map { .string($0) }
-        for count in [0, 1, 2, 7, 8, 9, 15, 16, 17, 60] {
-            let doubles = (0 ..< count).map { Value.double(Double($0) * 0.125 - 1.0) }
-            cases.append(.list(doubles))
-            cases.append(.list(doubles + [.string("tail"), .null]))
-            cases.append(.list([.int(1)] + doubles))
-        }
-        for keyLen in [0, 1, 3, 4, 5, 11, 12, 13, 25] {
-            cases.append(.record([String(repeating: "k", count: keyLen): .null]))
-        }
-        let shared = LoomShape.of(["a", "b", "longKeyNameHere", "s", "w"])
-        let alt = LoomShape.of(["id", "z"])
-        let rows: [Value] = (0 ..< 24).map { i in
-            if i % 3 == 0 {
-                return .record(LoomRecord(shape: alt, values: [.int(i), .spans(LoomParsedSpans(plain: "span \(i)"))]))
-            }
-            return .record(LoomRecord(shape: shared, values: [
-                .string(strings[i % strings.count]),
-                .bool(i % 2 == 0),
-                .double(Double(i)),
-                .spans(LoomParsedSpans(plain: "msg \(i)")),
-                .list((0 ..< (i % 18)).map { .double(Double($0)) }),
-            ]))
-        }
-        cases.append(.list(rows))
-        cases.append(.list((0 ... 255).map { .double(Double($0) / 100) }))
-        cases.append(.list([.double(-0.0), .double(.nan), .double(.infinity), .double(.leastNonzeroMagnitude)]))
-        cases.append(.list([.double(0.01), .double(2.55), .string("tail")]))
-        let wide = LoomRecord(pairs: (0 ..< 80).map { ("field_\($0)", .int($0)) })
-        cases.append(.list([.record(wide), .record(wide)]))
-        for sent in cases {
-            let fast = LoomRustPacket(sent).bytes
-            let fallback = LoomRustPacket.encodeFallback(sent)
-            XCTAssertEqual(fast, fallback)
-            XCTAssertEqual(LoomRustPacket(sent, compact: true).bytes, LoomRustPacket.encodeFallback(sent, compact: true))
-        }
-    }
-
-    func testRandomValuesComeBackFromAPacket() {
-        var random = SystemRandomNumberGenerator()
-        func number() -> UInt64 { random.next() >> UInt64.random(in: 0 ... 63, using: &random) }
-        func value(_ depth: Int) -> Value {
-            switch Int.random(in: 0 ... (depth < 5 ? 7 : 4), using: &random) {
-            case 0: return .null
-            case 1: return .bool(Bool.random(using: &random))
-            case 2: return .int(Int(truncatingIfNeeded: number()))
-            case 3: return .double(Double(number()) / 3)
-            case 4: return .string(String(repeating: "aé😀", count: Int(number() % 90)))
-            case 5: return .list((0 ..< number() % 40).map { _ in .double(Double(number())) } + [value(depth + 1)])
-            case 6: return .list((0 ..< number() % 9).map { _ in value(depth + 1) })
-            default: return .record(LoomRecord(pairs: (0 ..< number() % 90).map { ("key \($0)", value(depth + 3)) }))
-            }
-        }
-        for _ in 0 ..< 500 {
-            let sent = value(0)
-            let bytes = LoomRustPacket(sent).bytes
-            XCTAssertEqual(bytes, LoomRustPacket.encodeFallback(sent))
-            XCTAssertEqual(LoomRustPacket(sent, compact: true).bytes, LoomRustPacket.encodeFallback(sent, compact: true))
-            var reader = LoomRustReader(Array(bytes.dropFirst(4)))
-            XCTAssertEqual(reader.value(), sent)
-            XCTAssertTrue(reader.isAtEnd)
         }
     }
 

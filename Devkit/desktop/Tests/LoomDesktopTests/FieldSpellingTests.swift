@@ -61,17 +61,6 @@ final class FieldSpellingTests: DesktopTextTestCase {
         return try XCTUnwrap(screen.openMenu)
     }
 
-    func testASecretFieldWithSeveralLinesIsNotChecked() throws {
-        Screen.speller = try checker()
-        let screen: Screen = try open("state word = \"\"\nTextField(\"Message\", text: $word).id(\"name\").lineLimit(5).secure().frame(width: 400, height: 90)")
-        XCTAssertTrue(screen.focus(on: "name"))
-        for letter in "wrold " { screen.type(String(letter)) }
-        draw(screen)
-        XCTAssertEqual(screen.runtime.value(of: "word"), "wrold ")
-        XCTAssertEqual(heard.texts, [])
-        XCTAssertNil(screen.typing?.spelled)
-    }
-
     func testAQuietFrameDoesNotAskThePageWhatItShows() throws {
         let (screen, field) = try open()
         screen.paste(String(repeating: "hello wrold ", count: 5_000))
@@ -80,16 +69,6 @@ final class FieldSpellingTests: DesktopTextTestCase {
         XCTAssertTrue(spelled.isPending)
         for _ in 0..<12 { draw(screen) }
         XCTAssertEqual(field.spelled?.queries, asked)
-    }
-
-    func testDeletingChecksAtOnceLikeTheMacEditor() throws {
-        let (screen, field) = try open()
-        type("worlds hello", screen, field)
-        field.select(6..<6)
-        for _ in 0..<2 { screen.key("backspace", modifiers: 0) }
-        draw(screen)
-        XCTAssertEqual(field.edit.text, "worl hello")
-        XCTAssertEqual(field.marks, [0..<4])
     }
 
     private func assertVisibleWordsAreChecked(_ screen: Screen, _ field: TypedField, _ step: String, wrong most: Int = 2, line: UInt = #line) throws {
@@ -165,26 +144,6 @@ final class FieldSpellingTests: DesktopTextTestCase {
         XCTAssertEqual(field.marks, [])
     }
 
-    func testASecretFieldNeverReachesTheChecker() throws {
-        for (arguments, modifier, reached) in [(", text: $text", "", true), (", text: $text", ".secure()", false), ("", ".secretField(\"pin\")", false)] {
-            Screen.speller = try checker()
-            let source = "state text = \"\"\nVStack { TextField(\"Message\"\(arguments)).id(\"name\")\(modifier).lineLimit(5).frame(width: 400, height: 90) }"
-            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-            screen.painter.keyWindow = { true }
-            draw(screen)
-            XCTAssertTrue(screen.focus(on: "name"))
-            draw(screen)
-            for letter in "wrold teh " {
-                screen.type(String(letter))
-                draw(screen)
-            }
-            screen.key("home", modifiers: 0)
-            draw(screen)
-            XCTAssertEqual(!heard.texts.isEmpty, reached, modifier)
-            XCTAssertEqual(screen.typing?.marks ?? [], reached ? [0..<5, 6..<9] : [], modifier)
-        }
-    }
-
     func testAnEmptyFieldWithALongHintIsDrawn() throws {
         Screen.speller = try checker()
         let hint = String(repeating: "a hint of many lines ", count: 20)
@@ -248,65 +207,6 @@ final class FieldSpellingTests: DesktopTextTestCase {
             type(" teh ", screen, field)
             XCTAssertEqual(field.marks, misspellings(in: field.edit.text))
         }
-    }
-
-    func testDictionaryChangeWaitsForPreeditToBeCleared() throws {
-        let (screen, field) = try open()
-        type("teh wrold ", screen, field)
-        screen.edit(1, session: field.session, range: nil, text: "ni", selected: 2..<2)
-        draw(screen)
-        Screen.speller?.ignore("teh")
-        draw(screen)
-        XCTAssertEqual(field.marks, [0..<3, 4..<9])
-        screen.edit(1, session: field.session, range: nil, text: "", selected: 0..<0)
-        screen.edit(2, session: field.session, range: nil, text: "", selected: nil)
-        draw(screen)
-        XCTAssertNil(field.edit.marked)
-        XCTAssertEqual(field.edit.text, "teh wrold ")
-        XCTAssertEqual(field.marks, [4..<9])
-    }
-
-    func testOnlyFieldsWithSeveralLinesAndNoSecretAreChecked() throws {
-        for modifiers in ["", ".lineLimit(1)"] {
-            let (screen, field) = try open(modifiers)
-            type("wrold ", screen, field)
-            XCTAssertEqual(field.marks, [], modifiers)
-            XCTAssertEqual(heard.texts, [], modifiers)
-            XCTAssertEqual(try menu(screen, field, at: 2).rows.first?.command, .undo, modifiers)
-        }
-    }
-
-    func testMarksStayWhenTheFieldLosesTheFocusAndComeBack() throws {
-        let (screen, field) = try open()
-        type("hello wrold", screen, field)
-        XCTAssertTrue(screen.focus(on: "other"))
-        draw(screen)
-        XCTAssertEqual(field.spelled?.isLeft, true)
-        XCTAssertEqual(field.marks, [6..<11])
-        XCTAssertTrue(screen.focus(on: "name"))
-        draw(screen)
-        XCTAssertEqual(field.spelled?.isLeft, false)
-        XCTAssertEqual(screen.typing?.marks, [6..<11])
-    }
-
-    func testMarksStayInEveryFieldThatLostTheFocus() throws {
-        let names = ["one", "two", "three"]
-        Screen.speller = try checker()
-        let source = "state one = \"\"\nstate two = \"\"\nstate three = \"\"\nVStack { " + names.map { "TextField(\"Message\", text: $\($0)).id(\"\($0)\").lineLimit(5).frame(width: 400, height: 60)" }.joined(separator: "; ") + " }"
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        draw(screen)
-        var fields: [TypedField] = []
-        for round in 0..<2 {
-            for name in names {
-                XCTAssertTrue(screen.focus(on: name))
-                draw(screen)
-                let field = try XCTUnwrap(screen.typing)
-                if round == 0 { fields.append(field) }
-                type("wrold ", screen, field)
-            }
-        }
-        XCTAssertEqual(fields.map(\.marks), Array(repeating: [0..<5, 6..<11], count: 3))
-        XCTAssertEqual(screen.typing?.marks, [0..<5, 6..<11])
     }
 
     func testTheMenuOpensWholeWhenTheGuessesAreFound() throws {

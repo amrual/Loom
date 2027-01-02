@@ -107,12 +107,16 @@ impl Row {
         self.items.len()
     }
 
-    pub(super) fn fits(&self, packed: usize, by: Point<Pixels>, outer: &Bounds<Pixels>) -> bool {
-        packed + self.len() <= MAX_ITEMS && self.outer == *outer && self.inner.is_none_or(|clip| replay::is_within(&(clip + by), outer))
+    pub(super) fn fits(&self, packed: usize, by: Point<Pixels>, outer: &Bounds<Pixels>, limit: &Bounds<Pixels>) -> bool {
+        packed + self.len() <= MAX_ITEMS && self.outer == *outer && self.inner.is_none_or(|clip| replay::is_within(&(clip + by), limit))
     }
 
     pub(super) fn expanded(&self, by: Point<Pixels>, outer: &Bounds<Pixels>) -> Vec<Item> {
-        self.items.iter().map(|item| {
+        self.expanded_slice(0..self.items.len(), by, outer)
+    }
+
+    pub(super) fn expanded_slice(&self, range: std::ops::Range<usize>, by: Point<Pixels>, outer: &Bounds<Pixels>) -> Vec<Item> {
+        self.items.get(range).unwrap_or_default().iter().map(|item| {
             let clip = if item.clip == self.outer { *outer } else { (item.clip + by).intersect(outer) };
             let shape = replay::moved(&item.shape, by, |_, _| unreachable!()).unwrap();
             Item { clip, shape, curve: item.curve }
@@ -154,7 +158,8 @@ impl Row {
     }
 
     pub(super) fn paint(&self, by: Point<Pixels>, window: &mut Window, cx: &mut App, last: &mut Option<(u32, Arc<text::Block>)>, letters: &mut text::Letters) {
-        if !self.near(by, window.content_mask().bounds) { return; }
+        let outer = window.content_mask().bounds;
+        if !self.near(by, outer) { return; }
         for item in &self.items {
             let mut paint = |window: &mut Window| item.shape.paint_at(by, &[], window, cx, last, letters);
             let mut draw = |window: &mut Window| match item.curve {
@@ -164,7 +169,10 @@ impl Row {
             if item.clip == self.outer {
                 draw(window);
             } else {
-                window.with_content_mask(Some(ContentMask { bounds: item.clip + by }), draw);
+                let bounds = (item.clip + by).intersect(&outer);
+                if !bounds.is_empty() {
+                    window.with_content_mask(Some(ContentMask { bounds }), draw);
+                }
             }
         }
     }

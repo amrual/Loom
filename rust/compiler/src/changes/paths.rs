@@ -29,11 +29,15 @@ pub fn resolved_file(path: &Path) -> PathBuf {
     let mut normal = PathBuf::new();
     for part in path.components() {
         match part {
-            Component::ParentDir => {
-                if !normal.pop() {
+            Component::ParentDir => match normal.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    normal.pop();
+                }
+                Some(Component::RootDir) => {}
+                None | Some(Component::ParentDir | Component::Prefix(_) | Component::CurDir) => {
                     normal.push("..");
                 }
-            }
+            },
             Component::CurDir => {}
             other => normal.push(other.as_os_str()),
         }
@@ -54,7 +58,8 @@ pub fn native(path: PathBuf) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::windows_form;
+    use super::{native, resolved_file, windows_form};
+    use std::path::Path;
 
     #[test]
     fn windows_forms_become_swift_paths() {
@@ -65,5 +70,30 @@ mod tests {
         assert_eq!(windows_form(r"C:\Loom/a\b.loom"), "C:/Loom/a/b.loom");
         assert_eq!(windows_form("/Users/me/Loom"), "/Users/me/Loom");
         assert_eq!(windows_form(""), "");
+    }
+
+    #[test]
+    fn resolved_file_preserves_root_and_leading_parent_components() {
+        for (input, expected) in [
+            ("a/../__loom_missing_dir__/file.loom", "__loom_missing_dir__/file.loom"),
+            ("a/../../__loom_missing_dir__/file.loom", "../__loom_missing_dir__/file.loom"),
+            ("../../__loom_missing_dir__/file.loom", "../../__loom_missing_dir__/file.loom"),
+            ("../../../__loom_missing_dir__/file.loom", "../../../__loom_missing_dir__/file.loom"),
+            ("a/../../../__loom_missing_dir__/file.loom", "../../__loom_missing_dir__/file.loom"),
+            ("/../__loom_missing_dir__/file.loom", "/__loom_missing_dir__/file.loom"),
+            ("/a/../../__loom_missing_dir__/file.loom", "/__loom_missing_dir__/file.loom"),
+            ("/a/../../../__loom_missing_dir__/file.loom", "/__loom_missing_dir__/file.loom"),
+        ] {
+            assert_eq!(resolved_file(Path::new(input)), Path::new(expected), "{input}");
+        }
+        if cfg!(unix) {
+            assert_eq!(resolved_file(Path::new("/..")), Path::new("/"));
+            assert_eq!(resolved_file(Path::new("/../..")), Path::new("/"));
+        }
+        let parent_two = native(std::fs::canonicalize("../..").unwrap());
+        assert_eq!(
+            resolved_file(Path::new("../../__loom_missing_file__.loom")),
+            parent_two.join("__loom_missing_file__.loom"),
+        );
     }
 }

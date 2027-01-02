@@ -14,28 +14,3 @@ public enum LoomFrameRateMode: Equatable {
         }
     }
 }
-
-public struct LoomFrameSample {
-    public let timestamp: Double
-    public let target: Double
-    public let start: Double
-    public let end: Double
-    public let nativeRate: Double
-    public let divisor: Int
-    public var reason = "none"
-    public var missedFrames = 0
-    public var overrunFrames = 0
-    public var overdueFrames = 0
-    public var hotFrames = 0
-    public var paced = false
-    public var capped = false
-
-    public init(timestamp: Double, target: Double, start: Double, end: Double, nativeRate: Double, divisor: Int) {
-        self.timestamp = timestamp
-        self.target = target
-        self.start = start
-        self.end = end
-        self.nativeRate = nativeRate
-        self.divisor = divisor
-    }
-}

@@ -209,7 +209,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
                 followFades()
             }
             if let self, !renderer.liveGlassGroups.isEmpty { renderer.placeGlassGroups() }
-            self?.thumbLenses.drop(all: false)
             self?.loadPassedPictures()
             self?.finishPresentedShaders()
             self?.reportScroll()
@@ -225,7 +224,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         }
         display.glassPress = LoomPageLayers.pressPane
         display.bindGradients(to: renderer.gradientSpaces)
-        thumbLenses.show(on: display)
+        LoomLensLayers.show(on: display)
         display.maskImage = { [weak self] name, use in
             if let image = self?.text.theme.images?(name) { use(image) }
             else if LoomImageNames.isWatched(name) { self?.awaitedMasks.insert(name) }
@@ -404,9 +403,9 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     private func paintPicture(_ name: String, in layer: CALayer, _ style: borrowing Style, _ leaf: LoomWatchedPicture.Leaf, _ size: CGSize) {
         let fallback = name == style.image ? nil : name, theme = text.theme
         let resolved = ImageLayer.resolvePlain(style, font: leaf.font, foreground: leaf.foreground, name: name, symbolFallback: fallback,
-            size: size, scale: text.scale, theme: theme, space: nil, tint: ImageLayer.ownTint(style, theme: theme))
-        layer.contentsCenter = resolved?.center ?? ImageLayer.fullCenter
-        layer.contents = resolved?.image
+            size: size, scale: text.scale, theme: theme)
+        layer.contentsCenter = resolved.center
+        layer.contents = resolved.image
     }
     func repaintPictures(_ names: Set<String>) {
         if !awaitedMasks.isDisjoint(with: names) {
@@ -702,7 +701,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
     package var pausesWhenInactive = false { didSet { if pausesWhenInactive != oldValue { syncInactivePause() } } }
     private weak var followedWindow: NSWindow?
-    let thumbLenses = LoomThumbLenses()
     func windowStateChanged() {
         syncInactivePause()
         guardTyping()
@@ -1172,7 +1170,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             session.setStructuralAnimation(structuralAnimation)
             if rigidListRows || listMoveBackdrop != nil { configureRowMoves() }
         }
-        thumbLenses.drop(all: false)
         if mounted {
             loadPassedPictures()
             finishPresentedShaders()
@@ -2050,8 +2047,7 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextCon
     }
     package var hasEnteredText: Bool {
         if slots.mounts.values.contains(where: { $0.element.kind == .textField && !$0.element.style.text.isEmpty }) { return true }
-        guard var reply = editing?.body, let text = reply.text(), reply.count() != nil, let anchor = reply.count(), let caret = reply.count() else { return false }
-        return !text.isEmpty || max(anchor, caret) > 0
+        return (typingState?.flags ?? 0) & 16 != 0
     }
     private var typedField: (id: String, isSecret: Bool)? {
         guard let id = editing?.id, var reply = session.handle?.observe([.string("editing"), id, .string("paste")]),
@@ -2080,15 +2076,13 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextCon
 
     @available(macOS 11.0, *) package var contentType: NSTextContentType? {
         get {
-            guard window?.firstResponder === self, var reply = editing?.body, reply.text() != nil, let guards = reply.count() else { return nil }
-            return guards & 8 != 0 ? .username : nil
+            window?.firstResponder === self && (typingState?.flags ?? 0) & 8 != 0 ? .username : nil
         }
         set {}
     }
     package func guardTyping(focused: Bool? = nil) {
         guard guardsTyping || holdsSecureEntry else { return }
-        var reply = focused ?? (window?.firstResponder === self) ? editing?.body : nil
-        let guards = reply?.text() == nil ? 0 : reply?.count() ?? 0
+        let guards = (focused ?? (window?.firstResponder === self)) ? (typingState?.flags ?? 0) : 0
         holdSecureEntry(guards & 2 != 0 && window?.isKeyWindow == true)
         let keyboards = guards & 4 == 0 ? nil : [NSAllRomanInputSourcesLocaleIdentifier]
         if inputContext?.allowedInputSourceLocales != keyboards { inputContext?.allowedInputSourceLocales = keyboards }
@@ -2242,14 +2236,14 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextCon
         if let composition { send([.int(15)], editor: composition) }
         composition = nil
     }
-    private var ranges: (selected: NSRange, marked: NSRange)? {
-        guard var reply = editing?.body, reply.text() != nil, reply.count() != nil,
-              let anchor = reply.count(), let caret = reply.count(), let from = reply.count(), let to = reply.count(), to >= from else { return nil }
-        return (NSRange(location: min(anchor, caret), length: abs(caret - anchor)),
-                NSRange(location: from == UInt32.max ? NSNotFound : from, length: to - from))
+    private var typingState: (flags: Int, selected: NSRange, marked: NSRange)? {
+        guard page?.closed == false, var reply = session.handle?.observe([.string("editing"), .string("state")]),
+              let flags = reply.count(), let start = reply.count(), let length = reply.count(),
+              let marked = reply.count(), let span = reply.count() else { return nil }
+        return (flags, NSRange(location: start, length: length), NSRange(location: marked == UInt32.max ? NSNotFound : marked, length: span))
     }
-    package override func markedRange() -> NSRange { ranges?.marked ?? super.markedRange() }
-    package override func selectedRange() -> NSRange { ranges?.selected ?? super.selectedRange() }
+    package override func markedRange() -> NSRange { typingState?.marked ?? super.markedRange() }
+    package override func selectedRange() -> NSRange { typingState?.selected ?? super.selectedRange() }
     package override func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
         guard documentTextInput == nil else { return super.attributedSubstring(forProposedRange: range, actualRange: actualRange) }
         guard let id = editing?.id, let span = Range(range),

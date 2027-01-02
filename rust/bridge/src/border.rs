@@ -34,7 +34,8 @@ macro_rules! numbers {
 
 numbers!(usize u8 u16 u32 u64 i8 i16 i32 i64 f32 f64);
 
-use crate::reels::{self, LoomReel, LoomReelAsk};
+use crate::reels::{self, LoomReel, LoomReelAsk, ReelFrame};
+impl Number for ReelFrame {}
 
 fn guard<R>(failed: R, work: impl FnOnce() -> R) -> R {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|payload| {
@@ -598,10 +599,18 @@ extern "C" fn loom_text_morph_edit(
     atlas: *mut LoomTextMorphCell,
     cells: usize,
     side: usize,
+    scale: f64,
+    smooth: bool,
 ) -> LoomTextMorphEdit {
     guard(LoomTextMorphEdit::default(), || {
         if cells != 0 {
-            return lend_written(atlas, cells, |atlas| text_morph::pack(atlas?, side)).unwrap_or_default();
+            return lend_written(atlas, cells, |atlas| {
+                let [width, height] = loom_render::glyph_atlas::text_grid(atlas?, side, scale, smooth)?;
+                let mut edit = LoomTextMorphEdit::default();
+                edit.atlas_width = width;
+                edit.atlas_height = height;
+                Some(edit)
+            }).unwrap_or_default();
         }
         if units.is_null() && lines.is_null() && count == 0 && line_count == 0 { return request.plan(); }
         lend(units, count, |units| {
@@ -1474,7 +1483,7 @@ mod tests {
         let mut output = [17u64, 42];
         let numbers = output.as_mut_ptr();
         let bytes = numbers.cast::<u8>().wrapping_add(3);
-        assert_eq!(loom_reel_show(1, bytes, 8, 4, 4, true, false, numbers, 2).count, 0);
+        assert_eq!(loom_reel_show(1, bytes, 8, reels::visible(4), numbers.cast(), 1).count, 0);
         assert_eq!(output, [17, 42]);
         assert!(!loom_reel_delivered(1, 4, bytes, 8, numbers, 2));
         assert_eq!(output, [17, 42]);
@@ -3210,10 +3219,15 @@ extern "C" fn loom_picture_context_render(packet: *const u8, length: usize) -> L
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_picture_layer_open(frame: crate::picture_layer::Rect, requested: f64, fit: bool, target: Option<&mut crate::picture_layer::targets::Target>) -> crate::picture_layer::Canvas {
-    guard(None, || match target {
-        Some(target) => crate::picture_layer::targets::open(target, frame, requested),
-        None => crate::picture_layer::open(frame, fit.then_some(requested)),
+extern "C" fn loom_picture_layer_open(frame: crate::picture_layer::Rect, requested: f64, fit: bool, target: Option<&mut crate::picture_layer::targets::Target>, icon: Option<&mut crate::picture::Icon>) -> crate::picture_layer::Canvas {
+    guard(None, || match (target, icon) {
+        (Some(target), None) => crate::picture_layer::targets::open(target, frame, requested),
+        (None, Some(icon)) => {
+            icon.plan();
+            None
+        }
+        (None, None) => crate::picture_layer::open(frame, fit.then_some(requested)),
+        _ => None,
     }).unwrap_or_default()
 }
 
@@ -3238,7 +3252,7 @@ extern "C" fn loom_clock_timeline_step(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_reel_show(element: u64, name: *const u8, length: usize, width: u32, height: u32, is_shown: bool, is_reduced: bool, numbers: *mut u64, count: usize) -> LoomReel {
+extern "C" fn loom_reel_show(element: u64, name: *const u8, length: usize, view: reels::View, numbers: *mut ReelFrame, count: usize) -> LoomReel {
     guard(LoomReel::default(), || {
         if length == 0 || name.is_null() {
             reels::forget(element);
@@ -3248,9 +3262,9 @@ extern "C" fn loom_reel_show(element: u64, name: *const u8, length: usize, width
             return LoomReel::default();
         }
         lend(name, length, |name| {
-            lend_mut(numbers, count, |numbers| {
+            lend_written(numbers, count, |numbers| {
                 let (Some(Ok(name)), Some(numbers)) = (name.map(std::str::from_utf8), numbers) else { return LoomReel::default() };
-                reels::show(element, name, width, height, is_shown, is_reduced, numbers)
+                reels::show(element, name, view, numbers)
             })
         })
     })
@@ -3488,8 +3502,9 @@ mod sections;
 use crate::clock::ParsedCurve;
 use loom_motion::layer_motion::rows::{RowPart, RowTrack};
 
-use loom_motion::layer_motion::{GradientTrack, rows::{RowBatch, RowEvent}};
-numbers!(RowTrack RowPart RowBatch GradientTrack);
+use loom_motion::layer_motion::{GradientTrack, rows::{HostedClip, RowBatch, RowEvent}};
+numbers!(RowTrack RowPart RowBatch GradientTrack HostedClip);
+impl Number for crate::flight::Track {}
 
 control_calls! {
     fn loom_dust_words(state:dust_native::Update,words:*const DustWord,count:usize,rects:*const ControlRect,length:usize,rate:f64,clock:dust_native::Clock,out:*mut DustWord,capacity:usize) -> dust_native::Update = dust_native::Update { changed: false, ..state }, {
@@ -3502,8 +3517,20 @@ control_calls! {
     };
     fn loom_layer_tracks(input:*const u8,count:usize,surface:loom_runtime::display::layer_tracks::LayerSurface,out:*mut u8,capacity:usize,
                          row:*mut RowTrack,entries:*const isize,clipping:*const u8,parts:*mut RowPart,length:usize,
-                         batch:*mut RowBatch,event:RowEvent,gradient:*mut GradientTrack) -> LoomBridgeAnswer = FAILED_ANSWER, {
-        if !gradient.is_null() {
+                         batch:*mut RowBatch,event:RowEvent,gradient:*mut GradientTrack,flight:*mut crate::flight::Track,clip:*mut HostedClip) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        if !clip.is_null() {
+            lend_written(clip, 1, |clip| {
+                let Some([clip]) = clip else { return REFUSED_ANSWER };
+                clip.plan();
+                LoomBridgeAnswer::empty(DONE)
+            })
+        } else if !flight.is_null() {
+            lend_written(flight, 1, |flight| {
+                let Some([flight]) = flight else { return REFUSED_ANSWER };
+                flight.plan();
+                LoomBridgeAnswer::empty(DONE)
+            })
+        } else if !gradient.is_null() {
             lend_written(gradient, 1, |gradient| {
                 let Some([gradient]) = gradient else { return REFUSED_ANSWER };
                 gradient.plan();

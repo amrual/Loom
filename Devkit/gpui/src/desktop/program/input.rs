@@ -1,4 +1,4 @@
-use super::{super::{field, window}, Asks, Input, Note, Page, guest::{KeyTurn, Turn}, gestures::{BODY_CANCEL, BODY_DRAG, BODY_UP}, running, waiting::Typed};
+use super::{super::{field, window}, Asks, Input, Note, Page, guest::{self, KeyTurn, Turn}, gestures::{BODY_CANCEL, BODY_DRAG, BODY_UP}, running, waiting::Typed};
 use field::{Edit, LoomHostRect, REPEATED_TEXT};
 use loom_bridge::{Ground, InstanceId, Point, Pointer, PressTravel, Roll, Stand, Step, commands::{self, control, typing}, keyboard, with_page};
 use std::{cell::{Cell, RefCell}, rc::Rc};
@@ -34,6 +34,7 @@ const CONSUMED: u8 = 1;
 const REST: f64 = 0.25;
 const COPIED: u8 = 2;
 const RETURNED: u8 = 16;
+const SCROLLED: u8 = 8;
 const REFUSED_KEY: u8 = 64;
 const HOVER_CHANGED: u8 = 1;
 const HOVERED_VIEW_LEFT: u8 = 4;
@@ -131,6 +132,7 @@ pub(super) struct Hands {
     pub(super) holds_body: Cell<bool>,
     pub(super) is_uncovered: Cell<bool>,
     took_press: Cell<bool>,
+    lifted: Cell<bool>,
     pub(super) turns: Cell<bool>,
     sweeps: Cell<bool>,
     begins: Cell<bool>,
@@ -428,6 +430,10 @@ impl Page {
         let is_turning = hands.turns.get();
         self.roll_frame();
         self.check_hold();
+        let lifted = self.with(|page| page.lifted_row_hole()).flatten().is_some();
+        if !hands.lifted.replace(lifted) && lifted {
+            self.rest();
+        }
         let stamp = self.read(|page| [page.session.revision(), page.session.evaluations()]);
         let is_stirred = hands.looked.replace(stamp).is_some_and(|looked| Some(looked) != stamp) || is_turning || self.deadline() <= self.0.view.get().now;
         if let Some(at) = hands.pointer.get().filter(|_| !self.0.holder.borrow().presses_inner()) {
@@ -481,6 +487,9 @@ impl Page {
     fn turn(&self, at: [f64; 2], modifiers: u32, rows: &[Input<'_>]) -> bool {
         let rests = [Input::List(&[Input::Int(control::HOST_BOUNCES), Input::Bool(true)]), Input::List(&[Input::Int(control::HOST_RESTS), Input::Bool(window::ends_scroll_at_rest())])];
         let reply = self.give(at, flags(modifiers), None, &[&rests[..], rows].concat());
+        if self.0.is_guest && reply.as_ref().is_some_and(|reply| reply[4] & SCROLLED != 0) {
+            loom_bridge::ask_children(self.0.id, vec![guest::SCROLLED]);
+        }
         let is_consumed = reply.is_some_and(|reply| reply[4] & CONSUMED != 0);
         self.0.hands.turns.set(is_consumed);
         is_consumed
@@ -503,7 +512,7 @@ impl Page {
         is_consumed
     }
 
-    fn roll(&self, roll: Roll, at: [f64; 2], by: [f64; 2], phases: [i64; 2], speed: Option<[f64; 2]>, modifiers: u32) -> bool {
+    pub(super) fn roll(&self, roll: Roll, at: [f64; 2], by: [f64; 2], phases: [i64; 2], speed: Option<[f64; 2]>, modifiers: u32) -> bool {
         let give = |page: &Self, at: [f64; 2]| {
             if let Some(speed) = speed {
                 let [x, y] = point(speed);
@@ -527,6 +536,7 @@ impl Page {
         if matches!(roll, Roll::Notch | Roll::Finger) {
             self.ask_views(Point { x, y }, Asks::Wheel);
         }
+        let notched = self.0.holder.borrow().notched(now);
         let offers = self.0.holder.borrow_mut().roll(roll, Point { x, y }, by, now, |slot| self.held_in(slot));
         let [mut is_consumed, mut gave_own] = [false; 2];
         for offer in offers {
@@ -535,7 +545,7 @@ impl Page {
             gave_own |= offer.page == self.0.id;
             let places = loom_bridge::scroll_places(page.0.id, offer.at);
             let is_swept_over = roll == Roll::Notch && offer.page != self.0.id && self.0.hands.is_swept.get() && page.0.hands.sweeps.get();
-            let keeps = matches!(roll, Roll::Notch | Roll::Finger) && offer.page != self.0.id
+            let keeps = (roll == Roll::Finger || roll == Roll::Notch && notched == Some(offer.page)) && offer.page != self.0.id
                 && loom_bridge::keeps_wheel(page.0.id, offer.at, by[0].abs() > by[1].abs());
             if give(&page, [offer.at.x, offer.at.y]) | (loom_bridge::scroll_places(page.0.id, offer.at) != places) || is_swept_over || keeps {
                 self.0.holder.borrow_mut().took(offer.page);
@@ -610,7 +620,8 @@ impl Page {
             return self.over_popup(at, |page, at| page.glide(at, by)).unwrap_or(false);
         }
         let momentum = if by == [0.; 2] { PHASE_ENDED } else { PHASE_CHANGED };
-        self.roll(Roll::Momentum, at, by, [PHASE_NONE, momentum], None, 0)
+        let is_rolled = !self.0.host.took.get() && self.roll(Roll::Momentum, at, by, [PHASE_NONE, momentum], None, 0);
+        is_rolled || self.host_takes_glide(at, by)
     }
 
     fn await_rest(&self, at: [f64; 2], is_precise: bool) {
@@ -634,12 +645,13 @@ impl Page {
         !self.is_looking() && (self.host_takes_wheel(Turn::Ended, [0.; 2], velocity, true, 0) || self.lift(velocity))
     }
 
-    fn begin_sweep(&self, is_started: bool, is_finger: bool) {
+    pub(super) fn begin_sweep(&self, is_started: bool, is_finger: bool) {
         self.0.hands.resting.set(None);
         self.0.hands.is_finger.set(is_finger);
         self.0.hands.begins.set(is_started);
         self.0.hands.is_swept.set(is_started);
         self.0.hands.is_unphased.set(false);
+        self.0.holder.borrow_mut().touch_rolling(is_started && is_finger);
     }
 
     fn lift(&self, velocity: [f64; 2]) -> bool {
@@ -715,7 +727,8 @@ impl Page {
             (2, 0) => Pointer::Release,
             (2, 1) if holds_right => Pointer::RightRelease,
             (3, _) => Pointer::Leave,
-            (4, _) => Pointer::Cancel,
+            (4, 0) => Pointer::Cancel,
+            (4, _) => Pointer::Lost,
             _ => return self.own_pointer(kind, at, button, clicks, modifiers),
         };
         self.held_pointer(pointer, at, clicks, modifiers);
@@ -829,6 +842,7 @@ impl Page {
                 Pointer::RightDrag => (0, 2),
                 Pointer::RightRelease => (2, 1),
                 Pointer::Cancel => (4, 0),
+                Pointer::Lost => (4, 1),
                 Pointer::Leave if is_own => {
                     page.leave(at);
                     continue;
@@ -886,7 +900,6 @@ impl Page {
         let is_shifted = modifiers & SHIFT != 0;
         match (kind, button) {
             (0, _) if hands.holds_body.get() && self.move_body(if button == 1 { BODY_DRAG } else { BODY_UP }, at) => hands.pointer.set(Some(at)),
-            (2, 0) if hands.holds_body.replace(false) => _ = self.move_body(BODY_UP, at),
             (0, 1) if hands.is_pressed.get() => {
                 hands.pointer.set(Some(at));
                 let moved = [Input::Int(control::MOVE_PRESS), x, y, Input::Double(PressTravel::DRAG_THRESHOLD)];
@@ -907,10 +920,6 @@ impl Page {
                 self.touch(at, modifiers, &[Input::Int(control::HOVER), x, y, Input::Null, Input::Bool(false)]);
             }
             (1, 0) if self.starts_look(at, modifiers) => self.rest_own(),
-            (1, 0) if self.grabs_body(at) => {
-                hands.pointer.set(Some(at));
-                hands.holds_body.set(true);
-            }
             (1, 0) => {
                 hands.pointer.set(Some(at));
                 hands.is_pressed.set(true);
@@ -918,9 +927,11 @@ impl Page {
                 let press = [Input::Int(control::PRESS), x, y, Input::Int(clicks.into())];
                 let keeps = [Input::Int(control::KEEPS_FOCUS)];
                 let rows = [Input::List(&keeps), Input::List(&press), Input::List(&[Input::Int(control::DRAG_BEGIN), x, y])];
-                self.give(at, flags(modifiers), None, &rows[usize::from(!super::guest::FIELD_KEEPS_FOCUS.get())..]);
+                let keeps_focus = super::guest::FIELD_KEEPS_FOCUS.get();
+                self.give(at, flags(modifiers), None, &rows[usize::from(!keeps_focus)..]);
                 match self.closed_search(at) {
-                    _ if self.read(|page| page.session.declines_focus()) == Some(true) => (),
+                    _ if self.grabs_body(at) => hands.holds_body.set(true),
+                    _ if keeps_focus || self.read(|page| page.session.declines_focus()) == Some(true) => (),
                     Some(field) => self.type_row(&[Input::Int(typing::FOCUS), Input::Int(field as i64), Input::Int(0)]),
                     None => self.focus(Input::Null, at, clicks, is_shifted),
                 }
@@ -929,6 +940,9 @@ impl Page {
             (2, 0) if hands.is_pressed.replace(false) => {
                 let released = [Input::Int(control::RELEASE), x, y, Input::Null, Input::Bool(false), Input::Int(clicks.into())];
                 self.give(at, flags(modifiers), None, &[Input::List(&released), Input::List(&drag(control::DRAG_END, at, modifiers))]);
+                if hands.holds_body.replace(false) {
+                    self.move_body(BODY_UP, at);
+                }
                 hands.look_anew();
                 self.publish();
                 self.offer_selection(hands.before_press.take(), clicks > 1 || is_shifted);
@@ -943,7 +957,7 @@ impl Page {
                 if hands.holds_body.replace(false) {
                     self.move_body(BODY_CANCEL, [0.; 2]);
                 }
-                self.touch([0.; 2], 0, &[Input::Int(control::CANCEL_PRESS), Input::Bool(true)]);
+                self.touch([0.; 2], 0, &[Input::Int(control::CANCEL_PRESS), Input::Bool(button == 0)]);
             }
             _ => (),
         }
@@ -1049,6 +1063,12 @@ impl Page {
             if was_shown == Some(true) {
                 window::loom_host_redraw();
             }
+        }
+        if self.is_covered() {
+            if asks && !self.offers_key(KeyTurn::First, name, modifiers) {
+                self.offers_key(KeyTurn::Second, name, modifiers);
+            }
+            return;
         }
         if self.has_popup() {
             return self.press_popup_key(name, modifiers);
@@ -1170,6 +1190,10 @@ impl Page {
     }
 
     pub(super) fn type_text(&self, edit: Edit<'_>) {
+        if self.is_covered() {
+            self.offers_text(&edit);
+            return;
+        }
         if self.has_popup() {
             return self.type_in_popup(edit.kind, edit.text);
         }
@@ -1262,6 +1286,9 @@ extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifie
             kind => kind,
         };
         page.0.host.finger.set(false);
+        if told == 1 {
+            page.stop_wheel();
+        }
         let was_looking = page.is_looking();
         let Some(at) = page.lead_pointer(told, [x.into(), y.into()], button) else { return };
         let id = super::super::panes::current();
@@ -1340,6 +1367,7 @@ extern "C" fn reset_scroll(is_started: bool, is_finger: bool, _: window::LoomScr
 
 extern "C" fn key(kind: u32, code: u32, modifiers: u32) {
     if kind == 0 && let (Some(page), Some(name)) = (touched(), window::key_name(code)) {
+        page.stop_wheel();
         page.hear(Typed::Key { name, modifiers });
     } else if kind == 1 && let Some(page) = running() {
         page.host_takes_key(KeyTurn::Modifiers, "", modifiers);

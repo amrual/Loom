@@ -472,8 +472,8 @@ public final class LoomUserPrelude: LoomPreludeLookup {
                     finish()
                     self.pending.leave()
                 }
-                guard let work = self.list(pass, list, user, host, open: []) else { return }
-                _ = self.run(work, first: true, priority: priority, concurrency: 4, cancelled: cancelled)
+                guard let (work, count) = self.list(pass, list, user, host, open: [], limit: 4) else { return }
+                self.run(work, count: count, priority: priority, cancelled: cancelled)
                 if let added = self.ask("merge", ["pass": pass])?["added"] as? [String], !added.isEmpty { self.deliver?(Set(added)) }
             }
         }
@@ -520,30 +520,31 @@ public final class LoomUserPrelude: LoomPreludeLookup {
         host.screens { [weak self, pending] list in
             guard let self else { return pending.leave() }
             self.queue.async {
-                guard let work = self.list(pass, list, user, host, open: self.subscribedIDs?() ?? []) else { return self.pending.leave() }
-                _ = self.run(work, first: true, priority: .utility, concurrency: self.maxConcurrent)
+                guard let (work, count) = self.list(pass, list, user, host, open: self.subscribedIDs?() ?? [], limit: self.maxConcurrent) else { return self.pending.leave() }
+                self.run(work, count: count, priority: .utility)
                 self.advance(work, started: started)
             }
         }
     }
 
-    private func list(_ pass: Int, _ screens: [Screen]?, _ user: Components, _ host: Host, open: Set<String>) -> Work? {
-        guard let screens, let response = ask("list", ["pass": pass, "names": screens.map(\.id), "open": Array(open)]) else {
+    private func list(_ pass: Int, _ screens: [Screen]?, _ user: Components, _ host: Host, open: Set<String>, limit: Int) -> (Work, Int)? {
+        guard let screens, let response = ask("list", ["pass": pass, "names": screens.map(\.id), "open": Array(open), "limit": limit]),
+              let count = response["workers"] as? Int else {
             ask("abandon", ["pass": pass])
             return nil
         }
         let work = Work(pass, screens, user, host)
         if response["full"] as? Bool == true { lock.withLock { queued = work } }
-        return work
+        return (work, count)
     }
 
     private func advance(_ work: Work, started: Date) {
-        if run(work, first: false, priority: maxBackground > 1 ? .utility : .background, concurrency: maxBackground) {
+        if let count = ask("batch", ["pass": work.pass, "limit": maxBackground])?["index"] as? Int, count > 0 {
+            run(work, count: count, priority: maxBackground > 1 ? .utility : .background)
             return queue.async { self.advance(work, started: started) }
         }
         defer { pending.leave() }
         lock.withLock {
-            ask("close", ["pass": work.pass])
             if queued === work { queued = nil }
         }
         openings.wait()
@@ -576,10 +577,8 @@ public final class LoomUserPrelude: LoomPreludeLookup {
         worker.start()
     }
 
-    private func run(_ work: Work, first: Bool, priority: QualityOfService, concurrency: Int, cancelled: @escaping () -> Bool = { false }) -> Bool {
-        let request: Fields = ["pass": work.pass, "first": first, "limit": max(1, concurrency)]
-        guard let count = ask("batch", request)?["index"] as? Int, count > 0,
-              let next = Self.input(["op": "next", "pass": work.pass, "first": first]) else { return false }
+    private func run(_ work: Work, count: Int, priority: QualityOfService, cancelled: @escaping () -> Bool = { false }) {
+        guard count > 0, let next = Self.input(["op": "next", "pass": work.pass]) else { return }
         let workers = DispatchGroup()
         for _ in 0..<count {
             workers.enter()
@@ -591,7 +590,6 @@ public final class LoomUserPrelude: LoomPreludeLookup {
             }
         }
         workers.wait()
-        return true
     }
 
     private func process(_ work: Work, _ index: Int, cancelled: () -> Bool) {

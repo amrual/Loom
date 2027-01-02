@@ -5,10 +5,9 @@ import LoomApp; import LoomCore
 public typealias LoomSampleBuffer = AnyObject
 
 final class LoomPurgeableImages {
-    static let sharedRegionLimit = 0
     let isPurged = true
 
-    init?(copying images: [(LoomPixelImage, Data)]) { return nil }
+    init?(copying images: [(LoomPixelImage, Data, UInt8)]) { return nil }
 
     static func canStore(_ image: LoomPixelImage) -> Bool { false }
     static func pixelData(_ image: LoomPixelImage) -> Data? { nil }

@@ -72,7 +72,7 @@ void LoomMacPlayMorph(CALayer *container, const LoomTextMorphLayer *layers, Loom
 @property (nonatomic) BOOL providesTextFields;
 @property (nonatomic, copy, nullable) id _Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame, BOOL paint, uint32_t flags, CALayer * _Nullable glassGroup, double radiusOrSpacing, double strengthOrWidth, CGColorRef _Nullable tint);
 @property (nonatomic, copy, nullable) void (^glassPress)(CALayer *layer, CGRect frame, CGAffineTransform press, NSInteger motion, uint32_t park);
-@property (nonatomic, copy, nullable) void (^thumbLens)(CALayer *host, CGRect frame, CGFloat progress, CGFloat scale, uint32_t flags, CGRect bounds, CGRect mask, CGFloat cornerRadius);
+@property (nonatomic, copy, nullable) id _Nullable (^thumbLens)(CALayer *host, id _Nullable kept, CGRect frame, CGFloat progress, CGFloat scale, uint32_t flags, CGRect bounds);
 @property (nonatomic, copy, nullable) id _Nullable (^resourceContent)(LoomMacResource resource, uint64_t identity, uint32_t instance, CGRect frame, uint32_t textFlags, LoomShaderList *_Nullable shader);
 @property (nonatomic, copy, nullable) void (^mediaOpacity)(CALayer *layer, CGFloat own, float shown, CGFloat sampled);
 @property (nonatomic, copy, nullable) void (^loopChanged)(CALayer *layer, BOOL playing);

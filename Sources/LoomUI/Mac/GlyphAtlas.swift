@@ -54,11 +54,11 @@ struct LoomGlyphAtlas {
         ctx.setFillColor(color)
         ctx.setStrokeColor(color)
         let h = box.size.height
-        for c in plan.clusters {
+        for (c, cell) in zip(plan.clusters, plan.cells) {
             let o = box.origins[c.line]
             ctx.saveGState()
-            ctx.clip(to: c.clip)
-            ctx.translateBy(x: c.shift.x, y: c.shift.y)
+            ctx.clip(to: cell.clip.tokenRect)
+            ctx.translateBy(x: cell.shift_x, y: cell.shift_y)
             ctx.scaleBy(x: scale, y: scale)
             if hosted {
                 ctx.translateBy(x: at.x, y: at.y)

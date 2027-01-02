@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomApp; import LoomCore
 
@@ -5,9 +6,13 @@ protocol LoomLinearGraySource {
     func mappingPremultipliedBGRA(_ convert: (inout [UInt8], Int, Int, Int) -> Bool) -> LoomPixelImage
 }
 
-extension LoomLinearGray {
+enum LoomLinearGray {
     static func image(_ source: some LoomLinearGraySource) -> LoomPixelImage {
-        source.mappingPremultipliedBGRA(convert)
+        source.mappingPremultipliedBGRA { pixels, width, height, row in
+            var pass = LoomPixelBlur()
+            pass.grayscale = 1
+            return loom_pixels_blur(&pixels, pixels.count, width, height, row, &pass, 1) == LOOM_BRIDGE_DONE
+        }
     }
 }
 

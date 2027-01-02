@@ -10,7 +10,7 @@ use loom_runtime::{
     identity::InstanceId,
     page::{
         Page, Snapshot,
-        flights::{FlightDrop, FlightLaunch, FlightSpot, Flights, StandIn, union},
+        flights::{FlightDrop, FlightLaunch, FlightSpot, Flights, StandIn, WindowFlight, ghost_name, parse_ghost_serial, union},
     },
 };
 use std::{collections::HashSet, sync::{Arc, Mutex}};
@@ -43,6 +43,40 @@ impl FlightDeck {
 
 pub(super) fn command(flights: &mut Flights, request: &[Input<'_>], out: &mut Writer) -> Option<()> {
     match *request {
+        [Input::Text("launch"), now, window, Input::Text(id), frame, radius, timeout, Input::Bool(snapshot), Input::Bool(parked), source, Input::List(pages)] => {
+            let window = integer(window)?;
+            let source = match source {
+                Input::Null => None,
+                Input::Int(id) => Some(id as u64),
+                _ => return None,
+            };
+            let launch = FlightLaunch {
+                id: id.to_owned(),
+                frame: rect(frame)?,
+                corner_radius: number(radius)?,
+                picture: None,
+                snapshot_frame: None,
+                anchors: Vec::new(),
+                parks: false,
+                timeout: number(timeout)?,
+                drop: FlightDrop::default(),
+            };
+            let wait = launch.wait();
+            let host = WindowFlight { window, snapshot, parked, source };
+            let serial = flights.register(launch, None, number(now).filter(|n| n.is_finite())?, Some(host));
+            remember(flights, serial, pages);
+            out.u64(serial)?;
+            out.floats(&[wait])?;
+            return out.string(&ghost_name(serial));
+        }
+        [Input::Text("cancel"), serial, target] => {
+            let target = match target {
+                Input::Null => None,
+                Input::Int(id) => Some(InstanceId(id as u64)),
+                _ => return None,
+            };
+            return out.byte(flights.finish_in_window(integer(serial)?, target)?.into());
+        }
         [Input::Text("launch"), now, ref launch @ ..] => {
             let serial = start(flights, number(now)?, launch)?;
             out.u64(serial)?;
@@ -71,6 +105,25 @@ pub(super) fn command(flights: &mut Flights, request: &[Input<'_>], out: &mut Wr
 pub(super) fn answer(flights: &mut Flights, request: &[Input<'_>], out: &mut Writer) -> Option<()> {
     match *request {
         [Input::Text("summary")] => summary(flights, out),
+        [Input::Text(phase @ ("pending" | "landing")), window, Input::Text(id)] => {
+            let window: u64 = integer(window)?;
+            let matches = if phase == "pending" {
+                flights.pending().iter().any(|e| e.host.is_some_and(|h| h.window == window) && e.launch.id == id)
+            } else {
+                flights.landings().iter().any(|e| e.host.is_some_and(|h| h.window == window) && e.id == id)
+            };
+            out.byte(matches.into())
+        }
+        [Input::Text("parked"), Input::Text("window"), window] => {
+            let window: u64 = integer(window)?;
+            let waiting = flights.pending().iter().any(|e| e.host.is_some_and(|h| h.window == window && h.parked));
+            out.byte((waiting || flights.landings().iter().any(|e| e.host.is_some_and(|h| h.window == window))).into())
+        }
+        [Input::Text("picture"), Input::Text("window"), Input::Text(name)] => {
+            let serial = parse_ghost_serial(name)?;
+            flights.window_flight(serial).filter(|h| h.snapshot)?;
+            out.u64(serial)
+        }
         [Input::Text("pending"), Input::Text(id)] => out.byte(flights.is_pending(id).into()),
         [Input::Text("landing"), Input::Text(id)] => out.byte(flights.is_landing(id).into()),
         [Input::Text("picture"), Input::Text(name)] => out.u32(flights.ghost_picture(name).unwrap_or(0)),
@@ -131,13 +184,17 @@ fn start(flights: &mut Flights, now: f64, launch: &[Input<'_>]) -> Option<u64> {
         _ => return None,
     };
     let serial = flights.launch(launch, concealed, now)?;
+    remember(flights, serial, pages);
+    Some(serial)
+}
+
+fn remember(flights: &mut Flights, serial: u64, pages: &[Input<'_>]) {
     for &page in pages {
         page_of(page, |page| {
             flights.remember_targets(serial, page);
             Some(())
         });
     }
-    Some(serial)
 }
 
 fn page_of<T>(id: Input<'_>, work: impl FnOnce(&Page<'_>) -> Option<T>) -> Option<T> {

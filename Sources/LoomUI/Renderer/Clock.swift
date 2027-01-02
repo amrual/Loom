@@ -64,7 +64,7 @@ public final class Clock {
         origin = (root ?? self).mediaOffset
         let due = entries.filter { $0.due <= advanced }.sorted { ($0.due, $0.order) < ($1.due, $1.order) }
         entries.removeAll { $0.due <= advanced }
-        frames.deliver(at: advanced, ordered: true)
+        frames.deliver(at: advanced)
         for entry in due { entry.work?() }
         if !due.isEmpty { worked?() }
     }

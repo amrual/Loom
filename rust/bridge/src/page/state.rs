@@ -54,10 +54,17 @@ fn keyed_splice<'a>(session: &Session<'_>, slot: Input<'_>, field: Input<'_>, ch
 fn hear_media(live: &mut LivePage, now: f64, wall: Option<f64>, hosted: bool, tracing: bool) -> loom_runtime::values::Result<bool> {
     use loom_motion::MediaEvent;
     const ON_CHANGE: u16 = 36;
-    let played = std::mem::take(&mut live.played);
+    let mut played = std::mem::take(&mut live.played);
+    let instances = live.page.session().instances();
+    played.retain_mut(|(at, id, _)| {
+        if instances.get(*at as usize).is_some_and(|item| item.identity == *id) { return true; }
+        let Some(index) = instances.iter().position(|item| item.identity == *id) else { return false };
+        *at = index as u32;
+        true
+    });
     if played.is_empty() { return Ok(false); }
     let count = |n: usize| Input::Int(n as i64);
-    let records: Vec<_> = played.iter().map(|&(_, event)| match event {
+    let records: Vec<_> = played.iter().map(|&(_, _, event)| match event {
         MediaEvent::Loaded { frames } => vec![("event", Input::Text("load")), ("frames", count(frames))],
         MediaEvent::Reached { frame } => vec![("event", Input::Text("frame")), ("frame", count(frame))],
         MediaEvent::Looped { frame } => vec![("event", Input::Text("loop")), ("frame", count(frame))],
@@ -66,7 +73,7 @@ fn hear_media(live: &mut LivePage, now: f64, wall: Option<f64>, hosted: bool, tr
     }).collect();
     let values: Vec<_> = records.iter().map(|record| [Input::Record(record)]).collect();
     let events = played.iter().zip(&values)
-        .map(|(&(instance, _), arguments)| Event::ActivateWith { instance, property: ON_CHANGE, arguments })
+        .map(|(&(instance, _, _), arguments)| Event::ActivateWith { instance, property: ON_CHANGE, arguments })
         .collect();
     live.page.with_session(|s| {
         s.set_wall(now, wall);
@@ -178,7 +185,8 @@ pub(super) fn outcome(live: &mut LivePage, before: u64, mut out: frame::Writer) 
     }
     live.page.take_scroll_effects().ok()?;
     live.page.hold_effects(false);
-    let landed = live.page.take_landed_scrolls();
+    live.collect_landings();
+    let landed = std::mem::take(&mut live.display_landings);
     if !landed.is_empty() {
         let count = u32::from_le_bytes(out.0[at..at + 4].try_into().ok()?) + landed.len() as u32;
         out.0[at..at + 4].copy_from_slice(&count.to_le_bytes());
@@ -467,14 +475,6 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     }
                     return Some(out.0);
                 }
-                [Input::Text("rowLists")] => {
-                    let nodes = session.row_lists();
-                    let mut out = frame::Writer(Vec::new());
-                    out.byte(6)?;
-                    out.count(nodes.len())?;
-                    for node in nodes { out.value(session.values(), Value::Int(i64::from(node)), 0)?; }
-                    return Some(out.0);
-                }
                 [Input::Text("rowItems"), node] => {
                     let mut out = frame::Writer(Vec::new());
                     out.value(session.values(), session.lazy_items(integer(node)?).unwrap_or(Value::Null), 0)?;
@@ -735,40 +735,13 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         _ => super::interaction::second_click(&live.page, parts),
                     };
                     let scene = match event {
-                        Control::ClickPress { point, .. } => {
-                            live.page.scene_input(0, point).ok()?
-                        }
-                        Control::MovePress { point, .. } => live.page.scene_input(1, point).ok()?,
-                        Control::Release {
-                            point, cancelled, ..
-                        } => live
-                            .page
-                            .scene_input(if cancelled { 8 } else { 2 }, point)
-                            .ok()?,
-                        Control::CancelPress => live.page.scene_input(8, Point::default()).ok()?,
                         Control::DragEnd { point, .. } if !strays && !live.page.holds_scene() => {
                             live.page.scene_input(2, point).ok()?
                         }
-                        _ => Vec::new(),
+                        _ => super::interaction::scene_input_of(&mut live.page, event)?,
                     };
-                    let args: Vec<_> = scene
-                        .iter()
-                        .map(|(_, id, [x, y, z, _])| {
-                            [
-                                Input::Text(id),
-                                Input::Double(*x),
-                                Input::Double(*y),
-                                Input::Double(*z),
-                            ]
-                        })
-                        .collect();
-                    let handlers: Vec<_> = scene
-                        .iter()
-                        .zip(&args)
-                        .filter_map(|((name, _, _), args)| {
-                            (!name.is_empty()).then_some(Event::Handler(name, args))
-                        })
-                        .collect();
+                    let args = super::interaction::scene_args(&scene);
+                    let handlers = super::interaction::scene_handlers(&scene, &args);
                     let drag = match event {
                         Control::ClickPress { point, .. } if route == PointerRoute::Drag => Some(Control::DragBegin { point }),
                         Control::MovePress { .. } | Control::Release { .. } if live.page.is_right_dragged() => None,
@@ -936,6 +909,9 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         _ => return None,
                     });
                 }
+                [Input::Text("projectChanges"), Input::Text("fields")] => {
+                    live.page.with_session(|s| s.project_field_rows()).ok()?;
+                }
                 [Input::Text("projectChanges"), rows] => {
                     live.page.project_changes(projected_rows(rows)?, None).ok()?;
                 }
@@ -962,8 +938,18 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     };
                     live.page.project_changes(vec![rows], Some(id)).ok()?;
                 }
-                [Input::Text("leaseLists"), Input::List(nodes)] => {
-                    let nodes = nodes.iter().copied().map(integer).collect::<Option<Vec<u32>>>()?;
+                [Input::Text("leaseLists"), target] => {
+                    use super::document::node_facts::{ROW_KEY_IS_LOCAL, rows_and_scrolling};
+                    let nodes = match target {
+                        Input::Null => vec![session.single_row_list()?],
+                        Input::List(nodes) => nodes.iter().copied().map(integer).collect::<Option<Vec<u32>>>()?,
+                        _ => return None,
+                    };
+                    let document = session.document();
+                    for &node in &nodes {
+                        let item = document.tree.nodes.get(node as usize)?;
+                        if rows_and_scrolling(document, item) & ROW_KEY_IS_LOCAL == 0 { return None; }
+                    }
                     live.page.with_session(|s| s.lease_lists(nodes)).ok()?;
                     return Some(vec![1]);
                 }
@@ -973,9 +959,12 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     }).ok()?;
                     return Some(vec![u8::from(changed)]);
                 }
-                [Input::Text("retireRows"), Input::List(nodes)] => {
-                    let nodes = nodes.iter().copied().map(integer).collect::<Option<Vec<u32>>>()?;
-                    let gone = live.library.released_rows(session, &nodes)?;
+                [Input::Text("retireRows"), Input::Bool(true)] => {
+                    live.page.with_session(|s| s.lease_lists(Vec::new())).ok()?;
+                    return live.library.released_rows(None).map(|_| vec![1]);
+                }
+                [Input::Text("retireRows")] => {
+                    let gone = live.library.released_rows(Some(session))?;
                     let mut w = frame::Writer(Vec::new());
                     for row in gone { w.put(&row.to_le_bytes())?; }
                     return Some(w.0);

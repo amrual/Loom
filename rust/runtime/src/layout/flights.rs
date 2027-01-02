@@ -5,7 +5,7 @@ use super::style::flag;
 use super::tree::{EMPTY_REVEAL, Kind, NIL};
 use super::window::{built_row, furthest, position, split};
 use crate::identity::InstanceId;
-use crate::model::{NodeId, Value};
+use crate::model::Value;
 use crate::session::{Event, Session};
 use crate::values::Result;
 use loom_motion::{Curve, CurveKind, Flight, Jump, NavigationPlan, REVEAL_DURATION, clamped, slide_curve};
@@ -561,10 +561,7 @@ impl PageLayout {
             index += 1;
             let id = self.identity(list);
             let Some((count, now)) = session.lazy_rows(id) else { continue };
-            let holds_fields = || session.list_node(id).is_some_and(|node| {
-                session.document().tree.finds(NodeId(node), |node| Kind::from_code(node.kind).is_some_and(Kind::is_input))
-            });
-            if now == (0..count) || self.host_rows(list).is_some() || !holds_fields() {
+            if now == (0..count) || self.host_rows(list).is_some() || !session.holds_fields(id) {
                 continue;
             }
             session.step(&[Event::RowsWith(id, 0..count, &[])])?;

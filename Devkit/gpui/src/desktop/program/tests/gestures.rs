@@ -316,8 +316,8 @@ fn the_window_and_the_pages_inside_hear_each_step_of_a_scroll_once() {
     assert_eq!(window, ["window scroll began true", "window scroll changed true", "window scroll changed true", "window scroll ended true"]);
     assert_eq!(heard, [
         "child window scroll began true", "child view began",
-        "child window scroll changed false", "child view cancelled",
-        "child window scroll changed true", "child view began",
+        "child window scroll changed false", "child view changed",
+        "child window scroll changed true", "child view changed",
         "child window scroll ended true", "child view ended",
     ]);
 }
@@ -379,7 +379,10 @@ fn an_open_edit_menu_keeps_the_finger_from_a_slider() {
         &|page, _| page.click([100., 35.], true),
         note,
         &|page, _| finger(page, TouchPhase::Started, 100., 10.),
-        &|page, _| finger(page, TouchPhase::Ended, 100., 10.),
+        &|page, _| {
+            assert!(!super::super::super::touch::DRAG.get().claimed());
+            finger(page, TouchPhase::Ended, 100., 10.);
+        },
         note,
         &|page, _| press(page, "escape"),
         &|page, _| finger(page, TouchPhase::Started, 150., 10.),
@@ -442,4 +445,120 @@ fn a_finger_asks_each_inner_page_at_its_own_place() {
 
 fn long(page: &Page, x: f32, y: f32) {
     page.input(PlatformInput::LongPress(gpui::LongPressEvent { position: at(x, y), phase: TouchPhase::Started, ..Default::default() }));
+}
+
+#[test]
+fn the_app_views_are_offered_each_step_of_a_pinch_and_a_turn_before_the_page() {
+    let offers = RefCell::new(Vec::new());
+    let note: &dyn Fn(&Page, &Heard) = &|_, _| offers.borrow_mut().extend(window::take_asked().into_iter().filter(|asked| asked.starts_with("pinch")));
+    let turned = |phase: u32, degrees: f32| move |_: &Page, _: &Heard| crate::desktop::program::gestures::pinched(true, phase, 30., 60., degrees);
+    let (began, cancelled) = (turned(0, 0.), turned(3, 6.));
+    let source = r#"Rect().frame(width: 200, height: 200).onMagnify { emit("page", magnification, ended) }"#;
+    let (page, _) = run(source, [200., 200.], &[
+        &|_, _| _ = window::take_asked(),
+        &|page, _| pinch(page, 30., 60., 0., TouchPhase::Started),
+        &|page, _| pinch(page, 40., 80., 0.5, TouchPhase::Moved),
+        &|page, _| pinch(page, 40., 80., 0., TouchPhase::Ended),
+        &began,
+        &cancelled,
+        note,
+    ]);
+    assert_eq!(offers.into_inner(), [
+        "pinch false 0 [30.0, 60.0] 0", "pinch false 1 [40.0, 80.0] 0.5", "pinch false 2 [40.0, 80.0] 0",
+        "pinch true 0 [30.0, 60.0] 0", "pinch true 3 [30.0, 60.0] 6",
+    ]);
+    assert_eq!(page, ["page 0.0 false", "page 0.5 false", "page 0.0 true"]);
+}
+
+fn right(page: &Page, x: f32, y: f32) {
+    let (button, position, modifiers) = (MouseButton::Right, at(x, y), Modifiers::default());
+    page.input(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false }));
+    page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }));
+}
+
+#[test]
+fn a_click_that_closes_a_menu_is_not_told_to_the_window() {
+    let source = format!("{HEARS_WINDOW}TextField(\"Name\")");
+    let (window, _) = run(&source, [200., 200.], &[
+        &|page, _| right(page, 100., 100.),
+        &|page, _| assert!(page.shows_menu() || page.has_popup()),
+        &|page, _| click(page, 5., 5.),
+        &|page, _| assert!(!page.shows_menu() && !page.has_popup()),
+        &|page, _| click(page, 5., 5.),
+    ]);
+    assert_eq!(window, ["window press  true"]);
+}
+
+#[test]
+fn a_click_that_closes_the_menu_of_a_page_inside_is_not_told_to_the_window() {
+    let outer = format!("{HEARS_WINDOW}VStack(spacing: 0) {{ Media(\"one\").frame(width: 200, height: 100); Rect().frame(width: 200, height: 100) }}.frame(width: 200, height: 200)");
+    let (window, _) = run(&outer, [200., 200.], &[
+        &|page, heard| inside(page, "TextField(\"Name\")", heard),
+        &|_, _| (),
+        &|page, _| right(page, 100., 50.),
+        &|page, _| assert!(page.tree().iter().any(|page| page.shows_menu() || page.has_popup())),
+        &|page, _| click(page, 5., 5.),
+        &|page, _| assert!(page.tree().iter().all(|page| !page.shows_menu() && !page.has_popup())),
+    ]);
+    assert_eq!(window, ["window menu  true"]);
+}
+
+#[test]
+fn an_inner_list_keeps_the_glide_to_its_end() {
+    let outer = r#"ScrollView { VStack(spacing: 0) { Media("one").frame(width: 200, height: 100); Rect().frame(width: 200, height: 600) } }.frame(width: 200, height: 200)"#;
+    let inner = RefCell::new(None);
+    let places = RefCell::new(Vec::new());
+    let put: &dyn Fn(&Page, &Heard) = &|page, heard| {
+        *inner.borrow_mut() = Some(put_inside(page, "one", "ScrollView { Rect().frame(width: 200, height: 250) }.fillWidth().fillHeight()", heard, "child"));
+    };
+    let swipe: &dyn Fn(&Page, &Heard) = &|page, _| scroll(page, 100., 50., 0., -50.);
+    let end: &dyn Fn(&Page, &Heard) = &|page, _| lift(page, 100., 50.);
+    let glide: &dyn Fn(&Page, &Heard) = &|page, _| {
+        _ = page.glide([100., 50.], [0., -20.]);
+        places.borrow_mut().push([offset_at(inner.borrow().as_ref().unwrap(), 50.), offset(page)]);
+    };
+    let moved: &dyn Fn(&Page, &Heard) = &|page, _| scroll(page, 100., 102., 0., -50.);
+    let mut steps = vec![put, &|_, _| (), swipe, moved, end];
+    steps.extend([glide; 3]);
+    run(outer, [200., 200.], &steps);
+    assert_eq!(places.into_inner(), [[120., 0.], [140., 0.], [150., 0.]]);
+}
+
+#[test]
+fn a_short_list_that_stretches_in_a_pager_keeps_its_gesture() {
+    let source = r#"Pager { ScrollView { Rect().frame(width: 200, height: 100) }.elastic("both").frame(width: 200, height: 200); Rect() }.frame(width: 200, height: 200)"#;
+    let places = RefCell::new(Vec::new());
+    let turns = [[0., 30.], [0., 30.], [-2., -20.], [-3., -20.], [-3., -20.], [-3., -2.], [-4., -1.], [-6., -1.], [-20., -1.], [-20., 0.]];
+    let mut next = 0;
+    film(source, [200., 200.], |_, page| {
+        page.wait(0.016);
+        let Some([dx, dy]) = turns.get(next) else { return false };
+        next += 1;
+        scroll(page, 100., 100., *dx, *dy);
+        places.borrow_mut().extend(loom_bridge::scroll_places(page.0.id, loom_bridge::Point { x: 100., y: 100. }).iter().map(|place| place[0]));
+        true
+    });
+    let places = places.into_inner();
+    assert!(places.len() >= turns.len() * 2 && places.iter().all(|&x| x == 0.), "{places:?}");
+}
+
+#[test]
+fn a_finger_on_the_glass_keeps_the_outer_list_through_a_pause_and_a_move() {
+    let outer = r#"ScrollView { VStack(spacing: 0) { Media("one").frame(width: 200, height: 100); Rect().frame(width: 200, height: 600) } }.frame(width: 200, height: 200)"#;
+    let inner = RefCell::new(None);
+    let places = RefCell::new(Vec::new());
+    let put: &dyn Fn(&Page, &Heard) = &|page, heard| {
+        *inner.borrow_mut() = Some(put_inside(page, "one", "ScrollView { Rect().frame(width: 200, height: 900) }.fillWidth().fillHeight()", heard, "child"));
+    };
+    let down: &dyn Fn(&Page, &Heard) = &|page, _| {
+        page.begin_sweep(true, true);
+        scroll(page, 100., 150., 0., -10.);
+    };
+    let moved: &dyn Fn(&Page, &Heard) = &|page, _| {
+        page.wait(0.5);
+        scroll(page, 100., 50., 0., -50.);
+    };
+    let told: &dyn Fn(&Page, &Heard) = &|page, _| places.borrow_mut().push([offset_at(inner.borrow().as_ref().unwrap(), 50.), offset(page)]);
+    run(outer, [200., 200.], &[put, &|_, _| (), down, moved, told]);
+    assert_eq!(places.into_inner(), [[0., 60.]]);
 }

@@ -278,3 +278,12 @@ fn a_button_shows_the_hand_only_when_the_app_asks_for_it() {
         assert_eq!(kind(&view, true, y), shape, "{view} {y}");
     }
 }
+
+#[test]
+fn a_view_above_natives_keeps_the_arrow_over_the_field_under_it() {
+    for (above, shape) in [("", "iBeam"), (".aboveNatives()", "arrow")] {
+        let source = format!(r##"ZStack {{ SearchField("Find").frame(width: 200, height: 100); Rect().fill("#336699").frame(width: 200, height: 100){above} }}"##);
+        let mut screen = Screen::open(&source, surface(200., 100.));
+        assert_eq!(screen.shape(100., 50.), shape, "{above}");
+    }
+}
