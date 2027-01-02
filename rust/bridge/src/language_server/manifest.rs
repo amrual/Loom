@@ -95,20 +95,27 @@ pub(super) fn standard() -> Option<Vec<u8>> {
 }
 
 pub(super) fn pack(bytes: &mut Vec<u8>, root: &Value) -> Option<()> {
+    use loom_compiler::libraries::manifest::{function_access, function_kind};
     use loom_strings::canonical;
-    let root_sensitive = root.field("sensitive");
-    if root_sensitive != &Value::Null {
-        Sensitivity::named(root_sensitive.as_str()?)?;
-    }
+    let sensitivity = |value: &Value, fallback| match value {
+        Value::Null => Some(fallback),
+        tag => {
+            let name = tag.as_str()?;
+            u8::try_from(SENSITIVE.iter().position(|&s| s == name)?).ok()
+        }
+    };
+    let root_sensitive = sensitivity(root.field("sensitive"), u8::MAX)?;
     for key in ["name", "summary", "binding"] {
         text(bytes, root.field(key));
     }
     let functions = root.field("functions").as_list()?;
     count(bytes, functions.len());
     for function in functions {
-        for key in ["name", "kind", "access", "summary"] {
-            text(bytes, function.field(key));
-        }
+        text(bytes, function.field("name"));
+        bytes.push(function_kind(function.string("kind")?)? as u8);
+        bytes.push(function_access(function.string("access")?)? as u8);
+        bytes.push(sensitivity(function.field("sensitive"), root_sensitive)?);
+        text(bytes, function.field("summary"));
         let parameters = function.field("parameters");
         let names = parameters.as_list()?;
         let optional = usize::try_from(function.integer("optional")?).ok()?;
@@ -139,14 +146,6 @@ pub(super) fn pack(bytes: &mut Vec<u8>, root: &Value) -> Option<()> {
         text(bytes, function.field("permission"));
         text(bytes, function.field("returnType"));
         text(bytes, function.field("examples").as_list().and_then(|items| items.first()).unwrap_or(&Value::Null));
-        let tag = match function.field("sensitive") {
-            Value::Null => root_sensitive,
-            tag => tag,
-        };
-        if tag != &Value::Null {
-            Sensitivity::named(tag.as_str()?)?;
-        }
-        text(bytes, tag);
     }
     Some(())
 }

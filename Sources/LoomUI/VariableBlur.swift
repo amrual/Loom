@@ -4,20 +4,11 @@ import LoomGeometry
 extension LoomVariableBlur {
     typealias Fade = LoomVariableBlurMask.Fade
 
-    struct MaskKey: Equatable {
-        let height: CGFloat
-        let edgeSize: CGFloat
-        let fade: Fade
-        let scale: CGFloat
-    }
-
     private static let gradient = LoomVariableBlurMask.makeGradient(colorSpace: CGColorSpaceCreateDeviceRGB()) {
         CGColor(gray: 0, alpha: $0)
     }
 
-    static func maskImage(height: CGFloat, edgeSize: CGFloat, fade: Fade, scale: CGFloat) -> CGImage? {
-        let maskHeight = LoomVariableBlurMask.maskHeight(for: height)
-        let (pixelWidth, pixelHeight) = LoomVariableBlurPlan.pixelDimensions(maskHeight: maskHeight, scale: scale)
+    static func maskImage(height: CGFloat, edgeSize: CGFloat, fade: Fade, maskHeight: CGFloat, pixelWidth: Int, pixelHeight: Int) -> CGImage? {
         guard let ctx = CGContext(data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(pixelWidth), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: LoomBitmap.bgra) else { return nil }
         ctx.scaleBy(x: CGFloat(pixelWidth), y: CGFloat(pixelHeight) / maskHeight)
         ctx.translateBy(x: 0, y: maskHeight)
@@ -31,59 +22,43 @@ extension LoomVariableBlur {
         self.init(radius: radius, delegate: LoomActionlessDelegate.shared)
     }
 
-    func update(size: CGSize, edgeSize: CGFloat, fade: Fade, scale: CGFloat) {
-        let backdropScale = LoomVariableBlurPlan.backdropScale(captureDensity: LoomVariableBlurMask.captureDensity, scale: scale)
+    func update(size: CGSize, radius: CGFloat, edgeSize: CGFloat, changes: UInt8, backdropScale: CGFloat, maskHeight: CGFloat, width: Int, rows: Int) {
         if (layer.value(forKey: "scale") as? CGFloat) != backdropScale {
             layer.setValue(backdropScale, forKey: "scale")
         }
-        let key = MaskKey(height: size.height, edgeSize: LoomVariableBlurPlan.clampedEdgeSize(requested: edgeSize, height: size.height), fade: fade, scale: scale)
-        updateMask(key) {
-            LoomVariableBlur.maskImage(height: key.height, edgeSize: key.edgeSize, fade: fade, scale: scale)
+        if changes & 4 != 0 {
+            let image = Self.maskImage(height: size.height, edgeSize: edgeSize, fade: changes & 1 != 0 ? .top : .bottom,
+                                       maskHeight: maskHeight, pixelWidth: width, pixelHeight: rows)
+            updateMask(image, radius: radius)
         }
         let rect = CGRect(origin: .zero, size: size)
-        for l in [layer, maskSource].compactMap({ $0 }) where l.bounds != rect {
-            l.bounds = rect
-        }
-        if layer.position != .zero { layer.position = .zero }
-        if let maskSource, maskSource.position != .zero { maskSource.position = .zero }
+        layer.bounds = rect
+        maskSource?.bounds = rect
     }
 }
 
 extension LoomEffectHost {
-    func applyVariableBlur(_ l: LoomLayer, _ v: Value) {
-        guard LoomVariableBlurPlan.isVariableBlur(material: LoomSurfaceValues.field(v, "material")?.text) else {
-            guard let current = l.surface?.variableBlur else { return }
-            current.layer.removeFromSuperlayer()
-            l.surface?.variableBlur = nil
-            return
+    func applyVariableBlur(_ l: LoomLayer, _ reader: inout LoomRustReader) -> Bool {
+        guard let radius = reader.double(), let edge = reader.double(), let changes = reader.byte(),
+              let scale = reader.double(), let height = reader.double(), let width = reader.count(), let rows = reader.count() else { return false }
+        let current = l.surface?.variableBlur
+        let replace = changes & 2 != 0 || current?.layer.superlayer !== l
+        if replace { current?.layer.removeFromSuperlayer() }
+        guard let blur = replace ? LoomVariableBlur(radius: radius) : current else { return true }
+        if replace {
+            l.surfaceIfNeeded().variableBlur = blur
+            l.insertSublayer(blur.layer, at: 0)
         }
-        let existing = l.sublayers?.first { $0.name == LoomVariableBlur.layerName }
-        let radius = LoomVariableBlurPlan.clampedRadius(requested: LoomSurfaceValues.number(v, "blur", "radius", default: 1), limit: LoomLimits.of(trust).blur)
-        let blur: LoomVariableBlur
-        if let current = l.surface?.variableBlur, current.radius == radius, current.layer === existing {
-            blur = current
-        } else {
-            existing?.removeFromSuperlayer()
-            guard let created = LoomVariableBlur(radius: radius) else { return }
-            blur = created
-            l.surfaceIfNeeded().variableBlur = created
-            l.insertSublayer(created.layer, at: 0)
-        }
-        let fade: LoomVariableBlur.Fade = LoomVariableBlurPlan.isTopFade(fade: LoomSurfaceValues.field(v, "fade")?.text) ? .top : .bottom
-        let edgeSize = LoomSurfaceValues.number(v, "edgeSize", default: l.bounds.height)
-        blur.update(size: l.bounds.size, edgeSize: edgeSize, fade: fade, scale: scale)
+        blur.update(size: l.bounds.size, radius: radius, edgeSize: edge, changes: replace ? changes | 4 : changes,
+                    backdropScale: scale, maskHeight: height, width: width, rows: rows)
+        return true
     }
 
-    func applyDisplacement(_ l: LoomLayer, _ backdrop: Value) {
-        guard let plan = LoomDisplacementPlan(backdrop, limit: LoomLimits.of(trust).blur) else {
-            removeDisplacement(l)
-            return
-        }
-        guard let lens = l.surface?.displacement ?? LoomBackdropDisplacement(delegate: LoomActionlessDelegate.shared) else { return }
-        if l.surface?.displacement == nil {
-            l.surfaceIfNeeded().displacement = lens
-        }
-        lens.update(on: l, amount: plan.amount, blur: plan.blur, scale: scale)
+    func applyDisplacement(_ l: LoomLayer, amount: CGFloat, blur: CGFloat, changes: UInt8) {
+        let current = l.surface?.displacement
+        guard let lens = current ?? LoomBackdropDisplacement(delegate: LoomActionlessDelegate.shared) else { return }
+        if current == nil { l.surfaceIfNeeded().displacement = lens }
+        lens.update(on: l, amount: amount, blur: blur, scale: scale, changes: current == nil ? 3 : changes)
     }
 
     func removeDisplacement(_ l: LoomLayer) {

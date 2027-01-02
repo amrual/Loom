@@ -260,7 +260,6 @@ public struct LoomScreenResolver {
     }
 
     public func baselineModules(for id: String, bundledURL: URL?) -> LoomModuleResolver? {
-        if let modules = Self.versioning?.baselineModules { return modules(id) }
         let catalog = Self.sources
         let url = bundledURL ?? catalog?.url(of: id) ?? baselineSource?(id)
         return url.map { LoomModules.fileResolver(root: $0.deletingLastPathComponent(), validate: catalog?.validate) }

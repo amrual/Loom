@@ -184,21 +184,27 @@ impl Field {
         let d = sub(p, self.at);
         if self
             .half
-            .is_some_and(|h| d.iter().zip(h).any(|(n, m)| n.abs() > m))
+            .is_some_and(|h| !d.iter().zip(h).all(|(n, m)| n.abs() <= m))
         {
             return [0.; 3];
         }
         if let Some(axis) = self.axis {
             let v = cross(axis, d);
             let l = length(v);
-            if l > 1e-6 {
-                scale(v, self.strength * length(d) / l)
+            let d_len = length(d);
+            if l.is_finite() && d_len.is_finite() && l > 1e-6 {
+                scale(v, self.strength * d_len / l)
             } else {
                 [0.; 3]
             }
         } else {
-            let q = dot(d, d).max(0.01);
-            scale(d, self.strength / (q * q.sqrt()))
+            let dd = dot(d, d);
+            if dd.is_finite() {
+                let q = dd.max(0.01);
+                scale(d, self.strength / (q * q.sqrt()))
+            } else {
+                [0.; 3]
+            }
         }
     }
     #[allow(clippy::too_many_arguments)]
@@ -231,11 +237,13 @@ impl Field {
                     let dx = px[k] - atx;
                     let dy = py[k] - aty;
                     let dz = pz[k] - atz;
-                    let q = (dx * dx + dy * dy + dz * dz).max(0.01);
+                    let dd = dx * dx + dy * dy + dz * dz;
+                    let m = 0u32.wrapping_sub(u32::from(dd.is_finite()));
+                    let q = dd.max(0.01);
                     let s = strength / (q * q.sqrt());
-                    ax[k] = gx + dx * s;
-                    ay[k] = gy + dy * s;
-                    az[k] = gz + dz * s;
+                    ax[k] = gx + f32::from_bits((dx * s).to_bits() & m);
+                    ay[k] = gy + f32::from_bits((dy * s).to_bits() & m);
+                    az[k] = gz + f32::from_bits((dz * s).to_bits() & m);
                 }
             }
             (None, Some([hx, hy, hz])) => {
@@ -244,9 +252,10 @@ impl Field {
                     let dy = py[k] - aty;
                     let dz = pz[k] - atz;
                     let inside = (dx.abs() <= hx) & (dy.abs() <= hy) & (dz.abs() <= hz);
-                    let q = (dx * dx + dy * dy + dz * dz).max(0.01);
+                    let dd = dx * dx + dy * dy + dz * dz;
+                    let q = dd.max(0.01);
                     let s = strength / (q * q.sqrt());
-                    let m = 0u32.wrapping_sub(u32::from(inside));
+                    let m = 0u32.wrapping_sub(u32::from(inside & dd.is_finite()));
                     ax[k] = gx + f32::from_bits((dx * s).to_bits() & m);
                     ay[k] = gy + f32::from_bits((dy * s).to_bits() & m);
                     az[k] = gz + f32::from_bits((dz * s).to_bits() & m);
@@ -261,9 +270,10 @@ impl Field {
                     let vy = uz * dx - ux * dz;
                     let vz = ux * dy - uy * dx;
                     let l = (vx * vx + vy * vy + vz * vz).sqrt();
-                    let m = 0u32.wrapping_sub(u32::from(l > 1e-6));
+                    let d_len = (dx * dx + dy * dy + dz * dz).sqrt();
+                    let m = 0u32.wrapping_sub(u32::from(l.is_finite() & d_len.is_finite() & (l > 1e-6)));
                     let safe_l = f32::from_bits((l.to_bits() & m) | (0x3f80_0000 & !m));
-                    let s = strength * (dx * dx + dy * dy + dz * dz).sqrt() / safe_l;
+                    let s = strength * d_len / safe_l;
                     ax[k] = gx + f32::from_bits((vx * s).to_bits() & m);
                     ay[k] = gy + f32::from_bits((vy * s).to_bits() & m);
                     az[k] = gz + f32::from_bits((vz * s).to_bits() & m);
@@ -279,9 +289,10 @@ impl Field {
                     let vy = uz * dx - ux * dz;
                     let vz = ux * dy - uy * dx;
                     let l = (vx * vx + vy * vy + vz * vz).sqrt();
-                    let m = 0u32.wrapping_sub(u32::from(inside & (l > 1e-6)));
+                    let d_len = (dx * dx + dy * dy + dz * dz).sqrt();
+                    let m = 0u32.wrapping_sub(u32::from(inside & l.is_finite() & d_len.is_finite() & (l > 1e-6)));
                     let safe_l = f32::from_bits((l.to_bits() & m) | (0x3f80_0000 & !m));
-                    let s = strength * (dx * dx + dy * dy + dz * dz).sqrt() / safe_l;
+                    let s = strength * d_len / safe_l;
                     ax[k] = gx + f32::from_bits((vx * s).to_bits() & m);
                     ay[k] = gy + f32::from_bits((vy * s).to_bits() & m);
                     az[k] = gz + f32::from_bits((vz * s).to_bits() & m);
@@ -320,11 +331,13 @@ impl Field {
                     let dx = px[k] - atx;
                     let dy = py[k] - aty;
                     let dz = pz[k] - atz;
-                    let q = (dx * dx + dy * dy + dz * dz).max(0.01);
+                    let dd = dx * dx + dy * dy + dz * dz;
+                    let m = 0u32.wrapping_sub(u32::from(dd.is_finite()));
+                    let q = dd.max(0.01);
                     let s = strength / (q * q.sqrt());
-                    vx[k] += (gx + dx * s) * dt;
-                    vy[k] += (gy + dy * s) * dt;
-                    vz[k] += (gz + dz * s) * dt;
+                    vx[k] += (gx + f32::from_bits((dx * s).to_bits() & m)) * dt;
+                    vy[k] += (gy + f32::from_bits((dy * s).to_bits() & m)) * dt;
+                    vz[k] += (gz + f32::from_bits((dz * s).to_bits() & m)) * dt;
                 }
             }
             (None, Some([hx, hy, hz])) => {
@@ -333,9 +346,10 @@ impl Field {
                     let dy = py[k] - aty;
                     let dz = pz[k] - atz;
                     let inside = (dx.abs() <= hx) & (dy.abs() <= hy) & (dz.abs() <= hz);
-                    let q = (dx * dx + dy * dy + dz * dz).max(0.01);
+                    let dd = dx * dx + dy * dy + dz * dz;
+                    let q = dd.max(0.01);
                     let s = strength / (q * q.sqrt());
-                    let m = 0u32.wrapping_sub(u32::from(inside));
+                    let m = 0u32.wrapping_sub(u32::from(inside & dd.is_finite()));
                     vx[k] += (gx + f32::from_bits((dx * s).to_bits() & m)) * dt;
                     vy[k] += (gy + f32::from_bits((dy * s).to_bits() & m)) * dt;
                     vz[k] += (gz + f32::from_bits((dz * s).to_bits() & m)) * dt;
@@ -350,9 +364,10 @@ impl Field {
                     let ry = uz * dx - ux * dz;
                     let rz = ux * dy - uy * dx;
                     let l = (rx * rx + ry * ry + rz * rz).sqrt();
-                    let m = 0u32.wrapping_sub(u32::from(l > 1e-6));
+                    let d_len = (dx * dx + dy * dy + dz * dz).sqrt();
+                    let m = 0u32.wrapping_sub(u32::from(l.is_finite() & d_len.is_finite() & (l > 1e-6)));
                     let safe_l = f32::from_bits((l.to_bits() & m) | (0x3f80_0000 & !m));
-                    let s = strength * (dx * dx + dy * dy + dz * dz).sqrt() / safe_l;
+                    let s = strength * d_len / safe_l;
                     vx[k] += (gx + f32::from_bits((rx * s).to_bits() & m)) * dt;
                     vy[k] += (gy + f32::from_bits((ry * s).to_bits() & m)) * dt;
                     vz[k] += (gz + f32::from_bits((rz * s).to_bits() & m)) * dt;
@@ -368,9 +383,10 @@ impl Field {
                     let ry = uz * dx - ux * dz;
                     let rz = ux * dy - uy * dx;
                     let l = (rx * rx + ry * ry + rz * rz).sqrt();
-                    let m = 0u32.wrapping_sub(u32::from(inside & (l > 1e-6)));
+                    let d_len = (dx * dx + dy * dy + dz * dz).sqrt();
+                    let m = 0u32.wrapping_sub(u32::from(inside & l.is_finite() & d_len.is_finite() & (l > 1e-6)));
                     let safe_l = f32::from_bits((l.to_bits() & m) | (0x3f80_0000 & !m));
-                    let s = strength * (dx * dx + dy * dy + dz * dz).sqrt() / safe_l;
+                    let s = strength * d_len / safe_l;
                     vx[k] += (gx + f32::from_bits((rx * s).to_bits() & m)) * dt;
                     vy[k] += (gy + f32::from_bits((ry * s).to_bits() & m)) * dt;
                     vz[k] += (gz + f32::from_bits((rz * s).to_bits() & m)) * dt;
@@ -404,11 +420,13 @@ impl Field {
                     let dx = px[k] - atx;
                     let dy = py[k] - aty;
                     let dz = pz[k] - atz;
-                    let q = (dx * dx + dy * dy + dz * dz).max(0.01);
+                    let dd = dx * dx + dy * dy + dz * dz;
+                    let m = 0u32.wrapping_sub(u32::from(dd.is_finite()));
+                    let q = dd.max(0.01);
                     let s = strength / (q * q.sqrt());
-                    ax[k] += dx * s;
-                    ay[k] += dy * s;
-                    az[k] += dz * s;
+                    ax[k] += f32::from_bits((dx * s).to_bits() & m);
+                    ay[k] += f32::from_bits((dy * s).to_bits() & m);
+                    az[k] += f32::from_bits((dz * s).to_bits() & m);
                 }
             }
             (None, Some([hx, hy, hz])) => {
@@ -427,9 +445,10 @@ impl Field {
                     let dy = py[k] - aty;
                     let dz = pz[k] - atz;
                     let inside = (dx.abs() <= hx) & (dy.abs() <= hy) & (dz.abs() <= hz);
-                    let q = (dx * dx + dy * dy + dz * dz).max(0.01);
+                    let dd = dx * dx + dy * dy + dz * dz;
+                    let q = dd.max(0.01);
                     let s = strength / (q * q.sqrt());
-                    let m = 0u32.wrapping_sub(u32::from(inside));
+                    let m = 0u32.wrapping_sub(u32::from(inside & dd.is_finite()));
                     ax[k] += f32::from_bits((dx * s).to_bits() & m);
                     ay[k] += f32::from_bits((dy * s).to_bits() & m);
                     az[k] += f32::from_bits((dz * s).to_bits() & m);
@@ -444,9 +463,10 @@ impl Field {
                     let vy = uz * dx - ux * dz;
                     let vz = ux * dy - uy * dx;
                     let l = (vx * vx + vy * vy + vz * vz).sqrt();
-                    let m = 0u32.wrapping_sub(u32::from(l > 1e-6));
+                    let d_len = (dx * dx + dy * dy + dz * dz).sqrt();
+                    let m = 0u32.wrapping_sub(u32::from(l.is_finite() & d_len.is_finite() & (l > 1e-6)));
                     let safe_l = f32::from_bits((l.to_bits() & m) | (0x3f80_0000 & !m));
-                    let s = strength * (dx * dx + dy * dy + dz * dz).sqrt() / safe_l;
+                    let s = strength * d_len / safe_l;
                     ax[k] += f32::from_bits((vx * s).to_bits() & m);
                     ay[k] += f32::from_bits((vy * s).to_bits() & m);
                     az[k] += f32::from_bits((vz * s).to_bits() & m);
@@ -472,9 +492,10 @@ impl Field {
                     let vy = uz * dx - ux * dz;
                     let vz = ux * dy - uy * dx;
                     let l = (vx * vx + vy * vy + vz * vz).sqrt();
-                    let m = 0u32.wrapping_sub(u32::from(inside & (l > 1e-6)));
+                    let d_len = (dx * dx + dy * dy + dz * dz).sqrt();
+                    let m = 0u32.wrapping_sub(u32::from(inside & l.is_finite() & d_len.is_finite() & (l > 1e-6)));
                     let safe_l = f32::from_bits((l.to_bits() & m) | (0x3f80_0000 & !m));
-                    let s = strength * (dx * dx + dy * dy + dz * dz).sqrt() / safe_l;
+                    let s = strength * d_len / safe_l;
                     ax[k] += f32::from_bits((vx * s).to_bits() & m);
                     ay[k] += f32::from_bits((vy * s).to_bits() & m);
                     az[k] += f32::from_bits((vz * s).to_bits() & m);
@@ -1245,5 +1266,38 @@ impl Emitter {
             size,
             angle: r.range(s.angle),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn field_slices_ignore_non_finite_positions_for_all_variants() {
+        let fields = [
+            Field::new("vortex", [0.; 3], [0., 1., 0.], 2., None).unwrap(),
+            Field::new("vortex", [0.; 3], [0., 1., 0.], 2., Some([1e21; 3])).unwrap(),
+            Field::new("radial", [0.; 3], [0., 1., 0.], 5., None).unwrap(),
+            Field::new("radial", [0.; 3], [0., 1., 0.], 5., Some([1e21; 3])).unwrap(),
+        ];
+        let px = [1e20, 1., f32::INFINITY, f32::NEG_INFINITY, 1.];
+        let py = [0., 1e20, 0., 0., f32::NAN];
+        let pz = [0.; 5];
+        for field in fields {
+            let (mut ax, mut ay, mut az) = ([1.; 5], [2.; 5], [3.; 5]);
+            field.write_slice(0., 0., 0., &px, &py, &pz, &mut ax, &mut ay, &mut az);
+            assert_eq!((ax, ay, az), ([0.; 5], [0.; 5], [0.; 5]), "write {field:?}");
+            let (mut vx, mut vy, mut vz) = ([0.; 5], [0.; 5], [0.; 5]);
+            field.apply_velocity(0., 0., 0., 1. / 60., &px, &py, &pz, &mut vx, &mut vy, &mut vz);
+            assert_eq!((vx, vy, vz), ([0.; 5], [0.; 5], [0.; 5]), "apply {field:?}");
+            let (mut bx, mut by, mut bz) = ([0.; 5], [0.; 5], [0.; 5]);
+            field.accumulate_slice(&px, &py, &pz, &mut bx, &mut by, &mut bz);
+            assert_eq!((bx, by, bz), ([0.; 5], [0.; 5], [0.; 5]), "accumulate {field:?}");
+        }
+        let radial_box = Field::new("radial", [0.; 3], [0., 1., 0.], 5., Some([2.; 3])).unwrap();
+        let (mut ax, mut ay, mut az) = ([9.], [9.], [9.]);
+        radial_box.write_slice(0., 0., 0., &[1.], &[f32::NAN], &[0.], &mut ax, &mut ay, &mut az);
+        assert_eq!((ax, ay, az), ([0.], [0.], [0.]));
     }
 }

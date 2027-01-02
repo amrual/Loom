@@ -6,10 +6,8 @@ import XCTest
 
 final class PortableTextMetricsTests: XCTestCase {
     private final class WideShaper: LoomTextShaper {
-        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            LoomEstimatedTextShaper().clusters(of: text, style: style).map {
-                LoomGlyphCluster(range: $0.range, advance: $0.advance * 2)
-            }
+        func face(of font: LoomFont) -> LoomShapedFace? {
+            LoomShapedFace(family: font.fontName, size: Double(font.pointSize) * 2, weight: 400, flags: 0, features: "")
         }
     }
 
@@ -22,7 +20,7 @@ final class PortableTextMetricsTests: XCTestCase {
     override func setUp() {
         super.setUp()
         let previous = LoomTextShapers.current
-        LoomTextShapers.current = LoomEstimatedTextShaper()
+        LoomTextShapers.reset()
         LoomTextMetrics.setHostFonts { size, _ in self.font(size) }
         addTeardownBlock {
             LoomTextShapers.current = previous

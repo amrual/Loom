@@ -93,16 +93,6 @@ extension LoomInteractionHost {
 #if LOOM_PORTABLE
 public extension LoomView {
     func snapshot(id: String, scale: CGFloat? = nil) -> LoomPixelImage? {
-        #if os(macOS) && !LOOM_PORTABLE
-        if showsRustRows {
-            let scale = scale ?? max(1, window?.backingScaleFactor ?? themeScale)
-            guard let frame = displayedPart(id: id)?.frame, let root = layer, LoomElementPicturePlan.fits(frame.size, scale: scale) else { return nil }
-            let layers = attachmentLayers(id: id), held = interactionHidden.contains(id) ? layers.filter(\.isHidden) : []
-            return LoomInteractionRules.whileShown(!held.isEmpty, { hidden in LoomLayerTransaction.still { held.forEach { $0.isHidden = hidden } } }) {
-                LoomLayerSnapshot.image(of: layers, in: frame, relativeTo: root, scale: scale)
-            }
-        }
-        #endif
         prepareRenderedImage()
         return interactionSnapshot(id: id, scale: scale)
     }

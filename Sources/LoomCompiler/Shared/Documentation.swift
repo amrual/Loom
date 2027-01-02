@@ -32,8 +32,6 @@ public struct LoomDocEntry: Equatable {
     public enum Kind: String, Equatable, CaseIterable {
         case pure, action, source, async, view, component, modifier, stdlib, timer
         case library, state, field, enumCase, type, keyword, token, string, value
-
-        public var badgeText: String { self == .enumCase ? "enum" : rawValue }
     }
 
     public let name, qualifiedName: String
@@ -56,44 +54,6 @@ public struct LoomDocEntry: Equatable {
         self.detail = detail ?? summary
         (self.example, self.insertTemplate) = (example, insertTemplate)
         self.sourceLocation = sourceLocation
-    }
-
-    public var trustDisplay: String? {
-        guard let permission, !permission.isEmpty else { return access?.name }
-        guard let access, access != .public else { return permission }
-        return "\(permission) · \(access.name)"
-    }
-
-    public var formattedDocumentation: String {
-        var lines = [signature]
-        var meta: [String] = [kind.badgeText]
-        if let trustDisplay { meta.append(trustDisplay) }
-        if !category.isEmpty { meta.append(category) }
-        lines.append(meta.joined(separator: " · "))
-        if !detail.isEmpty {
-            lines += ["", detail]
-        }
-        if !parameters.isEmpty {
-            lines += ["", "Parameters:"]
-            for p in parameters {
-                var row = "• \(p.displayLabel)"
-                if let ps = p.summary, !ps.isEmpty { row += " — \(ps)" }
-                lines.append(row)
-            }
-        }
-        if let returnType, !returnType.isEmpty {
-            lines += ["", "Returns: \(returnType)"]
-            if let returnShape, !returnShape.isEmpty {
-                lines.append("Shape: \(returnShape)")
-            }
-        } else if let returnShape, !returnShape.isEmpty {
-            lines += ["", "Shape: \(returnShape)"]
-        }
-        if let example, !example.isEmpty {
-            lines += ["", "Example:"]
-            lines.append(example)
-        }
-        return lines.joined(separator: "\n")
     }
 }
 

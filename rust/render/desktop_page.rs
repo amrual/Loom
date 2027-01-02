@@ -1915,6 +1915,12 @@ impl DesktopPages {
         self.last().and_then(DesktopPage::next_frame)
     }
 
+    pub(crate) fn paces_shader(&self, handle: u64) -> bool {
+        self.last().is_some_and(|page| page.shown(handle).any(|id| {
+            loom_bridge::with_page_snapshot(id, |s| s.display.drawing().is_some_and(|scene| scene.shader_due.is_some())) == Some(true)
+        }))
+    }
+
     #[cfg(feature = "capture")]
     pub(crate) fn scene_frame(&self, handle: u64, index: usize, pixels: &mut [u8]) -> Option<[usize; 4]> {
         let (page, native) = self.pages.iter().find_map(|(id, _, page)| {
@@ -2617,13 +2623,15 @@ impl DesktopPage {
         std::iter::once(&self.root).chain(children).filter_map(|page| page.players.next_frame()).reduce(f64::min)
     }
 
+    fn shown(&self, handle: u64) -> impl Iterator<Item = u64> + '_ {
+        let children = self.children.iter().enumerate().filter(|(slot, _)| self.active_children.has(*slot));
+        std::iter::once(handle).chain(children.map(|(_, child)| child.1))
+    }
+
     pub(crate) fn wait(&self, handle: u64, time: f64) -> f64 {
-        let children = self.children.iter().enumerate();
-        let shown = children.filter(|(slot, _)| self.active_children.has(*slot));
         let parts = std::iter::once(&self.presenter).chain(self.others.iter().map(|(other, _)| other).filter(|other| other.hides != 0));
         let turns = parts.clone().all(|part| part.turns);
-        std::iter::once(handle)
-            .chain(shown.map(|(_, child)| child.1))
+        self.shown(handle)
             .map(|page| loom_bridge::page_wait(page, time, turns).unwrap_or(0.))
             .chain(parts.filter_map(|part| part.wake).map(|wake| (wake - time).max(0.)))
             .fold(f64::INFINITY, f64::min)
@@ -3526,6 +3534,101 @@ mod tests {
             cache.page(*id).unwrap();
             assert!(loom_bridge::loom_bridge_free(*id));
         }
+    }
+
+    #[test]
+    fn a_menu_page_placed_at_its_measured_width_keeps_every_title_at_every_interface_scale() {
+        use loom_render::runtime::Grid;
+
+        let _guard = exclusive();
+        crate::desktop::text::tests::install_bundled();
+        let row = |title: &str, rest: &str| format!(
+            r#"Button {{ HStack(spacing: 0) {{ Rect().frame(width: 18, height: 18) Spacer().frame(width: 6)
+                Text("{title}").font(.body).lineLimit(1).smoothFonts().padding(top: 2) {rest}
+            }}.padding(leading: 9, trailing: 9).frame(height: 26, minHeight: 26).fillWidth().clip() }}
+            .spacing(0).padding(leading: 5, trailing: 5, top: 1, bottom: 1).fillWidth()"#
+        );
+        let plain = "Spacer().frame(minWidth: 0)";
+        let key = r#"Spacer().frame(minWidth: 20) Text("Ctrl+Shift+M").font(.body).lineLimit(1).smoothFonts().padding(top: 1)"#;
+        let arrow = "Spacer().frame(minWidth: 23) Rect().frame(width: 6, height: 10).padding(leading: 2)";
+        let mut lost = Vec::new();
+        for rows in [
+            vec![row("Delete and Leave", plain), row("Pin", plain)],
+            vec![row("Open In Window", plain), row("Mute", arrow)],
+            vec![row("Mute Notifications", arrow), row("Pin", plain)],
+            vec![row("Mark As Unread", key), row("Delete", plain)],
+            vec![row("\u{62d}\u{630}\u{641} \u{648}\u{645}\u{63a}\u{627}\u{62f}\u{631}\u{629}", arrow), row("\u{643}\u{62a}\u{645}", plain)],
+        ] {
+            let source = format!("VStack(spacing: 0, alignment: .leading) {{ {} }}.padding(top: 5, bottom: 5)", rows.join("\n"));
+            let data = compiled_menu(&source);
+            for right_to_left in [false, true] {
+                let mut host = DesktopMeasurer::new(1.);
+                let mut page = Page::open_bytes(&data, Trust::App, &[], &[], PageSurface { right_to_left, ..window() }, &mut host).unwrap();
+                let open = Size { width: f64::INFINITY, height: f64::INFINITY };
+                let first = PageSurface { right_to_left, grid: Grid { factor: 1., backing: 2. }, ..window() };
+                let size = page.measure_proposal(&mut host, open, &first, None).unwrap();
+                let mut titles = |factor: f64, width: f64| {
+                    let surface = PageSurface { viewport: Size { width, ..size }, right_to_left, grid: Grid { factor, backing: 1. }, ..window() };
+                    let s = page.step(&[], &[], surface, &mut host).unwrap();
+                    (0..s.session.instances().len()).filter_map(|i| s.layout.element(i)).map(|e| s.layout.layout.tree.n(e))
+                        .filter(|n| n.kind == loom_render::Kind::Text).map(|n| n.frame.width).collect::<Vec<_>>()
+                };
+                let whole = titles(1., size.width);
+                for factor in [0.9, f64::from(1.1_f32), 1.25, 1.5, 1.75, 2.] {
+                    let placed = titles(factor, size.width);
+                    if placed != whole { lost.push((size.width, right_to_left, factor, placed, whole.clone())); }
+                }
+                assert!(titles(1.25, size.width - 20.)[0] < whole[0]);
+            }
+        }
+        assert!(lost.is_empty(), "{lost:#?}");
+    }
+
+    #[test]
+    fn a_menu_title_stays_whole_beside_an_arrow_of_whole_device_pixels() {
+        use loom_render::runtime::Grid;
+
+        let _guard = exclusive();
+        crate::desktop::text::tests::install_bundled();
+        let mut lost = Vec::new();
+        for title in ["Auto-Delete Messages", "Mute", "\u{62d}\u{630}\u{641} \u{648}\u{645}\u{63a}\u{627}\u{62f}\u{631}\u{629}"] {
+            for factor in [0.9, 1., f64::from(1.1_f32), 1.25, 1.5, 1.75, 2.] {
+                for pixels in [(6. * factor).floor(), (6. * factor).ceil()] {
+                    let source = format!(
+                        r#"VStack(spacing: 0, alignment: .leading) {{ Button {{ HStack(spacing: 0) {{ Rect().frame(width: 18, height: 18) Spacer().frame(width: 6)
+                            Text("{title}").font(.body).lineLimit(1).smoothFonts().padding(top: 2)
+                            Spacer().frame(minWidth: 23) Rect().frame(width: {}, height: 10).padding(leading: 2)
+                        }}.padding(leading: 9, trailing: 9).frame(height: 26, minHeight: 26).fillWidth().clip() }}
+                        .spacing(0).padding(leading: 5, trailing: 5, top: 1, bottom: 1).fillWidth() }}.padding(top: 5, bottom: 5)"#, pixels / factor);
+                    let data = compiled_menu(&source);
+                    for right_to_left in [false, true] {
+                        let mut host = DesktopMeasurer::new(1.);
+                        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], PageSurface { right_to_left, ..window() }, &mut host).unwrap();
+                        let open = Size { width: f64::INFINITY, height: f64::INFINITY };
+                        let first = PageSurface { right_to_left, grid: Grid { factor: 1., backing: 2. }, ..window() };
+                        let size = page.measure_proposal(&mut host, open, &first, None).unwrap();
+                        let mut titled = |width: f64, factor: f64| {
+                            let surface = PageSurface { viewport: Size { width, ..size }, right_to_left, grid: Grid { factor, backing: 1. }, ..window() };
+                            let s = page.step(&[], &[], surface, &mut host).unwrap();
+                            (0..s.session.instances().len()).filter_map(|i| s.layout.element(i)).map(|e| s.layout.layout.tree.n(e))
+                                .find(|n| n.kind == loom_render::Kind::Text).map(|n| n.frame.width).unwrap()
+                        };
+                        let whole = titled(size.width + 40., 1.);
+                        let placed = titled(size.width, factor);
+                        if placed != whole { lost.push((title, factor, pixels, right_to_left, size.width, placed, whole)); }
+                    }
+                }
+            }
+        }
+        assert!(lost.is_empty(), "{lost:#?}");
+    }
+
+    fn compiled_menu(source: &str) -> Vec<u8> {
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None, source_id: None, lints: false, pixels: false,
+        };
+        loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap()
     }
 
     #[test]

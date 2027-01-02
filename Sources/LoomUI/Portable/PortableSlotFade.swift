@@ -4,8 +4,6 @@ import LoomCore
 import LoomNavigation
 
 enum LoomSlotSurface {
-    static let maskName = "loom.slotFade"
-
     static func apply(_ plan: LoomSlotSurfacePlan, to host: LoomHost) {
         guard let view = host.childHosts.first?.hostView else { return }
         guard let fade = plan.fade else {
@@ -15,7 +13,7 @@ enum LoomSlotSurface {
         guard let content = view.layer else { return }
         let mask = content.slotFade ?? LoomGradientLayer()
         if content.mask !== mask {
-            mask.name = maskName
+            mask.name = LoomSlotFade.maskName
             mask.colors = LoomSlotFade.strengths.map { LoomColor.loomSRGB(red: 0, green: 0, blue: 0, alpha: CGFloat($0)) }
             content.mask = mask
         }
@@ -31,6 +29,6 @@ extension LoomGradientLayer {
 }
 
 extension SimpleLayer {
-    var slotFade: LoomGradientLayer? { (mask as? LoomGradientLayer).flatMap { $0.name == LoomSlotSurface.maskName ? $0 : nil } }
+    var slotFade: LoomGradientLayer? { (mask as? LoomGradientLayer).flatMap { $0.name == LoomSlotFade.maskName ? $0 : nil } }
 }
 #endif

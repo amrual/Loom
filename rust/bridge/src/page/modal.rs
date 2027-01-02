@@ -308,23 +308,36 @@ pub(super) fn request(live: &mut LivePage, args: &[Input<'_>]) -> Option<Vec<u8>
                 });
             }
         }
-        [Text("started"), id, Bool(success), Bool(callback)] => {
-            change = stack.started(target(id)?, success, callback);
+        [Text("started"), id, Bool(success), Bool(callback), ref region @ ..] => {
+            let live = match region {
+                [] => false,
+                [Bool(live)] => *live,
+                _ => return None,
+            };
+            change = stack.started(target(id)?, success, callback, live);
         }
         [Text("appeared"), id, Bool(covers), Bool(hidden)] => stack.appeared(target(id)?, covers, hidden),
-        [Text("close"), id, Bool(key), common @ Bool(_), reduced @ Bool(_)] => {
+        [Text("close"), id, Bool(key), ref settings @ ..] => {
             let id = target(id)?;
+            let (animated, common, reduced) = match settings {
+                [Bool(common), Bool(reduced)] => (true, *common, *reduced),
+                [animated, morphs, Bool(reduced)] => {
+                    let animated = !matches!(animated, Bool(false));
+                    (animated, animated && !matches!(morphs, Bool(false)), *reduced)
+                }
+                _ => return None,
+            };
             if let Some(sheet) = stack.sheet_mut(id).filter(|s| s.phase != Phase::Closing) {
                 let options = &mut sheet.presentation;
                 let plain = options.below || sheet.bindings.pointer;
                 let args = [
-                    common, Bool(options.animated), reduced, Bool(options.full), Bool(plain),
+                    Bool(common), Bool(options.animated), Bool(reduced), Bool(options.full), Bool(plain),
                     options.layer.map_or(Null, Input::Double), Bool(options.button), Bool(options.region),
                 ];
                 let result = plan(page, "modalLanding", &args)?;
                 let stored = page.session().values().lookup(result, "stored").ok()? == Value::Bool(true);
                 options.landing = stored;
-                landing_plan = Some(result);
+                landing_plan = Some((result, animated, options.region_lands));
                 change = stack.close(id, key, stored);
                 changed = Some(id.window);
             }
@@ -439,10 +452,15 @@ pub(super) fn request(live: &mut LivePage, args: &[Input<'_>]) -> Option<Vec<u8>
     ];
     if let Some(window) = changed {
         return state(stack, window, None, |answer| {
-            let fields = [&fields[..], &[("window", Record(answer))]].concat();
-            match landing_plan {
-                Some(plan) => with_plan(page, plan, &fields),
-                None => reply(&fields),
+            if let Some((plan, animated, region_lands)) = landing_plan {
+                let closing = [
+                    ("window", Record(answer)),
+                    ("animated", Bool(animated)),
+                    ("regionLands", Bool(region_lands)),
+                ];
+                with_plan(page, plan, &[&fields[..], &closing].concat())
+            } else {
+                reply(&[&fields[..], &[("window", Record(answer))]].concat())
             }
         });
     }

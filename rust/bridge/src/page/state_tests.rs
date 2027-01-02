@@ -390,6 +390,63 @@ impl Reads {
 }
 
 #[test]
+fn a_list_edit_reports_the_old_row_for_each_bound_list() {
+    let page = motion_tests::test_page(r#"
+        state rows = [1, 2, 3, 4, 5]
+        VStack {
+            ScrollView { List { for row in rows key row { Rect().frame(height: 20) } } }
+            ScrollView { List { for row in rows key row { Rect().frame(height: 30) } } }
+        }
+    "#);
+    let mut bound = super::with_page_snapshot(page, |snapshot| snapshot.session.instances().iter()
+        .filter(|item| snapshot.session.lazy_rows(item.identity).is_some())
+        .map(|item| item.identity.0).collect::<Vec<_>>()).unwrap();
+    assert_eq!(bound.len(), 2);
+    let insert = list(&[int(0), int(0), int(42)]);
+    let shift = list(&[int(4), int(3), int(4), int(1)]);
+    let event = list(&[int(7), int(0), vec![0], vec![0], list(&[insert, shift]), text("moves")]);
+    let reply = ask(page, &[text("send"), int(1), event]).unwrap();
+    assert_eq!(&reply[12..16], &1u32.to_le_bytes());
+    let mut reported = Vec::new();
+    for entry in reply[24..].chunks_exact(16) {
+        reported.push(u64::from_le_bytes(entry[..8].try_into().unwrap()));
+        assert_eq!(&entry[8..12], &1u32.to_le_bytes());
+        assert_eq!(&entry[12..], &2u32.to_le_bytes());
+    }
+    bound.sort_unstable();
+    reported.sort_unstable();
+    assert_eq!(reported, bound);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn the_key_query_honors_hints_without_granting_app_row_access() {
+    use super::{Input::{Int, Null, Text}, queries::query};
+    let document = motion_tests::test_document(r#"
+        ScrollView { List { for row in [5, 6, 5, 7] key row { Rect().frame(height: 20) } } }
+    "#);
+    for trust in [0, 1, 2] {
+        let opened = open(Some(&document), trust, Some(&motion_tests::packet(None, None)));
+        assert_eq!(opened.state, crate::DONE);
+        let page = opened.id;
+        let id = super::with_page_snapshot(page, |snapshot| snapshot.session.instances().iter()
+            .find(|item| snapshot.session.lazy_rows(item.identity).is_some()).unwrap().identity.0).unwrap();
+        let find = |command, key, hint| {
+            let bytes = query(page, &[Text(command), Int(id as i64), key, hint])?;
+            Some(u32::from_le_bytes(bytes.try_into().unwrap()))
+        };
+        assert_eq!(find("listIndex", Int(6), Null), (trust == 2).then_some(1));
+        assert_eq!(find("listKeys", Int(6), Null), Some(1));
+        assert_eq!(find("listKeys", Text("6"), Null), None);
+        if trust < 2 {
+            assert_eq!(find("listKeys", Int(5), Int(2)), Some(2));
+            assert_eq!(find("listKeys", Int(5), Int(50)), Some(0));
+        }
+        assert!(crate::free(page));
+    }
+}
+
+#[test]
 fn state_changes_report_only_ordered_slot_numbers_since_a_page_revision() {
     let page = motion_tests::test_page(PAGE);
     let changes = |since| ask(page, &[text("stateChanges"), since]).unwrap();
@@ -2620,6 +2677,20 @@ fn slider_input_delivers_every_vertical_wheel_step() {
         assert_ne!(flags & 4, 0);
     }
     assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), list(&[num(0.6), num(1.)]));
+
+    let bound = PointerPage::at_size(r#"
+        state level = 0.5
+        state got = []
+        Slider(value: $level, vertical: true).onChange { got.append(newValue) }
+    "#, 0, [40, 100], 1., 0);
+    let told = [num(0.6), num(0.6 - 14.0 / 60.), num(1.)];
+    for (dy, precise, level, changes) in [(6., true, 0, 1), (-14., false, 1, 2), (60., true, 2, 3), (60., true, 2, 3)] {
+        let result = bound.send(3, [20., 50.], &[int(0), num(dy), int(0), int(0), vec![if precise { 2 } else { 1 }], int(0), vec![1]]);
+        let [.., flags, 0, 0, 0, 0, _, _, _, _, _, _, _, _, _, _, _, _] = result.as_slice() else { panic!("invalid wheel reply") };
+        assert_ne!(flags & 4, 0, "{dy}");
+        assert_eq!(ask(bound.0, &[text("read"), int(0)]).unwrap(), told[level], "{dy}");
+        assert_eq!(ask(bound.0, &[text("read"), int(1)]).unwrap(), list(&told[..changes]), "{dy}");
+    }
 }
 
 #[test]
@@ -4634,6 +4705,27 @@ fn table_rows_check_the_live_press_policy_on_release() {
             page.send(1, at, &[vec![0], vec![1]]);
             assert_eq!(taps(), int(if early { usize::from(!table) } else { 2 }));
         }
+    }
+}
+
+#[test]
+fn later_clicks_of_a_sequence_do_not_activate_a_table_row() {
+    for (table, modifier, count) in [(true, "", 1), (true, ".tapOnPress()", 1), (false, "", 2)] {
+        let page = PointerPage::open(&format!(r#"meta tableRowPointerActivation = {table}
+            state taps = 0
+            state doubles = 0
+            Rect().frame(width: 100, height: 50).background(.accent).id("target").onTap {{ taps += 1 }}.onDoubleTap {{ doubles += 1 }}{modifier}"#));
+        let at = page.center();
+        let press = |clicks: usize| {
+            page.send(0, at, &[int(clicks)]);
+            page.send(1, at, &[vec![0], vec![1], int(clicks)]);
+        };
+        let read = |slot| ask(page.0, &[text("read"), int(slot)]).unwrap();
+        press(1);
+        press(2);
+        assert_eq!((read(0), read(1)), (int(count), int(1)), "{table} {modifier}");
+        press(1);
+        assert_eq!(read(0), int(count + 1), "{table} {modifier}");
     }
 }
 

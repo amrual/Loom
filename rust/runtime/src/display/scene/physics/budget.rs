@@ -545,6 +545,9 @@ impl crate::display::Scene {
     }
 
     pub(crate) fn set_physics_budget(&mut self, limits: Option<Budget>, input: Input) -> bool {
+        if limits.is_none() && std::sync::LazyLock::get(&self.simulations).is_none() {
+            return false;
+        }
         let Ok(mut sims) = self.simulations.lock() else {
             return false;
         };
@@ -563,7 +566,7 @@ impl crate::display::Scene {
     }
 
     pub fn physics_run(&self, game: bool) -> Option<Stats> {
-        Some(self.simulations.lock().ok()?.surface.as_ref()?.runs[usize::from(game)].stats)
+        Some(self.existing_physics()?.surface.as_ref()?.runs[usize::from(game)].stats)
     }
 }
 
@@ -594,13 +597,13 @@ pub struct Usage {
 
 impl crate::display::Scene {
     pub fn physics_usage(&self) -> Option<Usage> {
-        let sims = self.simulations.lock().ok()?;
-        let mut used = Usage {
-            worlds: sims.worlds.len(),
-            reads: sims.reads,
-            sprites: self.sprites.len(),
-            ..Usage::default()
+        let mut used = Usage { sprites: self.sprites.len(), ..Usage::default() };
+        let Some(shared) = std::sync::LazyLock::get(&self.simulations) else {
+            return Some(used);
         };
+        let sims = shared.lock().ok()?;
+        used.worlds = sims.worlds.len();
+        used.reads = sims.reads;
         for sim in sims.worlds.values() {
             let (moving, fixed) = sim.count_types();
             used.bodies += moving + fixed;

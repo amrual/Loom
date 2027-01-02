@@ -26,7 +26,7 @@ pub use loom_bridge::menu_levels::Row as MenuRow;
 pub use stage::runtime_render::OwnModels;
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::PathBuf,
     rc::Rc,
 };
@@ -146,9 +146,17 @@ struct Timer {
     work: Work,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Asks {
+    Pointer,
+    Wheel,
+    Drag,
+}
+
 struct Embedded {
     slot: String,
     passes_through: bool,
+    asks: bool,
     closes_with_slot: bool,
     is_read_by_host: bool,
     page: Page,
@@ -167,6 +175,7 @@ struct Running {
     forbids: Cell<bool>,
     system: Cell<System>,
     motion_sources: RefCell<BTreeMap<u32, u64>>,
+    beeps: RefCell<BTreeSet<String>>,
     orders: Cell<u64>,
     timers: RefCell<Vec<Timer>>,
     calls: RefCell<VecDeque<PageCall>>,
@@ -229,9 +238,19 @@ pub(super) fn checks_window() -> bool {
     running().is_some_and(|page| loom_bridge::with_page(page.0.id, |page| page.checks_window()) == Some(true))
 }
 
+fn beep() {
+    #[cfg(all(test, feature = "capture"))]
+    BEEPS.set(BEEPS.get() + 1);
+    #[cfg(all(not(test), target_os = "linux"))]
+    super::sound_theme::play_notification_sound("", "bell");
+    #[cfg(all(not(test), target_os = "windows"))]
+    super::sounds::loom_sound_beep();
+}
+
 #[cfg(all(test, feature = "capture"))]
 thread_local! {
     pub(super) static RENDERS: RefCell<BTreeMap<u64, usize>> = const { RefCell::new(BTreeMap::new()) };
+    pub(super) static BEEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 struct Shown;
@@ -307,6 +326,7 @@ impl Page {
             forbids: Cell::new(false),
             system: Cell::new(System { is_dark: view.is_dark, ..System::default() }),
             motion_sources: RefCell::default(),
+            beeps: RefCell::default(),
             orders: Cell::new(0),
             timers: RefCell::default(),
             calls: RefCell::default(),
@@ -343,7 +363,7 @@ impl Page {
         }
         let mut inner = self.0.inner.borrow_mut();
         inner.retain(|held| held.slot != slot);
-        inner.push(Embedded { slot: slot.to_owned(), passes_through, closes_with_slot: false, is_read_by_host: false, page: page.clone() });
+        inner.push(Embedded { slot: slot.to_owned(), passes_through, asks: false, closes_with_slot: false, is_read_by_host: false, page: page.clone() });
         window::loom_host_redraw();
         Ok(page)
     }
@@ -357,7 +377,7 @@ impl Page {
 
     fn held_in(&self, slot: &str) -> Option<Held> {
         let inner = self.0.inner.borrow();
-        inner.iter().find(|held| held.slot == slot).map(|held| Held { page: held.page.0.id, passes_through: held.passes_through })
+        inner.iter().find(|held| held.slot == slot).map(|held| Held { page: held.page.0.id, passes_through: held.passes_through, asks: held.asks })
     }
 
     fn is_read_by_host(&self, slot: &str) -> bool {
@@ -368,6 +388,31 @@ impl Page {
         let held = self.held_in(slot)?;
         let passes_through = held.passes_through && !self.held(held.page)?.takes_within(at);
         Some(Held { passes_through, ..held })
+    }
+
+    fn ask_views(&self, at: Point, event: Asks) {
+        if self.0.inner.borrow().is_empty() {
+            return;
+        }
+        let heard = self.0.holder.borrow().heard();
+        let heard = loom_bridge::ask_hits(self.0.id, at, heard, |slot, at| {
+            let held = self.held_in(slot)?;
+            if held.passes_through && let Some(page) = self.held(held.page) {
+                page.ask_views(at, event);
+            }
+            match event {
+                Asks::Pointer => self.held_at(slot, at),
+                Asks::Wheel => Some(held),
+                Asks::Drag => Some(Held { passes_through: false, ..held }),
+            }
+        }, |held| event == Asks::Pointer || event == Asks::Wheel && !held.passes_through);
+        self.0.holder.borrow_mut().hear(heard);
+    }
+
+    fn forget_heard(&self) {
+        if !self.0.is_inner {
+            self.tree().iter().for_each(|page| page.0.holder.borrow_mut().hear(Vec::new()));
+        }
     }
 
     fn rests_at(&self, step: &Step) -> bool {
@@ -443,6 +488,10 @@ impl Page {
             shown.extend(page.render_inner());
             let name = if self.0.is_inner { format!("\u{1f}{}:{}", self.0.id, slot.name) } else { slot.name.clone() };
             shown.push((name, page));
+        }
+        let settles = self.0.holder.borrow().settles();
+        if let Some(at) = settles {
+            self.ask_views(at, Asks::Pointer);
         }
         let under = self.0.holder.borrow().under();
         let mut steps = self.0.holder.borrow_mut().settle(|slot, at| self.held_at(slot, at));
@@ -649,8 +698,13 @@ impl Page {
         self.type_row(&[Input::Int(typing::FOCUS), Input::Null]);
     }
 
-    pub fn shake(&self, id: &str, is_whole: bool) {
+    pub fn shake(&self, id: &str, is_whole: bool, is_silent: bool) {
         loom_bridge::with_page(self.0.id, |page| page.point_out(id, Sign::Shake { whole: is_whole, start: None }));
+        if is_silent {
+            self.0.beeps.borrow_mut().remove(id);
+        } else {
+            self.0.beeps.borrow_mut().insert(id.to_owned());
+        }
         self.changed();
     }
 
@@ -795,6 +849,7 @@ impl Page {
             page.roll_frame();
         }
         self.drop_unseen_pinches(&inner);
+        self.tree().iter().flat_map(|page| page.0.beeps.take()).for_each(|_| beep());
         pointed.iter().rev().for_each(Self::quiet_tooltip);
         self.check_spelling();
         if let Ok(mut program) = self.0.program.try_borrow_mut() {

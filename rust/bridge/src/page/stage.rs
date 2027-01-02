@@ -497,6 +497,23 @@ fn profile_address_menu_offers_a_word_but_never_the_whole_address() {
 }
 
 #[test]
+fn a_host_resize_sets_only_declared_size_slots_before_another_draw() {
+    use Input::{Double, Int, List, Null, Text};
+    for (meta, expected) in [
+        ("meta widthState = \"width\"\nmeta heightState = \"height\"", ["360", "500"]),
+        ("meta widthState = \"width\"", ["360", "640"]),
+        ("meta heightState = \"height\"", ["600", "500"]),
+        ("meta widthState = \"missing\"\nmeta heightState = 3", ["600", "640"]),
+        ("", ["600", "640"]),
+    ] {
+        let source = format!("{meta}\nstate width = 600\nstate height = 640\nRect()");
+        let stage = Stage::open(&source);
+        stage.ask(&[Text("send"), Double(0.), List(&[Int(0), Null, Double(360.75), Double(500.5)])]);
+        assert_eq!([stage.value("width"), stage.value("height")], expected, "{meta}");
+    }
+}
+
+#[test]
 fn desktop_kept_size_slots_change_on_the_first_resize() {
     let source = r#"
         meta widthState = "width"

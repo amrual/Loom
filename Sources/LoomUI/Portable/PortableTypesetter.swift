@@ -26,7 +26,7 @@ extension LoomTypesetter {
     static func breaker(_ text: NSAttributedString) -> Breaker { breaker(LoomSpanStorage(text)) }
 
     static func clusters(_ text: LoomSpanStorage) -> LoomClusterText {
-        var clusters = LoomClusterText(shaper: LoomTextShapers.current)
+        var clusters = LoomClusterText()
         let source = text.spans.count == 1 && text.spans.first?.start == 0 ? nil : text.string as NSString
         var font: LoomFont?
         text.enumerate { fields, range in

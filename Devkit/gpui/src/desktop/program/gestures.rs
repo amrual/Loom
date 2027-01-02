@@ -1,4 +1,4 @@
-use super::{super::{pinch, touch, window}, Input, Page, Point, input::{LINE, PHASE_CANCELLED, PHASE_CHANGED, PHASE_ENDED, PHASE_NONE, point, touched}};
+use super::{super::{pinch, touch, window}, Asks, Input, Page, Point, input::{LINE, PHASE_CANCELLED, PHASE_CHANGED, PHASE_ENDED, PHASE_NONE, point, touched}};
 use loom_bridge::{Roll, commands::control};
 
 const PHASES: [i64; 4] = [1, PHASE_CHANGED, PHASE_ENDED, PHASE_CANCELLED];
@@ -11,6 +11,8 @@ fn spot([x, y]: [f64; 2]) -> Point {
 
 impl Page {
     pub(super) fn inner_under(&self, at: [f64; 2]) -> Option<(Self, [f64; 2])> {
+        self.forget_heard();
+        self.ask_views(spot(at), Asks::Pointer);
         let offer = self.0.holder.borrow().point_at(spot(at), |slot, at| self.held_at(slot, at))?;
         Some((self.held(offer.page)?, [offer.at.x, offer.at.y]))
     }
@@ -172,9 +174,14 @@ impl Page {
 
 pub(super) extern "C" fn pinched(is_rotation: bool, phase: u32, x: f32, y: f32, amount: f32) {
     if let Some(page) = touched() {
+        let (at, amount) = ([x.into(), y.into()], amount.into());
+        let looked = page.looked_over();
+        if looked.is_none() && page.host_takes_pinch(is_rotation, phase, at, amount) {
+            return;
+        }
         let phase = PHASES.get(phase as usize).copied().unwrap_or(PHASE_NONE);
-        let (page, at) = page.looked_over().unwrap_or((page, [x.into(), y.into()]));
-        page.pinch(is_rotation, phase, at, amount.into());
+        let (page, at) = looked.unwrap_or((page, at));
+        page.pinch(is_rotation, phase, at, amount);
     }
 }
 

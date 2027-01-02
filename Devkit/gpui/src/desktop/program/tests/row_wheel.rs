@@ -64,6 +64,8 @@ fn a_strip_in_a_row_keeps_the_gesture_until_the_fingers_lift() {
         },
         &|page, _| wheel(page, 0., -20.),
         &|page, row| assert_eq!((offset(row.get().unwrap())[0], offset(page)[1]), (20., 20.)),
+        &|page, _| wheel(page, -20., -2.),
+        &|page, row| assert_eq!((offset(row.get().unwrap())[0], offset(page)[1]), (20., 22.)),
     ]);
 }
 

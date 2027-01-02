@@ -7,32 +7,34 @@ fn turn(
     swiping: bool,
     leaves: bool,
     keep_left: f64,
-) -> Stack {
-    change(attached, motion, push, swiping, leaves, keep_left)
+) -> Transition {
+    use loom_motion::stack::Style;
+    let style = if !motion { Style::None } else if push { Style::Push } else { Style::Pop };
+    Request { style: style as u8, attached, swiping, leaves, keep: keep_left }.transition(0)
 }
 
 #[test]
 fn a_screen_without_a_window_changes_at_once() {
-    assert!(turn(true, true, true, false, false, 0.).animate);
-    assert!(turn(true, false, true, false, false, 0.).animate);
-    assert!(!turn(true, true, false, false, false, 0.).animate);
-    assert!(!turn(false, false, true, false, false, 0.).animate);
+    assert!(turn(true, true, true, false, false, 0.).animated);
+    assert!(turn(true, false, true, false, false, 0.).animated);
+    assert!(!turn(true, true, false, false, false, 0.).animated);
+    assert!(!turn(false, false, true, false, false, 0.).animated);
 }
 
 #[test]
 fn a_live_swipe_stops_for_a_push_and_an_immediate_change() {
-    assert!(!turn(true, true, true, false, false, 0.).abort);
-    assert!(turn(true, true, true, true, false, 0.).abort);
-    assert!(!turn(true, false, true, true, false, 0.).abort);
-    assert!(turn(false, false, true, false, false, 0.).abort);
-    assert!(!turn(false, false, false, true, false, 0.).abort);
+    assert!(!turn(true, true, true, false, false, 0.).aborts_swipe);
+    assert!(turn(true, true, true, true, false, 0.).aborts_swipe);
+    assert!(!turn(true, false, true, true, false, 0.).aborts_swipe);
+    assert!(turn(false, false, true, false, false, 0.).aborts_swipe);
+    assert!(!turn(false, false, false, true, false, 0.).aborts_swipe);
 }
 
 #[test]
 fn a_screen_that_keeps_a_column_or_is_shown_once_leaves_the_stack() {
-    assert!(!turn(true, true, true, false, false, 0.).remove);
-    assert!(turn(true, true, true, false, true, 0.).remove);
-    assert!(turn(false, false, false, false, false, 1.).remove);
+    assert!(!turn(true, true, true, false, false, 0.).removes_previous);
+    assert!(turn(true, true, true, false, true, 0.).removes_previous);
+    assert!(turn(false, false, false, false, false, 1.).removes_previous);
 }
 
 #[test]

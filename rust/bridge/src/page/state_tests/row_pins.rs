@@ -899,6 +899,28 @@ fn header_tracks_a_drag_of_the_source_scroll_thumb() {
 }
 
 #[test]
+fn a_date_sliding_out_from_under_the_pointer_reports_leaving() {
+    for native in [false, true] {
+        let mut pair = Pair::new(r#"
+            state over = false
+            ZStack(alignment: .topLeading) {
+                Rect().frame(height: 20).fillWidth().onHover { over = hovering }.rowPin(from: 1, until: nil, line: 8).id("pin")
+            }.fillWidth().fillHeight()
+        "#, native);
+        pair.flags = (1 << 24) | (1 << 25);
+        pair.at(0.);
+        let hover = list(&[int(2), num(50.), num(60.), vec![0], vec![1]]);
+        ask(pair.overlay, &[text("pointer"), hover, num(50.), num(60.), int(0), num(pair.now), vec![2], int(3), int(0)]).unwrap();
+        assert_eq!(pair.log(), vec![2]);
+        pair.at(2.);
+        assert_eq!(pair.log(), vec![2]);
+        pair.at(18.);
+        assert_eq!(pair.y("pin"), 32.);
+        assert_eq!(pair.log(), vec![1], "native={native}");
+    }
+}
+
+#[test]
 fn a_pin_on_the_document_root_follows_the_list() {
     for native in [false, true] {
         let mut pair = Pair::new(r#"Rect().frame(height: 20).fillWidth().rowPin(from: 1, until: nil, line: 8).id("pin")"#, native);

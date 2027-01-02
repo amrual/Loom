@@ -1,20 +1,30 @@
-use super::{audio::lock, pictures::local_item, processes, workspace::workspace_path};
+use super::audio::lock;
+#[cfg(target_os = "linux")]
+use super::{drag_out, portal, previewer};
+#[cfg(target_os = "windows")]
+use super::{pictures::local_item, processes, workspace::workspace_path};
+#[cfg(target_os = "windows")]
 use loom_win32_shell::{
     assistive::owned_window,
     preview::{PreviewHost, is_safe_regular_file, preview_handler_clsid, validate_path},
 };
 use safer_ffi::prelude::*;
+#[cfg(target_os = "linux")]
+use std::path::Path;
 use std::{mem, sync::Mutex};
+#[cfg(target_os = "windows")]
 use winsafe::HWND;
 
 type Ended = extern "C" fn(u32, bool);
 
+#[cfg(target_os = "windows")]
 static HOST: Mutex<Option<PreviewHost>> = Mutex::new(None);
 static PREVIEWS: Mutex<Previews> = Mutex::new(Previews { shown: None, waits: false, visible: false });
 
 #[derive(Debug, PartialEq)]
 enum Place {
     Previewer(String),
+    #[cfg(target_os = "windows")]
     Folder,
 }
 
@@ -63,6 +73,7 @@ impl Previews {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn share_item(path: &str) -> bool {
     let Some(names) = path.strip_prefix(r"\\") else { return false };
     let mut folders = names.split('\\').skip(1);
@@ -70,12 +81,19 @@ fn share_item(path: &str) -> bool {
     folders.next().is_some() && share != "pipe" && share != "mailslot" && local_item(&format!(r"C:\{names}"))
 }
 
+#[cfg(target_os = "windows")]
 fn place(address: &str) -> Option<Place> {
     let path = workspace_path(address).filter(|_| !address.ends_with('/'))?;
     if share_item(&path) {
         return Some(Place::Folder);
     }
     local_item(&path).then_some(Place::Previewer(path))
+}
+
+#[cfg(target_os = "linux")]
+fn place(address: &str) -> Option<Place> {
+    let path = portal::file_path(address)?;
+    std::fs::metadata(&path).ok()?.is_file().then(|| Place::Previewer(drag_out::uri(Path::new(&path))))
 }
 
 fn visibility_changed(visible: bool) {
@@ -85,6 +103,7 @@ fn visibility_changed(visible: bool) {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn dpi(owner: u64) -> u32 {
     owned_window(owner)
         .and_then(|window| processes::find(window.0 as u64))
@@ -93,6 +112,7 @@ fn dpi(owner: u64) -> u32 {
         .max(96)
 }
 
+#[cfg(target_os = "windows")]
 fn show_file(path: String, title: String, owner: u64, reply: impl FnOnce(bool) + Send + Clone + 'static) {
     let can_preview = validate_path(&path).is_some_and(|extension| is_safe_regular_file(&path) && preview_handler_clsid(&extension).is_some());
     let mut host = lock(&HOST);
@@ -105,6 +125,23 @@ fn show_file(path: String, title: String, owner: u64, reply: impl FnOnce(bool) +
     if !started {
         answer(false);
     }
+}
+
+#[cfg(target_os = "linux")]
+fn show_file(uri: String, _title: String, _owner: u64, reply: impl FnOnce(bool) + Send + 'static) {
+    previewer::show(uri, visibility_changed, reply);
+}
+
+#[cfg(target_os = "windows")]
+fn hide_host() {
+    if let Some(host) = lock(&HOST).as_ref() {
+        host.hide();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn hide_host() {
+    previewer::hide();
 }
 
 #[ffi_export]
@@ -132,24 +169,25 @@ pub fn loom_file_preview_show(id: u32, owner: u64, address: char_p::Ref<'_>, tit
 #[ffi_export]
 pub fn loom_file_preview_hide() {
     let Some(preview) = lock(&PREVIEWS).hide() else { return };
-    if let Some(host) = lock(&HOST).as_ref() {
-        host.hide();
-    }
+    hide_host();
     preview.end(false);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desktop::{media::tests::exclusive, pasteboard::windows::file_address};
+    use crate::desktop::media::tests::exclusive;
+    #[cfg(target_os = "windows")]
+    use crate::desktop::pasteboard::windows::file_address;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    #[cfg(target_os = "windows")]
     use std::{
         env, fs,
         path::{Path, PathBuf},
-        process,
-        sync::mpsc::{Receiver, Sender, channel},
-        thread,
+        process, thread,
         time::{Duration, Instant},
     };
+    #[cfg(target_os = "windows")]
     use winsafe::co;
 
     static ENDS: Mutex<Option<Sender<(u32, bool)>>> = Mutex::new(None);
@@ -173,8 +211,11 @@ mod tests {
     }
 
     fn stop() {
-        let host = lock(&HOST).take();
-        drop(host);
+        #[cfg(target_os = "windows")]
+        {
+            let host = lock(&HOST).take();
+            drop(host);
+        }
         *lock(&PREVIEWS) = fresh();
     }
 
@@ -190,6 +231,7 @@ mod tests {
         loom_file_preview_show(id, 0, address.as_ref(), title.as_ref(), ended);
     }
 
+    #[cfg(target_os = "windows")]
     fn file(name: &str, content: &[u8]) -> (PathBuf, String) {
         let file = env::temp_dir().join(format!("loom-preview-{}-{name}", process::id()));
         fs::write(&file, content).unwrap();
@@ -197,10 +239,12 @@ mod tests {
         (file, address)
     }
 
+    #[cfg(target_os = "windows")]
     fn address(file: &Path) -> String {
         file_address(file.to_str().unwrap()).unwrap()
     }
 
+    #[cfg(target_os = "windows")]
     fn becomes(done: impl Fn() -> bool) -> bool {
         let begun = Instant::now();
         while !done() && begun.elapsed() < Duration::from_secs(10) {
@@ -209,6 +253,7 @@ mod tests {
         done()
     }
 
+    #[cfg(target_os = "windows")]
     fn accepted() -> bool {
         becomes(|| {
             let previews = lock(&PREVIEWS);
@@ -267,6 +312,7 @@ mod tests {
         assert_eq!(id(previews.shown), Some(2));
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn local_files_are_previewed_and_network_files_are_shown_in_their_folder() {
         for (address, path) in [("file:///C:/Docs/a%20%231.pdf", r"C:\Docs\a #1.pdf"), ("file://localhost/D:/Media/photo.png", r"D:\Media\photo.png")] {
@@ -277,6 +323,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn folders_shares_and_remote_addresses_are_rejected() {
         let mut rejected = ["https://telegram.org/a.pdf", "file:///C:/", "file://server/share", "file://server/pipe/a.pdf", "file:///tmp/a.pdf", "file:///C:/Docs/"]
@@ -295,6 +342,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn a_file_that_is_not_previewed_ends_the_open_preview_first() {
         let _guard = exclusive();
@@ -308,6 +356,7 @@ mod tests {
         stop();
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn files_that_no_previewer_reads_are_refused_without_a_window() {
         let _guard = exclusive();
@@ -322,6 +371,7 @@ mod tests {
         stop();
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn a_minimized_preview_comes_back_for_the_next_file() {
         let _guard = exclusive();
@@ -347,6 +397,7 @@ mod tests {
         assert_eq!(ends.try_iter().collect::<Vec<_>>(), [(1, false)]);
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn ffi_previews_real_rtf_and_hides_cleanly() {
         let _guard = exclusive();
@@ -370,5 +421,45 @@ mod tests {
         stop();
         let _ = fs::remove_file(&file);
         assert_eq!(ends.try_iter().collect::<Vec<_>>(), [(42, false)]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn local_files_are_previewed_and_folders_or_remote_addresses_are_rejected() {
+        let folder = crate::desktop::test_folder::TestFolder::new();
+        folder.write("report #1.pdf", "pdf");
+        let file = folder.path("report #1.pdf");
+        let expected = drag_out::uri(Path::new(&file));
+        assert_eq!(place(&expected), Some(Place::Previewer(expected.clone())));
+        let localhost = expected.replacen("file://", "file://localhost", 1);
+        assert_eq!(place(&localhost), Some(Place::Previewer(expected)));
+        assert_eq!(place(&drag_out::uri(Path::new(&folder.path("")))), None);
+        for rejected in [
+            "https://telegram.org/a.pdf",
+            "file://remote/tmp/a.pdf",
+            "file:///tmp/definitely-missing-loom-preview-file",
+            "file:///tmp/a.pdf?x=1",
+            "file:///tmp/a.pdf#top",
+            "file:///tmp/a%2Fb.pdf",
+            "file:///tmp/a%00b.pdf",
+        ] {
+            assert_eq!(place(rejected), None, "{rejected}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_that_is_not_previewed_ends_the_open_preview_first() {
+        let _guard = exclusive();
+        let ends = listen();
+        let folder = crate::desktop::test_folder::TestFolder::new();
+        folder.write("present.txt", "ok");
+        for (id, address) in [(2, drag_out::uri(Path::new(&folder.path("")))), (3, "https://telegram.org/a.pdf".to_owned())] {
+            *lock(&PREVIEWS) = Previews { shown: Some(preview(1)), waits: false, visible: true };
+            show(id, &address, "b");
+            assert_eq!(ends.try_iter().collect::<Vec<_>>(), [(1, false), (id, false)]);
+            assert!(!lock(&PREVIEWS).visible);
+        }
+        stop();
     }
 }

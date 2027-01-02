@@ -183,3 +183,23 @@ fn highlighted_prefix_keeps_original_label_boundaries() {
         assert_eq!((matched.as_str(), remaining.as_str()), (before, after));
     }
 }
+
+#[test]
+fn panels_wider_than_bounds_pin_their_leading_edge_to_min_x() {
+    let screen = Some(Rect::new(100.0, 0.0, 200.0, 500.0));
+    for (popup, width) in [
+        (EditorPopupLayout::Completion, 450.0),
+        (EditorPopupLayout::Documentation, 400.0),
+        (EditorPopupLayout::Signature, 560.0),
+    ] {
+        for x in [50.0, 150.0, 500.0] {
+            let frame = popup.frame(size(width, 100.0), Rect::new(x, 200.0, 1.0, 17.0), screen, Rect::default());
+            assert_eq!(frame.min_x(), 100.0, "{popup:?} x={x}");
+        }
+    }
+    let parent = Rect::new(100.0, 100.0, 300.0, 500.0);
+    let anchor = Rect::new(150.0, 200.0, 1.0, 17.0);
+    assert_eq!(EditorPopupLayout::Completion.frame(size(450.0, 88.0), anchor, None, parent).min_x(), 84.0);
+    assert_eq!(EditorPopupLayout::Documentation.frame(size(400.0, 340.0), anchor, None, parent).min_x(), 88.0);
+    assert_eq!(EditorPopupLayout::Signature.frame(size(560.0, 92.0), anchor, None, parent).min_x(), 88.0);
+}

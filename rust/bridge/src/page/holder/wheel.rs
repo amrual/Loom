@@ -67,6 +67,7 @@ impl Holder {
                 if self.gesture.outer_took || offers.is_empty() {
                     offers.push(outer);
                 }
+                self.gesture.last = None;
                 offers
             }
             Roll::Notch | Roll::Finger => {
@@ -182,7 +183,7 @@ mod tests {
     }
 
     fn held(inner: &[(&str, bool, PointerPage)], name: &str) -> Option<Held> {
-        inner.iter().find(|held| held.0 == name).map(|held| Held { page: held.2.0, passes_through: held.1 })
+        inner.iter().find(|held| held.0 == name).map(|held| Held { page: held.2.0, passes_through: held.1, asks: false })
     }
 
     impl Window {

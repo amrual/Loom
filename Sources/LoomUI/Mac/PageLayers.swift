@@ -38,11 +38,10 @@ final class LoomPageLayers: LoomTextLayerHost {
     var materialPool: [LoomMaterialKey: [LoomMaterial]] = [:]
     private(set) lazy var followingMaterials = NSHashTable<LoomMaterial>.weakObjects()
 
-    var onMediaPlaybackEvent: ((Element, Value) -> Void)?
     lazy var emojiLayers = NSHashTable<LoomInlineEmoji>.weakObjects()
     private(set) lazy var inlineMediaLayers = NSHashTable<LoomInlineEmoji>.weakObjects()
     private(set) var playingHosts: [LoomLayer] = []
-    private(set) lazy var dataHostedLayers = NSHashTable<LoomLayer>.weakObjects()
+    var dataHostedLayers: [LoomLayer: LoomMediaSlot] = [:]
     private(set) lazy var activeHosts = NSHashTable<LoomLayer>.weakObjects()
     var playbackViewport: CGRect?
     var unplacedHosts: [LoomLayer] = []
@@ -340,22 +339,40 @@ extension LoomPageLayers {
         return LoomMacPaintImage(r?.image, scale, ImageLayer.gravity(mode), clips, r?.center ?? ImageLayer.fullCenter, false)
     }
 
-    func pageSurface(_ rows: [LoomElementRow], _ frame: CGRect, group: LoomHostedGlassGroupSlot?, flags: UInt32, radius: CGFloat, strength: CGFloat, tint: CGColor?, scale: CGFloat, reusing previous: LoomLayer? = nil) -> LoomLayer? {
-        guard let row = rows.first else { return nil }
-        var style = Style()
-        for (key, value) in row.properties where key == .backdrop || key == .corners || key == .cornerRadius || key == .pathData || key == .clip || key == .mask { style.apply(key, value) }
-        let descriptor = LoomBackdropStyle(style), layer = previous ?? LoomLayer()
-        layer.bounds.size = frame.size
-        let corners = LoomCornerRadii(descriptor.corners, fallback: descriptor.cornerRadius)
-        layer.cornerRadius = min(corners?.uniform ?? descriptor.cornerRadius, min(frame.width, frame.height) / 2)
-        layer.setMaskedCorners(corners?.maskedCorners ?? LoomCornerRadii.all)
-        layer.setCornerCurve(continuous: corners?.continuous == true)
+    func pageSurface(_ layer: LoomLayer, _ reader: inout LoomRustReader, group: LoomHostedGlassGroupSlot?, flags: UInt32, radius: CGFloat, strength: CGFloat, tint: CGColor?, scale: CGFloat) -> Bool {
+        guard let corner = reader.double(), let corners = reader.byte(), let smooth = reader.byte(),
+              let clip = reader.byte(), let kind = reader.byte() else { return false }
+        layer.cornerRadius = corner
+        layer.maskedCorners = CACornerMask(rawValue: UInt(corners))
+        layer.loomContinuousCorners = smooth != 0
         layer.contentsScale = scale
-        layer.masksToBounds = style.clip
-        applyGlass(layer, descriptor, group: group, flags: flags, radius: radius, strength: strength, tint: tint)
-        applyMaterial(layer, descriptor, flags: flags, tint: tint)
-        applyVariableBlur(layer, descriptor.backdrop)
-        applyDisplacement(layer, descriptor.backdrop)
-        return layer
+        layer.masksToBounds = clip != 0
+        var glass = LoomBackdropStyle()
+        if kind == 0 {
+            guard let backdrop = reader.value(), let mask = reader.value(), let path = reader.text() else { return false }
+            glass = LoomBackdropStyle(backdrop: backdrop, mask: mask, pathData: path)
+        }
+        applyGlass(layer, glass, group: group, flags: flags, radius: radius, strength: strength, tint: tint)
+        if kind != 1, let material = layer.surface?.material {
+            recycleMaterial(material)
+            layer.surface?.material = nil
+        }
+        if kind != 2, let blur = layer.surface?.variableBlur {
+            blur.layer.removeFromSuperlayer()
+            layer.surface?.variableBlur = nil
+        }
+        if kind != 3 { removeDisplacement(layer) }
+        switch kind {
+        case 1:
+            guard let name = reader.text(), let radius = reader.double(), let mask = reader.byte(), let image = reader.text() else { return false }
+            applyMaterial(layer, name, flags: flags, tint: tint, radius: radius, corners: CACornerMask(rawValue: UInt(mask)), image: image)
+        case 2:
+            guard applyVariableBlur(layer, &reader) else { return false }
+        case 3:
+            guard let amount = reader.double(), let blur = reader.double(), let changes = reader.byte() else { return false }
+            applyDisplacement(layer, amount: amount, blur: blur, changes: changes)
+        default: break
+        }
+        return true
     }
 }

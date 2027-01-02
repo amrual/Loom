@@ -721,7 +721,7 @@ pub(super) enum Alphas {
 }
 
 impl Alphas {
-    fn entries(&self) -> &[Entry] {
+    pub(super) fn entries(&self) -> &[Entry] {
         match self {
             Self::Empty => &[],
             Self::One(entry) => std::slice::from_ref(entry),
@@ -1080,13 +1080,13 @@ impl Source {
             || self.items.end <= items.start || items.end <= self.items.start
     }
 
-    fn fade(&self, local: usize, mut shape: &mut Shape, stops: &mut [(f32, gpui::Hsla)], factor: f64) {
+    fn fade_with(alphas: &Alphas, local: usize, mut shape: &mut Shape, stops: &mut [(f32, gpui::Hsla)], factor: f64) {
         while let Shape::Masked(inner, _) = shape {
             shape = inner;
         }
         use super::super::Fill;
         let byte = |alpha: f64| (alpha * factor * 255.).round() as u8;
-        match (self.alphas.get(local), shape) {
+        match (alphas.get(local), shape) {
             (Some(Alpha::Shadow(alpha)), Shape::Shadow(_, _, shadow)) => {
                 shadow.color.a = f32::from(byte(*alpha)) / 255.;
             }
@@ -2121,8 +2121,31 @@ impl Groups {
                 .filter(|(source, _)| source.session == scene.session_id && source.id == sample.id)
             {
                 let pose = posed(source);
-                let Some(items) = record.items.get(source.items.clone()) else {
+                let Some(raw_items) = record.items.get(source.items.clone()) else {
                     continue;
+                };
+                let expanded = raw_items.iter().any(|item| matches!(item.shape, Shape::Row(..))).then(|| {
+                    let mut out = Vec::with_capacity(raw_items.len());
+                    let mut alphas = Alphas::default();
+                    for (local, item) in raw_items.iter().enumerate() {
+                        if let Shape::Row(row, by) = &item.shape {
+                            let base = out.len();
+                            for &(at, alpha) in row.alphas() {
+                                alphas.insert(base + at as usize, Alpha::Fill(alpha));
+                            }
+                            out.extend(row.expanded(*by, &item.clip));
+                        } else {
+                            if let Some(&alpha) = source.alphas.get(local) {
+                                alphas.insert(out.len(), alpha);
+                            }
+                            out.push(item.copied()?);
+                        }
+                    }
+                    Some((out, alphas))
+                }).flatten();
+                let (items, row_alphas) = match &expanded {
+                    Some((out, alphas)) => (&out[..], alphas),
+                    None => (raw_items, &source.alphas),
                 };
                 let share = alpha.map_or(batch.pose.alpha / source.page_alpha, |alpha| alpha / source.alpha);
                 let (boost, opacity) = ((pose.opacity * share).max(1.), (pose.opacity * share).min(1.));
@@ -2583,7 +2606,7 @@ impl Groups {
                                 if swept.is_some() {
                                     adjust_opacity(&mut shape, &mut s.frame.stops, factor);
                                 } else {
-                                    source.fade(local, &mut shape, &mut s.frame.stops, factor);
+                                    Source::fade_with(row_alphas, local, &mut shape, &mut s.frame.stops, factor);
                                 }
                             }
                             let around: Vec<_> = corners.iter().filter(|(_, corners)| is_recut && corners.items.contains(&index)).map(|(round, _)| *round).collect();

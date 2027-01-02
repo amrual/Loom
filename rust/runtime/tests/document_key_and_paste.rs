@@ -573,6 +573,31 @@ fn a_passed_field_key_goes_on_to_on_key_and_then_to_the_field() {
 }
 
 #[test]
+fn replacing_a_composing_field_does_not_bring_the_old_text_back_on_the_next_key() {
+    let data = fixture("shortcuts_and_field_key");
+    for (field, slot, replacement) in [("search", "query", ""), ("draft", "draft", "new")] {
+        let mut screen = Screen::open(&data);
+        screen.focus_field(field);
+        screen.type_input(Typed::Marked { text: "ni", start: 2, end: 2 });
+        let echo = screen.text(slot);
+        screen.set(slot, Argument::Text(&echo));
+        assert!(screen.page.field_edit().unwrap().marked().is_some());
+        for _ in 0..2 {
+            screen.set(slot, Argument::Text(replacement));
+            screen.page.follow_field_text(&AsciiCharacters).unwrap();
+            let view = screen.page.snapshot().unwrap();
+            let (_, shown) = view.layout.focused_field().unwrap();
+            assert_eq!(shown.edit.text(), replacement);
+        }
+        screen.type_input(Typed::Text("x"));
+        assert_eq!(screen.text(slot), format!("{replacement}x"));
+        assert_eq!(screen.page.field_edit().unwrap().undo_depth(), 1);
+        screen.type_input(Typed::Key { code: 0, letter: Some("z"), flags: COMMAND });
+        assert_eq!(screen.text(slot), replacement);
+    }
+}
+
+#[test]
 fn field_key_respects_ime_marked_text_and_repeats_and_skips_code_and_time_fields() {
     let data = fixture("shortcuts_and_field_key");
     let mut screen = Screen::open(&data);

@@ -653,6 +653,7 @@ fn trust_is_coloured_by_the_permission_and_then_by_the_access() {
         ["text", "color"].map(|name| field(&badge, name).as_str().unwrap().to_string())
     };
     assert_eq!(badge("app", "contacts"), ["contacts · app", "#007AFF"]);
+    assert_eq!(badge("user", "chats.read"), ["chats.read · user", "#007AFF"]);
     assert_eq!(badge("app", ""), ["app", "#FF3B30"]);
     assert_eq!(badge("user", ""), ["user", "#FF9500"]);
     assert_eq!(badge("public", ""), ["public", "#34C759"]);

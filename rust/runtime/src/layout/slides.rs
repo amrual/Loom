@@ -14,6 +14,7 @@ use crate::{
 use loom_motion::{Curve, REVEAL_DURATION, clamped, slide_curve};
 
 struct Slide {
+    width: f64,
     target: f64,
     distance: f64,
     start: f64,
@@ -115,12 +116,21 @@ impl Slides {
             let Some(e) = strip(page, *id) else { continue };
             let tree = &mut page.layout.tree;
             let (pager, width) = (tree.is_pager(e), tree.n(e).frame.width);
+            if !pager && let Some(active) = slide && active.width != width {
+                active.width = width;
+                if let Some(target) = page.layout.centered_reveal(e) {
+                    active.distance += active.target - target;
+                    active.target = target;
+                }
+            }
+            let tree = &mut page.layout.tree;
             let state = tree.own_scroll(e);
             let from = std::mem::replace(&mut state.reveal_from, f64::NAN);
             if from.is_finite() {
                 let target = state.offset.x;
                 let distance = clamped(from, (state.content.width - width).max(0.)) - target;
                 let begun = Slide {
+                    width,
                     target,
                     distance,
                     start: moment.now,
@@ -447,6 +457,7 @@ mod tests {
     #[test]
     fn page_travel_tracks_its_rest_until_landing() {
         let slide = Slide {
+            width: 300.,
             start: 0.,
             target: 600.,
             distance: -300.,

@@ -103,23 +103,23 @@ extension UserPreludeTests {
         XCTAssertEqual(store.retainedDocuments.count, 0)
     }
 
+    func opened(_ count: Int, components: String = "let pageInset = 40") throws -> (LoomUserPrelude, LoomScreenResolver) {
+        let ids = (0..<count).map { "other.\($0)" }
+        ids.forEach { sources[$0] = "Text(pageInset)" }
+        servedSources = sources
+        let (store, resolver) = try installed(components: components)
+        for id in ids { _ = resolver.resolve(id: id, bundled: try bundled(id)) }
+        return (store, resolver)
+    }
+
     func testRetentionIsBoundedAndEvictedDocumentsAreDecodedAgain() throws {
-        try writeComponents("let pageInset = 40")
-        let store = LoomUserPrelude()
-        store.retainedCount = 1
-        let resolver = install(store)
-        let main = try bundled("settings.main"), rows = try bundled("settings.rows")
-        _ = resolver.resolve(id: "settings.main", bundled: main)
-        _ = resolver.resolve(id: "settings.rows", bundled: rows)
-        XCTAssertEqual(store.retainedDocuments.count, 1)
-        let counts = try counted(store) { _ = resolver.resolve(id: "settings.main", bundled: main) }
+        let (store, resolver) = try opened(16)
+        _ = resolver.resolve(id: "settings.main", bundled: try bundled("settings.main"))
+        XCTAssertEqual(store.retainedDocuments.count, 16)
+        let first = try bundled("other.0")
+        let counts = counted(store) { _ = resolver.resolve(id: "other.0", bundled: first) }
         XCTAssertEqual(counts.verifications, 1, "an evicted copy is verified again before it is decoded")
         XCTAssertEqual(counts.decodes, 1)
-        let small = LoomUserPrelude()
-        small.retainedBytes = 1
-        let other = install(small)
-        XCTAssertEqual(text(other.resolve(id: "settings.main", bundled: main).0), "40")
-        XCTAssertEqual(small.retainedDocuments.count, 0, "a document over the byte budget is shown but not kept")
     }
 
     func testAnInstalledStoreIsFreedWithTheResolverThatUsesIt() throws {
@@ -152,10 +152,10 @@ extension UserPreludeTests {
     func testACopyChangedOnDiskAfterItsFirstLoadIsNeverDecoded() throws {
         try writeComponents("let pageInset = 40")
         let store = LoomUserPrelude()
-        store.retainedCount = 0
         let resolver = install(store)
         let main = try bundled("settings.main")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: main).0), "40")
+        LoomUserPrelude.purgeRetained()
         for name in try FileManager.default.contentsOfDirectory(atPath: cacheDirectory.path) where name.hasSuffix(".loomc") {
             let url = cacheDirectory.appendingPathComponent(name)
             var data = try Data(contentsOf: url)

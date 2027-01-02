@@ -32,6 +32,7 @@ public final class LoomPortableInput: LoomInputHost {
     public private(set) var modifiers: LoomModifierFlags = []
     public private(set) var pointer = CGPoint.zero
     public private(set) weak var currentEvent: LoomInputEvent?
+    public var passedPress: LoomInputEvent?
     public private(set) var eventTime = LoomHostClock.now
     weak var pressedText: LoomView?
     private weak var offered: LoomInputEvent?

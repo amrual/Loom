@@ -377,11 +377,15 @@ final class PointerLockTests: LoomUITestCase {
         let view = try openPage("state n = 0\nRect().onLook { n += 1 }", width: 10, height: 10, encoded: true)
         let window = makeWindow(frame: view.frame)
         defer { window.close() }
-        var lock: LoomPointerLock? = LoomPointerLock(element: view.runtime.root, point: .zero, window: window, capture: LoomPlatformView.pointerCapture)
+        let page = try XCTUnwrap(view.runtime.handle?.id)
+        let started = try XCTUnwrap(LoomPointerLockBridge.begin(page: page, window: 0, at: .zero, time: 0, scale: 1, system: false, locked: true))
+        var lock: LoomPointerLock? = LoomPointerLock(id: started.id, window: window, capture: LoomPlatformView.pointerCapture)
         XCTAssertNotNil(lock)
         XCTAssertEqual(locks, 1)
+        XCTAssertTrue(LoomPointerLockBridge.isLocked(id: started.id, window: 0))
         lock = nil
         XCTAssertEqual(unlocks, 1)
+        XCTAssertFalse(LoomPointerLockBridge.isLocked(id: started.id, window: 0))
     }
 
     func testGestureCaptureDependsOnAHandlerUnderThePointer() throws {

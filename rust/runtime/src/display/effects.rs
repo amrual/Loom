@@ -648,7 +648,11 @@ fn gradient(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shades>> {
 }
 
 pub(super) fn in_order<Color>(stops: &mut [(f64, Color)]) {
-    stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    stops.sort_by(|a, b| {
+        a.0.is_nan()
+            .cmp(&b.0.is_nan())
+            .then_with(|| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+    });
 }
 
 fn surface_matrix(fields: &Fields<'_>) -> Result<Option<loom_motion::transforms::Matrix>> {
@@ -1976,6 +1980,62 @@ mod tests {
     }
 
     #[test]
+    fn a_gradient_reads_its_points_its_angle_and_its_stops() {
+        use crate::session::Input::{self, Double, Int, List, Text};
+        use std::f64::consts::PI;
+        let read = |colors: usize, fields: &[(&str, Input<'_>)]| {
+            let (constants, mut arena) = (crate::binary::Constants::default(), crate::values::Arena::default());
+            let colors = vec![Text("#ff000000"); colors];
+            let fields: Vec<_> = [("colors", List(&colors))].into_iter().chain(fields.iter().copied()).collect();
+            let record = Input::Record(&fields).value(&constants, &mut arena).unwrap();
+            let shades = gradient(&Fields { values: Values { constants: &constants, arena: &arena }, record }, &mut themed(false, [1.; 3])).unwrap().unwrap();
+            (shades.shape, shades.stops.iter().map(|stop| stop.0).collect::<Vec<_>>())
+        };
+        let (constants, mut arena, mut theme) = (crate::binary::Constants::default(), crate::values::Arena::default(), themed(false, [1.; 3]));
+        let record = Input::Record(&[("colors", List(&[Text("#ff000000"), Text("#0000ff")]))]).value(&constants, &mut arena).unwrap();
+        let shades = gradient(&Fields { values: Values { constants: &constants, arena: &arena }, record }, &mut theme).unwrap().unwrap();
+        assert_eq!(shades.stops.iter().map(|stop| theme.rgba(stop.1)).collect::<Vec<_>>(), [[1., 0., 0., 0.], [0., 0., 1., 1.]]);
+        let (Shape::Axial { start, end }, stops) = read(2, &[]) else { panic!() };
+        for (shown, expected) in start.into_iter().chain(end).zip([0.5, 0., 0.5, 1.]) {
+            assert!((shown - expected).abs() < 1e-6, "{start:?} {end:?}");
+        }
+        assert_eq!(stops, [0., 1.]);
+        let [low, high] = [[Double(0.), Double(0.25)], [Double(1.), Double(0.75)]];
+        let given = [Double(0.), Double(0.4), Double(1.)];
+        assert_eq!(read(3, &[("start", List(&low)), ("end", List(&high)), ("stops", List(&given))]), (Shape::Axial { start: [0., 0.25], end: [1., 0.75] }, vec![0., 0.4, 1.]));
+        assert_eq!(read(3, &[("locations", List(&[Double(0.), Double(1.)]))]).1, [0., 0.5, 1.]);
+        assert_eq!(read(2, &[("stops", List(&[Double(0.), Double(f64::NAN)]))]).1, [0., 1.]);
+        assert_eq!(read(2, &[("type", Text("radial"))]).0, Shape::Radial { start: [0.5; 2], end: [1.; 2] });
+        let conic = |fields: &[(&str, Input<'_>)]| {
+            let fields: Vec<_> = [("type", Text("conic"))].into_iter().chain(fields.iter().copied()).collect();
+            let (Shape::Conic { center, angle }, _) = read(2, &fields) else { panic!() };
+            (center, angle)
+        };
+        let [center, end, half, below, corner] = [[0.2, 0.3], [0.8, 0.9], [0.5, 0.5], [0.5, 1.], [0., 0.]].map(|point| point.map(Double));
+        assert_eq!(conic(&[("center", List(&center)), ("end", List(&end))]), ([0.2, 0.3], (0.9f64 - 0.3).atan2(0.8 - 0.2)));
+        for (shown, angle) in [
+            (conic(&[("start", List(&half)), ("startAngle", Double(PI / 2.)), ("end", List(&corner))]), PI / 2.),
+            (conic(&[("center", List(&half)), ("end", List(&below))]), PI / 2.),
+            (conic(&[("startAngle", Double(f64::NAN))]), 0.),
+        ] {
+            assert_eq!(shown.0, [0.5; 2]);
+            assert!((shown.1 - angle).abs() < 1e-9, "{shown:?}");
+        }
+        let (_, far) = conic(&[("startAngle", Double(1e18))]);
+        assert!((far.cos() - 1e18f64.cos()).abs() < 1e-12 && (far.sin() - 1e18f64.sin()).abs() < 1e-12);
+        for invalid in [f64::NAN, f64::INFINITY, f64::MAX] {
+            let (center, angle) = conic(&[("center", List(&[Double(invalid), Int(0)])), ("startAngle", Double(invalid))]);
+            assert!(center == [0.5; 2] && angle.is_finite(), "{invalid}");
+        }
+        for (point, center) in [
+            (&[Double(0.5)][..], [0.5; 2]), (&[Double(f64::NAN), Double(0.5)], [0.5; 2]), (&[Double(f64::INFINITY), Double(0.5)], [0.5; 2]),
+            (&[Double(1e300), Double(0.5)], [0.5; 2]), (&[Int(0), Double(1.)], [0., 1.]),
+        ] {
+            assert_eq!(conic(&[("center", List(point))]).0, center, "{point:?}");
+        }
+    }
+
+    #[test]
     fn a_block_knows_what_blends_inside_it_in_any_order_of_the_blocks() {
         let [nothing, multiply, copy, source_out, destination_out] = [0, 1, 2, 3, 4].map(|text| [86, 0, 5, text]);
         let told = |blocks: &[(Kind, &[u8], &[u8])], root: usize| {
@@ -2199,6 +2259,26 @@ mod tests {
         ];
         let values = Values { constants: &constants, arena: &arena };
         Effects::read(values, &mut Theme::standard(false), Kind::Rect, &props[..if path { 2 } else { 1 }], &MotionLimits::TRUSTED).unwrap().unwrap()
+    }
+
+    #[test]
+    fn variable_blur_limits_radius_and_selects_the_fading_edge() {
+        use crate::session::Input;
+        for (requested, radius, edge, fade, rises) in [(30., 20., 80., "top", true), (-2., 0., 0., "bottom", false)] {
+            let constants = crate::binary::Constants::default();
+            let mut arena = crate::values::Arena::default();
+            let record = Input::Record(&[
+                ("material", Input::Text("variableBlur")), ("blur", Input::Double(requested)),
+                ("edgeSize", Input::Double(edge)), ("fade", Input::Text(fade)),
+            ]).value(&constants, &mut arena).unwrap();
+            let fields = Fields { values: Values { constants: &constants, arena: &arena }, record };
+            let filter = BackdropFilter::read(&fields, record, &mut Theme::standard(false), 20.).unwrap();
+            assert_eq!(filter.blur, radius);
+            let fade = filter.fade().unwrap();
+            assert_eq!(fade.edge.min(40.), if rises { 40. } else { 1. });
+            assert_eq!(fade.rises, rises);
+        }
+        assert!(tinted_backdrop(Some("glass"), false).backdrop().is_none());
     }
 
     #[test]

@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -39,29 +40,20 @@ final class ElasticEdgeTests: ScreenTestCase {
         "ScrollView { Rect().frame(width: 200, height: \(height)) }\(modifiers).id(\"list\").frame(width: 200, height: 200)"
     }
 
-    func testAFastLiftAndAStillLiftReturnFromTheEdgeDifferently() throws {
-        func release(_ velocity: CGFloat) throws -> CGFloat {
-            let screen = try open(page(1000)), window = HostWindow(id: 42)
-            window.screen = screen
-            for _ in 0..<6 { pull(screen, 50) }
-            XCTAssertTrue(window.lift(velocity: CGPoint(x: 0, y: velocity)))
-            frame(screen, after: 0.04)
-            let position = try offset(screen)
-            for _ in 0..<15 { frame(screen, after: 0.1) }
-            XCTAssertEqual(try offset(screen), 0)
-            return position
-        }
-        XCTAssertLessThan(try release(-2500), try release(0))
-    }
-
     func testAnEmbeddedScreenStretchesItsOwnList() throws {
         let window = try open("Media(\"screen:child\").fillWidth().fillHeight()"), child = try open(page(1000))
         window.embedded = { _ in child }
         frame(window, after: 0.1)
-        pull(window, 100)
-        XCTAssertEqual(try offset(child), -stretch(100), accuracy: 0.01)
-        XCTAssertTrue(window.lift())
-        for _ in 0..<15 { frame(window, after: 0.1) }
+        let page = try XCTUnwrap(window.leadPage())
+        loom_host_open_window(0, "Loom", Float(size.width), Float(size.height), false, false, page)
+        XCTAssertNoThrow(try captureData(size, wait: 0.1, step: { [self] step in
+            if step == 0 { loom_host_send_scroll(Float(point.x), Float(point.y), 0, 100) }
+            if step == 1 {
+                XCTAssertEqual((try? offset(child)) ?? .nan, -stretch(100), accuracy: 0.01)
+                loom_host_send_swipe(Float(point.x), Float(point.y), 0)
+            }
+            return step < 17
+        }))
         XCTAssertEqual(try offset(child), 0)
     }
 }

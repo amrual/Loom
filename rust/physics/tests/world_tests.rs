@@ -4825,3 +4825,56 @@ fn a_chain_of_one_hundred_boxes_counts_every_joint_immediately() {
     w.step(1.0 / 60.0, 4);
     assert_eq!(w.joint_count, 99);
 }
+
+#[test]
+fn large_impulse_and_force_on_tiny_body_clamp_speed_instead_of_zeroing() {
+    let tiny = Geometry::Box {
+        half_extents: V3::splat(1e-3),
+    };
+    let mut shape = ShapeDef::default();
+    shape.density = 1e-4;
+
+    let mut impulse_world = make_world(1);
+    let b = impulse_world.create_body(BodyDef::new(BodyType::Dynamic, V3::ZERO, Quat::IDENTITY));
+    assert!(impulse_world.add_shape(b, &tiny, shape) >= 0);
+    impulse_world.apply_linear_impulse(b, V3::new(1e10, 0.0, 0.0), None);
+    let iv = impulse_world.linear_velocity(b);
+    assert_approx(iv.x, 400.0, 1e-3, "impulse linear x");
+    assert_approx(iv.y, 0.0, 1e-3, "impulse linear y");
+    assert_approx(iv.z, 0.0, 1e-3, "impulse linear z");
+
+    for (workers, label) in [(1, "serial"), (2, "parallel")] {
+        let mut d = WorldDef::new(V3::ZERO);
+        d.workers = workers;
+        d.parallel_solve_bundles = 1;
+        d.max_linear_speed = 400.0;
+        let mut w = World::new(d);
+        w.watchdog.enabled = false;
+        let floor = w.create_body(BodyDef::new(BodyType::Static, V3::ZERO, Quat::IDENTITY));
+        assert!(
+            w.add_shape(
+                floor,
+                &Geometry::Box {
+                    half_extents: V3::splat(1.0),
+                },
+                ShapeDef::default(),
+            ) >= 0
+        );
+        let body = w.create_body(BodyDef::new(BodyType::Dynamic, V3::new(0.0, 5.0, 0.0), Quat::IDENTITY));
+        assert!(w.add_shape(body, &tiny, shape) >= 0);
+        let partner = w.create_body(BodyDef::new(BodyType::Dynamic, V3::new(0.0, 1.0, 0.0), Quat::IDENTITY));
+        assert!(w.add_shape(partner, &Geometry::Sphere { radius: 0.2 }, ShapeDef::default()) >= 0);
+        let dt = 1.0 / 60.0;
+        let max_angular = 0.25 * loom_physics::math::SWIFT_FLOAT_PI / dt;
+        w.apply_force(body, V3::new(5e11, 1e12, 0.0), None);
+        w.apply_torque(body, V3::new(0.0, 0.0, 1e12));
+        w.step(dt, 1);
+        let v = w.linear_velocity(body);
+        let inv = 5.0_f32.sqrt();
+        assert_approx(v.x, 400.0 / inv, 1e-2, &format!("{label} linear x"));
+        assert_approx(v.y, 800.0 / inv, 1e-2, &format!("{label} linear y"));
+        assert_approx(v.z, 0.0, 1e-3, &format!("{label} linear z"));
+        let ang = w.angular_velocity(body);
+        assert_approx(ang.z, max_angular, 1e-2, &format!("{label} angular z"));
+    }
+}

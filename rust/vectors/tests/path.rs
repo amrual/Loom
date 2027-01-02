@@ -179,3 +179,36 @@ fn svg_arc_bounds_follow_the_sweep_radii_and_rotation() {
     near(rotated.width, 10., 0.05, "rotated arc width");
     near(rotated.height, 40., 0.05, "rotated arc height");
 }
+
+#[test]
+fn arcs_preserve_geometry_when_fourth_power_of_radii_overflows_or_underflows() {
+    use loom_vectors::path::{ArcSegment, arc};
+    let segments = |start, radii, rotation, large, sweep, end| {
+        let mut result = Vec::new();
+        arc(start, radii, rotation, large, sweep, end, |segment| result.push(segment));
+        result
+    };
+    let apex_ratio = (3.0_f64.sqrt() - 2.0) / 2.0;
+    for r in [1e80_f64, -1e80, 1e120, 1e-80, 1e-85, 1e-100, 1e-154] {
+        let abs_r = r.abs();
+        let small = segments([0.0, 0.0], [r, r], 0.0, false, true, [abs_r, 0.0]);
+        assert_eq!(small.len(), 1, "small arc for {r:e}: {small:?}");
+        let ArcSegment::Cubic { first, second, to, continues } = small[0] else {
+            panic!("expected cubic for {r:e}");
+        };
+        assert!(!continues);
+        assert_eq!(to, [abs_r, 0.0]);
+        let mid_y = 0.375 * (first[1] + second[1]);
+        assert!(
+            ((mid_y / abs_r) - apex_ratio).abs() < 1e-3,
+            "small arc apex ratio for {r:e}: {} vs {apex_ratio}",
+            mid_y / abs_r
+        );
+        let large = segments([0.0, 0.0], [r, r], 0.0, true, false, [abs_r, 0.0]);
+        assert_eq!(large.len(), 4, "large arc for {r:e}: {}", large.len());
+    }
+    let flat = segments([0.0, 0.0], [1e120, 1e120], 0.0, false, true, [2.0, 0.0]);
+    assert_eq!(flat.len(), 1);
+    assert!(matches!(flat[0], ArcSegment::Cubic { to: [2.0, 0.0], continues: false, .. }));
+    assert_eq!(segments([0.0, 0.0], [f64::INFINITY, 10.0], 0.0, false, true, [10.0, 0.0]), [ArcSegment::Line([10.0, 0.0])]);
+}

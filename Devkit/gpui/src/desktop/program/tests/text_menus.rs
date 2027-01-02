@@ -15,7 +15,7 @@ fn play(source: &str, size: [f32; 2], steps: &Steps<'_>) -> Vec<String> {
     heard
 }
 
-fn selected(page: &Page) -> Option<String> {
+pub(super) fn selected(page: &Page) -> Option<String> {
     loom_bridge::selected_text(page.0.id)
 }
 
@@ -54,15 +54,15 @@ fn button(page: &Page, button: MouseButton, [x, y]: [f32; 2], clicks: usize) {
     page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: clicks }));
 }
 
-fn left(page: &Page, at: [f32; 2], clicks: usize) {
+pub(super) fn left(page: &Page, at: [f32; 2], clicks: usize) {
     button(page, MouseButton::Left, at, clicks);
 }
 
-fn right(page: &Page, at: [f32; 2]) {
+pub(super) fn right(page: &Page, at: [f32; 2]) {
     button(page, MouseButton::Right, at, 1);
 }
 
-fn drag(page: &Page, from: [f32; 2], to: &[[f32; 2]], clicks: usize, modifiers: Modifiers) {
+pub(super) fn drag(page: &Page, from: [f32; 2], to: &[[f32; 2]], clicks: usize, modifiers: Modifiers) {
     let pressed = MouseButton::Left;
     let position = at(from[0], from[1]);
     page.input(PlatformInput::MouseDown(MouseDownEvent { button: pressed, position, modifiers, click_count: clicks, first_mouse: false }));
@@ -547,7 +547,7 @@ fn copy_from_the_edit_menu_takes_the_selected_word_that_an_input_method_marks_me
         &|page| left(page, [150., 100.], 1),
         &|page| keys(page, &["home", "shift-right", "shift-right", "shift-right"]),
         &|page| right(page, [25., 100.]),
-        &|page| page.compose("one", None),
+        &|page| page.type_text(field::Edit { kind: 1, range: Some(0..3), text: "one", selected: None, physical: 0, session: field::published().unwrap().0 }),
         &|page| {
             asked();
             pick(page, "Copy");
@@ -762,5 +762,27 @@ fn selected_page_text_takes_the_selection_colour_of_the_theme_and_grey_in_a_wind
         let is_wanted = |pixel: &&image::Rgba<u8>| pixel.0.iter().zip(wanted).all(|(&part, wanted)| part.abs_diff(wanted) <= 3);
         let filled = picture.pixels().filter(is_wanted).count();
         assert!(filled > 300, "{filled} pixels of {wanted:?}, left: {is_left}, dark: {is_dark}, themed: {is_themed}");
+    }
+}
+
+#[test]
+fn a_right_click_on_the_header_of_a_linked_code_block_selects_nothing() {
+    let source = r#"VStack { Text(spans: [["text": "site", "link": "copy", "quote": ["id": "c", "code": true, "header": "Swift", "link": "copy"]]]).font(size: 13).selectable().fillWidth() }.onLink { emit("open", url) }"#;
+    let (header, body) = ([20., 90.], [20., 112.]);
+    play(source, [200., 200.], &[
+        &|page| right(page, header),
+        &|page| {
+            assert_eq!(rows(page), ["Copy Link"]);
+            assert_eq!(selected(page), None);
+            keys(page, &["escape"]);
+        },
+        &|page| right(page, body),
+        &|page| assert_eq!(selected(page).as_deref(), Some("site")),
+    ]);
+    for plain in [source.replace(r#", "link": "copy"]]"#, "]]"), source.replace(r#""link": "copy", "quote""#, r#""quote""#).replace(r#", "link": "copy"]]"#, "]]")] {
+        play(&plain, [200., 200.], &[
+            &|page| right(page, header),
+            &|page| assert_eq!(selected(page), None, "{plain}"),
+        ]);
     }
 }

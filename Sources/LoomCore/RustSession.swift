@@ -524,6 +524,11 @@ public final class LoomRustSession {
 
     public func set(_ name: String, _ value: Value) { if let s = document.slot(named: name) { set(slot: s, value) } }
 
+    public func publishViewSize(_ size: CGSize) {
+        guard !pageRefused, !isPreparingLazyRowResource, document.meta["widthState"] != nil || document.meta["heightState"] != nil else { return }
+        send([.int(0), .null, .double(size.width), .double(size.height)] + (askedCurve?.event ?? []))
+    }
+
     public func set(_ name: String, _ value: Value, animation: Double) {
         guard let s = document.slot(named: name) else { return }
         let requested = pendingAnimation
@@ -566,23 +571,21 @@ public final class LoomRustSession {
                 list.lazyState.readFacts()
             }
         }
-        let moves = captureMoves(slot: slot, field: field, ops)
-        guard send((event ?? Self.listEvent(slot, field, ops)) + (askedCurve?.event ?? [])).contains(slot) else { return false }
-        pending.lazyRowMoves += moves
-        return true
-    }
-
-    private func captureMoves(slot: Int, field: String?, _ ops: [LoomListOp]) -> [LoomLazyRowMove] {
-        guard !usesPlatformNodes, !lazyForEaches.isEmpty, ops.contains(where: { if case .move = $0 { return true }; return false }),
-              var lists = handle?.observe([.string("boundLists"), .int(slot), field.map(Value.string) ?? .null]) else { return [] }
+        var input = event ?? Self.listEvent(slot, field, ops)
+        let capture = !usesPlatformNodes && !lazyForEaches.isEmpty && ops.contains { if case .move = $0 { return true }; return false }
+        if capture { input.append(.string("moves")) }
+        input += askedCurve?.event ?? []
+        guard capture else { return send(input).contains(slot) }
         var moves: [LoomLazyRowMove] = []
-        while let id = lists.integer(8), let list = instances[id] {
-            for case let .move(key, _, from) in ops {
-                guard let i = lazyIndex(of: key, in: list, hint: from), let rows = list.lazyRows, rows.indices.contains(i) else { continue }
-                moves.append(LoomLazyRowMove(list: list, key: key, oldIndex: i))
+        let changed = deliver(input) { reader in
+            while let id = reader.integer(8), let op = reader.count(), let index = reader.count() {
+                guard let list = self.instances[id], ops.indices.contains(op), case let .move(key, _, _) = ops[op] else { continue }
+                moves.append(LoomLazyRowMove(list: list, key: key, oldIndex: index))
             }
         }
-        return moves
+        guard changed?.contains(slot) == true else { return false }
+        pending.lazyRowMoves += moves
+        return true
     }
 
     private lazy var handlerNames = Set(document.handlers.map(\.name))
@@ -742,22 +745,11 @@ public final class LoomRustSession {
         if hasDeferredRust { readElements() }
     }
 
-    public func rowKeys(_ list: Element) -> [Value] {
-        guard let id = list.scrollInstance else { return [] }
-        var reply = handle?.observe([.string("listKeys"), .int(Int(truncatingIfNeeded: id))])
-        return reply?.values() ?? []
-    }
-
     public func rowKey(of row: Element) -> Value? { row.parent?.isLazy == true ? row.key : nil }
 
     public func lazyIndex(of key: Value, in list: Element, hint: Int? = nil) -> Int? {
-        if trust < .app {
-            let keys = rowKeys(list)
-            if let hint, keys.indices.contains(hint), keys[hint] == key { return hint }
-            return keys.firstIndex(of: key)
-        }
         guard let id = list.scrollInstance else { return nil }
-        var reply = handle?.observe([.string("listIndex"), .int(Int(truncatingIfNeeded: id)), key, hint.flatMap(UInt32.init(exactly:)).map { .int(Int($0)) } ?? .null])
+        var reply = handle?.observe([.string(trust == .app ? "listIndex" : "listKeys"), .int(Int(truncatingIfNeeded: id)), key, hint.flatMap(UInt32.init(exactly:)).map { .int(Int($0)) } ?? .null])
         return reply?.count()
     }
 

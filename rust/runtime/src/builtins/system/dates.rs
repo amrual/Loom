@@ -80,6 +80,13 @@ impl Calendar {
         Some(table)
     }
 
+    fn longest_month(&self) -> Option<std::ops::Range<i64>> {
+        self.months.windows(2)
+            .map(|pair| pair[0].start..pair[1].start)
+            .filter(|month| matches!(month.end.checked_sub(month.start), Some(1..=32)))
+            .max_by_key(|month| month.end - month.start)
+    }
+
     fn weekday(&self, day: i64) -> i64 {
         (day + 5 - self.first).rem_euclid(7) + 1
     }
@@ -242,7 +249,7 @@ fn part(field: &str, calendar: &Calendar) -> Option<(Part, bool)> {
         b'A' => (Part::Millis, false),
         b'g' => (Part::JulianDay, false),
         b'M' | b'L' => (Part::Month, width > 2),
-        b'd' => (Part::Date, false),
+        b'd' => (Part::Date, calendar.cyclic && width == 3),
         b'E' => (Part::Weekday, true),
         b'c' | b'e' if width > 2 => (Part::Weekday, true),
         b'H' => (Part::Hour, false),
@@ -269,10 +276,14 @@ impl System<'_> {
     pub(super) fn zone(self, zone: Input<'_>) -> Result<Option<i64>> {
         match zone {
             Null => Ok(Some(self.facts[4])),
+            Text(name) if name.len() > 64 => Ok(None),
             Text(name) => keep(
                 |kept| &mut kept.zones,
                 name,
                 || {
+                    if !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'/' | b'_')) {
+                        return Ok(None);
+                    }
                     self.ask(Question::Place, &[Bool(false), zone], |reply| match *reply {
                         [Int(zone)] => Some(Some(zone)),
                         [Null] => Some(None),
@@ -465,7 +476,9 @@ impl System<'_> {
             return Ok(None);
         }
         if matches!(zone, Text("UTC")) {
-            return Ok(self.names(place, 0, field, locale, &[0.])?.and_then(|names| names.first().cloned()));
+            let samples: &[f64] = if field.starts_with('z') { &[0., -1.] } else { &[0.] };
+            let index = usize::from(seconds < 0. && samples.len() == 2);
+            return Ok(self.names(place, 0, field, locale, samples)?.and_then(|names| names.get(index).cloned()));
         }
         let Some(id) = self.zone(zone)? else { return Ok(None) };
         let at = seconds.floor() as i64;
@@ -568,6 +581,10 @@ impl System<'_> {
             let at: Vec<f64> = match (part, months) {
                 (Part::Month, None) => (1..=12).map(|month| noon(day_of([2001, month, 15]))).collect(),
                 (Part::MonthName, _) => rules.month_samples.iter().map(|&start| noon(start + 1)).collect(),
+                (Part::Date, Some(_)) => {
+                    let Some(days) = rules.longest_month() else { return Ok(None) };
+                    days.map(noon).collect()
+                }
                 (Part::YearName, _) => rules.years.iter().map(|&(start, _)| noon(start + 1)).collect(),
                 (Part::Weekday, _) => (0..7).map(|day| noon(11_329 + day)).collect(),
                 (Part::Quarter, _) => (0..4).map(|quarter| noon(day_of([2001, quarter * 3 + 1, 15]))).collect(),
@@ -623,8 +640,7 @@ impl System<'_> {
         if table.months.iter().any(|month| month.era_start.is_some()) {
             return Ok(None);
         }
-        let months = table.months.windows(2).map(|pair| pair[0].start..pair[1].start);
-        let Some(longest) = months.max_by_key(|month| month.end - month.start) else { return Ok(None) };
+        let Some(longest) = table.longest_month() else { return Ok(None) };
         for piece in &mut pattern.pieces {
             let (field, part, days): (_, _, Vec<_>) = match *piece {
                 Piece::Number(Part::Date, width) => ("d".repeat(width), Part::Date, longest.clone().collect()),

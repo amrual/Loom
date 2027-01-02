@@ -514,6 +514,13 @@ impl RowPins {
                 if notices.is_empty() || pass == 4 { break }
             }
             if page.host_changed { page.step(&[], &[], surface, host)?; }
+            if self.moved && surface.host_row_tracks {
+                let places = page.places();
+                if let Some(state) = &mut page.interaction && state.controls.resting_pointer().is_some() {
+                    state.resting.stir(places, true);
+                    page.look_again(surface, host)?;
+                }
+            }
             Ok(())
         })
     }

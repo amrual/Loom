@@ -1,4 +1,4 @@
-use super::{super::{drops, held_keys}, Input, Page, Point, input::{Reader, point}, running, waiting::Typed};
+use super::{super::{drops, held_keys}, Asks, Input, Page, Point, guest::DRAG, input::{Reader, point}, running, waiting::Typed};
 
 const FILES: i64 = 1;
 const IMAGE: i64 = 2;
@@ -6,6 +6,7 @@ const TEXT: i64 = 4;
 
 const MOVED: u32 = 0;
 const LANDED: u32 = 1;
+const LEFT: u32 = 2;
 
 #[derive(Default)]
 pub(super) struct Dropped {
@@ -21,6 +22,7 @@ impl Page {
         let held = self.0.hands.dropped.borrow();
         let dropped = taken.as_ref().unwrap_or(&held);
         match kind {
+            _ if self.offers_app(kind, at, dropped) => self.drag_leave(dropped, &mut told),
             MOVED => _ = self.drag_over(at, dropped, &mut told),
             LANDED => _ = self.drag_land(at, dropped, &mut told),
             _ => self.drag_leave(dropped, &mut told),
@@ -29,11 +31,20 @@ impl Page {
         told.iter().for_each(Self::changed);
     }
 
+    fn offers_app(&self, kind: u32, at: [f64; 2], Dropped { kinds, paths, text }: &Dropped) -> bool {
+        let text = (kind != LEFT && *kinds == TEXT && paths.is_empty()).then_some(text.as_bytes());
+        let phase = if text.is_some() { kind } else { LEFT };
+        let told = [&[phase as u8][..], &at.map(f64::to_le_bytes).concat(), text.unwrap_or_default()].concat();
+        self.ask_app(DRAG, &told)
+    }
+
     fn drag_over(&self, at: [f64; 2], dropped: &Dropped, told: &mut Vec<Self>) -> bool {
         if self.0.inner.borrow().is_empty() {
             return self.give_drop("over", at, dropped, told);
         }
         let [x, y] = at;
+        self.forget_heard();
+        self.ask_views(Point { x, y }, Asks::Drag);
         let offers = self.0.holder.borrow_mut().drag(Point { x, y }, |slot| self.held_in(slot));
         let taker = offers.into_iter().find(|offer| {
             let at = [offer.at.x, offer.at.y];

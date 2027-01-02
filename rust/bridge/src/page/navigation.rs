@@ -830,11 +830,7 @@ mod tests {
         view.get(80..88).map(|goal| f64::from_le_bytes(goal.try_into().unwrap()))
     }
 
-    #[test]
-    fn programmatic_scroll_is_critically_damped_unless_given_linear_timing() {
-        use crate::page::{motion_tests::compiled, queries::query};
-        use Input::{Double, Int, List, Null, Text};
-        let source = r#"state name = "x"
+    const FIELD_AND_ROWS: &str = r#"state name = "x"
 ScrollView {
     VStack(spacing: 0) {
         for i in range(4) { Text("Row \(i)").frame(height: 40).fillWidth().id("r\(i)") }
@@ -842,7 +838,29 @@ ScrollView {
         for i in range(60) { Text("Tail \(i)").frame(height: 40).fillWidth() }
     }
 }"#;
-        let mut stage = Stage::open_document(source, compiled(source), 0);
+
+    #[test]
+    fn the_presented_scroll_reports_an_immediate_move() {
+        use crate::page::{motion_tests::compiled, queries::query};
+        use Input::{Bool, Double, Int, Null, Text};
+        let mut stage = Stage::open_document(FIELD_AND_ROWS, compiled(FIELD_AND_ROWS), 0);
+        stage.size = [300., 400.];
+        stage.draw(0., &[]);
+        let owner = stage.page(|live| {
+            let instance = live.page.scroll_instance(None).unwrap();
+            live.page.session().instances()[instance as usize].identity.0
+        });
+        query(stage.id, &[Text("scrollFlight"), Int(owner as i64), Double(120.), Bool(false)]).unwrap();
+        frame(&mut stage, 1.);
+        let scroll = query(stage.id, &[Text("scrollView"), Null]).unwrap();
+        assert!((Reply(&scroll[16..]).number() - 120.).abs() <= 0.5);
+    }
+
+    #[test]
+    fn programmatic_scroll_is_critically_damped_unless_given_linear_timing() {
+        use crate::page::{motion_tests::compiled, queries::query};
+        use Input::{Double, Int, List, Null, Text};
+        let mut stage = Stage::open_document(FIELD_AND_ROWS, compiled(FIELD_AND_ROWS), 0);
         stage.size = [300., 400.];
         stage.draw(0., &[]);
         let id = stage.id;

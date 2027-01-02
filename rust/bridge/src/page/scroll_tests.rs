@@ -935,6 +935,30 @@ fn a_revealed_row_starts_the_gap_under_the_top_inset() {
 }
 
 #[test]
+fn a_centered_tab_stays_in_view_when_the_strip_narrows_during_reveal() {
+    for start in [200., 540.] {
+        let mut view = Pointer::sized(r#"
+            state selected = "t0"
+            ScrollView(.horizontal, reveal: selected, justify: .center) {
+                for i in range(10) { Rect().frame(width: 80, height: 36).id("t\(i)") }
+            }.fillWidth().frame(height: 36).id("tabs")
+        "#, start, 36.);
+        view.write(&[("selected", Input::Text("t9"))]);
+        view.surface.now += 0.04;
+        view.step(&[], &[]);
+        let moving = view.offset("tabs").x;
+        assert!(moving > 0. && moving < 800. - start);
+        view.resize(200., 36.);
+        view.resize(200., 36.);
+        view.surface.now += 1.;
+        view.step(&[], &[]);
+        assert_eq!(view.offset("tabs").x, 600.);
+        view.resize(540., 36.);
+        assert_eq!(view.offset("tabs").x, 260.);
+    }
+}
+
+#[test]
 fn a_manual_step_on_the_folder_strip_starts_where_the_tabs_are_drawn() {
     for animated in [true, false] {
         let mut view = Pointer::sized(r#"
@@ -1610,4 +1634,32 @@ fn scroll_to_an_unchosen_alternative_builds_only_one_row() {
     let created = built_rows(&page);
     handle(&mut page, "show", &[]);
     assert_eq!(built_rows(&page), created + 1);
+}
+
+#[test]
+fn a_fast_lift_and_a_still_lift_return_from_the_edge_differently() {
+    let release = |speed: f64| {
+        let mut stage = Stage::ready(r#"ScrollView { Rect().frame(width: 200, height: 1000) }.id("list").frame(width: 200, height: 200)"#);
+        let (mut time, point) = (0., [100., 50.]);
+        for _ in 0..6 {
+            time += 0.01;
+            stage.time = time;
+            stage.wheel(point, 0., 50.);
+            time += 0.01;
+            stage.draw(time, &[]);
+        }
+        stage.events([0.; 2], &[&[Input::Int(22), Input::Double(0.), Input::Double(speed)]]);
+        stage.touch(3, point, &[Input::Double(0.), Input::Double(0.), Input::Int(8), Input::Int(0), Input::Bool(true), Input::Int(0), Input::Bool(true)]);
+        time += 0.04;
+        stage.draw(time, &[]);
+        let position = stage.offset("list");
+        for _ in 0..15 {
+            time += 0.1;
+            stage.draw(time, &[]);
+        }
+        assert_eq!(stage.offset("list"), 0., "speed {speed}");
+        position
+    };
+    let (fast, still) = (release(-2500.), release(0.));
+    assert!(fast < still, "{fast} is not further than {still}");
 }

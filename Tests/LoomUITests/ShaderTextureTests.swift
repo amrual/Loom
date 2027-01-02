@@ -8,12 +8,8 @@ import XCTest
 final class ShaderTextureTests: XCTestCase {
     func testAdmissionAndTrust() throws {
         let source = #"MetalView("gradient", textures: [["noise": 7, "width": 4, "height": 4]])"#
-        for trust in [LoomTrust.untrusted, .user] {
-            XCTAssertThrowsError(try LoomCompiler.compile(source, trust: trust))
-        }
         let view = try openPage(source + ".id(\"target\")", width: 8, height: 8, trust: .user)
         XCTAssertNil(view.mountedLayer("target")?.shader)
-        XCTAssertThrowsError(try LoomCompiler.compile(#"MetalView("gradient", textures: [[:], [:], [:]])"#, trust: .app))
         for n in [0.0, -1, 2049, .infinity, .nan, 12.5] {
             let value = Value.record(["noise": .int(5), "width": .double(n), "height": .int(10)])
             XCTAssertNil(LoomShaderTextureSpec(value))

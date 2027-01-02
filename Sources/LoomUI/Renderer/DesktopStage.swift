@@ -109,7 +109,14 @@ extension Screen: LoomWordSurface {
         if drawsRustPage { return hostedPage?.handles([element]).first.map { findRustField(.int($0.id), selectAll ? 1 : 0) } == true }
         return focus(element, selectAll: selectAll)
     }
-    public func leaveInput(_ element: Element) { if rustFieldElement === element { unfocus() } }
+    public func leaveInput(_ element: Element) {
+        if !isLed {
+            if rustFieldElement === element { unfocus() }
+        } else if !pageLeftInput, hostedPage?.target([.string("keyboardFocus")]).map({ $0 === element }) != false {
+            hostedPage?.focus(nil)
+            askAgain()
+        }
+    }
 
     public var showsInputCaptureHint: Bool { LoomPointerLockBridge.shownHint(id: 0, screenHint: inputCaptureHint, fallback: nil, start: captureHintStart, time: clock.now) != nil }
 
@@ -471,7 +478,6 @@ extension Screen: LoomWordSurface {
             return hosts.isEmpty ? nil : { point in hosts.allSatisfy { $0.accessibilityHitTest(window.convertPoint(toScreen: point)) != nil } }
         }
         userScrolled = { [weak self] in self?.hostingView?.userScrolled() }
-        glideStarted = { [weak self] in self?.hostingView?.onGlidePath?($0) }
         holdingScreen = { [weak self] in
             guard let self, let view = self.hostingView else { return nil }
             return sequence(first: view as LoomHostView, next: \.superview).dropFirst().lazy.compactMap { ($0 as? LoomView)?.surface as? Screen }.first { $0.parent === self.parent }
@@ -1026,7 +1032,6 @@ public final class DesktopStage: LoomWindowSystem {
         screen.session.engine.presentsPlacement = true
         screen.embedded = { [weak self] in self?.hosted[$0] }
         screen.keyScreen = { [weak self] in self?.keyScreen }
-        screen.dropInput = { [weak self] point, text in self?.dropExternalText(text, at: point) ?? false }
         screen.images.host = { [weak self] name, _ in (self?.pictures[name]?.id ?? self?.painted[name]).map { HostPicture(id: $0) } }
         window.system = self
         Self.stages.insert(self)
@@ -1119,6 +1124,13 @@ public final class DesktopStage: LoomWindowSystem {
         let below = CGPoint(x: min(max(point.x, shown.minX), shown.maxX), y: min(max(rect.maxY, shown.minY), shown.maxY))
         let event = Input(.secondaryDown, in: window, at: view.convert(below, to: nil))
         return LoomPortableInput.shared.handling(event) { opens(event, point) }
+    }
+
+    public func focusesPressed(_ p: CGPoint) -> Bool {
+        guard !screen.showsMenu, let view = window.root.hitTest(p)?.responderChain.lazy.compactMap({ $0 as? LoomView }).first, let held = view.surface as? Screen, held !== screen, view.deepestElement(at: view.convert(p, from: nil), where: Field.takes) == nil else { return false }
+        if held.preparePress(at: view.convert(p, from: nil), button: 0) { return true }
+        view.takePointerFocus()
+        return false
     }
 
     public func yieldTyping(to screen: Screen, selected: String?) {
@@ -2028,6 +2040,13 @@ public final class DesktopStage: LoomWindowSystem {
         return window.send(event)
     }
 
+    public func passesKey(_ name: String, modifiers: UInt32) -> Bool {
+        guard screen.keyboardChild != nil || name == "c" && screen.copyingScreen != nil else { return false }
+        if !screen.editing, screen.takes(name, modifiers: modifiers) { return true }
+        screen.key(name, modifiers: modifiers)
+        return true
+    }
+
     public var keyOwner: AnyObject? { LoomMenuPresenter.front ?? screen.openMenu?.panel ?? window.router.front?.owner }
 
     public var takesBackAsEscape: Bool { screen.showsMenu || LoomMenuPresenter.isShown || window.router.hasKey(53, atLeast: .modal) }
@@ -2305,7 +2324,8 @@ public final class DesktopStage: LoomWindowSystem {
             if kind == 2, button == 0 { offerSelection(in: pressed, unless: untouchedSelection) }
             if hadMenu, LoomMenuWindow.accessibilityChildren(of: window.root) == nil { dismissedMenu.insert(button) }
         }
-        let isBesideMenu = LoomMenuPresenter.isShown, isOverPane = isBesideMenu && window.root.hitTest(p) is PlacedPane, isTaken = window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers))
+        let isBesideMenu = LoomMenuPresenter.isShown, isOverPane = isBesideMenu && window.root.hitTest(p) is PlacedPane, event = input(kind, p, button: button, clicks: clicks, modifiers: modifiers), isTaken = window.send(event)
+        if !isTaken, kind == 1 || kind == 2 { LoomPortableInput.shared.passedPress = event }
         if isBesideMenu || !isTaken { pointerBesideMenu = isTaken && !isOverPane && kind < 3 ? p : nil }
         return isOverPane || isTaken && kind < 3 && !showsMenu
     }
@@ -2331,7 +2351,9 @@ public final class DesktopStage: LoomWindowSystem {
         return true
     }
 
-    private func dropExternalText(_ text: String?, at p: CGPoint?) -> Bool {
+    public func dropExternalText(_ phase: UInt8, _ told: String, at point: CGPoint) -> Bool {
+        let contents = LoomDropContents(kinds: DropKinds.text), text = phase == 1 ? told : nil
+        let p = phase < 2 && !screen.shieldsDrops(at: point, contents: contents) && screen.dropChild(at: point, contents: contents, raisedOnly: true) == nil ? point : nil
         guard let p, let (view, input) = editor(window.textInput(at: p)), let editor = input as? LoomTypesetEditor, editor.isEditable else {
             endDropEditor()
             return false

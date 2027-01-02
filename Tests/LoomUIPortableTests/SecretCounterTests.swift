@@ -43,7 +43,7 @@ final class SecretCounterTests: XCTestCase {
                 XCTAssertTrue(system.setSecretText("1234", for: "code"))
                 let line = system.counterBox(e).key
                 XCTAssertEqual(line.text, "1234")
-                XCTAssertEqual(system.cachedBox(line, width: .infinity) != nil, slot.isEmpty)
+                XCTAssertEqual(system.cached(line, width: .greatestFiniteMagnitude) != nil, slot.isEmpty)
             }
         }
     }
@@ -52,7 +52,7 @@ final class SecretCounterTests: XCTestCase {
         try counter(#"Text("4711").secure().counter()"#) { _, e, system in
             let line = system.counterBox(e).key
             XCTAssertTrue(line.secret)
-            XCTAssertNil(system.cachedBox(line, width: .infinity))
+            XCTAssertNil(system.cached(line, width: .greatestFiniteMagnitude))
         }
     }
 

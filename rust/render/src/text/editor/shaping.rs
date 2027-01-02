@@ -20,7 +20,14 @@ pub struct Host {
 
 pub static HOST: OnceLock<Host> = OnceLock::new();
 
-pub(super) fn estimated(text: &str, font: &Font, kern: f64) -> Vec<Letter> {
+pub fn letters(text: &str, font: &Font, kern: f64) -> Vec<Letter> {
+    match HOST.get() {
+        Some(host) if !font.face.is_empty() => (host.letters)(text, font, kern),
+        _ => estimated(text, font, kern),
+    }
+}
+
+fn estimated(text: &str, font: &Font, kern: f64) -> Vec<Letter> {
     let bytes = text.as_bytes();
     if text.is_ascii()
         && bytes
@@ -67,7 +74,7 @@ pub(super) fn estimated(text: &str, font: &Font, kern: f64) -> Vec<Letter> {
                 start,
                 length,
                 advance: advance(character, font) + kern,
-                color: false,
+                color: is_emoji(character),
             };
             start += length;
             letter

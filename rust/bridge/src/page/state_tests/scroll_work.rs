@@ -361,12 +361,64 @@ fn the_row_that_comes_under_a_resting_pointer_is_hovered_on_a_direct_page() {
 }
 
 #[test]
+fn a_file_held_over_reordered_chats_lights_the_new_recipient_before_landing() {
+    let source = r#"
+        state rows = range(0, 40)
+        state recipient = ""
+        state log = ""
+        ScrollView { List(spacing: 0) {
+            for i in rows key i {
+                Text("chat \(i)").frame(width: 300, height: 40).dropKinds("files")
+                    .onDropHover { log += (hovering ? "+" : "-") + str(i) }
+                    .onDrop { recipient = str(i) }
+            }
+        } }.fillWidth().fillHeight()
+    "#;
+    for phase in ["land", "leave"] {
+        let mut view = View::open(source, 930);
+        let drag = |id, phase| {
+            ask(id, &[text("drop"), text(phase), num(100.), num(300.), int(1), list(&[text("/a.txt")]), text(""), text("")]).unwrap();
+        };
+        drag(view.page.0, "over");
+        view.rest();
+        assert_eq!(view.told(), "+7");
+        let mut rows: Vec<_> = (0..40).map(Input::Int).collect();
+        rows.swap(7, 8);
+        view.set(0, Input::List(&rows));
+        assert_eq!(view.told(), "+7-7+8");
+        drag(view.page.0, phase);
+        assert_eq!(view.hovered()[0], if phase == "land" { "8" } else { "" });
+        rows.swap(7, 8);
+        view.set(0, Input::List(&rows));
+        assert_eq!(view.told(), "+7-7+8-8");
+    }
+}
+
+#[test]
 fn a_row_that_replaces_a_removed_one_is_hovered_on_a_direct_page() {
     let mut view = View::open(HOVERED, 920);
     view.hover(300.);
     view.without(7);
     assert_eq!(view.hovered(), ["r8", "r8"]);
     assert!(view.told().ends_with("+8"), "{}", view.told());
+}
+
+#[test]
+fn cancelling_a_stationary_press_keeps_the_pointer_over_the_results() {
+    let source = HOVERED.replace(".onTap {}", ".onTap {}.onLongPress {}.windowPointerPress()");
+    for left in [true, false] {
+        let mut view = View::open(&source, 950);
+        view.hover(300.);
+        view.point(0, 300., &[int(1)]);
+        if left { view.leave(); }
+        ask(view.page.0, &[text("pointer"), list(&[int(7)]), num(0.), num(0.), int(0), num(view.now), vec![2], int(3), int(0)]).unwrap();
+        view.without(3);
+        let expected = if left { "-" } else { "r8" };
+        assert_eq!(view.hovered(), [expected, expected], "left={left}");
+        let told = view.told();
+        view.rest();
+        assert_eq!(view.told(), told);
+    }
 }
 
 #[test]
@@ -483,12 +535,9 @@ fn a_notch_of_the_wheel_moves_a_direct_page_by_the_steps_of_the_mac() {
     assert_eq!(steps, [[12., 0.], [8., 0.], [0., 24.], [0., 24.]]);
 }
 
-fn swipe(page: &PointerPage, at: [f64; 2], start: f64, finish: bool) {
+fn swipe(page: &PointerPage, at: [f64; 2], start: f64) {
     motion_tests::hosted(page.0);
     for (time, dx, phase) in [(0., 0., 1), (0.016, -60., 4), (0.032, -60., 4), (0.048, -60., 4), (0.6, 0., 8)] {
-        if phase == 8 && !finish {
-            break;
-        }
         let now = start + time;
         page.send_at(3, at, &[num(dx), int(0), int(phase), int(0), vec![2], int(0), vec![2], num(dx), int(0), int(1), num(now)], now);
         let surface = list(&[int(400), int(330), num(now), int(1), int(1), int(FLAGS), int(0), int(0)]);
@@ -517,7 +566,7 @@ fn direct_pager_respects_overlays_and_their_bounds() {
         (r#"Rect().frame(height: 400).fillWidth().onTap {}.swallowsScroll().id("cover")"#, below, None),
     ] {
         let page = PointerPage::at_size(&pages.replace("OVERLAY", overlay), 0, [400, 330], 1., FLAGS);
-        swipe(&page, point, 2., true);
+        swipe(&page, point, 2.);
         assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), int(0), "{overlay}");
         {
             let handle = crate::find::<PageHandle>(page.0).unwrap();
@@ -530,7 +579,7 @@ fn direct_pager_respects_overlays_and_their_bounds() {
             assert!(!snap.display.layers.iter().any(|layer| layer.element == second));
         }
         if let Some(point) = next {
-            swipe(&page, point, 12., true);
+            swipe(&page, point, 12.);
             assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), int(1), "{overlay}");
         }
     }
@@ -546,7 +595,7 @@ fn direct_pager_respects_overlays_and_their_bounds() {
         "#.to_owned(),
     ] {
         let page = PointerPage::at_size(&source, 0, [400, 330], 1., FLAGS);
-        swipe(&page, strip, 2., true);
+        swipe(&page, strip, 2.);
         assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), int(1), "{source}");
     }
 }

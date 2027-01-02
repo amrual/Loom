@@ -16,12 +16,7 @@ extension LoomEditorConfiguration {
         #endif
         let bundledModules = resolver.baselineModules(for: id, bundledURL: sourceURL)
         let bundledID = sourceURL.standardizedFileURL.resolvingSymlinksInPath().path
-        let bundled: Document?
-        if let active = LoomScreenResolver.versioning?.baselineDocument {
-            bundled = active(id)
-        } else {
-            bundled = (try? Document(data: Data(contentsOf: binaryURL), limits: .bundled)) ?? (try? LoomCompilation.document(bundledSource, prelude: resolver.prelude, libraries: resolver.libraries, trust: .app, modules: bundledModules, sourceID: bundledID))
-        }
+        let bundled = (try? Document(data: Data(contentsOf: binaryURL), limits: .bundled)) ?? (try? LoomCompilation.document(bundledSource, prelude: resolver.prelude, libraries: resolver.libraries, trust: .app, modules: bundledModules, sourceID: bundledID))
         guard let bundled else { return nil }
         let overrideURL = resolver.overrideURL(id: id)
         let overridden = overrideURL.flatMap { $0.pathExtension == "loom" ? try? String(contentsOf: $0, encoding: .utf8) : nil }

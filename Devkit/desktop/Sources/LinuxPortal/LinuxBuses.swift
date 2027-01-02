@@ -265,7 +265,6 @@ public final class HostNotifications: PlatformNotifications {
 
     private let connection: UInt32
     private var state: ServerState
-    private var supported: Bool
     private var categories: [String: PlatformNotificationReplyAction] = [:]
     private var waitingAuth: [(PlatformNotificationAuthorization) -> Void] = []
     private var records: [UInt64: PlatformDeliveredNotification] = [:]
@@ -285,33 +284,17 @@ public final class HostNotifications: PlatformNotifications {
     ) {
         self.connection = connection
         self.state = state
-        self.supported = state != .unavailable
         self.sendPost = sendPost
     }
 
     deinit {
-        let (waiting, pending, quit) = Self.lock.withLock { () -> ([(PlatformNotificationAuthorization) -> Void], [(Error?) -> Void], PlatformObservation?) in
-            if connection != 0, Self.centers[connection]?.center == nil {
-                Self.centers[connection] = nil
-            }
-            let waiting = waitingAuth
-            waitingAuth = []
-            let pending = completions.sorted { $0.key < $1.key }.map(\.value)
-            completions = [:]
-            records = [:]
-            pendingTickets = []
-            deliveredTickets = []
+        let (work, quit) = Self.lock.withLock { () -> ((() -> Void)?, PlatformObservation?) in
             let quit = quitting
             quitting = nil
-            return (waiting, pending, quit)
+            return (reset(clearCenter: false), quit)
         }
         quit?.cancel()
-        if !waiting.isEmpty || !pending.isEmpty {
-            HostMainQueue.async {
-                waiting.forEach { $0(.unsupported) }
-                pending.forEach { $0(DesktopNotificationError.cancelled) }
-            }
-        }
+        if let work { HostMainQueue.async(work) }
     }
 
     public static func connect() -> HostNotifications? {
@@ -327,7 +310,7 @@ public final class HostNotifications: PlatformNotifications {
         }
     }
 
-    public var isSupported: Bool { Self.lock.withLock { supported } }
+    public var isSupported: Bool { Self.lock.withLock { state != .unavailable } }
     var pendingCompletionCount: Int { Self.lock.withLock { completions.count } }
     var waitingAuthCount: Int { Self.lock.withLock { waitingAuth.count } }
     var recordCount: Int { Self.lock.withLock { records.count } }
@@ -335,8 +318,7 @@ public final class HostNotifications: PlatformNotifications {
     public func setCategories(_ categories: [PlatformNotificationCategory]) {
         Self.lock.withLock {
             limitToThisRun()
-            self.categories = [:]
-            for category in categories { self.categories[category.identifier] = category.reply }
+            self.categories = categories.reduce(into: [:]) { $0[$1.identifier] = $1.reply }
         }
     }
 
@@ -351,29 +333,23 @@ public final class HostNotifications: PlatformNotifications {
             case .connecting:
                 waitingAuth.append(completion)
                 return nil
-            case .ready:
-                return .authorized
-            case .unavailable:
-                return .unsupported
+            case .ready: return .authorized
+            case .unavailable: return .unsupported
             }
         }
         if let immediate { HostMainQueue.async { completion(immediate) } }
     }
 
-    public func soundsEnabled(_ completion: @escaping (Bool) -> Void) {
-        requestAuthorization(completion)
-    }
+    public func soundsEnabled(_ completion: @escaping (Bool) -> Void) { requestAuthorization(completion) }
 
     public func post(_ request: PlatformNotificationRequest, completion: ((Error?) -> Void)?) {
-        let picture: (width: UInt32, height: UInt32, pixels: [UInt8])
-        if let image = request.image, image.width > 0, image.height > 0, max(image.width, image.height) <= 4096,
-           image.width <= 4 * 1024 * 1024 / image.height,
-           let pixels = image.pixels?.premultipliedRGBA,
-           pixels.count == image.width * image.height * 4 {
-            picture = (UInt32(image.width), UInt32(image.height), [UInt8](pixels))
-        } else {
-            picture = (0, 0, [])
-        }
+        let picture: (width: UInt32, height: UInt32, pixels: [UInt8]) =
+            if let image = request.image, let width = UInt32(exactly: image.width), let height = UInt32(exactly: image.height),
+               let pixels = image.pixels?.premultipliedRGBA {
+                (width, height, [UInt8](pixels))
+            } else {
+                (0, 0, [])
+            }
         let immediateError: DesktopNotificationError? = Self.lock.withLock {
             guard !hasQuit else { return .cancelled }
             limitToThisRun()
@@ -385,8 +361,7 @@ public final class HostNotifications: PlatformNotifications {
                 return LoomNotificationRange(start: start, end: text.count)
             }
             func packOptional(_ value: String?) -> (Bool, LoomNotificationRange) {
-                guard let value else { return (false, LoomNotificationRange(start: 0, end: 0)) }
-                return (true, pack(value))
+                value.map { (true, pack($0)) } ?? (false, LoomNotificationRange(start: 0, end: 0))
             }
             let identifier = pack(request.identifier)
             let title = pack(request.title)
@@ -394,10 +369,7 @@ public final class HostNotifications: PlatformNotifications {
             let body = pack(request.body)
             let (hasSound, sound) = packOptional(request.soundName)
             let (hasDismiss, dismiss) = packOptional(request.dismissButtonTitle)
-            let hasReply = reply != nil
-            let replyTitle = reply.map { pack($0.title) } ?? LoomNotificationRange(start: 0, end: 0)
-            let replyPlaceholder = reply.map { pack($0.placeholder) } ?? LoomNotificationRange(start: 0, end: 0)
-            let replySubmit = reply.map { pack($0.buttonTitle) } ?? LoomNotificationRange(start: 0, end: 0)
+            let empty = LoomNotificationRange(start: 0, end: 0)
             let account = request.userInfo["accountId"] as? Int64
             var post = LoomNotificationPost(
                 has_account: account != nil,
@@ -408,69 +380,86 @@ public final class HostNotifications: PlatformNotifications {
                 body: body,
                 sound: sound,
                 dismiss: dismiss,
-                reply_title: replyTitle,
-                reply_placeholder: replyPlaceholder,
-                reply_submit: replySubmit,
+                reply_title: reply.map { pack($0.title) } ?? empty,
+                reply_placeholder: reply.map { pack($0.placeholder) } ?? empty,
+                reply_submit: reply.map { pack($0.buttonTitle) } ?? empty,
                 has_subtitle: hasSubtitle,
                 has_sound: hasSound,
                 has_dismiss: hasDismiss,
-                has_reply: hasReply,
+                has_reply: reply != nil,
                 image_width: picture.width,
                 image_height: picture.height
             )
             let result = sendPost?(post, text, picture.pixels)
                 ?? loom_notifications_send_bytes(connection, &post, text, text.count, picture.pixels, picture.pixels.count)
-            switch result.status {
-            case .ok where result.ticket != 0:
-                records[result.ticket] = PlatformDeliveredNotification(identifier: request.identifier, userInfo: request.userInfo)
-                if let completion { completions[result.ticket] = completion }
-                return nil
-            default:
-                return Self.error(for: result.status) ?? .rejected
-            }
+            guard result.status == .ok, result.ticket != 0 else { return Self.error(for: result.status) ?? .rejected }
+            records[result.ticket] = PlatformDeliveredNotification(identifier: request.identifier, userInfo: request.userInfo)
+            if let completion { completions[result.ticket] = completion }
+            return nil
         }
-        if let immediateError, let completion {
-            HostMainQueue.async { completion(immediateError) }
-        }
+        if let immediateError, let completion { HostMainQueue.async { completion(immediateError) } }
     }
 
-    public func delivered(_ completion: @escaping ([PlatformDeliveredNotification]) -> Void) {
-        let items = Self.lock.withLock { hasQuit ? [] : deliveredTickets.compactMap { records[$0] } }
-        HostMainQueue.async { completion(items) }
-    }
-
-    public func pending(_ completion: @escaping ([PlatformDeliveredNotification]) -> Void) {
-        let items = Self.lock.withLock { hasQuit ? [] : pendingTickets.compactMap { records[$0] } }
-        HostMainQueue.async { completion(items) }
-    }
-
-    public func removeDelivered(identifiers: [String]) {
-        guard !identifiers.isEmpty else { return }
-        let bytes = Self.encodeIdentifiers(identifiers)
-        Self.lock.withLock {
-            guard !hasQuit, connection != 0 else { return }
-            loom_notifications_remove(loom_notifications_remove_delivered, connection, bytes, bytes.count)
-        }
-    }
-
-    public func removePending(identifiers: [String]) {
-        guard !identifiers.isEmpty else { return }
-        let bytes = Self.encodeIdentifiers(identifiers)
-        Self.lock.withLock {
-            guard !hasQuit, connection != 0 else { return }
-            loom_notifications_remove(loom_notifications_remove_pending, connection, bytes, bytes.count)
-        }
-    }
+    public func delivered(_ completion: @escaping ([PlatformDeliveredNotification]) -> Void) { items(for: \.deliveredTickets, completion) }
+    public func pending(_ completion: @escaping ([PlatformDeliveredNotification]) -> Void) { items(for: \.pendingTickets, completion) }
+    public func removeDelivered(identifiers: [String]) { remove(identifiers, loom_notifications_remove_delivered) }
+    public func removePending(identifiers: [String]) { remove(identifiers, loom_notifications_remove_pending) }
 
     func shutdown() {
-        let active = Self.lock.withLock { () -> Bool in
+        let shouldClear = Self.lock.withLock { () -> Bool in
             guard !hasQuit else { return false }
             hasQuit = true
-            return true
+            return connection != 0
         }
-        guard active else { return }
+        if shouldClear {
+            Self.lock.withLock { loom_notifications_remove_shown(connection) }
+        }
+    }
+
+    private func items(for tickets: KeyPath<HostNotifications, [UInt64]>, _ completion: @escaping ([PlatformDeliveredNotification]) -> Void) {
+        let items = Self.lock.withLock { hasQuit ? [] : self[keyPath: tickets].compactMap { records[$0] } }
+        HostMainQueue.async { completion(items) }
+    }
+
+    private func remove(_ identifiers: [String], _ call: @convention(c) (UInt32, LoomNotificationBytes) -> Void) {
+        guard !identifiers.isEmpty else { return }
+        let bytes = Self.encodeIdentifiers(identifiers)
         Self.lock.withLock {
-            if connection != 0 { loom_notifications_remove_shown(connection) }
+            guard !hasQuit, connection != 0 else { return }
+            loom_notifications_remove(call, connection, bytes, bytes.count)
+        }
+    }
+
+    private func reset(clearCenter: Bool) -> (() -> Void)? {
+        if clearCenter, Self.centers[connection]?.center === self {
+            Self.centers[connection] = nil
+        } else if !clearCenter, connection != 0, Self.centers[connection]?.center == nil {
+            Self.centers[connection] = nil
+        }
+        let waiting = waitingAuth
+        waitingAuth = []
+        let pending = completions.sorted { $0.key < $1.key }.map(\.value)
+        completions = [:]
+        records = [:]
+        pendingTickets = []
+        deliveredTickets = []
+        guard !waiting.isEmpty || !pending.isEmpty else { return nil }
+        return {
+            waiting.forEach { $0(.unsupported) }
+            pending.forEach { $0(DesktopNotificationError.cancelled) }
+        }
+    }
+
+    private func flushAuth(_ authorization: PlatformNotificationAuthorization) -> (() -> Void)? {
+        let waiting = waitingAuth
+        waitingAuth = []
+        return waiting.isEmpty ? nil : { waiting.forEach { $0(authorization) } }
+    }
+
+    private func notify(_ ticket: UInt64, _ action: @escaping (PlatformNotificationsDelegate, PlatformDeliveredNotification) -> Void) -> (() -> Void)? {
+        guard let notification = records[ticket] else { return nil }
+        return { [weak self] in
+            if let delegate = self?.delegate { action(delegate, notification) }
         }
     }
 
@@ -482,12 +471,10 @@ public final class HostNotifications: PlatformNotifications {
     }
 
     private static func encodeIdentifiers(_ identifiers: [String]) -> [UInt8] {
-        var bytes: [UInt8] = []
-        for identifier in identifiers {
+        identifiers.reduce(into: []) { bytes, identifier in
             bytes.append(contentsOf: identifier.utf8)
             bytes.append(0xFF)
         }
-        return bytes
     }
 
     private static func error(for status: LoomNotificationStatus) -> DesktopNotificationError? {
@@ -501,71 +488,35 @@ public final class HostNotifications: PlatformNotifications {
 
     func receive(_ event: LoomNotificationEvent) {
         let text = event.text.map { String(cString: $0) } ?? ""
-        var work: (() -> Void)?
-        Self.lock.withLock {
+        let work: (() -> Void)? = Self.lock.withLock {
             switch event.kind {
             case .connecting:
                 state = .connecting
+                return nil
             case .ready:
                 state = .ready
-                supported = true
-                let waiting = waitingAuth
-                waitingAuth = []
-                if !waiting.isEmpty { work = { waiting.forEach { $0(.authorized) } } }
+                return flushAuth(.authorized)
             case .unavailable:
                 state = .unavailable
-                supported = false
-                let waiting = waitingAuth
-                waitingAuth = []
-                if !waiting.isEmpty { work = { waiting.forEach { $0(.unsupported) } } }
+                return flushAuth(.unsupported)
             case .completed:
-                if let completion = completions.removeValue(forKey: event.ticket) {
-                    let error = Self.error(for: event.status)
-                    work = { completion(error) }
-                }
-            case .delivered:
-                if let notification = records[event.ticket] {
-                    work = { [weak self] in self?.delegate?.platformNotificationDelivered(notification) }
-                }
-            case .opened:
-                if let notification = records[event.ticket] {
-                    work = { [weak self] in self?.delegate?.platformNotification(notification, didReceive: .opened) }
-                }
-            case .dismissed:
-                if let notification = records[event.ticket] {
-                    work = { [weak self] in self?.delegate?.platformNotification(notification, didReceive: .dismissedWithButton) }
-                }
-            case .replied:
-                if let notification = records[event.ticket] {
-                    work = { [weak self] in self?.delegate?.platformNotification(notification, didReceive: .replied(text)) }
-                }
+                guard let completion = completions.removeValue(forKey: event.ticket) else { return nil }
+                let error = Self.error(for: event.status)
+                return { completion(error) }
+            case .delivered: return notify(event.ticket) { $0.platformNotificationDelivered($1) }
+            case .opened: return notify(event.ticket) { $0.platformNotification($1, didReceive: .opened) }
+            case .dismissed: return notify(event.ticket) { $0.platformNotification($1, didReceive: .dismissedWithButton) }
+            case .replied: return notify(event.ticket) { $0.platformNotification($1, didReceive: .replied(text)) }
             case .released:
                 records.removeValue(forKey: event.ticket)
+                return nil
             case .sync:
-                if let data = event.tickets {
-                    pendingTickets = (0..<event.pending_count).map { data[$0] }
-                    deliveredTickets = (0..<event.delivered_count).map { data[event.pending_count + $0] }
-                } else {
-                    pendingTickets = []
-                    deliveredTickets = []
-                }
+                pendingTickets = event.tickets.map { data in (0..<event.pending_count).map { data[$0] } } ?? []
+                deliveredTickets = event.tickets.map { data in (0..<event.delivered_count).map { data[event.pending_count + $0] } } ?? []
+                return nil
             case .lost:
                 state = .unavailable
-                supported = false
-                if Self.centers[connection]?.center === self { Self.centers[connection] = nil }
-                let waiting = waitingAuth
-                waitingAuth = []
-                let pending = completions.sorted { $0.key < $1.key }.map(\.value)
-                completions = [:]
-                records = [:]
-                pendingTickets = []
-                deliveredTickets = []
-                if !waiting.isEmpty || !pending.isEmpty {
-                    work = {
-                        waiting.forEach { $0(.unsupported) }
-                        pending.forEach { $0(DesktopNotificationError.cancelled) }
-                    }
-                }
+                return reset(clearCenter: true)
             }
         }
         if let work { HostMainQueue.async(work) }

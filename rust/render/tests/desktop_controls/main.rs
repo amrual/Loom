@@ -25,6 +25,7 @@ mod pagers;
 mod painted;
 mod perspective;
 mod picture;
+mod pinned_headers;
 mod pins;
 mod pointer;
 mod repeats;

@@ -159,7 +159,97 @@ impl<'a> Reader<'a> {
         *last = last.wrapping_add(self.signed(size) as i16);
         Some(*last)
     }
+    #[inline]
+    fn ac_baseline(&mut self, code: &Code<'_>, values: &mut [i16; 64]) -> Option<()> {
+        let quick = code.quick.as_slice();
+        let mut i = 1usize;
+        let mut buf = self.buffer;
+        let mut avail = self.available;
+        while i <= 63 {
+            if avail < 32 {
+                self.buffer = buf;
+                self.available = avail;
+                self.fill();
+                buf = self.buffer;
+                avail = self.available;
+            }
+            let v = (buf >> (avail - 16)) as u16 as usize;
+            let entry = quick[v >> 7] as usize;
+            if entry != 0 {
+                let len = entry >> 8;
+                let symbol = entry & 255;
+                let run = symbol >> 4;
+                let size = symbol & 15;
+                i += run;
+                if size == 0 {
+                    avail -= len;
+                    if run < 15 {
+                        break;
+                    }
+                    i += 1;
+                    continue;
+                }
+                if i > 63 {
+                    self.buffer = buf;
+                    self.available = avail - len;
+                    return None;
+                }
+                avail -= len + size;
+                let bits = ((buf >> avail) & ((1u64 << size) - 1)) as i32;
+                let below = (bits - (1 << size >> 1)) >> 31;
+                values[ZIG[i]] = (bits + (below & (1 - (1 << size)))) as i16;
+                i += 1;
+            } else {
+                self.buffer = buf;
+                self.available = avail;
+                let symbol = self.long_symbol(code, v)?;
+                buf = self.buffer;
+                avail = self.available;
+                let run = symbol >> 4;
+                let size = symbol & 15;
+                i += run;
+                if size == 0 {
+                    if run < 15 {
+                        break;
+                    }
+                } else {
+                    if i > 63 {
+                        self.buffer = buf;
+                        self.available = avail;
+                        return None;
+                    }
+                    if avail < size {
+                        self.buffer = buf;
+                        self.available = avail;
+                        self.fill();
+                        buf = self.buffer;
+                        avail = self.available;
+                    }
+                    avail -= size;
+                    let bits = ((buf >> avail) & ((1u64 << size) - 1)) as i32;
+                    let below = (bits - (1 << size >> 1)) >> 31;
+                    values[ZIG[i]] = (bits + (below & (1 - (1 << size)))) as i16;
+                }
+                i += 1;
+            }
+        }
+        self.buffer = buf;
+        self.available = avail;
+        Some(())
+    }
     fn ac(
+        &mut self,
+        code: &Code<'_>,
+        scan: Scan,
+        eob: &mut usize,
+        values: &mut [i16; 64],
+    ) -> Option<()> {
+        if scan.first == 0 && scan.last == 63 && scan.low == 0 && scan.high == 0 && *eob == 0 {
+            return self.ac_baseline(code, values);
+        }
+        self.ac_generic(code, scan, eob, values)
+    }
+    fn ac_generic(
         &mut self,
         code: &Code<'_>,
         scan: Scan,
@@ -1117,6 +1207,116 @@ mod tests {
                 used += n;
                 assert_eq!(reader.available < reader.padding, used > plain.len());
                 assert!(reader.pos <= end)
+            }
+        }
+    }
+
+    #[test]
+    fn baseline_ac_matches_generic_ac_across_all_branches() {
+        let mut counts = [0u8; 16];
+        counts[0] = 1;
+        counts[1] = 1;
+        counts[2] = 1;
+        counts[3] = 1;
+        counts[10] = 3;
+        counts[11] = 2;
+        let symbols: [u8; 9] = [0x00, 0x01, 0xF0, 0x14, 0x0B, 0xF0, 0x00, 0x2F, 0xF9];
+        let code = Code::new(&counts, &symbols).unwrap();
+        let scan = Scan {
+            first: 0,
+            last: 63,
+            high: 0,
+            low: 0,
+        };
+        let push_bits = |seq: &[(u32, usize)]| {
+            let mut out = Vec::new();
+            let mut acc = 0u64;
+            let mut n = 0usize;
+            for &(val, bits) in seq {
+                acc = (acc << bits) | u64::from(val);
+                n += bits;
+                while n >= 8 {
+                    n -= 8;
+                    let byte = (acc >> n) as u8;
+                    out.push(byte);
+                    if byte == 255 {
+                        out.push(0);
+                    }
+                }
+            }
+            if n > 0 {
+                let byte = (acc << (8 - n)) as u8;
+                out.push(byte);
+                if byte == 255 {
+                    out.push(0);
+                }
+            }
+            out
+        };
+        let long_coeff = 0b1111_0000_000u32;
+        let long_zrl = 0b1111_0000_001u32;
+        let long_eob = 0b1111_0000_010u32;
+        let long_size15 = 0b1111_0000_0110u32;
+        let long_over = 0b1111_0000_0111u32;
+        let mut cases = vec![
+            push_bits(&[(0b110, 3), (0b10, 2), (0b1, 1), (0b1110, 4), (0b0101, 4), (0b0, 1)]),
+            push_bits(&[(long_zrl, 11), (long_coeff, 11), (0x3AA, 11), (long_eob, 11)]),
+            push_bits(&[(long_size15, 12), (0x5A5A, 15), (0b0, 1)]),
+            push_bits(&[(0b110, 3), (0b110, 3), (0b110, 3), (long_over, 12), (0x123, 9)]),
+            push_bits(&[(0b110, 3), (0b110, 3), (0b110, 3), (0b1110, 4), (0b0101, 4), (0b1110, 4), (0b0101, 4), (0b1110, 4), (0b0101, 4), (0b1110, 4), (0b0101, 4), (0b1110, 4), (0b0101, 4), (0b1110, 4), (0b0101, 4), (0b1110, 4), (0b0101, 4), (0b1110, 4), (0b0101, 4)]),
+            push_bits(&[(0xFFFF, 16)]),
+            vec![0xFF; 16],
+        ];
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        for _ in 0..300 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let len = (state % 40) as usize;
+            let mut data = Vec::with_capacity(len + 4);
+            for _ in 0..len {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let b = (state >> 24) as u8;
+                data.push(b);
+                if b == 255 {
+                    data.push(0);
+                }
+            }
+            cases.push(data);
+        }
+        let check = |data: &[u8], start_bits: usize| {
+            let mut fast = Reader::new(data, 0);
+            let mut slow = Reader::new(data, 0);
+            if start_bits > 0 {
+                let _ = fast.bits(start_bits);
+                let _ = slow.bits(start_bits);
+            }
+            let (mut vf, mut vs) = ([0i16; 64], [0i16; 64]);
+            let (mut ef, mut es) = (0usize, 0usize);
+            let rf = fast.ac(&code, scan, &mut ef, &mut vf);
+            let rs = slow.ac_generic(&code, scan, &mut es, &mut vs);
+            assert_eq!(rf, rs);
+            assert_eq!(vf, vs);
+            assert_eq!(ef, es);
+            assert_eq!(fast.pos, slow.pos);
+            assert_eq!(fast.buffer, slow.buffer);
+            assert_eq!(fast.available, slow.available);
+            assert_eq!(fast.padding, slow.padding);
+            (rf.is_some(), vf)
+        };
+        assert_eq!(check(&cases[0], 0).0, true);
+        let (ok, vals) = check(&cases[1], 0);
+        assert!(ok && vals[ZIG[17]] != 0);
+        let (ok, vals) = check(&cases[2], 0);
+        assert!(ok && vals[ZIG[3]] != 0);
+        assert!(!check(&cases[3], 0).0);
+        assert!(!check(&cases[4], 0).0);
+        assert!(!check(&cases[5], 0).0);
+        for data in &cases {
+            for start_bits in [0usize, 1, 7] {
+                let _ = check(data, start_bits);
             }
         }
     }

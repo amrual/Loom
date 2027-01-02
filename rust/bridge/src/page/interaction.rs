@@ -23,7 +23,7 @@ use loom_runtime::{
 use loom_motion::{Phase as GesturePhase, ScrollEvent};
 use std::sync::OnceLock;
 
-const SYSTEM: System = if cfg!(windows) { System::Windows } else if cfg!(target_os = "macos") { System::Mac } else { System::Linux };
+pub(super) const SYSTEM: System = if cfg!(windows) { System::Windows } else if cfg!(target_os = "macos") { System::Mac } else { System::Linux };
 
 pub(super) fn scalar(value: Input<'_>) -> Option<f64> {
     let n = number(value)?;
@@ -324,6 +324,16 @@ fn track_editor(live: &mut super::LivePage) {
     if live.editing.0 != focus {
         live.editing = (focus, live.editing.1.wrapping_add(1));
     }
+}
+
+pub(super) fn active_editor(live: &mut super::LivePage) -> Option<loom_runtime::identity::InstanceId> {
+    let id = live.editing.0?;
+    if live.page.focused_identity()? != id { return None }
+    if live.page.entry_frame().is_some() || live.page.time_frame().is_some() || live.page.code_caret(None).is_some() {
+        return Some(id);
+    }
+    live.page.follow_field_text(&field_rules(TYPING.get())).ok()?;
+    live.page.field_edit().map(|_| id)
 }
 
 fn owns_edit(id: u64, live: &mut super::LivePage, handle: Input<'_>) -> bool {
@@ -982,9 +992,18 @@ pub(super) fn select_to(live: &mut super::LivePage, point: Point, surface: Surfa
     type_into(live, Typed::hit(hit, 1, true), surface).map(|_| ())
 }
 
-pub(super) fn follow_search(live: &mut super::LivePage, event: &Control<'_>, surface: Surface) -> Option<bool> {
+pub(super) fn follow_editor_press(live: &mut super::LivePage, event: &Control<'_>, surface: Surface, modifiers: u32) -> Option<bool> {
     use loom_runtime::controls::typing::InputTarget;
+    let extends = modifiers & loom_runtime::controls::keyboard::SHIFT != 0;
     let edit = match *event {
+        Control::ClickPress { point, clicks } if live.pressed_entry.is_some() => {
+            live.pressed_search = None;
+            Typed::Focus(None, Some(Press { point, clicks: clicks.into(), extends }))
+        }
+        Control::MovePress { point, .. } if live.pressed_entry.is_some() => {
+            if live.pressed_entry != live.page.focused_identity() { return Some(false) }
+            Typed::Drag(Press { point, clicks: 1, extends })
+        }
         Control::ClickPress { point, .. } if surface.renders_frames => {
             live.pressed_search = live.page.search_clear_press(point, surface.grid.factor).ok()?;
             return Some(false);
@@ -1012,6 +1031,10 @@ pub(super) fn follow_search(live: &mut super::LivePage, event: &Control<'_>, sur
         }
         _ => return Some(false),
     };
+    if live.page.edit_menus().open().is_some() && takes_typing(&mut live.page, &edit, surface.now) {
+        live.page.step(&[], &[], surface, &mut live.metrics).ok()?;
+        return Some(true);
+    }
     let rules = field_rules(TYPING.get());
     let outcome = live.page.edit_input(edit, &rules, &Rows::default(), SYSTEM, surface, &mut live.metrics, true).ok()?;
     live.page.perform_entry_reports(&outcome, surface, &mut live.metrics).ok()?;
@@ -1313,6 +1336,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
         &[Input::Int(control::CANCEL_SCROLL)] => Control::CancelScroll,
         &[Input::Int(control::OVERHEARD), Input::Bool(only)] => Control::Overheard(only),
         &[Input::Int(control::CANCEL_PINCHES)] => Control::CancelPinches,
+        &[Input::Int(control::KEEPS_FOCUS)] => Control::HostPress { keeps_focus: true },
         &[Input::Int(control::BAR_PRESS), x, y] => Control::BarPress { point: point(x, y)? },
         &[Input::Int(control::LIFT_SPEED), x, y] => Control::LiftSpeed { velocity: point(x, y)? },
         &[Input::Int(control::DROP_SWIPE)] => Control::DropSwipe,
@@ -2139,6 +2163,9 @@ pub(super) fn act_on_page(id: u64, revision: u64, row: u32, action: u32, data: O
 pub(crate) mod tests {
     mod code_finished {
         include!("code_finished_tests.rs");
+    }
+    mod desktop_search {
+        include!("desktop_search_tests.rs");
     }
 
     mod field_affix {
@@ -8331,6 +8358,43 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn text_from_another_program_lands_in_every_kind_of_field_as_one_undo_step() {
+        use loom_runtime::controls::{keyboard::COMMAND, typing::InputTarget};
+        install_field_host();
+        let page = |body: &str| hosted(&format!("state note = \"one two three\"\nstate other = \"abc def\"\nstate code = \"\"\nVStack {{ {body} }}"));
+        let middle = |id, name: &str| {
+            let at = super::super::queries::query(id, &[Input::Text("frame"), Input::Text(name)]).unwrap();
+            let [y, height] = [1, 3].map(|side| f64::from_le_bytes(at[side * 8..(side + 1) * 8].try_into().unwrap()));
+            y + height / 2.
+        };
+        let depth = |id| find::<PageHandle>(id).unwrap().lock().unwrap().as_mut().unwrap().page.typing().unwrap().editor.edit.undo_depth();
+        for (kind, dropped, expected, selected) in [
+            (r#"TextField("Note", text: $note)"#, "big ", "one big two three", "big "),
+            (r#"TextField("Note", text: $note).lineLimit(4)"#, "a\nb ", "one a\nb two three", "a\nb "),
+            (r#"SearchField("Find", text: $note)"#, "a\nb ", "one a b two three", "a b "),
+        ] {
+            let id = page(&format!(r#"{kind}.id("note").fillWidth()"#));
+            type_field(id, Typed::Find(InputTarget::Name("note"), Found::Caret));
+            assert!(drop_text(id, dropped, 40., middle(id, "note")), "{kind}");
+            let (text, selection) = edited(id).unwrap();
+            let units: Vec<_> = text.encode_utf16().collect();
+            assert_eq!((text.as_str(), String::from_utf16(&units[selection]).unwrap().as_str()), (expected, selected), "{kind}");
+            assert_eq!(depth(id), 1, "{kind}");
+            type_field(id, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND });
+            assert_eq!(edited(id).unwrap().0, "one two three", "{kind}");
+            assert!(crate::free(id));
+        }
+        for options in [".secure()", ".disabled(true)", r#".allow("[a-c]")"#] {
+            let id = page(&format!(r#"TextField("Note", text: $note).id("note").fillWidth(); TextField("Other", text: $other){options}.id("other").fillWidth()"#));
+            type_field(id, Typed::Find(InputTarget::Name("note"), Found::Caret));
+            assert!(!drop_text(id, "xyz", 40., middle(id, "other")), "{options}");
+            assert_eq!(edited(id).unwrap().0, "one two three", "{options}");
+            assert_eq!(slot_text(id, 1), "abc def", "{options}");
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
     fn a_field_locked_after_focus_rejects_edits_without_locking_its_sibling() {
         use loom_runtime::controls::typing::InputTarget;
         install_field_host();
@@ -8986,6 +9050,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert!(is_open(id));
         type_field(id, Typed::Text("s"));
         assert_eq!(field_state(id).0, "word");
+        assert_eq!(crate::with_page_snapshot(id, |s| s.edit_menus[1].unwrap().menu.selected.map(|row| s.edit_menus[1].unwrap().menu.rows[row].title.clone())).unwrap().as_deref(), Some("Select All"));
         wheel();
         assert_eq!(top(), before);
         assert!(is_open(id));

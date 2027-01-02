@@ -406,12 +406,11 @@ final class LazyRowResourceTests: XCTestCase {
         let text = view.text
         let ordinaryText = TextSystem(theme: .light, hostTextRegistry: probe.registry)
         ordinaryText.hostTextTrust = .app
-        XCTAssertEqual(text.cachedBox(hostKey, width: .greatestFiniteMagnitude)?.key.host?.generation, first.generation)
+        XCTAssertEqual(text.cached(hostKey, width: .greatestFiniteMagnitude)?.key.host?.generation, first.generation)
         let shaped = expectation(description: "background layout and warm cache lookup")
         DispatchQueue.global().async {
             let generation = text.currentGeneration
-            text.warmWrapped([(hostKey, .greatestFiniteMagnitude), (hostKey, 80)], generation: generation)
-            XCTAssertNil(text.cachedBox(hostKey, width: .greatestFiniteMagnitude)?.key.host)
+            XCTAssertNil(text.cached(hostKey, width: .greatestFiniteMagnitude)?.key.host)
             XCTAssertNil(text.layout(hostKey, width: 80, generation: generation)?.key.host)
             XCTAssertEqual(ordinaryText.layout(hostKey, width: 80, generation: nil)?.key.host?.generation, first.generation)
             shaped.fulfill()
@@ -448,9 +447,8 @@ final class LazyRowResourceTests: XCTestCase {
         let staleJob = expectation(description: "queued host layout after retirement")
         DispatchQueue.global().async {
             mayRead.wait()
-            let generation = text.currentGeneration
-            text.warmWrapped([(previousKey, .greatestFiniteMagnitude), (previousKey, 80)], generation: generation)
-            XCTAssertNil(text.cachedBox(previousKey, width: .greatestFiniteMagnitude)?.key.host)
+            XCTAssertNil(text.layout(previousKey, width: 80, generation: text.currentGeneration)?.key.host)
+            XCTAssertNil(text.cached(previousKey, width: .greatestFiniteMagnitude)?.key.host)
             staleJob.fulfill()
         }
         XCTAssertTrue(view.runtime.applyListOps("rows", [
@@ -589,8 +587,7 @@ final class LazyRowResourceTests: XCTestCase {
         defer { probe.registry.unregister(payload.id) }
         let shaped = expectation(description: "stale and fresh host shaping after the last retirement")
         DispatchQueue.global().async {
-            text.warmWrapped([(rawKey, .greatestFiniteMagnitude)], generation: staleGeneration)
-            XCTAssertNil(text.cachedBox(rawKey, width: .greatestFiniteMagnitude, generation: staleGeneration))
+            XCTAssertNil(text.cached(rawKey, width: .greatestFiniteMagnitude, generation: staleGeneration))
             XCTAssertNil(text.layout(rawKey, width: 80, generation: staleGeneration))
             XCTAssertEqual(text.layout(rawKey, width: 80, generation: freshGeneration)?.key.host?.generation, newRegistration)
             shaped.fulfill()

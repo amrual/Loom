@@ -91,6 +91,11 @@ fn an_inner_page_receives_the_keys_held_with_the_wheel() {
     });
     let held = if cfg!(target_os = "macos") { "child wheel ctrl" } else { "child wheel cmd+ctrl" };
     assert_eq!(seen.inner, [held, "child wheel"]);
+    let notched = over(MEDIA, child, |page| {
+        page.scroll([25., 50.], [0., -40.], false, 2);
+        page.scroll([25., 50.], [0., -40.], false, 0);
+    });
+    assert_eq!(notched.inner, ["child wheel ctrl", "child wheel"]);
 }
 
 const ROWS: &str = r#"ScrollView { VStack(spacing: 0) { for i in range(10) { Media("r\(i)").frame(width: 400, height: 200) } } }.fillWidth().fillHeight()"#;

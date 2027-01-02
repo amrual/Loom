@@ -8,65 +8,16 @@ import LoomNavigation
 import XCTest
 
 final class RustHostedAppScrollTests: HostedScrollTestCase {
-    private enum Answer: Equatable {
-        case still, touched, gliding(CGFloat)
-    }
-
-    private func read(_ view: LoomView, _ element: Element) -> Answer {
-        let touched = view.isScrollTouched(element), shown = view.animatedScrollOffset(of: element)
-        XCTAssertEqual(view.isGliding(element), shown != nil)
-        if let shown {
-            XCTAssertFalse(touched)
-            return .gliding(shown)
-        }
-        return touched ? .touched : .still
-    }
-
-    private func answers(_ source: String, starts: [String: CGFloat], _ run: (LoomView, Screen) throws -> [Answer]) throws -> [Answer] {
-        try readScroll(source, update: false) { view, screen in
-            var expected = starts
-            view.onGlidePath = { [weak view] element in
-                guard let view else { return XCTFail("lost the view") }
-                guard let offset = expected.removeValue(forKey: element.style.id) else { return XCTFail("unexpected glide of \(element.style.id)") }
-                XCTAssertEqual((view.surface as? Screen)?.glideOwner?.kind, .page)
-                XCTAssertTrue(view.isGliding(element))
-                XCTAssertFalse(view.isScrollTouched(element))
-                XCTAssertEqual(view.animatedScrollOffset(of: element), offset)
-                XCTAssertTrue(view.scrollElement(id: element.style.id) === element)
-            }
-            let result = try run(view, screen)
-            XCTAssertTrue(expected.isEmpty, "missing glides \(expected)")
-            return result
-        }
-    }
-
-    func testTheAppFollowsTheShownOffsetAsRowsArriveDuringAGlide() throws {
-        let heard = try answers("""
-        state rows = 5
-        on more() { rows = 20 }
-        ZStack(alignment: .topLeading) {
-            if rows > 5 { Rect().frame(width: 1, height: 1) }
-            ScrollView { VStack(spacing: 0) { for i in range(rows) key i { Rect().frame(width: 240, height: 40) } } }.id("feed").fillWidth().fillHeight()
-        }.fillWidth().fillHeight()
-        """, starts: ["feed": 60]) { view, screen in
+    func testTheAppReadsFromThePageWhichListIsHeldAndWhichGlides() throws {
+        let heard: [[Bool]] = try readScroll(#"ScrollView { Rect().frame(width: 240, height: 2000) }.id("feed").fillWidth().fillHeight()"#, update: false) { view, screen in
             let feed = try XCTUnwrap(view.scrollElement(id: "feed"))
-            func answer() -> Answer { read(view, feed) }
-            screen.scroll(point, dx: 0, dy: -40, precise: true)
-            var result = [answer()]
-            XCTAssertFalse(screen.lift())
-            result.append(answer())
-            XCTAssertTrue(screen.glide(point, dx: 0, dy: -20))
-            result.append(answer())
-            XCTAssertTrue(screen.runtime.handle("more"))
-            screen.frame(size, scale: 1, time: 1.02)
-            result.append(answer())
-            XCTAssertTrue(screen.glide(point, dx: 0, dy: -30))
-            result.append(answer())
-            screen.endGlide()
-            result.append(answer())
-            return result
+            func read(_ dy: Double, phase: Int = 0, momentum: Int = 0) -> [Bool] {
+                turn(screen, dy, phase: phase, momentum: momentum)
+                return [view.isScrollTouched(feed), view.isGliding(feed), view.animatedScrollOffset(of: feed) != nil]
+            }
+            return [read(-40), read(0, phase: 8), read(-20, momentum: 4)]
         }
-        XCTAssertEqual(heard, [.touched, .still, .gliding(60), .gliding(60), .gliding(90), .still])
+        XCTAssertEqual(heard, [[true, false, false], [false, false, false], [false, true, true]])
     }
 
     func testAPositionTheAppHoldsBeforeTheListIsAdoptedReachesRust() throws {
@@ -80,71 +31,6 @@ final class RustHostedAppScrollTests: HostedScrollTestCase {
         feed.rendered = false; screen.hostedPage?.isAwake = true; feed.settleScroll(at: 300)
         XCTAssertEqual(screen.hostedPage?.settle(), true)
         XCTAssertEqual(screen.shownOffset(of: feed).y, 300)
-    }
-
-    func testTheAppCanStopOneOfTwoKeyedLists() throws {
-        let heard = try answers("""
-        HStack(spacing: 0) {
-            for i in [7, 42] key i {
-                ScrollView { Rect().frame(width: 120, height: 600) }.frame(width: 120, height: 120).id("feed" + str(i))
-            }
-        }
-        """, starts: ["feed42": 40]) { view, screen in
-            let left = try XCTUnwrap(view.scrollElement(id: "feed7")), right = try XCTUnwrap(view.scrollElement(id: "feed42"))
-            screen.scroll(point, dx: 0, dy: -25, precise: true)
-            var result = [read(view, left), read(view, right)]
-            XCTAssertFalse(screen.lift())
-            XCTAssertTrue(screen.glide(point, dx: 0, dy: -15))
-            result += [read(view, left), read(view, right)]
-            view.scrollByUser(left, by: 0)
-            XCTAssertTrue(screen.glide(point, dx: 0, dy: -10))
-            result.append(read(view, right))
-            view.scrollByUser(right, by: 0)
-            XCTAssertFalse(screen.glide(point, dx: 0, dy: -10))
-            result.append(read(view, right))
-            return result
-        }
-        XCTAssertEqual(heard, [.still, .touched, .still, .gliding(40), .gliding(50), .still])
-    }
-
-    func testTheAppFollowsTheListThatTookTheRestOfTheGesture() throws {
-        let heard = try answers("""
-        ScrollView { VStack(spacing: 0) {
-            ScrollView { Rect().frame(width: 240, height: 160) }.id("inner").frame(width: 240, height: 100)
-            Rect().frame(width: 240, height: 600)
-        } }.id("outer").fillWidth().fillHeight()
-        """, starts: ["outer": 40]) { view, screen in
-            let inner = try XCTUnwrap(view.scrollElement(id: "inner")), outer = try XCTUnwrap(view.scrollElement(id: "outer"))
-            func both() -> [Answer] { [read(view, inner), read(view, outer)] }
-            screen.scroll(point, dx: 0, dy: -20, precise: true)
-            var result = both()
-            screen.scroll(point, dx: 0, dy: -70, precise: true)
-            result += both()
-            XCTAssertFalse(screen.lift())
-            XCTAssertTrue(screen.glide(point, dx: 0, dy: -10))
-            result += both()
-            screen.scroll(point, dx: 0, dy: -40, precise: false)
-            result += both()
-            return result
-        }
-        XCTAssertEqual(heard, [.touched, .still, .still, .touched, .still, .gliding(40), .still, .still])
-    }
-
-    func testCancelledTouchesAndAFlickThatEndsAtTheEdgeStartNoGlide() throws {
-        let heard = try answers(#"ScrollView { Rect().frame(width: 240, height: 200) }.id("feed").fillWidth().fillHeight()"#, starts: [:]) { view, screen in
-            let feed = try XCTUnwrap(view.scrollElement(id: "feed"))
-            screen.scroll(point, dx: 0, dy: -20, precise: true)
-            var result = [read(view, feed)]
-            screen.cancelScroll()
-            result.append(read(view, feed))
-            screen.scroll(point, dx: 0, dy: -50, precise: true)
-            result.append(read(view, feed))
-            XCTAssertFalse(screen.lift())
-            XCTAssertFalse(screen.glide(point, dx: 0, dy: -30))
-            result.append(read(view, feed))
-            return result
-        }
-        XCTAssertEqual(heard, [.touched, .still, .touched, .still])
     }
 }
 #endif

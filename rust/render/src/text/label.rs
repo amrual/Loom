@@ -1,6 +1,7 @@
 use super::{
     FirstLineIndent, LineGrid, MeasuredLine, PlacedLine, TextAlignment, TextFlow,
     block_layout::{Backdrop, Block, Options},
+    editor::{self, Font},
     line_fit::{self, Reading, Shaped, index_at},
     line_geometry::{self, Laid, Paragraph, Placed, Question},
     stack::{self, Stack},
@@ -14,7 +15,6 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Letter {
     pub location: isize,
@@ -36,8 +36,9 @@ pub struct Look {
     pub ascent: f64,
     pub descent: f64,
     pub leading: f64,
-    pub gap: f64,
-    pub alike: isize,
+    pub kern: f64,
+    pub width: f64,
+    pub font: isize,
     pub attached: bool,
     pub token: bool,
 }
@@ -112,7 +113,6 @@ pub struct Mark<'a> {
     pub looks: &'a [Look],
 }
 
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Wanted {
     pub start: isize,
@@ -226,6 +226,7 @@ pub struct Label {
     unlike: Vec<(usize, usize)>,
     spans: Vec<Span>,
     looks: Vec<Look>,
+    fonts: Vec<Font>,
     clusters: Vec<Shaped>,
     readings: Vec<Reading>,
     tabs: bool,
@@ -236,16 +237,30 @@ pub struct Label {
 
 pub struct Source<'a> {
     pub units: &'a [u16],
-    pub letters: &'a [Letter],
     pub spans: &'a [Span],
     pub looks: &'a [Look],
+    pub fonts: Vec<Font>,
     pub breaks: Option<&'a [isize]>,
     pub readings: &'a [Reading],
 }
 
 impl Label {
     pub fn open(source: Source) -> Option<Self> {
-        let Source { units, letters, spans, looks, breaks, readings } = source;
+        let (units, breaks) = (source.units, source.breaks);
+        let label = Self::unshaped(source);
+        let letters = label.letters(0, units);
+        label.finished(&letters, units, breaks)
+    }
+
+    fn unshaped(source: Source) -> Self {
+        let Source {
+            units,
+            spans,
+            looks,
+            fonts,
+            readings,
+            ..
+        } = source;
         let mut classes: Vec<u8> = units.iter().map(|&unit| class(unit)).collect();
         let mut unlike = Vec::new();
         composed_starts(
@@ -254,21 +269,30 @@ impl Label {
             |at, length| unlike.push((at, length)),
         );
         unlike.sort_unstable();
-        let mut label = Self {
+        Self {
             classes,
             unlike,
             spans: spans.to_vec(),
             looks: looks.to_vec(),
+            fonts,
             clusters: Vec::new(),
             readings: readings.to_vec(),
             tabs: false,
             reshaped: Default::default(),
             progress: Default::default(),
             flowing: Default::default(),
-        };
-        label.clusters = label.shape(letters);
-        label.tabs = line_fit::prepare(&mut label.clusters, units, breaks)?;
-        Some(label)
+        }
+    }
+
+    fn finished(
+        mut self,
+        letters: &[Letter],
+        units: &[u16],
+        breaks: Option<&[isize]>,
+    ) -> Option<Self> {
+        self.clusters = self.shape(letters);
+        self.tabs = line_fit::prepare(&mut self.clusters, units, breaks)?;
+        Some(self)
     }
 
     pub fn len(&self) -> isize {
@@ -293,10 +317,59 @@ impl Label {
 
     fn alike(&self, first: isize, second: isize) -> bool {
         let (first, second) = (self.look(first), self.look(second));
-        !first.attached && !second.attached && first.alike == second.alike
+        !first.attached
+            && !second.attached
+            && (first.font, first.kern) == (second.font, second.kern)
     }
 
-    pub fn shape(&self, letters: &[Letter]) -> Vec<Shaped> {
+    fn letters(&self, start: isize, units: &[u16]) -> Vec<Letter> {
+        let end = start + units.len() as isize;
+        let mut letters = Vec::with_capacity(units.len());
+        let (mut at, mut first) = (start, self.spans.partition_point(|run| run.end <= start));
+        while let Some(run) = self.spans.get(first).filter(|_| at < end) {
+            let look = self.look(run.style);
+            let mut last = first;
+            while self.spans[last].end < end
+                && self
+                    .spans
+                    .get(last + 1)
+                    .is_some_and(|next| self.alike(run.style, next.style))
+            {
+                last += 1;
+            }
+            let stop = end.min(self.spans[last].end);
+            let Some(part) = units.get((at - start) as usize..(stop - start) as usize) else {
+                break;
+            };
+            if look.attached {
+                letters.push(Letter {
+                    location: at,
+                    length: stop - at,
+                    advance: look.width,
+                    color: false,
+                });
+            } else if let Some(font) = self.fonts.get(look.font as usize) {
+                let shaped = editor::letters(&String::from_utf16_lossy(part), font, look.kern);
+                letters.extend(shaped.into_iter().map(
+                    |editor::Letter {
+                         start,
+                         length,
+                         advance,
+                         color,
+                     }| Letter {
+                        location: at + start as isize,
+                        length: length as isize,
+                        advance,
+                        color,
+                    },
+                ));
+            }
+            (at, first) = (stop, last + 1);
+        }
+        letters
+    }
+
+    fn shape(&self, letters: &[Letter]) -> Vec<Shaped> {
         let mut clusters: Vec<Shaped> = Vec::with_capacity(letters.len());
         let mut span = 0;
         let mut cached: Option<(isize, Look)> = None;
@@ -322,10 +395,11 @@ impl Label {
                 }
             };
             let is_tab = classes[0] & TAB != 0;
-            let mut advance = if is_tab && !look.attached { 0. } else { letter.advance };
-            if look.attached || letter.location + letter.length >= run.end {
-                advance += look.gap;
-            }
+            let advance = if is_tab && !look.attached {
+                0.
+            } else {
+                letter.advance
+            };
             if let Some(last) = clusters.last_mut() {
                 last.joins = if last.style == run.style {
                     (!look.attached).into()
@@ -353,9 +427,19 @@ impl Label {
         clusters
     }
 
-    pub fn supply(&self, wanted: Wanted, letters: &[Letter]) {
+    fn supply(&self, wanted: Wanted, letters: &[Letter]) {
         let shaped = self.shape(letters).into();
         self.reshaped().insert((wanted.start, wanted.length), shaped);
+    }
+
+    pub fn reshape(&self, wanted: Wanted, units: &[u16]) {
+        let Wanted { start, length } = wanted;
+        if let Some(part) = units
+            .get(start as usize..)
+            .and_then(|rest| rest.get(..length as usize))
+        {
+            self.supply(wanted, &self.letters(start, part));
+        }
     }
 
     fn reshaped(&self) -> std::sync::MutexGuard<'_, Reshaped> {

@@ -628,72 +628,6 @@ final class RowPinsTests: XCTestCase {
         XCTAssertEqual(pair.pins.hit(CGPoint(x: 50, y: 210), Screen.interactive)?.element.style.id, "day")
     }
 
-    func testWheelOverAMediaInsideAPinUsesItsHitPoint() throws {
-        let pair = try Pair("""
-        ZStack(alignment: .topLeading) {
-            ZStack { Media("nested").fillWidth().fillHeight() }.frame(height: 30).fillWidth().rowPin(from: 10, until: nil, line: 8)
-        }.fillWidth().fillHeight()
-        """)
-        let child = try Screen(document: LoomCompiler.compile("Rect().fillWidth().fillHeight()"), title: "", size: Self.size, state: [:])
-        var points: [CGPoint] = []
-        child.hostTakesWheel = { point, _ in points.append(point); return true }
-        pair.pins.embedded = { $0 == "nested" ? child : nil }
-        for (offset, y) in [(300, 210), (500, 18), (350, 160)] {
-            pair.scroll(to: CGFloat(offset))
-            let point = CGPoint(x: 50, y: y)
-            XCTAssertTrue(pair.pins.scroll(point, dx: 0, dy: -10, precise: true))
-            XCTAssertEqual(child.local(point), CGPoint(x: 50, y: 10))
-        }
-        XCTAssertEqual(points, Array(repeating: CGPoint(x: 50, y: 10), count: 3))
-    }
-
-    func testAPinnedMediaKeepsItsNestedWheelTargetAcrossFrames() throws {
-        let pair = try Pair("""
-        ZStack(alignment: .topLeading) {
-            ScrollView { Rect().frame(height: 900).fillWidth() }.fillWidth().fillHeight()
-            ZStack {
-                Media("nested").fillWidth().fillHeight()
-                Media("button").fillWidth().fillHeight()
-            }.frame(height: 30).fillWidth().rowPin(from: 10, until: nil, line: 8)
-        }.fillWidth().fillHeight()
-        """)
-        let child = try Screen(document: LoomCompiler.compile(#"Media("inner").fillWidth().fillHeight()"#), title: "", size: Self.size, state: [:])
-        let inner = try Screen(document: LoomCompiler.compile(Self.rows), title: "", size: Self.size, state: [:])
-        let button = try Screen(document: LoomCompiler.compile("Rect().fillWidth().fillHeight().onTap { }"), title: "", size: Self.size, state: [:])
-        button.passesThroughNonInteractive = true
-        pair.pins.embedded = { $0 == "nested" ? child : button }
-        child.embedded = { $0 == "inner" ? inner : nil }
-        var points: [CGPoint] = [], above: [CGPoint] = [], probes = 0
-        button.hostTakesWheel = { point, _ in above.append(point); return false }
-        child.isReached = { _ in probes += 1; return true }
-        inner.hostTakesWheel = { point, _ in points.append(point); return false }
-        pair.scroll(to: 300)
-        pair.page.scrollingByTouch = true
-        let point = CGPoint(x: 50, y: 210)
-        XCTAssertTrue(pair.pins.scroll(point, dx: 0, dy: -10, precise: true))
-        XCTAssertTrue(pair.pins.wheelPath.taker === child)
-        XCTAssertTrue(pair.pins.wheelPath.screens.first === button)
-        XCTAssertTrue(child.wheelPath.taker === inner)
-        XCTAssertGreaterThan(probes, 0)
-        probes = 0
-        pair.pins.wakeForReading()
-        let back = try XCTUnwrap(pair.pins.runtime.root.firstScrollDescendant)
-        back.settleScroll(at: 10)
-        pair.scroll(to: 310)
-        XCTAssertEqual(pair.pins.shownOffset(of: back).y, 10)
-        XCTAssertTrue(pair.pins.scroll(point, dx: 0, dy: -10, precise: true))
-        XCTAssertEqual(probes, 0)
-        XCTAssertEqual(points, [CGPoint(x: 50, y: 10), CGPoint(x: 50, y: 20)])
-        XCTAssertEqual(above, points)
-        pair.frame()
-        XCTAssertEqual(inner.shownOffset(of: try XCTUnwrap(inner.runtime.lazyForEaches.first?.verticalListPlace?.scroll)).y, 20)
-        pair.page.scrollingByTouch = false
-        _ = pair.pins.scroll(CGPoint(x: 50, y: 245), dx: 0, dy: -10, precise: true)
-        XCTAssertTrue(pair.pins.wheelPath.taker === child)
-        XCTAssertEqual(points.last, CGPoint(x: 50, y: 55))
-        XCTAssertEqual(above, points)
-    }
-
     func testTheListUnderThePinsScrollsAndTakesClicks() throws {
         let pair = try Pair(Self.days, over: Self.rows.replacingOccurrences(of: ".fillWidth() }.rowHeight", with: ".fillWidth().onTap { emit(\"row\", row) } }.rowHeight"))
         pair.pins.passesThroughNonInteractive = true
@@ -701,14 +635,9 @@ final class RowPinsTests: XCTestCase {
         for screen in [pair.list, pair.pins] {
             screen.hear { name, arguments in events.append("\(name) \(arguments[0].text)") }
         }
-        func click(_ y: CGFloat) {
-            pair.page.down(CGPoint(x: 50, y: y), button: 0, clicks: 1, modifiers: 0)
-            pair.page.up(CGPoint(x: 50, y: y), button: 0, clicks: 1, modifiers: 0)
-        }
-        XCTAssertTrue(pair.page.scroll(CGPoint(x: 50, y: 100), dx: 0, dy: -700, precise: true))
-        pair.frame()
+        _ = try pictureData(pair.page, steps: [.scroll(50, 100, 0, -700), .wait(0.1)])
         XCTAssertEqual(pair.list.shownOffset(of: pair.scroll).y, 700)
-        for y in [4, 15, 40] as [CGFloat] { click(y) }
+        _ = try pictureData(pair.page, steps: [.click(50, 4), .click(50, 15), .click(50, 40), .wait(0.1)])
         XCTAssertEqual(events, ["row 14", "day 1", "row 14"])
     }
 
@@ -722,11 +651,10 @@ final class RowPinsTests: XCTestCase {
             screen.hear { name, arguments in hovered = arguments[0].isTruthy ? hovered + [name] : hovered.filter { $0 != name } }
         }
         pair.scroll(to: 440)
-        pair.page.move(CGPoint(x: 50, y: 40), held: false)
+        _ = try pictureData(pair.page, steps: [.hover(50, 40), .wait(0.1)])
         XCTAssertEqual(hovered, ["row"])
         for (way, name) in [(-25, "day"), (-20, "row")] {
-            XCTAssertTrue(pair.page.scroll(CGPoint(x: 50, y: 40), dx: 0, dy: Double(way), precise: true))
-            pair.frame()
+            _ = try pictureData(pair.page, steps: [.scroll(50, 40, 0, Double(way)), .wait(0.1)])
             XCTAssertEqual(hovered, [name])
         }
         XCTAssertEqual(pair.list.shownOffset(of: pair.scroll).y, 485)

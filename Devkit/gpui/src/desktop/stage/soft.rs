@@ -3594,6 +3594,15 @@ pub(super) fn glass_children(s: &mut super::Stage, start: usize, x: f32, y: f32,
     Some(GlassChildren::Image(group_picture(s, &group, Some(size))?.1))
 }
 
+fn is_flipped_picture(group: &Group, turn: Placement, clips: &[flat::RoundedArea], scale: f32) -> bool {
+    let [w, h] = [group.bounds.size.width, group.bounds.size.height].map(|side| f32::from(side) * scale);
+    clips.is_empty() && turn.is_flat() && !turn.flat.has_skew()
+        && turn.flat.sx.abs() == 1. && turn.flat.sy.abs() == 1.
+        && (turn.flat.sx < 0. || turn.flat.sy < 0.)
+        && w * h <= 65_536.
+        && matches!(group.parts.as_slice(), [(_, Part::Picture(..))])
+}
+
 fn turn_layer(s: &mut super::Stage, start: usize, turn: Placement, clips: Vec<flat::RoundedArea>, opacity: f32) -> bool {
     let Some(mut group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
     if turn.is_flat() && group.draws_exactly(turn.flat, &s.conics, &s.layers) {
@@ -3613,6 +3622,9 @@ fn turn_layer(s: &mut super::Stage, start: usize, turn: Placement, clips: Vec<fl
     }
     if !loom_glass_supported() {
         return flat::flatten(s, start, Some(turn), &clips, opacity);
+    }
+    if is_flipped_picture(&group, turn, &clips, s.scale) && flat::flatten(s, start, Some(turn), &clips, opacity) {
+        return true;
     }
     let scale = s.scale;
     let fits = |b: &Bounds<Pixels>| {

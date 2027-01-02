@@ -3,13 +3,6 @@ import Foundation
 
 public enum DevInspectorCommand: String, CaseIterable {
     case ping, windows, record_start, record_stop, replay, step, shot, tree, screens, open, back, close, wait, click, key, type, scroll, fling, mock, stubs
-
-    public var needsInput: Bool {
-        switch self {
-        case .click, .key, .type, .scroll, .fling: return true
-        default: return false
-        }
-    }
 }
 
 public struct DevInspectorError: Error, Equatable {
@@ -22,7 +15,6 @@ public struct DevInspectorError: Error, Equatable {
     }
 
     public static let malformed = DevInspectorError("malformed", "The request is not a JSON object with a string \"cmd\".")
-    public static let unauthorized = DevInspectorError("unauthorized", "Missing or wrong token.")
     public static let inputDisabled = DevInspectorError("input_disabled", "Input commands are off. Enable Developer > Dev Inspector > Allow Input.")
     public static let hiddenChat = DevInspectorError("hidden_chat", "A hidden chat is on screen.")
     public static func badArgument(_ name: String) -> DevInspectorError { DevInspectorError("bad_argument", "Missing or invalid \"\(name)\".") }
@@ -30,31 +22,12 @@ public struct DevInspectorError: Error, Equatable {
 }
 
 public struct DevInspectorRequest {
-    public static let maxSize = 1 << 20
-
     public let command: DevInspectorCommand
     public let args: [String: Any]
 
     public init(command: DevInspectorCommand, args: [String: Any] = [:]) {
         self.command = command
         self.args = args
-    }
-
-    public static func parse(_ data: Data, token: String, inputAllowed: Bool) -> Result<DevInspectorRequest, DevInspectorError> {
-        guard data.count <= maxSize,
-              let text = String(data: data, encoding: .utf8),
-              let reply = try? LoomToolRequest.run("inspector", ["action": "parse", "data": text, "token": token, "inputAllowed": inputAllowed]),
-              let object = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any] else {
-            return .failure(.malformed)
-        }
-        if object["ok"] as? Bool == true,
-           let name = object["cmd"] as? String,
-           let command = DevInspectorCommand(rawValue: name) {
-            return .success(DevInspectorRequest(command: command, args: object["args"] as? [String: Any] ?? [:]))
-        }
-        let code = object["code"] as? String ?? "malformed"
-        let message = object["message"] as? String ?? DevInspectorError.malformed.message
-        return .failure(DevInspectorError(code, message))
     }
 
     public func string(_ key: String) -> String? {
@@ -124,10 +97,6 @@ public enum DevInspectorToken {
             return ""
         }
         return String(decoding: data, as: UTF8.self)
-    }
-
-    public static func matches(_ sent: String, _ expected: String) -> Bool {
-        (try? LoomToolRequest.run("inspector", ["action": "matchesToken", "sent": sent, "expected": expected])) == Data("true".utf8)
     }
 }
 

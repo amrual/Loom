@@ -341,7 +341,10 @@ impl Drop for DecodedPicture {
 
 #[path = "paragraphs.rs"]
 mod paragraphs;
+pub(in crate::desktop) use paragraphs::forget_letters;
 pub use paragraphs::{Cluster, Paragraphs};
+#[cfg(test)]
+pub use paragraphs::loom_paragraphs_open;
 
 pub use loom_render::text::{MeasuredLine, PlacedLine, Value, Values};
 
