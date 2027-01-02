@@ -1,0 +1,65 @@
+import XCTest
+import LoomCompiler
+@testable import LoomCore
+@testable import LoomUI
+@testable import LoomDesktop
+@testable import LoomNavigation
+@testable import LoomRenderer
+
+final class LedPageHostTests: XCTestCase {
+    private let size = CGSize(width: 400, height: 300)
+    private var window: LoomViewWindow!, stage: DesktopStage!
+
+    override func setUp() {
+        super.setUp()
+        DesktopStage.install()
+    }
+
+    override func tearDown() {
+        (window, stage) = (nil, nil)
+        (Desktop.stage, Desktop.screen) = (nil, nil)
+        super.tearDown()
+    }
+
+    private func show(_ view: LoomHostView) throws {
+        window = LoomViewWindow(size: size)
+        window.root.addSubview(view)
+        stage = try DesktopStage(window, title: "Loom")
+        stage.show()
+        (Desktop.stage, Desktop.screen) = (stage, stage.screen)
+        stage.arrange(in: size, scale: 1, time: 0)
+        _ = stage.screen.frame(size, scale: 1, time: 0)
+    }
+
+    private func offer(_ kind: UInt8, _ head: [UInt8], _ words: [UInt32], _ numbers: [Double]) -> UInt8 {
+        offered([kind] + head + words.flatMap { word in (0 ..< 4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }
+            + numbers.flatMap { number in (0 ..< 8).map { UInt8(truncatingIfNeeded: number.bitPattern >> ($0 * 8)) } }).flags
+    }
+
+    private func wheel(_ dx: Double, _ dy: Double, precise: Bool = true) -> Bool {
+        let flags = offer(1, [0, precise ? 1 : 0], [0], [40, 20, dx, dy])
+        if precise { _ = offer(1, [2, 1], [0], [40, 20, 0, 0]) }
+        return flags & 1 != 0
+    }
+
+    private func page(_ source: String = "Rect().fillWidth().fillHeight()") throws -> LoomView {
+        LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 80, height: 40), trust: .app)
+    }
+
+    func testARefusedDirectionStaysFromThePageAndGoesToTheViewsAround() throws {
+        let around = try page(), holder = LoomHostView(frame: CGRect(x: 0, y: 0, width: 80, height: 40)), row = try page()
+        holder.addSubview(row)
+        around.addSubview(holder)
+        try show(around)
+        var asked: [CGFloat] = [], heard = 0
+        around.onHostScrollWheel = { _ in heard += 1; return false }
+        row.allowsRevealDirection = { asked.append($0); return $0 > 0 }
+        XCTAssertTrue(wheel(-10, 0))
+        XCTAssertEqual(asked, [-10])
+        XCTAssertGreaterThan(heard, 0)
+        XCTAssertFalse(wheel(10, 0))
+        XCTAssertFalse(wheel(-3, 10))
+        XCTAssertTrue(wheel(1, 0, precise: false))
+        XCTAssertFalse(wheel(-1, 0, precise: false))
+    }
+}

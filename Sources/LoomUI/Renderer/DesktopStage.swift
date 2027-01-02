@@ -240,6 +240,10 @@ extension Screen: LoomWordSurface {
 
     public var holdsSwipedRow: Bool { painter.swipes.open != nil }
     public var isReordering: Bool { rustHoldsRow }
+    public var allowsSwipe: ((CGFloat) -> Bool)? {
+        get { painter.swipes.allows }
+        set { painter.swipes.allows = newValue }
+    }
 
     public func closeSwipedRow() {
         guard painter.swipes.tracks || !painter.swipes.isEmpty else { return }
@@ -2060,7 +2064,9 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public func offersWheel(_ p: CGPoint, dx: Double, dy: Double, modifiers: UInt32 = 0) -> Bool {
-        RenderWindows.current.screen === screen && !screen.showsMenu && window.announce(notch(p, dx: dx, dy: dy, modifiers: modifiers))
+        guard RenderWindows.current.screen === screen, !screen.showsMenu else { return false }
+        let event = notch(p, dx: dx, dy: dy, modifiers: modifiers)
+        return window.announce(event) || window.root.hitTest(p)?.responderChain.contains { ($0 as? LoomView).map { turnsAwayReveal($0, event) } == true } == true
     }
 
     public func turnsPicture(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool {
@@ -2377,9 +2383,23 @@ public final class DesktopStage: LoomWindowSystem {
         let step = wheel(gesture, p, dx: dx, dy: dy)
         step.eventModifiers = Screen.flags(modifiers)
         self.step = step
-        step.onReach = { [weak self] in self?.note($0) }
-        isStepTaken = window.send(step)
+        var reached: [LoomView] = []
+        step.onReach = { [weak self] in
+            self?.note($0)
+            if let view = $0 as? LoomView { reached.append(view) }
+        }
+        isStepTaken = window.send(step) || reached.contains { turnsAwayReveal($0, step) }
         return isStepTaken
+    }
+
+    private func turnsAwayReveal(_ view: LoomView, _ event: LoomInputEvent) -> Bool {
+        guard let allows = view.allowsRevealDirection, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else { return false }
+        let page = (view.surface as? Screen)?.hostedPage
+        _ = page?.readMotion()
+        page?.followSwipes()
+        guard !view.isTrackingReveal, !allows(event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX) else { return false }
+        view.nextResponder?.scrollWheel(with: event)
+        return true
     }
 
     private func note(_ view: LoomHostView) {
