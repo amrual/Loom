@@ -1492,7 +1492,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private weak var declinedEvent: LoomInputEvent?
     private weak var offeredEvent: LoomInputEvent?
     private var isPassingWheel = false
-    var keptWheel = false
+    package var keptWheel = false
 
     @_spi(LoomDesktop) public func hostTakesWheel(_ event: LoomInputEvent) -> Bool { offeredEvent !== event && takesWheel(event) }
     func takesWheel(_ event: LoomInputEvent) -> Bool { onHostScrollWheel?(event) == true || pluginTakes(event) }
