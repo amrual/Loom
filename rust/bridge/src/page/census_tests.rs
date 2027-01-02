@@ -265,6 +265,27 @@ fn spans_and_a_step_slider_count() {
 }
 
 #[test]
+fn a_step_slider_shows_a_hand_only_over_a_step() {
+    use super::stage::{Reply, Stage};
+    use Input::{Bool, Double, Null, Text};
+    let mut stage = Stage::open(r#"
+        state v = 1
+        state changes = 0
+        VStack {
+            StepSlider(value: v, steps: ["1h", "1d", "1w", "Never"], markers: []).padding(h: 14, v: 12).fillWidth()
+                .onChange { v = newValue; changes = changes + 1 }.id("slider")
+        }.frame(width: 400)
+    "#);
+    stage.size = [400., 200.];
+    stage.draw(0., &[]);
+    let frame = stage.page(|live| live.page.control_frame(live.page.named_instance("slider").unwrap()).unwrap());
+    let cursor = |x| queries::query(stage.id, &[Text("cursor"), Double(frame.x + x), Double(frame.y + 47.),
+        Bool(true), Bool(false), Null, Bool(false), Bool(false), Bool(false)]);
+    assert_eq!(Reply(&cursor(256.).unwrap()).text(), "pointingHand");
+    assert_eq!(cursor(200.), None);
+}
+
+#[test]
 fn the_cursor_changes_at_the_same_point_as_pointer_content_appears_and_leaves() {
     let source = include_str!("../../../../Tests/Fixtures/pointer-live-content.loom");
     let host = PointerPage::at_size(source, 0, [300, 200], 1., 0);

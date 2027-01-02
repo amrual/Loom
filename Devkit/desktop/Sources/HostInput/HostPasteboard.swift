@@ -27,10 +27,7 @@ public final class HostPasteboard: PlatformPasteboard {
 
     private static func png(_ image: PlatformImage) -> Data? {
         guard let pixels = image.pixels?.premultipliedRGBA, let width = UInt32(exactly: image.width), let height = UInt32(exactly: image.height) else { return nil }
-        return calls.withLock {
-            received = nil
-            return loom_pasteboard_encode(width, height, [UInt8](pixels), pixels.count) { HostPasteboard.store($0) } ? received : nil
-        }
+        return take { loom_pasteboard_encode(width, height, [UInt8](pixels), pixels.count) { HostPasteboard.store($0) } }
     }
 
     public var changeCount: Int { Int(loom_pasteboard_query_bytes(nil, 0, nil).change_count) }
@@ -75,16 +72,8 @@ public final class HostPasteboard: PlatformPasteboard {
     }
 
     public func data(forType type: PlatformPasteboardType) -> Data? { read(type, text: false) }
-
-    public func declareTypes(_ types: [PlatformPasteboardType]) -> Int {
-        let packed = Self.pack(types.map(\.rawValue))
-        return Self.finish { Int(loom_pasteboard_declare_bytes(packed, packed.count, true)) } ?? changeCount
-    }
-
-    public func addTypes(_ types: [PlatformPasteboardType]) -> Int {
-        let packed = Self.pack(types.map(\.rawValue))
-        return Self.finish { Int(loom_pasteboard_declare_bytes(packed, packed.count, false)) } ?? changeCount
-    }
+    public func declareTypes(_ types: [PlatformPasteboardType]) -> Int { declare(types, replace: true) }
+    public func addTypes(_ types: [PlatformPasteboardType]) -> Int { declare(types, replace: false) }
 
     public func setData(_ data: Data?, forType type: PlatformPasteboardType) -> Bool {
         let bytes = data.map { [UInt8]($0) } ?? []
@@ -92,11 +81,7 @@ public final class HostPasteboard: PlatformPasteboard {
     }
 
     public func copyImage(_ image: PlatformImage) -> Bool { write(fileURLs: [], images: [image]) }
-
-    public func write(fileURLs: [URL], images: [PlatformImage]) -> Bool {
-        let publish = prepareWrite(fileURLs: fileURLs, images: images)
-        return publish()
-    }
+    public func write(fileURLs: [URL], images: [PlatformImage]) -> Bool { prepareWrite(fileURLs: fileURLs, images: images)() }
 
     public func prepareWrite(fileURLs: [URL], images: [PlatformImage]) -> () -> Bool {
         let files = fileURLs.filter(\.isFileURL)
@@ -107,21 +92,28 @@ public final class HostPasteboard: PlatformPasteboard {
         return { Self.finish { loom_pasteboard_write_bytes(packedFiles, packedFiles.count, pngBytes, pngBytes.count) } == true }
     }
 
+    private func declare(_ types: [PlatformPasteboardType], replace: Bool) -> Int {
+        let packed = Self.pack(types.map(\.rawValue))
+        return Self.finish { Int(loom_pasteboard_declare_bytes(packed, packed.count, replace)) } ?? changeCount
+    }
+
     private func read(_ type: PlatformPasteboardType, text: Bool) -> Data? {
-        Self.calls.withLock {
-            Self.received = nil
-            return Self.finish { loom_pasteboard_read(type.rawValue, text) { HostPasteboard.store($0) } } == true ? Self.received : nil
-        }
+        Self.take { Self.finish { loom_pasteboard_read(type.rawValue, text) { HostPasteboard.store($0) } } == true }
     }
 
     private func itemContents() -> (types: [PlatformPasteboardType], files: [URL]) {
-        let raw = Self.calls.withLock { () -> Data? in
-            Self.received = nil
+        let raw = Self.take {
             _ = Self.finish { loom_pasteboard_query_bytes(nil, 0) { HostPasteboard.store($0) } }
-            return Self.received
+            return true
         }
-        guard let raw else { return ([], []) }
-        return Self.unpackItems([UInt8](raw))
+        return raw.map { Self.unpackItems([UInt8]($0)) } ?? ([], [])
+    }
+
+    private static func take(_ read: () -> Bool) -> Data? {
+        calls.withLock {
+            received = nil
+            return read() ? received : nil
+        }
     }
 
     private static func finish<T>(_ call: () -> T) -> T? {

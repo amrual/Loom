@@ -3866,27 +3866,94 @@ fn run_compute(
                                 let y0 = ci * per;
                                 let wm1 = sw as i32 - 1;
                                 let hm1 = sh as i32 - 1;
+                                let chunk_rows = chunk.len() / dw;
+                                let copy_len = max_x.min(sw);
                                 let mut row_sum = vec![0.0f32; max_x];
-                                for (ly, out_row) in chunk.chunks_exact_mut(dw).enumerate() {
-                                    let yi = (y0 + ly) as i32;
-                                    row_sum.fill(0.);
-                                    for (idx, k) in (-radius..=radius).enumerate() {
-                                        let w = weights[idx];
-                                        let sy = yi.wrapping_add(k).clamp(0, hm1) as usize;
-                                        let srow = &sf[sy * sw..(sy + 1) * sw];
-                                        let copy_len = max_x.min(sw);
-                                        for (acc, &v) in row_sum[..copy_len].iter_mut().zip(&srow[..copy_len]) {
-                                            *acc += w * half_round(v);
-                                        }
-                                        if max_x > sw {
-                                            let last = half_round(srow[wm1 as usize]);
-                                            for acc in &mut row_sum[sw..max_x] {
-                                                *acc += w * last;
+                                let no_wrap = radius > 0
+                                    && sw > 0
+                                    && sh > 0
+                                    && copy_len > 0
+                                    && chunk_rows > 0
+                                    && (y0 as i64) - (radius as i64) >= i32::MIN as i64
+                                    && ((y0 + chunk_rows - 1) as i64) + (radius as i64) <= i32::MAX as i64;
+                                if no_wrap {
+                                    let win_len = (radius as usize).saturating_mul(2).saturating_add(1);
+                                    let first_sy = ((y0 as i64) - (radius as i64)).clamp(0, hm1 as i64) as usize;
+                                    let last_sy = (((y0 + chunk_rows - 1) as i64) + (radius as i64)).clamp(0, hm1 as i64) as usize;
+                                    let ring_len = win_len.min(last_sy - first_sy + 1);
+                                    let mut ring = vec![0.0f32; ring_len * copy_len];
+                                    let mut filled_next = first_sy;
+                                    let mut write_slot = 0usize;
+                                    let mut base_sy = first_sy;
+                                    let mut base_slot = 0usize;
+                                    let extend_right = max_x > sw;
+                                    for (ly, out_row) in chunk.chunks_exact_mut(dw).enumerate() {
+                                        let yi = (y0 + ly) as i32;
+                                        let win_lo = (yi - radius).clamp(0, hm1) as usize;
+                                        let win_hi = (yi + radius).clamp(0, hm1) as usize;
+                                        while base_sy < win_lo {
+                                            base_sy += 1;
+                                            base_slot += 1;
+                                            if base_slot == ring_len {
+                                                base_slot = 0;
                                             }
                                         }
+                                        while filled_next <= win_hi {
+                                            let srow = &sf[filled_next * sw..filled_next * sw + copy_len];
+                                            let dst_r = &mut ring[write_slot * copy_len..(write_slot + 1) * copy_len];
+                                            for (dst_h, &val) in dst_r.iter_mut().zip(srow) {
+                                                *dst_h = half_round(val);
+                                            }
+                                            write_slot += 1;
+                                            if write_slot == ring_len {
+                                                write_slot = 0;
+                                            }
+                                            filled_next += 1;
+                                        }
+                                        row_sum.fill(0.);
+                                        for (idx, k) in (-radius..=radius).enumerate() {
+                                            let w = weights[idx];
+                                            let sy = (yi + k).clamp(0, hm1) as usize;
+                                            let mut slot = base_slot + (sy - base_sy);
+                                            if slot >= ring_len {
+                                                slot -= ring_len;
+                                            }
+                                            let srow = &ring[slot * copy_len..(slot + 1) * copy_len];
+                                            for (acc, &s) in row_sum[..copy_len].iter_mut().zip(srow) {
+                                                *acc += w * s;
+                                            }
+                                            if extend_right {
+                                                let last = srow[copy_len - 1];
+                                                for acc in &mut row_sum[sw..max_x] {
+                                                    *acc += w * last;
+                                                }
+                                            }
+                                        }
+                                        for (out, &sum) in out_row[..max_x].iter_mut().zip(&row_sum) {
+                                            *out = half_round(sum / total);
+                                        }
                                     }
-                                    for (out, &sum) in out_row[..max_x].iter_mut().zip(&row_sum) {
-                                        *out = half_round(sum / total);
+                                } else {
+                                    for (ly, out_row) in chunk.chunks_exact_mut(dw).enumerate() {
+                                        let yi = (y0 + ly) as i32;
+                                        row_sum.fill(0.);
+                                        for (idx, k) in (-radius..=radius).enumerate() {
+                                            let w = weights[idx];
+                                            let sy = yi.wrapping_add(k).clamp(0, hm1) as usize;
+                                            let srow = &sf[sy * sw..(sy + 1) * sw];
+                                            for (acc, &v) in row_sum[..copy_len].iter_mut().zip(&srow[..copy_len]) {
+                                                *acc += w * half_round(v);
+                                            }
+                                            if max_x > sw {
+                                                let last = half_round(srow[wm1 as usize]);
+                                                for acc in &mut row_sum[sw..max_x] {
+                                                    *acc += w * last;
+                                                }
+                                            }
+                                        }
+                                        for (out, &sum) in out_row[..max_x].iter_mut().zip(&row_sum) {
+                                            *out = half_round(sum / total);
+                                        }
                                     }
                                 }
                             },
@@ -8549,6 +8616,100 @@ mod tests {
                 "lens pixel mismatch case={case} kind={} scale={scale} clip_mode={clip_mode} behind={use_behind}",
                 case % 6
             );
+        }
+    }
+
+    #[test]
+    fn entry15_vertical_blur_ring_matches_reference_bit_for_bit() {
+        let mut rng = Rng(0x243f_6a88_85a3_08d3);
+        let mut pool = Vec::new();
+        let cases: &[(usize, usize, usize, usize, f32)] = &[
+            (1, 1, 1, 1, 1.0),
+            (1, 1, 5, 1, 2.0),
+            (8, 3, 8, 3, 3.0),
+            (8, 3, 12, 3, 3.0),
+            (16, 40, 16, 40, 1.0),
+            (16, 40, 22, 40, 2.5),
+            (32, 32, 32, 32, 0.0),
+            (32, 32, 32, 32, -1.0),
+            (32, 32, 32, 32, f32::NAN),
+            (32, 32, 40, 32, 0.34),
+            (256, 256, 256, 256, 4.0),
+            (256, 256, 264, 256, 3.0),
+        ];
+        let edges: &[f32] = &[
+            0.0,
+            -0.0,
+            f32::MIN_POSITIVE,
+            1e-40,
+            -1e-40,
+            0.5,
+            65504.0,
+            65520.0,
+            -65520.0,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+        ];
+        for (case_idx, &(sw, sh, dw, dh, sigma)) in cases.iter().enumerate() {
+            let mut src_mip = Mip::new(sw, sh, Format::R32F);
+            if let MipData::R32F(f) = &mut src_mip.data {
+                for (i, v) in f.iter_mut().enumerate() {
+                    *v = if case_idx < 10 && i % 7 == 0 {
+                        edges[i % edges.len()]
+                    } else {
+                        rng.f32(-30.0, 30.0)
+                    };
+                }
+            }
+            let images = [TextureBuf { mips: vec![src_mip] }];
+            let desc = TextureDesc { width: dw as u32, height: dh as u32, format: Format::R32F, mips: 1 };
+            let step = Step {
+                entry: 15,
+                target: Target::Texture(0, 0),
+                kind: StepKind::Compute { workgroups: [(dw as u32).div_ceil(8), (dh as u32).div_ceil(8)] },
+                bindings: vec![
+                    Binding::Uniform(vec![0.0, 1.0, sigma, 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.]),
+                    Binding::Target,
+                    Binding::Image(0),
+                ],
+            };
+            let mut got_tex = vec![TextureBuf::lazy(desc)];
+            let mut want_tex = vec![ref_new_tex(desc)];
+            run_compute(&step, None, &mut got_tex, &images, None, &mut pool).unwrap();
+            ref_run_compute(&step, None, &mut want_tex, &images, None).unwrap();
+            let (MipData::R32F(g), MipData::R32F(r)) = (&got_tex[0].mips[0].data, &want_tex[0].mips[0].data) else {
+                panic!()
+            };
+            for (idx, (a, b)) in g.iter().zip(r.iter()).enumerate() {
+                assert_eq!(a.to_bits(), b.to_bits(), "case={case_idx} ({sw}x{sh}->{dw}x{dh} s={sigma}) idx={idx}: {a} != {b}");
+            }
+        }
+        let mut src_mip = Mip::new(8, 8, Format::R32F);
+        if let MipData::R32F(f) = &mut src_mip.data {
+            f.fill(1.0);
+        }
+        let images = [TextureBuf { mips: vec![src_mip] }];
+        let desc = TextureDesc { width: 8, height: 8, format: Format::R32F, mips: 1 };
+        let step = Step {
+            entry: 15,
+            target: Target::Texture(0, 0),
+            kind: StepKind::Compute { workgroups: [0, 1] },
+            bindings: vec![
+                Binding::Uniform(vec![0.0, 1.0, 2.0, 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.]),
+                Binding::Target,
+                Binding::Image(0),
+            ],
+        };
+        let mut got_tex = vec![TextureBuf::lazy(desc)];
+        let mut want_tex = vec![ref_new_tex(desc)];
+        run_compute(&step, None, &mut got_tex, &images, None, &mut pool).unwrap();
+        ref_run_compute(&step, None, &mut want_tex, &images, None).unwrap();
+        let (MipData::R32F(g), MipData::R32F(r)) = (&got_tex[0].mips[0].data, &want_tex[0].mips[0].data) else {
+            panic!()
+        };
+        for (idx, (a, b)) in g.iter().zip(r.iter()).enumerate() {
+            assert_eq!(a.to_bits(), b.to_bits(), "empty workgroups idx={idx}");
         }
     }
 }

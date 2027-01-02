@@ -1,4 +1,4 @@
-use crate::bearing::Bearing;
+use crate::bearing::{Bearing, heading, share};
 use crate::block::{Block, Gains};
 use crate::clip::Clip;
 use crate::command::{Command, Returned};
@@ -119,8 +119,14 @@ impl Graph {
             Kind::Spatial => {
                 let offset = difference(player.position, self.listener.position);
                 if player.lane.is_some() {
+                    let raw = length(offset);
+                    let distance = if raw.is_finite() {
+                        raw
+                    } else {
+                        heading(offset).1
+                    };
                     return Aim {
-                        gains: [1.0 / self.falloff(length(offset)); 2],
+                        gains: [1.0 / self.falloff(distance); 2],
                         bearing: None,
                     };
                 }
@@ -148,13 +154,23 @@ impl Graph {
         }
         let right = cross(self.listener.forward, self.listener.up);
         let size = length(right);
-        let side = if size > 1e-6 {
-            dot(offset, right) / (distance * size)
-        } else {
-            0.0
-        };
+        let product = distance * size;
+        let projection = dot(offset, right);
+        if product.is_finite() && projection.is_finite() {
+            let side = if size > 1e-6 {
+                projection / product
+            } else {
+                0.0
+            };
+            let falloff = self.falloff(distance);
+            return equal_power(side).map(|gain| gain / falloff);
+        }
+        let (direction, distance) = heading(offset);
+        if distance <= 1e-4 {
+            return equal_power(0.0);
+        }
         let falloff = self.falloff(distance);
-        equal_power(side).map(|gain| gain / falloff)
+        equal_power(share(direction, right)).map(|gain| gain / falloff)
     }
 }
 
@@ -568,5 +584,31 @@ impl Stage {
         }
         voices.flush(slots, block);
         used
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lane_aim_handles_nan_and_overflowing_offsets() {
+        let mut graph = Graph::new();
+        graph.maximum = f32::MAX;
+        graph.rolloff = 1.0;
+
+        let mut player = Player::new(Kind::Spatial);
+        player.lane = Some(0);
+        player.position = [f32::NAN, 0.0, 0.0];
+        let aim = graph.aim(&player);
+        assert_eq!(aim.gains, [1.0, 1.0]);
+
+        player.position = [1e20, 0.0, 0.0];
+        let aim = graph.aim(&player);
+        assert!(
+            aim.gains.iter().all(|g| (*g - 1e-20).abs() < 1e-25),
+            "lane far offset: {:?}",
+            aim.gains
+        );
     }
 }

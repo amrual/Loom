@@ -277,6 +277,21 @@ mod tests {
     }
 
     #[test]
+    fn hosting_topics_require_exact_names_and_the_state_clock_uses_seconds() {
+        let guide = Guide::new(Host::default(), &[], None);
+        let topics = guide.topics();
+        for name in ["hosting", "hosting-windows", "state"] {
+            assert!(topics.contains(&name));
+        }
+        assert_ne!(guide.page("hosting").unwrap(), guide.page("hosting-windows").unwrap());
+        assert!(!topics.contains(&"../Docs/hosting"));
+        assert_eq!(guide.page("../Docs/hosting"), None);
+        let state = guide.page("state").unwrap();
+        assert!(state.contains(r#"Text(formatDate(now, "time"))"#));
+        assert!(!state.contains("formatDate(now / 1000"));
+    }
+
+    #[test]
     fn tabs_and_line_endings_part_the_words_of_a_question() {
         let guide = Guide::new(Host::default(), &[], None);
         for command in ["search", "grep"] {
@@ -290,6 +305,13 @@ mod tests {
     }
 
     #[test]
+    fn the_index_clips_only_at_whole_lines() {
+        assert_eq!(index_sources::clipped("short", 8000), "short");
+        assert_eq!(index_sources::clipped("é🙂\nшар\nend", 9), "é🙂");
+        assert_eq!(index_sources::clipped("é🙂", 3), "");
+    }
+
+    #[test]
     fn a_limit_cuts_an_answer_and_leaves_the_written_topics_out() {
         let guide = Guide::new(Host::default(), &[], None);
         let limited = |query: &str, limit| guide.limited(query, true, Some(limit), String::new).map(Cow::into_owned);
@@ -298,7 +320,13 @@ mod tests {
             let cut = limited(query, 200).unwrap();
             assert!(cut.len() <= 200 && cut.contains("… cut at 200 bytes"), "{cut}");
         }
+        let padding = limited("padding", 4000).unwrap();
+        assert!(padding.contains("padding") && padding.len() <= 4000);
+        let cut = limited("padding", 200).unwrap();
+        assert!(cut.len() <= 200 && cut.ends_with("… cut at 200 bytes; read the whole topic with `loomc docs <topic>`"));
+        assert_eq!(limited("NoSuchSymbol", 4000), None);
         assert_eq!(limited("layout", 200).as_deref(), page("layout"));
+        assert!(guide.missed("zzqxv", &guide.topics()).starts_with("No line or section of the docs mentions zzqxv.\n"));
         assert_eq!(limited("search zzqxv", 4000), Some(guide.missed("zzqxv", &guide.topics())));
         assert!(guide.missed("zzqxv button", &guide.topics()).contains("\n- zzqxv: no lines\n- button: "));
         assert_ne!(limited("libraries", 4000), Some(asked(&guide, "libraries")));

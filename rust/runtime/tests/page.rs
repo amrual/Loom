@@ -1154,11 +1154,42 @@ fn a_legend_is_as_high_as_the_rows_of_its_chips() {
     }
 }
 
+fn pager_document() -> Vec<u8> {
+    let hex = "4c4f4f4d040004000470616765072366663030303008696e66696e697479000101030000000007110003110005020a0003140b000314000200020d0005030f0005030100110003110005020a0003140b000314000200020d0005030f0005030102110003110005020a0003140b000314000200020d0005030f00050301041e0002c00002250200030103050600000700";
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+}
+
+#[test]
+fn hosted_turn_settles_against_the_width_at_release() {
+    let data = pager_document();
+    let turn = |start, width| {
+        let at = |now, width| Surface { now, viewport: Size { width, height: 150. }, ..surface() };
+        let mut host = Host::default();
+        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], at(0., start), &mut host).unwrap();
+        let view = page.snapshot().unwrap();
+        let id = view.layout.identity(view.layout.root());
+        for (now, w, x) in [(0.01, start, 8.), (0.03, width, 200.), (0.05, width, 200.)] {
+            assert!(page.turn_hosted_pagers(&[(id, x)], 0.3, at(now, w), &mut host).unwrap());
+        }
+        for now in [0.4, 1.] {
+            page.step(&[], &[], at(now, width), &mut host).unwrap();
+            assert!(!page.holds_hosted_pager(id));
+        }
+        let view = page.snapshot().unwrap();
+        let root = view.layout.root();
+        assert_eq!(view.layout.layout.tree.n(root).frame.width, width);
+        view.layout.layout.offset(root).x
+    };
+    for (start, width, expected) in [(800., 320., 320.), (320., 800., 0.)] {
+        assert_eq!(turn(width, width), expected);
+        assert_eq!(turn(start, width), expected);
+    }
+}
+
 #[test]
 fn a_dragged_pager_shows_the_neighbor_and_glides_back_when_it_is_let_go() {
     use loom_runtime::layout::tree::Kind;
-    let hex = "4c4f4f4d040004000470616765072366663030303008696e66696e697479000101030000000007110003110005020a0003140b000314000200020d0005030f0005030100110003110005020a0003140b000314000200020d0005030f0005030102110003110005020a0003140b000314000200020d0005030f00050301041e0002c00002250200030103050600000700";
-    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let data = pager_document();
     let mut host = Host::default();
     let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
     let place = |page: &Page| {

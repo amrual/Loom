@@ -1012,7 +1012,7 @@ fn decode_post(post: &LoomNotificationPost, text: &[u8], image_rgba: &[u8]) -> O
     } else {
         None
     };
-    let image = (!image_rgba.is_empty() && post.image_width > 0 && post.image_height > 0).then(|| RawImage {
+    let image = pictures::is_valid(post.image_width, post.image_height, image_rgba.len()).then(|| RawImage {
         width: post.image_width,
         height: post.image_height,
         rgba: image_rgba.to_vec(),

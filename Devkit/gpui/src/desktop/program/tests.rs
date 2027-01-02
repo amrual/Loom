@@ -4,6 +4,7 @@ use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDow
 use loom_compiler::{Options, libraries::{Libraries, Library}};
 
 mod text_menus;
+mod held_rules;
 
 type Heard = Rc<RefCell<Vec<String>>>;
 

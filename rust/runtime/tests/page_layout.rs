@@ -141,6 +141,35 @@ fn an_idle_frame_measures_and_places_nothing() {
     assert_eq!((page.layout.measure_count, page.layout.arrange_count), work);
 }
 
+impl loom_runtime::access::AccessHost for Cells {}
+
+#[test]
+fn a_strip_keeps_its_distance_from_the_leading_edge_when_the_language_changes() {
+    use loom_runtime::page::{Page, Scroll, Surface};
+
+    let data = bytes(STRIP);
+    let at = |now, right_to_left| Surface {
+        now,
+        right_to_left,
+        viewport: Size { width: 300., height: 400. },
+        ..Surface::default()
+    };
+    for distance in [0., 100., 330.] {
+        let mut host = Cells::default();
+        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], at(0., false), &mut host).unwrap();
+        let view = page.snapshot().unwrap();
+        let strip = scroll_of(view.layout, view.session);
+        let instance = (0..view.session.instances().len()).find(|&i| view.layout.element(i) == Some(strip)).unwrap() as u32;
+        page.step(&[], &[Scroll { instance, distance }], at(1., false), &mut host).unwrap();
+        for (now, rtl) in [(2., false), (3., true), (4., true), (5., false)] {
+            let view = page.step(&[], &[], at(now, rtl), &mut host).unwrap();
+            let strip = scroll_of(view.layout, view.session);
+            let x = view.layout.layout.offset(strip).x;
+            assert_eq!(if rtl { 330. - x } else { x }, distance);
+        }
+    }
+}
+
 #[test]
 fn a_strip_from_right_to_left_tells_the_page_how_far_it_is_from_the_right() {
     let data = bytes(STRIP);

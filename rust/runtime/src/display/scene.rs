@@ -350,7 +350,7 @@ pub struct Scene {
     sprites: Map<InstanceId,sprite::Track>,
     pub sprite_images: Map<u32, (Arc<str>, Frame)>,
     pub map_images: Map<u32, game_art::images::MapImages>,
-    simulations: Arc<std::sync::Mutex<physics::Simulations>>,
+    simulations: std::sync::LazyLock<Arc<std::sync::Mutex<physics::Simulations>>>,
     game: game_art::GameQueries,
     game_pictures: game_art::pictures::Pictures,
     turn_origins: Vec<(usize, [f64; 2])>,
@@ -1870,7 +1870,7 @@ impl PageLayout {
         let rules = stage.map(|stage| ([stage.reduces_motion, stage.is_tracking, stage.active, stage.moves_waves, stage.rests, self.tabs.flat, self.tabs.turns_motion], stage.pause_loops));
         let shown = Some((stamp, viewport, grid, rules));
         let now = stage.map_or(f64::NEG_INFINITY, |stage| stage.time);
-        if self.game_queries.is_some() && into.simulations.lock().is_ok_and(|mut s| std::mem::take(&mut s.changed)) {
+        if self.game_queries.is_some() && into.existing_physics().is_some_and(|mut s| std::mem::take(&mut s.changed)) {
             into.shown = None;
         }
         if !flights && into.shown == shown && into.native_loops == self.native_loops && !self.tabs.is_stale() && (now == into.drawn || !into.passive_shader_clock && now < into.due && (now > into.drawn || !into.draws_emitters())) {
@@ -2026,7 +2026,7 @@ impl PageLayout {
         if !into.sprite_notes.is_empty() && self.sprite_notes.is_empty() {
             std::mem::swap(&mut self.sprite_notes, &mut into.sprite_notes);
         }
-        if into.simulations.lock().is_ok_and(|mut s| s.finish()) {
+        if into.existing_physics().is_some_and(|mut s| s.finish()) {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
         }
         into.game_pictures.finish(into.turn);
@@ -2411,7 +2411,8 @@ impl PageLayout {
     }
 
     fn hosts_emitter(&self, kind: Kind, emitter: &super::sparks::Emitter) -> bool {
-        self.native_loops && kind == Kind::Particles && (self.hosts_emitters.is_some() || self.limits.samples && !self.limits.draws_pins && emitter.loops_image())
+        self.native_loops && kind == Kind::Particles && (self.hosts_emitters.is_some()
+            || self.limits.samples && !self.limits.draws_pins && (emitter.loops_image() || self.layer_emitters && !emitter.is_sprite()))
     }
 
     /// Under an effect budget nothing but the host emits: particles on any other view stay undrawn.

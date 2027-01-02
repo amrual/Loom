@@ -5,29 +5,33 @@ import LoomCoreAnimation
 import LoomGeometry
 
 public enum LoomHostedKeyframes {
-    private static func object(_ value: LoomAnimatedValue, color: ((Double) -> CGColor)?) -> Any {
+    private static func object(_ value: LoomAnimatedValue) -> Any {
         switch value {
         case let .point(point): return NSValue(point: point)
         case let .size(size): return NSValue(rect: CGRect(origin: .zero, size: size))
         case let .transform(transform): return NSValue(caTransform3D: CATransform3D(transform))
         case let .numbers(numbers): return numbers.map { NSNumber(value: $0) }
-        case let .number(number): return color.map { $0(number) } ?? NSNumber(value: number)
+        case let .number(number): return NSNumber(value: number)
+        case let .color(color): return color
         default: return value
         }
     }
 
-    fileprivate static func play(_ track: LoomLayerTrack, on layer: CALayer, key: String) { play(track, track.values.map { object($0, color: nil) }, on: layer, key: key) }
-
-    private static func play(_ track: LoomLayerTrack, _ values: [Any], on layer: CALayer, key: String, at now: Double = CACurrentMediaTime(), completion: (() -> Void)? = nil) {
+    fileprivate static func play(_ track: LoomLayerTrack, frames: [Any]? = nil, on layer: CALayer, key: String, at now: Double = CACurrentMediaTime(), completion: (() -> Void)? = nil) {
+        let values: [Any] = frames ?? track.values.map(object)
+        if track.updatesGradient, let gradient = layer as? CAGradientLayer {
+            if let end = values.last as? NSValue { gradient.endPoint = end.pointValue }
+            if let stops = values.last as? [NSNumber] { gradient.locations = stops }
+        }
         let animation = CAKeyframeAnimation(track.path, values: values, times: track.times.isEmpty ? nil : track.times.map { NSNumber(value: $0) }, seconds: track.duration,
-                                            mode: track.isDiscrete ? .discrete : .linear, curve: track.whole?.function)
+                                            mode: track.options & 16 != 0 ? .discrete : .linear, curve: track.whole?.function)
         let curves = track.curves.map(\.function)
         if !curves.isEmpty { animation.timingFunctions = curves.count == 1 ? Array(repeating: curves[0], count: values.count - 1) : curves }
         animation.isAdditive = track.isAdditive
         if track.since != nil || track.delay > 0 { animation.beginTime = layer.convertTime(track.since ?? now, from: nil) + track.delay }
-        animation.fillMode = CAMediaTimingFillMode(before: track.fillsBefore, after: track.fillsAfter)
-        animation.isRemovedOnCompletion = !track.stays
-        if track.repeats { animation.repeatCount = .infinity }
+        animation.fillMode = CAMediaTimingFillMode(before: track.options & 32 != 0, after: track.options & 64 != 0)
+        animation.isRemovedOnCompletion = track.options & 4 == 0
+        if track.options & 8 != 0 { animation.repeatCount = .infinity }
         animation.timeOffset = track.offset
         if let completion { animation.delegate = LoomAnimationCompletion { _ in completion() } }
         layer.add(animation, forKey: track.key(key))
@@ -36,15 +40,10 @@ public enum LoomHostedKeyframes {
     @discardableResult
     public static func run(_ value: Value, on layer: CALayer, key: String, color: ((Double) -> CGColor)? = nil, completion: (() -> Void)? = nil) -> Bool {
         let gradient = layer as? CAGradientLayer
-        let tracks = LoomLayerTrack.read(value, colors: gradient?.colors?.count, isShape: layer is CAShapeLayer, isGradient: gradient != nil, mixesColor: color != nil).tracks
-        for track in tracks {
-            if track.path == "endPoint", case let .point(end)? = track.values.last { gradient?.endPoint = end }
-            if track.path == "locations", case let .numbers(stops)? = track.values.last { gradient?.locations = stops.map { NSNumber(value: $0) } }
-        }
+        let tracks = LoomLayerTrack.read(value, colors: gradient?.colors?.count, isShape: layer is CAShapeLayer, isGradient: gradient != nil, color: color).tracks
         let now = CACurrentMediaTime()
         for (index, track) in tracks.enumerated() {
-            let values = track.values.map { object($0, color: track.isColor ? color : nil) }
-            play(track, values, on: layer, key: key, at: now, completion: index == tracks.count - 1 ? completion : nil)
+            play(track, on: layer, key: key, at: now, completion: index == tracks.count - 1 ? completion : nil)
         }
         return !tracks.isEmpty
     }
@@ -65,7 +64,7 @@ public extension LoomHostedKeyframes {
         guard !frames.isEmpty else { layer.contents = nil; return }
         let (shown, tracks) = LoomLayerTrack.read(.record(spec), isContents: true, pictures: frames.count)
         layer.contents = frames[shown]
-        for track in tracks { play(track, frames, on: layer, key: key) }
+        for track in tracks { play(track, frames: frames, on: layer, key: key) }
     }
 }
 

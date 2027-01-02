@@ -68,7 +68,7 @@ fn compile(args: &[String], validate: Validate) -> Result<u8, Box<dyn std::error
     warn_ignored(args);
     let option = |flag: &str| args.windows(2).find(|w| w[0] == flag).map(|w| Path::new(&w[1]));
     let libraries: Vec<_> = args.windows(2).filter(|w| w[0] == "--library").map(|w| Path::new(&w[1])).collect();
-    let profile = profile::load(input, option("--profile"), option("--modules"), option("--prelude"), &libraries)?;
+    let profile = profile::load(option("--profile"), option("--modules"), option("--prelude"), &libraries)?;
     let sources = option("--prelude").into_iter().chain(libraries);
     let out = compile_document(&profile, Path::new(""), input, args, sources, validate)?;
     eprint!("{}", out.stderr);

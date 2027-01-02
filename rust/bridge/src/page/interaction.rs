@@ -326,6 +326,16 @@ fn track_editor(live: &mut super::LivePage) {
     }
 }
 
+pub(super) fn active_editor(live: &mut super::LivePage) -> Option<loom_runtime::identity::InstanceId> {
+    let id = live.editing.0?;
+    if live.page.focused_identity()? != id { return None }
+    if live.page.entry_frame().is_some() || live.page.time_frame().is_some() || live.page.code_caret(None).is_some() {
+        return Some(id);
+    }
+    live.page.follow_field_text(&field_rules(TYPING.get())).ok()?;
+    live.page.field_edit().map(|_| id)
+}
+
 fn owns_edit(id: u64, live: &mut super::LivePage, handle: Input<'_>) -> bool {
     let Some(&[Input::Int(page), Input::Int(identity), Input::Int(lease)]) = list(handle) else { return false };
     let field = Some(loom_runtime::identity::InstanceId(identity as u64));
@@ -982,9 +992,18 @@ pub(super) fn select_to(live: &mut super::LivePage, point: Point, surface: Surfa
     type_into(live, Typed::hit(hit, 1, true), surface).map(|_| ())
 }
 
-pub(super) fn follow_search(live: &mut super::LivePage, event: &Control<'_>, surface: Surface) -> Option<bool> {
+pub(super) fn follow_editor_press(live: &mut super::LivePage, event: &Control<'_>, surface: Surface, modifiers: u32) -> Option<bool> {
     use loom_runtime::controls::typing::InputTarget;
+    let extends = modifiers & loom_runtime::controls::keyboard::SHIFT != 0;
     let edit = match *event {
+        Control::ClickPress { point, clicks } if live.pressed_entry.is_some() => {
+            live.pressed_search = None;
+            Typed::Focus(None, Some(Press { point, clicks: clicks.into(), extends }))
+        }
+        Control::MovePress { point, .. } if live.pressed_entry.is_some() => {
+            if live.pressed_entry != live.page.focused_identity() { return Some(false) }
+            Typed::Drag(Press { point, clicks: 1, extends })
+        }
         Control::ClickPress { point, .. } if surface.renders_frames => {
             live.pressed_search = live.page.search_clear_press(point, surface.grid.factor).ok()?;
             return Some(false);
@@ -1012,6 +1031,10 @@ pub(super) fn follow_search(live: &mut super::LivePage, event: &Control<'_>, sur
         }
         _ => return Some(false),
     };
+    if live.page.edit_menus().open().is_some() && takes_typing(&mut live.page, &edit, surface.now) {
+        live.page.step(&[], &[], surface, &mut live.metrics).ok()?;
+        return Some(true);
+    }
     let rules = field_rules(TYPING.get());
     let outcome = live.page.edit_input(edit, &rules, &Rows::default(), SYSTEM, surface, &mut live.metrics, true).ok()?;
     live.page.perform_entry_reports(&outcome, surface, &mut live.metrics).ok()?;

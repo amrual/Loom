@@ -447,3 +447,46 @@ fn game_actions_reach_the_same_frame_and_fixed_navigation_uses_body_positions() 
         [0., 5., 5.]
     );
 }
+#[test]
+fn override_view_falls_back_to_up_when_up_length_is_not_finite() {
+    let invalid = [
+        [1e20, 0., 0.],
+        [f32::MAX, 0., 0.],
+        [1.5e19, 1.5e19, 0.],
+        [f32::INFINITY, 0., 0.],
+        [f32::NEG_INFINITY, 0., 0.],
+        [f32::INFINITY, 1., 0.],
+        [f32::NAN, 1., 0.],
+        [1e-7, 0., 0.],
+        [0., 0., 0.],
+    ];
+    for up in invalid {
+        let mut cam = GameCamera::default();
+        cam.override_view = Some(CameraOverride {
+            eye: [0., 2., 5.],
+            target: [0., 0., 0.],
+            up,
+            fov: Some(60.),
+        });
+        let result = cam.look_at_target(None, 0., |_| None);
+        assert_eq!(result.up, [0., 1., 0.], "up={up:?}");
+        let proj = result.project([60.; 2]);
+        assert!(proj.right.iter().all(|v| v.is_finite()), "up={up:?}");
+        assert!(proj.up.iter().all(|v| v.is_finite()), "up={up:?}");
+        assert!(
+            proj.matrix.iter().flatten().all(|v| v.is_finite()),
+            "up={up:?}"
+        );
+    }
+    let mut cam = GameCamera::default();
+    cam.override_view = Some(CameraOverride {
+        eye: [0., 2., 5.],
+        target: [0., 0., 0.],
+        up: [1e19, 0., 0.],
+        fov: Some(60.),
+    });
+    assert_eq!(
+        cam.look_at_target(None, 0., |_| None).up,
+        [1., 0., 0.]
+    );
+}

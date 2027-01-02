@@ -1559,3 +1559,62 @@ fn insert_and_delete_column_at_caret_follow_visual_columns_with_spans() {
     assert_eq!(shape(&col_del.document().blocks), "table('wide'|'0'|'1')");
     assert_eq!(grid(&col_del), [vec![(2, 1)], vec![(1, 1), (1, 1)]]);
 }
+
+fn row_spanning_4col() -> Block {
+    let mut block = table(["tall", "a"]);
+    let Kind::Table(model) = &mut block.kind else { unreachable!() };
+    model.column_widths = vec![120., 120., 120., 120.];
+    model.rows[0].cells[0].row_span = 2;
+    let template = model.rows[0].cells[1].clone();
+    let cell = |id: &str, text: &str| {
+        let mut cell = template.clone();
+        cell.id = BlockId(id.into());
+        cell.blocks = vec![paragraph(&format!("{id}p"), text)];
+        cell
+    };
+    model.rows[0].cells.extend([cell("b", "b"), cell("c", "c")]);
+    model.rows.push(Row {
+        id: BlockId("r1".into()),
+        height: None,
+        cells: vec![cell("x", "x"), cell("y", "y"), cell("z", "z")],
+    });
+    block
+}
+
+#[test]
+fn table_row_and_column_edits_place_caret_by_visual_column_with_spans() {
+    let mut row_left = editor_at_cell(row_spanning(2), false, 1);
+    row_left.execute(Command::InsertColumn { left: true });
+    row_left.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&row_left.document().blocks), "table('tall'|''|'top'|'!'|'mid'|'left'|''|'right')");
+
+    let mut col_left = editor_at_cell(col_spanning_for_ops(), true, 2);
+    col_left.execute(Command::InsertColumn { left: true });
+    col_left.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&col_left.document().blocks), "table('wide'|'!'|'end'|'0'|'1'|''|'2')");
+
+    let mut wide_right = editor_at_cell(col_spanning_for_ops(), true, 0);
+    wide_right.execute(Command::InsertColumn { left: false });
+    wide_right.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&wide_right.document().blocks), "table('!wide'|'end'|'0'|''|'1'|'2')");
+
+    let mut row_del_empty = editor_at_cell(row_spanning(2), false, 1);
+    row_del_empty.execute(Command::DeleteColumns);
+    row_del_empty.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&row_del_empty.document().blocks), "table('!tall'|'left')");
+
+    let mut row_del_4 = editor_at_cell(row_spanning_4col(), false, 1);
+    row_del_4.execute(Command::DeleteColumns);
+    row_del_4.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&row_del_4.document().blocks), "table('tall'|'b'|'c'|'!y'|'z')");
+
+    let mut ins_row = editor_at_cell(col_spanning_for_ops(), true, 2);
+    ins_row.execute(Command::InsertRow { above: false });
+    ins_row.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&ins_row.document().blocks), "table('wide'|'end'|''|''|'!'|'0'|'1'|'2')");
+
+    let mut del_row = editor_at_cell(row_spanning(2), false, 1);
+    del_row.execute(Command::DeleteRows);
+    del_row.execute(Command::InsertText("!".into()));
+    assert_eq!(shape(&del_row.document().blocks), "table('tall'|'top'|'left'|'!right')");
+}

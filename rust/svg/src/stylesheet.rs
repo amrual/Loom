@@ -464,6 +464,15 @@ fn variable<'a>(mut value: &'a str, root: &'a Attributes) -> Option<&'a str> {
     None
 }
 
+fn decimal(s: &str) -> Option<f64> {
+    if let Some(dot) = s.find('.')
+        && !s.as_bytes().get(dot + 1).is_some_and(u8::is_ascii_digit)
+    {
+        return None;
+    }
+    s.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
 fn mixed_paint(value: &str, root: &Attributes) -> Option<String> {
     let body = value.strip_prefix("color-mix(")?.strip_suffix(')')?;
     let (space, colors) = body.split_once(',')?;
@@ -483,7 +492,7 @@ fn mixed_paint(value: &str, root: &Attributes) -> Option<String> {
         let weight = if rest.is_empty() {
             None
         } else {
-            let percent = text::finite(rest.strip_suffix('%')?)?;
+            let percent = decimal(rest.strip_suffix('%')?)?;
             if !(0.0..=100.0).contains(&percent) {
                 return None;
             }

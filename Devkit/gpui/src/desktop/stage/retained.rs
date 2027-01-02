@@ -13,6 +13,7 @@ pub(super) struct Row {
     inner: Option<Bounds<Pixels>>,
     pub(super) pictures: Box<[ImageId]>,
     pub(super) texts: usize,
+    alphas: Box<[(u32, f64)]>,
     _blocks: text::batch::Retained,
 }
 
@@ -32,13 +33,17 @@ pub(super) fn same_layer(left: &[Item], right: &[Item], equal: impl Fn(&Item, &I
 }
 
 impl Stage {
-    pub(super) fn retain_row(&mut self, stretch: &mut LoomStretch) {
+    pub(super) fn retain_row(&mut self, stretch: &mut LoomStretch) -> bool {
+        self.retain_row_with_alphas(stretch, Box::default())
+    }
+
+    pub(super) fn retain_row_with_alphas(&mut self, stretch: &mut LoomStretch, alphas: Box<[(u32, f64)]>) -> bool {
         let start = stretch.start as usize;
         let items = &self.frame.items[start..];
         if stretch.cut || items.len() < MIN_ITEMS || self.parts.is_open() || !self.parts.after(start).is_empty()
             || self.frame.packed + items.len() > MAX_ITEMS
         {
-            return;
+            return false;
         }
         let outer = *self.clips.last().unwrap();
         let mut inner = None::<Bounds<Pixels>>;
@@ -53,10 +58,10 @@ impl Stage {
                 Shape::Image(draw) => draw.bounds.union(&draw.image),
                 Shape::Text(id, line, x, y, 1., false, ..) => {
                     texts += 1;
-                    let Some(area) = text::block(*id).and_then(|block| block.area(*line as usize, *x, *y, 1.)) else { return };
+                    let Some(area) = text::block(*id).and_then(|block| block.area(*line as usize, *x, *y, 1.)) else { return false };
                     area
                 }
-                _ => return,
+                _ => return false,
             };
             ink = Some(ink.map_or(bounds, |all| all.union(&bounds)));
         }
@@ -71,9 +76,10 @@ impl Stage {
         }).collect();
         self.frame.packed += items.len() - 1;
         let items = self.frame.items.split_off(start).into_boxed_slice();
-        let row = Row { items, outer, ink: ink.unwrap(), inner, pictures, texts, _blocks: blocks };
+        let row = Row { items, outer, ink: ink.unwrap(), inner, pictures, texts, alphas, _blocks: blocks };
         self.frame.items.push(Item { clip: outer, shape: Shape::Row(Rc::new(row), Point::default()), curve: CornerCurve::Circular });
         stretch.end = stretch.start + 1;
+        true
     }
 }
 
@@ -134,8 +140,13 @@ impl Row {
             inner: self.inner,
             pictures: self.pictures.clone(),
             texts: self.texts,
+            alphas: self.alphas.clone(),
             _blocks: blocks,
         }))
+    }
+
+    pub(super) fn alphas(&self) -> &[(u32, f64)] {
+        &self.alphas
     }
 
     pub(in crate::desktop) fn near(&self, by: Point<Pixels>, viewport: Bounds<Pixels>) -> bool {

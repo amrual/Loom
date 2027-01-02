@@ -54,9 +54,8 @@ struct State {
 
 #[derive(Debug, PartialEq)]
 enum Outcome {
-    Text(u32, String),
-    Answered(u32, bool),
-    Status(u32, bool, String),
+    Answered(u32, bool, String),
+    Status(String, bool, String),
     Lost,
     Disconnected,
     Abandoned(String),
@@ -86,7 +85,7 @@ fn emit(listener: Listener, kind: u32, id: u32, code: u32, text: &str) {
 }
 
 fn accepts(text: &str) -> bool {
-    text.len() <= TEXT_LIMIT && !text.contains('\0')
+    text.len() <= TEXT_LIMIT && !text.contains(['\0', '\n'])
 }
 
 fn request(member: &str, device: &str, owner: Option<&str>) -> Option<Message> {
@@ -103,15 +102,20 @@ fn request(member: &str, device: &str, owner: Option<&str>) -> Option<Message> {
     }
 }
 
-fn texts(member: &str, reply: &Message) -> Option<Vec<String>> {
+fn texts(member: &str, reply: &Message) -> Option<String> {
     let body = reply.body();
-    let texts: Vec<String> = match member {
-        "GetDefaultDevice" | "ListEnrolledFingers" if body.data().len() > BODY_LIMIT => return None,
-        "GetDefaultDevice" => vec![body.deserialize::<OwnedObjectPath>().ok()?.to_string()],
-        "ListEnrolledFingers" => body.deserialize().ok()?,
-        _ => Vec::new(),
-    };
-    (texts.len() <= COUNT_LIMIT && texts.iter().all(|text| accepts(text))).then_some(texts)
+    match member {
+        "GetDefaultDevice" | "ListEnrolledFingers" if body.data().len() > BODY_LIMIT => None,
+        "GetDefaultDevice" => {
+            let device = body.deserialize::<OwnedObjectPath>().ok()?.to_string();
+            accepts(&device).then_some(device)
+        }
+        "ListEnrolledFingers" => {
+            let fingers: Vec<String> = body.deserialize().ok()?;
+            (fingers.len() <= COUNT_LIMIT && fingers.iter().all(|finger| !finger.is_empty() && accepts(finger))).then(|| fingers.join("\n"))
+        }
+        _ => Some(String::new()),
+    }
 }
 
 fn status(signal: &Message) -> Option<(String, bool)> {
@@ -171,20 +175,22 @@ impl State {
         let Some(call) = self.pending.remove(&serial) else {
             return self.expired_claims.remove(&serial).map(Outcome::Abandoned).into_iter().collect();
         };
-        let texts = texts(&call.member, reply);
+        let payload = texts(&call.member, reply);
         if call.member == "VerifyStart"
             && let Some(step) = self.last_steps.get_mut(&call.device)
             && step.id == call.id
         {
             step.checking = true;
         }
-        let answered = Outcome::Answered(call.id, texts.is_some());
-        texts.into_iter().flatten().map(|text| Outcome::Text(call.id, text)).chain([answered]).collect()
+        match payload {
+            Some(text) => vec![Outcome::Answered(call.id, true, text)],
+            None => vec![Outcome::Answered(call.id, false, String::new())],
+        }
     }
 
     fn refused(&mut self, serial: NonZeroU32) -> Vec<Outcome> {
         self.expired_claims.remove(&serial);
-        self.pending.remove(&serial).map(|call| Outcome::Answered(call.id, false)).into_iter().collect()
+        self.pending.remove(&serial).map(|call| Outcome::Answered(call.id, false, String::new())).into_iter().collect()
     }
 
     fn expired(&mut self, serial: NonZeroU32) -> Vec<Outcome> {
@@ -192,16 +198,19 @@ impl State {
         if call.member == "Claim" {
             self.expired_claims.insert(serial, call.device);
         }
-        vec![Outcome::Answered(call.id, false)]
+        vec![Outcome::Answered(call.id, false, String::new())]
     }
 
     fn checked(&mut self, device: &str, signal: &Message) -> Option<Vec<Outcome>> {
+        if device.contains(['\0', '\n']) {
+            return None;
+        }
         let step = self.last_steps.get_mut(device).filter(|step| step.checking)?;
         let (result, done) = status(signal)?;
         let disconnected = result == "verify-disconnected";
         step.checking = !done && !disconnected;
         let abandoned = disconnected.then(|| Outcome::Abandoned(device.into()));
-        Some(abandoned.into_iter().chain([Outcome::Status(step.id, done, result)]).collect())
+        Some(abandoned.into_iter().chain([Outcome::Status(device.into(), done, result)]).collect())
     }
 
     fn owner_changed(&mut self, signal: &Message) -> Vec<Outcome> {
@@ -218,7 +227,7 @@ impl State {
     fn lost(&mut self) -> Vec<Outcome> {
         self.last_steps.clear();
         self.expired_claims.clear();
-        iter::once(Outcome::Lost).chain(self.pending.drain().map(|(_, call)| Outcome::Answered(call.id, false))).collect()
+        iter::once(Outcome::Lost).chain(self.pending.drain().map(|(_, call)| Outcome::Answered(call.id, false, String::new()))).collect()
     }
 
     fn disconnect(&mut self) -> Vec<Outcome> {
@@ -227,23 +236,28 @@ impl State {
         self.expired_claims.clear();
         self.pending
             .drain()
-            .map(|(_, call)| Outcome::Answered(call.id, false))
+            .map(|(_, call)| Outcome::Answered(call.id, false, String::new()))
             .chain(iter::once(Outcome::Disconnected))
             .collect()
     }
 }
 
+fn wire(outcome: &Outcome) -> Option<(u32, u32, u32, String)> {
+    match outcome {
+        Outcome::Answered(id, accepted, text) => Some((2, *id, *accepted as u32, text.clone())),
+        Outcome::Status(device, done, result) => Some((3, 0, *done as u32, format!("{device}\n{result}"))),
+        Outcome::Lost => Some((4, 0, 0, String::new())),
+        Outcome::Disconnected => Some((5, 0, 0, String::new())),
+        Outcome::Abandoned(_) => None,
+    }
+}
+
 fn deliver(listener: Listener, outcomes: Vec<Outcome>) {
     for outcome in outcomes {
-        match outcome {
-            Outcome::Text(id, text) => emit(listener, 1, id, 0, &text),
-            Outcome::Answered(id, accepted) => emit(listener, 2, id, accepted as u32, ""),
-            Outcome::Status(id, done, result) => emit(listener, 3, id, done as u32, &result),
-            Outcome::Lost => emit(listener, 4, 0, 0, ""),
-            Outcome::Disconnected => emit(listener, 5, 0, 0, ""),
-            Outcome::Abandoned(device) => {
-                fprint(listener.generation, |f| request("Release", &device, f.state.owner.as_deref()).map(|message| f.connection.send(&message)));
-            }
+        if let Some((kind, id, code, text)) = wire(&outcome) {
+            emit(listener, kind, id, code, &text);
+        } else if let Outcome::Abandoned(device) = outcome {
+            fprint(listener.generation, |f| request("Release", &device, f.state.owner.as_deref()).map(|message| f.connection.send(&message)));
         }
     }
 }
@@ -350,13 +364,17 @@ mod tests {
         signal(state, sender, "/org/freedesktop/DBus", "NameOwnerChanged", &(name, old, new))
     }
 
-    fn start_check(state: &mut State, id: u32) {
-        let start = state.begin(id, "VerifyStart", READER).unwrap();
-        assert_eq!(reply(state, OWNER, &start, &()), [Outcome::Answered(id, true)]);
+    fn answered(id: u32, ok: bool) -> Outcome {
+        Outcome::Answered(id, ok, String::new())
     }
 
-    fn status_of(id: u32, done: bool, result: &str) -> Vec<Outcome> {
-        vec![Outcome::Status(id, done, result.into())]
+    fn start_check(state: &mut State, id: u32) {
+        let start = state.begin(id, "VerifyStart", READER).unwrap();
+        assert_eq!(reply(state, OWNER, &start, &()), [answered(id, true)]);
+    }
+
+    fn status_of(done: bool, result: &str) -> Vec<Outcome> {
+        vec![Outcome::Status(READER.into(), done, result.into())]
     }
 
     #[test]
@@ -388,7 +406,7 @@ mod tests {
         let mut absent = State::default();
         let find = absent.begin(1, "GetDefaultDevice", "").unwrap();
         assert!(absent.begin(2, "Claim", READER).is_none());
-        assert_eq!(refuse(&mut absent, BUS, &find), [Outcome::Answered(1, false)]);
+        assert_eq!(refuse(&mut absent, BUS, &find), [answered(1, false)]);
         assert!(absent.pending.is_empty());
     }
 
@@ -400,13 +418,13 @@ mod tests {
         assert_eq!(matched(&mut state), []);
         assert_eq!(signal(&mut state, OWNER, READER, "VerifyFingerSelected", &"right-thumb"), []);
         assert_eq!(matched(&mut state), []);
-        assert_eq!(reply(&mut state, OWNER, &start, &()), [Outcome::Answered(5, true)]);
+        assert_eq!(reply(&mut state, OWNER, &start, &()), [answered(5, true)]);
         assert_eq!(signal(&mut state, OWNER, READER, "VerifyFingerSelected", &"right-thumb"), []);
         assert_eq!(
             signal(&mut state, OWNER, READER, "VerifyStatus", &("verify-retry-scan", false)),
-            status_of(5, false, "verify-retry-scan")
+            status_of(false, "verify-retry-scan")
         );
-        assert_eq!(matched(&mut state), status_of(5, true, "verify-match"));
+        assert_eq!(matched(&mut state), status_of(true, "verify-match"));
         assert_eq!(matched(&mut state), []);
     }
 
@@ -416,7 +434,7 @@ mod tests {
             let mut state = connected();
             start_check(&mut state, 1);
             let outcomes = signal(&mut state, OWNER, READER, "VerifyStatus", &("verify-disconnected", done));
-            assert_eq!(outcomes, [Outcome::Abandoned(READER.into()), Outcome::Status(1, done, "verify-disconnected".into())]);
+            assert_eq!(outcomes, [Outcome::Abandoned(READER.into()), Outcome::Status(READER.into(), done, "verify-disconnected".into())]);
             assert_eq!(matched(&mut state), []);
         }
     }
@@ -434,7 +452,7 @@ mod tests {
             reply(&mut state, OWNER, &next, &());
             assert_eq!(matched(&mut state), [], "after a late answer to {step}");
             reply(&mut state, OWNER, &start, &());
-            assert_eq!(matched(&mut state), status_of(3, true, "verify-match"));
+            assert_eq!(matched(&mut state), status_of(true, "verify-match"));
         }
     }
 
@@ -443,10 +461,10 @@ mod tests {
         let mut state = connected();
         let start = state.begin(1, "VerifyStart", READER).unwrap();
         state.begin(2, "VerifyStop", READER).unwrap();
-        assert_eq!(reply(&mut state, OWNER, &start, &()), [Outcome::Answered(1, true)]);
+        assert_eq!(reply(&mut state, OWNER, &start, &()), [answered(1, true)]);
         assert_eq!(matched(&mut state), []);
         let start = state.begin(3, "VerifyStart", READER).unwrap();
-        assert_eq!(refuse(&mut state, OWNER, &start), [Outcome::Answered(3, false)]);
+        assert_eq!(refuse(&mut state, OWNER, &start), [answered(3, false)]);
         assert_eq!(matched(&mut state), []);
     }
 
@@ -456,7 +474,7 @@ mod tests {
         start_check(&mut state, 1);
         state.begin(2, "GetDefaultDevice", "").unwrap();
         state.begin(3, "ListEnrolledFingers", READER).unwrap();
-        assert_eq!(matched(&mut state), status_of(1, true, "verify-match"));
+        assert_eq!(matched(&mut state), status_of(true, "verify-match"));
     }
 
     #[test]
@@ -466,7 +484,7 @@ mod tests {
         assert_eq!(reply(&mut state, STRANGER, &start, &()), []);
         assert_eq!(refuse(&mut state, STRANGER, &start), []);
         assert_eq!(reply(&mut state, BUS, &start, &()), []);
-        assert_eq!(reply(&mut state, OWNER, &start, &()), [Outcome::Answered(1, true)]);
+        assert_eq!(reply(&mut state, OWNER, &start, &()), [answered(1, true)]);
         for (sender, path) in [(STRANGER, READER), (BUS, READER), (OWNER, "/net/reactivated/Fprint/Device/1")] {
             assert_eq!(signal(&mut state, sender, path, "VerifyStatus", &("verify-match", true)), [], "{sender} {path}");
         }
@@ -477,7 +495,7 @@ mod tests {
         state.owner = None;
         assert_eq!(state.receive(&anonymous), []);
         state.owner = Some(OWNER.into());
-        assert_eq!(matched(&mut state), status_of(1, true, "verify-match"));
+        assert_eq!(matched(&mut state), status_of(true, "verify-match"));
     }
 
     #[test]
@@ -490,31 +508,48 @@ mod tests {
             .chain(signal(&mut state, OWNER, READER, "VerifyStatus", &("a".repeat(TEXT_LIMIT + 1), true)))
             .chain(signal(&mut state, OWNER, READER, "VerifyStatus", &("a".repeat(BODY_LIMIT), true)));
         assert_eq!(results.collect::<Vec<_>>(), []);
-        assert_eq!(matched(&mut state), status_of(1, true, "verify-match"));
+        assert_eq!(matched(&mut state), status_of(true, "verify-match"));
     }
 
     #[test]
-    fn answers_carry_the_device_and_the_fingers() {
+    fn answered_payload_joins_device_and_fingers_and_rejects_newlines_or_empty() {
         fn answer<B: serde::Serialize + DynamicType>(member: &str, body: &B) -> Vec<Outcome> {
             let mut state = connected();
             let call = state.begin(1, member, READER).unwrap();
             reply(&mut state, OWNER, &call, body)
         }
-        let text = |text: &str| Outcome::Text(1, text.into());
         let device = OwnedObjectPath::try_from(READER).unwrap();
-        assert_eq!(answer("GetDefaultDevice", &device), [text(READER), Outcome::Answered(1, true)]);
-        assert_eq!(answer("GetDefaultDevice", &READER), [Outcome::Answered(1, false)]);
-        assert_eq!(
-            answer("ListEnrolledFingers", &vec!["left-thumb", "right-thumb"]),
-            [text("left-thumb"), text("right-thumb"), Outcome::Answered(1, true)]
-        );
-        assert_eq!(answer("ListEnrolledFingers", &Vec::<String>::new()), [Outcome::Answered(1, true)]);
-        assert_eq!(answer("ListEnrolledFingers", &7u32), [Outcome::Answered(1, false)]);
-        assert_eq!(answer("ListEnrolledFingers", &vec!["left-thumb"; COUNT_LIMIT + 1]), [Outcome::Answered(1, false)]);
-        assert_eq!(answer("ListEnrolledFingers", &vec!["a".repeat(TEXT_LIMIT + 1)]), [Outcome::Answered(1, false)]);
+        let default_device = answer("GetDefaultDevice", &device);
+        assert_eq!(default_device, [Outcome::Answered(1, true, READER.into())]);
+        assert_eq!(wire(&default_device[0]), Some((2, 1, 1, READER.into())));
+        assert_eq!(answer("GetDefaultDevice", &READER), [answered(1, false)]);
+        let fingers = answer("ListEnrolledFingers", &vec!["left-thumb", "right-thumb"]);
+        assert_eq!(fingers, [Outcome::Answered(1, true, "left-thumb\nright-thumb".into())]);
+        assert_eq!(wire(&fingers[0]), Some((2, 1, 1, "left-thumb\nright-thumb".into())));
+        assert_eq!(answer("ListEnrolledFingers", &Vec::<String>::new()), [answered(1, true)]);
+        assert_eq!(answer("ListEnrolledFingers", &vec![""]), [answered(1, false)]);
+        assert_eq!(answer("ListEnrolledFingers", &vec!["left-thumb", ""]), [answered(1, false)]);
+        assert_eq!(answer("ListEnrolledFingers", &vec!["left\nthumb"]), [answered(1, false)]);
+        assert_eq!(answer("ListEnrolledFingers", &vec!["left\0thumb"]), [answered(1, false)]);
+        assert_eq!(answer("ListEnrolledFingers", &7u32), [answered(1, false)]);
+        assert_eq!(answer("ListEnrolledFingers", &vec!["left-thumb"; COUNT_LIMIT + 1]), [answered(1, false)]);
+        assert_eq!(answer("ListEnrolledFingers", &vec!["a".repeat(TEXT_LIMIT + 1)]), [answered(1, false)]);
         for member in ["Claim", "VerifyStart", "VerifyStop", "Release"] {
-            assert_eq!(answer(member, &"a".repeat(BODY_LIMIT)), [Outcome::Answered(1, true)]);
+            assert_eq!(answer(member, &"a".repeat(BODY_LIMIT)), [answered(1, true)]);
         }
+    }
+
+    #[test]
+    fn status_outcome_carries_device_and_rejects_newlines() {
+        let mut state = connected();
+        start_check(&mut state, 1);
+        assert_eq!(signal(&mut state, OWNER, READER, "VerifyStatus", &("verify\nmatch", true)), []);
+        let bad_device = Message::signal(READER, DEVICE, "VerifyStatus").unwrap().sender(OWNER).unwrap().build(&("verify-match", true)).unwrap();
+        state.last_steps.insert("/net/reactivated/Fprint/Device/0\n1".into(), Step { id: 9, checking: true });
+        assert_eq!(state.checked("/net/reactivated/Fprint/Device/0\n1", &bad_device), None);
+        let outcomes = matched(&mut state);
+        assert_eq!(outcomes, status_of(true, "verify-match"));
+        assert_eq!(wire(&outcomes[0]), Some((3, 0, 1, format!("{READER}\nverify-match"))));
     }
 
     #[test]
@@ -525,8 +560,8 @@ mod tests {
         start_check(&mut state, 1);
         let (stop, claim) = (state.begin(2, "VerifyStop", READER).unwrap(), state.begin(3, "Claim", READER).unwrap());
         let mut outcomes = change_owner(&mut state, BUS, SERVICE, OWNER, "");
-        outcomes[1..].sort_by_key(|outcome| matches!(outcome, Outcome::Answered(3, _)));
-        assert_eq!(outcomes, [Outcome::Lost, Outcome::Answered(2, false), Outcome::Answered(3, false)]);
+        outcomes[1..].sort_by_key(|outcome| matches!(outcome, Outcome::Answered(3, ..)));
+        assert_eq!(outcomes, [Outcome::Lost, answered(2, false), answered(3, false)]);
         assert_eq!(refuse(&mut state, BUS, &stop), []);
         assert_eq!(reply(&mut state, OWNER, &claim, &()), []);
         assert_eq!(state.expired(claim.primary_header().serial_num()), []);
@@ -539,7 +574,7 @@ mod tests {
         let mut state = State::default();
         let find = state.begin(1, "GetDefaultDevice", "").unwrap();
         assert_eq!(change_owner(&mut state, BUS, SERVICE, "", OWNER), []);
-        assert_eq!(reply(&mut state, OWNER, &find, &OwnedObjectPath::try_from(READER).unwrap()).len(), 2);
+        assert_eq!(reply(&mut state, OWNER, &find, &OwnedObjectPath::try_from(READER).unwrap()), [Outcome::Answered(1, true, READER.into())]);
         start_check(&mut state, 2);
         assert_eq!(change_owner(&mut state, BUS, SERVICE, OWNER, STRANGER), [Outcome::Lost]);
         assert_eq!(matched(&mut state), []);
@@ -551,7 +586,7 @@ mod tests {
         let mut state = connected();
         let claim = state.begin(1, "Claim", READER).unwrap();
         let serial = claim.primary_header().serial_num();
-        assert_eq!(state.expired(serial), [Outcome::Answered(1, false)]);
+        assert_eq!(state.expired(serial), [answered(1, false)]);
         assert_eq!(state.expired(serial), []);
         assert_eq!(reply(&mut state, STRANGER, &claim, &()), []);
         assert_eq!(reply(&mut state, OWNER, &claim, &()), [Outcome::Abandoned(READER.into())]);
@@ -572,19 +607,19 @@ mod tests {
         start_check(&mut state, 1);
         assert!(state.begin(2, "DeleteEnrolledFingers", READER).is_none());
         assert!(state.pending.is_empty());
-        assert_eq!(matched(&mut state), status_of(1, true, "verify-match"));
+        assert_eq!(matched(&mut state), status_of(true, "verify-match"));
 
         start_check(&mut state, 3);
         assert!(state.begin(4, "Claim", "reader").is_none());
         assert!(state.pending.is_empty());
-        assert_eq!(matched(&mut state), status_of(3, true, "verify-match"));
+        assert_eq!(matched(&mut state), status_of(true, "verify-match"));
 
         start_check(&mut state, 5);
         state.owner = None;
         assert!(state.begin(6, "VerifyStop", READER).is_none());
         assert!(state.pending.is_empty());
         state.owner = Some(OWNER.into());
-        assert_eq!(matched(&mut state), status_of(5, true, "verify-match"));
+        assert_eq!(matched(&mut state), status_of(true, "verify-match"));
     }
 
     #[test]
@@ -596,7 +631,7 @@ mod tests {
         assert_eq!(matched(&mut state), []);
         state.rollback(stop.primary_header().serial_num(), previous);
         assert!(state.pending.is_empty());
-        assert_eq!(matched(&mut state), status_of(1, true, "verify-match"));
+        assert_eq!(matched(&mut state), status_of(true, "verify-match"));
 
         let mut fresh = connected();
         let start = fresh.begin(1, "VerifyStart", READER).unwrap();
@@ -609,12 +644,12 @@ mod tests {
         let stale_stop = state.begin(11, "VerifyStop", READER).unwrap();
         start_check(&mut state, 12);
         state.rollback(stale_stop.primary_header().serial_num(), previous);
-        assert_eq!(matched(&mut state), status_of(12, true, "verify-match"));
+        assert_eq!(matched(&mut state), status_of(true, "verify-match"));
 
         start_check(&mut state, 20);
         let list = state.begin(20, "ListEnrolledFingers", READER).unwrap();
         state.rollback(list.primary_header().serial_num(), None);
-        assert_eq!(matched(&mut state), status_of(20, true, "verify-match"));
+        assert_eq!(matched(&mut state), status_of(true, "verify-match"));
     }
 
     #[test]
@@ -634,8 +669,8 @@ mod tests {
         let mut outcomes = state.disconnect();
         let last = outcomes.len() - 1;
         assert_eq!(outcomes[last], Outcome::Disconnected);
-        outcomes[..last].sort_by_key(|outcome| matches!(outcome, Outcome::Answered(3, _)));
-        assert_eq!(outcomes[..last], [Outcome::Answered(2, false), Outcome::Answered(3, false)]);
+        outcomes[..last].sort_by_key(|outcome| matches!(outcome, Outcome::Answered(3, ..)));
+        assert_eq!(outcomes[..last], [answered(2, false), answered(3, false)]);
         assert_eq!(refuse(&mut state, BUS, &stop), []);
         assert_eq!(reply(&mut state, OWNER, &claim, &()), []);
         assert_eq!(state.expired(claim.primary_header().serial_num()), []);
@@ -665,15 +700,15 @@ mod tests {
             let mut state = connected();
             start_check(&mut state, 1);
             let start = state.begin(2, "VerifyStart", READER).unwrap();
-            assert_eq!(change_owner(&mut state, BUS, SERVICE, previous, STRANGER), [Outcome::Lost, Outcome::Answered(2, false)]);
+            assert_eq!(change_owner(&mut state, BUS, SERVICE, previous, STRANGER), [Outcome::Lost, answered(2, false)]);
             assert_eq!(reply(&mut state, OWNER, &start, &()), []);
             assert_eq!(reply(&mut state, STRANGER, &start, &()), []);
             assert_eq!(matched(&mut state), []);
             assert_eq!(signal(&mut state, STRANGER, READER, "VerifyStatus", &("verify-match", true)), []);
             let next = state.begin(3, "VerifyStart", READER).unwrap();
-            assert_eq!(reply(&mut state, STRANGER, &next, &()), [Outcome::Answered(3, true)]);
+            assert_eq!(reply(&mut state, STRANGER, &next, &()), [answered(3, true)]);
             assert_eq!(matched(&mut state), []);
-            assert_eq!(signal(&mut state, STRANGER, READER, "VerifyStatus", &("verify-match", true)), status_of(3, true, "verify-match"));
+            assert_eq!(signal(&mut state, STRANGER, READER, "VerifyStatus", &("verify-match", true)), status_of(true, "verify-match"));
         }
     }
 
@@ -682,8 +717,8 @@ mod tests {
         let mut state = connected();
         let late = state.begin(1, "VerifyStart", READER).unwrap();
         start_check(&mut state, 2);
-        assert_eq!(reply(&mut state, OWNER, &late, &()), [Outcome::Answered(1, true)]);
-        assert_eq!(matched(&mut state), status_of(2, true, "verify-match"));
+        assert_eq!(reply(&mut state, OWNER, &late, &()), [answered(1, true)]);
+        assert_eq!(matched(&mut state), status_of(true, "verify-match"));
         state.disconnect();
         assert!(state.begin(3, "VerifyStart", READER).is_none());
     }

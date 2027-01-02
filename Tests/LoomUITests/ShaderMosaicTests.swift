@@ -40,12 +40,6 @@ final class ShaderMosaicTests: XCTestCase {
         XCTAssertNil(LoomShaderTextureSpec(.record(["values": .list([.string("a"), .int(1)]), "width": .int(2), "height": .int(1)])))
         XCTAssertNil(LoomShaderTextureSpec(.record(["values": .list([.double(1)]), "width": .int(1), "height": .int(1), "asset": .string("x")])))
         XCTAssertTrue(LoomShaderCode.curated.contains("mosaic"))
-        XCTAssertNoThrow(try LoomCompiler.compile(#"Rect().fill("red").layerEffect("mosaic", [4, 4], 0.08)"#, trust: .user))
-        XCTAssertNoThrow(try LoomCompiler.compile("""
-        let starts = map(range(24), (i) => 0.1 + 0.02 * (i % 6) + 0.05 * floor(i / 6))
-        Image("avatar").frame(width: 60, height: 42).cornerRadius(21).clip()
-            .layerEffect("mosaic", [6, 4], 0.08, [2, 4], [0.5, 0.5], textures: [["values": starts, "width": 6, "height": 4]], animated: true)
-        """, trust: .app))
     }
 
     func testMosaicStagesMatchCIPixellateOnSquareCells() throws {

@@ -30,6 +30,68 @@ fn rgb_rejects_hexadecimal_numeric_components() {
 }
 
 #[test]
+fn hsl_hue_rejects_hexadecimal_and_trailing_decimal_point() {
+    for value in [
+        "hsl(0x78, 100%, 50%)",
+        "hsl(0x78 100% 50%)",
+        "hsl(0x1p6deg 100% 50%)",
+        "hsla(0x1p0turn, 100%, 50%, 1)",
+        "hsl(120., 100%, 50%)",
+        "hsl(120. 100% 50%)",
+        "hsl(120.deg 100% 50%)",
+        "hsl(1.e2 100% 50%)",
+    ] {
+        let css = format!("rect{{fill:{value}}}");
+        assert_eq!(rect(&css, "").fill, Color(0x0000_00ff), "{value}");
+    }
+    for (value, expected) in [
+        ("hsl(120, 100%, 50%)", 0x00ff_00ff),
+        ("hsl(120deg 100% 50%)", 0x00ff_00ff),
+        ("hsl(1.2e2 100% 50%)", 0x00ff_00ff),
+        ("hsl(.5turn 100% 50%)", 0x00ff_ffff),
+        ("hsl(200grad 100% 50%)", 0x00ff_ffff),
+        ("hsl(none 100% 50%)", 0xff00_00ff),
+    ] {
+        let css = format!("rect{{fill:{value}}}");
+        assert_eq!(rect(&css, "").fill, Color(expected), "{value}");
+    }
+}
+
+#[test]
+fn relative_color_clamp_rejects_hexadecimal_and_trailing_decimal_point() {
+    for value in [
+        "rgb(from #0000ff clamp(0x0, r + 0, 255) g b)",
+        "rgb(from #0000ff clamp(0, r + 0, 0xff) g b)",
+        "rgb(from #0000ff clamp(0, r + 0xff, 255) g b)",
+        "rgb(from #0000ff clamp(0, r + 0x1p4, 255) g b)",
+        "rgba(from #0000ff clamp(0x0, r + 16, 255) g b / alpha)",
+        "rgb(from #0000ff clamp(0., r + 0, 255) g b)",
+        "rgb(from #0000ff clamp(0, r + 0, 255.) g b)",
+        "rgb(from #0000ff clamp(0, r + 10., 255) g b)",
+        "rgb(from #0000ff clamp(0, r + 1.e1, 255) g b)",
+        "hsl(from #808080 h s clamp(0x0, l + 10, 100))",
+        "hsl(from #808080 h s clamp(0, l + 10, 0x64))",
+        "hsl(from #808080 h s clamp(0, l + 0x10, 100))",
+        "hsla(from #808080 h s clamp(0, l + 10., 100) / alpha)",
+        "hsl(from #808080 h s clamp(0, l + 1.e1, 100))",
+        "hsl(from #808080 h s clamp(0., l + 10, 100))",
+        "hsl(from #808080 h s clamp(0, l + 10, 100.))",
+    ] {
+        let css = format!("rect{{fill:{value}}}");
+        assert_eq!(rect(&css, "").fill, Color(0x0000_00ff), "{value}");
+    }
+    for (value, expected) in [
+        ("rgb(from #0000ff clamp(0, r + 16, 255) g b)", 0x1000_ffff),
+        ("rgb(from #0000ff clamp(0.0, r + 1.6e1, 255.0) g b)", 0x1000_ffff),
+        ("rgb(from #0000ff clamp(.5, r + 0, 255) g b)", 0x0100_ffff),
+        ("hsl(from #808080 h s clamp(0, l + 20, 100))", 0xb3b3_b3ff),
+    ] {
+        let css = format!("rect{{fill:{value}}}");
+        assert_eq!(rect(&css, "").fill, Color(expected), "{value}");
+    }
+}
+
+#[test]
 fn length_rejects_whitespace_before_unit() {
     assert_eq!(
         rect("rect{stroke:red;stroke-width:3 px}", "").stroke_width,

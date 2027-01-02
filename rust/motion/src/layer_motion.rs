@@ -29,6 +29,20 @@ impl GradientTrack {
 }
 
 #[test]
+fn slot_fade_stops_stay_ordered_inside_the_slot() {
+    for (top, bottom, expected) in [
+        (0.25, 0.75, [0., 0.25, 0.75, 1.]),
+        (-1., 2., [0., 0., 1., 1.]),
+        (0.75, 0.25, [0., 0.75, 0.75, 1.]),
+    ] {
+        let mut track = GradientTrack { top, bottom, previous: [f64::NAN; 4], ..Default::default() };
+        track.plan();
+        assert!(track.changes);
+        assert_eq!([0., track.top, track.bottom, 1.], expected);
+    }
+}
+
+#[test]
 fn a_slot_fade_moves_from_the_shown_stops_and_stays_when_nothing_changes() {
     let motion = |duration: f64, previous| {
         let mut track = GradientTrack { top: 0.25, bottom: 0.75, duration, previous, ..Default::default() };

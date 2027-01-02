@@ -30,7 +30,7 @@ pub struct Bearing {
     pub gain: f32,
 }
 
-fn heading(offset: Vector) -> (Vector, f32) {
+pub(crate) fn heading(offset: Vector) -> (Vector, f32) {
     let reach = most(most(offset[0].abs(), offset[1].abs()), offset[2].abs());
     let is_placed = offset.iter().all(|value| value.is_finite()) && reach > 0.0;
     let scaled = if is_placed {
@@ -94,7 +94,7 @@ impl Ear {
     }
 }
 
-fn share(heading: Vector, axis: Vector) -> f32 {
+pub(crate) fn share(heading: Vector, axis: Vector) -> f32 {
     let size = length(axis);
     if size > 1e-6 && size.is_finite() {
         least(1.0, most(-1.0, dot(heading, axis) / size))

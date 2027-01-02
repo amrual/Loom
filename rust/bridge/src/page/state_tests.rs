@@ -390,6 +390,63 @@ impl Reads {
 }
 
 #[test]
+fn a_list_edit_reports_the_old_row_for_each_bound_list() {
+    let page = motion_tests::test_page(r#"
+        state rows = [1, 2, 3, 4, 5]
+        VStack {
+            ScrollView { List { for row in rows key row { Rect().frame(height: 20) } } }
+            ScrollView { List { for row in rows key row { Rect().frame(height: 30) } } }
+        }
+    "#);
+    let mut bound = super::with_page_snapshot(page, |snapshot| snapshot.session.instances().iter()
+        .filter(|item| snapshot.session.lazy_rows(item.identity).is_some())
+        .map(|item| item.identity.0).collect::<Vec<_>>()).unwrap();
+    assert_eq!(bound.len(), 2);
+    let insert = list(&[int(0), int(0), int(42)]);
+    let shift = list(&[int(4), int(3), int(4), int(1)]);
+    let event = list(&[int(7), int(0), vec![0], vec![0], list(&[insert, shift]), text("moves")]);
+    let reply = ask(page, &[text("send"), int(1), event]).unwrap();
+    assert_eq!(&reply[12..16], &1u32.to_le_bytes());
+    let mut reported = Vec::new();
+    for entry in reply[24..].chunks_exact(16) {
+        reported.push(u64::from_le_bytes(entry[..8].try_into().unwrap()));
+        assert_eq!(&entry[8..12], &1u32.to_le_bytes());
+        assert_eq!(&entry[12..], &2u32.to_le_bytes());
+    }
+    bound.sort_unstable();
+    reported.sort_unstable();
+    assert_eq!(reported, bound);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn the_key_query_honors_hints_without_granting_app_row_access() {
+    use super::{Input::{Int, Null, Text}, queries::query};
+    let document = motion_tests::test_document(r#"
+        ScrollView { List { for row in [5, 6, 5, 7] key row { Rect().frame(height: 20) } } }
+    "#);
+    for trust in [0, 1, 2] {
+        let opened = open(Some(&document), trust, Some(&motion_tests::packet(None, None)));
+        assert_eq!(opened.state, crate::DONE);
+        let page = opened.id;
+        let id = super::with_page_snapshot(page, |snapshot| snapshot.session.instances().iter()
+            .find(|item| snapshot.session.lazy_rows(item.identity).is_some()).unwrap().identity.0).unwrap();
+        let find = |command, key, hint| {
+            let bytes = query(page, &[Text(command), Int(id as i64), key, hint])?;
+            Some(u32::from_le_bytes(bytes.try_into().unwrap()))
+        };
+        assert_eq!(find("listIndex", Int(6), Null), (trust == 2).then_some(1));
+        assert_eq!(find("listKeys", Int(6), Null), Some(1));
+        assert_eq!(find("listKeys", Text("6"), Null), None);
+        if trust < 2 {
+            assert_eq!(find("listKeys", Int(5), Int(2)), Some(2));
+            assert_eq!(find("listKeys", Int(5), Int(50)), Some(0));
+        }
+        assert!(crate::free(page));
+    }
+}
+
+#[test]
 fn state_changes_report_only_ordered_slot_numbers_since_a_page_revision() {
     let page = motion_tests::test_page(PAGE);
     let changes = |since| ask(page, &[text("stateChanges"), since]).unwrap();

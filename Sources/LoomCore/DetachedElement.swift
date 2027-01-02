@@ -8,11 +8,16 @@ package struct LoomElementRow {
 }
 
 package struct LoomBackdropStyle {
-    package let backdrop: Value, mask: Value, corners: Value, pathData: String
-    package let cornerRadius: CGFloat, glassGroup: CGFloat
+    package let backdrop: Value, mask: Value, pathData: String
+
+    package init(backdrop: Value = .null, mask: Value = .null, pathData: String = "") {
+        self.backdrop = backdrop
+        self.mask = mask
+        self.pathData = pathData
+    }
 
     package init(_ s: borrowing Style) {
-        (backdrop, mask, corners, pathData, cornerRadius, glassGroup) = (s.backdrop, s.mask, s.corners, s.pathData, s.cornerRadius, s.glassGroup)
+        self.init(backdrop: s.backdrop, mask: s.mask, pathData: s.pathData)
     }
 }
 

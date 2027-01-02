@@ -43,6 +43,57 @@ fn a_cancelled_press_holds_nothing_afterwards() {
 
 type Send = fn(&Stage, i64, [f64; 2], &[Input<'_>]) -> Vec<String>;
 
+#[test]
+fn window_release_rejects_a_cover_or_control_even_for_a_double_click() {
+    use loom_runtime::controls::keyboard::CONTROL;
+    let stage = Stage::ready_raw(r#"Rect().frame(width: 200, height: 200).onTap { emit("tap") }.onDoubleTap { emit("double") }.windowPointerPress()"#);
+    for (reached, modifiers, clicks, taps) in [(false, 0, 2, false), (true, CONTROL, 2, false), (true, 0, 1, true)] {
+        pointer(&stage, 0, [50., 50.], &[Int(clicks)], 0);
+        let reply = pointer(&stage, 1, [50., 50.], &[Bool(reached), Bool(false), Int(clicks)], modifiers);
+        assert_eq!(Reply(&reply).emitted(), if taps { vec!["tap"] } else { Vec::new() });
+    }
+}
+
+#[test]
+fn a_host_hold_uses_the_last_drag_point_and_fires_only_once() {
+    let stage = Stage::ready_raw(r#"Rect().frame(width: 200, height: 200).onTap {}.onLongPress { emit("held") }"#);
+    for (x, fires) in [(52.5, false), (51., true)] {
+        pointer(&stage, 0, [50., 50.], &[Int(1)], 0);
+        pointer(&stage, 6, [x, 50.], &[Double(3.)], 0);
+        let reply = stage.ask(&[Text("pointer"), List(&[Int(12), Bool(true)]), Int(50), Int(50), Int(0), Double(stage.time), Bool(false), Double(3.), Double(0.)]);
+        assert_eq!(Reply(&reply).emitted(), if fires { vec!["held"] } else { Vec::new() });
+        stage.page(|live| assert!(live.hold_point.is_none()));
+        pointer(&stage, 1, [x, 50.], &[Input::Null, Bool(false)], 0);
+    }
+}
+
+#[test]
+fn leaving_the_host_ends_both_the_hover_look_and_the_action() {
+    let stage = Stage::ready_raw(r#"Rect().frame(width: 200, height: 200).onHover { emit("hover", hovering) }"#);
+    let over = pointer(&stage, 2, [50., 50.], &[Input::Null, Bool(false)], 0);
+    assert_eq!(Reply(&over).emitted(), ["hover true"]);
+    let leave = || stage.ask(&[Text("pointer"), List(&[Int(2), Input::Null, Input::Null]), Int(0), Int(0), Int(0), Double(stage.time), Bool(false), Double(3.), Double(0.)]);
+    assert_eq!(Reply(&leave()).emitted(), ["hover false"]);
+    assert!(Reply(&leave()).emitted().is_empty());
+}
+
+#[test]
+fn a_drag_belongs_only_to_the_pressed_entry_until_release() {
+    let stage = Stage::ready_linked(r#"KeyEntry(text: "123", selection: [1, 2])
+        .frame(width: 200, height: 200).onChange {
+            if newValue.kind == "click" || newValue.kind == "drag" {
+                emit("entry", newValue.kind, newValue.x, newValue.shift)
+            }
+        }"#, false);
+    stage.page(|live| live.display_link = true);
+    let press = pointer(&stage, 0, [50., 50.], &[Int(1)], 0);
+    assert_eq!(Reply(&press).emitted(), ["entry click 50 false"]);
+    let drag = || pointer(&stage, 6, [90., 50.], &[Double(3.)], SHIFT);
+    assert_eq!(Reply(&drag()).emitted(), ["entry drag 90 true"]);
+    pointer(&stage, 1, [90., 50.], &[Input::Null, Bool(false)], 0);
+    assert!(Reply(&drag()).emitted().is_empty());
+}
+
 fn old_way(stage: &Stage, kind: i64, at: [f64; 2], rest: &[Input<'_>]) -> Vec<String> {
     stage.touch(kind, at, rest)
 }

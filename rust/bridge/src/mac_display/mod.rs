@@ -52,12 +52,12 @@ use std::{collections::HashMap, sync::Mutex};
 #[repr(C)]
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct Style {
-    kind: u32,
-    flags: u32,
-    frame: [f64; 4],
+    pub(super) kind: u32,
+    pub(super) flags: u32,
+    pub(super) frame: [f64; 4],
     color: [f64; 4],
-    radii: [f64; 4],
-    args: [f64; 6],
+    pub(super) radii: [f64; 4],
+    pub(super) args: [f64; 6],
     shift: [f64; 2],
     inner: [f64; 2],
 }
@@ -900,7 +900,7 @@ fn read_shimmer_band(
     Some((base, shine, fill, band, duration, area, origin, vertical, is_static))
 }
 
-fn uniform_radius(radii: [f64; 4]) -> Option<f64> {
+pub(crate) fn uniform_radius(radii: [f64; 4]) -> Option<f64> {
     let mut value = 0.;
     for r in radii {
         if r > 0. {
@@ -930,7 +930,7 @@ const ROOTS: [u64; 3] = [0, LOWER_ROOT, UPPER_ROOT];
 pub(crate) const MOST_ROUTES: usize = 64;
 const LAYER_BLUR: u32 = 2;
 const PINNED: u32 = 43;
-const DISPLACEMENT: u32 = 44;
+pub(super) const DISPLACEMENT: u32 = 44;
 const GLASS_GROUP: u32 = 46;
 const FIN_CYCLE: u32 = 47;
 const ROTATING_ARC: u32 = 48;
@@ -1456,6 +1456,26 @@ impl Presenter {
         let slid = slide::Slid::of(self.slide.as_ref(), &self.inside);
         let mut leaving = leaving::Leaving::of(scene, known, &slid, if self.keys.planes || s.layout.lifts_over_media && s.session.document().has_media() || !self.routes.is_empty() { tree.nodes.len() } else { 1 });
         let failure = std::cell::Cell::new("invalid display operands");
+        let prepare_panel = |node: &mut Node, before: Option<&Node>, labels: Option<&mut crate::page::ControlResources<'_>>| {
+            if node.style.kind == DISPLACEMENT && let Some(old) = before {
+                node.style.radii = old.style.radii;
+            }
+            if let Some(labels) = labels
+                && before.is_none_or(|n| n.look != node.look || n.resource != node.resource || n.operands != node.operands
+                    || n.instance != node.instance && !node.keeps_its_look() || matches!(n.style.change(&node.style), Change::Look))
+            {
+                let bytes = crate::page::host::panel(&s, node.instance, &mut node.style, before.map(|n| &n.style))?;
+                node.resource_instance = labels.keep(bytes)?;
+            }
+            Some(())
+        };
+        let close_group = |at: usize, tree: &mut Tree, labels: Option<&mut crate::page::ControlResources<'_>>| {
+            if tree.nodes.get(at)?.1.style.kind == DISPLACEMENT {
+                let before = known.before(tree, at);
+                prepare_panel(&mut tree.nodes[at].1, before, labels)?;
+            }
+            Some(())
+        };
         let mut draw = |i: usize, cmd: &loom_runtime::display::Command, omitted: bool| -> Option<()> {
             if marked > 0 && i <= marked {
                 marks.push(tree.nodes.len() as u32);
@@ -1489,7 +1509,7 @@ impl Presenter {
                 (cmd, None)
             };
             while groups.last().is_some_and(|p| p.0 == i) {
-                groups.pop();
+                close_group(groups.pop()?.1, &mut tree, labels.as_deref_mut())?;
             }
             protected.set(i < capture_end);
             if leaving.waits(i) {
@@ -1846,6 +1866,9 @@ impl Presenter {
                             labels.as_ref().is_some_and(|host| host.hosts_glass));
                     } else if let Step::Backdrop { filter, .. } = cmd.step {
                         glass::material(style, prop_value(87), s.session.values(), s.layout.theme.dark, filter.tint);
+                        if let Some(fade) = filter.fade() {
+                            style.args[..4].copy_from_slice(&[filter.blur, fade.edge.min(style.frame[3]), f64::from(fade.rises), scale]);
+                        }
                     }
                     node.resource = s.resources;
                     if let Some((_, glass)) = surface
@@ -3549,10 +3572,10 @@ impl Presenter {
             }
             if matches!(style.kind, 9..=13 | 29 | 40 | 41 | DISPLACEMENT) {
                 if style.kind != 40 { style.args[5] = scale; }
-                if style.kind == 40 && matches!(Kind::from_code(item.kind), Some(Kind::Text | Kind::Image))
+                if style.kind == 40 && !(style.flags & glass::MATERIAL != 0 && style.args[3] > 0.) && matches!(Kind::from_code(item.kind), Some(Kind::Text | Kind::Image))
                     && let Some(resources) = labels.as_deref_mut()
                 {
-                    let (instance, look) = resources.panel(s.session, cmd.instance)?;
+                    let (instance, look) = resources.panel(&s, cmd.instance, style)?;
                     node.resource_instance = instance;
                     node.look ^= look;
                 } else {
@@ -3669,6 +3692,9 @@ impl Presenter {
             }
             let kind = if progress { node.style.kind | PROGRESS_FILL } else { node.style.kind };
             let (place, id) = reserve(node.identity, kind)?;
+            if kind == 40 && node.resource_instance == 0 {
+                prepare_panel(&mut node, place.1.and_then(|at| known.nodes.get(at)).map(|(_, n)| n), labels.as_deref_mut())?;
+            }
             if kind == 13 && node.style.flags == Kind::Particles as u32 && item.kind == Kind::Particles as u8
                 && let Some(labels) = labels.as_deref_mut()
             {
@@ -3831,6 +3857,9 @@ impl Presenter {
         if leaving.waits(last) {
             let _ = leaving.open(last, false, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts);
             let _ = leaving.open(last, true, &mut tree, &mut planes, &groups[..1], canvas, &mut reserve, &stencil_starts);
+        }
+        for &(_, at, _) in groups.iter().skip(1) {
+            close_group(at, &mut tree, labels.as_deref_mut())?;
         }
         marks.resize(marked + 1, tree.nodes.len() as u32);
         tree.remember(scene, &marks);
@@ -4685,6 +4714,63 @@ fn content_below_and_above_natives_has_its_own_root_and_a_pattern_holds_its_pape
 }
 
 #[test]
+fn panel_packets_resolve_corners_and_fade_changes() {
+    let page = crate::page::motion_tests::test_page(r#"VStack {
+        Rect().frame(width: 84, height: 40).cornerRadius(28).cornerRadius(bottomLeading: 0, curve: "continuous").backdrop(material: "menu", edge: "material")
+        Rect().frame(width: 82, height: 40).backdrop(material: "variableBlur", blur: 999, fade: "top", edgeSize: 80)
+        Rect().frame(width: 80, height: 40).backdrop(material: "variableBlur", blur: -2, fade: "bottom", edgeSize: 0)
+        Rect().frame(width: 78, height: 40).backdrop(material: "glass")
+    }"#);
+    crate::page::with_display(page, |s, labels| {
+        let limit = loom_runtime::display::MotionLimits::of(s.session.trust()).blur;
+        let tree = Presenter::default().collect_frame(s, 2., &mut None, Some(labels)).unwrap();
+        let panel = |width| {
+            let n = &tree.nodes.iter().find(|(_, n)| n.style.kind == 40 && n.style.frame[2] == width).unwrap().1;
+            labels.label(n.resource_instance).unwrap()
+        };
+        let number = |bytes: &[u8]| f64::from_le_bytes(bytes[..8].try_into().unwrap());
+        let material = panel(84.);
+        assert_eq!(number(material), 20.);
+        assert_eq!(&material[8..12], &[11, 1, 0, 1]);
+        assert_eq!(&material[16..20], b"menu");
+        assert_eq!(number(&material[20..]), 20.);
+        assert_eq!(material[28], 11);
+        for (width, blur, edge, flags) in [(82., limit, 40., 7), (80., 0., 1., 6)] {
+            let fade = panel(width);
+            assert_eq!(fade[11], 2);
+            assert_eq!(number(&fade[12..]), blur);
+            assert_eq!(number(&fade[20..]), edge);
+            assert_eq!(fade[28], flags);
+        }
+        assert_eq!(panel(78.)[11], 0);
+    }).unwrap();
+    assert!(crate::free(page));
+}
+
+#[test]
+fn panel_packets_skip_unchanged_masks_and_filters() {
+    let page = crate::page::motion_tests::test_page(r#"Rect().frame(width: 80, height: 40).backdrop(material: "variableBlur", blur: 10)"#);
+    with_page_snapshot(page, |s| {
+        let mut style = Style { kind: 40, flags: glass::MATERIAL, frame: [0., 0., 80., 40.], args: [10., 40., 0., 2., 0., 0.], ..Style::default() };
+        let previous = style.clone();
+        let packet = |style: &mut Style| crate::page::host::panel(&s, 0, style, Some(&previous)).unwrap();
+        style.frame[2] += 20.;
+        assert_eq!(packet(&mut style)[28], 0);
+        style.frame[3] += 10.;
+        assert_eq!(packet(&mut style)[28], 4);
+        style.args[0] = 8.;
+        assert_eq!(packet(&mut style)[28], 6);
+        style.frame[3] = 5000.;
+        let mask = packet(&mut style);
+        assert_eq!(f64::from_le_bytes(mask[29..37].try_into().unwrap()), 0.75);
+        assert_eq!(f64::from_le_bytes(mask[37..45].try_into().unwrap()), 2048.);
+        assert_eq!(u32::from_le_bytes(mask[45..49].try_into().unwrap()), 2);
+        assert_eq!(u32::from_le_bytes(mask[49..53].try_into().unwrap()), 4096);
+    }).unwrap();
+    assert!(crate::free(page));
+}
+
+#[test]
 fn a_displacement_surface_contains_its_map_on_the_first_frame() {
     extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
         true
@@ -4700,6 +4786,19 @@ fn a_displacement_surface_contains_its_map_on_the_first_frame() {
     let (_, child) = nodes.iter().find(|(id, _)| id == map).unwrap();
     assert_eq!(child.style.frame[2..], [32., 24.]);
     assert_eq!(lens.style.args[..4], child.style.frame);
+    assert_eq!(lens.style.radii[..2], [9., 2.]);
+    crate::page::with_display(page, |s, labels| {
+        let bytes = labels.label(lens.resource_instance).unwrap();
+        assert_eq!(bytes[11], 3);
+        assert_eq!(bytes[28], 3);
+        let mut style = lens.style.clone();
+        let packet = |old: &Style| crate::page::host::panel(&s, lens.instance, &mut lens.style.clone(), Some(old)).unwrap()[28];
+        assert_eq!(packet(&style), 0);
+        style.radii[0] = 12.;
+        assert_eq!(packet(&style), 1);
+        style.radii[1] = 4.;
+        assert_eq!(packet(&style), 3);
+    }).unwrap();
     drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }

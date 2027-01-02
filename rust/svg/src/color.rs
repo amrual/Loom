@@ -122,6 +122,15 @@ fn hsl_channels(base: [u8; 4]) -> [f64; 3] {
     [hue * 60.0, saturation * 100.0, lightness * 100.0]
 }
 
+fn decimal(s: &str) -> Option<f64> {
+    if let Some(dot) = s.find('.')
+        && !s.as_bytes().get(dot + 1).is_some_and(u8::is_ascii_digit)
+    {
+        return None;
+    }
+    s.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
 fn relative_color(body: &str, polar: bool) -> Option<u32> {
     let (origin, mut rest) = body
         .trim_ascii_start()
@@ -143,12 +152,12 @@ fn relative_color(body: &str, polar: bool) -> Option<u32> {
             let (args, tail) = after.split_once(')')?;
             let (min, args) = args.split_once(',')?;
             let (expression, max) = args.split_once(',')?;
-            let low = text::finite(min.trim_ascii())?;
-            let high = text::finite(max.trim_ascii())?;
+            let low = decimal(min.trim_ascii())?;
+            let high = decimal(max.trim_ascii())?;
             let mut words = expression.split_ascii_whitespace();
             let source = channel(words.next()?)?;
             let op = words.next()?;
-            let delta = text::finite(words.next()?)?;
+            let delta = decimal(words.next()?)?;
             if words.next().is_some() {
                 return None;
             }
@@ -259,14 +268,6 @@ fn function(name: &str, body: &str) -> Option<u32> {
         3
     };
     let legacy = text::contains_char(body, ',');
-    let decimal = |s: &str| {
-        if let Some(dot) = s.find('.')
-            && !s.as_bytes().get(dot + 1).is_some_and(u8::is_ascii_digit)
-        {
-            return None;
-        }
-        s.parse::<f64>().ok().filter(|n| n.is_finite())
-    };
     let channel = |s: &str, scale: f64| {
         if !legacy && s == "none" {
             return Some(0.0);
@@ -302,11 +303,11 @@ fn function(name: &str, body: &str) -> Option<u32> {
             ("turn", 1.0),
         ] {
             if text::ends_with(s, unit) {
-                return text::finite(&s[..s.len() - unit.len()])
+                return decimal(&s[..s.len() - unit.len()])
                     .map(|value| value % period * (360.0 / period));
             }
         }
-        text::finite(s)
+        decimal(s)
     };
     match name {
         "rgb" | "rgba" => {
