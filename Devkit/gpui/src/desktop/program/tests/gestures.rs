@@ -379,7 +379,10 @@ fn an_open_edit_menu_keeps_the_finger_from_a_slider() {
         &|page, _| page.click([100., 35.], true),
         note,
         &|page, _| finger(page, TouchPhase::Started, 100., 10.),
-        &|page, _| finger(page, TouchPhase::Ended, 100., 10.),
+        &|page, _| {
+            assert!(!super::super::super::touch::DRAG.get().claimed());
+            finger(page, TouchPhase::Ended, 100., 10.);
+        },
         note,
         &|page, _| press(page, "escape"),
         &|page, _| finger(page, TouchPhase::Started, 150., 10.),
