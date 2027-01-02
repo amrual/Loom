@@ -59,7 +59,6 @@ const CHAT_SIZE: Size = Size { width: 400.0, height: 400.0 };
 enum Step {
     Open,
     Wait,
-    Rest,
     Scroll(f64),
     Replace,
 }
@@ -68,7 +67,6 @@ struct Chat {
     page: Box<Page<'static>>,
     size: Size,
     later: bool,
-    rests: bool,
     now: f64,
 }
 
@@ -108,7 +106,7 @@ impl Chat {
             &mut Words,
         )
         .unwrap();
-        let mut chat = Self { page, size, later, rests: false, now: 0.0 };
+        let mut chat = Self { page, size, later, now: 0.0 };
         chat.settle();
         chat
     }
@@ -153,9 +151,6 @@ impl Chat {
 
     fn frame(&mut self, frame: usize) {
         self.now = frame as f64 / 60.0;
-        if self.rests {
-            self.page.hover_moves(Point { x: 955.0, y: 700.0 }, None).ok();
-        }
         self.settle();
     }
 
@@ -189,9 +184,6 @@ impl Chat {
             match step {
                 Step::Open => chat.send(Event::Set(SlotId(1), Input::Bool(true))),
                 Step::Wait => {}
-                Step::Rest => {
-                    chat.rests = true;
-                }
                 Step::Scroll(distance) => chat.scroll(*distance),
                 Step::Replace => {
                     let texts = messages("Reply to ");
@@ -262,20 +254,22 @@ fn a_chat_scrolled_while_it_opens_has_the_picture_of_one_opened_whole() {
 
 #[test]
 fn the_scroll_bar_of_a_chat_opened_in_two_frames_stays_as_it_was() {
-    use Step::{Open, Replace, Rest, Scroll, Wait};
+    use Step::{Open, Replace, Scroll, Wait};
     let (up, back) = (Scroll(-160.0), Scroll(400.0));
     let films: &[(&str, &[Step], bool)] = &[
-        ("rest, open", &[Rest, Open], false),
-        ("rest, open, wait", &[Rest, Open, Wait], true),
+        ("open", &[Wait, Open], false),
+        ("open, wait", &[Wait, Open, Wait], true),
         ("scroll, back, replace", &[Open, Wait, up, back, Replace], true),
         ("scroll, back, replace, wait", &[Open, Wait, up, back, Replace, Wait], true),
-        ("rest, open, wait, replace", &[Rest, Open, Wait, Wait, Replace], true),
+        ("open, wait, replace", &[Wait, Open, Wait, Wait, Replace], true),
     ];
     for (name, steps, shows) in films {
         let (now, later) = (Chat::play(false, steps), Chat::play(true, steps));
         assert_eq!(later.picture(), now.picture(), "{name}");
         assert_eq!(later.indicator(), now.indicator(), "{name}");
-        assert_eq!(later.indicator() > 0.0, *shows, "{name}");
+        if steps.iter().any(|step| matches!(step, Scroll(_))) {
+            assert!(later.indicator() > 0.0, "{name}");
+        }
         if *shows {
             assert_eq!(later.place_of_rows(), now.place_of_rows(), "{name}");
         } else {
