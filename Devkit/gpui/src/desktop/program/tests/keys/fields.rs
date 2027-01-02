@@ -138,9 +138,7 @@ fn a_screen_reader_does_not_scroll_to_a_removed_person() {
 
 #[test]
 fn the_text_moves_back_when_a_removed_person_makes_room() {
-    let mut table = Vec::new();
-    for length in 4..24 {
-    let query = "m".repeat(length);
+    let query = "m".repeat(18);
     for (removes, starts_there) in [(false, false), (true, true)] {
         let heard = run_sized(&field_of(PEOPLE, &query), 60., &[
             &|page, _| page.focus_field("t", false),
@@ -160,10 +158,8 @@ fn the_text_moves_back_when_a_removed_person_makes_room() {
             &|page, _| press(page, "x"),
         ]);
         let typed = heard.last().unwrap();
-        table.push((length, removes, typed == &format!("typed x{query}"), starts_there));
+        assert_eq!(typed == &format!("typed x{query}"), starts_there, "{heard:?}");
     }
-    }
-    panic!("{table:?}");
 }
 
 #[test]
