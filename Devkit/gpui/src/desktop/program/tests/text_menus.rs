@@ -452,7 +452,7 @@ fn the_own_menu_of_a_text_comes_before_the_copy_menu() {
     ]);
     assert_eq!(heard, ["own"]);
     play(r#"Text("Hello world").frame(width: 300, height: 40).id("text")"#, [300., 40.], &[
-        &|page| right(page, middle(page, "text")),
+        &|page| right(page, world),
         &|page| assert_eq!(rows(page), NOTHING),
     ]);
     let row = r#"
