@@ -137,7 +137,7 @@ private func takesOfferedKey(_ turn: UInt8, _ name: String, modifiers: UInt32) -
 }
 
 func goBack() {
-    guard LoomHostPointerButtons.pressed == 0, PointerLock.active == nil, Desktop.screen?.isComposingText != true, let stage = Desktop.stage, !stage.isComposingText else { return }
+    guard LoomHostPointerButtons.pressed == 0, Desktop.screen?.isComposingText != true, let stage = Desktop.stage, !stage.isComposingText else { return }
     if stage.takesBackAsEscape {
         _ = takesOfferedKey(1, "escape", modifiers: 0)
     } else {

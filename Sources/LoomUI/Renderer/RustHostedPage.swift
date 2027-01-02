@@ -643,12 +643,6 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         return reply?.rect()
     }
 
-    func clearsToken(_ e: Element, at local: CGPoint) -> Bool? {
-        guard let path = path(e) else { return nil }
-        var reply = observe([.string("tokenAt"), .list(path), .double(local.x), .double(local.y)])
-        return reply?.byte().map { $0 == 1 }
-    }
-
     func hold(_ element: Element, pressed: Bool) -> Bool {
         guard pressed || hostPress?.element === element else { return false }
         hostPress = pressed ? element.link : nil
@@ -913,7 +907,6 @@ extension Screen {
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
         held.followSwipes()
         guard held.followPage(self) else { return failure("scroll path of another page") }
-        painter.rowMoves.removeSettled(at: time)
         guard held.startSlides(), held.giveDrafts(of: self), held.giveFound(of: self), held.giveRaised(of: self),
               held.uncover(type.spoilers) else { return failure("rows") }
         runtime.retirePageRows()

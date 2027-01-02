@@ -64,11 +64,6 @@ final class RowSwipes {
     var elements: [Element] { shown.compactMap { runtime?.projectedElement(instance: UInt64(truncatingIfNeeded: $0.instance)) } }
     var isEmpty: Bool { open == nil && closing.isEmpty }
 
-    func noteWheel(at time: Double) {
-        isFirst = !wheel.isLocked(at: time)
-        wheel.claim(at: time)
-    }
-
     func endWheel() {
         wheel.reset()
         isFirst = true

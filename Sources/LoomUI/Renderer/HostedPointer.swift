@@ -47,7 +47,7 @@ extension Screen {
         exitChildren(at: p) { screen in screen !== child && !holders.contains { $0 === screen } }
         if changed { hover(nil, leavingAt: p) }
         (hoveredChild, hoveredHolders, childPointer) = (child, holders, p)
-        if let front, holders.contains(where: { $0 === front }) { front.stopInput(at: front.local(p), whileScrolling: holdsWheel(front, at: p)) }
+        if let front, holders.contains(where: { $0 === front }) { front.stopInput(at: front.local(p)) }
     }
 
     func hoverAround(_ p: CGPoint, cause: LoomHoverHandler.Cause? = .move) {
@@ -100,26 +100,22 @@ extension Screen {
         forget(left)
         for child in left {
             if let point, let host = child.hostElement, LoomLazyAnchor.isAttached(host, in: runtime) {
-                child.exit(at: child.local(point), whileScrolling: holdsWheel(child, at: point))
+                child.exit(at: child.local(point))
             } else {
                 child.exit()
             }
         }
     }
 
-    public func exit(at point: CGPoint? = nil, whileScrolling: Bool = false) {
-        stopInput(at: point, whileScrolling: whileScrolling)
+    public func exit(at point: CGPoint? = nil) {
+        stopInput(at: point)
         hover(nil, leavingAt: point)
     }
 
-    private func stopInput(at point: CGPoint?, whileScrolling: Bool) {
+    private func stopInput(at point: CGPoint?) {
         exitChildren(at: point)
-        if !whileScrolling {
-            endScrollRoute(.cancelled)
-            scrollRouter.reset()
-            endRustWheel(16)
-            painter.swipes.lift()
-        }
+        scrollRouter.reset()
+        painter.swipes.lift()
         painter.leftPress = painter.pressed
     }
 
@@ -144,10 +140,6 @@ extension Screen {
             exitChildren(at: p)
             hover(p)
         }
-    }
-
-    func pressSecondary(at p: CGPoint) {
-        if !usesSecondary(at: p) { passSecondary() }
     }
 
     public func opensMenu(at p: CGPoint) -> Bool? {
