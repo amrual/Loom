@@ -3660,6 +3660,45 @@ mod tests {
     }
 
     #[test]
+    fn a_scroll_by_a_finger_is_offered_as_one_until_it_ends() {
+        two(|cx, _, _| {
+            let page = page_of(7, TAPS);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            VIEWS.set(vec![(7, views(1011))]);
+            stir_host(page);
+            draw(cx, window);
+            use gpui::{ScrollSource::{Touch, Wheel}, TouchPhase::{Cancelled, Ended, Moved, Started}};
+            let told = |cx: &mut TestAppContext, source: gpui::ScrollSource, phases: &[gpui::TouchPhase]| {
+                for &touch_phase in phases {
+                    let y = if matches!(touch_phase, Ended | Cancelled) { 0. } else { -10. };
+                    let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(y)));
+                    let event = gpui::ScrollWheelEvent { position: point(px(100.), px(50.)), delta, touch_phase, source, ..Default::default() };
+                    VisualTestContext::from_window(window, cx).simulate_event(event);
+                }
+                offers().into_iter().filter(|told| told[1] == 1).map(|told| (told[2], told[3])).collect::<Vec<_>>()
+            };
+            for answer in [1, 0] {
+                OFFERS.set(Some(vec![answer]));
+                offers();
+                let end = |turn| if answer == 1 { vec![(turn, 1)] } else { vec![] };
+                assert_eq!(told(cx, Touch, &[Started, Moved, Moved, Ended]), [vec![(0, 3), (0, 3), (0, 3)], vec![(2, 1)]].concat(), "{answer}");
+                assert_eq!(told(cx, Wheel, &[Started, Moved, Ended]), [vec![(0, 1), (0, 1)], end(2)].concat(), "{answer}");
+                assert_eq!(told(cx, Touch, &[Started, Cancelled]), [(0, 3), (3, 1)], "{answer}");
+                assert_eq!(told(cx, Wheel, &[Moved]), [(0, 1)], "{answer}");
+                told(cx, Wheel, &[Cancelled]);
+                assert_eq!(told(cx, Touch, &[Started]), [(0, 3)], "{answer}");
+                VisualTestContext::from_window(window, cx).simulate_mouse_move(point(px(120.), px(60.)), None, Default::default());
+                assert_eq!(told(cx, Touch, &[Moved]), [(0, 1)], "{answer}");
+                told(cx, Touch, &[Cancelled]);
+            }
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
     fn a_notch_that_the_page_scrolls_by_is_not_offered_again() {
         two(|cx, _, _| {
             let page = page_of(7, "Rect().frame(width: 200, height: 100).onScroll { emit(\"turned\") }");
