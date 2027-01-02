@@ -305,7 +305,7 @@ fn a_file_dropped_onto_a_scrolled_list_hits_the_scrolled_row() {
 
 #[test]
 fn a_control_click_is_a_menu_on_the_mac_and_a_tap_with_control_elsewhere() {
-    let source = r#"Rect().fillWidth().fillHeight().onTap { emit("tap", contains(modifiers, "ctrl")) }.onMenu { emit("menu") }"#;
+    let source = r#"Rect().fillWidth().fillHeight().onTap { emit("tap", contains(modifiers, "ctrl")) }.onMenu { emit("asked") }"#;
     let control = |page: &Page, button: MouseButton| {
         let (position, modifiers) = (at(50., 50.), Modifiers { control: true, ..Default::default() });
         page.input(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false }));
@@ -320,7 +320,7 @@ fn a_control_click_is_a_menu_on_the_mac_and_a_tap_with_control_elsewhere() {
         }
         true
     });
-    assert_eq!(tidy(events), ["tap false", if cfg!(target_os = "macos") { "menu" } else { "tap true" }, "menu"]);
+    assert_eq!(tidy(events), ["tap false", if cfg!(target_os = "macos") { "asked" } else { "tap true" }, "asked"]);
 }
 
 #[test]
