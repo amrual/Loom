@@ -48,7 +48,7 @@ final class FrameReelsTests: XCTestCase {
         let element = reels.element()
         let shown = settled(element, "frames:whole:loop", side: 8)
         XCTAssertEqual(shown.pictures, Array(0..<180))
-        XCTAssertEqual([shown.piece, shown.passes, shown.length], [0, 0, 180])
+        XCTAssertEqual([shown.reel.piece, shown.reel.passes, shown.reel.length], [0, 0, 180])
         XCTAssertEqual(shown.events, [LoomMediaPlaybackEvent.loaded(frames: 180)])
         reels.forget(element)
     }
@@ -57,7 +57,7 @@ final class FrameReelsTests: XCTestCase {
         let element = reels.element()
         let shown = settled(element, "frames:large:loop", side: 512)
         XCTAssertEqual(shown.pictures, Array(0..<16))
-        XCTAssertEqual([shown.piece, shown.number, shown.length], [8, 0, 180])
+        XCTAssertEqual([UInt64(shown.reel.piece), shown.reel.number, UInt64(shown.reel.length)], [8, 0, 180])
         XCTAssertLessThanOrEqual(reels.held, 64)
         reels.forget(element)
     }
