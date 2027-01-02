@@ -120,22 +120,22 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testTheGroundOfAWindowHasTheColorOfItsPageAlsoWhileThePageFades() throws {
         for opacity in [1, 0] as [CGFloat] {
-            let window = try self.window(theme: .dark), page = try XCTUnwrap(window.root.subviews.first as? LoomView)
-            page.cornerRadius = 20
-            page.alphaValue = opacity
-            _ = try show(window)
-            func ground(frames: Int) throws -> Int {
-                var left = frames - 1
-                let shot = try captureData(CGSize(width: 100, height: 40), frame: { _ in }, step: { _ in defer { left -= 1 }; return left > 0 })
+            func ground(_ changes: [LoomTheme] = [], frames: Int = 1) throws -> Int {
+                let window = try self.window(theme: .dark), page = try XCTUnwrap(window.root.subviews.first as? LoomView)
+                defer { window.orderOut(nil) }
+                page.cornerRadius = 20
+                page.alphaValue = opacity
+                _ = try show(window)
+                let shot = try captureData(CGSize(width: 100, height: 40), frame: { _ in }, step: { step in
+                    if step < changes.count { page.theme = changes[step] }
+                    return step < frames - 1
+                })
                 return Int(try XCTUnwrap(TestPNG.decode(shot)).rgb(1, 1).r)
             }
-            XCTAssertLessThan(try ground(frames: 1), 80, "first \(opacity)")
+            XCTAssertLessThan(try ground(), 80, "first \(opacity)")
             XCTAssertLessThan(try ground(frames: 4), 80, "later \(opacity)")
-            page.theme = .light
-            XCTAssertGreaterThan(try ground(frames: 4), 200, "light \(opacity)")
-            page.theme = .dark
-            XCTAssertLessThan(try ground(frames: 4), 80, "dark again \(opacity)")
-            window.orderOut(nil)
+            XCTAssertGreaterThan(try ground([.light], frames: 4), 200, "light \(opacity)")
+            XCTAssertLessThan(try ground([.light, .light, .dark], frames: 6), 80, "dark again \(opacity)")
         }
     }
 
