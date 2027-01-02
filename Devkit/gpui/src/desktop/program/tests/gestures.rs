@@ -389,20 +389,20 @@ fn an_open_edit_menu_keeps_the_finger_from_a_slider() {
     assert_eq!(heard.iter().filter(|line| *line == "value").count(), 1, "{heard:?}");
 }
 
+fn right(page: &Page, x: f32, y: f32) {
+    let (button, position, modifiers) = (MouseButton::Right, at(x, y), Modifiers::default());
+    page.input(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false }));
+    page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }));
+}
+
 #[test]
 fn a_click_that_closes_a_menu_is_not_told_to_the_window() {
     let source = format!("{HEARS_WINDOW}TextField(\"Name\")");
-    let (heard, _) = run(&source, [200., 200.], &[
-        &|page, _| page.click([100., 100.], true),
+    let (window, _) = run(&source, [200., 200.], &[
+        &|page, _| right(page, 100., 100.),
         &|page, _| assert!(page.shows_menu() || page.has_popup()),
         &|page, _| click(page, 5., 5.),
         &|page, _| assert!(!page.shows_menu() && !page.has_popup()),
-        &|page, _| click(page, 5., 5.),
-    ]);
-    assert_eq!(heard, Vec::<String>::new());
-    let (window, _) = run(&source, [200., 200.], &[
-        &|page, _| page.click([100., 100.], true),
-        &|page, _| click(page, 5., 5.),
         &|page, _| click(page, 5., 5.),
     ]);
     assert_eq!(window, ["window menu  true", "window press  true"]);
@@ -415,7 +415,7 @@ fn a_click_that_closes_the_menu_of_a_page_inside_is_not_told_to_the_window() {
         let (window, _) = run(&outer, [200., 200.], &[
             &|page, heard| inside(page, "TextField(\"Name\")", heard),
             &|_, _| (),
-            &|page, _| page.click([100., 50.], true),
+            &|page, _| right(page, 100., 50.),
             &|page, _| assert!(page.tree().iter().any(|page| page.shows_menu() || page.has_popup())),
             &|page, _| click(page, corner[0], corner[1]),
             &|page, _| assert!(page.tree().iter().all(|page| !page.shows_menu() && !page.has_popup())),

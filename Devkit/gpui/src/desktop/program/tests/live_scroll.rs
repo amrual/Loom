@@ -66,8 +66,9 @@ fn every_offset_of_a_live_scroll_is_told_before_its_end() {
         ScrollView { Rect().frame(height: tall ? 600 : 90) }.id("feed").fillWidth().fillHeight()
     "#;
     for (name, moved) in [("action", "300"), ("key", "520"), ("layout", "10")] {
-        for times in [&[0.125, 1.][..], &[1.]] {
-            let heard = watched(source, [200., 80.], |index, page, _| {
+        for (id, times) in [("stepped", &[0.125, 1.][..]), ("late", &[1.])] {
+            let source = source.replace("feed", &format!("{name}-{id}"));
+            let heard = watched(&source, [200., 80.], |index, page, _| {
                 match index {
                     0 => {}
                     1 => {

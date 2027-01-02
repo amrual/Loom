@@ -48,6 +48,7 @@ impl Holder {
         if matches!(roll, Roll::Notch | Roll::Finger) {
             self.at = at;
         }
+        let moved = self.gesture.last.is_some_and(|(point, _)| point != at);
         let goes_on = match roll {
             Roll::Notch => false,
             Roll::Finger => self.gesture.last.is_some_and(|(point, time)| self.gesture.touches || now - time <= REST && (point == at || self.gesture.latched.is_some())),
@@ -77,6 +78,7 @@ impl Holder {
                 if let Some(latched) = self.gesture.latched {
                     match chain.iter().position(|&held| held == latched) {
                         Some(place) => drop(chain.drain(..place)),
+                        None if (moved || self.gesture.touches) && self.is_shown(latched, &inner) => chain = vec![latched],
                         None => self.gesture.latched = None,
                     }
                 }
