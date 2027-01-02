@@ -21,6 +21,17 @@ final class PageScopeTests: XCTestCase, LoomRuntimeDelegate {
         XCTAssertEqual(saved, [try XCTUnwrap(page.value(of: "n"))])
     }
 
+    func testTargetConnectsOnlyTheCurrentActionsAndBinding() throws {
+        let header: [UInt8] = [NodeKind.textField.rawValue, 2, 0, 0, 0]
+        let binding: [UInt8] = [37, 64, 3, 8, 0, 0, 0, 0, 0, 0, 0]
+        var reader = LoomRustReader(header + binding + [36, 128, 3, 7, 0, 0, 0, 0, 0, 0, 0])
+        let target = try XCTUnwrap(reader.target(Document(), 0, nil, true, locals: []))
+        XCTAssertEqual([target.style.binding, target.style.onChange, target.style.onTap], [8, 7, nil])
+        var invalid = LoomRustReader(header + binding + [36, 128, 3, 0, 0, 0, 128, 0, 0, 0, 0])
+        XCTAssertNil(invalid.target(Document(), 0, target, true, locals: []))
+        XCTAssertEqual(target.style.onChange, 7)
+    }
+
     func testRejectedInputDoesNotPublishPanelPlacement() throws {
         let runtime = LoomRustSession(document: try LoomCompiler.compile("Scene3D(camera: .perspective) { Panel3D(.texture, width: 2) { Rect() } }"), trust: .app)
         let page = try XCTUnwrap(runtime.pageSession)

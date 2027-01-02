@@ -375,12 +375,6 @@ public enum PropKey: UInt16, CaseIterable {
     case dragButton = 296, preservesTextSelectionOnPress = 297, selectionOnlyTextMenu = 298
 }
 
-package struct Prop {
-    package enum Value { case binding(Int32), action(Int32) }
-    package let key: PropKey
-    package let value: Value
-}
-
 public struct StateSlot: Hashable {
     public var name: String
     public var initial: Value

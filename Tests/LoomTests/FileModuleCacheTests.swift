@@ -50,18 +50,17 @@ final class FileModuleCacheTests: XCTestCase {
     }
 
     func testPreludeCacheRefreshesCanonicallyEquivalentCaptions() throws {
-        let cache = LoomCompiler.PreludeCache()
         let first = "Café/Cafe\u{301}"
         let second = "Cafe\u{301}/Café"
         XCTAssertEqual(first, second)
         XCTAssertEqual(first.utf8.count, second.utf8.count)
         for caption in [first, first, second, second, first] {
             let prelude = "component Caption { Text(\"\(caption)\") }"
-            let cached = try LoomCompiler.compileWithSourceMap("Caption()", prelude: prelude, preludeCache: cache)
-            let fresh = try LoomCompiler.compileWithSourceMap("Caption()", prelude: prelude)
+            let cached = try LoomCompiler.compileWithSourceMap("Caption()", prelude: prelude)
+            let fresh = try LoomCompiler.compileWithSourceMap("Caption()", prelude: LoomCompiler.PreparedPrelude(prelude).text)
             XCTAssertEqual(cached.document.encoded(), fresh.document.encoded())
             XCTAssertEqual(cached.sourceMap, fresh.sourceMap)
-            XCTAssertEqual(try LoomCompiler.compile("func f(n) = n\nCaption()", prelude: prelude, preludeCache: cache, sourceID: "caption", prune: true).encoded(), try LoomCompiler.compileForBuild("func f(n) = n\nCaption()", prelude: .init(prelude), libraries: nil, resources: nil, modules: nil, sourceID: "caption").encoded())
+            XCTAssertEqual(try LoomCompiler.compile("func f(n) = n\nCaption()", prelude: prelude, sourceID: "caption", prune: true).encoded(), try LoomCompiler.compileForBuild("func f(n) = n\nCaption()", prelude: .init(prelude), libraries: nil, resources: nil, modules: nil, sourceID: "caption").encoded())
             let runtime = LoomTestPage(document: cached.document)
             XCTAssertEqual(Array(runtime.root.style.text.utf8), Array(caption.utf8))
         }

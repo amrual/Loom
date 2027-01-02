@@ -4,6 +4,17 @@ import LoomCompiler
 import XCTest
 
 final class PinRowsTests: XCTestCase {
+    func testOnlyTheHeaderOfAMixedRowMoves() throws {
+        let document = try LoomCompiler.compile("ScrollView { List(spacing: 0) { for i in range(20) key i { Rect().frame(height: 30).sticky(); Rect().frame(height: 44) } } }.fillWidth().fillHeight()")
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .app))
+        XCTAssertTrue(LoomHostLayout(measurer: FixedMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 300)))
+        let list = try XCTUnwrap(runtime.lazyForEaches.first)
+        list.verticalListPlace?.scroll.scrollOffset.y = 10
+        let row = try XCTUnwrap(list.pinnedHeader?.row)
+        XCTAssertNil(list.pinnedShift(of: row))
+        XCTAssertEqual(row.layoutChildren.map { $0.parent?.pinnedShift(of: $0) }, [10, nil])
+    }
+
     func testListGeometryFollowsRowKeys() throws {
         let document = try LoomCompiler.compile("""
         state rows = range(20)

@@ -9,6 +9,7 @@ public enum LoomPlans {
     public static let drawer = load("DrawerLayout")
     public static let modal = load("ModalLayout")
     public static let chrome = load("ChromeLayout")
+    package static let codeEditor = load("CodeEditor")
     public static let morph = load("MorphLayout")
     public static let magnify = load("MagnifyLayout")
     package static let attributedText = load("AttributedText")

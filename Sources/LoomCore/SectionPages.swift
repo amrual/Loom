@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 
@@ -33,13 +34,10 @@ public struct LoomSectionPages: Equatable, Sendable {
 
     public func position(width: CGFloat) -> CGFloat { width > 0 ? CGFloat(selected) - offset / width : CGFloat(selected) }
 
-    public func neighbor(towards delta: CGFloat) -> Int? {
-        let index = selected.addingReportingOverflow(delta > 0 ? -1 : 1)
-        return !index.overflow && contains(index.partialValue) ? index.partialValue : nil
-    }
-
     public func target(width: CGFloat, velocity: CGFloat) -> Int {
-        LoomPagingState.target(selected: selected, offset: offset, width: width, velocity: velocity)
+        let frame = LoomPagingFrame(selected: Int64(selected), count: Int64(count), offset: offset, width: width,
+                                    disabled: false, rtl: false, sections: true, hasVelocity: true, velocity: velocity)
+        return Int(loom_paging_handle(0, false, 0, 0, 0, 0, 0, false, 0, frame).target)
     }
 
     public func slot(_ index: Int) -> String { "page:\(index):\(stamps[index, default: 0])" }
@@ -85,8 +83,9 @@ public struct LoomSectionPages: Equatable, Sendable {
     }
 
     public mutating func track(_ delta: CGFloat, width: CGFloat) -> Int? {
-        offset = LoomPagingState.offset(offset, adding: delta, selected: selected, count: count, width: width)
-        if offset.magnitude > 0, let index = neighbor(towards: offset), !isAttached(index) { return index }
+        let travel = LoomPagingState.travel(offset, adding: delta, selected: selected, count: count, width: width)
+        offset = travel.offset
+        if travel.neighbor >= 0, !isAttached(travel.neighbor) { return travel.neighbor }
         parked = nil
         return nil
     }

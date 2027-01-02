@@ -133,6 +133,27 @@ impl Output {
         let result = match op {
             "expression" => Ok(expression::source(expression)),
             "failure" => expression::failure_checked(expression, &host, runtime.compute),
+            "evaluate" if request.get("expect") == Some(&Value::Bool(true)) => {
+                match expression::evaluate_checked(expression, &host, runtime.compute) {
+                    Ok(value) => {
+                        let mut nodes = 1 << 20;
+                        let mut bytes = 1 << 24;
+                        if !json::admits::<true>(&value, 48, true, &mut nodes, &mut bytes)
+                            || (matches!(value, Value::String(_) | Value::List(_) | Value::Record(_))
+                                && fixture_json(&value).len() > 1 << 24)
+                        {
+                            return Ok(());
+                        }
+                        let failure = expression::expectation_failure(expression, &value, &host, runtime.compute);
+                        self.fields.push(("result", Value::Bool(failure.is_none())));
+                        if let Some(message) = failure {
+                            self.fields.push(("fixtureError", Value::string(&message)));
+                        }
+                        return Ok(());
+                    }
+                    Err(error) => Err(error),
+                }
+            }
             _ => expression::evaluate_checked(expression, &host, runtime.compute).map(|value| fixture_json(&value)),
         };
         match result {
@@ -177,6 +198,18 @@ mod tests {
         let (reply, _) = run(r#"{"operation":"evaluate","source":"items"}"#, &|_, _| None);
         assert_eq!(reply.get("fixtureError").and_then(Value::as_str), Some("cannot resolve state"));
         assert!(reply.get("failure").is_none());
+    }
+
+    #[test]
+    fn expectations_check_the_depth_of_the_result_including_empty_lists() {
+        let state = format!("{}{}", "[".repeat(48), "]".repeat(48));
+        let resolve = |_, _| Some(state.as_bytes().to_vec());
+        let input = r#"{"operation":"evaluate","expect":true,"source":"items"}"#;
+        let (reply, _) = run(input, &resolve);
+        assert_eq!(reply.get("result"), Some(&Value::Bool(true)));
+        let (reply, _) = run(&input.replace("items", "[items]"), &resolve);
+        assert!(reply.get("result").is_none());
+        assert!(reply.get("fixtureError").is_none());
     }
 
     #[test]

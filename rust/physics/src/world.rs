@@ -16,7 +16,7 @@ use crate::joint_solver::JointWorkspace;
 use crate::limits::{Limits, Watchdog};
 use crate::math::{
     AABB_MARGIN, Aabb, F4, HUGE, LINEAR_SLOP, M3, Quat, SPECULATIVE_DISTANCE, Transform, V3,
-    inv_rotate, p3_rotation, quat_axis_angle, rotate, world_inertia,
+    clamp_vector, inv_rotate, p3_rotation, quat_axis_angle, rotate, world_inertia,
 };
 use crate::pair_map::{PairMap, pair_key};
 use crate::shapes::{
@@ -771,12 +771,7 @@ impl World {
 
     #[inline(always)]
     fn clamp_speed(&self, v: V3) -> V3 {
-        let l = v.len();
-        if l > self.def.max_linear_speed {
-            v * (self.def.max_linear_speed / l)
-        } else {
-            v
-        }
+        clamp_vector(v, self.def.max_linear_speed)
     }
 
     #[inline(always)]

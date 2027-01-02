@@ -1402,9 +1402,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if structuralAnimation > 0 { surface.session.structuralAnimation = structuralAnimation }
         surface.measuresMedia = childDocuments.isEmpty && mediaMeasure == nil ? nil : { [weak self] element, maxWidth in
             guard let self else { return nil }
-            guard let id = (runtime.pageSession ?? layoutEngine.hostedSession)?.measuringMedia, childDocuments[element.style.image] != nil else { return measureChildDocument(element, maxWidth: maxWidth) ?? mediaMeasure?(element.slot, maxWidth) }
-            let slot = pendingChildViews.target(id, pageSlots, element)
-            return measureChildDocument(element, maxWidth: maxWidth, slot: slot)
+            let id = (runtime.pageSession ?? layoutEngine.hostedSession)?.measuringMedia
+            let owner = id == nil ? element : id.flatMap { self.pageSlots.mounts[$0]?.element }
+            return measureChildDocument(element.slot, maxWidth: maxWidth, id: id, owner: owner) ?? mediaMeasure?(element.slot, maxWidth)
         }
         _ = turnLayout(rightToLeft: isRightToLeftLayout)
     }

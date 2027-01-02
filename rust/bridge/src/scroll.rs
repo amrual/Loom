@@ -568,10 +568,21 @@ pub struct PagingFrame {
     width: f64,
     disabled: bool,
     rtl: bool,
+    sections: bool,
+    has_velocity: bool,
+    velocity: f64,
 }
 
 impl PagingFrame {
+    fn logical(self, x: f64) -> f64 {
+        if self.rtl { -x } else { x }
+    }
+
     fn release(self, state: &mut Paging, speed: f64) -> i64 {
+        if self.sections {
+            state.selected_at_start = None;
+            return paging::target(self.selected, self.offset, self.width, speed);
+        }
         state.release_target(
             self.selected,
             self.count,
@@ -614,6 +625,12 @@ pub fn paging_handle(
     frame: PagingFrame,
 ) -> PagingStep {
     use paging::Step;
+    if frame.has_velocity {
+        return PagingStep {
+            target: paging::target(frame.selected, frame.offset, frame.width, frame.logical(frame.velocity)),
+            ..Default::default()
+        };
+    }
     let (state, handle_id) = if id == 0 || copy {
         let opened = motion_open::<Paging>(id);
         if opened.id == 0 {
@@ -630,25 +647,36 @@ pub fn paging_handle(
             Point { x: dx, y: dy },
             time,
             inverted,
-            |_| (answer != 0).then_some(answer == 1),
+            |x| {
+                if answer != 0 {
+                    return Some(answer == 1);
+                }
+                if frame.sections && !paging::neighbor(frame.selected, frame.logical(x))
+                    .is_some_and(|n| (0..frame.count).contains(&n))
+                {
+                    return Some(false);
+                }
+                None
+            },
         );
         let mut target = frame.selected;
+        let travel = |x| if frame.sections { frame.logical(x) } else { x };
         let (kind, delta) = match step {
             Step::None => (0, 0.),
             Step::Begin(x) => {
                 paging.selected_at_start = Some(frame.selected);
-                (1, x)
+                (1, travel(x))
             }
-            Step::Track(x) => (2, x),
+            Step::Track(x) => (2, travel(x)),
             Step::Cancel => {
                 paging.selected_at_start = None;
                 (3, 0.)
             }
             Step::Release(x) => {
-                target = frame.release(paging, if frame.rtl { -x } else { x });
+                target = frame.release(paging, frame.logical(x));
                 (4, x)
             }
-            Step::Offer(x) => (5, x),
+            Step::Offer(x) => (5, travel(x)),
         };
         PagingStep {
             state,
@@ -789,6 +817,59 @@ fn copied_paging_gestures_can_accept_the_same_move_independently() {
 }
 
 #[test]
+fn paging_sections_skip_the_outer_edge_and_keep_physical_release_speed() {
+    for rtl in [false, true] {
+        let mut frame = PagingFrame {
+            sections: true,
+            count: 2,
+            width: 200.,
+            rtl,
+            ..Default::default()
+        };
+        let dx = if rtl { 10. } else { -10. };
+        let edge = paging_handle(0, false, EventPhase::BEGAN.0, 0, -dx, 0., 1., true, 0, frame);
+        let id = edge.state.id;
+        assert_ne!(id, 0);
+        assert_eq!((edge.kind, edge.consumed), (0, false));
+        let offer = paging_handle(id, false, EventPhase::BEGAN.0, 0, dx, 0., 2., true, 0, frame);
+        assert_eq!((offer.kind, offer.delta), (5, -10.));
+        let start = paging_handle(id, false, EventPhase::BEGAN.0, 0, dx, 0., 2., true, 1, frame);
+        assert_eq!((start.kind, start.delta), (1, -10.));
+        let drag = paging_handle(id, false, EventPhase::CHANGED.0, 0, dx, 0., 2.01, true, 0, frame);
+        assert_eq!((drag.kind, drag.delta), (2, -10.));
+        frame.offset = -20.;
+        let end = paging_handle(id, false, EventPhase::ENDED.0, 0, 0., 0., 2.05, true, 0, frame);
+        assert_eq!((end.kind, end.target, end.active), (4, 1, false));
+        assert!((end.delta - dx * 40.).abs() < 1e-8);
+        assert!(crate::free(id));
+    }
+}
+
+#[test]
+fn paging_section_projection_checks_strict_thresholds_without_opening_a_gesture() {
+    for (offset, velocity, target) in [
+        (10., 300., 0),
+        (-70., -180., 1),
+        (-71., -180., 2),
+        (-71., 181., 1),
+        (0., 300., 1),
+    ] {
+        let frame = PagingFrame {
+            selected: 1,
+            count: 3,
+            offset,
+            width: 200.,
+            sections: true,
+            has_velocity: true,
+            velocity,
+            ..Default::default()
+        };
+        let result = paging_handle(0, false, 0, 0, 0., 0., 0., false, 0, frame);
+        assert_eq!((result.target, result.state.id), (target, 0));
+    }
+}
+
+#[test]
 fn paging_release_checks_the_selection_and_the_remaining_pages() {
     let release = |start, count, disabled| {
         let mut motion = Paging::default();
@@ -802,6 +883,7 @@ fn paging_release_checks_the_selection_and_the_remaining_pages() {
             offset: -80.,
             width: 200.,
             rtl: false,
+            ..Default::default()
         };
         let speed = motion.velocity(2.);
         let target = frame.release(&mut motion, speed);
@@ -865,6 +947,7 @@ fn paging_record_samples_logical_offsets_and_keeps_the_first_selection() {
             width: 200.,
             disabled: false,
             rtl: true,
+            ..Default::default()
         };
         let speed = motion.velocity(1.04);
         assert_eq!(frame.release(&mut motion, speed), expected);

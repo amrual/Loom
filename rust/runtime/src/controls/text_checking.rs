@@ -76,9 +76,13 @@ impl Session {
 
 pub fn record_edit(pending: Option<Span>, edited: Span, delta: isize, length: isize) -> Span {
     let range = pending.map_or(edited, |pending| {
-        let follows = pending.location >= edited.location;
-        let location = if follows { pending.location.saturating_add(delta).max(0) } else { pending.location };
-        Span { location, ..pending }.union(edited)
+        let mut waiting = pending;
+        if pending.location >= edited.location {
+            waiting.location = pending.location.saturating_add(delta).max(0);
+        } else if delta > 0 && delta <= edited.length && edited.end().saturating_sub(delta) < pending.end() {
+            waiting.length = pending.length.saturating_add(delta);
+        }
+        waiting.union(edited)
     });
     range.clamp(length)
 }

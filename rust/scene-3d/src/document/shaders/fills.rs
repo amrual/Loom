@@ -945,7 +945,7 @@ impl DocumentFills {
             .filter(|kept| kept.shader.instances.is_some() && kept.shader.name == shader.name);
         let mut known = None;
         if let Some(kept) = kept {
-            if !is_moving
+            if !pictures.is_moving
                 && kept.size == size
                 && kept.scale == scale
                 && kept.shader == *shader

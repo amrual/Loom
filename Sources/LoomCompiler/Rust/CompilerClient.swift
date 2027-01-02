@@ -3,8 +3,8 @@ import Foundation
 import LoomBridge
 import LoomCore
 
-struct CompilerReply: Decodable {
-    let fixtureError: String?
+package struct CompilerReply: Decodable {
+    package let fixtureError: String?
     struct Diagnostic: Decodable {
         struct Edit: Decodable { let offset: Int, old: String, new: String }
         let message: String, line: Int, column: Int, file: String?, strict: Bool
@@ -53,8 +53,19 @@ struct CompilerReply: Decodable {
         return value
     }
 
-    static func request(_ input: [String: Any], fixture: (([UInt8]) -> [UInt8]?)? = nil) throws -> Self {
-        try request(JSONSerialization.data(withJSONObject: input), fixture: fixture)
+    package static func request(_ input: [String: Any], fixture: ((String, [Value]) throws -> Value)? = nil) throws -> Self {
+        let data = try JSONSerialization.data(withJSONObject: input)
+        guard let fixture else { return try request(data) }
+        var failure: Error?
+        let reply = try request(data, fixture: { bytes in
+            guard case let .list(args)? = LoomJSON.decodeUTF8(Data(bytes), maxBytes: 1 << 24, maxNodes: 1 << 20, maxDepth: 48, strict: true),
+                  case let .string(name)? = args.first else { return nil }
+            do { return try LoomJSON.fixtureReply(fixture(name, Array(args.dropFirst()))) }
+            catch { failure = error; return nil }
+        })
+        if reply.result == nil, let failure { throw failure }
+        guard reply.result == true || reply.fixtureError != nil else { throw LoomBridgeError.failed }
+        return reply
     }
 
     static func request(_ request: Data, fixture: (([UInt8]) -> [UInt8]?)? = nil, modules: LoomModuleResolver? = nil, resources: ((String) -> String?)? = nil, warnings: ((CompileError) -> Void)? = nil, spent: (Int) -> Void = { _ in }) throws -> Self {
@@ -100,9 +111,8 @@ extension LoomCompiler {
         }
     }
 
-    static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, prune: Bool = false) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+    static func compileDocument(_ source: String, prelude: String?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, prune: Bool = false) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         guard trust == .app || source.utf8.count <= LoomRuntimeLimits.sourceBytes else { throw CompileError(message: "source is larger than 1 MiB", line: 1, column: 1) }
-        let prelude = try preparePrelude()
         let registry = libraries ?? LoomLibraries.standard
         var input: [String: Any] = ["operation": "compile", "prune": prune, "source": source, "id": sourceID as Any, "prelude": prelude != nil,
                                     "trust": trust.name, "lints": warnings != nil, "checks": performanceChecks, "resources": resources != nil,
@@ -112,7 +122,7 @@ extension LoomCompiler {
         request.append(10)
         try request.append(CompilerReply.packed(registry))
         request.append(10)
-        if let prelude { request.append(contentsOf: prelude.text.utf8) }
+        if let prelude { request.append(contentsOf: prelude.utf8) }
         let result = try CompilerReply.request(request, modules: modules, resources: resources, warnings: warnings)
         guard let data = result.document else { throw LoomBridgeError.failed }
         var document = try Document(data: data, limits: trust == .app ? .bundled : DecodeLimits())

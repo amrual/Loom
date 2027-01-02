@@ -50,7 +50,7 @@ public final class LoomCodeEditorView: LoomHostView {
     private var keys: LoomEventMonitor?
 
     public required init(frame: CGRect) {
-        page = LoomApplicationPage(id: "code.editor", document: CodeEditorDocument.document, context: LoomUIContext(theme: ink.theme(), localize: { $0 }), initialState: [:], frame: CGRect(origin: .zero, size: frame.size), trust: .app)
+        page = LoomApplicationPage(id: "code.editor", document: LoomPlans.codeEditor, context: LoomUIContext(theme: ink.theme(), localize: { $0 }), initialState: [:], frame: CGRect(origin: .zero, size: frame.size), trust: .app)
         super.init(frame: frame)
         page.platformView.backgroundToken = "editorBg"
         page.onEvent = { [weak self] name, values in self?.receive(name, values) }

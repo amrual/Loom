@@ -418,6 +418,27 @@ impl Neg for D3 {
     }
 }
 
+#[inline(always)]
+pub(crate) fn clamp_vector(v: V3, limit: f32) -> V3 {
+    let vv = v.len_sq();
+    if vv > limit * limit {
+        if vv == f32::INFINITY && v.x.is_finite() && v.y.is_finite() && v.z.is_finite() {
+            let d = v.to_d3();
+            let len = d.len();
+            let max = f64::from(limit);
+            V3::new(
+                ((d.x / len) * max) as f32,
+                ((d.y / len) * max) as f32,
+                ((d.z / len) * max) as f32,
+            )
+        } else {
+            v * (limit / vv.sqrt())
+        }
+    } else {
+        v
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C, align(16))]
 pub struct F4(pub [f32; 4]);

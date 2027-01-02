@@ -19,24 +19,18 @@ public extension LoomHostedLayer {
 }
 
 extension LoomPageLayers {
-    func hostMedia(_ e: Element, _ l: LoomLayer) {
-        let key = e.style.image
+    func hostMedia(_ e: LoomMediaSlot, _ l: LoomLayer) {
+        let key = e.image
         let change = LoomHostedLayersPlan.sourceChange(from: l.hostedKey, to: key, isPlayback: l.hosted is LoomHostedPlaybackLayer)
         if change == .keepsPlayer { l.hostedKey = key }
         if change == .replaces {
             detachHosted(l)
-            l.hosted = key.hasPrefix("frames:") ? LoomFramesLayer() : hostedLayers?(e.slot)
+            l.hosted = key.hasPrefix("frames:") ? LoomFramesLayer() : hostedLayers?(e)
             l.hostedKey = key
             if let h = l.hosted {
                 l.insertSublayer(h.layer, at: 0)
                 h.mount(in: hostView)
                 if h is LoomHostedMotionLayer { motionHosts.add(l) }
-                if let player = h as? LoomHostedPlaybackLayer {
-                    player.onPlaybackEvent = { [weak self, weak l] event in
-                        guard let self, let element = l?.owner else { return }
-                        self.onMediaPlaybackEvent?(element, event)
-                    }
-                }
                 if h.playsMedia {
                     if h.playbackVisibleAncestorID != nil {
                         viewportPlaybackHosts.add(l)
@@ -47,12 +41,12 @@ extension LoomPageLayers {
                 }
             }
         }
-        guard let h = l.hosted else { dataHostedLayers.remove(l); return }
-        if LoomMediaSource(key)?.isData == true { dataHostedLayers.add(l) } else { dataHostedLayers.remove(l) }
+        guard let h = l.hosted else { dataHostedLayers[l] = nil; return }
+        dataHostedLayers[l] = LoomMediaSource(key)?.isData == true ? e : nil
         LoomLayerTransaction.begin(animated: false)
         let previous = l.hostedSize
         l.hostedSize = l.bounds.size
-        LoomHostedLayersPlan.syncLayer(h, element: e.slot, bounds: l.bounds, previousSize: previous, scale: scale, space: space, theme: theme)
+        LoomHostedLayersPlan.syncLayer(h, element: e, bounds: l.bounds, previousSize: previous, scale: scale, space: space, theme: theme)
         LoomLayerTransaction.commit()
         if h is LoomHostedMotionLayer { showHosted(l, layerHostShown) }
     }
@@ -71,9 +65,9 @@ extension LoomPageLayers {
 
     func reloadHostedMedia(dataID: String) {
         LoomLayerTransaction.begin(animated: false)
-        for l in dataHostedLayers.allObjects {
-            guard let h = l.hosted, let e = l.owner, e.kind == .media, LoomMediaSource(e.style.image)?.dataID == dataID else { continue }
-            h.update(e.slot, size: l.bounds.size, scale: scale, space: space, theme: theme)
+        for (l, e) in dataHostedLayers {
+            guard let h = l.hosted, LoomMediaSource(e.image)?.dataID == dataID else { continue }
+            h.update(e, size: l.bounds.size, scale: scale, space: space, theme: theme)
         }
         LoomLayerTransaction.commit()
     }
@@ -88,7 +82,7 @@ extension LoomPageLayers {
     func unhost(_ l: LoomLayer) {
         detachHosted(l)
         (l.hosted, l.hostedKey) = (nil, nil)
-        dataHostedLayers.remove(l)
+        dataHostedLayers[l] = nil
     }
 
     private func stopHosted(_ l: LoomLayer) {

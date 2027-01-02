@@ -157,6 +157,30 @@ fn a_page_names_the_facts_of_its_sheet_and_missing_facts_are_ordinary() {
 }
 
 #[test]
+fn sheet_close_uses_live_motion_settings_and_only_lands_a_held_region() {
+    let page = open();
+    for (owner, (success, callback, live, animated, morphs, reduced, expected)) in [
+        (true, true, true, Null, Null, false, [true, true, true]),
+        (true, true, true, Bool(false), Null, false, [false, false, true]),
+        (true, true, true, Bool(true), Bool(false), false, [true, false, true]),
+        (true, true, true, Bool(true), Bool(true), true, [true, false, true]),
+        (false, true, true, Null, Null, false, [true, true, false]),
+        (true, false, true, Null, Null, false, [true, true, false]),
+        (true, true, false, Null, Null, false, [true, true, false]),
+    ].into_iter().enumerate() {
+        let id = List(&[Int(11), Int(owner as i64 + 1), Int(1)]);
+        send(&page, &[Text("sheet"), id, Int(0), Null, Bool(false), ROOT[0], ROOT[1], Bool(false), Bool(true)]);
+        send(&page, &ready(&page, id, Null, Bool(true)));
+        send(&page, &[Text("started"), id, Bool(success), Bool(callback), Bool(live)]);
+        ask(&page, &[Text("close"), id, Bool(true), animated, morphs, Bool(reduced)], |r| {
+            let flags = ["animated", "stored", "regionLands"].map(|name| matches!(field(r, name), Bool(true)));
+            assert_eq!(flags, expected, "case {owner}");
+        });
+        send(&page, &[Text("gone"), id, Bool(true)]);
+    }
+}
+
+#[test]
 fn only_a_sheet_that_stops_presses_grows_from_what_was_pressed() {
     let page = open();
     for (case, (button, region)) in [(true, false), (false, true), (false, false)].into_iter().enumerate() {

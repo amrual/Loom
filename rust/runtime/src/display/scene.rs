@@ -25,7 +25,7 @@ use super::remembered::{Remembered, View, locked};
 use super::row_flight::{MovingButton, RowLabel};
 use super::update::Scrolled;
 use super::theme::{Ink, Rgba};
-use super::shader::{EffectFrames, SceneShader, ShaderClock, ShaderFrame};
+use super::shader::{ClockAnchor, EffectFrames, SceneShader, Shader, ShaderArguments, ShaderClock, ShaderFrame};
 use super::wallpaper::{Pattern, Pixels, Turns};
 use crate::hashing::Map;
 use crate::identity::InstanceId;
@@ -219,6 +219,17 @@ struct ShaderPlayback {
     shared: Option<Arc<str>>,
     time: ShaderClock,
     frames: Option<Arc<EffectFrames>>,
+    sample: Option<Box<ShaderSample>>,
+}
+
+struct ShaderSample {
+    anchor: Option<ClockAnchor>,
+    argument_end: Option<f64>,
+    period: f64,
+    next: f64,
+    ready: f64,
+    seconds: f32,
+    arguments: ShaderArguments,
 }
 
 struct PointerBox {
@@ -431,6 +442,7 @@ pub struct Scene {
     glass_tints: super::GlassTints,
     pub wake: Option<f64>,
     paint_wake: Option<f64>,
+    pub shader_due: Option<f64>,
     paint_only: bool,
     pub cleanup: Option<f64>,
     turns_at: Option<f64>,
@@ -578,6 +590,7 @@ impl Scene {
 
     pub(crate) fn repaint_due(&self, shown: f64, now: f64, frames: bool) -> bool {
         self.next(shown, false).is_some_and(|due| now >= due)
+            || self.shader_due.is_some_and(|at| now >= at)
             || frames && now > shown && self.next_wake().is_some_and(|wake| wake <= FRAME)
     }
 
@@ -1198,6 +1211,7 @@ impl Scene {
         self.visited.clear();
         self.kept_ranges.clear();
         self.paint_wake = None;
+        self.shader_due = None;
         (self.wake, self.turns_at, self.field_wake, self.due, self.is_paced) = (None, None, None, f64::INFINITY, false);
     }
 }
@@ -1544,16 +1558,55 @@ impl Pen<'_> {
         self.into.shaders.len() as u32 - 1
     }
 
+    pub(super) fn shader_arguments(&mut self, view: View, shader: &Shader, frame: ShaderFrame) -> ShaderArguments {
+        if !self.unseen && shader.period.is_some()
+            && let Some(clock) = self.into.clocks.get_mut(view.id)
+            && let Some(sample) = clock.sample.as_mut()
+        {
+            if sample.anchor != shader.anchor() || sample.argument_end.zip(frame.time).is_some_and(|(end, now)| now >= end) {
+                clock.sample = None;
+                return shader.arguments;
+            }
+            if Some(sample.period) == shader.period && let (Some(now), Some(end)) = (frame.time, frame.argument_end)
+                && now < end && now < sample.ready
+            {
+                return sample.arguments;
+            }
+            sample.arguments = shader.arguments;
+        }
+        shader.arguments
+    }
+
+    pub(super) fn pace_shader(&mut self, view: View, now: f64, period: f64, end: Option<f64>, anchor: Option<ClockAnchor>, shader: &mut SceneShader) {
+        if self.unseen { return; }
+        let Some(clock) = self.into.clocks.get_mut(view.id) else { return };
+        let sample = clock.sample.get_or_insert_with(|| Box::new(ShaderSample {
+            anchor, argument_end: end, period, next: now, ready: now, seconds: shader.seconds, arguments: shader.arguments,
+        }));
+        sample.argument_end = end;
+        if sample.period == period && now < sample.ready {
+            shader.seconds = sample.seconds;
+        } else {
+            let next = if sample.period == period && now - sample.next < period { sample.next } else { now };
+            sample.period = period;
+            sample.next = next + period;
+            sample.ready = (now + 0.75 * period).max(sample.next - 0.25 * period);
+            sample.seconds = shader.seconds;
+        }
+        self.into.shader_due = self.into.shader_due.into_iter().chain([sample.ready]).chain(end.filter(|at| now < *at)).reduce(f64::min);
+    }
+
     pub(super) fn has_shader_clock(&self, view: View) -> bool {
         self.into.clocks.get(view.id).is_some()
     }
 
     pub(super) fn shader_clock(&mut self, view: View, name: Option<&Arc<str>>, effect: bool) -> &mut ShaderClock {
         let own = self.into.clocks.of_new(view, || ShaderPlayback {
-            shared: name.cloned(), time: ShaderClock::default(), frames: effect.then(Arc::default),
+            shared: name.cloned(), time: ShaderClock::default(), frames: effect.then(Arc::default), sample: None,
         });
         if own.shared.as_ref() != name {
             own.time = ShaderClock::default();
+            own.sample = None;
             own.shared = name.cloned();
         }
         match name {
@@ -2055,7 +2108,8 @@ impl PageLayout {
         into.paint_only = into.wake.is_none();
         into.wake = into.combined_wake();
         into.paint_wake = None;
-        into.due = into.next_wake().map_or(f64::INFINITY, |wake| if wake > FRAME { now + wake } else { now }).min(into.cleanup.unwrap_or(f64::INFINITY));
+        into.due = into.next_wake().map_or(f64::INFINITY, |wake| if wake > FRAME { now + wake } else { now })
+            .min(into.cleanup.unwrap_or(f64::INFINITY)).min(into.shader_due.unwrap_or(f64::INFINITY));
         (into.drawn, into.composed) = (now, now);
         true
     }
@@ -4337,6 +4391,7 @@ impl Traversal<'_> {
                 || shadow_track.is_some()
                 || dresses || groups_row
             {
+                let effect = pen.into.shaders.len();
                 stencil = self.open_effects(opacity, effects, shell, blur, fade, shadow_track, &mut pen);
                 if (dresses || groups_row) && !pen.has_look() {
                     if groups_row { pen.into.turn_origins.push((pen.into.commands.len(), [frame.x, frame.y])); }
@@ -4344,7 +4399,7 @@ impl Traversal<'_> {
                     pen.open(Effect::Opacity(1.0));
                 }
                 if let Some(shader) = effects.and_then(|fx| fx.shader()) {
-                    let reach = shader.reach([frame.width, frame.height]);
+                    let reach = shader.reach([frame.width, frame.height], pen.into.shaders.get(effect));
                     let read = crossing(frame, widened_clip(clip, reach));
                     if reach > 0. && !empty(read) {
                         clip = read;
@@ -5750,6 +5805,27 @@ impl PageLayout {
         Radii { values, smooth }
     }
 
+    fn shader_frame(&self, e: u32, shader: &Shader, native: bool) -> ShaderFrame {
+        let mut frame = ShaderFrame {
+            time: self.movers.time,
+            media_offset: self.movers.media_offset,
+            reduces_motion: self.movers.is_calm,
+            period: if native { None } else { shader.period },
+            argument_end: None,
+            turn: self.movers.paint,
+        };
+        if shader.glides && shader.period.is_some()
+            && let Some(now) = frame.time
+            && let Some(end) = self.movers.shader_argument_end(e)
+        {
+            let deadline = self.transition_pace(e, now).map_or(end, |pace| {
+                now.max(pace.from) + (end - self.clocked_at(e, now)) / pace.speed
+            });
+            frame.argument_end = Some(deadline.next_up());
+        }
+        frame
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn open_effects(
         &self,
@@ -5798,12 +5874,7 @@ impl PageLayout {
             pen.open(Effect::AlphaFilter(index));
         }
         if let Some(shader) = &effects.shader() {
-            let frame = ShaderFrame {
-                time: self.movers.time,
-                media_offset: self.movers.media_offset,
-                reduces_motion: self.movers.is_calm,
-                turn: self.movers.paint,
-            };
+            let frame = self.shader_frame(e, shader, pen.native_cycle());
             shader.open(self.view(e), shell, frame, pen);
         }
         let mask_operand = effects.mask()?;
@@ -6058,12 +6129,7 @@ impl PageLayout {
             }
         }
         if let Some(shader) = shader {
-            let shader_frame = ShaderFrame {
-                time: self.movers.time,
-                media_offset: self.movers.media_offset,
-                reduces_motion: self.movers.is_calm,
-                turn: self.movers.paint,
-            };
+            let shader_frame = self.shader_frame(pen.element, shader, pen.native_cycle());
             if shader.replaces_fill() {
                 return shader.fill(self.view(pen.element), shell, shader_frame, pen);
             }

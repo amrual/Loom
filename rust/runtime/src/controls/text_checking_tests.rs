@@ -293,6 +293,25 @@ fn misspelling_at_or_before_the_caret() {
 }
 
 #[test]
+fn growing_a_composition_keeps_later_paragraphs_in_the_pending_check() {
+    let mut session = Session::default();
+    let original = units("a字\ntypo");
+    session.record(Span::new(0, original), 0, original);
+    assert_eq!(session.take_pending(true), None);
+    let draft = units("文字入力の候補😀");
+    let length = original + draft - 1;
+    session.record(Span::new(1, draft), draft - 1, length);
+    assert_eq!(session.take_pending(true), None);
+    session.record(Span::new(2, 2), 2, length + 2);
+    assert_eq!(session.take_pending(false), Some(Span::new(0, length + 2)));
+    assert_eq!(session.take_pending(false), None);
+    let part = Span::new(4, 8);
+    assert_eq!(record_edit(Some(part), Span::new(7, 3), 2, 40), Span::new(4, 10));
+    assert_eq!(record_edit(Some(part), Span::new(7, 3), 0, 40), part);
+    assert_eq!(record_edit(Some(part), Span::new(14, 3), 2, 40), Span::new(4, 13));
+}
+
+#[test]
 fn session_defers_pending_while_composing_and_rechecks_skipped_when_caret_leaves() {
     let mut session = Session::default();
     session.record(Span::new(10, 3), 3, 20);

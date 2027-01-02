@@ -1,6 +1,6 @@
 use super::elements::{Advice, Elements};
 use super::{
-    expression::{self, Resolver, evaluate},
+    expression::{Resolver, evaluate},
     screen::Screen,
     values::with_inputs,
 };
@@ -45,12 +45,12 @@ impl Screen<'_> {
         }
         let resolver = super::screen::ScreenResolver(std::cell::RefCell::new(&mut *self));
         let value = evaluate(e, &resolver)?;
-        if value.is_truthy() {
-            return self.settle();
+        if let Some(message) = loom_compiler::fixture::expression::expectation_failure(
+            e, &value, &resolver, super::values::compute,
+        ) {
+            return Err(message);
         }
-        let message = expression::failure(e, &resolver)
-            .unwrap_or_else(|_| format!("{} is {}", expression::source(e), value.text()));
-        Err(format!("expectation failed: {message}"))
+        self.settle()
     }
     pub fn command(&mut self, step: &Step) -> Result<(), String> {
         if step.name == "expect"

@@ -167,7 +167,6 @@ impl Request {
         self
     }
 
-    /// The same checks in the same order as `DevInspectorRequest.parse`.
     pub fn parse(data: &[u8], token: &str, input_allowed: bool) -> Result<Self, Error> {
         let object = if data.len() <= Self::MAX_SIZE {
             json::read(data, 32_768, 24, false)
