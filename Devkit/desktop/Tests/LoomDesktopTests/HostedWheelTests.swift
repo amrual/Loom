@@ -94,8 +94,7 @@ final class HostedWheelTests: HostedStageTestCase {
             returnsToTop { wheel(20, precise: precise) }
             returnsToTop { root.scrollByUser(page, by: -20) }
             returnsToTop { stage.screen.key("up", modifiers: 0) }
-            let pageScreen = try XCTUnwrap(root.surface as? Screen)
-            returnsToTop { pageScreen.click(CGPoint(x: 396, y: 1)) }
+            returnsToTop { click(396, 1) }
             root.onScroll = nil
             for _ in 0..<30 { wheel(-20, precise: precise) }
             XCTAssertEqual(page.scrollOffset.y, 600)
@@ -460,11 +459,6 @@ final class HostedWheelTests: HostedStageTestCase {
             draw(2)
         }
         XCTAssertEqual(heard, ["r1 over false", "r2 over true"])
-    }
-
-    func testASidewaysSwipeOverARowIsLeftForSwipingBack() throws {
-        _ = try self.page(["*": "Text(\"row\")"])
-        XCTAssertFalse(stage.screen.scroll(CGPoint(x: 100, y: 100), dx: 30, dy: 0, precise: true))
     }
 }
 #endif

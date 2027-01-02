@@ -64,7 +64,7 @@ final class ScenePanelTests: ScreenTestCase {
         }
 
         let middle = CGPoint(x: element.frame.width / 2, y: element.frame.height / 2)
-        screen.move(try projected(middle), held: false)
+        screen.hover(try projected(middle), cause: .move)
         screen.key("tab", modifiers: 0)
         let control = try XCTUnwrap(screen.focused)
         XCTAssertEqual(control.style.id, "focus")
@@ -79,7 +79,7 @@ final class ScenePanelTests: ScreenTestCase {
 
         for point in [CGPoint(x: 15, y: 25), CGPoint(x: 85, y: 75)] {
             let image = try projected(point)
-            screen.move(image, held: false)
+            screen.hover(image, cause: .move)
             let pointerFrame = screen.window(control).bounds(local)
             XCTAssertGreaterThan(abs(pointerFrame.width - centerFrame.width) + abs(pointerFrame.height - centerFrame.height), 0.1)
             assertFrame(try XCTUnwrap(screen.focusRing).frame, ring.frame)
@@ -128,7 +128,7 @@ final class ScenePanelTests: ScreenTestCase {
         try checkCenter(firstRing)
         try checkCenter(firstNode)
         for point in [CGPoint(x: 15, y: 25), CGPoint(x: 85, y: 75)] {
-            screen.move(try projected(point), held: false)
+            screen.hover(try projected(point), cause: .move)
             let ring = try XCTUnwrap(screen.focusRing).frame
             let node = try XCTUnwrap(screen.accessNodes(readsSensitive: true).first { $0.element === control }).frame
             try checkCenter(ring)
@@ -148,7 +148,7 @@ final class ScenePanelTests: ScreenTestCase {
         XCTAssertGreaterThan(control.frame.width, control.layerFrame.width)
         XCTAssertGreaterThan(control.frame.height, control.layerFrame.height)
         let middle = CGPoint(x: control.layerFrame.midX, y: control.layerFrame.midY)
-        screen.move(try projected(middle), held: false)
+        screen.hover(try projected(middle), cause: .move)
         let local = CGRect(origin: .zero, size: control.layerFrame.size)
         let initial = try XCTUnwrap(screen.accessNodes(readsSensitive: true).first { $0.element === control }).frame
         XCTAssertFalse(initial.isEmpty)
@@ -161,7 +161,7 @@ final class ScenePanelTests: ScreenTestCase {
         XCTAssertEqual(localCenter.x, middle.x, accuracy: 1e-5)
         XCTAssertEqual(localCenter.y, middle.y, accuracy: 1e-5)
         for point in [CGPoint(x: 15, y: 25), CGPoint(x: 85, y: 75)] {
-            screen.move(try projected(point), held: false)
+            screen.hover(try projected(point), cause: .move)
             let native = screen.layer(control).bounds(local)
             let actual = try XCTUnwrap(screen.accessNodes(readsSensitive: true).first { $0.element === control }).frame
             XCTAssertEqual(actual, initial)
@@ -173,7 +173,7 @@ final class ScenePanelTests: ScreenTestCase {
         let views = "VStack(spacing: 0) { Rect().fill(\"#ff0000\").hoverColor(\"#00ff00\").frame(width: 100, height: 50); Rect().fill(\"#0000ff\").frame(width: 100, height: 50) }"
         let screen = try open(scene(panel(views)))
         func asks(_ x: Double, _ y: Double) -> Bool {
-            screen.move(CGPoint(x: x, y: y), held: false)
+            screen.hover(CGPoint(x: x, y: y), cause: .move)
             return screen.awaitsFrame
         }
         _ = asks(100, 125)

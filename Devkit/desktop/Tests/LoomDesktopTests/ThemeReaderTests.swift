@@ -47,7 +47,7 @@ final class ThemeReaderTests: ScreenTestCase {
         Rect().fillWidth().fillHeight().onTap { t = ["card": "#0000ff"] }
         """)
         XCTAssertEqual(numbers(screen.runtime.value(of: "card")), [1, 0, 0, 1])
-        screen.click(point)
+        _ = try pictureData(screen, steps: [.click(point.x, point.y)])
         screen.frame(size, scale: 1, time: 1)
         XCTAssertEqual(numbers(screen.runtime.value(of: "card")), [0, 0, 1, 1])
     }
