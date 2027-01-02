@@ -386,7 +386,7 @@ final class HostTests: ScreenTestCase {
         screen.emitted = { widths += $1.map(\.text); return true }
         Desktop.pause = { _ in decoded += 1 }
         defer { Desktop.pause = nil }
-        XCTAssertTrue(try runLed(screen, options))
+        XCTAssertTrue(try Desktop.run(screen, options))
         let values = widths.compactMap(Double.init)
         guard values.count == 3 else { return XCTFail("\(widths)") }
         XCTAssertGreaterThan(values[0], 0)
@@ -397,7 +397,7 @@ final class HostTests: ScreenTestCase {
 
     private func pictures(_ screen: Screen, _ names: [String]) throws -> [String: CGRect] {
         screen.images.wear(icons: nil, pictures: { ([UInt8(names.firstIndex(of: $0) ?? 0), 0, 0, 255], 1, 1) })
-        let drawn = try paintedImages(names) { XCTAssertTrue(try runLed(screen, Options(["pictures.loom", "--shot", temporaryFile(".png").path]))) }
+        let drawn = try paintedImages(names) { XCTAssertTrue(try Desktop.run(screen, Options(["pictures.loom", "--shot", temporaryFile(".png").path]))) }
         return Dictionary(drawn.map { ($0.name, $0.rect) }, uniquingKeysWith: { _, next in next })
     }
 

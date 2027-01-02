@@ -414,7 +414,6 @@ func presentFrame(_ screen: Screen, _ size: CGSize, scale: Double = 1) {
 func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)? = nil, step: @escaping (Int) -> Bool = { _ in false }) throws -> Data {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
     capture = (frame, step)
-    if frame == nil, Desktop.stage != nil, let page = Desktop.main.lead() { loom_host_open_window(0, "", Float(size.width), Float(size.height), false, false, page) }
     defer { capture = nil; try? FileManager.default.removeItem(at: file) }
     XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), Float(scale), { width, height, scale, time in
         if let paint = capture?.frame { paint(Double(scale)) } else { LoomDesktopTests.frame(width, height, scale, time) }
