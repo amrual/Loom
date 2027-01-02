@@ -239,6 +239,7 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
     case (8, 18...): taken = String(bytes: told[18...], encoding: .utf8).map { Desktop.stage?.dropExternalText(told[1], $0, at: CGPoint(x: number(2), y: number(10))) == true } ?? false
     case (9, 27): taken = Screen.Pinch(rawValue: UInt32(told[2])).map { Desktop.stage?.offersPinch(told[1] != 0 ? .rotate : .magnify, CGPoint(x: number(3), y: number(11)), by: number(19), $0) == true } ?? false
     case (5, 1): taken = Desktop.stage?.mayMoveText != false
+    case (10, 1): taken = Desktop.stage?.coversPage == true
     case (6, 9), (6, 25):
         if told.count > 9 { Desktop.stage?.stopTyping() }
         Desktop.stage?.screen.pageTypes(told)
