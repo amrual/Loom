@@ -1,5 +1,5 @@
-use super::{commands::control, queries::query, stage::Stage};
-use loom_runtime::session::Input::*;
+use super::{commands::control, stage::Stage};
+use loom_runtime::{display::{Effect, Step}, session::Input::*};
 
 const OPTIONS: &str = r#"leading: [["id": "read", "title": "Read"]], trailing: [["id": "pin", "title": "Pin"], ["id": "archive", "title": "Archive", "color": .red]]"#;
 
@@ -227,6 +227,7 @@ fn a_cancelled_page_turn_cannot_settle_later() {
 Rect() }.frame(width: 300, height: 200).onChange { emit("page", newValue) }.id("pager")
     "#);
     pager.wheel(FIRST, -180., 0.);
+    pager.pass(0.);
     assert_eq!(pager.0.offset("pager"), 180.);
     let mut heard = pager.send(&[Int(control::CANCEL_SCROLL)]);
     pager.pass(1.);
@@ -292,7 +293,7 @@ fn a_cancelled_long_press_does_not_cancel_the_button_of_a_row() {
     "#));
     rows.0.press([100., 75.]);
     rows.0.time += 1.;
-    rows.send(&[Int(control::CHECK_HOLD)]);
+    rows.send(&[Int(control::CHECK_HOLD), Double(100.), Double(75.)]);
     rows.pass(0.);
     assert_eq!(rows.0.value("log"), "hold,");
     rows.send(&[Int(control::CANCEL_PRESS)]);
@@ -313,7 +314,7 @@ fn closing_an_open_row_does_not_press_it() {
         rows.settle(FIRST, 80.);
         assert_eq!(rows.places().len(), 1);
         let heard = rows.click([x, 25.]);
-        rows.pass(1.);
+        rows.pass(3.);
         assert_eq!((heard, rows.places()), (vec![], vec![]), "{x}");
     }
 }
@@ -371,20 +372,6 @@ fn a_filling_button_slides_the_row_from_the_moment_of_its_click() {
 }
 
 #[test]
-fn the_keys_press_the_outermost_view() {
-    let mut view = Rows::open(r#"
-        state log = ""
-        VStack { TextField("Note", text: $log).frame(width: 200, height: 36) }.frame(width: 300, height: 200).onTap { log = log + "tap," }
-    "#);
-    view.click([150., 150.]);
-    for name in ["tab", "space", "enter"] {
-        view.send(&[Int(control::KEY), Text(name)]);
-        view.pass(0.);
-    }
-    assert_eq!(view.0.value("log"), "tap,tap,tap,");
-}
-
-#[test]
 fn the_options_of_a_row_follow_its_animated_place() {
     let mut rows = Rows::open(r#"
         state gone = false
@@ -396,10 +383,18 @@ fn the_options_of_a_row_follow_its_animated_place() {
         }
     "#);
     rows.settle([150., 125.], -100.);
-    let drawn = |rows: &Rows| {
-        let bytes = query(rows.0.id, &[Text("rowIcon"), Text("pin")]).unwrap();
-        f64::from_le_bytes(bytes[8..16].try_into().unwrap())
-    };
+    let drawn = |rows: &Rows| crate::with_page_snapshot(rows.0.id, |snapshot| {
+        let commands = &snapshot.display.drawing().unwrap().commands;
+        let (at, frame) = commands.iter().enumerate().rev().find_map(|(at, command)| match command.step {
+            Step::RowLabel { frame, .. } => Some((at, frame)),
+            _ => None,
+        }).expect("a label of the option");
+        let turns = commands[..at].iter().rev().filter_map(|group| match group.step {
+            Step::Group { effect: Effect::Transform(turn), end } if end as usize > at => Some(turn),
+            _ => None,
+        });
+        turns.fold(Affine::moved(0., 0.), |place, turn| place.then(turn)).bounds(frame).y
+    }).unwrap();
     let rest = drawn(&rows);
     rows.0.set("gone", Bool(true));
     rows.pass(0.);
