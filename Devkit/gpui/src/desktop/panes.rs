@@ -2461,7 +2461,7 @@ mod tests {
             let key = vec![(2, 0), (2, 1)];
             let every = [vec![(4, 0)], key.clone(), key.clone(), key.clone(), key];
             assert_eq!(first, every);
-            assert_eq!(heard(cx)[1..], every[1..], "after the page that held the keys left");
+            assert_eq!(heard(cx), every, "after the page that held the keys left");
             VIEWS.take();
             OFFERS.take();
             assert!(loom_bridge::loom_bridge_free(outer));

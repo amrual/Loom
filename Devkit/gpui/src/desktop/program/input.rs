@@ -1188,7 +1188,12 @@ impl Page {
             return;
         }
         let (typist, is_moved) = self.hand_keys();
-        let Some(typist) = typist else { return };
+        let Some(typist) = typist else {
+            if !is_for_host {
+                self.host_takes_text(&edit);
+            }
+            return;
+        };
         if is_moved {
             return typist.publish();
         }
