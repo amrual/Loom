@@ -1416,7 +1416,7 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn lies_on_open_row(&mut self, point: Point, slide: Option<Scroll>) -> Result<bool> {
-        let row = self.layout.active_row().and_then(|(element, size, offset)| Some((self.layout.instance(element)?, size, offset)));
+        let row = self.layout.active_row().filter(|_| self.layout.wants_open_row()).and_then(|(element, size, offset)| Some((self.layout.instance(element)?, size, offset)));
         let Some((instance, size, offset)) = row else { return Ok(false) };
         self.after_slide(slide, |controls, scene, _| controls.lies_on_row(scene, instance, size, offset, point))
     }

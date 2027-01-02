@@ -55,6 +55,7 @@ fn under(page: u64, at: Point) -> Option<(Vec<(String, InstanceId, bool, Point)>
     with(page, |page| {
         let targets = pointer::targets(page, at, None, &[])?;
         if targets.bar.is_some() { return None; }
+        if page.lies_on_open_row(at, None).unwrap_or(false) { return Some((Vec::new(), true)); }
         let mut under = Vec::new();
         let is_whole = pointer::inner_at(page, targets.children, |name, slot, local| {
             under.push((name.to_owned(), slot.id, slot.blocks, local));
