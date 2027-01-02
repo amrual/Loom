@@ -311,7 +311,7 @@ fn closing_an_open_row_does_not_press_it() {
                 Rect().frame(width: 180, height: 50).onPress {{ emit("press", pressed) }}.reveal({OPTIONS}) {{ }}
             }}.fillWidth().fillHeight()
         "#));
-        rows.settle(FIRST, 80.);
+        rows.settle(FIRST, -80.);
         assert_eq!(rows.places().len(), 1);
         let heard = rows.click([x, 25.]);
         rows.pass(3.);

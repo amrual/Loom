@@ -53,11 +53,12 @@ fn closing_an_open_row_over_an_inner_page_presses_the_inner_page_only_beside_the
     "#);
     for (x, wanted) in [(210., vec![]), (270., vec!["child child"])] {
         let heard = run(&outer, r#"Rect().fillWidth().fillHeight().onTap { emit("child") }"#, &[
-            &|page| swipe(page, 80.),
+            &|page| swipe(page, -80.),
             &|page| {
                 down(page, x);
                 up(page, x);
             },
+            &|page| page.wait(1.),
         ]);
         assert_eq!(heard, (vec![], wanted.into_iter().map(str::to_owned).collect()), "x = {x}");
     }
@@ -73,6 +74,7 @@ fn a_swipe_drag_of_an_inner_page_is_cancelled_only_once() {
             turn(page, 150., 30., TouchPhase::Moved);
             turn(page, 150., 0., TouchPhase::Ended);
         },
+        &|page| page.wait(1.),
     ]);
     let phases: Vec<_> = heard.iter().map(|event| event.split('"').nth(1).unwrap()).collect();
     assert_eq!(phases, ["began", "changed", "cancelled", "began", "changed", "ended"], "{heard:?}");
@@ -90,6 +92,7 @@ fn a_button_pressed_in_an_inner_page_that_went_away_does_not_run() {
             &|page| down(page, 270.),
             &|page| _ = page.set("gone", Input::Bool(gone)),
             &|page| up(page, 270.),
+            &|page| page.wait(1.),
         ]);
         let wanted = if gone { vec![] } else { vec![r#"child swipe Int(0) Text("archive")"#] };
         assert_eq!(heard, wanted, "gone = {gone}");
