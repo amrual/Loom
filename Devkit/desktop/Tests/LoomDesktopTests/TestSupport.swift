@@ -409,9 +409,53 @@ func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)?
     capture = (frame, step)
     defer { capture = nil; try? FileManager.default.removeItem(at: file) }
     XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), Float(scale), { width, height, scale, time in
-        if let paint = capture?.frame { paint(Double(scale)) } else { LoomDesktop.frame(width, height, scale, time) }
-    }, mouse, scroll, key, { capture?.step(Int($0)) == true ? 0 : -1 }))
+        if let paint = capture?.frame { paint(Double(scale)) } else { LoomDesktopTests.frame(width, height, scale, time) }
+    }, { capture?.step(Int($0)) == true ? 0 : -1 }))
     return try Data(contentsOf: file)
+}
+
+func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
+    let size = CGSize(width: Double(width), height: Double(height))
+    Desktop.stage?.arrange(in: size, scale: Double(scale), time: time)
+    Desktop.screen?.frame(size, scale: Double(scale), time: time)
+}
+
+func scrolls(at _: CGPoint, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+    XCTFail("the wheel press asks the page in Rust", file: file, line: line)
+    return false
+}
+
+func fingerTarget(_: UInt32, _: Float, _: Float) -> LoomHostFingerTarget {
+    XCTFail("the finger asks the page in Rust")
+    return .init()
+}
+
+private func told(_ kind: UInt8, _ head: [UInt8] = [], _ words: [UInt32] = [], _ numbers: [Float] = [], _ text: String = "") -> [UInt8] {
+    [kind] + head + words.flatMap { word in (0 ..< 4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }
+        + numbers.flatMap { number in (0 ..< 8).map { UInt8(truncatingIfNeeded: Double(number).bitPattern >> ($0 * 8)) } } + Array(text.utf8)
+}
+
+func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
+    _ = offered(told(0, [], [kind == 6 ? 0 : kind == 7 ? 1 : kind, button, clicks, modifiers], [x, y]))
+}
+
+func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool, modifiers: UInt32 = 0) {
+    for turn: UInt8 in 0 ... 1 where offered(told(1, [turn, precise ? 1 : 0], [modifiers], [x, y, dx, dy])).flags & 1 != 0 { return }
+}
+
+func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
+    guard kind == 0 else { _ = offered(told(2, [2], [modifiers])); return }
+    guard Int(code) < Screen.keys.count else { return }
+    for turn: UInt8 in 0 ... 1 where offered(told(2, [turn], [modifiers], [], Screen.keys[Int(code)])).flags & 1 != 0 { return }
+}
+
+func keyUp(_ name: String, physical: UInt32 = 0) {
+    _ = offered(told(3, [], [physical], [], name))
+}
+
+func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil, physical: UInt32 = 0) {
+    let ends = [range, selected].flatMap { $0.map { [UInt32($0.lowerBound), UInt32($0.upperBound)] } ?? [.max, .max] }
+    _ = offered(told(4, [], [kind, physical, session] + ends, [], text))
 }
 
 func paintedData(_ size: CGSize, _ frame: @escaping (Double) -> Void) throws -> Data { try captureData(size, frame: frame) }

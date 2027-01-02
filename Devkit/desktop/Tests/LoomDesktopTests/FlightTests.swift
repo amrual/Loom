@@ -251,7 +251,7 @@ final class FlightTests: XCTestCase {
         XCTAssertEqual(inner.placement.apply(.zero), place)
     }
 
-    func testAProtectedViewGivesNoPictureAndStillFlies() throws {
+    func testAProtectedViewGivesNoPictureAndNoFlight() throws {
         let inside = """
         ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) { SECRET }.frame(width: 200, height: 40).margin(leading: 20, top: 10).flightSource("send")
@@ -267,12 +267,10 @@ final class FlightTests: XCTestCase {
         for (name, layout, input) in protected {
             let scene = try Scene(layout, ["list": Self.history, "input": input, "inner": "ZStack { \(secret) }"])
             scene.frame(0)
-            XCTAssertTrue(scene["input"].launchFlight("send", parks: true), name)
-            XCTAssertEqual(scene.window.flights?.held.count, 0, name)
+            XCTAssertFalse(scene["input"].launchFlight("send", parks: true), name)
+            XCTAssertEqual(scene.window.flights?.held.count ?? 0, 0, name)
             showRows(2, in: scene, at: 0.1)
-            let landing = landings(scene["list"]).first
-            XCTAssertEqual(numbers(landing, "x", "y", "w", "h"), [-180, -130, 200, 40], name)
-            XCTAssertEqual(landing?["ghost"], .null, name)
+            XCTAssertTrue(landings(scene["list"]).isEmpty, name)
             scene.frame(0.31)
             XCTAssertTrue(scene.isAtRest, name)
         }

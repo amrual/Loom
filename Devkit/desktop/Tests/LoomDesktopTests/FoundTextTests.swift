@@ -181,7 +181,6 @@ final class FoundTextTests: DesktopTextTestCase {
     }
 
     func testThePageItselfFindsAndRevealsItsRows() throws {
-        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         let (view, screen, _) = try show("""
         ScrollView { List(spacing: 0) { for i in range(0, 60) key i {
             VStack(alignment: .leading) { Text("row \\(i) needle").padding(h: 10).id("row_\\(i)") }.frame(height: 30)

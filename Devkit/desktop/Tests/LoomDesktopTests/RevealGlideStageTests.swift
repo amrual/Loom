@@ -44,7 +44,7 @@ final class RevealGlideStageTests: DesktopStageTestCase {
         for _ in 0..<2 {
             _ = RunLoop.main.run(mode: .default, before: .distantPast)
             Desktop.ahead += 0.5
-            LoomDesktop.frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
+            LoomDesktopTests.frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
         }
         for clock in [try XCTUnwrap(screen).clock, stage.screen.clock] { clock.uptime = { 0 } }
         frame(at: 0)

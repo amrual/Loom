@@ -226,7 +226,7 @@ final class HostApplicationTests: XCTestCase {
             main { application.terminate() }
         }
         XCTAssertTrue(LinuxPlatform.run {
-            loom_host_run("Loom window smoke", 480, 320, "", { _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _ in })
+            loom_host_run("Loom window smoke", 480, 320, "")
         })
         wait(for: [finished], timeout: 1)
         XCTAssertFalse(application.isRunning)

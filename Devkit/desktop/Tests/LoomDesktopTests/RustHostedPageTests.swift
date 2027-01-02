@@ -111,17 +111,25 @@ final class RustHostedPageTests: XCTestCase {
         let field = "TextField(\"Password\").secretField(\"word\").frame(width: 200, height: 30)"
         let later = "state on = false\nVStack { Button(\"On\").frame(width: 400, height: 100).onTap { on = true }; if on { \(field) } }"
         for source in [field, later, "component Door() { \(field) }\nVStack { Door() }", "ScrollView { VStack { for i in range(9) key i { \(field) } } }", "Text(\"\").secretText(\"word\")"] {
-            try compare(source) {
-                let screen = try open(source, size), empty = try pictureData(screen)
-                XCTAssertTrue(screen.drawsRustPage, source)
-                let pressed = try pictureData(screen, steps: [.click(200, 50), .wait(1)])
-                XCTAssertEqual([screen.editing, screen.drawsRustPage], [source == field, source != field], source)
-                screen.setSecretText("held", for: "word")
-                let protected = try pictureData(screen, steps: [.wait(1)])
-                XCTAssertFalse(screen.drawsRustPage, source)
-                return (empty + pressed + protected, [], 0)
-            }
+            let screen = try open(source, size), empty = try pictureData(screen)
+            XCTAssertTrue(screen.drawsRustPage, source)
+            let pressed = try pictureData(screen, steps: [.click(200, 50), .wait(1)])
+            XCTAssertEqual([screen.editing, screen.drawsRustPage], [source == field, source != field], source)
+            screen.setSecretText("held", for: "word")
+            let protected = try pictureData(screen, steps: [.wait(1)])
+            XCTAssertFalse(screen.drawsRustPage, source)
+            for (step, picture) in [empty, pressed, protected].enumerated() { XCTAssertEqual(try colours(picture), [[0, 0, 0, 255]], "\(step) \(source)") }
         }
+    }
+
+    private func colours(_ picture: Data) throws -> Set<[UInt8]> {
+        let file = temporaryFile(".png")
+        try picture.write(to: file)
+        let id = loom_image_open(file.path)
+        defer { loom_image_close(id) }
+        var bytes = [UInt8](repeating: 0, count: Int(loom_image_width(id)) * Int(loom_image_height(id)) * 4)
+        XCTAssertTrue(loom_image_copy(id, &bytes, bytes.count))
+        return Set(stride(from: 0, to: bytes.count, by: 4).map { Array(bytes[$0 ..< $0 + 4]) })
     }
 
     func testARustPageThatIsTurnedScaledFadedBlendedOrRoundedDrawsAsSwiftAndTakesPresses() throws {

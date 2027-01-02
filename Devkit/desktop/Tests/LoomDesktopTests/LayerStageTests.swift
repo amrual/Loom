@@ -863,7 +863,6 @@ final class LayerStageTests: LayerWindowTestCase {
     }
 
     func testAPageShowsEveryNewPictureOfALayerThatComesAndGoes() throws {
-        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         let (red, blue) = try (tile([0, 0, 255, 255]), tile())
         let turn = { (page: LoomView, _: SimpleLayer) in _ = page.handle("turn", []) }
         let steps: [(name: String, color: String, act: (LoomView, SimpleLayer) -> Void)] = [
@@ -930,12 +929,9 @@ final class LayerStageTests: LayerWindowTestCase {
     }
 
     func testARustPageDrawsAPictureLayerOfTheAppAsSwift() throws {
-        let was = RustHostedPage.isOn
-        defer { RustHostedPage.isOn = was }
         for (second, isRound, inRust) in [("film:b", false, true), ("film:b", true, false), ("film:a:tint", false, false)] {
             let source = "component Tinted(name) { Media(name).color(\"text\") }\nZStack(alignment: .topLeading) { Tinted(\"film:a:tint\").frame(width: 48, height: 48).margin(leading: 30, top: 20); Tinted(\"\(second)\").frame(width: 60, height: 40).margin(leading: 120, top: 70); Rect().fill(\"#00ff00\").frame(width: 20, height: 20).margin(leading: 40, top: 30) }.fillWidth().fillHeight()"
             let shown = try [true, false].map { rust in
-                RustHostedPage.isOn = rust
                 let films = [LoomHostedArtwork(), LoomHostedArtwork()], page = try page(source) { films[$0.frame.width == 48 ? 0 : 1] }
                 for film in films {
                     film.layer.contents = try XCTUnwrap(LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [255, 255, 0, 255]))
@@ -956,7 +952,6 @@ final class LayerStageTests: LayerWindowTestCase {
     }
 
     func testAPointerRestingOverARustPageAsksForNoFurtherFrame() throws {
-        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         let source = ##"Rect().fill("#00ff00").onHover { }.fillWidth().fillHeight()"##
         let view = try page(source) { _ in nil }
         try show(view)
@@ -1385,7 +1380,6 @@ final class LayerStageTests: LayerWindowTestCase {
     }
 
     func testHostedLayersReturnAfterScrollingPastThem() throws {
-        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         let source = """
         ScrollView {
             List(spacing: 0) {

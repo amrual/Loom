@@ -277,7 +277,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testProjectedMediaFollowTreeOrderWhenRowsChange() throws {
-        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         let (stage, view, _) = try slotted("""
             state count = 3
             on replace(n) { count = n }
@@ -307,7 +306,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func showFilm(_ next: Film? = nil) throws -> (DesktopStage, LoomView, Screen, Film) {
-        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         let film = Film()
         film.layer.backgroundColor = .white
         let item = "Media(\"film\").frame(width: 40, height: 40)"
@@ -395,14 +393,13 @@ final class DesktopStageTests: LayerWindowTestCase {
         let source = "state page = 0\nZStack(alignment: .topLeading) { Rect().frame(width: 10, height: 10).opacity(page > 0 ? 0.5 : 1).animation(duration: 5)\nPager(selection: $page) { Media(\"a\").frame(width: 140, height: 100); Media(\"b\").fillWidth().fillHeight(); Media(\"c\").fillWidth().fillHeight() }.frame(width: 100, height: 100).margin(leading: 20) }.fillWidth().fillHeight()"
         let size = CGSize(width: 240, height: 100), clip = CGRect(x: 20, y: 0, width: 100, height: 100)
         #if os(Linux) || os(Windows)
-        let modes = [false, true], setRust = { (on: Bool) in self.hold(RustHostedPage.isOn, on) { RustHostedPage.isOn = $0 } }, checkRust = { (s: Screen?, on: Bool) in XCTAssertEqual(s?.drawsRustPage, on || RustHostedPage.rustOnly) }
+        let modes = [true], checkRust = { (s: Screen?, on: Bool) in XCTAssertEqual(s?.drawsRustPage, on) }
         #else
-        let modes = [false], setRust: (Bool) -> Void = { _ in }, checkRust: (Screen?, Bool) -> Void = { _, _ in }
+        let modes = [false], checkRust: (Screen?, Bool) -> Void = { _, _ in }
         #endif
         hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
         for inRust in modes {
             LoomStandardLibrary.reduceMotionOverride = false
-            setRust(inRust)
             hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
             prepareDesktopText()
             let pages = (0..<3).map { _ in LoomHostView(frame: .zero) }
@@ -435,10 +432,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testTheHostHearsOfAChangeMadeInAFrame() throws {
-        let wasOn = RustHostedPage.isOn
-        defer { RustHostedPage.isOn = wasOn }
         for inRust in [false, true] {
-            RustHostedPage.isOn = inRust
             let (stage, view, slot) = try slotted("import time\nstate late = false\nstate told = false\nstate drawn = 0 from time.frame()\non run { after(1) { late = true } }\nMedia(late ? \"after\" : \"before\").frame(width: 20, height: 10)")
             var heard: [Value?] = [], shown: [String] = []
             slot.onUpdate = { shown.append($0.style.image) }
@@ -1813,7 +1807,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testTheBarShowsWhatAClickInTheListCounted() throws {
         for inRust in [false, true] {
-            hold(RustHostedPage.isOn, inRust) { RustHostedPage.isOn = $0 }
             let page = Page("0", try LoomCompiler.compile("state count = \"0\"\nstate box = nil\nScrollView { Rect().fillWidth().frame(height: 200).onTap { count = count == \"0\" ? \"1\" : \"2\" }.id(\"row\") }.geometry($box)"), context(.standard))
             try start(page)
             page.document.onUpdate = { [unowned page] _ in page.barTitle = page.document.value(of: "count")?.asString ?? "" }
@@ -1835,7 +1828,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
         """
         for (inRust, isBack) in [(false, false), (false, true), (true, false), (true, true)] {
-            hold(RustHostedPage.isOn, inRust) { RustHostedPage.isOn = $0 }
             var hosts: [String: LoomHostView] = [:], heard: [Value?] = []
             let moves: Value = .list(isBack ? [] : ["02"]), name = "in Rust: \(inRust), back: \(isBack)"
             let view = try shownView(source, media: { element, _ in
@@ -3902,13 +3894,14 @@ final class DesktopStageTests: LayerWindowTestCase {
         for order in [LoomHostView.Order.above, .below] {
             let host = try present(part, in: view, order)
             draw()
+            try showAsDrawn([XCTUnwrap(view.surface as? Screen), stage.screen])
             XCTAssertFalse(stage.screen.showsGuarded)
             view.runtime.set("protects", .bool(true))
             settle()
             XCTAssertTrue(stage.screen.showsGuarded, "\(order)")
             host.isHidden = true
             draw()
-            XCTAssertFalse(stage.screen.showsGuarded)
+            XCTAssertTrue(stage.screen.showsGuarded, "\(order)")
             view.runtime.set("protects", .bool(false))
             settle()
         }
@@ -6273,7 +6266,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         holdCaretClock()
         func place(_ view: LoomHostView, in box: LoomHostView, rust: Bool) throws {
             let page = try hosted("ZStack { Media(\"slot\").frame(width: 180, height: 50) }.frame(width: 200, height: 60)", box.bounds)
-            hold(RustHostedPage.isOn, rust) { RustHostedPage.isOn = $0 }
             view.removeFromSuperview()
             page.media = { _, _ in LoomViewSlot(view) }
             box.addSubview(page)

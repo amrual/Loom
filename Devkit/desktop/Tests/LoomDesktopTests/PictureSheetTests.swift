@@ -10,7 +10,7 @@ import XCTest
 final class PictureSheetTests: XCTestCase {
     override func setUp() {
         let file = temporaryFile(".png")
-        XCTAssertTrue(loom_host_capture(file.path, 1, 1, 1, { _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _ in }, { _ in -1 }), "The drawing list still holds what earlier tests painted")
+        XCTAssertTrue(loom_host_capture(file.path, 1, 1, 1, { _, _, _, _ in }, { _ in -1 }), "The drawing list still holds what earlier tests painted")
     }
 
     func testPictureBytesAreBlueGreenRedAlphaOfEveryTexel() throws {

@@ -190,7 +190,7 @@ final class OpeningPressStageTests: LayerWindowTestCase {
             for letter in "copy l" { typeText(0, session: 0, text: String(letter)) }
             XCTAssertEqual(menu.levels.first?.selected, 1)
             XCTAssertEqual(editor.string, "")
-            LoomDesktop.key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "enter"))), 0)
+            LoomDesktopTests.key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "enter"))), 0)
             settle()
             XCTAssertEqual(picked, [[1]])
             typeText(0, session: 0, text: " ")
@@ -239,7 +239,7 @@ final class OpeningPressStageTests: LayerWindowTestCase {
             typeText(0, session: session, text: "全选")
             XCTAssertEqual(menu.levels.first?.selected, 1)
             XCTAssertEqual(editor.string, "")
-            LoomDesktop.key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "enter"))), 0)
+            LoomDesktopTests.key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "enter"))), 0)
             settle()
             XCTAssertEqual(picked, [[1]])
             typeText(1, session: session, text: "q", selected: 1..<1)
@@ -264,7 +264,7 @@ final class OpeningPressStageTests: LayerWindowTestCase {
         settle()
         window.makeFirstResponder(nil)
         events = []
-        for name in ["down", "down", "enter"] { LoomDesktop.key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), 0) }
+        for name in ["down", "down", "enter"] { LoomDesktopTests.key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), 0) }
         settle()
         XCTAssertEqual(picked, [[1]])
         XCTAssertEqual(events, [])

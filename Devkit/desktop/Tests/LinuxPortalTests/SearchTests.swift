@@ -99,7 +99,7 @@ final class SearchTests: XCTestCase {
             } catch { XCTFail(String(describing: error)) }
         }
         XCTAssertTrue(LinuxPlatform.run {
-            loom_host_run("Loom search", 480, 320, "", { _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _ in })
+            loom_host_run("Loom search", 480, 320, "")
         })
         XCTAssertEqual(counted.reads, 1, "queries must not read the thumbnail again")
         XCTAssertEqual(requests, [.open(id: "1", terms: ["ali", "fr"]), .search(terms: ["alice"]), .search(terms: ["work", "group"]),
