@@ -350,7 +350,7 @@ fn presses_drags_and_shift_presses_take_words_and_lines_of_selectable_text() {
         for (step, &(text, bands)) in expected.iter().enumerate() {
             for (scale, bands) in [1., 2.].into_iter().zip(bands) {
                 let seen = marks(source, scale, is_left, &acts[..=step]);
-                if seen.0 != text.map(str::to_owned) || !name.contains("lineHeight(24)") && seen.1 != bands {
+                if seen.0 != text.map(str::to_owned) || seen.1 != bands {
                     wrong.push(format!("{name} {scale}x left {is_left} step {step}: {seen:?}"));
                 }
             }
@@ -366,6 +366,10 @@ fn presses_drags_and_shift_presses_take_words_and_lines_of_selectable_text() {
             (None, [&[], &[]]),
         ]);
     }
+    let spelled: [(&str, [f32; 2], &str, [Bands; 2]); 2] = [("Привет мир", [80., 20.], "мир", [&[[67, 11, 94, 31]], &[[134, 21, 189, 62]]]), ("😀 hello world", [90., 20.], "world", [&[[68, 11, 106, 31]], &[[136, 21, 212, 62]]])];
+    for (text, point, word, bands) in spelled {
+        check(text, &page(&format!("Text(\"{text}\").font(size: 15).selectable()")), &[click(point, 2, false)], false, &[(Some(word), bands)]);
+    }
     let drags = [drag([125., 40.]), drag([90., 56.])];
     let looks: [(&str, &str, [(Option<&str>, [Bands; 2]); 2]); 5] = [
         (".textAlign(.leading)", "One line and then another one that is longer than its box", [
@@ -377,8 +381,8 @@ fn presses_drags_and_shift_presses_take_words_and_lines_of_selectable_text() {
             (Some("me first line\n\nand afte"), [&[[37, 11, 194, 69]], &[[74, 21, 388, 138]]]),
         ]),
         (".textAlign(.center).lineHeight(24)", "מילים שאפשר לסמן כאן and some Latin words", [
-            (Some("ש"), [&[[111, 0, 121, 240]], &[[222, 0, 243, 480]]]),
-            (Some("ר ל"), [&[[92, 0, 110, 240]], &[[184, 0, 221, 480]]]),
+            (Some("ש"), [&[[113, 0, 122, 240]], &[[225, 0, 245, 480]]]),
+            (Some("ר ל"), [&[[92, 0, 112, 240]], &[[184, 0, 224, 480]]]),
         ]),
         (".lineLimit(2)", "Words that go on for much longer than the two lines they are given here", [
             (Some("on for much longer than the t"), [&[[12, 11, 189, 50]], &[[24, 21, 378, 100]]]),

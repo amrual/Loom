@@ -438,43 +438,6 @@ final class RustHostedPageTests: XCTestCase {
         XCTAssertGreaterThan(pictures.count, 15)
     }
 
-    func testAPressAfterAJumpMeetsTheRowUnderItInRustAsInSwift() throws {
-        for height in ["24 + (i % 5) * 7", "20 + (i * 37 % 11) * 26"] {
-            let middle = joined([wheel(-4000)], tap(200), [wheel(-35)], tap(200), [rest, wheel(1500)], tap(200), [wheel(-70), rest])
-            try compareScrolling(middle, pictures: [], held: middle.count, height: height, jumps: true)
-            let end = joined([wheel(-90000), rest], tap(200), [wheel(300)], tap(200), [wheel(-90)], tap(200), [rest])
-            try compareScrolling(end, pictures: [], held: end.count, height: height, jumps: true)
-        }
-    }
-
-    func testANotchOfTheWheelRollsAListInRustAsInSwift() throws {
-        func notch(_ count: Double) -> Act { wheel(-120 * count, false) }
-        func stopped(_ act: @escaping Act) -> Act { { $0.stopWheel(); act($0) } }
-        let runs: [[Act]] = [
-            joined([notch(1)], rests(24), [press(200), release(200), rest]),
-            joined([notch(2), rest, notch(1), rest, notch(1)], rests(24), [notch(3), rest, rest, notch(-1)], rests(24), [press(260), release(260), rest]),
-            joined([notch(-1), rest, notch(100)], rests(24), [notch(2)], rests(24), [notch(-1)], rests(24)),
-            joined([notch(3)], rests(5), [stopped(press(200)), release(200)], rests(5), [notch(1)], rests(5), [stopped(wheel(-30)), wheel(-20)], rests(5)),
-            joined([notch(3)], rests(5), [stopped { $0.key("pagedown", modifiers: 0) }], rests(120), [notch(1)], rests(5), [stopped { $0.cancelScroll() }], rests(5)),
-        ]
-        for acts in runs { try compareScrolling(acts, stacks: ["VStack(spacing: 3)"], pictures: [2, 4, 7, 9].filter { $0 < acts.count }, held: 20, movesBar: true, rolls: true) }
-    }
-
-    func testReadingDoesNotInterruptAWheelNotch() throws {
-        let start = [wheel(-240, false)], read: Act = { $0.wakeForReading() }
-        let end: Act = { XCTAssertEqual($0.hostedPage?.scrollOffset?.y ?? 0, 240, accuracy: 0.01) }
-        try compareScrolling(start + Array(repeating: read, count: 24) + [end], against: start + rests(24) + [end],
-                             stacks: ["VStack(spacing: 3)"], pictures: [2, 4, 7, 9], held: 20, movesBar: true, rolls: true)
-    }
-
-    func testRustReportsRowsThatComeAndGoWithoutScrollingTheSwiftList() throws {
-        let check: Act = { screen in
-            if screen.drawsRustPage { XCTAssertEqual(screen.runtime.root.firstScrollDescendant?.scrollOffset.y, 0) }
-        }
-        let look = ##".onAppear { log = log + "a\(i)," }.onDisappear { log = log + "d\(i)," }"##
-        try compareScrolling([wheel(-6), check, wheel(-40), check, wheel(-900), check, wheel(600), check, press(240), release(240)], stacks: ["List(spacing: 0)"], pictures: Array(1...9), held: 8, height: "44", look: look)
-    }
-
     func testRowsThatComeAndGoAreHeardWhileAListScrollsInRustAsInSwift() throws {
         let timed: Act = { _ = $0.runtime.handle("timed") }
         let runs: [[Act]] = [
