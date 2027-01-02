@@ -438,27 +438,54 @@ fn a_bar_of_a_page_inside_and_the_one_around_it_keep_their_drags() {
 
 #[test]
 fn a_bar_drag_in_a_page_inside_keeps_the_focus_of_a_field_around_it() {
-    let source = r#"
+    for (rows, [from, to]) in [
+        (ROWS, [[195., 60.], [195., 120.]]),
+        ("ScrollView(.horizontal) { Rect().frame(width: 1000, height: 160) }.fillWidth().fillHeight()", [[20., 196.], [90., 196.]]),
+    ] {
+        let source = r#"
+            state note = ""
+            VStack(spacing: 0) {
+                TextField("Note", text: $note).frame(width: 200, height: 40).onFocus { emit("focus", focused) }
+                Media("child").frame(width: 200, height: 160)
+            }.frame(width: 200, height: 200)
+        "#;
+        let heard = Heard::default();
+        let mut inside = None;
+        let (outer, _) = film(source, [200., 200.], |index, page| {
+            page.wait(1. / 60.);
+            match (index, &inside) {
+                (0, _) => inside = Some(put_inside(page, "child", rows, &heard, "child")),
+                (1, _) => click(page, 100., 20.),
+                (2, _) => hold(page, from[0], from[1]),
+                (3, _) => mouse_at(page, to[0], to[1], true),
+                (4, _) => let_go(page, to[0], to[1]),
+                (5, Some(child)) => {
+                    let place = loom_bridge::scroll_places(child.0.id, loom_bridge::Point { x: 100., y: 80. })[0];
+                    assert!(place[0] + place[1] > 0., "{place:?}");
+                }
+                _ => return false,
+            }
+            true
+        });
+        assert_eq!((outer, heard.take()), (vec!["focus Bool(true)".to_owned()], Vec::new()), "{rows}");
+    }
+}
+
+#[test]
+fn a_press_on_the_bar_of_the_same_page_keeps_the_typing_of_its_field() {
+    let source = format!(r#"
         state note = ""
-        VStack(spacing: 0) {
-            TextField("Note", text: $note).frame(width: 200, height: 40).onFocus { emit("focus", focused) }
-            Media("child").frame(width: 200, height: 160)
-        }.frame(width: 200, height: 200)
-    "#;
-    let heard = Heard::default();
-    let mut inside = None;
-    let (outer, _) = film(source, [200., 200.], |index, page| {
-        page.wait(1. / 60.);
-        match (index, &inside) {
-            (0, _) => inside = Some(put_inside(page, "child", ROWS, &heard, "child")),
-            (1, _) => click(page, 100., 20.),
-            (2, _) => hold(page, 195., 60.),
-            (3, _) => mouse_at(page, 195., 120., true),
-            (4, _) => let_go(page, 195., 120.),
-            (5, Some(child)) => assert!(scrolled(child, 50., 80.) > 0.),
-            _ => return false,
-        }
-        true
-    });
-    assert_eq!((outer, heard.take()), (vec!["focus Bool(true)".to_owned()], Vec::new()));
+        VStack(spacing: 0) {{
+            TextField("Note", text: $note).frame(width: 200, height: 40).onFocus {{ emit("focus", focused) }}
+            {ROWS}
+        }}.frame(width: 200, height: 200)
+    "#);
+    let heard = run(&source, [200., 200.], &[
+        &|page| click(page, 100., 20.),
+        &|page| hold(page, 195., 60.),
+        &|page| mouse_at(page, 195., 120., true),
+        &|page| let_go(page, 195., 120.),
+        &|page| assert!(scrolled(page, 100., 120.) > 0.),
+    ]);
+    assert_eq!(heard, ["focus true"]);
 }

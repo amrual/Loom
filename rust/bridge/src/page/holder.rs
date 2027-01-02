@@ -122,7 +122,7 @@ fn focused(page: u64) -> bool {
 }
 
 fn declines(page: u64, at: Point) -> bool {
-    with(page, |page| Some(page.session().declines_focus() || page.declines_focus_at(at).ok()?)) == Some(true)
+    with(page, |page| Some(page.session().declines_focus() || page.declines_focus_at(at).ok()? || page.scroll_bar_at(at).ok()?.is_some())) == Some(true)
 }
 
 pub fn inner_slots(page: u64) -> Vec<Slot> {
