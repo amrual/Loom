@@ -68,7 +68,6 @@ public protocol LoomViewSurface: AnyObject {
     var swipedRow: LoomSurfaceSwipe? { get }
     var onSwipedRowChange: ((String?) -> Void)? { get set }
     var makeSwipeIcon: LoomRevealIconFactory? { get set }
-    func finishMotion(of element: Element)
     func isGliding(_ element: Element) -> Bool
     func scrollOffsets(of element: Element) -> (shown: CGPoint, goal: CGFloat?)?
     func isScrollTouched(_ element: Element) -> Bool
@@ -84,7 +83,6 @@ public protocol LoomViewSurface: AnyObject {
     func releaseRowPins(duration: Double, timing: LoomTiming)
     func shownFrame(of row: Element) -> (frame: CGRect, isClipped: Bool)
     func rowShift(of element: Element) -> CGPoint
-    func drawsLayer(of element: Element) -> Bool
     func movesItself(_ element: Element) -> Bool
     func movingParts(_ parts: [Element]) -> Set<ObjectIdentifier>
     func moveRow(_ row: Element, by offset: CGPoint?, fades: Bool, from height: CGFloat?, duration: Double, curve: String)
@@ -102,13 +100,6 @@ public protocol LoomViewSurface: AnyObject {
     var pointerCursor: ((CGPoint) -> String?)? { get set }
     func isLifted(_ element: Element) -> Bool
     func textMeasurer(_ theme: LoomTheme) -> TextMeasurer?
-    func placedText(_ element: Element, revealed: Bool, by measurer: TextMeasurer) -> LoomShownText?
-    func revealsText(of element: Element) -> Bool
-    func highlight(_ highlights: [LoomTextHighlight])
-    func pointerState(of element: Element) -> LoomPointerState?
-    func setPointerRoll(_ roll: Double, reference: String)
-    var freezesPointerTransforms: Bool { get set }
-    var suspendsPointerTransforms: Bool { get set }
     func resetPointerTransforms()
     func hit(_ point: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)?
     func pulse(_ element: Element, since: TimeInterval)
@@ -206,9 +197,6 @@ public extension LoomViewSurface {
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool { event.eventKind == .scroll && scroll(event, at: point) }
     func bindSecretField(_ name: String, _ field: LoomSecretField) {}
     func textMeasurer(_ theme: LoomTheme) -> TextMeasurer? { nil }
-    func placedText(_ element: Element, revealed: Bool, by measurer: TextMeasurer) -> LoomShownText? { nil }
-    func revealsText(of element: Element) -> Bool { false }
-    func highlight(_ highlights: [LoomTextHighlight]) {}
     var secretTexts: [String: String] { [:] }
     func setSecretText(_ text: String?, for name: String) {}
     func segmentFrames(of element: Element) -> [CGRect] { [] }
@@ -222,7 +210,6 @@ public extension LoomViewSurface {
     var swipedRow: LoomSurfaceSwipe? { nil }
     var onSwipedRowChange: ((String?) -> Void)? { get { nil } set {} }
     var makeSwipeIcon: LoomRevealIconFactory? { get { nil } set {} }
-    func finishMotion(of element: Element) {}
     func isGliding(_ element: Element) -> Bool {
         var reply = session.runtime.handle?.observe([.string("runningGlide")])
         return element.scrollInstance != nil && reply?.integer(8) == element.scrollInstance
@@ -243,7 +230,6 @@ public extension LoomViewSurface {
     func releaseRowPins(duration: Double, timing: LoomTiming) {}
     func shownFrame(of row: Element) -> (frame: CGRect, isClipped: Bool) { (RenderedInspection.frame(row) { _ in nil }, false) }
     func rowShift(of element: Element) -> CGPoint { .zero }
-    func drawsLayer(of element: Element) -> Bool { false }
     func movesItself(_ element: Element) -> Bool { false }
     func movingParts(_ parts: [Element]) -> Set<ObjectIdentifier> { Set(parts.filter(movesItself).map(ObjectIdentifier.init)) }
     func moveRow(_ row: Element, by offset: CGPoint?, fades: Bool, from height: CGFloat?, duration: Double, curve: String) {}
@@ -257,10 +243,6 @@ public extension LoomViewSurface {
     func textStyles(of element: Element) -> [LoomSurfaceTextStyle] { [] }
     func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: String)? { nil }
     func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
-    func pointerState(of element: Element) -> LoomPointerState? { nil }
-    func setPointerRoll(_ roll: Double, reference: String) {}
-    var freezesPointerTransforms: Bool { get { false } set {} }
-    var suspendsPointerTransforms: Bool { get { false } set {} }
     func resetPointerTransforms() {}
     var pointerCursor: ((CGPoint) -> String?)? { get { nil } set {} }
     func isLifted(_ element: Element) -> Bool { false }
@@ -344,8 +326,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var acceptsFocus = true
     public var passesThroughUnpainted = false
     public var onEmit: ((String, [Value]) -> Void)?
-    public var suspendsPointerTransforms = false { didSet { if suspendsPointerTransforms != oldValue { surface.suspendsPointerTransforms = suspendsPointerTransforms } } }
-    public var freezesPointerTransforms = false { didSet { if freezesPointerTransforms != oldValue { surface.freezesPointerTransforms = freezesPointerTransforms } } }
     public var onFrameSizeChange: ((_ previous: CGSize, _ current: CGSize) -> Void)?
     public var onHostLayout: (() -> Void)?
     public var onWindowChange: ((LoomWindowChange) -> Void)?
@@ -467,7 +447,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var scrollIndex = LoomScrollIndex()
     let paging = LoomViewPaging()
     let hostedPace = LoomHostedPace()
-    var keyframeMirrors: [LoomKeyframeMirror] = []
     public var overlayEffects: LoomOverlayEffectFactory? {
         didSet {
             if (oldValue == nil) != (overlayEffects == nil) { (surface as? LoomEffectSurface)?.refreshEffectFactory() }
@@ -478,8 +457,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var overlayState: LoomOverlayEffects?
     var plugins: [LoomViewPlugin] = []
     var pluginScrolls: Int?
-    var pointerObservers: [Int: () -> Void] = [:]
-    var nextPointerObserver = 0
     public var scrollElasticity = LoomScrollElasticity.automatic
     public var shouldScroll: ((LoomInputEvent) -> Bool)?
     public var onUnconsumedScrollWheel: ((LoomInputEvent) -> Bool)?
@@ -530,7 +507,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var alignsTextFieldsByWritingDirection = false { didSet { surface.alignsTextFieldsByWritingDirection = alignsTextFieldsByWritingDirection } }
     public var dragThreshold = LoomPressTravel.dragThreshold { didSet { surface.dragThreshold = dragThreshold } }
     public internal(set) var playbackActive = true
-    var renderedTextState: LoomRenderedTextState?
     var pendingReveal: LoomPendingReveal? {
         didSet {
             if pendingReveal !== oldValue { (surface.session.followsLists, surface.session.listsChanged) = (pendingReveal?.isMinimal == true, false) }
@@ -540,12 +516,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var pendingRevealScheduled = false
     public internal(set) var isPlacingMinimalReveal = false
     public var keepsLayoutOnResize = false
-    public var externalGlassPress: ((Element, LoomTransform3D?, LoomGlassPressMotion) -> Bool)?
-    var outsideGlassTouch: LoomGlassPull?
     var presentationUpdate: (theme: LoomTheme?, renders: Bool)?
     private(set) var committed = false
     public private(set) var isUpdating = false
-    @_spi(LoomDiagnostics) public var hostedPageRevision: Int? { nil }
     public private(set) var renderPasses = 0
     private var queued = false
     package var hostIsBehind = false { didSet { if hostIsBehind { enqueue() } } }
@@ -678,7 +651,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private func applyTheme(previous: LoomTheme) {
         if previous.identity != theme.identity { mountedEmoji = [:] }
         surface.wear(theme)
-        dropRenderedText()
         if !theme.sameFonts(previous) { contextEnvironment.theme = theme; runtime.refreshEnvironment() }
         syncThemeSources(themeChanged: previous.identity != theme.identity || previous.isDark != theme.isDark)
         LoomHostMotion.requestFrame(in: window, reason: 57)
@@ -765,10 +737,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         syncPresentationHostFrames(animation: motion.duration, curve: motion.curve)
         mountMedia()
         applyInteractionHidden()
-        syncKeyframeMirrors()
         metrics.lastRender = (LoomHostClock.now - laidOut) * 1000
         metrics.liveLayers = mountedLayers.count
-        dropRenderedText()
         isUpdating = false
         renderPasses += 1
         if let window { LoomHostMotion.requestFrame(in: window, reason: 71) }
@@ -878,7 +848,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         retired.stopSources()
         retired.cancelPendingAwaits()
         retired.delegate = nil
-        (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
         contextEnvironment = ContextEnvironment(context)
         activeElement = nil
         surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
@@ -891,7 +860,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         for (name, field) in secretFields { surface.bindSecretField(name, field) }
         retireRows(of: retired)
         retired.replacement = runtime
-        dropRenderedText()
         if surface.session.lazyMargin == nil { surface.session.lazyMargin = margin }
         dropScrolling()
         endPaging()
@@ -902,8 +870,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface.alignsTextFieldsByWritingDirection = alignsTextFieldsByWritingDirection
         surface.allowsSwipe = swipe
         surface.dragThreshold = dragThreshold
-        surface.freezesPointerTransforms = freezesPointerTransforms
-        surface.suspendsPointerTransforms = suspendsPointerTransforms
         adoptSwipeHooks()
         surface.textRules = textRules
         attachPlugins(for: next)
@@ -1067,7 +1033,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return (slots.host(of: element) ?? pageSlot(element).flatMap(slots.host(of:)))?.hostView
     }
     func rowHost(_ item: Element) -> LoomHostView? {
-        if !mountedLayers.isEmpty, let layer = mountedLayer(item) ?? pageSlot(item).flatMap(mountedLayer), layer.isCurrent, !surface.drawsLayer(of: layer.element) { return layer.view }
+        if !mountedLayers.isEmpty, let layer = mountedLayer(item) ?? pageSlot(item).flatMap(mountedLayer), layer.isCurrent { return layer.view }
         return nativeView(for: item)
     }
     package func element(mounting view: LoomHostView) -> Element? {
@@ -1433,7 +1399,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public override func viewWillMove(toWindow window: LoomViewWindow?) {
         super.viewWillMove(toWindow: window)
         if self.window !== window {
-            if self.window != nil { (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses() }
             surface.resetPointerTransforms()
         }
         isPointerInside = false
@@ -1463,7 +1428,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             endActionsOutsideAWindow()
             endPaging()
             closeWindowOverlays()
-            releaseOutsideGlass(animated: false)
             clearTextSelection()
             surface.closeSwipedRow()
         }

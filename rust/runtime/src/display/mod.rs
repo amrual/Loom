@@ -193,7 +193,7 @@ pub use shader::{
 };
 pub use space::GradientSpace;
 pub(crate) use space::{GradientSpaces, Source as GradientSource};
-pub use theme::{Ink, Rgba, Theme};
+pub use theme::{Ink, Rgba, Theme, blend as blend_color, from_hsb, hsb, mixed_hsb, srgb_gray, standard_colors};
 pub use timing::{MotionLimits, clamped as bezier_timing, curve, input_curve, named_curve, named_timing};
 pub use wallpaper::{HostWallpaper, Pattern, Pixels};
 

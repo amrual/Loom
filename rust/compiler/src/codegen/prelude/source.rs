@@ -74,7 +74,7 @@ impl Prelude {
         let mut callers = HashMap::<_, Vec<_>>::new();
         for (&caller, &body) in &before {
             for word in Self::identifiers(body) {
-                if word != caller && before.contains_key(word) {
+                if word != caller && (before.contains_key(word) || after.contains_key(word)) {
                     callers.entry(word).or_default().push(caller);
                 }
             }

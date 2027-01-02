@@ -13,7 +13,6 @@ final class LoomPageLayers: LoomEffectHost {
     private(set) var themeGeneration = 0
     let root: CALayer
     var scale: CGFloat = 2, interfaceScale: CGFloat = 1
-    var fractionalFrames = false
     var space = LoomRasterSpace.of(nil)
     var renderMargins: (create: CGFloat, keep: CGFloat) = (200, 520) { didSet { renderMargins.keep = max(renderMargins.create, renderMargins.keep) } }
     var hostedPlaybackSkips = 0
@@ -402,7 +401,7 @@ extension LoomPageLayers {
             } else if flags & 256 == 0 {
                 guard let changed = reader.byte(), let radius = reader.double(), let bleed = reader.double(),
                       let amount = reader.double(), let height = reader.double() else { return false }
-                layout = (changed != 0, radius, bleed, amount, height)
+                layout = (changed != 0, CGFloat(radius), CGFloat(bleed), CGFloat(amount), CGFloat(height))
             }
         }
         applyGlass(layer, interactive: interactive, image: image, path: path, clipRadius: clipRadius,

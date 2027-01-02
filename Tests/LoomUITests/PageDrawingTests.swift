@@ -64,20 +64,6 @@ final class PageDrawingTests: VisibleWindowTestCase {
                                                           context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)))
     }
 
-    private func startGlide(_ view: LoomMacPageView, dy: CGFloat, at point: CGPoint = CGPoint(x: 100, y: 100)) throws {
-        let epoch = Date().timeIntervalSince1970 - CACurrentMediaTime()
-        var clock = CACurrentMediaTime()
-        for phase in [128, 1] + Array(repeating: 2, count: 9) + [4] as [Int64] {
-            view.scrollWheel(with: try event(phase == 1 || phase == 2 ? dy : 0, phase: phase, at: clock), at: point)
-            _ = view.display.advance(to: epoch + clock)
-            clock += 1.0 / 120
-        }
-        for _ in 0..<3 {
-            clock += 1.0 / 120
-            _ = view.display.advance(to: epoch + clock)
-        }
-    }
-
     func testADividerIsDraggedByRust() throws {
         for wakes in [false, true] {
             var values: [Value?] = []
@@ -110,8 +96,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
         view.replaceTheme(theme)
         _ = view.prepareScale(.init(percent: 100, backing: 1))
         view.updateNow()
-        window.backgroundColor = theme.isDark ? .black : .white
-        view.layer?.backgroundColor = window.backgroundColor?.cgColor
+        view.layer?.backgroundColor = theme.colorOrNil(.token("background"))
         XCTAssertEqual(swift.count, steps.count + 1)
         let first = try picture(view)
         XCTAssertLessThan(try differing(XCTUnwrap(swift.first), first), 12, "open")
@@ -339,7 +324,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
         let view = try shown(openPage(source, width: 240, height: 160, trust: .app))
         view.window?.orderFrontRegardless()
         let scroll = try XCTUnwrap(view.firstScroll())
-        try startGlide(view, dy: -7.5)
+        _ = try startGlide(view, dy: -7.5)
         XCTAssertEqual(view.shownScroll(in: scroll.style.id)?.glides, true)
         let bar = try XCTUnwrap(pieces(try XCTUnwrap(view.layer)).first { [3, 7, 14, 16].contains($0.bounds.width) && $0.bounds.height >= 24 && $0.backgroundColor != nil })
         bar.opacity = 0
@@ -358,18 +343,17 @@ final class PageDrawingTests: VisibleWindowTestCase {
         let layer = try XCTUnwrap(pieces(try XCTUnwrap(view.layer)).first { [3, 7, 14, 16].contains($0.bounds.width) && $0.bounds.height >= 24 && $0.backgroundColor != nil })
         let holder = try XCTUnwrap(layer.superlayer)
         XCTAssertFalse(holder === layer)
-        var top: CALayer = holder
-        while let next = top.superlayer, next !== view.renderer.root.superlayer { top = next }
-        XCTAssertFalse(top === view.renderer.root)
-        XCTAssertEqual(layer.opacity, 1)
+        let content = try XCTUnwrap(view.layers(of: scroll)?.drawn.first { $0 !== layer })
+        XCTAssertFalse(layer.isDescendant(of: content))
+        XCTAssertEqual(try LoomUITests.rows("opacity", layer).at(0), 1)
         let spent = view.renderPasses
         _ = view.display.advance(to: Date().timeIntervalSince1970 + 5)
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(layer.opacity, 0)
-        XCTAssertNotNil(layer.animation(forKey: "flash"))
+        XCTAssertEqual(try LoomUITests.rows("opacity", layer).at(1), 0)
         XCTAssertEqual(view.renderPasses, spent)
         view.set("shown", .bool(false)); view.updateNow()
-        XCTAssertNil(holder.superlayer)
+        XCTAssertNil(layer.superlayer)
     }
 
     private static let nestedLists = """
@@ -394,22 +378,21 @@ final class PageDrawingTests: VisibleWindowTestCase {
         for step in steps {
             if step.name == "later" {
                 _ = view.display.advance(to: Date().timeIntervalSince1970 + 5)
-                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
             }
             try step.body(view)
             view.updateNow()
             if awake { _ = view.readElements() }
             XCTAssertTrue(view.isLive, step.name)
-            let layers = pieces(try XCTUnwrap(view.layer))
             states.append(view.elements(where: { $0.kind.isScroll }).flatMap { scroll -> [CGFloat] in
                 let place = view.rect(of: scroll)
                 let geometry = [place.minY, place.height, scroll.scrollOffset.y]
-                let bar = layers.first {
-                    guard [3, 7, 14, 16].contains($0.bounds.width), $0.bounds.height >= 24, $0.backgroundColor != nil else { return false }
-                    let frame = $0.convert($0.bounds, to: view.layer)
-                    return abs(frame.maxX - place.maxX + 2) <= 1 && place.contains(CGPoint(x: frame.midX, y: frame.midY))
+                let bar = view.layers(of: scroll)?.drawn.flatMap { $0.masksToBounds ? [$0] : pieces($0) }.last {
+                    [3, 7, 14, 16].contains($0.bounds.width) && $0.bounds.height >= 24 && $0.backgroundColor != nil
                 }
-                guard let bar, bar.opacity > 0 else { return geometry }
+                guard let bar else { return geometry }
+                let fade = bar.animation(forKey: "opacity")
+                let now = bar.convertTime(CACurrentMediaTime(), from: nil) + (step.name == "later" ? 5 : 0)
+                guard bar.opacity > 0 || fade.map({ now < $0.beginTime + $0.duration }) == true else { return geometry }
                 let shown = bar.convert(bar.bounds, to: view.layer)
                 return geometry + [shown.minX, shown.minY, shown.width, shown.height]
             })
@@ -673,16 +656,15 @@ final class PageDrawingTests: VisibleWindowTestCase {
         let view = try shown(openPage("state answer = []\nScrollView(anchor: .bottom) { Text(spans: answer).font(size: 14).selectable().id(\"t\") }", width: 320, height: 400, state: ["answer": .list(spans)], trust: .app))
         spans.append(.record(["text": .string("more words")]))
         view.set("answer", .list(spans)); view.updateNow()
+        view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 0)
         let element = try XCTUnwrap(view.element(id: "t"))
         let box = view.text.box(element, maxWidth: element.frame.width)
-        let end = try XCTUnwrap(box.lines.firstIndex { NSLocationInRange(7000, NSRange(location: CTLineGetStringRange($0).location, length: CTLineGetStringRange($0).length)) })
-        let x = box.origins[end].x + CTLineGetOffsetForStringIndex(box.lines[end], 7000, nil)
-        try drag(view, from: CGPoint(x: element.frame.minX + 1, y: element.frame.minY + box.origins[0].y), to: CGPoint(x: element.frame.minX + x, y: element.frame.minY + box.origins[end].y))
+        let end = try XCTUnwrap(box.selectionRects(NSRange(location: 7000, length: 1)).first)
+        try drag(view, from: CGPoint(x: element.frame.minX + 1, y: element.frame.minY + box.origins[0].y), to: CGPoint(x: element.frame.minX + end.minX, y: element.frame.minY + end.midY))
         view.updateNow()
         XCTAssertEqual(view.selectedPageText?.range, NSRange(location: 0, length: 7000))
-        func marks(_ layer: CALayer) -> [CAShapeLayer] { (layer.sublayers ?? []).flatMap { ($0 as? CAShapeLayer).map { [$0] } ?? marks($0) } }
-        let root = try XCTUnwrap(view.layer)
-        let mark = try XCTUnwrap(marks(root).first), layers = try XCTUnwrap(mark.superlayer?.sublayers)
+        let mark = try XCTUnwrap(pieces(view.renderer.root).compactMap { $0 as? CAShapeLayer }.first)
+        let layers = try XCTUnwrap(mark.superlayer?.sublayers).flatMap { $0 === mark ? [mark] : $0.sublayers ?? [] }
         XCTAssertGreaterThan(layers.count, 4)
         XCTAssertTrue(layers.first === mark)
     }
@@ -701,7 +683,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
     }
 
     @available(macOS 26, *)
-    private func glassContext(_ theme: LoomTheme, created: @escaping (NSGlassEffectContainerView) -> Void = { _ in }) -> LoomUIContext {
+    private func glassContext(_ theme: LoomTheme) -> LoomUIContext {
         var context = LoomUIContext(theme: theme, localize: { $0 })
         context.makeGlass = { spec in
             let glass = NSGlassEffectView()
@@ -713,7 +695,6 @@ final class PageDrawingTests: VisibleWindowTestCase {
             let group = NSGlassEffectContainerView()
             group.wantsLayer = true; group.spacing = spacing
             group.contentView = LoomGlassHostView(frame: .zero)
-            created(group)
             return LoomHostedControl(group)
         }
         return context
@@ -725,38 +706,37 @@ final class PageDrawingTests: VisibleWindowTestCase {
         for theme in [LoomTheme.light, .dark] {
             for behind in [false, true] {
                 let state: [String: Value] = ["dark": .bool(theme.isDark), "behindWindow": .bool(behind)]
-                let steps = ["open", "opening", "appeared", "collapsing", "collapsed"]
                 let images = try picturesFromSwift("glass-\(theme.isDark)-\(behind)")
-                let reference = Dictionary(uniqueKeysWithValues: zip(steps, images))
                 let view = try shown(openPage(document: LoomCompiler.compile(source), context: glassContext(theme), initialState: state, frame: CGRect(x: 0, y: 0, width: 340, height: 60), trust: .app))
                 let window = try XCTUnwrap(view.window)
                 window.orderFrontRegardless()
-                view.replaceTheme(theme)
+                view.backgroundToken = "background"
                 window.isOpaque = !behind
                 window.backgroundColor = behind ? .clear : theme.isDark ? .black : .white
-                func compare(_ step: String, after delay: Double = 0.05) throws {
+                func compare(_ index: Int, _ step: String, after delay: Double = 0.05) throws {
                     view.updateNow()
                     RunLoop.main.run(until: Date(timeIntervalSinceNow: delay))
+                    _ = view.display.advance(to: Date().timeIntervalSince1970)
+                    view.needsLayout = true
                     let image = try picture(view)
                     XCTAssertTrue(view.isLive)
-                    let swift = try XCTUnwrap(reference[step])
-                    XCTAssertLessThan(try differing(swift, image), 12, "\(step), dark \(theme.isDark), behindWindow \(behind)")
+                    XCTAssertLessThan(try differing(images[index], image), 12, "\(step), dark \(theme.isDark), behindWindow \(behind)")
                 }
-                try compare("open")
+                try compare(0, "open")
                 view.setFrameSize(CGSize(width: 340, height: 60 + LoomMenuPresenter.topPanelOverlap))
                 XCTAssertTrue(view.handle("appearFrom", [.int(86), .int(60)]))
                 view.set("size", .list([.int(300), .int(60)]))
-                try compare("opening", after: 0.75)
+                try compare(1, "opening", after: 0.75)
                 XCTAssertTrue(view.handle("finishOpening"))
                 view.setFrameSize(CGSize(width: 300, height: 60))
                 view.set("size", .list([.int(300), .int(60)]))
-                try compare("appeared")
+                try compare(2, "appeared")
                 XCTAssertTrue(view.handle("expand"))
                 view.set("collapseMs", .int(20))
-                try compare("collapsing")
+                try compare(3, "collapsing")
                 view.set("collapseMs", .int(40))
                 XCTAssertTrue(view.handle("change", [.string("collapseMs")]))
-                try compare("collapsed")
+                try compare(4, "collapsed")
                 XCTAssertEqual(view.value(of: "bubble"), .bool(false))
                 XCTAssertGreaterThan(try differing(images[2], images[4]), 80)
             }
@@ -767,10 +747,10 @@ final class PageDrawingTests: VisibleWindowTestCase {
         guard #available(macOS 26, *) else { throw XCTSkip("needs Liquid Glass") }
         func frames() throws -> [[CGRect]] {
             var snapshots: [[CGRect]] = []
-            var groups: [NSGlassEffectContainerView] = []
-            let context = glassContext(.light) { groups.append($0) }
-            let view = try shown(openPage(document: LoomCompiler.compile(Self.fixture("rust-page-glass")), context: context, frame: CGRect(x: 0, y: 0, width: 240, height: 64), trust: .app))
+            let view = try shown(openPage(document: LoomCompiler.compile(Self.fixture("rust-page-glass")), context: glassContext(.light), frame: CGRect(x: 0, y: 0, width: 240, height: 64), trust: .app))
             let root = try XCTUnwrap(view.layer)
+            view.window?.displayIfNeeded()
+            let groups = view.renderer.liveGlassGroups.values.flatMap(\.tiers).compactMap { $0.group.view as? NSGlassEffectContainerView }
             let group = try XCTUnwrap(groups.first { $0.layer?.isDescendant(of: root) == true }), parent = try XCTUnwrap(group.contentView)
             let first = try XCTUnwrap(parent.subviews.first)
             func capture(_ count: Int) throws {
@@ -783,14 +763,13 @@ final class PageDrawingTests: VisibleWindowTestCase {
                 snapshots.append([layer.convert(layer.bounds, to: view.layer)] + parent.subviews.compactMap { $0.layer?.frame })
             }
             try capture(3)
-            let clip = try XCTUnwrap(view.attachmentLayers(id: "clip").first)
-            let pane = try XCTUnwrap(clip.rustGlassLayer ?? clip as? LoomLayer)
+            let pane = try XCTUnwrap(view.attachmentLayers(id: "clip").flatMap(pieces).compactMap { $0 as? LoomLayer }.first { $0.surface?.hostedGlass != nil })
             XCTAssertTrue(pane.surface?.hostedGlass?.glass.view === first)
             XCTAssertTrue(first.superview === group.contentView)
             XCTAssertTrue(pane.surface?.hostedGlass?.group?.group.view === group)
             XCTAssertNotNil(view.pageRect(id: "clip"))
 
-            let stretch = LoomGlassTouch.transform(size: first.frame.size, tracking: true, stretch: CGPoint(x: 16, y: 0))
+            let stretch = glassStretchTransform(size: first.frame.size, delta: CGPoint(x: 16, y: 0))
             LoomPageLayers.pressPane(pane, first.frame, CATransform3DGetAffineTransform(stretch), 2, 0)
             try capture(3)
             XCTAssertNotEqual(snapshots[0], snapshots[1])

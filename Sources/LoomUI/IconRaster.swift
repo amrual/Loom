@@ -1,46 +1,62 @@
 import CLoomBridge
+import Foundation
 import LoomCore
 
-private struct IconPaintContext: LoomIconPaintTarget {
-    let context: CGContext
+public struct LoomIconBitmap {
+    public let image: CGImage
+    public let color: CGColor?
 
-    func save() { context.saveGState() }
-    func restore() { context.restoreGState() }
-    func draw(_ image: CGImage, in rect: CGRect) { context.draw(image, in: rect) }
-    func clip(_ rect: CGRect, mask: CGImage) { context.clip(to: rect, mask: mask) }
-    func beginLayer() { context.beginTransparencyLayer(auxiliaryInfo: nil) }
-    func sourceIn() { context.setBlendMode(.sourceIn) }
-    func fill(_ rect: CGRect, color: CGColor) {
-        context.setFillColor(color)
-        context.fill(rect)
-    }
-    func endLayer() { context.endTransparencyLayer() }
-}
+    public var isMask: Bool { color != nil }
 
-extension LoomIconBitmap {
     public func colored(tint: CGColor? = nil) -> CGImage? {
         guard tint != nil || color != nil else { return image }
-        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         return LoomBitmap.draw(width: image.width, height: image.height, space: LoomRasterSpace.sRGB) { ctx in
-            paint(on: IconPaintContext(context: ctx), rect: rect, tint: tint)
+            draw(in: ctx, rect: CGRect(x: 0, y: 0, width: image.width, height: image.height), tint: tint)
         }
     }
 
     public func draw(in ctx: CGContext, rect: CGRect, tint: CGColor? = nil) {
-        paint(on: IconPaintContext(context: ctx), rect: rect, tint: tint)
+        guard rect.width > 0, rect.height > 0 else { return }
+        guard let fill = tint ?? color else { return ctx.draw(image, in: rect) }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        if isMask {
+            ctx.clip(to: rect, mask: image)
+        } else {
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.draw(image, in: rect)
+            ctx.setBlendMode(.sourceIn)
+        }
+        ctx.setFillColor(fill)
+        ctx.fill(rect)
+        if !isMask { ctx.endTransparencyLayer() }
     }
 }
 
 public final class LoomIconRaster {
-    public typealias Statistics = LoomIconRasterStatistics
+    public struct Statistics: Equatable {
+        public var hits = 0
+        public var misses = 0
+        public var bytes = 0
+        public var count = 0
+    }
+
+    private struct Key: Hashable {
+        let digest: UInt64
+        let width: Int
+        let height: Int
+        let mask: Bool
+    }
 
     public static let shared = LoomIconRaster(byteLimit: 16 << 20, countLimit: 4096)
 
     fileprivate static let black = LoomVectorRender.color(0x000000ff)
-    private let cache: LoomIconRasterCache
+    private let lock = NSLock()
+    private let images: LoomImageCache<Key>
+    private var counts = Statistics()
 
     public init(byteLimit: Int, countLimit: Int) {
-        self.cache = LoomIconRasterCache(byteLimit: byteLimit, countLimit: countLimit)
+        images = LoomImageCache(byteLimit: byteLimit, countLimit: countLimit)
     }
 
     public func bitmap(_ vector: LoomVector, size: CGSize? = nil, scale: CGFloat) -> LoomIconBitmap? {
@@ -52,10 +68,18 @@ public final class LoomIconRaster {
         let (pw, ph) = icon.pixels
         guard pw > 0 else { return nil }
         let color = vector.solidColor.map { LoomVectorRender.color($0) }
-        let image = cache.image(vector, width: pw, height: ph, mask: color != nil) {
-            color == nil
+        let image = lock.withLock { () -> CGImage? in
+            let key = Key(digest: vector.digest, width: pw, height: ph, mask: color != nil)
+            if let known = images.get(key) {
+                counts.hits += 1
+                return known
+            }
+            counts.misses += 1
+            let made = color == nil
                 ? LoomVectorRender.render(vector, width: pw, height: ph, current: LoomIconRaster.black, tint: nil)
                 : LoomIconRaster.mask(vector, width: pw, height: ph, size: size)
+            images.set(key, made)
+            return made
         }
         return image.map { LoomIconBitmap(image: $0, color: color) }
     }
@@ -73,9 +97,9 @@ public final class LoomIconRaster {
         return ctx.makeImage()
     }
 
-    public var statistics: Statistics { cache.statistics }
+    public var statistics: Statistics { lock.withLock { Statistics(hits: counts.hits, misses: counts.misses, bytes: images.bytes, count: images.count) } }
 
-    public func removeAll() { cache.removeAll() }
+    public func removeAll() { lock.withLock { images.removeAll() } }
 }
 
 public final class LoomIconDrawing {

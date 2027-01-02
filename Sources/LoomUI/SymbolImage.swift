@@ -2,13 +2,19 @@ import Foundation
 import LoomCore
 
 extension LoomSymbolStyle {
-    private static let naturalSizes = LoomSymbolSizes()
+    private struct Key: Hashable {
+        let name: String
+        let size: CGFloat
+        let weight: String
+    }
+
+    private static let naturalSizes = LoomValueTable<Key, CGSize>(limit: 256)
 
     static func naturalSize(_ s: borrowing Style, font: FontSpec) -> CGSize? {
         guard #available(macOS 11.0, *), let style = of(s.leafImage.symbol, name: s.image), style.size > 0, isAvailable(s.image) else { return nil }
         let name = s.image, weight = style.weight ?? font.weight ?? "regular"
-        return naturalSizes.size(name: name, size: style.size, weight: weight) {
-            LoomImage(symbol: name, size: style.size, weight: LoomTheme.weight(weight))?.size
+        return naturalSizes.value(Key(name: name, size: style.size, weight: weight)) {
+            LoomImage(symbol: name, size: style.size, weight: LoomTheme.weight(weight)).map(\.size).flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil }
         }
     }
 

@@ -322,8 +322,7 @@ final class ResizeHostTests: LoomUITestCase {
         for step in 1...36 {
             let width = 320 + CGFloat(step) * 8
             view.setFrameSize(NSSize(width: width, height: 480))
-            view.runtime.set("video", .double(Double(width) * 0.5625))
-            view.updateNow()
+            set(view, "video", .double(Double(width) * 0.5625))
             clock.advanceManual(to: clock.frameTarget + clock.framePeriod)
             XCTAssertEqual((try separation() - rest).rounded(), 0, "frame \(step)")
         }

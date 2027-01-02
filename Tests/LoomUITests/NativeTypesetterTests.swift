@@ -133,9 +133,9 @@ final class NativeTypesetterTests: LoomUITestCase {
         }
     }
 
-    private static let widths: [CGFloat] = (0..<120).map { (280 + 130 * sin(CGFloat($0) / 9)).rounded() }
-        + (0..<40).map { CGFloat($0 * 97 % 260 + 140) }
-        + (0..<40).map { CGFloat(330 + $0) }
+    private static let waves = (0..<120).map { (step: Int) -> CGFloat in (280 + 130 * sin(CGFloat(step) / 9)).rounded() }
+    private static let jumps = (0..<40).map { (step: Int) -> CGFloat in CGFloat(step * 97 % 260 + 140) }
+    private static let widths = waves + jumps + (0..<40).map { (step: Int) -> CGFloat in CGFloat(330 + step) }
 
     func testATextAtManyWidthsKeepsTheLinesThatBreakAsBefore() throws {
         let long = String(repeating: sentence, count: 4)

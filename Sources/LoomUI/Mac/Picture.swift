@@ -169,7 +169,7 @@ extension LoomPictureDrawing {
                     add(.asset(element, box, theme))
                 } else if tag == .path {
                     guard let source = LoomPathData.path(style.pathData) else { return nil }
-                    var placement = LoomEffects.pathTransform(source, in: CGRect(origin: .zero, size: box.size), style: style)
+                    var placement = LoomPathPlacement.transform(boundingBox: source.boundingBoxOfPath, in: box.size, contentMode: style.contentMode)
                     placement.tx += box.minX
                     placement.ty += box.minY
                     guard let path = source.copy(using: &placement) else { return nil }

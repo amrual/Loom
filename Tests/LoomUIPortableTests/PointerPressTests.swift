@@ -46,7 +46,6 @@ final class PointerPressTests: XCTestCase {
         _ = doc.flush()
         LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(doc, in: CGSize(width: 200, height: 300))
         let seg = try XCTUnwrap(doc.root.descendant(id: "seg")), btn = try XCTUnwrap(doc.root.descendant(id: "btn")), row = try XCTUnwrap(doc.root.descendant(id: "row"))
-        XCTAssertFalse(LoomPointerPress.takesHold(seg))
         let point = seg.frame.origin
         let reply = try XCTUnwrap(doc.pointer([0, .double(point.x + 1), .double(point.y + 1), 1], window: .zero, flags: 0, time: 0))
         XCTAssertLessThan(reply.hold, 0)

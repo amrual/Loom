@@ -130,9 +130,11 @@ final class PageProtectionTests: LoomUITestCase {
         let view = try shown(openPage(#"Text("AB").alongPath(rect: [0, 0, 80, 40], speed: 10)"#, width: 80, height: 40, trust: .app))
         XCTAssertTrue(view.isLive)
         XCTAssertEqual(view.frameClock.subscriberCount, 0)
+        XCTAssertFalse(pieces(view.renderer.root).contains { $0.animation(forKey: TextPathLetters.animationKey) != nil })
         LoomAccessibilityDisplay.reduceMotion = { false }
         LoomAccessibilityDisplay.refresh()
         view.updateNow()
+        XCTAssertTrue(pieces(view.renderer.root).contains { $0.animation(forKey: TextPathLetters.animationKey) != nil }, "path did not start")
         XCTAssertEqual(view.frameClock.subscriberCount, 1)
     }
 

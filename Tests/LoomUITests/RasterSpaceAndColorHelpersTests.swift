@@ -35,6 +35,9 @@ final class RasterSpaceAndColorHelpersTests: XCTestCase {
         XCTAssertTrue(LoomRasterSpace.canonical(nil) === LoomRasterSpace.sRGB)
         XCTAssertTrue(LoomRasterSpace.canonical(CGColorSpaceCreateDeviceGray()) === LoomRasterSpace.sRGB)
         XCTAssertTrue(LoomRasterSpace.canonical(LoomRasterSpace.sRGB) === LoomRasterSpace.sRGB)
+        let profile = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3)?.copyICCData()), spaces = try (0..<2).map { _ in try XCTUnwrap(CGColorSpace(iccData: profile)) }
+        XCTAssertEqual(spaces[0], spaces[1])
+        XCTAssertTrue(LoomRasterSpace.canonical(spaces[0]) === LoomRasterSpace.canonical(spaces[1]))
 
         XCTAssertNil(LoomRasterSpace.context(width: 0, height: 10, space: LoomRasterSpace.sRGB))
         let ctx = try XCTUnwrap(LoomRasterSpace.context(width: 12, height: 8, space: LoomRasterSpace.sRGB))
@@ -93,10 +96,11 @@ final class RasterSpaceAndColorHelpersTests: XCTestCase {
         XCTAssertEqual(try mountedSwitchTrack(tint: "#FFFFFF"), rgba(LoomTheme.rgb(0x8a8a8a)).map { ($0 * 255).rounded() })
         XCTAssertEqual(try mountedSwitchTrack(tint: "#3390EC"), rgba(LoomTheme.rgb(0x3390EC)).map { ($0 * 255).rounded() })
 
-        XCTAssertEqual(LoomGlassSpecPolicy.lightness(LoomTheme.rgb(0x000000)), 0, accuracy: 0.001)
-        XCTAssertEqual(LoomGlassSpecPolicy.lightness(LoomTheme.rgb(0xFFFFFF)), 1, accuracy: 0.001)
-
         let glassKey = LoomBakedGlassKey(dark: false, fill: [1, 1, 1, 0.97], radius: 10, scale: 2, shadow: false, border: true)
+        XCTAssertEqual(glassKey.side, 37)
+        XCTAssertEqual(glassKey.pixelSize, 74)
+        XCTAssertEqual(glassKey.rect, CGRect(x: 8, y: 8, width: 21, height: 21))
+        XCTAssertEqual(glassKey.contentsCenter, CGRect(x: 18.0 / 37, y: 18.0 / 37, width: 1.0 / 37, height: 1.0 / 37))
         let glassImg = try XCTUnwrap(LoomBakedGlass.image(glassKey))
         XCTAssertEqual(glassImg.width, glassImg.height)
         XCTAssertGreaterThan(glassImg.width, 0)

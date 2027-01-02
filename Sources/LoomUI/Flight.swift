@@ -85,6 +85,11 @@ extension LoomMacPageView {
     }
 
     func coverLandings(_ targets: [LoomFlightLanding], on page: UInt64) {
+        for landing in targets {
+            for root in landing.host.layer?.sublayers ?? [] {
+                LoomRowMotion.cancelEntrance(on: root.sublayers ?? [])
+            }
+        }
         guard targets.contains(where: { $0.record.launch.snapshot != nil }),
               var reply = session.handle?.observe([.string("flightCovers"),
                   .list(targets.map { .int(Int(truncatingIfNeeded: $0.identity)) }),

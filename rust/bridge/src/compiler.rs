@@ -4,6 +4,7 @@ mod browser;
 pub(crate) mod screens;
 pub(crate) mod documentation;
 pub(crate) mod editor;
+mod skin_icons;
 
 use crate::{LoomBridgeAnswer, bytes};
 use loom_compiler::{Record, Value, json, service};
@@ -77,8 +78,10 @@ pub(crate) fn request(input: &[u8], ask: Ask<'_>) -> LoomBridgeAnswer {
             }
             Some("scaling") => return crate::vectors::scaling(ask(3, Vec::new())),
             Some("drawing") => return crate::svg::compile(config.get("limits"), ask(3, Vec::new())),
+            Some("skinIcons") => return bytes(|| skin_icons::compile(&ask(3, Vec::new())?)),
+            Some("skinIconVector") => return bytes(|| skin_icons::vector(&ask(3, Vec::new())?)),
             Some(
-                name @ ("builtinModule" | "digest" | "preludeSections" | "preludeNames"),
+                name @ ("builtinModule" | "digest" | "preludeSections" | "preludeNames" | "syntaxViews"),
             ) => {
                 return bytes(|| {
                     screens::source(name, str::from_utf8(&ask(3, Vec::new())?).ok()?)
@@ -367,5 +370,284 @@ mod tests {
             let named = format!(r#"{{"operation":"{name}"}}"#);
             assert_ne!(run(&named, b"\xff").state, crate::DONE, "{name}");
         }
+    }
+
+    #[test]
+    fn syntax_views_operation_matches_reference_views() {
+        let reply = result(request(br#"{"operation":"syntaxViews"}"#, &|kind, _| {
+            (kind == 3).then(Vec::new)
+        }));
+        let count = u32::from_le_bytes(reply[..4].try_into().unwrap()) as usize;
+        let mut at = 4;
+        let mut views = Vec::with_capacity(count);
+        for _ in 0..count {
+            let len = u32::from_le_bytes(reply[at..at + 4].try_into().unwrap()) as usize;
+            at += 4;
+            views.push(std::str::from_utf8(&reply[at..at + len]).unwrap());
+            at += len;
+        }
+        assert_eq!(at, reply.len());
+        assert_eq!(views, loom_compiler::documentation::reference::VIEWS);
+    }
+
+    #[test]
+    fn constant_lint_rules_agree_with_what_runs() {
+        use loom_compiler::{Options, Trust, compile, libraries::Libraries};
+        use loom_runtime::{
+            binary::DecodeProfile,
+            display::{curve, frame_plan},
+            document::decode,
+            layout::{
+                box_model::Size,
+                engine::TextAnswer,
+                page::{PageLayout, TextHost, TextItem},
+                style::Align,
+            },
+            session::{Input, Session},
+        };
+
+        struct Lines;
+        impl TextHost for Lines {
+            fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+                TextAnswer {
+                    size: Size { width: 10.0, height: 10.0 },
+                    reusable: true,
+                }
+            }
+            fn image(&mut self, _: &str) -> Size {
+                Size { width: 10.0, height: 10.0 }
+            }
+        }
+
+        let libraries = Libraries::default();
+        let lint_empty = |body: &str| -> bool {
+            let source = format!("state wide = true\nstate name = \"a\"\n{body}");
+            let options = Options {
+                trust: Trust::App,
+                prelude: None,
+                libraries: &libraries,
+                resolver: None,
+                source_id: None,
+                lints: true,
+                pixels: false,
+            };
+            compile(&source, &options).unwrap().warnings.is_empty()
+        };
+        let compiled_bytes = |modifier: &str| -> Vec<u8> {
+            let source = format!("Text(\"a\"){modifier}");
+            let options = Options {
+                trust: Trust::App,
+                prelude: None,
+                libraries: &libraries,
+                resolver: None,
+                source_id: None,
+                lints: false,
+                pixels: false,
+            };
+            compile(&source, &options).unwrap().document.encoded().unwrap()
+        };
+        let animation_curve = |modifier: &str| {
+            let bytes = compiled_bytes(modifier);
+            let doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+            let session = Session::open(doc, loom_runtime::model::Trust::App).unwrap();
+            let prop = session
+                .properties()
+                .iter()
+                .find(|prop| prop.key == 43)
+                .unwrap();
+            curve(session.values(), prop.value).1
+        };
+        let keyframe_timing = |word: &str| {
+            let fields = [
+                ("x", Input::List(&[Input::Int(0), Input::Int(1)])),
+                ("duration", Input::Int(1)),
+                ("curve", Input::Text(word)),
+            ];
+            frame_plan::with_plan(Input::Record(&fields), |_, plan| plan.options.timing)
+        };
+        let text_align = |modifier: &str| -> Align {
+            let bytes = compiled_bytes(modifier);
+            let doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+            let mut page = PageLayout::default();
+            let mut session = Session::open(doc, loom_runtime::model::Trust::App).unwrap();
+            session
+                .show(&mut page, &mut Lines, Size { width: 100.0, height: 100.0 })
+                .unwrap();
+            page.paint(page.element(0).unwrap()).align
+        };
+
+        let unknown = "nobody knows this";
+        let words = [
+            "linear",
+            "easeIn",
+            "easeOut",
+            "easeInOut",
+            "default",
+            "spring",
+            "smooth",
+            "bouncy",
+            "snappy",
+            "interactive",
+            "easeInEaseOut",
+            "ease-in-out",
+            "Linear",
+            "cubic-bezier(0.1, 0.2, 0.3, 1)",
+            "cubic-bezier(1)",
+            "circular",
+            "ease",
+        ];
+        let fallback_curve = animation_curve(&format!(".animation(duration: 0.3, curve: \"{unknown}\")"));
+        let steady_timing = keyframe_timing(unknown);
+        for word in words {
+            let timed = animation_curve(&format!(".animation(duration: 0.3, curve: \"{word}\")"));
+            assert_eq!(
+                lint_empty(&format!("Text(\"a\").animation(duration: 0.3, curve: \"{word}\")")),
+                timed != fallback_curve || word == "default",
+                "{word}"
+            );
+            let short = animation_curve(&format!(".animation(\"{word}\")"));
+            assert_eq!(
+                lint_empty(&format!("Text(\"a\").animation(\"{word}\")")),
+                short.is_some(),
+                "{word}"
+            );
+            let moving = keyframe_timing(word);
+            assert_eq!(
+                lint_empty(&format!(
+                    "Text(\"a\").keyframes(x: [0, 1], duration: 1, curve: \"{word}\")"
+                )),
+                moving != steady_timing || word == "linear",
+                "{word}"
+            );
+        }
+        for word in [
+            "leading",
+            "top",
+            "start",
+            "center",
+            "middle",
+            "trailing",
+            "bottom",
+            "end",
+            "stretch",
+            "fill",
+            "left",
+            "right",
+            "centre",
+            "justified",
+        ] {
+            let aligned = text_align(&format!(".textAlign(\"{word}\")"));
+            assert_eq!(
+                lint_empty(&format!("Text(\"a\").textAlign(\"{word}\")")),
+                aligned != Align::Start || ["leading", "top", "start"].contains(&word),
+                "{word}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_implementation_keeping_the_contract_replaces_the_built_in() {
+        let pill = concat!(
+            "component Pill(title, tint = \"accent\") {\n",
+            "    Button { Text(title).color(tint) }.onTap { emit(\"pick\", title) }.id(\"pill\").accessibility(title, role: \"button\")\n",
+            "}\n"
+        );
+        let replacement = concat!(
+            "component Pill(title, tint = \"accent\") {\n",
+            "Button { Text(title).font(size: 14, weight: \"bold\") }.onTap { emit(\"pick\", title) }.id(\"pill\").accessibility(title, role: \"button\")\n",
+            "}"
+        );
+        let contract = Record::from_pairs([
+            ("name".into(), Value::string("Pill")),
+            ("family".into(), Value::string("test")),
+            ("version".into(), Value::Int(1)),
+            ("summary".into(), Value::string("A pill")),
+            ("parameters".into(), Value::list(vec![Value::string("title"), Value::string("tint")])),
+            (
+                "events".into(),
+                Value::Record(Record::from_pairs([("pick".into(), Value::list(vec![Value::Int(1)]))])),
+            ),
+            ("ids".into(), Value::list(vec![Value::string("pill")])),
+            ("roles".into(), Value::list(vec![Value::string("button")])),
+            ("protected".into(), Value::Bool(false)),
+            ("sample".into(), Value::string("title: \"Hi\"")),
+        ]);
+        let layer = Record::from_pairs([
+            ("id".into(), Value::string("desk")),
+            ("official".into(), Value::Bool(false)),
+            (
+                "components".into(),
+                Value::Record(Record::from_pairs([("Pill".into(), Value::string(replacement))])),
+            ),
+            (
+                "versions".into(),
+                Value::Record(Record::from_pairs([("Pill".into(), Value::Int(1))])),
+            ),
+        ]);
+        let payload = Value::Record(Record::from_pairs([
+            ("operation".into(), Value::string("compose")),
+            ("source".into(), Value::string(pill)),
+            ("protectedBase".into(), Value::string(pill)),
+            (
+                "contracts".into(),
+                Value::Record(Record::from_pairs([("Pill".into(), Value::Record(contract))])),
+            ),
+            ("layers".into(), Value::list(vec![Value::Record(layer)])),
+            ("checking".into(), Value::Bool(true)),
+        ]));
+        let input = json::encode(&payload).unwrap();
+        let reply = result(request(input.as_bytes(), &|kind, bytes| {
+            assert_eq!(kind, 3);
+            let query = json::read(&bytes, 128, 8, true)?;
+            let name = query.as_record()?.get("name")?.as_str()?;
+            if query.as_record()?.get("legacy").is_some() {
+                return Some(br#""""#.to_vec());
+            }
+            if query.as_record()?.get("bytes").is_some() {
+                return Some(b"null".to_vec());
+            }
+            if name == "Pill" {
+                Some(json::encode(&Value::string(pill)).unwrap().into_bytes())
+            } else {
+                Some(b"null".to_vec())
+            }
+        }));
+        let line = reply.split(|&b| b == b'\n').next().unwrap();
+        let parsed = json::read(line, 1024, 16, true).unwrap();
+        let composition = parsed
+            .as_record()
+            .unwrap()
+            .get("composition")
+            .unwrap()
+            .as_record()
+            .unwrap();
+        assert_eq!(
+            composition.get("failures").unwrap().as_record().unwrap().len(),
+            0
+        );
+        assert_eq!(
+            composition
+                .get("implementations")
+                .unwrap()
+                .as_record()
+                .unwrap()
+                .get("Pill")
+                .and_then(Value::as_str),
+            Some("desk")
+        );
+        assert_eq!(composition.get("protectedPrelude"), Some(&Value::Null));
+        let composed_prelude = composition.get("prelude").and_then(Value::as_str).unwrap();
+        let ready = loom_compiler::Prelude::parse(composed_prelude).unwrap();
+        let libraries = loom_compiler::libraries::Libraries::default();
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::User,
+            prelude: Some(&ready),
+            libraries: &libraries,
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        assert!(loom_compiler::compile("Pill(title: \"Go\")", &options).is_ok());
     }
 }

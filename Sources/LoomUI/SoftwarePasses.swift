@@ -1,33 +1,23 @@
-import LoomGeometry
+import CLoomBridge
 import Foundation
 import LoomCore
 
-extension LoomSoftwarePasses {
+enum LoomSoftwarePasses {
     static let queue = DispatchQueue(label: "loom.shader.software", qos: .userInitiated)
 
+    static func supports(_ name: String, _ passes: [LoomShaderPass]) -> Bool { name == "identity" && !passes.isEmpty && passes.allSatisfy { $0.name == nil } }
+
     static func apply(_ passes: [LoomShaderPass], to image: CGImage, size: CGSize, scale: CGFloat) -> CGImage? {
-        let factor = downscaleFactor(largestRadius: LoomSoftwarePassPolicy.largestRadius(passes), width: image.width, height: image.height, scale: scale)
-        let target = LoomSoftwarePassPolicy.downscaleTarget(width: image.width, height: image.height, factor: factor)
-        let width = target?.width ?? image.width, height = target?.height ?? image.height
-        guard LoomSoftwarePassPolicy.acceptsPixels(width: width, height: height, maxPixels: maxPixels) else { return nil }
-        let readable = target == nil && LoomSoftwarePassPolicy.isReadableRGBA32(
-            bitsPerComponent: image.bitsPerComponent, bitsPerPixel: image.bitsPerPixel, bytesPerRow: image.bytesPerRow, width: width,
-            isPremultipliedLast: image.alphaInfo == .premultipliedLast, isDefaultByteOrder: image.bitmapInfo.intersection(.byteOrderMask).isEmpty)
-        let source: CGImage
-        if readable {
-            source = image
-        } else {
-            guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                      space: LoomRasterSpace.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-            if target != nil { ctx.interpolationQuality = .high }
-            ctx.setBlendMode(.copy)
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            guard let drawn = ctx.makeImage() else { return nil }
-            source = drawn
+        guard supports("identity", passes), let data = image.dataProvider?.data as Data? else { return nil }
+        let looks = passes.map { pass in
+            let rect = pass.within ?? .zero
+            return LoomPixelBlur(radius: pass.radius, radius_y: pass.radiusY, within: (rect.x, rect.y, rect.z, rect.w),
+                                 width: Double(size.width), height: Double(size.height), scale: Double(scale),
+                                 has_rect: pass.within == nil ? 0 : 1, extends_edges: pass.extendsEdges ? 1 : 0, linear_light: pass.linearLight ? 1 : 0, grayscale: 0)
         }
-        guard let data = source.dataProvider?.data as Data?,
-              let result = blurred(data, width: width, height: height, stride: source.bytesPerRow, passes: passes, size: size, scale: scale) else { return nil }
-        return LoomBitmap.image(result, width: width, height: height, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB,
+        var pixels = [UInt8](data), shown = LoomPixelSize(width: image.width, height: image.height)
+        guard loom_pixels_blur(&pixels, pixels.count, &shown, image.bytesPerRow, looks, looks.count) == LOOM_BRIDGE_DONE else { return nil }
+        return LoomBitmap.image(Data(pixels.prefix(shown.width * shown.height * 4)), width: shown.width, height: shown.height, bytesPerRow: shown.width * 4, space: LoomRasterSpace.sRGB,
                                 bits: 8, format: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 }

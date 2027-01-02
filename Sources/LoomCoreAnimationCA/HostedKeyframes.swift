@@ -320,7 +320,7 @@ public final class LoomRowMotion {
     }
 
     private var batch = LoomRowBatch()
-    private var captured: [AnyHashable: LoomRowCapture] = [:]
+    package private(set) var captured: [AnyHashable: LoomRowCapture] = [:]
     private var ghosts: [AnyHashable: (image: CGImage, frame: CGRect)] = [:]
     private var fading: [AnyHashable: CALayer] = [:]
     private var pending = LoomRowMotionPlan(), began = 0.0
@@ -385,6 +385,7 @@ public final class LoomRowMotion {
         var parts: [LoomRowPart] = []
         for (id, target) in targets {
             let previous = captured[id]
+            if target.holdsRows, previous?.drawnFrames.isEmpty == false { target.layers.first?.superlayer?.removeAnimation(forKey: Self.positionKey) }
             parts.removeAll(keepingCapacity: true)
             parts.reserveCapacity(target.layers.count + target.natives.count)
             func append(_ layer: CALayer, native: Bool) {
@@ -395,6 +396,13 @@ public final class LoomRowMotion {
                 let old = native ? previous?.nativeFrames[key] : LoomLayerPresentation.owned(layer) < began ? previous?.drawnFrames[key] : nil
                 part.before = LoomControlRect(old)
                 part.after = LoomControlRect(old != nil || target.holdsRows && previous?.drawnFrames.isEmpty == false || previous?.inner.isEmpty == false ? Self.frame(of: layer, presented: false, in: root) : nil)
+                if let start = travelStart(of: layer), let parent = layer.superlayer {
+                    let shown = LoomLayerPresentation.geometry(of: layer, at: start, excluding: [Self.positionKey, Self.enterKey, LoomRowMotionRuntimePlan.glideKey, "position"]).position
+                    let rest = root.convert(layer.position, from: parent), from = root.convert(shown, from: parent)
+                    part.dy = from.y - rest.y
+                    part.after.x += from.x - rest.x
+                    part.after.y += part.dy
+                }
                 part.grows = motion.resizes && layer.animation(forKey: "bounds") != nil
                 part.hostView = layer.delegate is NSView
                 parts.append(part)
@@ -452,6 +460,14 @@ public final class LoomRowMotion {
             fadeOutGhost(layer, id: id)
         }
         LoomLayerTransaction.commit()
+    }
+
+    package static func cancelEntrance(on layers: [CALayer]) {
+        for layer in layers {
+            for key in [fadeKey, positionKey, enterKey, boundsKey] where layer.animation(forKey: key) is CABasicAnimation {
+                layer.removeAnimation(forKey: key)
+            }
+        }
     }
 
     private func fadeOutGhost(_ layer: CALayer, id: AnyHashable) {
@@ -515,7 +531,14 @@ public final class LoomRowMotion {
         layer.removeAnimation(forKey: Self.positionKey)
         layer.removeAnimation(forKey: Self.enterKey)
         guard delta != .zero else { return }
-        layer.add(Self.slide(from: delta, duration: policy.duration, timing: policy.timing), forKey: entering ? Self.enterKey : Self.positionKey)
+        let animation = Self.slide(from: delta, duration: policy.duration, timing: policy.timing)
+        if let start = travelStart(of: layer) { animation.beginTime = layer.convertTime(start, from: nil) }
+        layer.add(animation, forKey: entering ? Self.enterKey : Self.positionKey)
+    }
+
+    private func travelStart(of layer: CALayer) -> Double? {
+        let travel = layer.animationKeys()?.lazy.compactMap { layer.animation(forKey: $0) as? CAPropertyAnimation }.first { $0.keyPath?.hasPrefix("transform.translation") == true }
+        return travel.map { max(began, layer.convertTime($0.beginTime, to: nil)) }
     }
 
     private static func boundsAnimation(from start: CGRect, to end: CGRect) -> CABasicAnimation {
@@ -590,7 +613,7 @@ public final class LoomRowMotion {
         var frame = initial
         var isClipping = false
         if presented {
-            if let moving = (layers + natives).first(where: { $0.animation(forKey: positionKey) != nil || $0.animation(forKey: enterKey) != nil }),
+            if let moving = (layers + natives).first(where: { ($0.animation(forKey: positionKey) ?? $0.animation(forKey: enterKey)) != nil && !movesItself($0) }),
                let from = Self.frame(of: moving, presented: true, in: root), let to = Self.frame(of: moving, presented: false, in: root) {
                 frame.origin.y += from.minY - to.minY
             }

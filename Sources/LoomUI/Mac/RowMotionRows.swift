@@ -18,10 +18,10 @@ extension LoomMacPageView: LoomRowMotionHost {
         }
         return layers
     }
-    var movingScroll: LoomMovingScroll? {
+    func movingScroll(removing: Bool = false, previous: LoomRowMotion? = nil) -> LoomMovingScroll? {
         guard let page = session.handle, var reply = page.observe([.string("scrollView"), .null, .string("rowMotion")]),
               let id = reply.integer(8), let instance = reply.integer(4), let frame = reply.rect(), let origin = reply.double() else { return nil }
-        return (id, frame, display.layers(page: page.id, node: .max, ordinal: UInt32(instance)), natives(in: .int(Int(truncatingIfNeeded: id))), CGFloat(origin))
+        return (id, frame, display.layers(page: page.id, node: removing || previous?.captured[id]?.drawnFrames.isEmpty == false ? .max - 3 : .max, ordinal: UInt32(instance)), natives(in: .int(Int(truncatingIfNeeded: id))), CGFloat(origin))
     }
     func layers(of element: Element) -> (drawn: [CALayer], natives: [CALayer])? {
         guard let page = session.handle, let row = element.renderObject as? LoomRowReference, var target = page.observe([.string("namedLayer"), .list(row.handle)]),
@@ -34,21 +34,21 @@ extension LoomMacPageView: LoomRowMotionHost {
 public extension LoomRowMotion {
     func begin(view: (any LoomPageView)?, removing: Set<AnyHashable> = [], reshaping: Set<AnyHashable> = [], rows: () -> [AnyHashable: Element]) {
         begin(view: view as? LoomMacPageView, removing: removing, reshaping: reshaping) { view, root in
-            Self.targets(rows, in: view, root: root, presented: true, keys: reshaping.isEmpty ? removing : nil)
+            Self.targets(rows, in: view, root: root, presented: true, keys: reshaping.isEmpty ? removing : nil, removing: !removing.isEmpty)
         }
     }
 
     func end(_ motion: LoomRowMotionPlan, view: (any LoomPageView)?, rows: () -> [AnyHashable: Element]) {
         end(motion, view: view as? LoomMacPageView) { view, root in
             Self.targets(rows, in: view, root: root, presented: false, keys: motion.resizes ? nil : motion.fadeIn.union(motion.enterOffset.keys),
-                         slide: motion.slides && !motion.resizes && !motion.follows)
+                         previous: self, slide: motion.slides && !motion.resizes && !motion.follows)
         }
     }
 
-    private static func targets(_ rows: () -> [AnyHashable: Element], in view: LoomMacPageView, root: CALayer, presented: Bool, keys: @autoclosure () -> Set<AnyHashable>?, slide: Bool = true) -> [AnyHashable: Target] {
+    private static func targets(_ rows: () -> [AnyHashable: Element], in view: LoomMacPageView, root: CALayer, presented: Bool, keys: @autoclosure () -> Set<AnyHashable>?, removing: Bool = false, previous: LoomRowMotion? = nil, slide: Bool = true) -> [AnyHashable: Target] {
         var targets: [AnyHashable: Target] = [:]
         var wanted: Set<AnyHashable>?
-        if slide, let (id, scroll, layers, natives, origin) = view.movingScroll,
+        if slide, let (id, scroll, layers, natives, origin) = view.movingScroll(removing: removing, previous: previous),
            var content = drawnTarget(frame: scroll, layerless: true, root: root, presented: presented, shownBy: layers, natives: natives) {
             (wanted, content.holdsRows) = (keys(), true)
             content.movesTogether = presented && wanted?.isEmpty == true

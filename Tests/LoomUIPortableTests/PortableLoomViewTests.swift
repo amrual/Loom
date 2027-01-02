@@ -37,8 +37,6 @@ final class PortableLoomViewTests: HeldMotionTestCase {
             return LoomElementInspector(runtime: session.runtime, bounds: bounds, pressed: session.runtime.root.children.first, drawnFrameInRoot: { $0.frame },
                                         isInteractive: isInteractive, inspectionColor: { _ in nil }, inspectionText: { _, _ in ("", nil, 0) })
         }
-        func pointerState(of element: Element) -> LoomPointerState? { element.style.id == "button" ? LoomPointerState(x: 0.5) : nil }
-        func setPointerRoll(_ roll: Double, reference: String) { events.append("roll \(roll) \(reference)") }
         var snapshotWidth: CGFloat = 1
 
         func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? {
@@ -85,25 +83,6 @@ final class PortableLoomViewTests: HeldMotionTestCase {
             view.magnify(with: HostEvent(.magnify, in: window, at: CGPoint(x: 15, y: 30), phase: .began))
         }
         XCTAssertEqual(surface.events, ["magnify 5 20", "host", "magnify 5 20"])
-    }
-
-    func testAHostReadsThePointerStateAndStopsListening() {
-        XCTAssertEqual(view.pointerState(of: "button"), LoomPointerState(x: 0.5))
-        XCTAssertNil(view.pointerState(of: "field"))
-        XCTAssertNil(view.pointerState(of: "missing"))
-        view.setPointerRoll(0.25, reference: "button")
-        XCTAssertEqual(surface.events, ["roll 0.25 button"])
-        var heard: [String] = []
-        let stop = view.observePointer { heard.append("first") }, other = view.observePointer { heard.append("second") }
-        view.pointerPosesChanged()
-        XCTAssertEqual(heard.sorted(), ["first", "second"])
-        stop()
-        view.pointerPosesChanged()
-        XCTAssertEqual(heard.count, 3)
-        XCTAssertEqual(heard.last, "second")
-        other()
-        view.pointerPosesChanged()
-        XCTAssertEqual(heard.count, 3)
     }
 
     private func shown(_ source: String, frame: CGRect = CGRect(x: 0, y: 0, width: 100, height: 60)) throws -> LoomView {

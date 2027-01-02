@@ -69,13 +69,13 @@ final class PortableLayerAnimationsTests: XCTestCase {
         for completesWhenCut in [false, true] {
             var done = [0, 0]
             func start(_ id: String, _ index: Int) {
-                XCTAssertTrue(view.mirrorKeyframes(of: id, onto: layer, completesWhenCut: completesWhenCut) { done[index] += 1 })
+                XCTAssertTrue(view.playKeyframes(of: id, onto: layer, completesWhenCut: completesWhenCut) { done[index] += 1 })
                 wait(0.5)
             }
             let cut = completesWhenCut ? 1 : 0
             start("a", 0)
             XCTAssertEqual(layer.shownOpacity, 0.5, accuracy: 0.01)
-            view.stopMirroringKeyframes(onto: layer)
+            layer.removeKeyframes()
             XCTAssertEqual(layer.shownOpacity, 1)
             wait(2)
             XCTAssertEqual(done, [cut, 0])
@@ -87,15 +87,6 @@ final class PortableLayerAnimationsTests: XCTestCase {
             wait(2)
             XCTAssertEqual(layer.shownOpacity, 1)
             XCTAssertEqual(done, [cut, 1])
-            done = [0, 0]
-            start("a", 0)
-            let next = view.keyframes(of: "b")
-            view.syncKeyframeMirrors { _ in next }
-            XCTAssertEqual(layer.shownOpacity, 0.5, accuracy: 0.01)
-            wait(2)
-            XCTAssertEqual(layer.shownOpacity, 1)
-            XCTAssertEqual(done, [cut, 0])
-            view.forgetKeyframeMirrors()
         }
     }
 

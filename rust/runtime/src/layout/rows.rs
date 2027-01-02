@@ -284,14 +284,24 @@ impl Rows {
         if let Some(anchor) = &mut self.anchor
             && known.len() == self.elements.len() && keys.len() == count
         {
-            for (row, at, _) in &mut anchor.candidates {
-                if let Some(key) = known.get(*at)
-                    && let Some(next) = keys.get(*at).filter(|k| *k == key).map(|_| *at).or_else(|| keys.iter().position(|k| k == key))
-                {
-                    *row = NIL;
-                    *at = next;
-                    break;
-                }
+            anchor.candidates.retain_mut(|(row, at, _)| {
+                let Some(key) = known.get(*at) else {
+                    return false;
+                };
+                let Some(next) = keys
+                    .get(*at)
+                    .filter(|k| *k == key)
+                    .map(|_| *at)
+                    .or_else(|| keys.iter().position(|k| k == key))
+                else {
+                    return false;
+                };
+                *row = NIL;
+                *at = next;
+                true
+            });
+            if anchor.candidates.is_empty() {
+                self.anchor = None;
             }
         }
         let laid = self.offsets.len() == self.heights.len() && self.valid;
@@ -855,5 +865,31 @@ mod hint_tests {
         assert_eq!(waiting.pop(20), Some(5));
         assert_eq!(waiting.pop(20), None);
         assert_eq!(waiting.pop(99), None);
+    }
+
+    #[test]
+    fn grid_anchor_drops_deleted_candidates_and_remaps_survivors_across_edits() {
+        let mut rows = Rows::default();
+        rows.elements = vec![10, 11, 12, 13];
+        rows.heights = vec![50.0; 4];
+        rows.offsets = vec![0.0, 50.0, 100.0, 150.0];
+        rows.valid = true;
+        rows.anchor = Some(GridAnchor {
+            scroll: 7,
+            offset: 45.0,
+            candidates: vec![(10, 0, 5.0), (11, 1, 55.0), (12, 2, 105.0)],
+        });
+
+        rows.follow(&[100, 101, 102, 103], &[101, 102, 103], 3, None, false, |_| 50.0);
+        rows.follow(&[101, 102, 103], &[999, 101, 102, 103], 4, None, false, |_| 50.0);
+        let anchor = rows.anchor.as_ref().unwrap();
+        assert_eq!(anchor.candidates, vec![(NIL, 1, 55.0), (NIL, 2, 105.0)]);
+
+        rows.follow(&[999, 101, 102, 103], &[999, 102, 103], 3, None, false, |_| 50.0);
+        let anchor = rows.anchor.as_ref().unwrap();
+        assert_eq!(anchor.candidates, vec![(NIL, 1, 105.0)]);
+
+        rows.follow(&[999, 102, 103], &[999, 103], 2, None, false, |_| 50.0);
+        assert!(rows.anchor.is_none());
     }
 }

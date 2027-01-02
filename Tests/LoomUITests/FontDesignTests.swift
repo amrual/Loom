@@ -338,11 +338,10 @@ final class ResizeInkTests: LoomUITestCase {
     func testQueuedTextCannotRepaintACollapsedLayer() throws {
         let view = try openPage("""
         state width = 172
-        Text("Queued before collapse").font(size: 14).lineLimit(1).frame(width: width, height: 30).id("label")
+        ZStack { Text("Queued before collapse").font(size: 14).lineLimit(1).frame(width: width, height: 30).id("label") }
         """, width: 172, height: 30)
-        let element = try XCTUnwrap(view.element(id: "label"))
-        let box = view.text.box(element, maxWidth: 172)
         let label = try XCTUnwrap(view.attachmentLayer(id: "label"))
+        let box = try XCTUnwrap(LoomMacKeptPaint(label).flatMap { ($0 as? PaintedText)?.box ?? ($0 as? (LiveTextLayer, TextBox))?.1 })
         XCTAssertNotNil(LoomMacKeptPaint(label))
         set(view, "width", .int(0))
         CATransaction.flush()

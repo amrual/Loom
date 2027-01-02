@@ -38,7 +38,7 @@ final class RowMotionTests: XCTestCase {
 
     private func rows(_ view: LoomMacPageView) -> [AnyHashable: Element] {
         guard let root = view.automationElements else { return [:] }
-        return Dictionary(uniqueKeysWithValues: (0 ... 4).compactMap { id in
+        return Dictionary(uniqueKeysWithValues: (0 ... 5).compactMap { id in
             view.automationElement("r\(id)", in: root).map { (AnyHashable(id), $0) }
         })
     }
@@ -183,6 +183,27 @@ final class RowMotionTests: XCTestCase {
         XCTAssertNil(try slide("time"))
         change(["lines": 2], in: view, motion, plan)
         XCTAssertNil(try slide("time"))
+    }
+
+    func testBlocksUnderAGrowingBlockStayWhereTheyAre() throws {
+        LoomLayerPresentation.evaluatesAnimations = true
+        defer { LoomLayerPresentation.evaluatesAnimations = false }
+        let view = try openPage(Self.fixture("row-motion-blocks"), width: 240, height: 360, trust: .app), motion = LoomRowMotion(policy: try policy())
+        view.structuralAnimation = 0
+        view.updateNow()
+        motion.scheduleRestore = { _, work in work() }
+        let root = try XCTUnwrap(view.layer), ids = ["plain3", "quote4", "first4", "second4", "text4", "link4", "chip4", "time4", "plain5"]
+        func shown(_ presented: Bool) throws -> [CGRect] { try ids.map { try XCTUnwrap(LoomRowMotion.frame(of: XCTUnwrap(view.attachmentLayers(id: $0).first, $0), presented: presented, in: root), $0) } }
+        for (open, pause) in [(1, 0), (0, 0.4), (1, 0.1), (0, 0.1)] {
+            Thread.sleep(forTimeInterval: pause)
+            let before = try shown(true)
+            change(["open": open, "upd": 1], in: view, motion, LoomRowMotionPlan(slides: true, resizes: true), reshaping: [4])
+            let first = try shown(true), last = try shown(false)
+            for (at, id) in ids.enumerated() {
+                XCTAssertEqual(first[at].minX, last[at].minX, accuracy: 0.5, id)
+                XCTAssertEqual(first[at].minY, at < 3 ? before[at].minY : last[at].minY, accuracy: 1, id)
+            }
+        }
     }
 
     func testARunningFadeAndClipOfARowGoOnInTheNextChange() throws {

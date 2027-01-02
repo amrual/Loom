@@ -492,27 +492,180 @@ impl BuiltinShade<'_> {
     }
 
     fn grayscale(&self, content: &Content<'_>) -> Vec<u8> {
+        const PART: f32 = 1.0 / 255.0;
+        const COARSE: f32 = f32::from_bits(PART.to_bits() & !0xff);
+        const FINE: f32 = (1.0 / 255.0 - COARSE as f64) as f32;
+        const SHIFT: u32 = 22;
+        const SCALE: f64 = (1u32 << SHIFT) as f64;
+        const HALF: i32 = 1 << (SHIFT - 1);
+        const MASK: u32 = (1 << SHIFT) - 1;
+        const GUARD: u32 = 1024;
+        const GUARD_LO: u32 = (HALF as u32) - GUARD;
+        const GUARD_SPAN: u32 = GUARD * 2 + 1;
+        let norm = |v: u8| {
+            let f = f32::from(v);
+            f * COARSE + f * FINE
+        };
         let amount = self.arguments[0][0].clamp(0., 1.);
+        let exact = |rb: u8, gb: u8, bb: u8, ab: u8| {
+            let r = norm(rb);
+            let g = norm(gb);
+            let b = norm(bb);
+            let gray = r * GRAY[0] + g * GRAY[1] + b * GRAY[2];
+            let or = ((r + (gray - r) * amount) * 255. + 0.5) as u8;
+            let og = ((g + (gray - g) * amount) * 255. + 0.5) as u8;
+            let ob = ((b + (gray - b) * amount) * 255. + 0.5) as u8;
+            [or.min(ab), og.min(ab), ob.min(ab), ab]
+        };
         let mut out = vec![0u8; content.pixels.len() * 4];
         let dst = out.as_chunks_mut::<4>().0;
         let n_workers = par_workers(content.pixels.len().saturating_mul(4), content.rows, 500_000, 350_000).min(6);
         let band = strip_rows(content.rows, n_workers);
         let cols = content.columns;
+        if amount == 0. {
+            par_strips(
+                dst.chunks_mut(band * cols).zip(content.pixels.chunks(band * cols)),
+                n_workers,
+                |(out_chunk, src_chunk)| {
+                    for (pixel, &[rb, gb, bb, ab]) in out_chunk.iter_mut().zip(src_chunk) {
+                        *pixel = [rb.min(ab), gb.min(ab), bb.min(ab), ab];
+                    }
+                },
+            );
+            return out;
+        }
+        if amount.is_nan() {
+            par_strips(
+                dst.chunks_mut(band * cols).zip(content.pixels.chunks(band * cols)),
+                n_workers,
+                |(out_chunk, src_chunk)| {
+                    for (pixel, &[_, _, _, ab]) in out_chunk.iter_mut().zip(src_chunk) {
+                        *pixel = [0, 0, 0, ab];
+                    }
+                },
+            );
+            return out;
+        }
+        let tables = (content.pixels.len() >= 1024).then(|| {
+            let a64 = f64::from(amount);
+            let build = |w: f32| -> [i32; 256] {
+                let factor = f64::from(w) * a64 * SCALE;
+                from_fn(|i| (i as f64 * factor).round() as i32)
+            };
+            ([build(GRAY[0]), build(GRAY[1]), build(GRAY[2])], ((1.0 - a64) * SCALE).round() as i32)
+        });
+        let Some(([r_tab, g_tab, b_tab], keep_i)) = tables else {
+            par_strips(
+                dst.chunks_mut(band * cols).zip(content.pixels.chunks(band * cols)),
+                n_workers,
+                |(out_chunk, src_chunk)| {
+                    for (pixel, &[rb, gb, bb, ab]) in out_chunk.iter_mut().zip(src_chunk) {
+                        *pixel = exact(rb, gb, bb, ab);
+                    }
+                },
+            );
+            return out;
+        };
+        if amount == 1. {
+            let full_slice = |out_slice: &mut [[u8; 4]], src_slice: &[[u8; 4]]| {
+                for (pixel, &[rb, gb, bb, ab]) in out_slice.iter_mut().zip(src_slice) {
+                    let ga = r_tab[usize::from(rb)] + g_tab[usize::from(gb)] + b_tab[usize::from(bb)];
+                    if (ga as u32 & MASK).wrapping_sub(GUARD_LO) >= GUARD_SPAN {
+                        let c = (((ga + HALF) >> SHIFT) as u8).min(ab);
+                        *pixel = [c, c, c, ab];
+                    } else {
+                        *pixel = exact(rb, gb, bb, ab);
+                    }
+                }
+            };
+            par_strips(
+                dst.chunks_mut(band * cols).zip(content.pixels.chunks(band * cols)),
+                n_workers,
+                |(out_chunk, src_chunk)| {
+                    let (out_blocks, out_rest) = out_chunk.as_chunks_mut::<16>();
+                    let (src_blocks, src_rest) = src_chunk.as_chunks::<16>();
+                    for (out_block, src_block) in out_blocks.iter_mut().zip(src_blocks) {
+                        let a0 = src_block[0][3];
+                        if a0 == 0 && src_block.iter().all(|p| p[3] == 0) {
+                            continue;
+                        }
+                        if a0 == 255 && src_block.iter().all(|p| p[3] == 255) {
+                            for (pixel, &[rb, gb, bb, _]) in out_block.iter_mut().zip(src_block) {
+                                let ga = r_tab[usize::from(rb)] + g_tab[usize::from(gb)] + b_tab[usize::from(bb)];
+                                if (ga as u32 & MASK).wrapping_sub(GUARD_LO) >= GUARD_SPAN {
+                                    let c = ((ga + HALF) >> SHIFT) as u8;
+                                    *pixel = [c, c, c, 255];
+                                } else {
+                                    *pixel = exact(rb, gb, bb, 255);
+                                }
+                            }
+                        } else {
+                            full_slice(out_block, src_block);
+                        }
+                    }
+                    if !src_rest.is_empty() {
+                        full_slice(out_rest, src_rest);
+                    }
+                },
+            );
+            return out;
+        }
+        let mixed_slice = |out_slice: &mut [[u8; 4]], src_slice: &[[u8; 4]]| {
+            for (pixel, &[rb, gb, bb, ab]) in out_slice.iter_mut().zip(src_slice) {
+                let ga = r_tab[usize::from(rb)] + g_tab[usize::from(gb)] + b_tab[usize::from(bb)];
+                let vr = i32::from(rb) * keep_i + ga;
+                let vg = i32::from(gb) * keep_i + ga;
+                let vb = i32::from(bb) * keep_i + ga;
+                let bad = ((vr as u32 & MASK).wrapping_sub(GUARD_LO) < GUARD_SPAN)
+                    | ((vg as u32 & MASK).wrapping_sub(GUARD_LO) < GUARD_SPAN)
+                    | ((vb as u32 & MASK).wrapping_sub(GUARD_LO) < GUARD_SPAN);
+                if !bad {
+                    let or = ((vr + HALF) >> SHIFT) as u8;
+                    let og = ((vg + HALF) >> SHIFT) as u8;
+                    let ob = ((vb + HALF) >> SHIFT) as u8;
+                    *pixel = [or.min(ab), og.min(ab), ob.min(ab), ab];
+                } else {
+                    *pixel = exact(rb, gb, bb, ab);
+                }
+            }
+        };
         par_strips(
             dst.chunks_mut(band * cols).zip(content.pixels.chunks(band * cols)),
             n_workers,
             |(out_chunk, src_chunk)| {
-                for (pixel, &[rb, gb, bb, ab]) in out_chunk.iter_mut().zip(src_chunk) {
-                    let r = f32::from(rb) / 255.;
-                    let g = f32::from(gb) / 255.;
-                    let b = f32::from(bb) / 255.;
-                    let a = f32::from(ab) / 255.;
-                    let gray = r * GRAY[0] + g * GRAY[1] + b * GRAY[2];
-                    let or = ((r + (gray - r) * amount) * 255. + 0.5) as u8;
-                    let og = ((g + (gray - g) * amount) * 255. + 0.5) as u8;
-                    let ob = ((b + (gray - b) * amount) * 255. + 0.5) as u8;
-                    let oa = (a * 255. + 0.5) as u8;
-                    *pixel = [or.min(oa), og.min(oa), ob.min(oa), oa];
+                let (out_blocks, out_rest) = out_chunk.as_chunks_mut::<16>();
+                let (src_blocks, src_rest) = src_chunk.as_chunks::<16>();
+                for (out_block, src_block) in out_blocks.iter_mut().zip(src_blocks) {
+                    let a0 = src_block[0][3];
+                    if a0 == 0 && src_block.iter().all(|p| p[3] == 0) {
+                        continue;
+                    }
+                    if a0 == 255 && src_block.iter().all(|p| p[3] == 255) {
+                        for (pixel, &[rb, gb, bb, _]) in out_block.iter_mut().zip(src_block) {
+                            let ga = r_tab[usize::from(rb)] + g_tab[usize::from(gb)] + b_tab[usize::from(bb)];
+                            let vr = i32::from(rb) * keep_i + ga;
+                            let vg = i32::from(gb) * keep_i + ga;
+                            let vb = i32::from(bb) * keep_i + ga;
+                            let bad = ((vr as u32 & MASK).wrapping_sub(GUARD_LO) < GUARD_SPAN)
+                                | ((vg as u32 & MASK).wrapping_sub(GUARD_LO) < GUARD_SPAN)
+                                | ((vb as u32 & MASK).wrapping_sub(GUARD_LO) < GUARD_SPAN);
+                            if !bad {
+                                *pixel = [
+                                    ((vr + HALF) >> SHIFT) as u8,
+                                    ((vg + HALF) >> SHIFT) as u8,
+                                    ((vb + HALF) >> SHIFT) as u8,
+                                    255,
+                                ];
+                            } else {
+                                *pixel = exact(rb, gb, bb, 255);
+                            }
+                        }
+                    } else {
+                        mixed_slice(out_block, src_block);
+                    }
+                }
+                if !src_rest.is_empty() {
+                    mixed_slice(out_rest, src_rest);
                 }
             },
         );
@@ -661,6 +814,10 @@ impl BuiltinShade<'_> {
         let oy = content.origin[1];
         let dx = content.density[0];
         let dy_scale = content.density[1];
+        let cols_i = cols as i32;
+        let rows_i = rows as i32;
+        let src_pixels = content.pixels;
+
         let col_info = |x: usize| {
             let px = (x as f32 + 0.5 - ox) / dx;
             let shift = (px / length * TAU + self.time * speed).sin() * height;
@@ -685,68 +842,227 @@ impl BuiltinShade<'_> {
             heap = (0..cols).map(col_info).collect::<Vec<_>>();
             &heap
         };
+
+        let sample_exact = |y: usize, &(shift, left, wl, wr, sx_ok): &(f32, i32, f32, f32, bool)| -> [u8; 4] {
+            if !sx_ok {
+                return [0, 0, 0, 0];
+            }
+            let py = (y as f32 + 0.5 - oy) / dy_scale;
+            let sy = (py + shift) * dy_scale + oy - 0.5;
+            if !(sy > -1. && sy < rows_f) {
+                return [0, 0, 0, 0];
+            }
+            let top = (sy + 1.) as i32 - 1;
+            let bottom = sy - top as f32;
+            let above = (1. - bottom) / 255.;
+            let below = bottom / 255.;
+            let w00 = wl * above;
+            let w10 = wr * above;
+            let w01 = wl * below;
+            let w11 = wr * below;
+            let c = if left >= 0 && left + 1 < cols_i && top >= 0 && top + 1 < rows_i {
+                let r0 = top as usize * cols + left as usize;
+                let r1 = r0 + cols;
+                let p00 = src_pixels[r0];
+                let p10 = src_pixels[r0 + 1];
+                let p01 = src_pixels[r1];
+                let p11 = src_pixels[r1 + 1];
+                [
+                    (((f32::from(p00[0]) * w00) + f32::from(p10[0]) * w10) + f32::from(p01[0]) * w01) + f32::from(p11[0]) * w11,
+                    (((f32::from(p00[1]) * w00) + f32::from(p10[1]) * w10) + f32::from(p01[1]) * w01) + f32::from(p11[1]) * w11,
+                    (((f32::from(p00[2]) * w00) + f32::from(p10[2]) * w10) + f32::from(p01[2]) * w01) + f32::from(p11[2]) * w11,
+                    (((f32::from(p00[3]) * w00) + f32::from(p10[3]) * w10) + f32::from(p01[3]) * w01) + f32::from(p11[3]) * w11,
+                ]
+            } else {
+                let mut color = CLEAR;
+                for (p, share) in [
+                    (content.texel(left, top), w00),
+                    (content.texel(left + 1, top), w10),
+                    (content.texel(left, top + 1), w01),
+                    (content.texel(left + 1, top + 1), w11),
+                ] {
+                    for (sum, v) in color.iter_mut().zip(p) {
+                        *sum += v * share;
+                    }
+                }
+                color
+            };
+            let [r, g, b, a] = c.map(|v| (v * 255. + 0.5) as u8);
+            [r.min(a), g.min(a), b.min(a), a]
+        };
+
+        const Q_SHIFT: u32 = 22;
+        const Q_ONE: u32 = 1 << Q_SHIFT;
+        const Q_HALF: u32 = 1 << (Q_SHIFT - 1);
+        const Q_MASK: u32 = Q_ONE - 1;
+        const Q_SCALE_F: f64 = Q_ONE as f64;
+        const STRIP_H: usize = 8;
+
+        let unit_params = ox.is_finite()
+            && oy.is_finite()
+            && dx.is_finite()
+            && dy_scale.is_finite()
+            && dx > 0.
+            && dy_scale > 0.
+            && height.is_finite()
+            && length.is_finite()
+            && speed.is_finite()
+            && self.time.is_finite()
+            && rows_f < 8_388_608.0
+            && cols_f < 8_388_608.0;
+
+        let mut fast_cols: Vec<(i32, i32, u32, u32)> = Vec::new();
+        let mut bad_cols: Vec<usize> = Vec::new();
+        let mut min_drow = 0i32;
+        let mut max_drow = 0i32;
+        let mut q_margin = 0u32;
+        let mut use_q22 = false;
+
+        if unit_params && rows >= STRIP_H {
+            let pow2_dy = oy == 0.0
+                && (dy_scale.to_bits() & 0x007f_ffff) == 0
+                && (1e-30..=1e30).contains(&dy_scale);
+            let max_y = rows as f64;
+            let oy_abs = f64::from(oy.abs());
+            let dy64 = f64::from(dy_scale);
+            let shift_max = f64::from(height.abs());
+            let f32_u = f64::from(f32::EPSILON) * 0.5;
+            let sub_eps = 1e-30;
+            let (m3, e3) = if pow2_dy && max_y + 0.5 < 8_388_608.0 {
+                ((max_y + 0.5) / dy64, 0.0)
+            } else {
+                let m2 = max_y + 0.5 + oy_abs;
+                let e2 = f32_u * (max_y + 0.5) + f32_u * m2 + sub_eps;
+                let m3 = (m2 + e2) / dy64;
+                (m3, e2 / dy64 + f32_u * m3 + sub_eps)
+            };
+            let m4 = m3 + e3 + shift_max;
+            let e4 = e3 + f32_u * m4 + sub_eps;
+            let m5 = (m4 + e4) * dy64;
+            let e5 = if pow2_dy {
+                e4 * dy64 + sub_eps
+            } else {
+                e4 * dy64 + f32_u * m5 + sub_eps
+            };
+            let m6 = m5 + e5 + oy_abs;
+            let e6 = if oy == 0.0 { e5 } else { e5 + f32_u * m6 + sub_eps };
+            let m7 = m6 + e6 + 0.5;
+            let e7 = e6 + f32_u * m7 + sub_eps;
+            let err_sy = e7 + f32_u * (m7 + e7 + 1.0) + 1e-12 * m7;
+            let err_q_f = ((err_sy + (1.0 / Q_SCALE_F) + 4.0 * f32_u) * Q_SCALE_F).ceil();
+            let q_margin_f = 2048.0 + 255.0 * err_q_f;
+            if m7 < 8_388_608.0
+                && shift_max < 8_388_608.0
+                && err_sy < 0.25
+                && q_margin_f < (1u32 << 20) as f64
+            {
+                q_margin = q_margin_f as u32;
+                fast_cols.reserve(cols);
+                let mut ok = true;
+                let max_bad = cols / 4;
+                for (x, &(shift, left, wl, wr, sx_ok)) in columns.iter().enumerate() {
+                    let shift_px = f64::from(shift) * dy64;
+                    let floor_s = shift_px.floor();
+                    let frac = shift_px - floor_s;
+                    if sx_ok
+                        && wl == 1.0
+                        && wr == 0.0
+                        && left >= 0
+                        && left < cols_i
+                        && shift.is_finite()
+                        && floor_s.abs() < 8_388_608.0
+                        && frac > err_sy
+                        && frac < 1.0 - err_sy
+                    {
+                        let d = floor_s as i32;
+                        min_drow = min_drow.min(d);
+                        max_drow = max_drow.max(d);
+                        let w1 = (frac * Q_SCALE_F) as u32;
+                        fast_cols.push((left, d, Q_ONE - w1, w1));
+                    } else {
+                        if bad_cols.len() >= max_bad {
+                            ok = false;
+                            break;
+                        }
+                        bad_cols.push(x);
+                        fast_cols.push((0, 0, 0, 0));
+                    }
+                }
+                if ok {
+                    use_q22 = true;
+                }
+            }
+        }
+
         let mut out = vec![0u8; content.pixels.len() * 4];
         let dst = out.as_chunks_mut::<4>().0;
         let n_workers = par_workers(content.pixels.len().saturating_mul(20), rows, 262_144, 450_000).min(10);
         let band = strip_rows(rows, n_workers);
-        let src_pixels = content.pixels;
-        let cols_i = cols as i32;
-        let rows_i = rows as i32;
+        let safe_y0 = (-min_drow).max(0) as usize;
+        let safe_y1 = ((rows_i - 1 - max_drow).max(0) as usize).min(rows);
+        let q_ma = Q_HALF + q_margin;
+        let q_lim = q_margin.saturating_mul(2);
+
+        let q22_strip = |strip: &mut [[u8; 4]], y: usize, h: usize| {
+            for (x, &(left, d, w0, w1)) in fast_cols.iter().enumerate() {
+                let mut idx = (y as i32 + d) as usize * cols + left as usize;
+                let mut prev = src_pixels[idx];
+                let mut out_idx = x;
+                for k in 0..h {
+                    idx += cols;
+                    let next = src_pixels[idx];
+                    let s0 = u32::from(prev[0]) * w0 + u32::from(next[0]) * w1;
+                    let s1 = u32::from(prev[1]) * w0 + u32::from(next[1]) * w1;
+                    let s2 = u32::from(prev[2]) * w0 + u32::from(next[2]) * w1;
+                    let s3 = u32::from(prev[3]) * w0 + u32::from(next[3]) * w1;
+                    let bad = ((s0.wrapping_add(q_ma) & Q_MASK) < q_lim)
+                        | ((s1.wrapping_add(q_ma) & Q_MASK) < q_lim)
+                        | ((s2.wrapping_add(q_ma) & Q_MASK) < q_lim)
+                        | ((s3.wrapping_add(q_ma) & Q_MASK) < q_lim);
+                    strip[out_idx] = if !bad {
+                        let r = ((s0 + Q_HALF) >> Q_SHIFT) as u8;
+                        let g = ((s1 + Q_HALF) >> Q_SHIFT) as u8;
+                        let b = ((s2 + Q_HALF) >> Q_SHIFT) as u8;
+                        let a = ((s3 + Q_HALF) >> Q_SHIFT) as u8;
+                        [r.min(a), g.min(a), b.min(a), a]
+                    } else {
+                        sample_exact(y + k, &columns[x])
+                    };
+                    out_idx += cols;
+                    prev = next;
+                }
+            }
+            if !bad_cols.is_empty() {
+                for &bx in &bad_cols {
+                    let info = &columns[bx];
+                    for k in 0..h {
+                        strip[k * cols + bx] = sample_exact(y + k, info);
+                    }
+                }
+            }
+        };
+
         par_strips(
             dst.chunks_mut(band * cols).enumerate(),
             n_workers,
             |(bi, out_chunk)| {
                 let y0 = bi * band;
-                for (ly, row) in out_chunk.chunks_exact_mut(cols).enumerate() {
-                    let py = ((y0 + ly) as f32 + 0.5 - oy) / dy_scale;
-                    for (pixel, &(shift, left, wl, wr, sx_ok)) in row.iter_mut().zip(columns) {
-                        if !sx_ok {
-                            *pixel = [0, 0, 0, 0];
-                            continue;
-                        }
-                        let sy = (py + shift) * dy_scale + oy - 0.5;
-                        if !(sy > -1. && sy < rows_f) {
-                            *pixel = [0, 0, 0, 0];
-                            continue;
-                        }
-                        let top = (sy + 1.) as i32 - 1;
-                        let bottom = sy - top as f32;
-                        let above = (1. - bottom) / 255.;
-                        let below = bottom / 255.;
-                        let w00 = wl * above;
-                        let w10 = wr * above;
-                        let w01 = wl * below;
-                        let w11 = wr * below;
-                        let c = if left >= 0 && left + 1 < cols_i && top >= 0 && top + 1 < rows_i {
-                            let r0 = top as usize * cols + left as usize;
-                            let r1 = r0 + cols;
-                            let p00 = src_pixels[r0];
-                            let p10 = src_pixels[r0 + 1];
-                            let p01 = src_pixels[r1];
-                            let p11 = src_pixels[r1 + 1];
-                            [
-                                (((f32::from(p00[0]) * w00) + f32::from(p10[0]) * w10) + f32::from(p01[0]) * w01) + f32::from(p11[0]) * w11,
-                                (((f32::from(p00[1]) * w00) + f32::from(p10[1]) * w10) + f32::from(p01[1]) * w01) + f32::from(p11[1]) * w11,
-                                (((f32::from(p00[2]) * w00) + f32::from(p10[2]) * w10) + f32::from(p01[2]) * w01) + f32::from(p11[2]) * w11,
-                                (((f32::from(p00[3]) * w00) + f32::from(p10[3]) * w10) + f32::from(p01[3]) * w01) + f32::from(p11[3]) * w11,
-                            ]
-                        } else {
-                            let mut color = CLEAR;
-                            for (p, share) in [
-                                (content.texel(left, top), w00),
-                                (content.texel(left + 1, top), w10),
-                                (content.texel(left, top + 1), w01),
-                                (content.texel(left + 1, top + 1), w11),
-                            ] {
-                                for (sum, v) in color.iter_mut().zip(p) {
-                                    *sum += v * share;
-                                }
-                            }
-                            color
-                        };
-                        let [r, g, b, a] = c.map(|v| (v * 255. + 0.5) as u8);
-                        *pixel = [r.min(a), g.min(a), b.min(a), a];
+                let chunk_rows = out_chunk.len() / cols;
+                let mut ly = 0usize;
+                while ly < chunk_rows {
+                    let y = y0 + ly;
+                    if use_q22 && y >= safe_y0 && y < safe_y1 {
+                        let rem = (chunk_rows - ly).min(safe_y1 - y);
+                        let h = rem.min(STRIP_H);
+                        q22_strip(&mut out_chunk[ly * cols..(ly + h) * cols], y, h);
+                        ly += h;
+                        continue;
                     }
+                    let row = &mut out_chunk[ly * cols..(ly + 1) * cols];
+                    for (pixel, info) in row.iter_mut().zip(columns) {
+                        *pixel = sample_exact(y, info);
+                    }
+                    ly += 1;
                 }
             },
         );
@@ -2104,6 +2420,56 @@ mod tests {
     }
 
     #[test]
+    fn wave_columns_q22_matches_scalar_reference_on_edges() {
+        let mut seed = 0x517c_c1b7_2722_0a95u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed
+        };
+        for &(columns, rows) in &[(1, 8), (2, 9), (7, 12), (17, 13), (63, 19), (64, 20), (65, 25), (127, 51)] {
+            let pixels: Vec<[u8; 4]> = (0..columns * rows)
+                .map(|_| next().to_le_bytes()[..4].try_into().unwrap())
+                .collect();
+            for &density in &[[1., 1.], [2., 2.], [0.5, 0.5], [1.5, 1.25]] {
+                for &origin in &[[0., 0.], [-0.0, 0.0], [0.3, -1.7], [100., -50.]] {
+                    let content = Content { pixels: &pixels, columns, rows, origin, density };
+                    for &(height, length, speed, time) in &[
+                        (4., 40., 2., 0.),
+                        (4., 40., 2., 0.3),
+                        (4., 4., 1., 0.),
+                        (0.0001, 10., 1., 0.25),
+                        (-8.5, 17., -1.5, 1.2),
+                        (1e6, 40., 2., 0.3),
+                        (4., f32::INFINITY, 2., 0.3),
+                        (f32::NAN, 40., 2., 0.3),
+                        (4., 40., f32::NAN, 0.3),
+                        (4., 40., 2., f32::INFINITY),
+                    ] {
+                        let given = [[height, 0., 0., 0.], [length, 0., 0., 0.], [speed, 0., 0., 0.]];
+                        let shade = BuiltinShade {
+                            kind: Builtin::Wave,
+                            time,
+                            size: [columns as f32, rows as f32],
+                            arguments: arguments(&given),
+                            starts: &[],
+                            columns: 0,
+                            passes: &[],
+                        };
+                        let expected = content.each(|[x, y], _| {
+                            content.sample([x, y + (x / length * TAU + time * speed).sin() * height])
+                        });
+                        assert_eq!(
+                            shade.draw_base(&content).unwrap(),
+                            expected,
+                            "wave mismatch {columns}x{rows} d={density:?} o={origin:?} h={height} l={length} s={speed} t={time}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn tint_fast_path_matches_reference_across_sizes_alphas_and_edges() {
         const PART: f32 = 1.0 / 255.0;
         const COARSE: f32 = f32::from_bits(PART.to_bits() & !0xff);
@@ -2190,6 +2556,125 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn grayscale_fast_path_matches_reference_across_sizes_alphas_and_edges() {
+        let baseline_grayscale = |shade: &BuiltinShade<'_>, content: &Content<'_>| -> Vec<u8> {
+            let amount = shade.arguments[0][0].clamp(0., 1.);
+            let mut out = vec![0u8; content.pixels.len() * 4];
+            for (pixel, &[rb, gb, bb, ab]) in out.as_chunks_mut::<4>().0.iter_mut().zip(content.pixels) {
+                let r = f32::from(rb) / 255.;
+                let g = f32::from(gb) / 255.;
+                let b = f32::from(bb) / 255.;
+                let a = f32::from(ab) / 255.;
+                let gray = r * GRAY[0] + g * GRAY[1] + b * GRAY[2];
+                let or = ((r + (gray - r) * amount) * 255. + 0.5) as u8;
+                let og = ((g + (gray - g) * amount) * 255. + 0.5) as u8;
+                let ob = ((b + (gray - b) * amount) * 255. + 0.5) as u8;
+                let oa = (a * 255. + 0.5) as u8;
+                *pixel = [or.min(oa), og.min(oa), ob.min(oa), oa];
+            }
+            out
+        };
+        let edge_amounts = [
+            0.0,
+            -0.0,
+            f32::MIN_POSITIVE,
+            1e-10,
+            1e-5,
+            0.001,
+            0.25,
+            0.37,
+            0.5,
+            0.5_f32.next_down(),
+            0.5_f32.next_up(),
+            0.73,
+            0.999,
+            1.0_f32.next_down(),
+            1.0,
+            -0.5,
+            1.5,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for &(w, h) in &[(1usize, 1usize), (16, 16), (32, 31), (32, 32), (48, 32), (35, 31)] {
+            for mode in 0..3 {
+                let mut pixels = Vec::with_capacity(w * h);
+                for i in 0..w * h {
+                    let ab = match mode {
+                        0 => 255,
+                        1 => 0,
+                        _ => match i / 16 % 4 {
+                            0 => 255,
+                            1 => 0,
+                            _ => match i % 5 {
+                                0 => 0,
+                                1 => 255,
+                                _ => 1 + ((i * 37) % 254) as u8,
+                            },
+                        },
+                    };
+                    let rb = ((i * 53 + 17) % 256) as u8;
+                    let gb = ((i * 97 + 41) % 256) as u8;
+                    let bb = ((i * 131 + 73) % 256) as u8;
+                    pixels.push([rb, gb, bb, ab]);
+                }
+                if !pixels.is_empty() {
+                    pixels[0] = [0, 14, 76, 255];
+                }
+                let content = Content {
+                    pixels: &pixels,
+                    columns: w,
+                    rows: h,
+                    origin: [0.0, 0.0],
+                    density: [1.0, 1.0],
+                };
+                for &amount in &edge_amounts {
+                    let shade = BuiltinShade {
+                        kind: Builtin::Grayscale,
+                        time: 0.0,
+                        size: [w as f32, h as f32],
+                        arguments: arguments(&[[amount, 0.0, 0.0, 0.0]]),
+                        starts: &[],
+                        columns: 0,
+                        passes: &[],
+                    };
+                    let got = shade.draw_base(&content).unwrap();
+                    assert_eq!(got, baseline_grayscale(&shade, &content), "grayscale baseline mismatch {w}x{h} mode={mode} amount={amount}");
+                    if !amount.is_nan() {
+                        assert_eq!(got, ref_draw_base(&shade, &content), "grayscale ref mismatch {w}x{h} mode={mode} amount={amount}");
+                    }
+                }
+            }
+        }
+        let mut boundary_pixels = Vec::with_capacity(256 * 4);
+        for g in 0..=255u8 {
+            boundary_pixels.push([0, g, 76, 255]);
+            boundary_pixels.push([g, g, g, 255]);
+            boundary_pixels.push([255, g, 0, g]);
+            boundary_pixels.push([g, 0, 255, 128]);
+        }
+        let boundary_content = Content {
+            pixels: &boundary_pixels,
+            columns: 32,
+            rows: 32,
+            origin: [0.0, 0.0],
+            density: [1.0, 1.0],
+        };
+        for &amount in &[0.0, 0.25, 0.37, 0.5, 0.73, 1.0] {
+            let shade = BuiltinShade {
+                kind: Builtin::Grayscale,
+                time: 0.0,
+                size: [32.0, 32.0],
+                arguments: arguments(&[[amount, 0.0, 0.0, 0.0]]),
+                starts: &[],
+                columns: 0,
+                passes: &[],
+            };
+            assert_eq!(shade.draw_base(&boundary_content).unwrap(), baseline_grayscale(&shade, &boundary_content));
         }
     }
 }

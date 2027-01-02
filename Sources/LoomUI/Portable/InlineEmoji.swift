@@ -27,7 +27,6 @@ class LoomInlineEmoji {
 
     var isEmpty: Bool { slots.isEmpty }
     var hasMedia: Bool { slots.contains { $0.media != nil } }
-    var hasConcealed: Bool { slots.contains { $0.concealed } }
     var layers: [(layer: LoomPlatformLayer, isKnown: Bool)] { slots.map { ($0.layer, $0.isKnown) } }
 
     static func isConcealed(_ rect: CGRect, by spoilers: [CGRect]) -> Bool {

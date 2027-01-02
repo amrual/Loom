@@ -9,25 +9,35 @@ public struct LoomCodeCells: Equatable {
     public let origin: CGPoint
 
     public init(count: Int, in size: CGSize) {
-        let n = CGFloat(count)
-        let width = n * Self.side + max(0, n - 1) * Self.gap + Self.inset * 2
         self.count = count
-        origin = CGPoint(x: ((size.width - width) / 2).rounded() + Self.inset, y: ((size.height - Self.side) / 2).rounded())
+        if var reader = loomPageAsk([.string("codeCells"), .int(count), .double(Double(size.width)), .double(Double(size.height))]),
+           let x = reader.double(), let y = reader.double() {
+            origin = CGPoint(x: x, y: y)
+        } else {
+            origin = .zero
+        }
     }
 
     public func frame(_ index: Int) -> CGRect {
         CGRect(x: origin.x + CGFloat(index) * (Self.side + Self.gap), y: origin.y, width: Self.side, height: Self.side)
     }
 
-    public func index(at point: CGPoint) -> Int? { (0..<count).first { frame($0).contains(point) } }
+    public func index(at point: CGPoint) -> Int? {
+        guard var reader = loomPageAsk([.string("codeCellAt"), .int(count), .double(Double(origin.x)), .double(Double(origin.y)), .double(Double(point.x)), .double(Double(point.y))]),
+              reader.byte() == 1, let index = reader.count() else { return nil }
+        return index
+    }
 }
 
 public struct LoomCodeEntry: Equatable {
     public static func digits(in text: String) -> [Int] {
-        text.compactMap { $0.unicodeScalars.first?.properties.generalCategory == .decimalNumber ? $0.wholeNumberValue : nil }
+        guard var reader = loomPageAsk([.string("codeDigits"), .string(text)]),
+              let count = reader.count(), let bytes = reader.take(count) else { return [] }
+        return bytes.map(Int.init)
     }
 
     public static func sanitized(_ text: String, limit: Int) -> String {
-        digits(in: text).prefix(max(0, limit)).map(String.init).joined()
+        var reader = loomPageAsk([.string("codeSanitize"), .string(text), .int(limit)])
+        return reader?.text() ?? ""
     }
 }

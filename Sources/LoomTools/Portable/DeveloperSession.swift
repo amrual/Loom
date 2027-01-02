@@ -41,6 +41,7 @@ public final class LoomDeveloperTools {
 
 final class LoomDeveloperSession {
     let view: LoomChromePage
+    private let preview: LoomApplicationPage?
     var shown: [UInt64: Element] = [:]
     private(set) var prepareMs = 0.0
     let test: LoomTestState
@@ -56,27 +57,33 @@ final class LoomDeveloperSession {
         let baseLocalize = context.localize
         context.localize = { scenario.strings[$0]?.asString ?? baseLocalize($0) }
         test = try LoomTestState(scenario, for: document, registry: registry, recordCalls: recordCalls)
-        context.libraries = test.libraries(registry, for: document)
+        context.libraries = test.mocks.libraries(registry, document: document, responses: scenario.libraries)
         let frame = overrideFrame ?? CGRect(origin: .zero, size: test.size(for: document))
-        #if !LOOM_PORTABLE
-        guard trust == .app else { throw LoomToolError("Only app documents can open a direct page") }
-        #endif
-        let make: () -> LoomChromePage = {
+        var restricted: LoomApplicationPage?
+        func make() throws -> LoomChromePage {
+            if trust == .user, context.sandboxHost == .studioPreview {
+                restricted = LoomApplicationPage(id: context.sandboxHost?.rawValue, document: document, context: context,
+                                                 initialState: scenario.state, frame: frame, trust: .user)
+                guard restricted?.page != nil, restricted?.platformView != nil else { throw LoomToolError("Cannot open restricted preview") }
+            }
             #if LOOM_PORTABLE
-            LoomView(document: document, context: context, initialState: scenario.state, frame: frame,
-                     trust: trust, startsSources: false, rendersInitially: false)
+            if let host = restricted?.view { return host }
+            return LoomView(document: document, context: context, initialState: scenario.state, frame: frame,
+                            trust: trust, startsSources: false, rendersInitially: false)
             #else
-            LoomMacPageView.chrome(document, context: context, state: scenario.state, frame: frame, startsSources: false)
+            if let host = restricted?.platformView { return host }
+            guard trust == .app else { throw LoomToolError("Only app documents can open a direct page") }
+            return LoomMacPageView.chrome(document, context: context, state: scenario.state, frame: frame, startsSources: false)
             #endif
         }
-        view = diagnostics.map { $0.withRecording(make) } ?? make()
+        view = try diagnostics?.withRecording(make) ?? make()
+        preview = restricted
         view.userInterfaceLayoutDirection = scenario.direction == "rtl" ? .rightToLeft : .leftToRight
         #if LOOM_PORTABLE
         view.shapesOffMain = false
         view.routesKeys = true
         #endif
-        view.onEmit = { [weak self] name, args in self?.test.record(name, args) }
-        test.installClocks(on: view.runtime)
+        test.install(on: view)
         try trace?(view)
         view.runtime.activateSources()
         prepareMs = (ProcessInfo.processInfo.systemUptime - start) * 1000

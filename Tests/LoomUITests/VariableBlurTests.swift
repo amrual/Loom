@@ -95,27 +95,6 @@ final class VariableBlurTests: XCTestCase {
     }
 }
 
-final class GlassAncestorPressTests: XCTestCase {
-    func testFlaggedChildGlassTakesTheHitAreaPress() throws {
-        let root = try XCTUnwrap(LoomTestPage(document: document("""
-        ZStack {
-            ZStack {
-                ZStack {}.frame(width: 40, height: 40).glass(radius: 999, interactive: true, ancestorPress: true).id("glass")
-            }.frame(width: 64, height: 64).onTap { emit("tap") }.id("hit")
-            ZStack {
-                ZStack {}.frame(width: 40, height: 40).glass(radius: 999, interactive: true).id("plain")
-            }.frame(width: 64, height: 64).onTap { emit("tap") }.id("row")
-        }
-        """), trust: .app).root)
-        let hit = try XCTUnwrap(root.descendant(id: "hit"))
-        let glass = try XCTUnwrap(root.descendant(id: "glass"))
-        XCTAssertTrue(LoomGlassTouchPlan.target(hit) === glass)
-        let row = try XCTUnwrap(root.descendant(id: "row"))
-        XCTAssertNil(LoomGlassTouchPlan.target(row))
-        XCTAssertTrue(LoomGlassTouchPlan.target(glass) === glass)
-    }
-}
-
 final class BounceScaleTests: XCTestCase {
     func testBounceStartsAtTheGivenScale() throws {
         let view = try openPage("""

@@ -4,7 +4,7 @@ import XCTest
 import CLoomMacDisplay
 @testable import LoomCompiler
 @testable import LoomCore
-@_spi(LoomBench) @testable import LoomUI
+@testable import LoomUI
 
 @dynamicMemberLookup
 struct PageText {
@@ -262,21 +262,6 @@ final class TextMorphTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(try XCTUnwrap(l.morph).total + 0.2))
         XCTAssertNotNil(l.morph, "the morph ended outside a frame")
         LoomFrameCommit.frame(bracket: true) {}
-        XCTAssertNil(l.morph)
-    }
-
-    func testAReplayedMorphEndsOnTheSceneClock() throws {
-        TextLayer.reducesMotion = { false }
-        SnapshotReplay.begin(7)
-        defer { SnapshotReplay.end() }
-        let v = try view("18 selected")
-        v.runtime.set("t", .string("19 selected"))
-        v.updateNow()
-        let l = try layer(v)
-        let total = try XCTUnwrap(l.morph).total
-        RunLoop.main.run(until: Date().addingTimeInterval(total + 0.4))
-        XCTAssertNotNil(l.morph)
-        SnapshotReplay.advance(total + 0.01)
         XCTAssertNil(l.morph)
     }
 

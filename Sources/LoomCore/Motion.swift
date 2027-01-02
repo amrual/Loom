@@ -15,6 +15,13 @@ public enum LoomTiming: Hashable, Sendable {
         default: return nil
         }
     }
+
+    var value: Value {
+        switch self {
+        case let .named(name): return .string(name)
+        case let .bezier(a, b, c, d): return .list([.double(a), .double(b), .double(c), .double(d)])
+        }
+    }
 }
 
 extension LoomParsedCurve {
@@ -61,23 +68,6 @@ public struct LoomKeyframeEvent: Hashable {
     public var arguments: [Value] = []
 }
 
-public struct LoomKeyframeTimeline: Hashable {
-    public var since: Double
-    public var from: Double
-    public var to: Double
-    public var duration: Double
-    public var curve: LoomTiming
-}
-
-public struct LoomKeyframeCopies: Hashable {
-    public var count: Int
-    public var spacing: [Double]
-    public var counts: [Double]
-    public var alpha: [Double]
-    public var weights: [[Double]]
-    public var color: Value
-}
-
 extension LoomRustReader {
     mutating func frameCurve(timed: Bool = false) -> LoomParsedCurve? {
         guard let kind = integer(timed ? 1 : 4) else { return nil }
@@ -96,7 +86,7 @@ extension LoomRustReader {
     }
 }
 
-private extension LoomRustReader {
+extension LoomRustReader {
     static func frames(_ value: Value) -> Self? {
         let bytes = LoomRustPacket.compactRecord(value)
         var buffer = [UInt8](repeating: 0, count: 512)
@@ -117,12 +107,6 @@ private extension LoomRustReader {
     }
 
     mutating func frameNumbers() -> [Double]? { items(minimum: 8) { $0.double() } }
-
-    mutating func copies() -> LoomKeyframeCopies? {
-        guard let count = count(), let spacing = frameNumbers(), let counts = frameNumbers(), let alpha = frameNumbers(),
-              let weights = items({ $0.frameNumbers() }), let color = value() else { return nil }
-        return LoomKeyframeCopies(count: count, spacing: spacing, counts: counts, alpha: alpha, weights: weights, color: color)
-    }
 }
 
 public struct LoomKeyframes: Hashable {
@@ -150,13 +134,19 @@ public struct LoomKeyframes: Hashable {
     public var trackCurves: [String: LoomTiming] = [:]
     public var maskContinuous = false
     public var sampled = false
-    public var timeline: LoomKeyframeTimeline?
-    public var copies: LoomKeyframeCopies?
+    public var hasCopies = false
     public var maskCircular = false
     public var maskInverted = false
 
     var onlyMovesLayer: Bool {
-        colors.isEmpty && lists.isEmpty && params.isEmpty && events.isEmpty && copies == nil && values.keys.allSatisfy { ["opacity", "scale", "scaleX", "scaleY", "rotation", "x", "y"].contains($0) }
+        colors.isEmpty && lists.isEmpty && params.isEmpty && events.isEmpty && !hasCopies && values.keys.allSatisfy { ["opacity", "scale", "scaleX", "scaleY", "rotation", "x", "y"].contains($0) }
+    }
+
+    public func times(for count: Int) -> [Double]? { times?.count == count ? times : nil }
+
+    package func timings(for track: String?) -> [LoomTiming] {
+        if let own = track.flatMap({ trackCurves[$0] }) { return [own] }
+        return curves.flatMap { $0.isEmpty ? nil : $0 } ?? [timing]
     }
 
     public var trackCount: Int { values.count + colors.count + lists.count + params.count }
@@ -180,21 +170,14 @@ public struct LoomKeyframes: Hashable {
                   let values = reader.frameTracks({ $0.frameNumbers() }), reader.isAtEnd else { return nil }
             return LoomKeyframes(values: values, times: times.isEmpty ? nil : times, duration: duration, autoreverse: reverse != 0, delay: delay, timing: curve)
         }
-        let copies = hasCopies == 0 ? nil : reader.copies()
         guard let values = reader.frameTracks({ $0.frameNumbers() }), let params = reader.frameTracks({ $0.frameNumbers() }),
               let colors = reader.frameTracks({ $0.values() }), var lists = reader.frameTracks({ $0.values() }),
               let texts = reader.items({ $0.text().map(Value.string) }),
               let events: [LoomKeyframeEvent] = reader.items({ r in
                   guard let at = r.double(), let name = r.text(), let args = r.values() else { return nil }
                   return LoomKeyframeEvent(at: at, name: name, arguments: args)
-              }), let restart = reader.value(), let hasTimeline = reader.byte() else { return nil }
+              }), let restart = reader.value() else { return nil }
         if !texts.isEmpty { lists["text"] = texts }
-        var timeline: LoomKeyframeTimeline?
-        if hasTimeline != 0 {
-            guard let since = reader.double(), let from = reader.double(), let to = reader.double(),
-                  let duration = reader.double(), let curve = reader.frameCurve()?.timing else { return nil }
-            timeline = LoomKeyframeTimeline(since: since, from: from, to: to, duration: duration, curve: curve)
-        }
         guard let duration = reader.double(), let repeats = reader.double(), let delay = reader.double(),
               let since = reader.double(), let offset = reader.double(), let settle = reader.double(),
               let reverse = reader.byte(), let global = reader.byte(), let continuous = reader.byte(),
@@ -205,7 +188,7 @@ public struct LoomKeyframes: Hashable {
         var k = LoomKeyframes(values: values, times: times, duration: duration, repeatCount: Float(repeats), autoreverse: reverse != 0,
                               delay: delay, timing: curve, curves: curves.isEmpty ? nil : curves)
         (k.colors, k.lists, k.params, k.events, k.restart) = (colors, lists, params, events, restart)
-        (k.trackCurves, k.timeline, k.copies) = (tracks, timeline, copies)
+        (k.trackCurves, k.hasCopies) = (tracks, hasCopies != 0)
         (k.since, k.globalPhase, k.offset, k.settle) = (since == 0 ? nil : since, global != 0, offset, settle)
         (k.maskContinuous, k.maskCircular, k.maskInverted, k.sampled) = (continuous != 0, circular != 0, inverted != 0, sampled != 0)
         return k

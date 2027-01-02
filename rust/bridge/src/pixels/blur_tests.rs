@@ -8,15 +8,24 @@ fn run(
     stride: usize,
     passes: &[LoomPixelBlur],
 ) -> u32 {
-    loom_pixels_blur(
-        bytes.as_mut_ptr(),
-        bytes.len(),
-        width,
-        height,
-        stride,
-        passes.as_ptr(),
-        passes.len(),
-    )
+    let mut size = LoomPixelSize { width, height };
+    loom_pixels_blur(bytes.as_mut_ptr(), bytes.len(), Some(&mut size), stride, passes.as_ptr(), passes.len())
+}
+
+#[test]
+fn a_wide_blur_halves_the_picture_until_the_radius_or_the_smaller_side_stops_it() {
+    let pass = |radius, scale| LoomPixelBlur { radius, scale, width: 64., height: 16., extends_edges: 1, ..Default::default() };
+    for (height, radius, scale, factor) in [(16, 16., 1., 1), (16, 16., 2., 2), (16, 100., 1., 8), (3, 100., 1., 1)] {
+        let mut bytes = [200, 100, 50, 255].repeat(64 * height);
+        let mut size = LoomPixelSize { width: 64, height };
+        let passes = [LoomPixelBlur { radius: 0., radius_y: radius, ..pass(0., scale) }, pass(0., scale)];
+        let state = loom_pixels_blur(bytes.as_mut_ptr(), bytes.len(), Some(&mut size), 256, passes.as_ptr(), passes.len());
+        assert_eq!((state, size), (DONE, LoomPixelSize { width: 64 / factor, height: height / factor }));
+        assert_eq!(bytes[..size.width * size.height * 4], [200, 100, 50, 255].repeat(size.width * size.height));
+    }
+    let size = LoomPixelSize { width: 5, height: 2 };
+    let row = [0., 1., 2., 3., 4.].map(|v| [v; 4]).concat();
+    assert_eq!(size.mean(&[row.clone(), row].concat(), LoomPixelSize { width: 2, height: 1 }), [0.5, 0.5, 0.5, 0.5, 3., 3., 3., 3.]);
 }
 
 #[test]

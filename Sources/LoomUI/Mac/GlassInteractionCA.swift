@@ -27,12 +27,6 @@ extension LoomSpring {
 enum LoomGlassTouch {
     static let key = LoomGlassTouchPolicy.animationKey
 
-    static func transform(size: CGSize, tracking: Bool, stretch: CGPoint, lift: Double = 4) -> CATransform3D {
-        transform(LoomGlassTouchPlan.stretch(size: size, tracking: tracking, delta: stretch, lift: lift))
-    }
-
-    static func transform(_ s: LoomGlassStretch) -> CATransform3D { CATransform3D(s.transform) }
-
     static func apply(_ l: LoomLayer, _ press: CATransform3D?, spring: LoomSpring?) {
         l.pressTransform = press
         let style = l.owner.flatMap { LoomPluginLayerPose.local($0, $0.style, pose: true) } ?? CATransform3DIdentity

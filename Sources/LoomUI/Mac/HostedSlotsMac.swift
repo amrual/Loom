@@ -122,7 +122,7 @@ extension LoomPageLayers {
             var playable = false
             if let visible {
                 if layer.hostedRect == nil {
-                    let content = LoomHostedPlayback.attachedContent(of: layer, to: root, parent: { $0.superlayer }, isHidden: { $0.isHidden }, isContent: { _ in false })
+                    let content = LoomHostedPlayback.attachedContent(of: layer, to: root, parent: { $0.superlayer }, isHidden: { $0.isHidden })
                     layer.hostedRect = content.map { layer.convert(layer.bounds, to: $0) } ?? .null
                 }
                 let area = LoomHostedPlayback.area(visible, playing: layer.hostedPlaying)

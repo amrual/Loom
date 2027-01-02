@@ -95,7 +95,13 @@ enum LoomPixelEffect: Double {
         let w = Double(width), h = Double(height)
         let program = [w, h, Double(rowBytes), 0, 0, w, 0, h, 0, 0, rawValue] + parameters.map { Double($0) }
         let result = loom_pixels_draw(program, program.count, source, source.count, &pixels, pixels.count)
-        LoomSoftwarePasses.report(result)
+        #if DEBUG
+        if result != LOOM_BRIDGE_DONE { Self.failure }
+        #endif
         return result == LOOM_BRIDGE_DONE
     }
+
+    #if DEBUG
+    private static let failure: Void = NSLog("Loom: rust/pixels refused a picture, it stays as it was")
+    #endif
 }

@@ -19,6 +19,9 @@ final class EffectPlansTests: XCTestCase {
         XCTAssertEqual(LoomPathPlacement.fit(CGRect(x: 0, y: 0, width: 10, height: 10), in: .zero), .identity)
         XCTAssertEqual(LoomPathPlacement.fit(.zero, in: CGSize(width: 40, height: 40)), .identity)
         XCTAssertEqual(LoomPathPlacement.transform(boundingBox: CGRect(x: 0, y: 0, width: 10, height: 10), in: CGSize(width: 50, height: 50), contentMode: "original"), .identity)
+        XCTAssertNotEqual(LoomPathPlacement.transform(boundingBox: CGRect(x: 0, y: 0, width: 10, height: 10), in: CGSize(width: 50, height: 50), contentMode: "fit"), .identity)
+        let line = LoomPathPlacement.fit(CGRect(x: 5, y: 10, width: 20, height: 0), in: CGSize(width: 40, height: 20))
+        for (value, expected) in [(line.a, 2), (line.d, 2), (line.tx, -10), (line.ty, -10)] as [(CGFloat, CGFloat)] { XCTAssertEqual(value, expected, accuracy: 1e-6) }
 
         XCTAssertNil(LoomPathOutlineSpec(["outline": .double(.infinity)]))
         XCTAssertEqual(LoomPathOutlineSpec(["outline": .list([.double(4), .double(-1), .double(.infinity), .double(2)]), "cap": .string("square"), "join": .string("round")]),

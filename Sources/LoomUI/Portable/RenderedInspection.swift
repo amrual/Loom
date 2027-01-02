@@ -122,14 +122,7 @@ public extension LoomView {
 }
 #endif
 
-protocol InspectionOutlineLayer: LoomHostLayer {
-    var borderColor: LoomColor? { get set }
-    var backgroundColor: LoomColor? { get set }
-}
-
 enum RenderedInspection {
-    typealias Group = (elements: [Element], border: LoomColor, fill: LoomColor?)
-
     static func elements(in root: Element, limit: Int, where match: (Element) -> Bool) -> [Element] {
         guard limit > 0 else { return [] }
         var out: [Element] = []
@@ -164,22 +157,5 @@ enum RenderedInspection {
             parent = ancestor.parent
         }
         return laid
-    }
-
-    static func outline<Layer: InspectionOutlineLayer>(_ groups: [Group], layers: [Layer], frame: (Element) -> CGRect, makeLayer: () -> Layer) {
-        var index = 0
-        for group in groups {
-            for element in group.elements {
-                let rect = frame(element)
-                guard rect.width > 0, rect.height > 0 else { continue }
-                let layer = index < layers.count ? layers[index] : makeLayer()
-                layer.isHidden = false
-                layer.frame = rect.integral
-                layer.borderColor = group.border
-                layer.backgroundColor = group.fill
-                index += 1
-            }
-        }
-        for layer in layers.dropFirst(index) { layer.isHidden = true }
     }
 }

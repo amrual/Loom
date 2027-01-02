@@ -952,6 +952,106 @@ mod tests {
     }
 
     #[test]
+    fn menu_hits_follow_selectable_entry_order_and_highlight_insets() {
+        use crate::{Input::{Int, List, Null, Text}, command_page, with_page};
+        let page = crate::page::motion_tests::test_page(r#"
+            ZStack(alignment: .topLeading) {
+                VStack { Rect().frame(width: 15, height: 15).offset(x: 24, y: 8).id("menu.2") }
+                Rect().frame(width: 15, height: 15).offset(x: 0, y: 12).id("menu.2")
+                Rect().frame(width: 15, height: 15).offset(x: 6, y: 12).id("menu.3")
+                Rect().frame(width: 22, height: 15).offset(x: 11, y: 9).id("menu.1")
+                Rect().frame(width: 20, height: 12).id("menu.0")
+                Rect().frame(width: 12, height: 5).offset(x: 38, y: 3).id("menu.4")
+                Rect().frame(width: 12, height: 12).offset(x: 38, y: 12).id("menu.05")
+            }.fillWidth().fillHeight()
+        "#);
+        let surface = [Int(60), Int(40), Int(0), Int(1), Int(1), Int(0), Null, Int(0)];
+        command_page(page, &[Text("render"), List(&surface), List(&[])]).unwrap();
+        let entries = [
+            row("Root", "", ENABLED, 0), row("Disabled", "", 0, 1), row("First", "", ENABLED, 2),
+            row("Inert", "", ENABLED | 2, 3), row("", "", ENABLED | 1, 4), row("Missing", "", ENABLED, 5),
+        ];
+        let stack = open(&entries, "RootDisabledFirstInertMissing");
+        let frames = with_page(page, |page| {
+            entries.map(|entry| {
+                let id = page.named_instance(&format!("menu.{}", entry.id))?;
+                let frame = page.inspected_frame(id).unwrap();
+                Some([frame.x, frame.y, frame.width, frame.height])
+            })
+        }).unwrap();
+        assert_eq!(frames, [
+            Some([0., 0., 20., 12.]), Some([11., 9., 22., 15.]), Some([24., 8., 15., 15.]),
+            Some([6., 12., 15., 15.]), Some([38., 3., 12., 5.]), None,
+        ]);
+        for y in 0..=28 {
+            for x in 0..=50 {
+                let (x, y) = (f64::from(x), f64::from(y));
+                let expected = |dx, dy| [0, 1, 2, 5].into_iter().find(|&i| {
+                    frames[i].is_some_and(|[left, top, w, h]| {
+                        (left + dx..left + w - dx).contains(&x) && (top + dy..top + h - dy).contains(&y)
+                    })
+                });
+                for handles in [true, false] {
+                    let pointer = PointerEvent { page, x, y, handles, ..Default::default() };
+                    let step = send(stack, Event { pointer, ..of(HIT) }, &[], "");
+                    assert_eq!(index(step.hovered), expected(0., 0.), "hover at {x}, {y}");
+                    assert_eq!(index(step.selected), if handles { expected(5., 1.) } else { None }, "highlight at {x}, {y}");
+                }
+            }
+        }
+        assert!(crate::free(stack) && crate::free(page));
+    }
+
+    #[test]
+    fn menu_hits_follow_the_current_fit_alternative() {
+        use crate::{Input::{Int, List, Null, Text}, command_page};
+        let page = crate::page::motion_tests::test_page(r#"
+            ViewThatFits {
+                VStack { Rect().frame(width: 20, height: 20).offset(x: 30, y: 0).id("menu.0") }.frame(width: 50, height: 20, alignment: .topLeading)
+                VStack { Rect().frame(width: 20, height: 20).id("menu.0") }
+            }
+        "#);
+        let stack = open(&[row("Item", "", ENABLED, 0)], "Item");
+        for (width, expected) in [(50, None), (20, Some(0)), (50, None)] {
+            let surface = [Int(width), Int(20), Int(0), Int(1), Int(1), Int(0), Null, Int(0)];
+            command_page(page, &[Text("render"), List(&surface), List(&[])]).unwrap();
+            crate::with_page(page, |page| {
+                let layout = page.snapshot().unwrap().layout;
+                let root = layout.element(0).unwrap();
+                assert_eq!(layout.layout.tree.n(root).kind, loom_runtime::layout::tree::Kind::Fits);
+            }).unwrap();
+            let pointer = PointerEvent { page, x: 10., y: 10., ..Default::default() };
+            assert_eq!(index(send(stack, Event { pointer, ..of(HIT) }, &[], "").hovered), expected);
+        }
+        assert!(crate::free(stack) && crate::free(page));
+    }
+
+    #[test]
+    fn menu_hits_after_opening_over_a_button_below_it_or_on_padding() {
+        use crate::{Input::{Int, List, Null, Text}, command_page};
+        let page = crate::page::motion_tests::test_page(r#"VStack(spacing: 0) { for i in [0, 1, 2] { Rect().frame(width: 40, height: 20).id("menu.\(i)") } }"#);
+        let surface = [Int(40), Int(60), Int(0), Int(1), Int(1), Int(0), Null, Int(0)];
+        command_page(page, &[Text("render"), List(&surface), List(&[])]).unwrap();
+        let entries = [row("0", "", ENABLED, 0), row("1", "", ENABLED, 1), row("2", "", ENABLED, 2)];
+        for (opened, covered, path, expected) in [
+            (0, true, &[0, 0][..], false), (0, true, &[-1], false), (0, true, &[1, 2], true),
+            (0, true, &[-1, 0], true), (-1, false, &[2], true), (-1, false, &[-1], false),
+            (-1, true, &[-1, 0, 0], false), (-1, true, &[0, 2], true), (-1, true, &[0, 2, 0], true),
+        ] {
+            let stack = open(&entries, "012");
+            let at = |row: i32| PointerEvent { page, x: 10., y: f64::from(row * 20 + 10), ..Default::default() };
+            send(stack, Event { pointer: at(opened), covered, ..of(PRESS) }, &[], "");
+            let mut picked = false;
+            for &row in path {
+                picked = send(stack, Event { pointer: at(row), ..of(DRAG) }, &[], "").hovered >= 0;
+            }
+            assert_eq!(picked, expected, "opened {opened}, covered {covered}, path {path:?}");
+            assert!(crate::free(stack));
+        }
+        assert!(crate::free(page));
+    }
+
+    #[test]
     fn a_pointer_over_a_menu_never_waits_for_a_thread_that_keeps_and_frees() {
         let page = crate::page::motion_tests::test_page(
             r#"ZStack { Rect().frame(width: 80, height: 80).id("menu.0") }"#,

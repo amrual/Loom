@@ -441,4 +441,98 @@ mod tests {
 
         assert_eq!(table_open(None).state, crate::REFUSED);
     }
+
+    fn compile_svg_page(source: &str) -> Vec<u8> {
+        let libraries = loom_compiler::libraries::Libraries::default();
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &libraries,
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        loom_compiler::compile(source, &options)
+            .unwrap()
+            .document
+            .encoded()
+            .unwrap()
+    }
+
+    #[test]
+    fn vectors_of_a_document_keep_their_own_bytes() {
+        let svgs = [
+            "<svg viewBox='0 0 9 9'><rect width='9' height='9' fill='red'/></svg>",
+            "<svg viewBox='0 0 9 9'><circle r='3' filter='drop-shadow(1 2)'/><path d='M0 0h9' stroke='blue'/></svg>",
+        ];
+        let pictures: Vec<_> = svgs
+            .iter()
+            .map(|svg| loom_svg::compile(svg, &loom_svg::Limits::APP).unwrap().vector.encoded())
+            .collect();
+        let bytes = compile_svg_page(&format!(
+            "VStack {{ Svg(\"{}\") Svg(\"{}\") }}",
+            svgs[0], svgs[1]
+        ));
+        let decoded =
+            loom_runtime::document::decode(&bytes, loom_runtime::binary::DecodeProfile::Standard)
+                .unwrap();
+        let decoded_bytes: Vec<_> = decoded.vectors().iter().map(Picture::encode).collect();
+        assert_eq!(decoded_bytes, pictures);
+    }
+
+    #[test]
+    fn another_spelling_of_a_vector_stays_in_its_document() {
+        let slice_offset = 26;
+        let svg = "<svg viewBox='0 0 9 9' preserveAspectRatio='xMidYMid slice'><rect width='9' height='9'/></svg>";
+        let mut picture = loom_svg::compile(svg, &loom_svg::Limits::APP)
+            .unwrap()
+            .vector
+            .encoded();
+        assert_eq!(picture[slice_offset], 1);
+        picture[slice_offset] = 2;
+        let mut bytes = compile_svg_page(&format!("Svg(\"{svg}\")"));
+        let prefix = loom_runtime::binary::BinaryPrefix::read(
+            &bytes,
+            loom_runtime::binary::DecodeProfile::Standard.into(),
+        )
+        .unwrap();
+        let (_, places) =
+            loom_runtime::document::decode_body(prefix, Limits::APP, false).unwrap();
+        assert_eq!(bytes[places.vectors + slice_offset], 1);
+        bytes[places.vectors + slice_offset] = 2;
+        let prefix = loom_runtime::binary::BinaryPrefix::read(
+            &bytes,
+            loom_runtime::binary::DecodeProfile::Standard.into(),
+        )
+        .unwrap();
+        let (decoded, places) =
+            loom_runtime::document::decode_body(prefix, Limits::APP, false).unwrap();
+        assert_eq!(decoded.vectors().len(), 1);
+        assert!(decoded.vectors()[0].is_slice);
+        assert_eq!(&bytes[places.vectors..places.vectors + picture.len()], picture.as_slice());
+    }
+
+    #[test]
+    fn refused_vector_says_where_and_why() {
+        let bytes = loom_svg::compile(
+            "<svg viewBox='0 0 9 9'><rect width='9' height='9'/></svg>",
+            &loom_svg::Limits::APP,
+        )
+        .unwrap()
+        .vector
+        .encoded();
+        assert!(Picture::decode(&bytes, &Limits::APP).is_ok());
+        let trailing = [bytes.as_slice(), &[0]].concat();
+        let err = Picture::decode(&trailing, &Limits::APP).unwrap_err();
+        assert_eq!((err.offset, err.message.as_ref()), (bytes.len(), "trailing bytes"));
+        let err = Picture::decode(&[], &Limits::APP).unwrap_err();
+        assert_eq!((err.offset, err.message.as_ref()), (0, "unexpected end"));
+        let few = Limits {
+            max_nodes: 0,
+            ..Limits::APP
+        };
+        let err = Picture::decode(&bytes, &few).unwrap_err();
+        assert_eq!((err.offset, err.message.as_ref()), (72, "value 1 over limit 0"));
+    }
 }

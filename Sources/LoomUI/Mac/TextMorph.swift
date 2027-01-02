@@ -207,7 +207,6 @@ final class TextMorph {
         if layer.mask !== container { layer.addSublayer(container) }
         let clock = CABasicAnimation("opacity", from: 1, to: 1, seconds: total)
         container.add(clock, forKey: "morph.clock")
-        guard SnapshotReplay.time == nil else { return SnapshotReplay.queue.schedule(after: total, done) }
         LoomFrameCommit.afterAnimations(on: container, keys: ["morph.clock"], done)
     }
 

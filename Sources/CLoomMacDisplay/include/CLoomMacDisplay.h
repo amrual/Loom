@@ -42,7 +42,7 @@ void LoomMacPlayMorph(CALayer *container, const LoomTextMorphLayer *layers, Loom
 
 @interface LoomMacDisplay : NSObject
 @property (nonatomic, copy, nullable) void (^wantsFrames)(BOOL);
-- (void)discardTextStrips;
+- (void)discardTextStrips:(BOOL)leased;
 - (BOOL)advanceTo:(CFTimeInterval)time;
 + (void)performFrame:(void (NS_NOESCAPE ^)(void))updates;
 - (instancetype)initWithRoot:(CALayer *)root NS_SWIFT_NAME(init(root:));

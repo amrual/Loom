@@ -10,11 +10,6 @@ pub(super) fn check(
     strings: &HashMap<String, String>,
     report: &mut Report,
 ) {
-    unknown(source, strings, |text, line| {
-        let mut issue = Issue::new(file, "error", text);
-        issue.line = Some(line);
-        report.issues.push(issue);
-    });
     if strings.is_empty() || !(source.contains("l10n") || source.contains("tr")) {
         return;
     }
@@ -22,9 +17,17 @@ pub(super) fn check(
     let _ = loom_compiler::source_index::scan_calls(
         source,
         |key, values, line| {
-            let Some(text) = strings.get(key) else { return };
+            let Some(text) = strings.get(key) else {
+                let mut issue = Issue::new(file, "error", unknown_key(key, strings));
+                issue.line = Some(line);
+                report.issues.push(issue);
+                return;
+            };
+            if values == 0 {
+                return;
+            }
             let needed = values_needed(text);
-            if values > 0 && values < needed {
+            if values < needed {
                 let mut issue = Issue::new(
                     file,
                     "warning",
@@ -87,11 +90,15 @@ pub(crate) fn unknown(
         source,
         |key, line| {
             if !strings.contains_key(key) {
-                found(format!("unknown localization key {key}{}", advice(key, strings)), line);
+                found(unknown_key(key, strings), line);
             }
         },
         |_| {},
     );
+}
+
+fn unknown_key(key: &str, strings: &HashMap<String, String>) -> String {
+    format!("unknown localization key {key}{}", advice(key, strings))
 }
 
 fn advice(key: &str, strings: &HashMap<String, String>) -> String {

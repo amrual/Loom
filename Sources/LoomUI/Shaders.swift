@@ -615,7 +615,7 @@ final class LoomShaderState {
     private(set) var maxFps: Double = 0
     var nextTick: Double = 0
     var software = false
-    private let softwareWork = LoomSoftwarePassWork()
+    private var softwareWork: DispatchWorkItem?
     private(set) var texture: MTLTexture?
     private var signature: Int?
     private var drawnSize = CGSize.zero
@@ -1052,7 +1052,7 @@ final class LoomShaderState {
 
     private func drawSoftware(_ owner: LoomLayer) {
         let shown = passes
-        guard !fill, instances == nil, LoomSoftwarePassPolicy.supports(name: name, passes: shown) else {
+        guard !fill, instances == nil, LoomSoftwarePasses.supports(name, shown) else {
             owner.endShading()
             return
         }
@@ -1061,7 +1061,7 @@ final class LoomShaderState {
         let layout = LoomCaptureCanvas(covering: size, scale: scale)
         let width = layout.width, height = layout.height
         guard width > 0, height > 0 else { return }
-        guard LoomSoftwarePassPolicy.acceptsPixels(width: width, height: height, maxPixels: LoomSoftwarePasses.maxPixels),
+        guard width <= 4096 * 4096 / height,
               let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                   space: LoomRasterSpace.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             owner.endShading()
@@ -1080,13 +1080,12 @@ final class LoomShaderState {
         needsDraw = false
         draws += 1
         LoomShaders.drawCount += 1
-        let work = softwareWork
-        let generation = work.next()
-        LoomSoftwarePasses.queue.async { [weak self] in
-            guard work.isLatest(generation) else { return }
+        softwareWork?.cancel()
+        weak var latest: DispatchWorkItem?
+        let work = DispatchWorkItem { [weak self] in
             let blurred = LoomSoftwarePasses.apply(shown, to: captured, size: size, scale: scale)
             DispatchQueue.main.async {
-                guard let self, work.isLatest(generation), let owner = self.owner, owner.shader === self else { return }
+                guard let self, latest?.isCancelled == false, let owner = self.owner, owner.shader === self else { return }
                 guard let blurred else {
                     owner.endShading()
                     return
@@ -1098,6 +1097,8 @@ final class LoomShaderState {
                 }
             }
         }
+        (softwareWork, latest) = (work, work)
+        LoomSoftwarePasses.queue.async(execute: work)
     }
 
     private func showFrame(_ surface: IOSurface, owner: LoomLayer, scale: CGFloat, visible: CGRect) {
@@ -1161,7 +1162,7 @@ final class LoomShaderState {
     }
 
     func dropStill() {
-        if software { softwareWork.next() }
+        softwareWork?.cancel()
         if let stillKey { LoomStillShaderCache.shared.release(stillKey); self.stillKey = nil }
         if stillLayer.contents != nil { stillLayer.contents = nil }
         if !stillLayer.isHidden { stillLayer.isHidden = true }
@@ -1267,7 +1268,7 @@ extension LoomPageLayers {
         let library = trusted || portableShaders.contains(name) ? shaderLibrary : nil
         let hasTextures = spec.textures != .null, textures = hasTextures ? LoomShaderTextureSpec.list(spec.textures) : nil
         if hasTextures && (!trusted || textures == nil) { return l.endShading() }
-        let software = LoomShaders.softwarePasses && !hasTextures && !spec.fill && !spec.animated && LoomSoftwarePassPolicy.supports(name: name, passes: passes)
+        let software = LoomShaders.softwarePasses && !hasTextures && !spec.fill && !spec.animated && LoomSoftwarePasses.supports(name, passes)
         guard !nativeKinds.contains(.rect),
               trusted || LoomShaderCode.curated.contains(name) || portableShaders.contains(name),
               software || LoomShaders.isAvailable && !LoomShaders.shared.tripped.contains("\(library ?? 0):\(name)")

@@ -429,3 +429,64 @@ fn short_numbers_are_read_like_the_standard_library_does() {
         assert_eq!(packet, [&[9, 0, 0, 0, DOUBLE], &bits[..], &[0; 4]].concat(), "{text}");
     }
 }
+
+#[test]
+fn swift_json_escapes_and_numeric_forms() {
+    let text = concat!("\u{feff}", r#"[{"label":"Café \ud83d\udce8\n","id":9223372036854775807,"scaled":1.50e2,"fraction":0.125,"states":[true,null,false]}]"#);
+    assert!(text.len() <= 1024);
+    let limits = Limits { nodes: 32, depth: 24, ..UNIQUE };
+    assert_eq!(
+        spelled(text, limits).unwrap().0,
+        r#"[{"fraction":0.125,"id":9223372036854775807,"label":"Café 📨\n","scaled":150,"states":[true,null,false]}]"#
+    );
+}
+
+#[test]
+fn swift_json_records_keep_their_own_keys() {
+    let mut rows = Vec::new();
+    let mut expected = Vec::new();
+    for row in 0..600 {
+        let key = format!("k{}", row % 41);
+        let names = ["id", "tag", "info", &key, "état", "note"];
+        let mut fields = Vec::new();
+        let mut input = Vec::new();
+        for slot in 0..names.len() {
+            if (row * 7) >> slot & 1 != 0 {
+                continue;
+            }
+            let name = names[(slot + row / 3) % names.len()];
+            let spelling = if name == "info" && row % 2 == 0 { r"\u0069nfo" } else { name };
+            if slot == 2 {
+                let nested = format!(r#"{{"id":{row},"tag":null}}"#);
+                input.push(format!(r#""{spelling}" : {nested}"#));
+                fields.push(format!(r#""{name}":{nested}"#));
+            } else {
+                let number = row * 10 + slot;
+                input.push(format!(r#""{spelling}":{number}"#));
+                fields.push(format!(r#""{name}":{number}"#));
+            }
+        }
+        fields.sort();
+        rows.push(format!("{{{}}}", input.join(", ")));
+        expected.push(format!("{{{}}}", fields.join(",")));
+    }
+    let text = format!("[{}]", rows.join(",\n"));
+    let answer = format!("[{}]", expected.join(","));
+    for (bytes, nodes, unique_keys) in [(65_536, 8_192, false), (1 << 20, 1 << 14, true)] {
+        assert!(text.len() <= bytes);
+        let limits = Limits { nodes, depth: 24, unique_keys, is_strict: false };
+        assert_eq!(spelled(&text, limits).unwrap().0, answer);
+    }
+}
+
+#[test]
+fn swift_json_partial_match_preserves_unicode_spelling_and_nested_values() {
+    let text = r#"[{"id":1,"\u00e9":0},{"id":2,"\u00e9":0},{"id":3,"e\u0301":{"n":1,"m":2},"extraTag":true}]"#;
+    assert!(text.len() <= 512);
+    let bytes = read(text.as_bytes(), Limits { nodes: 32, depth: 24, ..UNIQUE }).unwrap();
+    let mut packet = Packet::new(&bytes);
+    assert!(packet.shapes.iter().any(|keys| keys.contains(&"e\u{301}")));
+    let mut value = String::new();
+    packet.value(&mut value);
+    assert_eq!(value, r#"[{"id":1,"é":0},{"id":2,"é":0},{"extraTag":true,"id":3,"e\u{301}":{"m":2,"n":1}}]"#);
+}

@@ -112,7 +112,6 @@ extension LoomCompiler {
     }
 
     static func compileDocument(_ source: String, prelude: String?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, prune: Bool = false) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
-        guard trust == .app || source.utf8.count <= LoomRuntimeLimits.sourceBytes else { throw CompileError(message: "source is larger than 1 MiB", line: 1, column: 1) }
         let registry = libraries ?? LoomLibraries.standard
         var input: [String: Any] = ["operation": "compile", "prune": prune, "source": source, "id": sourceID as Any, "prelude": prelude != nil,
                                     "trust": trust.name, "lints": warnings != nil, "checks": performanceChecks, "resources": resources != nil,
@@ -127,7 +126,6 @@ extension LoomCompiler {
         guard let data = result.document else { throw LoomBridgeError.failed }
         var document = try Document(data: data, limits: trust == .app ? .bundled : DecodeLimits())
         if let problem = registry.violation(document, trust: trust) { throw CompileError(message: problem, line: 1, column: 1) }
-        if trust < .app, document.sources.count > LoomRuntimeLimits.sourceSubscriptions { throw CompileError(message: "too many source subscriptions", line: 1, column: 1) }
         document.symbols = try result.symbols?.decoded()
         return (document, includesSourceMap ? result.map ?? [:] : [:])
     }

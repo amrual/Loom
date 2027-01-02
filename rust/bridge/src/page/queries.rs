@@ -3927,7 +3927,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("rect"), Input::Text(name), Input::Bool(skip_hidden), ref placement @ ..] => {
             let slide = match placement {
                 [] => None,
-                [Input::Text("presentation" | "morph")] => Some(None),
+                [Input::Text("presentation" | "morph" | "picture")] => Some(None),
                 [scroll, distance] => Some(slide(*scroll, *distance)?),
                 _ => return None,
             };
@@ -3935,12 +3935,15 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.floats(&[f.x, f.y, f.width, f.height])?;
             if placement.len() == 1 {
                 let at = live.page.named_instance(name)?;
-                let session = live.page.snapshot().ok()?.session;
-                let item = session.instances().get(at as usize)?;
-                if matches!(placement, [Input::Text("morph")]) {
-                    let radius = item.properties.slice(session.properties())?.iter().rev()
-                        .find(|p| p.key == 19).and_then(|p| session.values().double(p.value))
-                        .filter(|r| r.is_finite()).unwrap_or(0.).max(0.).min(f.width.min(f.height) * 0.5);
+                let snapshot = live.page.snapshot().ok()?;
+                let item = snapshot.session.instances().get(at as usize)?;
+                if matches!(placement, [Input::Text("picture")]) {
+                    w.byte(u8::from(item.kind == Kind::Image as u8))?;
+                } else if matches!(placement, [Input::Text("morph")]) {
+                    let paint = snapshot.layout.paint(snapshot.layout.element(at as usize)?);
+                    let rounded = paint.clips || !paint.background.is_none() || paint.border > 0.
+                        || matches!(Kind::from_code(item.kind), Some(Kind::Image | Kind::Rect));
+                    let radius = if rounded { paint.radius.max(0.).min(f.width.min(f.height) * 0.5) } else { 0. };
                     w.floats(&[live.page.morph_corner_radius_for_identity(item.identity, radius).ok()?.unwrap_or(radius)])?;
                 } else {
                     w.u64(item.identity.0)?;
@@ -8321,6 +8324,40 @@ fn reveal_and_scroll_queries_round_trip_through_observe() {
     assert_eq!(query(id, &[Input::Text("revealLocation"), Input::Text(""), Input::Null]), None);
     assert_eq!(query(id, &[Input::Text("revealLocation"), Input::Text("missing"), Input::Null]), None);
     assert!(crate::free(id));
+}
+
+#[test]
+fn minimal_reveal_only_scrolls_for_rows_outside_the_viewport() {
+    use super::stage::{Reply, Stage};
+    use Input::{Bool, Double, Int, List, Null, Text};
+
+    let stage = Stage::open(r#"state gone = -1
+        VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 40)
+            ScrollView {
+                VStack(spacing: 0) { for n in range(20) key n { Rect().frame(width: 200, height: 30).hidden(n == gone).id("row-\(n)") } }
+            }.frame(height: 100).id("scroll")
+        }"#);
+    let surface = [Int(200), Int(140), Double(stage.time), Int(1), Int(1), Int(0), Null, Int(0)];
+    let render = || stage.ask(&[Text("render"), List(&surface), List(&[])]);
+    let needs_scroll = |id: &str| query(stage.id, &[
+        Text("scrollEnqueue"), Text(id), Int(6), Text(""), Double(0.), Bool(false), Double(f64::NAN), Bool(false),
+    ]).is_some();
+    let rows = || (0..20).filter(|n| needs_scroll(&format!("row-{n}"))).collect::<Vec<_>>();
+    render();
+    let frame = query(stage.id, &[Text("frame"), Text("scroll"), Bool(true)]).unwrap();
+    assert_eq!(Reply(&frame).numbers(), [0., 40., 200., 100.]);
+    assert_eq!(rows(), (3..20).collect::<Vec<_>>());
+    query(stage.id, &[Text("scrollEnqueue"), Text("scroll"), Int(2), Text(""), Double(20.), Bool(false), Double(f64::NAN), Bool(true)]).unwrap();
+    render();
+    let mut expected = vec![0];
+    expected.extend(4..20);
+    assert_eq!(rows(), expected);
+    stage.set("gone", Int(9));
+    render();
+    expected.retain(|&row| row != 9);
+    assert_eq!(rows(), expected);
+    assert!(!needs_scroll("scroll"));
 }
 
 #[test]

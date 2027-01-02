@@ -124,20 +124,10 @@ public enum LoomScreenBuild {
         public var compiled: [String] = []
     }
 
-    public static func buildFolder(source: URL, output: URL, cache: URL, identity: String, prelude text: String, libraries: () -> LoomLibraries, log: (String) -> Void) -> FolderResult {
-        folder(source, output, cache, identity, text, log) { ("", libraries()) }
-    }
-
     public static func buildFolder(source: URL, output: URL, cache: URL, identity: String, prelude: () throws -> LoomCompiler.PreparedPrelude, libraries: () -> LoomLibraries, log: (String) -> Void) -> FolderResult {
-        folder(source, output, cache, identity, nil, log) { (try prelude().text, libraries()) }
-    }
-
-    private static func folder(_ source: URL, _ output: URL, _ cache: URL, _ identity: String, _ text: String?, _ log: (String) -> Void,
-                               _ prepare: () throws -> (String, LoomLibraries)) -> FolderResult {
         do {
-            var request = ["source": source.path, "output": output.path, "cache": cache.path, "identity": identity]
-            request["prelude"] = text
-            let (reply, _) = try build(request, prepare: prepare)
+            let request = ["source": source.path, "output": output.path, "cache": cache.path, "identity": identity]
+            let (reply, _) = try build(request) { (try prelude().text, libraries()) }
             guard let errors = reply.errors, let compiled = reply.compiled else { throw LoomBridgeError.failed }
             errors.forEach(log)
             return FolderResult(ok: errors.isEmpty, compiled: compiled)

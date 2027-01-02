@@ -65,7 +65,7 @@ pub(crate) fn command_with_fonts(
     let fixture = parsed
         .values
         .get("--fixture")
-        .map(|name| fixture_screen(name));
+        .map(|name| fixture_file(name));
     let fixture = fixture.transpose()?;
     let runner = Runner::new(&configured.env)?;
     let mut report = measure(&targets, fixture.as_deref(), &runner, runs);
@@ -129,11 +129,11 @@ fn snapshots(
     Ok(())
 }
 
-fn fixture_screen(name: &str) -> Result<PathBuf, String> {
+fn fixture_file(name: &str) -> Result<PathBuf, String> {
     let file = std::path::absolute(name).map_err(|error| error.to_string())?;
     let screen = file.with_extension("").with_extension("loom");
     if Scenarios::sidecars(&screen).any(|sidecar| sidecar == file) {
-        Ok(screen)
+        Ok(file)
     } else {
         Err(format!(
             "mock file not found: {name}. --fixture takes a .mock.json or .mock.loom file"
@@ -209,9 +209,8 @@ fn mocked(folder: &Path, found: &mut Vec<PathBuf>) {
         if name.ends_with(".loom")
             && !name.ends_with(".test.loom")
             && !name.ends_with(".mock.loom")
-            && ["mock.json", "mock.loom"]
-                .iter()
-                .any(|kind| path.with_extension(kind).exists())
+            && Scenarios::sidecars(&path).next().is_some()
+            && path.is_file()
         {
             found.push(path)
         }
@@ -379,7 +378,10 @@ fn measure(
         let loaded = source.and_then(|source| {
             let (compiled, libraries) = compiled(file, &source, runner.env, false)?;
             let document = compiled.document;
-            let scenarios = Scenarios::load(fixture.unwrap_or(file))?;
+            let scenarios = match fixture {
+                Some(path) => Scenarios::of_file(path)?,
+                None => Scenarios::load(file)?,
+            };
             let scenario = scenarios.resolve(name.unwrap_or("default"))?.clone();
             scenario.validate(&document, &libraries)?;
             let screen_runner = screen_runner(runner, file)?;

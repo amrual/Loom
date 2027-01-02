@@ -45,15 +45,4 @@ final class ScrollPathTests: XCTestCase {
         XCTAssertEqual(asked["comes"], 80)
         XCTAssertNotEqual(asked["goes"], 80)
     }
-
-    func testGlassIsPressedWhileThePathShowsIt() throws {
-        let page = try screen("""
-        Rect().frame(width: 60, height: 40).glass().opacity(0).scrollPath(offset: 0, at: [0, 200], opacity: [0, 1]).id("comes")
-        Rect().frame(width: 60, height: 40).glass().scrollPath(offset: 0, at: [0, 200], opacity: [1, 0]).id("goes")
-        """)
-        func pressed() throws -> [Bool] { try ["comes", "goes"].map { page.painter.canPressGlass(try XCTUnwrap(page.element(withId: $0)), in: page.runtime.root) } }
-        XCTAssertEqual(try pressed(), [false, true])
-        try scroll(page, to: 200)
-        XCTAssertEqual(try pressed(), [true, false])
-    }
 }

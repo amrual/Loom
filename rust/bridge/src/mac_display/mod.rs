@@ -2783,7 +2783,12 @@ impl Presenter {
                             style.args = [t.a, t.b, t.c, t.d, t.tx, t.ty];
                             if let Some((turns, [x, y])) = scene.loop_at(i) {
                                 let (x, y) = (x + dx, y + dy);
-                                (style.frame[0], style.frame[1]) = (x, y);
+                                let [left, top, width, height] = style.frame;
+                                if width > 0. && height > 0. {
+                                    style.color[..2].copy_from_slice(&[(x - left) / width, (y - top) / height]);
+                                } else {
+                                    (style.frame[0], style.frame[1]) = (x, y);
+                                }
                                 let (id, owner) = &tree.nodes[parent];
                                 if owner.style.kind == 4 && owner.style.flags & RESIZE_FROM_BOTTOM != 0
                                     && s.layout.element(owner.instance as usize).is_some_and(|clip| s.layout.bottom_follower(clip, cmd.element))
@@ -4058,6 +4063,7 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
     let mut command = None;
     let mut next_frame = 0;
     let mut scrolled = None;
+    let mut leased = false;
     let tick = crate::page::host::DISPLAY_TICK.get();
     const PENDING_IMAGE: u32 = 1 << 31;
     let snapshot = crate::page::with_display(page, |s, labels| {
@@ -4096,6 +4102,7 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
         state.pictures.glyph_mask = state.files.enabled.then_some(scene_letters::mask);
         state.pictures.pipelines = Some(scenes::pipelines(sink, ctx));
         let session = s.session;
+        leased = !session.leased_lists().is_empty();
         let frame = state.collect_frame(s, scale, &mut command, Some(labels));
         if next_frame == 0 && labels.direct && (!state.pictures.lists().is_empty() || !state.pictures.images().is_empty()) && session.scene_moving() {
             next_frame = 4;
@@ -4293,7 +4300,8 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
                 }
             }
         }
-        if any_gone || !replaced.is_empty() {
+        let defer_removal = leased && any_gone && replaced.is_empty();
+        let mut remove = || {
             let protected = Style { kind: CAPTURE, ..Style::default() };
             for (at, ((id, _), &removed)) in old.iter().zip(&state.gone).enumerate() {
                 if removed {
@@ -4308,7 +4316,8 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
                     }
                 }
             }
-        }
+        };
+        if !defer_removal && (any_gone || !replaced.is_empty()) { remove(); }
         for &idx in &state.changes {
             let (id, n) = &mut next.nodes[idx];
             if n.style.kind == 9 && !renewed
@@ -4334,6 +4343,7 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
                 send(sink, ctx, 2, *id, n);
             }
         }
+        if defer_removal { remove(); }
         for &idx in &state.slides {
             let (id, n) = &next.nodes[idx];
             send(sink, ctx, 9, *id, n);

@@ -795,3 +795,174 @@ fn a_text_edited_at_random_is_read_like_a_new_one() {
         }
     }
 }
+
+#[test]
+fn changing_permissions_and_host_vocabulary_refreshes_completions() {
+    let library = r#"[{"name":"desk","summary":"","functions":[{"name":"status","parameters":[],"parameterDetails":[],"optional":0,"kind":"pure","access":"user","returnType":null,"summary":"Status","permission":"read","examples":[]}]}]"#;
+    let labels = |extra: &str, source: &str| {
+        let config = format!(r#"{{"name":"host","trust":1,"keys":[],"libraries":{library},{extra}}}"#);
+        let host = Editor::new(config.as_bytes()).unwrap();
+        let seen = at(&host, &format!("{source}§"));
+        seen.rows.into_iter().map(|row| row.label).collect::<Vec<_>>()
+    };
+    let call = "import desk\nText(str(desk.st";
+    assert!(!labels(r#""grants":[],"images":["page"]"#, call).contains(&"status".into()));
+    assert!(labels(r#""grants":["read"],"images":["page"]"#, call).contains(&"status".into()));
+    assert!(!labels(r#""grants":[],"images":["page"]"#, call).contains(&"status".into()));
+    assert_eq!(labels(r#""grants":[],"images":["page"]"#, r#"Image("pa"#), vec!["page"]);
+    assert_eq!(labels(r#""grants":[],"images":["paper"]"#, r#"Image("pa"#), vec!["paper"]);
+    let point = r#""points":[{"name":"panel","qualifiedName":"panel","category":"Panels","signature":"panel","parameters":[],"summary":"Open a panel","detail":"Open a panel"}]"#;
+    assert_eq!(
+        labels(&format!(r#""grants":[],"images":[],{point}"#), r#"context.point == "pa"#),
+        vec!["panel"]
+    );
+    assert!(labels(r#""grants":[],"images":[],"points":[]"#, r#"context.point == "pa"#).is_empty());
+}
+
+#[test]
+fn completion_symbol_cache_uses_exact_source_positions_and_refreshes_after_edits() {
+    let uncached = editor(2, "");
+    let cached = editor(2, "");
+    let state_entry = |host: &Editor, source: &str| {
+        browse(host, source, "picked", "all")
+            .into_iter()
+            .flat_map(|(_, _, _, items)| items)
+            .find(|entry| entry.name == "picked" && entry.kind == "state")
+            .unwrap()
+    };
+    let suffix = "\r\nstate picked: int = 0\r\nText(picked)";
+    let composed = format!("// Café 👩🏽‍💻{suffix}");
+    let decomposed = format!("// Cafe\u{301} 👩🏽‍💻{suffix}");
+    let original = state_entry(&cached, &composed);
+    assert_eq!(state_entry(&cached, &composed), original);
+    let fresh = state_entry(&uncached, &decomposed);
+    assert_ne!(fresh.place, original.place);
+    assert_eq!(state_entry(&cached, &decomposed), fresh);
+    let edited = decomposed.replace("int = 0", "string = \"sample\"");
+    let updated = state_entry(&cached, &edited);
+    assert_eq!(updated, state_entry(&uncached, &edited));
+    assert_eq!(updated.signature, "state picked: string");
+}
+
+#[test]
+fn a_prelude_that_only_looks_the_same_is_read_again() {
+    for name in ["Caf\u{e9}", "Cafe\u{301}", "Caf\u{e9}"] {
+        let prelude = format!("component {name}() {{ Text(\"a\") }}");
+        let extra = format!(
+            r#","prelude":{}"#,
+            json::encode(&loom_compiler::Value::string(&prelude)).unwrap()
+        );
+        let host = editor(2, &extra);
+        let labels: Vec<_> = at(&host, "Caf§")
+            .rows
+            .into_iter()
+            .map(|row| row.label.into_bytes())
+            .collect();
+        assert!(labels.contains(&name.as_bytes().to_vec()), "{name}");
+    }
+}
+
+#[test]
+fn module_entries_skip_imports_in_other_tabs() {
+    use std::cell::{Cell, RefCell};
+    let source = "import sample from \"./sample.loom\"\nText(\"unfinished";
+    let reads = Cell::new(0usize);
+    let module_text = RefCell::new("func initial() = 0");
+    let host = editor(2, "");
+    let run = |query: &str, filter: &str| {
+        let mut ask = question(source);
+        ask.has_modules = true;
+        ask.search = Some((query, filter));
+        let bytes = host.answer(&ask, &|kind, raw| {
+            if kind != 1 {
+                return None;
+            }
+            reads.set(reads.get() + 1);
+            let req = json::read(&raw, 8, 2, true)?;
+            let path = req.as_record()?.get("path")?.as_str()?;
+            let body = format!(
+                r#"{{"id":"{path}","text":"{}"}}"#,
+                *module_text.borrow()
+            );
+            Some(body.into_bytes())
+        });
+        let mut read = Reader(&bytes);
+        let _ = read.list(Reader::range);
+        read.list(|input| {
+            (
+                input.text(),
+                input.some(),
+                input.byte() == 1,
+                input.list(Reader::entry),
+            )
+        })
+    };
+
+    let first = run("initial", "all");
+    assert!(names(&first).contains(&"sample.initial".into()));
+    assert_eq!(run("initial", "all"), first);
+    assert_eq!(reads.get(), 2);
+    let _ = run("", "views");
+    assert_eq!(reads.get(), 2);
+
+    *module_text.borrow_mut() = "func changed() = 0";
+    assert!(!names(&run("initial", "all")).contains(&"sample.initial".into()));
+    let changed = run("changed", "all");
+    let imported = changed
+        .iter()
+        .find(|(title, ..)| title == "Imported Modules")
+        .unwrap();
+    assert_eq!(
+        imported.3.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(),
+        ["sample.changed"]
+    );
+    let refreshed = run("", "all");
+    let entries = refreshed
+        .iter()
+        .find(|(title, ..)| title == "Imported Modules")
+        .unwrap();
+    assert_eq!(
+        entries.3.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(),
+        ["sample.changed"]
+    );
+    assert_eq!(reads.get(), 5);
+}
+
+#[test]
+fn the_index_refreshes_when_libraries_change() {
+    let source = "import sample\nText(\"Example\")";
+    let original = r#"{"name":"host","trust":2,"keys":[],"libraries":[{"name":"sample","summary":"Sample library","functions":[{"name":"sample.group.publicCall","parameters":["label"],"parameterDetails":[{"name":"label","type":"any"}],"optional":0,"kind":"pure","access":"app","returnType":"string","summary":"Public entry","permission":null,"examples":[]}]}]}"#;
+    let replacement = r#"{"name":"host","trust":2,"keys":[],"libraries":[{"name":"sample","summary":"Sample library","functions":[{"name":"sample.next","parameters":[],"parameterDetails":[],"optional":0,"kind":"pure","access":"app","returnType":null,"summary":"New direct entry","permission":null,"examples":[]}]}]}"#;
+    let first = Editor::new(original.as_bytes()).unwrap();
+    let plain = browse(&first, "Text(\"Example\")", "", "libraries");
+    let imported = browse(&first, source, "", "libraries");
+    assert_eq!(plain.len(), 1);
+    assert_eq!(plain[0].1.as_deref(), Some("sample"));
+    assert!(!plain[0].2);
+    assert_eq!(
+        plain[0].3.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(),
+        ["sample.group.publicCall"]
+    );
+    assert_eq!(imported[0].0, "sample · group");
+    assert!(imported[0].2);
+    assert_eq!(imported[0].3, plain[0].3);
+
+    let second = Editor::new(replacement.as_bytes()).unwrap();
+    let updated = browse(&second, source, "", "libraries");
+    assert_eq!(
+        updated.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(),
+        ["sample"]
+    );
+    assert_eq!(names(&updated), vec!["sample.next"]);
+    let entry = &updated[0].3[0];
+    assert_eq!(
+        [
+            entry.name.as_str(),
+            entry.title.as_str(),
+            entry.signature.as_str(),
+            entry.summary.as_str()
+        ],
+        ["next", "sample.next", "sample.next()", "New direct entry"]
+    );
+    assert_eq!(entry.place, r#"library sample Some("sample.next")"#);
+}

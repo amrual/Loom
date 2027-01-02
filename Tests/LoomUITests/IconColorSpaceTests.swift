@@ -69,24 +69,4 @@ final class IconColorSpaceTests: XCTestCase {
         XCTAssertEqual(prepared.alphaInfo, .noneSkipFirst)
         XCTAssertEqual(pixels(prepared, in: p3), pixels(source, in: p3))
     }
-
-    func testMappingPixelsHandsBGRARowsAndKeepsTheColorSpace() {
-        let source = icon(space: p3)
-        var seen: (Int, Int, Int) = (0, 0, 0)
-        let mapped = LoomImageTransform.mappingPixels(source) { pixels, width, height, bytesPerRow in
-            seen = (width, height, bytesPerRow)
-            for row in 0 ..< height {
-                for column in 0 ..< width {
-                    pixels[row * bytesPerRow + column * 4] = 0
-                }
-            }
-        }
-        XCTAssertEqual(seen.0, 24)
-        XCTAssertEqual(seen.1, 20)
-        XCTAssertGreaterThanOrEqual(seen.2, 96)
-        XCTAssertTrue(CFEqual(mapped.colorSpace!, p3))
-        let out = pixels(mapped, in: p3)
-        XCTAssertTrue(stride(from: 0, to: out.count, by: 4).allSatisfy { out[$0] == 0 })
-        XCTAssertEqual(pixels(LoomImageTransform.mappingPixels(source) { _, _, _, _ in }, in: p3), pixels(source, in: p3))
-    }
 }

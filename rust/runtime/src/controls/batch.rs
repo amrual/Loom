@@ -1622,6 +1622,9 @@ impl Controls {
                                         p
                                     })
                             };
+                            if slider.scrubber.disabled || slider.scrubber.busy {
+                                self.rests_at = None;
+                            }
                             slide.finish(slider, local, &mut self.scrub, &mut self.changes);
                         }
                         continue;
@@ -2902,11 +2905,10 @@ impl Controls {
                 self.pointer = Some(point);
                 self.show_bar(scene, Some(point));
             }
-            Input::Leave => {
+            Input::Leave | Input::LeaveLook => {
                 self.pointer = None;
                 self.show_bar(scene, None);
             }
-            Input::LeaveLook => self.pointer = None,
             Input::HoldShift => self.holds_shift = true,
             Input::KeepPage => self.keeps_page = true,
             Input::RepeatsKey => self.repeats_key = true,
@@ -2926,7 +2928,11 @@ impl Controls {
             (!scroll.horizontal && scroll.furthest > 0.).then_some(scroll)
         };
         let point = self.pointer.unwrap_or(middle);
-        let under = self.walk.first(&scene.tree, scene.root, point, |hit| scrolled(hit.instance).is_some());
+        let under = if self.pointer.is_none() && scene.targets.get(scene.root as usize).is_some_and(|t| t.has_pagers_in_tree) {
+            None
+        } else {
+            self.walk.first(&scene.tree, scene.root, point, |hit| scrolled(hit.instance).is_some())
+        };
         let step = |id: u32| {
             let scroll = scrolled(id)?;
             Some((scroll, scroll_step(key, back, scroll.page_length, !as_on_mac)?))
@@ -4365,7 +4371,7 @@ impl Controls {
             slide.stopped |= hidden(*instance)
                 || slide.knob && !crate::access::can_adjust(session, *instance).unwrap_or(false);
         }
-        if let Some(Press { instance, tracking, state, due }) = &self.press
+        if let Some(Press { instance, tracking, state, due }) = &mut self.press
             && ((matches!(tracking, Tracking::Color | Tracking::Titles(_)) || state.ends_with_button
                 || matches!(tracking, Tracking::None) && due.is_some())
                 && !crate::access::can_adjust(session, *instance).unwrap_or(false)
@@ -4374,7 +4380,14 @@ impl Controls {
             if state.ends_with_button || matches!(tracking, Tracking::None) {
                 self.press_look = None;
             }
-            self.press = None;
+            if matches!(tracking, Tracking::Switch(..))
+                && crate::access::holds(session, *instance, crate::access::key::DISABLED).unwrap_or(false)
+            {
+                state.held = true;
+                *due = None;
+            } else {
+                self.press = None;
+            }
         }
         if self.keeps_hovered && hovered && self.hover.is_none() {
             self.hover_is_removed = true;

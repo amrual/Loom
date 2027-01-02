@@ -11,10 +11,6 @@ public struct LoomPointerPress {
         travel = LoomPressTravel(from: start)
     }
 
-    public static func takesHold(_ element: Element) -> Bool {
-        element.kind == .toggle || LoomPressFeedback.applies(to: element)
-    }
-
     public static func canActivate(_ element: Element, isBusy: Bool) -> Bool {
         !(element.kind == .button && element.style.disabled) && !isBusy
     }

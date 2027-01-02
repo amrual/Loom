@@ -6,28 +6,20 @@ import XCTest
 @testable import LoomCore
 @_spi(LoomDesktop) @_spi(LoomTools) @testable import LoomUI
 
-private final class OpenedPage: PageEvents {
-    var page: Page?
-
-    func action(_ page: Page, name: String, arguments: [Value]) {}
-    func call(_ page: Page, request: Request, library: String, function: String, arguments: [Value]) {}
-}
-
 func openPage(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], frame: CGRect = .zero, images: LoomImageSource? = nil,
               media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true,
               hostTextRegistry: LoomHostText? = nil, usesContextInk: Bool = false) -> LoomMacPageView {
-    let opened = OpenedPage()
     var made: LoomMacPageView?
-    let destination = Destination { page, _, values, _ in
+    let destination = Destination { page, _, values, environment in
         let view = LoomMacPageView(page: page, document: document, context: context, values: values, frame: frame, images: nil, media: media, layers: layers, source: images, trust: trust, texts: hostTextRegistry, usesContextInk: usesContextInk)
         try page.attach(view.session) { [weak view] in view?.apply($0, context: context) }
+        view.reducedMotion = environment.reducedMotion
         made = view
     }
-    guard let page = try? Page("test", destination, initialState, LoomApplicationPage.currentEnvironment, opened), let made else {
+    guard let page = try? Page("test", destination, initialState, LoomApplicationPage.currentEnvironment, nil), let made else {
         preconditionFailure("the document of the test does not open")
     }
-    opened.page = page
-    made.companions[ObjectIdentifier(OpenedPage.self)] = opened
+    made.ownedPage = page
     if startsSources { made.session.activateSources() }
     if rendersInitially { made.apply(LoomApplicationPage.currentEnvironment, context: nil) }
     return made
@@ -105,6 +97,13 @@ extension LoomMacPageView {
     func scrollPosition() -> LoomScrollPosition? { rowPosition() }
     func scrollPosition(id: String) -> LoomScrollPosition? { rowPosition(in: id) }
 
+    func setScrollPosition(_ position: LoomScrollPosition?, updateImmediately: Bool = true) { holdRows(in: firstScroll()?.style.id ?? "", at: position, updatesNow: updateImmediately) }
+    func setScrollPosition(_ position: LoomScrollPosition?, inScrollWithID id: String, updateImmediately: Bool = true) { holdRows(in: id, at: position, updatesNow: updateImmediately) }
+    func snapshot(id: String) -> LoomPixelImage? { snapshot(id: id, scale: nil) }
+    func focus(_ element: Element) { _ = focusField(id: element.style.id) }
+    func reveal(id: String) -> Bool { reveal(id: id, animated: false, flash: false) }
+    func startSources() { session.activateSources() }
+
     func scroll(_ element: Element, by distance: CGFloat, animated: Bool = false, flash: Bool = false) {
         guard let owner = instance(element) else { return }
         _ = session.request([.string("scrollFlight"), owner, .double(distance), .bool(animated), .bool(flash)], observing: true)
@@ -112,13 +111,6 @@ extension LoomMacPageView {
         needsLayout = true
         updateNow()
     }
-
-    func setScrollPosition(_ position: LoomScrollPosition?, updateImmediately: Bool = true) { holdRows(in: firstScroll()?.style.id ?? "", at: position, updatesNow: updateImmediately) }
-    func setScrollPosition(_ position: LoomScrollPosition?, inScrollWithID id: String, updateImmediately: Bool = true) { holdRows(in: id, at: position, updatesNow: updateImmediately) }
-    func snapshot(id: String) -> LoomPixelImage? { snapshot(id: id, scale: nil) }
-    func focus(_ element: Element) { _ = focusField(id: element.style.id) }
-    func reveal(id: String) -> Bool { reveal(id: id, animated: false, flash: false) }
-    func startSources() { session.activateSources() }
 
     func scroll(_ element: Element, toOffset offset: CGFloat, animated: Bool = false, flash: Bool = false) { scroll(element, by: offset - element.scrollPosition, animated: animated, flash: flash) }
 
@@ -138,24 +130,6 @@ extension LoomMacPageView {
                                            context: nil, characters: chord.characters, charactersIgnoringModifiers: chord.characters, isARepeat: false, keyCode: chord.keyCode) else { return false }
         keyDown(with: event)
         return true
-    }
-
-    func update(context: LoomUIContext, document: Document? = nil) {
-        let settings = LoomApp.Environment(direction: LoomPlatformView.interfaceRightToLeft ? .rightToLeft : .leftToRight, reducedMotion: LoomAccessibilityDisplay.reduceMotion())
-        guard let document, document != session.document, let opened = companions[ObjectIdentifier(OpenedPage.self)] as? OpenedPage else {
-            apply(settings, context: context)
-            return updateNow()
-        }
-        let interrupted = landing
-        let destination = Destination { [unowned self] page, _, values, _ in
-            try replace(document, on: page, context: context, values: values, images: nil)
-            try page.attach(session) { [weak self] in self?.apply($0, context: context) }
-        }
-        guard let next = try? Page("test", destination, session.carriedSlots(), settings, opened) else { return }
-        opened.page = next
-        session.activateSources()
-        updateNow()
-        interrupted?(false)
     }
 
     func mountedLayer(_ id: String) -> LoomLayer? { attachmentLayers(id: id).lazy.compactMap(loomLayer).first }

@@ -617,6 +617,18 @@ fn dispatch(args: &[Input<'_>]) -> Option<Vec<u8>> {
                 }
             }
         }
+        [Input::Text("canShowHint"), text, width] => {
+            let ok = optional_text(text)?.is_some_and(|s| !s.is_empty()) && number(width)? > 40.0;
+            w.byte(u8::from(ok))?;
+        }
+        [Input::Text("hintLayout"), tw, th, width, top] => {
+            let (text_w, text_h) = (number(tw)?.ceil(), number(th)?.ceil());
+            let (width, top) = (number(width)?, number(top)?);
+            let (size_w, size_h) = ((width - 16.0).min(text_w + 24.0), text_h + 10.0);
+            let (fx, fy) = (((width - size_w) / 2.0).floor(), top + 10.0);
+            let (lx, ly) = (((size_w - text_w) / 2.0).floor(), ((size_h - text_h) / 2.0).floor());
+            w.floats(&[fx, fy, size_w, size_h, lx, ly, text_w, text_h])?;
+        }
         _ => return None,
     }
     Some(w.0)
@@ -896,5 +908,23 @@ mod tests {
         assert_eq!(read_f64(&out[1..9]), 10.);
         assert_eq!(read_f64(&out[9..17]), -3.);
         assert_eq!(out[17], 0);
+    }
+
+    #[test]
+    fn capture_hint_layout_centers_clamps_and_checks_minimum_width() {
+        assert_eq!(send(&[Input::Text("canShowHint"), Input::Null, Input::Double(200.0)]), vec![0]);
+        assert_eq!(send(&[Input::Text("canShowHint"), Input::Text(""), Input::Double(200.0)]), vec![0]);
+        assert_eq!(send(&[Input::Text("canShowHint"), Input::Text("Press Esc"), Input::Double(40.0)]), vec![0]);
+        assert_eq!(send(&[Input::Text("canShowHint"), Input::Text("Press Esc"), Input::Double(41.0)]), vec![1]);
+        let centered = send(&[
+            Input::Text("hintLayout"), Input::Double(99.2), Input::Double(14.1), Input::Double(301.0), Input::Double(40.0),
+        ]);
+        let values: Vec<f64> = centered.chunks_exact(8).map(read_f64).collect();
+        assert_eq!(values, vec![88.0, 50.0, 124.0, 25.0, 12.0, 5.0, 100.0, 15.0]);
+        let narrow = send(&[
+            Input::Text("hintLayout"), Input::Double(100.0), Input::Double(15.0), Input::Double(60.0), Input::Double(0.0),
+        ]);
+        let narrow_values: Vec<f64> = narrow.chunks_exact(8).map(read_f64).collect();
+        assert_eq!(narrow_values, vec![8.0, 10.0, 44.0, 25.0, -28.0, 5.0, 100.0, 15.0]);
     }
 }

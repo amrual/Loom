@@ -5,12 +5,10 @@ import XCTest
 final class HostedPlaybackRulesTests: XCTestCase {
     private final class Layer {
         let isHidden: Bool
-        let isContent: Bool
         weak var parent: Layer?
 
-        init(hidden: Bool = false, content: Bool = false, in parent: Layer? = nil) {
+        init(hidden: Bool = false, in parent: Layer? = nil) {
             isHidden = hidden
-            isContent = content
             self.parent = parent
         }
     }
@@ -97,14 +95,14 @@ final class HostedPlaybackRulesTests: XCTestCase {
         XCTAssertTrue(shows())
     }
 
-    func testALayerIsAttachedThroughItsNearestScrollContent() {
-        let root = Layer(), outer = Layer(content: true, in: root), middle = Layer(in: outer), inner = Layer(content: true, in: middle), leaf = Layer(in: inner)
+    func testAnAttachedLayerNeedsAVisiblePathToItsRoot() {
+        let root = Layer(), outer = Layer(in: root), middle = Layer(in: outer), inner = Layer(in: middle), leaf = Layer(in: inner)
         func content(of layer: Layer, to root: Layer) -> Layer? {
-            LoomHostedPlayback.attachedContent(of: layer, to: root, parent: { $0.parent }, isHidden: { $0.isHidden }, isContent: { $0.isContent })
+            LoomHostedPlayback.attachedContent(of: layer, to: root, parent: { $0.parent }, isHidden: { $0.isHidden })
         }
-        XCTAssertTrue(content(of: leaf, to: root) === inner)
-        XCTAssertTrue(content(of: middle, to: root) === outer)
         let plain = Layer(in: root), hidden = Layer(hidden: true, in: root), below = Layer(in: hidden)
+        XCTAssertTrue(content(of: leaf, to: root) === root)
+        XCTAssertNil(content(of: leaf, to: plain))
         XCTAssertTrue(content(of: plain, to: root) === root)
         XCTAssertNil(content(of: below, to: root))
         XCTAssertNil(content(of: leaf, to: Layer()))

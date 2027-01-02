@@ -17,6 +17,7 @@ mod haptics;
 mod formats;
 pub use effects::{effect_seen, picture_shown};
 mod frame;
+mod host_rules;
 mod picture;
 pub(crate) mod fonts;
 pub(crate) mod keyframes;
@@ -151,6 +152,7 @@ struct LivePage {
     spelling_stamps: u64,
     pressed_search: Option<loom_runtime::identity::InstanceId>,
     pressed_entry: Option<loom_runtime::identity::InstanceId>,
+    stays_within_ends: bool,
     hold_point: Option<loom_runtime::controls::Point>,
     reported_scroll: Option<loom_runtime::layout::tree::Point>,
     awaited_scroll: Option<AwaitedScroll>,
@@ -328,6 +330,7 @@ impl LivePage {
             spelling_stamps: 0,
             pressed_search: None,
             pressed_entry: None,
+            stays_within_ends: false,
             hold_point: None,
             reported_scroll: None,
             awaited_scroll: None,

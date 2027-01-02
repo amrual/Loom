@@ -23,28 +23,28 @@ public struct LoomPreviewCheck {
     }
 
     public static func compareSamples(_ samples: [(Document, (LoomTheme) -> LoomUIContext)], themes: [(name: String, theme: LoomTheme)]) throws -> [String: Any] {
-        var reports = [[String: Any]]()
-        guard !themes.isEmpty, !samples.isEmpty else { throw LoomToolError("Missing sample or themes") }
+        guard !themes.isEmpty, let (document, style) = samples.last else { throw LoomToolError("Missing sample or themes") }
         func open(_ document: Document, _ context: LoomUIContext) throws -> LoomDeveloperSession {
-            try LoomDeveloperSession(document, context: context, registry: context.libraries, scenario: LoomScenario(), diagnostics: nil, recordCalls: false, trust: .user)
+            var context = context
+            context.sandboxHost = .studioPreview
+            return try LoomDeveloperSession(document, context: context, registry: context.libraries, scenario: LoomScenario(), diagnostics: nil, recordCalls: false, trust: .user)
         }
-        for (name, theme) in themes {
+        let reports = try themes.map { name, theme in
             try autoreleasepool {
                 let frames = try samples.map { document, makeContext -> LoomPreviewCheck in
                     let context = makeContext(theme)
                     let start = ProcessInfo.processInfo.systemUptime
-                    return LoomPreviewCheck(try open(document, context).view, started: start)
+                    let session = try open(document, context)
+                    return withExtendedLifetime(session) { LoomPreviewCheck(session.view, started: start) }
                 }
                 guard let candidate = frames.last else { throw LoomToolError("No candidate") }
                 var result = candidate.compare(with: frames.dropLast().last)
-                if let (document, makeContext) = samples.last {
-                    let context = makeContext(theme)
-                    let budget = try LoomDeveloperSession.measureBudget(document) { try open(document, context) }
-                    result["budget"] = budget
-                    if budget["passed"] as? Bool != true { result["passed"] = false }
-                }
+                let context = style(theme)
+                let budget = try LoomDeveloperSession.measureBudget(document) { try open(document, context) }
+                result["budget"] = budget
+                if budget["passed"] as? Bool != true { result["passed"] = false }
                 result["theme"] = name
-                reports.append(result)
+                return result
             }
         }
         return ["passed": reports.allSatisfy { $0["passed"] as? Bool == true }, "previews": reports]

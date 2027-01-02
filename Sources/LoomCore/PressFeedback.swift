@@ -12,17 +12,6 @@ public enum LoomPressFeedback {
     public static let springDuration = 0.3
     public static let springCurve = LoomSpringCurve(mass: spring.mass, stiffness: spring.stiffness, damping: spring.damping, settlingIn: springDuration)
 
-    public static func remaining(after elapsed: Double) -> Double {
-        elapsed < springDuration ? springCurve.remaining(at: max(0, elapsed)) : 0
-    }
-
-    public static func applies(to e: Element) -> Bool {
-        switch e.kind {
-        case .toggle, .slider, .stepSlider, .segments, .chart, .chartPreview, .chartLegend: return false
-        default: return true
-        }
-    }
-
     public static func scaling(of e: Element, pressed: Bool, allowed: Bool) -> LoomPressScaling {
         guard e.style.pressScale != 1 else { return .none }
         return pressed && !allowed ? .switchedOff : .animated

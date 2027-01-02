@@ -142,10 +142,8 @@ public final class LoomRustSession {
     public var declinesFocus: Bool { facts & UInt32(LOOM_FACT_DECLINES_FOCUS) != 0 }
     public var hasLoadMore: Bool { facts & UInt32(LOOM_FACT_LOADS_MORE) != 0 }
     public var hasGeometryBindings: Bool { facts & UInt32(LOOM_FACT_BINDS_GEOMETRY) != 0 }
-    public var hasDragThresholds: Bool { facts & UInt32(LOOM_FACT_HAS_DRAG_THRESHOLDS) != 0 }
     public var hasBusy: Bool { facts & UInt32(LOOM_FACT_BUSY) != 0 }
     package var hasTransitions: Bool { facts & UInt32(LOOM_FACT_HAS_TRANSITIONS) != 0 }
-    public private(set) var busyGeneration = 0
     public private(set) var changeCount = 0
     package private(set) var hierarchyGeneration = 0
     package private(set) var scrollTargetGeneration = 0
@@ -312,7 +310,7 @@ public final class LoomRustSession {
     public func refreshEnvironment() {
         pageSession?.send([.int(10)] + (askedCurve?.event ?? []))
         needsTree = true
-        pending.needsLayout = true
+        pending.needsLayout = opening != .direct
         delegate?.loomRuntimeNeedsFlush(self)
     }
 
@@ -440,6 +438,7 @@ public final class LoomRustSession {
         resources.recycled.append(lease)
     }
 
+    package var isRetiringPageRows: Bool { (lazyRowResources?.retiringBatches ?? 0) > 0 }
     package var isPreparingLazyRowResource: Bool { lazyRowResources?.preparing == true }
 
     package func bindLazyRowResources(to list: Element, prepare: @escaping (LoomLazyRowLifetime, Value) -> Void,
@@ -495,13 +494,12 @@ public final class LoomRustSession {
 
     private func takeStorage(_ node: Int, kind: NodeKind) -> Element? {
         let index = Int32(node)
-        if lazyForEaches.contains(where: { $0.node == index }), kind == .group, pending.removed.last?.node == index, pending.removed.last?.kind == kind,
-           var row = pending.removed.popLast() {
-            if isKnownUniquelyReferenced(&row), row.canReleaseStorage {
-                row.releaseStorage(into: &unusedElements)
-            } else {
-                pending.removed.append(row)
-            }
+        if kind == .group, let last = pending.removed.indices.last, pending.removed[last].node == index,
+           pending.removed[last].kind == kind, lazyForEaches.contains(where: { $0.node == index }),
+           isKnownUniquelyReferenced(&pending.removed[last]) ||
+               (lazyRowResources?.bindings[index] != nil && pending.removed[last].children.allSatisfy { $0.kind == .text }),
+           pending.removed[last].canReleaseStorage {
+            pending.removed.removeLast().releaseStorage(into: &unusedElements)
         }
         guard unusedElements[index]?.last?.kind == kind else { return nil }
         return unusedElements[index]?.popLast()
@@ -948,7 +946,6 @@ public final class LoomRustSession {
             item.parent = nil
         }
         if hosting {
-            if hasBusy { busyGeneration &+= 1 }
             if structural {
                 hierarchyGeneration &+= 1
             }

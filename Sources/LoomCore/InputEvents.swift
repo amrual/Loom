@@ -157,19 +157,21 @@ public enum LoomDeveloperInput {
     }
 }
 
+package func loomPageAsk(_ args: [Value]) -> LoomRustReader? {
+    let packet = [UInt8]("LPS1".utf8) + LoomRustPacket(.list(args), compact: true).bytes
+    guard let bytes = try? loom_page_input(0, packet, packet.count).bytes() else { return nil }
+    return LoomRustReader(bytes)
+}
+
 package enum LoomPointerLockBridge {
     package static func call(_ args: [Value]) -> LoomRustReader? {
-        let packet = [UInt8]("LPS1".utf8) + LoomRustPacket(.list([.string("pointerLock")] + args), compact: true).bytes
-        guard let bytes = try? loom_page_input(0, packet, packet.count).bytes() else { return nil }
-        return LoomRustReader(bytes)
+        loomPageAsk([.string("pointerLock")] + args)
     }
 
     @discardableResult
     package static func passPress(_ page: UInt64) -> UInt64? {
-        let packet = [UInt8]("LPS1".utf8) + LoomRustPacket(.list([.string("passesPress"), u64(page)]), compact: true).bytes
-        guard let bytes = try? loom_page_input(0, packet, packet.count).bytes() else { return nil }
-        var reader = LoomRustReader(bytes)
-        return reader.integer(8)
+        var reader = loomPageAsk([.string("passesPress"), u64(page)])
+        return reader?.integer(8)
     }
 
     package static func readLook(_ reader: inout LoomRustReader) -> [Value]? {
@@ -273,5 +275,17 @@ package enum LoomPointerLockBridge {
         guard var reader = call([.string("hint"), u64(id), screenHint.map(Value.string) ?? .null, fallback.map(Value.string) ?? .null, start.map(Value.double) ?? .null, .double(time)]),
               reader.byte() == 1, let text = reader.text(), let elapsed = reader.double() else { return nil }
         return (text, elapsed)
+    }
+
+    package static func canShowHint(text: String?, width: CGFloat) -> Bool {
+        var reader = call([.string("canShowHint"), text.map(Value.string) ?? .null, .double(Double(width))])
+        return reader?.byte() == 1
+    }
+
+    package static func hintLayout(text: CGSize, width: CGFloat, top: CGFloat) -> (frame: CGRect, label: CGRect) {
+        guard var r = call([.string("hintLayout"), .double(Double(text.width)), .double(Double(text.height)), .double(Double(width)), .double(Double(top))]),
+              let fx = r.double(), let fy = r.double(), let fw = r.double(), let fh = r.double(),
+              let lx = r.double(), let ly = r.double(), let lw = r.double(), let lh = r.double() else { return (.zero, .zero) }
+        return (CGRect(x: fx, y: fy, width: fw, height: fh), CGRect(x: lx, y: ly, width: lw, height: lh))
     }
 }

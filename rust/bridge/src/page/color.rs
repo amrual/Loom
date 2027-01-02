@@ -3,6 +3,7 @@ use super::{
     input::{integer, list, number, packet, text},
 };
 use loom_runtime::{
+    display::{blend_color, from_hsb, hsb, mixed_hsb, srgb_gray, standard_colors},
     environment::{Adjustment, Blend, Color, hsl},
     session::Input,
 };
@@ -88,6 +89,37 @@ pub(crate) fn transform(_: u64, input: &[u8]) -> LoomBridgeAnswer {
                     let mut text = String::new();
                     unpack(*color)?.write(&mut text);
                     return Some(text.into_bytes());
+                }
+                [Input::Text("rgbToHsb"), r, g, b] => {
+                    return Some(hsb([number(*r)?, number(*g)?, number(*b)?, 1.0]).into_iter().flat_map(f64::to_le_bytes).collect());
+                }
+                [Input::Text("hsbToRgb"), h, s, v] => {
+                    return Some(from_hsb([number(*h)?, number(*s)?, number(*v)?]).into_iter().flat_map(f64::to_le_bytes).collect());
+                }
+                [Input::Text("srgbGray"), g] => {
+                    return Some(srgb_gray(number(*g)?).to_le_bytes().to_vec());
+                }
+                [Input::Text(op @ ("blendRGB" | "blendHSB" | "mixHSB")), r1, g1, b1, a1, r2, g2, b2, a2, t] => {
+                    let from = [number(*r1)?, number(*g1)?, number(*b1)?, number(*a1)?];
+                    let to = [number(*r2)?, number(*g2)?, number(*b2)?, number(*a2)?];
+                    let t = number(*t)?;
+                    let mixed = match *op {
+                        "blendRGB" => blend_color(from, to, Blend::Rgb, t),
+                        "blendHSB" => blend_color(from, to, Blend::Hsb, t),
+                        _ => mixed_hsb(from, to, t),
+                    };
+                    return Some(mixed.into_iter().flat_map(f64::to_le_bytes).collect());
+                }
+                [Input::Text("defaults"), Input::Bool(dark)] => {
+                    let entries = standard_colors(*dark);
+                    let mut out = Vec::with_capacity(4 + entries.len() * 20);
+                    out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+                    for (name, rgba) in entries {
+                        out.extend_from_slice(&(name.len() as u32).to_le_bytes());
+                        out.extend_from_slice(name.as_bytes());
+                        out.extend_from_slice(&rgba.to_le_bytes());
+                    }
+                    return Some(out);
                 }
                 [Input::Text("hex"), Input::Text(s)] => {
                     let digits = s.strip_prefix('#')?;

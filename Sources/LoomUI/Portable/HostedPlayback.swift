@@ -54,13 +54,11 @@ enum LoomHostedPlayback {
         return FlatLevels.overlaps(rect(target), visible)
     }
 
-    static func attachedContent<Layer: AnyObject>(of layer: Layer, to root: Layer, parent: (Layer) -> Layer?, isHidden: (Layer) -> Bool, isContent: (Layer) -> Bool) -> Layer? {
-        var content: Layer?
+    static func attachedContent<Layer: AnyObject>(of layer: Layer, to root: Layer, parent: (Layer) -> Layer?, isHidden: (Layer) -> Bool) -> Layer? {
         var current: Layer? = layer
         while let layer = current {
-            if layer === root { return content ?? root }
+            if layer === root { return root }
             if isHidden(layer) { return nil }
-            if content == nil, isContent(layer) { content = layer }
             current = parent(layer)
         }
         return nil

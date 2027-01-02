@@ -6,8 +6,4 @@ public enum LoomTabGroup {
     public static var reduceMotion: () -> Bool = { LoomPlatformView.input.reducesMotion }
     public static var now: () -> TimeInterval = { LoomHostClock.now }
     public static var eventTime: () -> TimeInterval = { LoomPlatformView.input.eventTime }
-
-    #if LOOM_PORTABLE
-    public static func install() {}
-    #endif
 }

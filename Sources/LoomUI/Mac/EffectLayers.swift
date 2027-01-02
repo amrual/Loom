@@ -25,10 +25,6 @@ public enum LoomEffects {
         layer.delegate = LoomActionlessDelegate.shared
         return layer
     }
-
-    static func pathTransform(_ path: CGPath, in bounds: CGRect, style: ElementStyle) -> CGAffineTransform {
-        LoomEffectGeometry.pathTransform(boundingBox: path.boundingBoxOfPath, in: bounds, contentMode: style.contentMode)
-    }
 }
 
 extension CAGradientLayer: LoomGradientSpaceLayer {

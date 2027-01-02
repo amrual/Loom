@@ -117,4 +117,19 @@ fn baked_glass_quantizes_the_coat_and_uses_translucent_black_without_a_dark_tint
     style.dark = false;
     style.tint = Some([0., 0., 0., 0.25]);
     assert_eq!(style.baked_fill(&theme), [191., 191., 191., 247.].map(|v| v / 255.));
+
+    let card = theme.with_palette(&[("card".to_owned(), [0.2, 0.4, 0.6, 1.])].into());
+    for (dark, tint, strength, bytes) in [
+        (false, Some([1., 0., 0., 0.5]), 0.3, [255., 128., 128., 247.]),
+        (true, Some([0.; 4]), 0.3, [43., 43., 46., 240.]),
+        (true, Some([1., 0., 0., 1.]), 0.3, [255., 0., 0., 240.]),
+        (false, None, 0.3, [194., 209., 224., 247.]),
+        (false, None, 1., [51., 102., 153., 247.]),
+        (true, None, 0.5, [0., 0., 0., 107.]),
+    ] {
+        let pane = GlassStyle { dark, tint, strength, ..style };
+        assert_eq!(pane.baked_fill(&card), bytes.map(|v| v / 255.));
+    }
+    assert_eq!(glass_fill(&card, false, Some([1., 0., 0., 0.5]), 0.3, false), [1., 0.5, 0.5, 0.97]);
+    assert_eq!(glass_fill(&card, true, None, 0., false), [0.17, 0.17, 0.18, 0.94]);
 }

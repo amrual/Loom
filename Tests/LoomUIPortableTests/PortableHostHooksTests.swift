@@ -47,9 +47,9 @@ final class PortableHostHooksTests: XCTestCase {
 
     func testAViewPlaysTheKeyframesOfAnElement() throws {
         let view = try view("Rect().id(\"box\").keyframes(opacity: [1, 0], duration: 1)"), page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
-        XCTAssertTrue(view.mirrorKeyframes(of: "box", onto: page))
+        XCTAssertTrue(view.playKeyframes(of: "box", onto: page))
         XCTAssertNotNil((page.backing as? LoomViewLayer)?.keyframes)
-        view.stopMirroringKeyframes(onto: page)
+        page.removeKeyframes()
         XCTAssertNil((page.backing as? LoomViewLayer)?.keyframes)
     }
 

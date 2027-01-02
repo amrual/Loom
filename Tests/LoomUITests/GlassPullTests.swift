@@ -39,7 +39,7 @@ final class GlassPullTests: LoomUITestCase {
             for pull in [10.0, 30, 60, 120] {
                 for (x, y) in [(pull, 0), (0, pull), (pull, pull), (-pull, 0)] {
                     sendPress(.leftMouseDragged, CGPoint(x: start.x + x, y: start.y + y), to: view)
-                    let shown = glass.transform, rule = LoomGlassTouchPlan.stretch(size: size, tracking: true, delta: CGPoint(x: x, y: y))
+                    let shown = glass.transform, rule = glassStretch(size: size, delta: CGPoint(x: x, y: y))
                     XCTAssertEqual(Double(shown.m11), rule.scaleX, accuracy: 1e-6)
                     XCTAssertEqual(Double(shown.m22), rule.scaleY, accuracy: 1e-6)
                     XCTAssertEqual(Double(try XCTUnwrap(glass.pressTransform).m41), rule.tx, accuracy: 1e-6)

@@ -591,4 +591,47 @@ mod tests {
         assert!(bytes.is_empty());
         assert_eq!(out.get("failure").unwrap().as_record().unwrap().get("line"), Some(&Value::Int(1)));
     }
+
+    #[test]
+    fn prelude_cache_refreshes_canonically_equivalent_captions() {
+        let first = "Café/Cafe\u{301}";
+        let second = "Cafe\u{301}/Café";
+        assert_ne!(first, second);
+        assert_eq!(first.len(), second.len());
+        for caption in [first, first, second, second, first] {
+            let prelude = format!("component Caption {{ Text(\"{caption}\") }}");
+            let head = json::encode(&record([
+                ("operation", "compile".into()),
+                ("trust", "app".into()),
+                ("source", "Caption()".into()),
+                ("prelude", true.into()),
+            ]))
+            .unwrap();
+            let packet = format!("{head}\n[]\n{prelude}");
+            let reply = request(packet.as_bytes(), &|_, _| None).unwrap();
+            let split = reply.iter().position(|&b| b == b'\n').unwrap();
+            let doc_bytes = &reply[split + 1..];
+            assert!(!doc_bytes.is_empty());
+            let libraries = Libraries::default();
+            let fresh = crate::compile(
+                "Caption()",
+                &Options {
+                    trust: Trust::App,
+                    prelude: Some(&Prelude::parse(&prelude).unwrap()),
+                    libraries: &libraries,
+                    resolver: None,
+                    source_id: None,
+                    lints: false,
+                    pixels: false,
+                },
+            )
+            .unwrap();
+            assert_eq!(doc_bytes, fresh.document.encoded().unwrap().as_slice());
+            assert!(
+                doc_bytes
+                    .windows(caption.len())
+                    .any(|window| window == caption.as_bytes())
+            );
+        }
+    }
 }

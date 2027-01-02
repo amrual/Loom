@@ -35,6 +35,7 @@ public struct LoomUIContext {
     public enum SandboxHost: String {
         case miniApp = "miniapp"
         case studioPreview = "studio.preview"
+        case editorPreview = "editor.preview"
         case studioOverlay = "studio.preview.overlay"
         case skinDrawer = "skin.drawer"
         case addon

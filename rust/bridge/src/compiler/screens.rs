@@ -139,6 +139,9 @@ pub(crate) fn source(operation: &str, text: &str) -> Option<Vec<u8>> {
             }
         }
         "preludeNames" => out.list(Prelude::declared(text), Output::text),
+        "syntaxViews" => out.list(loom_compiler::documentation::reference::VIEWS, |out, view| {
+            out.text(view);
+        }),
         _ => return None,
     }
     Some(out.0)

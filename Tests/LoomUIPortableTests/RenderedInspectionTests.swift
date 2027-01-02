@@ -4,12 +4,10 @@ import LoomCore
 import XCTest
 
 final class RenderedInspectionTests: XCTestCase {
-    private final class Layer: InspectionOutlineLayer {
+    private final class Layer: LoomHostLayer {
         var frame: CGRect
         var bounds = CGRect.zero
         var isHidden = false
-        var borderColor: LoomColor?
-        var backgroundColor: LoomColor?
 
         init(_ frame: CGRect) { self.frame = frame }
 
@@ -72,33 +70,5 @@ final class RenderedInspectionTests: XCTestCase {
         let laidOut = LoomFocusTraversal.absoluteFrame(leaf)
         XCTAssertEqual(RenderedInspection.frame(leaf, presentation: { $0.frame }), laidOut.offsetBy(dx: 11, dy: -12))
         XCTAssertEqual(RenderedInspection.frame(leaf, presentation: { _ in nil }), laidOut)
-    }
-
-    func testOutlinesReuseLayersAndClearStaleFills() throws {
-        let root = try root("ZStack { Rect() }")
-        let empty = try XCTUnwrap(root.children.first)
-        let first = Layer(.zero)
-        var layers = [first]
-        func draw(_ groups: [RenderedInspection.Group]) {
-            RenderedInspection.outline(groups, layers: layers, frame: {
-                $0 === empty ? .zero : CGRect(x: 0.25, y: -1.5, width: 2, height: 1)
-            }) {
-                let layer = Layer(.zero)
-                layers.append(layer)
-                return layer
-            }
-        }
-        draw([([empty, root], .black, .black), ([root], .black, nil)])
-        XCTAssertEqual(layers.count, 2)
-        XCTAssertEqual(first.frame, CGRect(x: 0, y: -2, width: 3, height: 2))
-        XCTAssertNotNil(first.backgroundColor)
-        XCTAssertNil(layers.last?.backgroundColor)
-        draw([])
-        XCTAssertTrue(layers.allSatisfy(\.isHidden))
-        draw([([root], .black, nil)])
-        XCTAssertEqual(layers.count, 2)
-        XCTAssertFalse(first.isHidden)
-        XCTAssertNil(first.backgroundColor)
-        XCTAssertEqual(layers.last?.isHidden, true)
     }
 }

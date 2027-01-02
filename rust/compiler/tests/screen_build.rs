@@ -270,3 +270,121 @@ fn folder_profile_combines_host_modules_and_registry_libraries() {
     assert!(profile.compile_screen(&file, |_| Ok(())).is_err());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn folder_build_writes_the_screen_manifest_from_document_headers() {
+    use loom_compiler::{
+        Prelude, Value,
+        command::driver::Profile,
+        json,
+        libraries::{Libraries, Library},
+    };
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("loom-manifest-{}", std::process::id()));
+    let source = dir.join("Loom");
+    let output = dir.join("Output");
+    let cache = dir.join("Cache");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&source).unwrap();
+    for (name, text) in [
+        ("plain", "Text(\"Plain\")"),
+        ("shared", "let answer = 42"),
+        (
+            "gift",
+            "requires account, peerId\nimport giftCards\nimport format\nstate peerId = nil\nText(\"Gift\")",
+        ),
+    ] {
+        fs::write(source.join(format!("{name}.loom")), text).unwrap();
+    }
+    let mut libraries = Libraries::standard();
+    libraries.declare(Library {
+        name: "giftCards".into(),
+        summary: "Cards".into(),
+        binding: Some("Gifts.Cards".into()),
+        functions: Default::default(),
+        modifiers: Default::default(),
+    });
+    let profile = Profile::with_modules(libraries, Prelude::parse("").unwrap(), std::iter::empty());
+    let screen = source.join("gift.loom");
+    for expected in [vec!["gift.loom", "plain.loom", "shared.loom"], vec![]] {
+        let result = profile.build_folder(&source, &output, &cache, "test", |_| Ok(()));
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let compiled: Vec<_> = result.compiled.iter().map(String::as_str).collect();
+        assert_eq!(compiled, expected);
+        let built = profile.compile_screen(&screen, |_| Ok(())).unwrap();
+        let canonical = screen.canonicalize().unwrap().to_string_lossy().into_owned();
+        assert_eq!(built.inputs.iter().map(|i| i.path.as_str()).collect::<Vec<_>>(), [canonical.as_str()]);
+        assert_eq!(built.binary.unwrap(), fs::read(output.join("gift.loomb")).unwrap());
+        let manifest = fs::read(output.join("screens.json")).unwrap();
+        let parsed = json::read(&manifest, 1024, 16, true).unwrap();
+        let list = parsed.as_list().unwrap();
+        assert_eq!(list.len(), 2);
+        let gift = list[0].as_record().unwrap();
+        assert_eq!(gift.get("id").and_then(Value::as_str), Some("gift"));
+        assert_eq!(
+            gift.get("requires")
+                .and_then(Value::as_list)
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>(),
+            ["account", "peerId"]
+        );
+        assert_eq!(
+            gift.get("libraries")
+                .and_then(Value::as_list)
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>(),
+            ["giftCards"]
+        );
+        let plain = list[1].as_record().unwrap();
+        assert_eq!(plain.get("id").and_then(Value::as_str), Some("plain"));
+        assert!(plain.get("requires").is_none());
+        assert!(plain.get("libraries").is_none());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn screen_header_lists_bound_libraries_imported_by_modules() {
+    use loom_compiler::{
+        ModuleSource, Options, Trust, Value, compile,
+        libraries::{Libraries, Library},
+    };
+    let mut libraries = Libraries::standard();
+    libraries.declare(Library {
+        name: "giftCards".into(),
+        summary: "Cards".into(),
+        binding: Some("Gifts.Cards".into()),
+        functions: Default::default(),
+        modifiers: Default::default(),
+    });
+    let resolve = |path: &str, _: Option<&str>| {
+        Ok(ModuleSource {
+            id: path.to_owned(),
+            text: "import giftCards\ncomponent Gift { Text(\"Gift\") }".into(),
+        })
+    };
+    let options = Options {
+        trust: Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: Some(&resolve),
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let compiled = compile("import parts from \"./parts.loom\"\nparts.Gift()", &options).unwrap();
+    let libs: Vec<_> = compiled
+        .document
+        .meta
+        .get("libraries")
+        .and_then(Value::as_list)
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(libs, ["giftCards"]);
+}

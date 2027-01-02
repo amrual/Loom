@@ -18,13 +18,7 @@ public enum LoomComponentContracts {
             let contract: LoomComponentContract
         }
         let data = try JSONEncoder().encode(Check(source: prelude.text, contract: contract))
-        let probeSteps = 1_000
-        _ = try CompilerReply.request(data, spent: { steps in
-            if steps >= probeSteps {
-                spent(probeSteps)
-                spent(steps - probeSteps)
-            }
-        })
+        _ = try CompilerReply.request(data, spent: spent)
     }
 }
 

@@ -37,7 +37,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     package var listMoveBackdrop: String? { didSet { if listMoveBackdrop != oldValue { configureRowMoves() } } }
     private func configureRowMoves() { _ = session.request([.string("rowMoves"), .int(rigidListRows ? 4 : 0), listMoveBackdrop.map { .string($0) } ?? .null]) }
     private var opened = false, presenting = false, placing = false, asked = false
-    var isPresenting: Bool { presenting }
     package override var needsLayout: Bool {
         get { super.needsLayout }
         set { super.needsLayout = newValue; if newValue, presenting { asked = true } }
@@ -78,7 +77,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     let display: LoomMacDisplay
     private var elementBytes = [UInt8](repeating: 0, count: 4096)
     private var landed: [LoomPresentationHost] = [], routesFlights = false, presented: (id: String, host: LoomPresentationHost)?
-    private var presentedKey: UInt64?, presentedOrigin = CGPoint.zero
+    private var presentedKey: UInt64?
     var hasPresentedHost: Bool { presented != nil }
     private(set) var pins: LoomRowPins?
     var rowPinFollowers: [LoomRowPinFollower] = []
@@ -160,7 +159,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     var storedHapticBudget: LoomHapticBudget?
     var hiddenFromAccessibility = false
     var spokenParts: [LoomSpokenPart: LoomAccessibilityElement] = [:], spokenRevision: UInt64?
-    var busyAnnouncement = LoomBusyAnnouncement(), busyAnnouncer: ((String) -> Void)?
+    var busy: (isShown: Bool, word: String?) = (false, nil), busyAnnouncer: ((String) -> Void)?
     var hasBusyElement: Bool { session.handle?.motion.map { $0.flags & 2 != 0 } == true }
 
     private let usesContextInk: Bool
@@ -475,7 +474,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             }
         } : nil
         syncEffectBudget(redraw: false)
-        session.onPageRetired = { [weak self, weak page] in
+        session.onPageRetired = { [weak self, weak page, display, weak session] in
             self?.stopFocusObservers()
             self?.releasePointerLock()
             self?.hideInputCaptureHint()
@@ -488,7 +487,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             self?.dropReveal()
             self?.releaseFlights()
             self?.releaseSlots()
-            self?.display.discardTextStrips()
+            display.discardTextStrips(session?.hasLazyRowResources == true)
             self?.releaseShaders()
             self?.refreshInlinePlayback()
             self?.guardTyping(focused: false)
@@ -502,9 +501,8 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
 
     func replace(_ document: Document, on next: Page, context: LoomUIContext, values: [String: LoomApp.Value], images: LoomImageSource?) throws {
-        guard !session.answering, !presenting else { throw PageFailure(.busy, .update) }
+        guard !session.answering, !presenting || session.isRetiringPageRows else { throw PageFailure(.busy, .update) }
         guard trust == .app || context.permitsSandbox(sandboxHost?.rawValue ?? "widget", document: document, trust: trust) else { throw PageFailure(.refused, .update) }
-        releasePointerLock()
         let opening = LoomRustSession.holding(document, context, LoomAccessibilityDisplay.seeded(values, for: document), text, trust, replacing: session)
         guard opening.pageSession != nil else { throw PageFailure(opening.failure, operation: .update) }
         opening.defaultAwaitTimeout = session.defaultAwaitTimeout
@@ -618,7 +616,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         }, session.carriedSlots(), .init(), nil) else { return }
         ownedPage?.close(); ownedPage = next
         if trust == .app || playbackActive { session.activateSources() }
-        updateNow()
+        if !presenting { updateNow() }
         interrupted?(false)
     }
     package func childView(id: String) -> (any LoomPageView)? {
@@ -678,7 +676,8 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
     package var pausesWhenInactive = false { didSet { if pausesWhenInactive != oldValue { syncInactivePause() } } }
     private weak var followedWindow: NSWindow?
-    func windowStateChanged() {
+    func windowStateChanged(resigned: Bool = false) {
+        if resigned, pressDropped == false { dropPress() }
         syncInactivePause()
         guardTyping()
         renderer.setWindowInactive(loomWindowState(LoomMaterialTemplates.isInactiveWindow) ?? false)
@@ -878,7 +877,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
     private func shakeLayers(id: String) {
         updateNow()
-        namedLayers(id: id, captures: false)?.forEach { $0.shakeSideways() }
+        namedLayers(target: .string(id))?.forEach { $0.shakeSideways() }
         guard !slots.mounts.isEmpty, var inside = session.handle?.observe([.string("mediaInside"), .string(id)]) else { return }
         while let key = inside.integer(8) {
             if let layer = (slots.mounts[key]?.element.renderObject as? LoomNativeControl)?.view.layer { layer.shakeSideways() }
@@ -934,14 +933,9 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
 
     package func hideFromAccessibility() { hiddenFromAccessibility = true }
 
-    private func namedLayers(id: String, captures: Bool = true) -> [LoomPlatformLayer]? {
-        guard !id.isEmpty, self.page?.closed == false, let page = session.handle,
-              !captures || page.observe([.string("captureAllowed"), .string(id), .bool(true)])?.firstFlag == true else { return nil }
-        return namedLayers(target: .string(id))
-    }
-
-    package func namedLayers(target: LoomApp.Value) -> [LoomPlatformLayer]? {
-        guard self.page?.closed == false, let page = session.handle,
+    package func namedLayers(target: LoomApp.Value, captures: Bool = false) -> [LoomPlatformLayer]? {
+        guard target != .string(""), self.page?.closed == false, let page = session.handle,
+              !captures || page.observe([.string("captureAllowed"), target, .bool(true)])?.firstFlag == true,
               var found = page.observe([.string("namedLayer"), target]), let key = found.integer(8),
               let node = found.integer(4), let ordinal = found.integer(4) else { return nil }
         if LoomFlights.landings.contains(where: { $0.page === self && $0.identity == key }) { return nil }
@@ -953,12 +947,16 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         let layers = attachmentLayers(id: id)
         return layers.count == 1 ? layers[0] : nil
     }
-    package func attachmentLayers(id: String) -> [LoomPlatformLayer] { namedLayers(id: id) ?? [] }
+    package func attachmentLayers(id: String) -> [LoomPlatformLayer] { namedLayers(target: .string(id), captures: true) ?? [] }
 
-    package func snapshot(id: String, scale: CGFloat?) -> LoomPixelImage? {
-        let scale = scale ?? text.scale
-        guard let layer, let frame = pageRect(id: id, skipHidden: true), LoomElementPicturePlan.fits(frame.size, scale: scale),
-              let layers = namedLayers(id: id) else { return nil }
+    package func snapshot(id: String, scale requested: CGFloat?) -> LoomPixelImage? {
+        let scale = requested ?? text.scale
+        guard let layer, var reply = session.handle?.observe([.string("rect"), .string(id), .bool(true), .string("picture")]),
+              let frame = reply.rect(), LoomElementPicturePlan.fits(frame.size, scale: scale),
+              let layers = namedLayers(target: .string(id), captures: true) else { return nil }
+        if requested == nil, reply.byte() == 1, layers.count == 1,
+           let image = layers[0].contents ?? layers[0].sublayers?.first?.contents,
+           CFGetTypeID(image as CFTypeRef) == CGImage.typeID { return image as! CGImage }
         let shaderFrames = LoomShaders.snapshotFrames(under: layers), held = concealed[id] ?? []
         defer { LoomLayerTransaction.still { shaderFrames.forEach { $0.removeFromSuperlayer() } } }
         return LoomInteractionRules.whileShown(!held.isEmpty, { hidden in LoomLayerTransaction.still { held.forEach { $0.isHidden = hidden } } }) {
@@ -988,7 +986,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         if !hidden { proxies.removeValue(forKey: id)?.detach() }
     }
     func conceal(_ hidden: Bool, id: String) {
-        let previous = concealed[id] ?? [], layers = hidden ? Set(namedLayers(id: id, captures: false) ?? []) : []
+        let previous = concealed[id] ?? [], layers = hidden ? Set(namedLayers(target: .string(id)) ?? []) : []
         concealed[id] = hidden ? layers : nil
         LoomLayerTransaction.still {
             for layer in previous.subtracting(layers) { layer.isHidden = false }
@@ -1000,7 +998,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
 
     package func artworkImage(source: String, scale: CGFloat) -> LoomPixelImage? {
         updateNow()
-        guard scale > 0, let layer, let frame = pageRect(id: source, skipHidden: false), let layers = namedLayers(id: source), let plane = layers.first?.superlayer else { return nil }
+        guard scale > 0, let layer, let frame = pageRect(id: source, skipHidden: false), let layers = namedLayers(target: .string(source), captures: true), let plane = layers.first?.superlayer else { return nil }
         return LoomLayerSnapshot.image(of: layers, in: plane.convert(frame, from: layer), relativeTo: plane, scale: scale)
     }
 
@@ -1139,20 +1137,19 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             pins?.show(on: display)
             notePinnedRowsRendered()
             followFades()
-        }
-        if mounted, !opened, window != nil {
-            opened = true
-            session.setStructuralAnimation(structuralAnimation)
-            if rigidListRows || listMoveBackdrop != nil { configureRowMoves() }
-        }
-        if mounted {
+            if !opened, window != nil {
+                opened = true
+                session.setStructuralAnimation(structuralAnimation)
+                if rigidListRows || listMoveBackdrop != nil { configureRowMoves() }
+            }
             loadPassedPictures()
             finishPresentedShaders()
+            session.retirePageRows()
+            guard session.handle === handle else { return }
             reportScroll()
             playPictures()
             if reveal != nil { noteReveal() }
             tooltips?.wait()
-            session.retirePageRows()
             if session.hasBusy { syncBusyAnnouncement() }
             if changed, !spokenParts.isEmpty { NSAccessibility.post(element: self, notification: .layoutChanged) }
             if pausesWhenInactive { syncInactivePause() }
@@ -1187,6 +1184,11 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         return self
     }
 
+    private var presentedPlace: (CGRect, UInt64)? {
+        guard let id = presented?.id, !id.isEmpty, var reply = session.handle?.observe([.string("rect"), .string(id), .bool(false), .string("presentation")]) else { return nil }
+        return reply.rect().flatMap { frame in reply.integer(8).map { (frame, $0) } }
+    }
+
     private func routeFlights() -> ([LoomFlightLanding], [UInt64]) {
         let curve = session.takeRustCurve()
         guard presented != nil || !landed.isEmpty || !LoomFlights.landings.isEmpty else { return ([], []) }
@@ -1194,9 +1196,8 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         defer { routesFlights = false }
         var hosts: [(LoomPresentationHost, CGPoint)] = [], routes: [UInt64] = []
         presentedKey = nil
-        if let (id, host) = presented, !id.isEmpty, var reply = session.handle?.observe([.string("rect"), .string(id), .bool(false), .string("presentation")]),
-           let frame = reply.rect(), let identity = reply.integer(8) {
-            (presentedKey, presentedOrigin) = (identity, frame.origin)
+        if let host = presented?.host, let (frame, identity) = presentedPlace {
+            presentedKey = identity
             if host.followsElementFrame, host.superview === self, host.frame != frame {
                 if let curve { host.follow(to: frame, curve) } else { host.frame = frame }
             }
@@ -1481,11 +1482,11 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
 
     private func mountSlots(again: Bool = false) -> Bool {
         var playing: [ObjectIdentifier: LoomSlotPlay] = [:]
+        let origin = presentedPlace?.0.origin ?? .zero
         guard let hosted = hostSlots({ control, mount, frame, last, isNew in
             let child = control.view, element = mount.element, isField = element.kind == .textField
             if child.layer == nil { child.wantsLayer = true }
             let home = mount.route & 4 != 0 ? presented?.host ?? self : self, moves = child.superview !== home
-            let origin = home.superview === self ? home.frame.origin : presentedOrigin
             let place = home === self ? frame : frame.offsetBy(dx: -origin.x, dy: -origin.y)
             if moves { home.addSubview(child) }
             guard let layer = child.layer else { return nil }
@@ -1545,7 +1546,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     package func consumesHorizontalScroll(atWindowPoint point: CGPoint) -> Bool { horizontalScrollClaim?(point) == true }
     private func hostTakes(_ event: NSEvent) -> Bool { onHostPrimaryPointer?(event, convert(event.locationInWindow, from: nil)) == true }
     package var preservesPointerFocus: ((CGPoint) -> Bool)?
-    private var pressDropped = false
+    private var pressDropped: Bool?
     func dropPress() {
         held?.cancel()
         (held, windowPress, pressDropped) = (nil, nil, true)
@@ -1835,14 +1836,15 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     package override func mouseUp(with event: NSEvent) {
         let suppressed = suppressDirectInputIfNeeded(event)
         defer { suppressed?.endSuppressingDirectInput() }
-        if hostTakes(event) || pressDropped || LoomOpeningPress.consume(event, from: self) { return }
+        if hostTakes(event) || pressDropped == true || LoomOpeningPress.consume(event, from: self) { return }
         activationEvent = event; defer { activationEvent = nil }
         let reached = windowPress.map { _ in Value.bool(pressReachesWindow(event.locationInWindow)) }
         pointer(1, event, [reached ?? .null, .bool(false), .int(event.clickCount)])
+        pressDropped = nil
         windowPress = nil
     }
     package override func mouseDragged(with event: NSEvent) {
-        if hostTakes(event) || pressDropped || LoomOpeningPress.consume(event, from: self) { return }
+        if hostTakes(event) || pressDropped == true || LoomOpeningPress.consume(event, from: self) { return }
         if pointerLockState != nil, routeCapturedPointer(event) { return }
         if !pointer(6, event, [.double(dragThreshold * renderer.interfaceScale)]) { dragTextOut(event) }
     }
@@ -1979,7 +1981,7 @@ extension LoomMacPageView: NSDraggingSource {
     package func draggingSession(_: NSDraggingSession, endedAt _: NSPoint, operation: NSDragOperation) { endTextDrag(operation) }
 }
 
-extension LoomMacPageView: LoomHitRoutingHost, LoomOverlayEffectHost, LoomBusyHost {
+extension LoomMacPageView: LoomHitRoutingHost, LoomOverlayEffectHost {
     var isRightToLeftLayout: Bool { userInterfaceLayoutDirection == .rightToLeft }
     var ownHit: LoomPlatformView { self }
     var isHosted: Bool { superview != nil }

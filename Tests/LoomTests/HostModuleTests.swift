@@ -3,15 +3,6 @@ import XCTest
 import LoomCore
 
 final class HostModuleTests: XCTestCase {
-    func testBuiltInModulesMatchTheCompilerSources() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        for name in LoomBuiltinModules.names {
-            let file = root.appendingPathComponent("Sources/LoomCompiler/Docs/modules/\(name.dropFirst(5)).loom")
-            XCTAssertEqual(try Data(contentsOf: file), Data(try XCTUnwrap(LoomBuiltinModules.text(name)).utf8))
-        }
-        XCTAssertNil(LoomBuiltinModules.text("loom:../vec2"))
-    }
-
     func testRegisteredHostModuleResolvesWithoutAFileResolver() throws {
         LoomHostModules.register("probehost:greeting", text: "func greet(name) = \"Hi, \" + name\n")
         let runtime = try loomRuntime(#"""

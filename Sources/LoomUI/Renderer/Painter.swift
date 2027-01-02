@@ -18,29 +18,9 @@ public final class Painter {
 
     func conceal(_ e: Element, _ hidden: Bool) {
         concealed.removeAll { $0.element == nil || $0.element === e }
-        if hidden {
-            concealed.append(Concealed(element: e))
-            if !externalGlassPresses.isEmpty {
-                externalGlassPresses = externalGlassPresses.filter { $0.value.element.map { !below(e, $0) } == true }
-                glassPressesChanged = true
-            }
-        }
+        if hidden { concealed.append(Concealed(element: e)) }
     }
     var concealedElements: [Element] { concealed.compactMap(\.element) }
-
-    func canPressGlass(_ element: Element, in root: Element) -> Bool {
-        guard !element.kind.isTransparent, element.kind != .segments, !element.frame.isEmpty else { return false }
-        var current = element
-        let screen = document.hasScrollPaths ? followed?.runtime.delegate as? Screen : nil
-        while true {
-            guard !current.style.hidden, screen?.pathOpacity(current) ?? scrollPaths?.shift(of: current, look(current).scrollPath, on: .zero)?.opacity ?? Double(current.style.opacity) > 0,
-                  !concealed.contains(where: { $0.element === current }) else { return false }
-            if current === root { return true }
-            guard let parent = current.parent, parent.children.contains(where: { $0 === current }),
-                  parent.hostsChosenAlternative(current) else { return false }
-            current = parent
-        }
-    }
 
     var themePattern: (image: LoomPixelImage, picture: OwnedDerivedImage)?
     var below: CGFloat = 0
@@ -52,7 +32,6 @@ public final class Painter {
     var selection: TextSelection?
     var selectionInk: ((Element) -> Ink?)?
     var mountEmoji: (([InlineEmoji.Item], Element, CGPoint, Ink?) -> [InlineEmoji.Picture?])?
-    var found: [ObjectIdentifier: [FoundMark]] = [:]
     private(set) var scrollPlanes: Set<RaisedPlane> = []
     var holdsContent = false
     var isStage = false
@@ -81,8 +60,6 @@ public final class Painter {
     var followsPointer = false
     var nativeControls: Set<NodeKind> = []
     var keyWindow: () -> Bool = { GlassHost.capturing || RenderWindows.current.isActive }
-    var externalGlassPresses: [ObjectIdentifier: ExternalGlassPress] = [:]
-    var glassPressesChanged = false
     let document: Document
 
     init(type: Typesetter, images: Images, document: Document) {

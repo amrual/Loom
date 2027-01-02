@@ -20,7 +20,6 @@ final class PortableRowMotionTests: HeldMotionTestCase {
         private(set) var fades: [AnyHashable: CGRect] = [:]
         private(set) var removedGhosts: Set<AnyHashable> = []
         var moving: Set<String> = []
-        var drawnLayers: Set<String> = []
         var lifted: Set<ObjectIdentifier> = []
         private var moves: [ObjectIdentifier: Move] = [:]
 
@@ -37,7 +36,6 @@ final class PortableRowMotionTests: HeldMotionTestCase {
         }
 
         func movesItself(_ element: Element) -> Bool { moving.contains(element.style.id) }
-        func drawsLayer(of element: Element) -> Bool { drawnLayers.contains(element.style.image) }
 
         func moveRow(_ row: Element, by offset: CGPoint?, fades: Bool, from height: CGFloat?, duration: Double, curve: String) {
             if let offset { moves[ObjectIdentifier(row)] = Move(start: LoomHostMotion.now(), duration: duration, offset: offset, curve: LoomTimingCurve(.named(curve))) }
@@ -292,9 +290,6 @@ final class PortableRowMotionTests: HeldMotionTestCase {
         let pictures = try XCTUnwrap(view.layer?.sublayers?.last?.sublayers)
         XCTAssertEqual(pictures.map(\.frame.minX), [10, 30])
         for picture in pictures { XCTAssertEqual(picture.frame.minY, 30, accuracy: 0.01) }
-        surface.drawnLayers = ["view"]
-        change(view, motion, LoomRowMotionPlan(slides: true, fadeOut: [3])) { show([0, 1], in: view) }
-        XCTAssertEqual(view.layer?.sublayers?.last?.sublayers?.map(\.frame.minX), [30])
     }
 
     func testAViewThatAnotherHostShowsLeavesNoPictureInItsRow() throws {

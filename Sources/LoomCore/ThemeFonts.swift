@@ -5,31 +5,42 @@ public enum LoomThemeFonts {
         case digits, monospaced, host, family
     }
 
-    public static let styles: [String: (CGFloat, String)] = [
-        "largeTitle": (26, "bold"), "title": (20, "semibold"), "title2": (17, "semibold"), "headline": (15, "semibold"),
-        "body": (13, "regular"), "callout": (12, "regular"), "subheadline": (12, "regular"), "caption": (11, "regular"), "footnote": (10, "regular"),
-    ]
+    private static func ask(_ op: String, _ args: [Value] = []) -> LoomRustReader? {
+        loomPageAsk([.string("themeFonts"), .string(op)] + args)
+    }
+
+    public static let styles: [String: (CGFloat, String)] = {
+        guard var reader = ask("styles"), let count = reader.count() else { return [:] }
+        var out: [String: (CGFloat, String)] = [:]
+        for _ in 0..<count {
+            if let name = reader.text(), let size = reader.double(), let weight = reader.text() { out[name] = (CGFloat(size), weight) }
+        }
+        return out
+    }()
 
     public static func style(for spec: FontSpec, in styles: [String: (CGFloat, String)]) -> (size: CGFloat, weight: String) {
-        let base = styles[spec.style ?? "body"] ?? styles["body"] ?? (13, "regular")
-        return (max(1, min(200, spec.size ?? base.0)), spec.weight ?? base.1)
+        let entries: [Value] = styles.map { .list([.string($0.key), .double(Double($0.value.0)), .string($0.value.1)]) }
+        guard var reader = ask("style", [spec.style.map(Value.string) ?? .null, spec.size.map { .double(Double($0)) } ?? .null, spec.weight.map(Value.string) ?? .null, .list(entries)]),
+              let size = reader.double(), let weight = reader.text() else { return (13, "regular") }
+        return (CGFloat(size), weight)
     }
 
     public static func source(of spec: FontSpec) -> Source {
-        if spec.digits == true { return .digits }
-        if spec.monospaced == true { return .monospaced }
-        return spec.designName == "app" ? .host : .family
+        var reader = ask("source", [.bool(spec.digits == true), .bool(spec.monospaced == true), spec.designName.map(Value.string) ?? .null])
+        let kinds: [Source] = [.digits, .monospaced, .host, .family]
+        return reader?.byte().flatMap { Int($0) < kinds.count ? kinds[Int($0)] : nil } ?? .family
     }
 
     public static func design(of spec: FontSpec) -> String? {
-        spec.designName.flatMap { $0 == "app" ? nil : $0 }
+        guard var reader = ask("design", [spec.designName.map(Value.string) ?? .null]), reader.byte() == 1 else { return nil }
+        return reader.text()
     }
 
     public static func native<Font>(for spec: FontSpec, in fonts: [String: Font], size: (Font) -> CGFloat) -> Font? {
-        guard let style = spec.style, spec.digits != true, spec.monospaced != true, spec.designName == nil, spec.featureSet == 0 else { return nil }
-        if let weight = spec.weight, let variant = fonts["\(style).\(weight)"], spec.size.map({ $0 == size(variant) }) ?? true { return variant }
-        guard let font = fonts[style], spec.size.map({ $0 == size(font) }) ?? true else { return nil }
-        return font
+        let entries: [Value] = fonts.map { .list([.string($0.key), .double(Double(size($0.value)))]) }
+        guard var reader = ask("native", [spec.style.map(Value.string) ?? .null, .bool(spec.digits == true), .bool(spec.monospaced == true), spec.designName.map(Value.string) ?? .null, .int(Int(spec.featureSet)), spec.weight.map(Value.string) ?? .null, spec.size.map { .double(Double($0)) } ?? .null, .list(entries)]),
+              reader.byte() == 1, let key = reader.text() else { return nil }
+        return fonts[key]
     }
 
     package static func table(
@@ -55,12 +66,15 @@ public enum LoomThemeFonts {
         return parts.contains { !$0.isEmpty } ? .list(parts.map(Value.list)) : .null
     }
 
-    public static func isFixedPitch(_ name: String) -> Bool { ["mono", "menlo", "courier"].contains(where: name.lowercased().contains) }
+    public static func isFixedPitch(_ name: String) -> Bool {
+        var reader = ask("isFixedPitch", [.string(name)])
+        return reader?.byte() == 1
+    }
 
     public static func faceName<Weight: Comparable>(_ family: String, styles: [(Weight, String)], weight: Weight, italic: Bool) -> String {
-        let face = styles.last(where: { $0.0 <= weight })?.1 ?? "Regular"
-        let suffix = italic ? (face == "Regular" ? "" : face) + "Italic" : face
-        return suffix.isEmpty ? family : family + "-" + suffix
+        let items: [Value] = styles.map { .list([.bool($0.0 <= weight), .string($0.1)]) }
+        var reader = ask("faceName", [.string(family), .list(items), .bool(italic)])
+        return reader?.text() ?? family
     }
 }
 

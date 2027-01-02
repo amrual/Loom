@@ -5,23 +5,23 @@ import AppKit
 import XCTest
 import LoomCoreAnimationCA
 
+func startGlide(_ view: LoomMacPageView, dy: CGFloat, at point: CGPoint = CGPoint(x: 100, y: 100)) throws -> Double {
+    let epoch = Date().timeIntervalSince1970 - CACurrentMediaTime()
+    var clock = CACurrentMediaTime()
+    for phase in [128, 1] + Array(repeating: 2, count: 9) + [4] as [Int64] {
+        view.scrollWheel(with: try event(phase == 1 || phase == 2 ? dy : 0, phase: phase, at: clock), at: point)
+        _ = view.display.advance(to: epoch + clock)
+        clock += 1.0 / 120
+    }
+    for _ in 0..<3 {
+        clock += 1.0 / 120
+        _ = view.display.advance(to: epoch + clock)
+    }
+    return epoch + clock
+}
+
 final class PageRowLayerTests: VisibleWindowTestCase {
     private func pieces(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(pieces) }
-
-    private func startGlide(_ view: LoomMacPageView, dy: CGFloat, at point: CGPoint = CGPoint(x: 100, y: 100)) throws -> Double {
-        let epoch = Date().timeIntervalSince1970 - CACurrentMediaTime()
-        var clock = CACurrentMediaTime()
-        for phase in [128, 1] + Array(repeating: 2, count: 9) + [4] as [Int64] {
-            view.scrollWheel(with: try event(phase == 1 || phase == 2 ? dy : 0, phase: phase, at: clock), at: point)
-            _ = view.display.advance(to: epoch + clock)
-            clock += 1.0 / 120
-        }
-        for _ in 0..<3 {
-            clock += 1.0 / 120
-            _ = view.display.advance(to: epoch + clock)
-        }
-        return epoch + clock
-    }
 
     func testHistoryBatchDuringWheelEvents() throws {
         for mixed in [true, false] {
@@ -350,7 +350,6 @@ final class PageRowLayerTests: VisibleWindowTestCase {
         let source = "state rows = []\nScrollView(anchor: .bottom) { List(spacing: 0) { for r in rows key r { VStack(spacing: 0) { \(parts) }.frame(height: 40).id(\"r\" + str(r)) }.rowHeight(40) } }"
         let view = try shown(openPage(source, width: 100, height: 160, state: ["rows": .list((0..<4).map(Value.int))], trust: .app))
         view.window?.orderFrontRegardless()
-        view.updateNow()
         let root = try XCTUnwrap(view.layer), motion = LoomRowMotion(policy: .init(document: try LoomCompiler.compile(Self.fixture("rust-bottom-spacer"))))
         let removed = Set(view.attachmentLayers(id: "r0"))
         motion.begin(view: view, removing: [0]) { [0: view.element(id: "r0")].compactMapValues { $0 } }
@@ -376,7 +375,6 @@ final class PageRowLayerTests: VisibleWindowTestCase {
         let source = "state rows = []\nScrollView(anchor: .bottom) { List(spacing: 0) { for r in rows key r { Rect().background(.accent).frame(width: 20, height: 40).id(\"r\" + str(r)) }.rowHeight(40) } }"
         let view = try shown(openPage(source, width: 100, height: 160, state: ["rows": .list((0..<4).map(Value.int))], trust: .app))
         view.window?.orderFrontRegardless()
-        view.updateNow()
         let root = try XCTUnwrap(view.layer), motion = LoomRowMotion(policy: .init(document: try LoomCompiler.compile(Self.fixture("rust-bottom-spacer"))))
         func position(_ row: String) throws -> CGFloat { try XCTUnwrap(LoomLayerPresentation.frame(of: try XCTUnwrap(view.attachmentLayers(id: row).first), in: root)).minY }
         let last = try position("r3")
@@ -500,8 +498,7 @@ final class PageRowLayerTests: VisibleWindowTestCase {
         motion.begin(view: view, rows: { [:] })
         motion.end(LoomRowMotionPlan(fadeIn: [1]), view: view, rows: { [1: row] })
         XCTAssertNotNil(layer.animation(forKey: LoomRowMotion.fadeKey))
-        motion.begin(view: view, rows: { [1: row] })
-        motion.end(.init(), view: view, rows: { [1: row] })
+        LoomRowMotion.cancelEntrance(on: try XCTUnwrap(view.layers(of: row)?.drawn))
         XCTAssertNil(layer.animation(forKey: LoomRowMotion.fadeKey))
     }
 

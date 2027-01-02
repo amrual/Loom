@@ -46,7 +46,8 @@ pub use gesture::{
 };
 pub use glide::{Edges, GlideFrames, GlidePlan, GlideSamples};
 pub use keyframes::{
-    KeyframeClock, KeyframeOptions, KeyframeTimeline, KeyframeWarp, Property, Segment, Segments, Track, folds_offset,
+    ControlStep, ControlTimeline, KeyframeClock, KeyframeOptions, KeyframeTimeline, KeyframeWarp, Property, Segment,
+    Segments, Track, folds_offset,
 };
 pub use linear::{
     Align, LinearGeometry, LinearGlide, LinearOptions, LinearParts, LinearPlayback, LinearStep, Playback, Range,

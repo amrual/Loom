@@ -85,8 +85,7 @@ final class PageInputChangeTests: LoomUITestCase {
         XCTAssertTrue(hidden.isLive && hidden.session.lazyForEaches.isEmpty)
         let page = try shown(openPage(Self.fixture("rust-page-changing-width"), width: 300, height: 240, trust: .app))
         for wide in [false, true] {
-            page.set("wide", .bool(wide))
-            page.updateNow()
+            set(page, "wide", .bool(wide))
             let frame = try XCTUnwrap(page.pageRect(id: "target"))
             XCTAssertEqual(frame.size, CGSize(width: wide ? 120 : 40, height: 30))
             XCTAssertEqual(page.element(id: "target")?.frame.size, frame.size)
@@ -150,8 +149,7 @@ final class PageInputChangeTests: LoomUITestCase {
         for (theme, locked) in [(LoomTheme.light, false), (.light, true), (.dark, false), (.dark, true)] {
             view.replaceTheme(theme)
             view.updateNow()
-            view.set("locked", .bool(locked))
-            view.updateNow()
+            set(view, "locked", .bool(locked))
             let child = view.element(id: "child")
             XCTAssertEqual(child?.style.disabled, locked)
             XCTAssertEqual(view.pageRect(id: "child"), CGRect(x: 85, y: 35, width: 30, height: 10))
@@ -164,8 +162,7 @@ final class PageInputChangeTests: LoomUITestCase {
     #if DEBUG
     func testLivePageAnswersKeyframesFromUpdatedState() throws {
         let page = try shown(openPage(Self.fixture("rust-page-updated-keyframes"), width: 300, height: 240, trust: .app))
-        page.set("change", .bool(true))
-        page.updateNow()
+        set(page, "change", .bool(true))
         let expected = try XCTUnwrap(page.element(id: "flight")?.style.keyframes)
         XCTAssertEqual(expected.values["opacity"], [1, 0.2])
         XCTAssertEqual(String(describing: expected), try swiftDrawing("flight"))

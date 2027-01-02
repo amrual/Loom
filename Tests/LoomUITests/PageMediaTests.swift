@@ -32,7 +32,12 @@ extension PageDrawingTests {
         let view = try self.shown(openPage(Self.fixture("rust-redraw"), width: 120, height: 180, images: FakeImageSource(), trust: .app))
         let root = view.renderer.root, scroll = try XCTUnwrap(view.firstScroll())
         func step(_ y: CGFloat, wait: TimeInterval = 0.016) {
-            view.scroll(scroll, toOffset: y)
+            let dy = scroll.scrollPosition - y
+            view.pointer(3, at: CGPoint(x: 12, y: 12), window: .zero, flags: 0, [
+                .double(0), .double(dy), .int(wait > 0.1 ? 1 : 2), .int(0), .bool(true), .int(0),
+                .bool(false), .double(0), .double(dy), .int(1), .double(CACurrentMediaTime())
+            ])
+            view.updateNow()
             XCTAssertEqual(view.pageRect(id: "badge1", skipHidden: false, layoutOnly: true)?.minY, 60 - y)
             LoomShaders.refresh()
             RunLoop.main.run(until: Date().addingTimeInterval(wait))
@@ -425,7 +430,6 @@ extension PageDrawingTests {
     }
 
     func testATabGroupDrawnByRustKnowsItsAreaAndTakesThePress() throws {
-        LoomTabGroup.install()
         let view = try self.shown(openPage(Self.fixture("rust-tab-group"), width: 240, height: 60, trust: .app))
         let window = try XCTUnwrap(view.window)
         XCTAssertTrue(view.session.handle != nil)
@@ -584,16 +588,15 @@ extension PageDrawingTests {
 
     func testACallBarWaveIsDrawnOnTheRustPageAndKeepsItsMotion() throws {
         let view = try self.shown(openPage("state level = 0\nZStack { GlassWave(level: level, max: 1.5, rest: 32, colors: [\"#33c659\", \"#0078ff\"], flat: false).frame(width: 200, height: 80); Text(\"02:14\") }", width: 200, height: 80, trust: .app))
-        let root = view.content
-        let shapes = pieces(root).flatMap { [$0, $0.mask].compactMap { $0 as? CAShapeLayer } }
+        let shapes = pieces(view.content).flatMap { [$0, $0.mask].compactMap { $0 as? CAShapeLayer } }
         let paths = shapes.compactMap(\.path); XCTAssertFalse(paths.isEmpty)
-        var now = Date().timeIntervalSince1970
         view.publish("level", .double(1)); view.updateNow()
-        for isActive in [true, false, true] {
+        for (isActive, now) in zip([true, false, true], stride(from: Date().timeIntervalSince1970 + 0.25, to: .infinity, by: 0.25)) {
             hold(LoomPlatformView.appIsActive, { isActive }) { LoomPlatformView.appIsActive = $0 }
-            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil); XCTAssertEqual(view.frameClock.subscriberCount, isActive ? 1 : 0)
+            NotificationCenter.default.post(name: isActive ? NSApplication.didBecomeActiveNotification : NSApplication.didResignActiveNotification, object: nil)
+            view.updateNow()
+            XCTAssertEqual(view.frameClock.subscriberCount, isActive ? 1 : 0)
             let still = shapes.compactMap(\.path)
-            now += 0.25
             _ = view.display.advance(to: now)
             view.updateNow()
             XCTAssertEqual(shapes.compactMap(\.path) != still, isActive)
@@ -764,8 +767,7 @@ extension PageDrawingTests {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
             XCTAssertEqual(try compare(stepTag), 0)
             let rev = si + 2
-            let ops: [LoomListOp] = leases.keys.sorted().compactMap { k in
-                guard k % 5 == 0 else { return nil }
+            let ops: [LoomListOp] = leases.keys.filter { $0.isMultiple(of: 5) }.sorted().map { k in
                 leases[k]?.revision = rev
                 return .update(key: .int(k), record: .record(["k": .int(k), "r": .int(rev), "h": .double(28)]), at: k)
             }
@@ -775,7 +777,7 @@ extension PageDrawingTests {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertEqual(try compare("settled"), 0)
         view.replaceTheme(.dark)
-        let at = try XCTUnwrap(view.visibleRows().first).index + 1
+        let at = try XCTUnwrap(view.visibleRows().first { $0.rect.minY >= 0 }).index + 1
         func edit(_ op: LoomListOp, _ name: String, empty: Int = 0) throws {
             stepTag = name; XCTAssertTrue(view.runtime.applyListOps("rows", [op])); view.updateNow()
             XCTAssertEqual(try compare(name), empty, name)
@@ -927,22 +929,21 @@ extension PageDrawingTests {
         let rows = (0 ..< 300).map { Value.record(["id": .int($0), "height": .int(30 + $0 % 7 * 5), "color": .string("#4488ff")]) }
         let view = try openPage(source, width: 300, height: 400, state: ["rows": .list(rows)], trust: .app)
         let picture = Picture()
-        picture.frame = view.bounds
         let window = keepWindow(frame: view.frame)
         let host = try XCTUnwrap(window.contentView)
-        host.wantsLayer = true
         host.addSubview(view)
         view.translatesAutoresizingMaskIntoConstraints = false
         let target = view.heightAnchor.constraint(equalToConstant: 400)
         NSLayoutConstraint.activate([target, view.widthAnchor.constraint(equalToConstant: 300)])
         window.orderFrontRegardless()
-        try XCTUnwrap(host.layer).addSublayer(picture)
+        try XCTUnwrap(view.layer).addSublayer(picture)
         var shown: [CGFloat?] = []
         picture.taken = { [weak view] in shown.append(view?.renderer.root.frame.height) }
         for height in [CGFloat](arrayLiteral: 437, 512, 371) {
             target.constant = height
             picture.setNeedsDisplay()
             CATransaction.flush()
+            picture.displayIfNeeded()
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
             XCTAssertEqual(view.frame.height, height)
             XCTAssertEqual(shown.last, height)

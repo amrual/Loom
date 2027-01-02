@@ -45,7 +45,6 @@ final class HostedTabGroupTests: LayerWindowTestCase {
         LoomHostMotion.now = { [unowned self] in time }
         LoomTabGroup.now = { [unowned self] in time }
         LoomTabGroup.lensEnabled = { false }
-        LoomTabGroup.install()
         (time, events) = (10, [])
     }
 

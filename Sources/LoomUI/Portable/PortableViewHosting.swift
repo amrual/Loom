@@ -48,8 +48,6 @@ public extension LoomView {
         return handleTaking("paste", [.string(id), .string(element(id: id)?.style.secretField.isEmpty == false ? "" : text)])
     }
 
-    func adoptBacking(of window: LoomViewWindow?) {}
-
     func mouseMoved(with event: LoomInputEvent) {
         _ = surfaceTakes(event)
         pointerMoved(to: convert(event.locationInWindow, from: nil))
@@ -59,8 +57,6 @@ public extension LoomView {
         _ = surfaceTakes(event)
         pointerMoved(to: nil)
     }
-
-    func preferLayerBackedListRendering() {}
 
     @discardableResult
     func reveal(id: String, animated: Bool = true, flash: Bool = true) -> Bool {

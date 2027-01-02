@@ -81,6 +81,7 @@ fn a_localized_text_that_needs_more_values_than_the_call_gives_is_reported() {
     Text(l10n("Mixed", "x"))
     Text(l10n("Three", "x", "y"))
     Text(l10n("Missing.Key", "x"))
+    Text("Title: \(tr("Missing.Title"))")
 }"#,
     );
     let report = env.check(&file).unwrap().json();
@@ -110,6 +111,12 @@ fn a_localized_text_that_needs_more_values_than_the_call_gives_is_reported() {
         report.contains("unknown localization key Missing.Key"),
         "{report}"
     );
+    let missing = report.find("unknown localization key Missing.Key").unwrap();
+    let title = report
+        .find("unknown localization key Missing.Title")
+        .unwrap();
+    let warning = report.find("localization-arguments").unwrap();
+    assert!(missing < title && title < warning, "{report}");
 }
 
 #[test]

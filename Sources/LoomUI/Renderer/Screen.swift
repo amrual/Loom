@@ -159,7 +159,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         endStoppedInput()
         if let page = hostedPage { checkSpelling(page) }
         if document.uses(.physics) { painter.bodies = hostedPage }
-        if document.uses(.pointerTransform) { hostTilt([]) }
         var children: [(String, UInt64, UInt32, Bool)] = []
         if embedded != nil || !inLayers.isEmpty || !nested.isEmpty {
             (nestedBefore, nested) = (nested, [:])
@@ -306,7 +305,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard drawsRustPage, hostedPage != nil, !rustHoldsRow, !hearsSwiftPointer, hostTooltip(p) == nil, !tooltips.isAimed else { return false }
         if bar.shown != nil { _ = showBar(barHits(at: p)) }
         hostedHover(p, content: false, modifiers: modifiers)
-        releaseOutsideGlass()
         pointer = p
         return true
     }
@@ -389,7 +387,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public let type: Typesetter
     public let images: Images
     public let painter: Painter
-    var glassPull: LoomGlassPull?
     var theme: Palette { didSet { themeIdentity = theme.identity } }
     public private(set) lazy var themeIdentity = theme.identity
     public var keepsTheme = false
@@ -524,8 +521,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
     public var emitted: ((String, [Value]) -> Bool)?
     var needsFlush: (() -> Void)?
-    var rowsChanged: (() -> Void)?
-    var spoilersChanged: (() -> Void)?
     var handsOverFocus: ((Screen, Bool) -> Bool)?
     var typed: ((String, String, Int) -> Void)?
     var pressed: ((String, String, Range<Int>) -> Bool)?
@@ -661,7 +656,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         made.runtime.answersWindow = { [weak self] in self?.answerWindow($0) }
         made.runtime.delegate = self
         made.flushed = { [weak self, weak made] _, _ in
-            if let self, let made, self.type.spoilers.cover(outside: made.runtime.root) { self.spoilersChanged?() }
+            if let self, let made { _ = self.type.spoilers.cover(outside: made.runtime.root) }
         }
         SystemDisplay.adopt(made.runtime, given: state)
         if document.meta["requires"] == nil, !document.handlers.contains(where: { $0.name == Document.openingMetaHandler }) {
@@ -941,7 +936,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func uncover(_ e: Element) {
         type.spoilers.time = clock.now
         type.spoilers.reveal(e)
-        spoilersChanged?()
         if let hosted = type.hosted(e) {
             for (id, text) in hostedTexts where text === hosted {
                 hostedTexts[id] = hosted.uncovered(at: type.spoilers.time)
@@ -1151,7 +1145,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func clearRowPress() {
         cancelLongPress()
-        cancelGlass()
         painter.pressed = nil
         buttonPressCancelled = true
     }
@@ -1207,8 +1200,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelLongPress()
         cancelTextDrag()
         cancelToggle()
-        cancelGlass()
-        cancelExternalGlassPresses()
         bodyPointer(.cancel, .zero)
         (painter.pressed, pointerPress) = (nil, nil)
         if swipePress { swipePress = false; wakeHostedPage() }
@@ -1469,8 +1460,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func layout(in viewport: CGSize) -> Element {
-        let rows = session.rowGeneration, root = session.layout(in: viewport)
-        if rows != session.rowGeneration { rowsChanged?() }
+        let root = session.layout(in: viewport)
         syncInputs()
         return root
     }
@@ -2110,18 +2100,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 }
 
 extension Screen: LoomGestureHost {
-    package var usesDirectInput: Bool { true }
     package var tracksPointer: Bool { get { painter.followsPointer } set { if newValue { painter.followsPointer = true } } }
     package func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? { hit(p, match) }
     package func isInteractive(_ e: Element) -> Bool { Self.interactive(e) }
     package func isMirrored(_ e: Element) -> Bool { window(e).isMirrored }
     package func rect(of e: Element) -> CGRect { window(e).bounds(CGRect(origin: .zero, size: e.frame.size)) }
     package func pointInElement(_ p: CGPoint, of e: Element) -> CGPoint? { inside(p, of: e) }
-    package func dragWillBegin() {
-        cancelLongPress()
-        painter.pressed = nil
-    }
-    package func dragDidEnd() { painter.followsPointer = false }
 }
 
 extension Screen: LoomSecretFieldHost {

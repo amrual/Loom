@@ -194,13 +194,54 @@ impl LoomPixelBlur {
     }
 }
 
-pub(crate) fn blur(
-    bytes: &mut [u8],
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoomPixelSize {
     width: usize,
     height: usize,
+}
+
+const MAX_SIGMA: f32 = 16.;
+
+impl LoomPixelSize {
+    fn reduced(self, passes: &[LoomPixelBlur]) -> Self {
+        let sigma = passes.iter().map(|p| p.radius.max(p.radius_y) * p.scale as f32).fold(0., f32::max);
+        let mut factor = 1;
+        while sigma / factor as f32 > MAX_SIGMA && self.width.min(self.height) / (factor * 2) >= 2 {
+            factor *= 2;
+        }
+        Self { width: self.width / factor, height: self.height / factor }
+    }
+
+    fn mean(self, pixels: &[f32], to: Self) -> Vec<f32> {
+        let (source, _) = pixels.as_chunks::<4>();
+        let part = |at: usize, from: usize, to: usize| at * from / to..(at + 1) * from / to;
+        let mut out = Vec::with_capacity(to.width * to.height * 4);
+        for y in 0..to.height {
+            let rows = part(y, self.height, to.height);
+            for x in 0..to.width {
+                let columns = part(x, self.width, to.width);
+                let mut sum = [0.; 4];
+                for row in rows.clone() {
+                    for pixel in &source[row * self.width..][columns.clone()] {
+                        sum.iter_mut().zip(pixel).for_each(|(sum, value)| *sum += value);
+                    }
+                }
+                let count = (rows.len() * columns.len()) as f32;
+                out.extend(sum.map(|sum| sum / count));
+            }
+        }
+        out
+    }
+}
+
+pub(crate) fn blur(
+    bytes: &mut [u8],
+    size: &mut LoomPixelSize,
     stride: usize,
     passes: &[LoomPixelBlur],
 ) -> bool {
+    let LoomPixelSize { width, height } = *size;
     if let [pass] = passes && pass.grayscale == 1 {
         return stride <= isize::MAX as usize
             && loom_render::sampling::gray_bgra(bytes, [width, height], stride).is_ok();
@@ -215,11 +256,16 @@ pub(crate) fn blur(
     let Some(mut pixels) = loom_pixels::floats(bytes, width, height, stride) else {
         return false;
     };
+    let shown = size.reduced(passes);
+    if shown != *size {
+        pixels = size.mean(&pixels, shown);
+    }
     for pass in passes {
-        if pass.grayscale != 0 || !pass.apply(&mut pixels, width, height) {
+        if pass.grayscale != 0 || !pass.apply(&mut pixels, shown.width, shown.height) {
             return false;
         }
     }
+    *size = shown;
     loom_pixels::bytes_into(&pixels, &mut bytes[..pixels.len()])
 }
 

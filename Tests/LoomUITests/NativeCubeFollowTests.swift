@@ -142,8 +142,8 @@ final class NativeCubeFollowTests: LoomUITestCase {
             view.updateNow()
             view.runtime.set("progress", .double(1))
             view.updateNow()
-            XCTAssertNotNil(b.animation(forKey: LoomCubeTurn.key))
-            XCTAssertNotNil(a.animation(forKey: LoomCubeTurn.fadeKey))
+            XCTAssertNotNil(b.animation(forKey: LoomCubeTurnPlan.key))
+            XCTAssertNotNil(a.animation(forKey: LoomCubeTurnPlan.fadeKey))
             let root = try XCTUnwrap(view.layer)
             var worst: CGFloat = 0
             let frames = Int((0.25 * Double(framesPerSecond)).rounded(.down))

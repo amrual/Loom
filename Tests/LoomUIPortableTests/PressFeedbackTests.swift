@@ -26,30 +26,6 @@ final class PressFeedbackTests: XCTestCase {
         return try XCTUnwrap(views["view"])
     }
 
-    func testControlsThatShowAPressThemselvesDoNotAnswerIt() throws {
-        let views = try views("""
-        state on = false
-        state level = 0.5
-        state tab = 0
-        state days = [1704067200.0, 1704153600.0]
-        state series = [["id": "a", "name": "A", "values": [1.0, 5.0]]]
-        state range = [0.0, 1.0]
-        state visible = ["a"]
-        VStack {
-            Toggle(on).id("toggle")
-            Slider(level).id("slider")
-            StepSlider(value: level, steps: ["a", "b"]).id("step slider")
-            Segments(titles: ["A", "B"], binding: $tab).id("segments")
-            Chart(type: .line, series: series, x: days, range: $range, visible: $visible).id("chart")
-            ChartPreview(type: .line, series: series, x: days, range: $range, visible: $visible).id("preview")
-            ChartLegend(series: series, visible: $visible).id("legend")
-            Button("Send") {}.id("button")
-            Rect().onTap {}.id("rect")
-        }
-        """)
-        XCTAssertEqual(views.filter { LoomPressFeedback.applies(to: $0.value) }.keys.sorted(), ["button", "rect"])
-    }
-
     func testScalingThatIsSwitchedOffStillReleases() throws {
         let scaled = try view(".pressScale(0.9)"), plain = try view()
         for pressed in [true, false] {

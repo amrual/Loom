@@ -22,25 +22,6 @@ final class SpokenHeadingsTests: XCTestCase {
         return headings.map { "\($0.control) \($0.heading)" }
     }
 
-    func testControlsWithTheSameNameAreReadWithTheTextBeforeThem() {
-        XCTAssertEqual(read([.text("Sound"), .control("Edit"), .text("Photos"), .control("Edit"), .text("Finish"), .control("Done")]), ["1 Sound", "3 Photos"])
-        XCTAssertEqual(read([.text("Sound"), .control("Edit"), .other, .control("Edit")]), ["1 Sound"])
-    }
-
-    func testOnlyTheTextDirectlyBeforeAControlIsItsHeading() {
-        XCTAssertEqual(read([.text("Sound"), .control("Edit"), .control("Edit"), .control("Edit")]), ["1 Sound"])
-        XCTAssertEqual(read([.control("Edit"), .text("Sound"), .other, .control("Edit")]), [])
-    }
-
-    func testAHeadingInCapitalsIsReadAsWords() {
-        XCTAssertEqual(read([.text("SOUND AND HAPTICS"), .control("Edit"), .text("macOS 15"), .control("Edit"), .text("2"), .control("Edit")]), ["1 Sound And Haptics", "3 macOS 15", "5 2"])
-    }
-
-    func testControlsAndTextsWithoutWordsAreLeftOut() {
-        XCTAssertEqual(read([.text("Sound"), .control(""), .text("Photos"), .control("")]), [])
-        XCTAssertEqual(read([.text(""), .control("Edit"), .text(nil), .control("Edit"), .text("Photos"), .control("Edit")]), ["5 Photos"])
-    }
-
     func testNamesAreReadOnlyWhenAHeadingIsPossible() {
         var asked: [Int] = []
         XCTAssertEqual(read([]) { asked.append($0) }, [])

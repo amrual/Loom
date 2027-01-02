@@ -8,33 +8,17 @@ public enum LoomCaptureNodeKind: Equatable, Hashable, Sendable {
 }
 
 public enum LoomCaptureKeyPolicy {
-    public static let plainKeys: [String] = [
-        "bounds", "position", "anchorPoint", "zPosition", "transform", "sublayerTransform", "contentsGravity", "contentsRect", "contentsCenter", "contentsScale",
-        "magnificationFilter", "minificationFilter", "backgroundColor", "borderColor", "borderWidth", "cornerRadius", "maskedCorners", "masksToBounds",
-        "opacity", "hidden", "doubleSided", "geometryFlipped", "shadowColor", "shadowOpacity", "shadowOffset", "shadowRadius", "shadowPath", "allowsGroupOpacity",
-        "shouldRasterize", "rasterizationScale"
-    ]
+    private static func ask(_ kind: Int, includeCornerCurve: Bool = false) -> [String] {
+        var reader = loomPageAsk([.string("captureKeys"), .int(kind), .bool(includeCornerCurve)])
+        return reader?.items({ $0.text() }) ?? []
+    }
 
-    public static let shapeKeys: [String] = [
-        "path", "fillColor", "fillRule", "strokeColor", "lineWidth", "lineCap", "lineJoin", "miterLimit", "strokeStart", "strokeEnd", "lineDashPattern", "lineDashPhase"
-    ]
-
-    public static let gradientKeys: [String] = [
-        "colors", "locations", "startPoint", "endPoint", "type"
-    ]
+    public static var plainKeys: [String] { ask(0) }
+    public static var shapeKeys: [String] { ask(3) }
+    public static var gradientKeys: [String] { ask(4) }
 
     public static func keys(for kind: LoomCaptureNodeKind, includeCornerCurve: Bool) -> [String] {
-        var keys = plainKeys
-        if includeCornerCurve { keys.append("cornerCurve") }
-        switch kind {
-        case .plain:
-            break
-        case .shape:
-            keys += shapeKeys
-        case .gradient:
-            keys += gradientKeys
-        }
-        return keys
+        ask(kind == .plain ? 0 : kind == .shape ? 1 : 2, includeCornerCurve: includeCornerCurve)
     }
 }
 
@@ -55,43 +39,45 @@ public struct LoomCaptureTraversal {
         self.clip = clip
     }
 
-    public mutating func recordCopied() {
-        copied += 1
-    }
+    public mutating func recordCopied() { copied += 1 }
 
     public mutating func shouldStop(at id: ObjectIdentifier) -> Bool {
-        if reached { return true }
-        if id == stop {
-            reached = true
-            return true
-        }
-        return false
+        var reader = loomPageAsk([.string("captureTraversal"), .string("stop"), .bool(reached), .bool(id == stop)])
+        let stop = reader?.byte() == 1
+        if stop { reached = true }
+        return stop
     }
 
     public func excludes(
-        id: ObjectIdentifier,
-        isHidden: Bool,
-        bounds: CGRect,
-        masksToBounds: Bool,
-        hasSublayers: Bool,
-        localClip: CGRect?
+        id: ObjectIdentifier, isHidden: Bool, bounds: CGRect, masksToBounds: Bool, hasSublayers: Bool, localClip: CGRect?
     ) -> (skip: Bool, clip: CGRect?) {
-        if isHidden || skipped.contains(id) { return (true, nil) }
-        guard let localClip else { return (false, nil) }
-        if ancestors.contains(id) { return (false, localClip) }
-        let outside = !bounds.insetBy(dx: -Self.reach, dy: -Self.reach).intersects(localClip)
-        return (outside && (masksToBounds || !hasSublayers), localClip)
+        var args: [Value] = [
+            .string("captureTraversal"), .string("excludes"),
+            .bool(isHidden), .bool(skipped.contains(id)), .bool(ancestors.contains(id)),
+            .double(Double(bounds.minX)), .double(Double(bounds.minY)), .double(Double(bounds.width)), .double(Double(bounds.height)),
+            .bool(masksToBounds), .bool(hasSublayers)
+        ]
+        if let localClip {
+            args.append(contentsOf: [.double(Double(localClip.minX)), .double(Double(localClip.minY)), .double(Double(localClip.width)), .double(Double(localClip.height))])
+        } else {
+            args.append(.null)
+        }
+        var reader = loomPageAsk(args)
+        let skip = reader?.byte() == 1
+        return (skip, skip ? nil : localClip)
     }
 }
 
 public enum LoomCaptureCanvasGeometry {
     public static func pixelSize(boundsSize: CGSize, scale: CGFloat) -> (width: Int, height: Int) {
-        let width = Int(exactly: ceil(boundsSize.width * scale)) ?? 0
-        let height = Int(exactly: ceil(boundsSize.height * scale)) ?? 0
-        return (width, height)
+        guard var reader = loomPageAsk([.string("captureCanvas"), .string("pixelSize"), .double(Double(boundsSize.width)), .double(Double(boundsSize.height)), .double(Double(scale))]),
+              let w = reader.integer(8), let h = reader.integer(8) else { return (0, 0) }
+        return (Int(bitPattern: UInt(truncatingIfNeeded: w)), Int(bitPattern: UInt(truncatingIfNeeded: h)))
     }
 
     public static func holderFrame(pixelWidth: Int, pixelHeight: Int, scale: CGFloat) -> CGRect {
-        CGRect(x: 0, y: 0, width: CGFloat(pixelWidth) / scale, height: CGFloat(pixelHeight) / scale)
+        guard var reader = loomPageAsk([.string("captureCanvas"), .string("holderFrame"), .int(pixelWidth), .int(pixelHeight), .double(Double(scale))]),
+              let x = reader.double(), let y = reader.double(), let w = reader.double(), let h = reader.double() else { return .zero }
+        return CGRect(x: x, y: y, width: w, height: h)
     }
 }

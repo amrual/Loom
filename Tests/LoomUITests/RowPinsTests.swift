@@ -147,7 +147,7 @@ final class RowPinsTests: LoomUITestCase {
         motion.end(LoomRowMotionPlan(slides: true, fadeIn: [40]), view: page) { list.rows }
         pins.releaseRowPins(duration: 0.2)
         XCTAssertEqual(list.realizedRowRect(key: 30)?.minY, 25)
-        let content = try XCTUnwrap(page.movingScroll?.layers)
+        let content = try XCTUnwrap(page.movingScroll()?.layers)
         XCTAssertFalse(content.isEmpty)
         for layer in content {
             let slide = layer.animation(forKey: LoomRowMotion.positionKey) as? CABasicAnimation

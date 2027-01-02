@@ -817,6 +817,43 @@ fn copied_paging_gestures_can_accept_the_same_move_independently() {
 }
 
 #[test]
+fn paging_horizontal_release_swallows_momentum_until_it_ends() {
+    let frame = PagingFrame::default();
+    let offer = paging_handle(0, false, EventPhase::BEGAN.0, 0, -12., 2., 1., false, 0, frame);
+    let id = offer.state.id;
+    assert_eq!((offer.kind, offer.delta), (5, 12.));
+    let began = paging_handle(id, false, EventPhase::BEGAN.0, 0, -12., 2., 1., false, 1, frame);
+    assert_eq!((began.kind, began.delta, began.consumed, began.active), (1, 12., true, true));
+    let track = paging_handle(id, false, EventPhase::CHANGED.0, 0, -8., 0., 1.05, false, 0, frame);
+    assert_eq!((track.kind, track.delta), (2, 8.));
+    let release = paging_handle(id, false, EventPhase::ENDED.0, 0, 0., 0., 1.08, false, 0, frame);
+    assert_eq!(release.kind, 4);
+    assert!((release.delta - 250.).abs() <= 0.001);
+    for (phase, dx, consumed) in [(EventPhase::CHANGED, -5., true), (EventPhase::ENDED, 0., true), (EventPhase::CHANGED, -5., false)] {
+        assert_eq!(paging_handle(id, false, 0, phase.0, dx, 0., 0., false, 0, frame).consumed, consumed);
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn paging_vertical_start_stays_with_scroll_and_inverted_input_flips_delta() {
+    let frame = PagingFrame::default();
+    let vertical = paging_handle(0, false, EventPhase::BEGAN.0, 0, 1., 9., 0., false, 0, frame);
+    let id = vertical.state.id;
+    assert!(!vertical.consumed);
+    let changed = paging_handle(id, false, EventPhase::CHANGED.0, 0, 90., 0., 0., false, 0, frame);
+    assert!(!changed.consumed && !changed.active);
+    assert!(crate::free(id));
+
+    let offer = paging_handle(0, false, EventPhase::BEGAN.0, 0, 12., 0., 0., true, 0, frame);
+    let id = offer.state.id;
+    assert_eq!((offer.kind, offer.delta), (5, 12.));
+    let began = paging_handle(id, false, EventPhase::BEGAN.0, 0, 12., 0., 0., true, 1, frame);
+    assert_eq!((began.kind, began.delta), (1, 12.));
+    assert!(crate::free(id));
+}
+
+#[test]
 fn paging_sections_skip_the_outer_edge_and_keep_physical_release_speed() {
     for rtl in [false, true] {
         let mut frame = PagingFrame {

@@ -1,4 +1,5 @@
 import Foundation
+import LoomApp
 import LoomBridge
 import LoomCore
 
@@ -81,3 +82,15 @@ public final class LoomPageFinder {
         onResult?(["status": status == 0 ? "searching" : status == 1 ? "complete" : "incomplete", "count": .int(count), "kept": kept == UInt32.max ? .null : .int(kept)])
     }
 }
+
+#if LOOM_PORTABLE
+extension LoomView {
+    func searchMeasurer(_ projection: LoomTextFindProjection) -> TextMeasurer? { surface.textMeasurer(projectionTheme(images: projection.image)) }
+
+    func projectionTheme(images: ((String) -> LoomPixelImage?)?) -> LoomTheme {
+        var projection = theme
+        (projection.images, projection.prefetchImages, projection.wallpaperProvider, projection.hostTextContentFilter) = (images, nil, nil, nil)
+        return projection
+    }
+}
+#endif

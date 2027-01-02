@@ -287,6 +287,9 @@ final class OverrideHistoryTests: XCTestCase {
         }
         let result = try LoomPreviewCheck.compareSamples(samples, themes: [("Day", .light), ("Night", .dark)])
         XCTAssertEqual(result["passed"] as? Bool, false)
+        let previews = try XCTUnwrap(result["previews"] as? [[String: Any]])
+        XCTAssertEqual(previews.filter { ($0["newFindings"] as? [[String: Any]])?.isEmpty == false }.count, 2)
+        XCTAssertEqual(previews.compactMap { ($0["budget"] as? [String: Any])?["measured"] }.count, 2)
     }
 
     func testRejectedTransactionDoesNotConsumeHistory() throws {

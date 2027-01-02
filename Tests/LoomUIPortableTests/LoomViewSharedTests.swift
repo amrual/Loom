@@ -193,7 +193,6 @@ final class LoomViewSharedTests: XCTestCase {
         view.setGradientSpace("chat", offset: 0) { _ in LoomTheme.light.color(nil, default: "accent") }
         view.setGradientSpaceOffset("chat", 24)
         view.removeGradientSpace("chat")
-        view.forgetKeyframeMirrors()
 
         var insideAppearance = false
         LoomView.replaceAppearance { insideAppearance = LoomView.isReplacingAppearance }

@@ -1,7 +1,6 @@
 import CLoomBridge
 import LoomCore
 import LoomGeometry
-import LoomCoreAnimation
 
 public enum LoomLayerPresentation {
     public struct Geometry: Equatable {
@@ -10,16 +9,16 @@ public enum LoomLayerPresentation {
     }
 
     public static func geometry(of layer: CALayer, at time: CFTimeInterval = CACurrentMediaTime()) -> Geometry {
-        geometry(of: layer, at: time, excluding: nil)
+        geometry(of: layer, at: time, excluding: [])
     }
-    private static func geometry(of layer: CALayer, at time: CFTimeInterval, excluding ignored: String?) -> Geometry {
+    static func geometry(of layer: CALayer, at time: CFTimeInterval = CACurrentMediaTime(), excluding ignored: Set<String>) -> Geometry {
         guard let keys = layer.animationKeys(), !keys.isEmpty else { return Geometry(position: layer.position, bounds: layer.bounds) }
         let model = LoomLayerCoordinates(x: layer.position.x, y: layer.position.y, bounds: LoomControlRect(layer.bounds))
         var shown = model
         let local = layer.convertTime(time, from: nil)
-        for key in keys where key != ignored {
+        for key in keys where !ignored.contains(key) {
             guard let animation = layer.animation(forKey: key) else { continue }
-            apply(animation, parentTime: local, model: model, to: &shown)
+            apply(animation, parentTime: local, model: model, turn: layer.transform, to: &shown)
         }
         return Geometry(position: CGPoint(x: shown.x, y: shown.y), bounds: shown.bounds.tokenRect)
     }
@@ -33,7 +32,7 @@ public enum LoomLayerPresentation {
 
     public static func frame(of layer: CALayer, in root: CALayer, through stop: CALayer? = nil, excluding key: String? = nil, at time: CFTimeInterval = CACurrentMediaTime()) -> CGRect? {
         guard let superlayer = layer.superlayer else { return nil }
-        let own = geometry(of: layer, at: time, excluding: key)
+        let own = geometry(of: layer, at: time, excluding: key.map { [$0] } ?? [])
         var local = layer.frame
         local.origin.x += own.position.x - layer.position.x - layer.anchorPoint.x * (own.bounds.width - layer.bounds.width)
         local.origin.y += own.position.y - layer.position.y - layer.anchorPoint.y * (own.bounds.height - layer.bounds.height)
@@ -72,7 +71,7 @@ public enum LoomLayerPresentation {
         return LoomParsedCurve(duration: 0, delay: 0, a: Double(first[0]), b: Double(first[1]), c: Double(second[0]), d: Double(second[1]), kind: 6)
     }
 
-    private static func apply(_ animation: CAAnimation, parentTime: Double, inGroup: Bool = false, inherited: Double = 0.25, model: LoomLayerCoordinates, to shown: inout LoomLayerCoordinates) {
+    private static func apply(_ animation: CAAnimation, parentTime: Double, inGroup: Bool = false, inherited: Double = 0.25, model: LoomLayerCoordinates, turn: CATransform3D, to shown: inout LoomLayerCoordinates) {
         var step = LoomLayerMoment()
         step.time = parentTime
         step.grouped = inGroup
@@ -92,12 +91,15 @@ public enum LoomLayerPresentation {
             _ = loom_curve_continue(curve(group.timingFunction), 0, 0, 0, &step, nil, 0)
             guard step.active else { return }
             for child in group.animations ?? [] {
-                apply(child, parentTime: step.time, inGroup: true, inherited: step.duration, model: model, to: &shown)
+                apply(child, parentTime: step.time, inGroup: true, inherited: step.duration, model: model, turn: turn, to: &shown)
             }
             return
         }
         guard let property = animation as? CAPropertyAnimation else { return }
+        var rest: CGFloat?
         switch property.keyPath {
+        case "transform.translation.x": (step.property, rest) = (LoomPositionX, turn.m41)
+        case "transform.translation.y": (step.property, rest) = (LoomPositionY, turn.m42)
         case "position": step.property = LoomPositionXY
         case "position.x": step.property = LoomPositionX
         case "position.y": step.property = LoomPositionY
@@ -111,7 +113,7 @@ public enum LoomLayerPresentation {
         }
         step.model = model
         step.shown = shown
-        step.additive = property.isAdditive
+        step.additive = property.isAdditive || rest != nil
         func read(_ value: Any?) -> LoomControlRect? {
             switch step.property {
             case LoomPositionXY, LoomBoundsOrigin:
@@ -120,7 +122,7 @@ public enum LoomLayerPresentation {
             case LoomBoundsRect:
                 return (value as? NSValue).map { LoomControlRect($0.rectValue) }
             default:
-                return (value as? NSNumber).map { LoomControlRect(x: $0.doubleValue, y: 0, width: 0, height: 0) }
+                return (value as? NSNumber).map { LoomControlRect(x: $0.doubleValue - (property.isAdditive ? 0 : rest ?? 0), y: 0, width: 0, height: 0) }
             }
         }
         let timing: LoomParsedCurve
@@ -155,22 +157,5 @@ public enum LoomLayerPresentation {
         }
         _ = loom_curve_continue(timing, 0, 0, 0, &step, nil, 0)
         if step.active { shown = step.shown }
-    }
-}
-
-extension LoomResidualCurve {
-    package static func progress(_ a: CAAnimation, elapsed: Double) -> Double {
-        let speed = a.speed == 0 ? 1 : Double(a.speed)
-        let t = max(0, elapsed * speed)
-        if let s = a as? CASpringAnimation { return t >= s.duration ? 1 : spring(s, t) }
-        guard let b = a as? CABasicAnimation, b.duration > 0 else { return 1 }
-        let x = min(max(t / b.duration, 0), 1)
-        guard let function = b.timingFunction else { return x }
-        let curve = LoomLayerPresentation.curve(function)
-        return min(max(LoomAnimationTiming.bezier(curve.a, curve.b, curve.c, curve.d, x), 0), 1)
-    }
-
-    package static func spring(_ s: CASpringAnimation, _ t: Double) -> Double {
-        spring(mass: Double(s.mass), stiffness: Double(s.stiffness), damping: Double(s.damping), velocity: Double(s.initialVelocity), at: t)
     }
 }

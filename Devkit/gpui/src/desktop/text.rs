@@ -1474,7 +1474,9 @@ fn clusters_of(text: &str, advances: &[(usize, f32)], colored: impl FnOnce() -> 
         }
         return;
     }
-    let colored = colored();
+    let mut colored = colored();
+    colored.sort_unstable();
+    let mut colored = colored.into_iter().peekable();
     let mut graphemes = GraphemeClusterSegmenter::new().segment_str(text).peekable();
     let (mut at, mut units) = (0, 0);
     while let (Some(from), Some(&to)) = (graphemes.next(), graphemes.peek()) {
@@ -1485,12 +1487,16 @@ fn clusters_of(text: &str, advances: &[(usize, f32)], colored: impl FnOnce() -> 
             glyphs += 1;
             at += 1;
         }
+        let mut color = false;
+        while colored.next_if(|&index| index < to).is_some() {
+            color = true;
+        }
         let piece = &text[from..to];
         let length = piece.encode_utf16().count() as u32;
         let alone = never_joins(&text[..from]) || never_joins(piece);
         match clusters.last_mut().filter(|_| glyphs == 0 && !alone) {
             Some(last) => last.length += length,
-            None => clusters.push(LoomTextCluster { start: units, length, advance, color: colored.iter().any(|at| (from..to).contains(at)) }),
+            None => clusters.push(LoomTextCluster { start: units, length, advance, color }),
         }
         units += length;
     }
@@ -3641,6 +3647,19 @@ pub mod tests {
             clusters_of(text, &advances, Vec::new, &mut clusters);
             let lengths: Vec<u32> = clusters.iter().map(|c| c.length).collect();
             assert_eq!(lengths, expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn color_glyphs_in_visual_order_mark_only_their_own_grapheme() {
+        let text = "א👍🏽b🙂c";
+        let advances = [(0, 7.), (2, 14.), (10, 7.), (11, 14.), (15, 7.)];
+        let mut clusters = Vec::new();
+        for offsets in [vec![11, 6, 6], vec![2, 11], vec![]] {
+            let marked = !offsets.is_empty();
+            clusters_of(text, &advances, || offsets, &mut clusters);
+            let colors: Vec<_> = clusters.iter().map(|c| (c.start, c.color)).collect();
+            assert_eq!(colors, [(0, false), (1, marked), (5, false), (6, marked), (8, false)]);
         }
     }
 

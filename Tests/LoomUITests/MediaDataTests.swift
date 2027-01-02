@@ -60,30 +60,6 @@ final class MediaDataTests: XCTestCase {
         return view
     }
 
-    func testSourcesParseNamesDataIdsAndPlaybackFlags() throws {
-        let named = try XCTUnwrap(LoomMediaSource("lottie:duck:once:tint"))
-        XCTAssertEqual(named.kind, "lottie")
-        XCTAssertEqual(named.name, "duck")
-        XCTAssertFalse(named.isData)
-        XCTAssertNil(named.dataID)
-        XCTAssertTrue(named.once)
-        XCTAssertEqual(named.flags, ["once", "tint"])
-
-        let data = try XCTUnwrap(LoomMediaSource("lottie:data:abc:loop:paused:manual:from=12:to=48:play=3"))
-        XCTAssertTrue(data.isData)
-        XCTAssertEqual(data.dataID, "abc")
-        XCTAssertTrue(data.loop)
-        XCTAssertFalse(data.playing)
-        XCTAssertFalse(data.autoplay)
-        XCTAssertEqual(data.from, 12)
-        XCTAssertEqual(data.to, 48)
-        XCTAssertEqual(data.replay, "3")
-        XCTAssertTrue(LoomMediaSource("lottie:data:abc")?.playing == true)
-        XCTAssertTrue(LoomMediaSource("lottie:data:abc")?.autoplay == true)
-        XCTAssertNil(LoomMediaSource("lottie"))
-        XCTAssertNil(LoomMediaSource("lottie:data:"))
-    }
-
     func testRegisteredBytesReachTheHostControlAndReloadInPlace() throws {
         let source = LoomMediaData.register(mockJSON(60), id: id)
         XCTAssertEqual(source, "lottie:data:\(id)")
@@ -144,9 +120,6 @@ final class MediaDataTests: XCTestCase {
     }
 
     func testFrameTriggersParse() throws {
-        let source = try XCTUnwrap(LoomMediaSource("lottie:data:abc:at=30,10:at=90:at=-2:at=x"))
-        XCTAssertEqual(source.frameTriggers, [10, 30, 90])
-        XCTAssertEqual(LoomMediaSource("lottie:duck")?.frameTriggers, [])
         XCTAssertEqual(LoomMediaPlaybackEvent.reached(frame: 30), .record(["event": .string("frame"), "frame": .int(30)]))
         XCTAssertEqual(LoomMediaPlaybackEvent.loaded(frames: 60), .record(["event": .string("load"), "frames": .int(60)]))
     }

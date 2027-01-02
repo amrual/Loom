@@ -1998,11 +1998,12 @@ static void finishPooledLayers(LoomMacDisplay *display) {
     return self;
 }
 
-- (void)discardTextStrips {
-    if (!_hasTextStrips) return;
+- (void)discardTextStrips:(BOOL)leased {
+    if (!leased && !_hasTextStrips) return;
     for (CALayer *layer in [(__bridge NSDictionary *)_layers objectEnumerator]) {
         if (![layer isKindOfClass:LoomDisplayLayer.class]) continue;
         LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
+        if (leased && dl->_poolKind == 3) [dl removeFromSuperlayer];
         if (!(dl->_dirty & LoomDirtyTextStrips)) continue;
         releasePaint(dl);
         detachInline(self, dl);

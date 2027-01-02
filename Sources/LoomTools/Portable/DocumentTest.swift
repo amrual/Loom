@@ -16,10 +16,6 @@ final class LoomTestState {
         try scenario.validate(document: document, registry: registry)
     }
 
-    func libraries(_ registry: LoomLibraries, for document: Document) -> LoomLibraries {
-        mocks.libraries(registry, document: document, responses: scenario.libraries)
-    }
-
     func size(for document: Document) -> CGSize {
         func dimension(_ name: String, _ override: Double?, fallback: Double) -> Double {
             if let override { return override }
@@ -29,11 +25,12 @@ final class LoomTestState {
         return CGSize(width: dimension("width", scenario.width, fallback: 400), height: dimension("height", scenario.height, fallback: 700))
     }
 
-    func installClocks(on runtime: LoomRustSession) {
-        runtime.developerTimerClock = { [weak self] kind, seconds, fire in
+    func install(on view: LoomChromePage) {
+        view.onEmit = { [weak self] name, args in self?.events.append((name, args)) }
+        view.runtime.developerTimerClock = { [weak self] kind, seconds, fire in
             self?.mocks.scheduleTimer(kind, seconds: seconds, fire: fire)
         }
-        runtime.developerAwaitClock = { [weak self] seconds, expire in
+        view.runtime.developerAwaitClock = { [weak self] seconds, expire in
             self?.mocks.scheduleTimer(.after, seconds: seconds, fire: expire)
         }
     }
@@ -48,10 +45,6 @@ final class LoomTestState {
             libraries.implementAction(name) { _, _ in }
         }
     }
-
-    func record(_ event: String, _ arguments: [Value]) {
-        events.append((event, arguments))
-    }
 }
 
 extension LoomDeveloperSession {
@@ -59,10 +52,6 @@ extension LoomDeveloperSession {
         try test.mocks.advance(0, settle: settle)
         for action in test.scenario.actions { try execute(action) }
         try checkRuntime()
-    }
-
-    private var functionNames: Set<String> {
-        Set((runtime.document.symbols?.documentFunctions ?? [:]).keys)
     }
 
     func execute(_ action: Value) throws {
@@ -136,7 +125,7 @@ extension LoomDeveloperSession {
             try test.mocks.advance(number, settle: settle)
         case "expect":
             if let source = plan["expression"]?.asString {
-                let reply = try CompilerReply.request(["operation": "evaluate", "source": source, "functions": Array(functionNames), "expect": true], fixture: resolve)
+                let reply = try CompilerReply.request(["operation": "evaluate", "source": source, "functions": Array((runtime.document.symbols?.documentFunctions ?? [:]).keys), "expect": true], fixture: resolve)
                 if let failure = reply.fixtureError { throw LoomToolError(failure) }
             }
         case "expectEvent", "expectCall":
@@ -203,7 +192,7 @@ extension LoomDeveloperSession {
     }
 
     private func resolve(_ name: String, _ values: [Value]) throws -> Value {
-        if name == "imageSize", functionNames.contains(name) { return try call(name, values) }
+        if name == "imageSize", runtime.document.symbols?.documentFunctions[name] != nil { return try call(name, values) }
         guard ["call", "imageSize", "state", "element"].contains(name) else { return try call(name, values) }
         let packet = LoomRustPacket(.list([.bool(false), .string(name), .list(values), .record([:])]))
         let id = String(decoding: try LoomToolRequest.send(3, packet.bytes), as: UTF8.self)

@@ -175,8 +175,6 @@ final class HostedPagerTests: LoomUITestCase {
         let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: try XCTUnwrap(view.window).windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
             isARepeat: true, keyCode: 49))
-        view.routesKeys = true
-        view.takeFocus()
         view.keyDown(with: event)
         show(view, at: Date().timeIntervalSince1970 + 0.5)
         XCTAssertGreaterThan(try XCTUnwrap(view.scrollView("p1")).scrollOffset.y, 0)

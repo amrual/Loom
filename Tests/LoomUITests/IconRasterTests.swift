@@ -66,6 +66,9 @@ final class IconRasterTests: XCTestCase {
         _ = raster.image(v, scale: 2, tint: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
         XCTAssertEqual(raster.statistics.misses, 1)
         XCTAssertEqual(raster.statistics.count, 1)
+        XCTAssertFalse(raster.bitmap(try vector("#ff0000"), scale: 2)?.image === first.image)
+        raster.removeAll()
+        XCTAssertEqual(raster.statistics, .init(hits: 3, misses: 2, bytes: 0, count: 0))
     }
 
     private func direct(_ v: LoomVector, scale: CGFloat, tint: CGColor? = nil) -> CGImage? {

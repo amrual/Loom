@@ -576,3 +576,100 @@ fn unchanged_hinted_patch_uses_whole_list_equality() {
         }
     }
 }
+
+#[test]
+fn splice_clears_tracked_edit_positions() {
+    let data = fixture(2);
+    let slot = SlotId(0);
+    let records: Vec<_> = (0..6)
+        .map(|i| [("id", Input::Int(i)), ("title", Input::Text("old"))])
+        .collect();
+    let rows: Vec<_> = records.iter().map(|row| Input::Record(row)).collect();
+    let mut page = Session::open_with_state(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[(slot, Input::List(&rows))],
+    )
+    .unwrap();
+    let replacement = [("id", Input::Int(10)), ("title", Input::Text("new"))];
+    let replacement_rows = [Input::Record(&replacement)];
+    let positions = page
+        .step_at(
+            1.0,
+            vec![Event::ListOps {
+                slot,
+                field: None,
+                generation: None,
+                ops: &[
+                    patch(3, &[("title", Input::Text("three"))], Some(3)),
+                    ListOp::Splice {
+                        at: 1,
+                        count: 2,
+                        records: &[],
+                    },
+                ],
+            }],
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+    assert!(positions.is_empty());
+    assert_eq!(labels(&page), ["old", "three", "old", "old"]);
+
+    let positions = page
+        .step_at(
+            2.0,
+            vec![Event::ListOps {
+                slot,
+                field: None,
+                generation: None,
+                ops: &[
+                    ListOp::Insert {
+                        at: 0,
+                        record: Input::Record(&replacement),
+                    },
+                    ListOp::Splice {
+                        at: 1,
+                        count: 1,
+                        records: &replacement_rows,
+                    },
+                ],
+            }],
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+    assert!(positions.is_empty());
+    assert_eq!(labels(&page), ["new", "new", "three", "old", "old"]);
+
+    let positions = page
+        .step_at(
+            3.0,
+            vec![
+                Event::ListOps {
+                    slot,
+                    field: None,
+                    generation: None,
+                    ops: &[ListOp::Splice {
+                        at: 0,
+                        count: 1,
+                        records: &[],
+                    }],
+                },
+                Event::ListOps {
+                    slot,
+                    field: None,
+                    generation: None,
+                    ops: &[patch(3, &[("title", Input::Text("later"))], Some(1))],
+                },
+            ],
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+    assert!(positions.is_empty());
+    assert_eq!(labels(&page), ["new", "later", "old", "old"]);
+}

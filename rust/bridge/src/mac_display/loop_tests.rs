@@ -247,6 +247,26 @@ fn an_unsupported_moving_svg_stroke_does_not_hide_its_sibling() {
 }
 
 #[test]
+fn a_block_that_travels_keeps_its_own_frame_and_turns_around_its_middle() {
+    let page = motion_tests::hosted(motion_tests::test_page(r##"state shown = false
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#ff0000").frame(width: 130, height: 20).offset(x: 50, y: shown ? 120 : 60).animation(duration: 0.2, curve: "easeOut")
+        }.frame(width: 200, height: 200)"##));
+    let id = open();
+    for shown in [false, true] {
+        assert_eq!(step(page, Some(&motion_tests::packet(Some(shown), None)), Output::Advance).state, crate::DONE);
+        present(id.id, page, 2., 0, accept).unwrap();
+    }
+    let state = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let block = &state.previous.nodes.iter().find(|(_, n)| n.style.kind == 6 && n.looped.is_some()).unwrap().1.style;
+    assert_eq!((block.frame, &block.color[..2]), ([0., 0., 130., 20.], &[0.5, 0.5][..]));
+    assert_eq!(block.args[..4], [1., 0., 0., 1.]);
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
 fn spinner_plays_in_the_compositor_without_another_page_frame() {
     let page = motion_tests::hosted(motion_tests::test_page(
         r##"Spinner().frame(width: 24, height: 24).color("#ff0000")"##,
@@ -1363,5 +1383,41 @@ ZStack(alignment: .topLeading) {
         later(page, t);
         assert_eq!(motion_tests::rect(page, "icon").y, 553., "at {t}");
     }
+    assert!(crate::free(display) && crate::free(page));
+}
+
+#[test]
+fn surface_circles_follow_the_shorter_dimension_and_leave_the_bar_alone() {
+    let page = motion_tests::hosted(motion_tests::test_page(r#"ZStack(alignment: .topLeading) {
+        Circle().border("accent", width: 3).frame(width: 12, height: 12).anchor(.center)
+            .keyframes(width: [4, 12, 20], height: [4, 12, 20], times: [0, 0.25, 1], duration: 1, repeat: true).id("ring")
+        Circle().fill(.accent).frame(width: 10, height: 10).keyframes(height: [10, 30], duration: 1).id("tall")
+        Rect().fill(.accent).cornerRadius(2).frame(width: 10, height: 10).keyframes(width: [10, 30], duration: 1).id("bar")
+    }"#));
+    let display = open().id;
+    let start = crate::with_page_snapshot(page, |s| s.seconds).unwrap();
+    for (time, radius) in [(0., 2.), (0.25, 6.), (1_f64.next_down(), 10.), (1.25, 6.)] {
+        later(page, start + time);
+        present(display, page, 2., 0, accept).unwrap();
+        assert!(tracks(display).iter().all(|track| track[0][1] != 18.));
+        let state = crate::find::<Mutex<Presenter>>(display).unwrap();
+        let state = state.lock().unwrap();
+        let shape = |instance| &state.previous.nodes.iter().find(|(_, n)| n.instance == instance).unwrap().1.style;
+        let (ring, tall, bar) = (shape(1), shape(2), shape(3));
+        assert_eq!(ring.radii, [radius; 4]);
+        assert_eq!(ring.frame[2..], [2. * radius; 2]);
+        assert_eq!(tall.radii, [5.; 4]);
+        assert_eq!(bar.radii, [2.; 4]);
+        if time == 0.25 {
+            assert_eq!(tall.frame[2..], [10., 15.]);
+            assert_eq!(bar.frame[2..], [15., 10.]);
+        }
+    }
+    crate::with_page_snapshot(page, |s| {
+        let repeats = |instance| s.layout.plays_keyframes(s.layout.element(instance).unwrap(), f64::MAX);
+        assert!(repeats(1));
+        assert!(!repeats(2));
+        assert!(!repeats(3));
+    }).unwrap();
     assert!(crate::free(display) && crate::free(page));
 }

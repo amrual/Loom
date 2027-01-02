@@ -14,9 +14,7 @@ final class GlassInteractionPlanTests: XCTestCase {
     func testFollowingPressUsesRelativePosition() {
         let start = CGPoint(x: 2, y: 3)
         let point = CGPoint(x: 6, y: 5)
-        let delta = LoomGlassTouchPlan.delta(from: start, to: point, tracking: true)
-        XCTAssertEqual(LoomGlassPressGeometry.translation(position: point, center: start, offset: delta, scaleX: 2, scaleY: 0.5),
+        XCTAssertEqual(LoomGlassPressGeometry.translation(position: point, center: start, offset: CGPoint(x: 4, y: 2), scaleX: 2, scaleY: 0.5),
                        CGPoint(x: 8, y: 1))
-        XCTAssertEqual(LoomGlassTouchPlan.delta(from: start, to: point, tracking: false), .zero)
     }
 }

@@ -1,4 +1,5 @@
 use crate::files;
+use loom_compiler::{Lexer, Token, TokenKind};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -7,6 +8,35 @@ use std::{
 };
 
 pub type Page = (String, PathBuf);
+
+fn imported_path(tokens: &[Token]) -> Option<&str> {
+    let (keyword, arguments) = tokens.split_first()?;
+    if !matches!(&keyword.kind, TokenKind::Ident(name) if name == "import") {
+        return None;
+    }
+    let literal = match arguments {
+        [
+            Token {
+                kind: TokenKind::Ident(_),
+                ..
+            },
+            Token {
+                kind: TokenKind::Ident(from),
+                ..
+            },
+            literal,
+            ..,
+        ] if from == "from" => literal,
+        [literal, ..] => literal,
+        [] => return None,
+    };
+    match &literal.kind {
+        TokenKind::String(path) if path.ends_with(".loom") && literal.interpolations.is_empty() => {
+            Some(path)
+        }
+        _ => None,
+    }
+}
 
 fn documents(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
     let mut docs = BTreeMap::new();
@@ -101,22 +131,20 @@ fn changes(
             continue;
         };
         let source = String::from_utf8_lossy(&bytes);
-        for line in source.lines().filter(|line| line.starts_with("import ")) {
-            if let Some(name) = line
-                .split('"')
-                .nth(1)
-                .filter(|name| name.ends_with(".loom"))
-            {
-                let path = file.parent().unwrap().join(name);
-                let target = path.canonicalize().ok().or_else(|| {
-                    let folder = path.parent()?.canonicalize().ok()?;
-                    Some(folder.join(path.file_name()?))
-                });
-                imports
-                    .entry(target.unwrap_or(path))
-                    .or_default()
-                    .push(file);
-            }
+        if !source.contains("import") {
+            continue;
+        }
+        let (tokens, _) = Lexer::new(&source, 0, 1).tokens_without_invalid();
+        for name in (0..tokens.len()).filter_map(|index| imported_path(&tokens[index..])) {
+            let path = file.parent().unwrap().join(name);
+            let target = path.canonicalize().ok().or_else(|| {
+                let folder = path.parent()?.canonicalize().ok()?;
+                Some(folder.join(path.file_name()?))
+            });
+            imports
+                .entry(target.unwrap_or(path))
+                .or_default()
+                .push(file);
         }
     }
     while let Some(path) = pending.pop() {
@@ -164,4 +192,35 @@ pub fn select(
         changes(root, rev, &mut pages, host)?
     }
     Ok(pages.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(source: &str) -> Vec<String> {
+        let (tokens, _) = Lexer::new(source, 0, 1).tokens_without_invalid();
+        (0..tokens.len())
+            .filter_map(|index| imported_path(&tokens[index..]).map(str::to_owned))
+            .collect()
+    }
+
+    #[test]
+    fn finds_only_static_local_module_arguments() {
+        let source = r#"
+import strings
+import "./plain.loom"
+   import   alias /* note */ from "../parts/aliased.loom"
+import embedded from "loom:defaults"
+import "\(name).loom"
+Text(replace("import", "keep.loom", "text"))
+"#;
+        assert_eq!(paths(source), ["./plain.loom", "../parts/aliased.loom"]);
+    }
+
+    #[test]
+    fn keeps_an_import_before_an_unterminated_string() {
+        let source = "import alias from \"./real.loom\"\nText(\"unfinished";
+        assert_eq!(paths(source), ["./real.loom"]);
+    }
 }

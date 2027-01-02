@@ -41,11 +41,12 @@ extension LoomUIContext {
 
     func permitsSandbox(_ id: DocumentID, document: Document, trust: LoomTrust, assets: Bool = false) -> Bool {
         if id == "widget" { return !assets && isWidgetHost(trust: trust) }
-        guard trust == .user, let sandboxHost, id == sandboxHost.rawValue,
+        guard trust == .user || trust == .untrusted && sandboxHost == .editorPreview, let sandboxHost, id == sandboxHost.rawValue,
               maximumElements <= LoomRuntimeLimits.elements, !usesFrameTimers, virtualizesLists,
               nativeControls.isEmpty, makeNativeControl == nil, measureNativeControl == nil else { return false }
         switch sandboxHost {
         case .skinDrawer: return maximumElements <= 2048 && pageRules == nil && !document.uses(.physics, .game, .scene3d)
+        case .editorPreview: return !assets && pageRules == nil && !document.uses(.physics, .game, .scene3d)
         case .miniApp: return !assets && pageRules == nil && theme.images == nil
         case .sceneOverlay: return pageRules == "overlay" && document.uses(.scene3d) && !document.uses(.physics, .game)
         case .game: return pageRules == nil && document.uses(.physics, .game, .scene3d)

@@ -2,21 +2,14 @@ import Foundation
 
 package enum WindowsShare {
     package static func standardize(_ path: String) -> String? {
-        guard path.hasPrefix("//") else { return nil }
-        var parts: [Substring] = []
-        for part in path.split(separator: "/") where part != "." {
-            if part != ".." {
-                parts.append(part)
-            } else if parts.count > 2 {
-                parts.removeLast()
-            }
-        }
-        return "//" + parts.joined(separator: "/")
+        guard var reader = loomPageAsk([.string("windowsShare"), .string("standardize"), .string(path)]),
+              reader.byte() == 1 else { return nil }
+        return reader.text()
     }
 
     package static func resolve(_ path: String, to target: String, network: String) -> String {
-        if target.hasPrefix(network + "/"), !path.hasPrefix(network + "/") { return "/" + target.dropFirst(network.count) }
-        return target.hasPrefix("/") ? path : target
+        var reader = loomPageAsk([.string("windowsShare"), .string("resolve"), .string(path), .string(target), .string(network)])
+        return reader?.text() ?? target
     }
 }
 

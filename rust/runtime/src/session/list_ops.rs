@@ -375,6 +375,7 @@ impl Turn<'_, '_> {
                     moved.retain(|row| !(at..end).contains(row));
                     moved.iter_mut().filter(|row| **row >= end).for_each(|row| *row = *row - count + added);
                     keys.index = None;
+                    self.state.edit_positions = None;
                     continue;
                 }
                 ListOp::Patch { key, at, .. }

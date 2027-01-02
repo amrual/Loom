@@ -4,30 +4,6 @@ import LoomCompiler
 import LoomCore
 
 final class WindowsShareTests: XCTestCase {
-    func testDotsGoAndTheServerAndTheShareStay() {
-        for (path, standard) in [
-            ("//server/share/Loom/pages/../parts.loom", "//server/share/Loom/parts.loom"),
-            ("//server/share/./Loom//parts.loom", "//server/share/Loom/parts.loom"),
-            ("//server/share/Loom/../../../parts.loom", "//server/share/parts.loom"),
-            ("//wsl.localhost/Ubuntu/home/ada/a.loom", "//wsl.localhost/Ubuntu/home/ada/a.loom"),
-        ] {
-            XCTAssertEqual(WindowsShare.standardize(path), standard)
-        }
-        for path in ["C:/Loom/../a.loom", "/Loom/a.loom", "a.loom", ""] { XCTAssertNil(WindowsShare.standardize(path)) }
-    }
-
-    func testAFollowedPathKeepsItsServer() {
-        for (path, target, resolved) in [
-            ("//server/share/a.loom", "C:/work/UNC/server/share/a.loom", "//server/share/a.loom"),
-            ("Z:/a.loom", "C:/work/UNC/server/share/a.loom", "//server/share/a.loom"),
-            ("//server/share/new.loom", "/server/share/new.loom", "//server/share/new.loom"),
-            ("C:/link/a.loom", "C:/Loom/a.loom", "C:/Loom/a.loom"),
-            ("C:/work/UNC/Loom/a.loom", "C:/work/UNC/Loom/a.loom", "C:/work/UNC/Loom/a.loom"),
-        ] {
-            XCTAssertEqual(WindowsShare.resolve(path, to: target, network: "C:/work/UNC"), resolved)
-        }
-    }
-
     #if os(Windows)
     func testAScreenOnAShareReadsItsImports() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

@@ -95,7 +95,7 @@ public enum ColorRef: Hashable {
         }
     }
 
-    private static func answer(_ args: [Value]) -> [UInt8]? {
+    static func answer(_ args: [Value]) -> [UInt8]? {
         let bytes = LoomRustPacket(.list(args)).bytes
         return try? loom_color_transform(0, bytes, bytes.count).bytes()
     }

@@ -23,7 +23,6 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         savedLensEnabled = LoomTabGroup.lensEnabled
         savedNow = LoomTabGroup.now
         savedEventTime = LoomTabGroup.eventTime
-        LoomTabGroup.install()
         LoomTabGroup.reduceMotion = { false }
         LoomTabGroup.lensEnabled = { false }
         LoomTabGroup.now = { 10 }
@@ -237,7 +236,7 @@ final class TabGroupElasticSelectionTests: XCTestCase {
                         time += 3
                         show(view, at: time)
                     } else {
-                        expected = values(LoomGlassTouch.transform(size: CGSize(width: width, height: 48), tracking: true, stretch: delta))
+                        expected = values(glassStretchTransform(size: CGSize(width: width, height: 48), delta: delta))
                     }
                     assertStretch(shown.stretch, expected)
                     XCTAssertEqual(shown.ids.map { shown.item($0)?.x }, slots)
@@ -332,7 +331,7 @@ final class TabGroupElasticSelectionTests: XCTestCase {
             let before = log(view)
             send(view, .leftMouseDown, center(3), at: 40)
             XCTAssertTrue(shown.isHeld)
-            assertStretch(shown.stretchTarget, values(LoomGlassTouch.transform(size: CGSize(width: 333, height: 48), tracking: true, stretch: .zero)))
+            assertStretch(shown.stretchTarget, values(glassStretchTransform(size: CGSize(width: 333, height: 48), delta: .zero)))
             XCTAssertEqual(log(view), before + "p-1;p3;")
             cancelAtOnce(view)
             XCTAssertFalse(shown.isHeld)
@@ -506,7 +505,7 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         send(view, .leftMouseDown, start, at: 1)
         XCTAssertEqual(log(view), "p0;")
         send(view, .leftMouseDragged, CGPoint(x: start.x + 2, y: start.y - 100), at: 10)
-        assertStretch(shown.stretch, values(LoomGlassTouch.transform(size: CGSize(width: 333, height: 48), tracking: true, stretch: CGPoint(x: 2, y: -100))))
+        assertStretch(shown.stretch, values(glassStretchTransform(size: CGSize(width: 333, height: 48), delta: CGPoint(x: 2, y: -100))))
         send(view, .leftMouseUp, CGPoint(x: start.x + 2, y: start.y - 100), at: 10)
         assertResting(view, selected: 0, animated: true)
         let reported = log(view)

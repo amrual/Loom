@@ -105,7 +105,7 @@ impl RowTrack {
                 self.follow = distance;
             }
             let shift = last.filter(|&(top, _)| part.after.min_y() >= top).map_or(distance, |(_, by)| by);
-            part.inner_end = settled.min_y();
+            part.inner_end = settled.min_y() - part.dy;
             part.inner_start = if matched { old.min_y() } else { settled.min_y() + shift };
             if part.native && stays && !entering && matched {
                 part.path = 3;
@@ -220,6 +220,17 @@ mod tests {
         }
         for entry in [0, FADES, ENTERS, STAYS | ENTERS] {
             assert_eq!(native(entry, old, place), None);
+        }
+    }
+
+    #[test]
+    fn a_part_with_its_own_travel_slides_by_what_the_travel_leaves() {
+        for travel in [0., -60., -23.] {
+            let mut row = RowTrack { previous: frame(100., 160.), target: frame(40., 220.), visible: true, slides: true, resizes: true, ..Default::default() };
+            let mut part = RowPart { before: frame(220., 20.), after: frame(220. + travel, 20.), dy: travel, ..Default::default() };
+            row.plan(&[STAYS; 128], &[0; 32], std::slice::from_mut(&mut part));
+            assert_eq!((part.path, part.before.min_y() - part.after.min_y()), (2, -travel));
+            assert_eq!((part.inner_start, part.inner_end), (220., 220.));
         }
     }
 }

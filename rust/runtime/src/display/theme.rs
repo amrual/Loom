@@ -127,7 +127,19 @@ fn from_generic(c: Rgba) -> Rgba {
     [r, g, b, c[3]]
 }
 
-pub(super) fn hsb([r, g, b, _]: Rgba) -> [f64; 3] {
+pub fn srgb_gray(gray: f64) -> f64 {
+    if gray >= 1.0 {
+        return 1.0;
+    }
+    let value = clamped(gray).powf(GAMMA);
+    if value <= 0.0031308 {
+        value * 12.92
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+pub fn hsb([r, g, b, _]: Rgba) -> [f64; 3] {
     let (high, low) = (r.max(g).max(b), r.min(g).min(b));
     let delta = high - low;
     if delta <= 0.0 {
@@ -146,7 +158,7 @@ pub(super) fn hsb([r, g, b, _]: Rgba) -> [f64; 3] {
     [hue, delta / high, high]
 }
 
-pub(super) fn from_hsb([hue, s, v]: [f64; 3]) -> [f64; 3] {
+pub fn from_hsb([hue, s, v]: [f64; 3]) -> [f64; 3] {
     let turn = (hue - hue.floor()) * 6.0;
     let f = turn - turn.floor();
     let (p, q, t) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f)));
@@ -160,7 +172,7 @@ pub(super) fn from_hsb([hue, s, v]: [f64; 3]) -> [f64; 3] {
     }
 }
 
-fn mixed_hsb(a: Rgba, b: Rgba, t: f64) -> Rgba {
+pub fn mixed_hsb(a: Rgba, b: Rgba, t: f64) -> Rgba {
     let (from, to) = (hsb(a), hsb(b));
     let mut arc = to[0] - from[0];
     if arc > 0.5 {
@@ -181,7 +193,7 @@ fn lerp(a: Rgba, b: Rgba, t: f64) -> Rgba {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
 
-fn blend(a: Rgba, b: Rgba, mode: Blend, t: f64) -> Rgba {
+pub fn blend(a: Rgba, b: Rgba, mode: Blend, t: f64) -> Rgba {
     if mode == Blend::Premultiplied {
         let alpha = a[3] + (b[3] - a[3]) * t;
         if alpha <= 0.0 {
@@ -213,6 +225,20 @@ pub(super) fn shaded(c: Rgba, factor: f64) -> Rgba {
     }
     let scale = (high * factor).min(1.0) / high;
     [c[0] * scale, c[1] * scale, c[2] * scale, c[3]]
+}
+
+pub fn standard_colors(dark: bool) -> Vec<(&'static str, u32)> {
+    let mut out: Vec<(&'static str, u32)> = STANDARD
+        .iter()
+        .map(|&(name, day, night)| (name, if dark { night } else { day }))
+        .collect();
+    out.push(("clear", 0));
+    for (name, base) in SYSTEM {
+        if let Some(&(_, rgba)) = out.iter().find(|&&(k, _)| k == base) {
+            out.push((name, rgba));
+        }
+    }
+    out
 }
 
 impl Theme {
@@ -520,6 +546,33 @@ mod tests {
         }
         let half = blend([0.0, 0.0, 0.0, 1.0], [1.0; 4], Blend::Rgb, 0.5);
         assert!(half[..3].iter().all(|v| (v * 255.0 - 146.0).abs() <= 0.1), "{half:?}");
+        let fade = blend([1.0, 1.0, 1.0, 0.0], [1.0; 4], Blend::Rgb, 0.25);
+        assert!(fade[..3].iter().all(|v| (v * 255.0 - 255.0).abs() <= 0.3) && (fade[3] * 255.0 - 64.0).abs() <= 0.3, "{fade:?}");
+    }
+
+    #[test]
+    fn a_gray_has_the_shade_that_macos_gives_it() {
+        for (gray, shade) in [(0.07, 0.0886), (0.38, 0.4556), (0.68, 0.735), (0.96, 0.968)] {
+            assert!((srgb_gray(gray) - shade).abs() <= 0.001, "{gray}");
+        }
+        assert_eq!([-1.0, 0.0, 1.0, 2.0].map(srgb_gray), [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn an_hsb_blend_is_read_as_generic_rgb() {
+        let (red, yellow) = ([1.0, 0.0, 0.0, 1.0], [1.0, 1.0, 0.0, 1.0]);
+        assert!((mixed_hsb(red, yellow, 0.5)[1] - 0.5).abs() <= 1e-9);
+        let blended = blend(red, yellow, Blend::Hsb, 0.5);
+        for (part, want) in blended.iter().zip([255, 147, 0, 255]) {
+            assert!((part * 255.0 - want as f64).abs() <= 1.0, "{blended:?}");
+        }
+    }
+
+    #[test]
+    fn values_outside_the_gamut_stay_in_range() {
+        for color in [generic([1.4, -0.2, 0.0, 1.0]), from_generic([-0.5, 1.5, 0.0, 1.0])] {
+            assert!(color.iter().all(|v| (0.0..=1.0).contains(v)), "{color:?}");
+        }
     }
 
     #[test]
@@ -631,6 +684,13 @@ mod tests {
         for theme in [&day, &night] {
             for name in &system {
                 assert_eq!(theme.tokens[*name], theme.tokens[name["system".len()..].to_lowercase().as_str()], "{name}");
+            }
+        }
+        assert_eq!(standard_colors(false).len(), day.tokens.len());
+        assert_eq!(standard_colors(true).len(), night.tokens.len());
+        for (dark, theme) in [(false, &day), (true, &night)] {
+            for (name, rgba) in standard_colors(dark) {
+                assert_eq!(unpacked(rgba), theme.tokens[name], "{name}");
             }
         }
     }

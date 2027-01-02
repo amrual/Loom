@@ -492,7 +492,7 @@ impl Scenarios {
     pub fn sidecars(screen: &Path) -> impl Iterator<Item = PathBuf> {
         ["mock.json", "mock.loom"].into_iter()
             .map(|extension| screen.with_extension(extension))
-            .filter(|file| file.exists())
+            .filter(|file| file.is_file())
     }
 
     pub fn load_if_present(

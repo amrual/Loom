@@ -91,8 +91,6 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         let ring = try XCTUnwrap(screen.focusRing).frame, control = screen.window(tabs).bounds(CGRect(origin: .zero, size: tabs.frame.size))
         XCTAssertEqual(ring, control.insetBy(dx: -3, dy: -3))
         XCTAssertEqual(press(screen, "tab", "space", step: 1), ["glass"])
-        XCTAssertNil(screen.glassPull)
-        XCTAssertTrue(screen.painter.externalGlassPresses.isEmpty)
     }
 
     private func run(_ source: String, _ keys: String...) throws -> Screen {

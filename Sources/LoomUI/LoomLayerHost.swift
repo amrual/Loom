@@ -12,19 +12,20 @@ extension LoomLayerHost: LoomHitWalkHost {
 public final class LoomLayerHost: LoomRuntimeDelegate {
     public let layer: LoomLayerHostRootLayer
     public let runtime: LoomRustSession
-    public var textSystem: TextSystem { pipeline.textSystem }
-    public var layoutEngine: LoomHostLayout { pipeline.layoutEngine }
+    public let textSystem: TextSystem
+    public let layoutEngine: LoomHostLayout
     public var onEmit: ((String, [Value]) -> Void)?
     public var onUpdate: (() -> Void)?
     public var onIntrinsicSizeChange: ((CGSize) -> Void)?
     public var intrinsicSize: CGSize { cycle.intrinsicSize }
     public private(set) var renderPasses = 0
 
-    let pipeline: LoomPipeline
+    let renderer: LoomPageLayers
+    private static var preparesText = true
+    private var mediaObserver: NSObjectProtocol?
     let content = LoomPlaneLayer.make()
     private lazy var page = LoomRustLayerPage(self)
     weak var foregroundSlot: LoomLayerHostSlot?, contentSlot: LoomLayerHostSlot?
-    var renderer: LoomPageLayers { pipeline.renderer }
     private var appliedTheme: LoomTheme
     public var theme: LoomTheme { didSet { applyTheme() } }
     private var tokens: LoomDocumentTokenState
@@ -40,22 +41,34 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         tokens = LoomDocumentTokenState(document: document, initialState: initialState)
         let theme = theme.applyingDocumentTokens(document.meta, state: tokens.value)
         appliedTheme = theme
-        let pipeline = LoomPipeline(document: document, theme: theme, renderer: .init(theme: theme, root: content), trust: trust, images: images, hostedLayers: layers,
-                                    hostTextRegistry: hostTextRegistry, fractionalFrames: false, scale: scale ?? LoomMainScreen.scale ?? 2)
-        self.pipeline = pipeline
+        if Self.preparesText, document.has(.text) {
+            Self.preparesText = false
+            let emphasized = document.hasStyledText
+            DispatchQueue.global(qos: .userInitiated).async { TextSystem.prepareGlyphDrawing(emphasized: emphasized) }
+        }
+        let renderer = LoomPageLayers(theme: theme, root: content), textSystem = TextSystem(theme: theme, hostTextRegistry: hostTextRegistry)
+        self.renderer = renderer
+        self.textSystem = textSystem
+        layoutEngine = LoomHostLayout(measurer: textSystem)
+        (textSystem.hostTextTrust, textSystem.images) = (trust, images)
+        (renderer.trust, renderer.images, renderer.hostedLayers) = (trust, images, layers)
+        layoutEngine.fractionalFrames = document.usesFractionalFrames
         runtime = LoomRustSession(document: document, environment: environment, initialState: LoomAccessibilityDisplay.seeded(initialState, for: document), lazy: false, libraries: libraries, trust: trust,
-                              imageSizes: { [weak textSystem = pipeline.textSystem] name in textSystem?.naturalImageSize(name) },
-                              text: pipeline.textSystem)
-        let renderer = pipeline.renderer
+                              imageSizes: { [weak textSystem] name in textSystem?.naturalImageSize(name) },
+                              text: textSystem)
         LoomAccessibilityDisplay.adopt(runtime)
-        if let environment = environment as? ContextEnvironment { (environment.theme, environment.textSystem) = (theme, pipeline.textSystem) }
+        if let environment = environment as? ContextEnvironment { (environment.theme, environment.textSystem) = (theme, textSystem) }
         layer.host = self
         layer.anchorPoint = .zero
         layer.bounds = CGRect(origin: .zero, size: size)
         content.prepareLoomContent()
-        setScale(pipeline.scale)
+        setScale(scale ?? LoomMainScreen.scale ?? 2)
         layer.addSublayer(content)
         renderer.onInlineMedia = { [weak self] in self?.syncPlayback() }
+        mediaObserver = NotificationCenter.default.addObserver(forName: LoomMediaData.didChange, object: nil, queue: nil) { [weak renderer] notification in
+            guard let renderer, renderer.hostedLayers != nil, let id = notification.userInfo?[LoomMediaData.changedIDKey] as? String else { return }
+            renderer.reloadHostedMedia(dataID: id)
+        }
         runtime.delegate = self
         renderer.loadShaders(of: document) { [weak self] in self?.rebuild() }
         if startsSources { runtime.activateSources() }
@@ -71,6 +84,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     }
 
     deinit {
+        mediaObserver.map(NotificationCenter.default.removeObserver)
         let teardown = { [runtime, content] in
             runtime.delegate = nil
             runtime.stopSources()
@@ -88,11 +102,14 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     private func setBounds(_ size: CGSize) { LoomLayerTransaction.still { layer.bounds = CGRect(origin: .zero, size: size) } }
     public var sizesToFit = false { didSet { if sizesToFit != oldValue { refresh() } } }
     public var fittingWidth: CGFloat? { didSet { if fittingWidth != oldValue { refresh() } } }
-    private func setScale(_ scale: CGFloat) { layer.contentsScale = scale; content.contentsScale = scale }
+    private func setScale(_ scale: CGFloat) {
+        (renderer.scale, layoutEngine.scale, textSystem.scale) = (scale, scale, scale)
+        (layer.contentsScale, content.contentsScale) = (scale, scale)
+    }
     public var scale: CGFloat {
-        get { pipeline.scale }
+        get { renderer.scale }
         set {
-            guard newValue > 0, pipeline.setScale(newValue, root: runtime.root) else { return }
+            guard newValue > 0, newValue != scale else { return }
             setScale(newValue)
             refreshImageSizes()
             if committed { update(force: true) }
@@ -105,14 +122,14 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         get { textSystem.images }
         set {
             guard newValue !== images else { return }
-            pipeline.renderer.images = newValue
+            renderer.images = newValue
             textSystem.images = newValue
             refreshImageSizes()
             rebuild()
         }
     }
 
-    public var hostedLayers: LoomHostedLayerFactory? { get { pipeline.renderer.hostedLayers } set { pipeline.renderer.hostedLayers = newValue; rebuild() } }
+    public var hostedLayers: LoomHostedLayerFactory? { get { renderer.hostedLayers } set { renderer.hostedLayers = newValue; rebuild() } }
 
     public var playsMedia = false { didSet { if playsMedia != oldValue { syncPlayback() } } }
     public var hasPendingUpdate: Bool { cycle.isScheduled || runtime.hasPendingChanges }
@@ -163,12 +180,11 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         appliedTheme = next
         defer { refreshImageSizes() }
         applyBackground()
-        textSystem.theme = next; textSystem.reset(); pipeline.renderer.theme = next
+        textSystem.theme = next; textSystem.reset(); renderer.theme = next
         if committed { page.reset(); update(force: true) }
     }
 
     private func syncPlayback() {
-        let renderer = pipeline.renderer
         renderer.layerHostShown = playsMedia
         renderer.updateHostedVisibility()
         guard renderer.hasPlayableMedia else { return }
@@ -190,7 +206,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         guard page.present(size, layout: pass.laysOut) else { return }
         if pass.renders || !result.changed.isEmpty { renderPasses += 1 }
         foregroundSlot?.align()
-        if pipeline.renderer.hasPlayableMedia { syncPlayback() }
+        if renderer.hasPlayableMedia { syncPlayback() }
         let changedIntrinsic = cycle.commit(measured: measured)
         if cycle.isScheduled { updateLater() }
         if changedIntrinsic { onIntrinsicSizeChange?(measured) }
@@ -245,7 +261,7 @@ final class LoomRustLayerPage {
             targets = frames
         }
         LoomLayerTransaction.begin(animated: false); defer { LoomLayerTransaction.commit() }
-        let upper = host.pipeline.renderer.raisedHost?() ?? host.content
+        let upper = host.renderer.raisedHost?() ?? host.content
         if display.upperRoot.superlayer !== upper { upper.addSublayer(display.upperRoot) }
         for plane in [host.content, display.lowerRoot, root, display.upperRoot] { plane.frame = CGRect(origin: .zero, size: size); plane.contentsScale = scale }
         if display.present(page: page.id, scale: scale, routes: nil, count: 0) == .fallback { return fail(display.fallbackReason ?? "display") }
@@ -260,7 +276,7 @@ final class LoomRustLayerPage {
         if !deadline.isFinite || cleanup != nil { frames = nil }
         else if frames == nil { frames = LoomScreenFrames.shared.link { _ in draw() } }
         for (id, part) in parts where part.superlayer == nil {
-            if id & 255 == UInt64(LoomMacResource.media.rawValue) { host.pipeline.renderer.unhost(part) } else { part.endShading() }
+            if id & 255 == UInt64(LoomMacResource.media.rawValue) { host.renderer.unhost(part) } else { part.endShading() }
             parts[id] = nil
         }
         while targets?.isAtEnd == false {
@@ -282,27 +298,27 @@ final class LoomRustLayerPage {
     private func resource(_ kind: LoomMacResource, _ id: UInt64, _ instance: UInt32, _ frame: CGRect, _ textFlags: UInt32, _ shader: LoomShaderList?) -> Any? {
         guard var reader = session?.handle?.elementReader(instance, into: &bytes) else { return nil }
         var style = Style()
-        let pipeline = host.pipeline, key = id << 8 | UInt64(kind.rawValue), old = parts[key]
-        if kind == .shader, let layer = pipeline.renderer.pageShader(&reader, shader, size: frame.size, reusing: old) {
+        let renderer = host.renderer, key = id << 8 | UInt64(kind.rawValue), old = parts[key]
+        if kind == .shader, let layer = renderer.pageShader(&reader, shader, size: frame.size, reusing: old) {
             parts[key] = layer; return layer
         }
         if kind == .control {
             let layer = old ?? LoomLayer()
             layer.bounds.size = frame.size
-            guard pipeline.renderer.applyEmitter(layer, &reader) else { return nil }
+            guard renderer.applyEmitter(layer, &reader) else { return nil }
             parts[key] = layer
             return layer
         }
         if kind == .media, let slot = reader.mediaSlot(frame.size) {
             let layer = old ?? LoomLayer()
             layer.bounds.size = frame.size
-            pipeline.renderer.hostMedia(slot, layer)
+            renderer.hostMedia(slot, layer)
             (layer.hosted as? LoomHostedPlaybackLayer)?.tell({ [weak host] in host?.runtime }, as: id)
             parts[key] = layer
             return layer
         }
         if kind == .text || kind == .picture, let leaf = reader.readLeaf(into: &style),
-           let paint = pipeline.renderer.leaf(pipeline.textSystem, kind, style, leaf.font, leaf.foreground, frame.size, textFlags) { return paint }
+           let paint = renderer.leaf(host.textSystem, kind, style, leaf.font, leaf.foreground, frame.size, textFlags) { return paint }
         host.runtime.document.refused("draw.layer.\(kind)", "resource", String(instance))
         return nil
     }

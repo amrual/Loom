@@ -187,7 +187,7 @@ final class LoomLayerRuns: LoomHostMotionPlayer, LoomPlayedLayer {
         words.append(UInt64(curves.count))
         for curve in curves { words.append(curve.points) }
         for name in ["x", "y", "scaleX", "scaleY", "opacity", "cornerRadius", "maskX", "maskY", "maskWidth", "maskHeight", "maskRadius", "scale", "rotation"] {
-            guard let values = LoomKeyframes.maskTracks.contains(name) ? plan?.samples[name]?.values : frames.values[name] else {
+            guard let values = LoomKeyframes.maskTracks.contains(name) ? plan?.samples[name] : frames.values[name] else {
                 words.append(0)
                 continue
             }

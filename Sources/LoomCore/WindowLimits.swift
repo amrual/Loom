@@ -11,23 +11,21 @@ public struct LoomWindowLimits: Equatable {
     public var isOnlyLeast: Bool { maximum == Self().maximum && (aspectRatio.width <= 0 || aspectRatio.height <= 0) }
 
     public func settled(_ frame: CGRect, from start: CGRect?) -> CGRect {
-        func leads(_ first: CGFloat, _ last: CGFloat) -> Bool { abs(first) - abs(last) > 0.1 }
-        let size = allowed(frame.size, from: start?.size), start = start ?? frame
-        let holdsRight = leads(frame.minX - start.minX, frame.maxX - start.maxX), holdsBottom = leads(frame.minY - start.minY, frame.maxY - start.maxY)
-        return CGRect(x: holdsRight ? frame.maxX - size.width : frame.minX, y: holdsBottom ? frame.maxY - size.height : frame.minY, width: size.width, height: size.height)
-    }
-
-    private func allowed(_ size: CGSize, from start: CGSize?) -> CGSize {
-        func clamped(_ value: CGFloat, _ least: CGFloat, _ most: CGFloat) -> CGFloat { max(least, min(most, value)) }
-        guard aspectRatio.width > 0, aspectRatio.height > 0 else {
-            return CGSize(width: clamped(size.width, minimum.width, maximum.width), height: clamped(size.height, minimum.height, maximum.height))
+        var args: [Value] = [
+            .string("windowLimits"),
+            .double(Double(minimum.width)), .double(Double(minimum.height)),
+            .double(Double(maximum.width)), .double(Double(maximum.height)),
+            .double(Double(aspectRatio.width)), .double(Double(aspectRatio.height)),
+            .double(Double(frame.minX)), .double(Double(frame.minY)),
+            .double(Double(frame.width)), .double(Double(frame.height)),
+        ]
+        if let start {
+            args.append(contentsOf: [.double(Double(start.minX)), .double(Double(start.minY)), .double(Double(start.width)), .double(Double(start.height))])
+        } else {
+            args.append(.null)
         }
-        let ratio = aspectRatio.width / aspectRatio.height
-        func isWithin(_ value: CGFloat, _ least: CGFloat, _ most: CGFloat) -> Bool { value > least - 0.5 && value < most + 0.5 }
-        let isRounded = min(abs(size.width / ratio - size.height), abs(size.height * ratio - size.width)) <= 1
-        if isRounded, isWithin(size.width, minimum.width, maximum.width), isWithin(size.height, minimum.height, maximum.height) { return size }
-        let followsWidth = start.map { abs(size.width - $0.width) >= abs(size.height - $0.height) * ratio } ?? (size.width <= size.height * ratio)
-        let width = clamped(followsWidth ? size.width : size.height * ratio, max(minimum.width, minimum.height * ratio), min(maximum.width, maximum.height * ratio))
-        return CGSize(width: width.rounded(), height: (width / ratio).rounded())
+        guard var reader = loomPageAsk(args),
+              let x = reader.double(), let y = reader.double(), let w = reader.double(), let h = reader.double() else { return frame }
+        return CGRect(x: x, y: y, width: w, height: h)
     }
 }

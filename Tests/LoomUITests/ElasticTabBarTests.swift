@@ -6,7 +6,6 @@ import XCTest
 
 final class ElasticTabBarTests: LoomUITestCase {
     override func setUpWithError() throws {
-        LoomTabGroup.install()
         LoomTabGroup.reduceMotion = { false }
         LoomTabGroup.lensEnabled = { true }
     }

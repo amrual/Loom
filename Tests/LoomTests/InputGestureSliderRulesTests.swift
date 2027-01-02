@@ -23,13 +23,6 @@ final class InputGestureSliderRulesTests: XCTestCase {
         XCTAssertFalse(LoomLazyAnchor.isAttached(child, in: runtime))
     }
 
-    func testCaptureHintRulesEnforceMinimumWidthAndVisibilitySchedule() {
-        XCTAssertFalse(LoomCaptureHintPlan.canShow(text: nil, width: 200))
-        XCTAssertFalse(LoomCaptureHintPlan.canShow(text: "", width: 200))
-        XCTAssertFalse(LoomCaptureHintPlan.canShow(text: "Press Esc", width: 40))
-        XCTAssertTrue(LoomCaptureHintPlan.canShow(text: "Press Esc", width: 41))
-    }
-
     func testLeftAndRightWaitForABusyControl() {
         XCTAssertTrue(LoomFocusedControlKey.consumesWhenBusy("left"))
         XCTAssertTrue(LoomFocusedControlKey.consumesWhenBusy("right"))

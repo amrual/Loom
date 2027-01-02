@@ -2,7 +2,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 @testable import LoomTools
-import LoomUI
+@_spi(LoomTools) import LoomUI
 import XCTest
 
 final class LoomPreviewPaneTests: XCTestCase {
@@ -61,6 +61,57 @@ final class LoomPreviewPaneTests: XCTestCase {
         pane.maxTreeRows = 1
         XCTAssertEqual(pane.treeRows.count, 1)
     }
+
+    func testTheTreeTellsThePlaceOfEveryElementForEachTrust() throws {
+        let source = """
+        ScrollView {
+            VStack {
+                Text("First").id("first").frame(width: 200, height: 20)
+                Text("Away").id("away").frame(height: 20).hidden()
+                HStack { Text("Nested").id("nested").frame(width: 50, height: 30) }
+                Rect().frame(height: 900)
+                Text("Below").id("below").frame(height: 20)
+            }
+        }
+        """
+        for trust in [LoomTrust.untrusted, .app] {
+            open(source) { $0.trust = trust }
+            let rows = Dictionary(grouping: pane.treeRows, by: \.identifier).compactMapValues(\.first)
+            XCTAssertEqual(rows["first"]?.frame.size, CGSize(width: 200, height: 20), "\(trust)")
+            XCTAssertEqual(rows["nested"]?.frame.size, CGSize(width: 50, height: 30), "\(trust)")
+            XCTAssertEqual(["first", "away", "nested", "below"].map { rows[$0]?.flags }, ["", "hidden", "", "offscreen"], "\(trust)")
+            XCTAssertEqual(pane.treeRows.map(\.index), Array(pane.treeRows.indices), "\(trust)")
+            pane.release()
+        }
+    }
+
+    func testAnEditKeepsTheStateOfATrustedDocument() throws {
+        open { $0.trust = .app }
+        try pane.setState("count", literal: "5")
+        update(Self.counter.replacingOccurrences(of: "Count", with: "Total"))
+        XCTAssertNil(pane.error)
+        XCTAssertEqual(pane.stateSlots.first?.value, "5")
+        _ = pane.preview?.runtime.handle("poke")
+        XCTAssertEqual(pane.events.map(\.arguments), ["6"])
+        XCTAssertEqual(pane.treeRows.map(\.identifier), ["", "title"])
+    }
+
+    #if !LOOM_PORTABLE
+    func testADocumentOfAnotherPersonGetsNothingOfTheAppAndAGameIsRefusedAloud() throws {
+        var asked = 0
+        open("Media(\"photo\").frame(width: 20, height: 20).id(\"media\")") {
+            $0.trust = .untrusted
+            $0.context.makeNativeControl = { _, _ in asked += 1; return nil }
+            $0.media = $0.context.makeNativeControl
+        }
+        XCTAssertNotNil(pane.preview)
+        XCTAssertEqual(asked, 0)
+        pane.release()
+        open("Physics { Circle().body(.dynamic) }") { $0.trust = .untrusted }
+        XCTAssertNil(pane.preview)
+        XCTAssertEqual(pane.error, "the preview can't show this document")
+    }
+    #endif
 
     func testEventsAreListedAndCleared() throws {
         open()
@@ -122,7 +173,7 @@ final class LoomPreviewPaneTests: XCTestCase {
         XCTAssertEqual(pane.blocked?.title, "Asks for the network")
         let gate = try XCTUnwrap(pane.consentGate)
         XCTAssertEqual(gate.runtime.value(of: "detail"), .string("one host"))
-        gate.onEmit?("review", [])
+        gate.tap(try XCTUnwrap(gate.findTappable("Review Permissions")))
         try XCTUnwrap(approve)()
         XCTAssertNotNil(pane.preview)
         XCTAssertNil(pane.blocked)

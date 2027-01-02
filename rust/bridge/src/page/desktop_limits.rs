@@ -115,3 +115,30 @@ fn the_page_sets_the_limits_of_its_trust() {
         assert_eq!(MotionLimits::of(actual), limits);
     }
 }
+
+#[test]
+fn surface_wallpaper_stops_at_the_untrusted_duration() {
+    let mut stage = open(r##"state phase = 0
+        ZStack { Rect().frame(width: 100, height: 100).gradient(colors: ["#7FA381", "#FFF5C5", "#336F55", "#FBE37D"], type: "wallpaper", phase: phase, duration: 60).id("paper") }
+    "##, Trust::Untrusted);
+    stage.size = [300.; 2];
+    stage.draw(0., &[]);
+    assert!(stage.draw(1., &[("phase", Input::Int(1))]).is_some());
+    let end = 1. + MotionLimits::UNTRUSTED.duration;
+    assert!(stage.draw(end - 0.001, &[]).is_some());
+    assert_eq!(stage.draw(end, &[]), None);
+}
+
+#[test]
+fn surface_replication_and_reveal_accept_both_extreme_inputs() {
+    let mut stage = open(r#"state many = pow(10, 30)
+        VStack {
+            ZStack { Circle().frame(width: 6, height: 6).fill("red") }.frame(width: 60, height: 60).replicate(count: many, rotation: 30).id("ring")
+            Text("abc").keyframes(reveal: [0, many], duration: 1).id("text")
+        }
+    "#, Trust::Untrusted);
+    stage.size = [300.; 2];
+    stage.draw(0., &[]);
+    stage.draw(0.5, &[("many", Input::Double(-1e30))]);
+    assert_eq!(stage.draw(2., &[]), None);
+}

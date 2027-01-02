@@ -97,18 +97,31 @@ impl SourceCatalog {
         let folders: BTreeSet<PathBuf> = next.values().map(|path| standardized(&directory_of(path))).collect();
         for folder in folders {
             let mut names: Vec<String> = fs::read_dir(&folder)
-                .map(|entries| entries.flatten().filter_map(|entry| entry.file_name().into_string().ok()).collect())
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .filter_map(|entry| {
+                            let name = entry.file_name().into_string().ok()?;
+                            let is_candidate = name.ends_with(".loom")
+                                && !name.starts_with('.')
+                                && !name.ends_with(".default.loom")
+                                && !name.ends_with(".test.loom")
+                                && !name.ends_with(".mock.loom");
+                            if !is_candidate {
+                                return None;
+                            }
+                            let is_file = entry.file_type().is_ok_and(|kind| {
+                                kind.is_file()
+                                    || (kind.is_symlink()
+                                        && fs::metadata(entry.path()).is_ok_and(|info| info.is_file()))
+                            });
+                            is_file.then_some(name)
+                        })
+                        .collect()
+                })
                 .unwrap_or_default();
             names.sort();
             for name in names {
-                if !name.ends_with(".loom")
-                    || name.starts_with('.')
-                    || name.ends_with(".default.loom")
-                    || name.ends_with(".test.loom")
-                    || name.ends_with(".mock.loom")
-                {
-                    continue;
-                }
                 let id = &name[..name.len() - ".loom".len()];
                 if next.contains_key(id) || !is_valid_screen_id(id) {
                     continue;
@@ -474,5 +487,45 @@ mod tests {
         assert!(is_sensitive("meta sensitive = false || true"));
         assert!(!is_sensitive("meta sensitive = false // no"));
         assert!(!is_sensitive("meta sensitive = false"));
+    }
+
+    #[test]
+    fn update_skips_non_files_and_keeps_real_modules_in_other_folders() {
+        let base = std::env::temp_dir().join(format!("loom-module-catalog-files-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let first = base.join("first");
+        let second = base.join("second");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        fs::write(first.join("home.loom"), "import \"./shared.loom\"\n").unwrap();
+        fs::write(first.join("shared.loom"), "").unwrap();
+        fs::write(first.join("real.txt"), "").unwrap();
+        fs::create_dir_all(first.join("dirmod.loom")).unwrap();
+        fs::write(second.join("other.loom"), "").unwrap();
+        fs::create_dir_all(second.join("shared.loom")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(first.join("real.txt"), first.join("linked.loom")).unwrap();
+            symlink(first.join("dirmod.loom"), first.join("dirlink.loom")).unwrap();
+            symlink(first.join("missing.loom"), first.join("broken.loom")).unwrap();
+        }
+        let mut screens = BTreeMap::new();
+        screens.insert("home".to_owned(), first.join("home.loom"));
+        screens.insert("other".to_owned(), second.join("other.loom"));
+        let catalog = SourceCatalog::new();
+        catalog.update(screens, None);
+        let ids = catalog.module_ids();
+        let is_dirmod = catalog.is_module("dirmod");
+        let shared_path = catalog.path_of("shared");
+        let _ = fs::remove_dir_all(&base);
+        let expected = if cfg!(unix) {
+            vec!["linked".to_owned(), "shared".to_owned()]
+        } else {
+            vec!["shared".to_owned()]
+        };
+        assert_eq!(ids, expected);
+        assert!(!is_dirmod);
+        assert_eq!(shared_path, Some(first.join("shared.loom")));
     }
 }

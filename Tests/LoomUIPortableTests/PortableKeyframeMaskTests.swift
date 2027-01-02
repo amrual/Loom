@@ -59,7 +59,7 @@ final class PortableKeyframeMaskTests: HeldMotionTestCase {
         let motion = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: whole, trust: .app), view = page()
         var ends = 0
         XCTAssertNil(view.shownMask)
-        XCTAssertTrue(motion.mirrorKeyframes(of: "reveal", onto: view) { ends += 1 })
+        XCTAssertTrue(motion.playKeyframes(of: "reveal", onto: view) { ends += 1 })
         assert(view.shownMask, CGRect(x: 10, y: 55, width: 20, height: 10), radius: 4)
         XCTAssertEqual(view.layer?.mask?.cornerCurve, .continuous)
         XCTAssertEqual(view.shownMask?.isContinuous, true)
@@ -70,7 +70,7 @@ final class PortableKeyframeMaskTests: HeldMotionTestCase {
         XCTAssertEqual(ends, 1)
         XCTAssertNil((view.backing as? LoomViewLayer)?.keyframes)
         assert(view.shownMask, whole, radius: 12)
-        motion.stopMirroringKeyframes(onto: view)
+        view.removeKeyframes()
         XCTAssertNil(view.shownMask)
         XCTAssertNil(view.layer?.mask)
     }

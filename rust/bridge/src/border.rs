@@ -1000,18 +1000,18 @@ numbers!(pixels::LoomPixelBlur);
 pub(super) extern "C" fn loom_pixels_blur(
     pixels: *mut u8,
     length: usize,
-    width: usize,
-    height: usize,
+    size: Option<&mut pixels::LoomPixelSize>,
     stride: usize,
     passes: *const pixels::LoomPixelBlur,
     count: usize,
 ) -> u32 {
+    let Some(size) = size else { return REFUSED };
     change(
         (passes, count),
         (no_input(), 0),
         (no_input(), 0),
         (pixels, length),
-        |passes, _, _, pixels| pixels::blur(pixels, width, height, stride, passes),
+        |passes, _, _, pixels| pixels::blur(pixels, size, stride, passes),
     )
 }
 

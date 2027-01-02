@@ -324,7 +324,7 @@ pub(super) fn inside_layers(handle: u64, page: u64, node: u32, ordinal: u32) -> 
                 (n.style.kind == 4 && matches!(Kind::from_code(kind), Some(Kind::Scroll | Kind::HScroll))).then_some(*id)
             }).collect());
         }
-        let is_scroll = node == u32::MAX;
+        let is_scroll = node == u32::MAX || node == u32::MAX - 3;
         let at = if is_scroll || node == u32::MAX - 2 {
             ordinal as usize
         } else {
@@ -345,7 +345,7 @@ pub(super) fn inside_layers(handle: u64, page: u64, node: u32, ordinal: u32) -> 
                 true
             });
         }
-        let shared = is_scroll && pinned.is_empty() && state.routes.is_empty();
+        let shared = node == u32::MAX && pinned.is_empty() && state.routes.is_empty();
         let track = if shared {
             state.previous.nodes.iter().find_map(|(id, n)| {
                 (n.instance == ordinal && n.style.kind == 5 && n.style.flags == super::LIST_CONTENT).then_some(*id)

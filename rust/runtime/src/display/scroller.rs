@@ -23,6 +23,7 @@ mod key {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shown {
+    id: crate::identity::InstanceId,
     element: u32,
     insets: [f64; 2],
     left: Option<f64>,
@@ -150,13 +151,18 @@ impl PageLayout {
         let faded = bars.scrolled.filter(|&(id, _)| bars.shown != Some(id));
         let mut shown = [None; 2];
         if !self.native_loops || direct {
-            let asked = [bars.shown.map(|id| (id, None)), faded.map(|(id, at)| (id, Some(at)))];
+            let pointer = bars.shown.map(|id| (id, None)).or_else(|| {
+                let (leaving, _) = faded?;
+                let prior = self.scrollers.shown.iter().flatten().find(|bar| bar.id != leaving && bar.left.is_some())?;
+                Some((prior.id, prior.left))
+            });
+            let asked = [pointer, faded.map(|(id, at)| (id, Some(at)))];
             for (shown, (id, left)) in shown.iter_mut().zip(asked).filter_map(|(shown, asked)| Some((shown, asked?))) {
                 let Some(element) = self.live(id).filter(|&e| matches!(self.layout.tree.n(e).kind, Kind::Scroll | Kind::TokenField)) else { continue };
                 let style = self.scrollers.style.filter(|_| self.layout.tree.n(element).kind == Kind::Scroll);
-                let bar = Shown { element, insets: [0.; 2], left, style, turn: None };
+                let bar = Shown { id, element, insets: [0.; 2], left, style, turn: None };
                 if bar.strength(time) <= 0. {
-                    bars.scrolled = None;
+                    if faded.is_some_and(|(leaving, _)| leaving == id) { bars.scrolled = None; }
                     continue;
                 }
                 *shown = self.scroller_insets(session, element)?.map(|insets| Shown { insets, turn: self.bar_turn(bar, time), ..bar });

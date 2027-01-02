@@ -2,7 +2,7 @@
 import AppKit
 @testable import LoomCompiler
 import LoomCore
-@_spi(LoomBench) @testable import LoomUI
+@testable import LoomUI
 import XCTest
 
 struct EventRecording: Decodable {

@@ -191,8 +191,8 @@ public final class LoomMenuPanel: LoomLayerSlot {
         }
         guard glassClip != nil || !edges.isEmpty || shadowLayer != nil else { return }
         let shape = bodyRect ?? bounds
-        guard let plan = LoomKeyframeMaskPlan(track, bounds: shape), let times = plan.samples["maskWidth"]?.keys else { return }
-        let frames = times.map { plan.shown(at: $0).rect }, keys = times.map { NSNumber(value: $0) }
+        guard let plan = LoomKeyframeMaskPlan(track, bounds: shape), !plan.reveal.isEmpty else { return }
+        let frames = plan.reveal.map(\.rect), keys = plan.reveal.map { NSNumber(value: $0.time) }
         func play(_ path: String, on layer: CALayer, _ value: (CGRect) -> Any) {
             layer.add(CAKeyframeAnimation(path, values: frames.map(value), times: keys, seconds: track.duration), forKey: "reveal." + path)
         }

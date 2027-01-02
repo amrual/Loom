@@ -22,16 +22,6 @@ extension LoomImageTransform {
         return context.makeImage()
     }
 
-    public static func mappingPixels(_ image: CGImage, _ body: (inout [UInt8], Int, Int, Int) -> Void) -> CGImage {
-        let width = image.width, height = image.height
-        let space = LoomRasterSpace.canonical(image.colorSpace)
-        guard let drawn = LoomBitmap.draw(width: width, height: height, space: space, { $0.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height)) }),
-              let data = drawn.dataProvider?.data else { return image }
-        var pixels = [UInt8](data as Data)
-        body(&pixels, width, height, drawn.bytesPerRow)
-        return LoomBitmap.image(pixels, width: width, height: height, bytesPerRow: drawn.bytesPerRow, space: space) ?? image
-    }
-
     public static func tinted(_ image: CGImage, color: CGColor, space: CGColorSpace) -> CGImage {
         ImageLayer.tinted(image, color, space: space) ?? image
     }

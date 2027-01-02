@@ -638,3 +638,137 @@ fn escape_cancels_a_running_drag_on_the_mac() {
     assert_eq!(drag(150.), Vec::<String>::new());
     assert_eq!(up(), Vec::<String>::new());
 }
+
+fn switch_page(body: &str) -> (Stage, [f64; 2]) {
+    let body = if body.starts_with("Button") { body.to_owned() } else { format!("VStack {{ {body} }}") };
+    let mut stage = Stage::open(&format!(r#"state on = false
+        state taps = 0
+        state locked = false
+        state asked = []
+        {body}"#));
+    stage.size = [200., 100.];
+    stage.on_mac = true;
+    stage.draw(1., &[]);
+    let at = stage.instance("switch");
+    let frame = stage.page(|live| live.page.scroll_frame(at, None).unwrap().unwrap());
+    let center = [frame.x + frame.width * 0.5, frame.y + frame.height * 0.5];
+    (stage, center)
+}
+
+fn switch_on(stage: &Stage) -> bool {
+    let id = loom_runtime::identity::InstanceId(stage.identity("switch"));
+    stage.page(|live| live.page.snapshot().unwrap().display.drawing().unwrap().switch_pose(id).unwrap().0)
+}
+
+#[test]
+fn switch_press_respects_the_row_and_its_binding() {
+    for body in [
+        r#"Toggle(value: on).id("switch").onTap { on = !on }"#,
+        r#"Toggle(isOn: $on).id("switch")"#,
+        r#"HStack { Toggle(value: on).id("switch") }.frame(width: 180, height: 44).onTap { on = !on }"#,
+    ] {
+        let (stage, at) = switch_page(body);
+        stage.click(at);
+        assert_eq!(stage.value("on"), "true", "{body}");
+        assert!(switch_on(&stage), "{body}");
+    }
+}
+
+#[test]
+fn switch_press_waits_for_the_host_only_if_controlled() {
+    for controlled in [false, true] {
+        let (mut stage, at) = switch_page(&format!(r#"Toggle(value: on).id("switch").controlled({controlled}).onTap {{ taps += 1 }}"#));
+        stage.click(at);
+        assert_eq!(stage.value("taps"), "1");
+        assert_eq!(switch_on(&stage), !controlled);
+        stage.draw(1.1, &[("on", Bool(true))]);
+        assert!(switch_on(&stage));
+        for allow in [false, true] {
+            let (stage, [x, y]) = switch_page(&format!(r#"HStack {{
+                Text("Row"); Spacer(); Toggle(value: on).controlled({controlled}).id("switch")
+            }}.frame(width: 180, height: 44).onTap {{ taps += 1; if {allow} {{ on = !on }} }}"#));
+            stage.press([x, y]);
+            stage.touch(6, [x + 12., y], &[Double(3.)]);
+            assert!(switch_on(&stage));
+            stage.release([x + 12., y]);
+            assert_eq!(stage.value("taps"), "1");
+            assert_eq!(stage.value("on"), allow.to_string());
+            assert_eq!(switch_on(&stage), allow || !controlled);
+        }
+    }
+}
+
+#[test]
+fn switch_press_disabled_rows_explain_and_restore_their_value() {
+    for (body, drag, lock) in [
+        (r#"Toggle(isOn: $on).disabled(true).onTap { taps += 1 }.id("switch")"#, false, false),
+        (r#"HStack { Toggle(value: false).id("switch") }.disabled(true).onTap { taps += 1 }"#, true, false),
+        (r#"Button { Toggle(value: false).controlled(true).id("switch") }.disabled(locked).onTap { taps += 1 }"#, true, true),
+    ] {
+        let (mut stage, [x, y]) = switch_page(body);
+        stage.press([x, y]);
+        if lock { stage.draw(1.01, &[("locked", Bool(true))]); }
+        let end = [if drag { x + 12. } else { x }, y];
+        if drag {
+            stage.touch(6, end, &[Double(3.)]);
+        }
+        let preview = switch_on(&stage);
+        stage.release(end);
+        assert_eq!(stage.value("taps"), if lock { "0" } else { "1" }, "{body}");
+        assert_eq!(stage.value("on"), "false");
+        assert!(!switch_on(&stage), "{body}");
+        assert_eq!(preview, drag, "{body}");
+    }
+}
+
+#[test]
+fn switch_press_stays_cancelled_if_the_button_is_enabled_again() {
+    let (mut stage, [x, y]) = switch_page(r#"Button {
+        Toggle(value: false).controlled(true).id("switch")
+    }.disabled(locked).onTap { taps += 1 }"#);
+    stage.press([x, y]);
+    stage.draw(1.01, &[("locked", Bool(true))]);
+    stage.touch(6, [x + 12., y], &[Double(3.)]);
+    assert!(switch_on(&stage));
+    stage.draw(1.02, &[("locked", Bool(false))]);
+    stage.release([x + 12., y]);
+    assert!(!switch_on(&stage));
+    assert_eq!(stage.value("taps"), "0");
+    stage.click([x, y]);
+    assert_eq!(stage.value("taps"), "1");
+}
+
+#[test]
+fn switch_press_uses_the_last_requested_side() {
+    for drag in [false, true] {
+        let (stage, [x, y]) = switch_page(r#"Toggle(value: on).onChange { asked = asked + [newValue] }.id("switch")"#);
+        stage.click([x, y]);
+        assert!(switch_on(&stage));
+        if drag {
+            stage.press([x + 10., y]);
+            stage.touch(6, [x - 10., y], &[Double(3.)]);
+            stage.release([x - 10., y]);
+        } else {
+            stage.click([x, y]);
+        }
+        assert!(!switch_on(&stage));
+        stage.page(|live| {
+            let session = live.page.session();
+            let values = session.values();
+            let loom_runtime::model::Value::List(log) = session.state()[3] else { panic!() };
+            let asked = values.list(log).unwrap();
+            assert_eq!(asked, [loom_runtime::model::Value::Bool(true), loom_runtime::model::Value::Bool(false)]);
+        });
+    }
+    for answered in [false, true] {
+        let (mut stage, [x, y]) = switch_page(r#"Toggle(value: on).onTap { taps += 1 }.id("switch")"#);
+        if !answered { stage.click([x, y]); }
+        let end = [x + if answered { 10. } else { 14. }, y];
+        stage.press([x + if answered { -10. } else { 10. }, y]);
+        stage.touch(6, end, &[Double(3.)]);
+        if answered { stage.draw(1.1, &[("on", Bool(true))]); }
+        stage.release(end);
+        assert!(switch_on(&stage));
+        assert_eq!(stage.value("taps"), if answered { "0" } else { "1" });
+    }
+}

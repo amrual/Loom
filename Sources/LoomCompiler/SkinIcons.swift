@@ -2,25 +2,15 @@ import Foundation
 import LoomCore
 
 public enum LoomSkinIcons {
-    public struct Limits: Equatable {
-        public var count: Int, sourceBytes: Int, side: ClosedRange<Float>
-        public var vector: VectorLimits
-
-        public init(count: Int, sourceBytes: Int, side: ClosedRange<Float> = 1...128, vector: VectorLimits = .skinIcon) {
-            (self.count, self.sourceBytes, self.side) = (count, sourceBytes, side)
-            self.vector = vector
-        }
-    }
-
     public struct Layer {
-        public var id: String, official: Bool, icons: [String: String]
-
-        fileprivate var limits: Limits {
-            official ? LoomSkinIcons.official : LoomSkinIcons.imported
-        }
+        public var id: String
+        public var official: Bool
+        public var icons: [String: String]
 
         public init(id: String, official: Bool, icons: [String: String]) {
-            (self.id, self.official, self.icons) = (id, official, icons)
+            self.id = id
+            self.official = official
+            self.icons = icons
         }
     }
 
@@ -38,53 +28,53 @@ public enum LoomSkinIcons {
         }
     }
 
-    public static let imported = Limits(count: 64, sourceBytes: 512 << 10)
-    public static let official = Limits(count: LoomVectorTable.maxIconSetEntries, sourceBytes: 1536 << 10)
-    public static let failurePrefix = "icon."
-
-    public static func compile(_ layers: [Layer]) throws -> Result {
-        var vectors: [String: LoomVector] = [:]
-        var failures: [String: String] = [:]
-        for layer in layers {
-            let limits = layer.limits
-            guard layer.icons.count <= limits.count else {
-                throw Failure("Use at most \(limits.count) icons in \(layer.id.prefix(64)).")
-            }
-            guard layer.icons.values.reduce(0, { $0 + $1.utf8.count }) <= limits.sourceBytes else {
-                throw Failure("Keep the icons of \(layer.id.prefix(64)) under \(limits.sourceBytes >> 10) KiB of SVG.")
-            }
-            if let name = layer.icons.keys.first(where: { !LoomVectorTable.isValidName($0) }) {
-                throw Failure("Rename icon \(name.prefix(64)) to an app icon name: letters, digits, _, - and . only.")
-            }
-        }
-        for layer in layers.reversed() {
-            for (name, source) in layer.icons where vectors[name] == nil {
-                do {
-                    vectors[name] = try vector(source, limits: layer.limits)
-                } catch {
-                    let key = failurePrefix + name
-                    if failures[key] == nil {
-                        failures[key] = String(String(describing: error).prefix(512))
-                    }
-                }
-            }
-        }
-        guard !vectors.isEmpty else { return Result(table: nil, names: [], failures: failures) }
-        guard vectors.count <= LoomVectorTable.maxIconSetEntries else { throw Failure("Use at most \(LoomVectorTable.maxIconSetEntries) icons in the skin and its parents together.") }
-        let table = try LoomVectorTable.encode(vectors.map { LoomVectorTable.Entry(name: $0.key, vector: $0.value) })
-        guard table.count <= LoomVectorTable.maxIconSetBytes else { throw Failure("Simplify the icons: their vectors exceed \(LoomVectorTable.maxIconSetBytes >> 20) MiB.") }
-        return Result(table: table, names: vectors.keys.sorted(), failures: failures)
+    public struct Limits: Equatable {
+        public let count: Int
     }
 
-    public static func vector(_ source: String, limits: Limits = imported) throws -> LoomVector {
-        guard !source.utf8.contains(0) else { throw Failure("Remove binary data from the SVG.") }
-        guard source.utf8.count <= limits.vector.maxSourceBytes else {
-            throw Failure("Keep each icon under \(limits.vector.maxSourceBytes >> 10) KiB of SVG.")
+    public static let imported = Limits(count: 64)
+
+    public static func compile(_ layers: [Layer]) throws -> Result {
+        let packet = LoomRustPacket(.list(layers.map { layer in
+            .list([
+                .string(layer.id),
+                .bool(layer.official),
+                .list(layer.icons.flatMap { [.string($0.key), .string($0.value)] })
+            ])
+        }))
+        var reply = LoomRustReader(LoomCompilerCall.answer(#"{"operation":"skinIcons"}"#, packet.bytes))
+        guard let status = reply.byte() else { throw Failure("Could not compile skin icons.") }
+        guard status == 0 else { throw Failure(reply.text() ?? "Could not compile skin icons.") }
+        guard let hasTable = reply.byte() else { throw Failure("Could not compile skin icons.") }
+        let table: [UInt8]?
+        if hasTable != 0 {
+            guard let length = reply.count(), let bytes = reply.take(length) else {
+                throw Failure("Could not compile skin icons.")
+            }
+            table = bytes
+        } else {
+            table = nil
         }
-        let vector = try LoomSVG.compile(source, limits: limits.vector).vector
-        let size = vector.size
-        guard limits.side.contains(Float(size.width)), limits.side.contains(Float(size.height)) else {
-            throw Failure("Give the icon a width and height of \(Int(limits.side.lowerBound)) to \(Int(limits.side.upperBound)) points.")
+        guard let names = reply.items(minimum: 4, { $0.text() }),
+              let pairs = reply.items(minimum: 8, { reader -> (String, String)? in
+                  guard let key = reader.text(), let value = reader.text() else { return nil }
+                  return (key, value)
+              }) else {
+            throw Failure("Could not compile skin icons.")
+        }
+        return Result(table: table, names: names, failures: Dictionary(uniqueKeysWithValues: pairs))
+    }
+
+    public static func vector(_ source: String) throws -> LoomVector {
+        let bytes = LoomCompilerCall.answer(#"{"operation":"skinIconVector"}"#, Array(source.utf8))
+        var reply = LoomRustReader(bytes)
+        guard let status = reply.byte() else { throw Failure("Could not compile icon.") }
+        guard status == 0 else { throw Failure(reply.text() ?? "Could not compile icon.") }
+        let start = 5
+        guard let length = reply.count(), reply.slice(length) != nil,
+              let (vector, end) = try? LoomVector.decode(bytes, from: start, limits: .skinIcon, checked: false),
+              end == start + length else {
+            throw Failure("Could not compile icon.")
         }
         return vector
     }

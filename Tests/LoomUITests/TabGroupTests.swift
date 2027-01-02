@@ -8,7 +8,6 @@ final class TabGroupTests: LoomUITestCase {
     private var clock: TimeInterval = 100
 
     override func setUp() {
-        LoomTabGroup.install()
         LoomTabGroup.reduceMotion = { false }
         LoomTabGroup.lensEnabled = { false }
         clock = 100

@@ -1328,6 +1328,11 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, f
     frame.y += found.shift[1] + pad.top * scale;
     frame.width = (frame.width - pad.horizontal() * scale).max(0.);
     frame.height = (frame.height - pad.vertical() * scale).max(0.);
+    if is_media && !still && !has_projection && is_flat && scale == 1. && !found.transitions.is_empty() {
+        let grid = loom_runtime::display::Grid { factor: 1., backing: layout.layout.scale };
+        let aligned = grid.snapped(frame);
+        (frame.x, frame.y) = (aligned.x, aligned.y);
+    }
     let shown_frame = frame;
     let mut layer_scale = if keeps_bounds || controls && scale > 0. { scale } else { 1. };
     if layer_scale != 1. {

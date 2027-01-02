@@ -45,20 +45,6 @@ public extension LoomView {
         needsLayout = true
         LoomHostMotion.requestFrame(in: window, reason: 75)
     }
-
-    func hostedGlassFrame(id: String) -> CGRect? {
-        surface.wakeForReading()
-        guard let element = element(id: id), !element.style.backdrop.isNull else { return nil }
-        if let frame = (surface as? LoomDesktopGlassPressSurface)?.pressedGlassFrame(of: element) { return frame }
-        return rect(of: element)
-    }
-
-    func isGlassGrouped(id: String) -> Bool { element(id: id).map { sequence(first: $0, next: \.parent).contains { $0.style.glassGroup > 0 } } ?? false }
-    func hostedGlassView(id: String) -> LoomHostView? { nil }
-    func removeLayerAnimations(id: String) {
-        surface.wakeForReading()
-        element(id: id).map { surface.finishMotion(of: $0) }
-    }
 }
 
 struct LoomBackingHides {

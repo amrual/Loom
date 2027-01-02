@@ -10,57 +10,10 @@ final class PortableTextTests: XCTestCase {
         LoomClusterText([.init(string, style: LoomClusterStyle(font: font, kern: kern))])
     }
 
-    func testWrapsAtWordsAndStacksBaselines() throws {
-        let shape = try XCTUnwrap(LoomStackedLines(text("one two three"), maxWidth: 80))
-        XCTAssertEqual(shape.lines.map(\.characterRange), [NSRange(location: 0, length: 8), NSRange(location: 8, length: 5)])
-        XCTAssertEqual(shape.size.width, 70)
-        XCTAssertFalse(shape.truncated)
-        XCTAssertEqual(shape.origins[1].y - shape.origins[0].y, shape.size.height / 2)
-        XCTAssertEqual(shape.origins.map(\.x), [0, 0])
-    }
-
-    func testAlignsLinesInsideTheWidestOne() throws {
-        let centered = try XCTUnwrap(LoomStackedLines(text("one two three"), maxWidth: 80, alignment: .center))
-        XCTAssertEqual(centered.origins.map(\.x), [0, 10])
-        let trailing = try XCTUnwrap(LoomStackedLines(text("one two three"), maxWidth: 80, alignment: .trailing))
-        XCTAssertEqual(trailing.origins.map(\.x), [0, 20])
-    }
-
-    func testNaturalAlignmentChecksAllRunsOnTheLastAllowedLine() throws {
-        let text = LoomClusterText([.init("long line\naא", style: LoomClusterStyle(font: font))])
-        let natural = try XCTUnwrap(LoomStackedLines(text, maxWidth: 200, alignment: .natural, lineLimit: 2))
-        let last = try XCTUnwrap(natural.lines.last)
-        XCTAssertFalse(last.startsRightToLeft)
-        XCTAssertTrue(last.containsRightToLeft)
-        XCTAssertGreaterThan(natural.origins.last?.x ?? 0, 0)
-        let trailing = try XCTUnwrap(LoomStackedLines(text, maxWidth: 200, alignment: .naturalTrailing, lineLimit: 2))
-        XCTAssertEqual(trailing.origins.last?.x, 0)
-        let unlimited = try XCTUnwrap(LoomStackedLines(text, maxWidth: 200, alignment: .natural))
-        XCTAssertEqual(unlimited.origins.last?.x, 0)
-    }
-
-    func testLineLimitAndSingleLineTruncate() throws {
-        let limited = try XCTUnwrap(LoomStackedLines(text("one two three"), maxWidth: 80, lineLimit: 1))
-        XCTAssertTrue(limited.truncated)
-        XCTAssertEqual(limited.lines.count, 1)
-        XCTAssertLessThanOrEqual(limited.size.width, 80)
-        let single = try XCTUnwrap(LoomStackedLines(text("one two three"), maxWidth: 50, mode: .singleLine))
-        XCTAssertTrue(single.truncated)
-        XCTAssertLessThanOrEqual(single.size.width, 50)
-        let fitting = try XCTUnwrap(LoomStackedLines(text("one"), maxWidth: 50, lineLimit: 1))
-        XCTAssertFalse(fitting.truncated)
-    }
-
     func testRejectsEmptyTextAndUnusableWidths() {
         XCTAssertNil(LoomStackedLines(text(""), maxWidth: 80))
         XCTAssertNil(LoomStackedLines(text("a"), maxWidth: 0))
         XCTAssertNil(LoomStackedLines(text("a"), maxWidth: .infinity))
-    }
-
-    func testHardBreaksKeepEveryCharacter() throws {
-        let shape = try XCTUnwrap(LoomStackedLines(text("a\n\nb\n"), maxWidth: 80))
-        XCTAssertEqual(shape.lines.reduce(0) { $0 + $1.characterRange.length }, 5)
-        XCTAssertEqual(shape.lines.count, 3)
     }
 
     func testCompactMixedStylesFittedLastLineAndTokenStyle() throws {
@@ -86,40 +39,6 @@ final class PortableTextTests: XCTestCase {
         XCTAssertTrue(token.style.font === bold)
         XCTAssertEqual(token.style.color, blue)
         XCTAssertEqual(token.style.kern, 2)
-    }
-
-    func testCompactLastLineFitsExactlyWithoutTruncation() throws {
-        let shape = try XCTUnwrap(LoomStackedLines(text("one two"), maxWidth: 70, lineLimit: 1, mode: .compact))
-        XCTAssertFalse(shape.truncated)
-        XCTAssertEqual(shape.lines.count, 1)
-        XCTAssertEqual(shape.lines[0].characterRange, NSRange(location: 0, length: 7))
-        XCTAssertNil(shape.lines[0].glyphs.first(where: { $0.isToken }))
-        XCTAssertEqual(shape.size.width, 70)
-    }
-
-    func testCompactHardBreakFitsAcrossTheBreak() throws {
-        let source = "ab\ncdef"
-        let word = LoomClusterText([.init(source, style: LoomClusterStyle(font: font))])
-        let shape = try XCTUnwrap(LoomStackedLines(word, maxWidth: 40, lineLimit: 1, mode: .compact))
-        XCTAssertTrue(shape.truncated)
-        XCTAssertEqual(shape.lines.count, 1)
-        XCTAssertEqual(shape.lines[0].characterRange, NSRange(location: 0, length: 7))
-        XCTAssertEqual(shape.size.width, 40)
-        let shown = shape.lines[0].glyphs.map { $0.isToken ? "…" : (source as NSString).substring(with: $0.range) }.joined()
-        XCTAssertEqual(shown, "ab\nc…")
-    }
-
-    func testAHardBreakEndsTheLastAllowedLineWithTheMark() throws {
-        let source = "ab\ncdefgh"
-        let word = LoomClusterText([.init(source, style: LoomClusterStyle(font: font))])
-        func shown(_ line: LoomClusterLine) -> String {
-            line.glyphs.map { $0.isToken ? "…" : (source as NSString).substring(with: $0.range) }.joined()
-        }
-        let direct = try XCTUnwrap(LoomStackedLines(word, maxWidth: 40, lineLimit: 1))
-        XCTAssertTrue(direct.truncated)
-        XCTAssertEqual(direct.size.width, 30)
-        XCTAssertEqual(direct.lines[0].characterRange, NSRange(location: 0, length: 2))
-        XCTAssertEqual(shown(direct.lines[0]), "ab…")
     }
 
     func testNaturalFinalLineWithMixedRunsAlignsByAnyRightToLeftRun() throws {

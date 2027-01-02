@@ -6773,9 +6773,10 @@ fn border_dash_intervals_keep_the_parity_of_gaps_and_solid_edges() {
 
 #[test]
 fn baked_glass_limits_the_radius_before_rounding_and_clamps_the_outline() {
-    for (width, radius, radii, outline, rim) in [
-        (15., Some(100.), [0.; 4], 7.5, 8.),
-        (20., None, [16., 0., 0., 0.], 10., 10.),
+    for (width, height, radius, radii, outline, rim) in [
+        (15., 88., Some(100.), [0.; 4], 7.5, 8.),
+        (20., 88., None, [16., 0., 0., 0.], 10., 10.),
+        (16., 80., Some(20.), [0.; 4], 8., 8.),
     ] {
         let mut effects = Effects::default();
         effects.extra_mut().glass = Some(Box::new(super::GlassStyle {
@@ -6784,7 +6785,7 @@ fn baked_glass_limits_the_radius_before_rounding_and_clamps_the_outline() {
             custom_tint: false, clip: false, clear: false,
             outline_blur: None, lens_depth: None, elevation: None, flatten: None, clarity: None,
         }));
-        let frame = Frame { width, height: 88., ..Default::default() };
+        let frame = Frame { width, height, ..Default::default() };
         let corners = Corners { radii, smooth: false, proportional: true, is_stroked: false };
         let shell = Shell { frame, radii: corners.fitted(width, frame.height), smooth: false };
         let mut scene = Scene::default();

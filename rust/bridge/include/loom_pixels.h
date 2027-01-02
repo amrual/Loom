@@ -12,7 +12,9 @@ typedef struct {
     uint8_t has_rect, extends_edges, linear_light, grayscale;
 } LoomPixelBlur;
 
-uint32_t loom_pixels_blur(uint8_t *_Nonnull pixels, size_t length, size_t width, size_t height, size_t stride,
+typedef struct { size_t width, height; } LoomPixelSize;
+
+uint32_t loom_pixels_blur(uint8_t *_Nonnull pixels, size_t length, LoomPixelSize *_Nullable size, size_t stride,
                           const LoomPixelBlur *_Nonnull passes, size_t count);
 
 #endif

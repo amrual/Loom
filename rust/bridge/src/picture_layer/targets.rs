@@ -238,6 +238,95 @@ mod tests {
     }
 
     #[test]
+    fn texture_pool_reuses_only_the_same_size() {
+        let tile = 10 * 10 * 4;
+        let mut t = Target { limit: 4 * tile, idle_limit: 4 * tile, width: 10, height: 10, ..target() };
+        apply(&mut t, ACQUIRE);
+        assert!(t.accepted && t.reuse == 0);
+        apply(&mut t, RETURN);
+        assert!(t.accepted && t.discard == 0);
+        (t.width, t.height) = (20, 5);
+        apply(&mut t, ACQUIRE);
+        assert!(t.accepted && t.reuse == 0 && t.discard == 0);
+        assert_eq!(find::<Mutex<Pool>>(t.pool).unwrap().lock().unwrap().idle.len(), 1);
+        (t.width, t.height) = (10, 10);
+        apply(&mut t, ACQUIRE);
+        assert!(t.accepted && t.reuse == 1);
+        assert_eq!((t.created, t.bytes), (2, 2 * tile));
+        assert!(crate::free(t.pool));
+    }
+
+    #[test]
+    fn texture_pool_evicts_oldest_for_new_size_or_idle_limit() {
+        let tile = 10 * 10 * 4;
+        for (limit, idle, count) in [(3, 3, 3), (8, 2, 4)] {
+            let mut t = Target { limit: limit * tile, idle_limit: idle * tile, width: 10, height: 10, ..target() };
+            for _ in 0..count {
+                apply(&mut t, ACQUIRE);
+                assert!(t.accepted && t.reuse == 0);
+            }
+            if count == limit {
+                apply(&mut t, ACQUIRE);
+                assert!(!t.accepted);
+            }
+            for _ in 0..2 {
+                apply(&mut t, RETURN);
+                assert!(t.accepted && t.discard == 0);
+            }
+            if count == limit {
+                (t.width, t.height) = (20, 5);
+                apply(&mut t, ACQUIRE);
+                assert_eq!(t.reuse, 0);
+            } else {
+                apply(&mut t, RETURN);
+                assert_eq!(find::<Mutex<Pool>>(t.pool).unwrap().lock().unwrap().idle.len(), 2);
+            }
+            assert!(t.accepted);
+            assert_eq!((t.discard, t.bytes), (1, 3 * tile));
+            let remaining = &["a", "b", "c"][t.discard..count - 1];
+            (t.width, t.height) = (10, 10);
+            apply(&mut t, ACQUIRE);
+            assert!(t.accepted);
+            assert_eq!(remaining[t.reuse - 1], "b");
+            assert!(crate::free(t.pool));
+        }
+    }
+
+    #[test]
+    fn texture_pool_charges_nothing_for_failed_or_rejected_allocations() {
+        let mut t = Target { limit: 800, idle_limit: 800, width: 10, height: 10, ..target() };
+        apply(&mut t, ACQUIRE);
+        assert!(t.accepted && t.reuse == 0);
+        apply(&mut t, CANCEL);
+        assert!(t.accepted);
+        for size in [(0, 4), (4, 8193), (30, 10)] {
+            (t.width, t.height) = size;
+            apply(&mut t, ACQUIRE);
+            assert!(!t.accepted);
+        }
+        assert_eq!((t.bytes, t.created), (0, 0));
+        assert!(crate::free(t.pool));
+    }
+
+    #[test]
+    fn texture_pool_drain_keeps_bytes_in_use() {
+        let tile = 10 * 10 * 4;
+        let mut t = Target { limit: 4 * tile, idle_limit: 4 * tile, width: 10, height: 10, ..target() };
+        for _ in 0..2 {
+            apply(&mut t, ACQUIRE);
+            assert!(t.accepted);
+        }
+        for bytes in [tile, 0] {
+            apply(&mut t, RETURN);
+            assert!(t.accepted);
+            apply(&mut t, DRAIN);
+            assert_eq!(t.bytes, bytes);
+            assert_eq!(find::<Mutex<Pool>>(t.pool).unwrap().lock().unwrap().idle.len(), 0);
+        }
+        assert!(crate::free(t.pool));
+    }
+
+    #[test]
     fn renderer_reuses_the_same_device_until_cleared_or_switched() {
         let mut t = target();
         assert_eq!(t.created, 0);

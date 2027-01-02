@@ -29,68 +29,52 @@ public struct LoomElementReach {
         self.frame = frame
     }
 
-    public var visibleFrame: CGRect {
-        var shown = frame(element).intersection(bounds)
-        var ancestor: Element? = element
-        while let current = ancestor {
-            if Self.isHidden(current) { return .null }
-            if current !== element && Self.clips(current) { shown = shown.intersection(frame(current)) }
-            ancestor = current.parent
-        }
-        return shown
-    }
-
-    public var isVisible: Bool {
-        let shown = visibleFrame
-        return !shown.isNull && !shown.isEmpty
-    }
-
-    public var obstacle: Obstacle? {
-        guard !isVisible else { return nil }
-        var ancestor: Element? = element
-        while let current = ancestor {
-            if Self.isHidden(current) { return .hidden(around: current === element ? nil : current.style.id.isEmpty ? "a view" : "#\(current.style.id)") }
-            ancestor = current.parent
-        }
+    private func ask(advice: Advice? = nil, responds: Bool = true) -> (visible: CGRect, obstacle: Obstacle?, hiddenReason: String?, tapProblem: String?) {
         let whole = frame(element)
-        if whole.isEmpty { return .empty }
-        if whole.intersection(bounds).isEmpty { return .outside }
-        ancestor = element.parent
-        while let current = ancestor {
-            if Self.clips(current), whole.intersection(frame(current)).isEmpty {
-                let name = current.kind.isScroll ? "its scroll view" : "a clipping view around it"
-                return .clipped(by: current.style.id.isEmpty ? name : "#\(current.style.id)")
-            }
-            ancestor = current.parent
+        var ancestors: [Value] = []
+        var parent = element.parent
+        while let current = parent {
+            let r = frame(current)
+            ancestors.append(.list([
+                .string(current.style.id), .bool(Self.isHidden(current)), .bool(Self.clips(current)), .bool(current.kind.isScroll),
+                .double(Double(r.minX)), .double(Double(r.minY)), .double(Double(r.width)), .double(Double(r.height))
+            ]))
+            parent = current.parent
         }
-        return .covered
-    }
-
-    public func hiddenReason(_ advice: Advice) -> String? {
-        guard let obstacle else { return nil }
-        switch obstacle {
-        case let .hidden(name): return "\(name.map { "\($0) around it" } ?? "it") is hidden or fully transparent"
-        case .empty: return "it has no size (\(place))"
-        case .outside: return "it is outside the \(Self.whole(bounds.width))×\(Self.whole(bounds.height)) viewport (\(place)); \(advice.outside)"
-        case let .clipped(name): return "it is clipped by \(name) (\(place)); \(advice.clipped)"
-        case .covered: return "it is not visible (\(place))"
+        guard var reader = loomPageAsk([
+            .string("elementReach"),
+            .double(Double(bounds.minX)), .double(Double(bounds.minY)), .double(Double(bounds.width)), .double(Double(bounds.height)),
+            .double(Double(whole.minX)), .double(Double(whole.minY)), .double(Double(whole.width)), .double(Double(whole.height)),
+            .bool(Self.isHidden(element)), .bool(element.style.disabled), .bool(responds),
+            .string(advice?.outside ?? ""), .string(advice?.clipped ?? ""), .list(ancestors)
+        ]), let hasVisible = reader.byte() else { return (.null, nil, nil, nil) }
+        let visible: CGRect
+        if hasVisible == 1, let x = reader.double(), let y = reader.double(), let w = reader.double(), let h = reader.double() {
+            visible = CGRect(x: x, y: y, width: w, height: h)
+        } else {
+            visible = .null
         }
+        guard let code = reader.byte(), let detail = reader.text(), let hasHidden = reader.byte() else { return (visible, nil, nil, nil) }
+        let obstacle: Obstacle?
+        switch code {
+        case 1: obstacle = .hidden(around: detail.isEmpty ? nil : detail)
+        case 2: obstacle = .empty
+        case 3: obstacle = .outside
+        case 4: obstacle = .clipped(by: detail)
+        case 5: obstacle = .covered
+        default: obstacle = nil
+        }
+        let hiddenReason = hasHidden == 1 ? reader.text() : nil
+        let tapProblem = reader.byte() == 1 ? reader.text() : nil
+        return (visible, obstacle, hiddenReason, tapProblem)
     }
 
-    public func tapProblem(_ advice: Advice, responds: (Element) -> Bool) -> String? {
-        if let hidden = hiddenReason(advice) { return hidden }
-        guard !element.style.disabled, !responds(element) else { return nil }
-        return "it does not respond to taps; give it .onTap { … }, or tap the Button, Toggle or other control itself"
-    }
-
-    private var place: String {
-        let r = frame(element)
-        return "x \(Self.whole(r.minX)), y \(Self.whole(r.minY)), \(Self.whole(r.width))×\(Self.whole(r.height))"
-    }
-
-    private static func whole(_ v: CGFloat) -> Int { v.isFinite ? Int(max(-1_000_000, min(1_000_000, v))) : 0 }
+    public var visibleFrame: CGRect { ask().visible }
+    public var isVisible: Bool { let shown = visibleFrame; return !shown.isNull && !shown.isEmpty }
+    public var obstacle: Obstacle? { ask().obstacle }
+    public func hiddenReason(_ advice: Advice) -> String? { ask(advice: advice).hiddenReason }
+    public func tapProblem(_ advice: Advice, responds: (Element) -> Bool) -> String? { ask(advice: advice, responds: responds(element)).tapProblem }
 
     static func isHidden(_ e: Element) -> Bool { e.style.hidden || e.style.opacity <= 0 }
-
     static func clips(_ e: Element) -> Bool { e.kind.isScroll || e.style.clip }
 }

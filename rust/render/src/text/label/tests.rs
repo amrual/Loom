@@ -130,6 +130,88 @@ fn an_empty_line_inside_a_joined_run_needs_no_shaping() {
 }
 
 #[test]
+fn fixed_width_stacks_wrap_align_and_truncate_at_the_line_limit() {
+    let label = |text: &str| {
+        let units: Vec<_> = text.encode_utf16().collect();
+        let font = Font { face: "Fixed".into(), size: 10. / 0.62, weight: 400., monospaced: true, ..Font::default() };
+        let source = Source {
+            units: &units,
+            spans: &[Span { end: units.len() as isize, style: 0 }],
+            looks: &[Look { ascent: 12., descent: 3., ..Look::default() }],
+            fonts: vec![font],
+            breaks: None,
+            readings: &editor::readings(text),
+        };
+        Label::open(source).unwrap()
+    };
+    let ellipsis = label("…");
+    let mark = ellipsis.line(0, 1, true).unwrap();
+    let lay = |text: &str, width, alignment, limit, mode| {
+        let label = label(text);
+        let ask = Ask {
+            length: -1, width, height: 15., spacing: 1., alignment,
+            stack: Stack { limit, mode }, ..Ask::default()
+        };
+        let mut last = None;
+        loop {
+            match label.stack(ask, |_, _| Ok(Mark { line: &mark, looks: ellipsis.looks() })) {
+                Ok(result) => break result.unwrap(),
+                Err(Missing::Letters(part)) => {
+                    assert_ne!(last, Some(part));
+                    label.reshape(part, &text.encode_utf16().collect::<Vec<_>>());
+                    last = Some(part);
+                }
+                Err(Missing::Mark { .. }) => unreachable!(),
+            }
+        }
+    };
+
+    let words = "one two three";
+    let wrapped = lay(words, 80., 0, 0, 0);
+    let ranges = wrapped.lines.iter().map(|l| (l.row.location, l.row.length)).collect::<Vec<_>>();
+    assert_eq!(ranges, [(0, 8), (8, 5)]);
+    assert_eq!((wrapped.width, wrapped.truncated), (70., false));
+    assert_eq!(wrapped.lines[1].row.y - wrapped.lines[0].row.y, wrapped.height / 2.);
+    let origins = |stack: &Stacked| stack.lines.iter().map(|l| l.row.x).collect::<Vec<_>>();
+    assert_eq!(origins(&wrapped), [0., 0.]);
+    assert_eq!(origins(&lay(words, 80., 1, 0, 0)), [0., 10.]);
+    assert_eq!(origins(&lay(words, 80., 2, 0, 0)), [0., 20.]);
+
+    let mixed = "long line\naא";
+    let natural = lay(mixed, 200., 3, 2, 0);
+    let last = natural.lines.last().unwrap().row;
+    assert!(!last.starts_rtl && last.contains_rtl && last.x > 0.);
+    assert_eq!(lay(mixed, 200., 4, 2, 0).lines.last().unwrap().row.x, 0.);
+    assert_eq!(lay(mixed, 200., 3, 0, 0).lines.last().unwrap().row.x, 0.);
+
+    let limited = lay(words, 80., 0, 1, 0);
+    assert!(limited.truncated && limited.width <= 80.);
+    assert_eq!(limited.lines.len(), 1);
+    let single = lay(words, 50., 0, 0, 3);
+    assert!(single.truncated && single.width <= 50.);
+    assert!(!lay("one", 50., 0, 1, 0).truncated);
+
+    let breaks = lay("a\n\nb\n", 80., 0, 0, 0);
+    assert_eq!(breaks.lines.iter().map(|l| l.row.length).sum::<isize>(), 5);
+    assert_eq!(breaks.lines.len(), 3);
+
+    let exact = lay("one two", 70., 0, 1, 1);
+    assert_eq!((exact.truncated, exact.lines.len(), exact.width), (false, 1, 70.));
+    assert_eq!((exact.lines[0].row.location, exact.lines[0].row.length), (0, 7));
+    assert!(!exact.lines[0].placed.iter().any(|g| g.token));
+
+    for (text, mode, length, width, expected) in [
+        ("ab\ncdef", 1, 7, 40., "ab\nc…"),
+        ("ab\ncdefgh", 0, 2, 30., "ab…"),
+    ] {
+        let result = lay(text, 40., 0, 1, mode);
+        assert_eq!((result.truncated, result.lines.len(), result.width), (true, 1, width));
+        assert_eq!((result.lines[0].row.location, result.lines[0].row.length), (0, length));
+        assert_eq!(shown(text, &result.lines[0]), expected);
+    }
+}
+
+#[test]
 fn a_stack_that_asks_for_letters_and_a_mark_goes_on_where_it_stopped() {
     let letters: Vec<_> = (0..60).map(|location| Letter { location, length: 1, advance: 5., color: false }).collect();
     let spans = [Span { end: 60, style: 0 }];

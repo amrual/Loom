@@ -2,7 +2,7 @@
 import AppKit
 import XCTest
 @testable import LoomCompiler
-@_spi(LoomBench) @testable import LoomUI
+@testable import LoomUI
 
 final class TestAnimationClockTests: XCTestCase {
     @MainActor func testSubscribersUseExactFrameIntervalsAndStayLocalToTheView() throws {

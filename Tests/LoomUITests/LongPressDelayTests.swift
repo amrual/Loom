@@ -146,22 +146,21 @@ extension PageInteractionTests {
     }
 
     func testStationaryPressStillActivatesAndCanRestoreScaling() throws {
-        let previous = LoomPlatformView.allowsPressScaling
-        defer { LoomPlatformView.allowsPressScaling = previous }
+        hold(LoomPlatformView.allowsPressScaling, false) { LoomPlatformView.allowsPressScaling = $0 }
         let view = try hostedPage(Self.fixture("interaction-stationary-press-still-activates-and-can-restore-scaling"))
         let action = try XCTUnwrap(view.element(id: "action"))
         let playing = { view.attachmentLayers(id: "action").map { $0.animationKeys() ?? [] } }
         let point = CGPoint(x: view.rect(of: action).midX, y: view.rect(of: action).midY)
         var taps = 0
         view.onEmit = { name, _ in if name == "forward" { taps += 1 } }
-        LoomPlatformView.allowsPressScaling = false
-        view.updateNow()
         for _ in 0..<2 {
             view.mouseDown(with: event(view, .leftMouseDown, point))
+            view.updateNow()
             XCTAssertEqual(playing(), [[]])
             XCTAssertNil(view.layer?.animation(forKey: "loom.pressScale"))
             view.mouseUp(with: event(view, .leftMouseUp, point))
         }
+        view.updateNow()
         XCTAssertEqual(taps, 2)
         XCTAssertTrue(view.pressRow(action, on: true))
         XCTAssertEqual(playing(), [[]])
@@ -221,8 +220,7 @@ extension PageInteractionTests {
             events.append(event)
             if event == "end" {
                 XCTAssertEqual(args.last, .null)
-                view?.runtime.set("locked", .bool(false))
-                view?.updateNow()
+                if let view { set(view, "locked", .bool(false)) }
             }
         }
         let slider = try XCTUnwrap(view.element(id: "bar"))

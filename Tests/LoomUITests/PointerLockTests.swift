@@ -145,7 +145,7 @@ final class PointerLockTests: LoomUITestCase {
         XCTAssertEqual(fade.values as? [Double], [0, 1, 1, 0])
         let ink = view.theme.color(nil, default: "background"), scale = label.contentsScale
         let caption = LoomCoreTextBackend.Label(try XCTUnwrap(view.inputCaptureHint), font: LoomFont.systemFont(ofSize: 12, weight: .medium), color: ink)
-        let plan = LoomCaptureHintPlan(text: caption.size, width: view.bounds.width, top: 0)
+        let plan = LoomPointerLockBridge.hintLayout(text: caption.size, width: view.bounds.width, top: 0)
         XCTAssertEqual(pill.bounds.size, plan.frame.size)
         XCTAssertEqual(pill.cornerRadius, plan.frame.height / 2)
         XCTAssertEqual(label.frame, plan.label)

@@ -350,8 +350,9 @@ extension LoomPageLayers {
 enum LoomWindowActivity {
     static let shared = LoomWindowActivityObserver<AnyObject, LoomPlatformView>(
         windowOfView: { $0.owningWindow },
-        changes: LoomNativeWindowChanges.names(key: .key, main: .main, application: .application, display: .display, occlusion: .occlusion)
+        changes: LoomNativeWindowChanges.names(key: .key, main: .main, application: .application, display: .display, occlusion: .occlusion,
+                                               resignKey: .resignKey, resignActive: .resignActive)
     ) { host, change in
-        if change != .display { (host as? LoomMacPageView)?.windowStateChanged() }
+        if change != .display { (host as? LoomMacPageView)?.windowStateChanged(resigned: change == .resignKey || change == .resignActive) }
     }
 }

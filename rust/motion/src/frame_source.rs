@@ -288,6 +288,24 @@ impl<P> FrameStore<P> {
         self.kept_owners.insert(owner);
     }
 
+    fn in_another_size(&self, frame: &FrameKey, source: &MediaSource<'_>, wanted: Option<usize>) -> Option<(&FrameKey, usize)> {
+        let side = |frame: &FrameKey| (u64::from(frame.width), u64::from(frame.height));
+        let (width, height) = side(frame);
+        self.pictures
+            .iter()
+            .filter(|(other, pictures)| {
+                let (w, h) = side(other);
+                other.key == frame.key && *other != frame && !pictures.frames.is_empty() && (w * height).abs_diff(h * width) <= w.max(h)
+            })
+            .filter_map(|(other, pictures)| {
+                let range = source.range(pictures.total)?;
+                let is_held = |at: &usize| (range.0..=range.1).contains(at) && pictures.frames.contains_key(at);
+                let near = || pictures.on_screen.or(pictures.latest).filter(|_| source.repeats() && source.resting(range).is_none());
+                Some((other, source.resting(range).or(wanted).filter(is_held).or_else(|| near().filter(is_held))?))
+            })
+            .min_by_key(|(other, _)| (other.width < frame.width, other.width.abs_diff(frame.width)))
+    }
+
     pub fn show(&mut self, owner: u64, element: u64, name: &str, width: u32, height: u32, is_shown: bool) -> FrameShown {
         let mut shown = FrameShown { index: None, moves: false, next_event: None, identical_frames: false, tintable: false, events: Vec::new() };
         let Some(source) = MediaSource::read(name) else { return shown };
@@ -476,6 +494,11 @@ impl<P> FrameStore<P> {
         if is_broken {
             shown.events.retain(|event| !matches!(event, MediaEvent::Ended { .. }));
         }
+        let picture = picture.or_else(|| {
+            let (other, at) = self.in_another_size(&frame, &source, ahead.first().copied())?;
+            (shown.index, shown.tintable) = (Some(at), self.pictures.get(other)?.tintable);
+            Some((other.clone(), at))
+        });
         self.unplay(element);
         let name = self.elements.remove(&element).map(|known| known.name).filter(|known| known == name).unwrap_or_else(|| name.to_owned());
         self.elements.insert(element, Element { name, clock: id, frame, picture, index, ahead, turn, told, has_failed, shown_in_view: is_shown, is_still_reel: false });
@@ -815,6 +838,9 @@ impl<P> FrameStore<P> {
                 });
             }
         }
+        for (_, pictures) in self.pictures.iter_mut().filter(|(other, pictures)| other.key == frame.key && pictures.frames.is_empty()) {
+            pictures.failed = false;
+        }
         true
     }
 
@@ -935,7 +961,7 @@ impl<P> FrameStore<P> {
         let Some((frame, _)) = self.pictures.iter().find(|(_, p)| p.asked.is_some_and(|ask| ask.request == request)) else {
             return Vec::new();
         };
-        self.elements.iter().filter_map(|(&id, item)| (item.frame == *frame).then_some(id)).collect()
+        self.elements.iter().filter_map(|(&id, item)| (item.frame == *frame || item.frame.key == frame.key && item.picture.is_none()).then_some(id)).collect()
     }
 
     pub fn is_settled(&self, owner: u64, element: u64) -> bool {
@@ -1184,6 +1210,33 @@ mod tests {
             assert_eq!(host.see(3., &[(1, name)]), [Some(end)]);
             assert!(host.log().is_empty());
         }
+    }
+
+    #[test]
+    fn a_page_draws_a_loaded_picture_in_every_size_that_waits_for_it() {
+        let mut host = Host::started(10, 30, LOOP);
+        let see = |host: &mut Host, side: u32| {
+            host.store.begin(0, 0.1, true, false);
+            host.store.show(0, 1, LOOP, 8, 8, true);
+            let shown = host.store.show(0, 2, LOOP, side, side, true).index;
+            host.store.end(0);
+            shown
+        };
+        assert_eq!(see(&mut host, 16), None);
+        let asks: Vec<_> = std::iter::from_fn(|| host.store.take_ask()).collect();
+        let [FrameAsk::Frames { request: small, count, .. }, FrameAsk::Frames { request: large, .. }] = asks[..] else { panic!("{asks:?}") };
+        host.store.frames_failed(large);
+        assert_eq!(see(&mut host, 16), None);
+        assert!(host.store.take_ask().is_none());
+        let mut waiting = host.store.awaiting(small);
+        waiting.sort_unstable();
+        assert_eq!(waiting, [(0, 1), (0, 2)]);
+        assert!(host.store.deliver(small, 32, &vec![7; 256 * count]));
+        assert_eq!(see(&mut host, 16), Some(0));
+        assert_eq!(host.store.pixels(0, 2).map(|pixels| pixels.row_bytes), Some(32));
+        assert!(!host.store.is_settled(0, 2));
+        assert!(matches!(host.store.take_ask(), Some(FrameAsk::Frames { frame, .. }) if frame.width == 16));
+        assert_eq!(see(&mut host, 24), Some(0));
     }
 
     #[test]

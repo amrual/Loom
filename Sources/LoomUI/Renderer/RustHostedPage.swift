@@ -49,7 +49,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     var guessing: (() -> Void)?
     var isAwake = true, framesCurrent = false
     var pinScroll: (UInt64, CGPoint)?
-    private var landing: [ElementLink] = [], skipsEntrances = false
+    private var skipsEntrances = false
     private var concealed: [ElementLink] = [], flown: Flights.Mark?, concealsAgain = false, holds: [(element: ElementLink?, at: Double)] = []
     private(set) var airborne: [UInt64] = [], held: [UInt64] = []
     private var hostPress: ElementLink?
@@ -61,7 +61,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         fileprivate init(_ id: Int, _ page: RustHostedPage) { (self.id, self.page) = (id, page) }
         deinit { page?.drop([id]) }
     }
-    private var slides: [(row: ElementLink, move: [Value])] = [], ghosts: [AnyHashable: (row: Int, until: Double)] = [:], hasTurned = false, slotsMoved = false, drafts: [Value] = [], found: [Value] = [], followed: Double??
+    private var slides: [(row: ElementLink, move: [Value])] = [], ghosts: [AnyHashable: (row: Int, until: Double)] = [:], slotsMoved = false, drafts: [Value] = [], followed: Double??
     private var uncovered: [ObjectIdentifier: Double] = [:], hasStepped = false
     private(set) var isMoving = false, clearsTokens = false, deadline = Double.infinity
     private(set) var listsMoved = false, scrollGeneration = 0, scrolls: [LoomRustScroll] = [], surface: Surface?
@@ -548,23 +548,6 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         return changed == 0 || tick()
     }
 
-    func giveFound(of screen: Screen) -> Bool {
-        let turned = hasTurned
-        if turned { hasTurned = false; screen.rowsChanged?() }
-        if !screen.painter.found.isEmpty, screen.runtime.hasPendingChanges { _ = screen.runtime.flush() }
-        var known: [ObjectIdentifier: [Value]] = [:]
-        let new = screen.painter.found.values.joined().compactMap { mark -> Value? in
-            guard let e = mark.element, mark.text == e.textRuns, let way = runtime.pagePath(to: e, &known) else { return nil }
-            let sides = mark.rects.flatMap { [$0.minX, $0.minY, $0.width, $0.height] }, ink = [mark.ink.r, mark.ink.g, mark.ink.b, mark.ink.a]
-            return .list([.list(way), .list(ink.map { .double($0) }), .list(sides.map { .double($0) })])
-        }
-        guard new != found || turned && !new.isEmpty else { return true }
-        found = new
-        return observe([.string("found"), .list(new)]) != nil && tick()
-    }
-
-    func land(_ e: Element) { landing.append(e.link) }
-
     func skipNextEntrances() { skipsEntrances = true }
 
     func placement(of element: Element) -> BodyPlacement? {
@@ -663,12 +646,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
 
     func followHost(_ screen: Screen) -> Bool {
         skipsEntrances = false
-        guard !landing.isEmpty || !screen.focusPulses.isEmpty else { return true }
-        var known: [ObjectIdentifier: [Value]] = [:]
-        let ways = landing.compactMap { $0.element.flatMap { runtime.pagePath(to: $0, &known) }.map(Value.list) }
-        landing = []
-        if !ways.isEmpty, observe([.string("landMotions"), .list(ways)]) == nil { return false }
-        guard !screen.focusPulses.isEmpty else { return tick() }
+        guard !screen.focusPulses.isEmpty else { return true }
         let pulses = screen.focusPulses
         screen.focusPulses = []
         let signs = pulses.compactMap { pulse in pulse.target.element.map { Value.list([.int(0), .string($0.style.id), .double(pulse.start)]) } }
@@ -680,34 +658,6 @@ final class RustHostedPage: ElementBodies, HostTextCache {
 
     func revealFocus(_ element: Element) {
         if let path = path(element) { _ = send([[.int(19), .list(path)]], at: .zero, modifiers: 0) }
-    }
-
-    private weak var glassPage: LoomBridgeObject?
-
-    func glassPose(of element: Element, time: Double) -> Affine? {
-        guard let path = path(element), var data = observe([.string("glassPresses"), .list(path), .double(time)]),
-              let sx = data.double(), let sy = data.double(), let dx = data.double(), let dy = data.double() else { return nil }
-        let anchor = element.style.transformAnchor, size = element.layerFrame.size
-        return Affine(a: sx, d: sy, tx: Double(size.width * anchor.x) * (1 - sx) + dx, ty: Double(size.height * anchor.y) * (1 - sy) + dy)
-    }
-
-    func giveGlassPresses(of screen: Screen) -> Bool {
-        let painter = screen.painter
-        guard painter.glassPressesChanged || (!painter.externalGlassPresses.isEmpty && glassPage !== page) else { return true }
-        var known: [ObjectIdentifier: [Value]] = [:]
-        let poses: [Value] = painter.externalGlassPresses.values.compactMap { press in
-            guard press.forwarded, let element = press.element, element.style.id == press.id, painter.canPressGlass(element, in: screen.runtime.root),
-                  let path = screen.runtime.pagePath(to: element, &known) else { return nil }
-            let pose = press.target
-            var data: [Value] = [.list(path), .double(pose.m11), .double(pose.m22), .double(pose.m41), .double(pose.m42)]
-            if let lift = press.lift { data += [.double(press.start), .bool(lift)] }
-            return .list(data)
-        }
-        guard observe([.string("glassPresses"), .list(poses)]) != nil else { return false }
-        glassPage = page
-        painter.externalGlassPresses = painter.externalGlassPresses.filter { $0.value.element != nil && !$0.value.target.isIdentity }
-        painter.glassPressesChanged = false
-        return tick()
     }
 
     func ghost(of row: Element) -> RowGhost? {
@@ -809,7 +759,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         (hasRow, hasLiftedRow, clearsTokens) = (motion.flags & 32 != 0, motion.hasLiftedRow, motion.flags & 64 != 0)
         (hasTab, holdsTab) = (motion.tab & 1 != 0, motion.tab & 2 != 0)
         if !scrolls.elementsEqual(motion.scrolls, by: { $0.identity == $1.identity && $0.offset == $1.offset && $0.lead == $1.lead }) {
-            (scrollGeneration, hasTurned, listsMoved, slotsMoved, concealsAgain, framesCurrent) = (scrollGeneration &+ 1, true, true, true, true, false)
+            (scrollGeneration, listsMoved, slotsMoved, concealsAgain, framesCurrent) = (scrollGeneration &+ 1, true, true, true, false)
         }
         hasSwipeNews = hasSwipeNews || motion.flags & 8 != 0
         (isMoving, needsHostTexts, deadline, scrolls) = (motion.flags & 1 != 0, motion.needsHostTexts, motion.deadline, motion.scrolls)
@@ -893,11 +843,11 @@ extension Screen {
         held.followSwipes()
         guard held.followPage(self) else { return failure("scroll path of another page") }
         painter.rowMoves.removeSettled(at: time)
-        guard held.startSlides(), held.giveDrafts(of: self), held.giveFound(of: self), held.giveRaised(of: self),
+        guard held.startSlides(), held.giveDrafts(of: self), held.giveRaised(of: self),
               held.uncover(type.spoilers) else { return failure("rows") }
         runtime.retirePageRows()
         guard held.conceal(in: self, flights: painter.flights), held.giveHolds() else { return failure("views that the app hides or holds") }
-        guard held.followHost(self), held.giveGlassPresses(of: self) else { return failure("effects") }
+        guard held.followHost(self) else { return failure("effects") }
         if let selection = painter.selection {
             if runtime.hasPendingChanges { _ = runtime.flush() }
             painter.selection = selection.element.flatMap { e in

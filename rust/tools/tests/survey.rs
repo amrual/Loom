@@ -164,6 +164,140 @@ fn changed_survey_keeps_tracked_paths_relative_to_the_selected_project() {
 }
 
 #[test]
+fn changed_survey_follows_imports_outside_comments_and_strings() {
+    use std::{path::PathBuf, process::Command};
+
+    struct Repository(PathBuf);
+    impl Drop for Repository {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let root = Repository(
+        std::env::temp_dir().join(format!("loom-survey-imports-{}", std::process::id())),
+    );
+    let project = root.0.join("Loom");
+    fs::create_dir_all(project.join("pages")).unwrap();
+    fs::create_dir_all(project.join("modules")).unwrap();
+    let base = r#"func title() = "Base""#;
+    let bridge = "  import base from \"./base.loom\"\nfunc title() = base.title()";
+    for (path, text) in [
+        ("modules/base.loom", base),
+        ("modules/bridge.loom", bridge),
+        (
+            "pages/plain.loom",
+            "import base from \"../modules/base.loom\"\nText(base.title())",
+        ),
+        (
+            "pages/indented.loom",
+            "   import base from \"../modules/base.loom\"\nText(base.title())",
+        ),
+        (
+            "pages/tabbed.loom",
+            "\timport\tbase from \"../modules/base.loom\"\nText(base.title())",
+        ),
+        (
+            "pages/transitive.loom",
+            "import bridge from \"../modules/bridge.loom\"\nText(bridge.title())",
+        ),
+        (
+            "pages/comment.loom",
+            "  // import base from \"../modules/base.loom\"\nText(\"Unaffected\")",
+        ),
+        (
+            "pages/block-comment.loom",
+            r#"/*
+  import base from "../modules/base.loom"
+*/
+Text("Unaffected")"#,
+        ),
+        (
+            "pages/raw-string.loom",
+            r#"Text("""
+  import base from "../modules/base.loom"
+""")"#,
+        ),
+        ("pages/unrelated.loom", "Text(\"Unaffected\")"),
+    ] {
+        fs::write(project.join(path), text).unwrap();
+    }
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&root.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=Local fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "fixture",
+    ]);
+
+    let run = |selection: &str, case: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .arg("survey")
+            .arg(&project)
+            .args([selection, "--cases", case, "--open-only", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let text = std::str::from_utf8(&output.stdout).unwrap();
+        text.lines()
+            .map(|line| json::parse(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let all = run("--all", "default");
+    let summary = all.last().unwrap();
+    assert_eq!(summary.integer("screens"), Some(10), "{summary:?}");
+    assert_eq!(summary.integer("findings"), Some(0), "{all:?}");
+
+    let selected = || {
+        // These fixtures have no loading case, so each selected path has a
+        // result line even when opening its default case produces no finding.
+        let output = run("--changed", "loading");
+        output
+            .iter()
+            .filter_map(|row| row.string("screen").map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    assert!(selected().is_empty());
+    fs::write(
+        project.join("modules/base.loom"),
+        r#"func title() = "Changed""#,
+    )
+    .unwrap();
+    assert_eq!(
+        selected(),
+        [
+            "modules/base.loom",
+            "modules/bridge.loom",
+            "pages/indented.loom",
+            "pages/plain.loom",
+            "pages/tabbed.loom",
+            "pages/transitive.loom",
+        ]
+    );
+    fs::write(project.join("modules/base.loom"), base).unwrap();
+    fs::write(
+        project.join("modules/bridge.loom"),
+        format!("{bridge}\n// changed"),
+    )
+    .unwrap();
+    assert_eq!(selected(), ["modules/bridge.loom", "pages/transitive.loom"]);
+}
+
+#[test]
 fn changed_telegram_engine_pin_checks_all_host_screens() {
     use std::{
         path::PathBuf,

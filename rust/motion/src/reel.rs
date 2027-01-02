@@ -199,12 +199,14 @@ impl<P> FrameStore<P> {
             SourceState::Opening(self.request)
         };
         let opened = self.sources.entry(frame.key.clone()).or_insert_with(|| Source { state: open(), used: now, visible: true });
-        if is_new && matches!(opened.state, SourceState::Failed) && !self.elements.contains_key(&at) {
+        let mounts = is_new && !self.elements.contains_key(&at);
+        if mounts && matches!(opened.state, SourceState::Failed) {
             opened.state = open();
         }
         opened.used = now;
         let pictures = self.pictures.entry(frame.clone()).or_default();
         pictures.used = now;
+        pictures.failed &= !mounts || !pictures.frames.is_empty();
         let mut told = self.elements.get(&at).and_then(|known| known.told.clone());
         let mut has_failed = self.elements.get(&at).is_some_and(|known| known.has_failed && known.frame.key == frame.key);
         let mut ahead = Vec::new();
@@ -354,11 +356,14 @@ impl<P> FrameStore<P> {
             reel.preview = pictures.on_screen.filter(|at| pictures.frames.contains_key(at));
             reel.tintable = pictures.tintable;
         }
+        let is_broken = matches!(opened.state, SourceState::Failed) || pictures.failed;
         if let Some(index) = reel.preview.or_else(|| reel.frames.first().copied()) {
             pictures.on_screen = Some(index);
             reel.key = Some(frame.clone());
+        } else if let Some((other, at)) = self.in_another_size(&frame, &source, ahead.first().copied()) {
+            (reel.preview, reel.key) = (Some(at), Some(other.clone()));
+            reel.tintable = self.pictures.get(other).is_some_and(|pictures| pictures.tintable);
         }
-        let is_broken = matches!(opened.state, SourceState::Failed) || pictures.failed;
         if is_broken && !has_failed {
             reel.events.push(MediaEvent::Failed);
             has_failed = true;
@@ -720,6 +725,40 @@ mod tests {
         assert!(told.len() <= 1, "{told:?}");
         store.forget(0, 1);
         assert!(store.elements.is_empty());
+    }
+
+    #[test]
+    fn two_sizes_of_a_late_picture_both_show_its_first_frame_even_after_one_failed() {
+        let (row, bubble) = ("frames:a:loop:rate=30:tint", "frames:a:loop");
+        for fails in [false, true] {
+            let mut store: FrameStore<()> = FrameStore::default();
+            store.clock_at(1., true, false);
+            assert_eq!(store.reel(0, 1, row, 16, 16, true, 1024).preview, None);
+            assert_eq!(store.reel(0, 2, bubble, 20, 20, true, 1024).preview, None);
+            assert!(drain(&mut store, 10).is_empty());
+            store.clock_at(40., true, false);
+            store.reel(0, 1, row, 16, 16, true, 1024);
+            let small = drain(&mut store, 10).remove(0);
+            if fails {
+                store.frames_failed(small.0);
+                assert_eq!(store.reel(0, 1, row, 16, 16, true, 1024).events, [MediaEvent::Failed]);
+                assert!(drain(&mut store, 10).is_empty());
+                store.reel(0, 3, row, 16, 16, true, 1024);
+                let again = drain(&mut store, 10).remove(0);
+                store.frames_failed(again.0);
+            }
+            store.reel(0, 2, bubble, 20, 20, true, 1024);
+            let large = drain(&mut store, 10).remove(0);
+            let key = large.1.clone();
+            give(&mut store, large, 0);
+            let shown = store.reel(0, 1, row, 16, 16, true, 1024);
+            assert_eq!((shown.preview, shown.key), (Some(0), Some(key)), "{fails}");
+            let asked = drain(&mut store, 10);
+            assert_eq!(asked.len(), usize::from(fails));
+            give(&mut store, asked.into_iter().next().unwrap_or(small), 0);
+            let own = store.reel(0, 1, row, 16, 16, true, 1024);
+            assert_eq!((own.preview, own.key.map(|key| key.width)), (Some(0), Some(16)), "{fails}");
+        }
     }
 
     #[test]

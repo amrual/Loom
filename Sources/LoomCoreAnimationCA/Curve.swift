@@ -115,11 +115,6 @@ public extension LoomTransform3D {
     }
 }
 
-package enum LoomCubeTurn {
-    package static let key = LoomCubeTurnPlan.key
-    package static let fadeKey = LoomCubeTurnPlan.fadeKey
-}
-
 public extension LoomRevealMotion {
     static func flash(frame: CGRect, color: CGColor?, delay: Double, in host: CALayer) -> CALayer {
         let flash = CALayer()

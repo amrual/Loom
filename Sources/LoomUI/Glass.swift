@@ -148,17 +148,10 @@ final class LoomRootLayer: CALayer {
     }
 }
 
-extension LoomGlassSpecPolicy {
-    static func lightness(_ c: CGColor) -> CGFloat {
-        guard let rgb = c.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components, rgb.count >= 3 else { return 1 }
-        return LoomGlassSpecPolicy.lightness(rgb)
-    }
-}
-
 extension LoomPageLayers {
     func glassOutline(_ l: CALayer, _ data: String) -> CGPath? {
         guard !data.isEmpty, let path = LoomPathData.path(data) else { return nil }
-        var fit = LoomEffectGeometry.fit(path.boundingBoxOfPath, in: l.bounds)
+        var fit = LoomPathPlacement.fit(path.boundingBoxOfPath, in: l.bounds.size)
         return path.copy(using: &fit)
     }
 }

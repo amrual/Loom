@@ -1,7 +1,170 @@
 use crate::number::unit;
-use crate::{KeyframeClock, KeyframeOptions, Segments, Size, Timing, Track};
+use crate::{KeyframeClock, KeyframeOptions, Point, Rect, Segments, Size, Timing, Track};
 
 const LIMIT: f64 = 1e6;
+
+pub const MASK_TRACKS: [&str; 5] = ["maskWidth", "maskHeight", "maskRadius", "maskX", "maskY"];
+
+fn bounded_by(value: f64, limit: f64) -> f64 {
+    if value.is_finite() { value.clamp(-limit, limit) } else { 0.0 }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaskFrame {
+    pub rect: Rect,
+    pub radius: f64,
+    pub inverted: bool,
+    pub is_continuous: bool,
+}
+
+impl MaskFrame {
+    pub fn new(rect: Rect, radius: f64, inverted: bool, is_continuous: bool) -> Self {
+        Self {
+            rect,
+            radius: radius.min(rect.size.width / 2.0).min(rect.size.height / 2.0).max(0.0),
+            inverted,
+            is_continuous,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaskTrack {
+    pub name: &'static str,
+    pub path: &'static str,
+    pub values: Vec<f64>,
+    pub additive: bool,
+}
+
+pub struct MaskPlan {
+    pub samples: [Option<Channel>; 5],
+    layer: Rect,
+    limit: f64,
+    inverted: bool,
+    continuous: bool,
+    circular: bool,
+}
+
+impl MaskPlan {
+    pub fn new(
+        input: [Option<(Vec<f64>, Option<Timing>)>; 5],
+        options: &KeyframeOptions,
+        layer: Rect,
+        y_sign: f64,
+        limit: f64,
+        inverted: bool,
+        continuous: bool,
+        circular: bool,
+    ) -> Option<Self> {
+        let mut any = false;
+        let mut samples = [const { None }; 5];
+        for (index, item) in input.into_iter().enumerate() {
+            let Some((values, own)) = item else { continue };
+            if values.is_empty() {
+                continue;
+            }
+            any = true;
+            let shifts = index >= 3;
+            let sign = if index == 4 { y_sign } else { 1.0 };
+            let cleaned: Vec<f64> = values
+                .into_iter()
+                .map(|v| {
+                    let b = bounded_by(v, limit);
+                    if shifts { b * sign } else { b.max(0.0) }
+                })
+                .collect();
+            let segments = Segments::new(cleaned.len(), options, own);
+            samples[index] = Some(Channel { values: cleaned, segments });
+        }
+        any.then_some(Self { samples, layer, limit, inverted, continuous, circular })
+    }
+
+    pub fn inverted(&self) -> bool {
+        self.inverted
+    }
+
+    pub fn ring(&self) -> f64 {
+        if !self.inverted {
+            return 0.0;
+        }
+        let whole_w = bounded_by(self.layer.size.width, self.limit);
+        let whole_h = bounded_by(self.layer.size.height, self.limit);
+        let shift = [3, 4]
+            .into_iter()
+            .filter_map(|i| self.samples[i].as_ref())
+            .flat_map(|c| c.values.iter().map(|v| v.abs()))
+            .fold(0.0_f64, f64::max);
+        whole_w + whole_h + 2.0 * shift
+    }
+
+    pub fn bounds(&self) -> Rect {
+        let size = self.shown(f64::INFINITY, None, false).rect.size;
+        let ring = self.ring();
+        Rect::new(0.0, 0.0, size.width + 2.0 * ring, size.height + 2.0 * ring)
+    }
+
+    pub fn position(&self) -> Point {
+        let rect = self.shown(f64::INFINITY, None, false).rect;
+        Point { x: rect.origin.x + rect.size.width / 2.0, y: rect.origin.y + rect.size.height / 2.0 }
+    }
+
+    pub fn radius(&self) -> f64 {
+        self.samples[2].as_ref().and_then(|c| c.values.last().copied()).unwrap_or(0.0) + self.ring()
+    }
+
+    pub fn is_continuous(&self, smooth: bool) -> bool {
+        self.continuous || !self.circular && smooth
+    }
+
+    pub fn tracks(&self) -> Vec<MaskTrack> {
+        let ring = self.ring();
+        let specs: [(usize, &'static str, &'static str, bool); 5] = [
+            (0, "maskWidth", "bounds.size.width", false),
+            (1, "maskHeight", "bounds.size.height", false),
+            (2, "maskRadius", "cornerRadius", false),
+            (3, "maskX", "position.x", true),
+            (4, "maskY", "position.y", true),
+        ];
+        specs
+            .into_iter()
+            .filter_map(|(index, name, path, additive)| {
+                let sampled = self.samples[index].as_ref()?;
+                let last = sampled.values.last().copied().unwrap_or(0.0);
+                let values = sampled
+                    .values
+                    .iter()
+                    .map(|&v| match index {
+                        0 | 1 => v + 2.0 * ring,
+                        2 => v + ring,
+                        _ => v - last,
+                    })
+                    .collect();
+                Some(MaskTrack { name, path, values, additive })
+            })
+            .collect()
+    }
+
+    pub fn shown(&self, progress: f64, frame: Option<Rect>, smooth: bool) -> MaskFrame {
+        let value = |index: usize| {
+            self.samples[index]
+                .as_ref()
+                .map(|c| bounded_by(Track { values: &c.values, segments: &c.segments }.value(progress), self.limit))
+        };
+        let bounds = frame.unwrap_or(self.layer);
+        let whole_w = bounded_by(bounds.size.width, self.limit);
+        let whole_h = bounded_by(bounds.size.height, self.limit);
+        let width = value(0).unwrap_or(whole_w).max(0.0);
+        let height = value(1).unwrap_or(whole_h).max(0.0);
+        let x = bounds.origin.x + (whole_w - width) / 2.0 + value(3).unwrap_or(0.0);
+        let y = bounds.origin.y + (whole_h - height) / 2.0 + value(4).unwrap_or(0.0);
+        MaskFrame::new(Rect::new(x, y, width, height), value(2).unwrap_or(0.0), self.inverted, self.is_continuous(smooth))
+    }
+
+    pub fn reveal_frames(&self) -> Vec<(f64, Rect)> {
+        let Some(width) = self.samples[0].as_ref() else { return Vec::new() };
+        width.segments.keys().iter().map(|&t| (t, self.shown(t, None, false).rect)).collect()
+    }
+}
 
 pub struct Channel {
     pub values: Vec<f64>,
@@ -392,5 +555,122 @@ mod pose_tests {
         assert_eq!(mask_sign(true, 1.), 1.);
         assert_eq!(mask_sign(true, -1.), -1.);
         assert_eq!(mask_sign(false, -1.), 1.);
+    }
+}
+
+#[cfg(test)]
+mod mask_plan_tests {
+    use super::*;
+
+    const LAYER: Rect = Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 100.0, height: 60.0 } };
+
+    fn plan(
+        entries: &[(&str, &[f64])],
+        y_sign: f64,
+        inverted: bool,
+        continuous: bool,
+        circular: bool,
+    ) -> Option<MaskPlan> {
+        let mut input = [const { None }; 5];
+        for &(name, values) in entries {
+            if let Some(index) = MASK_TRACKS.iter().position(|&track| track == name) {
+                input[index] = Some((values.to_vec(), None));
+            }
+        }
+        MaskPlan::new(input, &KeyframeOptions::default(), LAYER, y_sign, f64::MAX, inverted, continuous, circular)
+    }
+
+    #[test]
+    fn the_mask_rests_where_its_last_frame_leaves_it() {
+        let p = plan(&[("maskWidth", &[10.0, 40.0]), ("maskX", &[-30.0, 5.0]), ("maskRadius", &[0.0, 8.0])], 1.0, false, false, false).unwrap();
+        assert_eq!(p.bounds(), Rect::new(0.0, 0.0, 40.0, 60.0));
+        assert_eq!(p.position(), Point { x: 55.0, y: 30.0 });
+        assert_eq!(p.radius(), 8.0);
+        assert_eq!(p.ring(), 0.0);
+        let tracks = p.tracks();
+        assert_eq!(tracks.iter().map(|t| t.name).collect::<Vec<_>>(), vec!["maskWidth", "maskRadius", "maskX"]);
+        assert_eq!(tracks.iter().map(|t| t.path).collect::<Vec<_>>(), vec!["bounds.size.width", "cornerRadius", "position.x"]);
+        assert_eq!(tracks.iter().map(|t| t.additive).collect::<Vec<_>>(), vec![false, false, true]);
+        assert_eq!(tracks[2].values, vec![-35.0, 0.0]);
+    }
+
+    #[test]
+    fn a_flipped_parent_turns_only_the_vertical_shift() {
+        let p = plan(&[("maskX", &[0.0, 4.0]), ("maskY", &[0.0, 10.0])], -1.0, false, false, false).unwrap();
+        assert_eq!(p.position(), Point { x: 54.0, y: 20.0 });
+        assert_eq!(p.tracks().into_iter().map(|t| t.values).collect::<Vec<_>>(), vec![vec![-4.0, 0.0], vec![10.0, 0.0]]);
+    }
+
+    #[test]
+    fn negative_sizes_collapse_instead_of_turning_inside_out() {
+        let p = plan(&[("maskWidth", &[20.0, -5.0]), ("maskRadius", &[-3.0, -1.0])], 1.0, false, false, false).unwrap();
+        assert_eq!(p.bounds().size.width, 0.0);
+        assert_eq!(p.radius(), 0.0);
+        assert_eq!(p.tracks().into_iter().map(|t| t.values).collect::<Vec<_>>(), vec![vec![20.0, 0.0], vec![0.0, 0.0]]);
+    }
+
+    #[test]
+    fn an_inverted_mask_grows_a_ring_that_covers_the_layer_at_its_furthest_shift() {
+        let p = plan(&[("maskWidth", &[10.0, 40.0]), ("maskRadius", &[2.0, 8.0]), ("maskX", &[-30.0, 0.0])], 1.0, true, false, false).unwrap();
+        assert!(p.inverted());
+        assert_eq!(p.ring(), 220.0);
+        assert_eq!(p.bounds().size, Size { width: 480.0, height: 500.0 });
+        assert_eq!(p.radius(), 228.0);
+        assert_eq!(
+            p.tracks().into_iter().map(|t| t.values).collect::<Vec<_>>(),
+            vec![vec![450.0, 480.0], vec![222.0, 228.0], vec![-30.0, 0.0]]
+        );
+    }
+
+    #[test]
+    fn the_corner_shape_follows_the_mask_before_the_layer() {
+        let check = |continuous, circular| {
+            let p = plan(&[("maskWidth", &[1.0, 2.0])], 1.0, false, continuous, circular).unwrap();
+            let resting = [false, true].map(|s| p.shown(f64::INFINITY, None, s).is_continuous);
+            assert_eq!([false, true].map(|s| p.is_continuous(s)), resting);
+            assert_eq!([false, true].map(|s| p.shown(0.5, None, s).is_continuous), resting);
+            resting
+        };
+        assert_eq!(check(false, false), [false, true]);
+        assert_eq!(check(false, true), [false, false]);
+        assert_eq!(check(true, true), [true, true]);
+    }
+
+    #[test]
+    fn a_moment_shows_the_mask_in_the_middle_of_the_view() {
+        let entries: &[(&str, &[f64])] = &[
+            ("maskWidth", &[-10.0, 40.0]),
+            ("maskHeight", &[10.0, 30.0]),
+            ("maskX", &[-8.0, 4.0]),
+            ("maskY", &[2.0, 10.0]),
+            ("maskRadius", &[1.0, 23.0]),
+        ];
+        let p = plan(entries, 1.0, true, false, false).unwrap();
+        let half = p.shown(0.5, None, false);
+        assert_eq!(half, MaskFrame::new(Rect::new(38.0, 26.0, 20.0, 20.0), 12.0, true, false));
+        assert_eq!(half.radius, 10.0);
+        assert_eq!(p.shown(f64::INFINITY, None, false), MaskFrame::new(Rect::new(34.0, 25.0, 40.0, 30.0), 15.0, true, false));
+        assert_eq!(p.shown(0.5, Some(Rect::new(0.0, 0.0, 200.0, 60.0)), false).rect, Rect::new(88.0, 26.0, 20.0, 20.0));
+        let flipped = plan(entries, -1.0, true, false, false).unwrap().shown(0.5, None, false).rect;
+        assert_eq!(flipped.origin.y + flipped.size.height / 2.0, 24.0);
+        assert!(plan(&[("opacity", &[0.0, 1.0])], 1.0, false, false, false).is_none());
+    }
+
+    #[test]
+    fn a_mask_far_larger_than_the_view_keeps_its_size_and_place() {
+        let p = plan(&[("maskWidth", &[2_000_000.0, 2_000_000.0]), ("maskX", &[750_000.0, 750_000.0])], 1.0, false, false, false).unwrap();
+        let rect = Rect::new(-249_950.0, 0.0, 2_000_000.0, 60.0);
+        assert_eq!(p.bounds().size.width, 2_000_000.0);
+        assert_eq!(p.position(), Point { x: 750_050.0, y: 30.0 });
+        assert_eq!(p.tracks().into_iter().map(|t| t.values).collect::<Vec<_>>(), vec![vec![2_000_000.0, 2_000_000.0], vec![0.0, 0.0]]);
+        assert_eq!(p.shown(0.5, None, false).rect, rect);
+        assert_eq!(p.shown(f64::INFINITY, None, false).rect, rect);
+    }
+
+    #[test]
+    fn values_that_are_not_numbers_stay_in_the_view() {
+        let p = plan(&[("maskWidth", &[f64::NAN, f64::INFINITY]), ("maskX", &[f64::NEG_INFINITY, 1e300]), ("maskHeight", &[])], 1.0, false, false, false).unwrap();
+        assert_eq!(p.shown(f64::INFINITY, None, false), MaskFrame::new(Rect::new(1e300, 0.0, 0.0, 60.0), 0.0, false, false));
+        assert_eq!(p.tracks().into_iter().map(|t| t.name).collect::<Vec<_>>(), vec!["maskWidth", "maskX"]);
     }
 }

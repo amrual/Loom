@@ -187,16 +187,21 @@ public struct LoomTheme {
         nativeFonts == other.nativeFonts && fontFamily == other.fontFamily && LoomThemeIdentity.sameSizes(fontSizes, other.fontSizes)
     }
 
-    private static let literals = LoomThemeColorTable<UInt32, LoomColor>()
-    private static let fades = LoomThemeColorTable<LoomColor, LoomColor>()
-    private static let shades = LoomThemeColorTable<LoomColor, LoomColor?>()
+    private struct Tone<Source: Hashable>: Hashable {
+        let source: Source
+        let alpha: CGFloat
+    }
+
+    private static let literals = LoomValueTable<Tone<UInt32>, LoomColor>(limit: 512)
+    private static let fades = LoomValueTable<Tone<LoomColor>, LoomColor>(limit: 512)
+    private static let shades = LoomValueTable<Tone<LoomColor>, LoomColor>(limit: 512)
 
     public static func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> LoomColor {
-        literals.color(hex, alpha: alpha) { LoomColor.loomRGB(hex, alpha) }
+        literals.value(Tone(source: hex, alpha: alpha)) { LoomColor.loomRGB(hex, alpha) }!
     }
 
     static func faded(_ color: LoomColor, to alpha: CGFloat) -> LoomColor {
-        fades.color(color, alpha: alpha) { color.copy(alpha: alpha) ?? color }
+        fades.value(Tone(source: color, alpha: alpha)) { color.copy(alpha: alpha) } ?? color
     }
 
     public static func srgbComponents(_ c: LoomColor) -> [Double]? {
@@ -227,7 +232,7 @@ public struct LoomTheme {
     }
 
     static func shaded(_ c: LoomColor, _ amount: CGFloat) -> LoomColor? {
-        shades.color(c, alpha: amount) { brightness(c, amount) }
+        shades.value(Tone(source: c, alpha: amount)) { brightness(c, amount) }
     }
 
     static func weight(_ name: String) -> LoomFontWeight {

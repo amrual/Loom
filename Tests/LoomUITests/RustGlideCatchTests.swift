@@ -1,7 +1,7 @@
 #if DEBUG && os(macOS)
 import AppKit
 import LoomCore
-@_spi(LoomBench) @testable import LoomUI
+@testable import LoomUI
 import XCTest
 
 final class RustGlideCatchTests: XCTestCase {

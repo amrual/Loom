@@ -202,3 +202,23 @@ fn an_appended_definition_joins_its_family() {
         assert_eq!(built("Sum()", &text).unwrap(), built(&format!("Text(\"{expected}\")"), "").unwrap());
     }
 }
+
+#[test]
+fn a_new_definition_reaches_existing_callers_and_invalidates_their_cache() {
+    use loom_compiler::changes::prelude_cache::{Build, Changes, Found, PreludeCache, Screen};
+
+    let base = "component Outer() { Inner() }\ncomponent Inner() { Added() }";
+    let after = format!("{base}\ncomponent Added() {{ Text(\"new\") }}");
+    assert_eq!(
+        Prelude::changes(base, &after),
+        (BTreeSet::from(["Added"]), BTreeSet::from(["Added", "Inner", "Outer"]))
+    );
+    let cache = PreludeCache::new(
+        Build { abi: "abi-1".into(), version: 3, trust: 2, refuses_sensitive: false },
+        None,
+        None,
+        None,
+    );
+    let screen = Screen { id: "screen", source: "Outer()", folder: "", prelude: "p", keeps_sensitive: false };
+    assert!(matches!(cache.find(&screen, Changes::Between { base, prelude: &after }), Found::Nothing { .. }));
+}

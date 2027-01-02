@@ -6857,7 +6857,7 @@ impl<'doc> Page<'doc> {
         };
         let stage = crate::display::Stage {
             active: !surface.inactive || surface.app_active && surface.renders_frames,
-            moves_waves: !surface.inactive || surface.app_active,
+            moves_waves: surface.app_active || !surface.host_window_input && !surface.inactive,
             pause_loops,
             reduces_motion: surface.reduces_motion,
             rests: surface.rests,

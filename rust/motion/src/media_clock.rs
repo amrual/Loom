@@ -39,6 +39,15 @@ impl<'a> MediaSource<'a> {
         Some(Self { kind, name, is_data, flags, from, to, replay, triggers, times, ends_first, ends_last })
     }
 
+    pub fn kind(&self) -> &'a str { self.kind }
+    pub fn name(&self) -> &'a str { self.name }
+    pub fn is_data(&self) -> bool { self.is_data }
+    pub fn flags(&self) -> &[&'a str] { &self.flags }
+    pub fn from(&self) -> Option<usize> { self.from }
+    pub fn to(&self) -> Option<usize> { self.to }
+    pub fn replay(&self) -> Option<&'a str> { self.replay }
+    pub fn triggers(&self) -> &[usize] { &self.triggers }
+
     pub fn rate(&self) -> Option<u32> {
         self.flags.iter().find_map(|flag| flag.strip_prefix("rate=")?.parse().ok())
     }
@@ -399,5 +408,31 @@ mod tests {
             let got = MediaClock::default().show(&MediaSource::read(name).unwrap(), &wave(), 5., true);
             assert_eq!((format!("{}|{}", got.frame, names(&got.events)), got.moves), (shown.to_owned(), moves), "{name}");
         }
+    }
+
+    #[test]
+    fn media_source_parses_names_data_ids_flags_ranges_and_triggers() {
+        let named = MediaSource::read("lottie:duck:once:tint").unwrap();
+        assert_eq!((named.kind(), named.name(), named.is_data()), ("lottie", "duck", false));
+        assert!(named.has("once"));
+        assert_eq!(named.flags(), &["once", "tint"]);
+        let data = MediaSource::read("lottie:data:abc:loop:paused:manual:from=12:to=48:play=3").unwrap();
+        assert_eq!((data.kind(), data.name(), data.is_data()), ("lottie", "abc", true));
+        assert!(data.has("loop") && data.has("paused") && data.has("manual"));
+        assert_eq!((data.from(), data.to(), data.replay()), (Some(12), Some(48), Some("3")));
+        let plain = MediaSource::read("lottie:data:abc").unwrap();
+        assert!(!plain.has("paused") && !plain.has("manual"));
+        assert!(MediaSource::read("lottie").is_none());
+        assert!(MediaSource::read("lottie:data:").is_none());
+        let triggered = MediaSource::read("lottie:data:abc:at=30,10:at=90:at=-2:at=x").unwrap();
+        assert_eq!(triggered.triggers(), &[10, 30, 90]);
+        assert!(MediaSource::read("lottie:duck").unwrap().triggers().is_empty());
+        let dup = MediaSource::read("gif:data:portable.media:loop:at=2,7:at=2,1").unwrap();
+        assert_eq!(dup.identity(), "gif:data:portable.media");
+        assert_eq!(dup.triggers(), &[1, 2, 7]);
+        let ranged = MediaSource::read("gif:wave:from=18:to=2:at=0,3").unwrap();
+        assert_eq!((ranged.from(), ranged.to(), ranged.triggers()), (Some(18), Some(2), &[0, 3][..]));
+        assert!(MediaSource::read("lottie:data:a:last").unwrap().has("last"));
+        assert!(!MediaSource::read("lottie:icon:still").unwrap().has("last"));
     }
 }

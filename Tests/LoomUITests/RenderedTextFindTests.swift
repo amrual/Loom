@@ -23,7 +23,6 @@ final class RenderedTextFindTests: XCTestCase {
         XCTAssertTrue(NSApp === application)
         let document = try LoomCompiler.compile(source, trust: .app)
         let view = openPage(document: document, frame: CGRect(x: 0, y: 0, width: 360, height: height), trust: .app, startsSources: false)
-        view.updateNow()
         XCTAssertNil(view.window)
         XCTAssertTrue(NSApp === application)
         return view
@@ -323,14 +322,15 @@ extension PageInteractionTests {
         let rectangle = Value.list([.int(4), .int(0), .int(41), .int(16)])
         let mark = [Value.string("markText"), path, .int(range.location), .int(NSMaxRange(range)), .int(0xffff0000), .list([rectangle])]
         XCTAssertNotNil(view.session.request(mark, observing: true))
-        view.needsLayout = true
-        view.updateNow()
+        XCTAssertNotEqual(try view.display.present(page: XCTUnwrap(view.session.handle).id, scale: view.text.scale, routes: nil, count: 0), .fallback)
         let changed = try pixels(view)
         XCTAssertNotEqual(changed, shown)
         view.mouseDragged(with: event(view, .leftMouseDragged, end))
+        view.updateNow()
         XCTAssertNotEqual(try pixels(view), changed)
         let next = CGPoint(x: end.x + 30, y: end.y)
         view.mouseDragged(with: event(view, .leftMouseDragged, next))
+        view.updateNow()
         XCTAssertNotEqual(view.selectedPageText?.range, range)
         XCTAssertNotEqual(try pixels(view), shown)
         view.mouseUp(with: event(view, .leftMouseUp, next))
@@ -338,7 +338,6 @@ extension PageInteractionTests {
 
     func testShiftClickAtTheEndOfSelectableTextIncludesTheLastLetter() throws {
         let view = try openPage(Self.fixture("interaction-shift-click-at-the-end-of-selectable-text-includes-the-last-letter"), width: 300, height: 40)
-        view.updateNow()
         let element = try XCTUnwrap(view.element(id: "body"))
         let box = view.text.box(element, maxWidth: element.frame.width)
         _ = try XCTUnwrap(box.lines.first)

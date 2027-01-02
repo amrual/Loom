@@ -6,7 +6,18 @@ import LoomCore
 import XCTest
 
 final class ProjectionThemeTests: XCTestCase {
-    func testProjectionThemeStripsLiveHooksAndFindInvalidationApis() throws {
+    private final class Surface: TestSurface, LoomViewSurface {
+        var projections: [LoomTheme] = []
+        init(_ request: LoomViewSurfaceRequest) { super.init(request, visibleRowsOnly: true) }
+        func textMeasurer(_ theme: LoomTheme) -> TextMeasurer? {
+            projections.append(theme)
+            return nil
+        }
+    }
+
+    override func tearDown() { LoomView.makeSurface = nil }
+
+    func testProjectionThemeStripsLiveHooks() throws {
         var base = LoomTheme.light
         var prefetched = false
         var wallpaperRead = false
@@ -25,16 +36,17 @@ final class ProjectionThemeTests: XCTestCase {
         XCTAssertNotNil(projected.images)
         XCTAssertFalse(prefetched)
         XCTAssertFalse(wallpaperRead)
+    }
 
-        let first = view.renderedTextSnapshot()
-        XCTAssertTrue(view.isCurrent(first))
-        view.renderedRowsDidChange()
-        XCTAssertFalse(view.isCurrent(first))
-
-        let second = view.renderedTextSnapshot()
-        XCTAssertTrue(view.isCurrent(second))
-        view.spoilersDidChange()
-        XCTAssertFalse(view.isCurrent(second))
+    func testASearchMeasuresWithItsOwnImages() throws {
+        LoomView.makeSurface = { Surface($0) }
+        let document = try LoomCompiler.compile("VStack { Text(\"alpha\") }", trust: .app)
+        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 80), trust: .app, startsSources: false)
+        let picture = try XCTUnwrap(LoomBitmap.image([0, 0, 0, 255], width: 1, height: 1, bytesPerRow: 4, space: LoomRasterSpace.sRGB))
+        _ = view.searchMeasurer(LoomTextFindProjection(image: { $0 == "own" ? picture : nil }))
+        let surface = try XCTUnwrap(view.surface as? Surface)
+        XCTAssertEqual(surface.projections.count, 1)
+        XCTAssertTrue(surface.projections.allSatisfy { $0.images?("own") === picture && $0.images?("other") == nil })
     }
 }
 #endif

@@ -533,3 +533,21 @@ impl Linker<'_> {
         result
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn built_in_modules_match_compiler_sources_and_reject_traversal() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Sources/LoomCompiler/Docs/modules");
+        for name in BUILTIN_NAMES {
+            let file = root.join(format!("{}.loom", name.strip_prefix("loom:").unwrap()));
+            let disk = std::fs::read_to_string(&file).unwrap();
+            assert_eq!(builtin_module(name), Some(disk.as_str()), "{name}");
+        }
+        assert!(builtin_module("loom:../vec2").is_none());
+    }
+}

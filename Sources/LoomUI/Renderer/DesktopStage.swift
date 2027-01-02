@@ -315,10 +315,6 @@ extension Screen: LoomWordSurface {
     public func skipNextAppearances() {
         hostedPage?.skipNextEntrances()
     }
-    public func finishMotion(of element: Element) {
-        hostedPage?.land(element)
-        requestHostFrame(156)
-    }
     public func shownOpacity(of element: Element) -> Double {
         hostedPage?.shownOpacity(of: element) ?? Look.opacity(element)
     }
@@ -400,33 +396,11 @@ extension Screen: LoomWordSurface {
         return leavingOutProtected { picture(of: root, in: area, over: hostingView.flatMap { Ink($0.shownColor) }, scale: scale).image }
     }
 
-    public func pointerState(of element: Element) -> LoomPointerState? {
-        var paths: [ObjectIdentifier: [Value]] = [:]
-        guard let path = runtime.pagePath(to: element, &paths), var pose = runtime.pageSession?.handle?.observe([.string("pointerPose"), .list(path)]),
-              let x = pose.double(), let y = pose.double(), let hover = pose.double(), let roll = pose.double(), let pitch = pose.double(), let yaw = pose.double() else { return nil }
-        return LoomPointerState(x: x, y: y, hover: hover, roll: roll, pitch: pitch, yaw: yaw)
+    public func resetPointerTransforms() {
+        guard let session = runtime.pageSession, var reply = session.handle?.observe([.string("pointerTransform"), .string("reset")]), let flags = reply.byte() else { return }
+        session.dirty = true
+        if flags & 2 != 0 { awaitsFrame = true; requestHostFrame(159) }
     }
-
-    private func requestTiltFrame() { awaitsFrame = true; requestHostFrame(159) }
-    private var pointerFlags: UInt8 { var reply = runtime.pageSession?.handle?.observe([.string("pointerFlags")]); return reply?.byte() ?? 0 }
-
-    func hostTilt(_ command: [Value]) {
-        guard let session = runtime.pageSession, var reply = session.handle?.observe([.string("pointerTransform")] + command), let flags = reply.byte() else { return }
-        if !command.isEmpty { session.dirty = true }
-        if flags & 1 != 0 { hostingView?.pointerPosesChanged() }
-        if !command.isEmpty, flags & 2 != 0 { requestTiltFrame() }
-    }
-
-    public func setPointerRoll(_ roll: Double, reference: String) { hostTilt([.string("roll"), .string(reference), .double(roll)]) }
-    public var freezesPointerTransforms: Bool {
-        get { pointerFlags & 1 != 0 }
-        set { if freezesPointerTransforms != newValue { hostTilt([.string("freeze"), .bool(newValue)]) } }
-    }
-    public var suspendsPointerTransforms: Bool {
-        get { pointerFlags & 2 != 0 }
-        set { if suspendsPointerTransforms != newValue { hostTilt([.string("suspend"), .bool(newValue)]) } }
-    }
-    public func resetPointerTransforms() { hostTilt([.string("reset")]) }
     public func isLifted(_ element: Element) -> Bool { hostedPage.map { page in (page.airborne + page.held).contains { runtime.projectedElement(instance: $0) === element } } == true }
 
     private func view(_ rect: CGRect, of element: Element) -> CGRect {
@@ -438,13 +412,6 @@ extension Screen: LoomWordSurface {
         guard let images = try? Images(icons: nil, media: nil) else { return nil }
         images.wear(theme)
         return Typesetter(palette: type.palette, images: images)
-    }
-
-    public func revealsText(of element: Element) -> Bool { type.spoilers.reveals(element) }
-
-    public func highlight(_ highlights: [LoomTextHighlight]) {
-        painter.mark(highlights.compactMap { mark in Ink(mark.color).map { FoundMark(element: mark.element, rects: mark.rects, ink: $0) } })
-        requestHostFrame(160)
     }
 
     private func hostedText(_ spans: Value) -> HostedText? {
@@ -504,8 +471,6 @@ extension Screen: LoomWordSurface {
         clock.worked = { [weak self] in
             if let self, self.runtime.hasPendingChanges { self.hostingView?.hostIsBehind = true }
         }
-        rowsChanged = { [weak self] in self?.hostingView?.renderedRowsDidChange() }
-        spoilersChanged = { [weak self] in self?.hostingView?.spoilersDidChange() }
     }
 }
 

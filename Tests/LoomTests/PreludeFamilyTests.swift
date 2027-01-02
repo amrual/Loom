@@ -30,7 +30,7 @@ final class PreludeFamilyTests: XCTestCase {
         defer { try? manager.removeItem(at: root) }
         let shader = "LOOM_COLOR_EFFECT(tint) { return half4(1, 0, 0, 1); }"
         try "shader tint \"\"\"\n\(shader)\n\"\"\"\nRect().fillWidth().fillHeight()".write(to: source.appendingPathComponent("dust.loom"), atomically: true, encoding: .utf8)
-        let result = LoomScreenBuild.buildFolder(source: source, output: output, cache: root.appendingPathComponent("Cache"), identity: "test", prelude: "", libraries: { .standard }, log: { XCTFail($0) })
+        let result = LoomScreenBuild.buildFolder(source: source, output: output, cache: root.appendingPathComponent("Cache"), identity: "test", prelude: { try LoomCompiler.PreparedPrelude("") }, libraries: { .standard }, log: { XCTFail($0) })
         XCTAssertTrue(result.ok)
         XCTAssertEqual(result.compiled, ["dust.loom"])
         let document = try Document(data: Data(contentsOf: output.appendingPathComponent("dust.loomb")), limits: .bundled)

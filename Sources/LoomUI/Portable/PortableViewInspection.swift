@@ -294,10 +294,7 @@ extension LoomView: LoomInteractionHost {
     var interactionScale: CGFloat { max(1, window?.backingScaleFactor ?? 1) }
     func interactionFrame(_ element: Element) -> CGRect { renderedFrame(element) }
     func interactionRadius(_ element: Element) -> CGFloat { element.appKitLayer?.cornerRadius ?? 0 }
-    func interactionDidChange() {
-        dropRenderedText()
-        LoomHostMotion.requestFrame(reason: 120)
-    }
+    func interactionDidChange() { LoomHostMotion.requestFrame(reason: 120) }
     func concealElement(_ hidden: Bool, id: String) { if let element = interactionElement(id) { surface.conceal(element, hidden) } }
 }
 

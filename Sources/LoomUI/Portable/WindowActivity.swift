@@ -25,7 +25,7 @@ extension LoomView {
 
 final class LoomWindowActivityObserver<Window: AnyObject, View: AnyObject> {
     enum Change {
-        case key, main, display, application, occlusion
+        case key, main, display, application, occlusion, resignKey, resignActive
     }
 
     private let registry: LoomWindowViewRegistry<Window, View>
@@ -74,7 +74,7 @@ final class LoomWindowActivityObserver<Window: AnyObject, View: AnyObject> {
 
     private func notify(_ change: Change, object: Any?) {
         let views: [View]
-        if change == .application {
+        if change == .application || change == .resignActive {
             views = registry.allViews()
         } else {
             guard let window = object as? Window else { return }

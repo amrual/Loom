@@ -608,6 +608,111 @@ fn directory_walks_ignore_directory_links_but_keep_file_links() {
     );
 }
 
+#[test]
+fn check_and_test_use_the_mock_file_when_the_other_format_is_a_directory() {
+    let formats = [
+        ("page.mock.json", r#"{"state":{"title":"Mock"}}"#),
+        (
+            "page.mock.loom",
+            r#"scenario "default" { state(title: "Mock") }"#,
+        ),
+    ];
+    for (index, (file, mock)) in formats.iter().enumerate() {
+        let dir = Folder::new();
+        dir.write(
+            "page.loom",
+            "state title = \"Default\"\nText(title).id(\"label\")\n",
+        );
+        dir.write(
+            "page.test.loom",
+            r#"test "reads chosen mock" { expect(element("label").text == "Mock") }"#,
+        );
+        let (other, other_mock) = formats[1 - index];
+        dir.write(file, mock);
+        fs::create_dir(dir.0.join(other)).unwrap();
+
+        for target in ["page.loom", "."] {
+            let (ok, text) = dir.run(&["check", target]);
+            assert!(ok, "check {file} {target}: {text}");
+            let (ok, text) = dir.run(&["test", target]);
+            assert!(
+                ok && text.contains("1 passed, 0 failed"),
+                "test {file} {target}: {text}"
+            );
+        }
+
+        fs::remove_dir(dir.0.join(other)).unwrap();
+        dir.write(other, other_mock);
+        for command in ["check", "test"] {
+            let (ok, text) = dir.run(&[command, "page.loom"]);
+            assert!(
+                !ok && text.contains("use one mock file for page.loom"),
+                "{command}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_uses_the_default_scenario_when_mock_paths_are_directories() {
+    let dir = Folder::new();
+    dir.write("page.loom", "Text(\"Default\").id(\"label\")\n");
+    dir.write(
+        "page.test.loom",
+        r#"test "default" { expect(element("label").text == "Default") }"#,
+    );
+    for name in ["page.mock.json", "page.mock.loom"] {
+        fs::create_dir(dir.0.join(name)).unwrap();
+    }
+    let (ok, text) = dir.run(&["test", "page.loom"]);
+    assert!(ok && text.contains("1 passed, 0 failed"), "{text}");
+}
+
+#[test]
+fn a_directory_does_not_hide_the_position_of_an_invalid_mock() {
+    let dir = Folder::new();
+    dir.write("page.loom", "state title = \"Default\"\nText(title)\n");
+    dir.write("page.test.loom", r#"test "runs" { expect(true) }"#);
+    dir.write(
+        "page.mock.json",
+        "{\n  \"state\": {\"title\": \"Mock\"}\n  \"libraries\": {}\n}",
+    );
+    fs::create_dir(dir.0.join("page.mock.loom")).unwrap();
+
+    for command in ["check", "test"] {
+        let (ok, text) = dir.run(&[command, "page.loom"]);
+        assert!(
+            !ok && text.contains("page.mock.json:3:3") && text.contains("Invalid JSON"),
+            "{command}: {text}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn mock_file_links_are_read_and_mock_directory_links_are_ignored() {
+    use std::os::unix::fs::symlink;
+
+    let dir = Folder::new();
+    let linked = Folder::new();
+    let mock = linked.write("fixture", r#"{"state":{"title":"Linked"}}"#);
+    dir.write(
+        "page.loom",
+        "state title = \"Default\"\nText(title).id(\"label\")\n",
+    );
+    dir.write(
+        "page.test.loom",
+        r#"test "reads linked mock" { expect(element("label").text == "Linked") }"#,
+    );
+    symlink(mock, dir.0.join("page.mock.json")).unwrap();
+    symlink(&linked.0, dir.0.join("page.mock.loom")).unwrap();
+
+    let (ok, text) = dir.run(&["check", "page.loom"]);
+    assert!(ok, "{text}");
+    let (ok, text) = dir.run(&["test", "page.loom"]);
+    assert!(ok && text.contains("1 passed, 0 failed"), "{text}");
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn check_distinguishes_named_files_from_folder_and_repository_walks() {
