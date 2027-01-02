@@ -6108,13 +6108,13 @@ final class DesktopStageTests: LayerWindowTestCase {
         var clicked: [String] = []
         view.onEmit = { [weak view] name, _ in clicked.append(name + ":" + (view?.activeElement?.style.id ?? "")) }
         XCTAssertNil(view.activeElement)
-        try ledClick("row", in: view)
+        try click("row", in: view)
         XCTAssertEqual(clicked, ["open:row"])
         XCTAssertTrue(view.activeElement === view.element(id: "row"))
-        try ledClick("selector", in: view)
+        try click("selector", in: view)
         XCTAssertEqual(clicked, ["open:row", "press:selector"])
         let tabs = view.rect(of: try XCTUnwrap(view.element(id: "tabs"))), other = view.convert(CGPoint(x: tabs.minX + tabs.width * 0.75, y: tabs.midY), to: nil)
-        try ledPress(other)
+        press(other)
         XCTAssertEqual(clicked, ["open:row", "press:selector", "side:tabs"])
     }
 
