@@ -197,12 +197,8 @@ final class ModuleOverrideTests: XCTestCase {
     func testOverrideImportsUseActiveCatalogModulesAndRecoverTheCurrentBaseline() throws {
         let host = try makeHost()
         let resolver = host.resolver
-        let baseline = "component PostHeader(name) { Text(name) }"
-        LoomScreenResolver.versioning?.baselineModules = { _ in
-            { _, _ in LoomModuleSource(id: "news.post.loom", text: baseline) }
-        }
         let custom = "component PostHeader(name) { Text(\"Custom\") }"
-        try resolver.writeOverride(id: "news.post", source: custom, baseSource: baseline)
+        try resolver.writeOverride(id: "news.post", source: custom, baseSource: post)
 
         func importedText() throws -> String {
             let modules = try XCTUnwrap(resolver.overrideModuleResolver(for: "news.home"))
@@ -216,7 +212,7 @@ final class ModuleOverrideTests: XCTestCase {
         if let signature = resolver.signer?.signature(fileName: recordURL.lastPathComponent, data: data) {
             try LoomOverrideSigner.encode(signature).write(to: LoomScreenResolver.signatureURL(recordURL))
         }
-        XCTAssertEqual(try importedText(), baseline)
+        XCTAssertEqual(try importedText(), post)
         let url = try XCTUnwrap(resolver.overrideURL(id: "news.post"))
         try FileManager.default.removeItem(at: LoomScreenResolver.signatureURL(url))
         XCTAssertThrowsError(try importedText())

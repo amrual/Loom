@@ -62,12 +62,6 @@ public final class LoomUserPrelude: LoomPreludeLookup {
 
     public static func bundledABI(build: String) -> String { "bundled \(build) \(Document.formatVersion)" }
 
-    public var maxPreparing = 4
-    public var stashedCount: Int {
-        get { stats["stashLimit"] as? Int ?? 0 }
-        set { ask("limits", ["stashed": max(0, newValue)]) }
-    }
-
     private let lock = NSLock()
     private let worker: LoomBridgeObject?
     private let queue = DispatchQueue(label: "loom.user-prelude", qos: .utility)
@@ -153,10 +147,8 @@ public final class LoomUserPrelude: LoomPreludeLookup {
     private var stats: Fields { ask("stats") ?? [:] }
 
     public var compiles: Int { stats["compiles"] as? Int ?? 0 }
-    public var sourceRequests: Int { stats["requests"] as? Int ?? 0 }
     public var counters: Counters { lock.withLock { counts } }
     public var isActive: Bool { lock.withLock { components != nil } }
-    public var isInstalled: Bool { lock.withLock { host != nil } }
     public var isPrimed: Bool { stats["primed"] as? Bool == true }
     var retainedScreens: Int { stats["screens"] as? Int ?? 0 }
     var retainedDocuments: (count: Int, cost: Int) {
@@ -164,15 +156,6 @@ public final class LoomUserPrelude: LoomPreludeLookup {
         return (values["count"] as? Int ?? 0, values["cost"] as? Int ?? 0)
     }
     var childScanCount: Int { stats["scans"] as? Int ?? 0 }
-    var stashedKeys: [String] { stats["stashed"] as? [String] ?? [] }
-    var retainedCount: Int {
-        get { stats["maxCount"] as? Int ?? 0 }
-        set { ask("limits", ["maxCount": max(0, newValue)]) }
-    }
-    var retainedBytes: Int {
-        get { stats["maxCost"] as? Int ?? 0 }
-        set { ask("limits", ["maxCost": max(0, newValue)]) }
-    }
 
     public func install(resolver: LoomScreenResolver, abi: @escaping @autoclosure () -> String, cacheDirectory: @escaping @autoclosure () -> URL?, servedKey: @escaping (String) -> String, screens: @escaping (@escaping ([Screen]?) -> Void) -> Void, warm: Bool = true, bundled: (folder: URL, build: String)? = nil) {
         var resolver = resolver
@@ -490,7 +473,7 @@ public final class LoomUserPrelude: LoomPreludeLookup {
                     self.pending.leave()
                 }
                 guard let work = self.list(pass, list, user, host, open: []) else { return }
-                _ = self.run(work, first: true, priority: priority, concurrency: self.maxPreparing, cancelled: cancelled)
+                _ = self.run(work, first: true, priority: priority, concurrency: 4, cancelled: cancelled)
                 if let added = self.ask("merge", ["pass": pass])?["added"] as? [String], !added.isEmpty { self.deliver?(Set(added)) }
             }
         }

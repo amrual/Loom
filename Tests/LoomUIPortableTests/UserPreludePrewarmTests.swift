@@ -158,18 +158,13 @@ extension UserPreludeTests {
     }
 
     func testPrewarmingNeverEvictsAnOpenedScreen() throws {
-        let main = "state on = false\nstate next = \"\"\nText(pageInset).onTap { next = \"settings.rows\" }"
-        sources["settings.main"] = main
-        servedSources["settings.main"] = main
-        try writeComponents("let pageInset = 40\nlet rowInset = 9")
-        let store = LoomUserPrelude()
-        store.retainedCount = 1
-        let resolver = install(store)
-        let bundled = try bundled("settings.main")
-        _ = resolver.resolve(id: "settings.main", bundled: bundled)
+        sources["settings.main"] = "state on = false\nstate next = \"\"\nText(pageInset).onTap { next = \"settings.rows\" }"
+        let (store, resolver) = try opened(15, components: "let pageInset = 40\nlet rowInset = 9")
+        let main = try bundled("settings.main")
+        _ = resolver.resolve(id: "settings.main", bundled: main)
         XCTAssertTrue(store.waitUntilIdle())
         XCTAssertEqual(store.counters.prewarms, 0)
-        let counts = try counted(store) { _ = resolver.resolve(id: "settings.main", bundled: bundled) }
+        let counts = counted(store) { _ = resolver.resolve(id: "settings.main", bundled: main) }
         XCTAssertEqual(counts.decodes, 0)
     }
 

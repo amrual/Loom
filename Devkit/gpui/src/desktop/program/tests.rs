@@ -1355,6 +1355,8 @@ mod page_clock;
 mod page_rules;
 mod rest_wheel;
 mod row_keeps;
+mod row_moves;
+mod row_swipes;
 mod row_wheel;
 
 fn put_inside(page: &Page, slot: &str, source: &str, heard: &Heard, name: &'static str) -> Page {

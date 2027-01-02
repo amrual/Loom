@@ -22,6 +22,7 @@ const TEXT: u8 = 4;
 const MOVES_TEXT: u8 = 5;
 const PAGE_TYPES: u8 = 6;
 const PRESS_ANSWERED: u8 = 7;
+pub(super) const DRAG: u8 = 8;
 const PINCH: u8 = 9;
 
 thread_local! {
@@ -247,7 +248,7 @@ impl Page {
         (self.0.has_views.get() || host.keeps.get() || host.types.get()) && self.ask_app(kind, told)
     }
 
-    fn ask_app(&self, kind: u8, told: &[u8]) -> bool {
+    pub(super) fn ask_app(&self, kind: u8, told: &[u8]) -> bool {
         let host = &self.0.host;
         if !self.is_led() {
             return false;

@@ -384,24 +384,51 @@ fn arc(
     let (dx, dy) = ((start.0 - end.0) / 2.0, (start.1 - end.1) / 2.0);
     let x1 = cos_phi * dx + sin_phi * dy;
     let y1 = -sin_phi * dx + cos_phi * dy;
-    let lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
-    if lambda > 1.0 {
+    let (rx2, ry2) = (rx * rx, ry * ry);
+    let lambda = (x1 * x1) / rx2 + (y1 * y1) / ry2;
+    let scaled = lambda > 1.0;
+    if scaled {
         let k = lambda.sqrt();
         rx *= k;
         ry *= k;
     }
-    let numerator = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
-    let denominator = rx * rx * y1 * y1 + ry * ry * x1 * x1;
-    let mut coefficient = if denominator > 0.0 {
-        crate::geometry::max(0.0, numerator / denominator).sqrt()
+    let (rx2, ry2) = (rx * rx, ry * ry);
+    let rx2_ry2 = rx2 * ry2;
+    let (mut coefficient, safe_center) = if rx2.is_finite()
+        && ry2.is_finite()
+        && rx2 > 0.0
+        && ry2 > 0.0
+        && lambda.is_finite()
+        && lambda > 0.0
+        && (!rx2_ry2.is_finite() || rx2_ry2 < f64::MIN_POSITIVE)
+    {
+        let value = if scaled {
+            0.0
+        } else {
+            crate::geometry::max(0.0, (1.0 - lambda) / lambda).sqrt()
+        };
+        (value, true)
     } else {
-        0.0
+        let numerator = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
+        let denominator = rx * rx * y1 * y1 + ry * ry * x1 * x1;
+        let value = if denominator > 0.0 {
+            crate::geometry::max(0.0, numerator / denominator).sqrt()
+        } else {
+            0.0
+        };
+        (value, false)
     };
     if large == sweep {
         coefficient = -coefficient;
     }
-    let cx1 = coefficient * rx * y1 / ry;
-    let cy1 = -coefficient * ry * x1 / rx;
+    let (cx1, cy1) = if safe_center {
+        (
+            (coefficient * (y1 / ry)) * rx,
+            -(coefficient * (x1 / rx)) * ry,
+        )
+    } else {
+        (coefficient * rx * y1 / ry, -coefficient * ry * x1 / rx)
+    };
     let cx = cos_phi * cx1 - sin_phi * cy1 + (start.0 + end.0) / 2.0;
     let cy = sin_phi * cx1 + cos_phi * cy1 + (start.1 + end.1) / 2.0;
     let angle = |ux: f64, uy: f64, vx: f64, vy: f64| (ux * vy - uy * vx).atan2(ux * vx + uy * vy);
@@ -514,5 +541,116 @@ mod tests {
                 assert_eq!(parser.at, scanner.at, "{text:?}");
             }
         }
+    }
+
+    #[test]
+    fn arcs_preserve_geometry_when_fourth_power_of_radii_overflows_or_underflows() {
+        let trace = |start, radii, rotation, large, sweep, end| {
+            let mut sink = PathSink {
+                points: Vec::new(),
+                verbs: Vec::new(),
+                joins: None,
+            };
+            arc(
+                &mut sink, start, radii, rotation, large, sweep, end,
+            );
+            (sink.verbs, sink.points)
+        };
+        let cubic = Verb::Cubic as u8;
+        for r in [1e80_f64, -1e80, 1e120, 1e-80, 1e-85, 1e-100, 1e-154] {
+            let abs_r = r.abs();
+            for sweep in [true, false] {
+                let (small_verbs, small_points) =
+                    trace((0.0, 0.0), (r, r), 0.0, false, sweep, (abs_r, 0.0));
+                assert_eq!(
+                    small_verbs,
+                    vec![cubic],
+                    "small arc r={r:e} sweep={sweep}"
+                );
+                if abs_r >= 1.0 {
+                    assert!(
+                        if sweep {
+                            small_points[1] < 0.0
+                        } else {
+                            small_points[1] > 0.0
+                        },
+                        "small arc side r={r:e} sweep={sweep}: {small_points:?}"
+                    );
+                }
+                let (large_verbs, large_points) =
+                    trace((0.0, 0.0), (r, r), 0.0, true, sweep, (abs_r, 0.0));
+                assert_eq!(
+                    large_verbs,
+                    vec![cubic; 4],
+                    "large arc r={r:e} sweep={sweep}"
+                );
+                if abs_r >= 1.0 {
+                    assert!(
+                        if sweep {
+                            large_points[1] < 0.0
+                        } else {
+                            large_points[1] > 0.0
+                        },
+                        "large arc side r={r:e} sweep={sweep}: {large_points:?}"
+                    );
+                }
+                let (scaled_verbs, scaled_points) =
+                    trace((0.0, 0.0), (r, r), 0.0, false, sweep, (4.0 * abs_r, 0.0));
+                assert_eq!(
+                    scaled_verbs,
+                    vec![cubic; 2],
+                    "scaled small arc r={r:e} sweep={sweep}"
+                );
+                if abs_r >= 1.0 {
+                    assert!(
+                        if sweep {
+                            scaled_points[1] < 0.0
+                        } else {
+                            scaled_points[1] > 0.0
+                        },
+                        "scaled small arc side r={r:e} sweep={sweep}: {scaled_points:?}"
+                    );
+                }
+                let (scaled_large_verbs, scaled_large_points) =
+                    trace((0.0, 0.0), (r, r), 0.0, true, sweep, (4.0 * abs_r, 0.0));
+                assert_eq!(
+                    scaled_large_verbs,
+                    vec![cubic; 2],
+                    "scaled large arc r={r:e} sweep={sweep}"
+                );
+                if abs_r >= 1.0 {
+                    assert!(
+                        if sweep {
+                            scaled_large_points[1] < 0.0
+                        } else {
+                            scaled_large_points[1] > 0.0
+                        },
+                        "scaled large arc side r={r:e} sweep={sweep}: {scaled_large_points:?}"
+                    );
+                }
+            }
+        }
+        let (flat_verbs, flat_points) =
+            trace((0.0, 0.0), (1e120, 1e120), 0.0, false, true, (2.0, 0.0));
+        assert_eq!(flat_verbs, vec![cubic]);
+        assert!(flat_points[1].abs() < 1e-3, "flat arc y: {flat_points:?}");
+        assert_eq!((flat_points[4], flat_points[5]), (2.0, 0.0));
+        let (flat_cw_verbs, flat_cw_points) =
+            trace((0.0, 0.0), (1e120, 1e120), 0.0, false, false, (2.0, 0.0));
+        assert_eq!(flat_cw_verbs, vec![cubic]);
+        assert!(
+            flat_cw_points[1].abs() < 1e-3,
+            "flat cw arc y: {flat_cw_points:?}"
+        );
+        let (inf_verbs, inf_points) = trace(
+            (0.0, 0.0),
+            (f64::INFINITY, 10.0),
+            0.0,
+            false,
+            true,
+            (10.0, 0.0),
+        );
+        assert_eq!(inf_verbs, vec![Verb::Line as u8]);
+        assert_eq!(inf_points, vec![10.0, 0.0]);
     }
 }

@@ -161,7 +161,7 @@ final class ThreadMeasureTests: DesktopStageTextTestCase {
         let shaper = HostTextShaper(), style = shaper.style(Face(family: Palette.system, size: 13, weight: 400))
         while done.wait(timeout: .now()) == .timedOut {
             let start = DispatchTime.now()
-            _ = shaper.clusters(of: "line \(waits.count)", style: style)
+            _ = shaper.width(of: "line \(waits.count)", style: style)
             waits.append(Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6)
             if ProcessInfo.processInfo.environment["LOOM_MEASURE_IDLE"] != nil { done.wait(); break }
             Thread.sleep(forTimeInterval: 0.0005)

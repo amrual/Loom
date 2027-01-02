@@ -19,10 +19,12 @@ class TintedArtwork: LoomHostedArtwork {
     override func playbackChanged() { playback.append(isPlayable) }
 }
 
-class FixedShaper: LoomTextShaper {
-    func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-        (0 ..< text.utf16.count).map { LoomGlyphCluster(range: NSRange(location: $0, length: 1), advance: 10) }
-    }
+extension LoomFont {
+    #if canImport(CoreText)
+    static var tenPointLetters: LoomFont { loomMonospaced(ofSize: 10 / 0.62, weight: .regular) }
+    #else
+    static var tenPointLetters: LoomFont { LoomFont(name: "Fixed", size: 10 / 0.62, ascender: 12, descender: -3, capHeight: 9, isMonospaced: true) }
+    #endif
 }
 
 func image() throws -> LoomPixelImage {
@@ -41,12 +43,6 @@ class PlainHostLayer: LoomHostLayer {
 }
 
 class Picture {}
-
-class PlainShaper: LoomTextShaper {
-    func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-        text.utf16.indices.enumerated().map { LoomGlyphCluster(range: NSRange(location: $0.offset, length: 1), advance: 10 + style.kern) }
-    }
-}
 
 func root<Result>(_ source: String, _ read: (Element) throws -> Result) throws -> Result {
     let runtime = LoomRustSession(document: try LoomCompiler.compile(source), trust: .app)

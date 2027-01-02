@@ -9,7 +9,7 @@ import XCTest
 
 struct HostedFrames {
     struct Frame: Decodable {
-        let picture: Data, offsets: [Double]?, values: [Data?]?, selection: [String?]?, count: Int?, events: [String]?, film: [Data]?
+        let picture: Data, offsets: [Double]?, values: [Data?]?, count: Int?, events: [String]?, film: [Data]?
         func decodedValues() throws -> [Value?] {
             try XCTUnwrap(values).map { data in
                 guard let data else { return nil }
@@ -34,7 +34,7 @@ struct HostedFrames {
 
 final class RustHostedPageTests: XCTestCase {
     private let size = CGSize(width: 400, height: 240), listSize = CGSize(width: 300, height: 400)
-    private var reference = HostedFrames(), selection: [String?]?
+    private var reference = HostedFrames()
 
     private func open(_ source: String, _ size: CGSize, _ parts: [String: Screen] = [:], libraries: LoomLibraries = .standard) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source, libraries: libraries), title: "", size: size, state: [:], libraries: libraries)
@@ -50,7 +50,6 @@ final class RustHostedPageTests: XCTestCase {
         }
         let frame = try reference.next(name)
         XCTAssertEqual(frame.count, count, message)
-        selection = frame.selection
         XCTAssertEqual(shown, frame.picture, message)
     }
 
@@ -134,33 +133,6 @@ final class RustHostedPageTests: XCTestCase {
         }
     }
 
-    private func compareMarked(_ content: String, _ acts: [(Screen) -> Void], marks: [Bool], active: Bool = true, line: UInt = #line) throws {
-        for (scale, count) in [1.0, 2].flatMap({ scale in (1...acts.count).map { (scale, $0) } }) {
-            var words: [String?] = []
-            try compare("\(content), \(scale)x, step \(count)") {
-                let screen = try open("state count = 0\nVStack(alignment: .leading, spacing: 0) { \(content); Spacer() }.padding(12).frame(width: 400, height: 240)", size)
-                screen.painter.keyWindow = { active }
-                let picture = try film(screen, size, scale, steps: count + 1) { index in
-                    if index > 0 {
-                        acts[index - 1](screen)
-                        words.append(screen.selectedText)
-                    }
-                }
-                return (picture, [screen], 0)
-            }
-            XCTAssertEqual(words, try XCTUnwrap(selection), content, line: line)
-            XCTAssertEqual(words.map { $0 != nil }, Array(marks.prefix(count)), content, line: line)
-        }
-    }
-    private func press(_ x: Double, _ y: Double, clicks: Int = 1, shift: Bool = false, to end: CGPoint? = nil) -> (Screen) -> Void {
-        { screen in
-            let p = CGPoint(x: x, y: y), modifiers: UInt32 = shift ? 1 : 0
-            screen.down(p, button: 0, clicks: clicks, modifiers: modifiers)
-            if let end { screen.move(end, held: true, modifiers: modifiers) }
-            screen.up(end ?? p, button: 0, clicks: clicks, modifiers: modifiers)
-        }
-    }
-
     func testReplacingAnEmojiKeepsTheSessionUntilFocusChanges() throws {
         prepareDesktopText()
         let screen = try open("state draft = \"a😀b\"\nVStack { for i in range(2) key i { TextField(text: $draft).id(\"same\").frame(width: 150, height: 36) } }", size)
@@ -190,30 +162,6 @@ final class RustHostedPageTests: XCTestCase {
         XCTAssertNotEqual(try XCTUnwrap(screen.editorSession), second)
         screen.edit(0, session: session, range: nil, text: "late", selected: nil)
         XCTAssertEqual(screen.runtime.value(of: "draft"), .string("a文b")); XCTAssertTrue(screen.drawsRustPage)
-    }
-
-    func testMarkedTextOnARustPageLooksAsInSwift() throws {
-        let text = "Text(\"Words that can be marked\").font(size: 15).selectable()"
-        for active in [true, false] {
-            try compareMarked(text, [press(40, 20, clicks: 2), press(150, 20, shift: true), press(40, 20, clicks: 3), press(300, 200)], marks: [true, true, true, false], active: active)
-        }
-    }
-
-    func testMarkedTextOverLinesOnARustPageLooksAsInSwift() throws {
-        for (look, text) in [
-            (".textAlign(.leading)", "One line and then another one that is longer than its box"),
-            (".textAlign(.trailing)", "Some first line\\n\\nand after an empty line"),
-            (".textAlign(.center).lineHeight(24)", "מילים שאפשר לסמן כאן and some Latin words"),
-            (".lineLimit(2)", "Words that go on for much longer than the two lines they are given here"),
-            (".markdown()", "A [link](a), **bold** and `code` over more than one line of the text"),
-        ] {
-            try compareMarked("Text(\"\(text)\").font(size: 15).frame(width: 180)\(look).selectable()", [press(110, 20, to: CGPoint(x: 125, y: 40)), press(110, 20, to: CGPoint(x: 90, y: 56))], marks: [true, true])
-        }
-    }
-
-    func testMarkedTextInAListMovesWithTheListOnARustPage() throws {
-        let list = "ScrollView { LazyVStack(spacing: 6) { for i in range(30) key i { Text(\"Row \\(i) with words\").font(size: 15).textAlign(.leading).frame(width: 260, height: 24).selectable() } } }.frame(width: 300, height: 200)"
-        try compareMarked(list, [press(45, 54, clicks: 2), { _ = $0.scroll(CGPoint(x: 150, y: 100), dx: 0, dy: -20, precise: true) }, press(45, 100, clicks: 3)], marks: [true, true, true])
     }
 
     func testSpokenRowsRejectEarlierRevisions() throws {
@@ -535,20 +483,6 @@ final class RustHostedPageTests: XCTestCase {
         }
     }
 
-    func testAVerticalSliderUsesTheRustWheelWhileRustDrawsThePage() throws {
-        let screen = try open("state level = 0.5\nSlider(value: $level, vertical: true).onChange { emit(\"volume\", newValue) }", CGSize(width: 40, height: 100))
-        var changes: [Value] = []
-        screen.hear { _, args in changes += args }
-        XCTAssertTrue(screen.usesRustWheel)
-        _ = try paintedData(screen.size) { screen.frame(screen.size, scale: $0, time: 1) }
-        XCTAssertTrue(screen.drawsRustPage)
-        for (dy, precise, level) in [(6.0, true, 0.6), (-560, false, 0.6 - 14.0 / 60), (60, true, 1), (60, true, 1)] {
-            XCTAssertTrue(screen.scroll(CGPoint(x: 20, y: 50), dx: 0, dy: dy, precise: precise))
-            XCTAssertEqual(screen.runtime.value(of: "level"), .double(level))
-        }
-        XCTAssertEqual(changes, [.double(0.6), .double(0.6 - 14.0 / 60), .double(1)])
-    }
-
     func testANotchOfTheWheelRollsAListInRustAsInSwift() throws {
         func notch(_ count: Double) -> Act { wheel(-120 * count, false) }
         func stopped(_ act: @escaping Act) -> Act { { $0.stopWheel(); act($0) } }
@@ -766,18 +700,6 @@ final class RustHostedPageTests: XCTestCase {
             XCTAssertEqual(swift.log, rust.log)
             XCTAssertEqual(swift.picture, rust.picture, "the picture after \(acts[end - 1].name)")
         }
-    }
-
-    func testADraggedRowIsNotTakenForAClearedField() throws {
-        let screen = try open("state people = []\nstate text = \"bob\"\non add() { people = [[\"id\": 1, \"title\": \"Ann\"]] }\nVStack(spacing: 0) { for n in [0, 1, 2] key n { Rect().frame(height: 30) }.onMove {}; TokenField(\"\", text: $text, tokens: people).frame(height: 70) }", CGSize(width: 200, height: 160))
-        _ = try film(screen, CGSize(width: 200, height: 160), 1, steps: 40) { step in
-            if step == 1 { screen.down(CGPoint(x: 50, y: 15), button: 0, clicks: 1, modifiers: 0) }
-            if (2...16).contains(step) { screen.move(CGPoint(x: 50, y: 15 + Double(step) * 2), held: true) }
-            if step == 18 { screen.up(CGPoint(x: 50, y: 47), button: 0, clicks: 1, modifiers: 0) }
-            if step == 36 { screen.send("add") }
-            if [16, 35, 38].contains(step) { XCTAssertEqual([screen.hostedPage?.hasRow, screen.hostedPage?.clearsTokens], [step == 16, false], "\(step)") }
-        }
-        XCTAssertEqual(screen.runtime.value(of: "text"), .string(""))
     }
 
     func testTheAppMovesTheCursorAndShakesAsInSwift() throws {
