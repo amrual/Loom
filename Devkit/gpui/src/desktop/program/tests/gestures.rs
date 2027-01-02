@@ -476,8 +476,8 @@ fn a_finger_on_the_glass_keeps_the_outer_list_through_a_pause_and_a_move() {
     let moved: &dyn Fn(&Page, &Heard) = &|page, _| {
         page.wait(0.5);
         scroll(page, 100., 50., 0., -50.);
-        places.borrow_mut().push([offset_at(inner.borrow().as_ref().unwrap(), 50.), offset(page)]);
     };
-    run(outer, [200., 200.], &[put, &|_, _| (), down, moved]);
+    let told: &dyn Fn(&Page, &Heard) = &|page, _| places.borrow_mut().push([offset_at(inner.borrow().as_ref().unwrap(), 50.), offset(page)]);
+    run(outer, [200., 200.], &[put, &|_, _| (), down, moved, told]);
     assert_eq!(places.into_inner(), [[0., 60.]]);
 }
