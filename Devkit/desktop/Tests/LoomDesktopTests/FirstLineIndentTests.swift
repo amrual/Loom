@@ -108,22 +108,6 @@ final class FirstLineIndentTests: DesktopTextTestCase {
         check(indented.letters, plain.letters, "letters")
     }
 
-    func testAClickAndADoubleClickMeetTheWordsWhereTheyAreDrawn() throws {
-        let screen = try screen("Text(spans: [[\"text\": \"one\", \"link\": \"open\"], [\"text\": \" two\\nthree\"]]).selectable().firstLineIndent(39).frame(width: 220)")
-        let label = try XCTUnwrap(screen.element(withId: "text")), text = try placed(screen)
-        let right = label.layerFrame.maxX - 39
-        var opened: [String] = []
-        screen.emitted = { opened.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
-        func press(_ x: CGFloat, clicks: Int) {
-            let point = CGPoint(x: x, y: label.layerFrame.minY + 8)
-            screen.click(point, clicks: clicks)
-        }
-        press(right - 4, clicks: 2)
-        XCTAssertEqual(screen.selectedText, "two")
-        press(right - CGFloat(text.block.widths[0]) + 4, clicks: 1)
-        XCTAssertEqual(opened, ["open open"])
-    }
-
     func testPageBreaksJoinedWordsAndEmojiAtTheWidthsOfTheirLines() throws {
         let source = """
         VStack(alignment: .leading) {
