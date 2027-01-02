@@ -2141,6 +2141,13 @@ public final class DesktopStage: LoomWindowSystem {
         return window.send(event)
     }
 
+    public func passesKey(_ name: String, modifiers: UInt32) -> Bool {
+        guard screen.keyboardChild != nil || name == "c" && screen.copyingScreen != nil else { return false }
+        if !screen.editing, screen.takes(name, modifiers: modifiers) { return true }
+        screen.key(name, modifiers: modifiers)
+        return true
+    }
+
     public var keyOwner: AnyObject? { LoomMenuPresenter.front ?? screen.openMenu?.panel ?? window.router.front?.owner }
 
     public var takesBackAsEscape: Bool { screen.showsMenu || LoomMenuPresenter.isShown || window.router.hasKey(53, atLeast: .modal) }

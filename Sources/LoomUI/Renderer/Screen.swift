@@ -1690,7 +1690,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     var ownSelectedText: String? { painter.selection?.isEmpty == false ? hostedPage?.selectedText : nil }
 
-    private var copyingScreen: Screen? {
+    var copyingScreen: Screen? {
         if textHost?.holdsHostedTextSelection == true || maySelect?() != false && painter.selection?.isEmpty == false { return self }
         return nested.values.lazy.compactMap(\.copyingScreen).first
     }

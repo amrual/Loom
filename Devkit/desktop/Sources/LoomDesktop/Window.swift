@@ -126,7 +126,7 @@ private func takesOfferedKey(_ turn: UInt8, _ name: String, modifiers: UInt32) -
         if stage.menuTakesKey(name, modifiers: modifiers) { return true }
         return name == "menu" ? modifiers & 32 == 0 && stage.openFocusedMenu() : stage.offersKey(name, modifiers: modifiers)
     case 1:
-        if stage.takesKey(name, modifiers: modifiers) { return true }
+        if stage.takesKey(name, modifiers: modifiers) || stage.passesKey(name, modifiers: modifiers) { return true }
         guard name == "[" && modifiers & 28 == 16 && !stage.isWriting || name == "left" && modifiers & 30 == 4 && !stage.screen.editing && !stage.isTyping else { return false }
         goBack()
         return true
