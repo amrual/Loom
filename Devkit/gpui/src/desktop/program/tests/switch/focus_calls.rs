@@ -111,3 +111,24 @@ fn the_keys_of_a_page_that_focused_itself_go_nowhere_once_it_closes() {
         assert_eq!(heard, ["one typed a", "two typed b"]);
     }
 }
+
+#[test]
+fn a_press_on_the_field_of_a_page_opened_over_another_brings_the_keys() {
+    let over = r#"
+        ZStack(alignment: .bottom) {
+            Media("one").frame(width: 200, height: 100)
+            Media("two").frame(width: 200, height: 50)
+        }
+    "#;
+    for second in [FIELD, SECRET] {
+        let heard = run(over, [200., 100.], &[
+            &|page, heard| _ = embed(page, "one", FIELD, heard, "one "),
+            &|page, _| click(page, 20., 40.),
+            &|page, _| presses(page, &["a"]),
+            &|page, heard| _ = embed(page, "two", second, heard, "two "),
+            &|page, _| click(page, 20., 75.),
+            &|page, _| presses(page, &["b"]),
+        ]);
+        assert_eq!(heard, ["one typed a", "two typed b"]);
+    }
+}
