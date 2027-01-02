@@ -2091,14 +2091,16 @@ fn what_the_app_told_a_page_stays_when_the_window_program_renders_it() {
             let mut words = words.to_vec();
             let [top, bottom] = edges.map_or([Input::Null; 2], |edges| edges.map(Input::Double));
             (words[8], words[9]) = (top, bottom);
-            words.extend([Input::Null, Input::Null, Input::Double(below)]);
+            let style = [6., 8., 2., 3., 0., 0., 1., 0.25].map(Input::Double);
+            let style = [&style[..], &[Input::Null]].concat();
+            words.extend([Input::Null, if below > 0. { Input::List(&style) } else { Input::Null }, Input::Double(below)]);
             command_page(page, &[Input::Text("render"), Input::List(&words), Input::List(&[])]).unwrap();
         });
         let told = || (
             rect(page, "text").y,
-            with_page_surface(page, |surface| surface.draws_below).unwrap(),
+            with_page_surface(page, |surface| (surface.draws_below, surface.indicator.map(|style| style.width))).unwrap(),
         );
-        for (edges, below, expected) in [(Some([56., 0.]), 40., (56., 40.)), (Some([30., 0.]), 20., (30., 20.)), (None, 0., (0., 0.))] {
+        for (edges, below, expected) in [(Some([56., 0.]), 40., (56., (40., Some(6.)))), (Some([30., 0.]), 20., (30., (20., Some(6.)))), (None, 0., (0., (0., None)))] {
             app(edges, below);
             assert_eq!(told(), expected);
             window();
