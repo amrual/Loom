@@ -233,7 +233,8 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
         Desktop.stage?.screen.pageTypes(told)
     default: break
     }
-    return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0), cursor)
+    let asked = told.first == 2 && told.count > 1 && told[1] & 15 == 1 && Desktop.stage?.askedDocument == true
+    return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0) | (asked ? 8 : 0), cursor)
 }
 
 func letterOffered(_ kind: UInt32, _ text: String, physical: UInt32 = 0) -> Bool {

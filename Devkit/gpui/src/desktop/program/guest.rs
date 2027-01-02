@@ -34,6 +34,7 @@ const OPENED: u8 = 8;
 const TAKEN: u8 = 1;
 const KEEPS: u8 = 2;
 const TYPES: u8 = 4;
+const ASKED_DOCUMENT: u8 = 8;
 const CURSORS: u32 = 19;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,6 +57,7 @@ pub(super) struct Host {
     keeps: Cell<bool>,
     types: Cell<bool>,
     scrolls: Cell<bool>,
+    pub(super) asked_document: Cell<bool>,
     pub(super) cursor: Cell<Option<u32>>,
     pub(super) place: Cell<[f64; 2]>,
     pub(super) holds_cursor: Cell<bool>,
@@ -247,11 +249,13 @@ impl Page {
         let answer = loom_bridge::ask_children(self.0.id, [&[OFFER, kind], told].concat());
         let (flags, cursor) = match answer.as_deref() {
             Some(&[flags @ 0..=7]) => (flags, None),
+            Some(&[flags @ 8..=15]) if kind == KEY => (flags, None),
             Some(&[flags @ 0..=7, a, b, c, d]) if kind == POINTER && u32::from_le_bytes([a, b, c, d]) < CURSORS => (flags, Some(u32::from_le_bytes([a, b, c, d]))),
             _ => (0, None),
         };
         host.keeps.set(flags & KEEPS != 0);
         host.types.set(flags & TYPES != 0);
+        host.asked_document.set(flags & ASKED_DOCUMENT != 0);
         self.follow_host_editor();
         if kind == POINTER {
             host.cursor.set(cursor);

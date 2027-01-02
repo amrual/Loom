@@ -35,6 +35,7 @@ const RETURNED: u8 = 16;
 const HOVER_CHANGED: u8 = 1;
 const HOVERED_VIEW_LEFT: u8 = 4;
 const KEEPS_CURSOR: u8 = 2;
+const DOCUMENT_ASKED: i64 = 1 << 30;
 
 pub(super) struct Reader<'a>(pub(super) &'a [u8]);
 
@@ -220,9 +221,9 @@ impl Page {
         self.give(at, flags(modifiers), None, &[Input::List(row)]).is_some_and(|reply| reply[4] & CONSUMED != 0)
     }
 
-    fn edit(&self, event: &[Input<'_>]) -> bool {
+    fn edit(&self, modifiers: i64, event: &[Input<'_>]) -> bool {
         let Some(editor) = self.0.hands.editor.get() else { return false };
-        let Some(reply) = self.give([0.; 2], 0, Some(editor), &[Input::List(event)]) else { return false };
+        let Some(reply) = self.give([0.; 2], modifiers, Some(editor), &[Input::List(event)]) else { return false };
         if reply[4] & COPIED != 0 && let Some(text) = Reader(&reply[5..]).text() {
             self.copy(&text);
         }
@@ -327,7 +328,7 @@ impl Page {
 
     pub(super) fn rest_own(&self) {
         if self.with(|page| page.focused_identity()).flatten().is_some() {
-            self.edit(&[Input::Int(typing::UNMARK)]);
+            self.edit(0, &[Input::Int(typing::UNMARK)]);
             self.end_typing();
         }
     }
@@ -757,7 +758,7 @@ impl Page {
                 let moved = [Input::Int(control::MOVE_PRESS), x, y, Input::Double(PressTravel::DRAG_THRESHOLD)];
                 self.give(at, flags(modifiers), None, &[Input::List(&moved), Input::List(&drag(control::DRAG_MOVE, at, modifiers))]);
                 if hands.editor.get().is_some_and(|editor| editor.typing == Typing::Entry) {
-                    self.edit(&[Input::Int(typing::DRAG), x, y, Input::Bool(is_shifted)]);
+                    self.edit(0, &[Input::Int(typing::DRAG), x, y, Input::Bool(is_shifted)]);
                 }
             }
             (0, 2..) | (2, 1) if self.is_right_dragged() => {
@@ -952,20 +953,26 @@ impl Page {
             return;
         }
         let asks_first = editor.is_some() || host_types || name == "escape" || modifiers & (CONTROL | OPTION | PLATFORM) != 0;
-        if asks_first && host_takes() {
-            return;
+        let mut asked = 0;
+        if asks_first {
+            if host_takes() {
+                return;
+            }
+            if editor.is_some() && name != "escape" && window.0.host.asked_document.take() {
+                asked = DOCUMENT_ASKED;
+            }
         }
         if editor.is_some_and(|editor| name != "tab" || editor.typing == Typing::Code)
-            && (self.edit(&[Input::Int(typing::KEY), Input::Text(name), letter, Input::Int(keys)]) || name != "tab")
+            && (self.edit(asked, &[Input::Int(typing::KEY), Input::Text(name), letter, Input::Int(keys)]) || name != "tab")
         {
             return;
         }
         let outer = outer.filter(|_| editor.is_none());
         if name == "tab" {
             let held = self.focused();
-            if editor.is_some() && self.asks_field_key(name, modifiers)
-                || self.has_pass() && self.offer(name, modifiers)
-                || outer.is_some_and(|outer| outer.has_pass() && outer.offer(name, modifiers))
+            if asked == 0 && (editor.is_some() && self.asks_field_key(name, modifiers)
+                    || self.has_pass() && self.offer(name, modifiers)
+                    || outer.is_some_and(|outer| outer.has_pass() && outer.offer(name, modifiers)))
                 || self.focused() != held
             {
                 return;
@@ -974,7 +981,7 @@ impl Page {
                 return;
             }
             let way = [Input::Int(control::TRAVERSE), Input::Bool(modifiers & SHIFT == 0)];
-            self.edit(&[Input::Int(typing::UNMARK)]);
+            self.edit(0, &[Input::Int(typing::UNMARK)]);
             self.give([0.; 2], 0, None, &[Input::List(&way), Input::List(&[Input::Int(control::REVEAL_FOCUS)])]);
             return self.publish();
         }
@@ -1055,15 +1062,15 @@ impl Page {
             return;
         }
         match edit.kind {
-            0 | REPEATED_TEXT => _ = self.edit(&[&[Input::Int(typing::TEXT), text], range].concat()),
+            0 | REPEATED_TEXT => _ = self.edit(0, &[&[Input::Int(typing::TEXT), text], range].concat()),
             1 => {
                 let end = Input::Int(edit.text.encode_utf16().count() as i64);
                 let selected = place(edit.selected).unwrap_or([end, end]);
-                self.edit(&[&[Input::Int(typing::MARKED), text], range, &selected].concat());
+                self.edit(0, &[&[Input::Int(typing::MARKED), text], range, &selected].concat());
             }
-            2 => _ = self.edit(&[Input::Int(typing::UNMARK)]),
-            3 => _ = self.edit(&[&[Input::Int(typing::SELECT)], range].concat()),
-            PASTE => _ = self.edit(&[Input::Int(typing::PASTE), text]),
+            2 => _ = self.edit(0, &[Input::Int(typing::UNMARK)]),
+            3 => _ = self.edit(0, &[&[Input::Int(typing::SELECT)], range].concat()),
+            PASTE => _ = self.edit(0, &[Input::Int(typing::PASTE), text]),
             _ => (),
         }
     }
