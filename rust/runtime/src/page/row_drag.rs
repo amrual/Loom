@@ -243,6 +243,25 @@ fn slots(page: &PageLayout, list: u32, container: u32) -> Vec<Frame> {
     rows.collect()
 }
 
+fn resized(kept: &[Frame], shown: &[Frame], from: usize, hole: usize, horizontal: bool) -> Vec<Frame> {
+    let mut slots = kept.to_vec();
+    let start = |slot: &Frame| if horizontal { slot.x } else { slot.y };
+    let size = |slot: &Frame| if horizontal { slot.width } else { slot.height };
+    let is_same = kept.len() != shown.len()
+        || shown.iter().enumerate().all(|(index, slot)| size(slot) == size(&kept[earlier(index, from, hole)]));
+    let Some(mut next) = shown.first().map(start).filter(|_| !is_same) else { return slots };
+    for (index, slot) in shown.iter().enumerate() {
+        let kept = &mut slots[earlier(index, from, hole)];
+        (kept.width, kept.height) = (slot.width, slot.height);
+    }
+    for (index, slot) in slots.iter_mut().enumerate() {
+        if horizontal { slot.x = next } else { slot.y = next }
+        let gap = shown.get(index + 1).map_or(0., |after| start(after) - start(&shown[index]) - size(&shown[index]));
+        next += size(slot) + gap;
+    }
+    slots
+}
+
 fn leaves_press(kind: Option<Kind>) -> bool {
     kind.is_some_and(|kind| {
         kind.is_input() || matches!(kind, Kind::Toggle | Kind::Slider | Kind::StepSlider | Kind::Segments | Kind::ColorPicker)
@@ -670,7 +689,10 @@ impl Page<'_> {
         let padding = Point { x: padding.leading, y: padding.top };
         let mirror = mirror(&self.layout, place.row, place.container);
         let hole = drag.row.drag.hole();
-        let found = drag.mode.target(apply(map, point), mirror, padding, &drag.row.slots, hole, |point| {
+        let shown = if drag.mode.lazy || drag.mode.grid { Vec::new() } else { slots(&self.layout, place.list, place.container) };
+        let from = drag.row.drag.from();
+        let slots = resized(&drag.row.slots, &shown, from, hole, drag.mode.horizontal);
+        let found = drag.mode.target(apply(map, point), mirror, padding, &slots, hole, |point| {
             let rows = tree.rows(place.list);
             if drag.mode.grid {
                 rows.cell_at(crate::layout::tree::Point { x: point.x, y: point.y })

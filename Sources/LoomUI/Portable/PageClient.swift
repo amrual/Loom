@@ -39,11 +39,6 @@ public extension LoomView {
         #endif
         return runtime.root.frame.size
     }
-    @discardableResult func dispatchTap(on element: Element, arguments: [Value] = [], directInput: Bool = false) -> Bool {
-        guard let action = element.style.onTap else { return false }
-        runtime.perform(action: action, on: element, arguments: arguments, directInput: directInput)
-        return true
-    }
     internal func pageElement(id: String) -> Element? {
         #if os(macOS) && !LOOM_PORTABLE
         if let page = rustPage, page.isLive { return page.inputField(id: id) ?? renderer.controls.values.first { $0.style.id == id } ?? element(id: id, within: runtime.root) }
@@ -130,12 +125,6 @@ public struct LoomPlacement {
         guard !target.style.hidden, target.style.opacity > 0 else { return false }
         guard let parent = target.parent else { return view.isPageRoot(target) }
         return parent.hostsChosenAlternative(target) && parent.children.contains { $0 === target }
-    }
-    public func matchingTargets(inAncestor id: String, where matches: (String) -> Bool) -> [Element] {
-        guard let row = sequence(first: target, next: \.parent).first(where: { $0.style.id == id }) else {
-            return RenderedInspection.elements(in: view.runtime.root, limit: 256) { matches($0.style.id) }
-        }
-        return RenderedInspection.elements(in: row, limit: .max) { matches($0.style.id) }.reversed()
     }
     public var identity: ObjectIdentifier { ObjectIdentifier(target) }
     public func descendants() -> [ObjectIdentifier: LoomPlacement] {

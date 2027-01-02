@@ -134,13 +134,13 @@ impl Page {
         let (mut offers, mut views) = (Vec::new(), Vec::new());
         for item in items {
             let told = &item.told;
-            if let Some((page, stand)) = told.media.as_deref().and_then(|name| self.stood_in(name, told_pages)) {
+            if let Some((page, stand)) = told.media.as_deref().filter(|slot| !self.is_read_by_host(slot)).and_then(|name| self.stood_in(name, told_pages)) {
                 told_pages.push((page.0.number, page.0.id));
                 let tag = tag & !(NUMBERS << NUMBER) | page.0.number << NUMBER;
                 page.describe_held(tag, [0.; 2], Some((stand, waits || !told.is_enabled)), told_pages);
                 continue;
             }
-            if let Some(slot) = told.media.as_deref().filter(|slot| self.held_in(slot).is_none()) {
+            if let Some(slot) = told.media.as_deref().filter(|slot| self.held_in(slot).is_none() || self.is_read_by_host(slot)) {
                 let Frame { x, y, width, height } = told.frame;
                 let told_views = self.describe_view(slot, [x + left, y + top, width, height], waits || !told.is_enabled);
                 views.extend(told_views);

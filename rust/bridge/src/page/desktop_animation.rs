@@ -1,5 +1,5 @@
 use super::stage::{Stage, within};
-use loom_runtime::{display::{Shown, Step}, identity::InstanceId, model::Frame, session::Input::{Bool, Int}};
+use loom_runtime::{display::{Shown, Step}, identity::InstanceId, model::Frame, session::Input::{Bool, Int, Null, Text}};
 
 fn box_with(state: &str, modifiers: &str) -> Stage {
     Stage::open(&format!(r##"{state}
@@ -1676,4 +1676,69 @@ fn a_time_that_has_passed_wakes_no_page_again() {
         }
         assert_eq!((frames, stage.wake()), ([asked, 0], None), "{name}");
     }
+}
+
+fn folders(rtl: bool, width: i64) -> Stage {
+    let mut stage = Stage::open(&format!(r#"state w = {width}
+        state count = 20
+        ScrollView(.horizontal) {{ HStack(spacing: 0) {{
+            for n in range(count) key n {{ Image("p\(n)").frame(width: n == 1 ? w : 40, height: 40).onTap {{ emit("tap", n) }} }}.onMove(hold: true) {{ emit("move", from, to) }}
+        }} }}.frame(width: 200, height: 40).id("strip")"#));
+    stage.size = [200., 40.];
+    stage.right_to_left = rtl;
+    stage.draw(0., &[]);
+    stage.press([if rtl { 180. } else { 20. }, 20.]);
+    stage.draw(0.6, &[]);
+    assert_eq!(stage.page(|live| live.page.lifted_row_hole()), Some(0));
+    stage
+}
+
+#[test]
+fn a_folder_drag_lands_by_the_sizes_the_neighbors_have_now() {
+    for (rtl, before, after, x, moved) in [
+        (false, 40, 100, 103., vec!["move 0 1"]),
+        (false, 40, 100, 150., vec!["move 0 2"]),
+        (true, 40, 100, 97., vec!["move 0 1"]),
+        (false, 100, 40, 90., vec!["move 0 2"]),
+        (false, 40, 40, 90., vec!["move 0 2"]),
+        (false, 40, 100, 20., vec![]),
+    ] {
+        let mut stage = folders(rtl, before);
+        stage.draw(0.7, &[("w", Int(after))]);
+        stage.draw(1.2, &[]);
+        let x = [x, 20.];
+        stage.touch(6, x, &[Int(4)]);
+        stage.draw(1.3, &[]);
+        assert_eq!(stage.release(x), moved, "{rtl} {before} {after} {x:?}");
+    }
+}
+
+#[test]
+fn a_widened_neighbor_keeps_its_place_through_return_cancel_and_removal() {
+    let widened = || {
+        let mut stage = folders(false, 40);
+        stage.draw(0.7, &[("w", Int(100))]);
+        stage.draw(1.2, &[]);
+        stage
+    };
+    let drag = |stage: &mut Stage, x: f64, time: f64| {
+        stage.touch(6, [x, 20.], &[Int(4)]);
+        stage.draw(time, &[]);
+        stage.page(|live| live.page.lifted_row_hole())
+    };
+    let mut stage = widened();
+    assert_eq!(stage.release([20., 20.]), Vec::<String>::new());
+    let mut stage = widened();
+    assert_eq!((drag(&mut stage, 103., 1.3), drag(&mut stage, 103., 1.6)), (Some(1), Some(1)));
+    assert_eq!(drag(&mut stage, 20., 1.9), Some(0));
+    assert_eq!(stage.release([20., 20.]), Vec::<String>::new());
+    let mut stage = widened();
+    assert_eq!(drag(&mut stage, 103., 1.3), Some(1));
+    stage.events([0., 0.], &[&[Int(11), Text("escape"), Null, Int(0)]]);
+    assert_eq!(stage.release([103., 20.]), Vec::<String>::new());
+    let mut stage = widened();
+    assert_eq!(drag(&mut stage, 103., 1.3), Some(1));
+    stage.draw(1.4, &[("count", Int(1))]);
+    stage.draw(1.5, &[]);
+    assert_eq!(stage.release([103., 20.]), Vec::<String>::new());
 }

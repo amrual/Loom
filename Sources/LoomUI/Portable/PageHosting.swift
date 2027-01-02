@@ -2,7 +2,6 @@ import Foundation
 import LoomCore
 
 public extension LoomView {
-    var statePublisher: (String, Value) -> Void { pageSession.publish }
     var pageDocument: Document { runtime.document }
     var secretSlotNames: Set<String> { runtime.secretSlotNames }
     var pageError: String? { runtime.lastActionError }
@@ -39,9 +38,6 @@ public extension LoomView {
         return (id, element, r)
     }
     func isPageRoot(_ element: Element?) -> Bool { element === runtime.root }
-    func dispatchLongPress(on element: Element, directInput: Bool) {
-        if let action = element.style.onLongPress { runtime.perform(action: action, on: element, directInput: directInput) }
-    }
     var pageLists: [Element] { runtime.lazyForEaches }
     var rowHeightHint: ((Element, Value) -> CGFloat?)? {
         get { runtime.rowHeightHint }

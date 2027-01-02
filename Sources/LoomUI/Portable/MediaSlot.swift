@@ -18,8 +18,6 @@ public protocol LoomMediaSlot: AnyObject {
     var background: ColorRef? { get }
     var slotId: String { get }
     func bottom(in scroll: any LoomScrollMetrics) -> CGFloat?
-    var containerId: String? { get }
-    var mountedSize: CGSize? { get }
     var scrollViewport: (y: CGFloat, height: CGFloat)? { get }
     func hostedLayer(using factory: LoomHostedLayerFactory) -> LoomHostedLayer?
     var isMedia: Bool { get }
@@ -52,8 +50,6 @@ extension Element: LoomMediaSlot {
         }
         return node === scroll ? y : nil
     }
-    public var containerId: String? { layoutParent?.style.id }
-    public var mountedSize: CGSize? { appKitLayer?.bounds.size }
     public func hostedLayer(using factory: LoomHostedLayerFactory) -> LoomHostedLayer? { factory(self) }
     public var scrollViewport: (y: CGFloat, height: CGFloat)? {
         var y: CGFloat = 0, node: Element? = self

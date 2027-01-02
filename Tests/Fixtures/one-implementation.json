@@ -12,7 +12,6 @@
     "HostWindow.swift": "one window of the program",
     "Options.swift": "start options",
     "PresentedWindows.swift": "opens the other windows of an app in windows of the system",
-    "ReducedMotion.swift": "accessibility settings of the system",
     "RunLoopAlarm.swift": "main queue of the host",
     "SystemTimeZone.swift": "time zone of Windows",
     "WebPane.swift": "web view of the platform",

@@ -256,7 +256,7 @@ package extension LoomRustSession {
         environment.textSystem = text
         return LoomRustSession(document: document, environment: environment, initialState: values,
                                lazy: context.virtualizesLists, libraries: context.libraries, trust: trust,
-                               maximumElements: context.maximumElements,
+                               maximumElements: trust == .app && context.sandboxHost == nil ? LoomRuntimeLimits.elements : context.maximumElements,
                                imageSizes: { [weak text] in text?.naturalImageSize($0) }, text: text, pageRules: context.pageRules, mode: .direct, replacing: old)
     }
 
