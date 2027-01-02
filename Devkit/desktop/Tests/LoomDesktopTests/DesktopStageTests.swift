@@ -6599,10 +6599,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(menus.last?.selectionRange, NSRange(location: 15, length: 5))
         XCTAssertEqual(menus.last?.selectionOnly, true)
         XCTAssertEqual(menus.last?.attributedText?.attribute(.underlineStyle, at: 0, effectiveRange: nil) as? Int, 1)
-        XCTAssertNil(screen.openMenu)
+        XCTAssertFalse(stage.screen.showsMenu)
         view.textMenu = nil
         try ledPress(today, secondary: true)
-        XCTAssertNotNil(screen.openMenu)
+        XCTAssertTrue(stage.screen.showsMenu)
         XCTAssertEqual(menus.count, 3)
     }
 
@@ -7141,6 +7141,43 @@ final class DesktopStageTests: LayerWindowTestCase {
         sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
         settle()
         XCTAssertEqual(view.runtime.value(of: "query"), .string("lab"))
+    }
+
+    func testTheCommandKeysOfASearchFieldReachItsDocument() throws {
+        let (view, screen) = try shownSearchField(head: "state asked = \"\"\nstate takes = true\non fieldKey(name) { asked = asked + name + \" \"; if !takes { emit(\"pass\") } }")
+        view.onEmit = { [weak view] name, _ in if name == "pass" { view?.passEvent() } }
+        func texts() -> [String?] { [view.runtime.value(of: "query")?.text, screen.typing?.edit.text] }
+        func asked() -> String? { view.runtime.value(of: "asked")?.asString }
+        settle()
+        screen.type(" ")
+        settle()
+        XCTAssertEqual(texts(), ["", ""])
+        screen.type("a")
+        screen.type(" ")
+        settle()
+        XCTAssertEqual(texts(), ["a", "a "])
+        view.runtime.set("query", .string("ab"))
+        settle()
+        for name in ["backspace", "enter", "escape"] { try pressAndSettle(name) }
+        XCTAssertEqual(asked(), "delete return escape ")
+        XCTAssertEqual(texts(), ["ab", "ab"])
+        view.runtime.set("takes", .bool(false))
+        settle()
+        screen.typing?.select(2..<2)
+        try pressAndSettle("backspace")
+        XCTAssertEqual(texts(), ["a", "a"])
+        XCTAssertEqual(asked(), "delete return escape delete ")
+        screen.edit(1, session: try XCTUnwrap(screen.typing).session, range: nil, text: "ni", selected: nil)
+        settle()
+        try pressAndSettle("escape")
+        XCTAssertEqual(asked(), "delete return escape delete ")
+        XCTAssertNotNil(screen.typing)
+        view.runtime.set("query", .string("ab"))
+        settle()
+        try pressAndSettle("escape")
+        XCTAssertEqual(asked(), "delete return escape delete escape ")
+        XCTAssertEqual(view.runtime.value(of: "query"), .string(""))
+        XCTAssertNil(screen.typing)
     }
 
     func testAHostFindsATokenWhereAClickTakesIt() throws {

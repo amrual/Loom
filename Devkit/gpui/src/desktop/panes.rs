@@ -3546,6 +3546,40 @@ mod tests {
     }
 
     #[test]
+    fn a_field_key_the_host_passed_on_after_asking_the_page_is_not_asked_again() {
+        two(|cx, _, _| {
+            let page = page_of(7, r#"import ui
+                state heard = 0
+                state sent = 0
+                state word = ""
+                on fieldKey(name, id, send) { heard = heard + 1; ui.pass() }
+                on key(name) { heard = heard + 1; ui.pass() }
+                VStack {
+                    TextField("Word", text: $word).id("word").frame(width: 200, height: 100).onTap { sent = sent + 1 }
+                    TextField("Next").id("next").frame(width: 200, height: 40)
+                }"#);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            click(cx, window);
+            let told = |slot: usize| loom_bridge::with_page_snapshot(page, |page| page.session.values().integer(page.session.state()[slot]).unwrap()).unwrap();
+            let pressed = |cx: &mut TestAppContext, answer: u8, key: &'static str| {
+                OFFERS.set(Some(vec![answer]));
+                let before = [told(0), told(1)];
+                press_key(cx, window, key);
+                [told(0) - before[0], told(1) - before[1]]
+            };
+            assert_eq!(pressed(cx, 0, "enter"), [2, 1]);
+            assert_eq!(pressed(cx, 8, "enter"), [0, 1]);
+            assert_eq!(pressed(cx, 8, "escape"), [2, 0]);
+            click(cx, window);
+            assert_eq!(pressed(cx, 8, "tab"), [0, 0]);
+            assert_eq!(loom_bridge::with_page(page, |page| page.field_key_target().map(str::to_owned)).flatten().as_deref(), Some("next"));
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
     fn typing_waits_while_something_opens_and_is_heard_in_its_order() {
         two(|cx, _, _| {
             let page = page_of(7, TAPS);

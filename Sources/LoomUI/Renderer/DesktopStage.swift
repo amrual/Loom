@@ -2019,7 +2019,10 @@ public final class DesktopStage: LoomWindowSystem {
         _ = window.send(event)
     }
 
+    public private(set) var askedDocument = false
+
     public func takesKey(_ name: String, modifiers: UInt32, physical: UInt32 = 0) -> Bool {
+        askedDocument = false
         moves += modifiers & 14 == 0 ? 0 : 1
         guard !screen.showsMenu else { return false }
         if name == "tab", modifiers & 14 == 0, !isTyping, !screen.editing, entersPane(back: modifiers & 1 != 0) { return true }
@@ -2027,7 +2030,10 @@ public final class DesktopStage: LoomWindowSystem {
         if !holdsText { window.applyResponder(for: event) }
         let target = window.focusTarget, before = selectedText(in: editor(window.focusedTextInput))
         defer { if window.focusTarget === target { offerSelection(in: editor(window.focusedTextInput), unless: before) } }
-        return window.send(event)
+        let page = ((target as? LoomViewInput)?.view as? LoomView ?? target as? LoomView)?.surface as? Screen ?? screen
+        let taken = page.documentTakes(name, typedInto: nil, modifiers: modifiers) { self.window.send(event) }
+        askedDocument = taken == false
+        return taken == true
     }
 
     public func passesKey(_ name: String, modifiers: UInt32) -> Bool {

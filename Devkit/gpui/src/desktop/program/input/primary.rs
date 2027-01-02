@@ -58,7 +58,7 @@ impl Page {
 
     pub(super) fn paste_selection_at(&self, at: [f64; 2], root: &Self) {
         let Some(field) = self.pasted_field(at) else { return };
-        self.edit(&[Input::Int(typing::UNMARK)]);
+        self.edit(0, &[Input::Int(typing::UNMARK)]);
         self.focus(Input::Null, at, 0, false);
         root.hand_to(self);
         if self.0.hands.editor().is_some_and(|editor| editor.field == field as i64) {
