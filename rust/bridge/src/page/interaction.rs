@@ -9010,6 +9010,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert!(is_open(id));
         type_field(id, Typed::Text("s"));
         assert_eq!(field_state(id).0, "word");
+        assert_eq!(crate::with_page_snapshot(id, |s| s.edit_menus[1].unwrap().menu.selected.map(|row| s.edit_menus[1].unwrap().menu.rows[row].title.clone())).unwrap().as_deref(), Some("Select All"));
         wheel();
         assert_eq!(top(), before);
         assert!(is_open(id));
