@@ -510,8 +510,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
     }
     if let [Input::Text("runningGlide")] = request {
         let mut w = Writer(Vec::new());
-        if let Some(scroll) = live.page.running_glide() {
-            w.u64(scroll.0)?;
+        for scroll in [live.page.running_glide(), live.page.held_scroll()] {
+            w.u64(scroll.map_or(0, |scroll| scroll.0))?;
         }
         return Some(w.0);
     }

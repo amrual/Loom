@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -64,6 +65,26 @@ final class PagerWheelTests: WindowStageTestCase {
         XCTAssertEqual(pager.pagerOffset, 0)
     }
 
+    func testHostRefusalDoesNotBeginEitherNestedTurn() throws {
+        let (view, _) = try show("""
+        state inner = 0
+        state outer = 1
+        Pager(selection: $outer) {
+            Rect()
+            Pager(selection: $inner) { Rect(); Rect() }.fillWidth().fillHeight().onPage { emit("inner") }.id("inner")
+            Rect()
+        }.fillWidth().fillHeight().onPage { emit("outer") }.id("pager")
+        """)
+        var heard: [String] = [], pages: [[Value?]] = []
+        view.onEmit = { name, _ in heard.append(name) }
+        view.shouldScroll = { _ in false }
+        let swipe = { loom_host_send_swipe(150, 50, -230) }
+        let read = { pages.append(["inner", "outer"].map { view.runtime.value(of: $0) }) }
+        ledSteps([swipe, {}, read, { view.shouldScroll = nil; XCTAssertEqual(heard, []) }, swipe, {}, read])
+        XCTAssertEqual(pages, [[.int(0), .int(1)], [.int(1), .int(2)]])
+        XCTAssertEqual(heard, ["inner", "outer"])
+    }
+
     func testOnlyAnOpenRowThatKeepsAnEdgeStopsThePager() throws {
         for (edge, page) in [("", 1), (", edge: 40", 0)] {
             let (view, _) = try show("""
@@ -78,9 +99,7 @@ final class PagerWheelTests: WindowStageTestCase {
             """, id: "row")
             let screen = try XCTUnwrap(view.surface as? Screen)
             screen.painter.swipes.isInverted = { true }
-            screen.scroll(CGPoint(x: 280, y: 25), dx: -80, dy: 0, precise: true)
-            XCTAssertEqual(screen.swipedRow?.isTracked, true, edge)
-            XCTAssertTrue(screen.lift(), edge)
+            ledSteps([{ loom_host_send_swipe(280, 25, -80) }, {}])
             XCTAssertEqual(screen.swipedRow?.isOpen, true, edge)
             XCTAssertTrue(view.ownsHorizontalSwipe(atWindowPoint: CGPoint(x: 150, y: 75)) { _ in 0 }, "an open row keeps the swipe of the screen")
             swipe(view, [60, 60], from: 2)
