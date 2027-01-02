@@ -8,12 +8,16 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) struct Stage<'a> {
     pub(super) page: Page<'a>,
-    host: DesktopMeasurer,
+    pub(super) host: DesktopMeasurer,
     pub(super) native: NativePage,
     pub(super) surface: PageSurface,
 }
 
 pub(super) fn run(source: &str, reduces_motion: bool, test: impl FnOnce(&mut Stage<'_>)) {
+    run_sized(source, reduces_motion, Size { width: 200., height: 100. }, test);
+}
+
+pub(super) fn run_sized(source: &str, reduces_motion: bool, viewport: Size, test: impl FnOnce(&mut Stage<'_>)) {
     crate::desktop::text::tests::install_bundled();
     let options = loom_compiler::Options {
         trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
@@ -21,7 +25,7 @@ pub(super) fn run(source: &str, reduces_motion: bool, test: impl FnOnce(&mut Sta
     };
     let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
     let mut host = DesktopMeasurer::new(1.);
-    let surface = PageSurface { viewport: Size { width: 200., height: 100. }, reduces_motion, ..Default::default() };
+    let surface = PageSurface { viewport, reduces_motion, ..Default::default() };
     let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
     let mut stage = Stage { page, host, surface, native: NativePage::default() };
     assert!(!stage.paint(0., &[]));
@@ -164,3 +168,7 @@ VStack { ScrollView { List { for row in rows { Text("row \(row)").contentTransit
         assert!(rows.values().any(|texts| texts.len() > 1));
     });
 }
+
+#[cfg(feature = "capture")]
+#[path = "desktop_first_line_tests.rs"]
+mod first_line_tests;

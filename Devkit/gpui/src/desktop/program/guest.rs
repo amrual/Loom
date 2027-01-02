@@ -22,6 +22,8 @@ const TEXT: u8 = 4;
 const MOVES_TEXT: u8 = 5;
 const PAGE_TYPES: u8 = 6;
 const PRESS_ANSWERED: u8 = 7;
+pub(super) const DRAG: u8 = 8;
+const PINCH: u8 = 9;
 
 thread_local! {
     pub(super) static FIELD_KEEPS_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -246,7 +248,7 @@ impl Page {
         (self.0.has_views.get() || host.keeps.get() || host.types.get()) && self.ask_app(kind, told)
     }
 
-    fn ask_app(&self, kind: u8, told: &[u8]) -> bool {
+    pub(super) fn ask_app(&self, kind: u8, told: &[u8]) -> bool {
         let host = &self.0.host;
         if !self.is_led() {
             return false;
@@ -394,8 +396,16 @@ impl Page {
         is_taken && !carries
     }
 
+    pub(super) fn host_takes_pinch(&self, is_rotation: bool, phase: u32, at: [f64; 2], amount: f64) -> bool {
+        if self.has_popup() || self.shows_menu() {
+            return false;
+        }
+        let told = [&[u8::from(is_rotation), phase as u8][..], &[at[0], at[1], amount].map(f64::to_le_bytes).concat()].concat();
+        self.ask_host(PINCH, &told)
+    }
+
     pub(super) fn end_passed_press(&self) {
-        self.ask_app(PRESS_ANSWERED, &[]);
+        self.ask_host(PRESS_ANSWERED, &[]);
     }
 
     pub(super) fn host_takes_wheel(&self, turn: Turn, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) -> bool {

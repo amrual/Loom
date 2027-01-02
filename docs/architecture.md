@@ -19,7 +19,7 @@ Document ──LoomRustSession──▶ Rust page ──▶ elements and frames 
 
 ### Bundled pages
 
-Edit the nine layout documents and the three pages with one text in `rust/compiler/plans`. Cargo compiles them into the Rust bridge at build time. `LoomPlans` in LoomCore loads each document by name on first use. Run `cargo test -p loom-compiler --test layout_plans` in `rust` to check the names and compile the sources.
+Edit the nine layout documents, the code editor and the three pages with one text in `rust/compiler/plans`. Cargo compiles them into the Rust bridge at build time. `LoomPlans` in LoomCore loads each document by name on first use. Run `cargo test -p loom-compiler --test layout_plans` in `rust` to check the names and compile the sources.
 
 ## Format versions
 

@@ -480,7 +480,7 @@ impl<'a> Navigation<'a> {
                 .module(&i.path, doc.path.as_deref())
                 .map(|m| Self::location(&m, &(0..0)));
         }
-        let (target, d) = self.place(&doc, names.at(offset)?)?;
+        let (target, d) = self.at(&doc, offset)?;
         if d.kind == Kind::Import
             && let Some(i) = target
                 .open

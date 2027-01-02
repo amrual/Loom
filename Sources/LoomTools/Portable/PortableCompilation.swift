@@ -4,12 +4,10 @@ import LoomCore
 @_spi(LoomTools) import LoomUI
 
 extension LoomCompilation {
-    private static let editorPreludeCache = LoomCompiler.PreludeCache()
-
     static func inProcess(_ source: String, prelude: String?, libraries: LoomLibraries?, trust: LoomTrust, modules: LoomModuleResolver?, sourceID: String?, shaderError: (Document) -> (message: String, line: Int, column: Int)?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         do {
             var warnings: [Failure] = []
-            let (document, map) = try LoomCompiler.compileWithSourceMap(source, prelude: prelude, preludeCache: editorPreludeCache, libraries: libraries, trust: trust, modules: modules, sourceID: sourceID, performanceChecks: requestsPerformanceChecks, warnings: { warnings.append($0.failure) })
+            let (document, map) = try LoomCompiler.compileWithSourceMap(source, prelude: prelude, libraries: libraries, trust: trust, modules: modules, sourceID: sourceID, performanceChecks: requestsPerformanceChecks, warnings: { warnings.append($0.failure) })
             lastWarnings = warnings
             if trust == .app, let e = shaderError(document) { throw Failure(message: e.message, line: e.line, column: e.column) }
             return (document, map)

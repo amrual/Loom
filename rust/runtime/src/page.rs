@@ -1677,6 +1677,14 @@ impl<'doc> Page<'doc> {
             .or_else(|| self.interaction.as_ref()?.controls.running_glide())
     }
 
+    pub fn held_scroll(&self) -> Option<crate::identity::InstanceId> {
+        let controls = &self.interaction.as_ref()?.controls;
+        if !controls.fingers_scroll(self.surface.now) {
+            return None;
+        }
+        controls.glide_owner().or_else(|| Some(self.session.instances().get(controls.wheel_owner? as usize)?.identity))
+    }
+
     pub fn flies_past(&self, instance: Option<u32>, now: f64) -> bool {
         let Some(scroll) = self.interaction.as_ref().and_then(|state| state.controls.passing_fling(now)) else { return false };
         let element = |at: u32| self.layout.element(at as usize).filter(|&e| e != crate::layout::tree::NIL);
@@ -1821,7 +1829,12 @@ impl<'doc> Page<'doc> {
             self.layout.release_row(scroll);
             if !answer.join {
                 self.layout.cancel_scroll(scroll);
-                if let Some(interaction) = &mut self.interaction { interaction.controls.stop_fling(InstanceId(order.owner)); }
+                if let Some(interaction) = &mut self.interaction {
+                    interaction.controls.stop_fling(InstanceId(order.owner));
+                    if interaction.controls.glide_owner() == Some(InstanceId(order.owner)) {
+                        interaction.controls.stop_glide();
+                    }
+                }
             }
         }
         answer
@@ -2092,6 +2105,7 @@ impl<'doc> Page<'doc> {
         let due = [
             if self.host_timers { None } else { self.session.next_deadline() },
             self.session.next_frame(self.surface.now),
+            scene.and_then(|s| s.shader_due),
             scene.and_then(|s| {
                 if self.surface.host_row_tracks && self.layout.plays_row_tracks() && !self.layout.has_entrances() && !s.exits.is_leaving() {
                     wake.map(|delay| crate::display::next_frame(self.surface.now, delay))

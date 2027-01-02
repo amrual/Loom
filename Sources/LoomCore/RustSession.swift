@@ -524,6 +524,11 @@ public final class LoomRustSession {
 
     public func set(_ name: String, _ value: Value) { if let s = document.slot(named: name) { set(slot: s, value) } }
 
+    public func publishViewSize(_ size: CGSize) {
+        guard !pageRefused, !isPreparingLazyRowResource, document.meta["widthState"] != nil || document.meta["heightState"] != nil else { return }
+        send([.int(0), .null, .double(size.width), .double(size.height)] + (askedCurve?.event ?? []))
+    }
+
     public func set(_ name: String, _ value: Value, animation: Double) {
         guard let s = document.slot(named: name) else { return }
         let requested = pendingAnimation

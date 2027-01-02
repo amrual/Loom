@@ -42,7 +42,6 @@ public final class LoomCodeEditorView: LoomHostView {
     var completionSource = CodeCompletionSource()
     private var ink = CodeEditorInk(isDark: false)
     private var offered: [LoomCompletionItem] = []
-    private var isPassed = false
     private var hasRest = false
     private var aim: Int?
     private var pointer: CGPoint? { didSet { link(LoomPlatformView.input.modifiers) } }
@@ -50,7 +49,7 @@ public final class LoomCodeEditorView: LoomHostView {
     private var keys: LoomEventMonitor?
 
     public required init(frame: CGRect) {
-        page = LoomApplicationPage(id: "code.editor", document: CodeEditorDocument.document, context: LoomUIContext(theme: ink.theme(), localize: { $0 }), initialState: [:], frame: CGRect(origin: .zero, size: frame.size), trust: .app)
+        page = LoomApplicationPage(id: "code.editor", document: LoomPlans.codeEditor, context: LoomUIContext(theme: ink.theme(), localize: { $0 }), initialState: [:], frame: CGRect(origin: .zero, size: frame.size), trust: .app)
         super.init(frame: frame)
         page.platformView.backgroundToken = "editorBg"
         page.onEvent = { [weak self] name, values in self?.receive(name, values) }
@@ -176,13 +175,13 @@ public final class LoomCodeEditorView: LoomHostView {
     }
 
     private func takesShortcut(_ event: LoomInputEvent) -> Bool {
+        #if LOOM_PORTABLE
         guard isFocused || page.value(of: "finding") == .bool(true), let window, event.eventWindow === window else { return false }
-        #if canImport(AppKit) && !LOOM_PORTABLE
+        #else
         guard event.eventModifiers.contains(.command) || event.keyCode == 49 else { return false }
+        guard let window, window.focusTarget === page.platformView || page.value(of: "finding") == .bool(true) else { return false }
         #endif
-        isPassed = false
-        page.handle("press", [.int(Int(event.keyCode)), event.eventModifiers.names])
-        return !isPassed
+        return page.platformView.handleTaking("press", [.int(Int(event.keyCode)), event.eventModifiers.names])
     }
 
     private func receive(_ name: String, _ values: [Value]) {
@@ -210,7 +209,6 @@ public final class LoomCodeEditorView: LoomHostView {
         case "undo": fallbackUndoManager?.undo()
         case "redo": fallbackUndoManager?.redo()
         case "pass":
-            isPassed = true
             page.platformView.passEvent()
         case "hovered": hover(values.first?.asInt)
         case "explain": showDocumentation(at: first)

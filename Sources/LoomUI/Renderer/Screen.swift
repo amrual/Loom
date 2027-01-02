@@ -455,7 +455,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var selectionRules = LoomSurfaceTextRules()
     var hostMeasure: ((Element, CGFloat) -> CGSize?)?
     var publishedSize: CGSize?
-    var glideStarted: (Element) -> Void = { _ in }
     var holdingScreen: (() -> Screen?)?
     lazy var scrollPathPage: () -> Screen? = { [weak self] in self }
     public var scrollingByTouch = false
@@ -504,7 +503,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
     private weak var secondaryChild: Screen?
     weak var draggedChild: Screen?
-    var dropInput: ((CGPoint?, String?) -> Bool)?
     public private(set) var placement = Affine()
     var slid = CGPoint.zero
     public var keyScreen: (() -> Screen?)?
@@ -1302,11 +1300,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func inputNear(_ p: CGPoint) -> Element? {
         guard let e = hit(p, { _ in true })?.element, e !== runtime.root else { return nil }
         return LoomInputLookup.near(e) { Field.takes($0) && !$0.style.disabled && !isBusy($0) ? $0 : nil }
-    }
-
-    private func reachesBody(at p: CGPoint) -> Bool {
-        guard painter.bodies != nil else { return false }
-        return runtime.request([.string("reachesBody"), .double(p.x), .double(p.y)], observing: true)?.firstFlag == true
     }
 
     func currentValue(_ style: ElementStyle) -> Double {

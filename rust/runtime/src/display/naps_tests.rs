@@ -634,6 +634,48 @@ fn moving_gradient_stops_keep_their_own_colors_when_they_pass_each_other() {
 }
 
 #[test]
+fn extreme_finite_gradient_stops_do_not_overflow_or_panic() {
+    let first: Vec<_> = std::iter::once(f64::MAX)
+        .chain((1..24).map(|i| (24 - i) as f64 / 24.0))
+        .map(Input::Double)
+        .collect();
+    let second: Vec<_> = std::iter::once(-f64::MAX)
+        .chain((1..24).map(|i| (24 - i) as f64 / 24.0))
+        .map(Input::Double)
+        .collect();
+    let frames = [Input::List(&first), Input::List(&second)];
+    let stops: Vec<_> = (0..24).map(|i| (i as f64 / 24.0, "#ff0000")).collect();
+    let (mut page, _) = shaded(&stops, &[
+        ("gradientStops", Input::List(&frames)), ("duration", Input::Double(1.)), ("curve", Input::Text("linear")),
+    ]);
+    let mut scene = Scene::default();
+    let at_start = shown_stops(&mut page, &mut scene, 0.);
+    assert_eq!(at_start.len(), 24);
+    assert_eq!(at_start.last().unwrap().0, f64::MAX);
+    assert!(at_start.iter().all(|(place, _)| place.is_finite()));
+    let at_mid = shown_stops(&mut page, &mut scene, 0.5);
+    assert_eq!(at_mid[0].0, 0.0);
+    assert!(at_mid.iter().all(|(place, _)| place.is_finite()));
+    let at_late = shown_stops(&mut page, &mut scene, 0.75);
+    assert_eq!(at_late[0].0, f64::MAX * 0.25 + (-f64::MAX) * 0.75);
+    assert!(at_late.iter().all(|(place, _)| place.is_finite()));
+    let at_end = shown_stops(&mut page, &mut scene, 1.);
+    assert_eq!(at_end[0].0, 0.0);
+    assert!(at_end.iter().all(|(place, _)| place.is_finite()));
+
+    let mut mixed: Vec<(f64, u32)> = (0..24).rev().map(|i| (i as f64, i)).collect();
+    mixed[0].0 = f64::NAN;
+    mixed[12].0 = f64::NAN;
+    mixed.push((-0.0, 100));
+    mixed.push((0.0, 101));
+    crate::display::effects::in_order(&mut mixed);
+    assert!(mixed[..24].windows(2).all(|w| w[0].0 <= w[1].0));
+    assert!(mixed[24..].iter().all(|(place, _)| place.is_nan()));
+    let zeros: Vec<_> = mixed.iter().filter(|(place, _)| *place == 0.0).map(|(_, id)| *id).collect();
+    assert!(zeros.ends_with(&[100, 101]));
+}
+
+#[test]
 fn gradient_frames_that_do_not_fit_the_gradient_change_nothing() {
     let colors = ["#ff0000", "#0000ff", "#ff0000"].map(Input::Text);
     let uneven = [Input::List(&colors[..2]), Input::List(&colors)];

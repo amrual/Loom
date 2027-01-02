@@ -2,7 +2,12 @@
 #define LOOM_SCROLL_H
 #include "loom_bridge.h"
 
-typedef struct { int64_t selected, count; double offset, width; bool disabled, rtl; } LoomPagingFrame;
+typedef struct {
+    int64_t selected, count;
+    double offset, width;
+    bool disabled, rtl, sections, hasVelocity;
+    double velocity;
+} LoomPagingFrame;
 typedef struct { LoomBridgeAnswer state; double delta; int64_t target; uint8_t kind; bool consumed, active; } LoomPagingStep;
 LoomPagingStep loom_paging_handle(uint64_t id, bool copy, uint64_t phase, uint64_t momentum, double dx, double dy, double time, bool inverted, uint8_t answer, LoomPagingFrame frame);
 

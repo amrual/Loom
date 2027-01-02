@@ -249,14 +249,12 @@ final class PortableContextPaintTests: XCTestCase {
     }
 
     func testTextIsPlacedAndClippedAndKept() {
-        LoomTextShapers.current = PlainShaper()
         let backend = Backend()
         LoomPictureBackends.current = backend
         defer {
-            LoomTextShapers.reset()
             LoomPictureBackends.current = nil
         }
-        let label = LoomCoreTextBackend.Label("abc", font: LoomFont.systemFont(ofSize: 10), color: .black)
+        let label = LoomCoreTextBackend.Label("abc", font: .tenPointLetters, color: .black)
         let tiles = LoomContextPaintTiles()
         tiles.plan = .text(LoomContextText(label, at: CGPoint(x: 2, y: 3)))
         let picture = shot(tiles)
@@ -276,15 +274,13 @@ final class PortableContextPaintTests: XCTestCase {
     }
 
     func testUprightTextKeepsEveryPixelOfItsPicture() {
-        LoomTextShapers.current = PlainShaper()
         let backend = Backend()
         LoomPictureBackends.current = backend
         defer {
-            LoomTextShapers.reset()
             LoomPictureBackends.current = nil
         }
         backend.ink = { x, y in [UInt8(x * 3 % 200), UInt8(y * 5 % 200), UInt8((x + y) % 200), 200] }
-        let label = LoomCoreTextBackend.Label("abc", font: LoomFont.systemFont(ofSize: 10), color: .black)
+        let label = LoomCoreTextBackend.Label("abc", font: .tenPointLetters, color: .black)
         for scale in [CGFloat(1), 1.5, 2] {
             for place in [CGPoint(x: 2, y: 3), CGPoint(x: 5.3, y: 7.7), CGPoint(x: -12.4, y: -4.1), CGPoint(x: 22.6, y: 33.2)] {
                 let text = Paint.text(LoomContextText(label, at: place)), picture = shot(text, scale: scale)
@@ -304,14 +300,12 @@ final class PortableContextPaintTests: XCTestCase {
     }
 
     func testLaidOutTextIsAskedOnlyForTheDirtyPart() throws {
-        LoomTextShapers.current = PlainShaper()
         let backend = Backend(), tiles = LoomContextPaintTiles()
         LoomPictureBackends.current = backend
         defer {
-            LoomTextShapers.reset()
             LoomPictureBackends.current = nil
         }
-        let label = LoomCoreTextBackend.Label("abc", font: LoomFont.systemFont(ofSize: 10), color: .black)
+        let label = LoomCoreTextBackend.Label("abc", font: .tenPointLetters, color: .black)
         let layout = try XCTUnwrap(label.layout(width: .greatestFiniteMagnitude))
         for scale in [1.5, 1] as [CGFloat] {
             tiles.plan = .text(LoomContextText(layout, pictures: [], at: CGPoint(x: 2, y: 3)))

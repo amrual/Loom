@@ -162,3 +162,126 @@ impl Editor {
         }
     }
 }
+
+#[cfg(test)]
+mod caret {
+    use crate::*;
+
+    fn paragraph(id: &str, text: &str) -> Block {
+        let runs = if text.is_empty() { vec![] } else { vec![Run { text: text.into(), number: 0 }] };
+        Block { id: BlockId(id.into()), kind: Kind::Paragraph(Paragraph { runs, ..Paragraph::default() }) }
+    }
+
+    fn table() -> Block {
+        let cells = [("c", "Ada"), ("d", "Lovelace")].map(|(id, text)| Cell {
+            id: BlockId(id.into()),
+            blocks: vec![paragraph(&format!("{id}p"), text)],
+            background: None,
+            alignment: Alignment::Center,
+            vertical_alignment: VerticalAlignment::Top,
+            header: false,
+            column_span: 1,
+            row_span: 1,
+        });
+        let rows = vec![Row { id: BlockId("r0".into()), height: None, cells: cells.into() }];
+        let table = Table { column_widths: vec![120., 120.], rows, compact: false, bordered: true };
+        Block { id: BlockId("t".into()), kind: Kind::Table(table) }
+    }
+
+    fn editor(blocks: Vec<Block>) -> Editor {
+        Editor::new(Numbers::default(), Document { blocks, direction: Direction::Auto })
+    }
+
+    #[test]
+    fn stepping_from_every_slot_around_a_table_lands_in_text() {
+        let mut view = editor(vec![paragraph("a", "Hello"), table(), paragraph("b", "End")]);
+        let size = view.document.size();
+        for start in 0..=size {
+            for delta in [-5, -2, -1, 0, 1, 2, 5, size as isize] {
+                let at = view.snap(start, delta >= 0);
+                view.execute(Command::Select { anchor: at, head: at });
+                let movement = if delta < 0 { Movement::Left } else { Movement::Right };
+                for _ in 0..delta.unsigned_abs() {
+                    view.execute(Command::Move { movement, extending: false });
+                }
+                assert!(view.renderable(view.head), "{start} + {delta} reached {}", view.head);
+                assert!(view.document.locate(view.head).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn snapping_preserves_text_and_finds_both_ends() {
+        for text in ["Hello", ""] {
+            let view = editor(vec![paragraph("a", text)]);
+            let first = view.snap(0, true);
+            let last = view.snap(view.document.size(), false);
+            assert_eq!((first, last), (1, 1 + text.len()));
+            assert!(last < view.document.size());
+            for at in first..=last {
+                assert!(view.renderable(at));
+                assert_eq!(view.snap(at, true), at);
+                assert_eq!(view.snap(at, false), at);
+            }
+        }
+    }
+
+    #[test]
+    fn the_end_is_in_the_last_cell_or_caption() {
+        let image = Media {
+            kind: MediaKind::Image,
+            media_id: "x".into(),
+            display_width: None,
+            height: None,
+            caption: vec![Run { text: "Capt".into(), number: 0 }],
+            spoiler: false,
+        };
+        let picture = Block { id: BlockId("img".into()), kind: Kind::Media(image) };
+        for (block, id) in [(table(), "dp"), (picture, "img")] {
+            let view = editor(vec![paragraph("a", "Top"), block]);
+            let end = view.snap(view.document.size(), false);
+            let last = view.document.regions().pop().unwrap();
+            assert!(view.renderable(end));
+            assert!(end < view.document.size());
+            assert_eq!(last.id.0, id);
+            assert_eq!(end, last.start + last.length);
+        }
+    }
+
+    #[test]
+    fn word_steps_stop_at_word_and_block_boundaries() {
+        for (blocks, steps) in [
+            (vec![paragraph("a", "Hello World")], [(1, 6), (6, 12), (9, 7), (7, 1)]),
+            (vec![paragraph("a", "Hello"), paragraph("b", "World")], [(3, 6), (6, 13), (10, 8), (8, 1)]),
+        ] {
+            let mut view = editor(blocks);
+            for (at, expected) in steps {
+                view.execute(Command::Select { anchor: at, head: at });
+                let movement = if at < expected { Movement::WordRight } else { Movement::WordLeft };
+                view.execute(Command::Move { movement, extending: false });
+                assert_eq!(view.selection(), (expected, expected));
+            }
+        }
+        let mut view = editor(vec![paragraph("a", "Hello World")]);
+        view.execute(Command::SelectWord { at: 9 });
+        assert_eq!(view.selection(), (7, 12));
+    }
+
+    #[test]
+    fn word_steps_do_not_join_cells_or_stop_between_them() {
+        let mut view = editor(vec![table()]);
+        view.execute(Command::Select { anchor: 5, head: 5 });
+        view.execute(Command::Move { movement: Movement::WordRight, extending: false });
+        assert_eq!(view.selection(), (7, 7));
+
+        let mut view = editor(vec![paragraph("a", "Hello"), table(), paragraph("b", "End word here")]);
+        for at in 0..=view.document.size() {
+            for movement in [Movement::WordRight, Movement::WordLeft] {
+                view.execute(Command::Select { anchor: at, head: at });
+                view.execute(Command::Move { movement, extending: false });
+                assert!(view.renderable(view.head), "{movement:?} from {at}");
+                assert!(view.document.locate(view.head).is_some());
+            }
+        }
+    }
+}

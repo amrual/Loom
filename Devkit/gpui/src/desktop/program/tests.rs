@@ -3,6 +3,7 @@ use super::{super::{access as screen_access, field, media::tests::exclusive}, *}
 use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Pixels, Point, point, px};
 use loom_compiler::{Options, libraries::{Libraries, Library}};
 
+mod quotes;
 mod text_menus;
 mod held_rules;
 mod bodies;
@@ -116,19 +117,23 @@ pub(super) fn film(source: &str, size: [f32; 2], step: impl FnMut(u32, &Page) ->
     film_with(source, size, None, step)
 }
 
-pub(super) fn watched(source: &str, size: [f32; 2], mut step: impl FnMut(u32, &Page, &Heard) -> bool) -> Vec<String> {
+pub(super) fn watched(source: &str, size: [f32; 2], step: impl FnMut(u32, &Page, &Heard) -> bool) -> Vec<String> {
+    shown_with(source, size, Rc::new(|_| None), step).0
+}
+
+fn shown_with(source: &str, size: [f32; 2], pictures: PictureSource, mut step: impl FnMut(u32, &Page, &Heard) -> bool) -> (Vec<String>, image::RgbaImage) {
     let _guard = exclusive();
     let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
     let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
     let document = Document {
         bytes: &bytes, trust: Trust::App, is_dark: false, is_right_to_left: false, background: None, glass: None,
-        state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(), pictures: Rc::new(|_| None),
+        state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(), pictures,
         models: Vec::new(), sounds: None, fonts: None, menu: None, is_fixture: false, checks_words: false,
     };
     let heard = Heard::default();
     let told = heard.clone();
-    picture(document, size, 1., Told(heard.clone()), |index, page| step(index, page, &told)).unwrap();
-    heard.take()
+    let picture = picture(document, size, 1., Told(heard.clone()), |index, page| step(index, page, &told)).unwrap();
+    (heard.take(), picture)
 }
 
 fn film_with(source: &str, size: [f32; 2], menu: Option<MenuPage>, step: impl FnMut(u32, &Page) -> bool) -> (Vec<String>, image::RgbaImage) {
@@ -962,10 +967,12 @@ mod file_drag;
 mod finger;
 mod held_keys;
 mod live_scroll;
+mod page_fields;
 mod pinch;
 mod press;
 mod return_key;
 mod secret_dots;
+mod selection_look;
 mod timers;
 
 #[cfg(feature = "desktop-tools")]
@@ -1349,6 +1356,8 @@ mod page_clock;
 mod page_rules;
 mod rest_wheel;
 mod row_keeps;
+mod row_moves;
+mod row_swipes;
 mod row_wheel;
 
 fn put_inside(page: &Page, slot: &str, source: &str, heard: &Heard, name: &'static str) -> Page {

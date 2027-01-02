@@ -1059,6 +1059,8 @@ fn member_completion_offers_fields_with_the_caret_inside_a_name() {
         ("VStack { for tag in chat.message.ta§gs key tag { Text(tag) } }", &["tags"]),
         ("VStack { for chat in slice(sortBy(chats, x => x.message.bo§dy), 0, 9) { Text(chat.message.body) } }", &["body", "bodySize"]),
         ("Text(chat.message.bo§dy)", &["body", "bodySize"]),
+        ("Text(true ? chat.message.bo§dy)", &["body", "bodySize"]),
+        ("Text(chat.message.bo§dy]", &["body", "bodySize"]),
     ] {
         let marked = format!("{declarations}{use_str}");
         let (before, after) = marked.split_once('§').unwrap();
@@ -1164,6 +1166,26 @@ fn typed_at_cursor_resolves_prelude_module_and_builtin_date_members_without_loca
     let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
     assert_eq!(labels, ["handle", "verified"]);
     assert!(*calls.borrow() > 0);
+
+    for view in ["Text(\"Draft\").pad", "VStack { Text(\"🌙\").pad}"] {
+        *calls.borrow_mut() = 0;
+        let source = format!("import \"./models.loom\"\n{view}");
+        let (_, items) = query_with(
+            &source,
+            utf16_offset_of(&source, ".pad") + 4,
+            &default_idx,
+            &hints,
+            &[],
+            Trust::App,
+            &libs,
+            &resolver,
+            true,
+            Some("screen.loom"),
+            |d| d.complete(),
+        );
+        assert!(items.iter().any(|i| i.label == "padding"), "{view}");
+        assert_eq!(*calls.borrow(), 1, "{view}");
+    }
 
     let date_marked = "state d: date? = dateParse(\"2026-01-01\")\nText(d.se§)";
     assert!(!date_marked.contains("type") && !date_marked.contains("enum"));

@@ -84,12 +84,14 @@ fn keys_move_delete_and_split_a_list_item() {
 
 #[test]
 fn a_shorter_document_pulls_the_selection_back() {
-    let mut editor = editor("A long line of text");
-    editor.execute(Command::Select { anchor: 3, head: 16 });
-    assert_eq!(editor.selection(), (3, 16));
-    editor.execute(Command::Open(document("ab")));
-    assert_eq!(editor.document().size(), 4);
-    assert_eq!(editor.selection(), (3, 4));
+    for id in ["p", "q"] {
+        let mut editor = editor("A long line of text");
+        editor.execute(Command::Select { anchor: 3, head: 16 });
+        assert_eq!(editor.selection(), (3, 16));
+        editor.execute(Command::Open(Document { blocks: vec![paragraph(id, "ab", None)], direction: Direction::Auto }));
+        assert_eq!(editor.document().size(), 4);
+        assert_eq!(editor.selection(), (3, 4));
+    }
 }
 
 #[test]

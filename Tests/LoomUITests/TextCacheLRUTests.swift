@@ -16,7 +16,7 @@ final class TextCacheLRUTests: XCTestCase {
         return ts.layouts - before
     }
 
-    func testPrepareShapesOnlyWidthsNotCoveredByTheNaturalBox() throws {
+    func testATextIsShapedOnlyAtWidthsItsNaturalBoxDoesNotServe() throws {
         let ts = TextSystem(theme: .light)
         ts.sharedBoxes = nil
         var label = key("")
@@ -24,12 +24,10 @@ final class TextCacheLRUTests: XCTestCase {
             .record(["text": .string("Several "), "color": .string("accent")]),
             .record(["text": .string("words on one line")]),
         ])
-        ts.prepare([(label, [500, 300, 60])])
+        let natural = ts.box(for: label)
+        for width: CGFloat in [500, 300] { XCTAssertTrue(ts.box(for: label, width: width) === natural) }
+        XCTAssertGreaterThan(try XCTUnwrap(ts.box(for: label, width: 60)).lines.count, 1)
         XCTAssertEqual(ts.layouts, 2)
-        let natural = try XCTUnwrap(ts.cachedBox(label, width: .greatestFiniteMagnitude))
-        XCTAssertTrue(ts.cachedBox(label, width: 300) === natural)
-        let narrow = try XCTUnwrap(ts.cachedBox(label, width: 60))
-        XCTAssertGreaterThan(narrow.lines.count, 1)
     }
 
     func testSpanTextCountsTowardTheUnitLimit() {
@@ -97,7 +95,7 @@ final class TextCacheLRUTests: XCTestCase {
         XCTAssertEqual(layoutsFor(ts, key("t1999")), 1)
     }
 
-    func testCountersWhileWarmingTextOnAnotherThread() {
+    func testTheCounterWhileTextIsShapedOnAnotherThread() {
         let ts = TextSystem(theme: .light)
         ts.sharedBoxes = nil
         let limit = 4
@@ -107,21 +105,20 @@ final class TextCacheLRUTests: XCTestCase {
         let done = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
             start.wait()
-            ts.warmWrapped(keys.map { ($0, .greatestFiniteMagnitude) }, generation: ts.currentGeneration)
+            for key in keys { _ = ts.box(for: key) }
             done.signal()
         }
         start.signal()
 
-        var previous = [0, 0]
+        var previous = 0
         for _ in keys {
-            let counts = [ts.layouts, ts.warmed]
-            XCTAssertTrue(zip(previous, counts).allSatisfy { $0.0 <= $0.1 })
-            previous = counts
+            let count = ts.layouts
+            XCTAssertLessThanOrEqual(previous, count)
+            previous = count
         }
 
         XCTAssertEqual(done.wait(timeout: .now() + 5), .success)
         XCTAssertEqual(ts.layouts, keys.count)
-        XCTAssertEqual(ts.warmed, keys.count)
         XCTAssertEqual(keys.suffix(limit + 1).reversed().map { layoutsFor(ts, $0) }, [0, 0, 0, 0, 1])
     }
 

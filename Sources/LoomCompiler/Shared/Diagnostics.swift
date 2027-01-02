@@ -10,15 +10,3 @@ public struct CompileError: Error, CustomStringConvertible {
     public var description: String { "\(line):\(column): \(message)" }
     public var failure: LoomCompilationFailure { LoomCompilationFailure(message: message, line: line, column: column, file: file, fix: fix) }
 }
-
-extension LoomSyntax {
-    private static let editor = LoomCompletionData(libraries: [])
-
-    public static func range(_ source: String, line: Int, column: Int) -> NSRange {
-        diagnosticRanges(source, locations: [(line, column)]).first ?? NSRange(location: 0, length: 0)
-    }
-
-    package static func diagnosticRanges(_ source: String, locations: [(line: Int, column: Int)]) -> [NSRange] {
-        locations.isEmpty ? [] : editor.ranges(source, locations)
-    }
-}

@@ -13,15 +13,17 @@ final class LoomPageTransitionTests: XCTestCase {
 
     func testSlotInsetsScaleTheDuration() {
         let slot = LoomStageGeometry(width: 800, slotLeading: 240)
-        XCTAssertEqual(slot.scaled(0.4), 0.52, accuracy: 0.0001)
-        XCTAssertNil(slot.motion(base: 0.4).timing)
+        let motion = slot.settling(base: 0.4)
+        XCTAssertEqual(motion.plan.duration, 0.52, accuracy: 0.0001)
+        XCTAssertNil(motion.timing)
     }
 
     func testSkinSectionMotionSetsTheShiftDurationAndCurve() {
         let timing = CAMediaTimingFunction(name: .easeOut)
         LoomNavigationStage.sectionMotion = LoomSectionMotion(duration: 0.25, timing: timing, shift: 60)
-        let motion = LoomStageGeometry(width: 800, slotLeading: 240).motion(base: 0.4)
-        XCTAssertEqual(motion.duration, 0.25, accuracy: 0.0001)
+        let motion = LoomStageGeometry(width: 800, slotLeading: 240).settling(base: 0.4)
+        XCTAssertEqual(motion.plan.duration, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(motion.plan.outgoing_to, -60)
         XCTAssertTrue(motion.timing === timing)
     }
 

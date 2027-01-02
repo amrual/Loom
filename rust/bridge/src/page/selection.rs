@@ -1145,6 +1145,7 @@ impl LivePage {
         let mut index = 0;
         for input in events {
             match input.event {
+                Control::ClickPress { .. } if self.page.pressed_scroll_bar().is_some() => index += 1,
                 Control::ClickPress { point, clicks } => {
                     if let Some(s) = &mut self.selection && !s.is_empty() && self.page.keeps_selection(index, s.identity) {
                         s.press = None;

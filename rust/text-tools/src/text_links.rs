@@ -106,7 +106,7 @@ pub fn may_hold_links(text: &[u8], kinds: LinkKinds) -> bool {
             b'/' if kinds.commands || slashes == 2 => return true,
             b'/' => slashes = if slashes == 1 { 2 } else { 0 },
             b'.' => {
-                is_after_dot = !is_after_dot && last != b' ';
+                is_after_dot = is_after_dot || !matches!(last, 0 | b' ' | b'.');
                 in_www |= www == 3;
             }
             _ if byte != b' ' && last == b'.' && is_after_dot => return true,

@@ -99,15 +99,67 @@ pub(crate) fn floor(x: f32) -> f32 {
 #[inline]
 pub fn unit(v: [f32; 3]) -> [f32; 3] {
     let n = dot(v, v);
-    if n > 0. {
+    if n.is_normal() {
         let length = n.sqrt();
         v.map(|a| a / length)
     } else {
-        v
+        unit_wide(v)
+    }
+}
+
+#[cold]
+fn unit_wide(v: [f32; 3]) -> [f32; 3] {
+    let d = v.map(f64::from);
+    let n = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    if n > 0. && n.is_finite() {
+        let length = n.sqrt();
+        d.map(|a| (a / length) as f32)
+    } else {
+        let n = dot(v, v);
+        if n > 0. {
+            let length = n.sqrt();
+            v.map(|a| a / length)
+        } else {
+            v
+        }
     }
 }
 
 #[inline]
 pub fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_handles_overflow_underflow_subnormal_and_special_vectors() {
+        let close = |actual: [f32; 3], expected: [f32; 3]| {
+            for (a, e) in actual.into_iter().zip(expected) {
+                assert!((a - e).abs() <= 1e-6, "actual={actual:?} expected={expected:?}");
+            }
+        };
+
+        close(unit([3., 4., 0.]), [0.6, 0.8, 0.]);
+        close(unit([1.5e38, 2.0e38, 0.]), [0.6, 0.8, 0.]);
+        close(unit([-1.5e38, -2.0e38, 0.]), [-0.6, -0.8, 0.]);
+        assert_eq!(unit([f32::MAX, 0., 0.]), [1., 0., 0.]);
+        assert_eq!(unit([0., -f32::MAX, 0.]), [0., -1., 0.]);
+        close(unit([f32::MAX, f32::MAX, f32::MAX]), [3f32.sqrt().recip(); 3]);
+
+        assert_eq!(unit([1e-25, 0., 0.]), [1., 0., 0.]);
+        close(unit([3e-23, 4e-23, 0.]), [0.6, 0.8, 0.]);
+        close(unit([3e-40, 4e-40, 0.]), [0.6, 0.8, 0.]);
+        assert_eq!(unit([f32::from_bits(1), 0., 0.]), [1., 0., 0.]);
+        assert_eq!(unit([-f32::from_bits(1), 0., 0.]), [-1., 0., 0.]);
+        close(unit([0., f32::from_bits(1), f32::from_bits(1)]), [0., std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2]);
+
+        assert_eq!(unit([0., 0., 0.]).map(f32::to_bits), [0f32; 3].map(f32::to_bits));
+        assert_eq!(unit([-0., 0., -0.]).map(f32::to_bits), [-0f32, 0., -0.].map(f32::to_bits));
+
+        assert!(unit([f32::INFINITY, 0., 0.])[0].is_nan());
+        assert!(unit([f32::NAN, 0., 0.])[0].is_nan());
+    }
 }

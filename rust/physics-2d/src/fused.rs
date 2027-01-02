@@ -1,6 +1,6 @@
 use std::arch::x86_64::*;
 
-use crate::body_steps::{BodyStage, Speeds};
+use crate::body_steps::{BodyStage, Speeds, clamp_linear_lane};
 use crate::contact_softness::ContactSoftness;
 use crate::joint_rows::{JointStage, RevoluteRow};
 use crate::lanes::{F4, I4, LANES};
@@ -579,11 +579,28 @@ pub fn bodies(stage: BodyStage, bodies: &[i32], speeds: &[Speeds], states: &[Sha
                 let squared = add(mul(x, x), mul(y, y));
                 let slower = _mm256_div_ps(most, _mm256_sqrt_ps(squared));
                 let less = _mm256_blendv_ps(splat(1.0), slower, above(squared, mul(most, most)));
+                let (mut cx, mut cy) = (mul(x, less), mul(y, less));
+                let overflow = _mm256_movemask_ps(_mm256_cmp_ps::<_CMP_EQ_OQ>(squared, splat(f32::INFINITY)));
+                if overflow != 0 {
+                    let (mut xs, mut ys) = (halves(cx), halves(cy));
+                    let (rxs, rys) = (halves(x), halves(y));
+                    for lane in 0..(2 * LANES) {
+                        if overflow & (1 << lane) != 0 {
+                            let (half, i) = (lane / LANES, lane % LANES);
+                            let (rx, ry) = (rxs[half].0[i], rys[half].0[i]);
+                            if rx.is_finite() && ry.is_finite() {
+                                (xs[half].0[i], ys[half].0[i]) = clamp_linear_lane(rx, ry, most_linear);
+                            }
+                        }
+                    }
+                    cx = both(xs[0], xs[1]);
+                    cy = both(ys[0], ys[1]);
+                }
                 let dynamic = _mm256_set1_epi32(DYNAMIC as i32);
                 let moves = _mm256_and_si256(_mm256_castps_si256(flags), dynamic);
                 let moves = _mm256_castsi256_ps(_mm256_cmpeq_epi32(moves, dynamic));
-                let x = _mm256_blendv_ps(vx, mul(x, less), moves);
-                let y = _mm256_blendv_ps(vy, mul(y, less), moves);
+                let x = _mm256_blendv_ps(vx, cx, moves);
+                let y = _mm256_blendv_ps(vy, cy, moves);
                 scatter!(Motion { x, y, w: _mm256_blendv_ps(w, turn, moves), flags }, held, writes);
             }
             BodyStage::Places { h } => {

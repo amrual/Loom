@@ -70,13 +70,11 @@ public protocol LoomViewSurface: AnyObject {
     var makeSwipeIcon: LoomRevealIconFactory? { get set }
     func finishMotion(of element: Element)
     func isGliding(_ element: Element) -> Bool
-    func glideOffset(of element: Element) -> CGFloat?
     func scrollOffsets(of element: Element) -> (shown: CGPoint, goal: CGFloat?)?
     func isScrollTouched(_ element: Element) -> Bool
     func preparePage(scale: CGFloat) -> Bool
     func revealRow(_ id: String, scale: CGFloat, animated: Bool, flash: Bool) -> Bool
     func wakeForReading()
-    func stopGlide(of element: Element)
     func skipNextAppearances()
     func shownOpacity(of element: Element) -> Double
     func textLink(at point: CGPoint) -> (element: Element, target: String)?
@@ -225,14 +223,18 @@ public extension LoomViewSurface {
     var onSwipedRowChange: ((String?) -> Void)? { get { nil } set {} }
     var makeSwipeIcon: LoomRevealIconFactory? { get { nil } set {} }
     func finishMotion(of element: Element) {}
-    func isGliding(_ element: Element) -> Bool { false }
-    func glideOffset(of element: Element) -> CGFloat? { isGliding(element) ? element.scrollOffset.y : nil }
+    func isGliding(_ element: Element) -> Bool {
+        var reply = session.runtime.handle?.observe([.string("runningGlide")])
+        return element.scrollInstance != nil && reply?.integer(8) == element.scrollInstance
+    }
     func scrollOffsets(of element: Element) -> (shown: CGPoint, goal: CGFloat?)? { nil }
-    func isScrollTouched(_ element: Element) -> Bool { false }
+    func isScrollTouched(_ element: Element) -> Bool {
+        var reply = session.runtime.handle?.observe([.string("runningGlide")])
+        return element.scrollInstance != nil && reply?.integer(8) != nil && reply?.integer(8) == element.scrollInstance
+    }
     func preparePage(scale: CGFloat) -> Bool { false }
     func revealRow(_ id: String, scale: CGFloat, animated: Bool, flash: Bool) -> Bool { false }
     func wakeForReading() {}
-    func stopGlide(of element: Element) {}
     func skipNextAppearances() {}
     func shownOpacity(of element: Element) -> Double { element.style.opacity }
     func textLink(at point: CGPoint) -> (element: Element, target: String)? { nil }
@@ -390,7 +392,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var bypassesLoomParentResponder = false
     public var onUpdate: ((LoomMetrics) -> Void)?
     public private(set) var metrics = LoomMetrics()
-    public var onGlidePath: ((Element) -> Void)?
     public var nativeParagraphText: LoomCoreTextBackend.Label?
     private var margins: (create: CGFloat, keep: CGFloat) = (200, 520)
     public var renderMargins: (create: CGFloat, keep: CGFloat) { get { margins } set { margins = (newValue.create, max(newValue.create, newValue.keep)) } }
@@ -1144,7 +1145,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             for layer in layers { place(layer, theme: theme, collecting: true, moving: true) }
             return refreshInlinePlayback()
         }
-        pendingChildViews.bind(pageSlots)
+        pendingChildViews.measuredLastPass = !pendingChildViews.measured.isEmpty
         var live = change == nil ? [] : pageSlots.elements
         if let hostedLayers {
             mountHostedLayers(live.filter { $0.kind == .media && (hostedLayerFilter?($0.slot) ?? true) }, factory: hostedLayers, collecting: collecting, edits: edits)
@@ -1402,9 +1403,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if structuralAnimation > 0 { surface.session.structuralAnimation = structuralAnimation }
         surface.measuresMedia = childDocuments.isEmpty && mediaMeasure == nil ? nil : { [weak self] element, maxWidth in
             guard let self else { return nil }
-            guard let id = (runtime.pageSession ?? layoutEngine.hostedSession)?.measuringMedia, childDocuments[element.style.image] != nil else { return measureChildDocument(element, maxWidth: maxWidth) ?? mediaMeasure?(element.slot, maxWidth) }
-            let slot = pendingChildViews.target(id, pageSlots, element)
-            return measureChildDocument(element, maxWidth: maxWidth, slot: slot)
+            let id = (runtime.pageSession ?? layoutEngine.hostedSession)?.measuringMedia
+            let owner = id == nil ? element : id.flatMap { self.pageSlots.mounts[$0]?.element }
+            return measureChildDocument(element.slot, maxWidth: maxWidth, id: id, owner: owner) ?? mediaMeasure?(element.slot, maxWidth)
         }
         _ = turnLayout(rightToLeft: isRightToLeftLayout)
     }

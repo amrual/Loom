@@ -91,7 +91,6 @@ private var scenePage: UInt64 = 0
 
 extension Scenes {
     private var presented: LoomSceneFrame { loom_host_scene_frame(screen.hostedPage?.handle ?? 0, 0, nil, 0) }
-    var bufferBytes: Int { presented.bytes }
     var images: Int { presented.count }
     var isRunning: Bool { screen.hostedPage?.observe([.string("sceneMotion")])?.firstFlag == true }
 

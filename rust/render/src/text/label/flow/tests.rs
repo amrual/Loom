@@ -29,13 +29,15 @@ pub(in crate::text::label) fn held(text: &str) -> Label {
     let looks = [Look { ascent: 8., descent: 2., ..Look::default() }];
     let source = Source {
         units: &units,
-        letters: &letters,
         spans: &[Span { end: units.len() as isize, style: 0 }],
         looks: &looks,
-        breaks: Some(&breaks),
+        fonts: Vec::new(),
+        breaks: None,
         readings: &readings,
     };
-    Label::open(source).unwrap()
+    Label::unshaped(source)
+        .finished(&letters, &units, Some(&breaks))
+        .unwrap()
 }
 
 type Marker = fn(isize, bool) -> Result<Mark<'static>, Missing>;

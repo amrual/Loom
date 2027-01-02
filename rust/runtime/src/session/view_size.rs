@@ -14,10 +14,8 @@ impl Session<'_> {
         self.published_size.get_or_insert(size);
     }
 
-    pub fn publish_view_size(&mut self, size: Size) -> Result<()> {
-        if self.published_size == Some(size) {
-            return Ok(());
-        }
+    pub fn view_size_updates(&self, size: Size) -> Result<[Option<(SlotId, i64)>; 2]> {
+        let mut updates = [None; 2];
         if let Some(Value::Record(meta)) = self.document.meta {
             let mut slots = [None; 2];
             let values = self.values();
@@ -33,15 +31,24 @@ impl Session<'_> {
                     slots[axis] = self.document.slots.iter().position(|s| self.document.constants.string(s.name) == Some(name));
                 }
             }
-            for (slot, length) in slots.into_iter().zip([size.width, size.height]) {
+            for ((update, slot), length) in updates.iter_mut().zip(slots).zip([size.width, size.height]) {
                 let Some(index) = slot else { continue };
                 if !length.is_finite() || length < 0. || length >= i64::MAX as f64 {
                     return Err(Error::InvalidReference);
                 }
-                let value = length as i64;
-                if self.state().get(index) != Some(&Value::Int(value)) {
-                    self.step_measured(&[Event::Set(SlotId(index as u32), Input::Int(value))])?;
-                }
+                *update = Some((SlotId(index as u32), length as i64));
+            }
+        }
+        Ok(updates)
+    }
+
+    pub fn publish_view_size(&mut self, size: Size) -> Result<()> {
+        if self.published_size == Some(size) {
+            return Ok(());
+        }
+        for (slot, value) in self.view_size_updates(size)?.into_iter().flatten() {
+            if self.state().get(slot.0 as usize) != Some(&Value::Int(value)) {
+                self.step_measured(&[Event::Set(slot, Input::Int(value))])?;
             }
         }
         self.published_size = Some(size);

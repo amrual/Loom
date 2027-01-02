@@ -70,10 +70,6 @@ public final class LoomOverrideCompileCache {
         return compileCount
     }
 
-    public func document(id: String, source: Data, prelude: String?, trust: LoomTrust, refusesSensitive: Bool = false, compile: () throws -> Document) throws -> Document {
-        try document(id: id, source: source, prelude: prelude, trust: trust, refusesSensitive: refusesSensitive) { _ in try compile() }
-    }
-
     public func document(id: String, source: Data, prelude: String?, trust: LoomTrust, refusesSensitive: Bool = false, libraries: [String: LoomLibrary] = [:],
                          sourceID: String? = nil, modules: LoomModuleResolver? = nil, compile: (LoomModuleResolver?) throws -> Document) throws -> Document {
         lock.lock()

@@ -41,7 +41,10 @@ final class PortableCodeEditorViewTests: XCTestCase {
     }
 
     func testTheDocumentCompiles() throws {
-        XCTAssertNoThrow(try LoomCompiler.compile(CodeEditorDocument.source))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("rust/compiler/plans/CodeEditor.loom"), encoding: .utf8)
+        let compiled = try LoomCompiler.compile(source, sourceID: "CodeEditor")
+        XCTAssertEqual(compiled.encoded(), LoomPlans.codeEditor.encoded())
     }
 
     func testTypingChangesTheTextAndReportsIt() {
@@ -205,6 +208,24 @@ final class PortableCodeEditorViewTests: XCTestCase {
         XCTAssertFalse(list("help").isEmpty)
         type(" ")
         XCTAssertTrue(list("help").isEmpty)
+    }
+
+    func testDocumentationShowsTheChatListPermission() {
+        let function = LoomFunction("telegram.chats.list", ["limit"], kind: .source, access: .user, permission: "chats.read", summary: "Lists chats.")
+        let library = LoomLibrary(name: "telegram", summary: "", functions: [function])
+        editor.completion = LoomCompletionData(libraries: [library], trust: .user)
+        let source = "import telegram\nstate c = telegram.chats.list(limit: 20)"
+        let offset = (source as NSString).range(of: "telegram.chats.list").location + 16
+        put(source, at: offset)
+        editor.showDocumentation(at: offset)
+        let labels = list("help").flatMap { block -> [String] in
+            guard case let .record(fields) = block else { return [] }
+            return fields["badges"]?.asList?.compactMap { badge in
+                guard case let .record(data) = badge else { return nil }
+                return data["text"]?.asString
+            } ?? []
+        }
+        XCTAssertTrue(labels.contains("chats.read · user"), "\(labels)")
     }
 
     func testFindMovesBetweenMatchesAndClosesOnEscape() {

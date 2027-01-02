@@ -194,6 +194,16 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
         });
     }
     crate::bytes(|| {
+        if kind == 8 {
+            let chord = loom_runtime::controls::keyboard::KeyChord::parse(std::str::from_utf8(input).ok()?)?;
+            let mut bytes = Vec::with_capacity(14 + chord.key.len());
+            bytes.extend(chord.code.to_le_bytes());
+            bytes.extend(chord.modifiers.to_le_bytes());
+            bytes.extend((chord.character as u32).to_le_bytes());
+            bytes.extend((chord.key.len() as u32).to_le_bytes());
+            bytes.extend(chord.key.as_bytes());
+            return Some(bytes);
+        }
         if kind == 6 {
             let (header, body) = input.split_first_chunk()?;
             let id = u64::from_le_bytes(*header);

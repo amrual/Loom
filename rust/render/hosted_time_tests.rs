@@ -74,3 +74,22 @@ fn a_click_between_two_pictures_looks_as_recorded() {
     }
     assert!(known.next().is_none());
 }
+
+#[test]
+fn dust_stays_as_it_was_while_its_window_is_inactive_and_goes_on_from_there() {
+    const ACTIVE: i64 = RESTING | 512;
+    let _guard = exclusive();
+    let media = |still: bool| format!("Rect().frame(width: 120, height: 80).particles(style: \"spoiler\", stationary: {still}, revealed: false)");
+    for view in [media(true), media(false), "Text { Span(\"Hidden words\").spoiler() }.font(24)".into()] {
+        let shown = |times: &[(f64, i64)]| {
+            let mut page = Page::open(&format!("ZStack {{ {view} }}.fillWidth().fillHeight().background(\"#808080\")"), [200., 160.]);
+            (page.next, page.flags) = times[0];
+            play(page, times[1..].iter().map(|&time| Box::new(move |page: &mut Page| (page.next, page.flags) = time) as Step).collect()).1
+        };
+        let times = [(1., ACTIVE), (1.5, ACTIVE), (2., SHARP), (4., SHARP), (10., ACTIVE), (10.25, ACTIVE)];
+        let before = shown(&times[..2]);
+        for (count, stays) in [(1, false), (3, true), (4, true), (5, true), (6, false)] {
+            assert_eq!(shown(&times[..count]) == before, stays, "{view} {count}");
+        }
+    }
+}

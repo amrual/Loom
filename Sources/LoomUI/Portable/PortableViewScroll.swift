@@ -22,7 +22,7 @@ public extension LoomView {
     private var scrollJumpTime: Double? { scrollReplies.entries.isEmpty ? nil : scrolling.jumpClockOffset.map { LoomHostMotion.now() + $0 } ?? runtime.pageTime }
 
     func animatedScrollOffset(of element: Element) -> CGFloat? {
-        scrollReplies.entry(element) != nil ? visualScrollOffset(of: element).y : surface.glideOffset(of: element)
+        scrollReplies.entry(element) != nil ? visualScrollOffset(of: element).y : (isGliding(element) ? element.scrollOffset.y : nil)
     }
 
     var displayRate: Int? { nil }
@@ -37,7 +37,6 @@ public extension LoomView {
                                            animated: animated, duration: duration, timing: timing, reduced: Self.input.reducesMotion, row: position?.row)
         guard decision.accepted, !decision.ignore else { completion?(decision.accepted); return }
         releaseHeldPositionForNavigation(element)
-        surface.stopGlide(of: element)
         let replies = scrollReplies, ticket = decision.ticket
         if decision.join { return replies.join(ticket, completion) }
         let replaced = replies.take(decision.replaced)
@@ -98,7 +97,6 @@ public extension LoomView {
         cancelPendingMinimalReveal()
         surface.wakeForReading()
         if dy != 0 { preservePendingScroll(element) }
-        surface.stopGlide(of: element)
         let from = element.scrollOffset.y
         let decision = runtime.scrollOrder(element, from: from, to: dy, animated: false, duration: 0, timing: nil, relative: true)
         guard decision.accepted else { return }
@@ -142,7 +140,6 @@ public extension LoomView {
     internal func layOutHeldChanges() { updateNow() }
     internal func applyScroll(_ pager: Element) { LoomHostMotion.requestFrame(in: window, reason: 79) }
     internal func endGlide(of pager: Element) -> CGFloat? {
-        surface.stopGlide(of: pager)
         return pager.takeRevealAnimation() ?? pager.scrollOffset.x
     }
 

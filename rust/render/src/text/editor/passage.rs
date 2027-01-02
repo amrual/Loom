@@ -1,5 +1,5 @@
 use super::{
-    shaping::{HOST, estimated, readings},
+    shaping::{HOST, letters, readings},
     source::{Attachment, Style, Text},
 };
 use crate::text::{
@@ -208,13 +208,7 @@ impl Passage {
                 Some(text) if part == range => Cow::Borrowed(text),
                 _ => Cow::Owned(String::from_utf16_lossy(&self.units[part.clone()])),
             };
-            let letters = match HOST.get() {
-                Some(host) if !style.font.face.is_empty() => {
-                    (host.letters)(&text, &style.font, style.kern)
-                }
-                _ => estimated(&text, &style.font, style.kern),
-            };
-            for letter in letters {
+            for letter in letters(&text, &style.font, style.kern) {
                 let place = part.start + letter.start..part.start + letter.start + letter.length;
                 if place.is_empty() || place.end > part.end {
                     continue;
@@ -361,10 +355,7 @@ fn ellipsis(style: &Style) -> Option<Shown> {
     const MARK: &str = "\u{2026}";
     const UNITS: [u16; 1] = [0x2026];
     let host = HOST.get();
-    let letters = match host {
-        Some(host) if !style.font.face.is_empty() => (host.letters)(MARK, &style.font, style.kern),
-        _ => estimated(MARK, &style.font, style.kern),
-    };
+    let letters = letters(MARK, &style.font, style.kern);
     let mut clusters = Vec::with_capacity(letters.len());
     for letter in letters {
         let place = letter.start..letter.start + letter.length;

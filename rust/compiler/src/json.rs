@@ -353,7 +353,7 @@ pub fn encode(value: &Value) -> Option<String> {
     }
     let mut remaining = BYTE_LIMIT as isize;
     let mut nodes = NODE_LIMIT as isize;
-    if !admits(value, DEPTH_LIMIT as isize, true, &mut nodes, &mut remaining) {
+    if !admits::<false>(value, DEPTH_LIMIT as isize, true, &mut nodes, &mut remaining) {
         return None;
     }
     let mut out = String::new();
@@ -383,7 +383,9 @@ fn flat_scalar_size(items: &[Value]) -> Option<usize> {
     Some(size)
 }
 
-fn admits(value: &Value, depth: isize, top: bool, nodes: &mut isize, remaining: &mut isize) -> bool {
+pub(crate) fn admits<const STRICT: bool>(
+    value: &Value, depth: isize, top: bool, nodes: &mut isize, remaining: &mut isize,
+) -> bool {
     if depth < 0 || *nodes <= 0 || *remaining <= 0 {
         return false;
     }
@@ -397,7 +399,7 @@ fn admits(value: &Value, depth: isize, top: bool, nodes: &mut isize, remaining: 
             *remaining >= 0
         }
         Value::List(items) => {
-            if items.len() as isize > *nodes {
+            if (STRICT && depth == 0) || items.len() as isize > *nodes {
                 return false;
             }
             if top && items.len() >= 32 && items.iter().all(|v| v.as_str().is_some()) {
@@ -410,15 +412,15 @@ fn admits(value: &Value, depth: isize, top: bool, nodes: &mut isize, remaining: 
                 *nodes -= items.len() as isize;
                 return true;
             }
-            items.iter().all(|item| admits(item, depth - 1, false, nodes, remaining))
+            items.iter().all(|item| admits::<STRICT>(item, depth - 1, false, nodes, remaining))
         }
         Value::Record(record) => {
-            if record.len() as isize > *nodes {
+            if (STRICT && depth == 0) || record.len() as isize > *nodes {
                 return false;
             }
             record.iter().all(|(key, item)| {
                 *remaining -= key.len() as isize;
-                admits(item, depth - 1, false, nodes, remaining)
+                admits::<STRICT>(item, depth - 1, false, nodes, remaining)
             })
         }
     }

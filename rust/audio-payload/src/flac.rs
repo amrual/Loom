@@ -332,30 +332,76 @@ fn predict_eight(output: &mut [i32], taps: &[i32], shift: u32, narrow: bool) {
 }
 
 fn predict_block<const N: usize>(output: &mut [i32], taps: &[i32], shift: u32, narrow: bool) {
-    let mut history = [0i32; N];
-    let mut weights = [0i32; N];
-    let (initial, remaining) = output.split_at_mut(taps.len());
-    history[N - taps.len()..].copy_from_slice(initial);
-    weights[N - taps.len()..].copy_from_slice(taps);
-    if narrow {
-        for sample in remaining {
-            let mut sum = 0i32;
-            for i in 0..N {
-                sum = sum.wrapping_add(history[i].wrapping_mul(weights[i]));
+    let order = taps.len();
+    if order == 1 {
+        let w = taps[0];
+        if narrow {
+            let mut prev = output[0];
+            for sample in &mut output[1..] {
+                prev = sample.wrapping_add(prev.wrapping_mul(w) >> shift);
+                *sample = prev;
             }
-            *sample = sample.wrapping_add(sum >> shift);
-            history.copy_within(1.., 0);
-            history[N - 1] = *sample;
+        } else {
+            let w = i64::from(w);
+            let mut prev = output[0];
+            for sample in &mut output[1..] {
+                prev = sample.wrapping_add(((i64::from(prev) * w) >> shift) as i32);
+                *sample = prev;
+            }
+        }
+        return;
+    }
+    let mut weights = [0i32; N];
+    weights[N - order..].copy_from_slice(taps);
+    let mut pos = order;
+    if narrow {
+        while pos < N && pos < output.len() {
+            let mut sum = 0i32;
+            for k in 0..order {
+                sum = sum.wrapping_add(output[pos - order + k].wrapping_mul(taps[k]));
+            }
+            output[pos] = output[pos].wrapping_add(sum >> shift);
+            pos += 1;
+        }
+        while pos < output.len() {
+            let Some(past) = output[pos - N..pos].first_chunk::<N>() else {
+                break;
+            };
+            let (mut s0, mut s1, mut s2, mut s3) = (0i32, 0i32, 0i32, 0i32);
+            for (p, w) in past.as_chunks::<4>().0.iter().zip(weights.as_chunks::<4>().0) {
+                s0 = s0.wrapping_add(p[0].wrapping_mul(w[0]));
+                s1 = s1.wrapping_add(p[1].wrapping_mul(w[1]));
+                s2 = s2.wrapping_add(p[2].wrapping_mul(w[2]));
+                s3 = s3.wrapping_add(p[3].wrapping_mul(w[3]));
+            }
+            let sum = s0.wrapping_add(s1).wrapping_add(s2.wrapping_add(s3));
+            output[pos] = output[pos].wrapping_add(sum >> shift);
+            pos += 1;
         }
     } else {
-        for sample in remaining {
+        let weights = weights.map(i64::from);
+        while pos < N && pos < output.len() {
             let mut sum = 0i64;
-            for i in 0..N {
-                sum = sum.wrapping_add(i64::from(history[i]) * i64::from(weights[i]));
+            for k in 0..order {
+                sum = sum.wrapping_add(i64::from(output[pos - order + k]) * i64::from(taps[k]));
             }
-            *sample = sample.wrapping_add((sum >> shift) as i32);
-            history.copy_within(1.., 0);
-            history[N - 1] = *sample;
+            output[pos] = output[pos].wrapping_add((sum >> shift) as i32);
+            pos += 1;
+        }
+        while pos < output.len() {
+            let Some(past) = output[pos - N..pos].first_chunk::<N>() else {
+                break;
+            };
+            let (mut s0, mut s1, mut s2, mut s3) = (0i64, 0i64, 0i64, 0i64);
+            for (p, w) in past.as_chunks::<4>().0.iter().zip(weights.as_chunks::<4>().0) {
+                s0 = s0.wrapping_add(i64::from(p[0]) * w[0]);
+                s1 = s1.wrapping_add(i64::from(p[1]) * w[1]);
+                s2 = s2.wrapping_add(i64::from(p[2]) * w[2]);
+                s3 = s3.wrapping_add(i64::from(p[3]) * w[3]);
+            }
+            let sum = s0.wrapping_add(s1).wrapping_add(s2.wrapping_add(s3));
+            output[pos] = output[pos].wrapping_add((sum >> shift) as i32);
+            pos += 1;
         }
     }
 }
@@ -872,6 +918,38 @@ mod tests {
                         predict(&mut actual, &taps, shift, narrow);
                         assert_eq!(actual, expected);
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn direct_prediction_matches_reference_at_window_edges() {
+        for (order, window) in [(1usize, 1usize), (2, 4), (3, 4), (4, 4), (9, 12), (12, 12), (13, 16), (16, 16), (17, 32), (32, 32)] {
+            let taps = (0..order)
+                .map(|k| if k % 2 == 0 { 16383 - k as i32 * 97 } else { -16384 + k as i32 * 83 })
+                .collect::<Vec<_>>();
+            for narrow in [false, true] {
+                for count in [order, window.saturating_sub(1).max(order), window, window + 1, window + 4] {
+                    let mut expected = (0..count)
+                        .map(|k| if k % 3 == 0 { i32::MIN } else if k % 3 == 1 { i32::MAX } else { (k as i32).wrapping_mul(-1234567) })
+                        .collect::<Vec<_>>();
+                    let mut actual = expected.clone();
+                    for i in order..count {
+                        let sum = expected[i - order..i]
+                            .iter()
+                            .zip(&taps)
+                            .map(|(&x, &w)| i64::from(x) * i64::from(w))
+                            .sum::<i64>();
+                        let prediction = if narrow {
+                            (sum as i32) >> 12
+                        } else {
+                            (sum >> 12) as i32
+                        };
+                        expected[i] = expected[i].wrapping_add(prediction);
+                    }
+                    predict(&mut actual, &taps, 12, narrow);
+                    assert_eq!(actual, expected);
                 }
             }
         }
