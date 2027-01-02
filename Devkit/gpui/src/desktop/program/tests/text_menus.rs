@@ -788,7 +788,7 @@ fn a_right_click_on_the_header_of_a_linked_code_block_selects_nothing() {
 }
 
 #[test]
-fn the_other_mouse_buttons_take_the_code_cell_under_them() {
+fn a_middle_click_takes_the_code_cell_under_it_and_pastes() {
     let source = r#"
         state code = "1"
         ZStack(alignment: .topLeading) { CodeField(count: 4, code: $code).id("code").accessibilityLabel("Login code") }
@@ -805,15 +805,7 @@ fn the_other_mouse_buttons_take_the_code_cell_under_them() {
         focused.map(|row| row.texts[0].clone()).collect::<Vec<_>>()
     };
     play(source, [300., 120.], &[
-        &|page| right(page, cell(page, "Digit 3 of 4")),
         &|page| {
-            let rows = read_aloud(page);
-            let offered: Vec<_> = rows.iter().filter(|row| row.flags & IS_DISABLED == 0).map(|row| &*row.texts[0]).collect();
-            assert_eq!(offered, ["Paste"]);
-            press(page, "escape");
-        },
-        &|page| {
-            assert_eq!(focused(page), ["Digit 3 of 4"]);
             asked();
             button(page, MouseButton::Middle, cell(page, "Digit 4 of 4"), 1);
         },

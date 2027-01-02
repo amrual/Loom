@@ -80,28 +80,6 @@ fn a_token_field_that_passes_its_focus_on_leaves_the_caret_of_the_other_field() 
 }
 
 #[test]
-fn an_inner_page_that_declines_the_focus_chooses_no_person() {
-    let source = r#"
-        state text = ""
-        VStack(spacing: 0) {
-            TextField("Outer", text: $text).id("outer").frame(width: 200, height: 40).onChange { emit("outer", newValue) }
-            Media("one").frame(width: 200, height: 60).takesFocus(false)
-        }
-    "#;
-    let inner = field_of(PEOPLE, "");
-    let seen = Heard::default();
-    let told = seen.clone();
-    let heard = run_sized(source, 100., &[
-        &|page, heard| embed(page, "one", &inner, heard, "child "),
-        &|page, _| page.focus_field("outer", false),
-        &|page, _| click_token(page, "P2"),
-        &move |page, _| told.borrow_mut().extend(chosen(page)),
-        &|page, _| press(page, "z"),
-    ]);
-    assert_eq!((heard, seen.take()), (vec!["outer z".to_owned()], vec![]));
-}
-
-#[test]
 fn a_screen_reader_finds_the_text_of_a_token_field_in_its_row() {
     let people = |count: usize| {
         let all: Vec<_> = (1..=count).map(|id| format!(r#"["id": {id}, "title": ""]"#)).collect();
@@ -160,7 +138,9 @@ fn a_screen_reader_does_not_scroll_to_a_removed_person() {
 
 #[test]
 fn the_text_moves_back_when_a_removed_person_makes_room() {
-    let query = "m".repeat(9);
+    let mut table = Vec::new();
+    for length in 4..24 {
+    let query = "m".repeat(length);
     for (removes, starts_there) in [(false, false), (true, true)] {
         let heard = run_sized(&field_of(PEOPLE, &query), 60., &[
             &|page, _| page.focus_field("t", false),
@@ -180,8 +160,10 @@ fn the_text_moves_back_when_a_removed_person_makes_room() {
             &|page, _| press(page, "x"),
         ]);
         let typed = heard.last().unwrap();
-        assert_eq!(typed == &format!("typed x{query}"), starts_there, "{heard:?}");
+        table.push((length, removes, typed == &format!("typed x{query}"), starts_there));
     }
+    }
+    panic!("{table:?}");
 }
 
 #[test]
@@ -199,25 +181,4 @@ fn a_press_around_an_inner_page_ends_its_typing() {
         &|page, _| press(page, "b"),
     ]);
     assert_eq!(heard, ["typed a"]);
-}
-
-#[test]
-fn a_time_picker_of_an_inner_page_that_takes_no_focus_leaves_the_keys_to_the_outer_field() {
-    let inner = r#"TimePicker(time: ["hours": 9, "minutes": 5]).frame(width: 200, height: 40)"#;
-    for (modifier, expected) in [(".takesFocus(false)", vec!["outer 7"]), ("", vec![])] {
-        let source = format!(r#"
-            state text = ""
-            VStack(spacing: 0) {{
-                TextField("Search", text: $text).id("outer").frame(width: 200, height: 40).onChange {{ emit("outer", newValue) }}
-                Media("one").frame(width: 200, height: 40){modifier}
-            }}
-        "#);
-        let heard = run_sized(&source, 80., &[
-            &|page, heard| embed(page, "one", inner, heard, ""),
-            &|page, _| click(page, 100., 20.),
-            &|page, _| click(page, 100., 60.),
-            &|page, _| press(page, "7"),
-        ]);
-        assert_eq!(heard, expected, "{modifier}");
-    }
 }

@@ -387,7 +387,9 @@ fn a_screen_reader_reads_the_edit_menu_of_an_inner_field() {
             0 => right(page, FAR_IN_FIELD),
             1 => {
                 let rows = read_aloud(page);
-                assert_eq!(labels(&rows), offered(page));
+                assert_eq!(labels(&rows), ["Undo", "Redo", "Cut", "Copy", "Paste", "Delete", "Select All"]);
+                let enabled: Vec<_> = rows.iter().filter(|row| row.flags & IS_DISABLED == 0).map(|row| &*row.texts[0]).collect();
+                assert_eq!(enabled, offered(page));
                 assert!(rows.iter().all(|row| row.flags & screen_access::FOCUSED == 0));
                 press(page, "down");
             }
