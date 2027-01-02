@@ -89,7 +89,6 @@ pub fn forget() {
     MODIFIERS.take();
 }
 
-#[ffi_export]
 pub fn loom_host_on_key_up(released: extern "C" fn(char_p::Raw, u32)) {
     RELEASED.set(Some(Release::Host(released)));
 }

@@ -840,7 +840,6 @@ impl Element for Described {
     }
 }
 
-#[ffi_export]
 pub fn loom_host_access(perform: Perform) {
     PERFORM.set(Some(Performer::Host(perform)));
 }

@@ -100,7 +100,9 @@ extension Desktop {
         if Desktop.stage?.takesPaste(plain: plain) == true { return }
         if let screen = Desktop.screen, screen.editing {
             if let text = Platform.current.pasteboard.string(forType: .string) { screen.paste(text) }
-        } else if let v = Screen.keys.firstIndex(of: "v") { key(0, UInt32(v), plain ? 19 : 18) }
+        } else {
+            _ = Desktop.stage?.takesKey("v", modifiers: plain ? 19 : 18)
+        }
     }
     #else
     static func installPlatform(followsSystem _: Bool, identity _: HostIdentity? = nil) {}

@@ -171,8 +171,9 @@ pub fn run_lab() -> anyhow::Result<()> {
     install();
     gpui::observe_frame_stages(Some(observe));
     window::loom_host_attend(wake);
+    window::install_hooks(frame, mouse, scroll, key);
     anyhow::ensure!(
-        window::loom_host_run(c"Loom Lab".into(), 360., 800., c"".into(), frame, mouse, scroll, key),
+        window::loom_host_run(c"Loom Lab".into(), 360., 800., c"".into()),
         "window refused"
     );
     Ok(())

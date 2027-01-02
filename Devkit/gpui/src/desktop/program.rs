@@ -879,7 +879,7 @@ pub fn open(document: Document<'_>, title: &str, size: [f32; 2], place_file: Opt
     page.follow_system(system::system());
     show(&page);
     super::place::loom_host_on_place(moved);
-    if window::run(title.to_owned(), size, place_file, hooks()) { Ok(()) } else { Err("the window did not open".into()) }
+    if window::run(title.to_owned(), size, place_file, Some(hooks())) { Ok(()) } else { Err("the window did not open".into()) }
 }
 
 #[cfg(feature = "capture")]

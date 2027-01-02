@@ -8,7 +8,6 @@ import LoomGeometry
 
 final class RustHostedPage: ElementBodies, HostTextCache {
     static let rustOnly = LoomSwiftTrial.rustOnly
-    static var isOn = ProcessInfo.processInfo.environment["TG_RUST_UI_PAGES"] != "0"
     private struct Appearance: Equatable { let theme: Int, isDark: Bool, locale: String }
     struct Surface: Equatable {
         var size: CGSize; let scale: Double; var flags: Int; let resources: Int, below: CGFloat, fields: [Value], indicator: Value?, spoken: String?

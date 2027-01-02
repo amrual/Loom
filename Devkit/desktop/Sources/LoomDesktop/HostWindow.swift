@@ -101,12 +101,7 @@ final class HostWindow: LoomRenderWindow {
 
     func open(_ title: String, size: CGSize, at place: LoomWindowPlace?, minimumSize: CGSize?) {
         start(at: place, minimumSize: minimumSize)
-        loom_host_open_window(id, title, Float(size.width), Float(size.height), floats, isBorderless, perform { lead() } ?? leadsNoPage())
-    }
-
-    func leadsNoPage() -> UInt64 {
-        Log.warn("the app draws this window: it leads no page")
-        return 0
+        loom_host_open_window(id, title, Float(size.width), Float(size.height), floats, isBorderless, perform { lead() } ?? 0)
     }
 
     func lead() -> UInt64? {
@@ -115,9 +110,16 @@ final class HostWindow: LoomRenderWindow {
         LoomTypingHold.changed = { Desktop.windows.values.forEach { $0.screen?.askAgain() } }
         return stage?.lead { [weak self] arrange in
             self?.perform {
-                Shot.advance(to: Desktop.ahead)
+                defer { RunLoopAlarm.follow() }
+                #if os(Android)
+                Desktop.stage?.window.coveredHeight = CGFloat(loom_host_content_inset_bottom())
+                #endif
+                SystemDisplay.followRenderer()
+                Desktop.drawsFrames = true
+                Shot.advance(to: Desktop.now(at: LoomHostClock.now))
                 Desktop.stepFrames()
                 arrange()
+                LeftTimers.stop()
             }
         }
     }

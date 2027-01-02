@@ -1,4 +1,4 @@
-use super::{loom_host_attend, loom_host_keep_shaders, loom_host_quit, loom_host_run, loom_host_signal};
+use super::{loom_host_attend, loom_host_keep_shaders, loom_host_quit, install_hooks, loom_host_run, loom_host_signal};
 use std::{
     env,
     ffi::CString,
@@ -34,7 +34,8 @@ fn a_program_keeps_its_glass_shaders_in_the_folder_it_names() {
     });
     loom_host_attend(leave);
     loom_host_keep_shaders(CString::new(folder.to_str().unwrap()).unwrap().as_c_str().into());
-    let ended = loom_host_run(c"Loom shader test".into(), 300., 200., c"".into(), frame, mouse, scroll, key);
+    install_hooks(frame, mouse, scroll, key);
+    let ended = loom_host_run(c"Loom shader test".into(), 300., 200., c"".into());
     let count = waiting.join().unwrap();
     let _ = fs::remove_dir_all(folder);
     assert!(ended && count > 0, "{count} shaders");

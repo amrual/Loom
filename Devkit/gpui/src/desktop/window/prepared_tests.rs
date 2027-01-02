@@ -1,4 +1,4 @@
-use super::{PREPARED, loom_host_attend, loom_host_quit, loom_host_run, loom_host_signal, platform, prepare};
+use super::{PREPARED, loom_host_attend, loom_host_quit, install_hooks, loom_host_run, loom_host_signal, platform, prepare};
 use crate::desktop::media;
 use std::cell::RefCell;
 use winsafe::{EnumThreadWindows, GetCurrentThreadId};
@@ -29,7 +29,8 @@ fn platform_windows() -> Vec<usize> {
 
 fn runs() -> bool {
     loom_host_signal();
-    loom_host_run(c"Prepared".into(), 480., 320., c"".into(), frame, mouse, scroll, key)
+    install_hooks(frame, mouse, scroll, key);
+    loom_host_run(c"Prepared".into(), 480., 320., c"".into())
 }
 
 #[test]

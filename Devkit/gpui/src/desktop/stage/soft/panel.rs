@@ -721,7 +721,7 @@ mod tests {
             static SHOWN: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
             static TAKEN: RefCell<Vec<Vec<[u8; 4]>>> = const { RefCell::new(Vec::new()) };
         }
-        use crate::desktop::window::{loom_host_capture, loom_host_page_begin, loom_host_page_child, loom_host_page_element_picture, loom_host_page_place, tests::open_page};
+        use crate::desktop::window::{install_hooks, loom_host_capture, loom_host_page_begin, loom_host_page_child, loom_host_page_element_picture, loom_host_page_place, tests::open_page};
         use crate::desktop::stage::soft::{loom_snapshot_begin, loom_snapshot_end};
         use std::cell::{Cell, RefCell};
         fn taken(size: [f32; 2], draw: impl FnOnce() -> bool) -> Vec<[u8; 4]> {
@@ -792,7 +792,8 @@ mod tests {
         SHOWN.set([page, child]);
         let file = std::env::temp_dir().join(format!("loom-element-picture-{}.png", std::process::id()));
         let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
-        assert!(loom_host_capture(path.as_c_str().into(), 80., 80., 1., placed, mouse, scroll, key, stop));
+        install_hooks(placed, mouse, scroll, key);
+        assert!(loom_host_capture(path.as_c_str().into(), 80., 80., 1., placed, stop));
         assert!(loom_bridge::loom_bridge_free(page));
         assert!(loom_bridge::loom_bridge_free(child));
         let window = image::open(&file).unwrap().to_rgba8();

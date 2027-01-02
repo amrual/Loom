@@ -2114,7 +2114,8 @@ mod tests {
     fn captured_by_host([width, height]: [f32; 2], step: extern "C" fn(u32) -> f64) -> image::RgbaImage {
         let path = std::env::temp_dir().join(format!("loom-led-capture-{}-{width}.png", std::process::id()));
         let named = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
-        assert!(window::loom_host_capture(named.as_c_str().into(), width, height, 2., counted_frame, mouse, scroll, key, step));
+        window::install_hooks(counted_frame, mouse, scroll, key);
+        assert!(window::loom_host_capture(named.as_c_str().into(), width, height, 2., counted_frame, step));
         let picture = image::open(&path).unwrap().into_rgba8();
         std::fs::remove_file(path).unwrap();
         picture

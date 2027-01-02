@@ -1784,7 +1784,8 @@ mod capture_tests {
         PILLS.set(programs.to_vec());
         let path = std::env::temp_dir().join(format!("loom-pills-{}.png", std::process::id()));
         let target = CString::new(path.to_str().unwrap()).unwrap();
-        assert!(crate::desktop::window::loom_host_capture(target.as_c_str().into(), 800., 300., 1., stripes, mouse, scroll, key, step));
+        crate::desktop::window::install_hooks(stripes, mouse, scroll, key);
+        assert!(crate::desktop::window::loom_host_capture(target.as_c_str().into(), 800., 300., 1., stripes, step));
         let shot = image::open(&path).unwrap().to_rgba8();
         std::fs::remove_file(&path).unwrap();
         [100, 300, 500, 700].map(|x| {
@@ -1886,15 +1887,13 @@ mod capture_tests {
         let _guard = crate::desktop::media::tests::exclusive();
         let path = std::env::temp_dir().join(format!("loom-glass-{}.png", std::process::id()));
         let target = CString::new(path.to_str().unwrap()).unwrap();
+        crate::desktop::window::install_hooks(frame, mouse, scroll, key);
         let drawn = crate::desktop::window::loom_host_capture(
             target.as_c_str().into(),
             64.,
             64.,
             2.,
             frame,
-            mouse,
-            scroll,
-            key,
             step,
         );
         assert!(drawn);

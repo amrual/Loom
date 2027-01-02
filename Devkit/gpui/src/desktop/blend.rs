@@ -851,15 +851,13 @@ pub mod capture {
         let file = format!("loom-blend-{name}-{}.png", std::process::id());
         let path = std::env::temp_dir().join(file);
         let target = CString::new(path.to_str().unwrap()).unwrap();
+        crate::desktop::window::install_hooks(frame, mouse, scroll, key);
         assert!(crate::desktop::window::loom_host_capture(
             target.as_c_str().into(),
             side,
             side,
             scale,
             frame,
-            mouse,
-            scroll,
-            key,
             step,
         ));
         let shot = image::open(&path).unwrap().to_rgba8();

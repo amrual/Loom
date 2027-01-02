@@ -49,7 +49,6 @@ pub fn listen(window: &mut Window) {
     });
 }
 
-#[ffi_export]
 pub fn loom_host_on_pinch(change: extern "C" fn(bool, u32, f32, f32, f32)) {
     HOOK.set(Some(change));
 }

@@ -4,7 +4,7 @@ use super::{
         window_icon::loom_window_icon_push,
         wm::{LoomHostLimits, make_borderless, loom_host_limit_window, loom_host_stay_on_top},
     },
-    loom_host_attend, loom_host_paste, loom_host_run, loom_host_signal,
+    loom_host_attend, loom_host_paste, install_hooks, loom_host_run, loom_host_signal,
 };
 use std::{
     env,
@@ -212,7 +212,8 @@ fn run_with<T: Send>(title: &str, mouse: extern "C" fn(u32, f32, f32, u32, u32, 
             let opened = desktop.window(title);
             check(&desktop, opened.window)
         });
-        assert!(loom_host_run(std::ffi::CString::new(title).unwrap().as_c_str().into(), 480., 320., c"".into(), frame, mouse, scroll, key));
+        install_hooks(frame, mouse, scroll, key);
+        assert!(loom_host_run(std::ffi::CString::new(title).unwrap().as_c_str().into(), 480., 320., c"".into()));
         checked.join().unwrap()
     })
 }

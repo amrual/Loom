@@ -2138,9 +2138,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public func leadPage() -> UInt64? {
-        isLed = updateHostedPage(size, scale: scale, time: clock.now) == nil
-        if isLed { _ = stirHostedPage() }
-        return isLed ? hostedPage?.handle : nil
+        let reason = updateHostedPage(size, scale: scale, time: clock.now)
+        isLed = reason == nil
+        if let reason { _ = decline(reason); return nil }
+        _ = stirHostedPage()
+        return hostedPage?.handle
     }
 
     public func askAgain() { if isLed, stirHostedPage() { redraw(61) } }

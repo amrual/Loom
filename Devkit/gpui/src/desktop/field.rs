@@ -471,7 +471,6 @@ impl InputHandler for Session {
     }
 }
 
-#[ffi_export]
 pub fn loom_host_text_input(
     edit: extern "C" fn(u32, u32, u32, u32, char_p::Raw, u32, u32, u32),
     rect: extern "C" fn(u32, u32, u32) -> LoomHostRect,

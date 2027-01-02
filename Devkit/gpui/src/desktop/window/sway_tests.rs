@@ -292,7 +292,8 @@ fn run(check: fn()) {
             tell(&QUIT);
             result
         });
-        assert!(loom_host_run(c"Activation".into(), 480., 320., c"".into(), frame, mouse, scroll, key));
+        install_hooks(frame, mouse, scroll, key);
+        assert!(loom_host_run(c"Activation".into(), 480., 320., c"".into()));
         checked.join().unwrap().unwrap();
     });
 }

@@ -268,11 +268,7 @@ static inline bool loom_panel_copy(uint32_t id, void *_Nonnull data, size_t leng
 void loom_panel_close(uint32_t id);
 
 bool loom_host_run(const char *_Nonnull title, float width, float height,
-                   const char *_Nonnull place_file,
-                   void (*_Nonnull frame)(float width, float height, float scale, double time),
-                   void (*_Nonnull mouse)(uint32_t kind, float x, float y, uint32_t button, uint32_t clicks, uint32_t modifiers),
-                   void (*_Nonnull scroll)(float x, float y, float dx, float dy, bool precise, uint32_t modifiers),
-                   void (*_Nonnull key)(uint32_t kind, uint32_t code, uint32_t modifiers));
+                   const char *_Nonnull place_file);
 void loom_host_keep_shaders(const char *_Nonnull folder);
 void loom_host_title(const char *_Nonnull text);
 void loom_host_on_window(void (*_Nonnull shown)(uint32_t id), void (*_Nonnull closed)(uint32_t id));
@@ -301,13 +297,7 @@ void loom_host_full_screen(uint32_t wanted);
 uint32_t loom_host_select_window(uint32_t id);
 bool loom_host_capture(const char *_Nonnull path, float width, float height, float scale,
                        void (*_Nonnull frame)(float width, float height, float scale, double time),
-                       void (*_Nonnull mouse)(uint32_t kind, float x, float y, uint32_t button, uint32_t clicks, uint32_t modifiers),
-                       void (*_Nonnull scroll)(float x, float y, float dx, float dy, bool precise, uint32_t modifiers),
-                       void (*_Nonnull key)(uint32_t kind, uint32_t code, uint32_t modifiers),
                        double (*_Nonnull step)(uint32_t index));
-void loom_host_text_input(void (*_Nonnull edit)(uint32_t kind, uint32_t session, uint32_t start, uint32_t end, const char *_Nonnull text, uint32_t selected_start, uint32_t selected_end, uint32_t physical),
-                          LoomHostRect (*_Nonnull rect)(uint32_t session, uint32_t start, uint32_t end),
-                          uint32_t (*_Nonnull index)(uint32_t session, float x, float y));
 void loom_host_field(uint32_t session, bool offered, const char *_Nonnull text, bool secure, uint32_t anchor, uint32_t caret, uint32_t marked_start, uint32_t marked_end, float x, float y, float w, float h);
 void loom_host_send_text(uint32_t kind, const char *_Nonnull text, uint32_t start, uint32_t end);
 void loom_host_cut(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
@@ -325,7 +315,6 @@ void loom_host_send_pinch(float x, float y, float scale);
 void loom_host_send_files(float x, float y, const char *_Nonnull paths, bool released);
 bool loom_host_send_key(const char *_Nonnull text, bool typed, bool held);
 bool loom_host_send_key_up(const char *_Nonnull text);
-void loom_host_access(void (*_Nonnull perform)(uint64_t id, uint32_t part, uint32_t action, double value, const char *_Nonnull text));
 bool loom_access_active(void);
 uint32_t loom_access_frame(void);
 bool loom_access_screen_reader(void);
@@ -1027,20 +1016,11 @@ static inline bool loom_pasteboard_encode(uint32_t width, uint32_t height, const
 bool loom_host_drag_file(const char *_Nonnull path);
 bool loom_host_drag_text(const char *_Nonnull text);
 bool loom_host_drag_picture(uint32_t image, float x, float y, float w, float h);
-void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
-void loom_host_on_drop_content(void (*_Nonnull carry)(bool has_text, const char *_Nonnull text, bool has_picture, const char *_Nonnull type, size_t count));
 bool loom_host_drop_picture_read(LoomMaskBuffer bytes);
 static inline bool loom_host_drop_picture(uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_host_drop_picture_read((LoomMaskBuffer){data, length});
 }
-void loom_host_on_key_up(void (*_Nonnull released)(const char *_Nonnull name, uint32_t physical));
-void loom_host_on_pinch(void (*_Nonnull change)(bool rotation, uint32_t kind, float x, float y, float amount));
-void loom_host_on_finger(LoomHostFingerTarget (*_Nonnull hit)(uint32_t kind, float x, float y));
-void loom_host_on_wheel_press(bool (*_Nonnull scrolls)(float x, float y));
-void loom_host_on_glide(bool (*_Nonnull step)(float x, float y, float dx, float dy));
 typedef struct { double distance, velocity, age; bool tracked; } LoomScrollState;
-void loom_host_on_lift(bool (*_Nonnull lift)(double velocity_x, double velocity_y, LoomScrollState sample));
-void loom_host_on_scroll_reset(void (*_Nonnull reset)(bool started, bool touch, LoomScrollState sample));
 void loom_host_on_paste(void (*_Nonnull paste)(bool plain));
 void loom_host_on_fonts(void (*_Nonnull changed)(void));
 void loom_host_paste(bool primary);

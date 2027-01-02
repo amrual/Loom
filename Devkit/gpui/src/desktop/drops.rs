@@ -230,12 +230,10 @@ pub fn listen(window: &mut Window) {
     });
 }
 
-#[ffi_export]
 pub fn loom_host_on_drop(path: extern "C" fn(char_p::Raw), change: extern "C" fn(u32, f32, f32)) {
     HOOKS.set(Some(Hooks { path: Paths::Host(path), change }));
 }
 
-#[ffi_export]
 pub fn loom_host_on_drop_content(carry: extern "C" fn(bool, char_p::Raw, bool, char_p::Raw, usize)) {
     CARRY.set(Some(Carry::Host(carry)));
 }
