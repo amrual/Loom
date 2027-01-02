@@ -118,18 +118,8 @@ final class RustHostedPageTests: XCTestCase {
             screen.setSecretText("held", for: "word")
             let protected = try pictureData(screen, steps: [.wait(1)])
             XCTAssertFalse(screen.drawsRustPage, source)
-            for (step, picture) in [empty, pressed, protected].enumerated() { XCTAssertEqual(try colours(picture), [[0, 0, 0, 255]], "\(step) \(source)") }
+            for (step, picture) in [empty, pressed, protected].enumerated() { let bytes = try XCTUnwrap(TestPNG.decode(picture)).rgba; XCTAssertEqual(Set(stride(from: 0, to: bytes.count, by: 4).map { Array(bytes[$0 ..< $0 + 4]) }), [[0, 0, 0, 255]], "\(step) \(source)") }
         }
-    }
-
-    private func colours(_ picture: Data) throws -> Set<[UInt8]> {
-        let file = temporaryFile(".png")
-        try picture.write(to: file)
-        let id = loom_image_open(file.path)
-        defer { loom_image_close(id) }
-        var bytes = [UInt8](repeating: 0, count: Int(loom_image_width(id)) * Int(loom_image_height(id)) * 4)
-        XCTAssertTrue(loom_image_copy(id, &bytes, bytes.count))
-        return Set(stride(from: 0, to: bytes.count, by: 4).map { Array(bytes[$0 ..< $0 + 4]) })
     }
 
     func testARustPageThatIsTurnedScaledFadedBlendedOrRoundedDrawsAsSwiftAndTakesPresses() throws {
