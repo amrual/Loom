@@ -63,7 +63,8 @@ impl Holder {
             },
             Roll::Lift => {
                 let held = self.gesture.took_last.flatten().or(self.gesture.latched);
-                let asked = held.as_ref().map_or(&self.gesture.offered[..], std::slice::from_ref);
+                let untaken = if self.gesture.took_last.is_none() { &self.gesture.offered[..] } else { &[] };
+                let asked = held.as_ref().map_or(untaken, std::slice::from_ref);
                 let mut offers: Vec<_> = asked.iter().filter_map(|&held| self.offer(held, at, &inner)).collect();
                 if held.is_none() || self.gesture.outer_took || offers.is_empty() {
                     offers.push(outer);
