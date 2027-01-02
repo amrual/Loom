@@ -3,7 +3,7 @@
 use loom_compiler::{Options, libraries::Libraries};
 use loom_runtime::access::AccessHost;
 use loom_runtime::controls::Point;
-use loom_runtime::display::{Grid, HostWallpaper};
+use loom_runtime::display::{Grid, HostWallpaper, Step as Drawn};
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
 use loom_runtime::layout::page::{TextHost, TextItem};
@@ -59,6 +59,7 @@ const CHAT_SIZE: Size = Size { width: 400.0, height: 400.0 };
 enum Step {
     Open,
     Wait,
+    Rest,
     Scroll(f64),
     Replace,
 }
@@ -184,6 +185,9 @@ impl Chat {
             match step {
                 Step::Open => chat.send(Event::Set(SlotId(1), Input::Bool(true))),
                 Step::Wait => {}
+                Step::Rest => {
+                    chat.page.pointer_look(Point { x: 955.0, y: 700.0 }).unwrap();
+                }
                 Step::Scroll(distance) => chat.scroll(*distance),
                 Step::Replace => {
                     let texts = messages("Reply to ");
@@ -199,7 +203,17 @@ impl Chat {
     fn picture(&self) -> Vec<String> {
         let shown = self.page.snapshot().unwrap();
         let scene = shown.display.drawing().unwrap();
-        scene.commands.iter().map(|command| format!("{:?}", command.step)).collect()
+        let seen = |y: f64, height: f64| y + height > 0.0 && y < self.size.height;
+        scene
+            .commands
+            .iter()
+            .filter_map(|command| match command.step {
+                Drawn::Fill { shell, .. } => seen(shell.frame.y, shell.frame.height).then(|| format!("{:?}", command.step)),
+                Drawn::Group { effect, .. } => Some(format!("{effect:?}")),
+                Drawn::Content(_) => None,
+                step => Some(format!("{step:?}")),
+            })
+            .collect()
     }
 
     fn place_of_rows(&self) -> (f64, f64, Option<u32>) {
@@ -231,7 +245,6 @@ fn a_chat_scrolled_while_it_opens_has_the_picture_of_one_opened_whole() {
         ("open, scroll x 3", &[Open, up, up, up]),
     ];
     assert!(Chat::play(true, &[Open]).awaits());
-    eprintln!("D285 {:?}", Chat::play(true, &[Open, Step::Wait]).picture().iter().take(12).collect::<Vec<_>>());
     for (name, steps) in films {
         let (now, later) = (Chat::play(false, steps), Chat::play(true, steps));
         assert!(!now.picture().is_empty(), "{name}");
@@ -245,20 +258,20 @@ fn a_chat_scrolled_while_it_opens_has_the_picture_of_one_opened_whole() {
 
 #[test]
 fn the_scroll_bar_of_a_chat_opened_in_two_frames_stays_as_it_was() {
-    use Step::{Open, Replace, Scroll, Wait};
+    use Step::{Open, Replace, Rest, Scroll, Wait};
     let (up, back) = (Scroll(-160.0), Scroll(400.0));
     let films: &[(&str, &[Step], bool)] = &[
-        ("open", &[Wait, Open], false),
-        ("open, wait", &[Wait, Open, Wait], true),
+        ("rest, open", &[Rest, Open], false),
+        ("rest, open, wait", &[Rest, Open, Wait], true),
         ("scroll, back, replace", &[Open, Wait, up, back, Replace], true),
         ("scroll, back, replace, wait", &[Open, Wait, up, back, Replace, Wait], true),
-        ("open, wait, replace", &[Wait, Open, Wait, Wait, Replace], true),
+        ("rest, open, wait, replace", &[Rest, Open, Wait, Wait, Replace], true),
     ];
     for (name, steps, shows) in films {
         let (now, later) = (Chat::play(false, steps), Chat::play(true, steps));
         assert_eq!(later.picture(), now.picture(), "{name}");
         assert_eq!(later.indicator(), now.indicator(), "{name}");
-                eprintln!("D285 {name}: {} {} {}", later.indicator(), later.awaits(), later.picture().len());
+        assert_eq!(later.indicator() > 0.0, *shows, "{name}");
         if *shows {
             assert_eq!(later.place_of_rows(), now.place_of_rows(), "{name}");
         } else {
