@@ -50,7 +50,7 @@ fn closing_an_open_row_over_an_inner_page_presses_the_inner_page_only_beside_the
         }}.fillWidth().fillHeight()
     "#);
     for (x, wanted) in [(150., vec![]), (210., vec![]), (270., vec!["child child"])] {
-        let heard = run(&outer, r#"Rect().fillWidth().fillHeight().onTap { emit("child") }"#, &swiped(&|page| turn(page, 150., -8., TouchPhase::Moved), &|page| turn(page, 150., 0., TouchPhase::Ended), &[
+        let heard = run(&outer, r#"Rect().fillWidth().fillHeight().onTap { emit("child") }"#, &swiped(&|page| turn(page, 150., 8., TouchPhase::Moved), &|page| turn(page, 150., 0., TouchPhase::Ended), &[
             &|page| page.wait(1.),
             &|page| {
                 down(page, x);
