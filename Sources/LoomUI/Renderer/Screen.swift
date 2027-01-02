@@ -204,9 +204,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             child.beganNumber = frameNumber
             if !child.isDrawn(with: frameRoot ?? self) {
                 if !child.permitsPresentation { child.bindPrivateText(time); continue }
-                let roots = raised.values.compactMap { $0.screen === child ? $0.presented?.element : nil }
-                child.presentsMedia = child.document.has(.media)
-                if child.hasFireTimer || child.presentsMedia { child.supplyTimerWall([.list(child.hostedPage?.handles(roots).map { .int($0.id) } ?? [])]) }
+                supplyPresentedWall(child)
                 guard child.updateHostedPage(child.size, scale: scale, time: time) == nil else { continue }
                 if child.presentsMedia, let id = child.hostedPage?.handle { children.append(("\u{1f}\(handle):\(name)", id, 0, true)) }
             }
@@ -832,6 +830,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func supplyTimerWall(_ roots: [Value] = []) {
         runtime.dirty = true
         _ = runtime.handle?.observe([.string("timerWall"), .double(painter.wall())] + roots)
+    }
+    private func supplyPresentedWall(_ child: Screen) {
+        let roots = raised.values.compactMap { $0.screen === child ? $0.presented?.element : nil }
+        child.presentsMedia = child.document.has(.media)
+        if child.hasFireTimer || child.presentsMedia { child.supplyTimerWall([.list(child.hostedPage?.handles(roots).map { .int($0.id) } ?? [])]) }
     }
     private func beginFrame(_ size: CGSize, scale: Double, time: Double, rootScreen: Screen, number: UInt64) {
         let resumingFrames = frameRoot !== rootScreen || number &- frameNumber > 1
@@ -2169,6 +2172,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         clock.advance(to: time, resumingFrames: resumingFrames, with: top.clock, holdsTimers: clockHoldsTimers)
         if top === self { flights?.step(at: time, in: self) }
         followFlights(of: top)
+        if hasFireTimer || presentsMedia { supplyTimerWall(); presentsMedia = false }
     }
 
     private func catchFlights() {
@@ -2211,6 +2215,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let part = layer.presented {
                 let source = layer.screen
                 guard source.permitsPresentation else { continue }
+                if source !== self, !seated.values.contains(where: { $0 === source }) { supplyPresentedWall(source) }
                 _ = source.updateHostedPage(source.size, scale: scale, time: clock.now)
                 guard let page = source.hostedPage, let handle = page.handle, let root = page.handles([part.element]).first else { continue }
                 planes.append(text(slot) + [3] + bytes(handle) + bytes(Int64(root.id)) + numbers(part.origin.x, part.origin.y) + [part.isForeground ? 1 : 0])
