@@ -99,3 +99,27 @@ fn a_view_hears_a_new_scroll_after_a_list_whose_scroll_never_ended() {
     });
     assert_eq!(told(heard), ["view began"]);
 }
+
+#[test]
+fn a_notch_passes_on_to_the_window_at_the_end_of_the_list_of_an_inner_page() {
+    let source = r#"ScrollView { VStack { Media("child").frame(width: 200, height: 60); Rect().frame(width: 200, height: 300).onTap { emit("below") } } }"#;
+    let child = r#"ScrollView { Rect().frame(width: 200, height: 200).onTap { emit("card") } }"#;
+    let inner = Heard::default();
+    let window = watched(source, [200., 200.], |index, page, _| {
+        page.wait(1. / 60.);
+        match index {
+            0 => _ = put_inside(page, "child", child, &inner, "child"),
+            1 => {}
+            2 | 4 | 6 => page.scroll([50., 30.], [0., -100.], false, 0),
+            3 | 5 | 7 => {
+                page.wait(2.);
+                click(page, 50., 30.);
+            }
+            _ => return false,
+        }
+        true
+    });
+    let heard = inner.take();
+    assert!(heard.len() == 2 && heard.iter().all(|event| event.ends_with("card")), "{heard:?}");
+    assert!(window.len() == 1 && window[0].ends_with("below"), "{window:?}");
+}
