@@ -621,7 +621,7 @@ impl Page {
         !self.is_looking() && (self.host_takes_wheel(Turn::Ended, [0.; 2], velocity, true, 0) || self.lift(velocity))
     }
 
-    fn begin_sweep(&self, is_started: bool, is_finger: bool) {
+    pub(super) fn begin_sweep(&self, is_started: bool, is_finger: bool) {
         self.0.hands.resting.set(None);
         self.0.hands.is_finger.set(is_finger);
         self.0.hands.begins.set(is_started);
