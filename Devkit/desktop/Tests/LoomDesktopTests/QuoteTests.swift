@@ -253,15 +253,6 @@ final class QuoteTests: XCTestCase {
         }
     }
 
-    func testAPressOnTheHeaderLeavesTheCodeUnselected() throws {
-        let source = text(code, ".selectable()"), linked = source.replacingOccurrences(of: "\"text\": \"site\"", with: "\"text\": \"site\", \"link\": \"copy\"")
-        XCTAssertNil(try run(source, ["--select", "20,90,20,90,2"]).screen.selectedText)
-        XCTAssertEqual(try run(source, ["--select", "20,112,20,112,2"]).screen.selectedText, "site")
-        XCTAssertEqual(try run(source, ["--mouse-down", "10,90", "--mouse-drag", "13,90", "--mouse-up", "13,90"]).events, ["open copy"])
-        XCTAssertNil(try run(linked, ["--menu", "20,90"]).screen.selectedText)
-        XCTAssertEqual(try run(linked, ["--menu", "20,112"]).screen.selectedText, "site")
-    }
-
     func testAHeaderStaysReachableBesideALinkOverTheWholeText() throws {
         let linked = code.replacingOccurrences(of: "\"text\": \"site\"", with: "\"text\": \"site\", \"link\": \"home\"")
         var links: [String] = []

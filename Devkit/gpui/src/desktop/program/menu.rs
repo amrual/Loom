@@ -145,6 +145,11 @@ impl Page {
         Some((host, [x, y]))
     }
 
+    pub(super) fn close_edits(&self) {
+        with_page(self.0.id, |page| page.close_edit_menu());
+        self.changed();
+    }
+
     pub(super) fn point_at_menu(&self, kind: u32, at: [f64; 2]) {
         let choice = self.menus(|menus| match kind {
             MOVED => {

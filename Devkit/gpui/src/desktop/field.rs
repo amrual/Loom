@@ -309,6 +309,15 @@ pub(super) fn may_move_text() -> bool {
     FIELD.with_borrow(|f| f.session == 0 || !f.secure && f.marked.is_none())
 }
 
+pub(super) fn marked_again(range: &Range<usize>, text: &str) -> Option<Range<usize>> {
+    FIELD.with_borrow(|f| {
+        let mut units = f.text.encode_utf16().skip(range.start);
+        let is_same = text.encode_utf16().eq(units.by_ref().take(range.len())) && range.end <= f.text.encode_utf16().count();
+        let [from, to] = [f.anchor, f.caret].map(|end| end.saturating_sub(range.start));
+        is_same.then(|| from.min(to)..from.max(to))
+    })
+}
+
 pub(super) fn composes() -> bool {
     FIELD.with_borrow(|f| f.marked.is_some())
 }

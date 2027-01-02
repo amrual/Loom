@@ -5,6 +5,7 @@ use std::{cell::{Cell, RefCell}, rc::Rc};
 
 const NONE: u32 = u32::MAX;
 pub(super) const PASTE: u32 = 4;
+const MARKED: u32 = 1;
 
 thread_local! {
     static SESSIONS: Cell<u32> = const { Cell::new(0) };
@@ -1128,7 +1129,11 @@ impl Page {
             return self.type_in_popup(edit.kind, edit.text);
         }
         if self.shows_menu() {
-            return self.type_in_menu(edit.text);
+            match edit.kind {
+                0 | REPEATED_TEXT => return self.type_in_menu(edit.text),
+                PASTE => self.close_edits(),
+                _ => (),
+            }
         }
         let is_for_host = field::is_of_host(edit.session) || field::host_writes();
         if is_for_host && (self.host_takes_text(&edit) || !field::is_offered()) {
@@ -1145,6 +1150,13 @@ impl Page {
             }
             if edit.kind == PASTE {
                 return self.press("v", CONTROL | COMMAND | if edit.physical != 0 { SHIFT } else { 0 }, false);
+            }
+        }
+        let mut edit = edit;
+        if edit.kind == MARKED && self.shows_menu() && typist.0.hands.editor.get().is_some() {
+            match edit.range.as_ref().and_then(|range| field::marked_again(range, edit.text)) {
+                Some(kept) => edit.selected = edit.selected.or(Some(kept)),
+                None => self.close_edits(),
             }
         }
         if Rc::ptr_eq(&typist.0, &self.0) {
@@ -1170,7 +1182,7 @@ impl Page {
         }
         match edit.kind {
             0 | REPEATED_TEXT => _ = self.edit(&[&[Input::Int(typing::TEXT), text], range].concat()),
-            1 => {
+            MARKED => {
                 let end = Input::Int(edit.text.encode_utf16().count() as i64);
                 let selected = place(edit.selected).unwrap_or([end, end]);
                 self.edit(&[&[Input::Int(typing::MARKED), text], range, &selected].concat());
