@@ -1553,22 +1553,22 @@ mod tests {
     #[test]
     fn a_cursor_answer_may_also_say_that_the_field_keeps_its_focus() {
         two(|cx, _, _| {
-            let page = page_of(7, "state name = \"\"\nstate note = \"\"\nVStack(spacing: 0) { TextField(\"Name\", text: $name).frame(width: 200, height: 40) TextField(\"Note\", text: $note).frame(width: 200, height: 40) }");
+            let page = page_with(7, "import ui\nstate value = 50.0\nVStack(spacing: 0) { Rect().frame(width: 200, height: 40).onTap { ui.focus(\"level\") } Slider(value: $value, in: 0...100).id(\"level\").frame(width: 200, height: 40) Rect().frame(width: 200, height: 20) }", &[]);
             VIEWS.set(vec![(7, Vec::new())]);
             HIDDEN.set(true);
             open_pages(cx, &[(7, page)]);
             let window = handle(7).unwrap();
             draw(cx, window);
-            let focused = || field::published().map(|(session, ..)| session);
             for (flags, keeps) in [(8, true), (0, false)] {
                 OFFERS.set(Some(vec![0]));
                 click_at(cx, window, 20.);
-                let before = focused();
-                assert!(before.is_some(), "{flags}");
-                hovers(cx, window, answer(flags, APP), 60., None);
+                hovers(cx, window, answer(flags, APP), 90., None);
                 assert_eq!(shown_cursor(), APP, "{flags}");
-                click_at(cx, window, 60.);
-                assert_eq!(focused() == before, keeps, "{flags}");
+                click_at(cx, window, 90.);
+                let before = taps(page);
+                VisualTestContext::from_window(window, cx).simulate_keystrokes("right");
+                cx.run_until_parked();
+                assert_eq!(taps(page) != before, keeps, "{flags}");
             }
             HIDDEN.take();
             VIEWS.take();
@@ -2447,10 +2447,12 @@ mod tests {
             VIEWS.set(vec![(7, Vec::new())]);
             stir_host(page);
             draw(cx, window);
-            for answer in [None, Some(vec![]), Some(vec![0]), Some(vec![9]), Some(vec![1, 1])] {
+            for answer in [None, Some(vec![]), Some(vec![0]), Some(vec![17]), Some(vec![0x81]), Some(vec![1, 1])] {
                 let (is_heard, told) = click(cx, answer.clone());
                 assert!(is_heard && !told.is_empty(), "{answer:?}");
             }
+            let (is_heard, _) = click(cx, Some(vec![9]));
+            assert!(!is_heard, "a taken press that keeps the focus of a field is not heard by the page");
             let (is_heard, told) = click(cx, Some(vec![1]));
             assert!(!is_heard, "a taken press is not heard by the page");
             let kinds = told.iter().map(|told| u32::from_le_bytes(told[2..6].try_into().unwrap())).collect::<Vec<_>>();
