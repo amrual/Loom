@@ -69,12 +69,20 @@ impl Page {
         self.ask_views(Point { x, y }, Asks::Drag);
         let offers = self.0.holder.borrow_mut().drag(Point { x, y }, |slot| self.held_in(slot));
         let is_shielded = self.shields(at, dropped.kinds);
+        let mut is_kept = false;
         let taker = offers.into_iter().filter(|offer| !is_shielded || offer.page == self.0.id).find(|offer| {
             let at = [offer.at.x, offer.at.y];
             if offer.page == self.0.id {
                 return self.give_drop("over", at, dropped, told);
             }
-            self.held(offer.page).is_some_and(|page| page.drag_over(at, dropped, told))
+            if is_kept {
+                return false;
+            }
+            let Some(page) = self.held(offer.page) else { return false };
+            let is_taken = page.drag_over(at, dropped, told);
+            let covers = self.0.inner.borrow().iter().any(|held| held.page.0.id == offer.page && !held.passes_through);
+            is_kept = !is_taken && covers && page.ask(&[Input::Text("takesDrops")]).is_some_and(|answer| answer.first() == Some(&1));
+            is_taken
         }).map(|offer| offer.page);
         let left = self.0.holder.borrow_mut().drag_taken(taker);
         if left == Some(self.0.id) {

@@ -336,3 +336,28 @@ fn an_overlay_leaves_to_the_page_below_what_its_controls_do_not_take() {
     });
     assert_eq!(seen, Vec::<String>::new());
 }
+
+#[test]
+fn a_covering_page_keeps_a_file_from_the_page_below_only_if_it_has_a_drop_target() {
+    let source = r#"ZStack { Media("below").fillWidth().fillHeight()
+        Media("above").fillWidth().fillHeight() }.fillWidth().fillHeight()"#;
+    let below = r#"Rect().fillWidth().fillHeight().onDrop { emit("drop") }"#;
+    let header = r#"VStack(spacing: 0) { Rect().frame(width: 200, height: 100); Rect().frame(width: 200, height: 100) }"#;
+    let footer = r#"VStack(spacing: 0) { Rect().frame(width: 200, height: 100); Rect().frame(width: 200, height: 100).onDrop { emit("drop") } }"#;
+    for (above, expected) in [(header, &["below drop"][..]), (footer, &[])] {
+        let heard = Heard::default();
+        watched(source, [200., 200.], |index, page, _| {
+            match index {
+                0 => {
+                    embed(page, "below", below, &heard, false);
+                    embed(page, "above", above, &heard, false);
+                }
+                1 => carry_file(page, 100., 50.),
+                2 => let_file_go(page, 100., 50.),
+                _ => return false,
+            }
+            true
+        });
+        assert_eq!(tidy(heard.take()), expected, "{above}");
+    }
+}
