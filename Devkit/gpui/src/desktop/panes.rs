@@ -4231,6 +4231,34 @@ mod tests {
     }
 
     #[test]
+    fn a_locked_game_hears_the_wheel_the_pinch_and_the_swipe_from_its_page() {
+        const GAME: &str = "VStack(spacing: 0) { Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }.onScroll { emit(\"wheeled\") }.onMagnify { emit(\"pinched\") } }";
+        const SWIPED: &str = "Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }.onSwipe { emit(\"swiped\") }";
+        for (source, names) in [(GAME, &["wheeled", "pinched"][..]), (SWIPED, &["swiped"][..])] {
+            two(|cx, _, _| {
+                let (pages, window) = lock_over(cx, source, true);
+                click_at(cx, window, 30.);
+                assert!(trial::IS_LOCKED.get());
+                draw(cx, window);
+                TOLD.take();
+                let position = point(px(100.), px(30.));
+                let scroll = |x, touch_phase| gpui::ScrollWheelEvent { position, delta: gpui::ScrollDelta::Pixels(point(px(x), px(0.))), touch_phase, ..Default::default() };
+                VisualTestContext::from_window(window, cx).simulate_event(scroll(-40., gpui::TouchPhase::Moved));
+                VisualTestContext::from_window(window, cx).simulate_event(scroll(0., gpui::TouchPhase::Ended));
+                for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Moved] {
+                    let pinch = gpui::PinchEvent { position, delta: 0.5, phase, ..Default::default() };
+                    cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::Pinch(pinch), cx)).unwrap();
+                }
+                draw(cx, window);
+                let told = TOLD.take();
+                let heard = |name: &str| told.iter().any(|(_, told)| told.windows(name.len()).any(|part| part == name.as_bytes()));
+                assert_eq!(names.iter().filter(|name| !heard(name)).collect::<Vec<_>>(), Vec::<&&str>::new());
+                close_all(cx, window, &pages);
+            });
+        }
+    }
+
+    #[test]
     fn a_pressed_wheel_scrolls_nothing_under_a_locked_pointer() {
         const GAME: &str = "ScrollView { Rect().frame(width: 200, height: 400).onLook { emit(\"look\", dx, dy, locked) } }.frame(width: 200, height: 100)";
         two(|cx, _, _| {
