@@ -5092,27 +5092,21 @@ fn capture_requires_the_current_host_placement_even_before_the_first_frame() {
 
 #[test]
 fn a_capture_judges_the_page_it_draws_and_a_window_only_the_page_it_showed() {
-    use loom_runtime::session::Input;
-    extern "C" fn noop(_: u64, _: u32, _: u64, _: usize) {}
-    let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("drawsPins")]);
-    let doc = motion_tests::test_document(r#"VStack {
+    let id = motion_tests::test_page(r#"VStack {
         Rect().frame(width: 10, height: 10).id("private").preventsCapture()
         Rect().frame(width: 10, height: 10).id("public")
     }"#);
-    let page = open_hosted(Some(&doc), 2, Some(&config), host::Asker::new(0, noop));
-    assert_eq!(page.state, crate::DONE);
-    let id = page.id;
     let can = |name| super::queries::query(id, &[Input::Text("captureAllowed"), Input::Text(name), Input::Bool(true)]);
-    for flags in [0, 262144, 0] {
-        let surface = list(&[80, 80, 1, 1, 1, flags, 0, 0].map(int));
-        let options = list(&[vec![1], vec![1], vec![1], int(250), int(16384), int(64), vec![1], list(&[])]);
-        ask(id, &[text("place"), surface, options, list(&[]), list(&[]), vec![1], int(0), vec![0]]).unwrap();
+    for flags in [0_i64, 262144, 0] {
+        let mut surface = motion_tests::packet(None, None);
+        surface[60..68].copy_from_slice(&flags.to_le_bytes());
+        assert_eq!(step(id, Some(&surface), Output::Advance).state, crate::DONE);
         let is_capture = flags != 0;
         assert_eq!(can("public") == Some(vec![1]), is_capture);
-        assert_eq!(can("private") == Some(vec![1]), false);
-        assert_eq!(can("") == Some(vec![1]), false);
         assert_eq!(can("private") == Some(vec![0]), is_capture);
         assert_eq!(can("") == Some(vec![0]), is_capture);
+        assert_ne!(can("private"), Some(vec![1]));
+        assert_ne!(can(""), Some(vec![1]));
     }
     assert!(crate::free(id));
 }
