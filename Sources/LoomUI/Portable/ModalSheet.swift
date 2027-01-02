@@ -162,14 +162,10 @@ final class ModalSheet {
         return answer == .bool(true) || input["consume"] == .bool(true) ? .invoked : answer == "next" ? .invokeNext : .rejected
     }
 
-    private var responder: LoomFocusTarget? { Self.responder(in: frame.box) }
+    private var responder: LoomFocusTarget? { Self.held(in: frame.box).flatMap { $0.firstTextInputResponder() as? LoomFocusTarget ?? $0 as? LoomFocusTarget } }
 
-    private static func responder(in view: LoomPlatformView) -> LoomFocusTarget? {
-        for child in view.subviews {
-            if let page = child as? any LoomPageView { return page.firstTextInputResponder() as? LoomFocusTarget ?? page as? LoomFocusTarget }
-            if let found = responder(in: child) { return found }
-        }
-        return nil
+    static func held(in view: LoomPlatformView) -> (any LoomPageView)? {
+        view.subviews.lazy.compactMap { $0 as? any LoomPageView ?? Self.held(in: $0) }.first
     }
 
     private static func keyboard(_ host: LoomFocusHost?) -> AnyObject? { (host as? any LoomPageView)?.documentTextInput ?? host }

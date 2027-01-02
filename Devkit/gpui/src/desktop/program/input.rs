@@ -131,6 +131,8 @@ pub(super) struct Hands {
     pub(super) is_pressed: Cell<bool>,
     pub(super) holds_body: Cell<bool>,
     pub(super) is_uncovered: Cell<bool>,
+    pub(super) lent: Cell<Option<[u64; 2]>>,
+    pub(super) app_focus: Cell<u64>,
     took_press: Cell<bool>,
     lifted: Cell<bool>,
     keeps_keys: Cell<bool>,
@@ -1100,7 +1102,7 @@ impl Page {
                 window::loom_host_redraw();
             }
         }
-        if self.is_covered() {
+        if !self.leads_keys().0 {
             if asks && !self.offers_key(KeyTurn::First, name, modifiers) {
                 self.offers_key(KeyTurn::Second, name, modifiers);
             }
@@ -1226,7 +1228,11 @@ impl Page {
     }
 
     pub(super) fn type_text(&self, edit: Edit<'_>) {
-        if self.is_covered() {
+        let (is_open, is_moved) = self.leads_keys();
+        if is_moved && edit.session & field::OWN != 0 && self.hand_keys().0.is_none_or(|page| page.0.hands.session.get() != edit.session) {
+            return;
+        }
+        if !is_open {
             self.offers_text(&edit);
             return;
         }

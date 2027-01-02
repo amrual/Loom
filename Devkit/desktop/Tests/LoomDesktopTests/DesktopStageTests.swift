@@ -1080,14 +1080,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         try ledPress(view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil))
     }
 
-    private func ledKey(_ name: String) throws {
-        sendLed { _ = loom_host_send_key(HostKeystroke.name(name), false, false) }
-        settle()
-    }
+    private func ledKey(_ name: String) throws { ledSteps(keys([name])); settle() }
 
-    private func keys(_ names: [String]) -> [() -> Void] {
-        names.map { name in { _ = loom_host_send_key(HostKeystroke.name(name), false, false) } }
-    }
+    private func keys(_ names: [String]) -> [() -> Void] { names.map { name in { _ = loom_host_send_key(HostKeystroke.name(name), false, false) } } }
 
     private func click(_ id: String, in view: LoomView) throws {
         let rect = view.rect(of: try XCTUnwrap(view.element(id: id), id))
@@ -1244,12 +1239,14 @@ final class DesktopStageTests: LayerWindowTestCase {
             for name in ["enter", "space", "tab", "tab", "enter", "space"].prefix(isToast ? 2 : 6) { try ledKey(name) }
             if isToast { opened.append(modal) } else { modal.close() }
         }
-        let content = LoomView(document: try LoomCompiler.compile("Text(\"Delete?\")"), context: context(.standard), trust: .app)
+        let content = LoomView(document: try LoomCompiler.compile("state typed = \"\" VStack { Text(\"Delete?\") TextField(\"Reply\", text: $typed) }"), context: context(.standard), trust: .app)
         opened.append(try SheetCard(content, chrome: Self.chrome(), in: window))
         settle()
         for name in ["enter", "tab", "enter"] { try ledKey(name) }
+        sendLed { loom_host_send_text(0, "a", .max, .max) }
+        XCTAssertEqual(content.value(of: "typed")?.asString, "a")
         XCTAssertEqual(pressed, ["page", "modal", "modal", "page", "modal", "modal", "page", "modal", "modal", "page", "page", "page"])
-        XCTAssertEqual(Set(spoken()), ["Copied", "Delete?"])
+        XCTAssertEqual(Set(spoken()), ["Copied", "Delete?", "Reply"])
         opened.reversed().forEach { $0.close() }
     }
 

@@ -187,12 +187,12 @@ func located(_ asked: [UInt8]) -> [UInt8]? {
     }
 }
 
-func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
+func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?, pages: [UInt8]) {
     defer { RunLoopAlarm.follow() }
     defer { Desktop.stage?.tellTyping() }
     LoomPortableInput.shared.passedPress = nil
     let (whole, number) = (told.whole, told.number)
-    var taken = false, keeps = false, cursor: String?, keepsFocus = false
+    var taken = false, keeps = false, cursor: String?, keepsFocus = false, pages: [UInt8] = []
     Screen.passedToPage = false
     switch (told.first, told.count) {
     case (0, 33):
@@ -239,7 +239,7 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
     case (8, 18...): taken = String(bytes: told[18...], encoding: .utf8).map { Desktop.stage?.dropExternalText(told[1], $0, at: CGPoint(x: number(2), y: number(10))) == true } ?? false
     case (9, 27): taken = Screen.Pinch(rawValue: UInt32(told[2])).map { Desktop.stage?.offersPinch(told[1] != 0 ? .rotate : .magnify, CGPoint(x: number(3), y: number(11)), by: number(19), $0) == true } ?? false
     case (5, 1): taken = Desktop.stage?.mayMoveText != false
-    case (10, 1): taken = Desktop.stage?.coversPage == true
+    case (10, 1): (taken, pages) = Desktop.stage?.keyPages ?? (false, [])
     case (6, 9), (6, 25):
         if told.count > 9 { Desktop.stage?.stopTyping() }
         Desktop.stage?.screen.pageTypes(told)
@@ -247,7 +247,7 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
     }
     if Screen.passedToPage { (taken, keeps) = (false, false) }
     let asked = told.first == 2 && told.count > 1 && told[1] & 15 == 1 && Desktop.stage?.askedDocument == true
-    return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0) | (keepsFocus || asked || told.first == 1 && Desktop.stage?.hearsGlide == true ? 8 : 0), cursor)
+    return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0) | (keepsFocus || asked || told.first == 1 && Desktop.stage?.hearsGlide == true ? 8 : 0), cursor, pages)
 }
 
 func letterOffered(_ kind: UInt32, _ text: String, physical: UInt32 = 0) -> Bool {
