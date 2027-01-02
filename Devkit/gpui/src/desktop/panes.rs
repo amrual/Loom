@@ -4737,13 +4737,14 @@ mod tests {
     fn a_dragged_text_is_offered_to_the_app_before_the_page_takes_it() {
         use gpui::{ExternalContentKinds, FileDropEvent};
         two(|cx, _, _| {
-            let page = page_of(7, r#"Rect().fillWidth().fillHeight().onDrop { emit("dropped", files, text) }.onDropHover { emit("hover", targeted) }"#);
+            let page = page_of(7, r#"Rect().fillWidth().fillHeight().onDrop { emit("dropped", files, text) }.onDropHover { emit("hover", hovering) }"#);
             open_pages(cx, &[(7, page)]);
             let window = handle(7).unwrap();
             let position = point(px(50.), px(40.));
             let send = |cx: &mut TestAppContext, events: Vec<FileDropEvent>| {
                 for event in events {
                     cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::FileDrop(event), cx)).unwrap();
+                    draw(cx, window);
                 }
                 (ABOUT.take().into_iter().filter(|about| about.starts_with(&[5, 8])).collect::<Vec<_>>(), format!("{:?}", TOLD.take().into_iter().map(|(_, told)| String::from_utf8_lossy(&told).into_owned()).collect::<Vec<_>>()))
             };
@@ -4780,6 +4781,27 @@ mod tests {
             assert!(told.contains("dropped.png"), "{told}");
             OFFERS.take();
             assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_drop_shield_keeps_a_dragged_text_from_the_page_of_a_view_under_it() {
+        use gpui::{ExternalContentKinds, FileDropEvent};
+        two(|cx, _, _| {
+            let inner = page_of(9, r#"Rect().fillWidth().fillHeight().onDrop { emit("inside", text) }"#);
+            let page = page_of(7, r#"ZStack { Media("inner").fillWidth().fillHeight()
+                Rect().fillWidth().fillHeight().aboveNatives().dropKinds("text").onDrop { emit("shield", text) } }.fillWidth().fillHeight()"#);
+            HELD.set(vec![(7, "inner", inner)]);
+            open_pages(cx, &[(7, page)]);
+            let position = point(px(50.), px(40.));
+            for event in [FileDropEvent::ContentEntered { position, kinds: ExternalContentKinds { text: true, image: false } }, FileDropEvent::ContentSubmit { position, item: gpui::ClipboardItem::new_string("a dropped word".to_owned()) }] {
+                cx.update_window(handle(7).unwrap(), |_, window, cx| window.dispatch_event(PlatformInput::FileDrop(event), cx)).unwrap();
+            }
+            let told: Vec<_> = TOLD.take().into_iter().filter(|(_, told)| told.windows(14).any(|part| part == b"a dropped word")).map(|(host, _)| host).collect();
+            assert_eq!(told, [7]);
+            HELD.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+            assert!(loom_bridge::loom_bridge_free(inner));
         });
     }
 
