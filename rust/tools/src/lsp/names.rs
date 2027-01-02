@@ -338,6 +338,33 @@ impl Scan {
                     .end,
             )
     }
+    fn declaration_start(&self, mut i: usize, kind: Kind) -> usize {
+        if self.depth[i] != 0 {
+            return i;
+        }
+        let follows = |at: usize, prefix: &str| {
+            at > 0
+                && self.word(at - 1) == Some(prefix)
+                && matches!(
+                    self.symbol(at.wrapping_sub(2)),
+                    None | Some(")" | "]" | "}" | ";")
+                )
+        };
+        if kind == Kind::Handler && follows(i, "exclusive") {
+            return i - 1;
+        }
+        if kind == Kind::Function && follows(i, "async") {
+            i -= 1;
+        }
+        if matches!(
+            kind,
+            Kind::Type | Kind::Enum | Kind::Function | Kind::Component | Kind::Constant
+        ) && follows(i, "export")
+        {
+            i -= 1;
+        }
+        i
+    }
     fn declare(&mut self, i: usize, kind: Kind, extent: Range<usize>, scope: Option<Range<usize>>) {
         let Some(word) = self.word(i) else { return };
         let name = word.to_owned();
@@ -985,8 +1012,9 @@ impl Scan {
                         }
                         _ => self.ends[i + 1].saturating_sub(1).max(i + 1),
                     };
-                    self.grammar.insert(i);
-                    let start = self.pieces[i].range.start;
+                    let first = self.declaration_start(i, kind);
+                    self.grammar.extend(first..=i);
+                    let start = self.pieces[first].range.start;
                     let nested =
                         self.depth[i] > 0 && !matches!(kind, Kind::Component | Kind::Function);
                     let scope = nested.then(|| {

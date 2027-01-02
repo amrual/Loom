@@ -570,6 +570,7 @@ struct NativeCubes {
 pub(super) struct Changes {
     pub(super) playback: PlaybackPace,
     cursor: u64,
+    revision: u64,
     records: std::collections::HashMap<u64, Vec<u8>>,
     reads: Reads,
     native_cubes: Option<Box<NativeCubes>>,
@@ -812,7 +813,13 @@ impl Changes {
             scratch.0.clear();
             scratch.count(rank)?;
             let Placed { frame, spot } = record(page, now, at, controls, apart, follow, cohort.as_mut().map(|c| &mut c.seen), self.asked.1.contains(&id), scroll, hosted_views.as_mut().map(|(all, source)| (&mut **all, *source, !self.records.contains_key(&id))), presented, placement, &mut self.reads, Some(&mut self.playback), &mut scratch)?;
-            let rode = self.records.get_mut(&id).filter(|_| !reset).and_then(|before| rode(before, &scratch.0, &spot, w));
+            let edited = if placement.is_some() && !reset && scratch.0.get(4) == Some(&(Kind::TextField as u8)) {
+                let session = page.snapshot().ok()?.session;
+                session.instances()[at as usize].properties.slice(session.properties())?.iter()
+                    .filter_map(|property| property.binding.and_then(|slot| session.slot_revision(slot)))
+                    .any(|revision| revision > self.revision)
+            } else { false };
+            let rode = self.records.get_mut(&id).filter(|_| !reset && !edited).and_then(|before| rode(before, &scratch.0, &spot, w));
             ridden += u32::from(rode.is_some());
             let spot = if follows { spot } else { Spot::Changes };
             if distance.is_some() { spots[rank] = (at, spot); } else if !apart { spots.push((at, spot)); }
@@ -820,12 +827,18 @@ impl Changes {
             if apart { keys.push((id, key)); }
             total = total.checked_add(scratch.0.len())?;
             if total > 32 << 20 { return None }
-            let previous = if reset { None } else { self.records.get(&id) };
+            let previous = if reset || edited { None } else { self.records.get(&id) };
             if previous == Some(&scratch.0) { continue }
-            if moves && let Some(frame) = frame && let Some(old) = previous
+            if (moves || placement.is_some()) && let Some(frame) = frame && let Some(old) = previous
                 && old.len() == scratch.0.len()
                 && old[..frame.start] == scratch.0[..frame.start]
                 && old[frame.end..] == scratch.0[frame.end..] {
+                if !moves {
+                    ride(&scratch.0, &[frame.start + 8], w)?;
+                    self.records.get_mut(&id)?[frame.clone()].copy_from_slice(&scratch.0[frame]);
+                    ridden += 1;
+                    continue;
+                }
                 w.count(13 + frame.len())?;
                 w.u32(u32::MAX)?;
                 w.byte(Kind::Media as u8)?;
@@ -842,6 +855,7 @@ impl Changes {
         }
         self.scratch = scratch.0;
         self.order = spots;
+        self.revision = page.snapshot().ok()?.session.revision();
         if let Some((hosted_views, _)) = hosted_views { hosted_views.seen = page.snapshot().ok()?.session.next_identity(); }
         self.keys.extend(keys);
         self.keys.retain(|id, _| live.contains(id));
@@ -1212,12 +1226,14 @@ fn rounded(values: &Values<'_>, (corners, radius): (Value, f64), frame: &Frame) 
 
 fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, follow: Option<u8>, native_owners: Option<&mut std::collections::HashSet<u64>>, still: bool, scroll: Option<u32>, mut hosted_views: Option<(&mut HostedViews, u64, bool)>, presented: &[Input<'_>], route: Option<(Option<u32>, bool)>, reads: &mut Reads, playback: Option<&mut PlaybackPace>, w: &mut Writer) -> Option<Placed> {
     let at = at as usize;
-    let item = page.snapshot().ok()?.session.instances().get(at)?;
+    let snapshot = page.snapshot().ok()?;
+    let item = snapshot.session.instances().get(at)?;
     let id = item.identity.0;
     w.byte(item.kind)?; w.put(&id.to_le_bytes())?;
-    if !controls && item.kind == Kind::TextField as u8 && !is_hosted_field(&page.snapshot().ok()?, at) { return Some(Placed { frame: None, spot: Spot::Still }) }
-    let mut found = ancestry_within(&page.snapshot().ok()?, at, controls, still, presented)?;
+    if !controls && item.kind == Kind::TextField as u8 && !is_hosted_field(&snapshot, at) { return Some(Placed { frame: None, spot: Spot::Still }) }
+    let mut found = ancestry_within(&snapshot, at, controls, still, presented)?;
     let is_media = item.kind == Kind::Media as u8;
+    let anchor = pin(snapshot.session, at);
     let media = controls && is_media;
     let mut scrolled = false;
     if controls || route.is_some() {
@@ -1277,7 +1293,9 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, f
     if let Some((hosted_views, source, is_new)) = &mut hosted_views && let Some(longest) = longest {
         (handed_motion, ways, above) = note_transitions(page, hosted_views, *source, at as u32, *is_new, &found.transitions, longest, now, inspect)?;
     }
-    let mut frame = inspect(page, at as u32)?;
+    let mut frame = if !controls && anchor != 0 && local.is_none() {
+        page.original_pin_frame(at as u32).ok()
+    } else { None }.or_else(|| inspect(page, at as u32))?;
     let layout = page.snapshot().ok()?.layout;
     let element = layout.element(at)?;
     let pad = layout.insets(element);
@@ -1446,12 +1464,12 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, f
     frame.y -= origin[1];
     let item = &session.instances()[at];
     w.u32(item.node.0)?;
-    w.put(&pin(session, at).to_le_bytes())?;
+    w.put(&anchor.to_le_bytes())?;
     let start = w.0.len();
     w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
     let rides = |owner: u32| layout.element(owner as usize).zip(scroll).is_some_and(|(e, scroll)| layout.is_inside(e, scroll));
     let mut sides = vec![start + 8];
-    let placement = (media && presented.is_empty() && found.own[0].to_bits() == found.own[1].to_bits()).then_some(start..w.0.len());
+    let placement = (route.is_some() || media && presented.is_empty() && found.own[0].to_bits() == found.own[1].to_bits()).then_some(start..w.0.len());
     w.floats(&[found.opacity * found.arrival])?;
     let slides = controls && found.shift != [0.; 2];
     let path = layer_scale != 1. || found.path_opacity.is_some();
@@ -4676,4 +4694,28 @@ fn playback_starts_four_after_dwell_unless_they_will_leave_before_the_first_fram
         }
         assert_eq!(pace.budget, 0);
     });
+}
+
+#[test]
+fn native_follows_the_matched_card_until_its_move_finishes() {
+    let mut stage = super::stage::Stage::open(include_str!("../../../../Tests/Fixtures/media-slot-match.loom"));
+    stage.size = [300., 400.];
+    stage.draw(0., &[]);
+    super::queries::query(stage.id, &[Input::Text("structuralAnimation"), Input::Double(0.)]).unwrap();
+    let id = stage.id;
+    let place = || {
+        let kinds = [Input::Int(Kind::Media as i64)];
+        let slots = super::queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(0), Input::Bool(true)]).unwrap();
+        assert_eq!(slots[8..12], 1u32.to_le_bytes());
+        [45, 53].map(|at| f64::from_le_bytes(slots[at..at + 8].try_into().unwrap()))
+    };
+    stage.draw(1., &[("moved", Input::Bool(true))]);
+    let [x, y] = place();
+    stage.draw(1.15, &[]);
+    let [mx, my] = place();
+    stage.draw(1.3, &[]);
+    let [end_x, end_y] = place();
+    assert!((x..end_x).contains(&mx) && (y..end_y).contains(&my));
+    assert!((x - end_x + 50.).abs() <= 0.5 && (y - end_y + 100.).abs() <= 0.5, "{x} {y} {end_x} {end_y}");
+    assert!(slot_tracks(stage.id).is_empty());
 }

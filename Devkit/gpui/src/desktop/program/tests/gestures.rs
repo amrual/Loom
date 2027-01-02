@@ -543,6 +543,40 @@ fn a_short_list_that_stretches_in_a_pager_keeps_its_gesture() {
 }
 
 #[test]
+fn a_list_that_scrolls_keeps_its_gesture_from_the_pager_until_the_fingers_rest() {
+    let source = r#"state page = 0
+        Pager(selection: $page) { ScrollView { Rect().frame(width: 200, height: 900) }.frame(width: 200, height: 200); Rect() }.frame(width: 200, height: 200).onChange { emit("turned", newValue) }"#;
+    let turn = |page: &Page, [dx, dy]: [f64; 2]| _ = page.scroll([100., 100.], [dx, dy], true, 0);
+    let along = |page: &Page, _: &Heard| turn(page, [0., -20.]);
+    let sideways = |page: &Page, _: &Heard| turn(page, [-20., 0.]);
+    let rest = |page: &Page, _: &Heard| page.wait(1.);
+    let s: &dyn Fn(&Page, &Heard) = &sideways;
+    assert_eq!(run(source, [200., 200.], &[&along, &along, s, s, s, s, s, s, &rest, &rest]).0, Vec::<String>::new());
+    assert_eq!(run(source, [200., 200.], &[&along, &along, &rest, s, s, s, s, s, s, &rest, &rest]).0, ["turned 1"]);
+}
+
+#[test]
+fn a_list_of_a_page_inside_keeps_its_gesture_from_the_pager_around_it() {
+    let source = r#"state page = 0
+        Pager(selection: $page) { Media("one").frame(width: 200, height: 200); Rect() }.frame(width: 200, height: 200).onChange { emit("turned", newValue) }"#;
+    let turn = |page: &Page, [dx, dy]: [f64; 2]| _ = page.scroll([100., 100.], [dx, dy], true, 0);
+    let (heard, _) = run(source, [200., 200.], &[
+        &|page, heard| inside(page, "ScrollView { Rect().frame(width: 200, height: 900) }.fillWidth().fillHeight()", heard),
+        &|_, _| (),
+        &|page, _| turn(page, [0., 20.]),
+        &|page, _| turn(page, [-20., 0.]),
+        &|page, _| turn(page, [-20., 0.]),
+        &|page, _| turn(page, [-20., 0.]),
+        &|page, _| turn(page, [-20., 0.]),
+        &|page, _| turn(page, [-20., 0.]),
+        &|page, _| turn(page, [-20., 0.]),
+        &|page, _| page.wait(1.),
+        &|page, _| page.wait(1.),
+    ]);
+    assert_eq!(heard, Vec::<String>::new());
+}
+
+#[test]
 fn a_finger_on_the_glass_keeps_the_outer_list_through_a_pause_and_a_move() {
     let outer = r#"ScrollView { VStack(spacing: 0) { Media("one").frame(width: 200, height: 100); Rect().frame(width: 200, height: 600) } }.frame(width: 200, height: 200)"#;
     let inner = RefCell::new(None);

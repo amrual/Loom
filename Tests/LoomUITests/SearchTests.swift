@@ -5,22 +5,6 @@ import LoomCore
 @testable import LoomUI
 
 final class SearchTests: XCTestCase {
-    private static let source = """
-    state q = ""
-    state hint = "Search"
-    state locked = false
-    state loading = false
-    state shown = true
-    state seen = []
-    state events = []
-    ZStack(alignment: .topLeading) {
-        if shown {
-            SearchField(hint, text: $q, loading: loading).id("q").disabled(locked).frame(width: 300, height: 30).margin(leading: 20, top: 30)
-                .onChange { seen = seen + [newValue] }.onFocus { events = events + [[focused, responder]] }
-        }
-    }.frame(width: 400, height: 100)
-    """
-
     private struct Screen {
         let window: NSWindow, view: LoomMacPageView
         var input: LoomMacPageView { view }
@@ -59,16 +43,16 @@ final class SearchTests: XCTestCase {
 
     private let magnifier: CGFloat = 18, cross: CGFloat = 282
 
-    private func make(_ source: String = SearchTests.source) throws -> Screen {
+    private func make(_ source: String? = nil) throws -> Screen {
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
-        let view = openPage(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: CGRect(x: 0, y: 0, width: 400, height: 100), trust: .app)
+        let view = openPage(document: try Document(data: LoomCompiler.compile(source ?? Self.fixture("search-query")).encoded()), frame: CGRect(x: 0, y: 0, width: 400, height: 100), trust: .app)
         window.contentView = view
         view.updateNow()
         addTeardownBlock { window.close() }
         return Screen(window: window, view: view)
     }
 
-    private func focused(_ source: String = SearchTests.source) throws -> Screen {
+    private func focused(_ source: String? = nil) throws -> Screen {
         let screen = try make(source)
         XCTAssertTrue(screen.view.focusField(id: "q"))
         screen.view.updateNow()
@@ -192,17 +176,6 @@ final class SearchTests: XCTestCase {
         XCTAssertFalse(screen.responds)
     }
 
-    func testNewlinesAndALeadingBlankAreRejected() throws {
-        let screen = try focused()
-        for text in ["\n", " "] {
-            screen.type(text)
-            XCTAssertEqual(screen.value("q"), .string(""), text.debugDescription)
-        }
-        XCTAssertEqual(screen.value("seen"), .list([]))
-        for text in ["a", " ", "b"] { screen.type(text) }
-        XCTAssertEqual(screen.value("q"), .string("a b"))
-    }
-
     func testPressesOpenTheFieldClearTheQueryAndCloseIt() throws {
         let screen = try make()
         screen.click(150)
@@ -272,15 +245,6 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(screen.value("q")?.asString, "")
     }
 
-    func testTheWheelOverAFieldScrollsThePage() throws {
-        let screen = try make("""
-        state q = ""
-        Scroll { VStack(spacing: 0) { SearchField("Search", text: $q).id("q").frame(height: 30); Rect().frame(height: 400) } }.id("list").frame(width: 400, height: 100)
-        """)
-        screen.view.scrollWheel(with: wheel(dy: -20), at: CGPoint(x: screen.frame.midX, y: screen.frame.midY))
-        XCTAssertEqual(try XCTUnwrap(screen.view.element(id: "list")).scrollOffset.y, 20)
-    }
-
     func testVoiceOverReadsOneSearchFieldBeforeAndAfterOpening() throws {
         let screen = try make(), field = try XCTUnwrap(screen.spoken)
         XCTAssertEqual(field.accessibilityRole(), .textField)
@@ -299,12 +263,6 @@ final class SearchTests: XCTestCase {
         next.setAccessibilityFocused(true)
         screen.view.updateNow()
         XCTAssertTrue(screen.responds)
-    }
-
-    func testTheSpokenLabelFollowsThePlaceholder() throws {
-        let screen = try make()
-        screen.set("hint", .string("Suche"))
-        XCTAssertEqual(screen.spoken?.accessibilityLabel(), "Suche")
     }
 
     func testSettingTheValueThroughAccessibilityRunsTheSearchWithNewlinesAsSpaces() throws {

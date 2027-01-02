@@ -10,14 +10,8 @@ import LoomCore
 extension LoomView {
     private var liftsOverMedia: Bool { liftsContentOverMedia && mediaFollowsScroll && LoomOverMediaOrder.enabled }
 
-    private var raisesInScrolls: Bool {
-        aboveNativesInScrolls && LoomMediaScrollContainerPolicy.allowsRaisedHost(
-            isVerticalScroll: true, attached: true, mediaFollowsScroll: mediaFollowsScroll, hostedViewsFollowScroll: hostedViewsFollowScroll
-        )
-    }
-
     @_spi(LoomDesktop) public var raiseFlags: Int {
-        (raisesInScrolls ? 1 : 0) | (liftsOverMedia ? 2 : 0) | (mediaFollowsScroll ? 4 : 0) | (hostedViewsFollowScroll ? 8 : 0)
+        (aboveNativesInScrolls ? 1 : 0) | (liftsOverMedia ? 2 : 0) | (mediaFollowsScroll ? 4 : 0) | (hostedViewsFollowScroll ? 8 : 0)
     }
 
     @_spi(LoomDesktop) public var raisesInForeground: Bool { (documentLayer as? LoomLayerHostRootLayer)?.host?.foreground.superlayer != nil }

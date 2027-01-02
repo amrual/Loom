@@ -18,7 +18,7 @@ final class DesktopSecretInput: LoomSecretHolder {
         element.flatMap { $0.style.secretField == name && screen?.fieldIsVisible($0) == true ? $0 : nil }
     }
 
-    var secretText: String { screen?.painter.texts[.secret(name)] ?? "" }
+    var secretText: String { (screen?.frameRoot?.isLed == true ? screen?.hostedPage?.secretText(name) : screen?.painter.texts[.secret(name)]) ?? "" }
     func setSecretText(_ text: String) { if mounted != nil { screen?.setText(.secret(name), text) } }
     func submitSecretText() { if let e = mounted { screen?.submit(e, secretText) } }
 

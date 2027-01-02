@@ -153,7 +153,7 @@ fn malformed_headers_and_pixels_are_refused() {
     assert_eq!(converted(&bitmap[..39]), None);
     assert_eq!(converted(&bitmap[..bitmap.len() - 1]), None);
     let cases: [(usize, u32); 10] =
-        [(0, 41), (0, 124), (4, 0), (8, 0), (8, 0x8000_0000), (4, 8193), (12, 0x0020_0002), (12, 0x0010_0001), (16, 1), (32, 257)];
+        [(0, 41), (0, 124), (4, 0), (8, 0), (8, 0x8000_0000), (4, 8193), (12, 0x0020_0002), (12, 0x0030_0001), (16, 1), (32, 257)];
     for (offset, value) in cases {
         let mut bad = bitmap.clone();
         bad[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
@@ -186,4 +186,82 @@ fn a_translucent_bitmap_comes_back_and_40_byte_bitfields_are_read() {
     let fields = plain(40, 1, -1, 32, 3, &[0xff_0000, 0xff00, 0xff], &[10, 20, 30, 0]);
     assert!(converted(&fields).is_some());
     assert_eq!(converted(&fields), encoded(1, 1, &[30, 20, 10, 255]));
+}
+
+#[test]
+fn an_alpha_mask_with_no_alpha_in_any_pixel_is_an_opaque_picture() {
+    let masks = [0xff_0000, 0xff00, 0xff, 0xff00_0000];
+    let rows = [10, 20, 30, 0, 40, 50, 60, 0];
+    let (upper, lower) = ([30, 20, 10, 255], [60, 50, 40, 255]);
+    for (header, compression) in [(124, 0), (124, 3), (108, 3), (56, 3)] {
+        for (height, colors) in [(-2, [upper, lower]), (2, [lower, upper])] {
+            let bitmap = plain(header, 1, height, 32, compression, &masks, &rows);
+            assert_eq!(rgba(&bitmap), Some(colors.concat()), "{header} {compression} {height}");
+        }
+        let one = plain(header, 2, 1, 32, compression, &masks, &[10, 20, 30, 0, 40, 50, 60, 255]);
+        assert_eq!(rgba(&one), Some([[0; 4], lower].concat()), "{header} {compression}");
+    }
+    let named = plain(40, 1, 1, 32, 6, &masks, &[10, 20, 30, 0]);
+    assert_eq!(rgba(&named), Some(vec![0; 4]));
+}
+
+fn words(values: &[u16]) -> Vec<u8> {
+    values.iter().flat_map(|value| value.to_le_bytes()).collect()
+}
+
+#[test]
+fn sixteen_bit_bitmaps_of_both_depths_are_read_in_both_row_orders() {
+    let five = [0x7c00, 0x03e0, 0x001f];
+    let six = [0xf800, 0x07e0, 0x001f];
+    let upper = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255];
+    let lower = [255, 255, 255, 255, 0, 0, 0, 255, 132, 132, 132, 255];
+    let half = [255, 255, 255, 255, 0, 0, 0, 255, 132, 130, 132, 255];
+    let rows_555 = [words(&[0x7c00, 0x03e0, 0x001f, 0xffff]), words(&[0x7fff, 0, 0x4210, 0xffff])];
+    let rows_565 = [words(&[0xf800, 0x07e0, 0x001f, 0xffff]), words(&[0xffff, 0, 0x8410, 0xffff])];
+    let cases: [(usize, u32, &[u32], &[Vec<u8>; 2], [u8; 12]); 8] = [
+        (40, 0, &[], &rows_555, lower),
+        (108, 0, &[], &rows_555, lower),
+        (124, 0, &[], &rows_555, lower),
+        (40, 3, &five, &rows_555, lower),
+        (40, 3, &six, &rows_565, half),
+        (52, 3, &six, &rows_565, half),
+        (108, 3, &six, &rows_565, half),
+        (124, 3, &six, &rows_565, half),
+    ];
+    for (header, compression, masks, [first, second], below) in cases {
+        for (height, rows, colors) in [
+            (-2, [first, second], [upper, below]),
+            (2, [second, first], [upper, below]),
+        ] {
+            let bitmap = plain(header, 3, height, 16, compression, masks, &[rows[0].clone(), rows[1].clone()].concat());
+            assert_eq!(rgba(&bitmap), Some(colors.concat()), "{header} {compression} {height}");
+            assert_eq!(rgba(&bitmap[..bitmap.len() - 1]), None);
+        }
+    }
+}
+
+#[test]
+fn sixteen_bit_alpha_masks_and_sizes_keep_their_limits() {
+    let masks = [0x7c00, 0x03e0, 0x001f, 0x8000];
+    let opaque = plain(124, 2, 1, 16, 3, &masks, &words(&[0x7c00, 0x001f]));
+    assert_eq!(rgba(&opaque), Some(vec![255, 0, 0, 255, 0, 0, 255, 255]));
+    let clear = plain(124, 2, 1, 16, 3, &masks, &words(&[0x7c00, 0x801f]));
+    assert_eq!(rgba(&clear), Some(vec![0, 0, 0, 0, 0, 0, 255, 255]));
+    let padded = plain(124, 1, 1, 16, 3, &masks, &words(&[0x7c00, 0xffff]));
+    assert_eq!(rgba(&padded), Some(vec![255, 0, 0, 255]));
+    let small = plain(40, 2, -2, 16, 0, &[], &words(&[0x7c00, 0x001f, 0x7c00, 0x001f]));
+    assert_eq!(Bitmap::new(&small, 1).map(|image| image.premultiplied_rgba()), Some(vec![128, 0, 128, 255]));
+    for bad in [
+        [0, 0x07e0, 0x001f],
+        [0xf800, 0xf800, 0x001f],
+        [0xa800, 0x07e0, 0x001f],
+        [0x1_f800, 0x07e0, 0x001f],
+    ] {
+        assert_eq!(rgba(&plain(40, 1, 1, 16, 3, &bad, &[0; 4])), None, "{bad:?}");
+    }
+    let high = [0x7c00, 0x03e0, 0x001f, 0x1_0000];
+    assert_eq!(rgba(&plain(124, 1, 1, 16, 3, &high, &[0; 4])), None);
+    assert_eq!(rgba(&plain(40, 1, 1, 16, 6, &masks, &[0; 4])), None);
+    assert_eq!(rgba(&plain(40, 1, 1, 16, 1, &[], &[0; 4])), None);
+    assert_eq!(rgba(&plain(40, 20_000, 20_000, 16, 0, &[], &[0; 4])), None);
 }

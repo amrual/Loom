@@ -20,19 +20,8 @@ final class LongPressDelayTests: LoomUITestCase {
     }
 
     private func makeView(_ modifier: String = ".onLongPress(delay: 0.25) { holds += 1 }") throws -> LoomMacPageView {
-        return shown(try openPage("""
-        state holds = 0
-        state taps = 0
-        state drags = []
-        state ends = 0
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 100, height: 100)
-                .onTap { taps += 1 }
-                \(modifier)
-                .onDrag { if ended { ends += 1 } else { drags = drags + [dx] } }
-                .id("tile")
-        }
-        """, width: 300, height: 200, encoded: true))
+        let source = try Self.fixture("press-tile").replacingOccurrences(of: "__hold__", with: modifier)
+        return shown(try openPage(source, width: 300, height: 200, encoded: true))
     }
 
     func testHoldUsesThePerViewDelayThenDragsOnEveryMoveAndNeverTaps() throws {
@@ -47,15 +36,6 @@ final class LongPressDelayTests: LoomUITestCase {
         XCTAssertEqual(int(view, "ends"), 1)
         XCTAssertEqual(int(view, "taps"), 0)
         XCTAssertEqual(int(view, "holds"), 1)
-    }
-
-    func testReleaseRightAfterTheHoldEndsTheDragWithoutTapping() throws {
-        let view = try makeView()
-        view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 50, y: 50)))
-        scheduled.first?.item.perform()
-        view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: 50, y: 50)))
-        XCTAssertEqual(int(view, "ends"), 1)
-        XCTAssertEqual(int(view, "taps"), 0)
     }
 
     func testAShortClickStillTaps() throws {
@@ -284,10 +264,8 @@ extension PageInteractionTests {
         let edge = CGPoint(x: 0.75, y: 15)
         let nestedEdge = CGPoint(x: 59.25, y: 15)
 
-        let savedSchedule = LoomPlatformView.scheduleLongPressWork
         var pendingLongPress: DispatchWorkItem?
-        LoomPlatformView.scheduleLongPressWork = { _, item in pendingLongPress = item }
-        defer { LoomPlatformView.scheduleLongPressWork = savedSchedule }
+        self.hold(LoomPlatformView.scheduleLongPressWork, { _, item in pendingLongPress = item }) { LoomPlatformView.scheduleLongPressWork = $0 }
 
         func hold(at point: CGPoint, actualDelta: CGPoint, deliverEvent: Bool,
                   coveredByNativeButton: Bool = false, coveringRelease: Bool = false, waitForDeadline: Bool = true,

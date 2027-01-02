@@ -2432,7 +2432,7 @@ fn a_rounded_design_wins_over_monospaced() {
 
 const HALVES: [[u8; 4]; 2] = [[255; 4], [0, 0, 0, 255]];
 
-fn with_host_picture<T>(id: u32, picture: [f64; 2], show: impl FnOnce() -> T) -> T {
+pub(super) fn with_host_picture<T>(id: u32, picture: [f64; 2], show: impl FnOnce() -> T) -> T {
     use media::named_pictures::{HostPicture, loom_host_page_image_source};
     use safer_ffi::prelude::char_p;
     use std::cell::Cell;
@@ -2542,7 +2542,7 @@ fn timed_picture(
     let samples = with_host_picture(id, [64., 48.], || {
         [0., 0.4, 1., 2.].map(|elapsed| {
             let snapshot = Snapshot {
-                seconds: start + elapsed,
+                frame_seconds: start + elapsed,
                 ..page.snapshot().unwrap()
             };
             let scene = native.proof_scene(&snapshot).unwrap();
@@ -2625,7 +2625,7 @@ fn an_inline_icon_keeps_the_animated_picture_beside_it_playing() {
     let mut native = NativePage::default();
     let shown = with_host_picture(id, [64., 48.], || {
         let snapshot = Snapshot {
-            seconds: 0.4,
+            frame_seconds: 0.4,
             ..page.snapshot().unwrap()
         };
         let scene = native.proof_scene(&snapshot).unwrap();
@@ -2703,10 +2703,9 @@ fn an_inactive_window_holds_a_media_player_until_it_is_active_again() {
     page.set_scene_only(true);
     let mut native = NativePage::default();
     let mut step = |now, inactive| {
-        let stepped = page
+        let snapshot = page
             .step(&[], &[], PageSurface { viewport, now, inactive, ..Default::default() }, &mut host)
             .unwrap();
-        let snapshot = Snapshot { seconds: now, ..stepped };
         let scene = native.proof_scene(&snapshot).unwrap();
         (scene.frame().resources.hosted_pictures()[0].1.time, native.plays())
     };
@@ -2869,8 +2868,8 @@ fn a_media_slot_with_on_change_queues_playback_events_on_the_page() {
     let mut native = NativePage::default();
     let events = with_host_picture(id, [64., 48.], || {
         let mut out = Vec::new();
-        for seconds in [0., 0.3, 0.7, 3.7] {
-            let snapshot = Snapshot { seconds, ..page.snapshot().unwrap() };
+        for frame_seconds in [0., 0.3, 0.7, 3.7] {
+            let snapshot = Snapshot { frame_seconds, ..page.snapshot().unwrap() };
             let _ = native.proof_scene(&snapshot).unwrap();
             while let Some(event) = native.take_media_event() {
                 out.push(event);

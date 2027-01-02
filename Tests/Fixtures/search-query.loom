@@ -1,0 +1,13 @@
+state q = ""
+state hint = "Search"
+state locked = false
+state loading = false
+state shown = true
+state seen = []
+state events = []
+ZStack(alignment: .topLeading) {
+    if shown {
+        SearchField(hint, text: $q, loading: loading).id("q").disabled(locked).frame(width: 300, height: 30).margin(leading: 20, top: 30)
+            .onChange { seen = seen + [newValue] }.onFocus { events = events + [[focused, responder]] }
+    }
+}.frame(width: 400, height: 100)

@@ -561,6 +561,51 @@ fn a_cancelled_composition_leaves_the_document_as_it_was() {
 }
 
 #[test]
+fn cancelling_a_composition_drops_only_its_own_pending_undo_step() {
+    let mut fresh = editor(vec![paragraph("p", "ab")], 2, 2);
+    fresh.execute(Command::Mark { text: "に".into(), selected: (1, 0) });
+    assert!(fresh.can_undo());
+    fresh.execute(Command::CancelMarked);
+    assert_eq!(fresh.marked(), None);
+    assert!(!fresh.can_undo());
+    assert!(!fresh.can_redo());
+    assert!(!fresh.answer().can_undo);
+    fresh.execute(Command::Undo);
+    assert!(!fresh.can_redo());
+    assert_state(&fresh, "'ab'", 2);
+
+    let mut emptied = editor(vec![paragraph("p", "ab")], 2, 2);
+    emptied.execute(Command::Mark { text: "に".into(), selected: (1, 0) });
+    emptied.execute(Command::Mark { text: "にほ".into(), selected: (2, 0) });
+    emptied.execute(Command::Mark { text: String::new(), selected: (0, 0) });
+    assert_eq!(emptied.marked(), None);
+    assert!(!emptied.can_undo());
+    assert!(!emptied.can_redo());
+    assert_state(&emptied, "'ab'", 2);
+
+    let mut continued = editor(vec![paragraph("p", "ab")], 3, 3);
+    continued.execute(Command::InsertText("x".into()));
+    continued.execute(Command::Mark { text: "に".into(), selected: (1, 0) });
+    continued.execute(Command::CancelMarked);
+    assert_state(&continued, "'abx'", 4);
+    assert!(continued.can_undo());
+    continued.execute(Command::Undo);
+    assert_state(&continued, "'ab'", 3);
+    assert!(!continued.can_undo());
+
+    let mut separated = editor(vec![paragraph("p", "ab")], 3, 3);
+    separated.execute(Command::InsertText("x".into()));
+    separated.execute(Command::Select { anchor: 1, head: 1 });
+    separated.execute(Command::Mark { text: "に".into(), selected: (1, 0) });
+    separated.execute(Command::CancelMarked);
+    assert_state(&separated, "'abx'", 1);
+    assert!(separated.can_undo());
+    separated.execute(Command::Undo);
+    assert_state(&separated, "'ab'", 3);
+    assert!(!separated.can_undo());
+}
+
+#[test]
 fn up_and_down_add_a_paragraph_past_a_block_that_traps_the_caret() {
     let code = block("c", Kind::Code { language: None, runs: run("x") });
     let mut editor = editor(vec![code], 4, 4);

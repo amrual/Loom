@@ -1335,3 +1335,29 @@ fn a_queued_player_event_stays_with_its_row_when_an_earlier_row_goes_away() {
     assert_eq!(hear(1.2), Some(0));
     assert_eq!(app.advance(&[Text("read"), Int(0)]), expected);
 }
+
+#[test]
+fn a_late_window_hears_one_beat_and_keeps_the_next_deadline() {
+    for (interval, start, resume) in [(3., 2.04, 8.04), (0.04, 1.01, 1.17), (0.42, 1.04, 1.88)] {
+        let mut app = App::open(r#"
+            meta keepsTimers = true
+            state ticks = 0
+            state job = nil
+            on start(period) { job = every(period) { ticks += 1 } }
+            on stop() { job.cancel() }
+            Text(str(ticks))
+        "#, [120., 100.], 0, 0);
+        app.now = start;
+        app.event(&[Int(1), Text("start"), List(&[Double(interval)])]);
+        let next = resume + interval;
+        for (time, count) in [(resume, 1), (resume, 1), (next - 0.001, 1), (next + 0.001, 2)] {
+            app.now = time;
+            app.event(&[Int(2), Int(0)]);
+            assert_eq!(app.advance(&[Text("read"), Int(0)]), written(Int(count)), "every {interval} at {time}");
+        }
+        app.event(&[Int(1), Text("stop"), List(&[])]);
+        app.now = 20.;
+        app.event(&[Int(2), Int(0)]);
+        assert_eq!(app.advance(&[Text("read"), Int(0)]), written(Int(2)));
+    }
+}

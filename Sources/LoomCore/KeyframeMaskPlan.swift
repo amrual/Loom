@@ -1,6 +1,7 @@
 import Foundation
 
 public struct LoomKeyframeMask: Equatable {
+    public static let layerName = "loom.mirror.mask"
     public let rect: CGRect
     public let radius: Double
     public let inverted: Bool

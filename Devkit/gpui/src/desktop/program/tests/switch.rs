@@ -648,3 +648,5 @@ fn rows_moved_by_an_animated_insert_under_a_resting_pointer_hear_their_hover() {
     let heard = run(source, [400., 300.], &steps);
     assert_eq!(heard, ["hover 3 true", "inserted", "hover 3 false", "hover 2 true"]);
 }
+
+mod focus_calls;

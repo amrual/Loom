@@ -109,6 +109,7 @@ final class PageProtectionTests: LoomUITestCase {
     }
 
     func testHostedKeyFieldsKeepTheirResponderAndInkWhenThePageResizes() throws {
+        hold(LoomMacPageView.readsSensitive, { true }) { LoomMacPageView.readsSensitive = $0 }
         let view = try shown(openPage(Self.fixture("rust-hosted-key-fields"), width: 300, height: 100, trust: .app))
         let window = try XCTUnwrap(view.window)
         let code = try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? LoomAccessibilityElement }.first { $0.accessibilityRole() == .group && $0.accessibilityChildren()?.count == 5 })

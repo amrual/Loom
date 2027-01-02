@@ -254,3 +254,52 @@ fn textured_quad_applies_premultiplied_tint_and_opacity() {
     ));
     assert_eq!(untouched[0], [0.0; 4]);
 }
+
+#[test]
+fn coverage_add_restores_prepared_mask() {
+    let mut p = Machine::<8>::new(&Program {
+        kind: Kind::Place,
+        globals: vec![],
+        global_values: vec![],
+        functions: vec![Function {
+            parameters: 0,
+            locals: vec![Type::FLOAT],
+            returns: Kind::Place.returns(),
+            body: vec![
+                Stmt::Branch(
+                    Expr::Binary(Binary::Greater, Box::new(Expr::Local(0)), Box::new(Expr::Float(0.))),
+                    vec![],
+                    vec![],
+                ),
+                Stmt::Result(Some(Expr::Construct(
+                    Type::matrix(4),
+                    vec![
+                        Expr::Construct(
+                            Type::FLOAT4,
+                            vec![
+                                Expr::Intrinsic(Intrinsic::Sin, vec![Expr::Input(Input::Time)]),
+                                Expr::Float(0.),
+                                Expr::Float(0.),
+                                Expr::Float(0.),
+                            ],
+                        ),
+                        Expr::Construct(Type::FLOAT4, vec![Expr::Float(1.); 4]),
+                        Expr::Construct(Type::FLOAT4, vec![Expr::Float(1.); 4]),
+                        Expr::Construct(
+                            Type::FLOAT4,
+                            vec![Expr::Float(1.), Expr::Float(0.), Expr::Float(0.), Expr::Float(0.)],
+                        ),
+                    ],
+                ))),
+            ],
+        }],
+    })
+    .unwrap();
+    p.set(Input::Time, &[1.]);
+    let expected = 1.0_f32.sin();
+    assert_eq!(p.run(0b10)[0][1], expected);
+    let mut coverage = Coverage::new(64, 64, [64., 64.]).unwrap();
+    let args = [[0.; 4]; 8];
+    assert!(coverage.add(&mut p, 1, 2., &args));
+    assert_eq!(p.run(0b01)[0][0], expected);
+}

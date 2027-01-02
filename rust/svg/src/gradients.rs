@@ -4,7 +4,8 @@ use crate::color::{color, mixed};
 use crate::geometry::{Transform, max, min};
 use crate::style::{fraction, is_inherit, keyword};
 use crate::vector::{Gradient, Paint};
-use crate::{Error, error, text, transform};
+use crate::{Error, error, stylesheet, text, transform};
+use std::rc::Rc;
 
 fn box_fraction_value(v: &str) -> Option<f64> {
     if text::ends_with(v, "%") {
@@ -141,7 +142,7 @@ impl<'a> Builder<'a> {
             let authored = authored.as_deref().unwrap_or("black");
             let mut found = color(authored, None);
             if found.is_none() && keyword(authored) == "currentcolor" {
-                found = self.inherited_style(s).color;
+                found = self.inherited_color(s);
                 if found.is_none() {
                     self.warn(
                         "currentColor in gradient stops draws black without a color in the drawing",
@@ -229,12 +230,47 @@ impl<'a> Builder<'a> {
         Transform::IDENTITY
     }
 
+    fn quiet_props(&mut self, e: usize) -> Rc<Attributes<'a>> {
+        let element = &self.tree[e];
+        let extra = match element.raw_d {
+            Some((from, to)) if element.attrs.get(Name::D).is_none() => 1 + to - from,
+            _ => 0,
+        };
+        self.steps += element.attrs.steps(extra);
+        let attrs = element.attrs.clone();
+        if attrs.get(Name::Style).is_none_or(str::is_empty) {
+            return attrs;
+        }
+        let mut out = (*attrs).clone();
+        if let Some(style) = attrs.text(Name::Style) {
+            stylesheet::apply_inline_style(style, &mut out, &mut Vec::new());
+        }
+        Rc::new(out)
+    }
+
+    fn resolve_color(parent: Option<u32>, value: Option<&str>) -> Option<u32> {
+        match value {
+            Some(v) if keyword(v) == "initial" => None,
+            Some(v) if !is_inherit(v) => color(v, parent).or(parent),
+            _ => parent,
+        }
+    }
+
+    fn inherited_color(&mut self, e: usize) -> Option<u32> {
+        let parent = self
+            .tree[e]
+            .parent
+            .and_then(|parent| self.inherited_color(parent));
+        let p = self.quiet_props(e);
+        Self::resolve_color(parent, p.get(Name::Color))
+    }
+
     fn inheriting(&mut self, name: Name, p: &Attributes<'a>, e: usize) -> Option<String> {
         let mut value = p.get(name).map(str::to_string);
         let mut owner = e;
         while value.as_deref().is_some_and(is_inherit) {
             owner = self.tree[owner].parent?;
-            value = self.props(owner).get(name).map(str::to_string);
+            value = self.quiet_props(owner).get(name).map(str::to_string);
         }
         value
     }
@@ -242,7 +278,7 @@ impl<'a> Builder<'a> {
     pub fn interpolates_in_linear_rgb(&mut self, e: usize) -> bool {
         let mut element = Some(e);
         while let Some(current) = element {
-            let p = self.props(current);
+            let p = self.quiet_props(current);
             if let Some(value) = p
                 .others
                 .get("color-interpolation")

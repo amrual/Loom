@@ -415,9 +415,13 @@ pub(crate) fn matching_screens(
                                 && !stem.ends_with(".test")
                                 && !stem.ends_with(".mock")
                             {
+                                let Ok(kind) = file.file_type() else { continue };
+                                if !(kind.is_file() || kind.is_symlink() && path.is_file()) {
+                                    continue;
+                                }
                                 if exclude_modules
                                     && !path.with_extension("loomb").exists()
-                                    && !path.is_symlink()
+                                    && !kind.is_symlink()
                                     && bytes(&path, 1 << 20, true)
                                         .and_then(module_text)
                                         .is_ok_and(|text| is_module(&text))
@@ -451,6 +455,61 @@ fn duplicate_screen_ids_have_a_stable_path() {
         assert_eq!(screens(&project, false)["chat"], expected);
         assert_eq!(matching_screens(&project, false, Some("chat"))["chat"], expected);
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_directory_named_like_a_screen_does_not_hide_a_file() {
+    let root = std::env::temp_dir().join(format!("loom-screen-dir-{}", std::process::id()));
+    let files = root.join("packages/A/Sources/A/Loom");
+    let directories = root.join("packages/Z/Sources/Z/Loom");
+    let screen_path = files.join("chat.loom");
+    let shadow = directories.join("chat.loom");
+    fs::create_dir_all(&files).unwrap();
+    fs::create_dir_all(&shadow).unwrap();
+    fs::create_dir(directories.join("folder-only.loom")).unwrap();
+    fs::write(&screen_path, r#"Text("Chat")"#).unwrap();
+    fs::write(files.join("chat.test.loom"), r#"Text("Test")"#).unwrap();
+    fs::write(files.join("chat.mock.loom"), r#"Text("Mock")"#).unwrap();
+    fs::write(directories.join("row.loom"), "component Row(label) { Text(label) }").unwrap();
+
+    let entries = screens(&root, true);
+    assert_eq!(entries.keys().map(String::as_str).collect::<Vec<_>>(), ["chat"]);
+    assert_eq!(entries["chat"], screen_path);
+    assert_eq!(matching_screens(&root, false, Some("chat"))["chat"], screen_path);
+    assert_eq!(screen(Some(&root), "chat"), Some(screen_path.canonicalize().unwrap()));
+    assert_eq!(screen(Some(&root), "folder-only"), None);
+
+    let explicit = named_screen(None, shadow.to_str().unwrap()).unwrap();
+    assert!(explicit.is_dir());
+    assert_eq!(explicit.canonicalize().unwrap(), shadow.canonicalize().unwrap());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn catalog_follows_file_links_but_not_directory_or_broken_links() {
+    use std::os::unix::fs::symlink;
+
+    let root = std::env::temp_dir().join(format!("loom-screen-links-{}", std::process::id()));
+    let files = root.join("packages/A/Sources/A/Loom");
+    let links = root.join("packages/Z/Sources/Z/Loom");
+    let screen_path = files.join("chat.loom");
+    let target = root.join("external.loom");
+    fs::create_dir_all(&files).unwrap();
+    fs::create_dir_all(&links).unwrap();
+    fs::write(&screen_path, r#"Text("Chat")"#).unwrap();
+    fs::write(&target, r#"Text("External")"#).unwrap();
+    symlink(&files, links.join("chat.loom")).unwrap();
+    symlink(root.join("missing.loom"), links.join("broken.loom")).unwrap();
+    symlink(&target, links.join("linked.loom")).unwrap();
+
+    let entries = screens(&root, true);
+    assert_eq!(entries.keys().map(String::as_str).collect::<Vec<_>>(), ["chat", "linked"]);
+    assert_eq!(entries["chat"], screen_path);
+    assert_eq!(entries["linked"], links.join("linked.loom"));
+    assert_eq!(screen(Some(&root), "linked"), Some(target.canonicalize().unwrap()));
+    assert_eq!(named_screen(Some(&root), "linked"), Some(links.canonicalize().unwrap().join("linked.loom")));
     fs::remove_dir_all(root).unwrap();
 }
 

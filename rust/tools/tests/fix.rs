@@ -37,6 +37,17 @@ impl Folder {
         fs::write(&path, text).unwrap();
         path
     }
+
+    fn run(&self, args: &[&str]) -> (bool, String) {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .current_dir(&self.0)
+            .env_remove("LOOM_DEVELOPER_CLI")
+            .args(args)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
+        (output.status.success(), text)
+    }
 }
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -505,6 +516,96 @@ fn check_reports_the_requested_directory_path() {
     let issues = report.field("issues").as_list().unwrap();
     assert_eq!(issues.len(), 1);
     assert_eq!(issues[0].string("file"), file.to_str());
+}
+
+#[test]
+fn check_named_screen_reads_sidecar_files_only() {
+    let dir = Folder::new();
+    dir.write("page.loom", "Text(\"Page\")\n");
+    let sidecars = ["page.test.loom", "page.mock.loom", "page.mock.json"];
+    for name in sidecars {
+        fs::create_dir(dir.0.join(name)).unwrap();
+    }
+    let (ok, text) = dir.run(&["check", "page.loom"]);
+    assert!(ok, "{text}");
+    for name in sidecars {
+        fs::remove_dir(dir.0.join(name)).unwrap();
+    }
+
+    dir.write("page.test.loom", r#"test "broken" { typo() }"#);
+    let (ok, text) = dir.run(&["check", "page.loom"]);
+    assert!(!ok && text.contains("page.test.loom"), "{text}");
+    dir.write("page.test.loom", r#"test "valid" { advance(0) }"#);
+    let (ok, text) = dir.run(&["check", "page.loom"]);
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn test_named_screen_reports_a_missing_test_when_the_sidecar_is_a_directory() {
+    let dir = Folder::new();
+    dir.write("page.loom", "Text(\"Page\")\n");
+    let path = dir.0.join("page.test.loom");
+    fs::create_dir(&path).unwrap();
+
+    let (ok, text) = dir.run(&["test", "page.loom"]);
+    assert!(
+        !ok && text.contains("missing test file:") && text.contains("page.test.loom"),
+        "{text}"
+    );
+    let (ok, text) = dir.run(&["test", "."]);
+    assert!(!ok && text.contains("no .test.loom files"), "{text}");
+
+    fs::remove_dir(&path).unwrap();
+    dir.write("page.test.loom", r#"test "valid" { advance(0) }"#);
+    for target in ["page.loom", "."] {
+        let (ok, text) = dir.run(&["test", target]);
+        assert!(
+            ok && text.contains("1 passed, 0 failed"),
+            "{target}: {text}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_walks_ignore_directory_links_but_keep_file_links() {
+    use std::os::unix::fs::symlink;
+
+    let dir = Folder::new();
+    let assets = Folder::new();
+    dir.write("page.loom", "Text(\"Page\")\n");
+    assets.write("only-in-target.loom", "Text(unknownName)\n");
+    symlink(&assets.0, dir.0.join("folder.loom")).unwrap();
+    symlink(&assets.0, dir.0.join("page.test.loom")).unwrap();
+
+    let (ok, text) = dir.run(&["check", "."]);
+    assert!(ok, "{text}");
+    let (ok, text) = dir.run(&["check", "folder.loom"]);
+    assert!(!ok && text.contains("only-in-target.loom"), "{text}");
+    let (ok, text) = dir.run(&["test", "."]);
+    assert!(!ok && text.contains("no .test.loom files"), "{text}");
+
+    fs::remove_file(dir.0.join("page.test.loom")).unwrap();
+    let valid_test = assets.write("valid-source", r#"test "linked" { advance(0) }"#);
+    symlink(valid_test, dir.0.join("page.test.loom")).unwrap();
+    for target in ["page.loom", "."] {
+        let (ok, text) = dir.run(&["test", target]);
+        assert!(
+            ok && text.contains("1 passed, 0 failed"),
+            "{target}: {text}"
+        );
+    }
+    symlink(
+        assets.0.join("only-in-target.loom"),
+        dir.0.join("file-link.loom"),
+    )
+    .unwrap();
+    symlink("absent", dir.0.join("broken-link.loom")).unwrap();
+    let (ok, text) = dir.run(&["check", "."]);
+    assert!(
+        !ok && text.contains("file-link.loom") && text.contains("broken-link.loom"),
+        "{text}"
+    );
 }
 
 #[cfg(target_os = "macos")]

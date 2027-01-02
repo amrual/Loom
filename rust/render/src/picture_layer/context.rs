@@ -275,6 +275,127 @@ mod tests {
     }
 
     #[test]
+    fn rectangle_pixels_follow_scale_and_fractional_coverage() {
+        for scale in [1., 2.] {
+            let side = 40. * scale;
+            let mut layer = PictureLayer::covering(rect(0., 0., side, side)).unwrap();
+            layer.paint(Command::Concat(Affine {
+                a: scale,
+                d: scale,
+                ..Affine::IDENTITY
+            }));
+            layer.paint(Command::Fill([0., 0., 1., 1.]));
+            layer.paint(Command::Draw(
+                Mode::Fill,
+                Shape::Rect(rect(2., 3., 10., 5.)),
+            ));
+            let pixels = layer.bgra();
+            let painted = pixels.chunks_exact(4).filter(|p| p[3] != 0).count();
+            let pixel = |x, y| {
+                let at: usize = (y * side as usize + x) * 4;
+                &pixels[at..at + 4]
+            };
+            if scale == 1. {
+                assert_eq!(painted, 50);
+                assert_eq!(pixel(2, 3), [0, 0, 255, 255]);
+                assert_eq!(pixel(11, 7), [0, 0, 255, 255]);
+                assert_eq!(pixel(12, 7), [0; 4]);
+            } else {
+                assert_eq!(painted, 200);
+                assert_eq!(pixel(4, 6), [0, 0, 255, 255]);
+                assert_eq!(pixel(3, 6), [0; 4]);
+            }
+        }
+        let mut layer = PictureLayer::covering(rect(0., 0., 40., 40.)).unwrap();
+        layer.paint(Command::Fill([0., 0., 1., 1.]));
+        layer.paint(Command::Draw(
+            Mode::Fill,
+            Shape::Rect(rect(2.5, 2., 4., 4.)),
+        ));
+        let alpha = |x: usize| layer.bgra()[(3 * 40 + x) * 4 + 3];
+        assert!(alpha(2).abs_diff(128) <= 1);
+        assert_eq!(alpha(3), 255);
+        assert!(alpha(6).abs_diff(128) <= 1);
+    }
+
+    #[test]
+    fn strokes_keep_cap_join_and_dash_coverage() {
+        use Element::{Line, Move};
+        let whole = rect(0., 0., 40., 40.);
+        let red = [0, 0, 255, 255];
+        let path = [Move([5., 20.]), Line([35., 20.])];
+        let pixel = |layer: &PictureLayer, x: usize, y: usize| -> [u8; 4] {
+            let at = (y * 40 + x) * 4;
+            layer.bgra()[at..at + 4].try_into().unwrap()
+        };
+        let painted =
+            |layer: &PictureLayer| layer.bgra().chunks_exact(4).filter(|p| p[3] != 0).count();
+        let stroke = |shape, width, option| {
+            let mut layer = PictureLayer::covering(whole).unwrap();
+            layer.paint(Command::Stroke([0., 0., 1., 1.]));
+            layer.paint(Command::Width(width));
+            layer.paint(option);
+            layer.paint(Command::Draw(Mode::Stroke(width), shape));
+            layer
+        };
+        let capped = |cap| stroke(Shape::Path(&path), 4., Command::End(cap));
+        let butt = capped(Cap::Butt);
+        assert_eq!(painted(&butt), 120);
+        assert_eq!(pixel(&butt, 5, 18), red);
+        assert_eq!(pixel(&butt, 4, 20), [0; 4]);
+        let square = capped(Cap::Square);
+        assert_eq!(painted(&square), 136);
+        assert_eq!(pixel(&square, 3, 18), red);
+        let round = capped(Cap::Round);
+        assert_eq!(pixel(&round, 4, 20), red);
+        assert!(pixel(&round, 3, 20)[3] > 128);
+        assert!(pixel(&round, 3, 18)[3] < 255);
+
+        let joined = |join| {
+            stroke(
+                Shape::Rect(rect(10., 10., 20., 20.)),
+                6.,
+                Command::Corner(join),
+            )
+        };
+        let miter = joined(Join::Miter);
+        let round = joined(Join::Round);
+        assert_eq!(pixel(&miter, 7, 7), red);
+        assert_eq!(pixel(&round, 7, 7), [0; 4]);
+        assert_eq!(pixel(&round, 20, 7), red);
+        assert_eq!(pixel(&miter, 20, 20), [0; 4]);
+
+        let line = [Move([0., 20.]), Line([40., 20.])];
+        let dashed = stroke(Shape::Path(&line), 2., Command::Dash(&[4.]));
+        assert_eq!(pixel(&dashed, 1, 19), red);
+        assert_eq!(pixel(&dashed, 5, 19), [0; 4]);
+        assert_eq!(pixel(&dashed, 9, 19), red);
+        assert_eq!(painted(&dashed), 40);
+    }
+
+    #[test]
+    fn overlapping_subpaths_with_equal_winding_stay_filled() {
+        use Element::{Close, Line, Move};
+        let path = [
+            Move([0., 0.]),
+            Line([20., 0.]),
+            Line([20., 20.]),
+            Line([0., 20.]),
+            Close,
+            Move([10., 10.]),
+            Line([30., 10.]),
+            Line([30., 30.]),
+            Line([10., 30.]),
+            Close,
+        ];
+        let mut layer = PictureLayer::covering(rect(0., 0., 40., 40.)).unwrap();
+        layer.paint(Command::Fill([0., 0., 1., 1.]));
+        layer.paint(Command::Draw(Mode::Fill, Shape::Path(&path)));
+        let at = (15 * 40 + 15) * 4;
+        assert_eq!(&layer.bgra()[at..at + 4], [0, 0, 255, 255]);
+    }
+
+    #[test]
     fn saving_restores_the_transform_and_ink_together() {
         let frame = rect(0., 0., 6., 4.);
         let mut layer = PictureLayer::covering(frame).unwrap();

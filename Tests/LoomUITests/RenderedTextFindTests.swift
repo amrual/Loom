@@ -237,7 +237,7 @@ extension PageInteractionTests {
         let path = Value.list(sequence(first: element, next: \.parent).reversed().flatMap { [Value.int(Int($0.node)), .int(0), .null] })
         let box = view.text.box(element, maxWidth: layer.bounds.width)
         XCTAssertGreaterThan(layer.bounds.height * 2, CGFloat(LoomRuntimeLimits.bitmapSide))
-        XCTAssertNotNil(TextRasterizer.tallBitmap(size: layer.bounds.size, scale: 2, outset: box.outset))
+        XCTAssertNotNil(TextRasterizer.bitmapSize(layer.bounds.size, scale: 2, outset: box.outset, tall: true))
         let layouts = view.text.layouts
         try assertFind(view, ["Section": 245])
         func select(_ count: Int) throws -> CGRect {
@@ -293,7 +293,7 @@ extension PageInteractionTests {
             view.renderAtNewScale()
             let size = CGSize(width: try XCTUnwrap(view.attachmentLayer(id: "body")).bounds.width, height: height)
             let padded = TextRasterizer.bitmapSize(size, scale: CGFloat(scale), outset: TextLayer.outset)
-            let overflow = TextRasterizer.tallBitmap(size: size, scale: CGFloat(scale), outset: TextLayer.outset)
+            let overflow = TextRasterizer.bitmapSize(size, scale: CGFloat(scale), outset: TextLayer.outset, tall: true)
             XCTAssertEqual(padded == nil, tall)
             XCTAssertEqual(overflow != nil, tall)
             if height == limit { XCTAssertEqual(padded?.1, LoomRuntimeLimits.bitmapSide) }

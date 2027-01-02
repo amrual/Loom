@@ -54,7 +54,6 @@ public struct LoomGlassSpecPolicy: Equatable {
     }
 
     public static func lightness(_ rgb: [CGFloat]) -> CGFloat {
-        let weights = MetalGlassTintRule.lumaWeights
-        return CGFloat(weights[0]) * rgb[0] + CGFloat(weights[1]) * rgb[1] + CGFloat(weights[2]) * rgb[2]
+        0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
     }
 }

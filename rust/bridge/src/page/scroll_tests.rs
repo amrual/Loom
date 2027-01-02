@@ -2069,6 +2069,48 @@ fn the_tab_ring_tracks_scroll_and_reflow_until_concealed() {
 }
 
 #[test]
+fn what_the_app_told_a_page_stays_when_the_window_program_renders_it() {
+    use crate::{Environment, Opening, View, command_page, open_page};
+    use crate::page::{motion_tests::rect, with_page_surface};
+
+    let bytes = test_document(r#"ScrollView { Rect().frame(width: 200, height: 36).id("text") }.fillWidth().fillHeight()"#);
+    let view = View {
+        size: [280., 168.], scale: 1., now: 0., is_dark: false, is_right_to_left: false, is_fixture: false, is_capturing: false,
+        is_active: true, is_key: true, reduces_transparency: false, reduces_motion: false, blurs: true, is_spoken: false, forbids_selection: false,
+    };
+    for _ in 0..2 {
+        let (page, _) = open_page(Opening {
+            bytes: &bytes, trust: Trust::App, state: &[], functions: &[], environment: Environment::new(&[], &[]).unwrap(),
+            view, sounds: Some(None), fonts: &[],
+        }).unwrap();
+        let window = || view.with(|settings| {
+            command_page(page, &[Input::Text("render"), settings, Input::List(&[])]).unwrap();
+        });
+        let app = |edges: Option<[f64; 2]>, below: f64| view.with(|settings| {
+            let Input::List(words) = settings else { panic!("the settings are a list") };
+            let mut words = words.to_vec();
+            let [top, bottom] = edges.map_or([Input::Null; 2], |edges| edges.map(Input::Double));
+            (words[8], words[9]) = (top, bottom);
+            let style = [6., 8., 2., 3., 0., 0., 1., 0.25].map(Input::Double);
+            let style = [&style[..], &[Input::Null]].concat();
+            words.extend([Input::Null, if below > 0. { Input::List(&style) } else { Input::Null }, Input::Double(below)]);
+            command_page(page, &[Input::Text("render"), Input::List(&words), Input::List(&[])]).unwrap();
+        });
+        let told = || (
+            rect(page, "text").y,
+            with_page_surface(page, |surface| (surface.draws_below, surface.indicator.map(|style| style.width))).unwrap(),
+        );
+        for (edges, below, expected) in [(Some([56., 0.]), 40., (56., (40., Some(6.)))), (Some([30., 0.]), 20., (30., (20., Some(6.)))), (None, 0., (0., (0., None)))] {
+            app(edges, below);
+            assert_eq!(told(), expected);
+            window();
+            assert_eq!(told(), expected);
+        }
+        assert!(crate::free(page));
+    }
+}
+
+#[test]
 fn list_writes_replace_even_rows_added_by_the_page() {
     use super::stage::packet;
     use Input::{Int, List, Record, Text};
@@ -2366,11 +2408,12 @@ VStack {{ Text("sheet")
         });
         let first = || {
             assert!(crate::page_presented(page.id, page.page(|live| live.page.snapshot().unwrap().revision)));
-            let rows = super::queries::query(page.id, &[Input::Text("renderedRows"), Input::Null, Input::Null,
-                Double(0.), Double(0.), Double(0.), Double(420.), Double(400.), Double(0.)]).unwrap();
-            let index = u32::from_le_bytes(rows[4..8].try_into().unwrap());
-            let y = f64::from_le_bytes(rows[25..33].try_into().unwrap());
-            (index, y)
+            page.page(|live| {
+                let index = live.page.scroll_instance(None).unwrap();
+                let layout = live.page.snapshot().unwrap().layout;
+                let (_, row, y) = layout.row_in_view(layout.element(index as usize).unwrap()).unwrap();
+                (row, y)
+            })
         };
         for _ in 0..10 { page.wheel(point, 0., -50.); }
         assert_eq!(offset(), 500.);
@@ -2581,21 +2624,24 @@ fn a_first_pull_moves_the_visible_row_at_either_edge_and_yields_to_a_jump() {
             let instance = page.named_instance(&format!("row{row}")).unwrap();
             (row, page.inspected_frame(instance).unwrap().y, y, end)
         };
-        let (_, rest, y, limit) = first(&mut page);
+        let (anchor_row, rest, y, limit) = first(&mut page);
         assert!(if count == 3 { limit == 0. } else { limit > 1000. });
         assert_eq!(y, if bottom { limit } else { 0. });
         let mut previous = 0.;
         for &distance in distances {
-            let target = f64::abs(distance);
-            let drag = (target * 400. / (0.075 * (400. - target))).ceil() * if distance > 0. { -1. } else { 1. };
+            let raw = -distance * 400. / (0.075 * (400. - f64::abs(distance)));
+            let drag = if raw > previous { raw.ceil() } else { raw.floor() };
+            let initial_bottom = bottom && previous == 0.;
             surface.now += 1. / 60.;
             let events = [Touch::HostBounces(true), Touch::HostRests(true), Touch::Wheel {
-                point: at(150., 200.), dx: 0., dy: drag - previous, precise: true, inverted: false,
+                point: at(150., 200.), dx: 0., dy: if initial_bottom { -distance } else { drag - previous }, precise: true, inverted: false,
                 phase: if previous == 0. { Phase::Began } else { Phase::Changed }, momentum: Phase::None, modifiers: 0,
             }].map(|event| TimedInput { time: surface.now, event });
             page.step_inputs(&[], &events, surface, &mut Host, |_, _, _| Tap::default()).unwrap();
-            previous = drag;
-            let (current, shown, y, limit) = first(&mut page);
+            previous = if initial_bottom { raw } else { drag };
+            let (current, _, y, limit) = first(&mut page);
+            let anchor = page.named_instance(&format!("row{anchor_row}")).unwrap();
+            let shown = page.inspected_frame(anchor).unwrap().y;
             let actual = y - if bottom { limit } else { 0. };
             if actual != distance || shown != rest - distance {
                 differences.push((count, bottom, distance, actual, current, rest - distance, shown));
@@ -2612,4 +2658,26 @@ fn a_first_pull_moves_the_visible_row_at_either_edge_and_yields_to_a_jump() {
         }
     }
     assert!(differences.is_empty(), "{differences:?}");
+}
+
+#[test]
+fn host_insets_shift_content_and_follow_a_replaced_root_scroll() {
+    for loading in [false, true] {
+        let mut view = Pointer::sized(r#"state loading = true
+            if loading { ScrollView { Text("wait") } }
+            else { ScrollView { VStack { Text("a") }.id("stack") }.id("root") }"#, 200., 200.);
+        if !loading {
+            view.write(&[("loading", Input::Bool(false))]);
+            assert_eq!(view.drawn("stack").y, 0.);
+        }
+        view.page.set_host_insets(Some([50., 10.])).unwrap();
+        view.write(&[("loading", Input::Bool(false))]);
+        for _ in 0..2 {
+            assert_eq!(view.insets("root"), [50., 10.]);
+            let stack = view.drawn("stack");
+            assert_eq!(stack.y, 50.);
+            assert_eq!(view.content_height("root"), stack.y + stack.height + 10.);
+            view.step(&[], &[]);
+        }
+    }
 }

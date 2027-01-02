@@ -1,24 +1,7 @@
 import Foundation
 
-public struct LoomGestureTarget {
-    public weak var element: Element?
-    private let anchor: LoomLazyAnchor?
-
-    public init(_ element: Element, in runtime: LoomRustSession) {
-        self.element = element
-        anchor = LoomLazyAnchor.capture(for: element, in: runtime)
-    }
-
-    @discardableResult
-    public mutating func follow(in runtime: LoomRustSession) -> Element? {
-        if let anchor { element = anchor.resolve(current: element, in: runtime); return element }
-        return element.flatMap { LoomLazyAnchor.isAttached($0, in: runtime) ? $0 : nil }
-    }
-}
-
 package struct LoomGestureState {
     package var drag: LoomDragGesture?
-    package var press: LoomGestureTarget?
     package var pressedPoint: CGPoint = .zero
     package weak var magnifyTarget: Element?, rotateTarget: Element?
     package var magnifyResolved = false, rotateResolved = false

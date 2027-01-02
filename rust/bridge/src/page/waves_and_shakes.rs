@@ -699,3 +699,59 @@ fn first_input_lookup_skips_disabled_hidden_and_inactive_pager_fields() {
     let current = stage.page(|live| live.page.focused_identity().map(|id| id.0));
     assert_eq!(current, Some(stage.identity("chosen")));
 }
+
+#[test]
+fn a_disabled_row_and_a_hover_color_alone_never_start_a_wave() {
+    for modifiers in [".hoverColor(.highlight)", ".ripple(.accent).disabled(true)", ".ripple(.accent)"] {
+        let mut row = sized(&format!(r#"VStack(spacing: 0) {{
+            HStack {{ Text("Notifications") }}.padding(h: 20).frame(height: 40).fillWidth().cornerRadius(6){modifiers}
+                .onTap {{ emit("open") }}.id("row")
+        }}"#), [200., 40.]);
+        row.hold(0., [30., 20.]);
+        row.draw(0.1, &[]);
+        assert_eq!(row.waves().len(), usize::from(modifiers == ".ripple(.accent)"), "{modifiers}");
+        row.let_go(0.1, [30., 20.]);
+    }
+}
+
+#[test]
+fn a_held_wave_never_moves_to_another_row_during_twelve_wheel_events() {
+    let mut stage = sized(r#"
+        state items = map(range(0, 400), i => ["id": i])
+        ScrollView {
+            List(spacing: 0) {
+                for it in items key it.id {
+                    HStack { Text("Row") }.fillWidth().frame(height: 40).background(.accent).ripple(.accent)
+                        .onTap { emit("open") }.id("row-\(it.id)")
+                }
+            }
+        }.frame(width: 200, height: 200).id("list")
+    "#, [200., 200.]);
+    let point = [150., 60.];
+    stage.hold(0., point);
+    stage.draw(0.02, &[]);
+    let owners = |page: &Stage| page.page(|live| {
+        let snapshot = live.page.snapshot().unwrap();
+        snapshot.display.drawing().unwrap().commands.iter().filter_map(|command| match command.step {
+            Step::Fill { shell, .. } if shell.frame.width == shell.frame.height && shell.radii[0] > 0. => {
+                Some(snapshot.layout.id(snapshot.session, command.element))
+            }
+            _ => None,
+        }).collect::<Vec<_>>()
+    });
+    assert_eq!(owners(&stage), ["row-1"]);
+    for step in 0..12 {
+        let phase = if step == 0 { 1 } else { 2 };
+        stage.touch(3, point, &[Double(0.), Double(-160.), Int(phase), Int(0), Bool(true), Int(0), Bool(true)]);
+        stage.draw(0.03 + step as f64 / 120., &[]);
+        let top = (stage.offset("list") / 40.).floor() as usize;
+        assert!(top > 1);
+        stage.instance(&format!("row-{top}"));
+        for id in owners(&stage) {
+            assert_eq!(id, "row-1", "{step}");
+        }
+    }
+    assert!(stage.let_go(0.15, point).is_empty());
+    stage.draw(0.36, &[]);
+    assert!(owners(&stage).is_empty());
+}

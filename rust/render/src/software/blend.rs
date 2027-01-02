@@ -20,8 +20,29 @@ const ENCODE_BASE: u32 = ENCODE_THRESHOLD.to_bits() >> ENCODE_SHIFT;
 const ENCODE_TOP: u32 = 1.0_f32.to_bits() >> ENCODE_SHIFT;
 const ENCODE_MARGIN: f32 = 0.001;
 
+const UNIT: [f32; 256] = {
+    let mut table = [0.; 256];
+    let mut i = 0;
+    while i < 256 {
+        table[i] = i as f32 / 255.;
+        i += 1;
+    }
+    table
+};
+
 static LINEAR: LazyLock<[f32; 256]> = LazyLock::new(|| {
-    std::array::from_fn(|i| decode_value(i as f32 / 255.))
+    std::array::from_fn(|i| decode_value(UNIT[i]))
+});
+
+static STRAIGHT_LINEAR: LazyLock<Box<[f32]>> = LazyLock::new(|| {
+    let mut table = Vec::with_capacity(255 * 256 / 2);
+    for a in 1u8..=255 {
+        let af = UNIT[usize::from(a)];
+        for c in 0u8..a {
+            table.push(decode_value((UNIT[usize::from(c)] / af).clamp(0., 1.)));
+        }
+    }
+    table.into_boxed_slice()
 });
 
 static ENCODE_BYTE: LazyLock<Box<[u8]>> = LazyLock::new(|| {
@@ -96,6 +117,7 @@ fn soft(b: Rgb, s: Rgb, image: bool) -> Rgb {
     })
 }
 
+#[cfg(test)]
 fn mixed(mode: u32, b: Rgb, s: Rgb, image: bool) -> Rgb {
     match mode {
         1 => each(|i| b[i] * s[i]),
@@ -129,6 +151,7 @@ fn encode_value(v: f32) -> f32 {
     if v <= ENCODE_THRESHOLD { v * 12.92 } else { 1.055 * v.max(0.).powf(1. / 2.4) - 0.055 }
 }
 
+#[cfg(test)]
 fn decode(c: Rgb) -> Rgb {
     c.map(decode_value)
 }
@@ -165,10 +188,12 @@ fn encode_level(value: f32, table: &[u8]) -> u8 {
 
 /// `over` of the shader: the premultiplied pixel `below` and the straight
 /// colour `color` with its alpha, blended by `mode`.
+#[cfg(test)]
 fn over(mode: u32, image: bool, below: [f32; 4], color: [f32; 4], area: f32) -> [f32; 4] {
     over_with_top(mode, image, below, color, area, None)
 }
 
+#[cfg(test)]
 fn over_with_top(
     mode: u32,
     image: bool,
@@ -216,6 +241,7 @@ fn over_with_top(
 }
 
 /// `mix_frag`: the drawn pixel (premultiplied) mixed over `below`.
+#[cfg(test)]
 pub(super) fn mix(mode: u32, image: bool, below: [f32; 4], drawn: [f32; 4], opacity: f32) -> [f32; 4] {
     if drawn[3] <= 0. {
         return below;
@@ -229,6 +255,253 @@ fn level(value: f32) -> u8 {
     (value.clamp(0., 1.) * 255. + 0.5) as u8
 }
 
+#[inline(always)]
+fn div255(x: u32) -> u8 {
+    let t = x + 128;
+    ((t + (t >> 8)) >> 8) as u8
+}
+
+#[inline(always)]
+fn mul255(a: u8, b: u8) -> u8 {
+    div255(u32::from(a) * u32::from(b))
+}
+
+#[inline(always)]
+fn hard_u8(b: u8, s: u8) -> u8 {
+    if s <= 127 {
+        div255(2 * u32::from(b) * u32::from(s))
+    } else {
+        255 - div255(2 * u32::from(255 - b) * u32::from(255 - s))
+    }
+}
+
+#[inline(always)]
+fn straight_unit(c: u8, a: u8) -> f32 {
+    if c == 0 {
+        0.
+    } else if c >= a {
+        1.
+    } else {
+        UNIT[usize::from(c)] / UNIT[usize::from(a)]
+    }
+}
+
+#[inline(always)]
+fn decode_straight(pixel: [u8; 4], linear_lut: &[f32; 256], straight_lut: &[f32]) -> Rgb {
+    if pixel[3] == 255 {
+        return decode_opaque(pixel, linear_lut);
+    }
+    if pixel[3] == 0 {
+        return [0.; 3];
+    }
+    let a = pixel[3];
+    let au = usize::from(a);
+    let base = (au * (au - 1)) >> 1;
+    [
+        if pixel[0] == 0 {
+            0.
+        } else if pixel[0] >= a {
+            1.
+        } else {
+            straight_lut[base + usize::from(pixel[0])]
+        },
+        if pixel[1] == 0 {
+            0.
+        } else if pixel[1] >= a {
+            1.
+        } else {
+            straight_lut[base + usize::from(pixel[1])]
+        },
+        if pixel[2] == 0 {
+            0.
+        } else if pixel[2] >= a {
+            1.
+        } else {
+            straight_lut[base + usize::from(pixel[2])]
+        },
+    ]
+}
+
+#[inline(always)]
+fn mixed_const<const MODE: u32>(b: Rgb, s: Rgb, image: bool) -> Rgb {
+    match MODE {
+        1 => each(|i| b[i] * s[i]),
+        2 => each(|i| b[i] + s[i] - b[i] * s[i]),
+        3 => hard(s, b),
+        4 => each(|i| b[i].min(s[i])),
+        5 => each(|i| b[i].max(s[i])),
+        6 => each(|i| if b[i] <= 0. { 0. } else { (b[i] / (1. - s[i]).max(TINY)).min(1.) }),
+        7 => each(|i| if b[i] >= 1. { 1. } else { 1. - (1. - b[i]) / s[i].max(TINY) }),
+        8 => soft(b, s, image),
+        9 => hard(b, s),
+        10 => each(|i| (b[i] - s[i]).abs()),
+        11 => each(|i| b[i] + s[i] - 2. * b[i] * s[i]),
+        12 => with_luminance(with_saturation(s, range(b)), luminance(b)),
+        13 => with_luminance(with_saturation(b, range(s)), luminance(b)),
+        14 => with_luminance(s, luminance(b)),
+        15 => with_luminance(b, luminance(s)),
+        16 => each(|i| b[i] + s[i] - 1.),
+        17 => each(|i| b[i] + s[i]),
+        18 => each(|i| if image { (b[i] - s[i]).max(0.) } else { (s[i] - b[i]).max(0.) }),
+        19 => each(|i| if image { b[i] / s[i].max(TINY) } else { s[i] / b[i].max(TINY) }),
+        _ => s,
+    }
+}
+
+#[inline(always)]
+fn mixed_srgb_channel<const MODE: u32>(b: u8, s: u8) -> u8 {
+    match MODE {
+        1 => mul255(b, s),
+        2 => 255 - mul255(255 - b, 255 - s),
+        3 => hard_u8(s, b),
+        4 => b.min(s),
+        5 => b.max(s),
+        9 => hard_u8(b, s),
+        10 => b.abs_diff(s),
+        11 => div255(255 * (u32::from(b) + u32::from(s)) - 2 * u32::from(b) * u32::from(s)),
+        16 => (u16::from(b) + u16::from(s)).saturating_sub(255) as u8,
+        17 => b.saturating_add(s),
+        18 => s.saturating_sub(b),
+        _ => s,
+    }
+}
+
+#[inline(always)]
+fn blend_srgb_mode<const MODE: u32>(below: [u8; 4], drawn: [u8; 4]) -> [u8; 4] {
+    let da = drawn[3];
+    if da == 0 {
+        return below;
+    }
+    let ba = below[3];
+    if below == [0; 4] {
+        return [drawn[0].min(da), drawn[1].min(da), drawn[2].min(da), da];
+    }
+    if ba == 255 && da == 255 && matches!(MODE, 0 | 1 | 2 | 3 | 4 | 5 | 9 | 10 | 11 | 16 | 17 | 18) {
+        return [
+            mixed_srgb_channel::<MODE>(below[0], drawn[0]),
+            mixed_srgb_channel::<MODE>(below[1], drawn[1]),
+            mixed_srgb_channel::<MODE>(below[2], drawn[2]),
+            255,
+        ];
+    }
+    let base = if ba == 255 {
+        [UNIT[usize::from(below[0])], UNIT[usize::from(below[1])], UNIT[usize::from(below[2])]]
+    } else {
+        [straight_unit(below[0], ba), straight_unit(below[1], ba), straight_unit(below[2], ba)]
+    };
+    let top = if da == 255 {
+        [UNIT[usize::from(drawn[0])], UNIT[usize::from(drawn[1])], UNIT[usize::from(drawn[2])]]
+    } else {
+        [straight_unit(drawn[0], da), straight_unit(drawn[1], da), straight_unit(drawn[2], da)]
+    };
+    let alpha = UNIT[usize::from(da)];
+    if ba == 255 {
+        let out = if MODE == 16 {
+            each(|i| (base[i] + alpha * (top[i] - 1.)).clamp(0., 1.))
+        } else if MODE == 17 {
+            each(|i| (base[i] + alpha * top[i]).clamp(0., 1.))
+        } else {
+            let mixed = mixed_const::<MODE>(base, top, false);
+            each(|i| (base[i] + (mixed[i] - base[i]) * alpha).clamp(0., 1.))
+        };
+        return [level(out[0]), level(out[1]), level(out[2]), 255];
+    }
+    let ba_f = UNIT[usize::from(ba)];
+    let out = if MODE == 16 {
+        each(|i| (base[i] + alpha * (top[i] - 1.)).clamp(0., 1.))
+    } else if MODE == 17 {
+        each(|i| (base[i] + alpha * top[i]).clamp(0., 1.))
+    } else {
+        mixed_const::<MODE>(base, top, false).map(|v| v.clamp(0., 1.))
+    };
+    let inv_alpha = 1. - alpha;
+    let inv_ba = 1. - ba_f;
+    let pixel = [
+        level((top[0] * inv_ba + out[0] * ba_f) * alpha + UNIT[usize::from(below[0])] * inv_alpha),
+        level((top[1] * inv_ba + out[1] * ba_f) * alpha + UNIT[usize::from(below[1])] * inv_alpha),
+        level((top[2] * inv_ba + out[2] * ba_f) * alpha + UNIT[usize::from(below[2])] * inv_alpha),
+        level(alpha + ba_f * inv_alpha),
+    ];
+    if pixel[3] == 0 { [0; 4] } else { pixel }
+}
+
+#[inline(always)]
+fn blend_linear_mode<const MODE: u32>(
+    below: [u8; 4],
+    drawn: [u8; 4],
+    linear_lut: &[f32; 256],
+    encode_tbl: &[u8],
+    straight_lut: &[f32],
+) -> [u8; 4] {
+    let da = drawn[3];
+    if da == 0 {
+        return below;
+    }
+    let ba = below[3];
+    if ba == 255 {
+        let base = decode_opaque(below, linear_lut);
+        let top = decode_straight(drawn, linear_lut, straight_lut);
+        let alpha = UNIT[usize::from(da)];
+        let low = if MODE == 7 || MODE == 16 { 0. } else { -1e6 };
+        let out = mixed_const::<MODE>(base, top, true).map(|v| v.clamp(low, 1.));
+        let rgb = each(|i| base[i] + (out[i] - base[i]) * alpha)
+            .map(|v| encode_level(v.clamp(0., 1.), encode_tbl));
+        return [rgb[0], rgb[1], rgb[2], 255];
+    }
+    if below == [0; 4] {
+        return [drawn[0].min(da), drawn[1].min(da), drawn[2].min(da), da];
+    }
+    let base = decode_straight(below, linear_lut, straight_lut);
+    let mut top = decode_straight(drawn, linear_lut, straight_lut);
+    let out = mixed_const::<MODE>(base, top, true)
+        .map(|v| encode_value(v.clamp(0., 1.)).clamp(0., 1.));
+    top = encode(top).map(|v| v.clamp(0., 1.));
+    let ba_f = UNIT[usize::from(ba)];
+    let weight = UNIT[usize::from(da)];
+    let inv_weight = 1. - weight;
+    let inv_ba = 1. - ba_f;
+    let pixel = [
+        level((top[0] * inv_ba + out[0] * ba_f) * weight + UNIT[usize::from(below[0])] * inv_weight),
+        level((top[1] * inv_ba + out[1] * ba_f) * weight + UNIT[usize::from(below[1])] * inv_weight),
+        level((top[2] * inv_ba + out[2] * ba_f) * weight + UNIT[usize::from(below[2])] * inv_weight),
+        level(weight + ba_f * inv_weight),
+    ];
+    if pixel[3] == 0 { [0; 4] } else { pixel }
+}
+
+fn combine_blended(
+    dst: &mut loom_pixels::Canvas,
+    area: &Area,
+    src: &loom_pixels::Canvas,
+    mode: u32,
+    linear: bool,
+) {
+    macro_rules! dispatch {
+        ($linear:expr, $($m:literal),*) => {
+            if $linear {
+                let linear_lut = &*LINEAR;
+                let encode_tbl = &*ENCODE_BYTE;
+                let straight_lut = &*STRAIGHT_LINEAR;
+                match mode {
+                    $($m => dst.combine_pixels(area, src, |a, b| {
+                        blend_linear_mode::<$m>(a, b, linear_lut, encode_tbl, straight_lut)
+                    }),)*
+                    _ => dst.combine_pixels(area, src, |a, b| {
+                        blend_linear_mode::<0>(a, b, linear_lut, encode_tbl, straight_lut)
+                    }),
+                }
+            } else {
+                match mode {
+                    $($m => dst.combine_pixels(area, src, blend_srgb_mode::<$m>),)*
+                    _ => dst.combine_pixels(area, src, blend_srgb_mode::<0>),
+                }
+            }
+        };
+    }
+    dispatch!(linear, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19);
+}
+
+#[cfg(test)]
 fn blend_pixel(mode: u32, linear: bool, below: [u8; 4], drawn: [u8; 4]) -> [u8; 4] {
     if drawn[3] == 0 {
         return below;
@@ -301,9 +574,7 @@ impl Painter<'_> {
             columns: cols_start..cols_end,
             rows: rows_start..rows_end,
         };
-        image.ink().canvas_mut().combine_pixels(&replaced, layer.ink().canvas(), |below, drawn| {
-            blend_pixel(mode, linear, below, drawn)
-        });
+        combine_blended(image.ink().canvas_mut(), &replaced, layer.ink().canvas(), mode, linear);
         Ok(())
     }
 }
@@ -355,7 +626,7 @@ mod tests {
                 made.draw_pixels(Image::new(&before, W, H, W * 4).unwrap(), frame, Affine::IDENTITY, true, None, None).unwrap();
                 let mut expected = base.clone();
                 expected.ink().canvas_mut().replace(&area, made.ink().canvas());
-                base.ink().canvas_mut().combine_pixels(&area, source.ink().canvas(), |a,b| blend_pixel(mode, linear, a, b));
+                combine_blended(base.ink().canvas_mut(), &area, source.ink().canvas(), mode, linear);
                 assert_eq!(base.bgra(), expected.bgra(), "mode {mode}, linear {linear}");
             }
         }
@@ -411,6 +682,62 @@ mod tests {
                     assert_eq!(actual, expected, "mode {mode} below {below:?} drawn {drawn:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn fast_blend_matches_reference_exhaustively() {
+        for a in 1u8..=255 {
+            for c in 0u8..=255 {
+                let da = a;
+                let drawn = [c, c, c, da];
+                let expected_srgb = blend_pixel(1, false, [0, 0, 0, 0], drawn);
+                let actual_srgb = blend_srgb_mode::<1>([0, 0, 0, 0], drawn);
+                assert_eq!(actual_srgb, expected_srgb, "srgb ba=0 c={c} a={a}");
+                let expected_lin = blend_pixel(1, true, [0, 0, 0, 0], drawn);
+                let actual_lin = blend_linear_mode::<1>([0, 0, 0, 0], drawn, &LINEAR, &ENCODE_BYTE, &STRAIGHT_LINEAR);
+                assert_eq!(actual_lin, expected_lin, "lin ba=0 c={c} a={a}");
+            }
+        }
+        for b in 0u8..=255 {
+            for s in 0u8..=255 {
+                let below = [b, b, b, 255];
+                let drawn = [s, s, s, 255];
+                macro_rules! check {
+                    ($($m:literal),*) => {
+                        $(
+                            assert_eq!(
+                                blend_srgb_mode::<$m>(below, drawn),
+                                blend_pixel($m, false, below, drawn),
+                                "mode {} b={b} s={s}", $m
+                            );
+                        )*
+                    };
+                }
+                check!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16, 17, 18, 19);
+            }
+        }
+        for a in 1u8..=255 {
+            for c in 0u8..=255 {
+                let below = [25, 100, 200, 255];
+                let drawn = [c, c / 2, c.min(a), a];
+                let actual = blend_linear_mode::<1>(below, drawn, &LINEAR, &ENCODE_BYTE, &STRAIGHT_LINEAR);
+                let expected = blend_pixel(1, true, below, drawn);
+                assert_eq!(actual, expected, "lin semi c={c} a={a}");
+            }
+        }
+        let dirty_below = [10, 80, 200, 0];
+        for drawn in [[0, 0, 0, 0], [30, 60, 90, 128], [200, 100, 50, 128], [10, 80, 200, 255]] {
+            assert_eq!(
+                blend_srgb_mode::<1>(dirty_below, drawn),
+                blend_pixel(1, false, dirty_below, drawn),
+                "dirty below srgb drawn={drawn:?}"
+            );
+            assert_eq!(
+                blend_linear_mode::<1>(dirty_below, drawn, &LINEAR, &ENCODE_BYTE, &STRAIGHT_LINEAR),
+                blend_pixel(1, true, dirty_below, drawn),
+                "dirty below lin drawn={drawn:?}"
+            );
         }
     }
 }

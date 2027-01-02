@@ -37,7 +37,8 @@ pub(crate) fn entry(session: &Session<'_>, page: &PageLayout, instance: u32, e: 
 }
 
 pub fn code_cells(session: &Session<'_>, page: &PageLayout, node: &AccessNode) -> Result<CodeCells> {
-    if node.role != Role::CodeField {
+    if node.role != Role::CodeField && !(node.role == Role::Group
+        && session.instances().get(node.instance as usize).is_some_and(|i| i.kind == crate::layout::tree::Kind::CodeField as u8)) {
         return Ok(CodeCells::default());
     }
     let entry = entry(session, page, node.instance, node.element)?;

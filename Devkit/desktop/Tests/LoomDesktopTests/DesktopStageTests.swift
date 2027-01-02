@@ -7707,6 +7707,27 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
     }
 
+    func testTheHostReadsAndClearsWhatWasTypedIntoASecretFieldOfALedWindow() throws {
+        let view = try shownView("state length = 0\nTextField(\"Password\").secure().secretField(\"password\").onChange { length = newValue.length }.frame(width: 200, height: 30).id(\"password\")")
+        let secret = LoomSecretField()
+        var submitted: [String] = []
+        secret.onSubmit = { submitted.append($0) }
+        view.bindSecretField("password", secret)
+        try ledClick("password", in: view)
+        sendLed { for letter in ["a", "b", "c"] { loom_host_send_text(0, letter, .max, .max) } }
+        settle()
+        XCTAssertEqual(view.runtime.value(of: "length"), .int(3))
+        XCTAssertTrue(secret.text == "abc")
+        secret.submit()
+        XCTAssertTrue(submitted == ["abc"])
+        secret.clear()
+        settle()
+        XCTAssertTrue(secret.text.isEmpty)
+        sendLed { loom_host_send_text(0, "d", .max, .max) }
+        settle()
+        XCTAssertTrue(secret.text == "d")
+    }
+
     func testFocusMovesMenusAndActivationKeepALedFieldTyping() throws {
         let field = "TextField(text: $%@).frame(width: 200, height: 30).id(\"%@\")"
         let view = try shownView("state first = \"\"\nstate last = \"\"\nVStack(alignment: .leading, spacing: 0) { \(field.replacingOccurrences(of: "%@", with: "first")) \(field.replacingOccurrences(of: "%@", with: "last")) }")

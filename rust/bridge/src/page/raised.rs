@@ -8,7 +8,7 @@ const HIDDEN: u16 = 41;
 const OFFSET_X: u16 = 44;
 const OFFSET_Y: u16 = 45;
 const ABOVE_NATIVES: u16 = 201;
-/// The host raises content inside its vertical scroll views.
+/// The host allows raised content inside its vertical scroll views, if media or hosted views follow them.
 pub(super) const IN_SCROLLS: u64 = 1;
 /// The host keeps later content over media that scrolls.
 pub(super) const LIFTS: u64 = 2;
@@ -115,7 +115,7 @@ fn wanted(page: &Snapshot<'_, '_>, values: &Values<'_>, at: u32, host: u64, mark
     if !own.raised {
         return if marked.contains(&at) { over_media(page, values, at) } else { None };
     }
-    let in_scrolls = host & IN_SCROLLS != 0;
+    let in_scrolls = host & IN_SCROLLS != 0 && host & (MEDIA_FOLLOWS | HOSTED_FOLLOWS) != 0;
     match plane(page, at, own.in_scroll, in_scrolls && host & LIFTS != 0)? {
         Plane::Root => Some(Plane::Root),
         scroll => in_scrolls.then_some(scroll),
@@ -373,8 +373,8 @@ pub(super) fn hosted(page: &mut Page<'_>, state: &mut State, host: u64, media: &
         if !above(&page, &values, at)?.raised { continue }
         let scroll = match wanted(&page, &values, at, host, &marked) {
             None => { unraised.extend(identity(at)); continue }
-            Some(Plane::Scroll(scroll)) if host & IN_SCROLLS != 0 => scroll,
-            Some(_) => continue,
+            Some(Plane::Scroll(scroll)) => scroll,
+            Some(Plane::Root) => continue,
         };
         if scrolls.iter().any(|(known, _)| *known == scroll) { continue }
         let Some(over) = order.get(&scroll) else { continue };

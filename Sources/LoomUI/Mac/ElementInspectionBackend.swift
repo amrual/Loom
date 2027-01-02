@@ -65,7 +65,7 @@ extension Document {
         if hasPendingUpdate { updateNow() }
         guard let page = session.handle, var reply = page.observe([.string("revision")]), let revision = reply.integer(8) else { return }
         session.document.inspect(tree, { page.observe($0) }, keeping: previous) { identity, element, _, _ in
-            if element.kind.isScroll, let scroll = LoomPageScroll(page, named: element.style.id), scroll.identity == identity {
+            if element.kind.isScroll, let scroll = LoomPageScroll(page, target: .int(Int(truncatingIfNeeded: identity))) {
                 (element.scrollOffset, element.contentSize) = (scroll.scrollOffset, scroll.contentSize)
             }
             let ref = LoomRowReference([page.id, revision, identity].map { .int(Int(truncatingIfNeeded: $0)) })

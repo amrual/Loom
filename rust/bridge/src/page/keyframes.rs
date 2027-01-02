@@ -3,7 +3,7 @@ use crate::clock::ParsedCurve;
 use loom_runtime::{
     display::{
         frame_plan::{Plan, with_plan},
-        layer_tracks::{self, LayerSurface, LayerTrack},
+        layer_tracks::{self, LayerPose, LayerSurface, LayerTrack},
     },
     model::Value,
     session::packet,
@@ -18,6 +18,55 @@ pub(crate) fn tracks(data: &[u8], surface: LayerSurface) -> Option<Vec<u8>> {
     for track in &tracks {
         w.layer_track(track)?;
     }
+    Some(w.0)
+}
+
+pub(crate) fn hosted(mut data: &[u8], pose: &LayerPose) -> Option<Vec<u8>> {
+    fn count(data: &mut &[u8]) -> Option<usize> {
+        Some(u32::from_le_bytes(data.split_off(..4)?.try_into().ok()?) as usize)
+    }
+    fn number(data: &mut &[u8]) -> Option<f64> {
+        Some(f64::from_le_bytes(data.split_off(..8)?.try_into().ok()?))
+    }
+    let total = count(&mut data)?;
+    let mut w = Writer(Vec::with_capacity(data.len()));
+    w.count(total)?;
+    for _ in 0..total {
+        let kind = *data.split_off_first()?;
+        let span = data.split_off(..40)?;
+        let duration = f64::from_le_bytes(span[8..16].try_into().ok()?);
+        let rows = count(&mut data)?;
+        let width = count(&mut data)?;
+        if width != if matches!(kind, 10 | 11) { 2 } else { 1 } { return None }
+        let stride = 8 * (width + 1);
+        let (samples, next) = data.split_at_checked(rows.checked_mul(stride)?)?;
+        data = next;
+        let mut track = pose.track(kind, duration, rows)?;
+        for mut row in samples.chunks_exact(stride) {
+            track.times.push(number(&mut row)?);
+            let value = number(&mut row)?;
+            match kind {
+                6 => track.values.extend(pose.scale(value).0),
+                9 => track.values.push(value * pose.opacity),
+                _ => {
+                    let y = number(&mut row)?;
+                    track.values.extend([value, if pose.flipped { y } else { -y }]);
+                }
+            }
+        }
+        w.layer_track(&track)?;
+    }
+    data.is_empty().then_some(w.0)
+}
+
+pub(crate) fn mirrored(plan: &layer_tracks::LayerMirror, values: [&[f64]; 10]) -> Option<Vec<u8>> {
+    let (playback, flags) = plan.playback();
+    let tracks = plan.tracks(values);
+    let mut w = Writer(Vec::with_capacity(256));
+    w.floats(&playback)?;
+    w.byte(flags)?;
+    w.count(tracks.len())?;
+    for track in &tracks { w.layer_track(track)?; }
     Some(w.0)
 }
 

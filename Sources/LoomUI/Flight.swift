@@ -21,11 +21,11 @@ final class LoomFlightRecord {
 
 final class LoomFlightLanding {
     let record: LoomFlightRecord
-    weak var page: LoomFlightPage?
+    weak var page: LoomMacPageView?
     let host: LoomPresentationHost
     let identity: UInt64, standInEnd: Double
 
-    @discardableResult init(_ record: LoomFlightRecord, in page: LoomFlightPage, overlay: LoomPresentationHost, identity: UInt64, hold: Double, covering: Double) {
+    @discardableResult init(_ record: LoomFlightRecord, in page: LoomMacPageView, overlay: LoomPresentationHost, identity: UInt64, hold: Double, covering: Double) {
         (self.record, self.page, self.identity) = (record, page, identity)
         standInEnd = CACurrentMediaTime() + covering
         host = LoomFlights.unclippedHost(frame: .zero)
@@ -35,18 +35,9 @@ final class LoomFlightLanding {
     }
 }
 
-protocol LoomFlightPage: AnyObject {
-    var isLive: Bool { get }
-    var display: LoomMacDisplay { get }
-    var flightView: LoomPlatformView { get }
-    var flightSession: LoomRustSession? { get }
-    var flightImages: LoomImageSource? { get }
-    func showRoutesAgain()
-}
-
-extension LoomFlightPage {
+extension LoomMacPageView {
     func catchFlights() -> Bool {
-        guard !LoomFlights.pending.isEmpty, let window = flightView.window, let session = flightSession, session.document.hasFlightTargets,
+        guard !LoomFlights.pending.isEmpty, let window, session.document.hasFlightTargets,
               let deck = LoomFlights.registry else { return false }
         var caught = false
         let box = LoomDocumentModal.rectValue
@@ -54,13 +45,13 @@ extension LoomFlightPage {
         for record in LoomFlights.pending where record.window === window {
             let launch = record.launch
             let anchors: [Value] = launch.anchors.map { key, point in
-                let local = flightView.convert(point, from: nil)
+                let local = convert(point, from: nil)
                 return .list([.string(key), .double(local.x), .double(local.y)])
             }
-            let source = flightView.convert(launch.frame, from: nil)
-            let snapshot = launch.snapshotFrame.map { flightView.convert($0, from: nil) } ?? source
+            let source = convert(launch.frame, from: nil)
+            let snapshot = launch.snapshotFrame.map { convert($0, from: nil) } ?? source
             _ = session.accept([.string("flight"), .int(Int(deck.id)), key, .int(record.serial), .double(LoomTraceClock.uptime()),
-                                box(source), box(snapshot), .list(anchors), box(flightView.visibleRect)], reply: { reply in
+                                box(source), box(snapshot), .list(anchors), box(visibleRect)], reply: { reply in
                 guard let status = reply.byte(), status != 0, LoomFlights.pending.contains(where: { $0 === record }) else { return }
                 guard status == 3, let count = reply.count(), let overlay = LoomFlights.overlay(in: window) else {
                     LoomFlights.drop(record, animated: status == 2)
@@ -81,10 +72,10 @@ extension LoomFlightPage {
     func routeLandings(hosts: inout [(LoomPresentationHost, CGPoint)], routes: inout [UInt64]) -> [LoomFlightLanding] {
         var lifted: [LoomFlightLanding] = []
         for landing in LoomFlights.landings where landing.page === self {
-            guard let overlay = landing.host.superview, flightView.window === landing.record.window,
-                  var reply = flightSession?.handle?.observe([.string("flightRoute"), .int(Int(truncatingIfNeeded: landing.identity))]),
-                  reply.integer(8) != nil, let frame = reply.rect() else { LoomFlights.land(landing); continue }
-            let target = overlay.convert(flightView.convert(frame, to: nil), from: nil)
+            guard let overlay = landing.host.superview, window === landing.record.window,
+                  var reply = session.handle?.observe([.string("flightRoute"), .int(Int(truncatingIfNeeded: landing.identity)), .string("mount")]),
+                  let frame = reply.rect(), reply.integer(8) == landing.identity else { LoomFlights.land(landing); continue }
+            let target = overlay.convert(convert(frame, to: nil), from: nil)
             if landing.host.frame.isEmpty { lifted.append(landing) }
             if landing.host.frame != target { landing.host.frame = target }
             routes.append(landing.identity)
@@ -94,14 +85,15 @@ extension LoomFlightPage {
     }
 
     func coverLandings(_ targets: [LoomFlightLanding], on page: UInt64) {
-        for group in Dictionary(grouping: targets, by: { $0.record.serial }).values {
-            guard let landing = group.first, let image = landing.record.launch.snapshot,
-                  var reply = flightSession?.handle?.observe([.string("flightCovers"), .list(group.map { .int(Int(truncatingIfNeeded: $0.identity)) })]) else { continue }
-            while let id = reply.integer(8), let name = reply.text(), let node = reply.count(), let ordinal = reply.count(), let crop = reply.rect() {
-                guard flightImages?.handles(name) == true, let target = group.first(where: { $0.identity == id }),
-                      let layer = display.layers(page: page, node: UInt32(node), ordinal: UInt32(ordinal)).first else { continue }
-                LoomFlightStandIns.show(image, crop: crop, on: layer, until: target.standInEnd)
-            }
+        guard targets.contains(where: { $0.record.launch.snapshot != nil }),
+              var reply = session.handle?.observe([.string("flightCovers"),
+                  .list(targets.map { .int(Int(truncatingIfNeeded: $0.identity)) }),
+                  .list(targets.map { $0.record.launch.snapshot == nil ? .null : .int($0.record.serial) })]) else { return }
+        while let index = reply.count(), targets.indices.contains(index), let name = reply.text(), let instance = reply.count(), let crop = reply.rect() {
+            let target = targets[index]
+            guard let image = target.record.launch.snapshot, flightImages?.handles(name) == true,
+                  let layer = display.layers(page: page, node: .max - 2, ordinal: UInt32(instance)).first else { continue }
+            LoomFlightStandIns.show(image, crop: crop, on: layer, until: target.standInEnd)
         }
     }
 }
@@ -118,8 +110,8 @@ private final class MacFlightHost: LoomPageFlightHost {
     func launch(_ launch: LoomFlightLaunch, known: [LoomFlightWeakElement], concealsElement: Element?) -> Bool {
         guard let window else { return false }
         var pages: [Value] = []
-        for case let page as LoomFlightPage in LoomRustSession.owners where page.isLive && page.flightView.window === window {
-            if let session = page.flightSession, session.document.hasFlightTargets, let handle = session.handle { pages.append(.int(Int(handle.id))) }
+        for case let page as LoomMacPageView in LoomRustSession.owners where page.isLive && page.window === window {
+            if page.session.document.hasFlightTargets, let handle = page.session.handle { pages.append(.int(Int(handle.id))) }
         }
         let parked = launch.parks ? LoomFlights.park(launch, in: window) : nil
         let source = launch.conceals.map { Value.int(Int(bitPattern: ObjectIdentifier($0))) } ?? .null

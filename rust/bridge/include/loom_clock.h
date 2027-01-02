@@ -54,12 +54,45 @@ typedef struct {
     size_t count;
     bool flipsY, overflows, unlimited, continuous, adds, matches, rounded, drawn, finish;
 } LoomHostedClip;
+typedef struct {
+    double model[16], width, height, anchorX, anchorY, pivotX, pivotY, opacity;
+    bool flipped, pivot, leaves;
+} LoomLayerPose;
+typedef struct {
+    double model[16], anchorX, anchorY, height, frame, mediaNow, wallNow, begin, media;
+    size_t width;
+    uint8_t kind;
+    bool flipped, flips;
+} LoomSlotPlayback;
 LoomBridgeAnswer loom_layer_tracks(const uint8_t *_Nullable record, size_t count, LoomLayerSurface surface, uint8_t *_Nullable out, size_t capacity,
                                    LoomRowTrack *_Nullable row, const intptr_t *_Nullable entries, const bool *_Nullable clipping, LoomRowPart *_Nullable parts, size_t length,
-                                   LoomRowBatch *_Nullable batch, LoomRowEvent event, LoomGradientTrack *_Nullable gradient, LoomFlightTrack *_Nullable flight, LoomHostedClip *_Nullable clip);
-LoomBridgeAnswer loom_host_keyframes(const uint8_t *_Nonnull input, size_t count, uint8_t *_Nonnull out, size_t capacity);
+                                   LoomRowBatch *_Nullable batch, LoomRowEvent event, LoomGradientTrack *_Nullable gradient, LoomFlightTrack *_Nullable flight, LoomHostedClip *_Nullable clip, const LoomLayerPose *_Nullable pose,
+                                   LoomSlotPlayback *_Nullable slot, double *_Nullable samples, size_t sampleCount);
+typedef struct {
+    LoomLayerPose pose;
+    intptr_t counts[10];
+    double duration, delay, repeats, maxDuration, maxRepeats, maxBlur, down;
+    bool joins, holds, reverses;
+} LoomLayerMirror;
+LoomBridgeAnswer loom_host_keyframes(const uint8_t *_Nullable input, size_t count, uint8_t *_Nullable out, size_t capacity,
+                                     const LoomLayerMirror *_Nullable mirror, const double *_Nullable x, const double *_Nullable y,
+                                     const double *_Nullable scale, const double *_Nullable sx, const double *_Nullable sy,
+                                     const double *_Nullable rotation, const double *_Nullable opacity, const double *_Nullable radius,
+                                     const double *_Nullable blur, const double *_Nullable times);
 LoomParsedCurve loom_curve_value(const uint8_t *_Nonnull data, size_t length);
-LoomParsedCurve loom_curve_continue(LoomParsedCurve curve, double distance, double remaining, double next);
+typedef struct { double x, y; LoomControlRect bounds; } LoomLayerCoordinates;
+typedef struct {
+    LoomLayerCoordinates model, shown;
+    LoomControlRect start, end;
+    double time, inherited, begin, duration, speed, offset, repeats, repeatDuration, fraction;
+    size_t count, lower, upper;
+    uint8_t property;
+    bool grouped, reverses, removes, before, after, discrete, additive, hasFrom, hasTo, active, segment;
+} LoomLayerMoment;
+static const uint8_t LoomPositionXY = 1, LoomPositionX = 2, LoomPositionY = 3, LoomBoundsRect = 4, LoomBoundsOrigin = 5,
+                     LoomBoundsX = 6, LoomBoundsY = 7, LoomBoundsWidth = 8, LoomBoundsHeight = 9;
+LoomParsedCurve loom_curve_continue(LoomParsedCurve curve, double distance, double remaining, double next,
+                                    LoomLayerMoment *_Nullable moment, const double *_Nullable times, size_t count);
 
 /* All threads share one table of timelines: any thread may make, step and free one. Calls on the same timeline are made one at a time. */
 /* input and output are arrays of 64-bit words, count and length are in bytes */

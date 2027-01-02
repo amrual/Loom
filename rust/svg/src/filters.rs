@@ -220,7 +220,7 @@ impl Reader<'_, '_> {
         let mut ancestor = self.builder.tree[node].parent?;
         loop {
             ancestor = self.builder.tree[ancestor].parent?;
-            if let Some(value) = declared(&self.builder.filter_props(ancestor)) {
+            if let Some(value) = declared(&self.builder.ancestor_filter_props(ancestor)) {
                 return Some(value);
             }
         }

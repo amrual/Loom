@@ -376,6 +376,37 @@ fn material_owners_match_source_ids_when_a_neighbour_is_not_projected_on_both_si
 }
 
 #[test]
+fn material_owners_match_source_ids_when_instances_are_not_in_range_order() {
+    let mut left = square(0.25, 0xff00_ff00);
+    left.transform[0][0] = 0.5;
+    left.transform[3][0] = -0.5;
+    left.surface.shader_range = Some(7..9);
+    let mut right = square(0.25, 0xff00_00ff);
+    right.transform[0][0] = 0.5;
+    right.transform[3][0] = 0.5;
+    right.surface.shader_range = Some(0..2);
+    let scene = Scene { instances: vec![left, right], ..Default::default() };
+    let ids = [1, 9, 57, 65];
+    let palette = [0xff11_2233, 0xff44_5566, 0xff77_8899, 0xffaa_bbcc];
+    let mut renderer = Renderer::default();
+    let prepared = renderer.materials_with_ids(scene.clone(), 32, 16, Some(&ids)).unwrap();
+    let mut owners = vec![0; 32 * 16 * 4];
+    let mut resolved = vec![0; owners.len()];
+    prepared.owners(0, 0, &mut owners).unwrap();
+    assert!((1..=4).all(|id| owners.contains(&id)));
+    let colors: Vec<u32> = owners.iter().map(|&id| if id == 0 { 0 } else { palette[id as usize - 1] }).collect();
+    prepared.resolve(0, 0, &colors, &mut resolved).unwrap();
+    drop(prepared);
+    let painted = renderer.painted_materials(scene, 32, 16, Some(&ids), &palette).unwrap();
+    let mut pixels = vec![0; owners.len()];
+    painted.resolve(0, 0, &[], &mut pixels).unwrap();
+    assert_eq!(pixels, resolved);
+    for color in palette {
+        assert!(pixels.as_chunks::<4>().0.contains(&color.to_le_bytes()));
+    }
+}
+
+#[test]
 fn clipped_material_pieces_keep_their_number_within_the_source_triangle() {
     let mut mesh = square(0.25, 0xff00_ff00);
     let mut vertices = mesh.mesh.vertices().to_vec();

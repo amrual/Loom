@@ -124,3 +124,59 @@ fn a_chain_rounds_only_after_the_last_pass() {
     assert_eq!(limit, source);
     assert_eq!(run(&mut limit, 3, 1, 12, &[first; 8]), DONE);
 }
+
+#[test]
+fn grayscale_keeps_both_rows_of_padding_and_the_original() {
+    let input = [0, 0, 128, 128, 1, 2, 3, 4, 0, 255, 0, 255, 5, 6, 7, 8];
+    let mut pixels = input;
+    let gray = LoomPixelBlur { grayscale: 1, ..Default::default() };
+    assert_eq!(run(&mut pixels, 1, 2, 8, &[gray]), DONE);
+    assert_eq!(pixels, [65, 65, 65, 128, 1, 2, 3, 4, 220, 220, 220, 255, 5, 6, 7, 8]);
+    assert_eq!(input, [0, 0, 128, 128, 1, 2, 3, 4, 0, 255, 0, 255, 5, 6, 7, 8]);
+}
+
+#[test]
+fn linear_blur_rounds_to_the_recorded_color_bytes() {
+    for (linear_light, expected) in [(0, 38), (1, 75)] {
+        let mut pixels = [128, 128, 128, 128, 0, 0, 0, 128];
+        let pass = LoomPixelBlur {
+            radius: 1.,
+            width: 2.,
+            height: 1.,
+            scale: 1.,
+            extends_edges: 1,
+            linear_light,
+            ..Default::default()
+        };
+        assert_eq!(run(&mut pixels, 2, 1, 8, &[pass]), DONE);
+        assert_eq!(pixels[4], expected);
+        assert_eq!([pixels[3], pixels[7]], [128; 2]);
+    }
+}
+
+#[test]
+fn zero_radius_extends_the_selected_pixel_in_pass_order() {
+    let middle = LoomPixelBlur {
+        within: [1., 0., 1., 1.],
+        width: 3.,
+        height: 1.,
+        scale: 1.,
+        has_rect: 1,
+        extends_edges: 1,
+        ..Default::default()
+    };
+    let mut pixels = [0, 0, 0, 0, 128, 64, 0, 128, 255, 255, 255, 255];
+    assert_eq!(run(&mut pixels, 3, 1, 12, &[middle]), DONE);
+    assert_eq!(pixels, [128, 64, 0, 128, 128, 64, 0, 128, 128, 64, 0, 128]);
+
+    let right = LoomPixelBlur { width: 2., ..middle };
+    let left = LoomPixelBlur { within: [0., 0., 1., 1.], ..right };
+    for (passes, expected) in [
+        ([left, right], [12, 0, 0, 255, 12, 0, 0, 255]),
+        ([right, left], [0, 30, 0, 255, 0, 30, 0, 255]),
+    ] {
+        let mut pair = [12, 0, 0, 255, 0, 30, 0, 255];
+        assert_eq!(run(&mut pair, 2, 1, 8, &passes), DONE);
+        assert_eq!(pair, expected);
+    }
+}

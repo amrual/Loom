@@ -313,7 +313,10 @@ impl PageLayout {
             y += parent.y;
             host = tree.host(h);
         }
-        let (offset, content) = (tree.offset(e), tree.content(e));
+        let (mut offset, content) = (tree.offset(e), tree.content(e));
+        if tree.n(e).kind == Kind::Scroll && let Some(flight) = self.navigation.flight(self.identity(e)) {
+            offset.y = flight.to;
+        }
         let along = leading_offset(tree, e);
         [
             content.height,

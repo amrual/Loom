@@ -742,3 +742,368 @@ fn mac_page_host_wheel_turns_once_in_each_direction_and_passes_plain_content() {
         assert!(!wheel(&mut plain, 30., 4));
     }
 }
+
+fn gesture_frame(stage: &Stage, time: f64, flags: i64) {
+    let [width, height] = stage.size.map(Double);
+    stage.ask(&[Text("render"), List(&[width, height, Double(time), Int(1), Int(1), Int(flags), Null, Int(1)]), List(&[])]);
+}
+
+fn gesture_page(source: &str, rtl: bool) -> Stage {
+    let mut stage = Stage::open(source);
+    stage.size = [400., 300.];
+    stage.right_to_left = rtl;
+    gesture_frame(&stage, 0., if rtl { 2 } else { 0 });
+    stage
+}
+
+fn pad(handlers: &str, rtl: bool) -> Stage {
+    gesture_page(&format!(r#"
+        state log = []
+        state scale = 1.0
+        state angle = 0.0
+        ZStack(alignment: .topLeading) {{
+            Rect().frame(width: 80, height: 60).margin(leading: 100, top: 50)
+                {handlers}
+        }}
+    "#), rtl)
+}
+
+impl Stage {
+    #[track_caller]
+    fn gesture(&self, time: f64, flags: i64, threshold: f64, event: &[Input<'_>]) {
+        let data = self.ask(&[Text("pointer"), List(event), Double(0.), Double(0.), Int(flags), Double(time), Bool(false), Double(threshold), Double(0.), Bool(false)]);
+        let mut reply = Reply(&data);
+        reply.emitted();
+        let changed = reply.byte();
+        reply.byte();
+        reply.text();
+        reply.number();
+        reply.count();
+        if changed & 8 != 0 {
+            reply.0.split_off(..8).unwrap();
+        }
+    }
+
+    #[track_caller]
+    fn expect_gesture(&self, name: &str, expected: Input<'_>) {
+        use loom_runtime::{model::Value, values::Values};
+
+        #[track_caller]
+        fn check(values: Values<'_>, actual: Value, expected: Input<'_>) {
+            match (actual, expected) {
+                (Value::List(range), List(items)) => {
+                    let list = values.list(range).unwrap();
+                    assert_eq!(list.len(), items.len());
+                    for (&value, &item) in list.iter().zip(items) {
+                        check(values, value, item);
+                    }
+                }
+                (Value::String(id), Text(text)) => assert_eq!(values.string(id).unwrap(), text),
+                (Value::Double(a), Double(b)) => assert_eq!(a, b),
+                (Value::Int(a), Int(b)) => assert_eq!(a, b),
+                (Value::Bool(a), Bool(b)) => assert_eq!(a, b),
+                _ => panic!("unexpected {actual:?} for {expected:?}"),
+            }
+        }
+
+        let index = self.slots.iter().position(|slot| slot == name).unwrap();
+        self.page(|live| {
+            let session = live.page.session();
+            check(session.values(), session.state()[index], expected);
+        });
+    }
+}
+
+#[test]
+fn pointer_elastic_top_edge() {
+    for edge in ["top", "bottom", "none"] {
+        let page = Stage::open(&format!(r#"
+            ScrollView {{ Rect().frame(width: 200, height: 1000) }}.fillWidth().fillHeight().elastic("{edge}").id("feed")
+        "#));
+        gesture_frame(&page, 0., 4096 | 16777216);
+        page.gesture(0.1, 0, 3., &[Int(3), Int(100), Int(100), Int(0), Int(40), Int(1), Int(0), Bool(true), Int(0), Bool(false)]);
+        let motion = super::motion(page.id);
+        assert_eq!(motion.state, crate::DONE);
+        let bytes = crate::find::<Vec<u8>>(motion.id).unwrap();
+        assert!(crate::free(motion.id));
+        let mut scroll = Reply(&bytes[17..]);
+        assert_eq!(scroll.count(), page.instance("feed") as usize);
+        scroll.count();
+        scroll.0.split_off(..8).unwrap();
+        let [_, y, _, _, _, _] = scroll.numbers();
+        let pulled = !scroll.0.is_empty() && matches!(scroll.count() as u32, n if n == u32::MAX - 8 || n == u32::MAX - 7);
+        assert_eq!(pulled, edge == "top", "{edge}");
+        assert!(y > -40.);
+        if edge == "top" { assert!(y < 0.); } else { assert_eq!(y, 0.); }
+    }
+}
+
+#[test]
+fn pointer_resting_fingers_keep_one_live_scroll() {
+    let page = Stage::open(r#"
+        state live = []
+        on liveScroll(phase) { if phase != "changed" { live = live + [phase] } }
+        ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight().id("feed")
+    "#);
+    let wheel = |time, dy, phase| {
+        page.gesture(time, 0, 3., &[Int(3), Int(100), Int(100), Int(0), Int(dy), Int(phase), Int(0), Bool(true), Int(0), Bool(false)]);
+    };
+    gesture_frame(&page, 0., 4096 | 16777216);
+    wheel(0., 0, 1);
+    page.expect_gesture("live", List(&[]));
+    wheel(0.1, -20, 4);
+    page.expect_gesture("live", List(&[Text("began")]));
+    gesture_frame(&page, 1., 4096 | 16777216);
+    page.expect_gesture("live", List(&[Text("began")]));
+    wheel(2., -20, 4);
+    page.expect_gesture("live", List(&[Text("began")]));
+    wheel(4., 0, 8);
+    gesture_frame(&page, 4.1, 4096 | 16777216);
+    page.expect_gesture("live", List(&[Text("began"), Text("ended")]));
+}
+
+#[test]
+fn pointer_drag_path_after_threshold() {
+    let page = pad(".onDrag { log = log + [[dx, dy, x, y, vx, vy, began, ended]] }", false);
+    page.gesture(1., 0, 3., &[Int(0), Int(130), Int(70), Int(1)]);
+    page.gesture(1.25, 0, 3., &[Int(6), Int(132), Int(70), Int(3)]);
+    page.expect_gesture("log", List(&[]));
+    page.gesture(1.3125, 0, 3., &[Int(6), Int(150), Int(90), Int(3)]);
+    page.gesture(1.375, 0, 3., &[Int(1), Int(170), Int(90), Null, Bool(false), Int(1)]);
+    let expected = [
+        List(&[Double(20.), Double(20.), Double(30.), Double(20.), Double(288.), Double(320.), Bool(true), Bool(false)]),
+        List(&[Double(40.), Double(20.), Double(30.), Double(20.), Double(320.), Double(0.), Bool(false), Bool(true)]),
+    ];
+    page.expect_gesture("log", List(&expected));
+    page.gesture(1.5, 0, 3., &[Int(6), Int(160), Int(95), Int(3)]);
+    page.expect_gesture("log", List(&expected));
+}
+
+#[test]
+fn pointer_click_without_drag() {
+    let page = pad(".onDrag { log = log + [dx] }", false);
+    for x in [130, 350] {
+        page.gesture(1., 0, 3., &[Int(0), Int(x), Int(70), Int(1)]);
+        page.gesture(2., 0, 3., &[Int(1), Int(x), Int(70), Null, Bool(false), Int(1)]);
+        page.expect_gesture("log", List(&[]));
+    }
+}
+
+#[test]
+fn pointer_drag_modifiers() {
+    let page = pad(".onDrag { log = modifiers }", false);
+    let option = 1 << 19;
+    let control = 1 << 18;
+    page.gesture(1., 0, 3., &[Int(0), Int(130), Int(70), Int(1)]);
+    page.gesture(2., control | SHIFT | COMMAND | option, 3., &[Int(6), Int(350), Int(250), Int(3)]);
+    page.expect_gesture("log", List(&[Text("shift"), Text("cmd"), Text("option"), Text("ctrl")]));
+    page.gesture(3., option, 3., &[Int(1), Int(350), Int(250), Null, Bool(false), Int(1)]);
+    page.expect_gesture("log", List(&[Text("option")]));
+}
+
+#[test]
+fn pointer_drag_mirrors_horizontal_axis() {
+    let page = pad(".onDrag { log = log + [[dx, dy, x, y, vx, began, ended, modifiers]] }", true);
+    page.page(|live| {
+        let layout = live.page.snapshot().unwrap().layout;
+        let tree = &layout.layout.tree;
+        let root = layout.element(0).unwrap();
+        assert_eq!(tree.n(tree.id(tree.n(root).laid, 0)).frame.x, 220.);
+    });
+    page.gesture(1., SHIFT, 3., &[Int(0), Int(230), Int(70), Int(1)]);
+    page.gesture(1.0625, SHIFT, 3., &[Int(6), Int(250), Int(80), Int(3)]);
+    let first = List(&[Double(-20.), Double(10.), Double(70.), Double(20.), Double(-320.), Bool(true), Bool(false), List(&[Text("shift")])]);
+    page.expect_gesture("log", List(&[first]));
+    page.gesture(1.25, 0, 3., &[Int(1), Int(250), Int(80), Null, Bool(false), Int(1)]);
+    page.expect_gesture("log", List(&[first, List(&[Double(-20.), Double(10.), Double(70.), Double(20.), Double(0.), Bool(false), Bool(true), List(&[])])]));
+}
+
+#[test]
+fn pointer_zero_threshold_needs_movement() {
+    for (threshold, x, count) in [(0., 130., 0), (3., 130.5, 0), (0., 130.5, 1)] {
+        let page = pad(".onDrag { log = log + [ended] }", false);
+        page.gesture(1., 0, threshold, &[Int(0), Int(130), Int(70), Int(1)]);
+        page.gesture(2., 0, threshold, &[Int(1), Double(x), Int(70), Null, Bool(false), Int(1)]);
+        page.expect_gesture("log", List(&[Bool(true)][..count]));
+    }
+}
+
+#[test]
+fn pointer_velocity_uses_recent_samples() {
+    use loom_runtime::model::Value;
+    let page = pad(".onDrag { log = log + [[vx, vy]] }", false);
+    let last = || page.page(|live| {
+        let session = live.page.session();
+        let values = session.values();
+        let Value::List(log) = session.state()[page.slots.iter().position(|s| s == "log").unwrap()] else { panic!() };
+        let Value::List(pair) = *values.list(log).unwrap().last().unwrap() else { panic!() };
+        let [vx, vy] = values.list(pair).unwrap() else { panic!() };
+        [values.double(*vx).unwrap(), values.double(*vy).unwrap()]
+    });
+    page.gesture(0., 0, 3., &[Int(0), Int(130), Int(70), Int(1)]);
+    page.gesture(1., 0, 3., &[Int(6), Int(230), Int(70), Int(3)]);
+    page.gesture(1.05, 0, 3., &[Int(6), Int(240), Int(75), Int(3)]);
+    let [vx, vy] = last();
+    super::stage::within(vx, 200., 0.001);
+    super::stage::within(vy, 100., 0.001);
+    page.gesture(1.2, 0, 3., &[Int(1), Int(240), Int(75), Null, Bool(false), Int(1)]);
+    assert_eq!(last(), [0., 0.]);
+}
+
+#[test]
+fn pointer_drag_and_press_follow_lazy_row() {
+    let page = gesture_page(r#"
+        state items = map(range(0, 300), i => ["id": i, "v": i])
+        state log = []
+        state released = -1
+        ScrollView {
+            LazyGrid(columns: 3, spacing: 2, cellHeight: 60) {
+                for it in items key it.id {
+                    Rect().fillWidth().frame(height: 60)
+                        .onPress { if !pressed { released = it.v } }
+                        .onDrag { log = log + [it.v] }
+                }
+            }
+        }
+    "#, false);
+    page.gesture(1., 0, 3., &[Int(0), Int(20), Int(20), Int(1)]);
+    page.gesture(2., 0, 3., &[Int(6), Int(40), Int(20), Int(3)]);
+    let rows: Vec<_> = (0..300).map(|i| [("id", Int(i)), ("v", Int(i + 1000))]).collect();
+    let items: Vec<_> = rows.iter().map(|row| Input::Record(row)).collect();
+    page.set("items", List(&items));
+    gesture_frame(&page, 0., 0);
+    page.gesture(3., 0, 3., &[Int(6), Int(60), Int(30), Int(3)]);
+    page.gesture(4., 0, 3., &[Int(1), Int(60), Int(30), Null, Bool(false), Int(1)]);
+    page.expect_gesture("log", List(&[Int(0), Int(1000), Int(1000)]));
+    page.expect_gesture("released", Int(1000));
+}
+
+#[test]
+fn pointer_drag_ends_on_removed_key() {
+    let page = gesture_page(r#"
+        state items = [1, 2, 3]
+        state log = []
+        ScrollView {
+            List(spacing: 0) { for it in items key it { Rect().fillWidth().frame(height: 40).onDrag { log = log + [it] } } }
+        }
+    "#, false);
+    page.gesture(1., 0, 3., &[Int(0), Int(20), Int(60), Int(1)]);
+    page.gesture(2., 0, 3., &[Int(6), Int(40), Int(60), Int(3)]);
+    page.set("items", List(&[Int(1), Int(3)]));
+    gesture_frame(&page, 0., 0);
+    page.gesture(3., 0, 3., &[Int(1), Int(60), Int(60), Null, Bool(false), Int(1)]);
+    page.expect_gesture("log", List(&[Int(2), Int(2)]));
+}
+
+#[test]
+fn pointer_pinch_follows_drag() {
+    let page = pad(r#"
+        .onDrag { }
+        .onMagnify { scale = scale * (1.0 + magnification); log = log + [ended] }
+        .onRotate { angle = angle + degrees }
+    "#, false);
+    page.gesture(0., 0, 3., &[Int(0), Int(130), Int(70), Int(1)]);
+    page.gesture(1., 0, 3., &[Int(16), Int(350), Int(250), Bool(false), Int(1), Int(1)]);
+    page.gesture(2., 0, 3., &[Int(16), Int(350), Int(250), Bool(false), Int(8), Int(0)]);
+    page.gesture(3., 0, 3., &[Int(16), Int(350), Int(250), Bool(true), Int(1), Int(30)]);
+    page.gesture(4., 0, 3., &[Int(16), Int(350), Int(250), Bool(true), Int(16), Int(-10)]);
+    page.expect_gesture("scale", Double(2.));
+    page.expect_gesture("angle", Double(20.));
+    page.expect_gesture("log", List(&[Bool(false), Bool(true)]));
+    page.gesture(5., 0, 3., &[Int(1), Int(130), Int(70), Null, Bool(false), Int(1)]);
+    page.gesture(6., 0, 3., &[Int(16), Int(350), Int(250), Bool(false), Int(1), Int(1)]);
+    page.expect_gesture("scale", Double(2.));
+}
+
+#[test]
+fn pointer_cancel_pinch_and_rotation_once() {
+    let page = pad(r#"
+        .onMagnify { log = log + [[magnification, ended, x, y, cancelled]] }
+        .onRotate { log = log + [[degrees, ended, x, y, cancelled]] }
+    "#, false);
+    page.gesture(0., 0, 3., &[Int(16), Int(130), Int(70), Bool(false), Int(1), Int(1)]);
+    page.gesture(1., 0, 3., &[Int(16), Int(130), Int(70), Bool(true), Int(1), Int(30)]);
+    for time in [2., 3.] {
+        for rotate in [false, true] {
+            page.gesture(time, 0, 3., &[Int(16), Int(130), Int(70), Bool(rotate), Int(16), Int(0)]);
+        }
+    }
+    let cancelled = List(&[Double(0.), Bool(true), Double(30.), Double(20.), Bool(true)]);
+    page.expect_gesture("log", List(&[
+        List(&[Double(1.), Bool(false), Double(30.), Double(20.), Bool(false)]),
+        List(&[Double(30.), Bool(false), Double(30.), Double(20.), Bool(false)]),
+        cancelled,
+        cancelled,
+    ]));
+}
+
+#[test]
+fn pointer_pinch_starting_outside_stays_outside() {
+    let page = pad(".onDrag { }.onMagnify { scale = scale * (1.0 + magnification) }", false);
+    page.gesture(0., 0, 3., &[Int(16), Int(350), Int(250), Bool(false), Int(1), Int(1)]);
+    page.gesture(1., 0, 3., &[Int(16), Int(130), Int(70), Bool(false), Int(4), Int(1)]);
+    page.gesture(2., 0, 3., &[Int(16), Int(130), Int(70), Bool(false), Int(8), Int(0)]);
+    page.expect_gesture("scale", Double(1.));
+    page.gesture(3., 0, 3., &[Int(16), Int(130), Int(70), Bool(false), Int(1), Int(1)]);
+    page.expect_gesture("scale", Double(2.));
+}
+
+#[test]
+fn pointer_surface_yields_to_controls() {
+    let page = gesture_page(r#"
+        state log = []
+        state wheels = 0
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 400, height: 300)
+                .onDrag { log = log + ["drag"] }
+                .onPress { log = log + [pressed] }
+                .onScroll { wheels += 1 }
+                .yieldsToControls(true)
+            Rect().frame(width: 80, height: 60).margin(leading: 100, top: 50).onTap { }
+            ScrollView { Rect().frame(width: 80, height: 400) }.frame(width: 80, height: 100).margin(leading: 250, top: 50)
+        }
+    "#, false);
+    for x in [130, 280] {
+        page.gesture(0., 0, 3., &[Int(0), Int(x), Int(70), Int(1)]);
+        page.gesture(1., 0, 3., &[Int(6), Int(x + 10), Int(70), Int(3)]);
+        page.gesture(2., 0, 3., &[Int(1), Int(x + 10), Int(70), Null, Bool(false), Int(1)]);
+        page.expect_gesture("log", List(&[]));
+        page.gesture(3., 0, 3., &[Int(3), Int(x), Int(70), Int(0), Int(-10), Int(0), Int(0), Bool(true), Int(0), Bool(false)]);
+        page.expect_gesture("wheels", Int(1));
+    }
+    page.gesture(4., 0, 3., &[Int(0), Int(350), Int(250), Int(1)]);
+    page.gesture(5., 0, 3., &[Int(1), Int(350), Int(250), Null, Bool(false), Int(1)]);
+    page.expect_gesture("log", List(&[Bool(true), Bool(false)]));
+}
+
+#[test]
+fn pointer_detached_busy_disabled_and_cancelled() {
+    let page = gesture_page(r#"
+        state shown = true
+        state locked = false
+        state log = []
+        ZStack(alignment: .topLeading) {
+            if shown {
+                Rect().frame(width: 100, height: 100).busy(locked).disabled(locked)
+                    .onPress { log = log + ["p"] }
+                    .onDrag { log = log + ["d"] }
+                    .onMagnify { log = log + ["m"] }
+                    .onScroll { log = log + ["s"] }
+            }
+            Rect().frame(width: 100, height: 100).margin(leading: 120).onMagnify { log = log + ["other"] }
+        }
+    "#, false);
+    page.gesture(0., 0, 3., &[Int(0), Int(50), Int(50), Int(1)]);
+    page.gesture(1., 0, 3., &[Int(6), Int(70), Int(50), Int(3)]);
+    page.set("locked", Bool(true));
+    gesture_frame(&page, 0., 0);
+    page.gesture(2., 0, 3., &[Int(3), Int(50), Int(50), Int(0), Int(-10), Int(0), Int(0), Bool(true), Int(0), Bool(false)]);
+    for phase in [1, 16, 4] {
+        page.gesture(3., 0, 3., &[Int(16), Int(150), Int(50), Bool(false), Int(phase), Double(0.1)]);
+    }
+    page.set("shown", Bool(false));
+    gesture_frame(&page, 0., 0);
+    page.gesture(4., 0, 3., &[Int(6), Int(80), Int(50), Int(3)]);
+    page.gesture(5., 0, 3., &[Int(1), Int(80), Int(50), Null, Bool(false), Int(1)]);
+    page.expect_gesture("log", List(&[Text("p"), Text("d"), Text("other"), Text("other")]));
+}

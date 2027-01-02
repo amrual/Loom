@@ -9,6 +9,7 @@ pub(crate) struct Composition {
     pub to: usize,
     pub number: u32,
     before: (Vec<Block>, usize, usize),
+    opened_step: bool,
 }
 
 impl Composition {
@@ -43,6 +44,7 @@ impl Editor {
             None => (self.document.blocks.clone(), self.anchor, self.head),
         };
         (self.anchor, self.head) = (from, to);
+        let previous_step = old.as_ref().is_some_and(|marked| marked.opened_step);
         let step = old.is_none().then(|| Before::new(before.0.clone(), before.1, before.2));
         let continues = old.is_some();
         self.marked = old;
@@ -50,11 +52,11 @@ impl Editor {
             Some(marked) => marked.number = number,
             None => self.composing_as = Some(number),
         }
-        self.commit_composing(text, step, continues);
+        let opened_step = self.commit_composing(text, step, continues) || previous_step;
         self.composing_as = None;
         let length = loom_strings::utf16_count(text).min(self.head);
         let start = self.head - length;
-        self.marked = Some(Composition { from: start, to: self.head, number, before });
+        self.marked = Some(Composition { from: start, to: self.head, number, before, opened_step });
         let inside = selected.0.min(length);
         self.anchor = start + inside;
         self.head = self.anchor + selected.1.min(length - inside);
@@ -67,6 +69,9 @@ impl Editor {
         self.document.blocks = blocks;
         let size = self.document.size();
         (self.anchor, self.head) = (anchor.min(size), head.min(size));
+        if marked.opened_step {
+            self.pending = None;
+        }
         self.run = None;
     }
 
@@ -80,11 +85,14 @@ impl Editor {
         self.marked = None;
     }
 
-    fn commit_composing(&mut self, text: &str, step: Option<Before>, continues: bool) {
+    fn commit_composing(&mut self, text: &str, step: Option<Before>, continues: bool) -> bool {
+        let started = step.is_some();
         self.original = step;
         self.continues_composition = continues;
         self.commit(text);
+        let opened = started && self.original.is_none();
         self.original = None;
         self.continues_composition = false;
+        opened
     }
 }

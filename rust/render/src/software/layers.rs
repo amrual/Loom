@@ -59,6 +59,232 @@ fn union_area(a: &Area, b: &Area) -> Area {
     }
 }
 
+#[inline(always)]
+fn bilinear_u32(p00: u32, p01: u32, p10: u32, p11: u32, fx: u32, fy: u32) -> (u32, u32) {
+    let both = (fx * fy + 128) >> 8;
+    let w00 = 256 + both - fx - fy;
+    let w01 = fx - both;
+    let w10 = fy - both;
+    let w11 = both;
+    let lo = (p00 & 0x00ff_00ff) * w00
+        + (p01 & 0x00ff_00ff) * w01
+        + (p10 & 0x00ff_00ff) * w10
+        + (p11 & 0x00ff_00ff) * w11;
+    let hi = ((p00 >> 8) & 0x00ff_00ff) * w00
+        + ((p01 >> 8) & 0x00ff_00ff) * w01
+        + ((p10 >> 8) & 0x00ff_00ff) * w10
+        + ((p11 >> 8) & 0x00ff_00ff) * w11;
+    ((lo >> 2) & 0x3fff_3fff, (hi >> 2) & 0x3fff_3fff)
+}
+
+#[inline(always)]
+fn pack_bilinear_sum(sum_lo: u32, sum_hi: u32) -> [u8; 4] {
+    (((sum_lo & 0xff00_ff00) >> 8) | (sum_hi & 0xff00_ff00)).to_le_bytes()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectedSpan {
+    Interior,
+    Miss,
+    Mixed,
+}
+
+const PROJECTED_TAPS: [[f64; 2]; 4] = [
+    [0.125, 0.375],
+    [-0.125, -0.375],
+    [0.375, -0.125],
+    [-0.375, 0.125],
+];
+
+fn classify_projected_span<const UNIT_AFFINE: bool>(
+    x0: f64,
+    x1: f64,
+    py: f64,
+    back: [[f64; 3]; 3],
+    src_frame: Frame,
+    max_uv: [f64; 2],
+    far: [f64; 2],
+) -> ProjectedSpan {
+    let mut all_interior = true;
+    let mut all_miss = true;
+    let [b0, b1, b2] = back;
+    let (sx, sy) = (src_frame.x, src_frame.y);
+    for [ox, oy] in PROJECTED_TAPS {
+        let (y, xa, xb) = (py + oy, x0 + ox, x1 + ox);
+        if !(xa.is_finite() && xb.is_finite() && y.is_finite()) {
+            return ProjectedSpan::Mixed;
+        }
+        let (wa, wb) = if UNIT_AFFINE {
+            (1.0, 1.0)
+        } else {
+            (
+                xa * b0[2] + y * b1[2] + b2[2],
+                xb * b0[2] + y * b1[2] + b2[2],
+            )
+        };
+        if !(wa.is_finite() && wb.is_finite() && wa > 1e-12 && wb > 1e-12) {
+            return ProjectedSpan::Mixed;
+        }
+        let w_min = wa.min(wb);
+        let max_x = xa.abs().max(xb.abs());
+        let bound_u = b0[0].abs() * max_x + b1[0].abs() * y.abs() + b2[0].abs();
+        let bound_v = b0[1].abs() * max_x + b1[1].abs() * y.abs() + b2[1].abs();
+        let bound_w = if UNIT_AFFINE {
+            1.0
+        } else {
+            b0[2].abs() * max_x + b1[2].abs() * y.abs() + b2[2].abs()
+        };
+        let limit = w_min * 1e6;
+        if !(limit.is_finite() && bound_u <= limit && bound_v <= limit && bound_w <= limit) {
+            return ProjectedSpan::Mixed;
+        }
+        let (ua, va, ub, vb) = if UNIT_AFFINE {
+            (
+                ((xa * b0[0] + y * b1[0] + b2[0]) - sx) * 256.,
+                ((xa * b0[1] + y * b1[1] + b2[1]) - sy) * 256.,
+                ((xb * b0[0] + y * b1[0] + b2[0]) - sx) * 256.,
+                ((xb * b0[1] + y * b1[1] + b2[1]) - sy) * 256.,
+            )
+        } else {
+            (
+                ((xa * b0[0] + y * b1[0] + b2[0]) / wa - sx) * 256.,
+                ((xa * b0[1] + y * b1[1] + b2[1]) / wa - sy) * 256.,
+                ((xb * b0[0] + y * b1[0] + b2[0]) / wb - sx) * 256.,
+                ((xb * b0[1] + y * b1[1] + b2[1]) / wb - sy) * 256.,
+            )
+        };
+        if !(ua >= 256.0
+            && ua <= max_uv[0]
+            && ub >= 256.0
+            && ub <= max_uv[0]
+            && va >= 256.0
+            && va <= max_uv[1]
+            && vb >= 256.0
+            && vb <= max_uv[1])
+        {
+            all_interior = false;
+        }
+        let out_u = (ua < -256.0 && ub < -256.0) || (ua > far[0] + 256.0 && ub > far[0] + 256.0);
+        let out_v = (va < -256.0 && vb < -256.0) || (va > far[1] + 256.0 && vb > far[1] + 256.0);
+        if !(out_u || out_v) {
+            all_miss = false;
+        }
+    }
+    if all_miss {
+        ProjectedSpan::Miss
+    } else if all_interior {
+        ProjectedSpan::Interior
+    } else {
+        ProjectedSpan::Mixed
+    }
+}
+
+fn project_interior_span<const UNIT_AFFINE: bool>(
+    src: &[[u8; 4]],
+    src_width: usize,
+    row: &mut [[u8; 4]],
+    span: std::ops::Range<usize>,
+    py: f64,
+    src_frame: Frame,
+    dst_x: f64,
+    back: [[f64; 3]; 3],
+) {
+    let [b0, b1, b2] = back;
+    let (sx, sy) = (src_frame.x, src_frame.y);
+    for ix in span {
+        let px = dst_x + ix as f64 + 0.5;
+        let mut ui = [0u32; 4];
+        let mut vi = [0u32; 4];
+        for t in 0..4 {
+            let (x, y) = (px + PROJECTED_TAPS[t][0], py + PROJECTED_TAPS[t][1]);
+            let (u, v) = if UNIT_AFFINE {
+                (
+                    ((x * b0[0] + y * b1[0] + b2[0]) - sx) * 256.,
+                    ((x * b0[1] + y * b1[1] + b2[1]) - sy) * 256.,
+                )
+            } else {
+                let w = x * b0[2] + y * b1[2] + b2[2];
+                (
+                    ((x * b0[0] + y * b1[0] + b2[0]) / w - sx) * 256.,
+                    ((x * b0[1] + y * b1[1] + b2[1]) / w - sy) * 256.,
+                )
+            };
+            ui[t] = (u as u32) + 128;
+            vi[t] = (v as u32) + 128;
+        }
+        let mut sum_lo = 0x0080_0080u32;
+        let mut sum_hi = 0x0080_0080u32;
+        for t in 0..4 {
+            let (right, below) = ((ui[t] >> 8) as usize, (vi[t] >> 8) as usize);
+            let base = (below - 1) * src_width + (right - 1);
+            let (tl, th) = bilinear_u32(
+                u32::from_le_bytes(src[base]),
+                u32::from_le_bytes(src[base + 1]),
+                u32::from_le_bytes(src[base + src_width]),
+                u32::from_le_bytes(src[base + src_width + 1]),
+                ui[t] & 255,
+                vi[t] & 255,
+            );
+            sum_lo += tl;
+            sum_hi += th;
+        }
+        row[ix] = pack_bilinear_sum(sum_lo, sum_hi);
+    }
+}
+
+fn project_mixed_span(
+    src: &[[u8; 4]],
+    src_width: usize,
+    src_height: usize,
+    row: &mut [[u8; 4]],
+    span: std::ops::Range<usize>,
+    py: f64,
+    src_frame: Frame,
+    dst_x: f64,
+    back: [[f64; 3]; 3],
+    far: [f64; 2],
+) {
+    let [b0, b1, b2] = back;
+    let (sx, sy) = (src_frame.x, src_frame.y);
+    for ix in span {
+        let px = dst_x + ix as f64 + 0.5;
+        let mut sum_lo = 0x0080_0080u32;
+        let mut sum_hi = 0x0080_0080u32;
+        let mut hit = false;
+        for [ox, oy] in PROJECTED_TAPS {
+            let (x, y) = (px + ox, py + oy);
+            let w = x * b0[2] + y * b1[2] + b2[2];
+            if !(w > 0. && w.is_finite()) {
+                continue;
+            }
+            let u = ((x * b0[0] + y * b1[0] + b2[0]) / w - sx) * 256.;
+            let v = ((x * b0[1] + y * b1[1] + b2[1]) / w - sy) * 256.;
+            if !(u >= 0. && u <= far[0] && v >= 0. && v <= far[1]) {
+                continue;
+            }
+            hit = true;
+            let (ui, vi) = ((u as u32).saturating_add(128), (v as u32).saturating_add(128));
+            let (right, below) = ((ui >> 8) as usize, (vi >> 8) as usize);
+            let above_row = &src[below.saturating_sub(1) * src_width..][..src_width];
+            let below_row = &src[below.min(src_height - 1) * src_width..][..src_width];
+            let (left, right) = (right.saturating_sub(1), right.min(src_width - 1));
+            let (tl, th) = bilinear_u32(
+                u32::from_le_bytes(above_row[left]),
+                u32::from_le_bytes(above_row[right]),
+                u32::from_le_bytes(below_row[left]),
+                u32::from_le_bytes(below_row[right]),
+                ui & 255,
+                vi & 255,
+            );
+            sum_lo += tl;
+            sum_hi += th;
+        }
+        if hit {
+            row[ix] = pack_bilinear_sum(sum_lo, sum_hi);
+        }
+    }
+}
+
 fn project_pixels_into(
     src: &[[u8; 4]],
     dst: &mut [[u8; 4]],
@@ -68,63 +294,120 @@ fn project_pixels_into(
     (columns, rows): (std::ops::Range<usize>, std::ops::Range<usize>),
     workers: usize,
 ) {
-    const TAPS: [[f64; 2]; 4] = [
-        [0.125, 0.375],
-        [-0.125, -0.375],
-        [0.375, -0.125],
-        [-0.375, 0.125],
-    ];
-
     let (src_width, src_height) = (src_frame.width as usize, src_frame.height as usize);
     let dst_stride = dst_frame.width as usize;
     let far = [src_frame.width * 256., src_frame.height * 256.];
-    let spread = |texel: [u8; 4]| -> u64 {
-        let wide = u64::from(u32::from_le_bytes(texel));
-        let wide = (wide | wide << 16) & 0x0000_ffff_0000_ffff;
-        (wide | wide << 8) & 0x00ff_00ff_00ff_00ff
-    };
     if rows.is_empty() || columns.is_empty() {
         return;
     }
+    let unit_affine = back[0][2] == 0.0 && back[1][2] == 0.0 && back[2][2] == 1.0;
+    let back_finite = back.iter().flatten().all(|v| v.is_finite());
+    let src_len = src_width.checked_mul(src_height);
+    let can_fast = back_finite
+        && src_width >= 3
+        && src_height >= 3
+        && src_len.is_some_and(|n| src.len() >= n)
+        && far[0] < u32::MAX as f64 - 256.0
+        && far[1] < u32::MAX as f64 - 256.0
+        && src_frame.x.is_finite()
+        && src_frame.y.is_finite()
+        && src_frame.x.abs() <= 1e8
+        && src_frame.y.abs() <= 1e8
+        && dst_frame.x.is_finite()
+        && dst_frame.y.is_finite();
+    let max_uv = [
+        (src_width as f64 - 1.0) * 256.0 - 256.0,
+        (src_height as f64 - 1.0) * 256.0 - 256.0,
+    ];
     let count = rows.len().div_ceil(workers);
     let parts = dst[rows.start * dst_stride..rows.end * dst_stride].chunks_mut(count * dst_stride);
+    const CHUNK: usize = 32;
     loom_pixels::share(parts.enumerate(), workers, |(part, pixels)| {
         for (iy, row) in (rows.start + part * count..).zip(pixels.chunks_exact_mut(dst_stride)) {
             let py = dst_frame.y + iy as f64 + 0.5;
-            for ix in columns.clone() {
-                let px = dst_frame.x + ix as f64 + 0.5;
-                let mut sum = 0x0080_0080_0080_0080u64;
-                let mut hit = false;
-                for [ox, oy] in TAPS {
-                    let (x, y) = (px + ox, py + oy);
-                    let w = x * back[0][2] + y * back[1][2] + back[2][2];
-                    if !(w > 0. && w.is_finite()) {
-                        continue;
+            if !can_fast {
+                project_mixed_span(
+                    src,
+                    src_width,
+                    src_height,
+                    row,
+                    columns.clone(),
+                    py,
+                    src_frame,
+                    dst_frame.x,
+                    back,
+                    far,
+                );
+                continue;
+            }
+            let src_exact = &src[..src_width * src_height];
+            let mut start = columns.start;
+            while start < columns.end {
+                let end = (start + CHUNK).min(columns.end);
+                let x0 = dst_frame.x + start as f64 + 0.5;
+                let x1 = dst_frame.x + (end - 1) as f64 + 0.5;
+                if unit_affine {
+                    match classify_projected_span::<true>(x0, x1, py, back, src_frame, max_uv, far) {
+                        ProjectedSpan::Miss => {}
+                        ProjectedSpan::Interior => {
+                            project_interior_span::<true>(
+                                src_exact,
+                                src_width,
+                                row,
+                                start..end,
+                                py,
+                                src_frame,
+                                dst_frame.x,
+                                back,
+                            );
+                        }
+                        ProjectedSpan::Mixed => {
+                            project_mixed_span(
+                                src_exact,
+                                src_width,
+                                src_height,
+                                row,
+                                start..end,
+                                py,
+                                src_frame,
+                                dst_frame.x,
+                                back,
+                                far,
+                            );
+                        }
                     }
-                    let u = ((x * back[0][0] + y * back[1][0] + back[2][0]) / w - src_frame.x) * 256.;
-                    let v = ((x * back[0][1] + y * back[1][1] + back[2][1]) / w - src_frame.y) * 256.;
-                    if !(u >= 0. && u <= far[0] && v >= 0. && v <= far[1]) {
-                        continue;
+                } else {
+                    match classify_projected_span::<false>(x0, x1, py, back, src_frame, max_uv, far) {
+                        ProjectedSpan::Miss => {}
+                        ProjectedSpan::Interior => {
+                            project_interior_span::<false>(
+                                src_exact,
+                                src_width,
+                                row,
+                                start..end,
+                                py,
+                                src_frame,
+                                dst_frame.x,
+                                back,
+                            );
+                        }
+                        ProjectedSpan::Mixed => {
+                            project_mixed_span(
+                                src_exact,
+                                src_width,
+                                src_height,
+                                row,
+                                start..end,
+                                py,
+                                src_frame,
+                                dst_frame.x,
+                                back,
+                                far,
+                            );
+                        }
                     }
-                    hit = true;
-                    let (ui, vi) = ((u as u32).saturating_add(128), (v as u32).saturating_add(128));
-                    let (right, below) = ((ui >> 8) as usize, (vi >> 8) as usize);
-                    let above_row = &src[below.saturating_sub(1) * src_width..][..src_width];
-                    let below_row = &src[below.min(src_height - 1) * src_width..][..src_width];
-                    let (left, right) = (right.saturating_sub(1), right.min(src_width - 1));
-                    let (fx, fy) = (ui & 255, vi & 255);
-                    let both = (fx * fy + 128) >> 8;
-                    let [fx, fy, both] = [fx, fy, both].map(u64::from);
-                    let tap = spread(above_row[left]) * (256 + both - fx - fy)
-                        + spread(above_row[right]) * (fx - both)
-                        + spread(below_row[left]) * (fy - both)
-                        + spread(below_row[right]) * both;
-                    sum += (tap >> 2) & 0x3fff_3fff_3fff_3fff;
                 }
-                if hit {
-                    let bytes = sum.to_le_bytes();
-                    row[ix] = [bytes[1], bytes[3], bytes[5], bytes[7]];
-                }
+                start = end;
             }
         }
     });
@@ -171,6 +454,256 @@ mod projection_row_tests {
                 let mut old = PictureLayer::covering(frame).unwrap();
                 old.draw_pixels(Image::new(bytes, width, height, width * 4).unwrap(), frame, Affine::IDENTITY, true, None, None).unwrap();
                 assert_eq!(old.bgra(), bytes);
+            }
+        }
+    }
+
+    fn reference_project_pixels_into(
+        src: &[[u8; 4]],
+        dst: &mut [[u8; 4]],
+        src_frame: Frame,
+        dst_frame: Frame,
+        back: [[f64; 3]; 3],
+        (columns, rows): (std::ops::Range<usize>, std::ops::Range<usize>),
+    ) {
+        let (src_width, src_height) = (src_frame.width as usize, src_frame.height as usize);
+        let dst_stride = dst_frame.width as usize;
+        let far = [src_frame.width * 256., src_frame.height * 256.];
+        let spread = |texel: [u8; 4]| -> u64 {
+            let wide = u64::from(u32::from_le_bytes(texel));
+            let wide = (wide | wide << 16) & 0x0000_ffff_0000_ffff;
+            (wide | wide << 8) & 0x00ff_00ff_00ff_00ff
+        };
+        for iy in rows {
+            let row = &mut dst[iy * dst_stride..(iy + 1) * dst_stride];
+            let py = dst_frame.y + iy as f64 + 0.5;
+            for ix in columns.clone() {
+                let px = dst_frame.x + ix as f64 + 0.5;
+                let mut sum = 0x0080_0080_0080_0080u64;
+                let mut hit = false;
+                for [ox, oy] in PROJECTED_TAPS {
+                    let (x, y) = (px + ox, py + oy);
+                    let w = x * back[0][2] + y * back[1][2] + back[2][2];
+                    if !(w > 0. && w.is_finite()) {
+                        continue;
+                    }
+                    let u = ((x * back[0][0] + y * back[1][0] + back[2][0]) / w - src_frame.x) * 256.;
+                    let v = ((x * back[0][1] + y * back[1][1] + back[2][1]) / w - src_frame.y) * 256.;
+                    if !(u >= 0. && u <= far[0] && v >= 0. && v <= far[1]) {
+                        continue;
+                    }
+                    hit = true;
+                    let (ui, vi) = ((u as u32).saturating_add(128), (v as u32).saturating_add(128));
+                    let (right, below) = ((ui >> 8) as usize, (vi >> 8) as usize);
+                    let above_row = &src[below.saturating_sub(1) * src_width..][..src_width];
+                    let below_row = &src[below.min(src_height - 1) * src_width..][..src_width];
+                    let (left, right) = (right.saturating_sub(1), right.min(src_width - 1));
+                    let (fx, fy) = (ui & 255, vi & 255);
+                    let both = (fx * fy + 128) >> 8;
+                    let [fx, fy, both] = [fx, fy, both].map(u64::from);
+                    let tap = spread(above_row[left]) * (256 + both - fx - fy)
+                        + spread(above_row[right]) * (fx - both)
+                        + spread(below_row[left]) * (fy - both)
+                        + spread(below_row[right]) * both;
+                    sum += (tap >> 2) & 0x3fff_3fff_3fff_3fff;
+                }
+                if hit {
+                    let bytes = sum.to_le_bytes();
+                    row[ix] = [bytes[1], bytes[3], bytes[5], bytes[7]];
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn projected_pixels_match_reference_bit_for_bit() {
+        let matrices = [
+            [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            [[0.55, 0.15, 0.], [-0.15, 0.55, 0.], [12., 10., 1.]],
+            [[0.866, 0.5, 0.], [-0.5, 0.866, 0.], [45., -18., 1.]],
+            [[0.65, 0.08, 0.], [-0.05, 0.72, 0.], [10., 8., 2.5]],
+            [[0.91, 0.12, 0.002], [-0.07, 1.03, -0.001], [11., -8., 1.]],
+            [[0.4, 0.05, 0.0005], [-0.03, 0.45, 0.0004], [20., 16., 1.]],
+            [[1.0, 0.0, 0.04], [0.0, 1.0, 0.0], [-20., 0., -0.5]],
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [5000., 5000., 1.]],
+            [[f64::NAN, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            [[1e-3, 0.0, 0.0], [0.0, 1e-3, 0.0], [1e-4, 1e-4, 1e-6]],
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1e10, 0.0, 1.0]],
+        ];
+        for (sw, sh) in [(1, 1), (2, 2), (3, 3), (73, 47), (129, 97)] {
+            let src: Vec<[u8; 4]> = (0..sw * sh)
+                .map(|i| {
+                    let x = (i as u64)
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    [(x >> 8) as u8, (x >> 16) as u8, (x >> 24) as u8, (x >> 32) as u8]
+                })
+                .collect();
+            let (dw, dh) = (81usize, 53usize);
+            for (src_frame, dst_frame) in [
+                (
+                    Frame { x: 0., y: 0., width: sw as f64, height: sh as f64 },
+                    Frame { x: 0., y: 0., width: dw as f64, height: dh as f64 },
+                ),
+                (
+                    Frame { x: -13., y: 7., width: sw as f64, height: sh as f64 },
+                    Frame { x: -9., y: 3., width: dw as f64, height: dh as f64 },
+                ),
+            ] {
+                for back in matrices {
+                    for (cols, rows) in [(0..dw, 0..dh), (5..77, 4..49)] {
+                        let sentinel = [0x11, 0x22, 0x33, 0x44];
+                        let mut actual = vec![sentinel; dw * dh];
+                        let mut expected = actual.clone();
+                        reference_project_pixels_into(
+                            &src,
+                            &mut expected,
+                            src_frame,
+                            dst_frame,
+                            back,
+                            (cols.clone(), rows.clone()),
+                        );
+                        project_pixels_into(
+                            &src,
+                            &mut actual,
+                            src_frame,
+                            dst_frame,
+                            back,
+                            (cols, rows),
+                            4,
+                        );
+                        assert_eq!(actual, expected, "{sw}x{sh} {back:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn classify_projected_span_rejects_cancellation_and_limit_overflow() {
+        let miss_src = Frame { x: 99_999_997.891_777_02, y: 0.0, width: 10.0, height: 10.0 };
+        let miss_dst = Frame { x: 0.0, y: 10_000_000.0, width: 32.0, height: 1.0 };
+        let miss_back = [
+            [0.048_068_260_420_607_474, 0.0, 2.375_161_980_252_817e-10],
+            [0.0, 0.0, 6.710_886_232_227_844],
+            [134_217_727.462_147_68, 5.0, -67_108_862.657_822_68],
+        ];
+        assert!(matches!(
+            classify_projected_span::<false>(
+                0.5,
+                31.5,
+                10_000_000.625,
+                miss_back,
+                miss_src,
+                [(10.0 - 1.0) * 256.0 - 256.0; 2],
+                [2560.0; 2],
+            ),
+            ProjectedSpan::Mixed
+        ));
+        let src = vec![[10u8, 20, 30, 255]; 100];
+        let mut actual = vec![[0u8; 4]; 32];
+        let mut expected = actual.clone();
+        reference_project_pixels_into(&src, &mut expected, miss_src, miss_dst, miss_back, (0..32, 0..1));
+        project_pixels_into(&src, &mut actual, miss_src, miss_dst, miss_back, (0..32, 0..1), 1);
+        assert_eq!(actual, expected);
+
+        let py = 1e14 + 0.625;
+        let b12 = 2f64.powi(26) / (py - 0.375);
+        let b22 = -(2f64.powi(26)) + 1.342_177_32;
+        let interior_back = [
+            [-0.048_068_260_420_607_474, 0.0, 2.375_161_980_252_817e-10],
+            [0.0, 0.0, b12],
+            [-134_217_727.462_147_68, 10.0 * 1.342_177_32, b22],
+        ];
+        let interior_src = Frame { x: -100_000_002.0, y: 0.0, width: 100.0, height: 100.0 };
+        let interior_dst = Frame { x: 0.0, y: 1e14, width: 32.0, height: 1.0 };
+        assert!(matches!(
+            classify_projected_span::<false>(
+                0.5,
+                31.5,
+                py,
+                interior_back,
+                interior_src,
+                [(100.0 - 1.0) * 256.0 - 256.0; 2],
+                [25_600.0; 2],
+            ),
+            ProjectedSpan::Mixed
+        ));
+        let src_100 = vec![[40u8, 50, 60, 255]; 100 * 100];
+        let mut actual_in = vec![[0u8; 4]; 32];
+        let mut expected_in = actual_in.clone();
+        reference_project_pixels_into(
+            &src_100,
+            &mut expected_in,
+            interior_src,
+            interior_dst,
+            interior_back,
+            (0..32, 0..1),
+        );
+        project_pixels_into(
+            &src_100,
+            &mut actual_in,
+            interior_src,
+            interior_dst,
+            interior_back,
+            (0..32, 0..1),
+            1,
+        );
+        assert_eq!(actual_in, expected_in);
+
+        let overflow_back = [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1e305],
+        ];
+        assert!(matches!(
+            classify_projected_span::<false>(
+                0.5,
+                31.5,
+                0.5,
+                overflow_back,
+                Frame { x: 0.0, y: 0.0, width: 100.0, height: 100.0 },
+                [(100.0 - 1.0) * 256.0 - 256.0; 2],
+                [25_600.0; 2],
+            ),
+            ProjectedSpan::Mixed
+        ));
+    }
+
+    #[test]
+    fn bilinear_u32_matches_u64_on_extreme_corners() {
+        let spread = |texel: u32| -> u64 {
+            let wide = u64::from(texel);
+            let wide = (wide | wide << 16) & 0x0000_ffff_0000_ffff;
+            (wide | wide << 8) & 0x00ff_00ff_00ff_00ff
+        };
+        let corners = [0x0000_0000u32, 0xffff_ffffu32, 0xff00_ff00u32, 0x00ff_00ffu32, 0x1234_5678u32];
+        for p00 in corners {
+            for p01 in corners {
+                for p10 in [0x0000_0000u32, 0xffff_ffffu32, 0xa5b4_c3d2u32] {
+                    for p11 in [0x0000_0000u32, 0xffff_ffffu32, 0x7f80_fe01u32] {
+                        for fx in [0u32, 1, 127, 128, 254, 255] {
+                            for fy in [0u32, 1, 127, 128, 254, 255] {
+                                let (lo, hi) = bilinear_u32(p00, p01, p10, p11, fx, fy);
+                                let both = (fx * fy + 128) >> 8;
+                                let [fxl, fyl, bothl] = [fx, fy, both].map(u64::from);
+                                let tap = spread(p00) * (256 + bothl - fxl - fyl)
+                                    + spread(p01) * (fxl - bothl)
+                                    + spread(p10) * (fyl - bothl)
+                                    + spread(p11) * bothl;
+                                let expected = (tap >> 2) & 0x3fff_3fff_3fff_3fff;
+                                let eb = expected.to_le_bytes();
+                                let lb = lo.to_le_bytes();
+                                let hb = hi.to_le_bytes();
+                                assert_eq!(
+                                    [lb[0], lb[1], hb[0], hb[1], lb[2], lb[3], hb[2], hb[3]],
+                                    eb,
+                                    "{p00:08x} {p01:08x} {p10:08x} {p11:08x} {fx} {fy}"
+                                );
+                            }
+                        }
+                    }
+                }
             }
         }
     }

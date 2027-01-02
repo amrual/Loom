@@ -35,11 +35,11 @@ public struct LoomFlightStandInQueue<Poster: AnyObject, Picture: AnyObject> {
             track.covered = picture.map { covers(poster, $0) } ?? false
             track.until = entry.until
             track.sampled = false
-            _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, &track, nil)
+            _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, &track, nil, nil, nil, nil, 0)
             if track.sample, let picture {
                 track.drawn = isDrawn(picture)
                 track.sampled = true
-                _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, &track, nil)
+                _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, &track, nil, nil, nil, nil, 0)
             }
             if track.drop { pass.dropped.append(poster) }
             if track.fade { pass.fading.append(poster) }

@@ -5,7 +5,7 @@ import LoomCoreAnimation
 import LoomGeometry
 
 public enum LoomHostedKeyframes {
-    private static func object(_ value: LoomAnimatedValue) -> Any {
+    static func object(_ value: LoomAnimatedValue) -> Any {
         switch value {
         case let .point(point): return NSValue(point: point)
         case let .size(size): return NSValue(rect: CGRect(origin: .zero, size: size))
@@ -17,7 +17,7 @@ public enum LoomHostedKeyframes {
         }
     }
 
-    fileprivate static func play(_ track: LoomLayerTrack, frames: [Any]? = nil, on layer: CALayer, key: String, at now: Double = CACurrentMediaTime(), completion: (() -> Void)? = nil) {
+    fileprivate static func play(_ track: LoomLayerTrack, frames: [Any]? = nil, on layer: CALayer, key: String? = nil, at now: Double = CACurrentMediaTime(), completion: (() -> Void)? = nil) {
         let values: [Any] = frames ?? track.values.map(object)
         if track.updatesGradient, let gradient = layer as? CAGradientLayer {
             if let end = values.last as? NSValue { gradient.endPoint = end.pointValue }
@@ -245,8 +245,8 @@ extension LoomNativeMotion {
         guard !enter.isEmpty else { return }
         view.wantsLayer = true
         guard let layer = view.layer else { return }
-        for (key, track) in tracks(size: layer.bounds.size, anchor: layer.anchorPoint, flipped: Self.isFlipped(view), from: LoomTransform3D(layer.transform), opacity: level ?? Double(layer.opacity), springPivot: springPivot) {
-            LoomHostedKeyframes.play(track, on: layer, key: key)
+        for track in tracks(size: layer.bounds.size, anchor: layer.anchorPoint, flipped: Self.isFlipped(view), from: LoomTransform3D(layer.transform), opacity: level ?? Double(layer.opacity), springPivot: springPivot) {
+            LoomHostedKeyframes.play(track, on: layer)
         }
     }
 
@@ -279,7 +279,7 @@ extension LoomNativeMotion {
             for key in Self.exitKeys { view.layer?.removeAnimation(forKey: key) }
         }
         for key in Self.appearKeys { layer.removeAnimation(forKey: key) }
-        for (key, track) in tracks { LoomHostedKeyframes.play(track, on: layer, key: key) }
+        for track in tracks { LoomHostedKeyframes.play(track, on: layer) }
         LoomLayerTransaction.commit()
     }
 }

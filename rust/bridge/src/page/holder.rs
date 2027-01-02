@@ -153,6 +153,7 @@ pub struct Holder {
     right: Option<Press>,
     keys: Keys,
     keys_to: Option<u64>,
+    reaches_field: bool,
     gesture: wheel::Gesture,
     drag: drops::Drag,
     heard: Vec<Heard>,
@@ -168,8 +169,9 @@ fn focused(page: u64) -> bool {
     with(page, |page| page.focused_identity()).is_some()
 }
 
-fn declines(page: u64, at: Point) -> bool {
-    with(page, |page| Some(page.session().declines_focus() || page.declines_focus_at(at).ok()?)) == Some(true)
+pub fn declines_press(page: u64, at: Point) -> bool {
+    with(page, |page| Some(page.session().declines_focus())) == Some(true)
+        && super::program::ask_page(page, &[crate::Input::Text("fieldTakesPress"), crate::Input::Double(at.x), crate::Input::Double(at.y)]).is_none_or(|field| field.is_empty())
 }
 
 pub fn inner_slots(page: u64) -> Vec<Slot> {
@@ -197,7 +199,7 @@ pub fn holds_slot(page: u64, name: &str) -> bool {
 
 impl Holder {
     pub fn new(page: u64) -> Self {
-        Self { page, at: Point::default(), rests: false, under: None, press: None, began: Point::default(), right: None, keys: Keys::Own, keys_to: None, gesture: Default::default(), drag: Default::default(), heard: Vec::new() }
+        Self { page, at: Point::default(), rests: false, under: None, press: None, began: Point::default(), right: None, keys: Keys::Own, keys_to: None, reaches_field: false, gesture: Default::default(), drag: Default::default(), heard: Vec::new() }
     }
 
     pub fn under(&self) -> Option<u64> {
@@ -231,6 +233,10 @@ impl Holder {
 
     pub fn keys_to(&self) -> Option<u64> {
         self.keys_to
+    }
+
+    pub fn reach_field(&mut self, reaches: bool) {
+        self.reaches_field = reaches;
     }
 
     pub fn holds_right(&self) -> bool {
@@ -355,6 +361,7 @@ impl Holder {
             return steps;
         }
         let (began, at) = (self.began, self.at);
+        self.reaches_field = false;
         steps.push(Step { page: held.page, pointer: Pointer::Cancel, at: Some(Point::default()) });
         self.enter(None, began, &mut steps);
         self.press = Some(Press::Outer);
@@ -369,7 +376,8 @@ impl Holder {
     }
 
     fn take_keys_by(&mut self, step: Step) {
-        if !step.at.is_some_and(|at| declines(step.page, at)) {
+        let declines = |at| (!self.reaches_field && declines_press(step.page, at)) || with(step.page, |page| page.declines_focus_at(at).ok()) == Some(true);
+        if !step.at.is_some_and(declines) {
             self.keys = self.under.map_or(Keys::Own, Keys::Inner);
             self.keys_to = Some(step.page);
         }

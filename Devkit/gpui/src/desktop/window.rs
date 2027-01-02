@@ -911,24 +911,6 @@ pub fn loom_host_blink_tick(index: usize, elapsed: f64) -> f64 {
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
-pub fn loom_host_scene_count(handle: u64) -> usize {
-    #[cfg(feature = "capture")]
-    { stage::scene_count(handle) }
-    #[cfg(not(feature = "capture"))]
-    { 0 }
-}
-
-#[cfg(feature = "desktop")]
-#[ffi_export]
-pub fn loom_host_scene_tick(handle: u64, index: usize, elapsed: f64) -> f64 {
-    #[cfg(feature = "capture")]
-    { stage::scene_tick(handle, index, elapsed).unwrap_or(-1.) }
-    #[cfg(not(feature = "capture"))]
-    { -1. }
-}
-
-#[cfg(feature = "desktop")]
-#[ffi_export]
 pub fn loom_host_scene_draw_ms(ms: f64) {
     #[cfg(feature = "capture")]
     SCENE_DRAW_SECONDS.set((ms.is_finite() && ms > 0.).then_some(ms / 1000.));

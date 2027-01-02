@@ -1137,7 +1137,7 @@ final class MacPageTests: XCTestCase, PageEvents {
             host.updateNow()
             XCTAssertTrue(host.focusField(id: "draft", selectAll: true))
             host.updateNow()
-            let row = try XCTUnwrap(host.pageRect(id: "row_41")), strip = LoomPageScroll(host.rowSession?.handle, named: "strip")?.scrollOffset.x
+            let row = try XCTUnwrap(host.pageRect(id: "row_41")), strip = LoomPageScroll(host.rowSession?.handle, target: .string("strip"))?.scrollOffset.x
             XCTAssertEqual(host.pageScroll?.scrollOffset.y, 1215, "\(original)")
 
             func tips() -> [LoomTooltipRegion] {
@@ -1158,7 +1158,7 @@ final class MacPageTests: XCTestCase, PageEvents {
                 XCTAssertEqual(host.pageScroll?.scrollOffset.y, 1215)
                 XCTAssertEqual(host.pageRect(id: "row_41"), row.offsetBy(dx: 0, dy: 30))
             }
-            XCTAssertEqual(LoomPageScroll(host.rowSession?.handle, named: "strip")?.scrollOffset.x, strip, "\(original)")
+            XCTAssertEqual(LoomPageScroll(host.rowSession?.handle, target: .string("strip"))?.scrollOffset.x, strip, "\(original)")
             XCTAssertEqual(app.value(of: "count"), 6, "\(original)")
             XCTAssertEqual(app.value(of: "fresh"), 2, "\(original)")
             XCTAssertEqual(app.value(of: "draft"), "hello there", "\(original)")

@@ -72,12 +72,7 @@ public final class LoomInteractionView: LoomPlatformView, LoomInteractionProxy {
     }
 
     func detach() {
-        #if LOOM_PORTABLE
         if superview === host { removeFromSuperview() }
         host = nil
-        #else
-        host = nil
-        removeFromSuperview()
-        #endif
     }
 }

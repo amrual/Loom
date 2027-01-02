@@ -32,7 +32,7 @@ pub fn input_files(path: &Path) -> Result<Vec<PathBuf>, String> {
                 ["test.loom", "mock.loom", "mock.json"]
                     .map(|ext| path.with_extension(ext))
                     .into_iter()
-                    .filter(|p| p.exists()),
+                    .filter(|p| p.is_file()),
             );
         }
         return Ok(found);
@@ -55,12 +55,17 @@ pub fn input_files(path: &Path) -> Result<Vec<PathBuf>, String> {
             }) {
                 continue;
             }
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let file_type = entry.file_type();
+            if file_type.as_ref().is_ok_and(|kind| kind.is_dir()) {
                 if !matches!(&*name, "submodules" | "third-party" | "node_modules") {
                     dirs.push(path)
                 }
             } else if name.ends_with(".loom") || name.ends_with(".mock.json") {
-                found.push(path)
+                let linked_directory =
+                    file_type.is_ok_and(|kind| kind.is_symlink()) && path.is_dir();
+                if !linked_directory {
+                    found.push(path);
+                }
             }
         }
     }
@@ -83,7 +88,7 @@ pub fn test_files(path: &Path, name: &Path) -> Result<Vec<PathBuf>, String> {
         } else {
             path.with_extension("test.loom")
         };
-        return if test.exists() {
+        return if test.is_file() {
             Ok(vec![test])
         } else {
             Err(format!("missing test file: {}", test.display()))

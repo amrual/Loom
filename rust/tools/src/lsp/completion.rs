@@ -1425,10 +1425,11 @@ impl Data<'_> {
             .label
             .as_ref()
             .and_then(|label| entry.parameters.iter().position(|p| equal(&p.name, label)));
+        let receiver = entry.kind == "stdlib" && (call.is_modifier || call.callee.contains('.'));
         let active = match (labelled, count) {
             (_, 0) => -1,
             (Some(at), _) => at as i64,
-            (None, _) => call.argument.min(count - 1) as i64,
+            (None, _) => (call.argument + usize::from(receiver)).min(count - 1) as i64,
         };
         Some(Help { entry, active })
     }
@@ -1437,6 +1438,17 @@ impl Data<'_> {
         let (units, symbols, index) = (self.units, self.symbols, self.index);
         let name = call.callee.as_str();
         let owner = name.split_once('.').map(|(owner, _)| owner);
+        let method = || {
+            let root = owner?;
+            let (_, member) = name.rsplit_once('.')?;
+            if !is_builtin(member)
+                || named(&symbols.aliases, root).is_some()
+                || !symbols.has_value(root, call.start)
+            {
+                return None;
+            }
+            index.doc(member).filter(|e| e.kind == "stdlib")
+        };
         let is_field = || {
             call.is_modifier
                 && physics::kinds("fields", None).contains(&name)
@@ -1482,6 +1494,7 @@ impl Data<'_> {
             self.library_entry(library, name, after_await)?.into()
         } else if let Some(entry) = index
             .doc(name)
+            .or_else(method)
             .filter(|e| !matches!(e.kind, "type" | "value" | "keyword"))
         {
             if entry.access.is_some_and(|a| a > self.trust) {

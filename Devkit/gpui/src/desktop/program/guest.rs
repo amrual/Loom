@@ -211,6 +211,9 @@ impl Page {
     }
 
     pub(super) fn gather(&self) {
+        if self.follow_focus_calls(false) && let Some(typist) = self.hand_keys().0 {
+            typist.publish();
+        }
         let stirs = loom_bridge::stirs(self.0.id);
         let was_stirred = self.0.stirs.replace(stirs) != stirs || !self.0.is_inner && window::follows_link();
         if !self.0.is_guest || !was_stirred && self.0.gathered.get() == Some(self.stirred()) {
@@ -437,6 +440,9 @@ impl Page {
     }
 
     pub(super) fn offers_text(&self, edit: &Edit<'_>) -> bool {
+        if edit.session & field::OWN != 0 {
+            return false;
+        }
         let is_of_host = field::is_of_host(edit.session);
         if edit.kind != PASTE && !is_of_host {
             self.notes_offer(edit.text.to_lowercase());

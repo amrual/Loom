@@ -471,12 +471,12 @@ final class RowPinsTests: LoomUITestCase {
 
 final class HostedScrollUpdateTests: LoomUITestCase {
     private func openSections(_ name: String = "section-scroll") throws -> LoomMacPageView {
-        let view = try openPage(Self.fixture(name), width: 300, height: 400, trust: .app, encoded: true)
-        view.frameClock.useManualTime(period: 1.0 / 60)
+        let view = try shown(openPage(Self.fixture(name), width: 300, height: 400, trust: .app, encoded: true))
+        view.frameClock.drive(period: 1.0 / 60, from: CACurrentMediaTime())
         view.onEmit = { [weak view] _, values in
             DispatchQueue.main.async { view?.runtime.set("told", values[0]) }
         }
-        return shown(view)
+        return view
     }
 
     private func checkUpdates(_ view: LoomMacPageView, waitForOffset: Bool = false, changes: () -> Void) {
@@ -500,16 +500,16 @@ final class HostedScrollUpdateTests: LoomUITestCase {
     func testOffsetHandlersDuringJumps() throws {
         for variable in [false, true] {
             let view = try openSections(variable ? "section-scroll-variable" : "section-scroll")
-            let clock = view.frameClock
             let targets = variable ? [1736, 4122, 9584, 6200] : [8000, 900, 5200]
             var corrected = 0
             for (i, target) in targets.enumerated() {
-                let start = Double(i * 10 + 1)
-                clock.advanceManual(to: start)
+                let start = CACurrentMediaTime()
+                view.frameClock.advanceManual(to: start)
                 if variable {
                     checkUpdates(view, waitForOffset: true) {
                         view.jumpRows(in: "feed", to: CGFloat(target), duration: i.isMultiple(of: 2) ? 1 : 0)
-                        clock.advanceManual(to: start + 2)
+                        view.updateNow()
+                        view.frameClock.advanceManual(to: start + 2)
                     }
                     let y = try XCTUnwrap(view.scrollView("feed")).scrollOffset.y
                     if y != CGFloat(target) { corrected += 1 }
@@ -517,7 +517,7 @@ final class HostedScrollUpdateTests: LoomUITestCase {
                     XCTAssertEqual(view.element(id: "label")?.style.text, "section \(Int(y / 100))")
                 } else {
                     view.jumpRows(in: "feed", to: CGFloat(target), duration: 1)
-                    clock.advanceManual(to: start + 0.1)
+                    view.frameClock.advanceManual(to: start + 0.1)
                     checkUpdates(view) { view.runtime.set("tick", .int(i + 1)) }
                     let motion = try XCTUnwrap(view.shownScroll(in: "feed"))
                     XCTAssertTrue(motion.jumps)
@@ -537,7 +537,6 @@ final class HostedScrollUpdateTests: LoomUITestCase {
     func testSeedSevenJumpsMatchInstantPixels() throws {
         let animated = try openSections()
         let instant = try openSections()
-        let clock = animated.frameClock
         let jumps: [(CGFloat, [Double])] = [
             (6997, [0.4995172149039466, 0.6340450523218178]),
             (5626, [0.4987871902637294, 0.5600551473138059, 0.8924176484928733]),
@@ -562,14 +561,14 @@ final class HostedScrollUpdateTests: LoomUITestCase {
         ]
         for (i, jump) in jumps.enumerated() {
             let (target, moments) = jump
-            let start = Double(i * 10 + 1)
-            clock.advanceManual(to: start)
+            let start = CACurrentMediaTime() + Double(i * 10)
+            animated.frameClock.advanceManual(to: start)
             animated.jumpRows(in: "feed", to: target, duration: 1)
             for (change, moment) in moments.enumerated() {
-                clock.advanceManual(to: start + moment)
+                animated.frameClock.advanceManual(to: start + moment)
                 checkUpdates(animated) { animated.runtime.set("tick", .int(i * 10 + change)) }
             }
-            clock.advanceManual(to: start + 2)
+            animated.frameClock.advanceManual(to: start + 2)
             XCTAssertEqual(animated.shownScroll(in: "feed")?.jumps, false)
             instant.scrollRows(in: "feed", to: target, animated: false)
             instant.runtime.set("tick", .int(i * 10 + moments.count - 1))

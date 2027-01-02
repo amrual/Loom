@@ -711,6 +711,114 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn studio_reads_ranked_sections_case_insensitive_ids_and_continued_pages() {
+        let mut words = Vec::new();
+        scan("TextField buttons", |word| words.push(stem(word)));
+        assert_eq!(words, ["text", "field", "button"]);
+        let found = terms("scroll to bottom");
+        assert_eq!(
+            found.iter().map(|term| term.text.as_str()).collect::<Vec<_>>(),
+            ["scroll", "to", "bottom"]
+        );
+        assert_eq!(
+            found.iter().map(|term| term.phrase).collect::<Vec<_>>(),
+            [true, false, true]
+        );
+
+        let page_section = Section {
+            id: "guide".into(),
+            title: "Scroll".into(),
+            kind: "guide".into(),
+            names: String::new(),
+            keywords: String::new(),
+            text: "Scroll to bottom\n".repeat(100),
+            prior: 1.,
+        };
+        let unicode = Section {
+            id: "café".into(),
+            title: "Café".into(),
+            kind: "guide".into(),
+            names: String::new(),
+            keywords: String::new(),
+            text: "Coffee".into(),
+            prior: 1.,
+        };
+        let index = Index::new(vec![page_section.clone(), page_section.clone(), unicode.clone()]);
+        assert_eq!(index.sections.len(), 2);
+        let kinds = vec!["guide".to_owned()];
+        let hits = index.ranked("scroll to bottom", Some(&kinds), 10);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].section, &page_section);
+        assert_eq!(hits[0].parts.len(), found.len());
+        assert!(hits[0].matched.contains("scroll"));
+        assert!(hits[0].score > 0.);
+        assert!(index.ranked("scroll", None, 0).is_empty());
+        assert_eq!(index.section("guide"), Some(&page_section));
+        assert_eq!(index.section("GUIDE"), Some(&page_section));
+        assert_eq!(index.section("CAFÉ"), Some(&unicode));
+        assert_eq!(index.section("missing"), None);
+
+        let (text, next) = index.page("guide", 1, 1300).unwrap();
+        assert_eq!(next, 2);
+        assert!(text.ends_with("… next: "));
+        let (paged, next_part) = contents(&page_section.text, &page_section.title, 1, 1300);
+        assert_eq!(next_part, 2);
+        assert!(paged.starts_with("Scroll: part 1 of 2"));
+        assert!(paged.ends_with("… next part: "));
+    }
+
+    #[test]
+    fn shown_search_respects_budget_kinds_limits_and_link_order() {
+        let long = Section {
+            id: "example/long".into(),
+            title: "Zzquokka".into(),
+            kind: "example".into(),
+            names: "zzquokka".into(),
+            keywords: String::new(),
+            text: "zzquokka é🙂\n".repeat(600),
+            prior: 1.,
+        };
+        let short = Section {
+            id: "quokka".into(),
+            title: "Quokka".into(),
+            kind: "example".into(),
+            names: "quokka".into(),
+            keywords: String::new(),
+            text: "A short quokka.".into(),
+            prior: 1.,
+        };
+        let index = Index::new(vec![long, short]);
+        let (found, wanted) = index
+            .shown("zzquokka", None, 8, 6000, |id| Some(format!("widget_docs(\"{id}\")")))
+            .unwrap();
+        assert_eq!(wanted, None);
+        assert!(found.starts_with(
+            "1 section for \"zzquokka\", best first. Read one with widget_docs(\"<id>\"); a long one continues with part 2, 3, …\n"
+        ));
+        assert!(found.ends_with("\n… continues: widget_docs(\"example/long\")"));
+        assert!(found.len() < 6100);
+        let views = vec!["view".to_owned()];
+        assert!(index.shown("zzquokka", Some(&views), 8, 6000, |id| Some(id.to_owned())).is_none());
+        assert!(index.shown("zzquokka", None, 0, 6000, |id| Some(id.to_owned())).is_none());
+
+        let mut asked = Vec::new();
+        let record = |asked: &mut Vec<String>, id: &str| {
+            asked.push(id.to_owned());
+            Some(format!("link{}({id})", asked.len()))
+        };
+        assert!(index.shown("zzmissing", None, 8, 6000, |id| record(&mut asked, id)).is_none());
+        assert!(asked.is_empty());
+        let (short_found, _) =
+            index.shown("quokka", None, 8, 6000, |id| record(&mut asked, id)).unwrap();
+        assert!(short_found.contains("Read one with link1(<id>);"));
+        assert_eq!(asked, ["<id>"]);
+        let (long_found, _) =
+            index.shown("zzquokka", None, 8, 6000, |id| record(&mut asked, id)).unwrap();
+        assert!(long_found.ends_with("\n… continues: link3(example/long)"));
+        assert_eq!(asked, ["<id>", "<id>", "example/long"]);
+    }
 }
 
 pub fn excerpt(text: &str, matched: &HashSet<&str>, width: usize) -> String {
@@ -917,9 +1025,19 @@ impl Index {
         Some((out, None))
     }
 
+    pub fn section(&self, id: &str) -> Option<&Section> {
+        self.sections.iter().find(|s| s.id == id).or_else(|| {
+            if id.is_ascii() {
+                self.sections.iter().find(|s| s.id.eq_ignore_ascii_case(id))
+            } else {
+                let lower = id.to_lowercase();
+                self.sections.iter().find(|s| s.id.to_lowercase() == lower)
+            }
+        })
+    }
+
     pub fn page(&self, id: &str, part: usize, limit: usize) -> Option<(String, usize)> {
-        let section = self.sections.iter().find(|s| s.id == id)
-            .or_else(|| self.sections.iter().find(|s| s.id.eq_ignore_ascii_case(id)))?;
+        let section = self.section(id)?;
         Some(page(&section.text, &section.id, &section.title, part, limit))
     }
 

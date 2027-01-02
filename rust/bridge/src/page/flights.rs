@@ -63,16 +63,20 @@ pub(super) fn route(s: &Snapshot<'_, '_>, identity: u64, mounted: bool, out: &mu
     write_route(s, at, rt::place(s, at, None)?.0, mounted, out)
 }
 
-pub(super) fn covers(s: &Snapshot<'_, '_>, ids: &[Input<'_>], out: &mut Writer) -> Option<()> {
-    if ids.len() > mac_display::MOST_ROUTES {
+pub(super) fn covers(s: &Snapshot<'_, '_>, ids: &[Input<'_>], serials: &[Input<'_>], out: &mut Writer) -> Option<()> {
+    if ids.len() != serials.len() || ids.len() > mac_display::MOST_ROUTES {
         return None;
     }
-    let items = s.session.instances();
-    let mut targets = HashSet::new();
-    let bounds = ids
-        .iter()
-        .filter_map(|id| {
-            let Input::Int(identity) = *id else { return None };
+    let mut groups = std::collections::HashMap::<i64, Vec<usize>>::new();
+    for (index, &serial) in serials.iter().enumerate() {
+        if matches!(serial, Input::Null) { continue; }
+        let Input::Int(serial) = serial else { return None };
+        groups.entry(serial).or_default().push(index);
+    }
+    for group in groups.values() {
+        let mut targets = HashSet::new();
+        let bounds = group.iter().filter_map(|&index| {
+            let Input::Int(identity) = ids[index] else { return None };
             let at = s.layout.mounted_instance(InstanceId(identity as u64))? as usize;
             let spec = rt::target_spec(s.session, at, None)?;
             let (frame, _) = rt::place(s, at, None)?;
@@ -83,14 +87,15 @@ pub(super) fn covers(s: &Snapshot<'_, '_>, ids: &[Input<'_>], out: &mut Writer) 
                 targets.insert(at as u32);
             }
             Some(rt::content(spec.inset, frame))
-        })
-        .reduce(rt::union)?;
-    for (at, name, cover) in stand_in_images(s, &targets, bounds)? {
-        out.u64(cover.target.0)?;
-        out.string(&name)?;
-        out.u32(items[at].node.0)?;
-        out.u32(mac_display::name(items, at))?;
-        out.floats(&[cover.crop.x, cover.crop.y, cover.crop.width, cover.crop.height])?;
+        }).reduce(rt::union);
+        let Some(bounds) = bounds else { continue };
+        for (at, name, cover) in stand_in_images(s, &targets, bounds)? {
+            let &index = group.iter().find(|&&index| matches!(ids[index], Input::Int(id) if id as u64 == cover.target.0))?;
+            out.count(index)?;
+            out.string(&name)?;
+            out.count(at)?;
+            out.floats(&[cover.crop.x, cover.crop.y, cover.crop.width, cover.crop.height])?;
+        }
     }
     Some(())
 }

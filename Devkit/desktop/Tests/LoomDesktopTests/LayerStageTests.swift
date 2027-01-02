@@ -472,7 +472,7 @@ final class LayerStageTests: LayerWindowTestCase {
         mask.path = try XCTUnwrap(LoomShapePath(data: "M20 10 C20 15.522847498307936 15.522847498307936 20 10 20 S0 15.522847498307936 0 10 S4.477152501692064 0 10 0 S20 4.477152501692064 20 10 Z"))
         cut.mask = mask
         let revealed = swatch(160, "plusL"), window = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 10, height: 20))
-        (window.name, window.backgroundColor, window.cornerRadius) = (LoomKeyframeMirrorSampling.maskName, .black, 5)
+        (window.name, window.backgroundColor, window.cornerRadius) = (LoomKeyframeMask.layerName, .black, 5)
         revealed.mask = window
         for layer in [parent, framed, painted, cut, revealed] { root.addSublayer(layer) }
         try hosted(root, over: ground(CGRect(origin: .zero, size: size), solid(under)))

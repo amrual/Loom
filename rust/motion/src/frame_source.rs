@@ -164,6 +164,7 @@ struct Element {
     told: Option<String>,
     has_failed: bool,
     shown_in_view: bool,
+    is_still_reel: bool,
 }
 
 pub struct FrameStore<P = FramePixels> {
@@ -475,20 +476,22 @@ impl<P> FrameStore<P> {
         if is_broken {
             shown.events.retain(|event| !matches!(event, MediaEvent::Ended { .. }));
         }
+        self.unplay(element);
         let name = self.elements.remove(&element).map(|known| known.name).filter(|known| known == name).unwrap_or_else(|| name.to_owned());
-        self.elements.insert(element, Element { name, clock: id, frame, picture, index, ahead, turn, told, has_failed, shown_in_view: is_shown });
+        self.elements.insert(element, Element { name, clock: id, frame, picture, index, ahead, turn, told, has_failed, shown_in_view: is_shown, is_still_reel: false });
         shown
     }
 
     pub fn end(&mut self, owner: u64) {
         let turn = self.turns.get(&owner).copied().unwrap_or(0);
+        self.release_reels(owner, Some(turn));
         self.elements.retain(|&(of, _), element| of != owner || element.turn == turn);
         self.refused.retain(|&(of, _), &mut (_, shown)| of != owner || shown == turn);
         self.sweep();
     }
 
     pub fn close(&mut self, owner: u64) {
-        self.release_reels(owner);
+        self.release_reels(owner, None);
         self.turns.remove(&owner);
         self.kept_owners.remove(&owner);
         self.clocks.retain(|id, _| !matches!(id, ClockId::Shared(page, _) | ClockId::Own(page, _) if *page == owner));
@@ -514,7 +517,7 @@ impl<P> FrameStore<P> {
         }
         if stale.is_empty() { return; }
         for &owner in &stale {
-            self.release_reels(owner);
+            self.release_reels(owner, None);
             self.turns.remove(&owner);
             self.kept_owners.remove(&owner);
         }

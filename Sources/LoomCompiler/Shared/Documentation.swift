@@ -6,11 +6,6 @@ public struct LoomParameterDoc: Equatable {
     public let type, defaultValue: String?
     public let optional: Bool, summary: String?
 
-    public init(name: String, type: String? = nil, defaultValue: String? = nil, optional: Bool = false, summary: String? = nil) {
-        (self.name, self.type, self.defaultValue) = (name, type, defaultValue)
-        (self.optional, self.summary) = (optional, summary)
-    }
-
     public var displayLabel: String {
         var out = name
         if optional && defaultValue == nil { out += "?" }
@@ -29,7 +24,7 @@ public enum LoomDocSource: Equatable {
 }
 
 public struct LoomDocEntry: Equatable {
-    public enum Kind: String, Equatable, CaseIterable {
+    public enum Kind: String, Equatable {
         case pure, action, source, async, view, component, modifier, stdlib, timer
         case library, state, field, enumCase, type, keyword, token, string, value
     }

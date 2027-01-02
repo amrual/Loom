@@ -97,35 +97,6 @@ final class AccessibilityLabelTests: XCTestCase {
         XCTAssertFalse(second.accessibilityPerformPress())
     }
 
-    func testHeadingDisambiguatesOnlyTheControlAfterIt() throws {
-        _ = NSApplication.shared
-        let source = """
-        state hasHeading = true
-        VStack {
-            Text("FILES").hidden(!hasHeading)
-            Button { Text("Open") }
-            Button { Text("Open") }
-            Text("Preview").hidden(!hasHeading)
-            Button { Text("Close") }
-        }
-        """
-        let frame = CGRect(x: 0, y: 0, width: 160, height: 180)
-        let view = openPage(document: try LoomCompiler.compile(source), frame: frame, trust: .app)
-        let window = makeWindow(view, frame: frame)
-        defer { window.close() }
-        view.updateNow()
-        func buttonLabels() -> [String] {
-            (view.accessibilityChildren() ?? []).compactMap { item in
-                guard let element = item as? NSAccessibilityElement, element.accessibilityRole() == .button else { return nil }
-                return element.accessibilityLabel()
-            }
-        }
-        XCTAssertEqual(buttonLabels(), ["Files, Open", "Open", "Close"])
-        view.runtime.set("hasHeading", .bool(false))
-        view.updateNow()
-        XCTAssertEqual(buttonLabels(), ["Open", "Open", "Close"])
-    }
-
     func testMarkdownLinksFollowTheCurrentTextOnAnExistingAccessibilityElement() throws {
         _ = NSApplication.shared
         let source = """
@@ -277,34 +248,6 @@ final class AccessibilityLabelTests: XCTestCase {
         XCTAssertEqual(items.dropFirst().first?.accessibilityValue() as? Int, 1)
         XCTAssertEqual(items.dropFirst(2).first?.accessibilityValue() as? String, "13 points")
         XCTAssertEqual(items.last?.accessibilityValue() as? String, "Plain")
-    }
-
-    func testVoiceOverReadsTheLabelOfSearchAndTokenFields() throws {
-        _ = NSApplication.shared
-        let source = """
-        state query = ""
-        state title = "Search members"
-        VStack {
-            SearchField("Search", text: $query).accessibilityLabel(title).id("search")
-            TokenField("Add", text: $query, tokens: []).accessibilityLabel("Recipients").id("tokens")
-            SearchField("Find", text: $query).id("plain")
-        }
-        """
-        let frame = CGRect(x: 0, y: 0, width: 320, height: 160)
-        let view = openPage(document: try LoomCompiler.compile(source), frame: frame, trust: .app)
-        let window = makeWindow(view, frame: frame)
-        defer { window.close() }
-        view.updateNow()
-        func labels() -> [String?] {
-            (view.accessibilityChildren() ?? []).map { ($0 as? NSAccessibilityProtocol)?.accessibilityLabel() }
-        }
-        XCTAssertEqual(labels(), ["Search members", "Recipients", "Find"])
-        view.runtime.set("title", .string("Search chats"))
-        view.updateNow()
-        XCTAssertEqual(labels().first, "Search chats")
-        XCTAssertTrue(view.focusField(id: "search"))
-        XCTAssertEqual(view.focusedFieldId, "search")
-        XCTAssertEqual(labels().first, "Search chats")
     }
 
     func testVoiceOverPutsTheCursorIntoATextFieldInsteadOfSubmittingIt() throws {

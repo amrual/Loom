@@ -141,6 +141,7 @@ pub(super) struct Hands {
     begins: Cell<bool>,
     is_swept: Cell<bool>,
     is_unphased: Cell<bool>,
+    kept: Cell<Option<f64>>,
     is_finger: Cell<bool>,
     resting: Cell<Option<([f64; 2], u64)>>,
     rests: Cell<u64>,
@@ -332,6 +333,7 @@ impl Page {
     }
 
     pub(super) fn hand_keys(&self) -> (Option<Self>, bool) {
+        self.follow_focus_calls(true);
         if self.is_alone() {
             return (Some(self.clone()), false);
         }
@@ -593,8 +595,14 @@ impl Page {
             || matches!(ground, Ground::Inner(page, at) if self.held(page).is_some_and(|page| page.is_over_pager([at.x, at.y])))
     }
 
+    fn holds_axis(&self, at: [f64; 2]) -> bool {
+        self.ask(&[Input::Text("wheelAxis")]).is_some() || self.inner_under(at).is_some_and(|(page, local)| page.holds_axis(local))
+    }
+
     pub(super) fn scroll(&self, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) {
-        if is_precise && !self.0.hands.is_swept.get() && by[0].abs() > by[1].abs() && self.is_over_pager(at) {
+        let now = self.0.view.get().now;
+        let is_kept = self.0.hands.kept.get().is_some_and(|since| now - since <= REST);
+        if is_precise && !self.0.hands.is_swept.get() && !is_kept && by[0].abs() > by[1].abs() && self.is_over_pager(at) {
             self.begin_sweep(true, false);
             self.0.hands.is_unphased.set(true);
         }
@@ -611,9 +619,14 @@ impl Page {
             };
             let [x, y] = at;
             let places = || loom_bridge::scroll_places(self.0.id, Point { x, y });
-            let before = (!is_precise && self.is_led()).then(places);
-            if !self.roll(if is_precise { Roll::Finger } else { Roll::Notch }, at, by, [phase, PHASE_NONE], None, modifiers) && before.is_some_and(|before| places() == before) {
+            let before = (is_precise || self.is_led()).then(places);
+            let is_taken = self.roll(if is_precise { Roll::Finger } else { Roll::Notch }, at, by, [phase, PHASE_NONE], None, modifiers);
+            if !is_taken && !is_precise && before.as_ref().is_some_and(|before| places() == *before) {
                 self.host_takes_wheel(Turn::Left, at, by, is_precise, modifiers);
+            }
+            let is_upright = || by[1].abs() > by[0].abs() && (is_taken || before.is_some_and(|before| places() != before) || self.holds_axis(at));
+            if is_precise && !hands.is_swept.get() && (is_kept || is_upright()) {
+                hands.kept.set(Some(now));
             }
         }
     }
@@ -749,12 +762,21 @@ impl Page {
         let [x, y] = at;
         if pointer == Pointer::Press {
             self.0.hands.pressed_with.set([clicks, modifiers]);
+            let reaches = self.reaches_field(at);
+            self.0.holder.borrow_mut().reach_field(reaches);
         }
         if !matches!(pointer, Pointer::Move { held: true } | Pointer::RightDrag) {
             self.ask_views(Point { x, y }, Asks::Pointer);
         }
         let steps = self.0.holder.borrow_mut().pointer(pointer, Point { x, y }, |slot, at| self.held_at(slot, at));
         self.follow_steps(pointer, steps, at, clicks, modifiers)
+    }
+
+    fn reaches_field(&self, at: [f64; 2]) -> bool {
+        self.inner_under(at).is_some_and(|(page, spot)| {
+            let [x, y] = point(spot);
+            page.ask(&[Input::Text("fieldTakesPress"), x, y]).is_some_and(|field| !field.is_empty()) || page.reaches_field(spot)
+        })
     }
 
     pub(super) fn hand_on_press(&self) {
@@ -778,6 +800,9 @@ impl Page {
         let hands = &self.0.hands;
         let keys_to = self.0.holder.borrow().keys_to();
         if let Some(took) = keys_to {
+            if !self.0.is_inner {
+                self.forget_focus_calls();
+            }
             let others = self.0.inner.borrow().iter().filter(|held| held.page.0.id != took).map(|held| held.page.clone()).collect::<Vec<_>>();
             others.iter().for_each(Self::rest);
             if took != self.0.id {
@@ -940,7 +965,7 @@ impl Page {
                 self.give(at, flags(modifiers), None, &rows[usize::from(!keeps_focus)..]);
                 match self.closed_search(at) {
                     _ if self.grabs_body(at) => hands.holds_body.set(true),
-                    _ if keeps_focus || keeps_keys || self.read(|page| page.session.declines_focus()) == Some(true) => (),
+                    _ if keeps_focus || keeps_keys || loom_bridge::declines_press(self.0.id, Point { x: at[0], y: at[1] }) => (),
                     Some(field) => self.type_row(&[Input::Int(typing::FOCUS), Input::Int(field as i64), Input::Int(0)]),
                     None => self.focus(Input::Null, at, clicks, is_shifted),
                 }
@@ -1024,6 +1049,10 @@ impl Page {
 
     fn keeps_shortcuts(&self) -> bool {
         self.with(|page| page.keeps_shortcuts()) == Some(true)
+    }
+
+    pub(super) fn types_secret(&self) -> bool {
+        field::is_secure() || self.tree().iter().any(|page| (page.0.hands.types.get() || page.focused().is_some()) && page.holds_secret())
     }
 
     fn focused(&self) -> Option<InstanceId> {
@@ -1225,11 +1254,19 @@ impl Page {
             return;
         }
         let (typist, is_moved) = self.hand_keys();
-        let Some(typist) = typist else { return };
+        let Some(typist) = typist else {
+            if !is_for_host {
+                self.host_takes_text(&edit);
+            }
+            return;
+        };
         if is_moved {
             return typist.publish();
         }
         if typist.0.hands.editor.get().is_none() {
+            if edit.session & field::OWN != 0 {
+                return;
+            }
             if !is_for_host && self.host_takes_text(&edit) {
                 return;
             }
@@ -1386,7 +1423,8 @@ fn typed(edit: Edit<'_>) {
     if let Some(page) = touched() {
         let waits = matches!(edit.kind, 0 | REPEATED_TEXT) && edit.range.is_none() && !edit.text.is_empty() && page.is_led();
         if waits {
-            page.hear(Typed::Text { text: edit.text.to_owned(), is_repeated: edit.kind != 0, physical: edit.physical });
+            let is_of_page = edit.session & field::OWN != 0 && (page.types_secret() || !page.is_covered());
+            page.hear(Typed::Text { text: edit.text.to_owned(), is_repeated: edit.kind != 0, physical: edit.physical, session: if is_of_page { edit.session } else { 0 } });
         } else {
             page.type_text(edit);
         }

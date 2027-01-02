@@ -10,7 +10,6 @@ use crate::{
     values::{Arena, Result},
 };
 use loom_motion::{Curve, CurveKind, Flight, Jump, NavigationPlan, clamped};
-use std::collections::HashMap;
 
 const SETTLING_ROUNDS: usize = 3;
 
@@ -81,14 +80,14 @@ struct Navigation {
 #[derive(Default)]
 pub struct Navigations {
     next: u64,
-    moving: HashMap<u64, Navigation>,
+    moving: Vec<Navigation>,
     landed: Vec<(u64, bool)>,
 }
 
 pub(crate) struct Row {
     key: Value,
     storage: Arena,
-    hint: Option<(InstanceId, u32)>,
+    hint: std::cell::Cell<Option<(InstanceId, u32)>>,
 }
 
 impl Row {
@@ -100,12 +99,12 @@ impl Row {
         Some(Box::new(Self {
             key,
             storage,
-            hint: None,
+            hint: Default::default(),
         }))
     }
 
     pub(crate) fn target(
-        &mut self,
+        &self,
         layout: &PageLayout,
         session: &mut Session<'_>,
         order: &Order,
@@ -113,30 +112,35 @@ impl Row {
     ) -> Option<f64> {
         let scroll = layout.live(InstanceId(order.owner))?;
         layout.pin_groups(scroll).find_map(|(list, origin, rows)| {
-            let hint = self.hint.filter(|h| h.0 == list).map(|h| h.1);
+            let hint = self.hint.get().filter(|h| h.0 == list).map(|h| h.1);
             let index = session
                 .held_row_index(list, self.key, &self.storage, hint)
                 .ok()??;
             let top = rows.offsets.get(index as usize)?;
-            self.hint = Some((list, index));
+            self.hint.set(Some((list, index)));
             Some(clamped(origin + top - order.row_offset, limit))
         })
     }
 }
 
 impl Navigations {
+    fn index(&self, owner: u64) -> std::result::Result<usize, usize> {
+        self.moving.binary_search_by_key(&owner, |motion| motion.ticket.owner)
+    }
+
     pub(crate) fn cancel(&mut self, owner: InstanceId) {
         self.end(owner.0, false);
     }
 
     pub(crate) fn stop_placed(&mut self, owner: InstanceId) {
-        if self.moving.get(&owner.0).is_some_and(Navigation::is_drawn) {
+        if self.flight(owner).is_some() {
             self.end(owner.0, false);
         }
     }
 
     fn end(&mut self, owner: u64, landed: bool) {
-        if let Some(motion) = self.moving.remove(&owner)
+        if let Ok(at) = self.index(owner)
+            && let motion = self.moving.remove(at)
             && motion.is_drawn()
         {
             self.landed.push((motion.ticket.number, landed));
@@ -152,7 +156,7 @@ impl Navigations {
     }
 
     pub(crate) fn begin(&mut self, now: f64) {
-        for motion in self.moving.values_mut().filter(|motion| motion.is_drawn()) {
+        for motion in self.moving.iter_mut().filter(|motion| motion.is_drawn()) {
             motion
                 .flight
                 .iter_mut()
@@ -161,19 +165,18 @@ impl Navigations {
     }
 
     pub(crate) fn is_moving(&self) -> bool {
-        self.moving.values().any(Navigation::is_drawn)
+        self.moving.iter().any(Navigation::is_drawn)
     }
 
     pub(crate) fn flight(&self, owner: InstanceId) -> Option<&Flight> {
         self.moving
-            .get(&owner.0)
+            .get(self.index(owner.0).ok()?)
             .filter(|motion| motion.is_drawn())?
             .flight
             .as_ref()
     }
 
     pub(crate) fn step<H: TextHost>(
-        &mut self,
         layout: &mut PageLayout,
         session: &mut Session<'_>,
         host: &mut H,
@@ -181,18 +184,15 @@ impl Navigations {
         now: f64,
         draws: bool,
     ) -> Result<()> {
-        let mut owners: Vec<_> = (self.moving.iter())
-            .filter(|(_, motion)| motion.is_drawn())
-            .map(|(&owner, _)| owner)
-            .collect();
-        owners.sort_unstable();
-        for owner in owners {
-            let Some(motion) = self.moving.get_mut(&owner) else {
-                continue;
-            };
-            let landed = motion.step(layout, session, host, viewport, now, draws)?;
-            if let Some(landed) = landed {
-                self.end(owner, landed);
+        let mut at = 0;
+        while let Some(motion) = layout.navigation.moving.get(at) {
+            if motion.is_drawn()
+                && let Some(landed) = Navigation::step(at, layout, session, host, viewport, now, draws)?
+            {
+                let ticket = layout.navigation.moving.remove(at).ticket;
+                layout.navigation.landed.push((ticket.number, landed));
+            } else {
+                at += 1;
             }
         }
         Ok(())
@@ -224,10 +224,12 @@ impl Navigations {
             answer.ignore = true;
             return answer;
         }
+        let index = self.index(order.owner);
         if animate
-            && let Some(previous) = self.moving.get(&order.owner)
+            && let Ok(at) = index
+            && let previous = &self.moving[at]
             && let Some(flight) = &previous.flight
-            && previous.row.as_ref().map(|r| r.hint) == row.as_ref().map(|r| r.hint)
+            && previous.row.as_ref().map(|r| r.hint.get()) == row.as_ref().map(|r| r.hint.get())
             && (flight.to == target
                 || flight.goes_to_bottom()
                     && answer.bottom
@@ -238,8 +240,8 @@ impl Navigations {
             answer.ticket = previous.ticket;
             return answer;
         }
-        if let Some(previous) = self.moving.remove(&order.owner) {
-            answer.replaced = previous.ticket;
+        if let Ok(at) = index {
+            answer.replaced = self.moving.remove(at).ticket;
         }
         if animate && !NavigationPlan::is_settled(old, target) {
             self.next = self.next.wrapping_add(1).max(1);
@@ -250,7 +252,7 @@ impl Navigations {
             };
             answer.ticket = ticket;
             self.moving.insert(
-                order.owner,
+                index.unwrap_or_else(|at| at),
                 Navigation {
                     ticket,
                     order,
@@ -264,9 +266,8 @@ impl Navigations {
     }
 
     pub(crate) fn place(
-        &mut self,
+        layout: &mut PageLayout,
         ticket: Ticket,
-        layout: &PageLayout,
         session: &mut Session<'_>,
         before: f64,
         placed: f64,
@@ -274,57 +275,43 @@ impl Navigations {
         scale: f64,
         now: f64,
     ) -> Frame {
-        self.update(ticket, |motion| {
-            let aim = if let Some(row) = &mut motion.row {
-                let Some(target) = row.target(layout, session, &motion.order, limit) else {
-                    return Frame::default();
-                };
-                Some(target)
-            } else {
-                None
+        let Ok(at) = layout.navigation.index(ticket.owner) else { return Frame::default() };
+        let motion = &layout.navigation.moving[at];
+        if motion.ticket != ticket { return Frame::default() }
+        let aim = if let Some(row) = &motion.row {
+            let Some(target) = row.target(layout, session, &motion.order, limit) else {
+                layout.navigation.end(ticket.owner, false);
+                return Frame::default();
             };
-            let mut frame = motion.place(before, placed, limit, scale, now, aim);
-            frame.bottom = NavigationPlan::is_settled(frame.offset, limit);
-            frame
-        })
+            Some(target)
+        } else {
+            None
+        };
+        let mut frame = layout.navigation.moving[at].place(before, placed, limit, scale, now, aim);
+        frame.bottom = NavigationPlan::is_settled(frame.offset, limit);
+        if !frame.active { layout.navigation.end(ticket.owner, false); }
+        frame
     }
 
     pub(crate) fn advance(
-        &mut self,
+        layout: &mut PageLayout,
         ticket: Ticket,
-        layout: &PageLayout,
         session: &mut Session<'_>,
         current: f64,
         limit: f64,
     ) -> Frame {
-        self.update(ticket, |motion| {
-            if motion.flight.is_none() {
-                return Frame::default();
-            }
-            let target = match &mut motion.row {
-                Some(row) => row.target(layout, session, &motion.order, limit),
-                None => Some(motion.order.target),
-            };
-            Frame {
-                landed: target.is_some_and(|target| NavigationPlan::is_settled(current, target)),
-                ..Default::default()
-            }
-        })
-    }
-
-    fn update(&mut self, ticket: Ticket, body: impl FnOnce(&mut Navigation) -> Frame) -> Frame {
-        let Some(motion) = self
-            .moving
-            .get_mut(&ticket.owner)
-            .filter(|m| m.ticket == ticket)
-        else {
-            return Frame::default();
-        };
-        let result = body(motion);
-        if !result.active {
-            self.end(ticket.owner, false);
+        let Ok(at) = layout.navigation.index(ticket.owner) else { return Frame::default() };
+        let motion = &layout.navigation.moving[at];
+        if motion.ticket != ticket { return Frame::default() }
+        let target = motion.flight.as_ref().and_then(|_| match &motion.row {
+            Some(row) => row.target(layout, session, &motion.order, limit),
+            None => Some(motion.order.target),
+        });
+        layout.navigation.end(ticket.owner, false);
+        Frame {
+            landed: target.is_some_and(|target| NavigationPlan::is_settled(current, target)),
+            ..Default::default()
         }
-        result
     }
 }
 
@@ -352,26 +339,28 @@ impl Navigation {
         !self.order.layer && self.flight.is_some()
     }
 
-    fn follow(
-        &mut self,
-        layout: &PageLayout,
+    fn follow<'a>(
+        at: usize,
+        layout: &'a mut PageLayout,
         session: &mut Session<'_>,
         now: f64,
-    ) -> Option<(u32, f64, &mut Flight)> {
-        let scroll = layout.live(InstanceId(self.order.owner))?;
+    ) -> Option<(u32, f64, &'a mut Flight)> {
+        let motion = layout.navigation.moving.get(at)?;
+        let scroll = layout.live(InstanceId(motion.ticket.owner))?;
         let tree = &layout.layout.tree;
         let limit = furthest(tree, scroll);
-        let aim = match &mut self.row {
-            Some(row) => Some(row.target(layout, session, &self.order, limit)?),
+        let aim = match &motion.row {
+            Some(row) => Some(row.target(layout, session, &motion.order, limit)?),
             None => None,
         };
-        let flight = self.flight.as_mut()?;
-        flight.follow(position(tree, scroll), limit, aim, now);
+        let current = position(tree, scroll);
+        let flight = layout.navigation.moving.get_mut(at)?.flight.as_mut()?;
+        flight.follow(current, limit, aim, now);
         Some((scroll, limit, flight))
     }
 
     fn step<H: TextHost>(
-        &mut self,
+        at: usize,
         layout: &mut PageLayout,
         session: &mut Session<'_>,
         host: &mut H,
@@ -379,13 +368,14 @@ impl Navigation {
         now: f64,
         draws: bool,
     ) -> Result<Option<bool>> {
-        let now = now.max(self.last_draw);
+        let Some(motion) = layout.navigation.moving.get_mut(at) else { return Ok(None) };
+        let now = now.max(motion.last_draw);
         if draws {
-            self.last_draw = now;
+            motion.last_draw = now;
         }
         let mut ends = false;
         for _ in 0..=SETTLING_ROUNDS {
-            let Some((scroll, limit, flight)) = self.follow(layout, session, now) else {
+            let Some((scroll, limit, flight)) = Self::follow(at, layout, session, now) else {
                 return Ok(Some(false));
             };
             ends = now >= flight.end();
@@ -393,17 +383,21 @@ impl Navigation {
             if !draws && !ends || next == flight.shown {
                 break;
             }
-            layout.scroll_by(scroll, next - flight.shown);
-            flight.shown = position(&layout.layout.tree, scroll);
+            let distance = next - flight.shown;
+            layout.scroll_by(scroll, distance);
+            if let Some(flight) = layout.navigation.moving.get_mut(at).and_then(|m| m.flight.as_mut()) {
+                flight.shown = position(&layout.layout.tree, scroll);
+            }
             session.show(layout, host, viewport)?;
             if !ends {
-                self.follow(layout, session, now);
+                Self::follow(at, layout, session, now);
                 break;
             }
         }
-        let to_end = self.row.is_some() || self.flight.as_ref().is_some_and(Flight::goes_to_bottom);
-        Ok(self.flight.as_ref().filter(|_| ends).map(|flight| {
-            let target = if to_end { flight.to } else { self.order.target };
+        let Some(motion) = layout.navigation.moving.get(at) else { return Ok(None) };
+        let to_end = motion.row.is_some() || motion.flight.as_ref().is_some_and(Flight::goes_to_bottom);
+        Ok(motion.flight.as_ref().filter(|_| ends).map(|flight| {
+            let target = if to_end { flight.to } else { motion.order.target };
             NavigationPlan::is_settled(flight.shown, target)
         }))
     }

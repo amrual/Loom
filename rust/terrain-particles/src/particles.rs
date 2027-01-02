@@ -1327,55 +1327,144 @@ impl<'a> Flight<'a> {
         let splash_life = if s.splash_count > 0 { s.splash_life } else { 0.0 };
         let bounce_life = if s.bounce > 0.0 { HOP_SECONDS } else { 0.0 };
         let visible = splash_life.max(bounce_life);
+        let has_drag = self.settled.is_some();
+        let inv_drag = if has_drag { 1.0 / s.drag } else { 0.0 };
+        let life_max = s.life[0].max(s.life[1]) as f64;
+        let dt_max_f64 = visible as f64 + life_max * (1.0 / 1024.0) + 1e-6 * (life_max + 1.0);
+        let exp_dt_max = if has_drag && s.drag * (dt_max_f64 as f32) < 40.0 {
+            (s.drag * (dt_max_f64 as f32)).exp()
+        } else {
+            0.0
+        };
+        let wander_bound = if has_wander { 0.6_f32 * s.wander } else { 0.0 };
+        let settled_y = self.settled.map_or(0.0, |v| v[1]);
         let n = hashes.len();
         let mut i = 0;
         while i + 4 <= n {
             let h = [hashes[i], hashes[i + 1], hashes[i + 2], hashes[i + 3]];
             let life = [lives[i], lives[i + 1], lives[i + 2], lives[i + 3]];
             let age = [ages[i], ages[i + 1], ages[i + 2], ages[i + 3]];
-            let r4 = random4(h, 4);
             let r5 = random4(h, 5);
-            let r6 = random4(h, 6);
-            let (sx, sy, sz) = if has_span {
-                (
-                    mul4_s(r4, s.span),
-                    add4_s(mul4_s(sub4_s(r5, 0.5), s.area[1]), s.centre[1]),
-                    mul4_s(r6, s.span),
-                )
-            } else {
-                (
-                    add4_s(mul4_s(sub4_s(r4, 0.5), s.area[0]), s.centre[0]),
-                    add4_s(mul4_s(sub4_s(r5, 0.5), s.area[1]), s.centre[1]),
-                    add4_s(mul4_s(sub4_s(r6, 0.5), s.area[2]), s.centre[2]),
-                )
-            };
-            let r7 = random4(h, 7);
             let r8 = random4(h, 8);
-            let r9 = random4(h, 9);
-            let vx = add4_s(add4_s(mul4_s(r7, s.velocity_range[0]), s.velocity_low[0]), s.wind[0]);
+            let sy = add4_s(mul4_s(sub4_s(r5, 0.5), s.area[1]), s.centre[1]);
             let vy = add4_s(add4_s(mul4_s(r8, s.velocity_range[1]), s.velocity_low[1]), s.wind[1]);
-            let vz = add4_s(add4_s(mul4_s(r9, s.velocity_range[2]), s.velocity_low[2]), s.wind[2]);
-            let r10 = random4(h, 10);
-            let phase = mul4_s(r10, PHASE_TURN);
             for k in 0..4 {
+                let linear_y = if has_drag { settled_y } else { vy[k] };
+                let response_y = if has_drag { vy[k] - settled_y } else { s.gravity[1] };
+                let descending = linear_y <= 0.0
+                    && if has_drag {
+                        vy[k] <= 0.0
+                    } else {
+                        response_y <= 0.0
+                    };
+                let mut cached_age: Option<(f32, f32)> = None;
+                let mut skip_landing = false;
+                if descending {
+                    if age[k] <= life[k] {
+                        let (decay_age, rf_age) = if has_drag {
+                            let decay = (-s.drag * age[k]).exp();
+                            (decay, (1.0 - decay) / s.drag)
+                        } else {
+                            (0.0, 0.5 * age[k] * age[k])
+                        };
+                        cached_age = Some((decay_age, rf_age));
+                        let y_age = (sy[k] + linear_y * age[k]) + response_y * rf_age;
+                        let slack = if response_y <= 0.0 {
+                            0.0
+                        } else {
+                            (sy[k].abs()
+                                + linear_y.abs() * age[k]
+                                + response_y.abs() * (rf_age + inv_drag))
+                                * 2e-5
+                        };
+                        if (y_age - wander_bound) - slack >= heights.max {
+                            skip_landing = true;
+                        }
+                    }
+                    if !skip_landing {
+                        let t_check_f64 = age[k] as f64 - dt_max_f64;
+                        if t_check_f64 > 0.0 && t_check_f64 <= life[k] as f64 {
+                            let t_check = t_check_f64 as f32;
+                            let (rf_safe, extra_err) = if has_drag {
+                                if let Some((decay_age, _)) = cached_age
+                                    && exp_dt_max > 0.0
+                                    && decay_age > 1e-30
+                                {
+                                    let d_safe = (decay_age * exp_dt_max).min(1.0);
+                                    let rel = 4e-6
+                                        + 2.0 * s.drag * (age[k] + dt_max_f64 as f32) * f32::EPSILON;
+                                    (
+                                        (1.0 - d_safe) / s.drag,
+                                        response_y.abs() * (d_safe * rel + 4.0 * f32::EPSILON) * inv_drag,
+                                    )
+                                } else {
+                                    ((1.0 - (-s.drag * t_check).exp()) / s.drag, 0.0)
+                                }
+                            } else {
+                                (0.5 * t_check * t_check, 0.0)
+                            };
+                            let y_safe = (sy[k] + linear_y * t_check) + response_y * rf_safe;
+                            let slack = if response_y <= 0.0 {
+                                (sy[k].abs()
+                                    + linear_y.abs() * t_check
+                                    + y_safe.abs()
+                                    + wander_bound)
+                                    * 4.0
+                                    * f32::EPSILON
+                                    + extra_err
+                            } else {
+                                (sy[k].abs()
+                                    + linear_y.abs() * life[k]
+                                    + response_y.abs() * (inv_drag + inv_drag))
+                                    * 2e-5
+                                    + extra_err
+                            };
+                            if (y_safe + wander_bound) + slack < heights.min {
+                                continue;
+                            }
+                        }
+                    }
+                }
+                let hk = h[k];
+                let r4 = random(hk, 4);
+                let r6 = random(hk, 6);
+                let r7 = random(hk, 7);
+                let r9 = random(hk, 9);
+                let r10 = random(hk, 10);
+                let sx = if has_span {
+                    r4 * s.span
+                } else {
+                    s.centre[0] + (r4 - 0.5) * s.area[0]
+                };
+                let sz = if has_span {
+                    r6 * s.span
+                } else {
+                    s.centre[2] + (r6 - 0.5) * s.area[2]
+                };
+                let vx = (s.velocity_low[0] + s.velocity_range[0] * r7) + s.wind[0];
+                let vz = (s.velocity_low[2] + s.velocity_range[2] * r9) + s.wind[2];
                 let particle = Particle {
-                    hash: h[k],
+                    hash: hk,
                     life: life[k],
                     age: age[k],
-                    start: [sx[k], sy[k], sz[k]],
-                    velocity: [vx[k], vy[k], vz[k]],
-                    phase: phase[k],
+                    start: [sx, sy[k], sz],
+                    velocity: [vx, vy[k], vz],
+                    phase: r10 * PHASE_TURN,
                 };
                 self.emit_colliding_particle(
                     &particle,
                     r5[k],
-                    r7[k],
-                    r10[k],
+                    r7,
+                    r10,
                     grid,
                     heights,
                     visible,
                     has_wander,
                     has_spin,
+                    wander_bound,
+                    inv_drag,
+                    skip_landing,
+                    cached_age,
                     emit,
                 );
             }
@@ -1385,26 +1474,86 @@ impl<'a> Flight<'a> {
             let h = hashes[i];
             let r5 = random(h, 5);
             let r7 = random(h, 7);
+            let r8 = random(h, 8);
             let r10 = random(h, 10);
-            let share = [random(h, 4), r5, random(h, 6)];
-            let mut start = add(s.centre, multiply(sub(share, [0.5, 0.5, 0.5]), s.area));
-            if has_span {
-                start[0] = share[0] * s.span;
-                start[2] = share[2] * s.span;
+            let sy = s.centre[1] + (r5 - 0.5) * s.area[1];
+            let vy = (s.velocity_low[1] + s.velocity_range[1] * r8) + s.wind[1];
+            let linear_y = if has_drag { settled_y } else { vy };
+            let response_y = if has_drag { vy - settled_y } else { s.gravity[1] };
+            let descending = linear_y <= 0.0
+                && if has_drag {
+                    vy <= 0.0
+                } else {
+                    response_y <= 0.0
+                };
+            let mut cached_age: Option<(f32, f32)> = None;
+            let mut skip_landing = false;
+            if descending {
+                if ages[i] <= lives[i] {
+                    let (decay_age, rf_age) = if has_drag {
+                        let decay = (-s.drag * ages[i]).exp();
+                        (decay, (1.0 - decay) / s.drag)
+                    } else {
+                        (0.0, 0.5 * ages[i] * ages[i])
+                    };
+                    cached_age = Some((decay_age, rf_age));
+                    let y_age = (sy + linear_y * ages[i]) + response_y * rf_age;
+                    let slack = if response_y <= 0.0 {
+                        0.0
+                    } else {
+                        (sy.abs() + linear_y.abs() * ages[i] + response_y.abs() * (rf_age + inv_drag))
+                            * 2e-5
+                    };
+                    if (y_age - wander_bound) - slack >= heights.max {
+                        skip_landing = true;
+                    }
+                }
+                if !skip_landing {
+                    let t_check_f64 = ages[i] as f64 - dt_max_f64;
+                    if t_check_f64 > 0.0 && t_check_f64 <= lives[i] as f64 {
+                        let t_check = t_check_f64 as f32;
+                        let rf_safe = if has_drag {
+                            (1.0 - (-s.drag * t_check).exp()) / s.drag
+                        } else {
+                            0.5 * t_check * t_check
+                        };
+                        let y_safe = (sy + linear_y * t_check) + response_y * rf_safe;
+                        let slack = if response_y <= 0.0 {
+                            0.0
+                        } else {
+                            (sy.abs()
+                                + linear_y.abs() * lives[i]
+                                + response_y.abs() * (inv_drag + inv_drag))
+                                * 2e-5
+                        };
+                        if (y_safe + wander_bound) + slack < heights.min {
+                            i += 1;
+                            continue;
+                        }
+                    }
+                }
             }
-            let velocity = add(
-                add(
-                    s.velocity_low,
-                    multiply(s.velocity_range, [r7, random(h, 8), random(h, 9)]),
-                ),
-                s.wind,
-            );
+            let r4 = random(h, 4);
+            let r6 = random(h, 6);
+            let r9 = random(h, 9);
+            let sx = if has_span {
+                r4 * s.span
+            } else {
+                s.centre[0] + (r4 - 0.5) * s.area[0]
+            };
+            let sz = if has_span {
+                r6 * s.span
+            } else {
+                s.centre[2] + (r6 - 0.5) * s.area[2]
+            };
+            let vx = (s.velocity_low[0] + s.velocity_range[0] * r7) + s.wind[0];
+            let vz = (s.velocity_low[2] + s.velocity_range[2] * r9) + s.wind[2];
             let particle = Particle {
                 hash: h,
                 life: lives[i],
                 age: ages[i],
-                start,
-                velocity,
+                start: [sx, sy, sz],
+                velocity: [vx, vy, vz],
                 phase: r10 * PHASE_TURN,
             };
             self.emit_colliding_particle(
@@ -1417,6 +1566,10 @@ impl<'a> Flight<'a> {
                 visible,
                 has_wander,
                 has_spin,
+                wander_bound,
+                inv_drag,
+                skip_landing,
+                cached_age,
                 emit,
             );
             i += 1;
@@ -1436,6 +1589,10 @@ impl<'a> Flight<'a> {
         visible: f32,
         has_wander: bool,
         has_spin: bool,
+        wander_bound: f32,
+        inv_drag: f32,
+        skip_landing: bool,
+        cached_age: Option<(f32, f32)>,
         emit: &mut impl FnMut(Card),
     ) {
         let s = self.system;
@@ -1444,7 +1601,21 @@ impl<'a> Flight<'a> {
         } else {
             (particle.velocity, s.gravity)
         };
-        let landing = self.landing_precomputed(particle, linear, response, grid, heights, Some(visible), has_wander);
+        let (landing, landing_rf) = if skip_landing {
+            (None, None)
+        } else {
+            self.landing_precomputed(
+                particle,
+                linear,
+                response,
+                grid,
+                heights,
+                Some(visible),
+                has_wander,
+                wander_bound,
+                inv_drag,
+            )
+        };
         let mut cached_landing_pos: Option<Vec3> = None;
         if particle.age <= particle.life {
             let (mut shown, mut hop, mut streaks, mut hit_landed) =
@@ -1464,9 +1635,17 @@ impl<'a> Flight<'a> {
                 }
             }
             if emit_fly {
-                let (mut place, vel) = self.pos_vel_precomputed(
-                    particle, linear, response, shown, streaks, has_wander,
-                );
+                let (mut place, vel) = if hit_landed {
+                    if let Some((decay, rf)) = landing_rf {
+                        self.pos_vel_with_rf(particle, linear, response, shown, decay, rf, false, has_wander)
+                    } else {
+                        self.pos_vel_precomputed(particle, linear, response, shown, false, has_wander)
+                    }
+                } else if let Some((decay, rf)) = cached_age {
+                    self.pos_vel_with_rf(particle, linear, response, shown, decay, rf, streaks, has_wander)
+                } else {
+                    self.pos_vel_precomputed(particle, linear, response, shown, streaks, has_wander)
+                };
                 if hit_landed {
                     cached_landing_pos = Some(place);
                 }
@@ -1499,9 +1678,11 @@ impl<'a> Flight<'a> {
             if s.splash_count > 0 && (0.0..=s.splash_life).contains(&since) {
                 let [x, _, z] = match cached_landing_pos {
                     Some(pos) => pos,
-                    None => self.pos_vel_precomputed(
-                        particle, linear, response, land, false, has_wander,
-                    ).0,
+                    None => if let Some((decay, rf)) = landing_rf {
+                        self.pos_vel_with_rf(particle, linear, response, land, decay, rf, false, has_wander).0
+                    } else {
+                        self.pos_vel_precomputed(particle, linear, response, land, false, has_wander).0
+                    },
                 };
                 let spread = since / s.splash_life;
                 let reach = if s.splash_count > 1 {
@@ -1512,25 +1693,68 @@ impl<'a> Flight<'a> {
                 let height = grid.height(heights.samples, x, z) + 0.02 + spread * 0.04;
                 let size = s.splash_size * (0.6 + 0.6 * spread);
                 let color = scale(s.color_start, 1.0 - spread * 0.6);
+                let across = scale(self.frame.right, size);
+                let along = scale(self.frame.up, size);
                 for piece in 0..s.splash_count {
                     let place = if reach != 0.0 {
                         let angle = (piece as f32 + r5) * 2.094;
-                        [x + angle.cos() * reach, height, z + angle.sin() * reach]
+                        let (sine, cosine) = angle.sin_cos();
+                        [x + cosine * reach, height, z + sine * reach]
                     } else {
                         [x, height, z]
                     };
-                    emit(self.card(
-                        place,
-                        size,
-                        color,
-                        s.splash_glyphs
+                    let to_camera = sub(self.frame.eye, place);
+                    let distance = length(to_camera);
+                    let far = ((distance - 3.0) / 25.0).clamp(0.0, 1.0) * s.far_fade;
+                    emit(Card {
+                        centre: place,
+                        across,
+                        along,
+                        color: scale(color, 1.0 - 0.65 * far),
+                        code: s.splash_glyphs
                             .code(random(particle.hash, 20 + piece as u32)),
-                        [0.0, 0.0, 0.0],
-                        0.0,
-                    ));
+                        is_narrow: false,
+                        is_lit: s.lit,
+                    });
                 }
             }
         }
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn pos_vel_with_rf(
+        &self,
+        particle: &Particle,
+        linear: Vec3,
+        response: Vec3,
+        age: f32,
+        decay: f32,
+        rf: f32,
+        want_vel: bool,
+        has_wander: bool,
+    ) -> (Vec3, Vec3) {
+        let s = self.system;
+        let vel = if !want_vel {
+            [0.0, 0.0, 0.0]
+        } else if let Some(settled) = self.settled {
+            add(settled, scale(response, decay))
+        } else {
+            add(particle.velocity, scale(s.gravity, age))
+        };
+        let mut x = (particle.start[0] + linear[0] * age) + response[0] * rf;
+        let mut y = (particle.start[1] + linear[1] * age) + response[1] * rf;
+        let mut z = (particle.start[2] + linear[2] * age) + response[2] * rf;
+        if has_wander {
+            y += ((age * 1.3 + particle.phase * 1.9).sin() * 0.6) * s.wander;
+            x += (age * 1.7 + particle.phase).sin() * s.wander;
+            z += (age * 1.1 + particle.phase * 2.7).sin() * s.wander;
+        }
+        if s.span > 0.0 {
+            x = wrap(x, s.centre[0], s.span);
+            z = wrap(z, s.centre[2], s.span);
+        }
+        ([x, y, z], vel)
     }
 
     #[inline(always)]
@@ -1544,16 +1768,13 @@ impl<'a> Flight<'a> {
         heights: HeightSamples<'a>,
         visible_after: Option<f32>,
         has_wander: bool,
-    ) -> Option<f32> {
+        wander_bound: f32,
+        inv_drag: f32,
+    ) -> (Option<f32>, Option<(f32, f32)>) {
         let s = self.system;
         let has_drag = self.settled.is_some();
         let has_span = s.span > 0.0;
-        let below_ground = |age: f32| {
-            let rf = if has_drag {
-                (1.0 - (-s.drag * age).exp()) / s.drag
-            } else {
-                0.5 * age * age
-            };
+        let below_ground_with_rf = |age: f32, rf: f32| {
             let mut y = (particle.start[1] + linear[1] * age) + response[1] * rf;
             if has_wander {
                 y += ((age * 1.3 + particle.phase * 1.9).sin() * 0.6) * s.wander;
@@ -1576,10 +1797,25 @@ impl<'a> Flight<'a> {
             }
             false
         };
-        if !below_ground(particle.life) {
-            return None;
+        let eval_rf = |age: f32| {
+            if has_drag {
+                let e = (-s.drag * age).exp();
+                (e, (1.0 - e) / s.drag)
+            } else {
+                (0.0, 0.5 * age * age)
+            }
+        };
+        let (e_life, rf_life) = eval_rf(particle.life);
+        if !below_ground_with_rf(particle.life, rf_life) {
+            return (None, None);
         }
         let (mut low, mut high) = (0.0, particle.life);
+        let (mut e_low, mut e_high) = (1.0_f32, e_life);
+        let (mut rel_low, mut rel_high) = (0.0_f32, 4e-6_f32);
+        let mut high_rf = Some((e_life, rf_life));
+        let sy = particle.start[1];
+        let (linear_y, response_y) = (linear[1], response[1]);
+        let (sy_abs, ly_abs, ry_abs) = (sy.abs(), linear_y.abs(), response_y.abs());
         for _ in 0..BISECTIONS {
             if visible_after
                 .is_some_and(|seconds| particle.age <= low || particle.age - high > seconds)
@@ -1587,13 +1823,56 @@ impl<'a> Flight<'a> {
                 break;
             }
             let middle = (low + high) * 0.5;
-            if below_ground(middle) {
+            if has_drag && e_low > 1e-18 && e_high > 1e-18 {
+                let e_est = (e_low * e_high).sqrt();
+                let rel_est =
+                    (rel_low + rel_high) * 0.5 + (2.0 * s.drag * middle + 4.0) * f32::EPSILON;
+                let rf_est = (1.0 - e_est) * inv_drag;
+                let y_est = (sy + linear_y * middle) + response_y * rf_est;
+                let err_rf = (e_est * rel_est + 4.0 * f32::EPSILON) * inv_drag;
+                let err_y = (sy_abs + ly_abs * middle + ry_abs * (rf_est + inv_drag)) * 2e-5
+                    + ry_abs * err_rf
+                    + wander_bound;
+                if y_est - err_y >= heights.max {
+                    low = middle;
+                    e_low = e_est;
+                    rel_low = rel_est;
+                    continue;
+                }
+                if y_est + err_y < heights.min {
+                    high = middle;
+                    e_high = e_est;
+                    rel_high = rel_est;
+                    high_rf = None;
+                    continue;
+                }
+            } else if !has_drag && has_wander {
+                let rf_est = 0.5 * middle * middle;
+                let y_est = (sy + linear_y * middle) + response_y * rf_est;
+                let err_y = (sy_abs + ly_abs * middle + ry_abs * rf_est) * 2e-5 + wander_bound;
+                if y_est - err_y >= heights.max {
+                    low = middle;
+                    continue;
+                }
+                if y_est + err_y < heights.min {
+                    high = middle;
+                    high_rf = Some((0.0, rf_est));
+                    continue;
+                }
+            }
+            let (e_mid, rf_mid) = eval_rf(middle);
+            if below_ground_with_rf(middle, rf_mid) {
                 high = middle;
+                e_high = e_mid;
+                rel_high = 4e-6;
+                high_rf = Some((e_mid, rf_mid));
             } else {
                 low = middle;
+                e_low = e_mid;
+                rel_low = 4e-6;
             }
         }
-        Some(high)
+        (Some(high), high_rf)
     }
 
     #[inline(always)]
@@ -2720,6 +2999,190 @@ mod tests {
             assert_eq!(cards, expected);
             assert!(cards.iter().map(|card| card.code).eq(codes.iter().copied()));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn colliding_fast_paths_match_scalar_reference_bit_for_bit() -> Result<(), Error> {
+        let assert_cards_bits = |actual: &[Card], expected: &[Card], label: &str| {
+            assert_eq!(actual.len(), expected.len(), "{label}: len");
+            for (k, (a, e)) in actual.iter().zip(expected).enumerate() {
+                for axis in 0..3 {
+                    assert_eq!(a.centre[axis].to_bits(), e.centre[axis].to_bits(), "{label} [{k}] centre[{axis}]");
+                    assert_eq!(a.across[axis].to_bits(), e.across[axis].to_bits(), "{label} [{k}] across[{axis}]");
+                    assert_eq!(a.along[axis].to_bits(), e.along[axis].to_bits(), "{label} [{k}] along[{axis}]");
+                    assert_eq!(a.color[axis].to_bits(), e.color[axis].to_bits(), "{label} [{k}] color[{axis}]");
+                }
+                assert_eq!(a.code, e.code, "{label} [{k}] code");
+                assert_eq!(a.is_narrow, e.is_narrow, "{label} [{k}] is_narrow");
+                assert_eq!(a.is_lit, e.is_lit, "{label} [{k}] is_lit");
+            }
+        };
+        let grid = Grid::centered([0.0; 2], 0.5)?;
+        let flat = [0.0_f32; HEIGHT_COUNT];
+        let mut hilly = [0.0_f32; HEIGHT_COUNT];
+        for z in 0..HEIGHT_SIDE {
+            for x in 0..HEIGHT_SIDE {
+                hilly[z * HEIGHT_SIDE + x] = ((x as f32 * 0.3).sin() * (z as f32 * 0.3).cos() + 1.0) * 1.2 - 0.6;
+            }
+        }
+        let mut cliff = [0.0_f32; HEIGHT_COUNT];
+        for z in 0..HEIGHT_SIDE {
+            for x in 0..HEIGHT_SIDE {
+                cliff[z * HEIGHT_SIDE + x] = if x < HEIGHT_SIDE / 2 { -2.0 } else { 3.5 };
+            }
+        }
+        let configs = [
+            (0.0_f32, 0.0_f32, 0.0_f32, 0usize, 0.0_f32, false, [0.0_f32; 2]),
+            (1e-4, 0.0, 0.4, 2, 0.04, false, [0.0; 2]),
+            (1e-3, 0.5, 0.0, 3, 0.02, true, [-5.0, 5.0]),
+            (0.01, 0.0, 0.5, 1, 0.05, false, [0.0; 2]),
+            (0.8, 0.6, 0.0, 2, 0.0, true, [-2.0, 2.0]),
+            (1.5, 0.0, 0.0, 2, 0.06, false, [0.0; 2]),
+            (5.0, 2.0, 0.7, 3, 0.03, true, [0.0; 2]),
+            (20.0, 1.5, 0.8, 2, 0.05, false, [-1.0, 1.0]),
+        ];
+        for (cfg_i, &(drag, wander, bounce, splash_count, stretch, follow_camera, spin)) in configs.iter().enumerate() {
+            for (h_i, heights) in [flat, hilly, cliff].iter().enumerate() {
+                for count in [1usize, 3, 4, 5, 63, 65, 130] {
+                    let (vy_lo, vy_hi, gy) = match cfg_i % 4 {
+                        0 => (-6.0, -4.0, -14.0),
+                        1 => (-1.5, 0.5, -6.0),
+                        2 => (-10.0, -8.0, 0.0),
+                        _ => (1.0, 3.0, -9.8),
+                    };
+                    let life = if cfg_i % 3 == 0 { [3.0, 1.5] } else { [1.2, 4.0] };
+                    let spec = Spec {
+                        count,
+                        seed: (cfg_i as u32) * 31 + (h_i as u32) * 7 + count as u32,
+                        area: [18.0, 8.0, 18.0],
+                        velocity_low: [-1.0, vy_lo, -1.0],
+                        velocity_high: [1.0, vy_hi, 1.0],
+                        gravity: [0.0, gy, 0.0],
+                        drag,
+                        wander,
+                        bounce,
+                        stretch,
+                        follow_camera,
+                        spin,
+                        far_fade: if cfg_i & 1 == 0 { 1.0 } else { 0.0 },
+                        life,
+                        cycle: [life[0].max(life[1]) + 0.5; 2],
+                        size: [0.08, 0.04],
+                        collide: true,
+                        splash_glyphs: b".o*",
+                        splash_count,
+                        splash_size: 0.15,
+                        splash_life: if splash_count > 0 { 0.45 } else { 0.02 },
+                        ..Spec::default()
+                    };
+                    let centre_y = if cfg_i % 2 == 0 { 4.5 } else { 1.0 };
+                    let systems = [System::prepare(&spec, [0.0, centre_y, 0.0], [0.5, 0.0, -0.3], Some(grid))?];
+                    let time = if cfg_i == 7 { 4096.125 } else { 12.345 + cfg_i as f64 * 0.37 };
+                    let frame = Frame {
+                        time,
+                        eye: [0.0, 3.0, 16.0],
+                        right: [1.0, 0.0, 0.0],
+                        up: [0.0, 1.0, 0.0],
+                        budget: MAX_PARTICLES,
+                    };
+                    let batch = Batch::new(&systems, &frame, Some(heights))?;
+                    let flight = Flight::new(&batch, &systems[0]);
+                    let mut actual = Vec::new();
+                    batch.step_range(0..batch.len(), &mut actual)?;
+                    let mut expected = Vec::new();
+                    let visible = (if splash_count > 0 { spec.splash_life } else { 0.0 })
+                        .max(if bounce > 0.0 { HOP_SECONDS } else { 0.0 });
+                    for idx in 0..count {
+                        let particle = flight.particle(idx);
+                        let splash_life = if splash_count > 0 { spec.splash_life } else { 0.0 };
+                        if particle.age - particle.life > splash_life {
+                            continue;
+                        }
+                        let landing = flight.landing(&particle, Some(visible));
+                        if let Some(card) = flight.flying(&particle, landing) {
+                            expected.push(card);
+                        }
+                        if let Some(land) = landing {
+                            let since = particle.age - land;
+                            if splash_count > 0 && (0.0..=spec.splash_life).contains(&since) {
+                                flight.for_each_splash(&particle, land, since, &mut |card| expected.push(card));
+                            }
+                        }
+                    }
+                    assert_cards_bits(&actual, &expected, &format!("cfg={cfg_i} h={h_i} count={count}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn t_check_slack_preserves_extra_err_for_negative_response() -> Result<(), Error> {
+        let grid = Grid::centered([0.0; 2], 0.5)?;
+        let heights = [-2.64048529_f32; HEIGHT_COUNT];
+        let spec = Spec {
+            count: 4,
+            seed: 1,
+            area: [0.1; 3],
+            velocity_low: [0.0, -200.0, 0.0],
+            velocity_high: [0.0, -200.0, 0.0],
+            gravity: [0.0; 3],
+            drag: 0.002,
+            bounce: 0.5,
+            life: [0.5; 2],
+            cycle: [0.5; 2],
+            collide: true,
+            splash_glyphs: b".",
+            splash_count: 2,
+            splash_size: 0.15,
+            splash_life: 0.35,
+            ..Spec::default()
+        };
+        let base_r5 = random(hash(0, 1), 5);
+        let systems = [System::prepare(&spec, [0.0, -(base_r5 - 0.5) * 0.1, 0.0], [0.0; 3], Some(grid))?];
+        let base_r3 = random(hash(0, 1), 3);
+        let target_age = 0.36364669_f32;
+        let target_time = f64::from(target_age / 0.5 - base_r3 + 1.0) * 0.5;
+        let frame = Frame {
+            time: target_time,
+            eye: [0.0, 3.0, 16.0],
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            budget: MAX_PARTICLES,
+        };
+        let batch = Batch::new(&systems, &frame, Some(&heights))?;
+        let flight = Flight::new(&batch, &systems[0]);
+        let mut actual = Vec::new();
+        batch.step_range(0..batch.len(), &mut actual)?;
+        let mut expected = Vec::new();
+        let visible = spec.splash_life.max(HOP_SECONDS);
+        for idx in 0..4 {
+            let particle = flight.particle(idx);
+            let landing = flight.landing(&particle, Some(visible));
+            if let Some(card) = flight.flying(&particle, landing) {
+                expected.push(card);
+            }
+            if let Some(land) = landing {
+                let since = particle.age - land;
+                if (0.0..=spec.splash_life).contains(&since) {
+                    flight.for_each_splash(&particle, land, since, &mut |card| expected.push(card));
+                }
+            }
+        }
+        assert_eq!(actual.len(), expected.len());
+        for (k, (a, e)) in actual.iter().zip(&expected).enumerate() {
+            for axis in 0..3 {
+                assert_eq!(a.centre[axis].to_bits(), e.centre[axis].to_bits(), "card {k} centre[{axis}]");
+                assert_eq!(a.across[axis].to_bits(), e.across[axis].to_bits(), "card {k} across[{axis}]");
+                assert_eq!(a.along[axis].to_bits(), e.along[axis].to_bits(), "card {k} along[{axis}]");
+                assert_eq!(a.color[axis].to_bits(), e.color[axis].to_bits(), "card {k} color[{axis}]");
+            }
+            assert_eq!(a.code, e.code, "card {k} code");
+            assert_eq!(a.is_narrow, e.is_narrow, "card {k} is_narrow");
+            assert_eq!(a.is_lit, e.is_lit, "card {k} is_lit");
+        }
+        assert!(!expected.is_empty());
         Ok(())
     }
 

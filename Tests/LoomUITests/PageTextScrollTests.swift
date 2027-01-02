@@ -7,6 +7,11 @@ import LoomCoreAnimationCA
 
 
 final class PageTextScrollTests: VisibleWindowTestCase {
+    private lazy var rows: Value = {
+        let words = "lorem ipsum dolor sit amet consectetur ", count = 300
+        return Value.list((0 ..< count).map { .record(["id": .int($0), "body": .string("row \($0) " + String(repeating: words, count: $0 * 7 % 5))]) })
+    }()
+
     func testAScrollAfterSwiftsLayoutWokeEndsWhereItDoesWithoutThat() throws {
         let lists: [(name: String, words: (Int) -> Int)] = [("short", { _ in 1 }), ("tall", { _ in 160 }), ("short, then tall", { $0 < 60 ? 1 : 160 }), ("tall, then short", { $0 < 60 ? 160 : 1 })]
         let scrolls: [(name: String, scroll: (LoomMacPageView, Element) throws -> Void)] = [
@@ -50,8 +55,7 @@ final class PageTextScrollTests: VisibleWindowTestCase {
     }
 
     func testAScrollOfOneListLeavesTheOtherInPlaceAfterSwiftsLayoutWoke() throws {
-        let words = "lorem ipsum dolor sit amet consectetur ", names = ["left", "right"]
-        let rows = Value.list((0 ..< 300).map { .record(["id": .int($0), "body": .string("row \($0) " + String(repeating: words, count: $0 * 7 % 5))]) })
+        let names = ["left", "right"]
         let lists = names.map { "ScrollView { List(spacing: 4) { for item in rows key item.id { Text(item.body).padding(8).fillWidth().id(\"\($0)\\(item.id)\") } } }.frame(width: 300, height: 360).id(\"\($0)\")" }
         var ends: [[CGFloat]] = []
         for wakes in [false, true] {
@@ -88,10 +92,10 @@ final class PageTextScrollTests: VisibleWindowTestCase {
         }
     }
 
-    private func scrollByHand(_ view: LoomMacPageView, _ dy: Int32, times: Int, at point: CGPoint = CGPoint(x: 100, y: 200)) throws {
-        try sendWheel(view, 0, phase: 1, at: point)
-        for _ in 0 ..< times { try sendWheel(view, dy, phase: 2, at: point) }
-        try sendWheel(view, 0, phase: 4, at: point)
+    private func scrollByHand(_ view: LoomMacPageView, _ dy: Int32, times: Int, at point: CGPoint = CGPoint(x: 100, y: 200)) {
+        view.scrollWheel(with: wheel(dy: 0, phase: 1), at: point)
+        for _ in 0 ..< times { view.scrollWheel(with: wheel(dy: dy, phase: 2), at: point) }
+        view.scrollWheel(with: wheel(dy: 0, phase: 4), at: point)
         view.stopScroll(in: "")
     }
 
@@ -102,12 +106,10 @@ final class PageTextScrollTests: VisibleWindowTestCase {
     }
 
     func testAListScrolledByHandStaysInPlaceAfterTheMouseMoved() throws {
-        let words = "lorem ipsum dolor sit amet consectetur ", count = 300
-        let rows = Value.list((0 ..< count).map { .record(["id": .int($0), "body": .string("row \($0) " + String(repeating: words, count: $0 * 7 % 5))]) })
         let changes: [(name: String, moved: CGFloat, change: (LoomMacPageView) throws -> Void)] = [
             ("a value", 0, { $0.set("n", .int(1)); $0.updateNow() }),
             ("one row", 0, { _ = $0.runtime.applyListOps("rows", [.patch(key: .int(5), fields: ["body": .string("changed 5")], at: 5)]); $0.updateNow() }),
-            ("wheel", 20, { try self.scrollByHand($0, -10, times: 2) }),
+            ("wheel", 20, { self.scrollByHand($0, -10, times: 2) }),
             ("host listens", 0, { $0.followScrolls {}; $0.set("n", .int(1)); $0.updateNow() }),
             ("host stops", 0, { view in
                 let cancel = view.followScrolls {}
@@ -125,7 +127,7 @@ final class PageTextScrollTests: VisibleWindowTestCase {
                 let view = try shown(openPage(source, width: 420, height: 400, state: ["rows": rows], trust: .app))
                 let name = "\(anchor) \(test.name)", opened = try XCTUnwrap(view.visibleRows().first)
                 XCTAssertNotNil(view.element(id: "list"), name)
-                try scrollByHand(view, dy, times: 30)
+                scrollByHand(view, dy, times: 30)
                 try moveMouse(view)
                 let before = try XCTUnwrap(view.visibleRows().first)
                 XCTAssertGreaterThan(abs(before.index - opened.index), 20, name)
@@ -144,12 +146,10 @@ final class PageTextScrollTests: VisibleWindowTestCase {
     }
 
     func testAListScrolledByHandStaysInPlaceWhenTheTextSizeChanges() throws {
-        let words = "lorem ipsum dolor sit amet consectetur ", count = 300
-        let rows = Value.list((0 ..< count).map { .record(["id": .int($0), "body": .string("row \($0) " + String(repeating: words, count: $0 * 7 % 5))]) })
         let source = "state rows = []\nScrollView { List(spacing: 4) { for item in rows key item.id { Text(item.body).font(.body).padding(8).fillWidth().id(\"r\\(item.id)\") } } }.id(\"list\")"
         for isMouseMoved in [false, true] {
             let view = try shown(openPage(source, width: 420, height: 400, state: ["rows": rows], trust: .app))
-            try scrollByHand(view, -100, times: 30)
+            scrollByHand(view, -100, times: 30)
             if isMouseMoved { try moveMouse(view) }
             let before = try XCTUnwrap(view.visibleRows().first), theme = view.theme
             XCTAssertGreaterThan(before.index, 20, "mouse \(isMouseMoved)")
@@ -160,8 +160,6 @@ final class PageTextScrollTests: VisibleWindowTestCase {
     }
 
     func testAListStaysAtTheRevealedRowWhenAValueChanges() throws {
-        let words = "lorem ipsum dolor sit amet consectetur ", count = 300
-        let rows = Value.list((0 ..< count).map { .record(["id": .int($0), "body": .string("row \($0) " + String(repeating: words, count: $0 * 7 % 5))]) })
         for anchor in ["", "(anchor: .bottom)"] {
             let source = "state rows = []\nstate n = 0\nVStack { Text(\"n \\(n)\"); ScrollView\(anchor) { List(spacing: 4) { for item in rows key item.id { Text(item.body).font(.body).padding(8).fillWidth().id(\"r\\(item.id)\") } } }.fillWidth().fillHeight() }.fillHeight()"
             let view = try shown(openPage(source, width: 420, height: 400, state: ["rows": rows], trust: .app))
@@ -187,9 +185,9 @@ final class PageTextScrollTests: VisibleWindowTestCase {
         for target in [15, 150, 260, 42] {
             let id = "m\(target)"
             let swift: [CGFloat] = try swiftDrawing("reveal-\(target)")
-            XCTAssertTrue(rustView.reveal(id: id, animated: false, flash: false))
+            XCTAssertTrue(rustView.reveal(id: id))
             XCTAssertEqual(rustView.rect(of: try XCTUnwrap(rustView.element(id: id))).minY, swift[0], accuracy: 2.0, "target \(id) Y mismatch")
-            let rustFirst = try XCTUnwrap(rustView.visibleRows().first)
+            let rustFirst = try XCTUnwrap(rustView.visibleRows().first { $0.rect.minY >= 0 })
             XCTAssertEqual(rustFirst.index, Int(swift[1]))
             XCTAssertEqual(rustFirst.rect.minY, swift[2], accuracy: 2.0, "first visible row mismatch after reveal(\(id))")
         }
@@ -226,9 +224,5 @@ final class PageTextScrollTests: VisibleWindowTestCase {
             XCTAssertLessThanOrEqual(abs(before.index - after.index), 1, "\(test.name)")
             XCTAssertGreaterThan(list.scrollPosition, 4000, "\(test.name)")
         }
-    }
-
-    private func sendWheel(_ view: LoomMacPageView, _ dy: Int32, dx: Int32 = 0, phase: Int64, at point: CGPoint = CGPoint(x: 100, y: 120)) throws {
-        view.scrollWheel(with: wheel(dy: dy, dx: dx, phase: phase), at: point)
     }
 }

@@ -1,3 +1,4 @@
+import CLoomBridge
 import AppKit
 import CoreText
 import XCTest
@@ -1288,9 +1289,14 @@ final class DirectHostTextTests: LoomUITestCase {
         let size = CGSize(width: 64, height: 20)
         let pw = Int((size.width + 2 * TextLayer.outset.width) * 2)
         let ph = Int((size.height + 2 * TextLayer.outset.height) * 2)
-        let plainCrop = try XCTUnwrap(TextRasterizer.crop(plain, size: size, scale: 2, inset: Insets(), align: .center, pw: pw, ph: ph))
-        let smoothCrop = try XCTUnwrap(TextRasterizer.crop(smooth, size: size, scale: 2, inset: Insets(), align: .center, pw: pw, ph: ph))
-        XCTAssertEqual(smoothCrop.x, plainCrop.x - 1)
+        let plainCrop = TextLayer.placement(LOOM_TEXT_CROP, plain, size: size, inset: Insets(), align: .center, scale: 2)
+        let smoothCrop = TextLayer.placement(LOOM_TEXT_CROP, smooth, size: size, inset: Insets(), align: .center, scale: 2)
+        for crop in [plainCrop, smoothCrop] {
+            XCTAssertEqual(Int(crop.frame.width), pw)
+            XCTAssertEqual(Int(crop.frame.height), ph)
+            XCTAssertGreaterThan(crop.crop_x + crop.crop_y, 0)
+        }
+        XCTAssertEqual(smoothCrop.crop_x, plainCrop.crop_x - 1)
     }
 
     func testRepeatedRegisteredBoxChecksRespectReadOrderAndReplacement() throws {

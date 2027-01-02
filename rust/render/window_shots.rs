@@ -71,6 +71,8 @@ mod transition_sides;
 mod turned;
 #[path = "window_shots/vector.rs"]
 mod vector;
+#[path = "window_shots/waves.rs"]
+mod waves;
 #[path = "window_shots/words.rs"]
 mod words;
 #[path = "window_shots/worlds.rs"]

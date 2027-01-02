@@ -1,0 +1,15 @@
+state text = "__text__"
+state sel = __selection__
+state locked = __locked__
+state edits = []
+state submits = 0
+VStack(spacing: 0) {
+    Button("Before") { }.id("before")
+    ZStack {
+        Text(text)
+        KeyEntry(text: text, selection: sel).fillWidth().fillHeight().id("entry").disabled(locked)
+            .accessibility(label: "Amount", value: text + " TON")
+            .onChange { edits = edits + [newValue] }.onTap { submits += 1 }
+    }.frame(width: 200, height: 40)
+    Button("After") { }.id("after")
+}.padding(20)

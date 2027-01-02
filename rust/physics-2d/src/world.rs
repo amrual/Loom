@@ -311,9 +311,21 @@ impl World {
         {
             return self.reject("Invalid change of a body");
         }
-        self.wake_dependents(body);
         let i = body as usize;
         let (c0, c, first) = (self.sims[i].c0, self.sims[i].c, self.sims[i].first_shape);
+        let mut old_rows = 0usize;
+        let mut shape_id = first;
+        while shape_id != -1 {
+            let s = &self.shapes[shape_id as usize];
+            old_rows += s.count as usize;
+            shape_id = s.next;
+        }
+        if (first == -1 && self.free_shapes.is_empty() && self.shapes.len() >= MAX_SHAPES)
+            || self.geometry_rows.saturating_sub(old_rows) > MAX_GEOMETRY_ROWS - MAX_POLYGON_VERTICES
+        {
+            return self.reject("Invalid shape geometry, reference or capacity");
+        }
+        self.wake_dependents(body);
         let old = self.shapes.get(first as usize).copied();
         self.drop_shapes(body);
         let state = &mut self.states[i];
@@ -794,5 +806,59 @@ impl World {
         sim.min_extent = if least.is_finite() { least } else { 0.0 };
         sim.max_extent = most;
         self.sims[body as usize] = sim;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn change_body_keeps_existing_shape_and_state_when_geometry_rows_are_full() {
+        let mut world = World::new(WorldDef::default());
+        let body = world.create_body(&BodyDef {
+            kind: BodyType::Dynamic,
+            position: V2::new(0.0, 1.0),
+            angular_velocity: 2.0,
+            linear_damping: 0.25,
+            gravity_scale: 1.0,
+            ..BodyDef::default()
+        });
+        let shape = world.add_shape(body, &Geometry::circle(0.5), &ShapeDef::default());
+        assert!(shape >= 0);
+        let neighbor = world.create_body(&BodyDef {
+            kind: BodyType::Dynamic,
+            position: V2::new(0.0, 1.0),
+            awake: false,
+            ..BodyDef::default()
+        });
+        assert!(world.add_shape(neighbor, &Geometry::circle(0.5), &ShapeDef::default()) >= 0);
+        world.geometry_rows = MAX_GEOMETRY_ROWS - 3;
+        let next = BodyDef {
+            kind: BodyType::Kinematic,
+            fixed_rotation: true,
+            linear_damping: 3.0,
+            gravity_scale: 0.0,
+            ..BodyDef::new(BodyType::Kinematic, V2::ZERO)
+        };
+        assert_eq!(world.change_body(body, &next, &Geometry::rectangle(1.0, 1.0), &ShapeDef::default()), -1);
+        assert_eq!(world.shape_count(body), 1);
+        assert!(world.is_live_shape(shape));
+        assert_eq!(world.body_type(body), BodyType::Dynamic);
+        assert_eq!(world.angular_velocity(body), 2.0);
+        assert_eq!(world.sims[body as usize].linear_damping, 0.25);
+        assert_eq!(world.sims[body as usize].gravity_scale, 1.0);
+        assert_eq!(world.geometry_rows, MAX_GEOMETRY_ROWS - 3);
+        assert!(!world.is_awake(neighbor));
+        assert!(world.add_shape(body, &Geometry::rectangle(1.0, 1.0), &ShapeDef::default()) < 0);
+        let mut roomy = World::new(WorldDef::default());
+        let multi = roomy.create_body(&BodyDef::new(BodyType::Dynamic, V2::ZERO));
+        assert!(roomy.add_shape(multi, &Geometry::rectangle(1.0, 1.0), &ShapeDef::default()) >= 0);
+        assert!(roomy.add_shape(multi, &Geometry::rectangle(1.0, 1.0), &ShapeDef::default()) >= 0);
+        roomy.geometry_rows = MAX_GEOMETRY_ROWS - 3;
+        assert!(roomy.change_body(multi, &next, &Geometry::circle(0.5), &ShapeDef::default()) >= 0);
+        assert_eq!(roomy.shape_count(multi), 1);
+        assert_eq!(roomy.body_type(multi), BodyType::Kinematic);
+        assert_eq!(roomy.geometry_rows, MAX_GEOMETRY_ROWS - 10);
     }
 }

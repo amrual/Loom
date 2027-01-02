@@ -257,10 +257,8 @@ final class PageRowLayerTests: VisibleWindowTestCase {
         list.addSubview(pins); pins.updateNow(); pins.pinRows(to: list)
         let scroll = try XCTUnwrap(list.firstScroll())
         let root = try XCTUnwrap(list.layer)
-        func fills(_ layer: CALayer) -> [CALayer] {
-            (layer.backgroundColor == nil ? [] : [layer]) + (layer.sublayers ?? []).flatMap(fills)
-        }
         func y(_ layer: CALayer) -> CGFloat { layer.convert(CGPoint.zero, to: root).y }
+        settle()
         var clock = try startGlide(list, dy: -2600 / 120.0)
         XCTAssertEqual(list.shownScroll(in: scroll.style.id)?.glides, true)
         defer { list.stopScroll(in: scroll.style.id) }
@@ -275,9 +273,9 @@ final class PageRowLayerTests: VisibleWindowTestCase {
             guard pins.slots.elements.map(\.style.image) == ["composer:field"] else { return XCTFail("Layer-backed movies were placed as native controls") }
             pins.refreshInlinePlayback()
             let index = Int(try XCTUnwrap(list.shownScroll(in: scroll.style.id)).offset / 50) + 1
-            let bubbles = fills(list.content).filter { $0.bounds.height == 50 }
+            let bubbles = pieces(list.content).filter { $0.backgroundColor != nil && $0.bounds.height == 50 }
             let bubble = try XCTUnwrap(bubbles.first { abs(y($0) - CGFloat(index * 50) + (list.shownScroll(in: scroll.style.id)?.offset ?? .nan)) < 1 }, "rows \(bubbles.map(y))")
-            let pictures = fills(pins.content).filter { $0.backgroundColor?.components == [0, 1, 0, 1] }.sorted { y($0) < y($1) }
+            let pictures = pieces(pins.content).filter { $0.backgroundColor?.components == [0, 1, 0, 1] }.sorted { y($0) < y($1) }
             guard pictures.count == movies.count else { return XCTFail("Expected six still pictures, got \(pictures.count)") }
             for (i, picture) in pictures.enumerated() {
                 let video = movies[i].layer
@@ -451,8 +449,7 @@ final class PageRowLayerTests: VisibleWindowTestCase {
     }
 
     func testBorrowedControlsWithRepeatedIDsPressOnlyTheirOwnLayers() throws {
-        let source = try Self.fixture("rust-repeated-press")
-        let view = try shown(openPage(source, width: 180, height: 120, trust: .app))
+        let view = try shown(openPage(Self.fixture("rust-repeated-press"), width: 180, height: 120, trust: .app))
         view.window?.orderFrontRegardless()
         let list = FixtureList(view)
         view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 400)
@@ -473,14 +470,14 @@ final class PageRowLayerTests: VisibleWindowTestCase {
         let now = Date().timeIntervalSince1970
         view.updateNow()
         _ = view.display.advance(to: now + 0.4)
-        XCTAssertTrue(CATransform3DIsIdentity(other.transform))
-        XCTAssertEqual(button.transform.m11, 0.9, accuracy: 0.0001)
-        XCTAssertEqual(button.transform.m22, button.transform.m11)
+        XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(other.superlayer).transform))
+        XCTAssertEqual(try XCTUnwrap(button.superlayer).transform.m11, 0.9, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(button.superlayer).transform.m22, try XCTUnwrap(button.superlayer).transform.m11)
         send(.leftMouseUp, to: view, point, at: CACurrentMediaTime())
         view.updateNow()
         _ = view.display.advance(to: now + 0.8)
-        XCTAssertTrue(CATransform3DIsIdentity(other.transform))
-        XCTAssertTrue(CATransform3DIsIdentity(button.transform))
+        XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(other.superlayer).transform))
+        XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(button.superlayer).transform))
     }
 
     func testAFlightIsMirroredWhileTheSwiftLayoutStillSleeps() throws {

@@ -213,6 +213,10 @@ impl Drop for Running {
         if self.is_guest {
             loom_bridge::tell_page_host(self.id);
             loom_bridge::unseat_page(self.id);
+            if private::holds(self.id) {
+                private::loom_text_private_forget(self.id);
+                loom_bridge::with_page(self.id, |page| page.invalidate_host_resources());
+            }
         } else {
             loom_bridge::loom_bridge_free(self.id);
         }

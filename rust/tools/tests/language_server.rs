@@ -2706,6 +2706,61 @@ fn a_profile_module_replaced_by_a_link_cannot_read_outside_the_profile() {
 }
 
 #[test]
+fn declaration_modifiers_are_not_references_to_values() {
+    let mut c = Client::new();
+    let page = "untitled:modifiers";
+    c.open(
+        page,
+        concat!(
+            "state exclusive = true\n",
+            "let copy = exclusive\n",
+            "on clear() { exclusive = false }\n",
+            "exclusive on save() { exclusive = true }\n",
+            "Text(str(exclusive))",
+        ),
+    );
+    assert_eq!(
+        local_references(&mut c, page, 0, 7, false),
+        [
+            [1, 11, 1, 20],
+            [2, 13, 2, 22],
+            [3, 22, 3, 31],
+            [4, 9, 4, 18]
+        ]
+    );
+    let reply = c.ask("textDocument/definition", &at(page, 3, 2));
+    assert_eq!(reply.field("result"), &Value::Null);
+    let reply = c.ask("textDocument/documentSymbol", &at(page, 0, 0));
+    let symbols = reply.field("result").as_list().unwrap();
+    assert_eq!(span(symbols[2].field("range")), [2, 0, 2, 32]);
+    assert_eq!(span(symbols[3].field("range")), [3, 0, 3, 40]);
+    assert_eq!(span(symbols[3].field("selectionRange")), [3, 13, 3, 17]);
+}
+
+#[test]
+fn declaration_modifiers_start_the_outline_but_leave_the_name_selected() {
+    let mut c = Client::new();
+    let page = "untitled:exports";
+    c.open(
+        page,
+        concat!(
+            "export let size = 2\n",
+            "async func load() {}\n",
+            "export async func fetch() {}\n",
+            "export component Badge() { Text(str(size)) }",
+        ),
+    );
+    let reply = c.ask("textDocument/documentSymbol", &at(page, 0, 0));
+    let symbols = reply.field("result").as_list().unwrap();
+    assert_eq!(symbols.len(), 4);
+    for (row, start, end) in [(0, 11, 15), (1, 11, 15), (2, 18, 23), (3, 17, 22)] {
+        let symbol = &symbols[row as usize];
+        assert_eq!(span(symbol.field("range"))[..2], [row, 0]);
+        assert_eq!(span(symbol.field("selectionRange")), [row, start, row, end]);
+    }
+}
+
+#[test]
 fn outlines_and_formatting() {
     let mut c = Client::new();
     let u = "untitled:a";

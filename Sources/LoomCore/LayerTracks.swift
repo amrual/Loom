@@ -17,23 +17,16 @@ package struct LoomLayerTrack {
         let surface = LoomLayerSurface(colors: colors ?? 0, pictures: pictures, is_shape: isShape, is_gradient: isGradient, is_contents: isContents, mixes_color: color != nil)
         let input = LoomRustPacket.compactRecord(record)
         var buffer = [UInt8](repeating: 0, count: 4096)
-        let answer = loom_layer_tracks(input, input.count, surface, &buffer, buffer.count, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, nil)
+        let answer = loom_layer_tracks(input, input.count, surface, &buffer, buffer.count, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, nil, nil, nil, nil, 0)
         guard answer.state == LOOM_BRIDGE_DONE, let bytes = answer.id == 0 ? buffer : try? answer.bytes() else { return (0, []) }
         var reader = LoomRustReader(bytes, count: answer.length)
         guard let shown = reader.count(), let tracks = reader.items({ LoomLayerTrack(&$0, color: color) }) else { return (0, []) }
         return (shown, tracks)
     }
 
-    init(_ track: LoomSlotTrack, _ path: String, isAdditive: Bool = false, stays: Bool, value: ([Double]) -> LoomAnimatedValue) {
-        (name, self.path, duration, delay, offset, since, whole, curves) = ("", path, track.span[1], 0, 0, nil, nil, [])
-        options = 32 | (isAdditive ? 2 : 0) | (stays ? 4 | 64 : 0)
-        updatesGradient = false
-        (times, values) = (track.times, track.values.map(value))
-    }
-
     private enum Format: UInt8 { case scalar, point, size, transform, color, endPoint, locations }
 
-    private init?(_ reader: inout LoomRustReader, color: ((Double) -> LoomColor)?) {
+    package init?(_ reader: inout LoomRustReader, color: ((Double) -> LoomColor)?) {
         func flag() -> Bool { reader.byte() == 1 }
         func numbers() -> [Double]? { reader.items(minimum: 8) { $0.double() } }
         func curve(_ reader: inout LoomRustReader) -> LoomTiming? {
@@ -65,5 +58,5 @@ package struct LoomLayerTrack {
         }
     }
 
-    package func key(_ key: String) -> String { name.isEmpty ? key : key + "." + name }
+    package func key(_ key: String?) -> String { key.map { name.isEmpty ? $0 : $0 + "." + name } ?? name }
 }

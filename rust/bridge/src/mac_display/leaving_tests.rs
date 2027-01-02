@@ -549,3 +549,34 @@ fn a_hosted_view_leaves_by_its_own_tracks_when_the_view_above_it_leaves() {
         }
     }
 }
+
+#[test]
+fn renderer_removing_two_siblings_unbinds_both_while_they_fade() {
+    let document = motion_tests::test_document(r#"meta structuralAnimation = 0.2
+        state shown = true
+        VStack(spacing: 0) { Text("top"); if shown { Rect().frame(width: 100, height: 40).fill(.accent); Text("gone") }; Text("bottom") }.frame(width: 300, height: 300)"#);
+    let id = motion_tests::hosted(crate::page::host::tests::hosted_document(&document, 1));
+    let start = crate::with_page_snapshot(id, |s| s.seconds).unwrap();
+    let page = Shown { page: id, handle: open().id, start };
+    page.set(1., true);
+    page.at(1.5);
+    let active = || page.tree(|node, ids| ids.iter().filter(|&&id| !node(id).is_leaving && node(id).instance != u32::MAX)
+        .map(|&id| node(id).instance).collect::<std::collections::BTreeSet<_>>());
+    let before = active();
+    page.set(2., false);
+    page.at(2.05);
+    let fades = page.holders();
+    assert_eq!(fades.len(), 2, "before {before:?} after {:?}", active());
+    assert_eq!(active().len(), before.len() - 2);
+    for (_, layer) in fades {
+        let (plan, part) = layer.looped.as_deref().unwrap();
+        let rows = plan.rows(*part);
+        assert_eq!(rows[0][..2], [7., 0.]);
+        assert!(rows[0][4] > 0.);
+        assert_eq!(rows[1][2], 1.);
+        assert_eq!(rows[rows[0][2] as usize][2], 0.);
+        assert_eq!(layer.style.color[3], 0.);
+    }
+    page.set(2.1, true);
+    assert_eq!(active(), before);
+}

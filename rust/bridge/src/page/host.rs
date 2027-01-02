@@ -871,6 +871,13 @@ pub(crate) fn emitter(
     let burst = emitter.burst.unwrap_or(0.);
     w.floats(&[burst])?;
     w.byte(emitter.hidden.into())?;
+    let spill = emitter.cells.iter().map(|cell| {
+        let [velocity, range, _, _, _, _, scale, spread, growth, ax, ay] = cell.motion;
+        let life = cell.rates.lifetime + cell.rates.lifetime_range;
+        let travel = life * (velocity.abs() + range.abs() + life * ax.hypot(ay) / 2.);
+        travel + cell.size * std::f64::consts::FRAC_1_SQRT_2 * (scale.abs() + spread.abs() + growth.max(0.) * life)
+    }).fold(0., f64::max);
+    w.floats(&[spill])?;
     w.cells(&emitter)?;
     let mut hash = WordHasher::default();
     hash.write_u64(page.resources);

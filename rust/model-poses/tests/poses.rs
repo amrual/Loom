@@ -112,6 +112,31 @@ fn an_interrupted_crossfade_goes_on_from_the_pose_it_had() {
 }
 
 #[test]
+fn stopping_during_a_crossfade_marks_the_player_dirty() {
+    let bytes = chain();
+    let model = bytes.model().unwrap();
+    let [still, turn] = ["still", "turn"].map(|name| model.clip(name).unwrap());
+    let mut player = Player::new(&model);
+    let mut scratch = Scratch::default();
+    player.play(&model, turn, false, 0.0, None, Some(1.0));
+    player.pose(&model, &mut scratch);
+    assert!(!player.is_dirty());
+    player.stop();
+    assert!(!player.is_dirty());
+
+    player.play(&model, still, true, 1.0, None, None);
+    player.advance(&model, 0.5);
+    player.pose(&model, &mut scratch);
+    assert!(player.is_blending());
+    assert!(!player.is_dirty());
+
+    player.stop();
+    assert!(!player.is_blending());
+    assert!(player.is_dirty());
+    assert_eq!(rotations(&mut player, &model), [STILL; 3]);
+}
+
+#[test]
 fn a_layer_moves_its_joint_and_all_below_it() {
     let bytes = chain();
     let model = bytes.model().unwrap();

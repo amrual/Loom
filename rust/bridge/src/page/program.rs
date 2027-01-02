@@ -107,7 +107,7 @@ impl View {
             Input::Int(flags),
             Input::Null,
             Input::Int(1),
-            Input::Null,
+            Input::Bool(true),
             Input::Null,
             Input::List(&[]),
             Input::List(&[Input::Double(8.), Input::Bool(false), Input::Bool(true)]),
@@ -353,6 +353,17 @@ pub fn tell_page_host(id: u64) {
 
 pub fn stirs(id: u64) -> u64 {
     with_live(id, |live| Some(live.stirs)).unwrap_or_default()
+}
+
+pub fn focus_call(id: u64) -> u64 {
+    with_live(id, |live| Some(live.focus_call)).unwrap_or_default()
+}
+
+pub fn forget_focus_call(id: u64) {
+    with_live(id, |live| {
+        live.focus_call = 0;
+        Some(())
+    });
 }
 
 pub fn ask_children(id: u64, mut about: Vec<u8>) -> Option<Vec<u8>> {
