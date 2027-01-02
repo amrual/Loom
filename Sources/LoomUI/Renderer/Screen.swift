@@ -534,7 +534,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var wordLayers: [String: (dust: LoomDustLayer?, blink: (UInt32, Range<Double>)?)] = [:]
     private var holdsSecretInput: Bool { !secretInputs.isEmpty || painter.texts.holdsSecret || rustFieldElement?.style.secretField.isEmpty == false }
     private var permitsRustDisplay: Bool { !painter.leavesOutProtected && (!GlassHost.capturing || permitsCapture) }
-    var standsLed: Bool { frameRoot?.isLed == true && permitsRustDisplay && sequence(first: self, next: \.parent).allSatisfy { view in view.parent.map { held in held.nested.contains { $0.value === view && (held.inLayers[$0.key] ?? held.embedded?($0.key)) === view } } != false } }
+    var standsLed: Bool { top.isLed && permitsRustDisplay && sequence(first: self, next: \.parent).allSatisfy { view in view.parent.map { held in held.nested.contains { $0.value === view && (held.inLayers[$0.key] ?? held.embedded?($0.key)) === view } } != false } }
     private var permitsPresentation: Bool { !painter.leavesOutProtected && permitsCapture }
     var permitsCapture: Bool { !isSecret && !isShielded && !isHeldFromCapture() && !holdsSecretInput && type.secrets.isEmpty && !holdsOldSecrets }
     private var secretInputs: [String: DesktopSecretInput] = [:] { didSet { if secretInputs.isEmpty != oldValue.isEmpty { askAgain() } } }
@@ -1588,6 +1588,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         letGoOfPictures()
         takeUpdates(in: room)
         layoutChanges()
+        syncInputs()
         catchFlights()
     }
 
@@ -1664,7 +1665,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             child.enter(seat(child, in: item), scale: scale, time: clock.advanced)
             seated[slot] = child
             child.drawsRustPage = false
-            guard child.permitsRustDisplay else { isShielded = true; continue }
+            guard child.permitsRustDisplay else {
+                isShielded = true
+                child.takeUpdates(in: child.size)
+                child.layoutChanges()
+                child.syncInputs()
+                continue
+            }
             child.drawsRustPage = child.updateHostedPage(child.size, scale: scale, time: clock.now) == nil
             child.answerRustWishes()
             child.catchFlights()
@@ -1701,7 +1708,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
             planes.append(entry)
         }
-        let flags: UInt8 = (holdsViews ? 1 : 0) | (isShielded || showsGuarded ? 2 : 0) | (LoomTypingHold.isWaiting ? 4 : LoomTypingHold.hasOpened ? 8 : 0)
+        let flags: UInt8 = (holdsViews ? 1 : 0) | (secretInputs.isEmpty ? 0 : 16) | (isShielded || showsGuarded ? 2 : 0) | (LoomTypingHold.isWaiting ? 4 : LoomTypingHold.hasOpened ? 8 : 0)
         if awaitsAnswer { askAgain() }
         var answer = bytes(UInt32(pages.count))
         for page in pages { answer += text(page.slot) + bytes(page.page) + [page.kind] }
@@ -1748,7 +1755,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func store(_ key: FieldTexts.Key, _ text: String) {
         painter.texts[key] = text
-        if case let .secret(name) = key { hostedPage?.writeSecret(text, to: name) }
+        guard case let .secret(name) = key, let page = hostedPage else { return }
+        page.writeSecret(text, to: name)
+        if top.isLed { painter.texts[key] = "" }
     }
 
     func setText(_ key: FieldTexts.Key, _ text: String, caret: Int? = nil) {

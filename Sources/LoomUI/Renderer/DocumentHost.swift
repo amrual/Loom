@@ -18,7 +18,7 @@ final class DesktopSecretInput: LoomSecretHolder {
         element.flatMap { $0.style.secretField == name && screen?.fieldIsVisible($0) == true ? $0 : nil }
     }
 
-    var secretText: String { (screen?.frameRoot?.isLed == true ? screen?.hostedPage?.secretText(name) : screen?.painter.texts[.secret(name)]) ?? "" }
+    var secretText: String { (screen?.top.isLed == true ? screen?.hostedPage?.secretText(name) : screen?.painter.texts[.secret(name)]) ?? "" }
     func setSecretText(_ text: String) { if mounted != nil { screen?.setText(.secret(name), text) } }
     func submitSecretText() { if let e = mounted { screen?.submit(e, secretText) } }
 
@@ -33,9 +33,10 @@ final class DesktopSecretInput: LoomSecretHolder {
         guard let current = previous ?? (canAttach ? screen.input(name, secretOnly: true) : nil) else { return }
         element = current
         let limit = current.kind == .codeField ? Field.limit(current) : nil
-        if limit != codeLimit || previous == nil && !secretText.isEmpty {
+        let typed = secretText, text = previous == nil && typed.isEmpty ? screen.painter.texts[.secret(name)] : typed
+        if limit != codeLimit || previous == nil && !text.isEmpty {
             codeLimit = limit
-            screen.setText(.secret(name), secretText)
+            screen.setText(.secret(name), text)
         }
         guard canAttach, !field.isAttached else { return }
         field.attach(self) { [weak self] in

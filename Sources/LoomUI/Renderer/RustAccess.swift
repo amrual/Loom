@@ -14,7 +14,7 @@ extension Screen {
 
     func rustNodes(readsSensitive: Bool, in area: CGRect) -> [Access.Node] {
         let protected = isReadSecretly
-        guard protected || (frameRoot?.isLed == true ? standsLed && !area.isEmpty : drawsRustPage), let owner = hostedPage, let page = owner.handle, !rustHoldsRow, let inside = placement.inverse?.bounds(area) else { return [] }
+        guard protected || (top.isLed ? standsLed && !area.isEmpty : drawsRustPage), let owner = hostedPage, let page = owner.handle, !rustHoldsRow, let inside = placement.inverse?.bounds(area) else { return [] }
         if !protected { _ = owner.giveDrafts(of: self) }
         var secrets: [UInt32: String] = [:]
         if !protected, readsSensitive, !type.secrets.isEmpty {
@@ -84,7 +84,7 @@ extension Screen {
         if row.count == 18 { (node.jump, node.horizontal) = (numbers[16], flags[17] == true) }
         let chip = role == .button && node.selected != nil
         node.act = { [weak self, weak root = frameRoot, identity = whole[0], part = node.part, input = node.allowed.contains(.focus)] action, value, text in
-            guard let self, !isReadSecretly, hostedPage === owner, owner.handle == page, frameRoot?.isLed == true ? standsLed : root.map(self.isDrawn(with:)) == true, isReadable(sensitive), !isBusy(runtime.root) else { return }
+            guard let self, !isReadSecretly, hostedPage === owner, owner.handle == page, top.isLed ? standsLed : root.map(self.isDrawn(with:)) == true, isReadable(sensitive), !isBusy(runtime.root) else { return }
             let given = action == .named ? Value.list(offers) : .string(value.isFinite && input && action == .edit ? String(value) : text)
             let args: [Value] = [.int(Int(truncatingIfNeeded: identity)), .bool(sensitive), .int(Int(action.rawValue)), value.isFinite ? .double(value) : .null, given,
                                  .double(area.minX), .double(area.minY), .double(area.width), .double(area.height), .double(owner.now)]
