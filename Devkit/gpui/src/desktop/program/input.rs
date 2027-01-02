@@ -1254,6 +1254,9 @@ extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifie
             kind => kind,
         };
         page.0.host.finger.set(false);
+        if told == 1 {
+            page.stop_wheel();
+        }
         let was_looking = page.is_looking();
         let Some(at) = page.lead_pointer(told, [x.into(), y.into()], button) else { return };
         let id = super::super::panes::current();
@@ -1332,6 +1335,7 @@ extern "C" fn reset_scroll(is_started: bool, is_finger: bool, _: window::LoomScr
 
 extern "C" fn key(kind: u32, code: u32, modifiers: u32) {
     if kind == 0 && let (Some(page), Some(name)) = (touched(), window::key_name(code)) {
+        page.stop_wheel();
         page.hear(Typed::Key { name, modifiers });
     } else if kind == 1 && let Some(page) = running() {
         page.host_takes_key(KeyTurn::Modifiers, "", modifiers);

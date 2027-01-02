@@ -7740,6 +7740,8 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(flags(), 0);
         let cleared = || crate::page::queries::query(id, &[Text("cleared")]).unwrap();
         assert_eq!(cleared(), 0u32.to_le_bytes());
+        let typed = || crate::with_page_snapshot(id, |s| s.session.values().text(s.session.state()[1]).unwrap().to_owned()).unwrap();
+        assert_eq!(typed(), "bob");
         {
             let handle = find::<PageHandle>(id).unwrap();
             let mut guard = handle.lock().unwrap();
@@ -7753,6 +7755,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(flags(), 64);
         assert_eq!(cleared()[..4], 1u32.to_le_bytes());
         assert_eq!(flags(), 0);
+        assert_eq!(typed(), "");
         assert!(crate::free(id));
     }
 
