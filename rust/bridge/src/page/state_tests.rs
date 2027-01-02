@@ -2677,6 +2677,20 @@ fn slider_input_delivers_every_vertical_wheel_step() {
         assert_ne!(flags & 4, 0);
     }
     assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), list(&[num(0.6), num(1.)]));
+
+    let bound = PointerPage::at_size(r#"
+        state level = 0.5
+        state got = []
+        Slider(value: $level, vertical: true).onChange { got.append(newValue) }
+    "#, 0, [40, 100], 1., 0);
+    let told = [num(0.6), num(0.6 - 14.0 / 60.), num(1.)];
+    for (dy, precise, level, changes) in [(6., true, 0, 1), (-14., false, 1, 2), (60., true, 2, 3), (60., true, 2, 3)] {
+        let result = bound.send(3, [20., 50.], &[int(0), num(dy), int(0), int(0), vec![if precise { 2 } else { 1 }], int(0), vec![1]]);
+        let [.., flags, 0, 0, 0, 0, _, _, _, _, _, _, _, _, _, _, _, _] = result.as_slice() else { panic!("invalid wheel reply") };
+        assert_ne!(flags & 4, 0, "{dy}");
+        assert_eq!(ask(bound.0, &[text("read"), int(0)]).unwrap(), told[level], "{dy}");
+        assert_eq!(ask(bound.0, &[text("read"), int(1)]).unwrap(), list(&told[..changes]), "{dy}");
+    }
 }
 
 #[test]
@@ -5374,6 +5388,34 @@ fn a_host_clock_fires_only_the_live_timer_and_keeps_the_actions_in_rust() {
     ask(page, &[text("cancel")]).unwrap();
     assert!(fire(5).is_none());
     assert_eq!(value(), int(4));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn wall_observation_tracks_all_running_sources_when_the_tick_stays_first() {
+    let page = motion_tests::test_page(r#"
+        import time
+        state a = false
+        state b = false
+        state one = 0 from time.now(60000, a)
+        state two = 0 from time.now(120000, b)
+        state tick = 0 from time.tick(100)
+        Rect()
+    "#);
+    ask(page, &[text("suspend"), vec![1]]).unwrap();
+    let now = || list(&[num(10.), num(1000.25)]);
+    let initial = ask(page, &[text("resume"), now()]).unwrap();
+    let tag = |reply: &[u8]| {
+        let slots = u32::from_le_bytes(reply[12..16].try_into().unwrap());
+        reply[20 + slots as usize * 4]
+    };
+    assert_eq!(tag(&initial), 10);
+    for (slot, enabled, expected) in [(0, 2, 11), (1, 2, 11), (0, 1, 11), (1, 1, 10)] {
+        let event = list(&[int(0), int(slot), vec![enabled]]);
+        let reply = ask(page, &[text("send"), now(), event]).unwrap();
+        assert_eq!(tag(&reply), expected);
+        assert_eq!(reply[4..12], initial[4..12]);
+    }
     assert!(crate::free(page));
 }
 

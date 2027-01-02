@@ -6,7 +6,7 @@ final class InvisibleTextTests: XCTestCase {
     private let font = LoomFont.systemFont(ofSize: 20)
 
     private func lines(_ text: String) throws -> LoomStackedLines {
-        try XCTUnwrap(LoomStackedLines(LoomClusterText([.init(text, style: LoomClusterStyle(font: font))], shaper: LoomEstimatedTextShaper()), maxWidth: 400), text)
+        try XCTUnwrap(LoomStackedLines(LoomClusterText([.init(text, style: LoomClusterStyle(font: font))]), maxWidth: 400), text)
     }
 
     private func name(_ text: String) -> String { text.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ") }

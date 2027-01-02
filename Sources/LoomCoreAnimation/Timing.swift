@@ -40,20 +40,6 @@ public struct LoomAnimationTiming: Hashable {
             : ceil(9.233413476451 / (natural * 0.1)) * 0.1
     }
 
-    public var playingDuration: Double {
-        guard case let .spring(mass, stiffness, damping, 0) = kind, duration > 0 else { return duration }
-        return Self.settlingDuration(mass: mass, stiffness: stiffness, damping: damping)
-    }
-
-    package var isPlayable: Bool {
-        guard hasFiniteParameters, duration.isFinite, delay.isFinite, delay >= 0, (delay + duration).isFinite else { return false }
-        switch kind {
-        case .timing: return true
-        case let .bezier(a, b, c, d): return (0...1).contains(a) && b.isFinite && (0...1).contains(c) && d.isFinite
-        case let .spring(m, k, d, t): return m.isFinite && k.isFinite && d.isFinite && t.isFinite && m > 0 && k > 0 && d >= 0 && t >= 0
-        }
-    }
-
     package static let presetPoints: [(Double, Double, Double, Double)] = [(0, 0, 1, 1), (0.42, 0, 1, 1), (0, 0, 0.58, 1), (0.42, 0, 0.58, 1), (0.25, 0.1, 0.25, 1)]
 
     package static func springRemaining(omega: Double, damping: Double, velocity: Double = 0, at time: Double) -> Double {

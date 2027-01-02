@@ -1677,7 +1677,7 @@ ZStack(alignment: .topLeading) {{
                 [vec![3], 0_i64.to_le_bytes().to_vec(), vec![0, 3], vec![0; 8], [6, 0, 0, 0, 0].repeat(3)].concat(),
             ]
             .concat();
-            let drawn = panel::loom_panel_draws();
+            let drawn = panel::panel_draws();
             let page = loom_bridge::loom_page_open(bytes.as_ptr(), bytes.len(), 2, config.as_ptr(), config.len());
             assert_eq!(page.state, 0, "{source}");
             Self { page: page.id, pages: Default::default(), drawn }
@@ -1729,7 +1729,7 @@ ZStack(alignment: .topLeading) {{
         }
 
         fn drawings(&self) -> u64 {
-            panel::loom_panel_draws() - self.drawn
+            panel::panel_draws() - self.drawn
         }
 
         fn moving(&self) -> bool {

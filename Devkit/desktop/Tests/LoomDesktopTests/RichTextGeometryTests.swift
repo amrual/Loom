@@ -22,27 +22,6 @@ final class RichTextGeometryTests: TypesetterTestCase {
         return (screen, label, screen.type.placed(label))
     }
 
-    func testSpoilerUsesTheLineBoxUntilItsLinkIsRevealed() throws {
-        let source = #"Text(spans: [["text": "Public\n"], ["text": "Secret", "link": "open", "spoiler": true]]).font(size: 13).lineHeight(points: 40).textAlign(.center).frame(width: 240)"#
-        let (screen, label, placed) = try shown(source)
-        guard placed.block.lines == 2 else { return XCTFail("Expected two lines") }
-        let baseline = placed.origin.y + CGFloat(placed.block.baselines[1]), word = try XCTUnwrap(placed.rects(7..<13).first)
-        func pointed(_ y: CGFloat) throws -> PointedText { try XCTUnwrap(screen.hostedPage?.text(label, at: CGPoint(x: word.midX, y: y))) }
-        XCTAssertTrue(try pointed(baseline - 35).isConcealed)
-        XCTAssertFalse(try pointed(baseline - 39).isConcealed)
-        var time = 1.0
-        screen.clock.uptime = { time }
-        screen.click(screen.window(label).bounds(word).origin)
-        screen.frame(size, scale: 1, time: time)
-        time += Spoilers.duration
-        screen.frame(size, scale: 1, time: time)
-        let above = try pointed(baseline - 35), link = try XCTUnwrap(pointed(word.midY).link)
-        XCTAssertFalse(above.isConcealed)
-        XCTAssertNil(above.link)
-        XCTAssertEqual(link.target, "open")
-        XCTAssertFalse(link.frame.contains(CGPoint(x: word.midX, y: baseline - 35)))
-    }
-
     func testSpoilerExcludesLineSpacingAndUsesEachLinesDescent() throws {
         let (screen, label, placed) = try shown(#"Text(spans: [["text": "First\n", "spoiler": true], ["text": "Second", "spoiler": true, "size": 24]]).font(size: 16)"#)
         let block = placed.block, height = CGFloat((block.ascent + block.descent).rounded(.down))

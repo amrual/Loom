@@ -297,4 +297,59 @@ mod tests {
         }
         assert!(tiles.action().is_none());
     }
+
+    #[test]
+    fn only_the_shown_tiles_of_a_tall_view_are_painted() {
+        let mut tiles = Tiles::default();
+        for (top, retired) in [(0., 0), (51_200., 4)] {
+            tiles.prepare([600., 100_000.], 1., Some(frame(0., top, 600., 500.)));
+            for _ in 0..retired {
+                assert!(matches!(tiles.action(), Some(Action::Retire(_))));
+            }
+            redraw(&mut tiles, frame(0., top, 600., 512.), true);
+            for y in [top, top + 256.] {
+                for (x, width) in [(0., 512.), (512., 88.)] {
+                    let place = frame(x, y, width, 256.);
+                    assert!(
+                        matches!(tiles.action(), Some(Action::Show(_, shown, ..)) if shown == place)
+                    );
+                }
+            }
+            assert!(tiles.action().is_none());
+        }
+    }
+
+    #[test]
+    fn a_stale_area_is_cut_to_the_view_at_every_scale() {
+        let whole = frame(0., 0., 40., 40.);
+        for scale in [1., 2.] {
+            let mut tiles = Tiles::default();
+            let prepare = |tiles: &mut Tiles| tiles.prepare([40., 40.], scale, Some(whole));
+            prepare(&mut tiles);
+            redraw(&mut tiles, whole, true);
+            let nowhere = frame(f64::INFINITY, f64::INFINITY, 0., 0.);
+            for missed in [Frame::default(), nowhere, frame(500., 500., 10., 10.)] {
+                tiles.invalidate(Some(missed));
+                assert!(!tiles.stale());
+            }
+            let inside = frame(4., 4., 6., 6.);
+            for (area, painted) in [
+                (inside, inside),
+                (frame(-1e9, -1e9, 3e9, 3e9), whole),
+                (
+                    frame(-f64::MAX / 2., -f64::MAX / 2., f64::MAX, f64::MAX),
+                    whole,
+                ),
+            ] {
+                tiles.invalidate(Some(area));
+                prepare(&mut tiles);
+                redraw(&mut tiles, painted, true);
+                assert!(!tiles.stale());
+                let pixels = (40. * scale) as usize;
+                assert!(
+                    matches!(tiles.action(), Some(Action::Show(0, place, w, h, true)) if place == whole && [w, h] == [pixels; 2])
+                );
+            }
+        }
+    }
 }

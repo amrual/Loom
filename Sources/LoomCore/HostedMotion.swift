@@ -15,7 +15,7 @@ package struct LoomNativeMotion: StylePart {
 
     private func asked(_ isEntering: Bool) -> [LoomSlotTrack] {
         guard let exit, var reader = LoomRustReader.observe(exit[0], [.string("hostedExit"), .int(Int(truncatingIfNeeded: exit[1])), .bool(isEntering)]) else { return [] }
-        return reader.items { LoomSlotTrack(&$0) } ?? []
+        return reader.items(minimum: 49) { LoomSlotTrack(&$0) } ?? []
     }
 
     package func tracks(leaves: Bool = false, isEntering: Bool = false, size: CGSize, anchor: CGPoint, flipped: Bool, from model: LoomTransform3D, opacity: Double, springPivot: () -> CGPoint? = { nil }) -> [(key: String, track: LoomLayerTrack)] {
@@ -40,56 +40,43 @@ extension LoomCurve {
 extension LoomRustReader {
     package static func observe(_ id: UInt64, _ command: [Value]) -> Self? { let b = LoomRustPacket(.list(command)).bytes; return try? Self(loom_page_observe(id, b, b.count).bytes()) }
     mutating func hostedMotion() -> LoomNativeMotion? {
-        fields(LoomNativeMotion()) { motion, name, reader in
-            switch name {
-            case "enter": return reader.items({ LoomSlotTrack(&$0) }).map { motion.enter = $0 } != nil
-            case "level": var level = 1.0; defer { motion.level = level }; return reader.number(&level)
-            case "exit": motion.exit = (0..<2).compactMap { _ in reader.integer(8) }; return motion.exit?.count == 2
-            case "growsFromPivot": motion.growsFromPivot = true; return reader.byte() == 2
-            case "move": return reader.curve(&motion.move)
-            case "glide": return reader.curve(&motion.plainGlide)
-            default: return false
-            }
+        guard let flags = byte(), flags & 0xc0 == 0x80 else { return nil }
+        var motion = LoomNativeMotion()
+        if flags & 1 != 0 {
+            guard let tracks = items(minimum: 49, { LoomSlotTrack(&$0) }) else { return nil }
+            motion.enter = tracks
         }
-    }
-
-    private mutating func curve(_ result: inout LoomCurve?) -> Bool {
-        guard let curve = fields((timing: "", points: [Double](), duration: 0.0, delay: 0.0), { curve, name, reader in
-            switch name {
-            case "timing":
-                curve.timing = reader.byte() == 5 ? reader.text() ?? "" : ""
-                return !curve.timing.isEmpty
-            case "points":
-                curve.points = (reader.value()?.asList ?? []).compactMap(\.asDouble)
-                return curve.points.count == 4
-            case "duration": return reader.number(&curve.duration)
-            case "delay": return reader.number(&curve.delay)
-            default: return false
-            }
-        }) else { return false }
-        let p = curve.points
-        let kind: LoomCurve.Kind
-        switch (curve.timing, p.count) {
-        case ("spring", 4): kind = .spring(mass: p[0], stiffness: p[1], damping: p[2], springDuration: p[3])
-        case ("bezier", 4): kind = .bezier(p[0], p[1], p[2], p[3])
-        case (let name, 0) where LoomTiming.names.dropFirst().contains(name): kind = .timing(name)
-        default: return false
+        if flags & 2 != 0 {
+            guard flags & 1 != 0, let level = double() else { return nil }
+            motion.level = level
         }
-        result = LoomCurve(kind: kind, duration: curve.duration, delay: curve.delay)
-        return true
+        if flags & 4 != 0 {
+            guard let page = integer(8), let key = integer(8) else { return nil }
+            motion.exit = [page, key]
+        }
+        motion.growsFromPivot = flags & 8 != 0
+        if flags & 16 != 0 {
+            guard let curve = hostedCurve() else { return nil }
+            motion.move = curve
+        }
+        if flags & 32 != 0 {
+            guard let curve = hostedCurve() else { return nil }
+            motion.plainGlide = curve
+        }
+        return motion
     }
 
-    private mutating func number(_ result: inout Double) -> Bool {
-        guard byte() == 4, let number = double() else { return false }
-        result = number
-        return true
-    }
-
-    private mutating func fields<T>(_ start: T, _ read: (inout T, String, inout LoomRustReader) -> Bool) -> T? {
-        guard byte() == 7, let count = count() else { return nil }
-        var result = start
-        for _ in 0 ..< count { guard let name = text(), read(&result, name, &self) else { return nil } }
-        return result
+    private mutating func hostedCurve() -> LoomCurve? {
+        guard let kind = byte(), let duration = double(), let delay = double() else { return nil }
+        var parsed = LoomParsedCurve()
+        parsed.kind = UInt32(kind)
+        parsed.duration = duration
+        parsed.delay = delay
+        if kind >= 6 {
+            guard let a = double(), let b = double(), let c = double(), let d = double() else { return nil }
+            (parsed.a, parsed.b, parsed.c, parsed.d) = (a, b, c, d)
+        }
+        return parsed.curve
     }
 }
 
@@ -98,13 +85,22 @@ package struct LoomSlotTrack: Hashable {
 
     package init?(_ r: inout LoomRustReader, kind: UInt8? = nil) {
         func numbers(_ count: Int) -> [Double]? {
-            let found = (0..<count).compactMap { _ in r.double() }
-            return found.count == count ? found : nil
+            var result: [Double] = []
+            result.reserveCapacity(min(count, 16))
+            for _ in 0..<count {
+                guard let value = r.double() else { return nil }
+                result.append(value)
+            }
+            return result
         }
         guard let tag = kind ?? r.byte(), let span = numbers(5), let count = r.count(), let width = r.count() else { return nil }
         guard kind != nil || (tag == 6 || tag == 9 ? width == 1 : (tag == 10 || tag == 11) && width == 2) else { return nil }
-        let rows = (0..<count).compactMap { _ in numbers(width + 1) }
-        guard rows.count == count else { return nil }
-        (self.kind, self.span, times, values) = (tag, span, rows.map { $0[0] }, rows.map { Array($0.dropFirst()) })
+        var times: [Double] = [], values: [[Double]] = []
+        for _ in 0..<count {
+            guard let time = r.double(), let row = numbers(width) else { return nil }
+            times.append(time)
+            values.append(row)
+        }
+        (self.kind, self.span, self.times, self.values) = (tag, span, times, values)
     }
 }

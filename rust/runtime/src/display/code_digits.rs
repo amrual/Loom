@@ -40,7 +40,7 @@ pub(crate) struct CodeDigits {
     pub(crate) sample: CodeFieldSample,
 }
 
-pub(crate) struct DecimalCharacters;
+pub struct DecimalCharacters;
 
 impl Characters for DecimalCharacters {
     fn non_ascii(&self, text: &str) -> Option<Cow<'_, [Grapheme]>> {

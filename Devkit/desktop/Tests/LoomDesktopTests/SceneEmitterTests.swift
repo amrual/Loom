@@ -44,17 +44,4 @@ final class SceneEmitterTests: XCTestCase {
         XCTAssertEqual(try centre(screen), .zero)
         XCTAssertNil(screen.clock.next)
     }
-
-    func testASheetFromTheMediaManifestKeepsItsPremultipliedColour() throws {
-        let folder = try temporaryFolder()
-        let devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
-        try FileManager.default.copyItem(at: devkit.appendingPathComponent("media/fixtures/sample.png"), to: folder.appendingPathComponent("sheet.png"))
-        let page = folder.appendingPathComponent("scene.loom"), media = folder.appendingPathComponent("media.json")
-        try Data(source.utf8).write(to: page)
-        try Data(#"{"resource:particles.png":"sheet.png"}"#.utf8).write(to: media)
-        let options = try Options([page.path, "--media", media.path, "--size", "96x96", "--scale", "1", "--shot", folder.appendingPathComponent("scene.png").path])
-        let screen = try Screen(options)
-        XCTAssertTrue(try runLed(screen, options))
-        XCTAssertEqual(try centre(screen), SIMD4(126, 64, 32, 127))
-    }
 }

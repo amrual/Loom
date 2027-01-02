@@ -4,8 +4,7 @@
 //! The catalog never holds its lock while it reads a file or calls the validator, as in Swift, so a callback
 //! may call back into the catalog. Answers computed from an older generation are not kept.
 
-use super::decoders::is_valid_screen_id;
-use crate::live::paths::resolved_file;
+use super::{decoders::is_valid_screen_id, paths::resolved_file};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -47,10 +46,7 @@ static LOCKED_SCREEN: Mutex<Option<LockedScreen>> = Mutex::new(None);
 
 /// `LoomSourceCatalog.lockedScreen`.
 pub fn locked_screen() -> Option<LockedScreen> {
-    LOCKED_SCREEN
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
+    LOCKED_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 pub fn set_locked_screen(next: Option<LockedScreen>) {
@@ -94,18 +90,10 @@ impl SourceCatalog {
     pub fn update(&self, next: BTreeMap<String, PathBuf>, validate: Option<Validate>) {
         let mut found: BTreeMap<String, PathBuf> = BTreeMap::new();
         let mut ambiguous: BTreeSet<String> = BTreeSet::new();
-        let folders: BTreeSet<PathBuf> = next
-            .values()
-            .map(|path| standardized(&directory_of(path)))
-            .collect();
+        let folders: BTreeSet<PathBuf> = next.values().map(|path| standardized(&directory_of(path))).collect();
         for folder in folders {
             let mut names: Vec<String> = fs::read_dir(&folder)
-                .map(|entries| {
-                    entries
-                        .flatten()
-                        .filter_map(|entry| entry.file_name().into_string().ok())
-                        .collect()
-                })
+                .map(|entries| entries.flatten().filter_map(|entry| entry.file_name().into_string().ok()).collect())
                 .unwrap_or_default();
             names.sort();
             for name in names {
@@ -157,11 +145,7 @@ impl SourceCatalog {
 
     pub fn path_of(&self, id: &str) -> Option<PathBuf> {
         let state = self.lock();
-        state
-            .screens
-            .get(id)
-            .or_else(|| state.modules.get(id))
-            .cloned()
+        state.screens.get(id).or_else(|| state.modules.get(id)).cloned()
     }
 
     pub fn validate(&self) -> Option<Validate> {
@@ -170,20 +154,14 @@ impl SourceCatalog {
 
     pub fn source_of(&self, id: &str) -> Option<ServedSource> {
         let file = resolved_file(&self.path_of(id)?);
-        let info = fs::metadata(&file)
-            .ok()
-            .filter(|info| info.is_file() && info.len() <= SOURCE_BYTES)?;
+        let info = fs::metadata(&file).ok().filter(|info| info.is_file() && info.len() <= SOURCE_BYTES)?;
         let _ = info;
         let data = fs::read(&file).ok()?;
         if let Some(validate) = self.validate() {
             validate(&file, &data).ok()?;
         }
         let text = String::from_utf8(data).ok()?;
-        Some(ServedSource {
-            id: id.to_owned(),
-            text,
-            path: file,
-        })
+        Some(ServedSource { id: id.to_owned(), text, path: file })
     }
 
     pub fn direct_imports(&self, id: &str) -> Vec<String> {
@@ -197,17 +175,13 @@ impl SourceCatalog {
         }
         let Some(served) = self.source_of(id) else {
             let mut state = self.lock();
-            if state.version == started
-                && (state.screens.contains_key(id) || state.modules.contains_key(id))
-            {
+            if state.version == started && (state.screens.contains_key(id) || state.modules.contains_key(id)) {
                 state.unread.insert(id.to_owned());
             }
             return Vec::new();
         };
-        let known: Vec<String> = local_imports(&served.text)
-            .into_iter()
-            .filter(|found| self.is_module(found))
-            .collect();
+        let known: Vec<String> =
+            local_imports(&served.text).into_iter().filter(|found| self.is_module(found)).collect();
         let mut state = self.lock();
         if state.version == started {
             state.imports.insert(id.to_owned(), known.clone());
@@ -282,10 +256,8 @@ impl SourceCatalog {
         for (id, screens) in &table {
             for screen in screens {
                 if locked.as_ref().is_some_and(|locked| locked(screen)) {
-                    reasons.insert(
-                        id.clone(),
-                        format!("{id} is part of {screen}, a locked screen, and can't be changed"),
-                    );
+                    reasons
+                        .insert(id.clone(), format!("{id} is part of {screen}, a locked screen, and can't be changed"));
                     break;
                 }
                 if !sensitive.contains_key(screen) {
@@ -293,17 +265,12 @@ impl SourceCatalog {
                     if served.is_none() {
                         missing.insert(screen.clone());
                     }
-                    sensitive.insert(
-                        screen.clone(),
-                        served.is_some_and(|served| is_sensitive(&served.text)),
-                    );
+                    sensitive.insert(screen.clone(), served.is_some_and(|served| is_sensitive(&served.text)));
                 }
                 if sensitive[screen] {
                     reasons.insert(
                         id.clone(),
-                        format!(
-                            "{id} is part of {screen}, a sensitive screen, and can't be changed"
-                        ),
+                        format!("{id} is part of {screen}, a sensitive screen, and can't be changed"),
                     );
                     break;
                 }
@@ -332,12 +299,7 @@ impl SourceCatalog {
         }
         screens
             .iter()
-            .filter(|screen| {
-                catalog
-                    .closure(screen)
-                    .iter()
-                    .any(|module| modules.contains(module))
-            })
+            .filter(|screen| catalog.closure(screen).iter().any(|module| modules.contains(module)))
             .cloned()
             .collect()
     }
@@ -356,8 +318,7 @@ fn lines_starting_with(source: &str, first: u8) -> Vec<&str> {
             continue;
         }
         out.extend(
-            line.split(|c: char| matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}'))
-                .filter(|part| !part.is_empty()),
+            line.split(|c: char| matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')).filter(|part| !part.is_empty()),
         );
     }
     out
@@ -365,23 +326,16 @@ fn lines_starting_with(source: &str, first: u8) -> Vec<&str> {
 
 /// `CharacterSet.whitespaces` as CoreFoundation has it: tab, the space separators and U+200B.
 fn is_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200B}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
-    )
-}
-
-/// Whether the text after a matched prefix continues the prefix's last character (a mark or joiner).
-fn extends(rest: &str) -> bool {
-    rest.chars()
-        .next()
-        .is_some_and(|c| loom_compiler::is_mark(c) || matches!(c, '\u{200C}' | '\u{200D}'))
+    matches!(c, '\t' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'..='\u{200B}' | '\u{202F}' | '\u{205F}' | '\u{3000}')
 }
 
 fn has_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let rest = text.strip_prefix(prefix)?;
-    (!extends(rest)).then_some(rest)
+    let ends = loom_strings::characters(text).scan(0, |end, character| {
+        *end += character.len();
+        Some(*end)
+    });
+    ends.take_while(|end| *end <= prefix.len()).any(|end| end == prefix.len()).then_some(rest)
 }
 
 fn closing_quote(text: &str) -> Option<usize> {
@@ -399,7 +353,8 @@ pub fn local_imports(source: &str) -> Vec<String> {
         if has_prefix(trimmed, "import ").is_none() {
             continue;
         }
-        let Some(open) = trimmed.find("\"./") else {
+        let mut opens = trimmed.match_indices("\"./").map(|(at, _)| at);
+        let Some(open) = opens.find(|&at| has_prefix(&trimmed[at..], "\"./").is_some()) else {
             continue;
         };
         let rest = &trimmed[open + 3..];
@@ -420,9 +375,12 @@ pub fn local_imports(source: &str) -> Vec<String> {
 
 pub fn is_sensitive(source: &str) -> bool {
     lines_starting_with(source, b'm').into_iter().any(|line| {
-        let compact: String = line.replace(' ', "");
-        has_prefix(&compact, "metasensitive=").is_some()
-            && has_prefix(&compact, "metasensitive=false").is_none()
+        let without = |space: fn(&str) -> bool| loom_strings::characters(line).filter(|c| !space(c)).collect::<String>();
+        let is_open = without(|c| c == " ").strip_prefix("metasensitive=false").is_some_and(|rest| {
+            let rest = rest.trim_start();
+            rest.is_empty() || rest.starts_with("//")
+        });
+        without(|c| c.starts_with(' ')).starts_with("metasensitive=") && !is_open
     })
 }
 
@@ -440,36 +398,33 @@ pub fn source_text(data: &[u8], file_name: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::local_imports;
+    use super::{is_sensitive, local_imports};
 
     #[test]
     fn a_quote_with_a_mark_does_not_close_an_import() {
-        for mark in [
-            "\u{301}",
-            "\u{308}",
-            "\u{200D}",
-            "\u{FE0F}",
-            "\u{1F3FB}",
-            "\u{E33}",
-            "\u{93E}",
-        ] {
+        for mark in ["\u{301}", "\u{308}", "\u{200D}", "\u{FE0F}", "\u{1F3FB}", "\u{E33}", "\u{93E}"] {
             let name = format!("{mark:?}");
-            assert!(
-                local_imports(&format!("import \"./a.loom\"{mark}")).is_empty(),
-                "{name}"
-            );
-            assert!(
-                local_imports(&format!("import \"./a.loom\"{mark} x \"")).is_empty(),
-                "{name}"
-            );
-            assert_eq!(
-                local_imports(&format!("import \"./a.loom\"{mark}\nimport \"./b.loom\"")),
-                ["b"],
-                "{name}"
-            );
+            assert!(local_imports(&format!("import \"./a.loom\"{mark}")).is_empty(), "{name}");
+            assert!(local_imports(&format!("import \"./a.loom\"{mark} x \"")).is_empty(), "{name}");
+            assert_eq!(local_imports(&format!("import \"./a.loom\"{mark}\nimport \"./b.loom\"")), ["b"], "{name}");
         }
         assert_eq!(local_imports("import \"./a.loom\" \"./b.loom\""), ["a"]);
         assert_eq!(local_imports("import \"./e\u{301}.loom\""), ["e\u{301}"]);
         assert_eq!(local_imports("import \"./a.loom\"\r\n\u{301}"), ["a"]);
+    }
+    #[test]
+    fn a_mark_leaves_a_screen_sensitive() {
+        for mark in ["\u{301}", "\u{3099}", "\u{200D}", "\u{FE0F}", "\u{E33}", "\u{93E}"] {
+            for line in ["={m} true", "= {m}true", "={m} false", "= {m}false", "= false{m}", "= false {m}"] {
+                let line = format!("meta sensitive {}", line.replace("{m}", mark));
+                assert!(is_sensitive(&line), "{line:?}");
+            }
+            assert!(is_sensitive(&format!("meta {mark}sensitive = true")), "{mark:?}");
+            let imports = local_imports(&format!("import \"./{mark}x\" \"./a.loom\""));
+            assert_eq!(imports, ["a"], "{mark:?}");
+        }
+        assert!(is_sensitive("meta sensitive = false || true"));
+        assert!(!is_sensitive("meta sensitive = false // no"));
+        assert!(!is_sensitive("meta sensitive = false"));
     }
 }

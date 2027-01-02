@@ -7,12 +7,7 @@ struct LoomPendingChildren<Control: AnyObject> {
     }
 
     var measured: [UInt64: (image: String, control: Control)] = [:]
-    mutating func bind(_ slots: LoomPageSlots) {
-        for (id, child) in measured {
-            if let target = slots.mounts[id]?.element, target.style.image == child.image { hold(child.control, for: target) }
-        }
-        measured.removeAll(keepingCapacity: true)
-    }
+    var measuredLastPass = false
     private var items: [ObjectIdentifier: Item] = [:]
 
     var count: Int { items.count + measured.count }
@@ -28,7 +23,8 @@ struct LoomPendingChildren<Control: AnyObject> {
         items[ObjectIdentifier(element)] = Item(element: element, control: control)
     }
 
-    mutating func take(for element: Element) -> Control? {
+    mutating func take(for element: Element, id: UInt64? = nil) -> Control? {
+        if let id, let child = measured.removeValue(forKey: id), child.image == element.style.image { return child.control }
         let item = items.removeValue(forKey: ObjectIdentifier(element))
         return item?.element === element ? item?.control : nil
     }

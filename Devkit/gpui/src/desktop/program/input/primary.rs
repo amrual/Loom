@@ -10,6 +10,10 @@ impl Page {
         self.selected_in_field().or_else(|| loom_bridge::selected_text(self.0.id)).filter(|text| !text.is_empty())
     }
 
+    pub(super) fn selected_in_tree(&self) -> Option<String> {
+        self.tree().iter().find_map(Self::selected_now)
+    }
+
     fn selected_in_field(&self) -> Option<String> {
         let hands = &self.0.hands;
         let editor = hands.editor().filter(|editor| editor.typing == Typing::Text)?;
@@ -54,7 +58,7 @@ impl Page {
 
     pub(super) fn paste_selection_at(&self, at: [f64; 2], root: &Self) {
         let Some(field) = self.pasted_field(at) else { return };
-        self.edit(&[Input::Int(typing::UNMARK)]);
+        self.edit(0, &[Input::Int(typing::UNMARK)]);
         self.focus(Input::Null, at, 0, false);
         root.hand_to(self);
         if self.0.hands.editor().is_some_and(|editor| editor.field == field as i64) {

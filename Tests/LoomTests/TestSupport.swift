@@ -134,6 +134,21 @@ extension LoomLabelAsk {
     }
 }
 
+extension LoomClusterText {
+    static func measured(_ text: String, font: LoomFont, advance: (NSRange) -> CGFloat) -> LoomClusterText {
+        let source = text as NSString
+        var runs: [Run] = [], start = 0
+        while start < source.length {
+            let range = source.rangeOfComposedCharacterSequence(at: start)
+            var style = LoomClusterStyle(font: font)
+            if source.character(at: start) != 9 { style.attachment = advance(range) }
+            runs.append(.init(source.substring(with: range), style: style))
+            start = NSMaxRange(range)
+        }
+        return LoomClusterText(runs)
+    }
+}
+
 extension LoomClusterBreaker {
     func wrapped(_ ask: LoomLabelAsk, mark: LoomClusterLine? = nil) throws -> Laid {
         try XCTUnwrap(lay(ask, rows: max(1, length), places: length + 8) { _, _ in mark })

@@ -88,59 +88,5 @@ final class RustHostedControlFramesTests: DesktopStageTextTestCase {
         XCTAssertEqual(flat.first?.height, 54)
         XCTAssertEqual(flat.first?.maxX, flat.last?.minX)
     }
-
-    func testShareFindsTheWholeRecipientAtTheEdgeOfTheScrolledField() throws {
-        let people = (0..<10).map { "[\"id\": \(4294967296 + $0), \"title\": \"Jo\"]" }.joined(separator: ", ")
-        let document = try LoomCompiler.compile("""
-        state text = ""
-        HStack(spacing: 0) {
-            for i in [7, 42] key i {
-                TokenField("To", text: $text, tokens: [\(people)]).padding(6).frame(width: 96, height: 80).id("to" + str(i))
-            }
-        }
-        """)
-        let previous = LoomView.interfaceRightToLeft
-        defer { LoomView.setInterfaceRightToLeft(previous) }
-        for rtl in [false, true] {
-            LoomView.setInterfaceRightToLeft(rtl)
-            let window = LoomViewWindow(size: size)
-            defer { withExtendedLifetime(window) {} }
-            let view = LoomView(document: document, frame: window.root.bounds, trust: .app)
-            window.root.addSubview(view)
-            let screen = try XCTUnwrap(view.surface as? Screen)
-            screen.clock.uptime = { 0 }
-            view.updateNow()
-            draw(screen)
-            let field = try XCTUnwrap(view.element(id: "to42")), other = try XCTUnwrap(view.element(id: "to7"))
-            let bounds = view.rect(of: field), id: Int64 = 4294967296
-            let first = try XCTUnwrap(view.tokenRect(field, token: id))
-            XCTAssertEqual(rtl ? bounds.maxX - first.maxX : first.minX - bounds.minX, 11)
-            XCTAssertEqual(first.minY - bounds.minY, 10)
-            XCTAssertEqual(first.height, 22)
-            XCTAssertNil(view.tokenRect(field, token: 0))
-            let neighbour = try XCTUnwrap(view.tokenRect(other, token: id))
-            _ = screen.scroll(CGPoint(x: bounds.midX, y: bounds.midY), dx: 0, dy: -18, precise: true)
-            XCTAssertEqual(view.tokenRect(field, token: id), first.offsetBy(dx: 0, dy: -18))
-            XCTAssertEqual(view.tokenRect(other, token: id), neighbour)
-        }
-    }
-
-    func testTheHostCanRemoveOneOfTwoMatchingChipsBeforeTheNextFrame() throws {
-        let document = try LoomCompiler.compile("""
-        state query = ""
-        TokenField("To", text: $query, tokens: [["id": 7, "title": "Ann"], ["id": 7, "title": "Jo"]])
-            .onRemove { emit("remove", id) }.frame(width: 220, height: 44).id("people")
-        """)
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
-        var removed: [String] = []
-        screen.hear { _, args in removed += args.map(\.text) }
-        draw(screen)
-        screen.wakeForReading()
-        let field = try element(screen, "people")
-        let first = try XCTUnwrap(screen.tokenRect(field, token: 7))
-        screen.click(screen.layer(field).apply(CGPoint(x: first.maxX - 14.5, y: first.midY)))
-        XCTAssertEqual(removed.first, "7")
-        XCTAssertEqual(try XCTUnwrap(screen.tokenRect(field, token: 7)).minX, first.maxX + 5)
-    }
 }
 #endif

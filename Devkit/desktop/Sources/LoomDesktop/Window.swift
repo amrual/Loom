@@ -207,6 +207,7 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
         case 5: Desktop.window.menu?.close()
         default:
             taken = stageTakesMouse(kind, p, button: button, clicks: whole(9), modifiers: whole(13))
+            if !taken, kind == 1, button == 1, let screen = Desktop.screen, !screen.showsMenu { taken = screen.opensTextMenuOfHost(at: Desktop.stage?.drawn(p, held: false) ?? p) }
             if kind == 1, button == 0, !taken { keepsFocus = Desktop.stage?.focusesPressed(p) == true }
         }
         keeps = taken && (kind == 1 && button < 3 || kind == 0 && button > 0)
@@ -235,6 +236,7 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
         let (kind, physical, session) = (whole(1), whole(5), whole(9))
         taken = kind == 4 || session != 0 ? stageTypes(kind, session: session, range: span(whole(13), whole(17)), text: text, selected: span(whole(21), whole(25)), physical: physical) : text.reduce(false) { stageTypes(kind, text: String($1), physical: physical) || $0 }
     case (8, 18...): taken = String(bytes: told[18...], encoding: .utf8).map { Desktop.stage?.dropExternalText(told[1], $0, at: CGPoint(x: number(2), y: number(10))) == true } ?? false
+    case (9, 27): taken = Screen.Pinch(rawValue: UInt32(told[2])).map { Desktop.stage?.offersPinch(told[1] != 0 ? .rotate : .magnify, CGPoint(x: number(3), y: number(11)), by: number(19), $0) == true } ?? false
     case (5, 1): taken = Desktop.stage?.mayMoveText != false
     case (6, 9), (6, 25):
         if told.count > 9 { Desktop.stage?.stopTyping() }
@@ -242,7 +244,8 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
     default: break
     }
     if Screen.passedToPage { (taken, keeps) = (false, false) }
-    return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0) | (keepsFocus ? 8 : 0), cursor)
+    let asked = told.first == 2 && told.count > 1 && told[1] & 15 == 1 && Desktop.stage?.askedDocument == true
+    return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0) | (keepsFocus || asked ? 8 : 0), cursor)
 }
 
 func letterOffered(_ kind: UInt32, _ text: String, physical: UInt32 = 0) -> Bool {

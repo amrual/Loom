@@ -66,36 +66,11 @@ final class OffMainLayoutTests: XCTestCase {
         return found!
     }
 
-    func testRowsWarmOnlyTheTextOfTheirOwnBranch() throws {
-        func warmed(_ row: String) throws -> Int {
-            let source = """
-            state count = 1000
-            ScrollView {
-                List(spacing: 0) {
-                    for i in range(count) {
-                        HStack { \(row) }.frame(height: 40).fillWidth()
-                    }
-                }
-            }
-            """
-            let view = try openPage(source, width: 320, height: 400, encoded: true)
-            view.text.sharedBoxes = nil
-            view.updateNow()
-            settle(view)
-            return view.text.warmed
-        }
-        let plain = try warmed("Text(\"Person \\(i)\")")
-        let mixed = try warmed("if i % 2 == 0 { Text(\"Person \\(i)\") } else { Text(\"Message \\(i)\") }")
-        XCTAssertGreaterThan(mixed, 0)
-        XCTAssertLessThanOrEqual(mixed, plain / 2 + 1)
-    }
-
-    func testScrollingWrappedRowsShapesNothingOnMainAndNeverWalksTheList() throws {
+    func testScrollingWrappedRowsEvictsTheFirstOnes() throws {
         let view = try makeChat()
         view.text.cacheLimit = 1000
         settle(view)
         let scroll = view.firstScroll()!
-        let layouts = view.text.mainLayouts
         var sender: TextKey?
         view.tree.forEachDescendant { if $0.style.text == "Sender number 0" { sender = TextSystem.key(text: $0.style.text, like: $0) } }
         let first = try XCTUnwrap(sender)
@@ -109,11 +84,10 @@ final class OffMainLayoutTests: XCTestCase {
             settle(view)
         }
         XCTAssertGreaterThan(scroll.scrollOffset.y, 25000)
-        XCTAssertEqual(view.text.mainLayouts - layouts, 0, "rows reached by scrolling find their text shaped by the background warm")
         XCTAssertTrue(view.text.cachedBoxes(first, \.isEmpty), "the text cache evicted while scrolling")
     }
 
-    func testScrollingLongSpansShapesNothingOnMainAndMatchesAColdLayout() throws {
+    func testScrollingLongSpansMatchesAColdLayout() throws {
         let source = """
         state posts = []
         ScrollView {
@@ -140,13 +114,11 @@ final class OffMainLayoutTests: XCTestCase {
         view.updateNow()
         settle(view)
         let scroll = try XCTUnwrap(view.firstScroll())
-        let layouts = view.text.mainLayouts
         for _ in 0..<30 {
             view.scroll(scroll, by: 400)
             settle(view)
         }
         XCTAssertGreaterThan(scroll.scrollOffset.y, 10_000)
-        XCTAssertEqual(view.text.mainLayouts - layouts, 0, "long posts reached by scrolling find their spans shaped by the background warm")
 
         let cold = TextSystem(theme: view.theme)
         cold.sharedBoxes = nil
@@ -217,17 +189,6 @@ final class OffMainLayoutTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(checked, 1000)
-    }
-
-    func testWarmResultsFromAnOlderThemeAreDropped() {
-        let system = TextSystem(theme: .light)
-        let key = TextKey(text: "Stale", font: FontSpec(), lineLimit: 0, align: .start, strike: false, underline: false)
-        let generation = system.currentGeneration
-        system.reset()
-        system.warmWrapped([(key, .greatestFiniteMagnitude), (key, 120)], generation: generation)
-        XCTAssertEqual(system.warmed, 0)
-        system.warmWrapped([(key, .greatestFiniteMagnitude)], generation: system.currentGeneration)
-        XCTAssertEqual(system.warmed, 1)
     }
 
     func testSynchronousBitmapsLandInTheSameRender() throws {

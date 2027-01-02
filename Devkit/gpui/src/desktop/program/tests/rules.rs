@@ -339,3 +339,168 @@ fn a_right_press_on_selected_text_beside_a_page_inside_keeps_the_selection() {
         &|page| assert!(loom_bridge::selected_text(page.0.id).is_some()),
     ]);
 }
+
+#[test]
+fn a_page_swipe_keeps_its_pager_when_a_packet_comes_late() {
+    let source = r#"
+        state page = 0
+        ZStack {
+            Pager(selection: $page) { Rect(); Rect().frame(width: 200, height: 200).blocksPaging() }.frame(width: 200, height: 200).onChange { emit("turned", newValue) }
+        }
+    "#;
+    let pass = |page: &Page| _ = page.scroll([180., 100.], [-20., 0.], true, 0);
+    let late = |page: &Page| {
+        page.wait(0.045);
+        pass(page);
+    };
+    let settled = |page: &Page| page.wait(1.);
+    let back = |page: &Page| _ = page.scroll([100., 100.], [120., 0.], true, 0);
+    let steps: [&dyn Fn(&Page); 11] = [&pass, &pass, &late, &pass, &pass, &pass, &settled, &settled, &back, &settled, &settled];
+    assert_eq!(run(source, [200., 200.], &steps), ["turned 1"]);
+}
+
+#[test]
+fn steps_without_phases_turn_a_pager_sideways_only() {
+    let source = "state page = 0\nPager(selection: $page) { Rect(); Rect() }.frame(width: 200, height: 200).onChange { emit(\"turned\", newValue) }";
+    for (by, expected) in [([-20., 0.], &["turned 1"][..]), ([0., -20.], &[][..])] {
+        let pass = |page: &Page| _ = page.scroll([100., 100.], by, true, 0);
+        let settled = |page: &Page| page.wait(1.);
+        let steps: [&dyn Fn(&Page); 8] = [&pass, &pass, &pass, &pass, &pass, &pass, &settled, &settled];
+        assert_eq!(run(source, [200., 200.], &steps), expected, "{by:?}");
+    }
+}
+
+#[test]
+fn steps_without_phases_turn_a_pager_of_a_page_inside() {
+    let heard = Heard::default();
+    let told = heard.clone();
+    let pass = |page: &Page| _ = page.scroll([100., 100.], [-20., 0.], true, 0);
+    let settled = |page: &Page| page.wait(1.);
+    let embed = |page: &Page| _ = put_inside(page, "child", "state page = 0\nPager(selection: $page) { Rect(); Rect() }.fillWidth().fillHeight().onChange { emit(\"turned\", newValue) }", &told, "child");
+    let steps: [&dyn Fn(&Page); 10] = [&embed, &settled, &pass, &pass, &pass, &pass, &pass, &pass, &settled, &settled];
+    run(r#"Media("child").frame(width: 200, height: 200)"#, [200., 200.], &steps);
+    assert_eq!(heard.take(), ["child turned Int(1)"]);
+}
+
+const ROWS: &str = "ScrollView { VStack(spacing: 0) { for row in range(25) key row { Rect().frame(width: 200, height: 40).onTap { emit(\"tap\", row) } } } }.fillWidth().fillHeight()";
+
+fn scrolled(page: &Page, x: f64, y: f64) -> f64 {
+    loom_bridge::scroll_places(page.0.id, loom_bridge::Point { x, y }).first().map_or(0., |place| place[1])
+}
+
+#[test]
+fn a_selection_dragged_over_the_bar_leaves_it_alone_and_a_bar_drag_keeps_the_selection() {
+    let source = format!("ScrollView {{ Text(\"{}\").selectable() }}.fillWidth().fillHeight()", "word ".repeat(400));
+    let selected = std::cell::RefCell::new(None);
+    let heard = run(&source, [200., 200.], &[
+        &|page| hold(page, 20., 10.),
+        &|page| mouse_at(page, 195., 60., true),
+        &|page| {
+            assert_eq!(scrolled(page, 100., 100.), 0.);
+            let_go(page, 195., 60.);
+        },
+        &|page| {
+            *selected.borrow_mut() = loom_bridge::selected_text(page.0.id);
+            assert!(selected.borrow().is_some(), "nothing was selected");
+        },
+        &|page| hold(page, 195., 12.),
+        &|page| mouse_at(page, 100., 60., true),
+        &|page| let_go(page, 100., 60.),
+        &|page| {
+            assert!(scrolled(page, 100., 100.) > 0.);
+            assert_eq!(loom_bridge::selected_text(page.0.id), *selected.borrow());
+        },
+    ]);
+    assert_eq!(heard, [""; 0]);
+}
+
+#[test]
+fn a_bar_of_a_page_inside_and_the_one_around_it_keep_their_drags() {
+    let source = r#"HStack(spacing: 0) {
+        Media("child").frame(width: 100, height: 200)
+        ScrollView { Media("other").frame(width: 100, height: 1000) }.frame(width: 100, height: 200)
+    }.frame(width: 200, height: 200)"#;
+    let heard = Heard::default();
+    let mut inside = None;
+    let mut kept = 0.;
+    let (outer, _) = film(source, [200., 200.], |index, page| {
+        page.wait(1. / 60.);
+        match (index, &inside) {
+            (0, _) => {
+                let child = put_inside(page, "child", &ROWS.replace("width: 200", "width: 100"), &heard, "child");
+                inside = Some((child, put_inside(page, "other", "Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }", &heard, "other")));
+            }
+            (1, _) => {}
+            (2, _) => hold(page, 95., 10.),
+            (3, _) => mouse_at(page, 95., 90., true),
+            (4, Some((child, _))) => {
+                assert!(scrolled(child, 50., 100.) > 0.);
+                mouse_at(page, 150., 90., true);
+                kept = scrolled(child, 50., 100.);
+                assert!(kept > 0.);
+            }
+            (5, _) => mouse_at(page, 150., 90., false),
+            (6, Some((child, _))) => {
+                mouse_at(page, 150., 150., true);
+                assert_eq!(scrolled(child, 50., 100.), kept);
+                let_go(page, 150., 150.);
+            }
+            (7, _) => hold(page, 195., 10.),
+            (8, _) => mouse_at(page, 50., 90., true),
+            (9, _) => let_go(page, 50., 90.),
+            (10, Some((child, _))) => assert_eq!((scrolled(page, 150., 100.), scrolled(child, 50., 100.)), (400., kept)),
+            _ => return false,
+        }
+        true
+    });
+    assert_eq!((outer, heard.take()), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn a_bar_drag_in_a_page_inside_keeps_the_focus_of_a_field_around_it() {
+    let source = r#"
+        state note = ""
+        VStack(spacing: 0) {
+            TextField("Note", text: $note).frame(width: 200, height: 40).onFocus { emit("focus", focused) }
+            Media("child").frame(width: 200, height: 160)
+        }.frame(width: 200, height: 200)
+    "#;
+    let heard = Heard::default();
+    let mut inside = None;
+    let (outer, _) = film(source, [200., 200.], |index, page| {
+        page.wait(1. / 60.);
+        match (index, &inside) {
+            (0, _) => inside = Some(put_inside(page, "child", ROWS, &heard, "child")),
+            (1, _) => click(page, 100., 20.),
+            (2, _) => hold(page, 195., 60.),
+            (3, _) => mouse_at(page, 195., 120., true),
+            (4, _) => let_go(page, 195., 120.),
+            (5, Some(child)) => {
+                let place = loom_bridge::scroll_places(child.0.id, loom_bridge::Point { x: 100., y: 80. })[0];
+                assert!(place[1] > 0., "{place:?}");
+            }
+            _ => return false,
+        }
+        true
+    });
+    assert_eq!((outer, heard.take()), (vec!["focus Bool(true)".to_owned()], Vec::new()));
+}
+
+#[test]
+fn a_press_on_the_bar_of_the_same_page_keeps_the_typing_of_its_field() {
+    let source = format!(r#"
+        state note = ""
+        VStack(spacing: 0) {{
+            TextField("Note", text: $note).frame(width: 200, height: 40).onFocus {{ emit("focus", focused) }}
+            {ROWS}
+        }}.frame(width: 200, height: 200)
+    "#);
+    let heard = run(&source, [200., 200.], &[
+        &|page| click(page, 100., 20.),
+        &|page| hold(page, 195., 60.),
+        &|page| mouse_at(page, 195., 120., true),
+        &|page| let_go(page, 195., 120.),
+        &|page| assert!(scrolled(page, 100., 120.) > 0.),
+    ]);
+    assert_eq!(heard, ["focus true"]);
+}

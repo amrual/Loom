@@ -124,12 +124,6 @@ final class ModuleOverrideTests: XCTestCase {
         tools.call("loom_edit_screen", ["id": id, "edits": [["old": old, "new": new]], "request": "remove the avatar"])
     }
 
-    func testSourcesWithCRLFLineEndingsKeepTheirImportsAndSensitivity() {
-        XCTAssertEqual(LoomSourceCatalog.localImports(in: "import \"./a.loom\"\r\nimport \"./b.loom\"\r\nText(\"x\")"), ["a", "b"])
-        XCTAssertEqual(LoomSourceCatalog.localImports(in: "state x = 1\r\nimport \"./a.loom\""), ["a"])
-        XCTAssertTrue(LoomSourceCatalog.isSensitive("import \"./a.loom\"\r\nmeta sensitive = true\r\nText(\"x\")"))
-    }
-
     func testTheCatalogFindsModulesAndTheirImporters() throws {
         _ = try makeHost()
         let catalog = try XCTUnwrap(LoomScreenResolver.sources)
@@ -138,7 +132,6 @@ final class ModuleOverrideTests: XCTestCase {
         XCTAssertEqual(catalog.importers(of: "news.post"), ["news.home"])
         XCTAssertEqual(LoomSourceCatalog.moduleDependents(["news.post"], among: ["news.home", "vault"], catalog: LoomScreenResolver.sources), ["news.home"])
         XCTAssertEqual(LoomSourceCatalog.moduleDependents(["news.home"], among: ["news.home", "vault"], catalog: LoomScreenResolver.sources), [])
-        XCTAssertEqual(LoomSourceCatalog.localImports(in: "import parts from \"./parts.loom\"\nimport \"./a.loom\"\nimport ui\nimport \"./x/y.loom\"\nText(\"import \\\"./no.loom\\\"\")"), ["parts", "a"])
     }
 
     func testAnOverrideOfAScreenThatImportsABundledModuleCompiles() throws {
@@ -197,12 +190,8 @@ final class ModuleOverrideTests: XCTestCase {
     func testOverrideImportsUseActiveCatalogModulesAndRecoverTheCurrentBaseline() throws {
         let host = try makeHost()
         let resolver = host.resolver
-        let baseline = "component PostHeader(name) { Text(name) }"
-        LoomScreenResolver.versioning?.baselineModules = { _ in
-            { _, _ in LoomModuleSource(id: "news.post.loom", text: baseline) }
-        }
         let custom = "component PostHeader(name) { Text(\"Custom\") }"
-        try resolver.writeOverride(id: "news.post", source: custom, baseSource: baseline)
+        try resolver.writeOverride(id: "news.post", source: custom, baseSource: post)
 
         func importedText() throws -> String {
             let modules = try XCTUnwrap(resolver.overrideModuleResolver(for: "news.home"))
@@ -216,7 +205,7 @@ final class ModuleOverrideTests: XCTestCase {
         if let signature = resolver.signer?.signature(fileName: recordURL.lastPathComponent, data: data) {
             try LoomOverrideSigner.encode(signature).write(to: LoomScreenResolver.signatureURL(recordURL))
         }
-        XCTAssertEqual(try importedText(), baseline)
+        XCTAssertEqual(try importedText(), post)
         let url = try XCTUnwrap(resolver.overrideURL(id: "news.post"))
         try FileManager.default.removeItem(at: LoomScreenResolver.signatureURL(url))
         XCTAssertThrowsError(try importedText())

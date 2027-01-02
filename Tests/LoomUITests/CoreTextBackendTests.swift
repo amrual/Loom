@@ -99,8 +99,8 @@ final class CoreTextBackendTests: XCTestCase {
     }
 
     func testReadersOfAStreamedTextSeeTheSamePlacesAsInAFreshLayout() throws {
-        func reads(_ box: TextBox) throws -> [(name: String, result: String)] {
-            let length = box.string.length, lines = Array(box.lines.indices), page = try pageForSelection()
+        func reads(_ box: TextBox) -> [(name: String, result: String)] {
+            let length = box.string.length, lines = Array(box.lines.indices)
             let ranges = stride(from: 0, to: length, by: 29).map { NSRange(location: $0, length: min(37, length - $0)) }
             let points = lines.flatMap { line in stride(from: CGFloat(-7), to: box.width + 20, by: 53).map { CGPoint(x: $0, y: box.origins[line].y - 4) } }
             let words = LoomRichText(string: box.string as String, runs: ranges.map { range in
@@ -111,9 +111,6 @@ final class CoreTextBackendTests: XCTestCase {
             let recolored = box.highlighted(box.key, words, font: .systemFont(ofSize: 14), theme: .light)
             return [
                 ("lines", "\(lines.map(box.lineRange))"),
-                ("hits", "\(points.map { box.findCharacterIndex($0) }) \(points.map { box.findCharacterIndex($0, underPoint: true) })"),
-                ("words", "\(points.map { box.selectedRange(start: $0, current: $0, byWord: true, page: page) })"),
-                ("drags", "\(zip(points, points.dropFirst(9)).map { box.selectedRange(start: $0, current: $1, byWord: true, page: page) })"),
                 ("links", "\(points.map { box.linkHit(at: $0) })"),
                 ("selection", "\(ranges.map { box.selectionRects($0) })"),
                 ("spoilers", "\(box.spoilerRects())"),
@@ -150,7 +147,7 @@ final class CoreTextBackendTests: XCTestCase {
                 cold.sharedBoxes = nil
                 let fresh = try XCTUnwrap(cold.layout(key, width: 290, generation: nil))
                 XCTAssertLessThan(CTLineGetStringRange(try XCTUnwrap(box.lines.last)).location, box.lineRange(box.lines.count - 1).location)
-                for (streamed, expected) in zip(try reads(box), try reads(fresh)) { XCTAssertEqual(streamed.result, expected.result, "\(streamed.name), step \(step)") }
+                for (streamed, expected) in zip(reads(box), reads(fresh)) { XCTAssertEqual(streamed.result, expected.result, "\(streamed.name), step \(step)") }
                 XCTAssertEqual(try pixels(box), try pixels(fresh), "step \(step)")
             }
         }
@@ -558,9 +555,9 @@ final class PreparedTextSharingTests: XCTestCase {
         ])
     }
 
-    func testPrepareWithSharedGroupsMatchesSerialLayoutAndMergesDuplicateWidths() throws {
-        let prepared = TextSystem(theme: .light)
-        prepared.sharedBoxes = nil
+    func testKeptBoxesAtSeveralWidthsMatchSerialLayout() throws {
+        let kept = TextSystem(theme: .light)
+        kept.sharedBoxes = nil
         let direct = TextSystem(theme: .light)
         direct.sharedBoxes = nil
 
@@ -577,13 +574,6 @@ final class PreparedTextSharingTests: XCTestCase {
             TextKey(text: "Short", font: FontSpec(size: 13), lineLimit: 1, align: .end, strike: false, underline: false),
         ]
 
-        var jobs: [(key: TextKey, widths: [CGFloat])] = keys.map { ($0, [140]) }
-        jobs.append((keys[0], [140, 84]))
-        jobs.append((keys[1], [96]))
-        jobs.append((keys[3], [72]))
-
-        prepared.prepare(jobs)
-
         let checkWidths: [Int: [CGFloat]] = [
             0: [.greatestFiniteMagnitude, 140, 84],
             1: [.greatestFiniteMagnitude, 140, 96],
@@ -598,7 +588,7 @@ final class PreparedTextSharingTests: XCTestCase {
         for (index, widths) in checkWidths.sorted(by: { $0.key < $1.key }) {
             let key = keys[index]
             for width in widths {
-                let actual = try XCTUnwrap(prepared.cachedBox(key, width: width), "missing prepared box \(index) @\(width)")
+                let actual = try XCTUnwrap(kept.box(for: key, width: width), "missing box \(index) @\(width)")
                 let expected = try XCTUnwrap(direct.layout(key, width: width, generation: nil))
                 try assertBoxParity(actual, expected, width: 240, height: 120, label: "key \(index) @\(width)")
             }
@@ -636,7 +626,7 @@ final class PreparedTextSharingTests: XCTestCase {
         let themedKey = cases[0]
         _ = warm.box(for: themedKey)
         warm.theme = .dark
-        let recoloredNatural = try XCTUnwrap(warm.cachedBox(themedKey, width: .greatestFiniteMagnitude))
+        let recoloredNatural = try XCTUnwrap(warm.cached(themedKey, width: .greatestFiniteMagnitude))
         XCTAssertNotNil(recoloredNatural.inkColors)
         let darkWarm = try XCTUnwrap(warm.layout(themedKey, width: 88, generation: nil))
         let darkCold = TextSystem(theme: .dark)
@@ -816,7 +806,7 @@ final class PreparedTextSharingTests: XCTestCase {
         XCTAssertLessThanOrEqual(metrics.baseline, metrics.height)
     }
 
-    func testPrepareKeepsTheRequestedUnicodeIndices() throws {
+    func testACutLabelKeepsTheRequestedUnicodeIndices() throws {
         var theme = LoomTheme.light
         theme.nativeFonts["nativeCaption"] = NSFont.systemFont(ofSize: 13)
         let system = TextSystem(theme: theme)
@@ -825,8 +815,7 @@ final class PreparedTextSharingTests: XCTestCase {
         let natural = system.box(for: key)
         defer { withExtendedLifetime(natural) {} }
         key.text = "Cafe\u{301} with friends"
-        system.prepare([(key: key, widths: [44])])
-        let source = try XCTUnwrap(system.cachedBox(key, width: 44)?.truncationSource)
+        let source = try XCTUnwrap(system.box(for: key, width: 44)?.truncationSource)
         XCTAssertEqual(CTLineGetStringRange(source).length, key.text.utf16.count)
     }
 }

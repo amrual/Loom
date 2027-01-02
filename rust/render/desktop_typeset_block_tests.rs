@@ -3,7 +3,7 @@ use super::super::resources::loom_paragraphs_open;
 use crate::desktop::text::{add_span, begin_text, end_rows, loom_text_free, loom_text_x, tests::install_with_system_fonts};
 use loom_render::text::{
     editor::HOST,
-    label::{Ask as LabelAsk, Label, Letter, Look, Missing, Source, Span, Stacked, Wanted},
+    label::{Ask as LabelAsk, Label, Look, Missing, Source, Span, Stacked},
     stack::Stack,
 };
 
@@ -272,73 +272,45 @@ fn the_elements_own_font_sets_the_line_height() {
     assert_eq!(spanned(&spans, Ask { line_height: 30., ..WIDE }).laid.height, 30.);
 }
 
-fn letters(units: &[u16], advance: impl Fn(u16) -> f64, offset: isize) -> Vec<Letter> {
-    let mut letters: Vec<Letter> = Vec::new();
-    let (mut location, mut before) = (offset, None);
-    for character in char::decode_utf16(units.iter().copied()) {
-        let character = character.unwrap();
-        let length = character.len_utf16() as isize;
-        let from = (location - offset) as usize;
-        let width = units[from..from + length as usize].iter().map(|&unit| advance(unit)).sum::<f64>();
-        match letters.last_mut().filter(|_| before == Some('\r') && character == '\n') {
-            Some(letter) => {
-                letter.length += length;
-                letter.advance += width;
-            }
-            None => letters.push(Letter { location, length, advance: width, color: false }),
-        }
-        (location, before) = (location + length, Some(character));
-    }
-    letters
-}
+struct Measured(Label);
 
-struct Measured<A: Fn(u16) -> f64> {
-    units: Vec<u16>,
-    advance: A,
-    label: Label,
-}
-
-fn measured<A: Fn(u16) -> f64>(text: &str, advance: A) -> Measured<A> {
+fn measured(text: &str, advance: impl Fn(u16) -> f64) -> Measured {
     loom_paragraphs_open();
     let host = HOST.get().unwrap();
     let units: Vec<u16> = text.encode_utf16().collect();
-    let shaped = letters(&units, &advance, 0);
-    let spans = [Span { end: units.len() as isize, style: 0 }];
+    let (mut spans, mut looks): (Vec<Span>, Vec<Look>) = Default::default();
+    let (mut end, mut before) = (0, None);
+    for character in text.chars() {
+        let from = end;
+        end += character.len_utf16();
+        let width = units[from..end].iter().map(|&unit| advance(unit)).sum::<f64>();
+        if before != Some('\r') || character != '\n' {
+            spans.push(Span { end: 0, style: looks.len() as isize });
+            looks.push(Look { attached: true, ..Look::default() });
+        }
+        let last = looks.len() - 1;
+        spans[last].end = end as isize;
+        looks[last].width += width;
+        before = Some(character);
+    }
     let (breaks, readings) = ((host.breaks)(text), (host.readings)(text));
-    let source = Source { units: &units, letters: &shaped, spans: &spans, looks: &[Look::default()], breaks: Some(&breaks), readings: &readings };
-    let label = Label::open(source).unwrap();
-    Measured { units, advance, label }
+    let source = Source { units: &units, spans: &spans, looks: &looks, fonts: Vec::new(), breaks: Some(&breaks), readings: &readings };
+    Measured(Label::open(source).unwrap())
 }
 
-impl<A: Fn(u16) -> f64> Measured<A> {
-    fn supply(&self, wanted: Wanted) {
-        let from = wanted.start as usize;
-        let part = &self.units[from..from + wanted.length as usize];
-        self.label.supply(wanted, &letters(part, &self.advance, wanted.start));
-    }
-
-    fn answered<T>(&self, ask: impl Fn() -> Result<T, Missing>) -> T {
-        loop {
-            match ask() {
-                Ok(found) => return found,
-                Err(Missing::Letters(wanted)) => self.supply(wanted),
-                Err(Missing::Mark { at, .. }) => panic!("a mark at {at}"),
-            }
-        }
-    }
-
+impl Measured {
     fn asked(&self, ask: LabelAsk) -> Option<Stacked> {
-        self.answered(|| self.label.stack(ask, |at, styled| Err(Missing::Mark { at, styled })))
+        self.0.stack(ask, |at, styled| Err(Missing::Mark { at, styled })).unwrap()
     }
 
     fn suggested_ends(&self, width: f64) -> Vec<isize> {
         let (mut start, mut ends) = (0, Vec::new());
-        while start < self.label.len() {
+        while start < self.0.len() {
             let stack = Stack { limit: 1, mode: 1 };
             let ask = LabelAsk { start, length: -1, width, stack, truncation: 4, cuts_only_when_text_remains: true, keeps_widest_line: true, ..Default::default() };
             let mut count = self.asked(ask).and_then(|found| found.lines.first().map(|line| line.row.length)).unwrap_or(0);
             if count <= 0 {
-                count = self.answered(|| self.label.cluster_length(start, width)).max(1);
+                count = self.0.cluster_length(start, width).unwrap().max(1);
             }
             start += count;
             ends.push(start);

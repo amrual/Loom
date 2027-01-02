@@ -84,6 +84,27 @@ fn a_strip_opens_at_its_leading_side() {
 }
 
 #[test]
+fn turning_an_open_page_keeps_the_row_of_a_list() {
+    let source = "ScrollView {
+    VStack(spacing: 0) {
+        for row in range(0, 30) {
+            HStack(spacing: 0) {
+                Rect().frame(width: 30, height: 20).id(\"row\" + str(row))
+                Spacer()
+            }.fillWidth()
+        }
+    }
+}.frame(width: 100, height: 80).id(\"list\")";
+    let mut view = open(source, &[], [100., 80.], false);
+    view.scroll_to(100.);
+    for (turned, x) in [(false, 0.), (true, 70.), (false, 0.)] {
+        view.surface.right_to_left = turned;
+        view.layout();
+        assert_eq!(view.visible(view.named("list"))["row5"], [x, 0., 30., 20.]);
+    }
+}
+
+#[test]
 fn rows_are_mirrored_and_a_long_strip_builds_those_at_its_right_end() {
     let rows = "state items = [1, 2, 3]
 ScrollView {

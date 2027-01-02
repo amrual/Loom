@@ -34,26 +34,14 @@ typedef struct {
 } LoomAccessRun;
 
 typedef struct {
-    uint32_t start, length;
-    float advance;
-    bool color;
-} LoomTextCluster;
-typedef struct {
     float ascent, descent, cap_height, x_height;
 } LoomTextFace;
 typedef struct {
     float left, right, gap;
 } LoomTextExtent;
-typedef struct LoomParagraphs LoomParagraphs;
-typedef struct { LoomTextCluster *_Nonnull data; size_t length; } LoomClusterBuffer;
-LoomParagraphs *_Nonnull loom_paragraphs_open(void);
-void loom_paragraphs_close(LoomParagraphs *_Nonnull cache);
-typedef struct { size_t count; bool reused, retained; } LoomParagraphResult;
-LoomParagraphResult loom_paragraphs_shape(LoomParagraphs *_Nonnull cache, const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float kern, const char *_Nonnull tags, bool remember);
-bool loom_paragraphs_read(LoomParagraphs *_Nonnull cache, LoomClusterBuffer output);
-static inline bool loom_paragraphs_copy(LoomParagraphs *_Nonnull cache, LoomTextCluster *_Nonnull data, size_t length) {
-    return loom_paragraphs_read(cache, (LoomClusterBuffer){data, length});
-}
+void loom_paragraphs_open(void);
+typedef struct { double width; bool retained; } LoomParagraphResult;
+LoomParagraphResult loom_paragraphs_shape(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float kern, const char *_Nonnull tags);
 typedef struct {
     uint32_t end;
     uint8_t level, paragraph;
@@ -70,11 +58,6 @@ typedef struct {
 void loom_text_register(const char *_Nonnull path);
 LoomRegisteredFont loom_text_registered(const char *_Nonnull name);
 #endif
-typedef struct {
-    float left, right;
-    uint32_t start, glyphs;
-    bool backwards, emoji;
-} LoomTextGlyph;
 bool loom_ink_begin(void);
 void loom_ink_end(void);
 typedef struct { bool present; float width; } LoomAttachmentWidth;
@@ -157,7 +140,6 @@ bool loom_text_is_outdated(uint32_t id);
 float loom_text_ascent(uint32_t id);
 float loom_text_x(uint32_t id, uint32_t line, uint32_t byte);
 LoomTextExtent loom_text_extent(uint32_t id, uint32_t line, uint32_t start, uint32_t end);
-LoomTextGlyph loom_text_glyph(uint32_t id, uint32_t line, uint32_t byte);
 typedef struct { double lowerBound, upperBound; } LoomTextInterval;
 typedef struct { LoomTextInterval *_Nonnull data; size_t length; } LoomTextIntervals;
 size_t loom_text_extents(uint32_t id, uint32_t line, uint32_t from, uint32_t to, bool mixed, LoomTextIntervals output);

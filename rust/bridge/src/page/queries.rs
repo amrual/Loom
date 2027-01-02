@@ -510,8 +510,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
     }
     if let [Input::Text("runningGlide")] = request {
         let mut w = Writer(Vec::new());
-        if let Some(scroll) = live.page.running_glide() {
-            w.u64(scroll.0)?;
+        for scroll in [live.page.running_glide(), live.page.held_scroll()] {
+            w.u64(scroll.map_or(0, |scroll| scroll.0))?;
         }
         return Some(w.0);
     }
@@ -1259,7 +1259,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("mediaSlots")] => super::media_slots::write(page, live.surface.now, &[Input::Int(loom_runtime::layout::tree::Kind::Media as i64)], &mut w)?,
         [Input::Text(mode @ ("mediaSlots" | "mediaUpdates" | "movingMedia")), Input::List(kinds), Input::Int(since), Input::Bool(controls), ref rest @ ..] => {
+            let mut placement = None;
             let (presented, shields, still, native_cube) = match rest {
+                [root @ (Input::Null | Input::Int(_)), Input::Bool(raises), Input::List(still)] if !controls && mode == "mediaSlots" => {
+                    let host = if let Input::Int(key) = root { Some(*key as u64) } else { None };
+                    placement = Some((host, *raises));
+                    (&[][..], false, *still, false)
+                }
                 [] => (&[][..], false, &[][..], false),
                 [Input::List(presented)] => (*presented, false, &[][..], false),
                 [Input::List(presented), Input::Bool(shields)] => (*presented, *shields, &[][..], false),
@@ -1272,7 +1278,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             if live.display_link && mode == "mediaSlots" && !controls {
                 changes.playback.begin(live.surface.now, &page.snapshot().ok()?, false);
             }
-            changes.write(page, live.surface.now, kinds, since as u64, controls, presented, shields, still, native_cube, mode, hosted_views, &mut w)?
+            changes.write(page, live.surface.now, kinds, since as u64, controls, presented, shields, still, native_cube, mode, hosted_views, placement, &mut w)?
         }
         [Input::Text("hostedExit"), Input::Int(key), Input::Bool(entered)] => {
             let tracks = live.hosted_views.leave(key as u64, entered, live.surface.now, &page.snapshot().ok()?);
@@ -3825,11 +3831,16 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("rect"), Input::Text(name), Input::Bool(skip_hidden), ref placement @ ..] => {
             let slide = match placement {
                 [] => None,
+                [Input::Text("presentation")] => Some(None),
                 [scroll, distance] => Some(slide(*scroll, *distance)?),
                 _ => return None,
             };
             let f = named_rect(live, name, skip_hidden, slide, false, reason)?;
             w.floats(&[f.x, f.y, f.width, f.height])?;
+            if placement.len() == 1 {
+                let at = live.page.named_instance(name)?;
+                w.u64(live.page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0)?;
+            }
         }
         [Input::Text("style"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
@@ -3916,7 +3927,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.u64(item.identity.0)?;
                 let origin = previous.as_ref().map(|ids| ids[at]).filter(|&id| id != item.identity);
                 let rows = (item.kind == 16).then(|| session.lazy_rows(item.identity)).flatten();
-                w.u32(rows.map_or(u32::MAX, |(count, _)| count))?;
+                w.u32(rows.as_ref().map_or(u32::MAX, |(count, _)| *count))?;
                 let inserted = item.row_index.zip(item.parent).is_some_and(|(row, at)| {
                     snapshot.layout.gained_row(session.instances()[at as usize].identity, row)
                 });
@@ -3929,7 +3940,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     }
                     ranges
                 } else { None };
-                w.byte(u8::from(item.row_key.is_some()) | (u8::from(changed) << 1) | (u8::from(inserted) << 3) | (u8::from(origin.is_some()) << 4) | (u8::from(moves.is_some()) << 5))?;
+                let refreshed_list = rows.is_some() && kept.get(at) != Some(&true);
+                w.byte(u8::from(item.row_key.is_some()) | (u8::from(changed) << 1) | (u8::from(refreshed_list) << 2)
+                    | (u8::from(inserted) << 3) | (u8::from(origin.is_some()) << 4) | (u8::from(moves.is_some()) << 5))?;
                 if let Some(id) = origin { w.u64(id.0)?; }
                 if let Some(key) = item.row_key { w.value(session.values(), key, 0)?; }
                 if let Some(runs) = moves { write_row_ranges(&mut w, &runs)?; }

@@ -4,16 +4,16 @@ use crate::{
     pointer::surface,
 };
 use loom_runtime::{
-    access::{Allowed, Told, ToldRole},
+    access::{AccessHost, Allowed, Told, ToldRole},
     controls::{
         Point,
         pickers::{TimeLayout, TimeValue},
     },
     environment::{Environment, Translations},
     identity::InstanceId,
-    layout::{page::TextHost, tree::Kind},
+    layout::{box_model::Size, engine::TextAnswer, page::{TextHost, TextItem}, tree::Kind},
     model::{Frame, Trust},
-    page::{AccessAction, Page},
+    page::{AccessAction, Page, Surface},
     session::{Event, Input},
 };
 use std::sync::Arc;
@@ -682,5 +682,34 @@ fn an_unavailable_spoken_time_field_does_not_take_the_keyboard() {
         assert!(screen.page.focus_spoken(picker, old_field, screen.surface, &mut Host).unwrap(), "{modifiers}");
         screen.write("7");
         assert_eq!(screen.times(), ["7:5"], "{modifiers}");
+    }
+}
+
+struct Media(f64);
+
+impl AccessHost for Media {}
+
+impl TextHost for Media {
+    fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
+        Host.text(item, width)
+    }
+
+    fn image(&mut self, name: &str) -> Size {
+        Host.image(name)
+    }
+
+    fn media_time(&mut self) -> Option<f64> {
+        Some(self.0)
+    }
+}
+
+#[test]
+fn a_fill_that_starts_at_a_media_time_follows_the_media_clock_and_not_its_own_speed() {
+    let bytes = compiled(r#"MetalView("blob", animated: true, clock: ["since": 100, "from": 3, "speed": 0]).frame(width: 60, height: 60)"#);
+    let surface = |now| Surface { now, ..surface(200., 200.) };
+    let mut page = Page::open_owned(&bytes, Trust::App, &[], &[], surface(1.), &mut Media(99.)).unwrap();
+    for (now, media, expected) in [(1., 99., 3.), (2., 101.5, 4.5)] {
+        let shown = page.step(&[], &[], surface(now), &mut Media(media)).unwrap();
+        assert_eq!(shown.display.drawing().unwrap().shaders[0].seconds, expected);
     }
 }

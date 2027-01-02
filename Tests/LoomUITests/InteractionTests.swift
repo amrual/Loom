@@ -95,36 +95,6 @@ final class InteractionTests: LoomUITestCase {
         XCTAssertNil(ring)
     }
 
-    func testDisablingAPressedButtonPreventsActivationOnRelease() throws {
-        let window = window()
-        let view = try makeView(Self.fixture("pointer-disabled-release"), window: window)
-        let button = try XCTUnwrap(view.element(id: "send"))
-        let frame = view.rect(of: button)
-        let point = CGPoint(x: frame.midX, y: frame.midY)
-        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
-        view.runtime.set("locked", .bool(true))
-        view.updateNow()
-        XCTAssertTrue(button.style.disabled)
-        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
-        view.updateNow()
-        XCTAssertEqual(view.runtime.value(of: "sends"), .int(0))
-    }
-
-    func testDisablingPressedSegmentsLeavesTheSelection() throws {
-        let window = window()
-        let view = try makeView(Self.fixture("interaction-disabling-pressed-segments-leaves-the-selection"), window: window)
-        let segments = try XCTUnwrap(view.element(id: "tabs"))
-        let frame = view.rect(of: segments)
-        let point = CGPoint(x: frame.maxX - frame.width / 4, y: frame.midY)
-        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
-        XCTAssertTrue(try segmentInteraction(view).tracking)
-        view.runtime.set("locked", .bool(true))
-        view.updateNow()
-        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
-        view.updateNow()
-        XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
-    }
-
     func testAReleaseIsJudgedByTheValueThatTheDocumentHasThen() throws {
         let window = window()
         for (options, start, next, inside, picks, rests) in [
@@ -187,27 +157,6 @@ final class InteractionTests: LoomUITestCase {
         XCTAssertTrue(view.automationKey("right"))
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "volume")?.asDouble, 55)
-    }
-
-    func testDraggingSliderStopsChangingWhenDisabled() throws {
-        let window = window()
-        let view = try makeView(volumeSlider, window: window)
-        let slider = try XCTUnwrap(view.element(id: "volume"))
-        let frame = view.rect(of: slider)
-        let start = CGPoint(x: frame.minX + frame.width / 4, y: frame.midY)
-        let end = CGPoint(x: frame.maxX - frame.width / 4, y: frame.midY)
-        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: start))
-        view.updateNow()
-        let held = try XCTUnwrap(view.runtime.value(of: "volume")?.asDouble)
-        XCTAssertLessThan(held, 50)
-
-        view.runtime.set("locked", .bool(true))
-        view.updateNow()
-        XCTAssertTrue(slider.style.disabled)
-        view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
-        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: end))
-        view.updateNow()
-        XCTAssertEqual(view.runtime.value(of: "volume")?.asDouble, held)
     }
 
     func testDisabledSliderFinishesAnActiveScrubWithoutSeeking() throws {

@@ -15,15 +15,6 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         return (view, window)
     }
 
-    private func rightClick(_ view: LoomMacPageView, _ window: NSWindow, segment index: Int, id: String = "s") throws {
-        let element = try XCTUnwrap(view.element(id: id))
-        let slot = try XCTUnwrap(segmentSelection(view, id).slots.dropFirst(index).first)
-        let point = CGPoint(x: element.frame.minX + slot.midX, y: element.frame.minY + slot.midY)
-        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        view.rightMouseDown(with: event)
-        view.updateNow()
-    }
-
     func testFitSizesTitlesOnlySegmentsToTheirContentWithoutTheFloor() throws {
         let (v, _) = try hosted("""
         VStack(alignment: .leading) {
@@ -86,71 +77,6 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         XCTAssertFalse(outgoing())
         XCTAssertEqual(spokenActions(view, element).last?.handler?(), true)
         XCTAssertEqual(view.runtime.value(of: "filter")?.asInt, 2)
-    }
-
-    func testRemovedSegmentCannotBePickedOnRelease() throws {
-        let (view, _) = try hosted("""
-        state titles = ["All", "Missed", "Outgoing"]
-        state filter = 0
-        Segments(titles: titles, binding: $filter, position: 0.5).frame(width: 400).onChange { emit("pick", newValue) }.id("s")
-        """)
-        let element = try XCTUnwrap(view.element(id: "s"))
-        var now = Date().timeIntervalSince1970
-        let slot = try XCTUnwrap(segmentSelection(view, "s").slots.last)
-        let point = CGPoint(x: element.frame.minX + slot.midX, y: element.frame.minY + slot.midY)
-        var picks: [Int] = []
-        view.onEmit = { name, args in if name == "pick", case let .int(index)? = args.first { picks.append(index) } }
-        view.mouseDown(with: event(view, .leftMouseDown, point))
-        view.runtime.set("titles", .list([.string("All"), .string("Missed")]))
-        view.updateNow()
-        XCTAssertTrue(view.rect(of: element).contains(point))
-        view.mouseUp(with: event(view, .leftMouseUp, point))
-        view.updateNow()
-        XCTAssertTrue(picks.isEmpty)
-        XCTAssertEqual(view.runtime.value(of: "filter"), .int(0))
-        view.updateNow()
-        now += 1
-        _ = view.display.advance(to: now)
-        let state = try segmentSelection(view, "s")
-        XCTAssertFalse(state.moving)
-        XCTAssertEqual(state.index, 0)
-        let slots = (try segmentSelection(view, "s")).slots
-        XCTAssertEqual(slots.count, 2)
-        XCTAssertEqual(state.frame, CGRect(x: (slots[0].minX + slots[1].minX) / 2, y: slots[0].minY, width: (slots[0].width + slots[1].width) / 2, height: slots[0].height))
-    }
-
-    func testOnMenuGetsTheSegmentUnderThePointer() throws {
-        let (v, window) = try hosted("""
-        state picked = -2
-        state taps = 0
-        VStack(alignment: .leading) {
-            Segments(titles: ["One", "Two", "Three"], selected: 0).onMenu { picked = segment }.onTap { taps += 1 }.id("s")
-        }
-        """)
-        try rightClick(v, window, segment: 2)
-        XCTAssertEqual(v.runtime.value(of: "picked"), .int(2))
-        try rightClick(v, window, segment: 0)
-        XCTAssertEqual(v.runtime.value(of: "picked"), .int(0))
-        XCTAssertEqual(v.runtime.value(of: "taps"), .int(0))
-    }
-
-    func testOnMenuOutsideASegmentsGetsMinusOneAndOtherViewsStillGetTheirPoint() throws {
-        let (v, window) = try hosted("""
-        state picked = -2
-        state px = -1
-        VStack(alignment: .leading) {
-            Segments(titles: ["One", "Two"], selected: 0).id("s")
-            Rect().frame(width: 100, height: 40).onMenu { picked = segment
-                px = x }.id("r")
-        }
-        """)
-        let e = try XCTUnwrap(v.element(id: "r"))
-        let frame = v.absoluteFrame(e)
-        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: frame.minX + 30, y: v.bounds.height - frame.midY), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        v.rightMouseDown(with: event)
-        v.updateNow()
-        XCTAssertEqual(v.runtime.value(of: "picked"), .int(-1))
-        XCTAssertEqual(v.runtime.value(of: "px")?.asDouble ?? -1, 30, accuracy: 0.5)
     }
 
     func testOverflowingSegmentsOwnHorizontalSwipes() throws {

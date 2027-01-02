@@ -58,8 +58,6 @@ public extension LoomTiming {
 }
 
 extension LoomCurve {
-    public func timingFunction(_ name: String) -> CAMediaTimingFunction { LoomTiming.named(name).function }
-
     public static func timingFunction(_ t: LoomTiming) -> CAMediaTimingFunction { t.function }
 
     public func animation(keyPath: String, from: Any?, to: Any? = nil, additive: Bool = false) -> CAAnimation {

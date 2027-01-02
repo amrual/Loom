@@ -202,10 +202,15 @@ extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
 extern "C" fn key(_: u32, _: u32, _: u32) {}
 
 pub fn run<T: Send>(title: &str, check: impl FnOnce(&Desktop, Window) -> T + Send) -> T {
-    run_with(title, mouse, check)
+    run_with(title, frame, mouse, check)
 }
 
-fn run_with<T: Send>(title: &str, mouse: extern "C" fn(u32, f32, f32, u32, u32, u32), check: impl FnOnce(&Desktop, Window) -> T + Send) -> T {
+fn run_with<T: Send>(
+    title: &str,
+    frame: extern "C" fn(f32, f32, f32, f64),
+    mouse: extern "C" fn(u32, f32, f32, u32, u32, u32),
+    check: impl FnOnce(&Desktop, Window) -> T + Send,
+) -> T {
     let desktop = Desktop::connect();
     thread::scope(|scope| {
         let checked = scope.spawn(|| {
@@ -443,7 +448,7 @@ fn the_release_after_a_move_by_the_window_manager_is_heard_once() {
     }
     place::loom_host_on_corner(moved);
     let heard = || PRESSES.lock().unwrap().clone();
-    let (carried, let_go) = run_with("Carried", mouse, |desktop, window| {
+    let (carried, let_go) = run_with("Carried", frame, mouse, |desktop, window| {
         let connection = &desktop.connection;
         let end = Instant::now() + PATIENCE;
         while connection.get_window_attributes(window).unwrap().reply().unwrap().map_state != MapState::VIEWABLE {
@@ -472,4 +477,52 @@ fn the_release_after_a_move_by_the_window_manager_is_heard_once() {
         (carried, let_go)
     });
     assert_eq!((carried.last(), let_go), (Some(&1), vec![PLACE, 2]));
+}
+
+#[cfg(feature = "capture")]
+#[test]
+#[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+fn a_video_picture_shows_without_any_input() {
+    use super::{super::media, loom_host_page_begin, loom_host_page_place, tests::open_page};
+    use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64};
+    static PAGE: AtomicU64 = AtomicU64::new(0);
+    static VIDEO: AtomicU32 = AtomicU32::new(0);
+    static SHADE: AtomicU8 = AtomicU8::new(0);
+    extern "C" fn video(_: f32, _: f32, scale: f32, time: f64) {
+        loom_host_page_begin();
+        assert!(loom_host_page_place(PAGE.load(Ordering::Relaxed), 120., 90., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0).success);
+        assert!(media::loom_image_paint(VIDEO.load(Ordering::Relaxed), time, 200., 100., 100., 100., 200., 100., 100., 100., 0., 0., 0., 0., 0, 1., 1., None));
+    }
+    extern "C" fn push() {
+        let shade = SHADE.swap(0, Ordering::Relaxed);
+        if shade > 0 {
+            let pixels = [shade, shade, shade, 255].repeat(16);
+            assert!(media::push_rows(VIDEO.load(Ordering::Relaxed), 4, 4, 16, Some(pixels.as_slice().into()), true, 0., 0., 0., 0.));
+        }
+    }
+    PAGE.store(open_page("4c4f4f4d040001000000000000011500020a0003500b000350000000000700", 1., true, false), Ordering::Relaxed);
+    let handle = media::loom_image_create();
+    assert!(media::show_snapshot(handle, 4, 4, [240, 240, 240, 255].repeat(16)));
+    VIDEO.store(handle, Ordering::Relaxed);
+    loom_host_attend(push);
+    let shades = [240, 60, 120, 180];
+    let shown = run_with("Video", video, mouse, |desktop, window| {
+        shades.map(|shade| {
+            if shade != shades[0] {
+                thread::sleep(Duration::from_millis(500));
+                SHADE.store(shade, Ordering::Relaxed);
+                loom_host_signal();
+            }
+            let end = Instant::now() + PATIENCE;
+            loop {
+                let pixel = desktop.connection.get_image(x11rb::protocol::xproto::ImageFormat::Z_PIXMAP, window, 250, 150, 1, 1, !0).unwrap().reply();
+                let blue = pixel.map_or(0, |pixel| pixel.data[0]);
+                if blue == shade || Instant::now() > end {
+                    return blue;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        })
+    });
+    assert_eq!(shown, shades);
 }

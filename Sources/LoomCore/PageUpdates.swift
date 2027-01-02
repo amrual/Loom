@@ -17,7 +17,6 @@ public final class LoomLayoutSession {
     public var nextCurve: LoomCurve?
     public var hostRules = LoomHostRules()
     public var followsLists = false, listsChanged = false
-    private let visibleRowsOnly: Bool
     private var margins: LoomRowMargins
     private var layoutScale: CGFloat?
     private var fonts = LoomTextShapers.revision
@@ -28,7 +27,6 @@ public final class LoomLayoutSession {
                 environment: LoomEnvironment? = nil, libraries: LoomLibraries? = nil,
                 trust: LoomTrust = .untrusted, maximumElements: Int = LoomRuntimeLimits.elements, visibleRowsOnly: Bool = false,
                 windowClock: (now: () -> Double, media: () -> Double, elapsed: () -> Double)? = nil, imageSizes: ((String) -> CGSize?)? = nil, pageRules: String? = nil) {
-        self.visibleRowsOnly = visibleRowsOnly
         margins = LoomRowMargins(document)
         structuralAnimation = document.meta["structuralAnimation"]?.asFiniteDouble ?? 0
         runtime = LoomRustSession(document: document, environment: environment, initialState: state,
@@ -46,7 +44,7 @@ public final class LoomLayoutSession {
         prepareLayout()
         asked = nextCurve
         runtime.restoreDeferredFlush()
-        _ = update()
+        flush()
         for list in runtime.lazyForEaches where list.children.isEmpty && list.rowCount > 0 { _ = runtime.realize(list, row: 0) }
         return engine.measurePage(runtime, CGSize(width: LoomChildDocumentPolicy.measurementWidth(maxWidth), height: .infinity))
     }
@@ -97,7 +95,9 @@ public final class LoomLayoutSession {
     public func layout(in viewport: CGSize) -> Element {
         prepareLayout()
         (asked, nextCurve) = (nextCurve, nil)
-        let result = update(followsLists: followsLists)
+        let before = (runtime.lazyListGeneration, runtime.listStyleGeneration)
+        let result = flush()
+        if followsLists, before != (runtime.lazyListGeneration, runtime.listStyleGeneration) { listsChanged = true }
         askedMotion = (result.animation, result.animationCurve)
         lastUpdate = LoomHostClock.now
         if result.changesChildren { rowGeneration &+= 1 }
@@ -129,15 +129,6 @@ public final class LoomLayoutSession {
                 rows.orderRealizedRows()
             }
         }
-    }
-
-    @discardableResult
-    private func update(followsLists: Bool = false) -> UpdateResult {
-        let lists = followsLists ? LoomListStamps(runtime) : nil
-        let result = flush()
-        if lists?.differ(in: runtime) == true { listsChanged = true }
-        if visibleRowsOnly, runtime.realizeRevealedRows() { flush() }
-        return result
     }
 
     @discardableResult

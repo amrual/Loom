@@ -334,20 +334,40 @@ pub fn arc(
     let (dx, dy) = ((start[0] - end[0]) / 2.0, (start[1] - end[1]) / 2.0);
     let x1 = cos_phi * dx + sin_phi * dy;
     let y1 = -sin_phi * dx + cos_phi * dy;
-    let lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
-    if lambda > 1.0 {
+    let (rx2, ry2) = (rx * rx, ry * ry);
+    let lambda = (x1 * x1) / rx2 + (y1 * y1) / ry2;
+    let scaled = lambda > 1.0;
+    if scaled {
         let k = lambda.sqrt();
         rx *= k;
         ry *= k;
     }
-    let numerator = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
-    let denominator = rx * rx * y1 * y1 + ry * ry * x1 * x1;
-    let mut coefficient = if denominator > 0.0 { most(0.0, numerator / denominator).sqrt() } else { 0.0 };
+    let (rx2, ry2) = (rx * rx, ry * ry);
+    let rx2_ry2 = rx2 * ry2;
+    let (mut coefficient, safe_center) = if rx2.is_finite()
+        && ry2.is_finite()
+        && rx2 > 0.0
+        && ry2 > 0.0
+        && lambda.is_finite()
+        && lambda > 0.0
+        && (!rx2_ry2.is_finite() || rx2_ry2 < f64::MIN_POSITIVE)
+    {
+        let value = if scaled { 0.0 } else { most(0.0, (1.0 - lambda) / lambda).sqrt() };
+        (value, true)
+    } else {
+        let numerator = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
+        let denominator = rx * rx * y1 * y1 + ry * ry * x1 * x1;
+        let value = if denominator > 0.0 { most(0.0, numerator / denominator).sqrt() } else { 0.0 };
+        (value, false)
+    };
     if is_large == is_sweep {
         coefficient = -coefficient;
     }
-    let cx1 = coefficient * rx * y1 / ry;
-    let cy1 = -coefficient * ry * x1 / rx;
+    let (cx1, cy1) = if safe_center {
+        ((coefficient * (y1 / ry)) * rx, -(coefficient * (x1 / rx)) * ry)
+    } else {
+        (coefficient * rx * y1 / ry, -coefficient * ry * x1 / rx)
+    };
     let cx = cos_phi * cx1 - sin_phi * cy1 + (start[0] + end[0]) / 2.0;
     let cy = sin_phi * cx1 + cos_phi * cy1 + (start[1] + end[1]) / 2.0;
     let angle = |ux: f64, uy: f64, vx: f64, vy: f64| (ux * vy - uy * vx).atan2(ux * vx + uy * vy);

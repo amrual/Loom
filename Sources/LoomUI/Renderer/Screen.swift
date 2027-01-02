@@ -455,7 +455,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var selectionRules = LoomSurfaceTextRules()
     var hostMeasure: ((Element, CGFloat) -> CGSize?)?
     var publishedSize: CGSize?
-    var glideStarted: (Element) -> Void = { _ in }
     var holdingScreen: (() -> Screen?)?
     lazy var scrollPathPage: () -> Screen? = { [weak self] in self }
     public var scrollingByTouch = false
@@ -919,7 +918,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return ([(.shift, 1), (.control, 2), (.option, 4), (.command, command)] as [(LoomModifierFlags, UInt32)]).reduce(0) { flags.contains($1.0) ? $0 | $1.1 : $0 }
     }
 
-    public static func draggable(_ e: Element) -> Bool { e.style.onDrag != nil && !e.style.disabled }
 
     private static func enabledText(_ e: Element) -> Bool { e.kind == .text && !e.style.disabled }
 
@@ -1066,12 +1064,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return (child, flags & 1 != 0)
         }
         return nil
-    }
-
-    public func isBackground(at p: CGPoint) -> Bool {
-        if let child = child(p) { return child.isBackground(at: child.local(p)) }
-        return top.painter.menu == nil && barHits(at: p) == nil
-            && hit(p) { Self.interactive($0) || Self.draggable($0) || $0.scrollsContent || Field.takes($0) } == nil
     }
 
     private func pagePart(_ plane: RaisedPlane?) -> UInt32? {
@@ -1303,11 +1295,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return LoomInputLookup.near(e) { Field.takes($0) && !$0.style.disabled && !isBusy($0) ? $0 : nil }
     }
 
-    private func reachesBody(at p: CGPoint) -> Bool {
-        guard painter.bodies != nil else { return false }
-        return runtime.request([.string("reachesBody"), .double(p.x), .double(p.y)], observing: true)?.firstFlag == true
-    }
-
     func currentValue(_ style: ElementStyle) -> Double {
         guard let slot = style.binding, runtime.document.state.indices.contains(Int(slot)) else { return style.value }
         return runtime.slotValue(Int(slot)).asDouble ?? 0
@@ -1333,13 +1320,21 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func inside(_ p: CGPoint, of e: Element) -> CGPoint? { hostedPage != nil && (painter.swipes.holds(e) || painter.isTilted(e)) ? rustPoint(p, in: e) : window(e).inverse?.apply(p) }
 
-    func menu(_ p: CGPoint) -> Bool {
+    public func opensTextMenuOfHost(at p: CGPoint) -> Bool {
+        if let child = childTarget(p)?.screen { return child.opensTextMenuOfHost(at: child.local(p)) }
+        guard menu(p, ofHostOnly: true) else { return false }
+        parent?.underPointer.filter { $0 !== self }.forEach { $0.painter.selection = nil }
+        return true
+    }
+
+    func menu(_ p: CGPoint, ofHostOnly: Bool = false) -> Bool {
         if let hit = textActionHit(at: p) {
             if let e = hit.element, painter.selection?.isEmpty == false, let local = inside(p, of: e), hostedPage?.isSelected(e, at: local) == true,
                let pointed = hostedPage?.text(e, at: local), textHost?.opensTextMenu(e, at: local, pointed, anywhere: textMenuKind(e, pointed) == .anywhere) == true {
                 hideTooltips()
                 return true
             }
+            if ofHostOnly { return false }
             hit.perform("menu", in: runtime)
             return true
         }
@@ -1350,12 +1345,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             covered = covered || !e.style.id.isEmpty && e.style.id == occluder
             return e.opensMenu || Field.takes(e) && e.kind != .keyEntry && !e.style.disabled || !covered && offersCopy(e, at: local, &pointed)
         }
-        guard var (e, local) = found, !isBusy(e) else { return startsRightDrag(at: p) }
+        guard var (e, local) = found, !isBusy(e) else { return !ofHostOnly && startsRightDrag(at: p) }
         if e.kind == .text, !e.opensMenu {
-            if let pointed, openCopyMenu(e, pointed, local, p) { return true }
+            if let pointed, openCopyMenu(e, pointed, local, p, ofHostOnly: ofHostOnly) { return true }
+            if ofHostOnly { return false }
             guard let owner = e.menuOwner else { return startsRightDrag(at: p) }
             (e, local) = (owner, inside(p, of: owner) ?? .zero)
         }
+        if ofHostOnly { return false }
         guard let action = e.style.onMenu else { editMenu(e, p); return true }
         guard !yields(e, at: p) else { return false }
         if !startsRightDrag(at: p) { showMenu(e, action, local, p) }
@@ -1382,13 +1379,15 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return textMenuKind(e, pointed) != nil
     }
 
-    private func openCopyMenu(_ e: Element, _ pointed: PointedText, _ local: CGPoint, _ p: CGPoint) -> Bool {
+    private func openCopyMenu(_ e: Element, _ pointed: PointedText, _ local: CGPoint, _ p: CGPoint, ofHostOnly: Bool) -> Bool {
         guard pointed.isInside, !pointed.touchesSpoiler else { return false }
+        if ofHostOnly, let held = hostedPage?.selection(e) { painter.selection = held.text }
         let anywhere = textMenuKind(e, pointed) == .anywhere
         if let opened = textHost?.opensTextMenu(e, at: local, pointed, anywhere: anywhere) {
             if opened { hideTooltips() }
             return opened
         }
+        if ofHostOnly { return false }
         let link = pointed.link
         var range: Range<Int>?
         let held = painter.selection?.isEmpty == false && hostedPage?.selection(e) != nil ? ownSelectedText : nil

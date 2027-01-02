@@ -143,11 +143,18 @@ impl Geometry {
             .chunks_exact(3)
             .enumerate()
             .map(|(i, n)| {
-                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-                let normal = if len > 0. {
+                let squared = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+                let normal = if squared.is_normal() {
+                    let len = squared.sqrt();
                     [n[0] / len, n[1] / len, n[2] / len]
                 } else {
-                    [0., 1., 0.]
+                    let (nx, ny, nz) = (f64::from(n[0]), f64::from(n[1]), f64::from(n[2]));
+                    let len = (nx * nx + ny * ny + nz * nz).sqrt();
+                    if len > 0. && len.is_finite() {
+                        [(nx / len) as f32, (ny / len) as f32, (nz / len) as f32]
+                    } else {
+                        [0., 1., 0.]
+                    }
                 };
                 let color = self.colors.as_ref().map_or(u32::MAX, |c| {
                     u32::from_le_bytes(std::array::from_fn(|j| {
@@ -174,4 +181,98 @@ pub(super) fn custom(r: Record<'_>) -> Option<Mesh> {
         _ => return None,
     }
     .mesh()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Geometry, Vertex};
+
+    fn encode_base64(bytes: &[u8]) -> String {
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+        for chunk in bytes.chunks(3) {
+            let b0 = chunk[0];
+            let b1 = *chunk.get(1).unwrap_or(&0);
+            let b2 = *chunk.get(2).unwrap_or(&0);
+            let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+            out.push(TABLE[((n >> 18) & 63) as usize] as char);
+            out.push(TABLE[((n >> 12) & 63) as usize] as char);
+            out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+            out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+        }
+        out
+    }
+
+    fn pack_mesh(positions: &[f32], normals: Option<&[f32]>) -> String {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&(positions.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&normals.map_or(u32::MAX, |n| n.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        for &v in positions {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        if let Some(normals) = normals {
+            for &v in normals {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        format!("loom.mesh1:{}", encode_base64(&bytes))
+    }
+
+    #[test]
+    fn packed_mesh_normalizes_tiny_and_subnormal_normals() {
+        let positions = [0., 0., 0., 1., 0., 0., 0., 1., 0.];
+        let tiny = f32::from_bits(1);
+        let normals = [
+            1e-25, 0., 0.,
+            0., -1e-25, 0.,
+            tiny, tiny, 0.,
+        ];
+        let mesh = Geometry::packed(&pack_mesh(&positions, Some(&normals)))
+            .unwrap()
+            .mesh()
+            .unwrap();
+        let half_diag = std::f32::consts::FRAC_1_SQRT_2;
+        assert_eq!(mesh.vertices[0].normal, Vertex::pack_normal([1., 0., 0.]));
+        assert_eq!(mesh.vertices[1].normal, Vertex::pack_normal([0., -1., 0.]));
+        assert_eq!(mesh.vertices[2].normal, Vertex::pack_normal([half_diag, half_diag, 0.]));
+
+        let small_tri = [0., 0., 0., 1e-12, 0., 0., 0., 1e-12, 0.];
+        let mesh = Geometry::packed(&pack_mesh(&small_tri, None))
+            .unwrap()
+            .mesh()
+            .unwrap();
+        for vertex in &mesh.vertices {
+            assert_eq!(vertex.normal, Vertex::pack_normal([0., 0., 1.]));
+        }
+
+        let subnormal_sq = [1.5e-21, 1.5e-21, 0., 3., 4., 0., 0., 0., 0.];
+        let mesh = Geometry::packed(&pack_mesh(&positions, Some(&subnormal_sq)))
+            .unwrap()
+            .mesh()
+            .unwrap();
+        assert_eq!(mesh.vertices[0].normal, Vertex::pack_normal([half_diag, half_diag, 0.]));
+        assert_eq!(mesh.vertices[1].normal, Vertex::pack_normal([0.6, 0.8, 0.]));
+        assert_eq!(mesh.vertices[2].normal, Vertex::pack_normal([0., 1., 0.]));
+    }
+
+    #[test]
+    fn mesh_normalizes_overflowing_and_non_finite_normals() {
+        let mesh = Geometry {
+            positions: vec![0., 0., 0., 1., 0., 0., 0., 1., 0.],
+            normals: Some(vec![
+                1e20, 0., 0.,
+                f32::INFINITY, 0., 0.,
+                f32::NAN, 0., 0.,
+            ]),
+            colors: None,
+            indices: None,
+        }
+        .mesh()
+        .unwrap();
+        assert_eq!(mesh.vertices[0].normal, Vertex::pack_normal([1., 0., 0.]));
+        assert_eq!(mesh.vertices[1].normal, Vertex::pack_normal([0., 1., 0.]));
+        assert_eq!(mesh.vertices[2].normal, Vertex::pack_normal([0., 1., 0.]));
+    }
 }

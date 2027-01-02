@@ -7,8 +7,6 @@ public struct LoomOverrideVersioning {
     public var abi: String
     public var revision: () -> Int64
     public var screen: (String) -> String
-    public var baselineDocument: ((String) -> Document?)?
-    public var baselineModules: ((String) -> LoomModuleResolver?)?
 
     public init(flavour: String, build: String, abi: String, revision: @escaping () -> Int64 = { 0 }, screen: @escaping (String) -> String = { _ in "" }) {
         self.flavour = flavour

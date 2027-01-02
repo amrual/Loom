@@ -141,8 +141,6 @@ struct Line {
     has_rtl: bool,
 }
 
-#[derive_ReprC]
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LoomTextGlyph {
     pub(crate) left: f32,
@@ -581,6 +579,7 @@ pub fn install(system: Rc<WindowTextSystem>) {
     STATE.with_borrow_mut(|s| {
         if s.system.as_ref().is_none_or(|old| !Arc::<TextSystem>::ptr_eq(old, &system)) {
             s.forget_measured();
+            super::runtime_render::resources::forget_letters();
         }
         s.system = Some(system);
     });
@@ -780,6 +779,7 @@ pub fn outdate(letters: &[String]) {
         }
         s.forget_measured();
     });
+    super::runtime_render::resources::forget_letters();
 }
 
 #[ffi_export]
@@ -3325,7 +3325,6 @@ pub fn loom_text_extent(id: u32, line: u32, start: u32, end: u32) -> LoomTextExt
     read_line(id, line, |l| l.extent(start as usize..end as usize))
 }
 
-#[ffi_export]
 pub fn loom_text_glyph(id: u32, line: u32, byte: u32) -> LoomTextGlyph {
     read_line(id, line, |l| l.glyph(byte as usize))
 }

@@ -1570,6 +1570,9 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 if rows.len() == 1 && let Control::MovePress { point, .. } = event && let Some(event) = hover_of_held_move(&guard.as_ref()?.page, point) {
                     events.push(TimedInput { time: surface.now, event });
                 }
+                if rows.len() == 1 && matches!(event, Control::Traverse { .. }) {
+                    events.push(TimedInput { time: surface.now, event: Control::RevealFocus });
+                }
             }
             let updates = Measurements::new(*measurements)?;
             let live = guard.as_mut()?;
@@ -1630,6 +1633,8 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 }
                 live.surface = surface;
                 consumed |= changes.contains(&Change::Consumed)
+                    || events.iter().any(|input| matches!(input.event, Control::Traverse { .. }))
+                        && changes.iter().any(|change| matches!(change, Change::Focus(Some(_))))
                     || surface.host_row_tracks
                         && events.iter().any(|input| matches!(input.event, Control::Key(_)))
                         && changes.iter().any(|change| matches!(change, Change::Activate { .. } | Change::Pick { .. } | Change::Adjust { .. }));
@@ -9147,6 +9152,38 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn the_menu_of_a_field_opens_towards_the_end_of_the_line_and_stays_in_the_window() {
+        use Input::{Double, Int, Null};
+        use loom_runtime::controls::edit_menu::EditCommand;
+        for (x, right_to_left, left_edge) in [(210., false, Some(210.)), (210., true, None), (100., true, Some(100.)), (330., false, None)] {
+            install_field_host();
+            let id = open("ZStack { TextField(\"Name\").fillWidth().frame(height: 280) }.fillWidth()");
+            let surface = [Int(420), Int(300), Int(0), Int(1), Int(1), Int(8 | 2 * i64::from(right_to_left)), Null, Int(1)];
+            {
+                let handle = find::<PageHandle>(id).unwrap();
+                let mut guard = handle.lock().unwrap();
+                let live = guard.as_mut().unwrap();
+                live.surface.viewport = loom_runtime::layout::box_model::Size { width: 420., height: 300. };
+                live.surface.right_to_left = right_to_left;
+                perform(live, live.surface, &[], &[], Output::Advance).unwrap();
+            }
+            type_field(id, Typed::Focus(Some(0), None));
+            hosted_input(id, &surface, 0., 0., &[Input::List(&[Int(30), Null, Double(x), Double(40.), Null])]).unwrap();
+            let (frame, rows) = crate::with_page_snapshot(id, |s| {
+                let menu = s.edit_menus[1].unwrap().menu;
+                (menu.frame, menu.rows.iter().map(|row| (row.command.clone(), row.frame)).collect::<Vec<_>>())
+            }).unwrap();
+            assert_eq!(left_edge.map_or(frame.x + frame.width, |_| frame.x), left_edge.unwrap_or(x), "{x} {right_to_left}");
+            assert_eq!(frame.y, 40.);
+            assert_eq!(rows.iter().map(|row| row.0.clone()).collect::<Vec<_>>(), EditCommand::EDITING);
+            for (_, row) in rows {
+                assert!(row.x >= frame.x && row.y >= frame.y && row.x + row.width <= frame.x + frame.width && row.y + row.height <= frame.y + frame.height);
+            }
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
     fn a_screen_reader_is_told_the_rows_of_the_edit_menu() {
         let id = field_under_a_menu("TextField(\"Name\", text: $name)");
         assert_eq!(rows_told(id), []);
@@ -10732,7 +10769,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             }
             reported(id, now.get(), &[List(&[Int(5), Bool(true)])]);
             for (key, held, taps) in [("return", false, "0 "), ("return", true, "0 0 "), ("space", false, "0 0 0 "), ("space", true, "0 0 0 ")] {
-                assert_eq!(press(&[Text(key), Bool(held), Bool(false)]), (!arrows || held && key == "space", step), "{key}");
+                assert_eq!(press(&[Text(key), Bool(held), Bool(false)]), (!arrows || held && key == "space", 0.), "{key}");
                 assert_eq!(slot(id, 1), taps, "{key}");
             }
             assert_eq!(press(&[Text("pageDown"), Bool(true), Bool(false)]).0, arrows);
@@ -11330,6 +11367,16 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(shaken(), 1);
         assert_eq!(asked(id, &[Input::Int(11), Input::Int(20), Input::Text("3"), Input::Int(0)])[4] & 65, 0, "a digit comes as text");
         assert!(asked(id, &[Input::Int(11), Input::Int(7), Input::Text("x"), Input::Int(0)])[4] & 64 != 0);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_wrong_key_of_a_code_field_beeps_and_return_does_not() {
+        let id = open("state code = \"12\"\nVStack { CodeField(count: 4, code: $code).id(\"code\").onTap { code = \"\" } }");
+        asked(id, &[Input::Int(16), Input::Text("code"), Input::Int(0)]);
+        let beeps = |event: &[Input<'_>]| asked(id, event)[4] & 64 != 0;
+        let key = |code| beeps(&[Input::Int(11), Input::Int(code), Input::Null, Input::Int(0)]);
+        assert_eq!([key(123), beeps(&[Input::Int(12), Input::Text("x")]), key(36)], [false, true, false]);
         assert!(crate::free(id));
     }
 

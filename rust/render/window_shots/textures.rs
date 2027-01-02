@@ -71,6 +71,18 @@ fn effects_passes_and_records_read_a_view() {
 }
 
 #[test]
+fn a_picture_is_read_into_a_fill_and_through_its_passes() {
+    let mirror = "shader mirror \"\"\"\nLOOM_LAYER_EFFECT(mirror) { return layer.sample(float2(u.size.x - position.x, position.y)); }\n\"\"\"";
+    let pictures = Pictures::new().bitmap("art", [40, 20], 1., |x, _| if x < 20 { [255, 0, 0, 255] } else { [0, 0, 255, 255] });
+    pictures.show();
+    for passes in ["", ", passes: [[\"shader\": \"mirror\"], [\"shader\": \"mirror\"]]"] {
+        let view = format!("{READERS}\n{mirror}\nMetalView(\"paint\", textures: [[\"asset\": \"art\"]]{passes}).frame(width: 40, height: 20)");
+        let shown = Shown::open(&view, 40., 20., 1.).at(0.2).shot();
+        assert_eq!([4., 35.].map(|x| shown.rgb(x, 10.)), [RED, BLUE], "{passes}");
+    }
+}
+
+#[test]
 fn a_material_of_a_scene_reads_a_view() {
     let scene = "Scene3D(camera: [\"position\": [0, 0, 3], \"target\": [0, 0, 0]]) { Mesh(.box).size([9, 9, 1]).material(.shader(\"glaze\", textures: [[\"element\": \"art\", \"wrap\": \"zero\"]])) }.frame(width: 20, height: 20)";
     assert_eq!(pixels(scene, HALVES), [BLUE; 2]);

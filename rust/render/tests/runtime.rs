@@ -8180,6 +8180,51 @@ LOOM_FILL(copied) { return half4(1); }
 }
 
 #[test]
+fn a_view_is_given_only_to_a_reader_outside_it() {
+    use loom_runtime::page::{Page, Surface};
+    let check = |source: &str, reader: &str, given: &[&str], refused: &[&str]| {
+        let bytes = compiled(source);
+        let surface = Surface { viewport: Size { width: 200., height: 200. }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let snap = page.snapshot().unwrap();
+        let alone = |id| snap.layout.texture_source(u32::MAX, id);
+        let consumer = alone(reader).unwrap();
+        for &id in given {
+            assert!(snap.layout.texture_source(consumer, id).is_some_and(|found| alone(id) == Some(found)), "{id}");
+        }
+        for &id in refused {
+            assert_eq!(snap.layout.texture_source(consumer, id), None, "{id}");
+        }
+        alone(refused.last().unwrap()).is_some()
+    };
+    let shaded = r##"
+ZStack {
+    ZStack { Rect().frame(width: 5, height: 5).id("plain") }.id("around")
+    ZStack { Rect().frame(width: 5, height: 5).id("inHidden") }.id("hidden").hidden(true)
+    ZStack { Rect().frame(width: 5, height: 5).id("inGuarded") }.id("guarded").preventsCapture()
+    ZStack { ZStack { Rect().frame(width: 5, height: 5) }.preventsCapture() }.id("holdsGuarded")
+    ZStack { MetalView("paint", textures: [["element": "art"]]).frame(width: 20, height: 20).id("reader") }.id("holdsReader")
+}.id("page")
+
+shader paint """
+LOOM_FILL(paint) { return half4(inputs.sample0(position / u.size)); }
+"""
+"##;
+    let refused = ["hidden", "inHidden", "guarded", "inGuarded", "holdsGuarded", "reader", "page", "nobody", "holdsReader"];
+    assert!(check(shaded, "reader", &["plain", "around"], &refused));
+    let plain = r#"
+VStack {
+    Rect().frame(width: 10, height: 10).id("plain")
+    VStack { Rect().frame(width: 10, height: 10).preventsCapture() }.id("holdsSecret")
+    VStack { Rect().frame(width: 10, height: 10).id("inSecret") }.preventsCapture()
+    VStack { Rect().frame(width: 10, height: 10).id("inHidden") }.hidden(true)
+    VStack { Rect().frame(width: 10, height: 10).id("media") }.id("holdsMedia")
+}.id("root")
+"#;
+    assert!(check(plain, "media", &["plain"], &["holdsSecret", "inSecret", "inHidden", "media", "holdsMedia"]));
+}
+
+#[test]
 fn an_element_is_drawn_alone_for_a_texture_without_its_own_place_and_opacity() {
     use loom_render::drawing::{Effect, Step};
     use loom_runtime::page::{Page, Surface};

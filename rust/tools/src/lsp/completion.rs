@@ -117,7 +117,9 @@ const CONTENT_TRANSITIONS: &[&str] = &[
     "flip",
 ];
 
-use crate::language::cursor::{Context, context, enclosing_call, receiver_call, signature_call, string_start};
+use crate::language::cursor::{
+    Call, Context, context, enclosing_call, receiver_call, signature_call, string_start,
+};
 
 pub struct Help {
     pub entry: Arc<Entry>,
@@ -397,7 +399,9 @@ impl Data<'_> {
                 return values(&options, &parameter.name, partial);
             }
         }
-        if matches!(callee, "transition" | "accessibilityRole") && is_comparison(start, self.units) {
+        if matches!(callee, "transition" | "accessibility" | "accessibilityRole")
+            && is_comparison(start, self.units)
+        {
             return vec![];
         }
         let known = || {
@@ -448,6 +452,7 @@ impl Data<'_> {
                 partial,
             ),
             "cursor" | "contentTransition" => known(),
+            "accessibility" if call.label.as_deref() != Some("role") => vec![],
             "accessibility" | "accessibilityRole" => values(
                 &[
                     "button",
@@ -1410,8 +1415,23 @@ impl Data<'_> {
     }
 
     pub fn help(&self, cursor: usize) -> Option<Help> {
+        let call = signature_call(self.units, cursor)?;
+        let entry = self.signature_entry(&call, cursor)?;
+        let count = entry.parameters.len();
+        let labelled = call
+            .label
+            .as_ref()
+            .and_then(|label| entry.parameters.iter().position(|p| equal(&p.name, label)));
+        let active = match (labelled, count) {
+            (_, 0) => -1,
+            (Some(at), _) => at as i64,
+            (None, _) => call.argument.min(count - 1) as i64,
+        };
+        Some(Help { entry, active })
+    }
+
+    fn signature_entry(&self, call: &Call, cursor: usize) -> Option<Arc<Entry>> {
         let (units, symbols, index) = (self.units, self.symbols, self.index);
-        let call = signature_call(units, cursor)?;
         let name = call.callee.as_str();
         let owner = name.split_once('.').map(|(owner, _)| owner);
         let is_field = || {
@@ -1435,7 +1455,7 @@ impl Data<'_> {
         });
         let modifier = index.modifier_docs.get(name);
         let entry: Arc<Entry> = if self.is_test() {
-            self.test_form(&call, cursor)?
+            self.test_form(call, cursor)?
         } else if let Some(entry) = local.flatten() {
             entry.into()
         } else if is_field() {
@@ -1492,17 +1512,7 @@ impl Data<'_> {
                 })?
                 .doc
         };
-        let count = entry.parameters.len();
-        let labelled = call
-            .label
-            .as_ref()
-            .and_then(|label| entry.parameters.iter().position(|p| equal(&p.name, label)));
-        let active = match (labelled, count) {
-            (_, 0) => -1,
-            (Some(at), _) => at as i64,
-            (None, _) => call.argument.min(count - 1) as i64,
-        };
-        Some(Help { entry, active })
+        Some(entry)
     }
 
     fn library_entry(
@@ -1555,12 +1565,12 @@ impl Data<'_> {
             return found(Symbols::local_entry(local));
         }
         if self.is_label(&range) {
-            let help = self.help(range.start)?;
-            let entry = &help.entry;
+            let call = signature_call(units, range.start)?;
+            let entry = self.signature_entry(&call, range.start)?;
             let Some(parameter) = entry.parameters.iter().find(|p| equal(&p.name, &word)) else {
                 return index.doc(&word).map(|e| (range, e));
             };
-            let callee = signature_call(units, range.start)?.callee;
+            let callee = call.callee;
             let is_modifier = entry.kind == "modifier";
             let owner = format!("{}{callee}", if is_modifier { "." } else { "" });
             let summary = parameter

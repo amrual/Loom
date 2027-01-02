@@ -492,3 +492,38 @@ fn a_burst_adds_pieces_that_fade_and_settle_once() {
     assert_eq!((screen.stats().steps, screen.number("rests")), (steps, 1.));
 }
 
+
+#[test]
+fn the_camera_moves_presses_with_the_views() {
+    let mut screen = Screen::open(
+        r#"import p2d
+        state taps = 0
+        state fixed = 0
+        ZStack(align: .topLeading) {
+            Physics(gravity: [0, 0], bounds: false, camera: .fixed(at: [500, 300], zoom: 2)) {
+                Rect().frame(width: 20, height: 20).offset(x: 500, y: 300).onTap { taps += 1 }.id("card")
+                Rect().frame(width: 20, height: 20).offset(x: 460, y: 290).body(.dynamic, drag: true).id("ball")
+            }.frame(width: 160, height: 120).id("world")
+            Text("score").frame(width: 60, height: 20).onTap { fixed += 1 }
+        }.frame(width: 160, height: 120)"#,
+        surface(160., 120.),
+    );
+    let within = |screen: &mut Screen, id: &str, x: f64, y: f64| {
+        let instance = screen.page.named_instance(id).unwrap();
+        let hits = screen.page.hits_at(Point { x, y }).unwrap();
+        hits.into_iter().find(|hit| hit.instance == instance).map(|hit| [hit.point.x, hit.point.y])
+    };
+    for (x, y, local) in [(80., 60., [0., 0.]), (100., 80., [10., 10.]), (119., 99., [19.5, 19.5])] {
+        assert_eq!(within(&mut screen, "card", x, y), Some(local));
+    }
+    for (x, y, counts) in [(118., 98., [1., 0.]), (125., 98., [1., 0.]), (78., 98., [1., 0.]), (10., 10., [1., 1.])] {
+        screen.click(x, y);
+        assert_eq!(["taps", "fixed"].map(|name| screen.number(name)), counts, "{x} {y}");
+    }
+    within(&mut screen, "ball", 20., 60.).unwrap().map(|local| near(local, 10., 0.001));
+    screen.grab(DOWN, 20., 60.);
+    screen.grab(DRAG, 60., 60.);
+    screen.runs(1.);
+    near(within(&mut screen, "ball", 60., 60.).unwrap()[0], 10., 3.);
+    screen.grab(UP, 60., 60.);
+}

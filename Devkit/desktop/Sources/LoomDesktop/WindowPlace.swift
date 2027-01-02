@@ -31,7 +31,6 @@ extension HostWindow {
 
     func coverTitleBar(buttons: CGPoint) {
         loom_host_cover_title_bar(id, Float(buttons.x), Float(buttons.y))
-        movesByBackground = true
     }
 
     func setFullScreen(_ wanted: Bool? = nil) {
