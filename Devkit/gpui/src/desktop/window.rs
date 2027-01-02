@@ -3353,7 +3353,6 @@ pub(super) fn capture([width, height]: [f32; 2], scale: f32, hooks: Hooks, mut s
     drop(cx);
     ACTIVE.set(active);
     QUEUE.take();
-    super::program::uninvite(0);
     surface::recycle();
     result
 }

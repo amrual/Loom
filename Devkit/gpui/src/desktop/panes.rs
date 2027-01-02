@@ -470,6 +470,7 @@ pub fn finish_capture() {
         }
     }
     CLOSING.take();
+    program::uninvite(0);
 }
 
 pub fn close_asked(cx: &mut App) {
@@ -1836,6 +1837,16 @@ mod tests {
             assert!(loom_bridge::loom_bridge_free(page));
             for (_, _, inner) in HELD.take() { assert!(loom_bridge::loom_bridge_free(inner)); }
         }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_capture_that_never_opens_its_window_leaves_no_page_waiting() {
+        let page = page_of(7, TAPS);
+        loom_host_open_window(0, c"Page".into(), 200., 100., false, false, page);
+        super::finish_capture();
+        assert!(loom_bridge::seat_page(page).is_some(), "the page is free for the next capture");
+        loom_bridge::unseat_page(page);
     }
 
     #[test]
