@@ -283,6 +283,26 @@ fn an_inner_page_scrolled_under_the_resting_pointer_is_hovered_instead_of_its_ro
 }
 
 #[test]
+fn an_inner_page_glided_under_the_resting_pointer_is_hovered_instead_of_its_row() {
+    let not_the_row = |w: &Stage| {
+        assert!(!w.tips().contains(&"row 1".to_owned()), "{:?}", w.tips());
+        w.page.wait(0.5);
+    };
+    let offset = |w: &Stage| loom_bridge::scroll_places(w.page.0.id, loom_bridge::Point { x: 50., y: 30. })[0][1];
+    list(PLAIN, TIPPED, &[
+        &|w| w.pointer(50., 30.),
+        &rests,
+        &|w| {
+            assert_eq!(w.tips(), ["row 0"]);
+            w.wheel(50., 30., -6.);
+            assert!(w.page.glide([50., 30.], [0., -34.]));
+        },
+        &not_the_row, &not_the_row, &not_the_row, &not_the_row,
+        &|w| assert_eq!((offset(w), w.tips()), (40., vec!["kid tip".to_owned()])),
+    ]);
+}
+
+#[test]
 fn a_press_keeps_its_inner_page_while_the_rows_move_under_it() {
     let first = r##"Rect().fill("#00ff00").fillWidth().fillHeight().onHover { emit("hover", hovering) }.onTap { emit("tap") }"##;
     list(first, TIPPED, &[
