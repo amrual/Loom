@@ -5010,6 +5010,20 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(focused === field, "the app's editor gives way to the field of the page")
     }
 
+    func testALedWindowFocusesTheFieldTheAppNamesInItsPageWithoutTypingItself() throws {
+        let view = try LoomView(document: LoomCompiler.compile("VStack { TextField(\"Name\").id(\"name\")\nTextField(\"Town\").id(\"town\") }"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 80), trust: .app)
+        try openWindow("Input", with: view)
+        XCTAssertNotNil(Desktop.main.lead())
+        XCTAssertNotNil(windowAnswer(stage.screen, size, 1))
+        let child = try XCTUnwrap(view.surface as? Screen), town = try XCTUnwrap(view.element(id: "town"))
+        XCTAssertTrue(child.focusField("town", selectAll: false))
+        var reply = try XCTUnwrap(child.hostedPage?.observe([.string("editing")]))
+        XCTAssertNotNil(reply.integer(8))
+        _ = reply.count()
+        XCTAssertEqual(reply.integer(8), try XCTUnwrap(child.hostedPage?.handles([town]).first?.id))
+        XCTAssertNil(Screen.rustTypist)
+    }
+
     private func edits(_ field: Element, in page: Screen) throws -> [UInt8] {
         let target = try XCTUnwrap(page.hostedPage?.handles([field]).first?.id)
         _ = page.hostedPage?.send([[.int(16), .int(target), .int(0)]], at: .zero, modifiers: 0)

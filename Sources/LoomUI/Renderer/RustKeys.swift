@@ -81,6 +81,12 @@ extension Screen {
 
     @discardableResult
     func openInput(_ e: Element, selectAll: Bool = false) -> Bool {
+        if isLed {
+            guard !e.style.disabled, let id = hostedPage?.handles([e]).first?.id else { return false }
+            _ = hostedPage?.send([[.int(16), .int(id), .int(selectAll ? 1 : 0)]], at: .zero, modifiers: 0)
+            askAgain()
+            return true
+        }
         if !drawsRustPage, Self.wantedInput === e, !selectAll { return true }
         Self.wantedInput = nil
         if rustFieldElement === e, !selectAll { return true }
