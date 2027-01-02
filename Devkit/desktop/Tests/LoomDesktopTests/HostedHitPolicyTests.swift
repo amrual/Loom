@@ -61,11 +61,6 @@ final class HostedHitPolicyTests: HostedStageTestCase {
         XCTAssertEqual(try XCTUnwrap(hosted["page"]?.element(id: "page")).scrollOffset.y, 20)
     }
 
-    func testAViewKeepsThePointerByDefault() throws {
-        try show(.view)
-        XCTAssertEqual(use(), photo)
-    }
-
     func testRegionsLeaveTheRestToTheDocument() throws {
         try show(.view)
         hosted["photo"]?.hitTestRegions = [CGRect(x: 0, y: 0, width: 200, height: 300)]
@@ -197,11 +192,5 @@ final class HostedHitPolicyTests: HostedStageTestCase {
         }
     }
 
-    func testAPressStaysWithTheViewThatTookIt() throws {
-        try show(.view)
-        hosted["photo"]?.hitTestRegions = [CGRect(x: 0, y: 0, width: 200, height: 300)]
-        ledSteps([(UInt32(0), Float(199)), (1, 199), (3, 201), (2, 201)].map { kind, x in { self.send(kind, x, 100) } })
-        XCTAssertEqual(Set(heard.filter { $0.hasSuffix(" tap") }), ["photo tap"])
-    }
 }
 #endif

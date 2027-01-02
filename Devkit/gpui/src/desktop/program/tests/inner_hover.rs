@@ -359,9 +359,9 @@ fn an_inner_page_that_takes_the_place_of_another_under_the_resting_pointer_takes
         state gap = 80
         VStack(spacing: 0) { Rect().frame(width: 400, height: gap); Media("a").frame(width: 400, height: 80); Media("b").frame(width: 400, height: 80); Spacer() }
     "#;
-    let kid = |name: &str| format!(r#"Rect().fillWidth().fillHeight().tooltip("{name}").onHover {{ emit("hover", hovering) }}"#);
+    let kid = |name: &str| format!(r#"Rect().fillWidth().fillHeight().tooltip("{name}").hoverColor(.red).onHover {{ emit("hover", hovering) }}"#);
     let [a, b] = [kid("a"), kid("b")];
-    stage(source, [400., 300.], &[("a", &a), ("b", &b)], &[
+    let picture = stage(source, [400., 300.], &[("a", &a), ("b", &b)], &[
         &|w| w.pointer(50., 110.),
         &rests,
         &|w| {
@@ -376,7 +376,9 @@ fn an_inner_page_that_takes_the_place_of_another_under_the_resting_pointer_takes
             w.pointer(51., 110.);
         },
         &|w| assert_eq!(w.take(), ["a hover false", "b hover true"]),
+        &|_| (),
     ]);
+    assert_eq!([color(&picture, [200, 40]), color(&picture, [200, 120])].map(|seen| seen == "red"), [false, true]);
 }
 
 #[test]
