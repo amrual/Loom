@@ -13,6 +13,7 @@ const GATHER: u8 = 4;
 const OFFER: u8 = 5;
 const PLACE: u8 = 6;
 const INDEX: u8 = 7;
+pub(super) const SCROLLED: u8 = 9;
 
 const POINTER: u8 = 0;
 const WHEEL: u8 = 1;

@@ -316,6 +316,7 @@ pub struct Page<'doc> {
     segment_wheel: Option<Box<SegmentsWheel>>,
     strip_wheel: StripWheel,
     turned_strip: Option<InstanceId>,
+    user_turned: bool,
     strip_stretch: Stretch,
     strip_move: Option<(InstanceId, f64, f64)>,
     navigation: navigation::Navigations,
@@ -754,6 +755,7 @@ impl<'doc> Page<'doc> {
             segment_wheel: None,
             strip_wheel: StripWheel::default(),
             turned_strip: None,
+            user_turned: false,
             strip_stretch: Stretch::default(),
             strip_move: None,
             navigation: Default::default(),
@@ -6618,6 +6620,7 @@ impl<'doc> Page<'doc> {
             } else {
                 None
             };
+            self.user_turned |= pager_step.is_some() || live_scrolls.iter().any(|step| step.before != step.after);
             let mut changed = changed;
             if let Some(step) = pager_step {
                 changed |= self.apply_pager_step(step, surface, host)?;

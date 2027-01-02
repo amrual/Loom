@@ -1,4 +1,4 @@
-use super::{super::{field, window}, Asks, Input, Note, Page, guest::{KeyTurn, Turn}, gestures::{BODY_CANCEL, BODY_DRAG, BODY_UP}, running, waiting::Typed};
+use super::{super::{field, window}, Asks, Input, Note, Page, guest::{self, KeyTurn, Turn}, gestures::{BODY_CANCEL, BODY_DRAG, BODY_UP}, running, waiting::Typed};
 use field::{Edit, LoomHostRect, REPEATED_TEXT};
 use loom_bridge::{Ground, InstanceId, Point, Pointer, PressTravel, Roll, Stand, Step, commands::{self, control, typing}, keyboard, with_page};
 use std::{cell::{Cell, RefCell}, rc::Rc};
@@ -34,6 +34,7 @@ const CONSUMED: u8 = 1;
 const REST: f64 = 0.25;
 const COPIED: u8 = 2;
 const RETURNED: u8 = 16;
+const SCROLLED: u8 = 8;
 const REFUSED_KEY: u8 = 64;
 const HOVER_CHANGED: u8 = 1;
 const HOVERED_VIEW_LEFT: u8 = 4;
@@ -486,6 +487,9 @@ impl Page {
     fn turn(&self, at: [f64; 2], modifiers: u32, rows: &[Input<'_>]) -> bool {
         let rests = [Input::List(&[Input::Int(control::HOST_BOUNCES), Input::Bool(true)]), Input::List(&[Input::Int(control::HOST_RESTS), Input::Bool(window::ends_scroll_at_rest())])];
         let reply = self.give(at, flags(modifiers), None, &[&rests[..], rows].concat());
+        if self.0.is_guest && reply.as_ref().is_some_and(|reply| reply[4] & SCROLLED != 0) {
+            loom_bridge::ask_children(self.0.id, vec![guest::SCROLLED]);
+        }
         let is_consumed = reply.is_some_and(|reply| reply[4] & CONSUMED != 0);
         self.0.hands.turns.set(is_consumed);
         is_consumed

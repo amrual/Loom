@@ -460,7 +460,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public var scrollingByTouch = false
     var movesUnderPointer = false { didSet { if movesUnderPointer, !drawing { asksForFrame() } } }
     var asksForFrame: () -> Void = { requestHostFrame(210) }
-    var userScrolled: () -> Void = {}
     var holdsPagerChain: Bool { hostedPage?.holdsPagerChain == true }
     private var swipePress = false
     private var pendingFieldText: [String: String] = [:]
@@ -1631,6 +1630,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func answerWindow(_ question: [UInt8]) -> [UInt8]? {
         if question.first == 1 || question.first == 2 { answerReader(question) }
         if question == [3] { return Array((inputCaptureHint ?? "Press Esc to exit").utf8) }
+        if question == [9] { hostingView?.userScrolled() }
         if question.first == 6 || question.first == 7 { return located?(question) }
         if question.first == 8, question.count > 17 {
             func number(_ at: Int) -> Double { Double(bitPattern: question[at ..< at + 8].reversed().reduce(0) { $0 << 8 | UInt64($1) }) }
