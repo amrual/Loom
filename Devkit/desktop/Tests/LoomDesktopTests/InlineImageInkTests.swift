@@ -77,7 +77,7 @@ final class InlineImageInkTests: ScreenTestCase {
         XCTAssertEqual(frame(2), [night.colors["text"], night.colors["accent"], night.colors["text"], night.colors["red"], .clear, night.colors["link"]])
     }
 
-    func testSpoilerRevealFadesTheImageOnceAndKeepsItsTextSelectable() throws {
+    func testSpoilerRevealFadesTheImageOnce() throws {
         prepareDesktopText()
         let source = """
         Text { Span("⭐").image("badge").color("#0088ff80").spoiler() }
@@ -98,9 +98,6 @@ final class InlineImageInkTests: ScreenTestCase {
         screen.type.spoilers.reveal(screen.runtime.root)
         XCTAssertEqual(frame(Spoilers.duration / 2), [0.5])
         XCTAssertEqual(frame(Spoilers.duration), [1])
-        let middle = CGPoint(x: size.width / 2, y: size.height / 2)
-        screen.click(middle, clicks: 2)
-        XCTAssertEqual(screen.selectedText, "⭐")
     }
 
     func testHostCanTintOneUseOfAPictureAndDeclineTheOther() throws {

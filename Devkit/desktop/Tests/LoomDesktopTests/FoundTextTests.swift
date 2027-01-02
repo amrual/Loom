@@ -183,7 +183,7 @@ final class FoundTextTests: DesktopTextTestCase {
         XCTAssertEqual(snapshot.matches("needle").count, 1)
         frame()
         XCTAssertTrue(view.isCurrent(snapshot))
-        XCTAssertTrue(screen.scroll(CGPoint(x: 20, y: 60), dx: 0, dy: -30, precise: false))
+        scroll(20, 60, 0, -30, false)
         frame()
         XCTAssertFalse(view.isCurrent(snapshot))
         XCTAssertEqual(view.renderedTextSnapshot().matches("needle").count, 1)
