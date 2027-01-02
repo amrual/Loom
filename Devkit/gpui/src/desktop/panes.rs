@@ -4518,6 +4518,27 @@ mod tests {
     }
 
     #[test]
+    fn return_after_the_host_takes_focus_does_not_submit_a_secret() {
+        two(|cx, _, _| {
+            let page = page_of(7, r#"state sent = 0
+                TextField("Password").secure().secretField("pin").frame(width: 200, height: 100).onTap { sent += 1 }"#);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            click(cx, window);
+            type_letter(cx, window, "x");
+            assert_eq!(loom_bridge::with_page(page, |p| p.focused_identity().is_some() && p.types_secret()), Some(true));
+            host_types_in(cx, window, 5, c"host");
+            assert_eq!(loom_bridge::with_page(page, |p| p.focused_identity().is_some()), Some(false));
+            let before = taps(page);
+            press_key(cx, window, "enter");
+            draw(cx, window);
+            assert_eq!(taps(page), before);
+            close(cx, window);
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
     fn a_secret_field_hands_its_value_to_its_host_and_to_nobody_else() {
         const FIELD: &str = "state sent = 0\nVStack(spacing: 0) { TextField(\"Password\").secure(true).secretField(\"pin\").id(\"pin\").frame(width: 200, height: 50).onTap { sent = sent + 1; emit(\"sent\") }\n\
             TextField(\"Name\").id(\"name\").frame(width: 200, height: 50) }";
