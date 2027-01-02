@@ -1303,11 +1303,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return LoomInputLookup.near(e) { Field.takes($0) && !$0.style.disabled && !isBusy($0) ? $0 : nil }
     }
 
-    private func reachesBody(at p: CGPoint) -> Bool {
-        guard painter.bodies != nil else { return false }
-        return runtime.request([.string("reachesBody"), .double(p.x), .double(p.y)], observing: true)?.firstFlag == true
-    }
-
     func currentValue(_ style: ElementStyle) -> Double {
         guard let slot = style.binding, runtime.document.state.indices.contains(Int(slot)) else { return style.value }
         return runtime.slotValue(Int(slot)).asDouble ?? 0
