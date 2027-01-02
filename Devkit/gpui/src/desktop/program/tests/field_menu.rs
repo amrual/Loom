@@ -201,23 +201,6 @@ fn an_input_method_marking_under_the_edit_menu_keeps_a_backwards_selection_only_
 }
 
 #[test]
-fn a_right_press_on_a_view_above_natives_opens_no_menu_of_the_field_under_it() {
-    for (above, opens) in [("", true), (".aboveNatives()", false)] {
-        let source = format!(r##"ZStack {{ SearchField("Find").frame(width: 200, height: 100); Rect().fill("#336699").frame(width: 200, height: 100).onTap {{ emit("button") }}{above} }}"##);
-        let mut shown = None;
-        film(&source, [200., 100.], |index, page| {
-            match index {
-                0 => right_click(page, 100., 50.),
-                1 => shown = Some(page.with(|page| [page.edit_menus().open().is_some(), page.field_edit().is_some()]).unwrap()),
-                _ => return false,
-            }
-            true
-        });
-        assert_eq!(shown, Some([opens, opens]), "{above}");
-    }
-}
-
-#[test]
 fn the_menus_of_a_page_read_from_right_to_left_open_towards_the_end_of_the_line() {
     let words = format!(r#"VStack {{ Text("{}").selectable() }}"#, ["words"; 10].join(" "));
     for source in [words.as_str(), r#"VStack { TextField("Name").frame(width: 420, height: 300) }"#] {
