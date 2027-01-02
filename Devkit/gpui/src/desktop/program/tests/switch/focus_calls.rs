@@ -132,3 +132,21 @@ fn a_press_on_the_field_of_a_page_opened_over_another_brings_the_keys() {
         assert_eq!(heard, ["one typed a", "two typed b"]);
     }
 }
+
+#[test]
+fn a_press_on_an_empty_place_leaves_the_field_its_page_focused_when_the_app_keeps_focus() {
+    for second in [FIELD, SECRET] {
+        let sheet = focused_on_appear(second);
+        let heard = composing(FIELD, &[
+            &|page, heard| _ = embed(page, "two", &sheet, heard, "two "),
+            &|_, _| {},
+            &|page, _| {
+                super::super::super::guest::FIELD_KEEPS_FOCUS.set(true);
+                click(page, 100., 52.);
+                super::super::super::guest::FIELD_KEEPS_FOCUS.set(false);
+            },
+            &|page, _| presses(page, &["b"]),
+        ]);
+        assert_eq!(heard, ["one typed a", "two typed b"]);
+    }
+}
