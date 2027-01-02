@@ -4455,6 +4455,12 @@ mod tests {
                 assert!(shows(page), "the page shows it again when its host puts it back");
                 let block = loom_text_private_block(page, 0);
                 seat(cx, None);
+                supply(page, 8, Some("other"));
+                assert_eq!(text::loom_text_ascent(block), 0., "a hidden page kept a replaced block");
+                seat(cx, Some(page));
+                assert!(shows(page));
+                let block = loom_text_private_block(page, 0);
+                seat(cx, None);
                 assert!(loom_bridge::loom_bridge_free(page));
                 seat(cx, None);
                 left += usize::from(text::loom_text_ascent(block) > 0.);
