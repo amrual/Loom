@@ -2792,6 +2792,32 @@ mod tests {
         found.take()
     }
 
+    #[test]
+    fn a_media_whose_host_says_not_mine_lets_the_press_and_the_hover_through() {
+        let document = format!("{HEARS}state presses = 0\nZStack {{ Rect(){LAYS}\nMedia(\"gifts\").fillWidth().fillHeight().onPress {{ presses = presses + 1 }} }}.fillWidth().fillHeight()");
+        for (answer, expected) in [(None, ["0", "0", "1"]), (Some(1), ["0", "0", "1"]), (Some(0), ["1", "1", "0"])] {
+            two(move |cx, _, _| {
+                let page = page_of(7, &document);
+                HITS.set(answer.map(|answer| (7, vec![answer])).into_iter().collect());
+                open_pages(cx, &[(7, page)]);
+                let window = handle(7).unwrap();
+                draw(cx, window);
+                ASKED_HITS.take();
+                let mut visual = VisualTestContext::from_window(window, cx);
+                visual.simulate_mouse_move(point(px(100.), px(50.)), None, Default::default());
+                let hovered = loom_bridge::with_page_snapshot(page, |page| format!("{:?}", page.session.state()[2])).unwrap();
+                click(cx, window);
+                let state = loom_bridge::with_page_snapshot(page, |page| [0, 2, 3].map(|at| format!("{:?}", page.session.state()[at]))).unwrap();
+                let numbers = state.map(|value| value.chars().filter(char::is_ascii_digit).take(1).collect::<String>());
+                assert_eq!(numbers[0], expected[0], "tap below, {answer:?}");
+                assert_eq!(hovered.contains('1'), expected[1] == "1", "hover below, {answer:?} {hovered}");
+                assert_eq!(numbers[2], expected[2], "press of the media, {answer:?}");
+                assert!(!ASKED_HITS.take().is_empty() && loom_bridge::loom_bridge_free(page));
+                HITS.take();
+            });
+        }
+    }
+
     fn photo_over_page(row: (u8, Option<&[u8]>)) -> (Vec<String>, Vec<(u64, Vec<u8>)>) {
         let documents = [format!("{HEARS}{PHOTO_SCROLLS}"), format!("{HEARS}Text(\"photo\"){LAYS}")];
         used(&["page", "photo"], &documents, &[row])
