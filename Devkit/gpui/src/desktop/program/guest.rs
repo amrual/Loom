@@ -22,6 +22,11 @@ const TEXT: u8 = 4;
 const MOVES_TEXT: u8 = 5;
 const PAGE_TYPES: u8 = 6;
 
+thread_local! {
+    pub(super) static FIELD_KEEPS_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+const KEEPS_FOCUS: u8 = 8;
 const FIELD_IS_FOCUSED: u8 = 16;
 const FIELD_HOLDS_TEXT: u8 = 32;
 
@@ -246,8 +251,8 @@ impl Page {
         }
         let answer = loom_bridge::ask_children(self.0.id, [&[OFFER, kind], told].concat());
         let (flags, cursor) = match answer.as_deref() {
-            Some(&[flags @ 0..=7]) => (flags, None),
-            Some(&[flags @ 0..=7, a, b, c, d]) if kind == POINTER && u32::from_le_bytes([a, b, c, d]) < CURSORS => (flags, Some(u32::from_le_bytes([a, b, c, d]))),
+            Some(&[flags @ 0..=15]) => (flags, None),
+            Some(&[flags @ 0..=15, a, b, c, d]) if kind == POINTER && u32::from_le_bytes([a, b, c, d]) < CURSORS => (flags, Some(u32::from_le_bytes([a, b, c, d]))),
             _ => (0, None),
         };
         host.keeps.set(flags & KEEPS != 0);
@@ -255,6 +260,7 @@ impl Page {
         self.follow_host_editor();
         if kind == POINTER {
             host.cursor.set(cursor);
+            FIELD_KEEPS_FOCUS.set(flags & KEEPS_FOCUS != 0);
         }
         flags & TAKEN != 0
     }
@@ -363,6 +369,7 @@ impl Page {
 
     pub(super) fn host_takes_pointer(&self, kind: u32, at: [f64; 2], button: u32, clicks: u32, modifiers: u32) -> bool {
         let host = &self.0.host;
+        FIELD_KEEPS_FOCUS.set(false);
         let before = host.cursor.take();
         if !host.keeps.get() && (self.has_popup() || self.shows_menu()) || button == 3 && field::composes() {
             return false;

@@ -1121,9 +1121,11 @@ public final class DesktopStage: LoomWindowSystem {
         return LoomPortableInput.shared.handling(event) { opens(event, point) }
     }
 
-    public func focusesPressed(_ p: CGPoint) {
-        guard !screen.showsMenu, let view = window.root.hitTest(p)?.responderChain.lazy.compactMap({ $0 as? LoomView }).first, let held = view.surface as? Screen, held !== screen, view.deepestElement(at: view.convert(p, from: nil), where: Field.takes) == nil, !held.preparePress(at: view.convert(p, from: nil), button: 0) else { return }
+    public func focusesPressed(_ p: CGPoint) -> Bool {
+        guard !screen.showsMenu, let view = window.root.hitTest(p)?.responderChain.lazy.compactMap({ $0 as? LoomView }).first, let held = view.surface as? Screen, held !== screen, view.deepestElement(at: view.convert(p, from: nil), where: Field.takes) == nil else { return false }
+        if held.preparePress(at: view.convert(p, from: nil), button: 0) { return true }
         view.takePointerFocus()
+        return false
     }
 
     public func yieldTyping(to screen: Screen, selected: String?) {

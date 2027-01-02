@@ -869,7 +869,9 @@ impl Page {
                 hands.is_pressed.set(true);
                 hands.before_press.replace(self.selected_now());
                 let press = [Input::Int(control::PRESS), x, y, Input::Int(clicks.into())];
-                self.give(at, flags(modifiers), None, &[Input::List(&press), Input::List(&[Input::Int(control::DRAG_BEGIN), x, y])]);
+                let keeps = [Input::Int(control::KEEPS_FOCUS)];
+                let rows = [Input::List(&keeps), Input::List(&press), Input::List(&[Input::Int(control::DRAG_BEGIN), x, y])];
+                self.give(at, flags(modifiers), None, &rows[usize::from(!super::guest::FIELD_KEEPS_FOCUS.get())..]);
                 match self.closed_search(at) {
                     _ if self.read(|page| page.session.declines_focus()) == Some(true) => (),
                     Some(field) => self.type_row(&[Input::Int(typing::FOCUS), Input::Int(field as i64), Input::Int(0)]),
