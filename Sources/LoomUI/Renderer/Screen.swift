@@ -455,7 +455,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var selectionRules = LoomSurfaceTextRules()
     var hostMeasure: ((Element, CGFloat) -> CGSize?)?
     var publishedSize: CGSize?
-    var glideStarted: (Element) -> Void = { _ in }
     var holdingScreen: (() -> Screen?)?
     lazy var scrollPathPage: () -> Screen? = { [weak self] in self }
     public var scrollingByTouch = false

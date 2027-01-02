@@ -1677,6 +1677,14 @@ impl<'doc> Page<'doc> {
             .or_else(|| self.interaction.as_ref()?.controls.running_glide())
     }
 
+    pub fn held_scroll(&self) -> Option<crate::identity::InstanceId> {
+        let controls = &self.interaction.as_ref()?.controls;
+        if !controls.fingers_scroll(self.surface.now) {
+            return None;
+        }
+        controls.glide_owner().or_else(|| Some(self.session.instances().get(controls.wheel_owner? as usize)?.identity))
+    }
+
     pub fn flies_past(&self, instance: Option<u32>, now: f64) -> bool {
         let Some(scroll) = self.interaction.as_ref().and_then(|state| state.controls.passing_fling(now)) else { return false };
         let element = |at: u32| self.layout.element(at as usize).filter(|&e| e != crate::layout::tree::NIL);
@@ -1821,7 +1829,12 @@ impl<'doc> Page<'doc> {
             self.layout.release_row(scroll);
             if !answer.join {
                 self.layout.cancel_scroll(scroll);
-                if let Some(interaction) = &mut self.interaction { interaction.controls.stop_fling(InstanceId(order.owner)); }
+                if let Some(interaction) = &mut self.interaction {
+                    interaction.controls.stop_fling(InstanceId(order.owner));
+                    if interaction.controls.glide_owner() == Some(InstanceId(order.owner)) {
+                        interaction.controls.stop_glide();
+                    }
+                }
             }
         }
         answer

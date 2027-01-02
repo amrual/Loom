@@ -2076,7 +2076,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         let feed = try XCTUnwrap(view.scrollElement(id: "feed"))
         var heard: [String] = []
         view.addLiveScrollObserver { heard.append($1 ? "started" : "ended \($0 === feed)") }
-        view.onGlidePath = { _ in heard.append("glides") }
         for _ in 0..<3 { scroll(200, 300, 0, -20, true); draw(after: 0.01) }
         XCTAssertGreaterThan(feed.scrollOffset.y, 0)
         XCTAssertEqual(heard, ["started"])
@@ -2097,7 +2096,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         view.scrollByUser(feed, by: 30)
         XCTAssertEqual(feed.scrollOffset.y, offset + 30, accuracy: 0.5)
         XCTAssertFalse(view.isGliding(feed))
-        XCTAssertEqual(heard, ["started", "glides", "ended true"])
+        XCTAssertEqual(heard, ["started", "ended true"])
     }
 
     func testAWheelTellsTheDocumentButNotTheHostThatItScrolls() throws {

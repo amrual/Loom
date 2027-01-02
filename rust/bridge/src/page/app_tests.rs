@@ -211,6 +211,27 @@ impl App {
         identity
     }
 
+    fn fingers(&self) -> [u64; 2] {
+        let answer = self.ask(&[Text("runningGlide")]).unwrap();
+        let (words, rest) = answer.as_chunks();
+        assert!(rest.is_empty());
+        let words: Vec<_> = words.iter().map(|&word| u64::from_le_bytes(word)).collect();
+        words.try_into().unwrap()
+    }
+
+    fn jump(&mut self, at: u32, target: f64, relative: bool) {
+        let [_, from] = self.offsets(at)[..] else { panic!("moving") };
+        let (owner, limit) = (self.identity(at), 1880.);
+        let numbers = [from, from, target, self.size[1], limit, 0., 0.].map(Double);
+        let [old, presented, aim, viewport, limit, over, duration] = numbers;
+        let flags = [false, false, relative, false].map(Bool);
+        let order = [Text("scrollJump"), Int(owner), old, presented, aim, viewport, limit, over, duration, flags[0], flags[1], flags[2], flags[3], Null, Null];
+        let answer = self.ask(&order).unwrap();
+        assert_eq!(answer[32] & 3, 1);
+        let to = f64::from_le_bytes(answer[16..24].try_into().unwrap());
+        self.place(self.now + 0.01, &[List(&[Int(at.into()), Double(to - from), Double(from)])]);
+    }
+
     fn slot(&self, at: i64) -> String {
         let value = self.advance(&[Text("read"), Int(at)]);
         input::packet(&[b"LPI1", &value[..]].concat(), |value| Some(match value {
@@ -428,11 +449,13 @@ fn the_list_around_takes_the_rest_of_the_gesture_and_glides() {
     "#, LISTS, 0, 0);
     let (inner, outer) = (app.named("inner"), app.named("outer"));
     let both = || [app.offsets(inner)[1], app.offsets(outer)[1]];
+    let held = |at| app.identity(at) as u64;
     assert!(!app.scroll(0., -20.));
-    assert_eq!((both(), app.glides()), ([20., 0.], app.identity(inner)));
+    assert_eq!((both(), app.glides(), app.fingers()), ([20., 0.], app.identity(inner), [0, held(inner)]));
     assert!(!app.scroll(0., -70.));
-    assert_eq!((both(), app.glides()), ([60., 30.], app.identity(outer)));
+    assert_eq!((both(), app.glides(), app.fingers()), ([60., 30.], app.identity(outer), [0, held(outer)]));
     app.lift();
+    assert_eq!(app.fingers(), [0, 0]);
     assert!(app.glide(0., -10.));
     assert_eq!((both(), app.glides()), ([60., 40.], app.identity(outer)));
     assert!(!app.turn([0., -1.], 0, 0, false));
@@ -445,10 +468,11 @@ fn a_cancelled_touch_and_a_flick_that_ends_at_the_edge_start_no_glide() {
         ScrollView { Rect().frame(width: 240, height: 200) }.id("feed").fillWidth().fillHeight()
     "#, LISTS, 0, 0);
     let shown = || app.offsets(app.named("feed"));
+    let held = app.identity(app.named("feed")) as u64;
     assert!(!app.scroll(0., -20.));
-    assert_eq!(shown(), [0., 20.]);
+    assert_eq!((shown(), app.fingers()), (vec![0., 20.], [0, held]));
     assert!(!app.turn([0.; 2], CANCEL, 0, true));
-    assert_eq!(shown(), [0., 20.]);
+    assert_eq!((shown(), app.fingers()), (vec![0., 20.], [0, 0]));
     assert!(!app.scroll(0., -50.));
     assert_eq!(shown(), [0., 70.]);
     app.lift();
@@ -462,21 +486,57 @@ fn a_list_glides_only_while_its_momentum_runs() {
         ScrollView { Rect().frame(width: 240, height: 2000) }.id("feed").fillWidth().fillHeight()
     "#, LISTS, 0, 0);
     let feed = app.identity(app.named("feed"));
-    let running = || {
-        let answer = app.ask(&[Text("runningGlide")]).unwrap();
-        (!answer.is_empty()).then(|| i64::from_le_bytes(answer.try_into().unwrap()))
-    };
-    assert_eq!(running(), None);
+    let [none, held] = [0, feed as u64];
+    assert_eq!(app.fingers(), [none, none]);
     app.turn([0., -40.], 0, 0, false);
-    assert_eq!((app.glides(), running()), (feed, None));
+    assert_eq!((app.glides(), app.fingers()), (feed, [none, none]));
     app.scroll(0., -40.);
-    assert_eq!((app.glides(), running()), (feed, None));
+    assert_eq!((app.glides(), app.fingers()), (feed, [none, held]));
     app.lift();
-    assert_eq!((app.glides(), running()), (feed, None));
+    assert_eq!((app.glides(), app.fingers()), (feed, [none, none]));
     assert!(app.glide(0., -20.));
-    assert_eq!((app.glides(), running()), (feed, Some(feed)));
+    assert_eq!((app.glides(), app.fingers()), (feed, [held, none]));
     app.glide(0., 0.);
-    assert_eq!(running(), None);
+    assert_eq!(app.fingers(), [none, none]);
+}
+
+const FEED: &str = r#"
+    state live = ""
+    on liveScroll(phase) { if phase != "changed" { live = live + phase + "," } }
+    ScrollView { Rect().frame(width: 240, height: 2000) }.id("feed").fillWidth().fillHeight()
+"#;
+
+#[test]
+fn resting_fingers_hold_a_list_as_long_as_their_gesture_lasts() {
+    const BEGAN: i64 = 1;
+    const CHANGED: i64 = 4;
+    for (phase, stays) in [(BEGAN, true), (CHANGED, true), (0, false)] {
+        let mut app = App::open(FEED, LISTS, 0, 0);
+        let held = app.identity(app.named("feed")) as u64;
+        app.turn([0., -20.], phase, 0, true);
+        assert_eq!(app.fingers(), [0, held], "phase {phase}");
+        app.draw(5.);
+        assert_eq!(app.fingers(), [0, if stays { held } else { 0 }], "phase {phase}");
+    }
+}
+
+#[test]
+fn a_list_the_app_moves_stops_gliding_and_stays_there() {
+    for (target, relative, wanted) in [(300., false, 300.), (0., true, 60.)] {
+        let mut app = App::open(FEED, LISTS, 0, 0);
+        let feed = app.named("feed");
+        app.scroll(0., -40.);
+        app.lift();
+        assert!(app.glide(0., -20.));
+        assert_eq!(app.fingers()[0], app.identity(feed) as u64);
+        app.jump(feed, target, relative);
+        assert_eq!((app.offsets(feed), app.fingers()), (vec![0., wanted], [0, 0]), "relative {relative}");
+        assert!(!app.glide(0., -10.));
+        app.draw(2.);
+        app.draw(3.);
+        assert_eq!(app.offsets(feed), [0., wanted], "relative {relative}");
+        assert_eq!(app.slot(0), "began,ended,", "relative {relative}");
+    }
 }
 
 #[test]
