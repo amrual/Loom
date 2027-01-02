@@ -131,3 +131,29 @@ fn a_screen_reader_names_the_fields_of_a_time_and_of_a_code_in_the_language_of_t
         assert_eq!(read, names);
     }
 }
+
+#[test]
+fn releasing_the_press_that_opened_the_menu_over_a_command_does_not_choose_it() {
+    let mut covered = 0;
+    for top in (0..=120).step_by(10) {
+        let source = format!("state text = \"word\"\nZStack(alignment: .topLeading) {{ TextField(\"Name\", text: $text).frame(width: 100, height: 30).margin(leading: 20, top: {top}) }}.frame(width: 200, height: 150, alignment: .topLeading)");
+        let click = [80., top as f32 + 15.];
+        film(&source, [200., 150.], |index, page| {
+            match index {
+                0 => right_click(page, click[0], click[1]),
+                1 => {
+                    let (rows, selected) = page.with(|page| {
+                        let menu = page.edit_menus().open().unwrap();
+                        let rows = menu.rows.iter().filter(|row| row.enabled && (row.frame.x..row.frame.x + row.frame.width).contains(&f64::from(click[0])) && (row.frame.y..row.frame.y + row.frame.height).contains(&f64::from(click[1]))).count();
+                        (rows, page.field_edit().map(|edit| edit.selection()))
+                    }).unwrap();
+                    covered += rows;
+                    assert_eq!(selected.map(|selected| selected.is_empty()), Some(true), "{top}");
+                }
+                _ => return false,
+            }
+            true
+        });
+    }
+    assert!(covered > 0);
+}
