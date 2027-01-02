@@ -2945,6 +2945,8 @@ pub(super) fn moves_asked() -> Vec<u32> {
 }
 
 pub(super) fn ask_background_drag() {
+    #[cfg(test)]
+    MOVES.with_borrow_mut(|moves| moves.push(0));
     PENDING.with_borrow_mut(|p| p.background_drags = true);
 }
 
