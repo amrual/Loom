@@ -183,10 +183,11 @@ pub fn illuminate(light: &mut Light, lamps: impl Iterator<Item = (Lamp, V)>, lin
             }),
             LightKind::Sun { direction, shadows } if sun.is_none() => {
                 light.sun = c;
-                light.towards_sun = if length(direction) < 1e-4 {
-                    [0., 1., 0.]
-                } else {
+                let len = length(direction);
+                light.towards_sun = if len.is_finite() && len >= 1e-4 {
                     normalized(direction).map(|x| -x)
+                } else {
+                    [0., 1., 0.]
                 };
                 sun = Some(shadows)
             }
@@ -243,5 +244,30 @@ mod tests {
         let default = Light::default();
         assert_eq!((light.sun, light.ambient), (default.sun, default.ambient));
         assert!(light.points.is_empty());
+    }
+
+    #[test]
+    fn non_finite_or_overflowing_sun_direction_falls_back_to_up() {
+        for direction in [
+            [1e20, 0., 0.],
+            [1e20, 1e20, 0.],
+            [f32::MAX, 0., 0.],
+            [f32::INFINITY, 0., 0.],
+            [f32::NEG_INFINITY, 0., 0.],
+            [f32::INFINITY, 1., 0.],
+            [f32::NAN, 0., 0.],
+            [0., 1e-5, 0.],
+            [0., 0., 0.],
+        ] {
+            let lamp = Lamp { kind: LightKind::Sun { direction, shadows: true }, color: u32::MAX, intensity: 1. };
+            let mut light = Light::default();
+            illuminate(&mut light, [(lamp, [0.; 3])].into_iter(), false);
+            assert_eq!(light.towards_sun, [0., 1., 0.], "{direction:?}");
+        }
+        let finite_large =
+            Lamp { kind: LightKind::Sun { direction: [1e19, 0., 0.], shadows: true }, color: u32::MAX, intensity: 1. };
+        let mut light = Light::default();
+        illuminate(&mut light, [(finite_large, [0.; 3])].into_iter(), false);
+        assert_eq!(light.towards_sun, [-1., 0., 0.]);
     }
 }

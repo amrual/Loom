@@ -402,6 +402,70 @@ fn a_scroll_by_the_user_or_the_app_lets_the_held_row_go() {
 }
 
 #[test]
+fn a_wheel_lets_the_held_row_go_from_the_list_it_turns_even_at_its_edge() {
+    let row = "Rect().frame(width: 50, height: 20)";
+    let strip = "ScrollView(.horizontal) { Rect().frame(width: 600, height: 20) }.fillWidth()";
+    let passing = strip.replace("horizontal)", r#"horizontal, wheel: "horizontal")"#);
+    let takes_wheel = format!("{row}.onScroll {{ first = first }}");
+    let [wheel, smooth, coasting, trackpad] = [
+        (false, true, [Phase::None; 2]),
+        (true, false, [Phase::None; 2]),
+        (false, true, [Phase::None, Phase::Changed]),
+        (true, true, [Phase::Changed, Phase::None]),
+    ];
+    for (way, row, list, [first, key], [dx, dy], (precise, bounces, [phase, momentum]), is_held, places) in [
+        ("up at the top", row, "", [0, 0], [0., 1.], wheel, false, [0., 0.]),
+        ("smoothly up at the top", row, "", [0, 0], [0., 9.], smooth, false, [0., 0.]),
+        ("down at the end", row, "", [0, 36], [0., -1.], wheel, false, [700., 760.]),
+        ("over a strip that passes it on", &passing, "", [0, 0], [0., 1.], wheel, false, [0., 0.]),
+        ("sideways", row, "", [0, 0], [1., 0.], wheel, true, [0., 60.]),
+        ("over a strip at its start", strip, "", [0, 10], [0., 1.], wheel, true, [200., 260.]),
+        ("over a row that takes it", &takes_wheel, "", [0, 0], [0., 1.], wheel, true, [0., 60.]),
+        ("over a busy list", row, ".busy(true)", [0, 10], [0., 1.], wheel, true, [200., 260.]),
+        ("over rows that all fit", row, "", [37, 37], [0., 1.], wheel, true, [0., 20.]),
+        ("without a distance", row, "", [0, 0], [0., 0.], wheel, true, [0., 60.]),
+        ("coasting", row, "", [0, 0], [0., 1.], coasting, true, [0., 60.]),
+        ("trackpad at a hard edge", row, r#".elastic("none")"#, [0, 0], [0., 9.], trackpad, true, [0., 60.]),
+    ] {
+        let mut view = Pointer::sized(&format!(r#"
+            state first = 0
+            ScrollView {{ List(spacing: 0) {{ for row in range(first, 40) key row {{ {row} }} }} }}.frame(height: 100){list}.id("list")
+        "#), 100., 100.);
+        view.write(&[("first", Input::Int(first))]);
+        let id = view.named("list");
+        view.hold_at(id, key, 0.);
+        view.step(&[], &[]);
+        view.send(&[
+            Touch::HostBounces(bounces),
+            Touch::Wheel { point: at(10., 50.), dx, dy, phase, momentum, precise, modifiers: 0, inverted: false },
+        ]);
+        let layout = view.page.snapshot().unwrap().layout;
+        assert_eq!(layout.holds_row(layout.element(id as usize).unwrap()), is_held, "{way}");
+        let shown = view.offset("list").y;
+        view.write(&[("first", Input::Int(first - 3))]);
+        assert_eq!([shown, view.offset("list").y], places, "{way}");
+    }
+}
+
+#[test]
+fn a_wheel_lets_the_held_row_go_from_an_inner_list_while_the_outer_one_turns() {
+    let mut view = Pointer::sized(r#"
+        state first = 0
+        ScrollView { VStack(spacing: 0) {
+            ScrollView { List(spacing: 0) { for row in range(first, 40) key row { Rect().frame(width: 50, height: 20) } } }.frame(height: 100).id("list")
+            Rect().frame(width: 50, height: 300)
+        } }.frame(height: 100).id("outer")
+    "#, 100., 100.);
+    view.move_to("outer", 50.);
+    view.hold_at(view.named("list"), 0, 0.);
+    view.step(&[], &[]);
+    view.send(&[Touch::Wheel { point: at(10., 20.), dx: 0., dy: 1., phase: Phase::None, momentum: Phase::None, precise: false, modifiers: 0, inverted: false }]);
+    assert!(view.offset("outer").y < 50.);
+    view.write(&[("first", Input::Int(-3))]);
+    assert_eq!(view.offset("list").y, 0.);
+}
+
+#[test]
 fn a_scroll_lets_go_only_of_the_row_its_own_list_holds() {
     for (name, places) in [("a", [480., 400.]), ("b", [400., 480.])] {
         let mut view = two_lists();

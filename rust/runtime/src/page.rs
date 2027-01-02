@@ -6388,6 +6388,9 @@ impl<'doc> Page<'doc> {
                     };
                     changed |= self.layout.point_at_in_scene(point, self.display.drawing());
                 }
+                if let Some(list) = interaction.controls.wheel_list.and_then(|at| self.layout.element(at as usize)) {
+                    self.layout.release_row(list);
+                }
                 let mut redraws = tabbed.is_some();
                 let mut chosen = Vec::new();
                 let mut picked_values: Vec<(u32, String)> = Vec::new();

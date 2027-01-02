@@ -96,6 +96,10 @@ pub(super) fn standard() -> Option<Vec<u8>> {
 
 pub(super) fn pack(bytes: &mut Vec<u8>, root: &Value) -> Option<()> {
     use loom_strings::canonical;
+    let root_sensitive = root.field("sensitive");
+    if root_sensitive != &Value::Null {
+        Sensitivity::named(root_sensitive.as_str()?)?;
+    }
     for key in ["name", "summary", "binding"] {
         text(bytes, root.field(key));
     }
@@ -136,7 +140,7 @@ pub(super) fn pack(bytes: &mut Vec<u8>, root: &Value) -> Option<()> {
         text(bytes, function.field("returnType"));
         text(bytes, function.field("examples").as_list().and_then(|items| items.first()).unwrap_or(&Value::Null));
         let tag = match function.field("sensitive") {
-            Value::Null => root.field("sensitive"),
+            Value::Null => root_sensitive,
             tag => tag,
         };
         if tag != &Value::Null {
@@ -145,4 +149,34 @@ pub(super) fn pack(bytes: &mut Vec<u8>, root: &Value) -> Option<()> {
         text(bytes, tag);
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn try_pack(source: &str) -> Option<()> {
+        let root = json::parse(source)?;
+        let mut bytes = Vec::new();
+        pack(&mut bytes, &root)
+    }
+
+    #[test]
+    fn pack_validates_library_sensitivity_without_fallback() {
+        let empty = |sensitive: &str| {
+            format!(r#"{{"name":"shop","summary":"","sensitive":{sensitive},"functions":[]}}"#)
+        };
+        let overridden = |root: &str| {
+            format!(
+                r#"{{"name":"shop","summary":"","sensitive":{root},"functions":[{{"name":"shop.buy","parameters":[],"optional":0,"kind":"action","access":"app","summary":"","sensitive":"money"}}]}}"#
+            )
+        };
+        assert_eq!(try_pack(&empty("null")), Some(()));
+        assert_eq!(try_pack(&empty(r#""signIn""#)), Some(()));
+        assert_eq!(try_pack(&overridden(r#""signIn""#)), Some(()));
+        assert_eq!(try_pack(&empty(r#""bogus""#)), None);
+        assert_eq!(try_pack(&empty("7")), None);
+        assert_eq!(try_pack(&overridden(r#""bogus""#)), None);
+        assert_eq!(try_pack(&overridden("7")), None);
+    }
 }
