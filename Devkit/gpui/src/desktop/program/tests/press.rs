@@ -26,3 +26,16 @@ fn a_filter_in_an_inner_page_leaves_the_keys_with_the_field() {
     assert_eq!(*told.borrow(), ["filters filter"]);
     assert_eq!(heard, [r#"typed Text("a")"#]);
 }
+
+#[test]
+fn only_the_background_of_a_page_moves_its_window() {
+    let source = r#"VStack(spacing: 0) { Rect().frame(width: 400, height: 50); Text("Tap").frame(width: 400, height: 50).onTap { emit("tap") }; Scroll { Rect().frame(width: 100, height: 900) }.frame(width: 400, height: 100) }.frame(width: 400, height: 600)"#;
+    let mut ground = Vec::new();
+    film(source, [400., 600.], |index, page| {
+        if index == 1 {
+            ground = [225., 275., 350.].map(|y| page.is_background([200., y])).to_vec();
+        }
+        index < 2
+    });
+    assert_eq!(ground, [true, false, false]);
+}

@@ -6979,12 +6979,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
     }
 
-    func testOnlyTheBackgroundOfAWindowMovesIt() throws {
-        let source = #"VStack(spacing: 0) { Rect().frame(width: 400, height: 50); Text("Tap").frame(width: 400, height: 50).onTap { emit("tap") }; Scroll { Rect().frame(width: 100, height: 900) }.frame(width: 400, height: 100) }.frame(width: 400, height: 600)"#
-        try show(hosted(source))
-        XCTAssertEqual([225, 275, 350].map { stage.screen.isBackground(at: CGPoint(x: 200, y: $0)) }, [true, false, false])
-    }
-
     func testAHostHearsThePointerOverItsDocumentAndTheDragsOfItsPress() throws {
         hold(Screen.isWindowActive, { true }) { Screen.isWindowActive = $0 }
         let view = try shownView("Rect().frame(width: 40, height: 40)", CGRect(x: 100, y: 100, width: 40, height: 40))

@@ -648,7 +648,7 @@ impl Page {
         }
     }
 
-    fn is_background(&self, [x, y]: [f64; 2]) -> bool {
+    pub(super) fn is_background(&self, [x, y]: [f64; 2]) -> bool {
         if self.has_popup() || self.shows_menu() {
             return false;
         }
