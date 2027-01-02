@@ -5064,14 +5064,19 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testALedWindowNeverTellsAPageThatIsHiddenUnreadableOrLeftOut() throws {
-        let inner = try button("drawn"), outer = try ledSlot(inner)
+        let child = try Screen(document: LoomCompiler.compile("Rect().fillWidth().fillHeight().accessibilityLabel(\"drawn\")"), title: "", size: CGSize(width: 80, height: 40), state: [:])
+        let outer = try document("VStack { Media(\"slot\").frame(width: 80, height: 40).id(\"slot\") }", height: 80)
+        try XCTUnwrap(outer.surface as? Screen).embedded = { $0 == "slot" ? child : nil }
+        try show(outer)
+        XCTAssertNotNil(Desktop.main.lead())
+        XCTAssertFalse(gather().isEmpty)
         XCTAssertEqual(told(), ["drawn"])
         outer.usesAccessibilityRowProxy = { $0.style.id == "slot" }
         outer.accessibilityRowProxyPolicy = { ("slot", false, nil) }
         XCTAssertEqual(told(), [], "left out")
         outer.usesAccessibilityRowProxy = nil
         XCTAssertEqual(told(), ["drawn"])
-        try XCTUnwrap(inner.surface as? Screen).isAccessibilityHidden = true
+        child.isAccessibilityHidden = true
         XCTAssertEqual(told(), [], "hidden")
         for role in ["none", "sensitive"] {
             _ = try ledSlot(try button("drawn"), ".accessibility(role: \"\(role)\")")
