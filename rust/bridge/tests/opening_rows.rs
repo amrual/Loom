@@ -192,7 +192,11 @@ impl Chat {
             match step {
                 Step::Open => chat.send(Event::Set(SlotId(1), Input::Bool(true))),
                 Step::Wait => {}
-                Step::Rest => chat.hear(Held::Hover { point: Point { x: 955.0, y: 700.0 }, leave_local: None, content_changed: false }),
+                Step::Rest => {
+                    chat.page.set_keeps_hovered(true);
+                    chat.page.set_looks_again(true);
+                    chat.hear(Held::Hover { point: Point { x: 955.0, y: 700.0 }, leave_local: None, content_changed: false });
+                }
                 Step::Scroll(distance) => chat.scroll(*distance),
                 Step::Replace => {
                     let texts = messages("Reply to ");
