@@ -379,3 +379,32 @@ fn the_copy_menu_of_a_view_lower_than_itself_stays_whole_in_the_window_and_copie
         true
     });
 }
+
+#[test]
+fn a_screen_reader_reads_the_edit_menu_of_an_inner_field() {
+    run(HOLDS, INNER_FIELD, |index, page, inside| {
+        match index {
+            0 => right(page, FAR_IN_FIELD),
+            1 => {
+                let rows = read_aloud(page);
+                assert_eq!(labels(&rows), ["Undo", "Redo", "Cut", "Copy", "Paste", "Delete", "Select All"]);
+                let enabled: Vec<_> = rows.iter().filter(|row| row.flags & IS_DISABLED == 0).map(|row| &*row.texts[0]).collect();
+                assert_eq!(enabled, offered(page));
+                assert!(rows.iter().all(|row| row.flags & screen_access::FOCUSED == 0));
+                press(page, "down");
+            }
+            2 => {
+                let rows = read_aloud(page);
+                let focused: Vec<_> = rows.iter().filter(|row| row.flags & screen_access::FOCUSED != 0).map(|row| &*row.texts[0]).collect();
+                assert_eq!(focused, ["Paste"]);
+                act(page, row(&rows, "Select All"), PRESSES, f64::NAN, "");
+            }
+            3 => {
+                assert!(!page.shows_menu());
+                assert_eq!(selection(inside), Some(0..10));
+            }
+            _ => return false,
+        }
+        true
+    });
+}
