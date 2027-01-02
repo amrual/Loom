@@ -534,7 +534,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var wordLayers: [String: (dust: LoomDustLayer?, blink: (UInt32, Range<Double>)?)] = [:]
     private var holdsSecretInput: Bool { !secretInputs.isEmpty || painter.texts.holdsSecret || rustFieldElement?.style.secretField.isEmpty == false }
     private var permitsRustDisplay: Bool { !painter.leavesOutProtected && (!GlassHost.capturing || permitsCapture) }
-    var standsLed: Bool { isLed && permitsRustDisplay && sequence(first: self, next: \.parent).allSatisfy { view in view.parent?.nested.values.contains { $0 === view } != false } }
+    var standsLed: Bool { frameRoot?.isLed == true && permitsRustDisplay && sequence(first: self, next: \.parent).allSatisfy { view in view.parent.map { held in held.nested.contains { $0.value === view && (held.inLayers[$0.key] ?? held.embedded?($0.key)) === view } } != false } }
     private var permitsPresentation: Bool { !painter.leavesOutProtected && permitsCapture }
     var permitsCapture: Bool { !isSecret && !isShielded && !isHeldFromCapture() && !holdsSecretInput && type.secrets.isEmpty && !holdsOldSecrets }
     private var secretInputs: [String: DesktopSecretInput] = [:] { didSet { if secretInputs.isEmpty != oldValue.isEmpty { askAgain() } } }
