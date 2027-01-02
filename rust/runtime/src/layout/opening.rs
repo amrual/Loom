@@ -67,7 +67,7 @@ impl PageLayout {
     }
 
     pub fn build_more_rows(&mut self) {
-        if !self.awaits_rows() {
+        if self.holds_openings || !self.awaits_rows() {
             return;
         }
         let moved = self.openings.iter().filter_map(|opening| opening.place).any(|(scroll, place)| {
