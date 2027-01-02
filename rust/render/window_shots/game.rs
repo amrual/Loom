@@ -62,4 +62,6 @@ fn a_map_shows_its_tiles_under_the_camera() {
     }
     assert_eq!(shot(&world(&level(60), "")), shot(&(rect(GREEN, [0, 0, 120, 120]) + &rect(YELLOW, [120, 0, 40, 120]))));
     assert_ne!(shot(&tiles), shot(&zoomed));
+    let far = world(&rect(RED, [500, 300, 20, 20]), ", camera: .fixed(at: [500, 300], zoom: 2)");
+    assert_eq!(shot(&far), shot(&rect(RED, [80, 60, 40, 40])));
 }

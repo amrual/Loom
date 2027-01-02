@@ -1,4 +1,4 @@
-use crate::number::{max, min};
+use crate::number::{max, min, unit};
 use crate::{Curve, Point, Rect, Size, transforms::Matrix};
 use std::collections::{HashMap, HashSet};
 
@@ -21,8 +21,8 @@ pub struct GradientTrack {
 
 impl GradientTrack {
     pub fn plan(&mut self) {
-        self.top = f64::from(self.top.clamp(0., 1.) as f32);
-        self.bottom = f64::from(self.bottom.clamp(self.top, 1.) as f32);
+        self.top = f64::from(unit(self.top) as f32);
+        self.bottom = f64::from(min(1., max(self.top, self.bottom)) as f32);
         self.changes = self.previous != [0., self.top, self.bottom, 1.];
         self.moves = self.changes && self.duration.is_finite() && self.duration > 0. && self.previous[0].is_finite();
     }
@@ -34,6 +34,22 @@ fn slot_fade_stops_stay_ordered_inside_the_slot() {
         (0.25, 0.75, [0., 0.25, 0.75, 1.]),
         (-1., 2., [0., 0., 1., 1.]),
         (0.75, 0.25, [0., 0.75, 0.75, 1.]),
+    ] {
+        let mut track = GradientTrack { top, bottom, previous: [f64::NAN; 4], ..Default::default() };
+        track.plan();
+        assert!(track.changes);
+        assert_eq!([0., track.top, track.bottom, 1.], expected);
+    }
+}
+
+#[test]
+fn slot_fade_stops_handle_non_finite_values() {
+    for (top, bottom, expected) in [
+        (f64::NAN, 0.5, [0., 0., 0.5, 1.]),
+        (0.5, f64::NAN, [0., 0.5, 0.5, 1.]),
+        (f64::NAN, f64::NAN, [0., 0., 0., 1.]),
+        (f64::NEG_INFINITY, f64::INFINITY, [0., 0., 1., 1.]),
+        (f64::INFINITY, f64::NEG_INFINITY, [0., 1., 1., 1.]),
     ] {
         let mut track = GradientTrack { top, bottom, previous: [f64::NAN; 4], ..Default::default() };
         track.plan();

@@ -426,6 +426,30 @@ fn words_page(content: &str) -> (Page, [f64; 4]) {
 }
 
 #[test]
+fn a_measured_quote_matches_the_laid_out_one() {
+    let _guard = exclusive();
+    let spans = r#"[["text": "site", "quote": ["id": "c", "code": true, "header": "Swift", "link": "copy"]], ["text": "\nafter"]]"#;
+    let page = opened(&format!(r#"
+    import text
+    let spans = {spans}
+    VStack {{
+        Text(spans: spans).font(size: 13)
+        Image("probe").frame(width: text.measure(spans, ["size": 13, "rendered": true], 200)[0], height: text.measure(spans, ["size": 13, "rendered": true], 200)[1])
+        Image("letters").frame(width: text.measure(spans, 13, 200)[0], height: text.measure(spans, 13, 200)[1])
+    }}
+    "#), vec![0]);
+    let unquoted = opened(r#"VStack { Text(spans: [["text": "site\nafter"]]).font(size: 13) }"#, vec![0]);
+    let size = |[_, _, width, height]: [f64; 4]| [width, height];
+    let (coded, plain) = (size(places(&page)[0]), size(places(&unquoted)[0]));
+    let images = frames_of(&page, loom_render::Kind::Image);
+    let [measured, letters] = [size(images[0]), size(images[1])];
+    assert_eq!(letters, plain);
+    assert_eq!(measured, coded);
+    assert!(measured[0] > plain[0]);
+    assert!(measured[1] > plain[1] + 20.);
+}
+
+#[test]
 fn a_drag_both_ways_from_the_middle_takes_the_whole_text() {
     let _guard = exclusive();
     for (content, shown, rows) in [
@@ -1230,3 +1254,6 @@ fn looking_up_a_never_link_keeps_the_selection_in_another_text() {
     assert_eq!(frame, [left + start, top, end - start, height]);
     assert_eq!(selection(), before);
 }
+
+#[path = "hosted_indent_tests.rs"]
+mod indent_tests;

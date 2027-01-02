@@ -96,12 +96,14 @@ public final class LoomFunction: Equatable {
     }
 
     convenience init?(_ input: inout LoomRustReader) {
-        guard let name = input.text(), let kind = input.text().flatMap(Kind.init(named:)), let access = input.text().flatMap(LoomAccess.init(named:)),
+        guard let name = input.text(), let kind = input.byte().flatMap(Kind.init(rawValue:)),
+              let access = input.byte().flatMap(LoomAccess.init(rawValue:)), let tag = input.byte(),
+              tag == .max || LoomSensitivity(rawValue: tag) != nil,
               let summary = input.text(), let optional = input.count(), let parameters = input.items({ $0.text() }) else { return nil }
         guard let types = input.items({ $0.text() }) else { return nil }
         let permission = input.text(), returnType = input.text(), example = input.text()
         self.init(name, parameters, parameterTypes: types, optional: optional, kind: kind, access: access, returnType: returnType, permission: permission,
-                  example: example, sensitive: input.text().flatMap(LoomSensitivity.init(named:)), summary: summary)
+                  example: example, sensitive: LoomSensitivity(rawValue: tag), summary: summary)
     }
 
     public func renamed(_ name: String, sensitive: LoomSensitivity?) -> LoomFunction {
@@ -420,7 +422,7 @@ public final class LoomLibraries {
         return entry.waiting.map { !isImplemented($0) } ?? false
     }
 
-    package func isImplemented(_ f: LoomFunction) -> Bool { hasBody(f) || isAnsweredByRust(f) }
+    package func isImplemented(_ f: LoomFunction) -> Bool { hasBody(f) || Self.answeredByRust[f.name]?.kind == f.kind }
 
     private func hasBody(_ f: LoomFunction) -> Bool {
         switch f.kind {
@@ -495,14 +497,10 @@ public final class LoomLibraries {
 
     public func merged(with other: LoomLibraries) -> LoomLibraries {
         let out: LoomLibraries
-        if declares(all: other) {
+        if let base = declares(all: other) ? self : other.declares(all: self) ? other : nil {
             out = LoomLibraries()
-            out.libraries = libraries
-            out.functions = functions
-        } else if other.declares(all: self) {
-            out = LoomLibraries()
-            out.libraries = other.libraries
-            out.functions = other.functions
+            out.libraries = base.libraries
+            out.functions = base.functions
         } else {
             var declarations: [LoomLibrary] = []
             declarations.reserveCapacity(libraries.count + other.libraries.count)

@@ -738,6 +738,33 @@ fn accepting_a_handler_keeps_the_block_behind_it() {
 }
 
 #[test]
+fn completing_an_import_alias_keeps_one_dot_before_the_member() {
+    let source = |usage: &str| format!("import vec from \"loom:vec3\"\nText(str({usage}))");
+    for name in ["v|", "ve|", "v|ec", "vec|"] {
+        let marked = source(&format!("{name}.dot([1,2,3],[4,5,6])"));
+        assert_eq!(
+            accept("vec", &marked),
+            source("vec.dot([1,2,3],[4,5,6])"),
+            "{marked}"
+        );
+    }
+    assert_eq!(accept("vec", &source("v|")), source("vec."));
+    assert_eq!(accept("vec", &source("v|.")), source("vec."));
+    assert_eq!(accept("vec", &source("v|scale.x")), source("vec.scale.x"));
+}
+
+#[test]
+fn completing_a_library_or_a_type_qualifier_reuses_the_dot() {
+    let library = "import text\nText(\"🙂\" + str(t|.measure(\"x\")))";
+    assert_eq!(accept("text", library), library.replace("t|", "text"));
+    let annotation = "import models from \"./models.loom\"\nstate filter: m|.Filter = .all";
+    assert_eq!(
+        accept("models", annotation),
+        annotation.replace("m|", "models")
+    );
+}
+
+#[test]
 fn accepting_a_word_already_there_changes_nothing() {
     for (label, marked) in [
         ("Text", r#"Text| { Span("a") }"#),

@@ -28,6 +28,25 @@ fn strings(fields: &Record, key: &str) -> Result<Vec<String>, String> {
     required(fields, key)?.as_list().ok_or("Expected an array")?.iter().map(|v| text(v).map(String::from)).collect()
 }
 
+pub fn function_kind(name: &str) -> Option<FunctionKind> {
+    Some(match name {
+        "pure" => FunctionKind::Pure,
+        "async" => FunctionKind::Async,
+        "action" => FunctionKind::Action,
+        "source" => FunctionKind::Source,
+        _ => return None,
+    })
+}
+
+pub fn function_access(name: &str) -> Option<Trust> {
+    Some(match name {
+        "public" => Trust::Untrusted,
+        "user" => Trust::User,
+        "app" => Trust::App,
+        _ => return None,
+    })
+}
+
 impl Library {
     pub fn from_manifest(bytes: &[u8]) -> Result<Self, String> {
         let manifest = metadata(bytes)?;
@@ -70,25 +89,14 @@ impl Library {
             if fields.get("examples").is_some_and(|v| !matches!(v, Value::Null)) {
                 strings(fields, "examples")?;
             }
-            let kind = match kind {
-                "pure" => FunctionKind::Pure,
-                "async" => FunctionKind::Async,
-                "action" => FunctionKind::Action,
-                "source" => FunctionKind::Source,
-                _ => return Err(format!("invalid function kind {kind}")),
-            };
+            let kind = function_kind(kind).ok_or_else(|| format!("invalid function kind {kind}"))?;
             if !function.starts_with(&prefix)
                 || !seen.insert((function, kind == FunctionKind::Async))
                 || !(0..=parameters.len() as i64).contains(&count)
             {
                 return Err(format!("invalid library declaration for {function}"));
             }
-            let access = match access {
-                "public" => Trust::Untrusted,
-                "user" => Trust::User,
-                "app" => Trust::App,
-                _ => return Err(format!("invalid function access {access}")),
-            };
+            let access = function_access(access).ok_or_else(|| format!("invalid function access {access}"))?;
             let sensitive = optional(fields, "sensitive")?.map(str::to_owned);
             if let Some(s) = sensitive.as_deref()
                 && !super::SENSITIVE.contains(&s)

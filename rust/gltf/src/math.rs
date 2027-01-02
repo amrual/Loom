@@ -32,21 +32,39 @@ pub fn dot(a: V3, b: V3) -> f32 {
     let [x, y, z] = std::array::from_fn(|i| a[i] * b[i]);
     x + y + z
 }
+fn length4_f64(q: V4) -> f64 {
+    let [x, y, z, w] = q.map(|n| {
+        let d = f64::from(n);
+        d * d
+    });
+    (x + y + z + w).sqrt()
+}
 pub fn length4(q: V4) -> f32 {
     let [x, y, z, w] = q.map(|n| n * n);
-    if cfg!(target_vendor = "apple") {
-        ((x + z) + (y + w)).sqrt()
+    let sq = if cfg!(target_vendor = "apple") {
+        (x + z) + (y + w)
     } else {
-        (x + y + z + w).sqrt()
+        x + y + z + w
+    };
+    if sq.is_normal() || !q.iter().all(|n| n.is_finite()) {
+        sq.sqrt()
+    } else {
+        length4_f64(q) as f32
     }
 }
-pub fn normalized(q: V4) -> V4 {
+pub(super) fn normalized_checked(q: V4) -> (V4, bool) {
     let l = length4(q);
     if l > 1e-6 && l.is_finite() {
-        q.map(|v| v / l)
-    } else {
-        IDENTITY[3]
+        return (q.map(|v| v / l), true);
     }
+    if !l.is_finite() && q.iter().all(|n| n.is_finite()) {
+        let l = length4_f64(q);
+        return (q.map(|v| (f64::from(v) / l) as f32), true);
+    }
+    (IDENTITY[3], false)
+}
+pub fn normalized(q: V4) -> V4 {
+    normalized_checked(q).0
 }
 fn add_product(a: f32, b: f32, c: f32) -> f32 {
     if cfg!(all(target_vendor = "apple", target_arch = "aarch64")) {
@@ -292,7 +310,14 @@ pub fn bake(
 pub fn rotation_normalize(v: V4) -> V4 {
     if !cfg!(all(target_vendor = "apple", target_arch = "aarch64")) {
         let len = length4(v);
-        return v.map(|n| n / len);
+        if len.is_normal() {
+            return v.map(|n| n / len);
+        }
+        if len != 0. && v.iter().all(|n| n.is_finite()) {
+            let len = length4_f64(v);
+            return v.map(|n| (f64::from(n) / len) as f32);
+        }
+        return IDENTITY[3];
     }
     let [x, y, z, w] = v.map(|n| n * n);
     let square = (x + z) + (y + w);
@@ -311,4 +336,81 @@ pub fn rotation_normalize(v: V4) -> V4 {
         inv *= (-square).mul_add(inv * inv, 3.) * 0.5;
     }
     v.map(|n| n * inv)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::slerp::{Unit, slerp};
+
+    fn assert_close(actual: V4, expected: V4, tol: f32) {
+        for (a, e) in actual.into_iter().zip(expected) {
+            assert!(
+                a.is_finite() && (a - e).abs() <= tol,
+                "got {actual:?}, expected {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn length4_and_normalized_handle_extreme_finite_quaternions() {
+        let tiny = f32::from_bits(1);
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        assert_eq!(length4([1e20, 0., 0., 0.]), 1e20);
+        assert_eq!(length4([-1e20, 0., 0., 0.]), 1e20);
+        assert!((length4([1.5e38, 2.0e38, 0., 0.]) - 2.5e38).abs() <= 1e32);
+        assert_eq!(length4([1e-20, 0., 0., 0.]), 1e-20);
+        assert_eq!(length4([1e-25, 0., 0., 0.]), 1e-25);
+        assert_eq!(length4([tiny, 0., 0., 0.]), tiny);
+        assert_eq!(length4([0.; 4]), 0.);
+        assert!(length4([f32::NAN, 0., 0., 0.]).is_nan());
+        assert!(length4([f32::INFINITY, 0., 0., 0.]).is_infinite());
+        assert!(length4([f32::NEG_INFINITY, 0., 0., 0.]).is_infinite());
+
+        assert_close(normalized([1e20, 0., 0., 0.]), [1., 0., 0., 0.], 1e-6);
+        assert_close(normalized([-1e20, 0., 0., 0.]), [-1., 0., 0., 0.], 1e-6);
+        assert_close(normalized([3e38, 3e38, 0., 0.]), [h, h, 0., 0.], 1e-6);
+        assert_close(normalized([-f32::MAX, f32::MAX, 0., 0.]), [-h, h, 0., 0.], 1e-6);
+        assert_close(normalized([f32::MAX; 4]), [0.5; 4], 1e-6);
+        assert_eq!(normalized([1e-20, 0., 0., 0.]), IDENTITY[3]);
+        assert_eq!(normalized([1e-25, 0., 0., 0.]), IDENTITY[3]);
+        assert_eq!(normalized([tiny, tiny, 0., 0.]), IDENTITY[3]);
+        assert_eq!(normalized([0.; 4]), IDENTITY[3]);
+        assert_eq!(normalized([f32::NAN, 0., 0., 0.]), IDENTITY[3]);
+        assert_eq!(normalized([f32::INFINITY, 0., 0., 0.]), IDENTITY[3]);
+        assert_eq!(normalized([f32::NEG_INFINITY, 0., 0., 0.]), IDENTITY[3]);
+
+        assert_close(rotation_normalize([1e20, 0., 0., 0.]), [1., 0., 0., 0.], 1e-6);
+        assert_close(rotation_normalize([-1e20, 0., 0., 0.]), [-1., 0., 0., 0.], 1e-6);
+        assert_close(rotation_normalize([-f32::MAX, f32::MAX, 0., 0.]), [-h, h, 0., 0.], 1e-6);
+        assert_close(rotation_normalize([f32::MAX; 4]), [0.5; 4], 1e-6);
+        let (expected_unit, expected_pair) =
+            if cfg!(all(target_vendor = "apple", target_arch = "aarch64")) {
+                (IDENTITY[3], IDENTITY[3])
+            } else {
+                ([1., 0., 0., 0.], [h, h, 0., 0.])
+            };
+        assert_close(rotation_normalize([1e-20, 0., 0., 0.]), expected_unit, 1e-6);
+        assert_close(rotation_normalize([1e-25, 0., 0., 0.]), expected_unit, 1e-6);
+        assert_close(rotation_normalize([tiny, 0., 0., 0.]), expected_unit, 1e-6);
+        assert_close(rotation_normalize([tiny, tiny, 0., 0.]), expected_pair, 1e-6);
+        assert_eq!(rotation_normalize([0.; 4]), IDENTITY[3]);
+        assert_eq!(rotation_normalize([f32::NAN, 0., 0., 0.]), IDENTITY[3]);
+        assert_eq!(rotation_normalize([f32::INFINITY, 0., 0., 0.]), IDENTITY[3]);
+        assert_eq!(rotation_normalize([f32::NEG_INFINITY, 0., 0., 0.]), IDENTITY[3]);
+
+        let a = Unit::new([f32::MAX; 4]);
+        let b = Unit::new([1e20, 0., 0., 0.]);
+        let c = Unit::new([-f32::MAX, f32::MAX, 0., 0.]);
+        let bad_tiny = Unit::new([1e-25, 0., 0., 0.]);
+        let bad_inf = Unit::new([f32::NEG_INFINITY, 0., 0., 0.]);
+        assert!(a.usable);
+        assert!(b.usable);
+        assert!(c.usable);
+        assert!(!bad_tiny.usable);
+        assert!(!bad_inf.usable);
+        assert_close(slerp(a, a, 0.5), [0.5; 4], 1e-5);
+        assert_close(slerp(b, b, 0.5), [1., 0., 0., 0.], 1e-5);
+        assert_close(slerp(c, c, 0.5), [-h, h, 0., 0.], 1e-5);
+    }
 }

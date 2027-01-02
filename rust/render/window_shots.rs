@@ -47,6 +47,8 @@ mod roll;
 mod scroll_paths;
 #[path = "window_shots/shapes.rs"]
 mod shapes;
+#[path = "window_shots/spaces.rs"]
+mod spaces;
 #[path = "window_shots/spans.rs"]
 mod spans;
 #[path = "window_shots/strokes.rs"]

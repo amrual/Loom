@@ -1518,6 +1518,11 @@ fn a_press_stops_the_held_glide_and_its_late_trackpad_steps() {
     forget();
 }
 
+#[cfg(test)]
+pub(super) fn hold(last: std::time::Instant) {
+    HELD.set(Some(Change { at: Default::default(), dy: 0., source: Source::Drag, pending: false, pictures: false, last }));
+}
+
 #[cfg(all(test, feature = "capture"))]
 #[test]
 fn rust_only_pace_and_clips_do_not_cancel_held_scroll_or_call_swift() {

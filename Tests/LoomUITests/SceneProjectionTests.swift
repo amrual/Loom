@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private final class ProjectedRow: LoomHostedControl, LoomSceneProjectedControl {
+private final class ProjectedRow: LoomHostedControl {
     let projectedView: any LoomPageView
     private let page: LoomApplicationPage
     var drawing: [CALayer] { projectedView.layer?.sublayers ?? [] }

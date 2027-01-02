@@ -378,10 +378,16 @@ impl Skeleton {
                 if sum <= 1e-6 {
                     result.joints[base] = map[0];
                     result.values[base] = 1.
-                } else {
+                } else if sum.is_finite() {
                     for (k, &(j, w)) in candidates[..n.min(4)].iter().enumerate() {
                         result.joints[base + k] = j;
                         result.values[base + k] = w / sum
+                    }
+                } else {
+                    let sum: f64 = candidates[..n.min(4)].iter().map(|&(_, w)| f64::from(w)).sum();
+                    for (k, &(j, w)) in candidates[..n.min(4)].iter().enumerate() {
+                        result.joints[base + k] = j;
+                        result.values[base + k] = (f64::from(w) / sum) as f32
                     }
                 }
             }
@@ -451,5 +457,44 @@ mod tests {
         ]);
         assert!(inverse(&flat).is_none());
         assert_eq!(translation(&flat, -1.), IDENTITY);
+    }
+
+    #[test]
+    fn large_finite_skin_weights_normalize_without_overflowing_f32() {
+        use crate::checks::{CORNERS, model};
+        use crate::testing::{Writer, payload};
+
+        let mut w = Writer::default();
+        w.bounded(&CORNERS, "VEC3");
+        w.typed(&[0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 3], 5121, 12, "VEC4", "");
+        w.floats(
+            &[
+                f32::MAX, f32::MAX, 0., 0.,
+                3e38, 1e38, 0., 0.,
+                1e38, 1e38, 1e38, 1e38,
+            ],
+            "VEC4",
+        );
+        w.meshes.push(
+            r#"{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}]}"#.into(),
+        );
+        for _ in 0..4 {
+            w.nodes.push("{}".into());
+        }
+        w.extra.push(r#""skins":[{"joints":[0,1,2,3]}]"#.into());
+        w.nodes.push(r#"{"mesh":0,"skin":0}"#.into());
+        w.scene_nodes = vec![0, 1, 2, 3, 4];
+        let bytes = payload(&w.glb()).expect("valid glTF with large finite skin weights");
+        let model = model(&bytes);
+        let weights: Vec<f32> = model.meshes()[0].joint_weights.floats().collect();
+        let expected = [
+            0.5, 0.5, 0.0, 0.0,
+            0.75, 0.25, 0.0, 0.0,
+            0.25, 0.25, 0.25, 0.25,
+        ];
+        assert_eq!(weights.len(), expected.len());
+        for (actual, target) in weights.iter().zip(expected) {
+            assert!((actual - target).abs() < 1e-6, "{weights:?} != {expected:?}");
+        }
     }
 }

@@ -218,6 +218,14 @@ impl ShaderGlide {
         self.arguments.runs() || self.passes.runs() || self.instances.runs()
     }
 
+    pub fn only_arguments(&self) -> bool {
+        self.arguments.runs() && !self.passes.runs() && !self.instances.runs()
+    }
+
+    pub fn argument_end(&self) -> Option<f64> {
+        self.arguments.origin().map(|(_, curve, start)| start + (curve.delay + curve.duration))
+    }
+
     pub fn move_on(&mut self, by: f64) {
         self.arguments.move_on(by);
         self.passes.move_on(by);

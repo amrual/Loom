@@ -39,6 +39,26 @@ fn refused(source: &str, expected: &str) {
 }
 
 #[test]
+fn editor_diagnostics_select_the_missing_name_and_the_misplaced_await() {
+    let libraries = loom_compiler::libraries::Libraries::standard();
+    let settings = options(&libraries);
+    for (source, token) in [
+        ("VStack {\n  Text(missing)\n}", "missing"),
+        ("import time\nText(await time.sleep(10))\n", "await"),
+    ] {
+        let error = loom_compiler::compile(source, &settings).err().expect("compiled");
+        assert_eq!(error.line, 2);
+        if token == "await" {
+            assert!(error.message.contains("await is only allowed inside actions"), "{error}");
+        }
+        let ranges = loom_compiler::diagnostic_ranges(source, [(error.line, error.column)]);
+        let start = source.find(token).unwrap();
+        assert_eq!(ranges, [start..start + token.len()]);
+    }
+    assert!(loom_compiler::compile(r#"Text("ok")"#, &settings).is_ok());
+}
+
+#[test]
 fn a_second_handler_or_function_of_one_name_is_refused_where_it_stands() {
     let pure = "func calculate(value) { value + 1 }";
     let action = "func calculate() { count = count + 1 }";

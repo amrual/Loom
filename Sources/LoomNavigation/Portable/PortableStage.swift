@@ -32,8 +32,9 @@ public final class LoomNavigationStage: LoomStageView {
         let motion = headerMotion
         guard let header = view.stageView else { return view.removeFromSuperview() }
         let id = UInt64(UInt(bitPattern: ObjectIdentifier(header)))
-        let step = loom_nav_header_departure(id, view.frame.minY, height, animated, motion.duration, header.hasStageLayer)
-        guard step.slide else {
+        let step = loom_nav_header_departure(id, .init(model: view.frame.minY, target: height, shown: 0, duration: motion.duration,
+            animated: animated, layer: header.hasStageLayer, running: false, fade: false))
+        guard step.animate else {
             if step.stop { header.stopSliding() }
             return view.removeFromSuperview()
         }
@@ -52,19 +53,25 @@ public final class LoomNavigationStage: LoomStageView {
 
     public static func move(_ host: LoomHost, to x: CGFloat, duration: TimeInterval, animated: Bool = true, curve: LoomStageCurve? = nil, timing: LoomStageTiming? = nil, completion: ((Bool) -> Void)? = nil) {
         guard let view = host.stageView else { return completion?(false) ?? () }
-        let step = LoomStageUpdate(from: view.frame.minX, to: x, layer: view.hasStageLayer, running: view.isSliding, shown: view.shownFrame.minX, duration: duration, animated: animated)
+        let model = view.frame.minX, layer = view.hasStageLayer, running = view.isSliding
+        let shown = layer && running && x.isFinite ? view.shownFrame.minX : model
+        let step = loom_nav_header_departure(0, .init(model: model, target: x, shown: shown, duration: duration,
+            animated: animated, layer: layer, running: running, fade: false))
         guard step.accepted else { return completion?(false) ?? () }
         if step.stop { view.stopSliding() }
         host.moveOnStage(to: CGPoint(x: step.to, y: view.frame.minY))
-        guard step.run else { return completion?(true) ?? () }
-        view.slide(from: CGPoint(x: step.offset, y: 0), animation(step.duration, curve, timing), completion: completion)
+        guard step.animate else { return completion?(true) ?? () }
+        view.slide(from: CGPoint(x: step.travel, y: 0), animation(duration, curve, timing), completion: completion)
     }
 
     public static func fade(_ host: LoomHost, to value: Float, duration: TimeInterval, animated: Bool = true, curve: LoomStageCurve? = nil, timing: LoomStageTiming? = nil) {
         guard let view = host.stageView else { return }
-        let step = LoomStageUpdate(from: Double(host.stageOpacity), to: Double(value), layer: view.hasStageLayer, running: view.isFading, shown: view.shownOpacity, duration: duration, animated: animated, fade: true)
+        let model = Double(host.stageOpacity), layer = view.hasStageLayer, running = view.isFading
+        let shown = layer && running && value.isFinite ? view.shownOpacity : model
+        let step = loom_nav_header_departure(0, .init(model: model, target: Double(value), shown: shown, duration: duration,
+            animated: animated, layer: layer, running: running, fade: true))
         guard step.accepted else { return }
-        if step.run { return view.fade(from: step.from, to: step.to, animation(step.duration, curve, timing), completion: nil) }
+        if step.animate { return view.fade(from: step.from, to: step.to, animation(duration, curve, timing), completion: nil) }
         if step.stop { view.stopFading() }
         host.stageOpacity = Float(step.to)
     }

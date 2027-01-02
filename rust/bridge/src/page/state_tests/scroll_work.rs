@@ -404,6 +404,24 @@ fn a_row_that_replaces_a_removed_one_is_hovered_on_a_direct_page() {
 }
 
 #[test]
+fn cancelling_a_stationary_press_keeps_the_pointer_over_the_results() {
+    let source = HOVERED.replace(".onTap {}", ".onTap {}.onLongPress {}.windowPointerPress()");
+    for left in [true, false] {
+        let mut view = View::open(&source, 950);
+        view.hover(300.);
+        view.point(0, 300., &[int(1)]);
+        if left { view.leave(); }
+        ask(view.page.0, &[text("pointer"), list(&[int(7)]), num(0.), num(0.), int(0), num(view.now), vec![2], int(3), int(0)]).unwrap();
+        view.without(3);
+        let expected = if left { "-" } else { "r8" };
+        assert_eq!(view.hovered(), [expected, expected], "left={left}");
+        let told = view.told();
+        view.rest();
+        assert_eq!(view.told(), told);
+    }
+}
+
+#[test]
 fn a_pointer_that_left_or_holds_a_button_hovers_no_new_row_on_a_direct_page() {
     let mut view = View::open(HOVERED, 940);
     view.hover(300.);

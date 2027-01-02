@@ -416,6 +416,27 @@ fn long_rays_keep_box_corner_boundaries() {
     assert!(inside.point.y < 1.0);
 }
 
+#[test]
+fn large_force_on_tiny_body_clamps_speed_instead_of_zeroing_velocity() {
+    let mut world = World::new(WorldDef { gravity: V2::ZERO, max_linear_speed: 400.0, ..WorldDef::default() });
+    let body = world.create_body(&BodyDef::new(BodyType::Dynamic, V2::ZERO));
+    let shape = ShapeDef { density: 1e-2, ..ShapeDef::default() };
+    assert!(world.add_shape(body, &Geometry::rectangle(1e-4, 1e-4), &shape) >= 0);
+    world.apply_force(body, at(1e12, 0.0), None);
+    world.step(DT, 1);
+    let v = world.linear_velocity(body);
+    assert!((v.x - 400.0).abs() < 1e-3 && v.y.abs() < 1e-3, "default kernel got {v:?}");
+
+    let mut fused = World::new(WorldDef { gravity: V2::ZERO, max_linear_speed: 400.0, ..WorldDef::default() });
+    fused.set_kernels(loom_bridge::physics_2d_kernels());
+    let body = fused.create_body(&BodyDef::new(BodyType::Dynamic, V2::ZERO));
+    assert!(fused.add_shape(body, &Geometry::rectangle(1e-4, 1e-4), &shape) >= 0);
+    fused.apply_force(body, at(1e12, 0.0), None);
+    fused.step(DT, 1);
+    let v = fused.linear_velocity(body);
+    assert!((v.x - 400.0).abs() < 1e-3 && v.y.abs() < 1e-3, "fused kernel got {v:?}");
+}
+
 fn add_circle(world: &mut World, position: V2, radius: f32) -> i32 {
     let body = world.create_body(&BodyDef::new(BodyType::Static, position));
     assert!(world.add_shape(body, &Geometry::circle(radius), &ShapeDef::default()) >= 0);

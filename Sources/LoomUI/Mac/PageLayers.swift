@@ -38,11 +38,10 @@ final class LoomPageLayers: LoomTextLayerHost {
     var materialPool: [LoomMaterialKey: [LoomMaterial]] = [:]
     private(set) lazy var followingMaterials = NSHashTable<LoomMaterial>.weakObjects()
 
-    var onMediaPlaybackEvent: ((Element, Value) -> Void)?
     lazy var emojiLayers = NSHashTable<LoomInlineEmoji>.weakObjects()
     private(set) lazy var inlineMediaLayers = NSHashTable<LoomInlineEmoji>.weakObjects()
     private(set) var playingHosts: [LoomLayer] = []
-    private(set) lazy var dataHostedLayers = NSHashTable<LoomLayer>.weakObjects()
+    var dataHostedLayers: [LoomLayer: LoomMediaSlot] = [:]
     private(set) lazy var activeHosts = NSHashTable<LoomLayer>.weakObjects()
     var playbackViewport: CGRect?
     var unplacedHosts: [LoomLayer] = []
@@ -340,11 +339,9 @@ extension LoomPageLayers {
         return LoomMacPaintImage(r?.image, scale, ImageLayer.gravity(mode), clips, r?.center ?? ImageLayer.fullCenter, false)
     }
 
-    func pageSurface(_ reader: inout LoomRustReader, _ frame: CGRect, group: LoomHostedGlassGroupSlot?, flags: UInt32, radius: CGFloat, strength: CGFloat, tint: CGColor?, scale: CGFloat, reusing previous: LoomLayer? = nil) -> LoomLayer? {
+    func pageSurface(_ layer: LoomLayer, _ reader: inout LoomRustReader, group: LoomHostedGlassGroupSlot?, flags: UInt32, radius: CGFloat, strength: CGFloat, tint: CGColor?, scale: CGFloat) -> Bool {
         guard let corner = reader.double(), let corners = reader.byte(), let smooth = reader.byte(),
-              let clip = reader.byte(), let kind = reader.byte() else { return nil }
-        let layer = previous ?? LoomLayer()
-        layer.bounds.size = frame.size
+              let clip = reader.byte(), let kind = reader.byte() else { return false }
         layer.cornerRadius = corner
         layer.maskedCorners = CACornerMask(rawValue: UInt(corners))
         layer.loomContinuousCorners = smooth != 0
@@ -352,7 +349,7 @@ extension LoomPageLayers {
         layer.masksToBounds = clip != 0
         var glass = LoomBackdropStyle()
         if kind == 0 {
-            guard let backdrop = reader.value(), let mask = reader.value(), let path = reader.text() else { return nil }
+            guard let backdrop = reader.value(), let mask = reader.value(), let path = reader.text() else { return false }
             glass = LoomBackdropStyle(backdrop: backdrop, mask: mask, pathData: path)
         }
         applyGlass(layer, glass, group: group, flags: flags, radius: radius, strength: strength, tint: tint)
@@ -367,15 +364,15 @@ extension LoomPageLayers {
         if kind != 3 { removeDisplacement(layer) }
         switch kind {
         case 1:
-            guard let name = reader.text(), let radius = reader.double(), let mask = reader.byte(), let image = reader.text() else { return nil }
+            guard let name = reader.text(), let radius = reader.double(), let mask = reader.byte(), let image = reader.text() else { return false }
             applyMaterial(layer, name, flags: flags, tint: tint, radius: radius, corners: CACornerMask(rawValue: UInt(mask)), image: image)
         case 2:
-            guard applyVariableBlur(layer, &reader) else { return nil }
+            guard applyVariableBlur(layer, &reader) else { return false }
         case 3:
-            guard let amount = reader.double(), let blur = reader.double(), let changes = reader.byte() else { return nil }
+            guard let amount = reader.double(), let blur = reader.double(), let changes = reader.byte() else { return false }
             applyDisplacement(layer, amount: amount, blur: blur, changes: changes)
         default: break
         }
-        return layer
+        return true
     }
 }

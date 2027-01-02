@@ -425,9 +425,13 @@ impl Typing {
         editing.windows = system == System::Windows;
         editing.mac = system == System::Mac;
         editing.field = true;
+        let mut editor = FieldEditor::new(text, multiline, limit, 1);
+        if limit != 0 && text.len() > limit {
+            editor.edit.follow_limit(limit, text, secure);
+        }
         Self {
             identity,
-            editor: FieldEditor::new(text, multiline, limit, 1),
+            editor,
             drag: FieldDrag::default(),
             secret: secure,
             is_search: false,
@@ -1485,6 +1489,32 @@ mod tests {
                 field.apply(&AsciiCharacters, &rows, system, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND }).unwrap();
                 assert_eq!(field.editor.edit.text(), "alpha beta");
             }
+        }
+    }
+
+    #[test]
+    fn a_drop_into_another_field_respects_the_length_supplied_by_the_page() {
+        let point = Point { x: 10., y: 40. };
+        let press = super::Press { point: Point { x: 10., y: 10. }, clicks: 1, extends: false };
+        let rows = Rows { rows: vec![row(0..10, 0.)], area: Frame { x: 0., y: 0., width: 130., height: 24. } };
+        for system in [System::Linux, System::Windows] {
+            let mut source = Typing::new(InstanceId(1), "Jo Example", false, 0, system);
+            source.editor.edit.select(2, 0);
+            assert!(source.hold_selection(press, 1, &rows) && source.lift_text(point));
+            let mut drag = source.take_drag().unwrap();
+            for (limit, expected) in [(4, "Joabcdef"), (8, "Joabcdef"), (10, "Joabcdefgh")] {
+                let mut target = Typing::field(InstanceId(2), "abcdefgh", false, limit, system, false);
+                assert!(target.land(&mut drag, &AsciiCharacters, point, 0, 0).unwrap());
+                assert_eq!(target.editor.edit.text(), expected);
+                assert_eq!(target.editor.edit.selected(), "Jo");
+                target.editor.edit.undo();
+                assert_eq!(target.editor.edit.text(), "abcdefgh");
+                if limit <= 8 {
+                    assert!(!target.land(&mut drag, &AsciiCharacters, point, 8, 0).unwrap());
+                    assert_eq!(target.editor.edit.text(), "abcdefgh");
+                }
+            }
+            assert_eq!(source.editor.edit.text(), "Jo Example");
         }
     }
 

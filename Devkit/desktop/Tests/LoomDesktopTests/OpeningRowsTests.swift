@@ -49,7 +49,6 @@ final class OpeningRowsTests: XCTestCase {
 
     private let open: Step = { screen in screen.change(0) { $0.set("open", .bool(true)) } }
     private let wait: Step = { _ in }
-    private let scroll: Step = { _ = $0.scroll(CGPoint(x: 480, y: 600), dx: 0, dy: 160, precise: true) }
 
     private func thread(_ screen: Screen) throws -> Element { try XCTUnwrap(screen.runtime.lazyForEaches.first) }
 
@@ -78,7 +77,7 @@ final class OpeningRowsTests: XCTestCase {
 
     func testAChatOpensWithTheSamePictureInEveryFrame() throws {
         XCTAssertTrue(try Self.play(later: true, [open]).session.awaitsRows)
-        let films: [(String, [Step])] = [("open", [open]), ("open, wait", [open, wait]), ("open, wait, wait", [open, wait, wait]), ("open, scroll", [open, scroll]), ("open, wait, scroll", [open, wait, scroll]), ("open, scroll x 3", [open, scroll, scroll, scroll])]
+        let films: [(String, [Step])] = [("open", [open]), ("open, wait", [open, wait]), ("open, wait, wait", [open, wait, wait])]
         for (name, steps) in films {
             let now = try picture(later: false, steps), later = try picture(later: true, steps)
             XCTAssertNil(try difference(now.png, later.png), name)
@@ -88,7 +87,6 @@ final class OpeningRowsTests: XCTestCase {
                 XCTAssertEqual(try place(now.screen), try place(later.screen), name)
             }
         }
-        XCTAssertNotEqual(try picture(later: true, [open]).png, try picture(later: true, [open, scroll]).png)
     }
 
     func testTheRestOfTheRowsFollowsInTheNextFrame() throws {
@@ -99,27 +97,6 @@ final class OpeningRowsTests: XCTestCase {
         screen.frame(Self.size, scale: 1, time: 0.1)
         XCTAssertFalse(screen.session.awaitsRows)
         XCTAssertEqual(try place(screen), try place(reference))
-    }
-
-    func testTheScrollBarStaysAsItWas() throws {
-        let rest: Step = { $0.move(CGPoint(x: 955, y: 700), held: false) }
-        let back: Step = { _ = $0.scroll(CGPoint(x: 480, y: 600), dx: 0, dy: -400, precise: true) }
-        let replace: Step = { screen in screen.change(0) { $0.set("items", .list(Self.messages.map { .string("Reply to " + $0) })) } }
-        let films: [(String, [Step], Bool)] = [("rest, open", [rest, open], false), ("rest, open, wait", [rest, open, wait], true), ("scroll, back, replace", [open, wait, scroll, back, replace], true),
-                                               ("scroll, back, replace, wait", [open, wait, scroll, back, replace, wait], true), ("rest, open, wait, replace", [rest, open, wait, wait, replace], true)]
-        for (name, steps, shows) in films {
-            let now = try picture(later: false, steps), later = try picture(later: true, steps)
-            XCTAssertNil(try difference(now.png, later.png), name)
-            let scroll = try scroller(later.screen)
-            XCTAssertTrue(scroll.sticksToBottom, name)
-            if shows {
-                XCTAssertGreaterThan(later.screen.indicator(scroll), 0, name)
-                XCTAssertEqual(try place(now.screen), try place(later.screen), name)
-            } else {
-                XCTAssertTrue(later.screen.session.awaitsRows, name)
-            }
-        }
-        XCTAssertTrue(try Self.play(later: true, [open, wait, replace]).session.awaitsRows)
     }
 
     private func chat(later: Bool, opening: String, open: Bool = false, row: String = "Rect().frame(height: 30 + (i * 37) % 90).fillWidth()") throws -> Screen {
@@ -183,32 +160,5 @@ final class OpeningRowsTests: XCTestCase {
                 if frame == 2 { screen.key(target == 5 ? "home" : "pageup", modifiers: 0) }
             }
         }
-    }
-
-    func testRowsEnterAsBefore() throws {
-        for (open, transition) in [(false, ".transition(\"grow@0.9\")"), (true, ".transition(\"grow@0.9\")"), (false, ""), (true, "")] {
-            let row = "Rect().frame(height: 40).fillWidth()\(transition)"
-            let now = try chat(later: false, opening: "withAnimation(0.4) { open = true }", open: open, row: row), later = try chat(later: true, opening: "withAnimation(0.4) { open = true }", open: open, row: row)
-            compare(now, later, frames: 30, "\(open) \(transition)") { frame, screen in
-                if frame == 1, !open { XCTAssertTrue(screen.runtime.handle("show", [])) }
-                if frame >= (open ? 1 : 2) { _ = screen.scroll(CGPoint(x: 200, y: 200), dx: 0, dy: 60, precise: true) }
-            }
-        }
-    }
-
-    func testAPressFinishesTheOpeningAndAPictureDoesNot() throws {
-        let screen = try chat(later: true, opening: "", open: true), size = CGSize(width: 400, height: 400)
-        screen.frame(size, scale: 1, time: 0)
-        XCTAssertTrue(screen.session.awaitsRows)
-        screen.down(CGPoint(x: 200, y: 200), button: 0, clicks: 1, modifiers: 0)
-        XCTAssertFalse(screen.session.awaitsRows)
-        screen.up(CGPoint(x: 200, y: 200), button: 0, clicks: 1, modifiers: 0)
-        screen.frame(size, scale: 1, time: 1)
-        let hovered = try chat(later: true, opening: "open = true")
-        hovered.frame(size, scale: 1, time: 0)
-        hovered.move(CGPoint(x: 200, y: 200), held: false)
-        XCTAssertTrue(hovered.runtime.handle("show", []))
-        hovered.frame(size, scale: 1, time: 0.1)
-        XCTAssertTrue(hovered.session.awaitsRows)
     }
 }

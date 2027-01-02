@@ -8,17 +8,11 @@ type Lanes = [Lane; 4];
 pub(super) struct Unit {
     raw: V4,
     unit: V4,
-    usable: bool,
+    pub(super) usable: bool,
 }
 impl Unit {
     pub fn new(raw: V4) -> Self {
-        let l = length4(raw);
-        let usable = l > 1e-6 && l.is_finite();
-        let unit = if usable {
-            raw.map(|v| v / l)
-        } else {
-            IDENTITY[3]
-        };
+        let (unit, usable) = normalized_checked(raw);
         Self { raw, unit, usable }
     }
 }

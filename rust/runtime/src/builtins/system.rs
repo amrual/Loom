@@ -1265,6 +1265,19 @@ mod tests {
     }
 
     #[test]
+    fn invalid_zone_names_never_reach_the_host() {
+        fn host(question: u8, arguments: &[Input<'_>], say: Say<'_>) {
+            assert_eq!(question, 16);
+            assert!(arguments.is_empty());
+            places(2180, arguments, say);
+        }
+        let system = system(&host);
+        for name in ["America/New York", "GMT+05:30", "A.B", "Å", &"a".repeat(65)] {
+            assert_eq!(system.zone(Text(name)).unwrap(), None);
+        }
+    }
+
+    #[test]
     fn a_zone_the_formatter_does_not_know_is_named_by_the_system() {
         fn host(question: u8, arguments: &[Input<'_>], say: Say<'_>) {
             match (question, arguments) {

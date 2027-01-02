@@ -75,7 +75,7 @@ public final class LoomNativeSlotRegistry {
                 slot.adopt(control)
             } else {
                 let view = parent as? LoomView
-                slot.control = (element.kind == .media ? view?.makeChildDocumentControl(element) : nil) ?? factory(element.slot) { [weak self, weak slot] value in
+                slot.control = (element.kind == .media ? view?.pendingChildViews.take(for: element, id: view?.pageSlots.keys[id]) ?? view?.makeChildDocumentControl(element.slot) : nil) ?? factory(element.slot) { [weak self, weak slot] value in
                     guard let self, let slot, self.slots[id] === slot else { return }
                     self.onChange(slot.element, value)
                 }
@@ -318,9 +318,8 @@ package struct LoomPageSlots {
             let hasPath = flags & 128 != 0
             guard let faded = hasPath ? r.double() : 1, let scale = hasPath ? r.double() : 1 else { return nil }
             if hasPath { style.apply(.scale, .double(scale)) }
-            var wires: [Prop] = []
             guard let still = r.double(), let level = r.double(), let locals = r.values(), let size = r.count(), var props = r.slice(size),
-                  let leaf = props.readLeaf(into: &style, keepsRounding: true, wire: { wires.append($0) }), leaf.kind == kind else { return nil }
+                  let leaf = props.readLeaf(into: &style, keepsRounding: true, connecting: true), leaf.kind == kind else { return nil }
             if !r.isAtEnd {
                 if drawnFaces {
                     guard let presentation = CubePresentation(&r) else { return nil }
@@ -338,7 +337,7 @@ package struct LoomPageSlots {
                 remove(old); former = nil
             }
             style.opacity = former.map(follows) == true ? level : still
-            let e = Element.hostedTarget(former, node: Int32(index), props: wires, locals: locals, style: style, font: leaf.font, foreground: leaf.foreground, kind: kind)
+            let e = Element.hostedTarget(former, node: Int32(index), locals: locals, style: style, font: leaf.font, foreground: leaf.foreground, kind: kind)
             e.adoptSlot(frame, under: chain.first); scrolls.append((e, own[...]))
             edits?.append(e)
             mounts[id] = Mount(rank: rank, element: e, ancestors: chain, scrolls: scrolls, clips: clips, opacity: opacity, pin: pin, flags: flags, level: Float(level), pathOpacity: hasPath ? faded : nil, pose: pose, slide: slide, cube: cube, cubePresentation: cubePresentation, tracks: tracks)

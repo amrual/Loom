@@ -989,6 +989,18 @@ fn making_front_room_keeps_the_prefix_and_suffix_after_a_slide() {
 }
 
 #[test]
+fn prepending_moves_an_overlapping_prefix_from_the_live_offset() {
+    let mut table = WindowTable::default();
+    table.reserve(160);
+    let values: Vec<u32> = (0..100).collect();
+    table.extend_from_slice(&values);
+    assert!(table.slide(0, &[(4, 100)], 96));
+    assert!(table.slide(40, &[(86, 96), (40, 80), (81, 86)], 95));
+    let expected = [&values[4..44], &values[90..], &values[44..84], &values[85..90]].concat();
+    assert_eq!(&*table, expected);
+}
+
+#[test]
 fn row_windows_preserve_table_order_across_direction_changes() {
     let mut table = WindowTable::default();
     let mut expected: Vec<u32> = (0..80).collect();

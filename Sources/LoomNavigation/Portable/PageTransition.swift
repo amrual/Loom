@@ -36,8 +36,4 @@ public struct LoomStageGeometry: Equatable {
     public init(width: CGFloat, exitX: CGFloat? = nil, slotLeading: CGFloat = 0, slotTrailing: CGFloat = 0) {
         (self.width, self.exitX, self.slotLeading, self.slotTrailing) = (width, exitX ?? width, slotLeading, slotTrailing)
     }
-
-    public func scaled(_ base: TimeInterval) -> TimeInterval {
-        base * (1 + Double(max(0, slotLeading) / max(1, width)))
-    }
 }

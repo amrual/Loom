@@ -182,12 +182,9 @@ thread_local! {
     static PANEL_DRAWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-#[ffi_export]
-pub fn loom_panel_draws() -> u64 {
-    #[cfg(feature = "capture")]
-    { PANEL_DRAWS.get() }
-    #[cfg(not(feature = "capture"))]
-    { 0 }
+#[cfg(all(test, feature = "capture"))]
+pub fn panel_draws() -> u64 {
+    PANEL_DRAWS.get()
 }
 
 #[derive(Default)]

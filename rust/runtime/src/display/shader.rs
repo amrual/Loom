@@ -138,7 +138,7 @@ impl ClockKey {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct ClockAnchor {
+pub(super) struct ClockAnchor {
     since: f64,
     from: f64,
     to: Option<f64>,
@@ -280,6 +280,7 @@ pub struct Shader {
     pub(super) name: Arc<str>,
     pub(super) arguments: ShaderArguments,
     pub(super) animates_arguments: bool,
+    pub(super) period: Option<f64>,
     pub(super) glides: bool,
     pub(super) lit_moves: bool,
     animated: bool,
@@ -325,6 +326,8 @@ pub(super) struct ShaderFrame {
     pub time: Option<f64>,
     pub media_offset: f64,
     pub reduces_motion: bool,
+    pub period: Option<f64>,
+    pub argument_end: Option<f64>,
     pub turn: u32,
 }
 
@@ -345,6 +348,7 @@ impl EffectFrames {
 #[derive(Default)]
 pub(super) struct ShaderClock {
     last: Option<f64>,
+    max_step: f64,
     seconds: f64,
     spec: Option<ClockSpec>,
     phase: f64,
@@ -353,14 +357,20 @@ pub(super) struct ShaderClock {
 }
 
 impl ShaderClock {
-    fn advance(&mut self, spec: &ClockSpec, now: f64) -> f64 {
+    fn advance(&mut self, spec: &ClockSpec, now: f64, period: Option<f64>) -> f64 {
+        let step = (1.25 * period.unwrap_or_default()).max(0.1);
         if let Some(last) = self.last {
-            let dt = (now - last).min(0.1);
+            if now == last {
+                self.max_step = self.max_step.min(step);
+                return self.phase;
+            }
+            let dt = (now - last).min(self.max_step);
             if dt > 0.0 {
                 let since_kick = self.kick_at.map(|kick| now - dt / 2.0 - kick);
                 self.phase += dt * spec.rate(since_kick);
             }
         }
+        self.max_step = step;
         self.last = Some(self.last.map_or(now, |last| last.max(now)));
         self.phase
     }
@@ -430,9 +440,8 @@ impl ShaderClock {
             self.last = None;
         }
         let current = self.spec.clone().unwrap_or_else(|| spec.clone());
-        let _ = self.advance(&current, now);
+        let _ = self.advance(&current, now, frame.period);
         if self.spec.as_ref().is_some_and(|old| old.key != spec.key) {
-            let _ = self.advance(&current, now);
             self.kick_at = Some(now);
         }
         self.spec = Some(spec.clone());
@@ -1394,6 +1403,7 @@ impl Shader {
             name: name.into(),
             arguments: arguments(fields, theme, clamped_limit)?,
             animates_arguments: truthy("animatesArgs")?,
+            period: fields.input("fps")?.double().filter(|fps| fps.is_finite() && *fps > 0.).map(|fps| 1. / fps.min(240.)),
             glides: false,
             lit_moves: false,
             unresolved: false,
@@ -1451,8 +1461,13 @@ impl Shader {
         }
     }
 
-    pub(super) fn reach(&self, size: [f64; 2]) -> f64 {
-        if self.fills { 0. } else { effect_reach(&self.name, &self.arguments, &self.blurs, size) }
+    pub(super) fn reach(&self, size: [f64; 2], presented: Option<&SceneShader>) -> f64 {
+        let arguments = presented.map_or(&self.arguments, |shader| &shader.arguments);
+        if self.fills { 0. } else { effect_reach(&self.name, arguments, &self.blurs, size) }
+    }
+
+    pub(super) fn anchor(&self) -> Option<ClockAnchor> {
+        self.clock.as_ref()?.anchor
     }
 
     pub(super) fn replaces_fill(&self) -> bool {
@@ -1460,6 +1475,18 @@ impl Shader {
     }
 
     pub(super) fn is_effect(&self) -> bool { !self.fills }
+
+    fn present(&self, view: View, frame: ShaderFrame, pen: &mut Pen<'_>, moving: bool, mut shader: SceneShader) -> u32 {
+        let runs = moving && !pen.native_cycle();
+        if let (Some(period), Some(now)) = (self.period, frame.time)
+            && (runs || frame.argument_end.is_some())
+        {
+            pen.pace_shader(view, now, period, frame.argument_end, self.anchor(), &mut shader);
+        } else if runs {
+            pen.endless(FRAME);
+        }
+        pen.shader(shader)
+    }
 
     pub(super) fn fill(&self, view: View, shell: Shell, frame: ShaderFrame, pen: &mut Pen<'_>) {
         if !self.fills {
@@ -1472,9 +1499,7 @@ impl Shader {
             .sample(self.clock.as_ref(), frame, running, f64::NEG_INFINITY, f64::INFINITY);
         if self.unresolved {
             pen.into.passive_shader_clock |= running;
-        } else if moving {
-            pen.endless(FRAME);
-        } else if let Some(wait) = wake {
+        } else if !moving && let Some(wait) = wake {
             pen.again(wait);
         }
         let seconds = if self.still && !self.animated && !self.glides {
@@ -1482,9 +1507,10 @@ impl Shader {
         } else {
             (elapsed % LOOP) as f32
         };
-        let shader = pen.shader(SceneShader {
+        let arguments = pen.shader_arguments(view, self, frame);
+        let shader = self.present(view, frame, pen, moving && !self.unresolved, SceneShader {
             name: self.name.clone(),
-            arguments: self.arguments,
+            arguments,
             seconds,
             moving: (moving && !self.unresolved) || self.glides || self.lit_moves,
             passes: self.passes.clone(),
@@ -1508,7 +1534,8 @@ impl Shader {
         if name == "mosaic" && moves && self.animated && frame.reduces_motion {
             return;
         }
-        if name == "grayscale" && self.blurs.is_empty() && !self.glides && self.arguments[0][0] <= 0.0 {
+        let arguments = pen.shader_arguments(view, self, frame);
+        if name == "grayscale" && self.blurs.is_empty() && !self.glides && arguments[0][0] <= 0.0 {
             return;
         }
         let (starts, columns) = match name {
@@ -1520,8 +1547,8 @@ impl Shader {
             "scatter" => scatter_grid(
                 shell.frame.width,
                 shell.frame.height,
-                f64::from(self.arguments[0][0]),
-                self.arguments[0][2],
+                f64::from(arguments[0][0]),
+                arguments[0][2],
                 self.trusted,
             )
             .map(|slot| (slot.to_vec(), 0))
@@ -1532,11 +1559,11 @@ impl Shader {
             "mosaic" => {
                 let first = starts.iter().copied().reduce(f32::min).map_or(0.0, f64::from);
                 let last = starts.iter().copied().reduce(f32::max).map_or(0.0, f64::from);
-                let step = f64::from(self.arguments[1][0]);
+                let step = f64::from(arguments[1][0]);
                 (first, last + 2.0 * if step == 0.0 { 0.08 } else { step })
             }
             "scatter" => {
-                let a = self.arguments;
+                let a = arguments;
                 let life = f64::from(a[5][1].max(if a[5][0] > 0.0 { a[5][0] } else { 0.5 }));
                 let speck = f64::from(a[7][1].max(0.0)) * 1.3;
                 (
@@ -1551,17 +1578,18 @@ impl Shader {
         let (elapsed, moving, wake) = if moves && (running || self.can_glide() || pen.has_shader_clock(view)) {
             pen.shader_clock(view, clock_name, true).sample(self.clock.as_ref(), frame, running, start, end)
         } else {
+            if frame.argument_end.is_some() {
+                pen.shader_clock(view, None, true);
+            }
             (0.0, false, None)
         };
-        if moving {
-            pen.endless(FRAME);
-        } else if let Some(wait) = wake {
+        if !moving && let Some(wait) = wake {
             pen.again(wait);
         }
         let seconds = (elapsed.min(end) % LOOP) as f32;
-        let shader = pen.shader(SceneShader {
+        let shader = self.present(view, frame, pen, moving, SceneShader {
             name: self.name.clone(),
-            arguments: self.arguments,
+            arguments,
             seconds,
             moving: moving || self.glides || self.lit_moves,
             passes: Vec::new(),
@@ -1775,7 +1803,7 @@ mod tests {
         let soon_spec = ClockSpec::read(Values { constants: &constants, arena: &arena }, soon)
             .unwrap()
             .unwrap();
-        let frame = ShaderFrame { time: Some(10.0), media_offset: 0.0, reduces_motion: false, turn: 1 };
+        let frame = ShaderFrame { time: Some(10.0), media_offset: 0.0, reduces_motion: false, period: None, argument_end: None, turn: 1 };
         let mut clock = ShaderClock::default();
         let (sec, moving, wake) = clock.sample(Some(&held_spec), frame, true, f64::NEG_INFINITY, 1.0);
         assert_eq!((sec, moving, wake), (0.0, false, None));

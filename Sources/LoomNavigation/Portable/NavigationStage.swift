@@ -67,16 +67,14 @@ public extension LoomNavigationStage {
     static func installLayoutTokens(_ tokens: [String: Int]) { NavigationLayout.install(tokens) }
 }
 
-public struct LoomPageMotion {
-    public var duration: TimeInterval, timing: LoomStageTiming?
-}
-
 extension LoomStageGeometry {
-    public func motion(base: TimeInterval) -> LoomPageMotion {
-        if let section = LoomNavigationStage.sectionMotion {
-            return LoomPageMotion(duration: section.duration, timing: section.timing)
-        }
-        return LoomPageMotion(duration: scaled(base), timing: nil)
+    func settling(base: TimeInterval, active: LoomPageMetrics = .init(), previous: LoomPageMetrics = .init()) -> (plan: LoomStackPlan, timing: LoomStageTiming?) {
+        let section = LoomNavigationStage.sectionMotion
+        let plan = loom_stack_plan(0, 0, LoomStackChange(
+            stage: input, incoming: active.route, outgoing: previous.route, base: base,
+            section: section?.duration ?? .nan, shift: section?.shift.map(Double.init) ?? .nan,
+            from: 0, finger: .nan, push: false, attached: true))
+        return (plan, section?.timing)
     }
 }
 
@@ -140,12 +138,8 @@ public final class LoomSwipeBack {
         }
     }
 
-    private func positions(at delta: CGFloat, _ geometry: LoomStageGeometry, _ active: LoomPageMetrics, _ previous: LoomPageMetrics) -> LoomStackSwipe {
-        loom_stack_swipe(geometry.input, active.route, previous.route, LoomNavigationStage.sectionMotion?.shift.map(Double.init) ?? .nan, delta)
-    }
-
     public func update(on stage: LoomNavigationStage, delta: CGFloat, geometry: LoomStageGeometry, active: LoomHost, activeMetrics: LoomPageMetrics, previous: LoomHost, previousMetrics: LoomPageMetrics) -> CGFloat {
-        let frame = positions(at: delta, geometry, activeMetrics, previousMetrics)
+        let frame = loom_stack_swipe(geometry.input, activeMetrics.route, previousMetrics.route, LoomNavigationStage.sectionMotion?.shift.map(Double.init) ?? .nan, delta)
         stage.place(active, at: frame.active)
         stage.place(previous, at: frame.previous)
         active.stageOpacity = frame.opacity
@@ -156,11 +150,10 @@ public final class LoomSwipeBack {
     }
 
     public func cancel(on stage: LoomNavigationStage, geometry: LoomStageGeometry, active: LoomHost, activeMetrics: LoomPageMetrics, previous: LoomHost, previousMetrics: LoomPageMetrics, duration: TimeInterval, curve: LoomStageCurve?, animated: Bool, previousStillHidden: @escaping () -> Bool) {
-        let plan = positions(at: 0, geometry, activeMetrics, previousMetrics)
-        let motion = geometry.motion(base: duration)
-        stage.slide(active, to: plan.active_rest, duration: motion.duration, animated: animated, curve: curve, timing: motion.timing)
-        LoomNavigationStage.fade(active, to: 1, duration: motion.duration / 2, animated: animated, curve: .easeOut, timing: motion.timing)
-        stage.slide(previous, to: plan.previous_rest, duration: motion.duration, animated: animated, curve: curve, timing: motion.timing, completion: { [weak self, weak previous] completed in
+        let (plan, timing) = geometry.settling(base: duration, active: activeMetrics, previous: previousMetrics)
+        stage.slide(active, to: plan.incoming_to, duration: plan.duration, animated: animated, curve: curve, timing: timing)
+        LoomNavigationStage.fade(active, to: plan.alpha, duration: plan.fade_duration, animated: animated, curve: .easeOut, timing: timing)
+        stage.slide(previous, to: plan.outgoing_to, duration: plan.duration, animated: animated, curve: curve, timing: timing, completion: { [weak self, weak previous] completed in
             guard completed else { return }
             self?.removeUnderlays()
             if plan.covers, previousStillHidden() { previous?.removeFromSuperview() }

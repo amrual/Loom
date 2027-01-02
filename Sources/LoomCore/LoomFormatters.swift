@@ -90,16 +90,15 @@ package enum LoomFormatters {
             }
         }
         func samples(_ first: Int, _ text: (Value) -> String?) -> [Value] { arguments.dropFirst(first).map { text($0).map(Value.string) ?? .null } }
-        let date = argument(0).asDouble.map(Date.init(timeIntervalSince1970:)) ?? Date()
+        lazy var date = argument(0).asDouble.map(Date.init(timeIntervalSince1970:)) ?? Date()
         switch question {
         case .number:
             guard let locale = locale(2), let style = NumberFormatter.Style(rawValue: UInt(integer(1))) else { return nil }
             return text(number(exact(argument(0)), style, code: argument(3).asString, digits: argument(4).asInt, locale: locale))
         case .date:
             guard let locale = locale(5), let zone = zone(6) else { return nil }
-            let own = formatterZone(zone, at: date), given = argument(1).asString
-            let pattern = integer(2) == 5 ? given.map { template($0, locale: locale) } : given
-            let shown = Value.string(dates(locale, own, pattern: pattern, look: (2...4).map(integer)).string(from: date))
+            let own = formatterZone(zone, at: date)
+            let shown = Value.string(dates(locale, own, pattern: argument(1).asString, look: (2...4).map(integer)).string(from: date))
             return own == zone ? [shown] : [shown, .bool(true)]
         case .clock:
             let shown = [argument(0)] + arguments.dropFirst(2)
@@ -162,8 +161,7 @@ package enum LoomFormatters {
         case .place: return locale(0).map { [identity($0)] }
         case .pattern:
             guard let locale = locale(4) else { return nil }
-            let given = argument(0).asString
-            let f = dates(locale, LoomDate.utc, pattern: integer(1) == 5 ? given.map { template($0, locale: locale) } : given, look: (1...3).map(integer))
+            let f = dates(locale, LoomDate.utc, pattern: argument(0).asString, look: (1...3).map(integer))
             return [.string(f.dateFormat)]
         case .fields:
             guard let locale = locale(1) else { return nil }
@@ -319,7 +317,7 @@ package enum LoomFormatters {
             f.timeZone = zone
             f.dateStyle = DateFormatter.Style(rawValue: UInt(look[0])) ?? .none
             f.timeStyle = DateFormatter.Style(rawValue: UInt(look[1])) ?? .none
-            if let pattern { f.dateFormat = pattern }
+            if let pattern { f.dateFormat = look[0] == 5 ? template(pattern, locale: locale) : pattern }
             #if !canImport(Darwin)
             if pattern == nil { f.dateFormat = spaced(f.dateFormat) }
             #endif

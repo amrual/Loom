@@ -2235,6 +2235,10 @@ impl Movers {
         self.motions.get(&e).and_then(|motion| motion.shader.as_ref()).is_some_and(|shader| shader.runs())
     }
 
+    pub(super) fn shader_argument_end(&self, e: u32) -> Option<f64> {
+        self.motions.get(&e)?.shader.as_ref()?.argument_end()
+    }
+
     pub(super) fn leave_shader(&mut self, e: u32) {
         if !self.has_motion(e) {
             return;
@@ -3271,7 +3275,12 @@ impl PageLayout {
         let follows = motion.follows_width();
         let moving = motion.runs_besides_trim();
         let runs = moving || motion.trim_runs();
-        let mut wake = runs.then(|| match motion.dress.as_deref() {
+        let paced_arguments = motion.shader.as_ref().is_some_and(|shader| shader.only_arguments())
+            && fx_opt.and_then(Effects::shader).is_some_and(|shader| shader.period.is_some())
+            && !motion.runs_aimed()
+            && !motion.path.as_ref().is_some_and(|path| path.running())
+            && !motion.sides.as_ref().is_some_and(|sides| sides.runs());
+        let mut wake = (runs && !paced_arguments).then(|| match motion.dress.as_deref() {
             Some(dress) if !moving && kind != Kind::Svg => dress.trim.next_step(track_time, || {
                 let edge = 2. * (shown.frame.width + shown.frame.height + 2. * shown.border);
                 match motion.path.as_deref() {
@@ -3560,8 +3569,8 @@ impl PageLayout {
                 shown.fill = self.row_moves.backs_lifted(shown.fill);
             }
             (
-                wake.is_some() || is_scrubbed || keeps_shown || shown.window.is_some() || shown.reveal.is_some(),
-                wake.is_some() || (keeps_shown && !is_scrubbed),
+                paced_arguments || wake.is_some() || is_scrubbed || keeps_shown || shown.window.is_some() || shown.reveal.is_some(),
+                paced_arguments || wake.is_some() || (keeps_shown && !is_scrubbed),
             )
         };
 

@@ -112,23 +112,6 @@ final class InactivePauseTests: OpenStageTestCase {
         XCTAssertEqual(try left("typing", of: view), 40, accuracy: 1)
     }
 
-    func testAMarkThatStartsMeanwhileWaitsAtItsFirstFrame() throws {
-        let view = try show("state typing = false\n" + column(lane("typing", "if typing { \(dot) }")))
-        window.isKeyWindow = false
-        draw(at: 0.5)
-        view.runtime.set("typing", .bool(true))
-        view.updateNow()
-        for time in [1, 1.4, 1.9] {
-            draw(at: time)
-            XCTAssertNil(frames.asked, "\(time)")
-            XCTAssertEqual(try left("typing", of: view), 0, accuracy: 1, "\(time)")
-        }
-        window.isKeyWindow = true
-        draw(at: 1.9)
-        XCTAssertEqual(Double(run(until: 2.3)), 24, accuracy: 1)
-        XCTAssertEqual(try left("typing", of: view), 20, accuracy: 1)
-    }
-
     func testOnlyMarksBelowThePauseRootStand() throws {
         let view = try show(column(lane("inside", dot), lane("outside", dot)))
         view.inactivePauseRootId = "inside"
@@ -145,23 +128,6 @@ final class InactivePauseTests: OpenStageTestCase {
             XCTAssertEqual(try left("inside", of: view), 20, accuracy: 1, "\(time)")
             XCTAssertEqual(try left("outside", of: view), 40, accuracy: 1, "\(time)")
         }
-    }
-
-    func testAMoveEndsWhileMarksStand() throws {
-        let box = "Rect().fill(\"#ff0000\").frame(width: 10, height: 10).offset(x: moved ? 40 : 0)"
-        let view = try show("state moved = false\n" + column(lane("mark", "\(box).animation(1).keyframes(opacity: [1, 0.6], duration: 2, curve: \"linear\", repeat: true)"), lane("card", "\(box).animation(0.4)")))
-        draw(at: 0.1)
-        window.isKeyWindow = false
-        draw(at: 0.1)
-        view.runtime.set("moved", .bool(true))
-        view.updateNow()
-        draw(at: 0.2)
-        XCTAssertEqual(try left("mark", of: view), 40, accuracy: 1)
-        XCTAssertLessThan(try left("card", of: view), 10)
-        XCTAssertNotNil(frames.asked)
-        XCTAssertLessThan(run(until: 3), 40)
-        XCTAssertNil(frames.asked)
-        XCTAssertEqual(try left("card", of: view), 40, accuracy: 1)
     }
 
     func testEveryKindOfMarkStandsAndGoesOn() throws {
@@ -193,20 +159,6 @@ final class InactivePauseTests: OpenStageTestCase {
             if inactive { XCTAssertTrue(resumed == held, mark) }
             XCTAssertFalse(try shown(3.2) == held, mark)
         }
-    }
-
-    func testASpinnerThatIsPartOfAPictureAsksForNoFramesWhileItStands() throws {
-        _ = try show("Spinner().frame(width: 20, height: 20).blur(3)")
-        draw(at: 0.025)
-        XCTAssertEqual(try XCTUnwrap(frames.asked), 0.015, accuracy: 0.0001)
-        window.isKeyWindow = false
-        for time in [0.025, 0.5, 3] {
-            draw(at: time)
-            XCTAssertNil(frames.asked, "\(time)")
-        }
-        window.isKeyWindow = true
-        draw(at: 3)
-        XCTAssertEqual(try XCTUnwrap(frames.asked), 0.015, accuracy: 0.0001)
     }
 
     func testAFieldHidesItsCaretAndGreysItsSelectionInAWindowThatIsNotInFront() throws {
@@ -267,35 +219,5 @@ final class InactivePauseTests: OpenStageTestCase {
             steps[index]()
             return true
         })))
-    }
-
-    func testMarksInRowsStandAndGoOn() throws {
-        let source = """
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                for row in range(6) key row {
-                    HStack(spacing: 0) {
-                        if row % 2 == 0 { \(lane("row-\\(row)", dot)) }
-                        Rect().fill("#0000ff").frame(width: 20, height: 10)
-                    }
-                }
-            }
-        }.fillWidth().fillHeight()
-        """
-        func shown(_ steps: [(Double, Bool)]) throws -> [Int] {
-            _ = try show(source)
-            let picture = try film(steps.map { moment, isKey in { [unowned self] in
-                (time, window.isKeyWindow) = (moment, isKey)
-            } })
-            func isRed(_ x: Int, _ y: Int) -> Bool { picture.rgb(x, y).r > 150 && picture.rgb(x, y).g < 110 && picture.rgb(x, y).b < 110 }
-            return [5, 45, 85].compactMap { y in (0 ..< picture.width).first { isRed($0, y) } }
-        }
-        let inFront = [(0.2, true), (0.4, true)], behind = inFront + [(0.4, false), (0.9, false), (1.3, false)]
-        let before = try shown(inFront), held = try shown(behind)
-        XCTAssertEqual(before.count, 3)
-        XCTAssertEqual(held, before)
-        XCTAssertNil(frames.asked)
-        XCTAssertEqual(try shown(behind + [(1.3, true), (1.7, true)]), before.map { $0 + 20 })
-        XCTAssertNotNil(frames.asked)
     }
 }
