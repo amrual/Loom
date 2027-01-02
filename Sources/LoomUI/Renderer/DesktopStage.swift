@@ -2148,7 +2148,7 @@ public final class DesktopStage: LoomWindowSystem {
         if !holdsText { window.applyResponder(for: event) }
         let target = window.focusTarget, before = selectedText(in: editor(window.focusedTextInput))
         defer { if window.focusTarget === target { offerSelection(in: editor(window.focusedTextInput), unless: before) } }
-        let page = (target as? LoomView)?.surface as? Screen ?? screen
+        let page = ((target as? LoomViewInput)?.view as? LoomView ?? target as? LoomView)?.surface as? Screen ?? screen
         let taken = page.documentTakes(name, typedInto: nil, modifiers: modifiers) { self.window.send(event) }
         askedDocument = taken == false
         return taken == true
