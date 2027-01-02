@@ -101,9 +101,22 @@ impl Revision {
         }
     }
 
-    fn due(&self, range: Range<u32>) -> Range<usize> {
-        let first = self.due.partition_point(|due| due.0 < range.start);
-        first..first + self.due[first..].partition_point(|due| due.0 < range.end)
+    fn next_due(&self, cursor: &mut usize, range: Range<u32>, moved: bool) -> Option<(u32, Range<usize>)> {
+        if range.is_empty() {
+            return None;
+        }
+        if self.due.get(*cursor).is_some_and(|due| due.0 < range.start) {
+            *cursor += self.due[*cursor..].partition_point(|due| due.0 < range.start);
+        }
+        let at = if moved { range.start } else { self.due.get(*cursor)?.0 };
+        if at >= range.end {
+            return None;
+        }
+        let first = *cursor;
+        while self.due.get(*cursor).is_some_and(|due| due.0 == at) {
+            *cursor += 1;
+        }
+        Some((at, first..*cursor))
     }
 
     fn order(&self, range: Range<u32>, before: u32, order: &mut Vec<Range<u32>>) {
@@ -252,16 +265,11 @@ impl Turn<'_, '_> {
     }
 
     fn revise_all(&mut self, revision: &mut Revision, range: Range<u32>, moved: &Moved) -> Result<bool> {
-        let mut at = range.start;
-        while at < range.end {
-            if moved.values.is_empty() {
-                match revision.due.get(revision.due.partition_point(|due| due.0 < at)) {
-                    Some(due) if due.0 < range.end => at = due.0,
-                    _ => break,
-                }
-            }
-            match self.revise_one(revision, at, moved)? {
-                Some(next) => at = next,
+        let mut start = range.start;
+        let mut cursor = 0;
+        while let Some((at, due)) = revision.next_due(&mut cursor, start..range.end, !moved.values.is_empty()) {
+            match self.revise_one(revision, at, moved, due)? {
+                Some(next) => start = next,
                 None => return Ok(false),
             }
         }
@@ -286,7 +294,13 @@ impl Turn<'_, '_> {
         }
     }
 
-    fn revise_one(&mut self, revision: &mut Revision, at: u32, moved: &Moved) -> Result<Option<u32>> {
+    fn revise_one(
+        &mut self,
+        revision: &mut Revision,
+        at: u32,
+        moved: &Moved,
+        mut due: Range<usize>,
+    ) -> Result<Option<u32>> {
         let instance = self.state.instances[at as usize];
         let node = *self.doc.tree.node(instance.node).ok_or(Error::InvalidReference)?;
         if matches!(instance.kind, 16 | 28) && u32::from(node.locals) < instance.locals.count {
@@ -299,7 +313,6 @@ impl Turn<'_, '_> {
         if instance.properties.count == 0 {
             return Ok(Some(at + 1));
         }
-        let mut due = revision.due(at..at + 1);
         let reads_moved = moves && revision.elements.reads(self.doc, instance.node)?.locals & moved.locals != 0;
         if due.is_empty() && !reads_moved {
             return Ok(Some(at + 1));
@@ -887,6 +900,26 @@ mod tests {
             .step_by(2)
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn revisions_skip_finished_subtrees_and_keep_separate_row_positions() {
+        let mut revision = Revision::new(&mut Default::default());
+        for (property, instance) in [1, 1, 3, 4, 4, 7, 9].into_iter().enumerate() {
+            revision.due.push((instance, property, None));
+        }
+        let mut outer = 0;
+        assert_eq!(revision.next_due(&mut outer, 0..10, false), Some((1, 0..2)));
+        let mut row = 0;
+        assert_eq!(revision.next_due(&mut row, 2..6, true), Some((2, 2..2)));
+        assert_eq!(revision.next_due(&mut row, 3..6, true), Some((3, 2..3)));
+        assert_eq!(revision.next_due(&mut row, 4..6, true), Some((4, 3..5)));
+        assert_eq!(revision.next_due(&mut row, 5..6, true), Some((5, 5..5)));
+        assert_eq!(revision.next_due(&mut row, 6..6, true), None);
+        assert_eq!(revision.next_due(&mut outer, 6..10, false), Some((7, 5..6)));
+        assert_eq!(revision.next_due(&mut outer, 8..9, false), None);
+        assert_eq!(revision.next_due(&mut outer, 9..11, false), Some((9, 6..7)));
+        assert_eq!(revision.next_due(&mut outer, 10..11, true), Some((10, 7..7)));
     }
 
     #[test]
