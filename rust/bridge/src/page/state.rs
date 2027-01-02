@@ -735,40 +735,13 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         _ => super::interaction::second_click(&live.page, parts),
                     };
                     let scene = match event {
-                        Control::ClickPress { point, .. } => {
-                            live.page.scene_input(0, point).ok()?
-                        }
-                        Control::MovePress { point, .. } => live.page.scene_input(1, point).ok()?,
-                        Control::Release {
-                            point, cancelled, ..
-                        } => live
-                            .page
-                            .scene_input(if cancelled { 8 } else { 2 }, point)
-                            .ok()?,
-                        Control::CancelPress => live.page.scene_input(8, Point::default()).ok()?,
                         Control::DragEnd { point, .. } if !strays && !live.page.holds_scene() => {
                             live.page.scene_input(2, point).ok()?
                         }
-                        _ => Vec::new(),
+                        _ => super::interaction::scene_input_of(&mut live.page, event)?,
                     };
-                    let args: Vec<_> = scene
-                        .iter()
-                        .map(|(_, id, [x, y, z, _])| {
-                            [
-                                Input::Text(id),
-                                Input::Double(*x),
-                                Input::Double(*y),
-                                Input::Double(*z),
-                            ]
-                        })
-                        .collect();
-                    let handlers: Vec<_> = scene
-                        .iter()
-                        .zip(&args)
-                        .filter_map(|((name, _, _), args)| {
-                            (!name.is_empty()).then_some(Event::Handler(name, args))
-                        })
-                        .collect();
+                    let args = super::interaction::scene_args(&scene);
+                    let handlers = super::interaction::scene_handlers(&scene, &args);
                     let drag = match event {
                         Control::ClickPress { point, .. } if route == PointerRoute::Drag => Some(Control::DragBegin { point }),
                         Control::MovePress { .. } | Control::Release { .. } if live.page.is_right_dragged() => None,

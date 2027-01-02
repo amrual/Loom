@@ -1,7 +1,7 @@
 use super::{Measurements, PageHandle, commands::{control, sign, typing}, find, frame, input::*, library, program::Asked, surface};
 use loom_runtime::{
     layout::page::PageLayout,
-    page::Surface,
+    page::{SceneEvent, Surface},
     controls::{
         input_keys::{System, code},
         native_scroll::{self, Clock, Wheel},
@@ -18,7 +18,7 @@ use loom_runtime::{
     },
     display::Sign,
     model::Frame,
-    session::Input,
+    session::{Event, Input},
 };
 use loom_motion::{Phase as GesturePhase, ScrollEvent};
 use std::sync::OnceLock;
@@ -1137,6 +1137,25 @@ pub(super) fn hover_of_held_move(page: &loom_runtime::page::Page<'_>, point: Poi
     (!page.is_reordering()).then_some(Control::Hover { point, leave_local: None, content_changed: false })
 }
 
+pub(super) fn scene_input_of(page: &mut loom_runtime::page::Page<'_>, event: Control<'_>) -> Option<Vec<SceneEvent>> {
+    match event {
+        Control::ClickPress { point, .. } => page.scene_input(0, point),
+        Control::MovePress { point, .. } => page.scene_input(1, point),
+        Control::Release { point, cancelled, .. } => page.scene_input(if cancelled { 8 } else { 2 }, point),
+        Control::CancelPress => page.scene_input(8, Point::default()),
+        _ => return Some(Vec::new()),
+    }
+    .ok()
+}
+
+pub(super) fn scene_args(scene: &[SceneEvent]) -> Vec<[Input<'_>; 4]> {
+    scene.iter().map(|(_, id, [x, y, z, _])| [Input::Text(id), Input::Double(*x), Input::Double(*y), Input::Double(*z)]).collect()
+}
+
+pub(super) fn scene_handlers<'a>(scene: &[SceneEvent], args: &'a [[Input<'a>; 4]]) -> Vec<Event<'a>> {
+    scene.iter().zip(args).filter_map(|((name, _, _), args)| (!name.is_empty()).then_some(Event::Handler(name, args))).collect()
+}
+
 pub(super) fn second_click(page: &loom_runtime::page::Page<'_>, row: &[Input<'_>]) -> Option<Control<'static>> {
     match *row {
         [Input::Int(1), x, y, _, Input::Bool(false), Input::Int(2)] if page.lifted_row_hole().is_none() && !page.holds_body() && !page.holds_scene() => {
@@ -1613,12 +1632,19 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 live.metrics.pointer_hit = live.hosted_press(&events);
             }
             if clicked && !overheard { live.prepare_selection(); }
+            let mut scene = Vec::new();
+            for input in events.iter().filter(|_| program && !under_menu && !overheard) {
+                scene.extend(scene_input_of(&mut live.page, input.event)?);
+            }
+            changed |= !scene.is_empty();
+            let args = scene_args(&scene);
+            let handlers = scene_handlers(&scene, &args);
             let revision = loop {
                 let tap = |_, local: Option<Point>, _| Tap { local: local.unwrap_or_default(), window, modifiers };
                 let result = if retry {
                     live.page.retry_hover(events[0], surface, &mut live.metrics, tap)
                 } else {
-                    live.page.step_inputs(&[], &events, surface, &mut live.metrics, tap)
+                    live.page.step_inputs(&handlers, &events, surface, &mut live.metrics, tap)
                 };
                 let Ok((snap, changes)) = result else {
                     *guard = None;
