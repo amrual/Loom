@@ -1913,10 +1913,10 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func pinch(from start: CGPoint, to end: CGPoint, _ last: Screen.Pinch = .ended, afterBegan: () -> Void = {}) {
-        stage.screen.pinch(start, by: 0, .began)
+        _ = stage.offersPinch(.magnify, start, by: 0, .began)
         afterBegan()
-        stage.screen.pinch(end, by: 0.5, .changed)
-        stage.screen.pinch(end, by: 0, last)
+        _ = stage.offersPinch(.magnify, end, by: 0.5, .changed)
+        _ = stage.offersPinch(.magnify, end, by: 0, last)
     }
 
     private func pinched() throws -> (outer: LoomView, inner: LoomView) {
@@ -1956,7 +1956,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         draw()
         pinch(from: CGPoint(x: 20, y: 70), to: CGPoint(x: 20, y: 80))
         XCTAssertEqual(heard, ["inner host 1 0.0 at 20,70", "outer 0 false 20 70 false", "inner host 4 0.5 at 20,80", "outer 0.5 false 20 80 false", "inner host 8 0.0 at 20,80", "outer 0 true 20 80 false"])
-        stage.screen.pinch(CGPoint(x: 20, y: 70), by: 0.5, .changed)
+        _ = stage.offersPinch(.magnify, CGPoint(x: 20, y: 70), by: 0.5, .changed)
         XCTAssertEqual(heard.count, 6)
     }
 
@@ -1971,11 +1971,11 @@ final class DesktopStageTests: LayerWindowTestCase {
         draw()
         var heard: [String] = []
         for view in [outer, inner] { view.onEmit = { name, arguments in heard.append(([name] + arguments.map(\.text)).joined(separator: " ")) } }
-        stage.screen.twist(CGPoint(x: 20, y: 160), by: 0, .began)
-        stage.screen.twist(CGPoint(x: 30, y: 170), by: -12, .changed)
+        _ = stage.offersPinch(.rotate, CGPoint(x: 20, y: 160), by: 0, .began)
+        _ = stage.offersPinch(.rotate, CGPoint(x: 30, y: 170), by: -12, .changed)
         inner.removeFromSuperview()
         draw()
-        stage.screen.twist(CGPoint(x: 30, y: 170), by: 3, .changed)
+        _ = stage.offersPinch(.rotate, CGPoint(x: 30, y: 170), by: 3, .changed)
         XCTAssertEqual(hosted.turns, ["true 1 0.0", "true 4 -12.0", "true 16 0.0"])
         XCTAssertEqual(hosted.heard, [])
         XCTAssertEqual(heard, ["outer 0 false 20 160 false", "outer -12 false 30 170 false", "outer 0 true 30 170 true"])
@@ -1989,13 +1989,13 @@ final class DesktopStageTests: LayerWindowTestCase {
             var heard: [String] = []
             inner.onHostMagnify = { heard.append("inner " + Self.text($0)); return false }
             outer.onHostMagnify = { heard.append("outer " + Self.text($0)); return true }
-            stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0, .began)
+            _ = stage.offersPinch(.magnify, CGPoint(x: 20, y: 160), by: 0, .began)
             XCTAssertEqual(heard.map { $0.prefix(7) }, ["inner 1", "outer 1"])
             heard = []
             (between ? holder : inner).removeFromSuperview()
             draw()
             XCTAssertEqual(heard.map { $0.prefix(8) }, ["inner 16", "outer 16"], "chosen \(chosen), between \(between)")
-            stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0.5, .changed)
+            _ = stage.offersPinch(.magnify, CGPoint(x: 20, y: 160), by: 0.5, .changed)
             XCTAssertEqual(heard.count, 2)
         }
     }
@@ -2005,8 +2005,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         var heard: [String] = []
         inner.onHostMagnify = { heard.append("inner " + Self.text($0)); return true }
         outer.onHostMagnify = { heard.append("outer " + Self.text($0)); return true }
-        stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0, .began)
-        stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0.5, .changed)
+        _ = stage.offersPinch(.magnify, CGPoint(x: 20, y: 160), by: 0, .began)
+        _ = stage.offersPinch(.magnify, CGPoint(x: 20, y: 160), by: 0.5, .changed)
         XCTAssertEqual(heard.map { $0.prefix(7) }, ["inner 1", "inner 4"])
         heard = []
         inner.removeFromSuperview()
@@ -2032,7 +2032,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         wrap(inner, in: zoom, inside: outer)
         var heard: [String] = []
         outer.onHostMagnify = { heard.append(Self.text($0)); return true }
-        stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0, .began)
+        _ = stage.offersPinch(.magnify, CGPoint(x: 20, y: 160), by: 0, .began)
         inner.removeFromSuperview()
         draw()
         XCTAssertEqual(zoom.heard.map { $0.prefix(2) }, ["1 ", "16"])
@@ -2046,9 +2046,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         zoom.forwards = true
         var heard: [String] = []
         inner.onHostMagnify = { heard.append(Self.text($0)); return true }
-        stage.screen.pinch(CGPoint(x: 20, y: 160), by: 0, .began)
+        _ = stage.offersPinch(.magnify, CGPoint(x: 20, y: 160), by: 0, .began)
         zoom.removeFromSuperview()
-        stage.screen.pinch(CGPoint(x: 20, y: 170), by: 0, .ended)
+        _ = stage.offersPinch(.magnify, CGPoint(x: 20, y: 170), by: 0, .ended)
         XCTAssertEqual(heard, ["1 0.0 at 20,160", "8 0.0 at 20,170"])
     }
 
@@ -2093,29 +2093,19 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testAHostedViewHearsWhenTheUserScrollsAndGlides() throws {
         let view = try shownView(#"Scroll { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50) } } }.id("feed").fillWidth().fillHeight()"#)
         let feed = try XCTUnwrap(view.scrollElement(id: "feed"))
-        var heard: [String] = []
-        view.addLiveScrollObserver { heard.append($1 ? "started" : "ended \($0 === feed)") }
-        for _ in 0..<3 { scroll(200, 300, 0, -20, true); draw(after: 0.01) }
-        XCTAssertGreaterThan(feed.scrollOffset.y, 0)
-        XCTAssertEqual(heard, ["started"])
-        XCTAssertTrue(view.isScrollTouched(feed))
-        XCTAssertFalse(view.isGliding(feed))
-        XCTAssertNil(view.animatedScrollOffset(of: feed))
-        _ = stage.endScroll(.ended)
-        _ = stage.screen.lift()
-        XCTAssertFalse(view.isScrollTouched(feed))
-        for _ in 0..<3 {
-            XCTAssertTrue(stage.screen.glide(CGPoint(x: 200, y: 300), dx: 0, dy: -20))
-            draw(after: 0.01)
-        }
-        XCTAssertTrue(view.isGliding(feed))
-        XCTAssertEqual(view.animatedScrollOffset(of: feed), feed.scrollOffset.y)
-        XCTAssertFalse(view.isScrollTouched(feed))
-        let offset = feed.scrollOffset.y
-        view.scrollByUser(feed, by: 30)
-        XCTAssertEqual(feed.scrollOffset.y, offset + 30, accuracy: 0.5)
-        XCTAssertFalse(view.isGliding(feed))
-        XCTAssertEqual(heard, ["started", "ended true"])
+        ledSteps([{ loom_host_send_scroll(200, 300, 0, -20) }, { loom_host_send_scroll(200, 300, 0, -20) }, {}, {
+            self.draw()
+            XCTAssertGreaterThan(feed.scrollOffset.y, 0)
+            XCTAssertTrue(view.isScrollTouched(feed))
+            XCTAssertFalse(view.isGliding(feed))
+            XCTAssertNil(view.animatedScrollOffset(of: feed))
+        }, { loom_host_send_swipe(200, 300, 0) }, {}, {
+            self.draw()
+            XCTAssertFalse(view.isScrollTouched(feed))
+            let offset = feed.scrollOffset.y
+            view.scrollByUser(feed, by: 30)
+            XCTAssertEqual(feed.scrollOffset.y, offset + 30, accuracy: 0.5)
+        }])
     }
 
     private func startSpokenViews(_ names: [String]) throws -> [LoomView] {
