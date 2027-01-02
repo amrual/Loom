@@ -107,7 +107,7 @@ impl Chat {
         )
         .unwrap();
         let mut chat = Self { page, size, later, now: 0.0 };
-        chat.place(0);
+        chat.settle();
         chat
     }
 
@@ -151,7 +151,13 @@ impl Chat {
 
     fn frame(&mut self, frame: usize) {
         self.now = frame as f64 / 60.0;
-        self.place(1);
+        self.settle();
+    }
+
+    fn settle(&mut self) {
+        if !self.later {
+            self.place(0);
+        }
         self.step(&[]);
     }
 
@@ -259,6 +265,7 @@ fn the_scroll_bar_of_a_chat_opened_in_two_frames_stays_as_it_was() {
         let (now, later) = (Chat::play(false, steps), Chat::play(true, steps));
         assert_eq!(later.picture(), now.picture(), "{name}");
         assert_eq!(later.indicator(), now.indicator(), "{name}");
+        assert_eq!(later.indicator() > 0.0, *shows, "{name}");
         eprintln!("D285 {name}: {} {}", later.indicator(), later.awaits());
         if *shows {
             assert_eq!(later.place_of_rows(), now.place_of_rows(), "{name}");
