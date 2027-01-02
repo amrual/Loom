@@ -715,7 +715,8 @@ impl Page {
             (2, 0) => Pointer::Release,
             (2, 1) if holds_right => Pointer::RightRelease,
             (3, _) => Pointer::Leave,
-            (4, _) => Pointer::Cancel,
+            (4, 0) => Pointer::Cancel,
+            (4, _) => Pointer::Lost,
             _ => return self.own_pointer(kind, at, button, clicks, modifiers),
         };
         self.held_pointer(pointer, at, clicks, modifiers);
@@ -829,6 +830,7 @@ impl Page {
                 Pointer::RightDrag => (0, 2),
                 Pointer::RightRelease => (2, 1),
                 Pointer::Cancel => (4, 0),
+                Pointer::Lost => (4, 1),
                 Pointer::Leave if is_own => {
                     page.leave(at);
                     continue;
@@ -943,7 +945,7 @@ impl Page {
                 if hands.holds_body.replace(false) {
                     self.move_body(BODY_CANCEL, [0.; 2]);
                 }
-                self.touch([0.; 2], 0, &[Input::Int(control::CANCEL_PRESS), Input::Bool(true)]);
+                self.touch([0.; 2], 0, &[Input::Int(control::CANCEL_PRESS), Input::Bool(button == 0)]);
             }
             _ => (),
         }
