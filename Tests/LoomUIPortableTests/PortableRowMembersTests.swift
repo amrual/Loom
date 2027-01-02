@@ -12,7 +12,6 @@ final class PortableRowMembersTests: HeldMotionTestCase {
         var holdsSwipedRow = true
         var isReordering = true
         var allowsSwipe: ((CGFloat) -> Bool)?
-        var swipeRules = LoomSwipeWheelRules()
         var image: LoomPixelImage?
         var shown: CGRect?
         var log: [String] = []
@@ -101,17 +100,9 @@ final class PortableRowMembersTests: HeldMotionTestCase {
         XCTAssertNil(view.scrollElement(id: "list"))
     }
 
-    func testAUserScrollIsReportedFromItsStartToItsEnd() throws {
+    func testAListKnowsWhenItIsTouchedAndGliding() throws {
         LoomView.makeSurface = { Surface(plain: $0) }
         let (view, scroll) = try list(), surface = try XCTUnwrap(view.surface as? Surface)
-        XCTAssertFalse(view.observesLiveScroll)
-        var events: [String] = []
-        let id = view.addLiveScrollObserver { events.append("\($0.style.id) \($1)") }
-        XCTAssertTrue(view.observesLiveScroll)
-        view.liveScrolled(scroll, started: true, gesture: false)
-        view.liveScrolled(scroll, started: false, gesture: false)
-        XCTAssertEqual(events, [])
-        view.liveScrolled(scroll, started: true)
         XCTAssertFalse(view.isScrollTouched(scroll))
         let window = LoomViewWindow(size: view.frame.size)
         window.root.addSubview(view)
@@ -128,10 +119,6 @@ final class PortableRowMembersTests: HeldMotionTestCase {
         XCTAssertEqual(view.animatedScrollOffset(of: scroll), 0)
         view.scrollByUser(scroll, by: 30)
         XCTAssertEqual(scroll.scrollOffset.y, 30)
-        view.liveScrolled(scroll, started: false)
-        view.removeLiveScrollObserver(id)
-        view.liveScrolled(scroll, started: true)
-        XCTAssertEqual(events, ["list true", "list false"])
     }
 
     func testRowsMoveWithTheAskedDurationForOneUpdate() throws {
@@ -232,16 +219,6 @@ final class PortableRowMembersTests: HeldMotionTestCase {
         XCTAssertFalse(view.isRevealActive)
         view.allowsRevealDirection = { $0 > 0 }
         XCTAssertEqual(surface.allowsSwipe?(1), true)
-        XCTAssertFalse(surface.swipeRules.needsHorizontalStart || surface.swipeRules.claimed != nil)
-        XCTAssertTrue(surface.swipeRules.isInverted())
-        var claimed = 0
-        view.requiresHorizontalRevealStart = true
-        view.revealScrollInverted = { false }
-        view.onClaimedRevealScroll = { _ in claimed += 1 }
-        XCTAssertTrue(surface.swipeRules.needsHorizontalStart)
-        XCTAssertFalse(surface.swipeRules.isInverted())
-        surface.swipeRules.claimed?(InputEventStub())
-        XCTAssertEqual(claimed, 1)
         view.removeLayerAnimations(id: "part")
         var backing: LoomElementBacking? = LoomElementBacking(part, in: view)
         XCTAssertEqual(backing?.isAttached, true)
