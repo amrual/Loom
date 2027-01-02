@@ -547,7 +547,7 @@ fn copy_from_the_edit_menu_takes_the_selected_word_that_an_input_method_marks_me
         &|page| left(page, [150., 100.], 1),
         &|page| keys(page, &["home", "shift-right", "shift-right", "shift-right"]),
         &|page| right(page, [25., 100.]),
-        &|page| page.compose("one", None),
+        &|page| page.type_text(field::Edit { kind: 1, range: Some(0..3), text: "one", selected: None, physical: 0, session: field::published().unwrap().0 }),
         &|page| {
             asked();
             pick(page, "Copy");
