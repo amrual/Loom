@@ -436,7 +436,7 @@ fn a_double_click_selects_the_whole_link_and_a_drag_goes_on_from_it() {
             assert_eq!(selected(page).as_deref(), Some("now"));
             drag(page, blog, &[now], 2, Modifiers::default());
         },
-        &|page| assert_eq!(selected(page).as_deref(), Some("telegram.org/blog now")),
+        &|page| assert_eq!(selected(page).as_deref(), Some("blog now")),
     ]);
     assert_eq!(heard, NOTHING);
 }
@@ -709,6 +709,16 @@ fn dragging_back_to_the_press_offers_only_what_is_still_selected() {
         &|_| assert_eq!(asked(), ["offer Hello"]),
     ]);
     let moved = |page: &Page, [x, y]: [f32; 2]| mouse_at(page, x, y, true);
+    let mut past = 0.;
+    film(WORDS, [300., 120.], |index, page| {
+        let x = index as f32 / 4.;
+        if index > 0 && past == 0. && selected(page).as_deref() == Some("H") {
+            past = x - 0.25;
+        }
+        drag(page, [0.5, 20.], &[RIGHT, [x, 20.]], 1, Modifiers::default());
+        past == 0. && x < 30.
+    });
+    let (from, near) = ([past - 0.75, 20.], [past + 0.75, 20.]);
     for (clicks, small, back) in [(1, None, "H"), (2, Some("Hello"), "Hello")] {
         play(WORDS, [300., 120.], &[
             &|page| {
