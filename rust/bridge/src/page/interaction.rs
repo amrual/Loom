@@ -12717,7 +12717,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             ("ScrollView { Rect().frame(width: 200, height: 1000) }", 0., -20., true),
             ("ScrollView { Rect().frame(width: 200, height: 1000) }", 0., 20., false),
             ("ScrollView(.horizontal) { Rect().frame(width: 900, height: 200) }", -20., 0., false),
-            ("state page = 0\nPager(page) { for i in range(3) key i { Rect() } }", -200., 0., true),
+            ("state page = 0\nPager($page) { for i in range(3) key i { Rect() } }", -200., 0., true),
         ];
         for (source, dx, dy, turned) in cases {
             let id = hosted(&format!("{source}.fillWidth().fillHeight()"));
