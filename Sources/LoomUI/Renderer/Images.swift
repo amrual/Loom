@@ -296,6 +296,7 @@ public final class Images {
 
     private func mayShow(_ name: String) -> Bool {
         guard let note = notes[name] else { return false }
+        if case .bitmap? = note.art, isLed() { return note.frame == nil || isPainting || Images.request != 0 || note.isShown }
         return note.frame == nil || isPainting || note.frame == frame || note.isShown
     }
 
@@ -359,6 +360,7 @@ public final class Images {
     var hostLoads: (_ name: String, _ size: CGSize, _ mode: String) -> HostPicture? = { _, _, _ in nil }
     var isWatched: (String) -> Bool = { _ in false }
     var isDrawn: () -> Bool = { true }
+    var isLed: () -> Bool = { false }
     var asking: (_ name: String, _ isAsking: Bool) -> Void = { _, _ in }
     var hostSize: ((String) -> CGSize?)?
 

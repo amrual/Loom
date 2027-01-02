@@ -14,6 +14,7 @@ const OFFER: u8 = 5;
 const PLACE: u8 = 6;
 const INDEX: u8 = 7;
 pub(super) const SCROLLED: u8 = 9;
+const LET_GO: u8 = 10;
 
 const POINTER: u8 = 0;
 const WHEEL: u8 = 1;
@@ -217,6 +218,9 @@ impl Page {
         let stirs = loom_bridge::stirs(self.0.id);
         let was_stirred = self.0.stirs.replace(stirs) != stirs || !self.0.is_inner && window::follows_link();
         if !self.0.is_guest || !was_stirred && self.0.gathered.get() == Some(self.stirred()) {
+            if self.0.is_guest {
+                loom_bridge::ask_children(self.0.id, vec![LET_GO]);
+            }
             self.follow_host_editor();
             return;
         }
@@ -231,6 +235,8 @@ impl Page {
             if self.revision() != drawn {
                 self.render();
             }
+        } else {
+            loom_bridge::ask_children(self.0.id, vec![LET_GO]);
         }
         self.0.gathered.set(Some(self.stirred()));
     }

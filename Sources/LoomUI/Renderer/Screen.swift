@@ -564,6 +564,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         environment.symbols = { images.drawsSymbol($0) }
         (painter.nativeControls, painter.isFixture) = (parts.nativeControls, parts.isFixture)
         dress(nil)
+        images.isLed = { [weak self] in self?.isLed == true }
     }
 
     public convenience init(document: Document, title: String, size: CGSize, state: [String: Value], rightToLeft: Bool = false, palette: Palette? = nil, images: Images? = nil, libraries: LoomLibraries = .standard, trust: LoomTrust = .app, fallback: LoomEnvironment? = nil) throws {
@@ -1585,6 +1586,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let room = CGSize(width: numbers[0], height: numbers[1]), time = numbers[3]
         arranged?(room, numbers[2], time)
         enter(room, scale: numbers[2], time: time)
+        letGoOfPictures()
         takeUpdates(in: room)
         layoutChanges()
         catchFlights()
@@ -1598,6 +1600,15 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if top === self { flights?.step(at: time, in: self) }
         followFlights(of: top)
         if hasFireTimer || presentsMedia { supplyTimerWall(); presentsMedia = false }
+    }
+
+    private func letGoOfPictures() {
+        var seen: Set<ObjectIdentifier> = []
+        visitPages { page in
+            guard seen.insert(ObjectIdentifier(page.images)).inserted else { return }
+            page.images.beginFrame()
+            page.images.endFrame()
+        }
     }
 
     private func catchFlights() {
@@ -1631,6 +1642,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if question.first == 1 || question.first == 2 { answerReader(question) }
         if question == [3] { return Array((inputCaptureHint ?? "Press Esc to exit").utf8) }
         if question == [9] { hostingView?.userScrolled() }
+        if question == [10] { letGoOfPictures() }
         if question.first == 6 || question.first == 7 { return located?(question) }
         if question.first == 8, question.count > 17 {
             func number(_ at: Int) -> Double { Double(bitPattern: Self.whole(question[at ..< at + 8])) }
