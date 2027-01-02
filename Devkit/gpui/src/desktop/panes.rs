@@ -4552,16 +4552,18 @@ mod tests {
 
     #[test]
     fn a_press_that_a_game_captures_does_not_carry_a_bare_window() {
-        two(|cx, _, _| {
-            let (pages, window) = lock_over(cx, "Rect().fillWidth().fillHeight().onLook { emit(\"look\", dx, dy, locked) }", false);
-            super::super::wm::make_borderless(7);
-            window::moves_asked();
-            VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(30.)), MouseButton::Left, Default::default());
-            assert!(trial::IS_LOCKED.get());
-            assert_eq!(window::moves_asked(), Vec::<u32>::new());
-            VisualTestContext::from_window(window, cx).simulate_mouse_up(point(px(100.), px(30.)), MouseButton::Left, Default::default());
-            close_all(cx, window, &pages);
-        });
+        for (modifier, carried) in [("", vec![0]), (".onLook { emit(\"look\", dx, dy, locked) }", Vec::new())] {
+            two(|cx, _, _| {
+                super::super::wm::make_borderless(7);
+                let (pages, window) = lock_over(cx, &format!("Rect().fillWidth().fillHeight(){modifier}"), false);
+                window::moves_asked();
+                VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(30.)), MouseButton::Left, Default::default());
+                assert_eq!(trial::IS_LOCKED.get(), !modifier.is_empty());
+                assert_eq!(window::moves_asked(), carried, "{modifier}");
+                VisualTestContext::from_window(window, cx).simulate_mouse_up(point(px(100.), px(30.)), MouseButton::Left, Default::default());
+                close_all(cx, window, &pages);
+            });
+        }
     }
 
     #[test]
@@ -4703,6 +4705,7 @@ mod tests {
             press_key(cx, window, "escape");
             draw(cx, window);
             TOLD.take();
+            VisualTestContext::from_window(window, cx).simulate_mouse_move(point(px(100.), px(90.)), None, Default::default());
             wheel(cx);
             assert!(places() != before, "a freed wheel scrolls the page again");
             assert!(emitted(&["wheel"]).is_empty());
