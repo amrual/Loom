@@ -5020,6 +5020,7 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testALedWindowGivesTheFocusOfAPageInsideAViewToTheApp() throws {
         prepareDesktopText()
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let frame = CGRect(x: 0, y: 0, width: 200, height: 40)
         let inner = try LoomView(document: LoomCompiler.compile(#"TextField("Name").id("name")"#), context: context(.standard), frame: frame, trust: .app)
         let view = try LoomView(document: LoomCompiler.compile(#"Media("slot").frame(width: 200, height: 40)"#), context: context(.standard), frame: frame, media: { _, _ in LoomViewSlot(inner) }, trust: .app)
