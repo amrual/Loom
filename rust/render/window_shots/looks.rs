@@ -287,3 +287,50 @@ fn a_leaning_card_keeps_its_anchor_its_depth_its_shadow_and_the_corners_of_its_p
     assert!(left >= 30. && top >= 25. && right <= 130. && bottom <= 95., "{:?}", bounds(&round));
     assert!([[31., 26.], [128., 26.], [31., 93.], [128., 93.]].iter().all(|&[x, y]| round.rgb(x, y) == [255; 3]));
 }
+
+#[test]
+fn a_spinner_asks_for_twenty_five_frames_per_second_without_painting_its_page_anew() {
+    for look in ["", ".blur(3)"] {
+        let shown = Shown::open_at(&format!("Spinner().frame(width: 20, height: 20){look}"), [100., 100.], 1., 0.025);
+        let page = shown.page.snapshot().unwrap();
+        let scene = page.display.drawing().unwrap();
+        assert_eq!(scene.wake, None, "{look}");
+        assert!((scene.frame_wake().unwrap() - 0.015).abs() < 0.0001, "{look}");
+    }
+}
+
+#[test]
+fn dust_asks_for_pictures_only_while_its_window_is_active() {
+    let media = |still: bool| format!("Rect().frame(width: 120, height: 80).particles(style: \"spoiler\", stationary: {still}, revealed: false)");
+    for view in [media(true), media(false), "Text { Span(\"Hidden words\").spoiler() }.font(24)".into()] {
+        let mut shown = Shown::open(&view, 200., 160., 1.);
+        for (now, inactive, wake) in [(1., false, Some(1. / 30.)), (2., true, None), (4., true, None), (10., false, Some(1. / 30.))] {
+            shown.surface.inactive = inactive;
+            assert_eq!(shown.at(now).wake(), wake, "{view} {now}");
+        }
+    }
+}
+
+#[test]
+fn a_panel_is_drawn_again_only_when_the_pointer_changes_its_views() {
+    use crate::desktop::stage::soft::panel::panel_draws;
+    let drawn = panel_draws();
+    let mut shown = Shown::open(r##"Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: "#000000") {
+        Panel3D(.texture, width: 2) {
+            VStack(spacing: 0) {
+                Rect().fill("#ff0000").hoverColor("#00ff00").frame(width: 100, height: 50)
+                Rect().fill("#0000ff").frame(width: 100, height: 50)
+            }
+        }.frame(width: 100, height: 100).material(.unlit)
+    }.frame(width: 200, height: 200)"##, 200., 200., 1.);
+    shown.shot();
+    for (now, x, y, color, drawings) in [
+        (0.1, 100., 125., [255, 0, 0], 1), (1., 110., 125., [255, 0, 0], 1), (1.1, 20., 20., [255, 0, 0], 1),
+        (1.2, 100., 75., [0, 255, 0], 2), (2., 120., 80., [0, 255, 0], 2),
+        (2.1, 120., 125., [255, 0, 0], 3), (3., 120., 130., [255, 0, 0], 3),
+    ] {
+        let shot = shown.at(now).hover(x, y).at(now).shot();
+        assert_eq!(shot.rgb(100., 75.), color, "{x} {y}");
+        assert_eq!(panel_draws() - drawn, drawings, "{x} {y}");
+    }
+}

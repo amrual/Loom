@@ -49,7 +49,6 @@ extension UserPreludeTests {
         var active: LoomScreenResolver.Skin?
         LoomScreenResolver.activeSkin = { active }
         let store = LoomUserPrelude()
-        store.retainedCount = 0
         var open: Set<String> = ["settings.main"]
         store.subscribedIDs = { open }
         let resolver = install(store)
@@ -70,6 +69,7 @@ extension UserPreludeTests {
                 #endif
                 active = next
                 store.componentsChanged()
+                LoomUserPrelude.purgeRetained()
                 LoomAppearance.afterChange { revealed = true }
                 XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: main).1, .userPrelude(next.source))
                 XCTAssertEqual(resolver.resolve(id: "settings.rows", bundled: rows).1, .userPrelude(next.source))
@@ -140,19 +140,6 @@ extension UserPreludeTests {
         XCTAssertEqual(resolver.resolve(id: "settings.rows", bundled: try bundled("settings.rows")).1, .userPrelude(next.source))
         XCTAssertTrue(store.waitUntilIdle())
         XCTAssertEqual(text(resolver.resolve(id: "settings.rows", bundled: try bundled("settings.rows")).0), "14")
-    }
-
-    func testStashedSkinsAreBounded() throws {
-        var active: LoomScreenResolver.Skin?
-        LoomScreenResolver.activeSkin = { active }
-        let store = LoomUserPrelude()
-        store.stashedCount = 2
-        _ = install(store)
-        for inset in 21...25 {
-            active = skin(inset: inset, file: "s\(inset)")
-            settle(store) { $0.componentsChanged() }
-        }
-        XCTAssertEqual(store.stashedKeys.count, 2)
     }
 
     func testADebugRelaunchAfterARebuildShowsTheLastCopiesUntilTheWarmUpReplacesThem() throws {

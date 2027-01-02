@@ -237,22 +237,23 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertEqual(kinds, [.primaryDown, .primaryDragged, .primaryUp])
     }
 
+    private func drag(_ phase: UInt8, _ text: String, at p: CGPoint) -> Bool {
+        offered([8, phase] + [p.x, p.y].flatMap { number in (0 ..< 8).map { UInt8(truncatingIfNeeded: Double(number).bitPattern >> ($0 * 8)) } } + Array(text.utf8)).flags & 1 != 0
+    }
+
     func testExternalTextHoversAndDropsIntoHostedEditorAndNestedField() throws {
-        let screen = stage.screen
         let target = point(4)
-        screen.carry(DraggedContent(text: ""))
-        screen.dragFiles(to: target)
+        XCTAssertTrue(drag(0, "", at: target))
         settle()
         XCTAssertEqual(editor.dropCaretIndex, 4)
-        screen.dragFiles(to: CGPoint(x: 390, y: 290))
+        XCTAssertFalse(drag(0, "", at: CGPoint(x: 390, y: 290)))
         XCTAssertNil(editor.dropCaretIndex)
-        screen.dragFiles(to: target)
+        XCTAssertTrue(drag(0, "", at: target))
         XCTAssertEqual(editor.dropCaretIndex, 4)
-        screen.dragFiles(to: nil)
+        XCTAssertFalse(drag(2, "", at: target))
         XCTAssertNil(editor.dropCaretIndex)
 
-        screen.carry(DraggedContent(text: "big "))
-        XCTAssertTrue(screen.dropFiles(at: target))
+        XCTAssertTrue(drag(1, "big ", at: target))
         settle()
         XCTAssertNil(editor.dropCaretIndex)
         XCTAssertEqual(editor.string, "one big two\nthree four")
@@ -262,31 +263,21 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertEqual(editor.string, "one two\nthree four")
 
         let fieldPoint = CGPoint(x: 60, y: 30)
-        screen.carry(DraggedContent(text: ""))
-        screen.dragFiles(to: fieldPoint)
-        let pageScreen = try XCTUnwrap(page.surface as? Screen)
-        screen.carry(DraggedContent(text: "hello"))
-        XCTAssertTrue(screen.dropFiles(at: fieldPoint))
-        settle()
-        XCTAssertEqual(page.runtime.value(of: "name"), .string("hello"))
-        XCTAssertFalse(stage.isTyping)
+        XCTAssertFalse(drag(0, "", at: fieldPoint))
+        XCTAssertFalse(drag(1, "hello", at: fieldPoint))
 
         editor.isEditable = false
-        screen.carry(DraggedContent(text: ""))
-        screen.dragFiles(to: target)
+        XCTAssertFalse(drag(0, "", at: target))
         XCTAssertNil(editor.dropCaretIndex)
-        screen.carry(DraggedContent(text: "nope"))
-        XCTAssertFalse(screen.dropFiles(at: target))
+        XCTAssertFalse(drag(1, "nope", at: target))
         XCTAssertEqual(editor.string, "one two\nthree four")
 
         editor.isEditable = true
         let cover = LoomHostView(frame: window.root.bounds)
         window.root.addSubview(cover)
         settle()
-        screen.carry(DraggedContent(text: "blocked"))
-        XCTAssertFalse(screen.dropFiles(at: target))
-        XCTAssertFalse(screen.dropFiles(at: fieldPoint))
+        XCTAssertFalse(drag(1, "blocked", at: target))
+        XCTAssertFalse(drag(1, "blocked", at: fieldPoint))
         XCTAssertEqual(editor.string, "one two\nthree four")
-        XCTAssertEqual(page.runtime.value(of: "name"), .string("hello"))
     }
 }

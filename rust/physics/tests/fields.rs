@@ -95,3 +95,45 @@ fn a_vertical_vortex_ignores_height_and_axis_length() {
     let push = vortex.acceleration(V3::new(3., 7., 0.), V3::ZERO, V3::new(0., 100., 0.), 1);
     assert_eq!([push.x, push.y, push.z], [0., 0., -4.]);
 }
+
+#[test]
+fn magnet_and_vortex_handle_large_finite_and_non_finite_coordinates() {
+    let magnet = Field { strength: 10., ..field(FieldKind::Magnet) };
+    assert_eq!(magnet.acceleration(V3::new(1e20, 0., 0.), V3::ZERO, V3::ZERO, 1), V3::new(-10., 0., 0.));
+    assert_eq!(magnet.acceleration(V3::new(f32::MAX, 0., 0.), V3::ZERO, V3::ZERO, 1), V3::new(-10., 0., 0.));
+
+    let wide_magnet = Field { center: V3::new(f32::MAX, 0., 0.), strength: 10., ..field(FieldKind::Magnet) };
+    assert_eq!(wide_magnet.acceleration(V3::new(-f32::MAX, 0., 0.), V3::ZERO, V3::ZERO, 1), V3::new(10., 0., 0.));
+
+    let bounded_magnet = Field { strength: 10., radius: 1e20, ..field(FieldKind::Magnet) };
+    assert_eq!(bounded_magnet.acceleration(V3::new(5e19, 0., 0.), V3::ZERO, V3::ZERO, 1), V3::new(-5., 0., 0.));
+    assert_eq!(bounded_magnet.acceleration(V3::new(2e20, 0., 0.), V3::ZERO, V3::ZERO, 1), V3::ZERO);
+
+    let vortex = Field { strength: 10., vector: V3::new(0., 1., 0.), ..field(FieldKind::Vortex) };
+    assert_eq!(vortex.acceleration(V3::new(1e20, 0., 0.), V3::ZERO, V3::ZERO, 1), V3::new(0., 0., -10.));
+
+    let huge_axis_vortex = Field { strength: 10., vector: V3::new(0., f32::MAX, 0.), ..field(FieldKind::Vortex) };
+    assert_eq!(huge_axis_vortex.acceleration(V3::new(1., 0., 0.), V3::ZERO, V3::ZERO, 1), V3::new(0., 0., -10.));
+
+    let huge_vortex_both = Field { strength: 10., vector: V3::new(0., f32::MAX, 0.), ..field(FieldKind::Vortex) };
+    assert_eq!(huge_vortex_both.acceleration(V3::new(f32::MAX, 0., 0.), V3::ZERO, V3::ZERO, 1), V3::new(0., 0., -10.));
+
+    let boxed = Field { half: Some(V3::splat(1e21)), strength: 10., ..field(FieldKind::Magnet) };
+    for bad in [
+        V3::new(f32::NAN, 0., 0.),
+        V3::new(f32::INFINITY, 0., 0.),
+        V3::new(f32::NEG_INFINITY, 0., 0.),
+    ] {
+        assert_eq!(magnet.acceleration(bad, V3::ZERO, V3::ZERO, 1), V3::ZERO, "{bad:?}");
+        assert_eq!(vortex.acceleration(bad, V3::ZERO, V3::ZERO, 1), V3::ZERO, "{bad:?}");
+        assert_eq!(boxed.acceleration(bad, V3::ZERO, V3::ZERO, 1), V3::ZERO, "{bad:?}");
+    }
+
+    for tiny in [V3::ZERO, V3::new(1e-20, 0., 0.), V3::new(-f32::MIN_POSITIVE, 0., 0.)] {
+        assert_eq!(magnet.acceleration(tiny, V3::ZERO, V3::ZERO, 1), V3::ZERO, "{tiny:?}");
+        assert_eq!(vortex.acceleration(tiny, V3::ZERO, V3::ZERO, 1), V3::ZERO, "{tiny:?}");
+    }
+
+    let neg_radius = Field { strength: -10., radius: -5., ..field(FieldKind::Magnet) };
+    assert_eq!(neg_radius.acceleration(V3::new(1e20, 0., 0.), V3::ZERO, V3::ZERO, 1), V3::new(10., 0., 0.));
+}

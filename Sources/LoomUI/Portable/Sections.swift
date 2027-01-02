@@ -2,10 +2,6 @@ import CLoomBridge
 import Foundation
 import LoomCore
 
-private final class LoomSectionSlotSource {
-    weak var sections: LoomSections?
-}
-
 public final class LoomSections {
     public static let settleDuration: TimeInterval = LoomPagingState.settleDuration
 
@@ -31,13 +27,13 @@ public final class LoomSections {
         self.pages = pages
         host = Host(contents ?? Array(repeating: nil, count: pages.count))
         hostsContent = contents == nil
-        let source = LoomSectionSlotSource()
+        weak var sections: LoomSections?
 #if LOOM_PORTABLE
-        view = LoomView(document: LoomPlans.sections, frame: frame, media: { element, _ in source.sections.flatMap { $0.pages.index(ofSlot: element.image).flatMap($0.host.slot) } }, trust: .app)
+        view = LoomView(document: LoomPlans.sections, frame: frame, media: { element, _ in sections.flatMap { $0.pages.index(ofSlot: element.image).flatMap($0.host.slot) } }, trust: .app)
 #else
-        view = LoomMacPageView.chrome(LoomPlans.sections, context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame, media: { element, _ in source.sections.flatMap { $0.pages.index(ofSlot: element.image).flatMap($0.host.slot) } })
+        view = LoomMacPageView.chrome(LoomPlans.sections, context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame, media: { element, _ in sections.flatMap { $0.pages.index(ofSlot: element.image).flatMap($0.host.slot) } })
 #endif
-        source.sections = self
+        sections = self
         view.adoptLayer(true)
         view.backgroundToken = "clear"
         view.showOverflow()
@@ -193,6 +189,7 @@ public final class LoomSections {
         switch step {
         case .none: break
         case let .begin(delta):
+            laidOutRightToLeft = frame.rtl
             catchSettle()
             track(CGFloat(delta))
         case let .track(delta): track(CGFloat(delta))

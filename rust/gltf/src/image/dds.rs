@@ -65,16 +65,6 @@ const TWO: [(u32, u16); 64] = [
     (0x15151010, 0x0005),
     (0x54540404, 0x8001),
 ];
-const SHARES: [Shares; 8] = shares_of([
-    [0; 4],
-    [0, 21, 43, 64],
-    [0, 9, 18, 27],
-    [37, 46, 55, 64],
-    [0, 4, 9, 13],
-    [17, 21, 26, 30],
-    [34, 38, 43, 47],
-    [51, 55, 60, 64],
-]);
 fn widened(lanes: u64, width: usize) -> u64 {
     lanes << (8 - width) | lanes >> (2 * width - 8) & LANES
 }
@@ -92,6 +82,135 @@ fn bc7(src: &[u8]) -> Option<Block> {
         _ => return None,
     })
 }
+#[inline(always)]
+fn bc7_pack(lanes: u64) -> u32 {
+    let lanes = lanes & LANES;
+    let joined = lanes | (lanes >> 8);
+    (joined as u32 & 0x0000_ffff) | ((joined >> 16) as u32 & 0xffff_0000)
+}
+
+#[inline(always)]
+fn bc7_mix(a: u64, b: u64, weight: u64) -> u32 {
+    bc7_pack(
+        a.wrapping_mul(64 - weight)
+            .wrapping_add(b.wrapping_mul(weight))
+            .wrapping_add(0x0020_0020_0020_0020)
+            >> 6,
+    )
+}
+
+#[inline(always)]
+fn bc7_fill<const C: usize>([a, b]: [u64; 2]) -> [u32; C] {
+    let mut out = [0u32; C];
+    match C {
+        4 => {
+            out[..4].copy_from_slice(&[
+                bc7_pack(a),
+                bc7_mix(a, b, 21),
+                bc7_mix(a, b, 43),
+                bc7_pack(b),
+            ]);
+        }
+        8 => {
+            out[..8].copy_from_slice(&[
+                bc7_pack(a),
+                bc7_mix(a, b, 9),
+                bc7_mix(a, b, 18),
+                bc7_mix(a, b, 27),
+                bc7_mix(a, b, 37),
+                bc7_mix(a, b, 46),
+                bc7_mix(a, b, 55),
+                bc7_pack(b),
+            ]);
+        }
+        _ => {
+            out[..16].copy_from_slice(&[
+                bc7_pack(a),
+                bc7_mix(a, b, 4),
+                bc7_mix(a, b, 9),
+                bc7_mix(a, b, 13),
+                bc7_mix(a, b, 17),
+                bc7_mix(a, b, 21),
+                bc7_mix(a, b, 26),
+                bc7_mix(a, b, 30),
+                bc7_mix(a, b, 34),
+                bc7_mix(a, b, 38),
+                bc7_mix(a, b, 43),
+                bc7_mix(a, b, 47),
+                bc7_mix(a, b, 51),
+                bc7_mix(a, b, 55),
+                bc7_mix(a, b, 60),
+                bc7_pack(b),
+            ]);
+        }
+    }
+    out
+}
+
+#[inline(always)]
+fn bc7_paint<const S: usize, const W: usize, const C: usize>(
+    ends: &[[u64; 2]],
+    mut groups: u32,
+    mut indices: u128,
+) -> Block {
+    let palettes: [[u32; C]; S] = std::array::from_fn(|s| bc7_fill::<C>(ends[s]));
+    let mask = C - 1;
+    let mut block = [[0; 4]; 16];
+    let mut lo = indices as u64;
+    for pixel in &mut block[..8] {
+        let set = match S {
+            1 => 0,
+            2 => (groups & 1) as usize,
+            _ => (groups & 3).min(2) as usize,
+        };
+        *pixel = palettes[set][lo as usize & mask].to_le_bytes();
+        lo >>= W;
+        groups >>= 2;
+    }
+    indices >>= 8 * W;
+    let mut hi = indices as u64;
+    for pixel in &mut block[8..] {
+        let set = match S {
+            1 => 0,
+            2 => (groups & 1) as usize,
+            _ => (groups & 3).min(2) as usize,
+        };
+        *pixel = palettes[set][hi as usize & mask].to_le_bytes();
+        hi >>= W;
+        groups >>= 2;
+    }
+    block
+}
+
+#[inline(always)]
+fn bc7_paint_dual<const CW: usize, const CC: usize, const AW: usize, const AC: usize>(
+    color: [u64; 2],
+    opacity: [u64; 2],
+    mut color_bits: u128,
+    mut alpha_bits: u128,
+) -> Block {
+    let c_pal = bc7_fill::<CC>(color);
+    let a_pal = bc7_fill::<AC>(opacity);
+    let mut block = [[0; 4]; 16];
+    let mut clo = color_bits as u64;
+    let mut alo = alpha_bits as u64;
+    for pixel in &mut block[..8] {
+        *pixel = (c_pal[clo as usize & (CC - 1)] | a_pal[alo as usize & (AC - 1)]).to_le_bytes();
+        clo >>= CW;
+        alo >>= AW;
+    }
+    color_bits >>= 8 * CW;
+    alpha_bits >>= 8 * AW;
+    let mut chi = color_bits as u64;
+    let mut ahi = alpha_bits as u64;
+    for pixel in &mut block[8..] {
+        *pixel = (c_pal[chi as usize & (CC - 1)] | a_pal[ahi as usize & (AC - 1)]).to_le_bytes();
+        chi >>= CW;
+        ahi >>= AW;
+    }
+    block
+}
+
 fn bc7_block<const MODE: usize>(bits: u128) -> Block {
     let (sets, partition, rgb, alpha, pbits, primary, secondary) = [
         (3, 4, 4, 0, 2, 3, 0),
@@ -140,20 +259,17 @@ fn bc7_block<const MODE: usize>(bits: u128) -> Block {
         };
         *end = color | opacity << 48
     }
-    let shares = |width: usize| {
-        let rows = 1 << width >> 2;
-        &SHARES[rows..rows * 2]
-    };
     let indices = spaced(bits >> at, u32::from(anchors), primary);
     if secondary == 0 {
-        let colors = mixes::<false>(&ends[..sets], shares(primary));
-        return paint(&colors, groups, indices, primary, primary);
+        return match MODE {
+            0 => bc7_paint::<3, 3, 8>(&ends, groups, indices),
+            1 => bc7_paint::<2, 3, 8>(&ends, groups, indices),
+            2 => bc7_paint::<3, 2, 4>(&ends, groups, indices),
+            6 => bc7_paint::<1, 4, 16>(&ends, groups, indices),
+            _ => bc7_paint::<2, 2, 4>(&ends, groups, indices),
+        };
     }
     let others = spaced(bits >> (at + 16 * primary - 1), 1, secondary);
-    let mut planes = [(indices, primary), (others, secondary)];
-    if swap {
-        planes.swap(0, 1)
-    }
     let lane = 16 * if rotation == 0 { 3 } else { rotation - 1 };
     let ends = ends[0].map(|end| {
         let turned = (end >> 48 ^ end >> lane) & 255;
@@ -161,12 +277,15 @@ fn bc7_block<const MODE: usize>(bits: u128) -> Block {
     });
     let [color, opacity] =
         [!(255 << lane), 255 << lane].map(|kept: u64| ends.map(|end| end & kept));
-    let [mut block, other] = [(color, planes[0]), (opacity, planes[1])].map(|(ends, plane)| {
-        let colors = mixes::<false>(&[ends], shares(plane.1));
-        paint(&colors, 0, plane.0, plane.1, plane.1)
-    });
-    join(&mut block, other);
-    block
+    if MODE == 4 {
+        if swap {
+            bc7_paint_dual::<3, 8, 2, 4>(color, opacity, others, indices)
+        } else {
+            bc7_paint_dual::<2, 4, 3, 8>(color, opacity, indices, others)
+        }
+    } else {
+        bc7_paint_dual::<2, 4, 2, 4>(color, opacity, indices, others)
+    }
 }
 fn ramp(src: &[u8]) -> Option<[u8; 16]> {
     let bits = u64::from_le_bytes(*src.first_chunk()?) >> 16;

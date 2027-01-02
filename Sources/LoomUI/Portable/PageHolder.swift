@@ -175,7 +175,7 @@ package extension LoomMacPageView {
             let existing = element.renderObject as? LoomNativeControl
             if existing == nil, releasedNatives.contains(element) { continue }
             weak var made: LoomNativeControl?
-            guard let control = existing ?? (isField ? nil : pendingChildViews.take(for: element) ?? makeChildDocumentControl(element.slot) ?? reusableMedia[element.style.image]?.popLast()) ?? (isField ? makeHostField : media)?(element.slot, { [weak self] value in
+            guard let control = existing ?? (isField ? nil : pendingChildViews.take(for: element, id: id) ?? makeChildDocumentControl(element.slot) ?? reusableMedia[element.style.image]?.popLast()) ?? (isField ? makeHostField : media)?(element.slot, { [weak self] value in
                 guard let self, let made, let element = slots.mounts.values.first(where: { $0.element.renderObject === made })?.element else { return }
                 if element.kind == .textField {
                     LoomNativeControlChange.apply(value, to: element, in: session) { _ in [] }

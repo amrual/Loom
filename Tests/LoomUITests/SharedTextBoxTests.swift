@@ -342,11 +342,11 @@ final class SharedTextBoxTests: XCTestCase {
         let second = system.box(for: underlined)
         XCTAssertFalse(first === second)
         let third = system.box(for: struck)
-        XCTAssertNil(system.cachedBox(plain, width: .greatestFiniteMagnitude))
+        XCTAssertNil(system.cached(plain, width: .greatestFiniteMagnitude))
         XCTAssertTrue(system.box(for: struck) === third)
         XCTAssertTrue(system.box(for: underlined) === second)
         XCTAssertFalse(system.box(for: plain) === first)
-        XCTAssertNil(system.cachedBox(struck, width: .greatestFiniteMagnitude))
+        XCTAssertNil(system.cached(struck, width: .greatestFiniteMagnitude))
         XCTAssertTrue(system.box(for: underlined) === second)
     }
 
@@ -441,18 +441,15 @@ final class TextHighlightTests: XCTestCase {
 
     func testMovingAHighlightDoesNotShapeTheTextAgain() throws {
         let text = "The meeting near the station moved to Thursday عندما نلتقي 🎉 so please bring photos and coffee for everyone"
-        for prepares in [false, true] {
-            let system = TextSystem(theme: .light)
-            system.sharedBoxes = LoomSharedTextBoxes(limit: 64)
-            for word in ["me", "meet", "meeting", "s", "station", "Thursday", "photos and coffee", "The", "one"] {
-                let key = key(spans(text, try XCTUnwrap(text.range(of: word))))
-                if prepares { system.prepare([(key, [180])], exact: [0]) }
-                let box = try XCTUnwrap(system.box(for: key, width: 180))
-                XCTAssertGreaterThan(box.lines.count, 1)
-                XCTAssertFalse(box.inkRanges.isEmpty)
-            }
-            XCTAssertEqual(system.layouts, 1)
+        let system = TextSystem(theme: .light)
+        system.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+        for word in ["me", "meet", "meeting", "s", "station", "Thursday", "photos and coffee", "The", "one"] {
+            let key = key(spans(text, try XCTUnwrap(text.range(of: word))))
+            let box = try XCTUnwrap(system.box(for: key, width: 180))
+            XCTAssertGreaterThan(box.lines.count, 1)
+            XCTAssertFalse(box.inkRanges.isEmpty)
         }
+        XCTAssertEqual(system.layouts, 1)
     }
 
     func testTypingInASearchShapesEachTextOnce() throws {
@@ -513,7 +510,6 @@ final class TextHighlightTests: XCTestCase {
             warm.sharedBoxes = LoomSharedTextBoxes(limit: 64)
             cold.sharedBoxes = nil
             for width in [CGFloat.greatestFiniteMagnitude, CGFloat.random(in: 60...440, using: &random).rounded()] {
-                if round.isMultiple(of: 3) { warm.prepare([(key, [width])], exact: [0]) }
                 let actual = try XCTUnwrap(warm.box(for: key, width: width)), expected = try XCTUnwrap(cold.box(for: key, width: width))
                 let label = "\(key.spans) \(key.font) limit \(key.lineLimit) truncation \(key.truncation) width \(width)"
                 rounds += 1
@@ -551,22 +547,6 @@ final class TextHighlightTests: XCTestCase {
         system.theme = hidden
         XCTAssertFalse(system.adopt(dark))
         XCTAssertTrue(try XCTUnwrap(system.box(for: key, width: 170)).inkRanges.isEmpty)
-    }
-
-    func testAKeptBoxIsReusedOnlyInItsOwnThemeAndWidth() throws {
-        let text = "Bring photos to the station tomorrow", key = key(spans(text, try XCTUnwrap(text.range(of: "station"))))
-        let shown = TextSystem(theme: .light), opened = TextSystem(theme: .light)
-        let box = try XCTUnwrap(shown.box(for: key, width: 300))
-        opened.sharedBoxes = nil
-        XCTAssertNil(opened.reuse([box], maxWidth: 40))
-        XCTAssertTrue(opened.reuse([box], maxWidth: 300) === box)
-        XCTAssertTrue(opened.box(for: key, width: 300) === box)
-        XCTAssertEqual(opened.layouts, 0)
-        shown.theme = .dark
-        XCTAssertTrue(shown.box(for: key, width: 300) === box)
-        let dark = try pixels(box, .dark)
-        XCTAssertNil(TextSystem(theme: .light).reuse([box], maxWidth: 300))
-        XCTAssertEqual(try pixels(box, .dark), dark)
     }
 
     func testAnEllipsisHasTheColourItHadBefore() throws {

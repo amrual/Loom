@@ -855,6 +855,23 @@ fn status_and_warm_counts() {
 }
 
 #[test]
+fn the_tables_of_the_last_three_skins_come_back() {
+    use plan::{Plan, ResultKind};
+    let root = Root::new();
+    let mut plan = Plan::default();
+    plan.disk = Some(Arc::new(root.cache()));
+    for key in ["1", "2", "3", "4", "5"] {
+        let (pass, ..) = plan.begin(key, "skin", None).unwrap();
+        plan.record(pass, "a", "", ResultKind::Failed(key.into()), false).unwrap();
+    }
+    plan.clear(false);
+    let kept: Vec<_> = plan.stashed.iter().map(|table| table.prelude.as_str()).collect();
+    assert_eq!(kept, ["5", "4", "3"]);
+    assert!(!plan.restore("2", "skin"));
+    assert!(plan.restore("3", "skin"));
+}
+
+#[test]
 fn open_screens_lead_and_opening_claims_one_later_screen() {
     use plan::{Ids, Plan};
     let root = Root::new();

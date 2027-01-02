@@ -34,6 +34,8 @@ mod code_tests;
 #[cfg(test)]
 mod disabled_tests;
 #[cfg(test)]
+mod swipe_rule_tests;
+#[cfg(test)]
 mod state_tests;
 #[cfg(test)]
 mod document_tests;
@@ -5031,8 +5033,13 @@ VStack {
                 },
                 broke: Some(true),
             }, None);
+            assert_eq!(cache.find(30.0, 30.0).is_some(), w > 10.0);
         }
         assert_eq!(cache.extra.len(), 4);
+        for w in [25.0, 20.0, 15.0, 10.0] {
+            assert_eq!(hit(cache.find(w, w)), Some((w, 34.0, true, Some(true))));
+        }
+        assert_eq!(hit(cache.find_ideal()), want);
     }
 }
 

@@ -174,9 +174,14 @@ impl Page {
 
 pub(super) extern "C" fn pinched(is_rotation: bool, phase: u32, x: f32, y: f32, amount: f32) {
     if let Some(page) = touched() {
+        let (at, amount) = ([x.into(), y.into()], amount.into());
+        let looked = page.looked_over();
+        if looked.is_none() && page.host_takes_pinch(is_rotation, phase, at, amount) {
+            return;
+        }
         let phase = PHASES.get(phase as usize).copied().unwrap_or(PHASE_NONE);
-        let (page, at) = page.looked_over().unwrap_or((page, [x.into(), y.into()]));
-        page.pinch(is_rotation, phase, at, amount.into());
+        let (page, at) = looked.unwrap_or((page, at));
+        page.pinch(is_rotation, phase, at, amount);
     }
 }
 
