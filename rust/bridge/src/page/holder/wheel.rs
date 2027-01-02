@@ -117,6 +117,11 @@ impl Holder {
         steps
     }
 
+    pub fn notched(&self, now: f64) -> Option<u64> {
+        let (_, time) = self.gesture.last?;
+        self.gesture.took_last.flatten().filter(|_| now - time <= REST).map(|held| held.page)
+    }
+
     pub fn sweeping(&self) -> Option<u64> {
         let (at, _) = self.gesture.last?;
         self.gesture.latched.filter(|_| at == self.at).map(|held| held.page)
