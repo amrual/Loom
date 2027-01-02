@@ -19,6 +19,7 @@ pub enum Pointer {
     RightRelease,
     Leave,
     Cancel,
+    Lost,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -281,7 +282,7 @@ impl Holder {
 
     pub fn pointer(&mut self, pointer: Pointer, at: Point, inner: impl Fn(&str, Point) -> Option<Held>) -> Vec<Step> {
         self.at = at;
-        self.rests = !matches!(pointer, Pointer::Leave | Pointer::Cancel);
+        self.rests = !matches!(pointer, Pointer::Leave | Pointer::Cancel | Pointer::Lost);
         self.keys_to = None;
         let mut steps = Vec::new();
         match pointer {
@@ -332,7 +333,7 @@ impl Holder {
                 }
                 steps.push(Step { page: self.page, pointer, at: None });
             }
-            Pointer::Cancel => {
+            Pointer::Cancel | Pointer::Lost => {
                 self.to_press(self.press, pointer, at, &inner, &mut steps);
                 if matches!(self.right, Some(Press::Inner(_))) {
                     self.to_press(self.right, pointer, at, &inner, &mut steps);
@@ -381,7 +382,7 @@ impl Holder {
             let press = if right { self.right } else { self.press };
             if let Some(Press::Inner(held)) = press && !self.is_shown(held, &shown) {
                 *(if right { &mut self.right } else { &mut self.press }) = Some(Press::Gone);
-                steps.push(Step { page: held.page, pointer: Pointer::Cancel, at: Some(Point::default()) });
+                steps.push(Step { page: held.page, pointer: Pointer::Lost, at: Some(Point::default()) });
             }
         }
         if matches!(self.keys, Keys::Inner(held) if !self.is_shown(held, &shown)) {
@@ -467,7 +468,7 @@ impl Holder {
                 match self.local(held, at).filter(|_| self.is_shown(held, &|name| inner(name, Point::default()))) {
                     Some(local) => steps.push(Step { page: held.page, pointer, at: Some(local) }),
                     None => {
-                        steps.push(Step { page: held.page, pointer: Pointer::Cancel, at: Some(Point::default()) });
+                        steps.push(Step { page: held.page, pointer: Pointer::Lost, at: Some(Point::default()) });
                         return Some(Press::Gone);
                     }
                 }
@@ -726,7 +727,7 @@ mod tests {
         assert_eq!(window.send(DRAG, 40., 100.), [told("outer", DRAG, 40., 100.)]);
         window.send(Pointer::Cancel, 40., 100.);
         window.send(Pointer::RightPress, 40., 100.);
-        assert_eq!(window.gone(), [told("child", Pointer::Cancel, 0., 0.), told("child", Pointer::Leave, 30., 50.), told("outer", HOVER, 40., 100.)]);
+        assert_eq!(window.gone(), [told("child", Pointer::Lost, 0., 0.), told("child", Pointer::Leave, 30., 50.), told("outer", HOVER, 40., 100.)]);
         assert_eq!(window.send(Pointer::RightRelease, 40., 20.), []);
     }
 
@@ -777,7 +778,7 @@ mod tests {
         let mut window = Window::open(EMBEDDED);
         window.send(Pointer::Press, 40., 100.);
         assert_eq!(window.gone(), [
-            told("child", Pointer::Cancel, 0., 0.), told("child", Pointer::Leave, 30., 50.), told("outer", HOVER, 40., 100.),
+            told("child", Pointer::Lost, 0., 0.), told("child", Pointer::Leave, 30., 50.), told("outer", HOVER, 40., 100.),
         ]);
         assert_eq!(window.send(DRAG, 40., 20.), []);
         assert_eq!(window.send(Pointer::Release, 40., 20.), []);

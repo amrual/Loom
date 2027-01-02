@@ -1,4 +1,5 @@
 use super::*;
+use crate::desktop::program::Mouse;
 use gpui::{ScrollDelta, ScrollEvent, TouchPhase};
 use std::cell::RefCell;
 
@@ -480,4 +481,43 @@ fn a_covering_page_keeps_a_file_from_the_page_below_only_if_it_has_a_drop_target
         });
         assert_eq!(tidy(heard.take()), expected, "{above}");
     }
+}
+
+#[test]
+fn the_second_button_keeps_a_slider_drag_in_an_inner_page() {
+    let child = r#"state volume = 0
+        Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 60).onChange { emit("changed", newValue) }"#;
+    let inner = r#"VStack(spacing: 0) { Rect().frame(width: 200, height: 40)
+        Media("child").frame(width: 200, height: 60) }"#;
+    let outer = r#"state volume = 0
+        VStack(spacing: 0) { Rect().frame(width: 200, height: 40)
+        Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 60).onChange { emit("changed", newValue) } }"#;
+    let mut seen = Vec::new();
+    for (source, is_inner) in [(outer, false), (inner, true)] {
+        for second in [[100_f64, 20.], [100., 70.]] {
+            let heard = Heard::default();
+            let events = watched(source, [200., 100.], |index, page, _| {
+                page.wait(1. / 60.);
+                match index {
+                    0 => {
+                        if is_inner {
+                            embed(page, "child", child, &heard, false);
+                        }
+                    }
+                    1 => (),
+                    2 => hold(page, 8., 70.),
+                    3 => {
+                        page.mouse(Mouse::Pressed, second, true, 1);
+                        page.mouse(Mouse::Released, second, true, 1);
+                    }
+                    4 => mouse_at(page, 150., 70., true),
+                    5 => let_go(page, 150., 70.),
+                    _ => return false,
+                }
+                true
+            });
+            seen.push(tidy([events, heard.take()].concat()));
+        }
+    }
+    assert!(seen.iter().all(|changes| changes.len() == 2 && changes[0].ends_with("0.16") && changes[1].ends_with("3.0")), "window then inner page, second press outside and inside the slider: {seen:?}");
 }

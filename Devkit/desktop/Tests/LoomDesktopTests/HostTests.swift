@@ -114,27 +114,6 @@ final class HostTests: ScreenTestCase {
         XCTAssertEqual(try shot("--click", "185,20", "--key", "left"), cells[2])
     }
 
-    func testTheSecondButtonKeepsASliderDragInAnEmbeddedScreen() throws {
-        for second in [CGPoint(x: 100, y: 20), CGPoint(x: 100, y: 70)] {
-            let window = try make("VStack(spacing: 0) { Rect().frame(width: 200, height: 40); Media(\"screen:child\").frame(width: 200, height: 60) }")
-            let child = try make("""
-            state volume = 0
-            Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 60)
-                .onChange { emit("changed", newValue) }
-            """)
-            var changes: [String] = []
-            child.hear { _, args in changes.append(contentsOf: args.map(\.text)) }
-            window.embedded = { $0 == "screen:child" ? child : nil }
-            window.frame(size, scale: 1, time: 0)
-            let end = CGPoint(x: 150, y: 70)
-            window.down(CGPoint(x: 8, y: 70), button: 0, clicks: 1, modifiers: 0)
-            window.click(second, button: 1)
-            window.move(end, held: true)
-            window.up(end, button: 0, clicks: 1, modifiers: 0)
-            XCTAssertEqual(changes, ["0.16", "3"])
-        }
-    }
-
     func testAnImageTakesItsNaturalSizeOnceDecoded() throws {
         let folder = try temporaryFolder()
         let page = folder.appendingPathComponent("page.loom"), media = folder.appendingPathComponent("media.json")
