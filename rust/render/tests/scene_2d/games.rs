@@ -694,6 +694,39 @@ Physics(paused: {paused}, bounds: false, world: [1000, 1000], camera: .fixed(at:
 }
 
 #[test]
+fn the_camera_moves_presses_with_the_views() {
+    let mut page = opened(
+        r##"
+state taps = 0
+state fixed = 0
+ZStack(align: .topLeading) {
+    Physics(gravity: [0, 0], bounds: false, camera: .fixed(at: [500, 300], zoom: 2)) {
+        Rectangle().fill("#ff0000").frame(width: 20, height: 20).offset(x: 500, y: 300).onTap { taps += 1 }.id("card")
+        Rectangle().fill("#ff0000").frame(width: 20, height: 20).offset(x: 460, y: 290).body(.dynamic, drag: true).id("ball")
+    }.frame(width: 160, height: 120).id("world")
+    Rectangle().fill("#0000ff").frame(width: 60, height: 20).onTap { fixed += 1 }
+}.frame(width: 160, height: 120)
+"##,
+        160.,
+        120.,
+    );
+    page.run(2, 60.);
+    assert_eq!(page.drawn("card"), [100., 80.]);
+    for (x, y, taps, fixed) in [(118., 98., 1, 0), (125., 98., 1, 0), (78., 98., 1, 0), (10., 10., 1, 1)] {
+        page.tap(x, y);
+        assert_eq!([page.state("taps"), page.state("fixed")], [taps, fixed].map(Is::Int), "{x} {y}");
+    }
+    let [x, y] = page.drawn("ball");
+    close(x, 20., 0.001);
+    close(y, 60., 0.001);
+    assert!(page.pointer(4, [x, y]));
+    page.pointer(5, [60., 60.]);
+    page.run(60, 60.);
+    close(page.drawn("ball")[0], 60., 6.);
+    page.pointer(6, [60., 60.]);
+}
+
+#[test]
 fn a_page_without_its_camera_shows_and_presses_the_plain_view() {
     let mut page = opened(
         r##"

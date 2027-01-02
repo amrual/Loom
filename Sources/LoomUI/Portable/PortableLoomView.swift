@@ -30,8 +30,6 @@ public protocol LoomViewSurface: AnyObject {
     var showsInputCaptureHint: Bool { get }
     func hideInputCaptureHint()
     func takesGameKey(_ name: String, down: Bool, isRepeat: Bool) -> Bool
-    func capturesGesture(_ kind: LoomEventKind, at point: CGPoint) -> Bool
-    func deliverGesture(_ event: LoomInputEvent, at point: CGPoint)
     func passEvent()
     var isComposingText: Bool { get }
     func conceal(_ element: Element, _ hidden: Bool)
@@ -180,8 +178,6 @@ public extension LoomViewSurface {
     var showsInputCaptureHint: Bool { false }
     func hideInputCaptureHint() {}
     func takesGameKey(_ name: String, down: Bool, isRepeat: Bool) -> Bool { false }
-    func capturesGesture(_ kind: LoomEventKind, at point: CGPoint) -> Bool { false }
-    func deliverGesture(_ event: LoomInputEvent, at point: CGPoint) {}
     func passEvent() {}
     var isComposingText: Bool { false }
     func conceal(_ element: Element, _ hidden: Bool) {}

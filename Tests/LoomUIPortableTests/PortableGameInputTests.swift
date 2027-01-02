@@ -19,8 +19,6 @@ final class PortableGameInputTests: XCTestCase {
             heard.append("\(name) \(down) \(isRepeat)")
             return taken.contains(name)
         }
-        func capturesGesture(_ kind: LoomEventKind, at point: CGPoint) -> Bool { kind == .scroll && point.y < 50 }
-        func deliverGesture(_ event: LoomInputEvent, at point: CGPoint) { heard.append("\(event.eventKind) \(Int(point.x)),\(Int(point.y))") }
     }
 
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
@@ -94,16 +92,11 @@ func told(_ name: String, _ modifiers: LoomModifierFlags = [], repeats: Bool = f
         XCTAssertFalse(view.inputCaptureHintShown)
     }
 
-    func testOnlyGesturesOverAVisibleHandlerAreCaptured() throws {
+    func testAGestureIsLeftToThePageUntilTheMouseIsHeld() throws {
         let (view, surface) = try game()
-        XCTAssertTrue(view.capturesGesture(pointer(.scroll, 60)))
-        XCTAssertFalse(view.capturesGesture(pointer(.scroll, 100)))
-        XCTAssertFalse(view.capturesGesture(pointer(.scroll, 20)))
-        XCTAssertFalse(view.capturesGesture(pointer(.magnify, 60)))
+        XCTAssertFalse(view.capturesGesture(pointer(.scroll, 60)))
         surface.holdsPointer = true
         XCTAssertTrue(view.capturesGesture(pointer(.magnify, 20)))
-        view.deliverCapturedGesture(pointer(.scroll, 60))
-        XCTAssertEqual(surface.heard, ["scroll 10,20"])
     }
 
     func testAHeldMouseTakesMovesAndGesturesOnly() throws {
@@ -114,7 +107,6 @@ func told(_ name: String, _ modifiers: LoomModifierFlags = [], repeats: Bool = f
         XCTAssertTrue(view.routeCapturedPointer(pointer(.moved, 60)))
         XCTAssertTrue(view.routeCapturedPointer(pointer(.scroll, 60)))
         XCTAssertFalse(view.routeCapturedPointer(pointer(.primaryDown, 60)))
-        XCTAssertEqual(surface.heard, ["scroll 10,20"])
     }
 
     func testAnOfferedEventReachesAMonitorOnce() {
