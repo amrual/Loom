@@ -1622,6 +1622,27 @@ mod tests {
     }
 
     #[test]
+    fn the_default_boost_settles_back_to_the_clock_speed() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let record = Input::Record(&[
+            ("speed", Input::Double(0.5)),
+            ("boost", Input::Double(0.5)),
+            ("boostDuration", Input::Double(2.0)),
+            ("key", Input::Int(1)),
+        ])
+        .value(&constants, &mut arena)
+        .unwrap();
+        let clock = ClockSpec::read(Values { constants: &constants, arena: &arena }, record).unwrap().unwrap();
+        assert_eq!(clock.rate(None), 0.5);
+        assert!((clock.rate(Some(0.0)) - 0.75).abs() < 1e-9);
+        assert!(clock.rate(Some(0.5)) > 0.6875);
+        assert!((clock.rate(Some(1.0)) - 0.625).abs() < 1e-3);
+        assert!(clock.rate(Some(1.5)) < 0.5625);
+        assert_eq!(clock.rate(Some(2.5)), 0.5);
+    }
+
+    #[test]
     fn anchor_clock_follows_curve_and_continues_after_duration() {
         let constants = Constants::default();
         let mut arena = Arena::default();
@@ -1812,6 +1833,45 @@ mod tests {
         let (_, untrusted_atlas, untrusted_partial) = read_textures(values, textures, false).unwrap();
         assert!(untrusted_atlas.is_none());
         assert!(untrusted_partial);
+    }
+
+    #[test]
+    fn glyph_atlases_admit_their_own_records_and_bound_unique_glyphs() {
+        let constants = Constants::default();
+        let read = |fields: &[(&str, Input<'_>)]| {
+            let mut arena = Arena::default();
+            let textures = Input::List(&[Input::Record(fields)]).value(&constants, &mut arena).unwrap();
+            read_textures(Values { constants: &constants, arena: &arena }, textures, true).unwrap()
+        };
+        let (textures, atlas, partial) = read(&[
+            ("glyphs", Input::Text("0123456789.,")),
+            ("size", Input::Int(32)),
+            ("weight", Input::Text("semibold")),
+        ]);
+        assert_eq!(textures, [None, None]);
+        assert!(!partial);
+        let atlas = atlas.unwrap();
+        assert_eq!(atlas.glyphs.len(), 12);
+        assert_eq!(atlas.size, Some(32.));
+        assert_eq!(atlas.weight.as_deref(), Some("semibold"));
+        let many: String = (0x4e00..0x4e00 + 300).map(|code| char::from_u32(code).unwrap()).collect();
+        let rejected: &[(&str, &[(&str, Input<'_>)])] = &[
+            ("empty", &[("glyphs", Input::Text(""))]),
+            ("size", &[("glyphs", Input::Text("12")), ("size", Input::Int(900))]),
+            ("asset", &[("glyphs", Input::Text("12")), ("asset", Input::Text("x"))]),
+            ("grid", &[("glyphs", Input::Text("12")), ("grid", Input::List(&[Input::Int(2), Input::Int(1)]))]),
+            ("colour", &[("glyphs", Input::Text("12")), ("colour", Input::Text("red"))]),
+            ("count", &[("glyphs", Input::Text(&many))]),
+        ];
+        for (case, fields) in rejected {
+            let (textures, atlas, partial) = read(fields);
+            assert_eq!(textures, [None, None], "{case}");
+            assert!(atlas.is_none() && partial, "{case}");
+        }
+        let (textures, atlas, partial) = read(&[("glyphs", Input::Text("1121"))]);
+        assert_eq!(textures, [None, None]);
+        assert!(!partial);
+        assert_eq!(atlas.unwrap().glyphs.iter().map(|glyph| &**glyph).collect::<Vec<_>>(), ["1", "2"]);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import CLoomBridge
 import LoomCore
 import LoomCoreAnimationCA
 import LoomGeometry
@@ -16,7 +17,7 @@ final class TextPathLetters {
     private let size: CGSize
     private let scale: CGFloat
     private var state = LoomTextPathLayout.State()
-    private(set) var moves = false
+    let moves: Bool
     var placed: LoomTextPathSpec? { state.placed }
     var carried: CGFloat { state.carried }
     private let layout: LoomTextPathSpec
@@ -26,44 +27,34 @@ final class TextPathLetters {
     static let maxClusters = LoomTextPathLayout.maxClusters
     static let animationKey = LoomTextPathLayout.animationKey
 
-    init?(box: TextBox, spec: LoomTextPathSpec, color: CGColor, bounds: CGRect, scale rawScale: CGFloat, inset: Insets, align: Align, space: CGColorSpace) {
+    init?(box: TextBox, spec: LoomTextPathSpec, color: CGColor, bounds: CGRect, scale rawScale: CGFloat, inset: Insets, align: Align,
+          space: CGColorSpace, host: CALayer, animate: Bool, carried: CGFloat) {
         guard let atlas = LoomGlyphAtlas.make(box: box, color: color, bounds: bounds, scale: rawScale, inset: inset, align: align, space: space, limit: TextPathLetters.maxClusters) else { return nil }
         let layerScale = max(1, rawScale)
-        let pens = TextPathLetters.pens(box)
         let container = LetterLayer()
         container.frame = bounds
         container.contentsScale = layerScale
-        let glyphInputs = atlas.glyphs.map { g in
-            LoomTextPathLayout.GlyphInput(
-                line: g.line,
-                location: g.location,
-                frame: g.frame,
-                origin: box.origins.indices.contains(g.line) ? box.origins[g.line] : .zero
-            )
+        let glyphs = atlas.glyphs.map { g in
+            let origin = box.origins.indices.contains(g.line) ? box.origins[g.line] : .zero
+            return LoomVectorGlyph(line: Int64(g.line), location: Int64(g.location), frame: g.frame.pathVectorRect, origin: (origin.x, origin.y))
         }
-        let layouts = LoomTextPathLayout.clusterLayouts(
-            lineCount: box.lines.count,
-            boxHeight: box.size.height,
-            atlasOrigin: atlas.at,
-            pens: pens,
-            glyphs: glyphInputs,
-            centered: spec.centered,
-            copies: spec.copies,
-            tracking: spec.tracking
-        )
+        let text = LoomVectorTextBox(lines: Int64(box.lines.count), height: box.size.height, origin: (atlas.at.x, atlas.at.y), is_centered: spec.centered)
+        guard let plan = state.place(spec: spec, bounds: bounds, animate: animate, carried: carried,
+                                     now: host.convertTime(CACurrentMediaTime(), from: nil), box: text, pens: Self.pens(box), glyphs: glyphs) else { return nil }
         var clusters: [Cluster] = []
-        clusters.reserveCapacity(layouts.count)
-        for item in layouts {
-            let g = atlas.glyphs[item.glyphIndex]
-            let l = LetterLayer()
-            l.contents = atlas.image
-            l.contentsScale = layerScale
-            l.contentsRect = g.cell
-            l.bounds = CGRect(origin: .zero, size: g.frame.size)
-            l.anchorPoint = item.anchorPoint
-            l.position = item.center
-            container.addSublayer(l)
-            clusters.append(Cluster(layer: l, distance: item.distance, copy: item.copy))
+        clusters.reserveCapacity(plan.placements.count)
+        for copy in 0..<spec.copies {
+            for item in plan.layouts {
+                let g = atlas.glyphs[item.glyph]
+                let layer = LetterLayer()
+                layer.contents = atlas.image
+                layer.contentsScale = layerScale
+                layer.contentsRect = g.cell
+                layer.bounds = CGRect(origin: .zero, size: g.frame.size)
+                layer.anchorPoint = CGPoint(x: item.anchor.0, y: item.anchor.1)
+                container.addSublayer(layer)
+                clusters.append(Cluster(layer: layer, distance: item.distance, copy: copy))
+            }
         }
         layout = spec
         self.container = container
@@ -72,6 +63,8 @@ final class TextPathLetters {
         self.color = color
         size = bounds.size
         scale = rawScale
+        moves = animate
+        show(plan)
     }
 
     func matches(_ box: TextBox, _ color: CGColor, _ size: CGSize, _ scale: CGFloat) -> Bool {
@@ -97,17 +90,15 @@ final class TextPathLetters {
         state.travelled(spec: spec, now: (host ?? container).convertTime(CACurrentMediaTime(), from: nil))
     }
 
-    func place(_ spec: LoomTextPathSpec, bounds: CGRect, animate: Bool, carried: CGFloat = 0) {
-        let clusterSpecs = clusters.map { LoomTextPathLayout.ClusterSpec(distance: $0.distance, copy: $0.copy) }
-        moves = animate
-        guard let plan = state.place(
-            spec: spec,
-            bounds: bounds,
-            animate: animate,
-            carried: carried,
-            now: container.convertTime(CACurrentMediaTime(), from: nil),
-            clusters: clusterSpecs
-        ) else { return }
+    func place(_ spec: LoomTextPathSpec, bounds: CGRect) {
+        guard state.placed != spec else { return }
+        let letters = clusters.map { LoomVectorCluster(distance: $0.distance, copy: Int64($0.copy)) }
+        guard let plan = state.place(spec: spec, bounds: bounds, animate: moves, carried: 0,
+                                     now: container.convertTime(CACurrentMediaTime(), from: nil), clusters: letters) else { return }
+        show(plan)
+    }
+
+    private func show(_ plan: LoomTextPathLayout.PlacementPlan) {
         LoomLayerTransaction.begin(animated: false)
         for (c, at) in zip(clusters, plan.placements) {
             c.layer.position = at.point

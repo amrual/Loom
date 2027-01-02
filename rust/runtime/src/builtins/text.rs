@@ -30,7 +30,7 @@ pub fn contains_right_to_left(mut text: &str) -> bool {
     text.chars().any(|c| c == '\u{200f}' || is_right_to_left_script(c))
 }
 
-pub(crate) fn strong_direction(paragraph: &str) -> Option<bool> {
+pub fn strong_direction(paragraph: &str) -> Option<bool> {
     let mut isolates = 0usize;
     for c in paragraph.chars() {
         match c as u32 {

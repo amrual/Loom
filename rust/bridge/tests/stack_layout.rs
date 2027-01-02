@@ -481,3 +481,19 @@ fn randomized_stacks_match_the_quadratic_shrink_pass() {
     hash = hash.wrapping_mul(31) ^ digest(&wide_stack(), 900.);
     assert_eq!(hash, 0x5788_c1c5_2d67_e65a);
 }
+
+#[test]
+fn a_flexible_spacer_keeps_text_at_both_edges() {
+    let source = r#"HStack { Text("ab"); Spacer(); Text("cd") }"#;
+    let frames = place(source, [200., 40.], Metrics::Fixed).visible();
+    assert_eq!(frames[1][0], 0.);
+    assert_eq!(frames[3][0] + frames[3][2], 200.);
+}
+
+#[test]
+fn higher_priority_text_keeps_its_measured_width() {
+    let source = r#"HStack(spacing: 0) { Text("aaaaaaaaaaaaaaaaaaaa"); Text("bbbbbbbbbbbbbbbbbbbb").priority(1) }"#;
+    let frames = place(source, [200., 100.], Metrics::Fixed).visible();
+    assert_eq!(frames[1][2], 60.);
+    assert_eq!(frames[2][2], 140.);
+}

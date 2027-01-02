@@ -14,6 +14,12 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         var events: [String] = []
         var takesPinch = false
         var secretTexts: [String: String] = [:]
+        var hits = 0
+
+        func hit(_ point: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
+            hits += 1
+            return session.runtime.pageHit(point, match)
+        }
 
         func setSecretText(_ text: String?, for name: String) { secretTexts[name] = text; events.append("secret \(name)") }
         func focusInput(_ element: Element, selectAll: Bool) -> Bool { events.append("\(selectAll ? "select" : "focus") \(element.style.id)"); return true }
@@ -209,8 +215,13 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         XCTAssertEqual(view.elements(where: { !$0.style.id.isEmpty }, limit: 1).count, 1)
         XCTAssertTrue(view.hasControl(at: CGPoint(x: 5, y: 5)))
         XCTAssertFalse(view.hasControl(at: CGPoint(x: 5, y: 50)))
+        let hits = surface.hits
         XCTAssertTrue(view.click(at: CGPoint(x: 5, y: 5)))
         XCTAssertIdentical(view.activeElement, button)
+        XCTAssertEqual(surface.hits, hits + 1)
+        XCTAssertFalse(view.click(at: CGPoint(x: 5, y: 50)))
+        XCTAssertNil(view.activeElement)
+        XCTAssertEqual(surface.hits, hits + 2)
     }
 
     func testHitsFollowTheClaimsOfTheHost() {

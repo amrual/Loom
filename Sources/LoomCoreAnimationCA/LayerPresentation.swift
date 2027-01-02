@@ -84,7 +84,7 @@ public enum LoomLayerPresentation {
         return (min(within, duration), duration)
     }
 
-    private static func eased(_ function: CAMediaTimingFunction?, _ fraction: Double) -> Double {
+    fileprivate static func eased(_ function: CAMediaTimingFunction?, _ fraction: Double) -> Double {
         guard let function else { return fraction }
         var c1: [Float] = [0, 0], c2: [Float] = [0, 0]
         function.getControlPoint(at: 1, values: &c1)
@@ -195,11 +195,7 @@ extension LoomResidualCurve {
         if let s = a as? CASpringAnimation { return t >= s.duration ? 1 : spring(s, t) }
         guard let b = a as? CABasicAnimation, b.duration > 0 else { return 1 }
         let x = min(max(t / b.duration, 0), 1)
-        guard let f = b.timingFunction else { return x }
-        var c1: [Float] = [0, 0], c2: [Float] = [0, 0]
-        f.getControlPoint(at: 1, values: &c1)
-        f.getControlPoint(at: 2, values: &c2)
-        return min(max(LoomAnimationTiming.bezier(Double(c1[0]), Double(c1[1]), Double(c2[0]), Double(c2[1]), x), 0), 1)
+        return min(max(LoomLayerPresentation.eased(b.timingFunction, x), 0), 1)
     }
 
     package static func spring(_ s: CASpringAnimation, _ t: Double) -> Double {

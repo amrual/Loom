@@ -44,16 +44,20 @@ extension LoomRowPins {
         if let glide, !move.glide.isEmpty {
             follower.follow(layer, times: move.glide.map(\.time), values: move.glide.map(\.value), base: shift, content: glide.content)
         }
-        if !move.release.isEmpty, let transition {
+        if let first = move.release.first, let transition {
             let key: String
-            if let slide = rowSlide, move.release.count == 2, move.release[0].time == 0, abs(move.release[0].value - slide.distance) < 0.01 {
+            if let slide = rowSlide, move.release.count == 2, first.time == 0, abs(first.value - slide.distance) < 0.01 {
                 key = LoomRowMotion.positionKey
                 layer.add(slide.animation, forKey: key)
             } else {
                 key = nextMotionKey()
                 layer.removeAnimation(forKey: LoomRowMotion.positionKey)
-                LoomRowMotion.installVerticalKeyframes(on: layer, values: move.release.map(\.value), progress: move.release.map { CGFloat($0.time) },
-                    duration: transition.duration, timing: transition.timing, key: key)
+                let start = min(0, first.time)
+                let animation = LoomRowMotion.verticalKeyframes(values: move.release.map { NSValue(point: CGPoint(x: 0, y: $0.value)) },
+                                                                keyTimes: move.release.map { NSNumber(value: $0.time - start) }, duration: transition.duration)
+                if start < 0 { animation.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + start * transition.duration }
+                animation.timingFunction = transition.timing
+                layer.add(animation, forKey: key)
             }
             if changes.departing, releaseTrack == nil { releaseTrack = (layer, key) }
         }

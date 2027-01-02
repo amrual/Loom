@@ -211,7 +211,7 @@ fn host_link(units: &[u16], atom: Range<usize>, word: usize) -> Option<Range<usi
     }
     let mut end = domain.end;
     if end < atom.end {
-        return Some(domain);
+        return Some(unprefixed(units, domain));
     }
     if units.get(end) == Some(&COLON) {
         let digits = run(&units[end + 1..], DIGIT);
@@ -223,7 +223,18 @@ fn host_link(units: &[u16], atom: Range<usize>, word: usize) -> Option<Range<usi
     if matches!(units.get(end), Some(&(HASH | SLASH | QUESTION))) {
         end = tail_end(units, end, false);
     }
-    Some(domain.start..end)
+    Some(unprefixed(units, domain.start..end))
+}
+
+fn unprefixed(units: &[u16], link: Range<usize>) -> Range<usize> {
+    let prefix = run_of_hebrew(&units[link.clone()]);
+    let next = link.start + prefix + 1;
+    let prefixed = prefix > 0 && units.get(next - 1) == Some(&MINUS) && host(units, next, false).is_some() && run_of_hebrew(&units[next..link.end]) == 0;
+    if prefixed { next..link.end } else { link }
+}
+
+fn run_of_hebrew(units: &[u16]) -> usize {
+    units.iter().take_while(|&&unit| (0x0591..=0x05F4).contains(&unit) && unit != 0x05BE).count()
 }
 
 fn domain(units: &[u16], atom: Range<usize>) -> Option<Range<usize>> {

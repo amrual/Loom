@@ -3,16 +3,14 @@
 #import <AppKit/AppKit.h>
 #import <CoreImage/CoreImage.h>
 
-typedef struct { uint64_t id; size_t length; uint32_t state; uint32_t reason; } Answer;
 typedef struct { uint32_t kind, flags; double frame[4], color[4], radii[4], args[6], shift[2], inner[2]; } LayerStyle;
 typedef bool (*Sink)(uintptr_t,uint32_t,uint64_t,uint64_t,uint32_t,const LayerStyle *,const uint8_t *,size_t,const uint64_t *,size_t);
 extern bool loom_ca_scene_asset(uint64_t,size_t,size_t,const uint8_t *,size_t) __attribute__((weak_import));
-extern Answer loom_ca_open_direct(void) __attribute__((weak_import));
 
-extern uint32_t loom_ca_present(uint64_t,uint64_t,double,bool,uintptr_t,Sink,double) __attribute__((weak_import));
+extern uint32_t loom_ca_present(uint64_t *,uint64_t,double,bool,uintptr_t,Sink,double) __attribute__((weak_import));
 extern LoomMacSlideTurn loom_ca_slide(uint64_t,uint64_t,const LoomMacSlideMove *,size_t,uint32_t,double,double,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_inside(uint64_t,uint64_t,uint32_t,uint32_t,uintptr_t,Sink) __attribute__((weak_import));
-extern bool loom_ca_route(uint64_t,uint64_t,uint32_t,uint32_t,uint32_t) __attribute__((weak_import));
+extern bool loom_ca_route(uint64_t *,uint64_t,uint32_t,uint32_t,uint32_t) __attribute__((weak_import));
 extern uint64_t loom_ca_anchor(uint64_t,uint64_t,uint32_t,uint32_t) __attribute__((weak_import));
 extern bool loom_bridge_free(uint64_t) __attribute__((weak_import));
 
@@ -2029,9 +2027,8 @@ static void finishPooledLayers(LoomMacDisplay *display) {
 }
 
 - (void)routePage:(uint64_t)page index:(NSUInteger)index node:(uint32_t)node ordinal:(uint32_t)ordinal {
-    if (!loom_ca_open_direct || !loom_ca_route) return;
-    if (!_handle) _handle = loom_ca_open_direct().id;
-    loom_ca_route(_handle,page,(uint32_t)index,node,ordinal);
+    if (!loom_bridge_free || !loom_ca_route) return;
+    loom_ca_route(&_handle,page,(uint32_t)index,node,ordinal);
 }
 
 static NSArray<CALayer *> *wallpaperTiles(CALayer *layer, BOOL tiles) {
@@ -3582,7 +3579,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
 }
 
 - (BOOL)advanceTo:(CFTimeInterval)time {
-    uint32_t result = loom_ca_present(_handle,_presentingPage,_backing,_raisesInScrolls,(uintptr_t)(__bridge void *)self,apply,time);
+    uint32_t result = loom_ca_present(&_handle,_presentingPage,_backing,_raisesInScrolls,(uintptr_t)(__bridge void *)self,apply,time);
     if ((result & 3) == 1 && _afterPresent) _afterPresent();
     if (result & 4) return (result & 8) != 0;
     if (result == 2) _fallbackReason = @"Cannot advance the Mac page";
@@ -3594,13 +3591,12 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     _fallbackReason = nil;
     if (!_enabled) _fallbackReason = @"Rust UI is switched off";
     else if (!NSThread.isMainThread) _fallbackReason = @"Core Animation requires the main thread";
-    else if (!loom_ca_open_direct || !loom_ca_present || !loom_bridge_free) _fallbackReason = @"Mac display bridge is unavailable";
+    else if (!loom_ca_present || !loom_bridge_free) _fallbackReason = @"Mac display bridge is unavailable";
     else {
-        if (!_handle) _handle = loom_ca_open_direct().id;
         _presentingPage = page;
         CALayer *content = contentLayer(_root);
         content.bounds = (CGRect){content.bounds.origin,_root.bounds.size};
-        uint32_t result = loom_ca_present(_handle,page,scale,_raisesInScrolls,(uintptr_t)(__bridge void *)self,apply,0);
+        uint32_t result = loom_ca_present(&_handle,page,scale,_raisesInScrolls,(uintptr_t)(__bridge void *)self,apply,0);
         _backing = scale;
         if (_wantsFrames) _wantsFrames((result & 4) != 0);
         result &= ~4u;

@@ -32,7 +32,7 @@ final class DirectPageAddonLimitsTests: LoomUITestCase {
                 XCTAssertFalse(direct.playbackActive)
                 XCTAssertTrue(direct.routesKeys)
             }
-            return try Page(id, target, [:], .init(), LoomStandalonePageEvents.shared)
+            return try Page(id, target, [:], .init(), nil)
         }
         let widget = application("widget")
         let direct = try XCTUnwrap(widget.platformView as? LoomMacPageView)

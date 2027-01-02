@@ -33,7 +33,7 @@ private final class LoomDrawerSource {
 
 public final class LoomDrawer {
     public let view: LoomView
-    public private(set) var content: LoomView
+    public private(set) var content: any LoomPageView
     public let motion: LoomDrawerMotion
     public var maximumPanelWidth: CGFloat { get { number("maximumWidth") } set { set("maximumWidth", .double(Double(newValue))) } }
     public var minimumGap: CGFloat { get { number("gap") } set { set("gap", .double(Double(newValue))) } }
@@ -46,7 +46,7 @@ public final class LoomDrawer {
     private var keyMonitor: LoomEventMonitor?
     private let source = LoomDrawerSource()
 
-    public init(content: LoomView, motion: LoomDrawerMotion = .named(nil)) {
+    public init(content: any LoomPageView, motion: LoomDrawerMotion = .named(nil)) {
         self.content = content
         self.motion = motion
         let source = self.source
@@ -108,7 +108,7 @@ public final class LoomDrawer {
         send("open")
     }
 
-    public func replaceContent(_ next: LoomView) {
+    public func replaceContent(_ next: any LoomPageView) {
         guard next !== content else { return }
         content = next
         send("replace")

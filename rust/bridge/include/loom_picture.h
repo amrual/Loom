@@ -29,17 +29,23 @@ typedef struct {
     uint32_t corners;
     bool hidden, protectedContent, clips, hard, gradient, hasFill, hasBorder, hasPicture, hasPath, hasPage, hasPrevious;
 } LoomPictureHostLayer;
-typedef struct { LoomPictureRect frame; bool hasPage; } LoomPictureHostArea;
+typedef struct { LoomBridgeAnswer answer; LoomPictureRect frame; double scale; size_t width, height; } LoomPictureCanvas;
+typedef struct {
+    LoomPictureCanvas canvas;
+    LoomPictureRect area;
+    LoomBridgeAnswer requests;
+    uint64_t plan;
+    uint32_t count;
+    bool hasPage, reused;
+} LoomPictureDrawingResult;
 typedef LoomPictureHostLayer (*LoomPictureHostRead)(uint64_t host, size_t index, bool measuring);
 
-LoomPictureHostArea loom_picture_host_area(uint64_t host, LoomPictureHostRead _Nonnull read, bool snapshot, LoomPictureRect visible, double scale);
-LoomBridgeAnswer loom_picture_host_draw(uint64_t host, LoomPictureHostRead _Nonnull read, uint64_t canvas, LoomPictureRect placement, double scale, float opacity, bool capture, bool snapshot);
+LoomPictureDrawingResult loom_picture_host_draw(uint64_t host, LoomPictureHostRead _Nonnull read, uint64_t canvas, LoomPictureRect placement, double scale, float opacity, bool capture, bool snapshot, LoomPictureRect visible, LoomPictureRect cached);
 typedef struct { uint64_t key; LoomPictureRect device, frame; size_t width, height; uint32_t kind; bool stale; LoomBridgeAnswer pixels; } LoomPictureTile;
 enum { LOOM_TILE_PAINT = 1, LOOM_TILE_RETIRE, LOOM_TILE_CLEAR, LOOM_TILE_UPDATE, LOOM_TILE_SHOW };
 bool loom_picture_tiles_invalidate(uint64_t id, bool whole, LoomPictureRect rect);
 LoomBridgeAnswer loom_picture_tiles_prepare(uint64_t id, double width, double height, double scale, bool planned, LoomPictureRect view);
 LoomPictureTile loom_picture_tiles_next(uint64_t id, bool painted, uint64_t canvas);
-typedef struct { LoomBridgeAnswer answer; LoomPictureRect frame; double scale; size_t width, height; } LoomPictureCanvas;
 LoomPictureCanvas loom_picture_layer_open(LoomPictureRect frame, double requested, bool fit);
 LoomBridgeAnswer loom_picture_context_render(const uint8_t *_Nullable packet, size_t length);
 #endif

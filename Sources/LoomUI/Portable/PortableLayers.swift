@@ -201,13 +201,10 @@ open class SimpleLayer: LoomHostLayer {
         return (image, mask)
     }
 
-    var drawnContent: (image: LoomPixelImage, frame: CGRect)? { nil }
-
     public var paintedPicture: (image: LoomPixelImage, frame: CGRect, tint: LoomColor?)? {
         if let stencil, let frame = stencil.layer.pictureFrame {
             return (stencil.image, frame.offsetBy(dx: stencil.layer.runFrame.minX, dy: stencil.layer.runFrame.minY), shownBackground)
         }
-        if let drawn = drawnContent { return (drawn.image, drawn.frame, nil) }
         guard let picture else { return nil }
         let place = placement(picture), frame = place.frame
         if place.nearest, let sharp = sharpened(picture, to: frame.size) { return (sharp, frame, contentsTint) }

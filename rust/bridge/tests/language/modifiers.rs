@@ -166,3 +166,15 @@ fn a_view_with_a_name_of_its_own_becomes_the_kind_it_stands_for() {
     assert_eq!(refusal("LazyGrid(.horizontal, columns: 2) { Text(\"a\") }"), "LazyGrid needs columns: or minCellWidth:");
     assert_eq!(refusal("LazyVGrid { Text(\"a\") }"), "LazyVGrid needs columns: or minCellWidth:");
 }
+
+#[test]
+fn horizontal_scroll_stores_the_reveal_target_as_text() {
+    let doc = compile(r#"ScrollView(.horizontal, reveal: "a") { Text("x") }"#);
+    let node = &doc.nodes[doc.root as usize];
+    assert_eq!(node.kind, NodeKind::Hscroll);
+    assert_eq!(node.prop(Text), Some(&PropValue::Constant("a".into())));
+    assert_eq!(compile(r#"ScrollView(axis: "horizontal") { Text("x") }"#).nodes.last().unwrap().kind, NodeKind::Hscroll);
+    assert_eq!(compile(r#"ScrollView(.vertical) { Text("x") }"#).nodes.last().unwrap().kind, NodeKind::Scroll);
+    refusal(r#"ScrollView(reveal: "a") { Text("x") }"#);
+    refusal(r#"ScrollView(.diagonal) { Text("x") }"#);
+}

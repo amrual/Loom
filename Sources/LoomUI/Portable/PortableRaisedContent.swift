@@ -53,14 +53,15 @@ extension LoomView {
         }
     }
 
-    func syncRaisedContent(media: some Sequence<Element>, hosted views: @autoclosure () -> [(element: Element, view: LoomHostView)]) {
+    func syncRaisedContent() {
         (scrollRaises, viewsInRaisedParts) = ([], [])
         guard runtime.document.uses(.aboveNatives) || liftsOverMedia || asksRaised, let page = presentedPage else { return }
         asksRaised = liftsOverMedia
-        let slots = Dictionary(pageSlots.mounts.map { (ObjectIdentifier($0.value.element), Int(truncatingIfNeeded: $0.key)) }, uniquingKeysWith: { $1 })
         var hosted: [Int: LoomHostView] = [:]
-        for (element, view) in views() { if let id = slots[ObjectIdentifier(element)] { hosted[id] = view } }
-        let shownMedia = media.compactMap { slots[ObjectIdentifier($0)] }
+        for (id, slot) in pageSlots.mounts {
+            if let view = hostedView(for: slot.element), view.superview === self { hosted[Int(truncatingIfNeeded: id)] = view }
+        }
+        let shownMedia = mounted.compactMap { $0.kind == .media ? pageSlots.keys[ObjectIdentifier($0)].map(Int.init(truncatingIfNeeded:)) : nil }
         guard var reply = page.observe([.string("hostedPlanes"), .int(raiseFlags), .list(shownMedia.map(Value.int)), .list(hosted.keys.sorted().map(Value.int))]),
               let scrolls = reply.count() else { return }
         for _ in 0 ..< scrolls {

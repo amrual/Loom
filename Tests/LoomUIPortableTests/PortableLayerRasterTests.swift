@@ -71,11 +71,7 @@ final class PortableLayerRasterTests: XCTestCase {
             let layer = LoomGradientLayer(frame: CGRect(x: 0, y: 0, width: 36, height: 24))
             layer.colors = ["text", "accent", "background"].map { theme.color(nil, default: $0) }
             layer.cornerRadius = 5
-            for scale in [1, 1.5, 2] as [CGFloat] {
-                layer.contentsScale = scale
-                let standalone = try XCTUnwrap(layer.drawnContent.flatMap { LoomBitmap.packedRows($0.image) })
-                XCTAssertEqual(standalone, try pixels(layer, layer.frame, scale: scale))
-            }
+            try assertEachPixelAgrees(layer, "theme gradient")
         }
         let ends: [(CGPoint, CGPoint)] = [(CGPoint(x: 0.5, y: 0), CGPoint(x: 0.5, y: 1)), (CGPoint(x: 0, y: 0.5), CGPoint(x: 1, y: 0.5)), (CGPoint(x: 0.1, y: 0), CGPoint(x: 1, y: 0.7)), (CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.5, y: 0.5))]
         for type in [LoomGradientLayer.Kind.axial, .radial, .conic] {

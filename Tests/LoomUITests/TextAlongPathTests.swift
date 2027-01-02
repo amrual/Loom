@@ -12,7 +12,7 @@ final class TextAlongPathTests: XCTestCase {
     }
 
     func render(_ source: String) throws -> (LoomView, NSWindow, TextLayer) {
-        let view = try loomView(source, width: 400, height: 400, encoded: true)
+        let view = try loomView(source, width: 400, height: 400, images: FakeImageSource(), encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window, try XCTUnwrap(textLayers(in: view.rustPage?.shownContent).first))

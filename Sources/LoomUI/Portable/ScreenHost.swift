@@ -308,7 +308,7 @@ public extension NavigationBarStyle {
     }
 }
 
-public extension LoomView {
+public extension LoomPageView {
     func setNavigationBar(_ bar: Value, slots: NavigationBarSlots, previous: NavigationBarSlots) {
         runtime.set("bar", bar)
         if slots.center !== previous.center || slots.trailing !== previous.trailing {

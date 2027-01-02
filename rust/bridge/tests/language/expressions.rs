@@ -596,3 +596,41 @@ VStack { for i in range(150) { Text(\"\\(probe.slow(i)) \\(count(filter(steps, x
     assert!(matches!(opened, Err(OpenError::Runtime(Error::Limit("evaluation time")))));
     assert!(host.0.load(Relaxed) < 150);
 }
+
+#[test]
+fn interpolation_formats_arithmetic_branches_collections_and_nil() {
+    let page = Page::new(r##"state n = 5
+state list = [3, 1, 2]
+Text("\(n * 2 + 1) \(n > 3 ? "big" : "small") \(plural(n, "# file", "# files")) \(sort(list)) \(fixed(1 / 3.0, 2)) \(list.count) \(nil ?? "d") \(compact(12345))")"##);
+    assert_eq!(page.texts(), ["11 big 5 files [1, 2, 3] 0.33 3 d 12.3K"]);
+}
+
+#[test]
+fn long_constant_and_dynamic_lists_keep_their_last_item() {
+    let constants = (0..1000).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+    let dynamic = ["n"; 300].join(", ");
+    let mut page = Page::new(&format!(r#"state n = 7
+state a = [{constants}]
+Text("\(count(a)) \(count([{dynamic}])) \(a[999]) \([{dynamic}][299])")"#));
+    assert_eq!(page.texts(), ["1000 300 999 7"]);
+    page.set("n", 8);
+    assert_eq!(page.texts(), ["1000 300 999 8"]);
+}
+
+#[test]
+fn localization_reorders_arguments_and_preserves_literal_markers() {
+    let page = Page::new(r#"Text(l10n("%2$@ — last used %1$@", "today", "1 TON"))"#);
+    assert_eq!(page.texts(), ["1 TON — last used today"]);
+    for (format, values, expected) in [
+        ("%1$@ and %2$d of %1$@", vec!["a", "3"], "a and 3 of a"),
+        ("%d of %@", vec!["3", "all"], "3 of all"),
+        ("{1}, {0} and %@", vec!["x", "y"], "y, x and x"),
+        ("%@ / %@", vec!["%@", "b"], "%@ / b"),
+        ("50%% of %@ and 5% left", vec!["it"], "50% of it and 5% left"),
+        ("%1$dm %2$@ %3$@ {5} %", vec!["5", "x"], "5m x %3$@ {5} %"),
+        ("Ünïcode 👍🏽 %1$@", vec!["ok"], "Ünïcode 👍🏽 ok"),
+    ] {
+        let values = values.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(loom_runtime::format::fill(format, &values).as_deref(), Some(expected), "{format}");
+    }
+}

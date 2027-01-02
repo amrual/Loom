@@ -480,11 +480,9 @@ swift test --filter LoomDesktopTests
 
 Put `libloom_gpui` on the library search path for `swift test`. Build it with `--features capture,loom-bridge/language-server` for `LoomDesktopTests`.
 
-`Tests/parity/check.py` draws every screen fixture of a Telegram checkout with Core Animation and with GPUI, day and night, and compares the pictures. A picture matches when at most 2% of its pixels differ by more than 40 in a channel. Core Animation's pictures are kept and drawn again when a screen, the prelude, the theme, the strings or the command line tool changes. The desktop draws the pages without glass effects. `--sheets` saves both pictures with their difference:
+For a visual change, take a picture of the same view in the sample app before and after the change. Run the existing Devkit desktop pixel tests on Linux and Windows.
 
-```sh
-python3 -B Tests/parity/check.py ../telegram-macos --cli loomc-telegram --desktop dist/LoomDesktop --work out/parity --sheets
-```
+For a speed claim, run `tools/loom/loom bench` from the Telegram checkout or use the benchmark the change touches. Report instruction counts and timings before and after on the same machine.
 
 `--fixture` draws a mock the way `loom shot` does: at the state the mock leaves, with animations at rest and the same stand-ins for missing pictures.
 

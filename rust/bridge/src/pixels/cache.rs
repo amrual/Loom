@@ -26,10 +26,6 @@ impl Policy {
         self
     }
 
-    pub fn volatile_limit(self) -> isize {
-        self.volatile
-    }
-
     fn pressure(self, count: isize, cost: isize, parked: isize) -> Pressure {
         Pressure {
             resident: count > self.count || cost > self.bytes,
@@ -212,6 +208,11 @@ impl Book {
             parked: 0,
             parked_count: 0,
         }
+    }
+
+    #[cfg(test)]
+    pub fn volatile_limit(&self) -> isize {
+        self.policy.volatile
     }
 
     pub fn capacity(&self) -> usize {

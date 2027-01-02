@@ -109,6 +109,11 @@ impl Holder {
         steps
     }
 
+    pub fn sweeping(&self) -> Option<u64> {
+        let (at, _) = self.gesture.last?;
+        self.gesture.latched.filter(|_| at == self.at).map(|held| held.page)
+    }
+
     pub fn rolled_at(&self) -> Option<Point> {
         self.gesture.last.map(|(at, _)| at)
     }

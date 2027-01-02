@@ -33,6 +33,8 @@ pub struct HostPicture {
     pub id: u32,
     pub miss: u8,
     pub registered: bool,
+    pub borrowed: bool,
+    pub animated: bool,
     pub width: f64,
     pub height: f64,
     pub ticket: u64,
@@ -47,7 +49,7 @@ pub struct HostPicture {
     pub leaving_height: f64,
     pub arrival: f64,
     pub arrival_rate: f64,
-    pub animated: bool,
+    pub scale: f64,
     pub source: u64,
     pub waiting: u32,
 }
@@ -90,22 +92,34 @@ impl HostPicture {
             rate: self.arrival_rate.clamp(0., 1000.) as f32,
         })
     }
-}
 
-#[ffi_export]
-pub fn loom_host_page_borrowed_picture(id: u32, scale: f64, template: bool, hosted: bool, animated: bool, source: u64) -> HostPicture {
-    let asked = HostPicture { is_hosted: hosted, animated, source, ..Default::default() };
-    super::STORE.with_borrow(|store| {
-        let size = || {
-            let media = store.items.get(id.checked_sub(1)? as usize)?;
+    fn resolve_borrowed(&mut self, size: [f64; 2]) {
+        if !self.borrowed { return; }
+        self.borrowed = false;
+        let scale = std::mem::take(&mut self.scale);
+        if self.miss == 3 {
+            [self.width, self.height] = size;
+            if super::loom_image_width(self.id) == 0 {
+                super::loom_image_push(self.id, 1, 1, Some([0; 4].as_slice().into()));
+            }
+        }
+        let size = super::STORE.with_borrow(|store| {
+            let media = store.items.get(self.id.checked_sub(1)? as usize)?;
             if media.failed || !scale.is_finite() || scale <= 0. { return None; }
             if media.size == (0, 0) && media.handle == 0 && media.ticket == 0 { return None; }
-            Some((f64::from(media.size.0) / scale, f64::from(media.size.1) / scale))
-        };
-        let Some((width, height)) = size() else { return HostPicture { miss: 2, ..asked }; };
-        if width == 0. || height == 0. { return asked; }
-        HostPicture { id, width, height, template, ..asked }
-    })
+            Some(media.size)
+        });
+        if let Some((w, h)) = size && w != 0 && h != 0 {
+            if self.miss != 3 {
+                self.width = f64::from(w) / scale;
+                self.height = f64::from(h) / scale;
+            }
+            return;
+        }
+        self.id = 0;
+        self.template = false;
+        if self.miss != 3 && size.is_none() { self.miss = 2; }
+    }
 }
 
 #[cfg(feature = "capture")]
@@ -1662,7 +1676,13 @@ mod tests {
         use crate::desktop::media::hosted::{loom_image_close, loom_image_create, loom_image_push};
         let _guard = super::super::tests::exclusive();
         let id = loom_image_create();
-        let answer = |scale| loom_host_page_borrowed_picture(id, scale, true, true, true, 7);
+        let answer = |scale| {
+            let mut image = HostPicture {
+                id, borrowed: true, scale, template: true, is_hosted: true, animated: true, source: 7, ..Default::default()
+            };
+            image.resolve_borrowed([0.; 2]);
+            image
+        };
         for (scale, state) in [(2., PictureState::Pending), (0., PictureState::Failed)] {
             let empty = answer(scale);
             assert_eq!((empty.state(), empty.is_hosted, empty.source), (state, true, 7));
@@ -1771,9 +1791,7 @@ mod tests {
         extern "C" fn asset(_: char_p::Raw) -> RegisteredAsset { RegisteredAsset { version: 2, handle: HANDLE.get() } }
         extern "C" fn decode(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
             CALLS.set(CALLS.get() + 1);
-            let mut image = loom_host_page_borrowed_picture(HANDLE.get(), 1., false, true, false, 0);
-            image.registered = true;
-            image
+            HostPicture { id: HANDLE.get(), scale: 1., borrowed: true, is_hosted: true, registered: true, ..Default::default() }
         }
         let handle = super::super::STORE.with_borrow_mut(|store| store.place(super::super::Media { ticket: 99, ..Default::default() })) + 1;
         HANDLE.set(handle);

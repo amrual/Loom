@@ -149,7 +149,8 @@ impl HostedPictures {
             Some(known) => known.number,
             None => NUMBERS.replace(NUMBERS.get() + 1) + 1,
         };
-        let Some(answer) = call(resolve, &key, size, scale, current, number) else { return HostPicture::default() };
+        let Some(mut answer) = call(resolve, &key, size, scale, current, number) else { return HostPicture::default() };
+        answer.resolve_borrowed(size);
         (self.last, self.answered) = (number, Pixels::of(if answer.id == 0 { answer.waiting } else { answer.id }));
         let known = self.entries.get(&key).map(|known| known.source);
         if known.is_none() {
@@ -293,6 +294,25 @@ mod tests {
 
     fn pixels(id: u32) -> Vec<u8> {
         crate::desktop::media::still::image_rgba(id).unwrap().2
+    }
+
+    #[test]
+    fn a_reserved_picture_keeps_the_requested_size_until_the_pixels_arrive() {
+        with_app(|| {
+            let mut pictures = HostedPictures::default();
+            let id = loom_image_create();
+            let slot = HostPicture { id, scale: 2., borrowed: true, is_hosted: true, source: 1, miss: 3, ..Default::default() };
+            answers("peer 40@1", slot);
+            let waiting = ask(&mut pictures, "peer", 40., 0.);
+            assert_eq!((waiting.id, waiting.state()), (id, PictureState::Pending));
+            assert_eq!([waiting.width, waiting.height], [40., 40.]);
+            assert_eq!(pixels(id), [0; 4]);
+            assert!(loom_image_push(id, 4, 2, Some([255; 32].as_slice().into())));
+            answers("peer 40@1", HostPicture { miss: 0, ..slot });
+            let shown = ask(&mut pictures, "peer", 40., 1.);
+            assert_eq!((shown.id, shown.state()), (id, PictureState::Ready));
+            assert_eq!([shown.width, shown.height], [2., 1.]);
+        });
     }
 
     #[test]

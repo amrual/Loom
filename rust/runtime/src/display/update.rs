@@ -340,6 +340,7 @@ impl PageLayout {
         self.layout.left_offsets.clear();
         let follows = is_asked || self.structural_animation > 0.0 || self.movers.shows_exits;
         self.layout.left_places = follows.then(Vec::new);
+        self.layout.arrived.clear();
     }
 
     fn moves_itself(&self, e: u32) -> bool {
@@ -418,13 +419,13 @@ impl PageLayout {
             .map(|&(e, _)| e)
             .collect();
         if holders.is_empty() { return Vec::new(); }
-        let moved: Map<u32, ()> = places.iter().map(|&(e, _)| (e, ())).collect();
+        let moved: Map<u32, ()> = places.iter().map(|&(e, _)| (e, ())).chain(self.layout.arrived.iter().map(|&e| (e, ()))).collect();
         let mut kept = Vec::new();
         while let Some(holder) = holders.pop() {
             for &e in tree.children(holder) {
                 if tree.n(e).kind.transparent() {
                     holders.push(e);
-                } else if !moved.contains_key(&e) && tree.n(e).has(bit::REACHED) {
+                } else if !moved.contains_key(&e) {
                     kept.push((e, tree.n(e).frame));
                 }
             }

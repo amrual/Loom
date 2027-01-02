@@ -119,10 +119,20 @@ fn word(text: &str, at: usize, utf16: bool) -> Option<Range<usize>> {
                 if inside {
                     return Some(start..end);
                 }
-                if at < next {
-                    return Some(end..next);
+                let alone = end == cluster && !scalars.clone().any(char::is_alphanumeric);
+                let whole = if alone {
+                    cluster + if utf16 { text.encode_utf16().count() } else { text.len() }
+                } else {
+                    next
+                };
+                if at < whole {
+                    return Some(end..whole);
                 }
-                start = next;
+                start = whole;
+                if alone {
+                    end = whole;
+                    break;
+                }
             }
             end = next;
             let Some(next) = scalars.next() else { break };
@@ -253,6 +263,35 @@ mod tests {
             }
             for text in ["one𠮷two", "one𝐀two", "one𝟏two"] {
                 assert_eq!(word(text, 0, utf16), Some(0..size(text)), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_marked_delimiter_is_taken_once_and_leaves_the_next_word() {
+        for utf16 in [false, true] {
+            let size = |text: &str| if utf16 { text.encode_utf16().count() } else { text.len() };
+            for mark in ["!\u{301}", ".\u{301}\u{302}", " \u{301}"] {
+                let text = format!("foo{mark}bar");
+                let end = 3 + size(mark);
+                assert_eq!(word(&text, 0, utf16), Some(0..3), "{text}");
+                assert_eq!(word(&text, 3, utf16), Some(3..end), "{text}");
+                assert_eq!(word(&text, end, utf16), Some(end..size(&text)), "{text}");
+                let leading = format!("{mark}bar");
+                assert_eq!(word(&leading, size(mark), utf16), Some(size(mark)..size(&leading)), "{leading}");
+            }
+            assert_eq!(word("foo! bar", 3, utf16), Some(3..4));
+            assert_eq!(word("e\u{301}t bar", 0, utf16), Some(0..size("e\u{301}t")));
+        }
+        for (text, before, taken) in [
+            ("\u{600}123 x", "\u{600}", "123"),
+            ("\u{6dd}\u{661}\u{662}", "\u{6dd}", "\u{661}\u{662}"),
+            ("a\u{600}bc d", "a\u{600}", "bc"),
+        ] {
+            let at = before.encode_utf16().count();
+            let end = at + taken.encode_utf16().count();
+            for click in at..end {
+                assert_eq!(word(text, click, true), Some(at..end), "{text}");
             }
         }
     }

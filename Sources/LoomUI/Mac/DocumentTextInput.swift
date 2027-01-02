@@ -40,7 +40,30 @@ public class LoomPageHostView: NSView, NSServicesMenuRequestor, NSTextInputClien
             if let types = documentTextInput?.draggedTypes, !types.isEmpty { registerForDraggedTypes(types) }
         }
     }
-    public var onKeyboardFocus: ((Bool) -> Void)?, firstMouse: ((NSEvent?) -> Bool)?
+    public var onKeyboardFocus: ((Bool) -> Void)?, firstMouse: ((NSEvent?) -> Bool)?, onHostAppearanceChange: (() -> Void)?
+    public var onVisibleRectChange: ((CGRect) -> Void)? { didSet { observeVisibleRect() } }
+    public var hostAccessibilityHitTest: ((CGPoint, () -> Any?) -> Any?)?
+    private var visibleRects = LoomVisibleRectObservation()
+    deinit { visibleRects.removeObservers() }
+    func observeVisibleRect() {
+        guard visibleRects.restart(attached: window != nil, hasCallback: onVisibleRectChange != nil) else { return }
+        let report: () -> Void = { [weak self] in self?.reportVisibleRect() }
+        for view in sequence(first: self as LoomPlatformView, next: \.superview) {
+            visibleRects.observers.append(NotificationCenter.default.observe(LoomPlatformView.frameDidChangeNotification, of: view, report))
+            if view !== self, let clip = view as? NSClipView {
+                clip.postsBoundsChangedNotifications = true
+                visibleRects.observers.append(NotificationCenter.default.observe(LoomPlatformView.boundsDidChangeNotification, of: clip, report))
+            }
+        }
+        reportVisibleRect()
+    }
+    private func reportVisibleRect() {
+        guard window != nil, onVisibleRectChange != nil, visibleRects.update(visibleRect) else { return }
+        onVisibleRectChange?(visibleRect)
+    }
+    public override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); if window != nil { observeVisibleRect() } }
+    @available(macOS 10.14, *)
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); onHostAppearanceChange?() }
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         firstMouse?(event) ?? documentTextInput?.acceptsFirstMouse(event) ?? true
     }
@@ -50,10 +73,8 @@ public class LoomPageHostView: NSView, NSServicesMenuRequestor, NSTextInputClien
     public override func accessibilityPerformShowMenu() -> Bool { hostAccessibilityActions[#selector(accessibilityPerformShowMenu)]?() ?? super.accessibilityPerformShowMenu() }
     public override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool { hostAccessibilityActions[selector] != nil || super.isAccessibilitySelectorAllowed(selector) }
     @objc public dynamic var isEditable: Bool { (documentTextInput as? LoomTextEditor)?.isEditable == true }
-
     private(set) var contextPaintCount = 0
     private var contextualPaint: LoomContextPaint? { didSet { contextPaintCount += 1 } }
-
     public func setContextualPaint(_ paint: LoomContextPaint?) {
         contextualPaint = paint
         needsDisplay = true

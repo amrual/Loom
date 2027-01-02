@@ -384,8 +384,8 @@ final class PortableLayerAnimationsTests: XCTestCase {
             (layer.backgroundColor, gradient.colors, gradient.locations) = (red(start, 1), [red(start, 1), red(1, 1)], [NSNumber(value: Double(start)), 1])
             wait(0.5)
             XCTAssertEqual(layer.shownBackground, red(start + 0.5, 1))
-            XCTAssertEqual(gradient.look.colors, [red(start + 0.5, 1), red(1, 1)])
-            XCTAssertEqual(gradient.look.locations, [Double(start) + 0.25, 1])
+            XCTAssertEqual(gradient.shownColors, [red(start + 0.5, 1), red(1, 1)])
+            XCTAssertEqual(gradient.shownLocations, [Double(start) + 0.25, 1])
         }
     }
 
@@ -403,13 +403,12 @@ final class PortableLayerAnimationsTests: XCTestCase {
         for (path, to) in [("colors", [white, white]), ("locations", [0.5, 1.0]), ("startPoint", CGPoint(x: 1, y: 1)), ("endPoint", CGPoint(x: 1, y: 1))] as [(String, Any)] { gradient.apply(linear, keyPath: path, to: to) }
         for (path, to) in [("borderWidth", CGFloat(4)), ("borderColor", white), ("backgroundColor", white), ("cornerRadius", CGFloat(8)), ("bounds.size", CGSize(width: 80, height: 40))] as [(String, Any)] { layer.apply(linear, keyPath: path, to: to) }
         wait(0.5)
-        let look = try XCTUnwrap(shape.look), ramp = gradient.look
-        XCTAssertEqual(look.path, square.mapped { CGPoint(x: $0.x * 2, y: $0.y * 2) })
-        XCTAssertEqual([look.fill, look.stroke], [gray, gray])
-        XCTAssertEqual([look.lineWidth, look.miterLimit, look.strokeStart, look.strokeEnd], [3, 15, 0.25, 0.75])
-        XCTAssertEqual([ramp.colors, [layer.shownBackground, layer.shownBorderColor].compactMap { $0 }], [[gray, white], [gray, gray]])
-        XCTAssertEqual(ramp.locations, [0.25, 1])
-        XCTAssertEqual([ramp.start, ramp.end], [CGPoint(x: 0.5, y: 0.5), CGPoint(x: 1, y: 0.5)])
+        XCTAssertEqual(shape.shownPath, square.mapped { CGPoint(x: $0.x * 2, y: $0.y * 2) })
+        XCTAssertEqual([shape.shownFill, shape.shownStroke], [gray, gray])
+        XCTAssertEqual([shape.shownLineWidth, shape.shownMiterLimit, shape.shownStrokeStart, shape.shownStrokeEnd], [3, 15, 0.25, 0.75])
+        XCTAssertEqual([gradient.shownColors, [layer.shownBackground, layer.shownBorderColor].compactMap { $0 }], [[gray, white], [gray, gray]])
+        XCTAssertEqual(gradient.shownLocations, [0.25, 1])
+        XCTAssertEqual([gradient.shownStartPoint, gradient.shownEndPoint], [CGPoint(x: 0.5, y: 0.5), CGPoint(x: 1, y: 0.5)])
         XCTAssertEqual([layer.shownBorderWidth, layer.shownCornerRadius, layer.shownFrame.width], [3, 4, 60])
         layer.apply(linear, keyPath: "zPosition", to: CGFloat(3), completion: end("unseen"))
         wait(1)
@@ -563,7 +562,7 @@ final class PortableLayerAnimationsTests: XCTestCase {
         card.mask = nil
         line.apply(.named("linear", 1), keyPath: "bounds.origin.x", from: 60, to: 60)
         wait(0.5)
-        XCTAssertEqual(line.drawnContent?.frame.minX ?? 0, 30, accuracy: 1)
+        XCTAssertEqual(try alpha(line, [(29, 100), (30, 100), (59, 100), (60, 100)]), [0, 255, 255, 0])
     }
 
     func testAFlattenedLayerIsDrawnAgainWhenTheLayerAroundItIsScrolled() throws {

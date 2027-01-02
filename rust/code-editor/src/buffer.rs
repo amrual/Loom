@@ -44,6 +44,7 @@ struct Step {
     before: NsRange,
     anchor: usize,
     after: NsRange,
+    after_anchor: usize,
     is_typed: bool,
 }
 
@@ -65,6 +66,7 @@ pub struct CodeBuffer {
     change: Option<CodeChange>,
     characters: Vec<usize>,
     draft: Option<NsRange>,
+    held: Vec<Step>,
 }
 
 fn is_lead(unit: u16) -> bool {
@@ -103,6 +105,7 @@ impl CodeBuffer {
             change: None,
             characters: vec![0],
             draft: None,
+            held: Vec::new(),
         };
         buffer.reset(text);
         buffer
@@ -336,17 +339,40 @@ impl CodeBuffer {
 
     /// Puts text of an input method in the place of its draft. All drafts of one word are one step of undo.
     pub fn compose(&mut self, text: &str, replacing: Option<NsRange>, selected: Option<NsRange>) {
-        if self.draft.is_some() {
+        let mut held = Vec::new();
+        if let Some(draft) = self.draft {
+            let (start, end) = (draft.location, draft.max());
+            let removed = self.done.last().map_or(0, |step| step.removed.len());
+            let wider = replacing.filter(|range| {
+                range.location < end && range.max() > start && (range.location < start || range.max() > end)
+            });
             self.undo();
             self.undone.clear();
+            if let Some(range) = wider {
+                let from = range.location.min(start);
+                let to = if range.max() > end { range.max() - draft.length + removed } else { start + removed };
+                self.select(NsRange::new(from, to - from));
+            }
+            held = std::mem::take(&mut self.held);
+            if text.is_empty() && self.selection.length == 0 {
+                self.undone = held;
+                return;
+            }
             if selected.is_none() {
                 return self.insert(text, None);
             }
         } else if let Some(range) = replacing {
             self.select(range);
+            if selected.is_none() {
+                return self.replace(self.selection, &units(text), None, true);
+            }
         }
         let Some(selected) = selected.filter(|_| !text.is_empty()) else { return self.type_text(text) };
         let start = self.selection.location;
+        if !self.undone.is_empty() {
+            held = std::mem::take(&mut self.undone);
+        }
+        self.held = held;
         self.insert(text, None);
         let length = units(text).len();
         let first = selected.location.min(length);
@@ -419,6 +445,7 @@ impl CodeBuffer {
         let Some(step) = self.undone.pop() else { return };
         self.write(&step.inserted, NsRange::new(step.location, step.removed.len()));
         self.select(step.after);
+        self.anchor = step.after_anchor;
         self.done.push(step);
     }
 
@@ -433,11 +460,21 @@ impl CodeBuffer {
         self.change.take()
     }
 
-    fn apply_line_edit(&mut self, edit: CodeEdit) {
+    fn apply_line_edit(&mut self, mut edit: CodeEdit) {
         let backwards = self.anchor > self.selection.location;
+        let range = edit.range.unwrap_or(self.selection);
+        if edit.text.as_deref().is_some_and(|text| units(text) == self.text[range.location..range.max()]) {
+            edit.text = None;
+            self.draft = None;
+            self.end_typing();
+        }
+        let writes = edit.text.is_some();
         self.apply(edit, false);
         if backwards {
             self.anchor = self.selection.max();
+            if writes && let Some(last) = self.done.last_mut() {
+                last.after_anchor = self.anchor;
+            }
         }
     }
 
@@ -475,6 +512,7 @@ impl CodeBuffer {
             if let Some(last) = self.done.last_mut() {
                 last.inserted.extend_from_slice(inserted);
                 last.after = after;
+                last.after_anchor = after.location;
             }
             (self.selection, self.anchor) = (after, after.location);
         } else {
@@ -486,6 +524,7 @@ impl CodeBuffer {
                 before,
                 anchor,
                 after: self.selection,
+                after_anchor: self.anchor,
                 is_typed: typed,
             });
             if self.done.len() > Self::UNDO_LIMIT {

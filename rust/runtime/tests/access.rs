@@ -507,3 +507,43 @@ fn a_name_given_by_the_page_is_told_whole_and_a_name_read_from_the_content_loses
     let names: Vec<_> = rows.iter().map(|row| row.label.as_str()).collect();
     assert_eq!(names, [">>", ">", "News ›", "Settings", ">"]);
 }
+
+#[test]
+fn a_strip_named_as_a_group_keeps_its_scroll_bar() {
+    use loom_runtime::access::ToldRole;
+    use AccessAction::{Decrement, Increment, ScrollTo};
+    let data = compiled(include_str!("fixtures/named-strips.txt").trim());
+    let surface = Surface { reduces_motion: true, ..surface() };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let area = loom_runtime::model::Frame { x: 0., y: 0., width: 400., height: 700. };
+    let rows = page.told(&Lines, area, &mut Lines).unwrap().unwrap();
+    let named = |role| rows.iter().filter(|row| row.role == role).map(|row| row.label.as_str()).collect::<Vec<_>>();
+    assert_eq!(named(ToldRole::ScrollBar), ["Media", "Colors", ""]);
+    assert_eq!(named(ToldRole::TabGroup), ["Media", "Fits"]);
+    assert_eq!(rows.iter().filter(|row| row.label == "Colors").count(), 2);
+    assert_eq!(rows.iter().filter(|row| row.label == "Three").count(), 3);
+    let spoken = page.spoken_nodes(&Lines).unwrap();
+    assert!(spoken.iter().all(|node| node.role != Role::ScrollBar));
+    assert_eq!(spoken.iter().filter(|node| node.role == Role::ScrollArea).count(), 1);
+
+    let strips: Vec<_> = rows.iter().filter(|row| row.role == ToldRole::ScrollBar)
+        .map(|row| page.snapshot().unwrap().session.instances()[row.instance as usize].identity.0).collect();
+    let read = |page: &mut Page<'_>, at: usize| {
+        let rows = page.told(&Lines, area, &mut Lines).unwrap().unwrap();
+        rows.iter().filter(|row| row.role == ToldRole::ScrollBar).nth(at).unwrap().range.unwrap()[0]
+    };
+    for (at, &strip) in strips.iter().enumerate() {
+        for (action, expected) in [(Decrement, 0.), (ScrollTo(100.), 100.), (Increment, 100.), (ScrollTo(50.), 50.), (ScrollTo(50.), 50.)] {
+            page.turn_told(strip, action, 0., false, &mut Lines).unwrap();
+            assert_eq!(read(&mut page, at), expected, "{at} {action:?}");
+        }
+    }
+
+    let row = page.snapshot().unwrap().access.iter().position(|node| node.role == Role::Button && node.label == "One").unwrap();
+    let revision = page.snapshot().unwrap().revision;
+    assert!(page.accessibility_action(revision, row as u32, AccessAction::Press, Tap::default(), &mut Lines).unwrap());
+    for percent in [50., 100.] {
+        page.turn_told(strips[0], ScrollTo(percent), 0., false, &mut Lines).unwrap();
+        assert_eq!(read(&mut page, 0), percent);
+    }
+}

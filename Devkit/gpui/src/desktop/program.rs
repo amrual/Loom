@@ -1,5 +1,6 @@
 mod access;
 mod drops;
+mod gestures;
 mod guest;
 mod input;
 mod look;
@@ -232,6 +233,7 @@ impl Drop for Shown {
         drops::forget();
         window::forget_scrolls();
         pinch::forget();
+        super::touch::forget();
     }
 }
 
@@ -320,8 +322,7 @@ impl Page {
         let page = Self::begin(Opening { bytes, trust, state, functions, environment, view, sounds, fonts: &[] }, own)?;
         let replaced = self.0.inner.borrow().iter().find(|held| held.slot == slot).map(|held| held.page.clone());
         if let Some(replaced) = replaced {
-            replaced.tree().iter().for_each(Self::silence);
-            replaced.release_held();
+            replaced.leave_the_window();
         }
         let mut inner = self.0.inner.borrow_mut();
         inner.retain(|held| held.slot != slot);
@@ -433,10 +434,7 @@ impl Page {
             held.closes_with_slot && !loom_bridge::holds_slot(self.0.id, &held.slot)
         };
         let left: Vec<_> = self.0.inner.borrow_mut().extract_if(.., has_left).collect();
-        for held in &left {
-            held.page.tree().iter().for_each(Self::silence);
-            held.page.release_held();
-        }
+        left.iter().for_each(|held| held.page.leave_the_window());
     }
 
     fn command(&self, command: &[Input<'_>]) -> bool {
@@ -703,6 +701,10 @@ impl Page {
         if let Some(page) = typist.filter(|page| !pointed.iter().any(|followed| Rc::ptr_eq(&page.0, &followed.0))) {
             page.follow();
         }
+        for (_, page) in inner.iter().filter(|(_, page)| !page.0.hands.types.get() && !pointed.iter().any(|followed| Rc::ptr_eq(&page.0, &followed.0))) {
+            page.roll_frame();
+        }
+        self.drop_unseen_pinches(&inner);
         pointed.iter().rev().for_each(Self::quiet_tooltip);
         self.check_spelling();
         if let Ok(mut program) = self.0.program.try_borrow_mut() {

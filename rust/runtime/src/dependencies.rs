@@ -78,6 +78,21 @@ pub(crate) struct Dependencies {
     by_slot: Vec<Vec<usize>>,
 }
 
+fn sort_window(consumers: &mut [Consumer], split: usize) {
+    let (left, right) = consumers.split_at(split);
+    if let (Some(high), Some(low)) = (left.last(), right.first())
+        && high.property > low.property && right.is_sorted_by_key(|c| c.property)
+    {
+        let first = left.partition_point(|c| c.property <= low.property);
+        let count = right.partition_point(|c| c.property < high.property);
+        if right[count - 1].property < left[first].property {
+            consumers[first..split + count].rotate_right(count);
+            return;
+        }
+    }
+    consumers.sort_by_key(|c| c.property);
+}
+
 impl Dependencies {
     pub(crate) fn len(&self) -> usize {
         self.consumers.len()
@@ -163,13 +178,13 @@ impl Dependencies {
         } else {
             0
         };
-        let mut sorted = true;
+        let mut first_drop = None;
         let mut write = start;
         for read in start..old_len {
             let consumer = &self.consumers[read];
             if let Some((instance, property)) = to(consumer.instance, consumer.property) {
                 if property < prev {
-                    sorted = false;
+                    first_drop.get_or_insert(write);
                 }
                 prev = property;
                 if write != read {
@@ -181,11 +196,11 @@ impl Dependencies {
             }
         }
         self.consumers.truncate(write);
-        if write == old_len && sorted {
+        if write == old_len && first_drop.is_none() {
             return;
         }
-        if !sorted {
-            self.consumers[start..].sort_by_key(|consumer| consumer.property);
+        if let Some(split) = first_drop {
+            sort_window(&mut self.consumers[start..], split - start);
             if start > 0
                 && self
                     .consumers
@@ -382,6 +397,36 @@ mod tests {
 
     fn slots(values: &[u32]) -> Vec<SlotId> {
         values.iter().copied().map(SlotId).collect()
+    }
+
+    #[test]
+    fn following_a_window_keeps_equal_properties_stable_and_reindexes_reads() {
+        let check = |prefix, properties: &[usize]| {
+            let mut deps = Dependencies::default();
+            let mut expected = Vec::new();
+            for (id, &property) in properties.iter().enumerate() {
+                deps.add(id as u32, id, PropertyValue::Binding(SlotId(0)), &mut slots(&[id as u32]));
+                if property != usize::MAX {
+                    expected.push((property, id as u32));
+                }
+            }
+            expected.sort_by_key(|&(property, _)| property);
+            deps.follow(prefix, |id, old| {
+                let property = properties[old];
+                (property != usize::MAX).then_some((id, property))
+            });
+            assert_eq!(deps.len(), expected.len());
+            for (index, &(property, id)) in expected.iter().enumerate() {
+                let item = deps.consumer(index);
+                assert_eq!((item.property, item.instance), (property, id));
+                assert_eq!(deps.affected_by(&[SlotId(id)]).as_ref(), &[index]);
+            }
+        };
+        check(2, &[0, 1, 2, 5, 5, 6, usize::MAX, 2, 3, 5, 8]);
+        check(3, &[0, 1, 2, 0, 3, 4]);
+        for code in 0usize..4096 {
+            check(0, &std::array::from_fn::<_, 6, _>(|i| (code >> (2 * i)) & 3));
+        }
     }
 
     #[test]

@@ -501,3 +501,23 @@ fn a_walking_grid_takes_lists_of_points_and_shapes() {
     accepted(&scene("size: [10, 10], origin: nil, blocked: nil"));
     accepted(&format!("state walls = [[1, 2, 0.5]]\n{}", scene("size: [10, 10], blocked: walls")));
 }
+
+#[test]
+fn invalid_views_assignments_and_handlers_are_refused() {
+    for source in [
+        "VStack { Foo() }",
+        "VStack { Text(missing) }",
+        r#"Button("x") { nope = 1 }"#,
+        "VStack {",
+        "on a { x = 1 }\nText(\"\")",
+        "on a { }\non a { }\nText(\"\")",
+    ] {
+        assert!(!refusal(source).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn a_record_literal_with_two_hundred_fields_is_refused() {
+    let fields = (0..200).map(|i| format!(r#""k{i}": {i}"#)).collect::<Vec<_>>().join(", ");
+    refused(&format!("state r = [{fields}]\nText(\"x\")"), "record literal");
+}

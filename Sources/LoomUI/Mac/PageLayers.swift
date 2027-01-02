@@ -18,7 +18,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost, LoomImageLayerHost
     var fractionalFrames = false
     var timePickersCount = 0, codeFieldsCount = 0, keyEntriesCount = 0
     var space = LoomRasterSpace.of(nil)
-    var createMargin: CGFloat = 200, keepMargin: CGFloat = 520
+    var renderMargins: (create: CGFloat, keep: CGFloat) = (200, 520) { didSet { renderMargins.keep = max(renderMargins.create, renderMargins.keep) } }
     var liveLayers = 0, createdLayers = 0
     var hostedPlaybackChecks = 0, hostedPlaybackSkips = 0
     var counters = LoomRenderCounters()
@@ -255,7 +255,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost, LoomImageLayerHost
         guard !postponedImages.isEmpty else { return }
         cachedScrollLayer = nil
         let touched = (hostView as? LoomView)?.layerScroll?.touchedScroll != nil
-        let wait = postponedImages.load(margin: createMargin, clock: imageResizeClock, touched: touched, isNear: { nearsViewport($0, margin: $1) }, load: { loadPostponed($0) })
+        let wait = postponedImages.load(margin: renderMargins.create, clock: imageResizeClock, touched: touched, isNear: { nearsViewport($0, margin: $1) }, load: { loadPostponed($0) })
         cachedScrollLayer = nil
         if let wait { schedulePostponedImages(after: wait) }
     }

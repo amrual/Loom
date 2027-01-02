@@ -5,12 +5,15 @@ import LoomCoreAnimationCA
 
 extension CALayer: AutomationSnapshotLayer {}
 
-extension LoomView {
+extension LoomPageView {
     public func snapshotImage(scale: CGFloat) -> CGImage? {
         snapshotImage(scale: scale, drawsNativeControls: false, space: LoomRasterSpace.sRGB)
     }
 
     @_spi(LoomTools) public func snapshotImage(scale: CGFloat, drawsNativeControls: Bool, space: CGColorSpace = LoomRasterSpace.sRGB) -> CGImage? {
+        let original = self as? LoomView, direct = self as? LoomMacPageView
+        direct?.updateNow()
+        guard let content = original?.content ?? direct?.content else { return nil }
         let size = bounds.size
         guard let (w, h, scale) = AutomationSnapshotPlan.viewPixels(size: size, scale: scale) else { return nil }
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -22,9 +25,11 @@ extension LoomView {
             ctx.translateBy(x: 0, y: size.height)
             ctx.scaleBy(x: 1, y: -1)
         }
-        rustPage?.prepareSnapshot()
+        original?.rustPage?.prepareSnapshot()
         LoomLayerTransaction.flush()
-        let planes = rustPage?.snapshotPlanes, main = planes?.main ?? content, lower = planes?.lower
+        let raisedView = original?.raisedView
+        let planes = original?.rustPage?.snapshotPlanes ?? direct.map { (lower: $0.display.lowerRoot, main: $0.content, upper: $0.display.upperRoot) }
+        let main = planes?.main ?? content, lower = planes?.lower
         let roots: [CALayer] = [main, lower, planes?.upper ?? raisedView?.content].compactMap { $0 }
         let shaderFrames = LoomShaders.snapshotFrames(under: roots)
         defer { LoomLayerTransaction.still { shaderFrames.forEach { $0.removeFromSuperlayer() } } }
@@ -34,11 +39,11 @@ extension LoomView {
         lower?.render(in: ctx)
         AutomationSnapshotPlan.withOrderedLayers(main, withoutActions: LoomLayerTransaction.still) { main.render(in: ctx) }
         let composition = LoomSnapshotComposition(raised: raisedView)
-        let controls = drawsNativeControls ? snapshotControls : []
+        let controls = drawsNativeControls ? original?.snapshotControls ?? [] : []
         composition.render(controls: controls, belongsTo: { $0.isDescendant(of: $1) }, drawLayer: { view in
             (planes?.upper ?? view.content).render(in: ctx)
         }, drawControl: { view in
-            if let (capture, image) = snapshotControl(view, scale: scale, flippedSpace: flippedSpace) {
+            if let (capture, image) = original?.snapshotControl(view, scale: scale, flippedSpace: flippedSpace) {
                 ctx.draw(image, capture: capture)
             }
         })

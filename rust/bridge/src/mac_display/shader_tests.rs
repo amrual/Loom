@@ -448,13 +448,13 @@ fn direct_mac_host_presents_shaders_without_requesting_frames_and_keeps_untruste
     };
     let document = motion_tests::test_document(source);
     let page = crate::page::host::tests::hosted_document(&document, 2);
-    let display = open_with_controls(true).id;
+    let display = Cell::new(0);
     render(page, 16 | (1 << 25));
-    let show = || crate::border::loom_ca_present(display, page, 2., false, 0, Some(slide_tests::accept), 0.);
+    let show = || crate::border::loom_ca_present(&display, page, 2., false, 0, Some(slide_tests::accept), 0.);
     assert_eq!(show(), 1);
     assert_eq!(show(), 0);
     assert_eq!(motion_tests::schedule(page), (false, f64::INFINITY));
-    let state = find::<Mutex<Presenter>>(display).unwrap();
+    let state = find::<Mutex<Presenter>>(display.get()).unwrap();
     let state = state.lock().unwrap();
     let fills: Vec<_> = state.previous.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 29).collect();
     let groups: Vec<_> = state.previous.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 41).collect();
@@ -469,7 +469,7 @@ fn direct_mac_host_presents_shaders_without_requesting_frames_and_keeps_untruste
         assert!(!drawn(node).is_empty());
     }
     drop(state);
-    assert!(crate::free(display) && crate::free(page));
+    assert!(crate::free(display.get()) && crate::free(page));
     let untrusted = Options {
         trust: Trust::Untrusted,
         prelude: None,
@@ -483,23 +483,23 @@ fn direct_mac_host_presents_shaders_without_requesting_frames_and_keeps_untruste
     assert!(compile(r#"MetalView("quad", instances: 513)"#, &untrusted).is_err());
     let many = compile(r#"MetalView("quad", instances: map(range(513), i => ["x": i, "y": 0, "width": 2, "height": 2])).frame(width: 80, height: 40)"#, &untrusted).unwrap().document.encoded().unwrap();
     let many_page = crate::page::host::tests::hosted_untrusted_document(&many, 1);
-    let many_display = open_with_controls(true).id;
+    let many_display = Cell::new(0);
     render(many_page, 16 | (1 << 25));
-    let _ = crate::border::loom_ca_present(many_display, many_page, 2., false, 0, Some(slide_tests::accept), 0.);
+    let _ = crate::border::loom_ca_present(&many_display, many_page, 2., false, 0, Some(slide_tests::accept), 0.);
     {
-        let state = find::<Mutex<Presenter>>(many_display).unwrap();
+        let state = find::<Mutex<Presenter>>(many_display.get()).unwrap();
         let state = state.lock().unwrap();
         assert_eq!(state.previous.nodes.iter().filter(|(_, n)| n.style.kind == 29).count(), 0);
     }
-    assert!(crate::free(many_display) && crate::free(many_page));
+    assert!(crate::free(many_display.get()) && crate::free(many_page));
     let allowed = compile(r##"MetalView("aurora", "#3388ff", "#ff44aa", still: true).frame(width: 80, height: 40)"##, &untrusted).unwrap().document.encoded().unwrap();
     let untrusted_page = crate::page::host::tests::hosted_untrusted_document(&allowed, 1);
-    let untrusted_display = open_with_controls(true).id;
+    let untrusted_display = Cell::new(0);
     render(untrusted_page, 16 | (1 << 25));
-    assert_eq!(crate::border::loom_ca_present(untrusted_display, untrusted_page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
-    assert_eq!(crate::border::loom_ca_present(untrusted_display, untrusted_page, 2., false, 0, Some(slide_tests::accept), 0.), 0);
+    assert_eq!(crate::border::loom_ca_present(&untrusted_display, untrusted_page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
+    assert_eq!(crate::border::loom_ca_present(&untrusted_display, untrusted_page, 2., false, 0, Some(slide_tests::accept), 0.), 0);
     assert_eq!(motion_tests::schedule(untrusted_page), (false, f64::INFINITY));
-    assert!(crate::free(untrusted_display) && crate::free(untrusted_page));
+    assert!(crate::free(untrusted_display.get()) && crate::free(untrusted_page));
 }
 
 #[test]
@@ -519,9 +519,9 @@ fn a_landing_target_is_drawn_in_its_route_until_the_flight_ends() {
         }.frame(width: 200, height: 120)
     "##);
     let page = crate::page::host::tests::hosted_document(&document, 2);
-    let display = open_with_controls(true).id;
+    let display = Cell::new(0);
     motion_tests::render(page, 200, 120);
-    assert_eq!(crate::border::loom_ca_present(display, page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
+    assert_eq!(crate::border::loom_ca_present(&display, page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
     let known = crate::page::query(page, &[Input::Text("flightKnown"), Input::Text("send")]).unwrap();
     assert_eq!(known.len(), 8);
     let row1 = u64::from_le_bytes(known[..8].try_into().unwrap());
@@ -566,21 +566,21 @@ fn a_landing_target_is_drawn_in_its_route_until_the_flight_ends() {
     let route_bytes = crate::page::query(page, &[Input::Text("flightRoute"), Input::Int(landed_id as i64)]).unwrap();
     let node = u32::from_le_bytes(route_bytes[..4].try_into().unwrap());
     let ordinal = u32::from_le_bytes(route_bytes[4..8].try_into().unwrap());
-    assert_eq!(super::route(display, page, 0, Some((node, ordinal))), Some(()));
-    assert_eq!(crate::border::loom_ca_present(display, page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
+    assert_eq!(super::route(display.get(), page, 0, Some((node, ordinal))), Some(()));
+    assert_eq!(crate::border::loom_ca_present(&display, page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
     {
-        let state = find::<Mutex<Presenter>>(display).unwrap();
+        let state = find::<Mutex<Presenter>>(display.get()).unwrap();
         let state = state.lock().unwrap();
         let route_root = state.previous.nodes.iter().find(|(id, _)| *id == UPPER_ROOT - 1).unwrap();
         assert!(!route_root.1.children.is_empty());
     }
-    assert_eq!(super::route(display, page, 0, None), Some(()));
-    assert_eq!(crate::border::loom_ca_present(display, page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
+    assert_eq!(super::route(display.get(), page, 0, None), Some(()));
+    assert_eq!(crate::border::loom_ca_present(&display, page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
     {
-        let state = find::<Mutex<Presenter>>(display).unwrap();
+        let state = find::<Mutex<Presenter>>(display.get()).unwrap();
         let state = state.lock().unwrap();
         assert!(state.previous.nodes.iter().all(|(id, _)| *id != UPPER_ROOT - 1));
     }
     assert_eq!(motion_tests::schedule(page), (false, f64::INFINITY));
-    assert!(crate::free(display) && crate::free(page));
+    assert!(crate::free(display.get()) && crate::free(page));
 }

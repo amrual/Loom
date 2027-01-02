@@ -4387,7 +4387,7 @@ fn direct_path_text_uses_measured_paint_tracks_motion_and_asks_for_no_frames() {
             Text("Around").frame(width: 140, height: 100).alongPath(rect: [0, 0, 120, 80], radius: 16, speed: 18)
         }.frame(width: 200, height: 160)
     "#), 1));
-    let display = open_with_controls(true).id;
+    let display = std::cell::Cell::new(0);
     let render = |flags: i64| {
         let mut w = vec![b'L', b'P', b'S', b'1', b'L', b'P', b'I', b'1', 6, 3, 0, 0, 0, 5, 6, 0, 0, 0];
         w.extend_from_slice(b"render");
@@ -4402,10 +4402,10 @@ fn direct_path_text_uses_measured_paint_tracks_motion_and_asks_for_no_frames() {
         if answer.id != 0 { assert!(crate::free(answer.id)); }
     };
     render(1 << 25);
-    assert_eq!(crate::border::loom_ca_present(display, page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
-    assert_eq!(crate::border::loom_ca_present(display, page, 2., false, 0, Some(slide_tests::accept), 0.), 0);
+    assert_eq!(crate::border::loom_ca_present(&display, page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
+    assert_eq!(crate::border::loom_ca_present(&display, page, 2., false, 0, Some(slide_tests::accept), 0.), 0);
     let look = {
-        let state = find::<Mutex<Presenter>>(display).unwrap();
+        let state = find::<Mutex<Presenter>>(display.get()).unwrap();
         let state = state.lock().unwrap();
         let text = state.previous.nodes.iter().map(|(_, n)| n).find(|n| n.style.kind == 9).unwrap();
         assert_ne!(text.style.flags & SHAPED_TEXT, 0);
@@ -4413,15 +4413,15 @@ fn direct_path_text_uses_measured_paint_tracks_motion_and_asks_for_no_frames() {
     };
     assert_eq!(crate::page::motion_tests::schedule(page), (false, f64::INFINITY));
     render((1 << 25) | 4);
-    assert_eq!(crate::border::loom_ca_present(display, page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
+    assert_eq!(crate::border::loom_ca_present(&display, page, 2., false, 0, Some(slide_tests::accept), 0.), 1);
     let calm_look = {
-        let state = find::<Mutex<Presenter>>(display).unwrap();
+        let state = find::<Mutex<Presenter>>(display.get()).unwrap();
         let state = state.lock().unwrap();
         state.previous.nodes.iter().map(|(_, n)| n).find(|n| n.style.kind == 9).unwrap().look
     };
     assert_ne!(calm_look, look);
     assert_eq!(crate::page::motion_tests::schedule(page), (false, f64::INFINITY));
-    assert!(crate::free(display) && crate::free(page));
+    assert!(crate::free(display.get()) && crate::free(page));
 }
 
 #[test]

@@ -55,7 +55,8 @@ public extension LoomNativeSlot {
         applySlot(element)
     }
 
-    func applySlot(_ element: Element) { LoomSlotSurface.apply(element, to: mountHost) }
+    func applySlot(_ element: Element) { applySlot(element.style) }
+    func applySlot(_ style: ElementStyle) { LoomSlotSurface.apply(style, to: mountHost) }
 
     func move(to frame: CGRect, curve: LoomCurve?) { mountHost.moveSlotFrame(to: frame, curve: curve) }
 }

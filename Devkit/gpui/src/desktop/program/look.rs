@@ -94,9 +94,10 @@ impl Page {
     }
 
     fn may_look(&self) -> bool {
+        const AIMS: u8 = 2;
         let Some(Look { page: id, target, .. }) = self.held_look() else { return false };
         let pages = self.tree();
-        let holds = |page: &Self| (page.0.id == self.0.id || page.0.hands.stand.get().is_some()) && page.with(|page| page.holds_look(target).ok()).flatten() == Some(true);
+        let holds = |page: &Self| (page.0.id == self.0.id || page.0.hands.stand.get().is_some()) && page.with(|page| page.look_target_status(target).ok()).flatten() == Some(AIMS);
         pages.iter().any(|page| page.0.id == id && holds(page))
             && !pages.iter().any(|page| page.has_popup() || page.shows_menu() || page.0.hands.editor().is_some())
     }

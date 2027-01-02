@@ -4646,7 +4646,10 @@ final class MacPageTests: XCTestCase, PageEvents {
             }.frame(width: 240, height: 180)
             """)
         let rect = CGRect(x: 0, y: 0, width: 240, height: 180)
-        try assertBothPagesDrawAlike("path-text", still, rect)
+        try assertBothPagesDrawAlike("path-text", still, rect) { app in
+            app.view?.setDeveloperRasterScale(2)
+            return [try self.pixels(app)]
+        }
         let moving = try LoomCompiler.compile("""
             state tint = "#0052b3"
             ZStack(alignment: .topLeading) {

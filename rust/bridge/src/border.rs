@@ -399,61 +399,51 @@ extern "C" fn loom_vector_table_open(bytes: *const u8, length: usize) -> LoomBri
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_vector_layouts(
+extern "C" fn loom_vector_plan(
+    path: TextPath,
+    animate: bool,
+    carried: f64,
     text: TextBox,
     pens: *const Pen,
     pen_count: usize,
     glyphs: *const Glyph,
     count: usize,
     tracking: f64,
+    retained: *const Cluster,
+    retained_count: usize,
     output: *mut Layout,
     length: usize,
-) -> usize {
-    guard(0, || {
-        let mut written = 0;
-        fill_from_two(
-            (pens, pen_count),
-            (glyphs, count),
-            (output, length),
-            |pens, glyphs, out| {
-                if out.len() != glyphs.len() {
-                    return false;
-                }
-                let layouts = text_path::layouts(&text, pens, glyphs, 1, tracking);
-                out[..layouts.len()].copy_from_slice(&layouts);
-                written = layouts.len();
-                true
-            },
-        );
-        written
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_vector_plan(
-    path: TextPath,
-    clusters: *const Cluster,
-    count: usize,
-    animate: bool,
-    carried: f64,
 ) -> LoomVectorPlan {
-    guard(
-        LoomVectorPlan {
-            state: FAILED,
-            ..Default::default()
+    let mut result = LoomVectorPlan::default();
+    let state = pass(
+        (pens, pen_count),
+        (glyphs, count),
+        (retained, retained_count),
+        (output, length),
+        true,
+        |pens, glyphs, retained, out| {
+            if out.len() != glyphs.len() || !(1..=8).contains(&path.copies) || !glyphs.is_empty() && !retained.is_empty() {
+                return false;
+            }
+            let layouts = text_path::layouts(&text, pens, glyphs, 1, tracking);
+            let mut measured = Vec::new();
+            let clusters = if layouts.is_empty() {
+                retained
+            } else {
+                measured.reserve_exact(layouts.len() * path.copies as usize);
+                for copy in 0..path.copies {
+                    measured.extend(layouts.iter().map(|item| Cluster { distance: item.distance, copy }));
+                }
+                out[..layouts.len()].copy_from_slice(&layouts);
+                &measured
+            };
+            result = crate::vectors::plan(path, clusters, animate, carried);
+            result.layouts = layouts.len();
+            true
         },
-        || {
-            lend(clusters, count, |clusters| {
-                let Some(clusters) = clusters else {
-                    return LoomVectorPlan {
-                        state: REFUSED,
-                        ..Default::default()
-                    };
-                };
-                crate::vectors::plan(path, clusters, animate, carried)
-            })
-        },
-    )
+    );
+    if state != DONE { result.state = state }
+    result
 }
 
 numbers!(LoomVectorPoint LoomVectorRect);
@@ -847,22 +837,25 @@ extern "C" fn loom_ca_scene_asset(id: u64, width: usize, height: usize, input: *
     }))
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn loom_ca_open_direct() -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || crate::mac_display::open_with_controls(true))
+fn direct_display(slot: &std::cell::Cell<u64>) -> u64 {
+    let handle = slot.get();
+    if handle != 0 { return handle }
+    let handle = crate::mac_display::open_with_controls(true).id;
+    slot.set(handle);
+    handle
 }
 
 #[unsafe(no_mangle)]
-pub(crate) extern "C" fn loom_ca_present(handle: u64, page: u64, scale: f64, raises: bool, context: usize, sink: Option<crate::mac_display::Sink>, now: f64) -> u32 {
+pub(crate) extern "C" fn loom_ca_present(slot: &std::cell::Cell<u64>, page: u64, scale: f64, raises: bool, context: usize, sink: Option<crate::mac_display::Sink>, now: f64) -> u32 {
     guard(FAILED, || {
         use crate::page::host::DISPLAY_TICK;
         let Some(sink) = sink else { return FAILED };
-        let present = || crate::mac_display::present_raised(handle, page, scale, raises, context, sink).unwrap_or(FAILED);
-        if now == 0. { return present() }
+        let present = |handle| crate::mac_display::present_raised(handle, page, scale, raises, context, sink).unwrap_or(FAILED);
+        if now == 0. { return present(direct_display(slot)) }
         if !now.is_finite() || now < 0. || !scale.is_finite() || scale <= 0. || DISPLAY_TICK.replace(true) { return FAILED }
         let result = guard(FAILED, || {
             match crate::page::advance_display(page, now) {
-                Some(true) => present(),
+                Some(true) => present(slot.get()),
                 Some(false) => 8,
                 None => FAILED,
             }
@@ -878,10 +871,10 @@ extern "C" fn loom_ca_picture_fit(page: u64, style: Option<&crate::mac_display::
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_ca_route(handle: u64, page: u64, index: u32, node: u32, ordinal: u32) -> bool {
+extern "C" fn loom_ca_route(slot: &std::cell::Cell<u64>, page: u64, index: u32, node: u32, ordinal: u32) -> bool {
     guard(false, || {
         let element = (node != u32::MAX).then_some((node, ordinal));
-        crate::mac_display::route(handle, page, index as usize, element).is_some()
+        crate::mac_display::route(direct_display(slot), page, index as usize, element).is_some()
     })
 }
 
@@ -1432,6 +1425,23 @@ mod tests {
     };
 
     #[test]
+    fn routing_before_the_first_frame_uses_the_same_presenter() {
+        use crate::mac_display::slide_tests::accept;
+        let page = crate::page::motion_tests::test_page("Rect().fill(\"#ff0000\").frame(width: 20, height: 10)");
+        let display = std::cell::Cell::new(0);
+        let node = crate::with_page_snapshot(page, |s| s.session.instances()[0].node.0).unwrap();
+        assert!(loom_ca_route(&display, page, 0, node, 0));
+        let id = display.get();
+        assert_ne!(id, 0);
+        assert_eq!(loom_ca_present(&display, page, 2., false, 0, Some(accept), 0.), 1);
+        assert_eq!(display.get(), id);
+        assert!(loom_ca_route(&display, page, 0, u32::MAX, 0));
+        assert_eq!(loom_ca_present(&display, page, 2., false, 0, Some(accept), 0.), 1);
+        assert_eq!(display.get(), id);
+        assert!(free(id) && free(page));
+    }
+
+    #[test]
     fn scroll_offsets_and_end_anchors() {
         use loom_runtime::layout::request::Anchor;
         let offset = |value, content: f64, viewport: f64| loom_motion::clamped(value, (content - viewport).max(0.));
@@ -1513,6 +1523,31 @@ mod tests {
         assert_eq!(edit(src.as_ptr(), 1, at, 2, |_, _| panic!("test")), FAILED);
         assert_eq!(edit(src.as_ptr(), 1, at, 2, blend), DONE);
         assert_eq!(out, [6, 9]);
+    }
+
+    #[test]
+    fn measured_and_retained_letters_follow_the_same_path() {
+        let rect = LoomVectorRect { x: 0., y: 0., width: 100., height: 100. };
+        let path = TextPath { rect, radius: 12., offset: -8., speed: 16., inset: 1., copies: 2 };
+        let text = TextBox { lines: 1, height: 10., origin: [0.; 2], is_centered: true };
+        let pens = [Pen { line: 0, location: 1, x: 12., advance: 8., line_start: 0. }];
+        let glyph = Glyph { line: 0, location: 1, frame: rect, origin: [0.; 2] };
+        let glyphs = [Glyph { location: 0, ..glyph }, glyph];
+        let mut out = [Layout { glyph: 0, copy: 0, center: [0.; 2], anchor: [0.; 2], distance: 0. }; 2];
+        let plan = |glyphs: &[Glyph], kept: &[Cluster], out: &mut [Layout]| {
+            loom_vector_plan(path, true, 30., text, pens.as_ptr(), pens.len(), glyphs.as_ptr(), glyphs.len(), 4.,
+                             kept.as_ptr(), kept.len(), out.as_mut_ptr(), out.len())
+        };
+        let first = plan(&glyphs, &[], &mut out);
+        assert_eq!((first.state, first.layouts, out[0].glyph, out[0].distance), (DONE, 1, 1, 18.));
+        let kept = [0, 1].map(|copy| Cluster { distance: 18., copy });
+        let next = plan(&[], &kept, &mut []);
+        assert_eq!((next.state, next.layouts, next.frames), (DONE, 0, first.frames));
+        assert_eq!((first.duration, first.carried), (next.duration, next.carried));
+        assert_eq!(find::<Vec<u8>>(first.samples.id).unwrap(), find::<Vec<u8>>(next.samples.id).unwrap());
+        assert!(free(first.samples.id) && free(next.samples.id));
+        assert_eq!(plan(&glyphs, &[], &mut out[..1]).state, REFUSED);
+        assert_eq!(plan(&glyphs, &kept, &mut out).state, REFUSED);
     }
 
     #[test]
@@ -3148,19 +3183,6 @@ mod picture_tests {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_picture_host_area(
-    host: u64,
-    read: crate::picture_layer::host::Read,
-    snapshot: bool,
-    visible: crate::picture_layer::Rect,
-    scale: f64,
-) -> crate::picture_layer::host::Area {
-    guard(Default::default(), || {
-        crate::picture_layer::host::area(host, read, snapshot, visible, scale)
-    })
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn loom_picture_host_draw(
     host: u64,
     read: crate::picture_layer::host::Read,
@@ -3170,9 +3192,11 @@ extern "C" fn loom_picture_host_draw(
     opacity: f32,
     capture: bool,
     snapshot: bool,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        crate::picture_layer::host::draw(host, read, canvas, placement, scale, opacity, capture, snapshot)
+    visible: crate::picture_layer::Rect,
+    cached: crate::picture_layer::Rect,
+) -> crate::picture_layer::host::Drawing {
+    guard(Default::default(), || {
+        crate::picture_layer::host::draw(host, read, canvas, placement, scale, opacity, capture, snapshot, visible, cached)
     })
 }
 

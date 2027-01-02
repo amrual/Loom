@@ -1,5 +1,5 @@
 use super::{
-    Pixel, Rect, Transform, decode_gradient, decode_path_draw, read_color, read_image, with_layer,
+    Pixel, Rect, Transform, paint_gradient, paint_path, read_color, read_image, with_layer,
 };
 use crate::{DONE, LoomBridgeAnswer, REFUSED_ANSWER, bytes, find, keep};
 use loom_render::{
@@ -53,9 +53,14 @@ pub(crate) struct Node {
 
 #[repr(C)]
 #[derive(Default)]
-pub(crate) struct Area {
-    frame: Rect,
+pub(crate) struct Drawing {
+    canvas: super::Canvas,
+    area: Rect,
+    requests: LoomBridgeAnswer,
+    plan: u64,
+    count: u32,
     has_page: bool,
+    reused: bool,
 }
 
 pub(crate) type Read = extern "C" fn(u64, usize, bool) -> Node;
@@ -110,22 +115,6 @@ fn to_layer(n: Node) -> Layer {
         page: n.has_page.then(|| n.page.into()),
         previous: n.has_previous.then(|| (n.previous.into(), n.part as f32)),
     }
-}
-
-struct Measurer {
-    id: u64,
-    read: Read,
-}
-
-impl Surface for Measurer {
-    fn layer(&self, index: usize, measuring: bool) -> Layer {
-        to_layer((self.read)(self.id, index, measuring))
-    }
-    fn fill(&self, _: Affine, _: CornerClip, _: Option<CornerClip>, _: [f32; 4]) {}
-    fn paint(&self, _: usize, _: Affine, _: Content) {}
-    fn begin(&self) -> bool { false }
-    fn end(&self, _: Blend) {}
-    fn clip(&self, _: Affine, _: CornerClip) {}
 }
 
 enum Op {
@@ -226,14 +215,8 @@ fn execute(
                 }
                 let layer = stack.last_mut()?;
                 match *content {
-                    Content::Gradient(clip) => {
-                        let gradient = decode_gradient(r)?;
-                        let _ = gradient.draw(layer, clip, *t);
-                    }
-                    Content::Path => {
-                        let path = decode_path_draw(r)?;
-                        let _ = path.draw(layer, *t);
-                    }
+                    Content::Gradient(clip) => paint_gradient(r, layer, clip, *t)?,
+                    Content::Path => paint_path(r, layer, *t)?,
                     Content::Page(frame, _) | Content::Previous(frame) => {
                         let image = read_image(r)?;
                         if frame.width > 0. && frame.height > 0. {
@@ -257,16 +240,6 @@ fn execute(
     Some(!capture || !stack.last_mut()?.ink().canvas().is_clear())
 }
 
-pub(crate) fn area(id: u64, read: Read, snapshot: bool, visible: Rect, scale: f64) -> Area {
-    let host = Measurer { id, read };
-    host::area(&host, (!snapshot).then(|| visible.into()), scale)
-        .map(|(frame, has_page)| Area {
-            frame: frame.into(),
-            has_page,
-        })
-        .unwrap_or_default()
-}
-
 pub(crate) fn draw(
     id: u64,
     read: Read,
@@ -276,15 +249,32 @@ pub(crate) fn draw(
     alpha: f32,
     capture: bool,
     snapshot: bool,
-) -> LoomBridgeAnswer {
-    if with_layer(canvas, |stack| (!stack.is_empty()).then_some(())).is_none() {
-        return REFUSED_ANSWER;
-    }
+    visible: Rect,
+    cached: Rect,
+) -> Drawing {
+    let mut drawing = Drawing { requests: REFUSED_ANSWER, ..Drawing::default() };
     let planner = Planner {
         id,
         read,
         ops: RefCell::new(Vec::new()),
         paints: RefCell::new(0),
+    };
+    let (canvas, scale) = if canvas == 0 {
+        let view = (!snapshot).then(|| visible.into());
+        let Some((frame, has_page)) = host::area(&planner, view, scale) else { return drawing };
+        if frame.width <= 0. || frame.height <= 0. { return drawing; }
+        drawing.area = frame.into();
+        drawing.has_page = has_page;
+        if !has_page && frame == cached.into() {
+            drawing.reused = true;
+            return drawing;
+        }
+        let Some(opened) = super::open(drawing.area, Some(scale)) else { return drawing };
+        drawing.canvas = opened;
+        (drawing.canvas.answer.id, drawing.canvas.scale)
+    } else {
+        if with_layer(canvas, |stack| (!stack.is_empty()).then_some(())).is_none() { return drawing; }
+        (canvas, scale)
     };
     let transform = Affine {
         a: placement.width * scale,
@@ -297,13 +287,13 @@ pub(crate) fn draw(
     let ops = planner.ops.into_inner();
     let paints = planner.paints.into_inner();
     if paints == 0 {
-        return bytes(|| {
-            let ok = with_layer(canvas, |stack| execute(stack, &ops, None, capture))?;
-            Some(vec![u8::from(ok)])
-        });
+        if with_layer(canvas, |stack| execute(stack, &ops, None, capture)) == Some(true) {
+            drawing.requests = LoomBridgeAnswer::default();
+        }
+        return drawing;
     }
-    bytes(|| {
-        let mut requests = Writer::with_capacity(13 + paints as usize * 13);
+    drawing.requests = bytes(|| {
+        let mut requests = Writer::with_capacity(paints as usize * 13);
         for op in &ops {
             if let Op::Paint(index, _, content) = *op {
                 requests.u32(u32::try_from(index).ok()?);
@@ -324,15 +314,11 @@ pub(crate) fn draw(
         if held.state != DONE || held.id == 0 {
             return None;
         }
-        let tail = requests.into_bytes();
-        let mut out = Writer::with_capacity(13 + tail.len());
-        out.u8(2);
-        out.u64(held.id);
-        out.u32(paints);
-        let mut packet = out.into_bytes();
-        packet.extend_from_slice(&tail);
-        Some(packet)
-    })
+        drawing.plan = held.id;
+        drawing.count = paints;
+        Some(requests.into_bytes())
+    });
+    drawing
 }
 
 pub(crate) fn finish(reader: &mut Reader<'_>) -> Option<Vec<u8>> {
@@ -386,16 +372,17 @@ mod tests {
     #[test]
     fn host_plan_draws_mask_and_picture_without_draw_callback() {
         let canvas = open(Rect { x: 0., y: 0., width: 4., height: 4. }, None).unwrap();
-        let ans = draw(0, read_tree, canvas.answer.id, Rect { x: 0., y: 0., width: 1., height: 1. }, 1., 1., true, false);
+        let drawing = draw(0, read_tree, canvas.answer.id, Rect { x: 0., y: 0., width: 1., height: 1. }, 1., 1., true, false, Rect::default(), Rect::default());
+        let ans = drawing.requests;
         assert_eq!(ans.state, DONE);
         let mut resp = vec![0u8; ans.length];
         assert!(crate::with::<Vec<u8>, _>(ans.id, |b| crate::read(b, &mut resp)).unwrap_or(false));
         assert!(free(ans.id));
 
         let mut r = Reader::new(&resp);
-        assert_eq!(r.u8(), Some(2));
-        let plan_id = r.u64().unwrap();
-        assert_eq!(r.u32(), Some(1));
+        let plan_id = drawing.plan;
+        assert_ne!(plan_id, 0);
+        assert_eq!(drawing.count, 1);
         assert_eq!(r.u32(), Some(1));
         assert_eq!(r.u8(), Some(3));
         assert_eq!(r.remaining(), 0);
@@ -438,14 +425,33 @@ mod tests {
     }
 
     #[test]
+    fn a_flattened_layer_owns_its_extent_and_reuses_only_the_same_visible_area() {
+        let place = Rect { width: 1., height: 1., ..Rect::default() };
+        let render = |view, cached| draw(0, read_solid, 0, place, 2., 1., false, false, view, cached);
+        let whole = Rect { width: 2., height: 2., ..Rect::default() };
+        let drawn = render(whole, Rect::default());
+        assert_eq!(drawn.requests.state, DONE);
+        assert_eq!((drawn.canvas.width, drawn.canvas.height), (4, 4));
+        assert!(free(drawn.canvas.answer.id));
+        let kept = render(whole, drawn.area);
+        assert!(kept.reused);
+        assert_eq!(kept.canvas.answer.id, 0);
+        let clipped = render(Rect { width: 0.5, ..whole }, drawn.area);
+        assert!(!clipped.reused);
+        assert_eq!((clipped.canvas.width, clipped.canvas.height), (1, 4));
+        assert!(free(clipped.canvas.answer.id));
+        let outside = render(Rect { x: 10., ..whole }, drawn.area);
+        assert_eq!(outside.requests.state, REFUSED_ANSWER.state);
+        assert_eq!(outside.canvas.answer.id, 0);
+    }
+
+    #[test]
     fn host_plan_without_paints_completes_in_one_call() {
         let canvas = open(Rect { x: 0., y: 0., width: 2., height: 2. }, None).unwrap();
-        let ans = draw(0, read_solid, canvas.answer.id, Rect { x: 0., y: 0., width: 1., height: 1. }, 1., 1., true, false);
+        let drawing = draw(0, read_solid, canvas.answer.id, Rect { x: 0., y: 0., width: 1., height: 1. }, 1., 1., true, false, Rect::default(), Rect::default());
+        let ans = drawing.requests;
         assert_eq!(ans.state, DONE);
-        let mut resp = vec![0u8; ans.length];
-        assert!(crate::with::<Vec<u8>, _>(ans.id, |b| crate::read(b, &mut resp)).unwrap_or(false));
-        assert!(free(ans.id));
-        assert_eq!(resp, vec![1]);
+        assert_eq!((drawing.plan, drawing.count, ans.id, ans.length), (0, 0, 0, 0));
         let mut pixels = [0u8; 16];
         assert!(read(canvas.answer.id, |b| crate::read(b, &mut pixels)));
         assert_eq!(&pixels[0..4], &[0, 255, 0, 255]);

@@ -220,7 +220,8 @@ package struct LoomPageSlots {
         var isAtRest: Bool { flags & 1 == 0 && pose == nil && tracks.allSatisfy { $0.kind == 9 } }
     }
     private weak var source: LoomBridgeObject?
-    private var cursor = 0, fields: [UInt64: Int] = [:], keys: [ObjectIdentifier: UInt64] = [:]
+    private var cursor = 0, fields: [UInt64: Int] = [:]
+    private(set) var keys: [ObjectIdentifier: UInt64] = [:]
     private(set) var mounts: [UInt64: Mount] = [:], edits: [Element]?, movesOnly = false
     var elements: [Element] { mounts.values.sorted { $0.rank < $1.rank }.map(\.element) }
 

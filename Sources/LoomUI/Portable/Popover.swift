@@ -3,7 +3,7 @@ import LoomBridge
 import LoomCore
 
 extension LoomPageView {
-    public func pageRect(id: String, skipHidden: Bool = false) -> CGRect? { pageRect(id, skipHidden: skipHidden, layoutOnly: false) }
+    public func pageRect(id: String, skipHidden: Bool = false, layoutOnly: Bool = false) -> CGRect? { pageRect(id, skipHidden: skipHidden, layoutOnly: layoutOnly) }
     internal func pageRect(_ id: String, skipHidden: Bool, layoutOnly: Bool) -> CGRect? {
         #if os(macOS) && !LOOM_PORTABLE
         if let direct = self as? LoomMacPageView { return direct.session.handle?.pageRect(id, skipHidden, layoutOnly) }

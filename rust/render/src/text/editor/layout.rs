@@ -9,7 +9,7 @@ use loom_runtime::{
         Point,
         history::{History, Phase},
         numbers::{Attribute, EmptyTexts, Look, Numbers, Run},
-        tooltip::starts_right_to_left,
+        tooltip::{starts_right_to_left, strong_direction},
     },
     model::Frame,
 };
@@ -159,6 +159,12 @@ impl Entry {
             edited: None,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lean {
+    rtl: bool,
+    right: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -331,6 +337,9 @@ pub struct Layout {
     numbered: Option<Box<Numbered>>,
     text: Text,
     empty_style: Option<Arc<Style>>,
+    leans: Vec<Option<Option<Lean>>>,
+    #[cfg(test)]
+    pub(super) looked: usize,
     settings: Settings,
     entries: Vec<Entry>,
     starts: Vec<usize>,
@@ -628,18 +637,87 @@ impl Layout {
 
     fn moved(&mut self, index: usize) {
         self.tops.truncate(index + 1);
+        self.leans.truncate(index);
         self.used = None;
     }
 
-    fn typeset(&mut self, index: usize) -> Arc<Paragraph> {
-        let entry = &mut self.entries[index];
-        if let Some(known) = entry
-            .known
-            .as_ref()
-            .filter(|known| known.first == (index == 0) || !known.spaced)
-        {
-            return known.clone();
+    fn block(&self, index: usize) -> Option<usize> {
+        let at = self.starts[index];
+        let blocks = &self.settings.rules.as_ref()?.blocks;
+        let block = blocks.get(blocks.partition_point(|block| block.end <= at))?;
+        (block.start <= at).then_some(block.start)
+    }
+
+    fn own(&self, index: usize) -> Option<Lean> {
+        let (start, contents, _) = self.text.paragraph(self.starts[index]);
+        let style = self.text.style(start).map(|style| style.paragraph).unwrap_or_default();
+        let rtl = style.base.or_else(|| strong_direction(&self.text.string(start..contents)))?;
+        let turns = rtl && (self.text.numbered || style.base == Some(true));
+        let right = style.alignment == Edge::Right || style.alignment == Edge::Natural && turns;
+        Some(Lean { rtl, right })
+    }
+
+    fn lean(&mut self, index: usize) -> Option<Lean> {
+        if index >= self.entries.len() {
+            return None;
         }
+        if self.leans.len() <= index {
+            self.leans.resize(index + 1, None);
+        }
+        let block = self.block(index);
+        let mut first = index;
+        let found = loop {
+            if let Some(known) = self.leans[first].filter(|_| self.block(first) == block) {
+                break known;
+            }
+            #[cfg(test)]
+            {
+                self.looked += 1;
+            }
+            let own = self.own(first);
+            if own.is_some() || first == 0 || block.is_some_and(|block| self.starts[first] <= block) {
+                break own;
+            }
+            first -= 1;
+        };
+        for at in first..=index {
+            if self.block(at) == block {
+                self.leans[at] = Some(found);
+            }
+        }
+        found
+    }
+
+    fn blank(&self, index: usize) -> bool {
+        let (start, contents, _) = self.text.paragraph(self.starts[index]);
+        let is_space = |&unit: &u16| char::from_u32(unit.into()).is_some_and(char::is_whitespace);
+        self.text.units()[start..contents].iter().all(is_space)
+    }
+
+    fn leaning(&mut self, index: usize) -> Option<bool> {
+        if self.given.is_some() {
+            return None;
+        }
+        let style = self.text.style(self.starts[index])?.paragraph;
+        if style.alignment != Edge::Natural || style.base.is_some() || !self.blank(index) {
+            return None;
+        }
+        Some(self.lean(index).is_some_and(|lean| lean.right))
+    }
+
+    fn typeset(&mut self, index: usize) -> Arc<Paragraph> {
+        let first = index == 0;
+        let known = self.entries[index]
+            .known
+            .clone()
+            .filter(|known| known.first == first || !known.spaced);
+        if let Some(known) = known
+            && known.leaned.is_none_or(|right| self.lean(index).is_some_and(|lean| lean.right) == right)
+        {
+            return known;
+        }
+        let leaning = self.leaning(index);
+        let entry = &mut self.entries[index];
         let range = self.starts[index]..self.starts[index] + entry.length;
         let paragraph = Arc::new(Paragraph::new(
             &self.text,
@@ -647,6 +725,7 @@ impl Layout {
             index == 0,
             &self.settings,
             entry.edited.take(),
+            leaning,
         ));
         entry.known = Some(paragraph.clone());
         paragraph
@@ -767,6 +846,24 @@ impl Layout {
         self.ending().map_or(Frame::default(), |ending| ending.0)
     }
 
+    pub(super) fn ending_style(&mut self) -> ParagraphStyle {
+        let length = self.text.len();
+        let last = match length.checked_sub(1) {
+            _ if self.numbered.is_some() => Some(&self.typing.style),
+            Some(last) => self.text.style(last),
+            None => self.empty_style.as_ref(),
+        };
+        let mut style = last.map(|style| style.paragraph).unwrap_or_default();
+        if length > 0
+            && style.base.is_none()
+            && matches!(style.alignment, Edge::Natural | Edge::Right)
+            && let Some(lean) = self.lean(self.entries.len() - 1)
+        {
+            style.alignment = if lean.right { Edge::Right } else { Edge::Natural };
+        }
+        style
+    }
+
     pub(super) fn ending(&mut self) -> Option<(Frame, Frame)> {
         if let Some((_, extra)) = self.given {
             return (extra.height > 0.).then_some((extra, extra));
@@ -780,9 +877,9 @@ impl Layout {
             Some(last) => self.text.style(last),
             None => self.empty_style.as_ref(),
         };
-        let mut style = last.map(|style| style.paragraph).unwrap_or_default();
-        let height =
-            Height::of(last.map_or(&self.settings.plain, |style| &style.font)).ending(&style);
+        let height = Height::of(last.map_or(&self.settings.plain, |style| &style.font));
+        let mut style = self.ending_style();
+        let height = height.ending(&style);
         let before = self.settings.before(&style, length == 0, length);
         let top = self.top(self.entries.len());
         let rect = self.settings.rect(before + height, length);
@@ -1057,14 +1154,19 @@ impl Layout {
         }
     }
 
-    pub fn is_right_to_left(&self, index: usize) -> bool {
+    pub fn is_right_to_left(&mut self, index: usize) -> bool {
         let (start, contents, end) = self.text.paragraph(index);
         let base = self
             .text
             .style(start)
             .and_then(|style| style.paragraph.base);
-        end > start
-            && base.unwrap_or_else(|| starts_right_to_left(&self.text.string(start..contents)))
+        if let Some(base) = base {
+            return end > start && base;
+        }
+        if contents > start {
+            return starts_right_to_left(&self.text.string(start..contents));
+        }
+        !self.entries.is_empty() && self.lean(self.paragraph(start)).is_some_and(|lean| lean.rtl)
     }
 
     #[cfg(test)]

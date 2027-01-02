@@ -20,10 +20,6 @@ extension LoomView {
         return query.map(host.inspectionTree) ?? host.inspectionOfEverything()
     }
 
-    @_spi(LoomTools) public func layoutFindings(safeArea: CGRect? = nil) -> [[String: Any]] {
-        LoomElementIndex(inspectionRows()).validate(safeArea: safeArea ?? bounds, dark: theme.isDark)
-    }
-
     @_spi(LoomTools) public func agentTree(limit: Int, details: Bool = false, element: String? = nil, question: String? = nil, tokens: Int = 8000, analysis: Bool = false) -> [[String: Any]] {
         inspection(ElementInspectionQuery(limit: limit, details: details, element: element, question: question, tokens: tokens, analysis: analysis))
     }
@@ -89,12 +85,7 @@ extension LoomView {
     }
 
     func layoutFindings(safeArea: CGRect? = nil) -> [[String: Any]] {
-        if let view = self as? LoomView { return view.layoutFindings(safeArea: safeArea) }
-        #if os(macOS) && !LOOM_PORTABLE
-        return LoomElementIndex(inspectionRows()).validate(safeArea: safeArea ?? bounds, dark: theme.isDark)
-        #else
-        return []
-        #endif
+        LoomElementIndex(inspectionRows()).validate(safeArea: safeArea ?? bounds, dark: theme.isDark)
     }
 
     func automationVisible(_ element: Element) -> Bool {

@@ -405,6 +405,8 @@ pub enum Input<'a> {
         amount: f64,
     },
     CancelPinches,
+    /// Whether the batch is only for `windowInput`, or was already told to it.
+    Overheard(bool),
 
     Hover {
         point: Point,
@@ -2235,7 +2237,7 @@ impl Controls {
                         }
                     }
                 }
-                Input::HoldShift | Input::KeepPage | Input::RepeatsKey => {}
+                Input::HoldShift | Input::KeepPage | Input::RepeatsKey | Input::Overheard(_) => {}
                 Input::StepRow(super::row_wheel::RowStep::Turn(turn)) => self.turn_row(scene, turn, input.time),
                 Input::StepRow(super::row_wheel::RowStep::Pass(turn)) => self.pass_row(scene, turn, input.time),
                 Input::StepRow(super::row_wheel::RowStep::Close) | Input::CloseRows { .. } => {
@@ -2624,6 +2626,11 @@ impl Controls {
                 cancelled: phase == Phase::Cancelled,
             });
         }
+    }
+
+    pub(crate) fn holds_pinch(&self, scene: &Scene<'_>, kind: Pinch) -> bool {
+        let (live, removed) = self.active_pinch_target(scene, kind);
+        live.is_some() || removed.is_some()
     }
 
     pub fn adjust(&mut self, instance: u32, id: InstanceId, direction: i32) -> Option<Change> {

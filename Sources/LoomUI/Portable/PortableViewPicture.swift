@@ -13,9 +13,9 @@ extension LoomHostView {
     }
 }
 
-extension LoomView {
-    func capture(scale: CGFloat) -> LoomPixelImage? { LoomViewPicture.image(of: self, in: bounds, scale: scale) }
+extension LoomPageView { func capture(scale: CGFloat) -> LoomPixelImage? { LoomViewPicture.image(of: self, in: bounds, scale: scale) } }
 
+extension LoomView {
     fileprivate func isDrawnAlone(_ element: Element) -> Bool { element.kind == .image && !element.hasChildren && !hostsContent(of: element) }
 
     func interactionPicture(of element: Element) -> LoomInteractionPicture<LoomPixelImage> {
@@ -113,8 +113,8 @@ private struct LoomViewPicture {
     }
 
     private mutating func draw(_ layer: SimpleLayer, at origin: CGPoint, clip: CGRect, opacity: Double) {
-        let area = LoomLayerRaster.measure(layer, scale: drawing.scale, visible: clip.offsetBy(dx: -origin.x, dy: -origin.y)).frame.rect
-        guard !area.isEmpty, let flat = LoomLayerRaster.flattened(layer, area: area, scale: drawing.scale, forCapture: true) else { return }
+        let visible = clip.offsetBy(dx: -origin.x, dy: -origin.y)
+        guard let flat = LoomLayerRaster.flattened(layer, scale: drawing.scale, visible: visible, forCapture: true) else { return }
         draw(flat.image, tint: nil, in: flat.frame.offsetBy(dx: origin.x, dy: origin.y), clip: clip, opacity)
     }
 

@@ -74,7 +74,7 @@ impl Layout {
         row.range.start..row.range.end - trailing
     }
 
-    fn turns(&self, range: &Range<usize>) -> bool {
+    fn turns(&mut self, range: &Range<usize>) -> bool {
         !range.is_empty()
             && (!self.is_given() && self.is_right_to_left(range.start)
                 || self.holds_right_to_left(range.clone()))
@@ -186,7 +186,12 @@ impl Layout {
             } else {
                 self.settings().width
             };
-            let (style, padding) = (self.typing.style.paragraph, self.settings().padding);
+            let style = if length == 0 {
+                self.typing.style.paragraph
+            } else {
+                self.ending_style()
+            };
+            let padding = self.settings().padding;
             let x = empty_caret(style.edge(), style.first_indent, padding, room, width);
             return Frame {
                 x: line.x + x,
@@ -348,7 +353,7 @@ pub(super) struct Shown<'a> {
 
 impl TextGeometry for Shown<'_> {
     fn right_to_left(&self, at: usize) -> bool {
-        self.layout.borrow().is_right_to_left(at)
+        self.layout.borrow_mut().is_right_to_left(at)
     }
 
     fn visual_step(&self, from: Place, right: bool) -> Option<Place> {

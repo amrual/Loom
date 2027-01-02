@@ -29,17 +29,7 @@ public struct LoomPortableCommandLine {
         package let positionals: [String]
         package let values: [String: String]
         let libraries: [String]
-        private let integers: [String: Int], doubleBits: [String: Int64], issues: [String: String]
-
-        package func integer(_ name: String) throws -> Int? {
-            if let issue = issues[name] { throw LoomToolError(issue) }
-            return integers[name]
-        }
-
-        package func number(_ name: String) throws -> Double? {
-            if let issue = issues[name] { throw LoomToolError(issue) }
-            return doubleBits[name].map { Double(bitPattern: UInt64(bitPattern: $0)) }
-        }
+        let trust: UInt8
     }
 
     package struct ResolvedEnvironment {
@@ -170,7 +160,7 @@ public struct LoomPortableCommandLine {
         host: LoomHostProfile,
         currentDirectory: URL
     ) throws -> ResolvedEnvironment {
-        guard let raw = try parsed.integer("--trust"), let trust = LoomTrust(rawValue: UInt8(clamping: raw)) else {
+        guard let trust = LoomTrust(rawValue: parsed.trust) else {
             throw LoomToolError("Invalid trust level")
         }
         let (profile, libraries) = try loadProfile(host, directory: parsed.values["--profile"], prelude: parsed.values["--prelude"], manifests: parsed.libraries, in: currentDirectory)

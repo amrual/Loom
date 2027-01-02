@@ -3,7 +3,7 @@
 use super::{
     media::{
         self,
-        named_pictures::{HostPicture, loom_host_page_borrowed_picture, loom_host_page_image_source},
+        named_pictures::{HostPicture, loom_host_page_image_source},
         tests::{exclusive, fixture, wait_until},
     },
     window::{self, LoomKeptPicture},
@@ -452,16 +452,16 @@ extern "C" fn resolve_image(
         ActiveImage::Leaf => render_leaf(width, height, scale, current),
         ActiveImage::LateLoading => HostPicture::default(),
         ActiveImage::LateReady => IMAGES.with_borrow(|bank| {
-            loom_host_page_borrowed_picture(bank.late, 1., false, false, false, 0)
+            HostPicture { id: bank.late, scale: 1., borrowed: true, ..Default::default() }
         }),
         ActiveImage::Moving => IMAGES.with_borrow(|bank| {
-            loom_host_page_borrowed_picture(bank.moving, 1., false, false, false, 0)
+            HostPicture { id: bank.moving, scale: 1., borrowed: true, ..Default::default() }
         }),
         ActiveImage::Hosted => IMAGES.with_borrow(|bank| {
             if bank.hosted == 0 {
                 HostPicture { miss: 1, ..Default::default() }
             } else {
-                loom_host_page_borrowed_picture(bank.hosted, 1., false, true, false, 0)
+                HostPicture { id: bank.hosted, scale: 1., borrowed: true, is_hosted: true, ..Default::default() }
             }
         }),
     }

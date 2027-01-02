@@ -72,14 +72,16 @@ final class LayerStageTests: LayerWindowTestCase {
         XCTAssertNil(view.artworkImage(source: "hidden", scale: 0))
     }
 
-    func testAGradientAndAShapeAreDrawnAsPictures() throws {
+    func testAGradientAndAShapeMaskTwoPictures() throws {
         let parent = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
-        let gradient = LoomEffects.gradientLayer(scale: 1), shape = LoomEffects.shapeLayer(scale: 1)
-        gradient.frame = CGRect(x: 0, y: 0, width: 50, height: 20)
-        gradient.colors = [red, .white]
-        shape.frame = CGRect(x: 10, y: 30, width: 40, height: 40)
+        let strip = part(CGRect(x: 0, y: 0, width: 50, height: 20), red)
+        let disk = part(CGRect(x: 10, y: 30, width: 40, height: 40), .black)
+        let gradient = LoomGradientLayer(frame: strip.bounds), shape = LoomEffects.shapeLayer(scale: 1)
+        gradient.colors = [.black, .clear]
+        strip.mask = gradient
         shape.path = try XCTUnwrap(LoomShapePath(data: "M40 20 C40 31.04569499661587 31.04569499661587 40 20 40 S0 31.04569499661587 0 20 S8.954305003384128 0 20 0 S40 8.954305003384128 40 20 Z"))
-        [gradient, shape].forEach(parent.addSublayer)
+        disk.mask = shape
+        [strip, disk].forEach(parent.addSublayer)
         try hosted(parent)
         XCTAssertEqual(shown("picture").map { $0["pictureWidth"] }, [.double(50), .double(40)])
         XCTAssertEqual(shown("picture").map { $0["x"] }, [.double(100), .double(110)])

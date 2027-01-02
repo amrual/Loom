@@ -295,8 +295,8 @@ public extension CALayer {
     }
 
     func animateAlpha(from: CGFloat, to: CGFloat, duration: Double, timingFunction: CAMediaTimingFunctionName = .easeOut, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
-        let kind: LoomCurve.Kind = timingFunction == .spring ? .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5) : .timing(timingFunction.rawValue)
-        apply(LoomCurve(kind: kind, duration: duration, delay: 0), keyPath: "opacity", from: Float(from), to: Float(to), removeOnCompletion: removeOnCompletion, completion: completion)
+        let curve = timingFunction == .spring ? LoomSlideMotion.curve(over: duration) : .timed(.named(timingFunction.rawValue), duration: duration, delay: 0)
+        apply(curve, keyPath: "opacity", from: Float(from), to: Float(to), removeOnCompletion: removeOnCompletion, completion: completion)
     }
 
     package func shakeSideways() {

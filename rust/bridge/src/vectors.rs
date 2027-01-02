@@ -17,6 +17,7 @@ pub(crate) fn scaling(text: Option<Vec<u8>>) -> LoomBridgeAnswer {
 pub(crate) struct LoomVectorPlan {
     pub(crate) samples: LoomBridgeAnswer,
     pub(crate) frames: usize,
+    pub(crate) layouts: usize,
     pub(crate) carried: f64,
     pub(crate) duration: f64,
     pub(crate) state: u32,
@@ -56,6 +57,7 @@ pub(crate) fn plan(
     LoomVectorPlan {
         samples,
         frames,
+        layouts: 0,
         carried: plan.carried,
         duration,
         state: samples.state,

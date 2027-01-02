@@ -9,13 +9,14 @@ public extension LoomView {
         get { surface.pointerCursor }
         set { surface.pointerCursor = newValue }
     }
-    func setPointerCursor(_ name: ((CGPoint) -> String?)?) { pointerCursor = name }
     func isLifted(_ element: Element) -> Bool { surface.isLifted(element) || unprojectedFrame(of: element) != nil }
 
     func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: String)? {
         surface.textAction(at: point).map { hit in (hit.id, hit.payload, hit.frame, hit.cursor) }
     }
 }
+
+public extension LoomPageView { func setPointerCursor(_ name: ((CGPoint) -> String?)?) { pointerCursor = name } }
 
 extension LoomView {
     func prepareRenderedImage() { updateIfPending() }

@@ -150,7 +150,7 @@ impl<'a> Arguments<'a> {
         Ok((parsed, false))
     }
 
-    fn trust(&self) -> Result<Trust, String> {
+    pub fn trust(&self) -> Result<Trust, String> {
         let trust = match self.values.get("--trust").copied().unwrap_or("app") {
             "app" => Trust::App,
             "user" => Trust::User,
@@ -180,44 +180,6 @@ impl<'a> Arguments<'a> {
             "false" => Ok(false),
             _ => Err("--anonymize takes true or false".into()),
         }
-    }
-
-    pub fn numeric_options(&self) -> [loom_compiler::Record; 3] {
-        use loom_compiler::{Record, Value};
-        let mut integers = Record::empty();
-        let mut bits = Record::empty();
-        let mut issues = Record::empty();
-        match self.trust() {
-            Ok(trust) => integers.set(
-                "--trust",
-                Value::Int(match trust {
-                    Trust::Untrusted => 0,
-                    Trust::User => 1,
-                    Trust::App => 2,
-                }),
-            ),
-            Err(message) => issues.set("--trust", Value::string(&message)),
-        }
-        for &name in self.values.keys() {
-            let value = match name {
-                "--width" | "--inset" => self
-                    .number(name)
-                    .map(|v| (v.map(|x| x.to_bits() as i64), &mut bits)),
-                "--anonymize" => self
-                    .anonymize()
-                    .map(|yes| (Some(i64::from(yes)), &mut integers)),
-                "--limit" | "--offset" | "--tokens" | "--top" | "--step" => {
-                    self.integer(name).map(|v| (v, &mut integers))
-                }
-                _ => continue,
-            };
-            match value {
-                Ok((Some(n), out)) => out.set(name, Value::Int(n)),
-                Ok((None, _)) => {}
-                Err(message) => issues.set(name, Value::string(&message)),
-            }
-        }
-        [integers, bits, issues]
     }
 
     pub(crate) fn number(&self, name: &str) -> Result<Option<f64>, String> {
@@ -434,20 +396,18 @@ pub fn help(program: &str, flags: &[String], developer: bool) -> String {
 #[cfg(test)]
 mod numeric_tests {
     use super::*;
-    use loom_compiler::Value;
 
     #[test]
     fn host_defers_numeric_errors_until_each_option_is_used() {
         let args = ["screen", "--width", "-inf", "--tokens", "10.1"].map(str::to_owned);
         let (options, _) = Arguments::for_host("tree", &args, "loom", false).unwrap();
-        let [_, bits, errors] = options.numeric_options();
         assert_eq!(
-            bits.get("--width"),
-            Some(&Value::Int(f64::NEG_INFINITY.to_bits() as i64))
+            options.number("--width").unwrap().map(f64::to_bits),
+            Some(f64::NEG_INFINITY.to_bits())
         );
         assert_eq!(
-            errors.get("--tokens").and_then(Value::as_str),
-            Some("--tokens takes an integer")
+            options.integer("--tokens").unwrap_err(),
+            "--tokens takes an integer"
         );
         let args = ["screen", "--top", "0"].map(str::to_owned);
         let (options, _) = Arguments::for_host("profile", &args, "loom", false).unwrap();

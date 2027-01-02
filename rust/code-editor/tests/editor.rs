@@ -910,3 +910,177 @@ fn the_lines_that_differ_from_the_applied_text_are_marked_after_every_edit() {
     page.insert("y");
     assert_eq!(marks(&page), 0);
 }
+
+#[test]
+fn redo_of_a_line_edit_keeps_the_end_of_the_selection_that_moves() {
+    for (text, at, key) in [("abc\ndef", 7, "up"), ("abc\r\ndef", 8, "up"), ("👍e\u{301}\ndef", 8, "up"), ("abc\ndef", 0, "down")] {
+        for is_comment in [false, true] {
+            let mut page = Page::new(text, at, "loom");
+            page.press(key, &["shift", "cmd"]);
+            if is_comment {
+                page.shortcut(44, &["cmd"], false);
+            } else {
+                page.press("tab", &[]);
+            }
+            let done = (page.text().to_string(), page.editor.typing());
+            page.press("left", &["shift"]);
+            let direct = page.selection();
+            page.shortcut(6, &["cmd"], false);
+            assert_eq!(page.text(), text);
+            page.shortcut(6, &["cmd", "shift"], false);
+            assert_eq!((page.text().to_string(), page.editor.typing()), done);
+            page.press("left", &["shift"]);
+            assert_eq!(page.selection(), direct, "{text:?} {key} {is_comment}");
+        }
+    }
+}
+
+#[test]
+fn a_comment_that_changes_nothing_leaves_the_history() {
+    for blank in ["", " ", "\n\n", "\r\n\r\n"] {
+        let mut page = Page::new(blank, 0, "loom");
+        page.insert("e\u{301}👍");
+        page.shortcut(6, &["cmd"], false);
+        page.edit("command", &[("name", word("selectAll"))]);
+        page.shortcut(44, &["cmd"], false);
+        assert_eq!(page.text(), blank);
+        page.shortcut(6, &["cmd", "shift"], false);
+        assert_eq!(page.text(), format!("e\u{301}👍{blank}"));
+        page.shortcut(6, &["cmd"], false);
+        assert_eq!(page.text(), blank);
+    }
+}
+
+#[test]
+fn a_selection_closes_the_suggestions() {
+    for (before, characters) in [("", 0), ("\n", 1), ("\r\n", 1), ("👍 e\u{301} ", 4)] {
+        let text = format!("{before}VSta");
+        let at = text.encode_utf16().count();
+        for is_whole in [false, true] {
+            let mut page = Page::new(&text, at, "loom");
+            page.insert("c");
+            page.complete(at as i64 - 4, 5, &["VStack", "VStacks"]);
+            assert!(!page.list("completions").is_empty());
+            if is_whole {
+                page.edit("command", &[("name", word("selectAll"))]);
+            } else {
+                page.select(characters + 3, characters + 5);
+            }
+            assert!(page.list("completions").is_empty());
+            page.press("return", &[]);
+            assert!(!page.names().contains(&"choose"), "{:?}", page.told);
+            page.shortcut(6, &["cmd"], false);
+            assert_eq!(page.text(), format!("{text}c"));
+        }
+    }
+}
+
+#[test]
+fn a_text_over_a_draft_takes_the_whole_range_it_names() {
+    for (text, at, from, to, result) in [
+        ("abc", 3, 2, 4, "ab日"),
+        ("ab\nc", 4, 3, 5, "ab\n日"),
+        ("ab\r\nc", 5, 4, 6, "ab\r\n日"),
+        ("a👍", 3, 1, 4, "a日"),
+        ("e\u{301}", 2, 0, 3, "日"),
+        ("", 0, 0, 1, "日"),
+        ("abc", 1, 1, 3, "a日c"),
+    ] {
+        let mut page = Page::new(text, at, "plain");
+        page.compose("に", None, Some(1..1));
+        page.compose("日", Some(from..to), None);
+        assert_eq!(page.text(), result);
+        page.shortcut(6, &["cmd"], false);
+        assert_eq!(page.text(), text);
+        page.shortcut(6, &["cmd", "shift"], false);
+        assert_eq!(page.text(), result);
+        page.shortcut(6, &["cmd"], false);
+        page.select(at, at);
+        page.compose("に", None, Some(1..1));
+        page.compose("日", Some(from..to), Some(1..1));
+        assert_eq!(page.text(), result);
+        page.compose("日", None, None);
+        assert_eq!(page.text(), result);
+        page.shortcut(6, &["cmd"], false);
+        assert_eq!(page.text(), text);
+    }
+}
+
+#[test]
+fn a_draft_given_up_keeps_what_can_be_redone() {
+    for (text, typed) in [("a", "b"), ("", "é👍"), ("a\r\n", "b"), ("a\n", "e\u{301}")] {
+        let at = text.encode_utf16().count();
+        for selected in [Some(0..0), None] {
+            let mut page = Page::new(text, at, "plain");
+            page.insert(typed);
+            page.shortcut(6, &["cmd"], false);
+            page.compose("に", None, Some(1..1));
+            page.compose("にほ", None, Some(2..2));
+            page.compose("", None, selected);
+            assert_eq!(page.text(), text);
+            page.shortcut(6, &["cmd", "shift"], false);
+            assert_eq!(page.text(), format!("{text}{typed}"));
+            page.shortcut(6, &["cmd"], false);
+            page.compose("に", None, Some(1..1));
+            page.compose("日", None, None);
+            page.shortcut(6, &["cmd", "shift"], false);
+            assert_eq!(page.text(), format!("{text}日"));
+        }
+    }
+}
+
+#[test]
+fn a_read_only_editor_has_no_suggestions() {
+    for before in ["", "\n", "\r\n", "👍 e\u{301} "] {
+        let text = format!("{before}VSta");
+        let at = text.encode_utf16().count();
+        let mut page = Page::new(&text, at, "loom");
+        page.insert("c");
+        page.complete(at as i64 - 4, 5, &["VStack", "VStacks"]);
+        page.send("allowed", &[Value::Bool(false)]);
+        assert!(page.list("completions").is_empty());
+        page.press("return", &[]);
+        assert!(!page.names().contains(&"choose"), "{:?}", page.told);
+        page.complete(at as i64 - 4, 5, &["VStack", "VStacks"]);
+        assert!(page.list("completions").is_empty());
+        assert_eq!(page.text(), format!("{text}c"));
+        page.send("allowed", &[Value::Bool(true)]);
+        page.complete(at as i64 - 4, 5, &["VStack", "VStacks"]);
+        assert!(!page.list("completions").is_empty());
+    }
+}
+
+#[test]
+fn a_text_for_a_named_range_is_written_as_it_is() {
+    for text in ["", "x", "x\n", "x\r\n", "👍e\u{301}"] {
+        let at = text.encode_utf16().count();
+        for typed in ["(", "{", "[", "\""] {
+            let mut page = Page::new(text, at, "loom");
+            page.compose(typed, Some(at..at), None);
+            assert_eq!(page.text(), format!("{text}{typed}"));
+            page.shortcut(6, &["cmd"], false);
+            assert_eq!(page.text(), text);
+            page.shortcut(6, &["cmd", "shift"], false);
+            assert_eq!(page.text(), format!("{text}{typed}"));
+        }
+    }
+    let mut page = Page::new("x", 1, "loom");
+    page.insert("(");
+    assert_eq!(page.text(), "x()");
+}
+
+#[test]
+fn backspace_keeps_a_closing_character_that_carries_a_mark() {
+    for end in ["", "\n", "\r\n"] {
+        for (mark, rest) in [("\u{301}", ")\u{301}"), ("\u{1F3FD}", ")\u{1F3FD}"), ("\u{200D}", ")\u{200D}"), ("", "")] {
+            let text = format!("(){mark}{end}");
+            let mut page = Page::new(&text, 1, "loom");
+            page.press("delete", &[]);
+            assert_eq!(page.text(), format!("{rest}{end}"), "{text:?}");
+            page.shortcut(6, &["cmd"], false);
+            assert_eq!(page.text(), text);
+            page.shortcut(6, &["cmd", "shift"], false);
+            assert_eq!(page.text(), format!("{rest}{end}"));
+        }
+    }
+}

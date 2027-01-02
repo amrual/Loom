@@ -705,6 +705,20 @@ impl Played {
     }
 }
 
+fn is_empty_line_after_a_line_on_the_right(layout: &Layout, at: usize) -> bool {
+    let text = layout.text().string(0..layout.text().len());
+    let (mut start, mut lines) = (0, Vec::new());
+    for line in text.split_inclusive(['\n', '\r']) {
+        lines.push((start, line.trim_end_matches(['\n', '\r'])));
+        start += line.encode_utf16().count();
+    }
+    let own = lines.partition_point(|line| line.0 <= at).saturating_sub(1);
+    let has_letters = |line: &str| loom_runtime::controls::tooltip::strong_direction(line).is_some();
+    let above = lines[..own].iter().rev().find(|line| has_letters(line.1));
+    lines[own].1.is_empty()
+        && above.is_some_and(|line| layout.text().style(line.0).is_some_and(|style| style.paragraph.alignment == Edge::Right))
+}
+
 fn play(name: &str, accuracy: f64, apart: &[(usize, &str)]) {
     install();
     let names: Vec<_> = RECORD
@@ -839,6 +853,7 @@ fn play(name: &str, accuracy: f64, apart: &[(usize, &str)]) {
                     .0
                     .push(format!("{after}: line {row:?}, TextKit {start}..{end}"));
             }
+            let x = if is_empty_line_after_a_line_on_the_right(layout, at) { layout.settings().width } else { x };
             wrong.number(layout.glyph(at).x, x, accuracy, || {
                 format!("{after} letter")
             });

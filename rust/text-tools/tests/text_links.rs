@@ -236,3 +236,39 @@ fn hostile_texts_end() {
         assert!(found(&text, TAGS).iter().all(|link| link.start < link.end && link.end <= count), "{part}");
     }
 }
+
+#[test]
+fn a_hebrew_prefix_with_a_hyphen_stays_out_of_a_link() {
+    for (text, link) in [
+        ("ראה ב-www.example.com", "www.example.com"),
+        ("ראה וב-example.com", "example.com"),
+        ("כתבו ל-t.me/durov", "t.me/durov"),
+        ("ראה ב-президент.рф", "президент.рф"),
+        ("ראה ב-example.com:8080/x", "example.com:8080/x"),
+        ("ראה ב-my-site.com", "my-site.com"),
+        ("ראה קו-19.co.il", "19.co.il"),
+    ] {
+        check(NONE, text, &[link]);
+        for sign in [".", ",", ")", "?"] {
+            check(NONE, &format!("{text}{sign}"), &[link]);
+        }
+    }
+}
+
+#[test]
+fn other_hyphenated_addresses_stay_whole() {
+    for link in [
+        "ru-www.example.com",
+        "на-www.example.com",
+        "στο-www.example.com",
+        "my-host.example.com",
+        "דוגמה-אתר.com",
+        "президент.рф",
+        "https://ב.example",
+        "ב-user@example.com",
+        "example.co.il/דף-הבית",
+    ] {
+        check(NONE, &format!("see {link}"), &[link]);
+    }
+    check(NONE, "see ב-example", &[]);
+}

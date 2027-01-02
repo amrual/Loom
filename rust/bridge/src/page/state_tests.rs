@@ -17,27 +17,27 @@ on more() { rows.append(["id": 7, "text": "made here"]) }
 
 #[test]
 fn the_first_direct_scene_starts_its_clock_and_delivers_ticks() {
-    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    use crate::mac_display::slide_tests::accept;
     let page = PointerPage::at_size(r#"
         state ticks = 0
         on tick(dt) { ticks = ticks + 1 }
         Scene3D(ticks: true, shadows: false) { Mesh(.box) }.frame(width: 100, height: 60)
     "#, 0, [100, 60], 1., 1 << 25);
     motion_tests::hosted(page.0);
-    let display = open_with_controls(true).id;
+    let display = std::cell::Cell::new(0);
     for time in [0., 1.01, 1.03, 1.05] {
-        let result = crate::border::loom_ca_present(display, page.0, 1., false, 0, Some(accept), time);
+        let result = crate::border::loom_ca_present(&display, page.0, 1., false, 0, Some(accept), time);
         assert_eq!(result & 4, 4, "time {time} status {result}");
     }
     crate::with_page_snapshot(page.0, |s| {
         assert!(s.session.values().integer(s.session.state()[0]).unwrap() > 0);
     }).unwrap();
-    assert!(crate::free(display));
+    assert!(crate::free(display.get()));
 }
 
 #[test]
 fn a_picture_that_appears_in_a_frame_is_measured_in_it() {
-    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    use crate::mac_display::slide_tests::accept;
     let page = PointerPage::at_size(r#"
         state ticks = 0
         on tick(dt) { ticks = ticks + 1 }
@@ -47,18 +47,18 @@ fn a_picture_that_appears_in_a_frame_is_measured_in_it() {
         }
     "#, 0, [100, 100], 1., 1 << 25);
     motion_tests::hosted(page.0);
-    let display = open_with_controls(true).id;
+    let display = std::cell::Cell::new(0);
     for time in [0., 1.01, 1.03, 1.05, 1.07] {
-        let result = crate::border::loom_ca_present(display, page.0, 1., false, 0, Some(accept), time);
+        let result = crate::border::loom_ca_present(&display, page.0, 1., false, 0, Some(accept), time);
         assert!(result != crate::FAILED && result & 4 == 4, "time {time} status {result}");
     }
     assert!(crate::with_page_snapshot(page.0, |s| s.session.values().integer(s.session.state()[0]).unwrap() > 1).unwrap());
-    assert!(crate::free(display));
+    assert!(crate::free(display.get()));
 }
 
 #[test]
 fn a_growing_pie_chart_stays_drawn_while_its_percentages_change() {
-    use crate::mac_display::{Style, open_with_controls, slide_tests::kind};
+    use crate::mac_display::{Style, slide_tests::kind};
     thread_local! { static SECTORS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
     extern "C" fn sectors(_: usize, event: u32, _: u64, _: u64, _: u32, style: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
         if event == 0 && kind(style) == 21 { SECTORS.set(SECTORS.get() + 1); }
@@ -68,20 +68,20 @@ fn a_growing_pie_chart_stays_drawn_while_its_percentages_change() {
         PieChart([["id": "a", "count": 500, "color": "red"], ["id": "b", "count": 300, "color": "blue"]], text: "800 MB").frame(width: 300, height: 200)
     "#, 0, [300, 200], 1., 1 << 25);
     motion_tests::hosted(page.0);
-    let display = open_with_controls(true).id;
-    let show = |now| crate::border::loom_ca_present(display, page.0, 2., false, 0, Some(sectors), now);
+    let display = std::cell::Cell::new(0);
+    let show = |now| crate::border::loom_ca_present(&display, page.0, 2., false, 0, Some(sectors), now);
     assert_eq!(show(0.) & 4, 4);
     for step in 1..=12 {
         SECTORS.set(0);
         assert!(show(1. + f64::from(step) / 60.) != crate::FAILED);
         assert!(SECTORS.get() > 0, "tick {step}");
     }
-    assert!(crate::free(display));
+    assert!(crate::free(display.get()));
 }
 
 #[test]
 fn the_direct_mac_host_plays_a_row_slide_without_asking_for_frames() {
-    use crate::mac_display::{open_with_controls, painted_tracks, slide_tests::accept};
+    use crate::mac_display::{painted_tracks, slide_tests::accept};
     let document = motion_tests::test_document(r##"
         List {
             Rect().fill("#ff0000").frame(width: 120, height: 40).id("row")
@@ -91,8 +91,8 @@ fn the_direct_mac_host_plays_a_row_slide_without_asking_for_frames() {
     let mut reference = Vec::new();
     for flags in [0, 1 << 25] {
         let page = motion_tests::hosted(host::tests::hosted_document(&document, 1));
-        let display = open_with_controls(true).id;
-        let show = |now| crate::border::loom_ca_present(display, page, 2., false, 0, Some(accept), now);
+        let display = std::cell::Cell::new(0);
+        let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now);
         let surface = list(&[300, 300, 0, 1, 2, flags, 0, 1].map(int));
         ask(page, &[text("render"), surface, list(&[])]).unwrap();
         assert_eq!(show(0.), 1);
@@ -119,18 +119,18 @@ fn the_direct_mac_host_plays_a_row_slide_without_asking_for_frames() {
         assert!(!painted_tracks(page).contains(&6));
         assert!(crate::free(page));
         assert_eq!(show(3.), crate::FAILED);
-        assert!(crate::free(display));
+        assert!(crate::free(display.get()));
     }
 }
 
 #[test]
 fn a_changed_page_is_laid_out_by_its_host_before_the_display_ticks_again() {
-    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    use crate::mac_display::slide_tests::accept;
     let document = motion_tests::test_document(r#"state name = "a"
         Text(name)"#);
     let page = host::tests::hosted_document(&document, 1);
-    let display = open_with_controls(true).id;
-    let show = |now| crate::border::loom_ca_present(display, page, 2., false, 0, Some(accept), now);
+    let display = std::cell::Cell::new(0);
+    let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now);
     let render = |now: f64| {
         let surface = list(&[int(300), int(300), num(now), int(1), int(2), int(1 << 25), int(0), int(1)]);
         ask(page, &[text("render"), surface, list(&[])])
@@ -144,16 +144,16 @@ fn a_changed_page_is_laid_out_by_its_host_before_the_display_ticks_again() {
     assert_eq!(show(0.), 1);
     assert_ne!(show(1.3), crate::FAILED);
     assert!(crate::free(page));
-    assert!(crate::free(display));
+    assert!(crate::free(display.get()));
 }
 
 #[test]
 fn the_direct_mac_host_defers_new_images_until_the_display_settles() {
-    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    use crate::mac_display::slide_tests::accept;
     let document = motion_tests::test_document(r#"Image("peer:1").frame(width: 40, height: 40)"#);
     let page = host::tests::hosted_document(&document, 1);
-    let display = open_with_controls(true).id;
-    let show = || crate::border::loom_ca_present(display, page, 2., false, 0, Some(accept), 0.);
+    let display = std::cell::Cell::new(0);
+    let show = || crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), 0.);
     let surface = list(&[300, 300, 0, 1, 2, 1 << 25, 0, 1].map(int));
     ask(page, &[text("render"), surface, list(&[])]).unwrap();
     host::DISPLAY_TICK.set(true);
@@ -164,18 +164,18 @@ fn the_direct_mac_host_defers_new_images_until_the_display_settles() {
     assert_eq!(show(), 1);
     assert_eq!(show(), 0);
     assert!(crate::free(page));
-    assert!(crate::free(display));
+    assert!(crate::free(display.get()));
 }
 
 #[test]
 fn a_display_tick_measures_what_it_brings_in() {
-    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    use crate::mac_display::slide_tests::accept;
     let document = motion_tests::test_document(r#"import time
         state ms = 0 from time.frame(0, 0, true, true)
         ZStack { if ms > 200 { Image("icon.late").id("late") } }"#);
     let page = host::tests::hosted_document(&document, 1);
-    let display = open_with_controls(true).id;
-    let show = |now| crate::border::loom_ca_present(display, page, 2., false, 0, Some(accept), now);
+    let display = std::cell::Cell::new(0);
+    let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now);
     let surface = list(&[300, 300, 0, 1, 2, 1 << 25, 0, 1].map(int));
     ask(page, &[text("render"), surface, list(&[])]).unwrap();
     for now in [0., 0.1, 0.5, 0.6] {
@@ -183,12 +183,12 @@ fn a_display_tick_measures_what_it_brings_in() {
     }
     assert_eq!(motion_tests::rect(page, "late").width, 40.);
     assert!(crate::free(page));
-    assert!(crate::free(display));
+    assert!(crate::free(display.get()));
 }
 
 #[test]
 fn what_a_display_tick_writes_reaches_the_host_with_the_next_render() {
-    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    use crate::mac_display::slide_tests::accept;
     let document = motion_tests::test_document(r#"import time
         state ms = 0 from time.frame(0, 0, true, true)
         state pokes = 0
@@ -196,8 +196,8 @@ fn what_a_display_tick_writes_reaches_the_host_with_the_next_render() {
         on poke() { pokes = pokes + 1 }
         Rect().frame(width: 10, height: 10)"#);
     let page = host::tests::hosted_document(&document, 1);
-    let display = open_with_controls(true).id;
-    let show = |now| crate::border::loom_ca_present(display, page, 2., false, 0, Some(accept), now);
+    let display = std::cell::Cell::new(0);
+    let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now);
     let told = |args: &[Vec<u8>]| ask(page, args).unwrap().windows(4).filter(|value| *value == b"late").count();
     let render = |now| {
         let surface = list(&[int(300), int(300), num(now), int(1), int(2), int(1 << 25), int(0), int(1)]);
@@ -219,12 +219,12 @@ fn what_a_display_tick_writes_reaches_the_host_with_the_next_render() {
         assert_eq!(told(between) + render(now), 1, "{now}");
     }
     assert!(crate::free(page));
-    assert!(crate::free(display));
+    assert!(crate::free(display.get()));
 }
 
 #[test]
 fn a_frame_clock_of_a_ticked_page_steps_once_between_display_ticks() {
-    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    use crate::mac_display::slide_tests::accept;
     let document = motion_tests::test_document(r#"import time
         state restart = 0
         state ms = 0 from time.frame(0, restart, true)
@@ -234,8 +234,8 @@ fn a_frame_clock_of_a_ticked_page_steps_once_between_display_ticks() {
         Rect().frame(width: 10, height: 10)"#);
     for (flags, first) in [(1 << 25, [1, 2]), (0, [3, 6])] {
         let page = host::tests::hosted_document(&document, 1);
-        let display = open_with_controls(true).id;
-        let show = |now| { crate::border::loom_ca_present(display, page, 2., false, 0, Some(accept), now); };
+        let display = std::cell::Cell::new(crate::mac_display::open_with_controls(true).id);
+        let show = |now| { crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now); };
         let render = |now| {
             let surface = list(&[int(300), int(300), num(now), int(1), int(2), int(flags), int(0), int(1)]);
             ask(page, &[text("render"), surface, list(&[])]).unwrap();
@@ -266,13 +266,13 @@ fn a_frame_clock_of_a_ticked_page_steps_once_between_display_ticks() {
             assert_eq!(seen, [2, 3, 4, 6].map(int));
         }
         assert!(crate::free(page));
-        assert!(crate::free(display));
+        assert!(crate::free(display.get()));
     }
 }
 
 #[test]
 fn a_picture_brought_by_a_tick_of_a_running_clock_asks_for_one_render() {
-    use crate::mac_display::{Sink, open_with_controls};
+    use crate::mac_display::Sink;
     static SENT: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
     extern "C" fn pictures(_: usize, event: u32, _: u64, _: u64, _: u32, style: &crate::mac_display::Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
         use crate::mac_display::slide_tests::{flags, kind};
@@ -283,9 +283,9 @@ fn a_picture_brought_by_a_tick_of_a_running_clock_asks_for_one_render() {
         state ms = 0 from time.frame(0, 0, true, true)
         VStack { if ms > 200 { Image("never").frame(width: 40, height: 40) } if ms > 2000 { Image("later").frame(width: 40, height: 40) } }"#);
     let page = host::tests::hosted_document(&document, 1);
-    let display = open_with_controls(true).id;
+    let display = std::cell::Cell::new(0);
     let sink: Sink = pictures;
-    let show = |now| crate::border::loom_ca_present(display, page, 2., false, 0, Some(sink), now);
+    let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(sink), now);
     let surface = list(&[300, 300, 0, 1, 2, 1 << 25, 0, 1].map(int));
     ask(page, &[text("render"), surface, list(&[])]).unwrap();
     assert_eq!(show(0.) & 12, 4);
@@ -306,7 +306,7 @@ fn a_picture_brought_by_a_tick_of_a_running_clock_asks_for_one_render() {
     assert_eq!(asked, 1);
     assert_eq!(*SENT.lock().unwrap(), [1, 0, 1, 0]);
     assert!(crate::free(page));
-    assert!(crate::free(display));
+    assert!(crate::free(display.get()));
 }
 
 #[test]
@@ -2311,12 +2311,12 @@ fn the_direct_mac_host_paints_the_bound_search_in_place_of_the_hint() {
 
 #[test]
 fn the_direct_mac_host_returns_short_pages_to_the_top_and_keeps_real_travel() {
-    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    use crate::mac_display::slide_tests::accept;
     for height in [240, 400, 408] {
         let page = PointerPage::at_size(&format!(r#"
             ScrollView {{ Rect().frame(width: 300, height: {height}) }}.fillWidth().fillHeight().id("target")
         "#), 0, [300, 400], 1., 1 << 25);
-        let display = open_with_controls(true).id;
+        let display = std::cell::Cell::new(0);
         let scroll = super::scroll_instance(page.0, Some("target")).unwrap() as usize;
         let offset = || super::with_page_snapshot(page.0, |s| s.layout.layout.offset(s.layout.element(scroll).unwrap()).y).unwrap();
         let at = page.center();
@@ -2324,7 +2324,7 @@ fn the_direct_mac_host_returns_short_pages_to_the_top_and_keeps_real_travel() {
             page.send_at(3, at, &[int(0), num(dy), int(phase), int(momentum), vec![2], int(0), vec![1]], now);
         };
         let settle = |start| {
-            let show = |now| crate::border::loom_ca_present(display, page.0, 2., false, 0, Some(accept), now);
+            let show = |now| crate::border::loom_ca_present(&display, page.0, 2., false, 0, Some(accept), now);
             let mut result = show(0.);
             for tick in 1..=120 {
                 assert_ne!(result, crate::FAILED);
@@ -2351,7 +2351,7 @@ fn the_direct_mac_host_returns_short_pages_to_the_top_and_keeps_real_travel() {
         assert_eq!(offset(), end, "single wheel at height {height}");
         wheel(12., 295., 0, 0);
         assert_eq!(offset(), 0., "reverse wheel at height {height}");
-        assert!(crate::free(display));
+        assert!(crate::free(display.get()));
     }
 }
 
@@ -2376,9 +2376,9 @@ fn the_direct_mac_host_hands_off_pinned_rows_and_commits_once_on_release() {
         (page.lifted_row_hole(), page.host_motion_schedule().0)
     };
     let result = || ask(page.0, &[text("read"), int(0)]).unwrap();
-    let display = crate::mac_display::open_with_controls(true).id;
+    let display = std::cell::Cell::new(0);
     let handoff = || {
-        let shown = crate::border::loom_ca_present(display, page.0, 2., false, 0, Some(crate::mac_display::slide_tests::accept), 0.);
+        let shown = crate::border::loom_ca_present(&display, page.0, 2., false, 0, Some(crate::mac_display::slide_tests::accept), 0.);
         assert_ne!(shown, crate::FAILED);
         assert_eq!(shown & 4, 0, "a native row flight must not keep the display link running");
     };
@@ -2404,7 +2404,7 @@ fn the_direct_mac_host_hands_off_pinned_rows_and_commits_once_on_release() {
     page.send_at(1, [150., 120.], &[vec![0], vec![2]], 4.2);
     assert_eq!(moving(), (None, false));
     assert_eq!(result(), text("0>2"));
-    assert!(crate::free(display));
+    assert!(crate::free(display.get()));
 }
 
 #[test]

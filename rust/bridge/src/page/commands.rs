@@ -34,6 +34,8 @@ pub mod control {
     pub const CANCEL_SCROLL: i64 = 27;
     pub const BAR_PRESS: i64 = 28;
     pub const PAGER_WHEEL: i64 = 29;
+    pub const OVERHEARD: i64 = 34;
+    pub const CANCEL_PINCHES: i64 = 35;
 }
 
 pub mod typing {

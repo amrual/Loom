@@ -309,8 +309,7 @@ impl Page {
             }
         }
         self.0.inner.replace(held);
-        left.iter().flat_map(|held| held.page.tree()).for_each(|page| page.silence());
-        left.iter().for_each(|held| held.page.release_held());
+        left.iter().for_each(|held| held.page.leave_the_window());
     }
 
     pub(super) fn keep_private_text(&self) -> bool {

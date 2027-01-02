@@ -831,3 +831,99 @@ fn edits_of_a_long_list_measure_only_the_rows_in_view() {
     assert_eq!(view.geometry().offsets[9_998], 9_998. * 44. + 44.);
     assert!(view.measures() - measures < 200, "{}", view.measures() - measures);
 }
+
+const CARDS: &str = r#"state count = 12
+state selected = ""
+ScrollView {
+    VStack(spacing: 0) {
+        Text("top").frame(height: 40)
+        ScrollView(.horizontal, reveal: selected) {
+            Spacer().frame(width: 5)
+            for i in range(count) key i { Rect().frame(width: 90, height: 74).id("t\(i)") }
+            Spacer().frame(width: 10)
+        }
+        Text("bottom").frame(height: 40)
+    }
+}"#;
+
+#[test]
+fn horizontal_cards_set_the_strip_height_and_leave_room_at_both_ends() {
+    let view = View::new(CARDS, &[], Opening { size: [300., 400.], ..CHAT });
+    let strip = view.first(Kind::HScroll);
+    assert_eq!(view.frame(strip), [0., 40., 300., 74.]);
+    let content = view.tree().content(strip);
+    assert_eq!([content.width, content.height], [1095., 74.]);
+    assert_eq!(view.offset(strip), [0., 0.]);
+    let cards = view.all(Kind::Rect);
+    assert_eq!(cards.len(), 12);
+    for (index, card) in cards.into_iter().enumerate() {
+        assert_eq!(view.frame(card), [5. + index as f64 * 90., 0., 90., 74.]);
+    }
+}
+
+#[test]
+fn horizontal_cards_reveal_visible_and_clamped_targets_at_even_and_odd_widths() {
+    let centered = CARDS.replace("reveal: selected", "reveal: selected, justify: .center");
+    for (source, count, target, width, offset) in [
+        (CARDS, 12, "t0", 300., 0.),
+        (CARDS, 12, "t1", 300., 0.),
+        (CARDS, 12, "t8", 300., 620.),
+        (CARDS, 12, "t11", 300., 795.),
+        (CARDS, 2, "t1", 300., 0.),
+        (CARDS, 12, "t8", 301., 620.),
+        (&centered, 12, "t0", 300., 0.),
+        (&centered, 12, "t2", 300., 80.),
+        (&centered, 12, "t11", 300., 795.),
+        (&centered, 12, "t2", 301., 79.5),
+        (&centered, 2, "t1", 300., 0.),
+    ] {
+        let state = [("selected", target.into()), ("count", count.into())];
+        let view = View::new(source, &state, Opening { size: [width, 400.], ..CHAT });
+        assert_eq!(view.offset(view.first(Kind::HScroll))[0], offset, "{target} at {width}");
+    }
+}
+
+#[test]
+fn horizontal_cards_keep_manual_scroll_until_the_target_or_content_changes() {
+    let opening = Opening { size: [300., 400.], ..CHAT };
+    let centered = CARDS.replace("reveal: selected", "reveal: selected, justify: .center");
+    for (source, offset) in [(CARDS, 620.), (centered.as_str(), 530.)] {
+        let mut view = View::new(source, &[("selected", "t8".into())], opening);
+        let strip = view.first(Kind::HScroll);
+        assert_eq!(view.offset(strip)[0], 620.);
+        view.change("selected", "t7");
+        assert_eq!(view.offset(strip)[0], offset);
+        view.scroll(strip, [0., 0.], false);
+        view.change("count", 12);
+        assert_eq!(view.offset(strip)[0], 0.);
+        view.change("selected", "t10");
+        assert_eq!(view.offset(strip)[0], 795.);
+    }
+    let mut view = View::new(CARDS, &[("selected", "t9".into()), ("count", 3.into())], opening);
+    let strip = view.first(Kind::HScroll);
+    assert_eq!(view.offset(strip)[0], 0.);
+    view.change("count", 12);
+    assert_eq!(view.offset(strip)[0], 710.);
+    view.scroll(strip, [0., 0.], false);
+    view.change("count", 14);
+    assert_eq!(view.offset(strip)[0], 710.);
+
+    let mut view = View::new(CARDS, &[("selected", "t11".into())], opening);
+    let strip = view.first(Kind::HScroll);
+    assert_eq!(view.offset(strip)[0], 795.);
+    view.change("count", 4);
+    assert_eq!(view.offset(strip)[0], 75.);
+}
+
+#[test]
+fn horizontal_cards_wait_for_a_nonzero_viewport_before_revealing() {
+    let source = r#"ScrollView(.horizontal, reveal: "t8") {
+        for i in range(12) key i { Rect().frame(width: 90, height: 74).id("t\(i)") }
+    }"#;
+    let mut view = View::new(source, &[], Opening { size: [0., 74.], ..CHAT });
+    let strip = view.first(Kind::HScroll);
+    assert_eq!(view.offset(strip)[0], 0.);
+    view.size[0] = 300.;
+    view.layout();
+    assert_eq!(view.offset(strip)[0], 615.);
+}

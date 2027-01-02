@@ -877,7 +877,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         if self.drawn_controls && self.kind(e) == Kind::TokenField {
             self.tokens(e, parent)?;
         }
-        let scrolls = traits.role.is_empty()
+        let scrolls = (traits.role.is_empty() || self.drawn_controls && Role::exposes_children(&traits.role))
             && matches!(self.kind(e), Kind::Scroll | Kind::HScroll)
             && self.scrolling(e, parent)?;
         let mut parent = parent;

@@ -1,60 +1,51 @@
+import CLoomBridge
 import XCTest
 import LoomCore
 import LoomGeometry
 @testable import LoomUI
 
 final class TextPathLayoutTests: XCTestCase {
-    func testClusterLayoutsRankingTrackingCopiesAndFiltering() {
+    func testClusterLayoutsRankingTrackingCopiesAndFiltering() throws {
         let pens: [LoomTextPathLayout.PenKey: LoomTextPathLayout.Pen] = [
             .init(line: 1, location: 0): .init(x: 0, advance: 10, lineStart: 40),
             .init(line: 0, location: 1): .init(x: 12, advance: 8, lineStart: 0),
             .init(line: 0, location: 0): .init(x: 0, advance: 10, lineStart: 0)
         ]
-        let glyphs: [LoomTextPathLayout.GlyphInput] = [
-            .init(line: 0, location: 1, frame: CGRect(x: 20, y: 10, width: 8, height: 10), origin: CGPoint(x: 2, y: 3)),
-            .init(line: 0, location: 0, frame: CGRect(x: 0, y: 10, width: 0, height: 10), origin: CGPoint(x: 2, y: 3)),
-            .init(line: 0, location: 9, frame: CGRect(x: 5, y: 10, width: 6, height: 10), origin: CGPoint(x: 2, y: 3)),
-            .init(line: 1, location: 0, frame: CGRect(x: 10, y: 30, width: 10, height: 20), origin: CGPoint(x: 4, y: 20))
+        let glyphs: [LoomVectorGlyph] = [
+            .init(line: 0, location: 1, frame: .init(x: 20, y: 10, width: 8, height: 10), origin: (2, 3)),
+            .init(line: 0, location: 0, frame: .init(x: 0, y: 10, width: 0, height: 10), origin: (2, 3)),
+            .init(line: 0, location: 9, frame: .init(x: 5, y: 10, width: 6, height: 10), origin: (2, 3)),
+            .init(line: 1, location: 0, frame: .init(x: 10, y: 30, width: 10, height: 20), origin: (4, 20))
         ]
+        let bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
+        var state = LoomTextPathLayout.State()
+        var spec = try XCTUnwrap(LoomTextPathSpec(.record(["repeat": .int(2), "tracking": .int(4), "anchor": .string("center")])))
+        var box = LoomVectorTextBox(lines: 2, height: 40, origin: (10, 5), is_centered: true)
+        let plan = try XCTUnwrap(state.place(spec: spec, bounds: bounds, animate: false, carried: 0, now: 0, box: box, pens: pens, glyphs: glyphs))
+        let centered = plan.layouts
+        XCTAssertEqual(centered.count, 2)
+        XCTAssertEqual(centered[0].glyph, 0)
+        XCTAssertEqual(CGPoint(x: centered[0].center.0, y: centered[0].center.1), CGPoint(x: 28, y: 15))
+        XCTAssertEqual(CGPoint(x: centered[0].anchor.0, y: centered[0].anchor.1), CGPoint(x: 1.0, y: 0.5))
+        XCTAssertEqual(centered[0].distance, 22)
+        XCTAssertEqual(centered[1].glyph, 3)
+        XCTAssertEqual(CGPoint(x: centered[1].center.0, y: centered[1].center.1), CGPoint(x: 19, y: 35))
+        XCTAssertEqual(centered[1].distance, 55)
+        XCTAssertEqual(plan.placements.map(\.point), [CGPoint(x: 22, y: 0), CGPoint(x: 55, y: 0), CGPoint(x: 78, y: 100), CGPoint(x: 45, y: 100)])
 
-        let centered = LoomTextPathLayout.clusterLayouts(
-            lineCount: 2, boxHeight: 40, atlasOrigin: CGPoint(x: 10, y: 5),
-            pens: pens, glyphs: glyphs, centered: true, copies: 2, tracking: 4
-        )
-        XCTAssertEqual(centered.count, 4)
-
-        XCTAssertEqual(centered[0].glyphIndex, 0)
-        XCTAssertEqual(centered[0].copy, 0)
-        XCTAssertEqual(centered[0].center, CGPoint(x: 10 + 2 + 12 + 4, y: 5 + 0 + 10))
-        XCTAssertEqual(centered[0].anchorPoint, CGPoint(x: 1.0, y: 0.5))
-        XCTAssertEqual(centered[0].distance, 0 + 12 + 4 + 4 * (1 + 0.5))
-
-        XCTAssertEqual(centered[1].glyphIndex, 3)
-        XCTAssertEqual(centered[1].copy, 0)
-        XCTAssertEqual(centered[1].center, CGPoint(x: 10 + 4 + 0 + 5, y: 5 + 20 + 10))
-        XCTAssertEqual(centered[1].distance, 40 + 0 + 5 + 4 * (2 + 0.5))
-
-        XCTAssertEqual(centered[2].copy, 1)
-        XCTAssertEqual(centered[3].copy, 1)
-
-        let baseline = LoomTextPathLayout.clusterLayouts(
-            lineCount: 2, boxHeight: 40, atlasOrigin: CGPoint(x: 10, y: 5),
-            pens: pens, glyphs: glyphs, centered: false, copies: 1, tracking: 0
-        )
-        XCTAssertEqual(baseline.count, 2)
-        XCTAssertEqual(baseline[0].center.y, 5 + 3)
-        XCTAssertEqual(baseline[1].center.y, 5 + 20)
-
-        let empty = LoomTextPathLayout.clusterLayouts(
-            lineCount: 0, boxHeight: 0, atlasOrigin: .zero,
-            pens: pens, glyphs: glyphs, centered: true, copies: 0, tracking: 0
-        )
-        XCTAssertTrue(empty.isEmpty)
+        spec.centered = false
+        spec.copies = 1
+        spec.tracking = 0
+        box.is_centered = false
+        let baseline = try XCTUnwrap(state.place(spec: spec, bounds: bounds, animate: false, carried: 0, now: 0, box: box, pens: pens, glyphs: glyphs))
+        XCTAssertEqual(baseline.layouts.map { $0.center.1 }, [8, 25])
+        spec.copies = 0
+        XCTAssertNil(state.place(spec: spec, bounds: bounds, animate: false, carried: 0, now: 0, box: .init(), pens: pens, glyphs: glyphs))
     }
 
     func testStatePlaceStaticMovingIdempotencyAndTravelled() {
         let bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
-        let clusters: [LoomTextPathLayout.ClusterSpec] = [
+        let clusters: [LoomVectorCluster] = [
             .init(distance: 10, copy: 0),
             .init(distance: 10, copy: 1)
         ]

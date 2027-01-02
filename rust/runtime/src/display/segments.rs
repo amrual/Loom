@@ -1062,3 +1062,70 @@ fn a_new_icon_pops_in_and_an_old_one_shrinks_away_where_it_stood() {
         assert_eq!(shown(&mut strip, &titles, None), (vec![], false));
     }
 }
+
+#[test]
+fn segments_read_titles_records_and_icon_lists() {
+    use crate::binary::Constants;
+    use crate::values::{Arena, Values};
+    let constants = Constants::default();
+    let mut arena = Arena::default();
+    let str_v = |arena: &mut Arena, s: &str| arena.string(s.to_owned()).unwrap();
+    let rec = |arena: &mut Arena, entries: &[(&str, Value)]| {
+        let mut keys = Vec::new();
+        let mut vals = Vec::new();
+        for &(k, v) in entries {
+            let Value::String(id) = arena.string(k.to_owned()).unwrap() else { unreachable!() };
+            keys.push(id);
+            vals.push(v);
+        }
+        arena.record(&constants, &keys, &vals).unwrap()
+    };
+    let read = |arena: &Arena, value: Value| {
+        let prop = EvaluatedProperty { key: 65, value, action: None, binding: None };
+        let values = Values { constants: &constants, arena };
+        let parsed = SegmentTitles::read(values, &[prop], None).unwrap();
+        let keys: Vec<_> = parsed.keys.iter().map(|k| k.map(|id| values.string(id).unwrap().to_owned())).collect();
+        (parsed.labels, keys, parsed.icons)
+    };
+
+    let all = str_v(&mut arena, "All");
+    let gifts_id = str_v(&mut arena, "gifts");
+    let gifts_title = str_v(&mut arena, "Gifts");
+    let gifts_icon = str_v(&mut arena, "icon:gift");
+    let gifts = rec(&mut arena, &[("id", gifts_id), ("title", gifts_title), ("icon", gifts_icon)]);
+    let posts_id = str_v(&mut arena, "posts");
+    let posts_title = str_v(&mut arena, "Posts");
+    let empty = str_v(&mut arena, "");
+    let posts = rec(&mut arena, &[("id", posts_id), ("title", posts_title), ("icon", empty)]);
+    let list = arena.list(&[all, Value::Int(7), gifts, posts]).unwrap();
+    let (labels, keys, icons) = read(&arena, list);
+    assert_eq!(labels, ["All", "7", "Gifts", "Posts"]);
+    assert_eq!(keys, [Some("All".into()), None, Some("gifts".into()), Some("posts".into())]);
+    assert_eq!(icons, vec![vec![], vec![], vec!["icon:gift".to_owned()], vec![]]);
+    assert_eq!(read(&arena, Value::Null).0, Vec::<String>::new());
+    assert_eq!(read(&arena, all).0, Vec::<String>::new());
+
+    let a_id = str_v(&mut arena, "a");
+    let a_title = str_v(&mut arena, "A");
+    let single = str_v(&mut arena, "single");
+    let first = str_v(&mut arena, "first");
+    let second = str_v(&mut arena, "second");
+    let icon_list = arena.list(&[first, empty, Value::Int(3), second]).unwrap();
+    let rec_a = rec(&mut arena, &[("id", a_id), ("title", a_title), ("icon", single), ("icons", icon_list)]);
+    let b_id = str_v(&mut arena, "b");
+    let b_title = str_v(&mut arena, "B");
+    let empty_list = arena.list(&[]).unwrap();
+    let rec_b = rec(&mut arena, &[("id", b_id), ("title", b_title), ("icon", single), ("icons", empty_list)]);
+    let icon_items = arena.list(&[rec_a, rec_b]).unwrap();
+    assert_eq!(read(&arena, icon_items).2, vec![vec!["first".to_owned(), "second".to_owned()], vec![]]);
+
+    let icon_all = str_v(&mut arena, "icon:all");
+    let untitled = rec(&mut arena, &[("title", all), ("icon", icon_all)]);
+    let missed = str_v(&mut arena, "Missed");
+    let numbered = rec(&mut arena, &[("id", Value::Int(4)), ("title", missed)]);
+    let fallback = arena.list(&[untitled, numbered]).unwrap();
+    let (fb_labels, _, fb_icons) = read(&arena, fallback);
+    let values = Values { constants: &constants, arena: &arena };
+    assert_eq!(fb_labels, [values.text(untitled).unwrap(), values.text(numbered).unwrap()]);
+    assert_eq!(fb_icons, vec![Vec::<String>::new(), Vec::<String>::new()]);
+}

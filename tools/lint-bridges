@@ -10,7 +10,6 @@ BASELINE = ROOT / "tools/lint-bridges.baseline.json"
 TARGET = {
     "loom_bridge_free",
     "loom_bridge_read",
-    "loom_ca_open_direct",
     "loom_ca_present",
     "loom_frames_deliver",
     "loom_frames_failed",

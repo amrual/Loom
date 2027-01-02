@@ -856,7 +856,6 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
             if Thread.isMainThread { content.removeFromSuperlayer() } else { DispatchQueue.main.async { content.removeFromSuperlayer() } }
         }
         imageReleaseTimer?.invalidate()
-        visibleRects.removeObservers()
         let relieves = LoomCaches.relievesAllocator(closedLayers: renderer.liveLayers)
         DispatchQueue.main.async {
             TextRasterizer.shared.removeOrphans()
@@ -900,23 +899,11 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
 
     public var onWindowWillChange: ((NSWindow?) -> Void)?, onWindowChange: ((LoomWindowChange) -> Void)?
     public internal(set) var windowAttachment: UInt64 = 0
-    public var onHostLayout: (() -> Void)?, onHostHide: (() -> Void)?, onHostAppearanceChange: (() -> Void)?, onHostUnhide: (() -> Void)?
+    public var onHostLayout: (() -> Void)?, onHostHide: (() -> Void)?, onHostUnhide: (() -> Void)?
     public var onHostScrollWheel: ((NSEvent) -> Bool)?, onUnconsumedScrollWheel: ((NSEvent) -> Bool)?, onHostMagnify: ((NSEvent) -> Bool)?, onHostPointerMove: ((CGPoint?) -> Void)?
-    public var onVisibleRectChange: ((CGRect) -> Void)? { didSet { observeVisibleRect() } }
-    var visibleRects = LoomVisibleRectObservation()
-
-    var observesVisibleRect: Bool { onVisibleRectChange != nil }
-    func visibleRectDidChange() {}
-
-    func observeVisibleRectAncestor(_ view: NSView, report: @escaping () -> Void) {
-        guard view !== self, let clip = view as? NSClipView else { return }
-        clip.postsBoundsChangedNotifications = true
-        visibleRects.observers.append(NotificationCenter.default.observe(NSView.boundsDidChangeNotification, of: clip, report))
-    }
-
     public var usesAppKitAccessibility = false
     public var hostAccessibilityChildren: ((() -> [Any]?) -> [Any]?)?, hostAccessibilityParent: ((() -> Any?) -> Any?)?, hostAccessibilityIsElement: (() -> Bool)?
-    public var hostAccessibilityHitTest: ((NSPoint, () -> Any?) -> Any?)?, accessibilityHitFallback: ((NSPoint) -> Any?)?
+    public var accessibilityHitFallback: ((NSPoint) -> Any?)?
 
     public override func layout() { super.layout(); rustPage?.flushPendingSync(); onHostLayout?() }
     public override func hitTest(_ point: NSPoint) -> NSView? { let route = { self.routedHit(point) { super.hitTest(point) }?.appKitView }; return hostHitTest.map { $0(point, route) } ?? route() }
@@ -975,7 +962,7 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         liveResize.begin()
         renderer.liveResizing = true
         layoutEngine.visibleResizeOnly = true
-        layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.createMargin)
+        layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.renderMargins.create)
         textSystem.setLiveResizing(true)
         notifyLiveResize(true)
     }
@@ -1009,7 +996,7 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         let isLive = isLiveResizing
         if isLive {
             layoutEngine.visibleResizeOnly = true
-            layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.createMargin)
+            layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.renderMargins.create)
         }
         switch liveResize.resizeWidth(from: previous.width, to: newSize.width, isLive: isLive, keepsLayout: keepsLayoutOnResize) {
         case .none: break
@@ -2899,13 +2886,7 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
     var inactivePaused = false
     var pressedGlass: [ObjectIdentifier: LoomPressedGlass] = [:]
     var inactivePausedLayers: NSHashTable<CALayer> { renderer.pausedLayers }
-    public var renderMargins: (create: CGFloat, keep: CGFloat) {
-        get { (renderer.createMargin, renderer.keepMargin) }
-        set {
-            renderer.createMargin = newValue.create
-            renderer.keepMargin = max(newValue.create, newValue.keep)
-        }
-    }
+    public var renderMargins: (create: CGFloat, keep: CGFloat) { get { renderer.renderMargins } set { renderer.renderMargins = newValue } }
     public var lazyRefill: CGFloat = 1
     public var lazyKeep: CGFloat = 4
     public var fadesOffscreenListMoves = false
@@ -3231,11 +3212,6 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         notifyWindowAttachment()
         observeVisibleRect()
     }
-
-    public override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); if window != nil { observeVisibleRect() } }
-
-    @available(macOS 10.14, *)
-    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); onHostAppearanceChange?() }
 
     public override func viewDidHide() {
         super.viewDidHide()

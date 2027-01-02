@@ -967,6 +967,47 @@ fn every_frame_of_a_resizing_view_from_right_to_left_is_the_mirror_of_left_to_ri
 }
 
 #[test]
+fn a_row_from_right_to_left_moves_at_every_change_as_in_a_mirror() {
+    let picture = |name: &str, width: &str| format!("Image(\"{name}\").frame(width: {width}, height: 10)");
+    let (start, new, end, late) = (picture("start", "20"), picture("new", "30"), picture("end", "10"), picture("late", "12"));
+    let slow = ".animation(\"linear\", duration: 1)";
+    for (view, is_asked) in [
+        (format!("HStack(spacing: 4) {{ {start}\nif on {{ {new} }}\n{end}\nif late {{ {late} }} }}"), true),
+        (format!("HStack(spacing: 4) {{ {start}\nif on {{ {new} }}\n{end} }}"), true),
+        (format!("HStack(spacing: 4) {{ {start}\nif !on {{ {new} }}\n{end} }}.background(\"#0000ff\")"), true),
+        (format!("HStack(spacing: 4) {{ {}{slow}\n{end}{slow} }}", picture("start", "on ? 60 : 20")), false),
+        (format!("ZStack(alignment: .trailing) {{ {end}{slow} }}.frame(width: on ? 60 : 20){slow}"), false),
+    ] {
+        let [plain, turned] = [false, true].map(|right_to_left| {
+            let mut stage = Stage::open(&format!("state on = false\nstate late = false\nZStack(alignment: .topLeading) {{ {view} }}.fillWidth().fillHeight()"));
+            stage.right_to_left = right_to_left;
+            stage.draw(0., &[]);
+            (1..16).map(|step| {
+                let changes: &[_] = match step {
+                    1 | 9 => &[("on", Bool(true))],
+                    5 => &[("on", Bool(false)), ("late", Bool(true))],
+                    13 => &[("on", Bool(false))],
+                    _ => &[],
+                };
+                if is_asked && !changes.is_empty() {
+                    stage.animate(Curve::named("linear", 1., 0.));
+                }
+                stage.draw(f64::from(step) / 2., changes);
+                stage.pictures().into_iter().map(|(name, f)| {
+                    (name, if right_to_left { stage.size[0] - f.x - f.width } else { f.x })
+                }).collect::<Vec<_>>()
+            }).collect::<Vec<_>>()
+        });
+        for (step, (plain, turned)) in plain.iter().zip(&turned).enumerate() {
+            assert!(!plain.is_empty() && plain.len() == turned.len(), "{view} at {step}: {plain:?} {turned:?}");
+            for (one, other) in plain.iter().zip(turned) {
+                assert!(one.0 == other.0 && (one.1 - other.1).abs() < 0.01, "{view} at {step}: {one:?} {other:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_picture_leaving_a_growing_box_stays_at_its_leading_inset() {
     for right_to_left in [false, true] {
         let mut stage = Stage::open(r##"

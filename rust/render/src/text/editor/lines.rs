@@ -604,6 +604,7 @@ pub(super) struct Paragraph {
     pub blocks: Vec<Range<usize>>,
     style: ParagraphStyle,
     rtl: bool,
+    pub leaned: Option<bool>,
 }
 
 impl Paragraph {
@@ -613,8 +614,12 @@ impl Paragraph {
         first: bool,
         settings: &Settings,
         previous: Option<(Arc<Self>, Edit)>,
+        leaned: Option<bool>,
     ) -> Self {
-        let setter = Setter::new(text, range, first, settings);
+        let mut setter = Setter::new(text, range, first, settings);
+        if leaned == Some(true) {
+            setter.style.alignment = Edge::Right;
+        }
         let length = setter.range.len();
         let blocks = settings.blocks(&setter.range);
         let mut windows: Vec<Window> = Vec::new();
@@ -689,6 +694,7 @@ impl Paragraph {
             blocks,
             style: setter.style,
             rtl: setter.rtl,
+            leaned,
         }
     }
 
@@ -721,6 +727,7 @@ impl Paragraph {
             blocks: Vec::new(),
             style: ParagraphStyle::default(),
             rtl: false,
+            leaned: None,
         }
     }
 

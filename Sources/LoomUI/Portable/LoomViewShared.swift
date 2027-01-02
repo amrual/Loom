@@ -38,10 +38,6 @@ public extension LoomView {
         runtime.activateSources()
     }
 
-    func cancelPendingAwaits() {
-        runtime.cancelPendingAwaits()
-    }
-
     func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) {
         onEmit?(name, args)
     }
@@ -268,6 +264,7 @@ extension LoomView {
         if committed { redrawAll() }
     }
 
+    #if LOOM_PORTABLE
     func observeVisibleRect() {
         guard visibleRects.restart(attached: window != nil, hasCallback: observesVisibleRect) else { return }
         let report: () -> Void = { [weak self] in self?.reportVisibleRect() }
@@ -277,7 +274,6 @@ extension LoomView {
         }
         reportVisibleRect()
     }
-
     func reportVisibleRect() {
         guard window != nil, observesVisibleRect else { return }
         let rect = visibleRect
@@ -285,6 +281,7 @@ extension LoomView {
         onVisibleRectChange?(rect)
         visibleRectDidChange()
     }
+    #endif
 
     var interactionRoot: Element { runtime.root }
     var interactionBounds: CGRect { bounds }

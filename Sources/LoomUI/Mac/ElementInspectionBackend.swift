@@ -34,9 +34,7 @@ extension Document {
             session.document.inspect(details, { session.handle?.observe($0) }) { visit($1, $2, $3) }
         }
     }
-}
 
-@_spi(LoomTools) extension LoomPageView {
     public func automationTap(_ query: String) -> Bool {
         if let view = self as? LoomView { return view.findTappable(query).map { view.tap($0) } != nil }
         guard let root = automationElements else { return false }
@@ -48,9 +46,7 @@ extension Document {
         guard let root = automationElements else { return false }
         return withExtendedLifetime(root) { automationElement(id, in: root).map { automationType(text, into: $0) } == true }
     }
-}
 
-@_spi(LoomTools) extension LoomPageView {
     package var automationElements: Element? {
         guard let session = rowSession else { return nil }
         if hasPendingUpdate { updateNow() }

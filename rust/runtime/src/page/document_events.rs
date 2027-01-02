@@ -433,8 +433,24 @@ impl Page<'_> {
                 self.document_events.window_scroll_rests_override = Some(rests);
             }
         }
+        let overheard = inputs.iter().find_map(|input| match input.event {
+            Input::Overheard(only) => Some(only),
+            _ => None,
+        });
         if !self.hears_window_input(surface) {
             self.document_events.window_scroll = None;
+        } else if let Some(only) = overheard {
+            for &input in inputs {
+                let is_told = matches!(input.event, Input::Press { .. } | Input::ClickPress { .. } | Input::ContextMenu { .. } | Input::Wheel { .. });
+                if only || !is_told {
+                    self.announce_window_input(input, surface, host)?;
+                }
+            }
+        }
+        if overheard == Some(true) {
+            return Ok(());
+        }
+        if overheard.is_some() || !self.hears_window_input(surface) {
             return self.deliver_inputs(inputs, surface, host, tap);
         }
         let announcements = inputs

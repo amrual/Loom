@@ -215,7 +215,7 @@ final class DrawerTests: LoomUITestCase {
             let scrim = try XCTUnwrap(scrimLayer(drawer))
             XCTAssertEqual(Double(scrim.opacity), 0.4, accuracy: 0.001)
             XCTAssertEqual(scrim.backgroundColor?.alpha ?? 0, 1, accuracy: 0.001)
-            XCTAssertEqual(drawer.content.content.backgroundColor?.alpha, 1)
+            XCTAssertEqual(try XCTUnwrap(drawer.content as? LoomView).content.backgroundColor?.alpha, 1)
         }
     }
 

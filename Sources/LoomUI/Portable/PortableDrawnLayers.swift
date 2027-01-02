@@ -7,42 +7,18 @@ import LoomNavigation
 public final class LoomGradientLayer: SimpleLayer {
     public enum Kind { case axial, radial, conic }
 
-    struct Look: Equatable {
-        var type: Kind
-        var colors: [LoomColor]
-        var locations: [Double]?
-        var start: CGPoint
-        var end: CGPoint
-        var radius: CGFloat
-        var corners: CACornerMask
-        var size: CGSize
-        var scale: CGFloat
-    }
-
     public var type = Kind.axial { didSet { if type != oldValue { changed(305) } } }
     public var colors: [LoomColor]? { didSet { if colors != oldValue { changed(306) } } }
     public var locations: [NSNumber]? { didSet { if locations != oldValue { changed(307) } } }
     public var startPoint = CGPoint(x: 0.5, y: 0) { didSet { if startPoint != oldValue { changed(308) } } }
     public var endPoint = CGPoint(x: 0.5, y: 1) { didSet { if endPoint != oldValue { changed(309) } } }
-    private var drawn: (look: Look, image: LoomPixelImage?)?
 
     override var drawsItself: Bool { true }
 
-    var shownLocations: [Double]? {
-        runs?.pose.locations(over: locations) ?? locations?.map(\.doubleValue)
-    }
-
-    var look: Look {
-        let pose = runs?.pose
-        return Look(type: type, colors: pose?.colors(over: colors) ?? colors ?? [], locations: shownLocations, start: pose?.point(.startPoint, over: startPoint) ?? startPoint, end: pose?.point(.endPoint, over: endPoint) ?? endPoint, radius: shownCornerRadius, corners: maskedCorners, size: runFrame.size, scale: max(1, contentsScale))
-    }
-
-    override var drawnContent: (image: LoomPixelImage, frame: CGRect)? {
-        let look = look
-        guard !look.colors.isEmpty else { return nil }
-        if drawn?.look != look { drawn = (look, LoomLayerRaster.gradient(look)) }
-        return drawn?.image.map { ($0, CGRect(origin: .zero, size: look.size)) }
-    }
+    var shownColors: [LoomColor] { runs?.pose.colors(over: colors) ?? colors ?? [] }
+    var shownLocations: [Double]? { runs?.pose.locations(over: locations) ?? locations?.map(\.doubleValue) }
+    var shownStartPoint: CGPoint { runs?.pose.point(.startPoint, over: startPoint) ?? startPoint }
+    var shownEndPoint: CGPoint { runs?.pose.point(.endPoint, over: endPoint) ?? endPoint }
 
     override func modelValue(of property: String) -> LoomAnimatedValue? {
         switch property {
@@ -56,20 +32,6 @@ public final class LoomGradientLayer: SimpleLayer {
 }
 
 public final class LoomShapeLayer: SimpleLayer {
-    struct Look: Equatable {
-        var path: LoomShapePath
-        var fill: LoomColor?
-        var stroke: LoomColor?
-        var lineWidth: CGFloat
-        var cap: LoomStrokeCap
-        var join: LoomStrokeJoin
-        var miterLimit: CGFloat
-        var rule: LoomPathFillRule
-        var strokeStart: CGFloat
-        var strokeEnd: CGFloat
-        var scale: CGFloat
-    }
-
     public var path: LoomShapePath? { didSet { if path != oldValue { changed(310) } } }
     public var fillColor: LoomColor? = .black { didSet { if fillColor != oldValue { changed(311) } } }
     public var strokeColor: LoomColor? { didSet { if strokeColor != oldValue { changed(312) } } }
@@ -80,31 +42,21 @@ public final class LoomShapeLayer: SimpleLayer {
     public var fillRule = LoomPathFillRule.winding { didSet { if fillRule != oldValue { changed(317) } } }
     public var strokeStart: CGFloat = 0 { didSet { if strokeStart != oldValue { changed(318) } } }
     public var strokeEnd: CGFloat = 1 { didSet { if strokeEnd != oldValue { changed(319) } } }
-    private var drawn: (look: Look, content: (image: LoomPixelImage, frame: CGRect)?)?
 
     override var drawsItself: Bool { true }
 
     var shownPath: LoomShapePath? { runs?.pose.path ?? path }
-
-    var look: Look? {
-        guard let shown = shownPath else { return nil }
-        let pose = runs?.pose
-        return Look(path: shown, fill: pose?.color(.fillColor, over: fillColor) ?? fillColor, stroke: pose?.color(.strokeColor, over: strokeColor) ?? strokeColor,
-                    lineWidth: pose?.number(.lineWidth, over: lineWidth) ?? lineWidth, cap: lineCap, join: lineJoin, miterLimit: pose?.number(.miterLimit, over: miterLimit) ?? miterLimit,
-                    rule: fillRule, strokeStart: pose?.number(.strokeStart, over: strokeStart, in: 0 ... 1) ?? strokeStart, strokeEnd: pose?.number(.strokeEnd, over: strokeEnd, in: 0 ... 1) ?? strokeEnd, scale: max(1, contentsScale))
-    }
+    var shownFill: LoomColor? { runs?.pose.color(.fillColor, over: fillColor) ?? fillColor }
+    var shownStroke: LoomColor? { runs?.pose.color(.strokeColor, over: strokeColor) ?? strokeColor }
+    var shownLineWidth: CGFloat { runs?.pose.number(.lineWidth, over: lineWidth) ?? lineWidth }
+    var shownMiterLimit: CGFloat { runs?.pose.number(.miterLimit, over: miterLimit) ?? miterLimit }
+    var shownStrokeStart: CGFloat { runs?.pose.number(.strokeStart, over: strokeStart, in: 0 ... 1) ?? strokeStart }
+    var shownStrokeEnd: CGFloat { runs?.pose.number(.strokeEnd, over: strokeEnd, in: 0 ... 1) ?? strokeEnd }
 
     var roundedCut: LoomShapePath.Rounded? {
-        guard strokeColor == nil, sublayers?.isEmpty != false, mask == nil, shownOpacity == 1, placedTransform.isIdentity, let look, look.fill?.alpha == 1 else { return nil }
+        guard strokeColor == nil, sublayers?.isEmpty != false, mask == nil, shownOpacity == 1, placedTransform.isIdentity, let rounded = shownPath?.rounded, shownFill?.alpha == 1 else { return nil }
         let scrolled = playedScroll ?? .zero
-        return look.path.rounded.map { LoomShapePath.Rounded(rect: $0.rect.offsetBy(dx: runFrame.minX + scrolled.x, dy: runFrame.minY + scrolled.y), corners: $0.corners) }
-    }
-
-    override var drawnContent: (image: LoomPixelImage, frame: CGRect)? {
-        guard let look else { return nil }
-        if drawn?.look != look { drawn = (look, LoomLayerRaster.shape(look)) }
-        guard let scrolled = playedScroll, let content = drawn?.content else { return drawn?.content }
-        return (content.image, content.frame.offsetBy(dx: scrolled.x, dy: scrolled.y))
+        return LoomShapePath.Rounded(rect: rounded.rect.offsetBy(dx: runFrame.minX + scrolled.x, dy: runFrame.minY + scrolled.y), corners: rounded.corners)
     }
 
     override func modelValue(of property: String) -> LoomAnimatedValue? {
@@ -203,7 +155,10 @@ public extension SimpleLayer {
     }
 
     internal var maskClip: LoomRoundedClip? {
-        guard let mask, slotFade == nil, mask.name != LoomKeyframeMirrorSampling.maskName, mask.paintedFill?.alpha == 1, mask.paintedPicture == nil, mask.sublayers?.isEmpty != false else { return nil }
+        guard let mask, slotFade == nil, mask.name != LoomKeyframeMirrorSampling.maskName, mask.paintedFill?.alpha == 1,
+              mask.picture == nil, mask.sublayers?.isEmpty != false else { return nil }
+        if let shape = mask as? LoomShapeLayer, shape.shownPath?.isEmpty == false { return nil }
+        if let gradient = mask as? LoomGradientLayer, !gradient.runFrame.isEmpty, !gradient.shownColors.isEmpty { return nil }
         return LoomRoundedClip(mask.runFrame, corners: mask.cutCorners ?? LoomCornerGeometry(topLeading: 0, topTrailing: 0, bottomLeading: 0, bottomTrailing: 0))
     }
 
@@ -218,12 +173,6 @@ public extension SimpleLayer {
 public extension LoomEffects {
     static func shapeLayer(scale: CGFloat) -> LoomShapeLayer {
         let layer = LoomShapeLayer()
-        layer.contentsScale = scale
-        return layer
-    }
-
-    static func gradientLayer(scale: CGFloat) -> LoomGradientLayer {
-        let layer = LoomGradientLayer()
         layer.contentsScale = scale
         return layer
     }

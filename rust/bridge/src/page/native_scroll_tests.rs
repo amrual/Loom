@@ -523,7 +523,7 @@ fn a_drag_rubber_bands_only_on_elastic_edges() {
 #[test]
 fn direct_fling_travels_as_far_as_the_layer_host() {
     use super::state_tests::{PointerPage, int, num};
-    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    use crate::mac_display::slide_tests::accept;
     let source = r#"ScrollView { VStack(spacing: 0) { for i in range(60) key i { Rect().frame(height: 65).fillWidth() } } }.frame(width: 300, height: 400).id("list")"#;
     let lift = [(-8., 1, 0), (-14., 4, 0), (-19., 4, 0), (-22., 4, 0), (0., 8, 0)];
     let drift = [(-9., 0, 1), (-6., 0, 4), (-4., 0, 4), (-1., 0, 4), (0., 0, 8)];
@@ -532,10 +532,10 @@ fn direct_fling_travels_as_far_as_the_layer_host() {
         old.count = count;
         let direct = PointerPage::at_size(source, 0, [400, 400], old.now, 1 << 25);
         hosted(direct.0);
-        let display = open_with_controls(true).id;
+        let display = std::cell::Cell::new(0);
         let scroll = named(direct.0, "list") as usize;
         let offset = || crate::with_page_snapshot(direct.0, |s| s.layout.layout.offset(s.layout.element(scroll).unwrap()).y).unwrap();
-        let show = |time| crate::border::loom_ca_present(display, direct.0, 2., false, 0, Some(accept), time);
+        let show = |time| crate::border::loom_ca_present(&display, direct.0, 2., false, 0, Some(accept), time);
         show(0.);
         for (dy, phase, momentum) in lift.into_iter().chain(tail.iter().copied()) {
             old.advance();
@@ -553,14 +553,14 @@ fn direct_fling_travels_as_far_as_the_layer_host() {
         }
         assert!(old.offset() > 100.);
         assert!((offset() - old.offset()).abs() <= 1., "count {count} direct {} old {}", offset(), old.offset());
-        assert!(crate::free(display));
+        assert!(crate::free(display.get()));
     }
 }
 
 #[test]
 fn direct_fling_goes_on_when_the_list_changes_under_it() {
     use super::state_tests::{PointerPage, int, num};
-    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    use crate::mac_display::slide_tests::accept;
     let list = |stack: &str, first: &str, height: &str| format!(
         "state rows = 60\nScrollView {{ {stack}(spacing: 0) {{ for i in range({first}, 60 + {first}) key i {{ Rect().frame(height: {height}).fillWidth() }} }} }}.frame(width: 300, height: 400).id(\"list\")");
     let (eager, lazy) = (list("VStack", "0", "65").replace("60 + 0", "rows"), list("LazyVStack", "0", "40 + i % 5 * 20").replace("60 + 0", "rows"));
@@ -572,10 +572,10 @@ fn direct_fling_goes_on_when_the_list_changes_under_it() {
             (old.count, old.follows) = (4, Follows::Presents);
             let direct = PointerPage::at_size(source, 0, [400, 400], old.now, 1 << 25);
             hosted(direct.0);
-            let display = open_with_controls(true).id;
+            let display = std::cell::Cell::new(0);
             let scroll = named(direct.0, "list") as usize;
             let offset = || crate::with_page_snapshot(direct.0, |s| s.layout.layout.offset(s.layout.element(scroll).unwrap()).y).unwrap();
-            let show = |time| crate::border::loom_ca_present(display, direct.0, 2., false, 0, Some(accept), time);
+            let show = |time| crate::border::loom_ca_present(&display, direct.0, 2., false, 0, Some(accept), time);
             show(0.);
             for (dy, phase) in [(pull, 1), (pull * 1.5, 4), (pull * 2., 4), (pull * 2., 4), (0., 8)] {
                 old.advance();
@@ -597,7 +597,7 @@ fn direct_fling_goes_on_when_the_list_changes_under_it() {
             }
             let expected = if *source == jumps { 0. } else { old.offset() };
             assert!((offset() - expected).abs() <= 1., "{source} rows {rows:?} pull {pull}: direct {} old {expected}", offset());
-            assert!(crate::free(display));
+            assert!(crate::free(display.get()));
         }
     }
 }

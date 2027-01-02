@@ -109,7 +109,7 @@ public final class Page {
     private var unasked: [(Ticket, String)] = []
     private var mounted = false, presented = false, ready = false
 
-    package init(_ document: DocumentID, _ destination: Destination, _ fields: [String: Value], _ environment: Environment, _ events: PageEvents) throws {
+    package init(_ document: DocumentID, _ destination: Destination, _ fields: [String: Value], _ environment: Environment, _ events: PageEvents?) throws {
         self.events = events
         do {
             try destination.mount(self, document, fields, environment)

@@ -8,8 +8,9 @@ typedef struct {
 } LoomImageStoragePolicy;
 
 typedef struct {
-    LoomBridgeAnswer index;
-    intptr_t volatileByteLimit;
+    uint64_t index;
+    LoomImageStoragePolicy policy;
+    bool automatic;
 } LoomImageStorage;
 
 typedef struct {
@@ -32,11 +33,10 @@ typedef struct {
     bool keepTimer, found, orphaned;
 } LoomImageChange;
 
-LoomImageStorage loom_image_volatile_limit(LoomImageStoragePolicy policy, bool automatic);
 LoomImageChange loom_image_expired(uint64_t cache, double now, bool pressure, bool finishing,
     LoomImageProbe *_Nullable probes, size_t count);
 size_t loom_image_due(uint64_t cache, intptr_t key, bool touch, double now);
-LoomImageChange loom_image_keeps_timer(uint64_t cache, intptr_t key, LoomImageResident picture, bool restoring,
+LoomImageChange loom_image_keeps_timer(LoomImageStorage *_Nonnull storage, intptr_t key, LoomImageResident picture, bool restoring,
     double now, double wall, double scheduled, size_t *_Nullable removed, size_t capacity);
 LoomImageChange loom_image_scope_exit(uint64_t cache, intptr_t scope, size_t image, double now,
     size_t *_Nullable removed, size_t capacity);

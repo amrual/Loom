@@ -6,6 +6,7 @@ import LoomNavigation
 
 public typealias LoomHostView = LoomNavigation.LoomHostView
 public typealias LoomPlatformView = LoomNavigation.LoomHostView
+public typealias LoomPageHostView = LoomNavigation.LoomHostView
 public typealias LoomPlatformWindow = LoomViewWindow
 public typealias LoomPlatformEvent = LoomInputEvent
 public typealias LoomPlatformCursor = String

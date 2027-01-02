@@ -79,13 +79,10 @@ public final class LoomMenuPanel: LoomLayerSlot {
         (self.content, self.radius, self.dark) = (content, cornerRadius, dark)
         edges = rim ? [CALayer(), CALayer()] : []
         self.shadowLayer = shadow.map { LoomMenuShadowLayer(radius: $0.radius, opacity: $0.opacity, drop: $0.drop) }
-        let glass: NSView? = backdrop == .glass ? LoomMenuPanel.glassClass.map { cls in
-            let view = cls.init(frame: .zero)
-            view.setValue(0, forKey: "style")
-            view.setValue(cornerRadius, forKey: "cornerRadius")
-            view.wantsLayer = true
-            return view
-        } : nil
+        let glass = backdrop == .glass ? LoomMenuPanel.glassClass?.init(frame: .zero) : nil
+        glass?.setValue(0, forKey: "style")
+        glass?.setValue(cornerRadius, forKey: "cornerRadius")
+        glass?.wantsLayer = true
         if let glassTint { glass?.setValue(glassTint.native, forKey: "tintColor") }
         self.backdrop = backdrop == .glass && glass == nil ? .blur : backdrop
         let appearance = NSAppearance.loom(dark: dark)

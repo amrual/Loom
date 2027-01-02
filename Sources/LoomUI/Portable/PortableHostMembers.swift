@@ -207,7 +207,9 @@ public extension LoomView {
     func setPointerRoll(_ roll: Double, reference: String) { surface.setPointerRoll(roll, reference: reference) }
     func pointerState(of id: String) -> LoomPointerState? { element(id: id).flatMap(surface.pointerState) }
     func pointerPosesChanged() { callPointerObservers() }
+}
 
+public extension LoomPageView {
     @discardableResult func dragFiles(_ paths: [String], picture: (image: LoomPixelImage, frame: CGRect)? = nil) -> Bool { surface.dragFiles(paths, picture: picture) }
     @discardableResult func dragApp(_ token: String, to point: CGPoint?, lands: Bool = false) -> Bool { surface.dragApp(token, to: point, lands: lands) }
 }

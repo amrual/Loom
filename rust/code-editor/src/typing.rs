@@ -1,6 +1,6 @@
 use crate::range::NsRange;
 use crate::scan;
-use crate::text::{character_at, find, has_prefix, has_suffix, is_blank, is_blank_or_newline, is_newline, line_range, string, trim, units};
+use crate::text::{character_at, composed, find, has_prefix, has_suffix, is_blank, is_blank_or_newline, is_newline, line_range, string, trim, units};
 
 /// A change of the text and the selection a typing rule asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -139,7 +139,7 @@ impl<'a> CodeTyping<'a> {
         let after = self.character(Some(caret))?;
         let pairs = pair_of(before) == Some(after) || (before == '"' && after == '"');
         let doubled = self.syntax != Syntax::Loom || before != '"' || self.character(Some(caret + 1)) != Some('"');
-        (pairs && doubled && (self.syntax == Syntax::Plain || self.context(caret - 1) == Context::Code))
+        (pairs && doubled && composed(self.units, caret).len() == 1 && (self.syntax == Syntax::Plain || self.context(caret - 1) == Context::Code))
             .then(|| NsRange::new(caret - 1, 2))
     }
 

@@ -1318,20 +1318,19 @@ final class TextLayer: LoomLayer {
             }
             return
         }
-        var carried: CGFloat = 0
-        if let current = pathLetters, !current.matches(box, color, bounds.size, contentsScale) || !current.builtFor(spec) || current.moves == TextLayer.reducesMotion() {
-            carried = current.travelled(spec) ?? 0
-            pathLetters = nil
-            current.remove()
+        let animate = !TextLayer.reducesMotion()
+        if let current = pathLetters, current.matches(box, color, bounds.size, contentsScale), current.builtFor(spec), current.moves == animate {
+            current.place(spec, bounds: bounds)
+            return
         }
-        if pathLetters == nil {
-            guard let made = TextPathLetters(box: box, spec: spec, color: color, bounds: bounds, scale: contentsScale, inset: inset, align: align, space: rasterSpace) else { return }
-            LoomLayerTransaction.begin(animated: false)
-            addSublayer(made.container)
-            LoomLayerTransaction.commit()
-            pathLetters = made
-        }
-        pathLetters?.place(spec, bounds: bounds, animate: !TextLayer.reducesMotion(), carried: carried)
+        let carried = pathLetters?.travelled(spec) ?? 0
+        pathLetters?.remove()
+        pathLetters = TextPathLetters(box: box, spec: spec, color: color, bounds: bounds, scale: contentsScale, inset: inset, align: align,
+                                      space: rasterSpace, host: self, animate: animate, carried: carried)
+        guard let pathLetters else { return }
+        LoomLayerTransaction.begin(animated: false)
+        addSublayer(pathLetters.container)
+        LoomLayerTransaction.commit()
     }
 
     private func dropStream() {

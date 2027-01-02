@@ -1311,6 +1311,8 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
         &[Input::Int(control::STRETCH_EDGE), x, y, delta, Input::Bool(vertical)] => Control::StretchEdge { point: point(x, y)?, delta: scalar(delta)?, vertical },
         &[Input::Int(control::HOST_RESTS), Input::Bool(rests)] => Control::HostRests(rests),
         &[Input::Int(control::CANCEL_SCROLL)] => Control::CancelScroll,
+        &[Input::Int(control::OVERHEARD), Input::Bool(only)] => Control::Overheard(only),
+        &[Input::Int(control::CANCEL_PINCHES)] => Control::CancelPinches,
         &[Input::Int(control::BAR_PRESS), x, y] => Control::BarPress { point: point(x, y)? },
         &[Input::Int(control::LIFT_SPEED), x, y] => Control::LiftSpeed { velocity: point(x, y)? },
         &[Input::Int(control::DROP_SWIPE)] => Control::DropSwipe,
@@ -1558,8 +1560,9 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 menu.open(id, live)?;
             }
             let under_menu = live.page.edit_menu_holds_input();
+            let overheard = events.iter().any(|input| matches!(input.event, Control::Overheard(true)));
             let is_release = |input: &&TimedInput<'_>| matches!(input.event, Control::Release { .. });
-            for input in events.iter().filter(|input| !is_release(input) && !under_menu) {
+            for input in events.iter().filter(|input| !is_release(input) && !under_menu && !overheard) {
                 if let Some(edit) = follow_press(live, &input.event, surface, modifiers) {
                     moved = Some(edit);
                 }
@@ -1576,10 +1579,10 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
             let shown = events.iter().any(|input| matches!(input.event, Control::Wheel { .. })).then(|| field_room(&live.page)).flatten();
             let turns_field = live.page.offer_field_wheel(shown);
             let held = live.page.holds_live_scroll();
-            if program {
+            if program && !overheard {
                 live.metrics.pointer_hit = live.hosted_press(&events);
             }
-            if clicked { live.prepare_selection(); }
+            if clicked && !overheard { live.prepare_selection(); }
             let revision = loop {
                 let tap = |_, local: Option<Point>, _| Tap { local: local.unwrap_or_default(), window, modifiers };
                 let result = if retry {

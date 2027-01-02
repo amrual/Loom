@@ -103,16 +103,6 @@ public extension CATransform3D {
 }
 
 extension LoomRowMotion {
-    package static func installVerticalKeyframes(on object: AnyObject?, values: [CGFloat], progress: [CGFloat], duration: Double, timing: CAMediaTimingFunction, key: @autoclosure () -> String) {
-        guard let layer = object as? CALayer else { return }
-        let start = min(0, progress.first ?? 0)
-        let animation = verticalKeyframes(values: values.map { NSValue(point: CGPoint(x: 0, y: $0)) },
-                                          keyTimes: progress.map { NSNumber(value: Double($0 - start)) }, duration: duration)
-        if start < 0 { animation.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + Double(start) * duration }
-        animation.timingFunction = timing
-        layer.add(animation, forKey: key())
-    }
-
     package static func verticalFlight<Result>(on layer: CALayer, key: String, sample: (CGFloat, TimeInterval, (TimeInterval) -> Double) -> Result) -> Result? {
         guard let animation = layer.animation(forKey: key) as? CABasicAnimation,
               let from = (animation.fromValue as? NSValue)?.pointValue.y else { return nil }

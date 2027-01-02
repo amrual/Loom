@@ -4,7 +4,7 @@ import LoomBridge
 import LoomGeometry
 
 extension CGRect {
-    var pathVectorRect: LoomVectorRect { LoomVectorRect(x: origin.x, y: origin.y, width: size.width, height: size.height) }
+    package var pathVectorRect: LoomVectorRect { LoomVectorRect(x: origin.x, y: origin.y, width: size.width, height: size.height) }
 }
 
 public enum LoomTextPathLayout {
@@ -34,38 +34,6 @@ public enum LoomTextPathLayout {
         }
     }
 
-    public struct GlyphInput: Equatable {
-        public let line: Int
-        public let location: Int
-        public let frame: CGRect
-        public let origin: CGPoint
-
-        public init(line: Int, location: Int, frame: CGRect, origin: CGPoint) {
-            self.line = line
-            self.location = location
-            self.frame = frame
-            self.origin = origin
-        }
-    }
-
-    public struct ClusterLayout: Equatable {
-        public let glyphIndex: Int
-        public let copy: Int
-        public let center: CGPoint
-        public let anchorPoint: CGPoint
-        public let distance: CGFloat
-    }
-
-    public struct ClusterSpec: Equatable {
-        public let distance: CGFloat
-        public let copy: Int
-
-        public init(distance: CGFloat, copy: Int) {
-            self.distance = distance
-            self.copy = copy
-        }
-    }
-
     public struct StaticPlacement: Equatable {
         public let point: CGPoint
         public let angle: CGFloat
@@ -80,31 +48,11 @@ public enum LoomTextPathLayout {
         public let timeOffsets: [Double]
     }
 
-    public struct PlacementPlan: Equatable {
+    public struct PlacementPlan {
         public let carried: CGFloat
         public let placements: [StaticPlacement]
         public let animation: AnimationPlan?
-    }
-
-    public static func clusterLayouts(lineCount: Int, boxHeight: CGFloat, atlasOrigin: CGPoint, pens: [PenKey: Pen], glyphs: [GlyphInput], centered: Bool, copies: Int, tracking: CGFloat) -> [ClusterLayout] {
-        guard copies > 0, !glyphs.isEmpty, !pens.isEmpty else { return [] }
-        let box = LoomVectorTextBox(lines: Int64(lineCount), height: boxHeight, origin: (atlasOrigin.x, atlasOrigin.y), is_centered: centered)
-        let keys = pens.map { LoomVectorPen(line: Int64($0.key.line), location: Int64($0.key.location), x: $0.value.x,
-                                            advance: $0.value.advance, line_start: $0.value.lineStart) }
-        let inputs = glyphs.map { LoomVectorGlyph(line: Int64($0.line), location: Int64($0.location), frame: $0.frame.pathVectorRect,
-                                                 origin: ($0.origin.x, $0.origin.y)) }
-        var layouts = [LoomVectorLayout](repeating: .init(), count: glyphs.count)
-        let count = loom_vector_layouts(box, keys, keys.count, inputs, inputs.count, tracking, &layouts, layouts.count)
-        guard count > 0, count <= Int.max / copies else { return [] }
-        var result: [ClusterLayout] = []
-        result.reserveCapacity(count * copies)
-        for copy in 0..<copies {
-            for item in layouts.prefix(count) {
-                result.append(ClusterLayout(glyphIndex: item.glyph, copy: copy, center: CGPoint(x: item.center.0, y: item.center.1),
-                                            anchorPoint: CGPoint(x: item.anchor.0, y: item.anchor.1), distance: item.distance))
-            }
-        }
-        return result
+        package let layouts: ArraySlice<LoomVectorLayout>
     }
 
     public struct State: Equatable {
@@ -119,28 +67,34 @@ public enum LoomTextPathLayout {
             return carried + CGFloat(now - from) * spec.speed
         }
 
-        public mutating func place(spec: LoomTextPathSpec, bounds: CGRect, animate: Bool, carried incomingCarried: CGFloat, now: @autoclosure () -> Double, clusters: [ClusterSpec]) -> PlacementPlan? {
-            guard placed != spec else { return nil }
+        package mutating func place(spec: LoomTextPathSpec, bounds: CGRect, animate: Bool, carried incomingCarried: CGFloat,
+                                    now: @autoclosure () -> Double, clusters: [LoomVectorCluster] = [], box: LoomVectorTextBox = .init(),
+                                    pens: [PenKey: Pen] = [:], glyphs: [LoomVectorGlyph] = []) -> PlacementPlan? {
+            guard placed != spec, (1...8).contains(spec.copies) else { return nil }
             let rect = spec.rect ?? CGRect(origin: .zero, size: bounds.size)
             let input = LoomVectorTextPath(rect: rect.pathVectorRect, radius: spec.radius, offset: spec.offset,
                                            speed: spec.speed, inset: spec.inset, copies: Int64(spec.copies))
-            let letters = clusters.map { LoomVectorCluster(distance: $0.distance, copy: Int64($0.copy)) }
-            let plan = loom_vector_plan(input, letters, letters.count, animate, incomingCarried)
+            let keys = pens.map { LoomVectorPen(line: Int64($0.key.line), location: Int64($0.key.location), x: $0.value.x,
+                                                advance: $0.value.advance, line_start: $0.value.lineStart) }
+            var layouts = [LoomVectorLayout](repeating: .init(), count: glyphs.count)
+            let plan = loom_vector_plan(input, animate, incomingCarried, box, keys, keys.count, glyphs, glyphs.count,
+                                        spec.tracking, clusters, clusters.count, &layouts, layouts.count)
+            let count = clusters.count + plan.layouts * spec.copies
             guard plan.state == LOOM_BRIDGE_DONE, var reader = (try? plan.samples.bytes()).map({ LoomRustReader($0) }),
                   let samples = reader.items(minimum: 32, { r -> (CGPoint, Double, Double)? in
                       guard let x = r.double(), let y = r.double(), let angle = r.double(), let time = r.double() else { return nil }
                       return (CGPoint(x: x, y: y), angle, time)
-                  }), samples.count == letters.count + plan.frames else { return nil }
+                  }), samples.count == count + plan.frames else { return nil }
             placed = spec; carried = plan.carried; animatedFrom = nil
-            let places = samples.prefix(letters.count), placements = places.map { StaticPlacement(point: $0.0, angle: $0.1) }
+            let places = samples.prefix(count), placements = places.map { StaticPlacement(point: $0.0, angle: $0.1) }
             var animation: AnimationPlan?
             if plan.frames > 0 {
-                let track = samples.dropFirst(letters.count)
+                let track = samples.dropFirst(count)
                 animatedFrom = now()
                 animation = AnimationPlan(steps: plan.frames - 1, duration: plan.duration, points: track.map(\.0),
                                           angles: track.map(\.1), keyTimes: track.map(\.2), timeOffsets: places.map(\.2))
             }
-            return PlacementPlan(carried: self.carried, placements: placements, animation: animation)
+            return PlacementPlan(carried: self.carried, placements: placements, animation: animation, layouts: layouts.prefix(plan.layouts))
         }
     }
 }

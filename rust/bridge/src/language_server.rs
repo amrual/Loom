@@ -308,7 +308,7 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
 #[cfg(feature = "language-server")]
 mod hosted {
     use super::runs::{environment, field};
-    use loom_compiler::{Value, command};
+    use loom_compiler::{Trust, Value, command};
     use loom_tools::protocol::{Fields, encode, object};
     use std::path::Path;
 
@@ -337,7 +337,11 @@ mod hosted {
                 let (parsed, _) = Arguments::for_host(command, &args, program, false)?;
                 let list =
                     |items: Vec<&str>| Value::list(items.into_iter().map(Value::string).collect());
-                let [integers, bits, issues] = parsed.numeric_options();
+                let trust = match parsed.trust()? {
+                    Trust::Untrusted => 0,
+                    Trust::User => 1,
+                    Trust::App => 2,
+                };
                 let values = loom_compiler::Record::from_pairs(
                     parsed
                         .values
@@ -346,9 +350,7 @@ mod hosted {
                 );
                 Ok(encode(&object([
                     ("positionals", list(parsed.words)),
-                    ("integers", Value::Record(integers)),
-                    ("doubleBits", Value::Record(bits)),
-                    ("issues", Value::Record(issues)),
+                    ("trust", Value::Int(trust)),
                     ("values", Value::Record(values)),
                     ("libraries", list(parsed.libraries)),
                 ])))
@@ -387,6 +389,29 @@ mod hosted {
             ).unwrap_or_else(|| "null".to_owned())),
             _ => Err("unknown tool operation".into()),
         }
+    }
+
+    #[test]
+    fn arguments_return_the_checked_trust_level() {
+        use loom_compiler::json;
+        let parse = |args: &[&str]| {
+            let request = object([
+                ("operation", Value::string("arguments")),
+                ("command", Value::string("tree")),
+                ("program", Value::string("loom")),
+                ("arguments", Value::list(args.iter().map(|s| Value::string(s)).collect())),
+            ]);
+            call(&request).map(|reply| json::read(reply.as_bytes(), 32, 4, true).unwrap())
+        };
+        assert_eq!(parse(&["card"]).unwrap().integer("trust"), Some(2));
+        for (level, name) in ["untrusted", "user", "app"].into_iter().enumerate() {
+            let reply = parse(&["card", "--trust", name]).unwrap();
+            assert_eq!(reply.integer("trust"), Some(level as i64));
+        }
+        assert_eq!(
+            parse(&["card", "--trust", "unknown"]).unwrap_err(),
+            "--trust takes untrusted, user or app"
+        );
     }
 }
 

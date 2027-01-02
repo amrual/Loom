@@ -82,6 +82,10 @@ extension LoomMacPageView {
     package override func accessibilitySelectedRows() -> [Any]? { hostedList == nil ? super.accessibilitySelectedRows() : [] }
     package override func accessibilityParent() -> Any? { documentTextInput == nil && hostedAccessibilityList?.isEnabled() == false ? nil : super.accessibilityParent() }
     package override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        if let hostAccessibilityHitTest { return hostAccessibilityHitTest(point) { defaultAccessibilityHitTest(point) } }
+        return defaultAccessibilityHitTest(point)
+    }
+    private func defaultAccessibilityHitTest(_ point: NSPoint) -> Any? {
         guard !usesAppKitAccessibility, documentTextInput == nil else { return super.accessibilityHitTest(point) }
         if let target = hostedList?.supplementary(at: point) { return target }
         guard let window, let node = spoken(at: convert(window.convertPoint(fromScreen: point), from: nil)).first as? LoomAccessibilityElement else { return hostedList == nil ? nil : self }

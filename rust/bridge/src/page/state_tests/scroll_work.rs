@@ -1,5 +1,5 @@
 use super::{PointerPage, ask, int, list, motion_tests, num, text};
-use crate::{border::loom_ca_present, mac_display::{COLLECTED, open_with_controls, slide_tests::{keep_layers, layers_on_page}}, page::{PageHandle, media_slots::{ORDERS, RECORDS}, queries}};
+use crate::{border::loom_ca_present, mac_display::{COLLECTED, slide_tests::{keep_layers, layers_on_page}}, page::{PageHandle, media_slots::{ORDERS, RECORDS}, queries}};
 use loom_runtime::{layout::tree::Kind, model::SlotId, session::{Event, Input}};
 use std::collections::HashMap;
 
@@ -32,7 +32,7 @@ fn bound() -> String {
 
 struct View {
     page: PointerPage,
-    display: u64,
+    display: std::cell::Cell<u64>,
     context: usize,
     now: f64,
     cursor: i64,
@@ -47,7 +47,7 @@ impl View {
     fn hosting(source: &str, context: usize, controls: bool) -> Self {
         let page = PointerPage::at_size(source, 0, SIZE, 1000., FLAGS);
         motion_tests::hosted(page.0);
-        let mut view = Self { page, display: open_with_controls(true).id, context, now: 1000., cursor: 0, controls };
+        let mut view = Self { page, display: std::cell::Cell::new(0), context, now: 1000., cursor: 0, controls };
         view.render();
         view
     }
@@ -57,7 +57,7 @@ impl View {
         let surface = list(&[int(SIZE[0]), int(SIZE[1]), num(self.now), int(1), int(2), int(FLAGS), num(1.), int(0), vec![0], vec![0], list(&[]), list(&[num(8.), vec![1]]), vec![0], vec![0], bar]);
         ask(self.page.0, &[text("render"), surface, list(&[])]).unwrap();
         self.slots();
-        assert_ne!(loom_ca_present(self.display, self.page.0, 2., false, self.context, Some(keep_layers), 0.), crate::FAILED);
+        assert_ne!(loom_ca_present(&self.display, self.page.0, 2., false, self.context, Some(keep_layers), 0.), crate::FAILED);
     }
 
     fn slots(&mut self) {
@@ -108,15 +108,15 @@ impl View {
     }
 
     fn agrees(&self, when: &str) {
-        let fresh = open_with_controls(true).id;
-        assert_ne!(loom_ca_present(fresh, self.page.0, 2., false, self.context + 1, Some(keep_layers), 0.), crate::FAILED);
-        let (shown, wanted) = (layers_on_page(self.display, self.context), layers_on_page(fresh, self.context + 1));
+        let fresh = std::cell::Cell::new(0);
+        assert_ne!(loom_ca_present(&fresh, self.page.0, 2., false, self.context + 1, Some(keep_layers), 0.), crate::FAILED);
+        let (shown, wanted) = (layers_on_page(self.display.get(), self.context), layers_on_page(fresh.get(), self.context + 1));
         let seen = |f: &[f64; 4]| f[1] < SIZE[1] as f64 && f[1] + f[3] > 40.;
         for (key, place) in wanted.iter().filter(|(_, place)| seen(place)) {
             let at = shown.get(key).unwrap_or_else(|| panic!("{when}: {key:?} at {place:?} is not shown"));
             assert!(at.iter().zip(place).all(|(a, b)| (a - b).abs() < 1e-6), "{when}: {key:?} stands at {at:?}, not {place:?}");
         }
-        assert!(crate::free(fresh));
+        assert!(crate::free(fresh.get()));
     }
 }
 
@@ -132,7 +132,7 @@ fn is_same_record([a, b]: [&[u8]; 2], pages: [u64; 2]) -> bool {
 }
 
 impl Drop for View {
-    fn drop(&mut self) { assert!(crate::free(self.display)); }
+    fn drop(&mut self) { assert!(crate::free(self.display.get())); }
 }
 
 #[test]
@@ -254,12 +254,12 @@ fn a_view_that_leaves_after_a_scroll_stays_where_it_stood() {
     for frame in 0..4 {
         for view in [&mut view, &mut twin] { view.wheel(-20., if frame == 0 { 1 } else { 4 }); }
         twin.render();
-        for raised in [true, false] { assert_ne!(loom_ca_present(twin.display, twin.page.0, 2., raised, twin.context, Some(keep_layers), 0.), crate::FAILED); }
+        for raised in [true, false] { assert_ne!(loom_ca_present(&twin.display, twin.page.0, 2., raised, twin.context, Some(keep_layers), 0.), crate::FAILED); }
     }
     COLLECTED.set(0);
     for view in [&mut view, &mut twin] { view.set(2, Input::Int(1)); }
     assert_eq!(COLLECTED.get(), 2);
-    let (shown, wanted) = (layers_on_page(view.display, 600), layers_on_page(twin.display, 700));
+    let (shown, wanted) = (layers_on_page(view.display.get(), 600), layers_on_page(twin.display.get(), 700));
     let left: Vec<_> = wanted.iter().filter(|(key, _)| key.0 == 1 << 63).map(|(_, place)| *place).collect();
     assert!(left.contains(&[130., 350., 50., 30.]), "{left:?}");
     for (key, place) in &wanted {

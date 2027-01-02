@@ -50,8 +50,7 @@ public final class LoomScopedImageCache {
     private let clock: () -> TimeInterval
 
     private let lock = NSLock()
-    private let policy: LoomImageStoragePolicy
-    private var index: UInt64
+    private var storage: LoomImageStorage
     private var totals = LoomImageChange()
     private var removed = [0]
     var pictures: [Picture?] = []
@@ -60,18 +59,15 @@ public final class LoomScopedImageCache {
     private let sweepQueue = DispatchQueue(label: "loom.scopedImageCache.sweep", qos: .utility)
 
     public init(countLimit: Int, byteLimit: Int, volatileByteLimit: Int? = nil, idleTimeout: TimeInterval, closedScopeGrace: TimeInterval, volatileAfter: TimeInterval = .infinity, sweepInterval: TimeInterval = 60, clock: @escaping () -> TimeInterval = LoomScopedImageCache.wallClock) {
-        var policy = LoomImageStoragePolicy(countLimit: countLimit, byteLimit: byteLimit, volatileByteLimit: volatileByteLimit ?? 0, idleTimeout: idleTimeout, closedScopeGrace: closedScopeGrace, volatileAfter: volatileAfter, sweepInterval: sweepInterval)
-        let storage = loom_image_volatile_limit(policy, volatileByteLimit == nil)
-        policy.volatileByteLimit = storage.volatileByteLimit
-        self.policy = policy
-        index = storage.index.id
+        let policy = LoomImageStoragePolicy(countLimit: countLimit, byteLimit: byteLimit, volatileByteLimit: volatileByteLimit ?? 0, idleTimeout: idleTimeout, closedScopeGrace: closedScopeGrace, volatileAfter: volatileAfter, sweepInterval: sweepInterval)
+        storage = LoomImageStorage(index: 0, policy: policy, automatic: volatileByteLimit == nil)
         self.clock = clock
         LoomScopedImageCache.register(self)
     }
 
     deinit {
         sweepTimer?.cancel()
-        _ = loom_bridge_free(index)
+        if storage.index != 0 { _ = loom_bridge_free(storage.index) }
     }
 
     public func setImage(_ image: LoomPixelImage, sampleBuffer: LoomSampleBuffer?, forKey key: Int) {
@@ -83,7 +79,7 @@ public final class LoomScopedImageCache {
 
     public func image(forKey key: Int) -> (LoomPixelImage, LoomSampleBuffer?)? {
         lock.lock()
-        let slot = loom_image_due(index, key, true, clock())
+        let slot = loom_image_due(storage.index, key, true, clock())
         guard slot != 0, let picture = pictures[slot - 1] else {
             lock.unlock()
             return nil
@@ -111,7 +107,7 @@ public final class LoomScopedImageCache {
         let resident = value?.image.map {
             LoomImageResident(image: Int(bitPattern: ObjectIdentifier($0)), cost: $0.bytesPerRow * $0.height, sample: value?.sample != nil)
         } ?? LoomImageResident()
-        totals = loom_image_keeps_timer(index, key, resident, restoring, value == nil ? 0 : clock(), wall, sweepScheduledAt ?? .infinity, &removed, removed.count)
+        totals = loom_image_keeps_timer(&storage, key, resident, restoring, value == nil ? 0 : clock(), wall, sweepScheduledAt ?? .infinity, &removed, removed.count)
         let released = collectRemoved()
         if pictures.count < totals.capacity {
             pictures.append(nil)
@@ -137,14 +133,14 @@ public final class LoomScopedImageCache {
 
     public func removeAll() {
         lock.lock()
-        let old = index, released = pictures
-        index = loom_image_volatile_limit(policy, false).index.id
+        let old = storage.index, released = pictures
+        storage.index = 0
         pictures = []
         removed = [0]
         totals = LoomImageChange()
         stopSweepTimer()
         lock.unlock()
-        _ = loom_bridge_free(old)
+        if old != 0 { _ = loom_bridge_free(old) }
         withExtendedLifetime(released) {}
     }
 
@@ -181,13 +177,13 @@ public final class LoomScopedImageCache {
     func isVolatile(forKey key: Int) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        let slot = loom_image_due(index, key, false, 0)
+        let slot = loom_image_due(storage.index, key, false, 0)
         return slot != 0 && pictures[slot - 1]?.store != nil
     }
 
     func simulatePurge(forKey key: Int) {
         lock.lock()
-        let slot = loom_image_due(index, key, false, 0)
+        let slot = loom_image_due(storage.index, key, false, 0)
         let store = slot == 0 ? nil : pictures[slot - 1]?.store
         lock.unlock()
         store?.simulatePurge()
@@ -205,7 +201,7 @@ public final class LoomScopedImageCache {
         var probes = [LoomImageProbe](repeating: LoomImageProbe(), count: pictures.count)
         for slot in pictures.indices where pictures[slot] != nil {
             probes[slot].owners = ownerCount(slot)
-            probes[slot].storable = policy.volatileAfter.isFinite && pictures[slot]?.image.map(LoomPurgeableImages.canStore) == true
+            probes[slot].storable = storage.policy.volatileAfter.isFinite && pictures[slot]?.image.map(LoomPurgeableImages.canStore) == true
             probes[slot].purged = pictures[slot]?.store?.isPurged == true
         }
         return probes
@@ -216,12 +212,12 @@ public final class LoomScopedImageCache {
         var candidates: [Candidate] = []
         let now = clock()
         lock.lock()
-        let cache = index
+        let cache = storage.index
         if !pressure, let scheduled = sweepScheduledAt, scheduled <= Self.wallClock() {
             sweepScheduledAt = nil
         }
         var probes = observations()
-        totals = loom_image_expired(index, now, pressure, false, &probes, probes.count)
+        totals = loom_image_expired(storage.index, now, pressure, false, &probes, probes.count)
         let bytes = totals.freed
         for (slot, probe) in probes.enumerated() {
             if probe.release, let picture = pictures[slot] {
@@ -273,7 +269,7 @@ public final class LoomScopedImageCache {
 
         var released: [Picture] = []
         lock.lock()
-        guard cache == index else { return lock.unlock() }
+        guard cache == storage.index else { return lock.unlock() }
         var probes = observations()
         for item in prepared {
             probes[item.slot].generation = item.generation
@@ -281,7 +277,7 @@ public final class LoomScopedImageCache {
             probes[item.slot].prepared = item.store != nil
             probes[item.slot].rejected = item.store == nil
         }
-        totals = loom_image_expired(index, clock(), false, true, &probes, probes.count)
+        totals = loom_image_expired(storage.index, clock(), false, true, &probes, probes.count)
         for item in prepared where probes[item.slot].park && !probes[item.slot].release {
             if let picture = pictures[item.slot] { released.append(picture) }
             pictures[item.slot] = Picture(image: nil, sample: nil, store: item.store, slice: item.slice)
@@ -298,23 +294,24 @@ public final class LoomScopedImageCache {
     private func contains(_ image: LoomPixelImage) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return loom_image_scope_exit(index, 0, Int(bitPattern: ObjectIdentifier(image)), 0, nil, 0).found
+        return loom_image_scope_exit(storage.index, 0, Int(bitPattern: ObjectIdentifier(image)), 0, nil, 0).found
     }
 
     private func attach(_ image: LoomPixelImage, to scope: Int) {
         lock.lock()
-        _ = loom_image_scope_exit(index, scope, Int(bitPattern: ObjectIdentifier(image)), clock(), nil, 0)
+        _ = loom_image_scope_exit(storage.index, scope, Int(bitPattern: ObjectIdentifier(image)), clock(), nil, 0)
         lock.unlock()
     }
 
     private func closeScope(_ scope: Int) {
         lock.lock()
-        totals = loom_image_scope_exit(index, scope, 0, clock(), &removed, removed.count)
+        totals = loom_image_scope_exit(storage.index, scope, 0, clock(), &removed, removed.count)
         let released = collectRemoved(), orphaned = totals.orphaned
+        let grace = storage.policy.closedScopeGrace
         if totals.count == 0 { stopSweepTimer() }
         lock.unlock()
         if orphaned {
-            sweepQueue.asyncAfter(deadline: .now() + policy.closedScopeGrace) { [weak self] in
+            sweepQueue.asyncAfter(deadline: .now() + grace) { [weak self] in
                 self?.sweep()
             }
         }
@@ -322,7 +319,7 @@ public final class LoomScopedImageCache {
     }
 
     private func rescheduleSweepTimer() {
-        guard totals.delay.isFinite else { return stopSweepTimer() }
+        guard totals.count > 0, totals.delay.isFinite else { return stopSweepTimer() }
         armSweepTimer(delay: totals.delay, targetWall: Self.wallClock() + totals.delay)
     }
 

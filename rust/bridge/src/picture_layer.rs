@@ -154,15 +154,7 @@ pub(crate) fn read_image<'a>(r: &mut Reader<'a>) -> Option<loom_pixels::Image<'a
     loom_pixels::Image::new(pixels, width, height, stride)
 }
 
-pub(crate) struct DecodedGradient {
-    pub spread: Spread,
-    pub start: [f64; 2],
-    pub end: [f64; 2],
-    pub colors: Vec<[f32; 4]>,
-    pub places: Vec<f64>,
-}
-
-pub(crate) fn decode_gradient(r: &mut Reader<'_>) -> Option<DecodedGradient> {
+fn paint_gradient(r: &mut Reader<'_>, layer: &mut PictureLayer, clip: CornerClip, transform: Affine) -> Option<()> {
     let spread = match r.u8()? {
         0 => Spread::Axial,
         1 => Spread::Radial,
@@ -187,34 +179,19 @@ pub(crate) fn decode_gradient(r: &mut Reader<'_>) -> Option<DecodedGradient> {
     for _ in 0..n_places {
         places.push(r.f64()?);
     }
-    Some(DecodedGradient { spread, start, end, colors, places })
+    let gradient = Gradient {
+        spread,
+        size: [clip.frame.width, clip.frame.height],
+        start,
+        end,
+        colors: &colors,
+        places: Some(&places),
+    };
+    let _ = layer.draw_gradient(&gradient, clip, transform);
+    Some(())
 }
 
-impl DecodedGradient {
-    pub(crate) fn draw(&self, layer: &mut PictureLayer, clip: CornerClip, transform: Affine) -> Option<()> {
-        let gradient = Gradient {
-            spread: self.spread,
-            size: [clip.frame.width, clip.frame.height],
-            start: self.start,
-            end: self.end,
-            colors: &self.colors,
-            places: Some(&self.places),
-        };
-        layer.draw_gradient(&gradient, clip, transform).ok()
-    }
-}
-
-pub(crate) struct DecodedPath {
-    pub fill: [f32; 4],
-    pub stroke: [f32; 4],
-    pub pen: Pen,
-    pub start: f64,
-    pub end: f64,
-    pub even_odd: bool,
-    pub elements: Vec<Element>,
-}
-
-pub(crate) fn decode_path_draw(r: &mut Reader<'_>) -> Option<DecodedPath> {
+fn paint_path(r: &mut Reader<'_>, layer: &mut PictureLayer, transform: Affine) -> Option<()> {
     let fill = read_color(r)?;
     let stroke = read_color(r)?;
     let width = r.f64()?;
@@ -238,32 +215,9 @@ pub(crate) fn decode_path_draw(r: &mut Reader<'_>) -> Option<DecodedPath> {
     if !path_ok(&elements) {
         return None;
     }
-    Some(DecodedPath {
-        fill,
-        stroke,
-        pen: Pen { width, miter_limit, cap, join },
-        start,
-        end,
-        even_odd,
-        elements,
-    })
-}
-
-impl DecodedPath {
-    pub(crate) fn draw(&self, layer: &mut PictureLayer, transform: Affine) -> Option<()> {
-        layer
-            .draw_path(
-                &self.elements,
-                transform,
-                self.fill,
-                self.even_odd,
-                self.stroke,
-                &self.pen,
-                self.start..self.end,
-                &[],
-            )
-            .ok()
-    }
+    let pen = Pen { width, miter_limit, cap, join };
+    let _ = layer.draw_path(&elements, transform, fill, even_odd, stroke, &pen, start..end, &[]);
+    Some(())
 }
 
 fn paint_pixels(
@@ -304,23 +258,6 @@ pub(crate) fn draw_packet(r: &mut Reader<'_>) -> Option<()> {
                 layer
                     .fill_round(outer, loom_render::picture_layer::host::inside(outer, width), transform, color)
                     .ok()?;
-            }
-            1 => {
-                let transform = r.affine()?;
-                let clip = read_corners(r)?;
-                let gradient = decode_gradient(r)?;
-                if r.remaining() != 0 {
-                    return None;
-                }
-                gradient.draw(layer, clip, transform)?;
-            }
-            2 => {
-                let transform = r.affine()?;
-                let path = decode_path_draw(r)?;
-                if r.remaining() != 0 {
-                    return None;
-                }
-                path.draw(layer, transform)?;
             }
             3 => {
                 let image = read_image(r)?;
@@ -430,19 +367,13 @@ mod tests {
         let colors = [[0., 0., 1., 1.], [0., 1., 0.2, 0.5], [1., 0.2, 0., 1.]];
         let places = [0., 0.4, 1.];
         for (kind, spread) in [(0u8, Spread::Axial), (1, Spread::Radial), (2, Spread::Conic)] {
-            let canvas = open(Rect { x: 0., y: 0., width: 10., height: 8. }, None).unwrap();
             let mut w = Writer::new();
-            w.u64(canvas.answer.id);
-            w.u8(1);
-            w.affine(Affine::IDENTITY);
-            write_corners(&mut w, f, 2., 15);
             w.u8(kind);
             for v in [0.1, 0.2, 0.9, 0.8] { w.f64(v); }
             w.u32(colors.len() as u32);
             for c in colors { write_bgra(&mut w, c); }
             w.u32(places.len() as u32);
             for p in places { w.f64(p); }
-            assert!(run_draw(w.into_bytes()).is_some());
 
             let mut expected = PictureLayer::covering(f).unwrap();
             let clip = CornerClip { frame: f, radius: 2., corners: [true; 4], smooth: false };
@@ -456,22 +387,20 @@ mod tests {
             };
             expected.draw_gradient(&grad, clip, Affine::IDENTITY).unwrap();
 
-            let mut actual = vec![0u8; 10 * 8 * 4];
-            assert!(read(canvas.answer.id, |b| crate::read(b, &mut actual)));
-            assert_eq!(actual, expected.bgra());
-            assert!(actual.iter().any(|&v| v > 0));
-            assert!(free(canvas.answer.id));
+            let packet = w.into_bytes();
+            let mut r = Reader::new(&packet);
+            let mut actual = PictureLayer::covering(f).unwrap();
+            paint_gradient(&mut r, &mut actual, clip, Affine::IDENTITY).unwrap();
+            assert_eq!(r.remaining(), 0);
+            assert_eq!(actual.bgra(), expected.bgra());
+            assert!(actual.bgra().iter().any(|&v| v > 0));
         }
     }
 
     #[test]
     fn packet_path_matches_picture_layer_draw_path() {
         let f = Frame { x: 0., y: 0., width: 16., height: 16. };
-        let canvas = open(Rect { x: 0., y: 0., width: 16., height: 16. }, None).unwrap();
         let mut w = Writer::new();
-        w.u64(canvas.answer.id);
-        w.u8(2);
-        w.affine(Affine::IDENTITY);
         write_bgra(&mut w, [0.1, 0.8, 0.2, 0.7]);
         write_bgra(&mut w, [0.9, 0.2, 0.1, 1.]);
         for v in [2.5, 8., 0.1, 0.9] { w.f64(v); }
@@ -484,7 +413,6 @@ mod tests {
         w.u8(2); for v in [14., 8., 10., 14., 6., 14.] { w.f64(v); }
         w.u8(1); w.f64(2.); w.f64(12.);
         w.u8(3);
-        assert!(run_draw(w.into_bytes()).is_some());
 
         let elems = [
             Element::Move([2., 2.]),
@@ -508,11 +436,13 @@ mod tests {
             )
             .unwrap();
 
-        let mut actual = vec![0u8; 16 * 16 * 4];
-        assert!(read(canvas.answer.id, |b| crate::read(b, &mut actual)));
-        assert_eq!(actual, expected.bgra());
-        assert!(actual.iter().any(|&v| v > 0));
-        assert!(free(canvas.answer.id));
+        let packet = w.into_bytes();
+        let mut r = Reader::new(&packet);
+        let mut actual = PictureLayer::covering(f).unwrap();
+        paint_path(&mut r, &mut actual, Affine::IDENTITY).unwrap();
+        assert_eq!(r.remaining(), 0);
+        assert_eq!(actual.bgra(), expected.bgra());
+        assert!(actual.bgra().iter().any(|&v| v > 0));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-pub use crate::builtins::text::starts_right_to_left;
+pub use crate::builtins::text::{starts_right_to_left, strong_direction};
 
 use super::{Point, swift_max, swift_min};
 use crate::{identity::InstanceId, layout::box_model::Size, model::Frame};

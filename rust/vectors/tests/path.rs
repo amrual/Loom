@@ -122,3 +122,50 @@ fn numbers_without_spaces_are_read_at_every_place() {
         assert_eq!(read(&data).unwrap(), ("MLLLLL".into(), expected.to_vec()), "{place}");
     }
 }
+
+#[test]
+fn svg_smooth_curves_and_relative_commands_match_their_expanded_paths() {
+    for (short, expanded) in [
+        ("M0 0 C10 0 20 10 20 20 S30 40 40 40", "M0 0 C10 0 20 10 20 20 C20 30 30 40 40 40"),
+        ("M0 0 C10 0 20 10 20 20 s10 20 20 20", "M0 0 C10 0 20 10 20 20 C20 30 30 40 40 40"),
+        ("M0 0 L5 5 S10 10 20 20", "M0 0 L5 5 C5 5 10 10 20 20"),
+        ("M0 0 Q10 10 20 0 T40 0 t20 0", "M0 0 Q10 10 20 0 Q30 -10 40 0 Q50 10 60 0"),
+        ("M0 0 L10 0 T20 0", "M0 0 L10 0 Q10 0 20 0"),
+        ("M10 10 L20 10 L20 20 Z l5 0", "M10 10 L20 10 L20 20 Z M10 10 L15 10"),
+        ("M10 10 L20 10 L20 20 z m5 0 l1 1", "M10 10 L20 10 L20 20 Z M15 10 L16 11"),
+        ("M.5.5L1e1-2", "M0.5 0.5 L10 -2"),
+        ("m1 1 2 2 3 3", "M1 1 L3 3 L6 6"),
+        ("M0 0a10 10 0 0120 0", "M0 0 a10 10 0 0 1 20 0"),
+        ("M0 0 A0 10 0 0 1 20 0", "M0 0 L20 0"),
+    ] {
+        assert_eq!(read(short).unwrap(), read(expanded).unwrap(), "{short} vs {expanded}");
+    }
+}
+
+#[test]
+fn svg_arc_bounds_follow_the_sweep_radii_and_rotation() {
+    use loom_vectors::extent::path_bounds;
+    let bounds = |data: &str| {
+        let path = Path::parse(data.as_bytes()).unwrap();
+        let frame = path_bounds(&path.verbs, path.points.iter().copied(), true).unwrap().unwrap();
+        (frame, *path.points.last().unwrap())
+    };
+    let near = |actual: f64, expected: f64, accuracy: f64, what: &str| {
+        assert!((actual - expected).abs() <= accuracy, "{what}: {actual} vs {expected}");
+    };
+    let (half, end) = bounds("M0 0 A10 10 0 0 1 20 0");
+    near(half.min_x(), 0., 0.01, "half arc min x");
+    near(half.max_x(), 20., 0.01, "half arc max x");
+    near(half.min_y(), -10., 0.05, "half arc min y");
+    near(half.max_y(), 0., 0.01, "half arc max y");
+    near(end[0], 20., 1e-9, "half arc endpoint x");
+    let (other, _) = bounds("M0 0 A10 10 0 0 0 20 0");
+    near(other.max_y(), 10., 0.05, "opposite sweep");
+    let (scaled, _) = bounds("M0 0 A1 1 0 0 1 20 0");
+    near(scaled.min_y(), -10., 0.05, "scaled radii");
+    let (large, _) = bounds("M0 0 A20 20 0 1 1 20 0");
+    assert!(large.height > 30., "large arc height: {}", large.height);
+    let (rotated, _) = bounds("M0 0 A20 10 90 0 1 0 40");
+    near(rotated.width, 10., 0.05, "rotated arc width");
+    near(rotated.height, 40., 0.05, "rotated arc height");
+}

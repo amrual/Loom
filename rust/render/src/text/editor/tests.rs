@@ -1,4 +1,5 @@
 mod flow;
+mod direction;
 mod selection;
 
 use super::{lines::Paragraph, *};

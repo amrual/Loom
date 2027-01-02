@@ -22,7 +22,7 @@ final class InlineImageInkTests: ScreenTestCase {
     private func pictures(_ answer: @escaping (String, String, Ink, LoomPageImage) -> LoomPageImage?) -> UInt32 {
         let id = loom_image_create()
         XCTAssertTrue(loom_image_show(id, 1, 1, [255, 0, 0, 128], 4))
-        let picture = loom_host_page_borrowed_picture(id, 1, false, true, false, 0)
+        let picture = HostPicture(id: id)
         Self.source = { answer($0, $1, $2, picture) }
         addTeardownBlock {
             InlineImageInkTests.source = nil

@@ -84,3 +84,23 @@ fn json_colors_and_a_search_use_the_same_offsets() {
     assert_eq!(tokens.kind_at(at + 2), Some(TokenKind::String));
     assert_eq!(tokens.tokens(), classify(code.units(), Syntax::Json, &Default::default()));
 }
+
+#[test]
+fn find_folds_the_case_of_every_letter() {
+    for (text, query) in [
+        ("µ", "Μ"),
+        ("μ", "µ"),
+        ("ϐϑϕϖϰϱϵẛ", "ΒΘΦΠΚΡΕṠ"),
+        ("ᾳ ᾀ ῷ", "ΑΙ ἈΙ Ω\u{342}Ι"),
+        ("ǰ ẖ ᲀ", "J\u{30C} H\u{331} В"),
+        ("α\u{345}", "ΑΙ"),
+    ] {
+        let code = CodeBuffer::new(text, Syntax::Plain);
+        assert_eq!(CodeMatches::new(query, &code).ranges().len(), 1, "{text} {query}");
+    }
+    let code = CodeBuffer::new("µ\r\nµ\nμ 👍 µ\u{301} á", Syntax::Plain);
+    assert_eq!(CodeMatches::new("Μ", &code).ranges().len(), 3);
+    assert_eq!(CodeMatches::new("Μ\u{301}", &code).ranges().len(), 1);
+    assert!(CodeMatches::new("a", &code).ranges().is_empty());
+    assert!(CodeMatches::new("µ", &CodeBuffer::new("", Syntax::Plain)).ranges().is_empty());
+}

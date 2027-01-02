@@ -340,7 +340,16 @@ impl MenuStack {
                 None => Due::Nothing,
             },
             Next::Hover(level) => match self.levels[level].hover.take() {
-                Some((_, row)) if row < self.levels[level].rows.len() => Due::Hover { level, row },
+                Some((_, row)) if row < self.levels[level].rows.len() => {
+                    let flags = self.flags(level).collect::<Vec<_>>();
+                    let spot = spot(level, &flags);
+                    if spot.inside && spot.row != Some(row) {
+                        self.levels[level].armed = None;
+                        Due::Nothing
+                    } else {
+                        Due::Hover { level, row }
+                    }
+                }
                 _ => Due::Nothing,
             },
             Next::Cancel(i) => {
@@ -529,6 +538,12 @@ impl MenuStack {
         self.leaving = None;
         let pending = self.levels.get(level).is_some_and(|l| l.pending.is_some());
         let answer = self.moved(level, event, pending, now);
+        if level < self.levels.len() {
+            let stays = level + usize::from(!answer.cancel_child);
+            let mut cancels = std::mem::take(&mut self.cancels);
+            cancels.retain(|c| self.place(c.child).is_some_and(|child| child > stays));
+            self.cancels = cancels;
+        }
         if answer.cancel_child
             && let Some(child) = self.levels.get(level + 1)
         {

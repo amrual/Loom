@@ -206,20 +206,20 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
     func testEmptyAndHugeLayersAreSafe() throws {
         let empty = try placed(SimpleLayer(frame: .zero))
         XCTAssertNil(empty.flattened(scale: 1, visible: CGRect(x: 0, y: 0, width: 100, height: 100)))
-        let gradient = LoomEffects.gradientLayer(scale: 2)
+        let gradient = LoomGradientLayer()
         gradient.colors = [red, blue]
-        XCTAssertNil(gradient.paintedPicture)
+        XCTAssertNil(LoomLayerRaster.snapshot(gradient))
         gradient.frame = CGRect(x: 0, y: 0, width: 1_000_000, height: 1_000_000)
-        XCTAssertNil(gradient.paintedPicture)
+        XCTAssertNil(LoomLayerRaster.snapshot(gradient))
         XCTAssertNil(gradient.flattened(scale: 2, visible: CGRect(x: 0, y: 0, width: 1e7, height: 1e7)))
         let shape = LoomEffects.shapeLayer(scale: 2)
-        XCTAssertNil(shape.paintedPicture)
+        XCTAssertNil(LoomLayerRaster.snapshot(shape))
         shape.path = LoomShapePath()
-        XCTAssertNil(shape.paintedPicture)
+        XCTAssertNil(LoomLayerRaster.snapshot(shape))
         shape.path = LoomShapePath(elements: [.move(.zero), .line(CGPoint(x: 1e9, y: 0)), .line(CGPoint(x: 0, y: 1e9)), .close])
-        XCTAssertNil(shape.paintedPicture)
+        XCTAssertNil(LoomLayerRaster.snapshot(shape))
         shape.path = LoomShapePath(elements: [.move(.zero), .line(CGPoint(x: CGFloat.infinity, y: 0)), .line(CGPoint(x: 0, y: CGFloat.nan)), .close])
-        XCTAssertNil(shape.paintedPicture)
+        XCTAssertNil(LoomLayerRaster.snapshot(shape))
     }
 
     func testAFadeShowsTheOldPictureLeaving() throws {
@@ -482,7 +482,7 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
 
     func testAPictureMaskCutsAGradientAndAShapeAndShowsNothingByItself() throws {
         let half = try XCTUnwrap(LoomBitmap.image((0 ..< 4).flatMap { _ in [UInt8](repeating: 255, count: 8) + [UInt8](repeating: 0, count: 8) }, width: 4, height: 4, bytesPerRow: 16, space: LoomRasterSpace.sRGB))
-        let gradient = LoomEffects.gradientLayer(scale: 1), shape = LoomEffects.shapeLayer(scale: 1), bare = SimpleLayer()
+        let gradient = LoomGradientLayer(), shape = LoomEffects.shapeLayer(scale: 1), bare = SimpleLayer()
         gradient.colors = [red, red]
         shape.fillColor = blue
         shape.path = try XCTUnwrap(LoomShapePath(data: "M0 0 L20 0 L20 20 L0 20 Z"))
@@ -521,16 +521,6 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         XCTAssertTrue(mask.picture === frames[1])
     }
 
-    func testAVeryTallGradientIsDrawnAtALowerResolution() throws {
-        let gradient = LoomEffects.gradientLayer(scale: 2)
-        gradient.frame = CGRect(x: 0, y: 0, width: 100, height: 5000)
-        gradient.colors = [red, blue]
-        let shown = try XCTUnwrap(gradient.paintedPicture)
-        XCTAssertEqual(shown.frame, CGRect(x: 0, y: 0, width: 100, height: 5000))
-        XCTAssertLessThanOrEqual(shown.image.height, 8192)
-        XCTAssertGreaterThan(shown.image.height, 8000)
-    }
-
     func testARepeatingFilmAsksForNoFramesWhileItsLayerIsOutOfTheWindow() throws {
         let layer = box(), frames = [try solid([255, 0, 0, 255]), try solid([0, 255, 0, 255])]
         LoomHostedKeyframes.sequence(["duration": 2, "repeat": true], frames: frames, on: layer, key: "film")
@@ -543,30 +533,25 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
     }
 
     func testARasterisedLayerIsDrawnAgainOnlyWhenItChanges() throws {
-        let gradient = LoomEffects.gradientLayer(scale: 1), shape = LoomEffects.shapeLayer(scale: 1)
-        gradient.frame = CGRect(x: 0, y: 0, width: 16, height: 16)
-        gradient.colors = [red, blue]
+        let shape = LoomEffects.shapeLayer(scale: 1)
         shape.path = try XCTUnwrap(LoomShapePath(data: "M0 0 L16 0 L0 16 Z"))
-        for layer in [gradient, shape] {
-            let first = try XCTUnwrap(layer.paintedPicture?.image)
-            XCTAssertTrue(layer.paintedPicture?.image === first)
-            layer.frame = layer.frame.offsetBy(dx: 1, dy: 0)
-            XCTAssertTrue(layer.paintedPicture?.image === first)
-            layer.contentsScale = 2
-            XCTAssertFalse(layer.paintedPicture?.image === first)
-        }
         let masked = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
         masked.backgroundColor = red
         masked.mask = shape
         let area = CGRect(x: 0, y: 0, width: 100, height: 100)
         let first = try XCTUnwrap(masked.flattened(scale: 1, visible: area)?.image)
         XCTAssertTrue(masked.flattened(scale: 1, visible: area)?.image === first)
+        let scaled = try XCTUnwrap(masked.flattened(scale: 2, visible: area)?.image)
+        XCTAssertEqual(scaled.width, 2 * first.width)
+        XCTAssertTrue(masked.flattened(scale: 2, visible: area)?.image === scaled)
         shape.path = try XCTUnwrap(LoomShapePath(data: "M0 0 L8 0 L0 8 Z"))
-        XCTAssertFalse(masked.flattened(scale: 1, visible: area)?.image === first)
+        let changed = try XCTUnwrap(masked.flattened(scale: 2, visible: area)?.image)
+        XCTAssertFalse(changed === scaled)
+        XCTAssertEqual(changed.width, scaled.width / 2)
     }
 
     func testOnlyTheMaskedCornersOfAFlattenedLayerAreRound() throws {
-        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), gradient = LoomEffects.gradientLayer(scale: 1)
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), gradient = LoomGradientLayer()
         layer.backgroundColor = red
         gradient.frame = layer.frame
         gradient.colors = [red, red]
@@ -583,7 +568,7 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
     }
 
     func testAGradientRunsBetweenItsPoints() throws {
-        let gradient = LoomEffects.gradientLayer(scale: 1)
+        let gradient = LoomGradientLayer()
         gradient.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
         gradient.colors = [red, blue]
         gradient.startPoint = CGPoint(x: 0, y: 0.5)
@@ -610,7 +595,7 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
     }
 
     func testGradientKeyframesLeaveTheirEndAndPlayTheRest() throws {
-        let gradient = LoomEffects.gradientLayer(scale: 1)
+        let gradient = LoomGradientLayer()
         gradient.frame = CGRect(x: 0, y: 0, width: 100, height: 10)
         gradient.colors = [red, blue]
         _ = try placed(gradient)
@@ -618,8 +603,27 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
         XCTAssertEqual(gradient.endPoint, CGPoint(x: 1, y: 1))
         XCTAssertEqual(gradient.locations?.map(\.doubleValue), [0.5, 1])
         pass(0.5)
-        XCTAssertEqual(gradient.look.end, CGPoint(x: 0.5, y: 1))
-        XCTAssertEqual(gradient.look.locations, [0.25, 0.75])
+        XCTAssertEqual(gradient.shownEndPoint, CGPoint(x: 0.5, y: 1))
+        XCTAssertEqual(gradient.shownLocations, [0.25, 0.75])
+    }
+
+    func testOnlyAPlainMaskClipsAViewByItsFilledFrame() throws {
+        let layer = box(), shape = LoomEffects.shapeLayer(scale: 1), gradient = LoomGradientLayer()
+        for mask in [box(), shape, gradient] {
+            mask.backgroundColor = .black
+            mask.frame = layer.bounds
+            layer.mask = mask
+            XCTAssertNotNil(layer.maskClip)
+        }
+        shape.path = try XCTUnwrap(LoomShapePath(data: "M0 0 L10 0 Q10 10 0 10 Z"))
+        gradient.colors = [.black, .clear]
+        for mask in [shape, gradient] {
+            layer.mask = mask
+            XCTAssertNil(layer.maskClip)
+        }
+        shape.path = nil
+        layer.mask = shape
+        XCTAssertNotNil(layer.maskClip)
     }
 
     func testShapesFillByTheirRuleAndStrokeTheirTrimmedPath() throws {

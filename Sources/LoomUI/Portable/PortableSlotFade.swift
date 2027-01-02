@@ -6,9 +6,9 @@ import LoomNavigation
 enum LoomSlotSurface {
     static let maskName = "loom.slotFade"
 
-    static func apply(_ element: Element, to host: LoomHost) {
+    static func apply(_ style: ElementStyle, to host: LoomHost) {
         guard let view = host.childHosts.first?.hostView else { return }
-        guard let fade = LoomSlotSurfacePlan(element.style).fade else {
+        guard let fade = LoomSlotSurfacePlan(style).fade else {
             if let content = view.madeLayer, content.slotFade != nil { content.mask = nil }
             return
         }

@@ -2289,7 +2289,7 @@ Rect().frame(width: 20, height: 20)
 
 #[test]
 fn direct_mac_page_plays_and_follows_audio_without_requesting_frames() {
-    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    use crate::mac_display::slide_tests::accept;
     let source = r##"
 import audio
 import scroll
@@ -2305,8 +2305,8 @@ ScrollView(.horizontal) {
 "##;
     let screen = Screen::open_with(source, APP, 16 | (1 << 25));
     screen.work(|live| live.display_link = true);
-    let display = open_with_controls(true).id;
-    let show = |now| crate::border::loom_ca_present(display, screen.page, 2., false, 0, Some(accept), now);
+    let display = std::cell::Cell::new(0);
+    let show = |now| crate::border::loom_ca_present(&display, screen.page, 2., false, 0, Some(accept), now);
     assert_eq!(show(0.), 1);
     assert_eq!(show(0.), 0);
     assert_eq!(screen.work(|live| live.page.host_motion_schedule()), (false, f64::INFINITY));
@@ -2326,7 +2326,7 @@ ScrollView(.horizontal) {
     assert_eq!(screen.voices(), 2);
     let speaker = screen.speaker.clone();
     drop(screen);
-    assert!(crate::free(display));
+    assert!(crate::free(display.get()));
     desk::render(&speaker, 0.2);
     assert_eq!(desk::render(&speaker, 0.1), [0.; 2]);
 }

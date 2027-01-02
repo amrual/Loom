@@ -109,6 +109,10 @@ pub fn listen(window: &mut Window) {
     });
 }
 
+pub(super) fn forget() {
+    HOOK.set(None);
+}
+
 #[ffi_export]
 pub fn loom_host_on_finger(hit: extern "C" fn(u32, f32, f32) -> LoomHostFingerTarget) {
     HOOK.set(Some(hit));
