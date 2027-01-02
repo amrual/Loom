@@ -266,6 +266,15 @@ fn a_chat_scrolled_while_it_opens_has_the_picture_of_one_opened_whole() {
 }
 
 #[test]
+fn a_resting_pointer_sees_the_bar_without_finishing_an_opening() {
+    use Step::{Open, Rest, Wait};
+    let first = Chat::play(true, &[Rest, Open]);
+    assert!(first.awaits());
+    assert!(first.indicator() > 0.0);
+    assert!(!Chat::play(true, &[Rest, Open, Wait]).awaits());
+}
+
+#[test]
 fn the_scroll_bar_of_a_chat_opened_in_two_frames_stays_as_it_was() {
     use Step::{Open, Replace, Rest, Scroll, Wait};
     let (up, back) = (Scroll(-160.0), Scroll(400.0));
