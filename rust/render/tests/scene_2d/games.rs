@@ -719,11 +719,11 @@ ZStack(align: .topLeading) {
     let [x, y] = page.drawn("ball");
     close(x, 20., 0.001);
     close(y, 60., 0.001);
-    assert!(page.pointer(0, [x, y]));
-    page.pointer(1, [60., 60.]);
+    assert!(page.pointer(4, [x, y]));
+    page.pointer(5, [60., 60.]);
     page.run(60, 60.);
     close(page.drawn("ball")[0], 60., 6.);
-    page.pointer(2, [60., 60.]);
+    page.pointer(6, [60., 60.]);
 }
 
 #[test]
