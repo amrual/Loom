@@ -1,4 +1,5 @@
 use super::*;
+use std::cell::{Cell, RefCell};
 
 const FIELD_ROWS: &str = r#"
     state draft = ""
@@ -58,7 +59,7 @@ fn run(source: &str, child: Option<&str>, steps: &[&dyn Fn(&Page)]) -> (Vec<Stri
 #[test]
 fn a_press_on_a_movable_row_that_lifts_nothing_keeps_the_field_and_its_selection() {
     for (hold, y, dy) in [(false, 60., 0.), (true, 60., 0.), (false, 60., 1.), (false, 180., 0.)] {
-        let mut text = None;
+        let text = Cell::new(None);
         run(&FIELD_ROWS.replace("HOLD", &hold.to_string()), None, &[
             &|page| type_into_the_first_field(page),
             &|page| {
@@ -72,16 +73,16 @@ fn a_press_on_a_movable_row_that_lifts_nothing_keeps_the_field_and_its_selection
                 up(page, 100., y + dy);
             },
             &|page| page.type_character("x"),
-            &|_| text = Some(shown()),
+            &|_| text.set(Some(shown())),
         ]);
-        assert_eq!(text, Some(Some("Ax".to_owned())), "hold {hold}, {y}, {dy}");
+        assert_eq!(text.take(), Some(Some("Ax".to_owned())), "hold {hold}, {y}, {dy}");
     }
 }
 
 #[test]
 fn dragging_another_row_ends_the_editing_and_keeps_the_text() {
     for hold in [false, true] {
-        let mut text = None;
+        let text = Cell::new(None);
         let (heard, _) = run(&FIELD_ROWS.replace("HOLD", &hold.to_string()), None, &[
             &|page| {
                 click(page, 20., 20.);
@@ -99,10 +100,10 @@ fn dragging_another_row_ends_the_editing_and_keeps_the_text() {
             &|page| drag(page, 100., 140.),
             &|page| up(page, 100., 140.),
             &|page| page.wait(1.),
-            &|_| text = Some(shown()),
+            &|_| text.set(Some(shown())),
         ]);
         assert_eq!(heard, [r#"move Int(0) Int(2) Text("Adaに")"#], "hold {hold}");
-        assert_eq!(text, Some(None), "hold {hold}");
+        assert_eq!(text.take(), Some(None), "hold {hold}");
     }
 }
 
@@ -117,7 +118,7 @@ fn a_field_inside_a_movable_row_owns_its_clicks_and_selection_drags() {
             Spacer()
         }
     "#;
-    let mut texts = Vec::new();
+    let texts = RefCell::new(Vec::new());
     let (heard, _) = run(source, None, &[
         &|page| click(page, 24., 20.),
         &|page| {
@@ -130,10 +131,10 @@ fn a_field_inside_a_movable_row_owns_its_clicks_and_selection_drags() {
             up(page, 24., 20.);
         },
         &|page| page.type_character("x"),
-        &|_| texts.push(shown()),
+        &|_| texts.borrow_mut().push(shown()),
     ]);
     assert_eq!(heard, Vec::<String>::new());
-    assert_eq!(texts, [Some("x Lovelace".to_owned())]);
+    assert_eq!(texts.take(), [Some("x Lovelace".to_owned())]);
 }
 
 #[test]
@@ -149,28 +150,28 @@ fn a_field_of_an_inner_page_keeps_editing_until_the_row_lifts() {
             Spacer()
         }
     "#;
-    let mut texts = Vec::new();
+    let texts = RefCell::new(Vec::new());
     let (_, heard) = run(r#"Media("screen:child").frame(width: 200, height: 200)"#, Some(child), &[
         &|page| {
             click(page, 100., 20.);
             press(page, "end");
         },
         &|page| click(page, 100., 60.),
-        &|_| texts.push(shown()),
+        &|_| texts.borrow_mut().push(shown()),
         &|page| click(page, 100., 20.),
         &|page| {
             press(page, "end");
             page.compose("に", None);
         },
         &|page| down(page, 100., 60., 1),
-        &|_| texts.push(shown()),
+        &|_| texts.borrow_mut().push(shown()),
         &|page| page.wait(1.),
-        &|_| texts.push(shown()),
+        &|_| texts.borrow_mut().push(shown()),
         &|page| drag(page, 100., 140.),
         &|page| up(page, 100., 140.),
         &|page| page.wait(1.),
     ]);
-    assert_eq!(texts, [Some("Ada".to_owned()), Some("Adaに".to_owned()), None]);
+    assert_eq!(texts.take(), [Some("Ada".to_owned()), Some("Adaに".to_owned()), None]);
     assert_eq!(heard, [r#"child tap Text("a")"#, r#"child move Int(0) Int(2) Text("Adaに")"#]);
 }
 

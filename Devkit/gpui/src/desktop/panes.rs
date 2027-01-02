@@ -2837,10 +2837,9 @@ mod tests {
         assert!(asked.iter().all(|(host, _)| *host == 7));
     }
 
-    #[test]
-    fn a_held_page_above_that_refuses_the_point_leaves_it_to_the_held_page_beneath() {
+    fn one_over_another(test: impl FnOnce(&mut VisualTestContext, [u64; 3]) + 'static) {
         two(|cx, _, _| {
-            let above = format!("{HEARS}ZStack {{ Media(\"photo\").fillWidth().fillHeight()\nMedia(\"inner\").fillWidth().fillHeight() }}.fillWidth().fillHeight()");
+            let above = format!("{HEARS}state shown = true\nZStack {{ Media(\"photo\").fillWidth().fillHeight()\nif shown {{ Media(\"inner\").fillWidth().fillHeight() }} }}{LAYS}");
             let held = format!("{HEARS}Text(\"photo\"){LAYS}");
             let pages = [page_of(7, &above), page_of(8, &held), page_of(9, &held)];
             HELD.set(vec![(7, "photo", pages[1]), (7, "inner", pages[2])]);
@@ -2850,22 +2849,57 @@ mod tests {
             let window = handle(7).unwrap();
             draw(cx, window);
             draw(cx, window);
-            let mut taken = Vec::new();
-            for refuses in [None, Some("inner")] {
-                REFUSES.set(refuses);
-                let before = [pages[1], pages[2]].map(taps_of);
-                VisualTestContext::from_window(window, cx).simulate_click(point(px(100.), px(50.)), Default::default());
-                cx.run_until_parked();
-                let after = [pages[1], pages[2]].map(taps_of);
-                taken.push([after[0] != before[0], after[1] != before[1]]);
-            }
-            assert_eq!(taken, [[false, true], [true, false]]);
+            ASKED_HITS.take();
+            test(&mut VisualTestContext::from_window(window, cx), pages);
             REFUSES.take();
             HELD.take();
             KINDS.take();
             HITS.take();
             assert!(pages.into_iter().rev().all(|page| loom_bridge::loom_bridge_free(page)));
         });
+    }
+
+    fn pressed_on(cx: &mut VisualTestContext, pages: [u64; 3]) -> [bool; 3] {
+        let before = pages.map(taps_of);
+        cx.simulate_click(point(px(100.), px(50.)), Default::default());
+        cx.run_until_parked();
+        let after = pages.map(taps_of);
+        std::array::from_fn(|at| after[at] != before[at])
+    }
+
+    #[test]
+    fn of_two_held_pages_over_each_other_a_press_goes_to_the_first_that_takes_the_point() {
+        one_over_another(|cx, pages| {
+            let mut taken = Vec::new();
+            for (refuses, answer) in [(None, 1), (Some("inner"), 1), (None, 0)] {
+                REFUSES.set(refuses);
+                HITS.set(vec![(7, vec![answer])]);
+                taken.push(pressed_on(cx, pages));
+            }
+            assert_eq!(taken, [[false, false, true], [false, true, false], [true, false, false]]);
+        });
+    }
+
+    #[test]
+    fn a_held_page_above_that_is_gone_before_the_press_leaves_it_to_the_one_beneath() {
+        for is_hidden in [false, true] {
+            one_over_another(move |cx, pages| {
+                cx.simulate_mouse_move(point(px(100.), px(50.)), None, Default::default());
+                cx.run_until_parked();
+                let asked = ASKED_HITS.take();
+                assert!(!asked.is_empty() && asked.iter().all(|(_, about)| about.ends_with(b"inner")), "{asked:?}");
+                if is_hidden {
+                    let hide = [Input::Int(loom_bridge::commands::SET), Input::Int(3), Input::Bool(false)];
+                    assert!(loom_bridge::command_page(pages[0], &[Input::Text("send"), Input::Double(0.), Input::List(&hide), Input::Bool(false)]).is_some());
+                } else {
+                    HELD.set(vec![(7, "photo", pages[1])]);
+                }
+                stir(pages[0]);
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.run_until_parked();
+                assert_eq!(pressed_on(cx, pages), [false, true, false]);
+            });
+        }
     }
 
     fn photo_stage(page_source: &str, test: impl FnOnce(&mut VisualTestContext, [u64; 2]) + 'static) {
@@ -4697,6 +4731,56 @@ mod tests {
         });
         drops::drop_no_more();
         pinch::forget();
+    }
+
+    #[test]
+    fn a_dragged_text_is_offered_to_the_app_before_the_page_takes_it() {
+        use gpui::{ExternalContentKinds, FileDropEvent};
+        two(|cx, _, _| {
+            let page = page_of(7, r#"Rect().fillWidth().fillHeight().onDrop { emit("dropped", files, text) }.onDropHover { emit("hover", targeted) }"#);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            let position = point(px(50.), px(40.));
+            let send = |cx: &mut TestAppContext, events: Vec<FileDropEvent>| {
+                for event in events {
+                    cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::FileDrop(event), cx)).unwrap();
+                }
+                (ABOUT.take().into_iter().filter(|about| about.starts_with(&[5, 8])).collect::<Vec<_>>(), format!("{:?}", TOLD.take().into_iter().map(|(_, told)| String::from_utf8_lossy(&told).into_owned()).collect::<Vec<_>>()))
+            };
+            let enter = || FileDropEvent::ContentEntered { position, kinds: ExternalContentKinds { text: true, image: false } };
+            let submit = || FileDropEvent::ContentSubmit { position, item: gpui::ClipboardItem::new_string("a dropped word".to_owned()) };
+            let offer = |phase: u8, text: &str| [&[5, 8, phase][..], &50_f64.to_le_bytes(), &40_f64.to_le_bytes(), text.as_bytes()].concat();
+
+            OFFERS.set(Some(vec![1]));
+            ABOUT.take();
+            let (asked, told) = send(cx, vec![enter()]);
+            assert!(asked.contains(&offer(0, "")), "{asked:?}");
+            assert!(!told.contains("hover"), "{told}");
+            let (asked, told) = send(cx, vec![submit()]);
+            assert!(asked.contains(&offer(1, "a dropped word")), "{asked:?}");
+            assert!(!told.contains("a dropped word"), "{told}");
+
+            OFFERS.set(Some(vec![0]));
+            let (_, told) = send(cx, vec![enter()]);
+            assert!(told.contains("hover"), "{told}");
+            OFFERS.set(Some(vec![1]));
+            let (_, told) = send(cx, vec![FileDropEvent::Pending { position }]);
+            assert!(told.contains("hover"), "the app takes the drag, so the page hears it leave: {told}");
+            let (asked, _) = send(cx, vec![FileDropEvent::Exited]);
+            assert!(asked.iter().any(|about| about[2] == 2), "{asked:?}");
+
+            OFFERS.set(Some(vec![0]));
+            let (_, told) = send(cx, vec![enter(), submit()]);
+            assert!(told.contains("a dropped word"), "{told}");
+
+            OFFERS.set(Some(vec![1]));
+            let paths = gpui::ExternalPaths(vec!["/tmp/dropped.png".into()].into());
+            let (asked, told) = send(cx, vec![FileDropEvent::Entered { position, paths }, FileDropEvent::Submit { position }]);
+            assert!(!asked.is_empty() && asked.iter().all(|about| about[2] == 2 && about.len() == 19), "{asked:?}");
+            assert!(told.contains("dropped.png"), "{told}");
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
     }
 
     #[test]

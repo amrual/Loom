@@ -581,6 +581,7 @@ pub fn install(system: Rc<WindowTextSystem>) {
     STATE.with_borrow_mut(|s| {
         if s.system.as_ref().is_none_or(|old| !Arc::<TextSystem>::ptr_eq(old, &system)) {
             s.forget_measured();
+            super::runtime_render::resources::forget_letters();
         }
         s.system = Some(system);
     });
@@ -780,6 +781,7 @@ pub fn outdate(letters: &[String]) {
         }
         s.forget_measured();
     });
+    super::runtime_render::resources::forget_letters();
 }
 
 #[ffi_export]

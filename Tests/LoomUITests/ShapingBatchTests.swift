@@ -106,10 +106,10 @@ final class ShapingBatchTests: XCTestCase {
                         for width in [CGFloat(40), 110, 300] {
                             let name = "\(text) \(limit) \(truncation) \(width) \(font.style ?? "")"
                             let cold = try XCTUnwrap(system().layout(key, width: width, generation: nil), name)
-                            for exact in [Set([0]), []] {
-                                let prepared = system()
-                                prepared.prepare([(key, [width])], exact: exact)
-                                let box = try XCTUnwrap(prepared.cachedBox(key, width: width), name)
+                            for measuresNatural in [false, true] {
+                                let kept = system()
+                                if measuresNatural { _ = kept.box(for: key) }
+                                let box = try XCTUnwrap(kept.box(for: key, width: width), name)
                                 XCTAssertEqual(box.size, cold.size, name)
                                 XCTAssertEqual(box.origins, cold.origins, name)
                                 XCTAssertEqual(box.truncated, cold.truncated, name)

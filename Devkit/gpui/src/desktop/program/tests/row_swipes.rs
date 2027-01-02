@@ -51,7 +51,7 @@ fn closing_an_open_row_over_an_inner_page_presses_the_inner_page_only_beside_the
             Rect().frame(width: 180, height: 50).onPress {{ emit("press", pressed) }}.reveal({OPTIONS}) {{ }}
         }}.fillWidth().fillHeight()
     "#);
-    for (x, wanted) in [(210., vec![]), (270., vec!["child child"])] {
+    for (x, wanted) in [(150., vec![]), (210., vec![]), (270., vec!["child child"])] {
         let heard = run(&outer, r#"Rect().fillWidth().fillHeight().onTap { emit("child") }"#, &[
             &|page| swipe(page, -80.),
             &|page| {

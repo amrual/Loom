@@ -155,7 +155,7 @@ final class SwipeTests: ScreenTestCase {
         """)
         let old = try XCTUnwrap(screen.accessNodes().first)
         screen.runtime.set("readID", .string("readAll"))
-        pass(screen, 0)
+        screen.frame(size, scale: 1, time: 1)
         let current = try XCTUnwrap(screen.accessNodes().first)
         XCTAssertTrue(old.element === current.element)
         XCTAssertEqual(old.names, ["Read"])

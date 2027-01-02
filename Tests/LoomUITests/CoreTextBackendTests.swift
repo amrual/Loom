@@ -558,9 +558,9 @@ final class PreparedTextSharingTests: XCTestCase {
         ])
     }
 
-    func testPrepareWithSharedGroupsMatchesSerialLayoutAndMergesDuplicateWidths() throws {
-        let prepared = TextSystem(theme: .light)
-        prepared.sharedBoxes = nil
+    func testKeptBoxesAtSeveralWidthsMatchSerialLayout() throws {
+        let kept = TextSystem(theme: .light)
+        kept.sharedBoxes = nil
         let direct = TextSystem(theme: .light)
         direct.sharedBoxes = nil
 
@@ -577,13 +577,6 @@ final class PreparedTextSharingTests: XCTestCase {
             TextKey(text: "Short", font: FontSpec(size: 13), lineLimit: 1, align: .end, strike: false, underline: false),
         ]
 
-        var jobs: [(key: TextKey, widths: [CGFloat])] = keys.map { ($0, [140]) }
-        jobs.append((keys[0], [140, 84]))
-        jobs.append((keys[1], [96]))
-        jobs.append((keys[3], [72]))
-
-        prepared.prepare(jobs)
-
         let checkWidths: [Int: [CGFloat]] = [
             0: [.greatestFiniteMagnitude, 140, 84],
             1: [.greatestFiniteMagnitude, 140, 96],
@@ -598,7 +591,7 @@ final class PreparedTextSharingTests: XCTestCase {
         for (index, widths) in checkWidths.sorted(by: { $0.key < $1.key }) {
             let key = keys[index]
             for width in widths {
-                let actual = try XCTUnwrap(prepared.cachedBox(key, width: width), "missing prepared box \(index) @\(width)")
+                let actual = try XCTUnwrap(kept.box(for: key, width: width), "missing box \(index) @\(width)")
                 let expected = try XCTUnwrap(direct.layout(key, width: width, generation: nil))
                 try assertBoxParity(actual, expected, width: 240, height: 120, label: "key \(index) @\(width)")
             }
@@ -636,7 +629,7 @@ final class PreparedTextSharingTests: XCTestCase {
         let themedKey = cases[0]
         _ = warm.box(for: themedKey)
         warm.theme = .dark
-        let recoloredNatural = try XCTUnwrap(warm.cachedBox(themedKey, width: .greatestFiniteMagnitude))
+        let recoloredNatural = try XCTUnwrap(warm.cached(themedKey, width: .greatestFiniteMagnitude))
         XCTAssertNotNil(recoloredNatural.inkColors)
         let darkWarm = try XCTUnwrap(warm.layout(themedKey, width: 88, generation: nil))
         let darkCold = TextSystem(theme: .dark)
@@ -816,7 +809,7 @@ final class PreparedTextSharingTests: XCTestCase {
         XCTAssertLessThanOrEqual(metrics.baseline, metrics.height)
     }
 
-    func testPrepareKeepsTheRequestedUnicodeIndices() throws {
+    func testACutLabelKeepsTheRequestedUnicodeIndices() throws {
         var theme = LoomTheme.light
         theme.nativeFonts["nativeCaption"] = NSFont.systemFont(ofSize: 13)
         let system = TextSystem(theme: theme)
@@ -825,8 +818,7 @@ final class PreparedTextSharingTests: XCTestCase {
         let natural = system.box(for: key)
         defer { withExtendedLifetime(natural) {} }
         key.text = "Cafe\u{301} with friends"
-        system.prepare([(key: key, widths: [44])])
-        let source = try XCTUnwrap(system.cachedBox(key, width: 44)?.truncationSource)
+        let source = try XCTUnwrap(system.box(for: key, width: 44)?.truncationSource)
         XCTAssertEqual(CTLineGetStringRange(source).length, key.text.utf16.count)
     }
 }

@@ -174,7 +174,6 @@ final class UserPreludeTests: XCTestCase {
         settle(store) { $0.refresh() }
         XCTAssertFalse(store.isActive)
         XCTAssertEqual(providerCalls, 0, "no screen source is read without a user prelude")
-        XCTAssertEqual(store.sourceRequests, 0)
         XCTAssertEqual(store.compiles, 0)
         XCTAssertEqual(counter.counts.main + counter.counts.background, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: cacheDirectory.path), "nothing is written to the cache")

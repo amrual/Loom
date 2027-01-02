@@ -7,7 +7,7 @@ import Foundation
 import XCTest
 
 final class TextLineGeometryTests: XCTestCase {
-    private let shaper = FixedShaper()
+    private let fixed = LoomFont.tenPointLetters
 
     #if canImport(AppKit) && canImport(CoreText)
     private let font = LoomFont.systemFont(ofSize: 13)
@@ -15,12 +15,11 @@ final class TextLineGeometryTests: XCTestCase {
         LoomTypesetter.Breaker(NSAttributedString(string: text, attributes: [.font: font]))
     }
     #else
-    private let font = LoomFont(name: "Fixed", size: 13, ascender: 12, descender: -3, capHeight: 9)
     private func breaker(_ text: String) -> LoomClusterBreaker { content(text).breaker() }
     #endif
 
     private func content(_ text: String) -> LoomClusterText {
-        LoomClusterText([.init(text, style: LoomClusterStyle(font: font))], shaper: shaper)
+        LoomClusterText([.init(text, style: LoomClusterStyle(font: fixed))])
     }
 
     private func geometry(_ text: String, breaks: [Int]) -> TextLineGeometry<LoomClusterLine> {
@@ -94,8 +93,8 @@ final class TextLineGeometryTests: XCTestCase {
         let info = line.revealLine(origin: origin)
         XCTAssertEqual(info.range, NSRange(location: 3, length: 4))
         XCTAssertEqual(info.origin, origin)
-        XCTAssertEqual(info.descent, -font.descender)
-        XCTAssertEqual(info.leading, font.leading)
+        XCTAssertEqual(info.descent, -fixed.descender)
+        XCTAssertEqual(info.leading, fixed.leading)
         XCTAssertEqual(line.revealWidth(shown: NSRange(location: 3, length: 2), skipsTokens: false), .advance(20))
     }
 
@@ -108,7 +107,7 @@ final class TextLineGeometryTests: XCTestCase {
 
     func testRightToLeftRevealCanExcludeTheTruncationToken() {
         let content = content("\u{05D0}\u{05D1}\u{05D2}\u{05D3}")
-        let line = content.breaker().rest(at: 0).cut(to: 30, truncation: .end, mark: content.mark("\u{2026}", font: font, color: LoomColor.fallbackInk))
+        let line = content.breaker().rest(at: 0).cut(to: 30, truncation: .end, mark: content.mark("\u{2026}", font: fixed, color: LoomColor.fallbackInk))
         let shown = NSRange(location: 0, length: 2)
         XCTAssertEqual(line.revealWidth(shown: shown, skipsTokens: true), .spans([10 ... 30]))
         XCTAssertEqual(line.revealWidth(shown: shown, skipsTokens: false), .spans([0 ... 30]))
@@ -116,7 +115,7 @@ final class TextLineGeometryTests: XCTestCase {
 
     func testAnEllipsisIsLeftOutOfTheSpans() {
         let content = content("abcdefg")
-        let line = content.breaker().line(at: 0, count: 7).cut(to: 30, truncation: .end, mark: content.mark("\u{2026}", font: font, color: LoomColor.fallbackInk))
+        let line = content.breaker().line(at: 0, count: 7).cut(to: 30, truncation: .end, mark: content.mark("\u{2026}", font: fixed, color: LoomColor.fallbackInk))
         XCTAssertEqual(line.runSpans(NSRange(location: 0, length: 7), skipsTokens: true), [0 ... 20])
         XCTAssertEqual(line.directionRuns.filter(\.isToken).count, 1)
     }
@@ -125,7 +124,7 @@ final class TextLineGeometryTests: XCTestCase {
         var quote = LoomQuote(id: "q", color: .token("accent"))
         quote.header = header
         return TextSystem.quotedLines(breaker(text), width: width, limit: limit, quotes: [(range, quote)], lineHeight: 15, spacing: 1, truncation: 0,
-                                      attrs: LoomCoreTextBackend.Style(font: font), font: FontSpec(), theme: .light)
+                                      attrs: LoomCoreTextBackend.Style(font: fixed), font: FontSpec(), theme: .light)
     }
 
     func testAQuoteHeaderAddsItsSpaceAndLinesOfAQuoteShareABox() {

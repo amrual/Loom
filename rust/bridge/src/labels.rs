@@ -3,10 +3,12 @@
 use crate::find;
 use loom_render::text::{
     block_layout::{Backdrop, Block, Options},
-    label::{Ask, Label, Letter, Line, Mark, Missing, Row, Wanted},
+    editor::Font,
+    label::{Ask, Label, Line, Mark, Missing, Row},
     line_fit::Widths,
     line_geometry::{self, Placed, Run},
 };
+use std::cell::LazyCell;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -18,8 +20,6 @@ pub struct Lay {
     pub glyphs: usize,
     pub runs: usize,
     pub boxes: usize,
-    pub wanted_start: isize,
-    pub wanted_length: isize,
     pub mark_at: isize,
     pub laid: bool,
     pub truncated: bool,
@@ -28,6 +28,44 @@ pub struct Lay {
     pub short: bool,
     pub has_source: bool,
     pub keeps: Widths,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Face {
+    pub size: f64,
+    pub weight: f64,
+    pub family: usize,
+    pub features: usize,
+    pub flags: u32,
+    pub monospaced: bool,
+}
+
+pub fn fonts(faces: &[Face], mut names: &str) -> Option<Vec<Font>> {
+    let mut name = |length| {
+        let (name, rest) = names.split_at_checked(length)?;
+        names = rest;
+        Some(name.to_owned())
+    };
+    let font = |face: &Face| {
+        let &Face {
+            size,
+            weight,
+            flags,
+            monospaced,
+            ..
+        } = face;
+        Some(Font {
+            face: name(face.family)?,
+            features: name(face.features).filter(|tags| !tags.contains('\0'))?,
+            size,
+            weight,
+            flags,
+            monospaced,
+            ..Default::default()
+        })
+    };
+    faces.iter().map(font).collect()
 }
 
 #[repr(C)]
@@ -50,8 +88,8 @@ pub struct Buffers<'a> {
 }
 
 impl Buffers<'_> {
-    fn write(&mut self, lines: &[Line]) -> (usize, usize, usize, bool) {
-        let (mut glyphs, mut runs, mut short) = (0, 0, lines.len() > self.rows.len());
+    fn write(&mut self, above: usize, lines: &[Line]) -> (usize, usize, usize, bool) {
+        let (mut glyphs, mut runs, mut short) = (0, 0, above + lines.len() > self.rows.len());
         for (index, line) in lines.iter().enumerate() {
             let room = self.runs.get_mut(runs..).unwrap_or_default();
             let found = line_geometry::runs(&line.placed, room);
@@ -61,7 +99,7 @@ impl Buffers<'_> {
             }
             short |= found.is_none();
             let found = found.unwrap_or(line.placed.len());
-            if let Some(slot) = self.rows.get_mut(index) {
+            if let Some(slot) = self.rows.get_mut(above + index) {
                 *slot = Row {
                     glyphs: line.placed.len(),
                     runs: found,
@@ -81,50 +119,88 @@ fn copied<T: Copy>(from: &[T], into: &mut [T]) -> bool {
 
 pub fn lay(
     id: u64,
+    text: &[u8],
     ask: Ask,
     mark: Marked,
     blocks: Blocks,
-    (wanted, letters): (Wanted, &[Letter]),
-    mut buffers: Buffers,
+    buffers: &mut Buffers,
     boxes: &mut [Backdrop],
 ) -> Lay {
     let Some(label) = find::<Label>(id) else { return Lay::default() };
-    if wanted.length > 0 {
-        label.supply(wanted, letters);
+    let units = LazyCell::new(|| {
+        let text = std::str::from_utf8(text).unwrap_or_default();
+        text.encode_utf16().collect::<Vec<_>>()
+    });
+    let mut last = None;
+    loop {
+        match attempt(&label, ask, mark, &blocks, buffers, boxes) {
+            Ok(lay) => return lay,
+            Err(Missing::Letters(wanted)) if last != Some(wanted) => {
+                label.reshape(wanted, &units);
+                last = Some(wanted);
+            }
+            Err(Missing::Letters(_)) => return Lay::default(),
+            Err(Missing::Mark { at, styled }) => {
+                return Lay {
+                    wants_mark: true,
+                    mark_at: at,
+                    mark_styled: styled,
+                    ..Default::default()
+                };
+            }
+        }
     }
+}
+
+fn attempt(
+    label: &Label,
+    ask: Ask,
+    mark: Marked,
+    blocks: &Blocks,
+    buffers: &mut Buffers,
+    boxes: &mut [Backdrop],
+) -> Result<Lay, Missing> {
     if blocks.options.is_none() && ask.length >= 0 && mark.id == 0 {
         let keeps = Some(ask.width)
             .filter(|&width| width != 0. && width.is_finite())
             .and_then(|width| label.keeps(ask.start, ask.length, width))
             .unwrap_or_default();
         if buffers.rows.is_empty() {
-            return Lay { laid: true, keeps, ..Default::default() };
+            return Ok(Lay {
+                laid: true,
+                keeps,
+                ..Default::default()
+            });
         }
-        return match label.line(ask.start, ask.length, !buffers.placed.is_empty()) {
-            Ok(line) => {
-                let width = line.row.width;
-                let (lines, glyphs, runs, short) = buffers.write(&[line]);
-                Lay { width, lines, glyphs, runs, laid: true, short, keeps, ..Default::default() }
-            }
-            Err(Missing::Letters(Wanted { start, length })) => {
-                Lay { wanted_start: start, wanted_length: length, ..Default::default() }
-            }
-            Err(Missing::Mark { .. }) => Lay::default(),
-        };
+        let line = label.line(ask.start, ask.length, !buffers.placed.is_empty())?;
+        let width = line.row.width;
+        let (lines, glyphs, runs, short) = buffers.write(0, &[line]);
+        return Ok(Lay {
+            width,
+            lines,
+            glyphs,
+            runs,
+            laid: true,
+            short,
+            keeps,
+            ..Default::default()
+        });
     }
     if blocks.options.is_none() && ask.length < 0 && ask.breaks_clusters {
-        return match label.cluster_length(ask.start, ask.width) {
-            Ok(length) => {
-                if let Some(slot) = buffers.rows.first_mut() {
-                    *slot = Row { location: ask.start, length, ..Default::default() };
-                }
-                Lay { lines: 1, laid: true, short: buffers.rows.is_empty(), ..Default::default() }
-            }
-            Err(Missing::Letters(Wanted { start, length })) => {
-                Lay { wanted_start: start, wanted_length: length, ..Default::default() }
-            }
-            Err(Missing::Mark { .. }) => Lay::default(),
-        };
+        let length = label.cluster_length(ask.start, ask.width)?;
+        if let Some(slot) = buffers.rows.first_mut() {
+            *slot = Row {
+                location: ask.start,
+                length,
+                ..Default::default()
+            };
+        }
+        return Ok(Lay {
+            lines: 1,
+            laid: true,
+            short: buffers.rows.is_empty(),
+            ..Default::default()
+        });
     }
     let held = (mark.id != 0).then(|| find::<Label>(mark.id)).flatten();
     let marked = held.as_ref().and_then(|held| {
@@ -138,42 +214,36 @@ pub fn lay(
             .ok_or(Missing::Mark { at, styled })
     };
     let draws = mark.id != 0 || !buffers.placed.is_empty() || !buffers.runs.is_empty();
-    let stacked = match blocks.options {
-        Some(options) => label.flow_lines(ask, options, blocks.items, draws, mark_at).map(Some),
+    let (above, stacked) = match blocks.options {
+        Some(options) => (
+            0,
+            Some(label.flow_lines(ask, options, blocks.items, draws, mark_at)?),
+        ),
         None => {
-            let Some((kept, rows)) = buffers.rows.split_at_mut_checked(ask.above as usize) else {
-                return Lay::default();
+            let above = ask.above as usize;
+            let Some(kept) = buffers.rows.get_mut(..above) else {
+                return Ok(Lay::default());
             };
-            buffers.rows = rows;
-            label.stack_lines(ask, draws, kept, mark_at)
+            (above, label.stack_lines(ask, draws, kept, mark_at)?)
         }
     };
-    match stacked {
-        Ok(Some(stacked)) => {
-            let (lines, glyphs, runs, short) = buffers.write(&stacked.lines);
-            let short = !copied(&stacked.boxes, boxes) | short;
-            Lay {
-                width: stacked.width,
-                height: stacked.height,
-                box_width: stacked.box_width,
-                lines,
-                glyphs,
-                runs,
-                boxes: stacked.boxes.len(),
-                laid: true,
-                truncated: stacked.truncated,
-                has_source: stacked.has_source,
-                short,
-                keeps: stacked.keeps,
-                ..Default::default()
-            }
-        }
-        Ok(None) => Lay::default(),
-        Err(Missing::Letters(Wanted { start, length })) => {
-            Lay { wanted_start: start, wanted_length: length, ..Default::default() }
-        }
-        Err(Missing::Mark { at, styled }) => {
-            Lay { wants_mark: true, mark_at: at, mark_styled: styled, ..Default::default() }
-        }
-    }
+    let Some(stacked) = stacked else {
+        return Ok(Lay::default());
+    };
+    let (lines, glyphs, runs, short) = buffers.write(above, &stacked.lines);
+    Ok(Lay {
+        width: stacked.width,
+        height: stacked.height,
+        box_width: stacked.box_width,
+        lines,
+        glyphs,
+        runs,
+        boxes: stacked.boxes.len(),
+        laid: true,
+        truncated: stacked.truncated,
+        has_source: stacked.has_source,
+        short: !copied(&stacked.boxes, boxes) | short,
+        keeps: stacked.keeps,
+        ..Default::default()
+    })
 }
