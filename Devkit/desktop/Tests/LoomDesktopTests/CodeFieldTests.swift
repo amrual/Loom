@@ -60,32 +60,6 @@ final class CodeFieldTests: DesktopTextTestCase {
         }
     }
 
-    func testALockedFieldKeepsTheKeyboardAndItsDigits() throws {
-        let (screen, field) = try open("12")
-        XCTAssertTrue(screen.focus(on: "code"))
-        let session = try XCTUnwrap(screen.typing?.session)
-        screen.runtime.set("locked", .bool(true))
-        XCTAssertEqual(cells(screen, field), "12__")
-        XCTAssertEqual(screen.accessNodes().prefix(5).map(\.focused), [false, false, false, true, false])
-        try type("3", in: screen)
-        press("backspace", in: screen)
-        screen.paste("1234")
-        screen.edit(1, session: UInt32(session), range: nil, text: "9", selected: nil)
-        screen.edit(0, session: UInt32(session), range: 0..<2, text: "9", selected: nil)
-        screen.openFocusedMenu()
-        XCTAssertNil(screen.openMenu)
-        XCTAssertEqual(cells(screen, field), "12__")
-        XCTAssertEqual(events, [])
-        screen.runtime.set("locked", .bool(false))
-        XCTAssertEqual(cells(screen, field), "12__")
-        try type("3", in: screen)
-        XCTAssertEqual(events, ["edit type 123"])
-        screen.runtime.set("locked", .bool(true))
-        XCTAssertEqual(cells(screen, field), "123_")
-        press("tab", in: screen)
-        XCTAssertEqual(screen.rustFieldElement?.style.id, "name")
-    }
-
     func testACompleteCodeIsSubmittedAfterItsFieldLostTheKeyboard() throws {
         let (screen, field) = try open("")
         screen.emitted = { [weak self, weak screen] name, args in

@@ -35,7 +35,7 @@ final class PaddedViewTests: XCTestCase {
         var events: [String] = []
         screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.focusControl(try XCTUnwrap(screen.element(withId: "switch")))
-        screen.openFocusedMenu()
+        screen.key("menu", modifiers: 0)
         XCTAssertEqual(events, ["menu 62 12 62 12"])
     }
 }
