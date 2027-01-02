@@ -2,7 +2,8 @@
 @_spi(LoomDesktop) @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
-import LoomUI
+import LoomNavigation
+@testable import LoomUI
 import XCTest
 
 final class HeldKeysTests: ScreenTestCase {
@@ -202,7 +203,7 @@ final class HeldKeysTests: ScreenTestCase {
             let stage = try DesktopStage(window, title: "Game")
             stage.show()
             XCTAssertTrue(try Desktop.run(stage.screen, Options(["game.loom"] + waits + ["--shot", folder.appendingPathComponent("wait.png").path])))
-            XCTAssertEqual(view.runtime.value(of: "late"), .bool(fired), "\(waits)")
+            XCTAssertEqual(view.runtime.value(of: "late"), Value.bool(fired), "\(waits)")
         }
     }
     #endif
