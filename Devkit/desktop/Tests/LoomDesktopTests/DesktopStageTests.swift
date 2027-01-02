@@ -5297,7 +5297,6 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAHostedTextKeepsTheLayoutOfItsHost() throws {
         let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), font = LoomFont.systemFont(ofSize: 10)
-        hold(LoomTextShapers.current, LoomEstimatedTextShaper()) { LoomTextShapers.current = $0 }
         var revealed = 0
         let label = LoomCoreTextBackend.Label("open the secret", font: font, color: .black), line = try XCTUnwrap(label.layout(width: 1000))
         let layout = try XCTUnwrap(label.hostLayout(lines: line.lines, origins: line.origins, size: CGSize(width: 90, height: 33), lineHeight: line.lineHeight, paletteIdentity: 0,

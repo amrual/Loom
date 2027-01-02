@@ -21,72 +21,36 @@ final class DesktopFonts: LoomFontSource {
 }
 #endif
 
-final class HostTextShaper: LoomTextShaper {
+final class HostTextShaper {
     struct Cut: Hashable {
         let face: Face
         let italic: Bool
     }
 
-    typealias Metrics = (ascent: Double, descent: Double, font: LoomFont)
+    typealias Metrics = (ascent: Double, descent: Double)
 
     private var cuts: [Cut] = []
     private var metrics: [Metrics] = []
     private var indices: [Cut: Int] = [:]
-    private let paragraphs = loom_paragraphs_open()
     #if LOOM_CAPTURE
     var onRetainedParagraph: ((String) -> Void)?
     #endif
-    private var converted: [LoomGlyphCluster] = []
 
-    deinit { loom_paragraphs_close(paragraphs) }
+    init() { loom_paragraphs_open() }
 
     func index(_ cut: Cut) -> Int {
         if let index = indices[cut] { return index }
         let face = cut.face
         let made = loom_text_face(face.family, Float(face.size), Float(face.weight), Self.flags(cut), LoomFontFeatures.tags(of: face.features) ?? "")
-        #if canImport(AppKit)
-        let font = LoomFont.systemFont(ofSize: CGFloat(face.size))
-        #else
-        let font = LoomFont(name: face.family, size: CGFloat(face.size), ascender: CGFloat(made.ascent), descender: -CGFloat(made.descent),
-                            capHeight: CGFloat(made.cap_height))
-        #endif
         cuts.append(cut)
-        metrics.append((Double(made.ascent), Double(made.descent), font))
+        metrics.append((Double(made.ascent), Double(made.descent)))
         indices[cut] = cuts.count - 1
         return cuts.count - 1
     }
 
     func metrics(_ face: Face) -> Metrics { metrics[index(Cut(face: face, italic: false))] }
 
-    func style(_ face: Face, italic: Bool = false, kern: Double = 0, attachment: Double? = nil, gap: Double = 0) -> LoomClusterStyle {
-        let index = index(Cut(face: face, italic: italic))
-        var style = LoomClusterStyle(font: metrics[index].font, kern: CGFloat(kern))
-        style.face = index
-        style.attachment = attachment.map { CGFloat($0) }
-        style.gap = CGFloat(gap)
-        return style
-    }
-
-    func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-        guard !text.isEmpty else { return [] }
-        let cut = cuts[style.face]
-        let result = loom_paragraphs_shape(paragraphs, Self.plain(text), cut.face.family, Float(cut.face.size), Float(cut.face.weight),
-                                           Self.flags(cut), Float(style.kern), LoomFontFeatures.tags(of: cut.face.features) ?? "", true)
-        #if LOOM_CAPTURE
-        if result.retained { onRetainedParagraph?(text) }
-        #endif
-        if result.reused { return converted }
-        converted = []
-        guard result.count > 0 else { return [] }
-        var output = [LoomTextCluster](repeating: LoomTextCluster(), count: result.count)
-        guard loom_paragraphs_copy(paragraphs, &output, result.count) else { return [] }
-        let clusters = output.map { cluster in
-            LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)),
-                             advance: CGFloat(cluster.advance), hasColor: cluster.color)
-        }
-        if result.retained { converted = clusters }
-        return clusters
-    }
+    func style(_ face: Face, italic: Bool = false, kern: Double = 0) -> (cut: Cut, kern: Double) { (Cut(face: face, italic: italic), kern) }
 
     func mask(of text: String, _ face: Face, italic: Bool, scale: Float, x: Float) -> LoomTextMask? {
         let cut = Cut(face: face, italic: italic)
@@ -97,8 +61,14 @@ final class HostTextShaper: LoomTextShaper {
         return LoomTextMask(x: Int(made.x), y: Int(made.y), width: Int(made.width), height: Int(made.height), bytes: bytes)
     }
 
-    func width(of text: String, style: LoomClusterStyle) -> Double {
-        clusters(of: text, style: style).reduce(0) { $0 + Double($1.advance) }
+    func width(of text: String, style: (cut: Cut, kern: Double)) -> Double {
+        let face = style.cut.face
+        let result = loom_paragraphs_shape(Self.plain(text), face.family, Float(face.size), Float(face.weight), Self.flags(style.cut), Float(style.kern),
+                                           LoomFontFeatures.tags(of: face.features) ?? "")
+        #if LOOM_CAPTURE
+        if result.retained { onRetainedParagraph?(text) }
+        #endif
+        return result.width
     }
 
     func readingParts(of text: String) -> [LoomReadingPart] {

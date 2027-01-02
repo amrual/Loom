@@ -372,7 +372,7 @@ final class HostTextTests: HostTextTestCase {
         let element = try XCTUnwrap(view.element(id: "t"))
         func cachedBox() -> TextBox? {
             let key = TextSystem.key(text: "Fallback", like: element)
-            return view.text.cachedBox(key, width: 300)
+            return view.text.cached(key, width: 300)
         }
         let fresh = try drawnBox(view)
         XCTAssertNil(fresh.key.host)
@@ -713,7 +713,7 @@ final class HostTextTests: HostTextTestCase {
         XCTAssertEqual(fallback.size, ordinary.size)
         XCTAssertTrue(fallback.checksHostRegistration)
         XCTAssertFalse(ordinary.checksHostRegistration)
-        XCTAssertTrue(hostedSpan.text.cachedBox(key, width: 300) === fallback)
+        XCTAssertTrue(hostedSpan.text.cached(key, width: 300) === fallback)
         XCTAssertFalse(ordinary === fallback)
         XCTAssertEqual(pool.count, 2)
     }
@@ -868,8 +868,7 @@ final class HostTextTests: HostTextTestCase {
                             pool: nil, otherTexts: #"for i in range(15) key i { Text(spans: message.spans).font(size: 13).frame(width: message.width) }"#)
         let fallback = try drawnBox(view)
         XCTAssertGreaterThan(fallback.lines.count, 1)
-        XCTAssertEqual(view.text.mainLayouts, 0)
-        XCTAssertTrue(view.text.cachedBox(fallback.key, width: 60) === fallback)
+        XCTAssertTrue(view.text.cached(fallback.key, width: 60) === fallback)
     }
 
     func testTrustBelowAppUsesFallbackEvenWhenTheIDIsRegistered() throws {

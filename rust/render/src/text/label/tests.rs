@@ -13,7 +13,8 @@ fn held(advances: &[f64], parts: &[Reading]) -> Label {
 }
 
 fn open(units: &[u16], letters: &[Letter], spans: &[Span], looks: &[Look], breaks: &[isize], readings: &[Reading]) -> Label {
-    Label::open(Source { units, letters, spans, looks, breaks: Some(breaks), readings }).unwrap()
+    let source = Source { units, spans, looks, fonts: Vec::new(), breaks: None, readings };
+    Label::unshaped(source).finished(letters, units, Some(breaks)).unwrap()
 }
 
 fn turned() -> [Reading; 2] {
@@ -73,14 +74,14 @@ fn whitespace_is_the_unicode_white_space_set() {
 }
 
 #[test]
-fn a_tab_takes_no_advance_and_a_gap_follows_the_end_of_its_run() {
+fn a_tab_takes_no_advance_and_an_attached_run_keeps_its_own() {
     let letters = [(0, 5.), (1, 5.), (2, 5.)]
         .map(|(location, advance)| Letter { location, length: 1, advance, color: false });
-    let looks = [Look { gap: 2., ..Look::default() }, Look { gap: 3., attached: true, alike: 1, ..Look::default() }];
+    let looks = [Look::default(), Look { attached: true, ..Look::default() }];
     let spans = [Span { end: 2, style: 0 }, Span { end: 3, style: 1 }];
     let text = open(&[97, 9, 97], &letters, &spans, &looks, &[], &[]);
     let found: Vec<_> = text.clusters.iter().map(|c| (c.advance, c.tab, c.joins)).collect();
-    assert_eq!(found, [(5., 0, 1), (2., 1, 0), (8., 0, 0)]);
+    assert_eq!(found, [(5., 0, 1), (0., 1, 0), (5., 0, 0)]);
 }
 
 #[test]
@@ -233,8 +234,9 @@ fn a_held_label_keeps_no_characters() {
         open(&units, &letters, &[Span { end: units.len() as isize, style: 0 }], &[Look::default()], &[4], &[])
     };
     let (first, other) = (secret("open sesame 42"), secret("mina turtle 17"));
-    let Label { classes, unlike, spans, looks, clusters, readings, tabs, reshaped, progress, flowing } = first;
+    let Label { classes, unlike, spans, looks, fonts, clusters, readings, tabs, reshaped, progress, flowing } = first;
     assert_eq!((classes, unlike, spans, looks, tabs, readings.len()), (other.classes, other.unlike, other.spans, other.looks, other.tabs, 0));
+    assert!(fonts.is_empty());
     let held = |clusters: &[Shaped]| {
         clusters.iter().map(|c| (c.location, c.length, c.style, c.advance, c.whitespace, c.tab, c.allowed, c.hard)).collect::<Vec<_>>()
     };
@@ -375,4 +377,291 @@ fn an_empty_page_has_one_advance_and_no_lines() {
     let laid = label.stack(ask, |_, _| unreachable!()).unwrap().unwrap();
     assert_eq!((laid.width, laid.height, laid.lines.len()), (0., 16., 0));
     assert!(label.stack(Ask { cuts_only_when_text_remains: false, ..ask }, |_, _| unreachable!()).unwrap().is_none());
+}
+
+fn letters(text: &str, advance: f64) -> Vec<Letter> {
+    let mut location = 0;
+    loom_strings::characters(text)
+        .map(|letter| {
+            let length = letter.encode_utf16().count() as isize;
+            location += length;
+            Letter {
+                location: location - length,
+                length,
+                advance,
+                color: false,
+            }
+        })
+        .collect()
+}
+
+fn levelled(text: &str, levels: &str) -> Label {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let paragraph = levels.bytes().all(|level| level != b'0').into();
+    let level = |(level, end): (u8, _)| Reading {
+        end,
+        level: isize::from(level - b'0'),
+        paragraph,
+    };
+    let readings: Vec<_> = levels.bytes().zip(1..).map(level).collect();
+    let spans = [Span {
+        end: units.len() as isize,
+        style: 0,
+    }];
+    let source = Source {
+        units: &units,
+        spans: &spans,
+        looks: &[Look::default()],
+        fonts: Vec::new(),
+        breaks: None,
+        readings: &readings,
+    };
+    Label::unshaped(source)
+        .finished(&letters(text, 10.), &units, None)
+        .unwrap()
+}
+
+fn shown(text: &str, line: &Line) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let letter = |glyph: &Placed| match glyph.token {
+        true => "\u{2026}".into(),
+        false => {
+            String::from_utf16_lossy(&units[glyph.location as usize..][..glyph.length as usize])
+        }
+    };
+    line.placed.iter().map(letter).collect()
+}
+
+#[test]
+fn numbers_and_tabs_keep_their_place_between_letters_of_both_directions() {
+    let order = |text: &str, levels: &str| -> Vec<_> {
+        let line = levelled(text, levels)
+            .line(0, levels.len() as isize, true)
+            .unwrap();
+        line.placed.iter().map(|glyph| glyph.location).collect()
+    };
+    assert_eq!(
+        order("ab \u{5e9}\u{5dc}\u{5d5} 12 \u{5d0}\u{5d1}", "000111122111"),
+        [0, 1, 2, 11, 10, 9, 7, 8, 6, 5, 4, 3]
+    );
+    assert_eq!(
+        order("\u{5e9}\u{5dc}\u{5d5} ab 12", "111122222"),
+        [4, 5, 6, 7, 8, 3, 2, 1, 0]
+    );
+    let line = levelled("ab \u{5d0} \t \u{5d1}", "00011111")
+        .line(0, 8, true)
+        .unwrap();
+    let places: Vec<_> = line
+        .placed
+        .iter()
+        .map(|glyph| (glyph.location, glyph.x, glyph.advance))
+        .collect();
+    let expected = [
+        (0, 0., 10.),
+        (1, 10., 10.),
+        (2, 20., 10.),
+        (3, 30., 10.),
+        (4, 40., 10.),
+        (5, 50., 6.),
+        (7, 56., 10.),
+        (6, 66., 10.),
+    ];
+    assert_eq!(places, expected);
+}
+
+#[test]
+fn an_ellipsis_stands_where_core_text_puts_it() {
+    let mark = levelled("\u{2026}", "0").line(0, 1, true).unwrap();
+    let mut different = Vec::new();
+    for answer in include_str!("core_text_ellipsis.tsv").lines() {
+        let [text, levels, width, expected @ ..] = &answer.split('\t').collect::<Vec<_>>()[..]
+        else {
+            panic!("{answer:?}")
+        };
+        let label = levelled(text, levels);
+        let line = label.line(0, label.len(), true).unwrap();
+        let room = width.parse::<f64>().unwrap() + 0.5;
+        assert_eq!(expected.len(), 3);
+        for (truncation, &expected) in (0..).zip(expected) {
+            let mark = Mark {
+                line: &mark,
+                looks: &[],
+            };
+            let found = shown(text, &label.cut(&line, room, &mark, truncation));
+            if found != expected {
+                different.push((*text, room, truncation, found));
+            }
+        }
+    }
+    let words_and_numbers =
+        "\u{5d0}\u{5d1}\u{5d2}\u{5d3}\u{5d4} \u{5d5}\u{5d6}\u{5d7}\u{5d8} 12345678 90";
+    let (start, end) = (
+        "\u{2026}90".to_string(),
+        "12345678\u{2026} \u{5d8}\u{5d7}\u{5d6}\u{5d5} \u{5d4}\u{5d3}\u{5d2}\u{5d1}\u{5d0}".to_string(),
+    );
+    assert_eq!(
+        different,
+        [
+            (words_and_numbers, 30.5, 2, start),
+            (words_and_numbers, 200.5, 0, end)
+        ]
+    );
+}
+
+#[test]
+fn a_word_cut_inside_fits_the_final_form_of_its_last_letter() {
+    let letters = |length: isize| -> Vec<_> {
+        (0..length)
+            .map(|at| Letter {
+                location: at,
+                length: 1,
+                advance: if at + 1 == length { 18. } else { 10. },
+                color: false,
+            })
+            .collect()
+    };
+    let label = open(
+        &[97; 6],
+        &letters(6),
+        &[Span { end: 6, style: 0 }],
+        &[Look::default()],
+        &[6],
+        &[],
+    );
+    let ask = Ask {
+        length: -1,
+        width: 30.,
+        height: 10.,
+        cuts_only_when_text_remains: true,
+        keeps_widest_line: true,
+        ..Ask::default()
+    };
+    let laid = loop {
+        match label.stack(ask, |_, _| unreachable!()) {
+            Ok(laid) => break laid.unwrap(),
+            Err(Missing::Letters(wanted)) => {
+                let part: Vec<_> = letters(wanted.length)
+                    .into_iter()
+                    .map(|letter| Letter {
+                        location: letter.location + wanted.start,
+                        ..letter
+                    })
+                    .collect();
+                label.supply(wanted, &part);
+            }
+            Err(missing) => panic!("{missing:?}"),
+        }
+    };
+    let rows: Vec<_> = laid
+        .lines
+        .iter()
+        .map(|line| (line.row.length, line.row.width))
+        .collect();
+    assert_eq!(rows, [(2, 28.); 3]);
+}
+
+fn styled(text: &str, runs: &[(isize, isize)], looks: &[Look]) -> (Label, Vec<u16>) {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let font = |size| Font {
+        size,
+        monospaced: true,
+        ..Font::default()
+    };
+    let spans: Vec<_> = runs
+        .iter()
+        .map(|&(end, style)| Span { end, style })
+        .collect();
+    let source = Source {
+        units: &units,
+        spans: &spans,
+        looks,
+        fonts: vec![font(10.), font(20.)],
+        breaks: None,
+        readings: &[],
+    };
+    (Label::open(source).unwrap(), units)
+}
+
+#[test]
+fn runs_that_differ_only_in_ink_are_shaped_together() {
+    let look = Look::default();
+    let parts = |second: Look, runs: &[(isize, isize)]| -> Vec<_> {
+        let (label, _) = styled("e\u{301}x", runs, &[look, second]);
+        label
+            .clusters
+            .iter()
+            .map(|c| (c.location, c.length, c.style, c.advance, c.joins))
+            .collect()
+    };
+    let split = [(1, 0), (3, 1)];
+    assert_eq!(parts(look, &split), [(0, 2, 0, 6.2, 1), (2, 1, 1, 6.2, 0)]);
+    assert_eq!(
+        parts(look, &[(1, 0), (1, 1), (3, 0)]),
+        [(0, 2, 0, 6.2, 1), (2, 1, 0, 6.2, 0)]
+    );
+    assert_eq!(
+        parts(Look { font: 1, ..look }, &split),
+        [(0, 1, 0, 6.2, 0), (1, 1, 1, 12.4, 1), (2, 1, 1, 12.4, 0)]
+    );
+    assert_eq!(
+        parts(Look { kern: 1., ..look }, &split),
+        [(0, 1, 0, 6.2, 0), (1, 1, 1, 7.2, 1), (2, 1, 1, 7.2, 0)]
+    );
+    assert_eq!(
+        parts(
+            Look {
+                attached: true,
+                width: 30.,
+                ..look
+            },
+            &split
+        ),
+        [(0, 1, 0, 6.2, 0), (1, 2, 1, 30., 0)]
+    );
+    assert_eq!(parts(Look { font: 2, ..look }, &split), [(0, 1, 0, 6.2, 0)]);
+}
+
+#[test]
+fn a_part_of_a_label_is_shaped_again_with_the_styles_of_that_part() {
+    let looks = [
+        Look::default(),
+        Look {
+            font: 1,
+            ..Look::default()
+        },
+        Look {
+            attached: true,
+            width: 30.,
+            ..Look::default()
+        },
+    ];
+    let (label, units) = styled(
+        "one two \u{fffc}x",
+        &[(2, 0), (6, 1), (8, 0), (9, 2), (10, 0)],
+        &looks,
+    );
+    let found = |start: isize, length: isize| -> Vec<_> {
+        label.reshape(Wanted { start, length }, &units);
+        let held = label.reshaped().get(&(start, length)).cloned();
+        held.iter()
+            .flat_map(|part| part.iter().map(|c| (c.location, c.style, c.advance)))
+            .collect()
+    };
+    assert_eq!(found(1, 2), [(1, 0, 6.2), (2, 1, 12.4)]);
+    assert_eq!(
+        found(5, 5),
+        [
+            (5, 1, 12.4),
+            (6, 0, 6.2),
+            (7, 0, 6.2),
+            (8, 2, 30.),
+            (9, 0, 6.2)
+        ]
+    );
+    assert_eq!(found(3, 0), []);
+    assert!(label.reshaped().contains_key(&(3, 0)));
+    for (start, length) in [(-1, 2), (9, 2), (11, 1), (isize::MAX, 1), (0, -1)] {
+        assert_eq!(found(start, length), []);
+        assert!(!label.reshaped().contains_key(&(start, length)));
+    }
 }
