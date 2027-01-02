@@ -1116,7 +1116,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return painter.swipes.open != nil && hostedPage?.liesOnOpenRow(p) == true ? nil : child
     }
 
-    private func preparePress(at p: CGPoint, button: UInt32) -> Bool {
+    func preparePress(at p: CGPoint, button: UInt32) -> Bool {
         let target = button == 0 ? primaryChild(at: p) : child(p)
         if button == 0 { pressedChild = target } else { secondaryChild = target }
         if button == 0, barHits(at: p) != nil || hostKeepsFocus(at: p) { return true }
@@ -1290,7 +1290,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     var ownSelectedText: String? { painter.selection?.isEmpty == false ? hostedPage?.selectedText : nil }
 
-    private var copyingScreen: Screen? {
+    var copyingScreen: Screen? {
         if textHost?.holdsHostedTextSelection == true || maySelect?() != false && painter.selection?.isEmpty == false { return self }
         return nested.values.lazy.compactMap(\.copyingScreen).first
     }

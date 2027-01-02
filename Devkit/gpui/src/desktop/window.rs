@@ -160,6 +160,8 @@ thread_local! {
     static DUE: Cell<Option<f64>> = const { Cell::new(None) };
     #[cfg(feature = "capture")]
     static QUEUE: RefCell<Vec<Step>> = RefCell::default();
+    #[cfg(feature = "capture")]
+    static DOWN: RefCell<std::collections::HashSet<String>> = RefCell::default();
 }
 
 #[cfg(feature = "desktop")]
@@ -3253,6 +3255,7 @@ pub fn loom_host_capture(
     frame: extern "C" fn(f32, f32, f32, f64),
     step: extern "C" fn(u32) -> f64,
 ) -> bool {
+    DOWN.take();
     let hooks = Hooks { frame, input: None };
     let goes_on = |index| {
         let Some(seconds) = after_step(step(index)) else { return false };
@@ -3491,7 +3494,8 @@ pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool, held: bool) -> boo
     };
     let Ok(keystroke) = keystroke else { return false };
     let up = (!held).then(|| Step::Input(gpui::PlatformInput::KeyUp(KeyUpEvent { keystroke: keystroke.clone() })));
-    let down = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+    let is_held = DOWN.with_borrow_mut(|down| if held { !down.insert(keystroke.key.clone()) } else { down.remove(&keystroke.key) });
+    let down = KeyDownEvent { keystroke, is_held, prefer_character_input: false };
     QUEUE.with_borrow_mut(|q| {
         q.push(Step::Input(gpui::PlatformInput::KeyDown(down)));
         q.extend(up);
@@ -3503,6 +3507,7 @@ pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool, held: bool) -> boo
 #[ffi_export]
 pub fn loom_host_send_key_up(text: char_p::Ref<'_>) -> bool {
     let Ok(keystroke) = gpui::Keystroke::parse_with_os(text.to_str(), HOST) else { return false };
+    DOWN.with_borrow_mut(|down| down.remove(&keystroke.key));
     QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::KeyUp(KeyUpEvent { keystroke }))));
     true
 }

@@ -1336,6 +1336,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
         &[Input::Int(control::CANCEL_SCROLL)] => Control::CancelScroll,
         &[Input::Int(control::OVERHEARD), Input::Bool(only)] => Control::Overheard(only),
         &[Input::Int(control::CANCEL_PINCHES)] => Control::CancelPinches,
+        &[Input::Int(control::KEEPS_FOCUS)] => Control::HostPress { keeps_focus: true },
         &[Input::Int(control::BAR_PRESS), x, y] => Control::BarPress { point: point(x, y)? },
         &[Input::Int(control::LIFT_SPEED), x, y] => Control::LiftSpeed { velocity: point(x, y)? },
         &[Input::Int(control::DROP_SWIPE)] => Control::DropSwipe,

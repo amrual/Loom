@@ -1128,6 +1128,13 @@ public final class DesktopStage: LoomWindowSystem {
         return LoomPortableInput.shared.handling(event) { opens(event, point) }
     }
 
+    public func focusesPressed(_ p: CGPoint) -> Bool {
+        guard !screen.showsMenu, let view = window.root.hitTest(p)?.responderChain.lazy.compactMap({ $0 as? LoomView }).first, let held = view.surface as? Screen, held !== screen, view.deepestElement(at: view.convert(p, from: nil), where: Field.takes) == nil else { return false }
+        if held.preparePress(at: view.convert(p, from: nil), button: 0) { return true }
+        view.takePointerFocus()
+        return false
+    }
+
     public func yieldTyping(to screen: Screen, selected: String?) {
         if isTyping, let text = screen.selectedText, text != selected { window.makeFirstResponder(order.last { $0.selectedText == text }) }
     }
@@ -2033,6 +2040,13 @@ public final class DesktopStage: LoomWindowSystem {
         let target = window.focusTarget, before = selectedText(in: editor(window.focusedTextInput))
         defer { if window.focusTarget === target { offerSelection(in: editor(window.focusedTextInput), unless: before) } }
         return window.send(event)
+    }
+
+    public func passesKey(_ name: String, modifiers: UInt32) -> Bool {
+        guard screen.keyboardChild != nil || name == "c" && screen.copyingScreen != nil else { return false }
+        if !screen.editing, screen.takes(name, modifiers: modifiers) { return true }
+        screen.key(name, modifiers: modifiers)
+        return true
     }
 
     public var keyOwner: AnyObject? { LoomMenuPresenter.front ?? screen.openMenu?.panel ?? window.router.front?.owner }

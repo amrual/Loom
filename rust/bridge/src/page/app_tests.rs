@@ -1193,7 +1193,7 @@ fn a_page_hears_its_players_in_order_and_once() {
 
 #[test]
 fn a_search_field_starts_its_text_at_the_edge_its_first_letter_asks_for() {
-    use loom_runtime::{display::{Op, Step}, layout::style::Align};
+    use loom_runtime::{controls::field_label::FieldLabel, layout::style::Align};
     for interface in [0, RIGHT_TO_LEFT] {
         let mut app = App::open(r#"
             state query = ""
@@ -1201,12 +1201,10 @@ fn a_search_field_starts_its_text_at_the_edge_its_first_letter_asks_for() {
         "#, FIELDS, interface, 30);
         let search = app.named("search");
         let shown = |app: &App, typed: &str| {
-            with_page_snapshot(app.id, |s| {
-                s.display.drawing().unwrap().commands.iter().find_map(|c| match c.step {
-                    Step::Content(Op::Text { align, .. }) => Some(align),
-                    _ => None,
-                })
-            }).unwrap().unwrap_or_else(|| panic!("no text for {typed}"))
+            crate::with_painted_page(app.id, |s| {
+                let mut labels = s.display.layers.iter().filter_map(|layer| FieldLabel::read(s.layout, s.session, layer).unwrap());
+                labels.next().map(|label| (label.text, label.align))
+            }).unwrap().filter(|shown| shown.0 == typed).unwrap_or_else(|| panic!("no text for {typed}")).1
         };
         for (text, edge) in [("שלום", Align::End), ("hello", Align::Start), ("سلام", Align::End), ("123", Align::Start)] {
             app.write(search, text);
