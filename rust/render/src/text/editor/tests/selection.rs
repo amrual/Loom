@@ -221,6 +221,7 @@ fn the_end_of_a_wrapped_line_is_upstream() {
 
 #[test]
 fn backspace_erases_one_sign_of_a_syllable_and_delete_all_of_them() {
+    use loom_runtime::controls::{characters::AsciiCharacters, field::EditKind};
     let letters = [
         ("\u{915}\u{93f}", 1),
         ("\u{e17}\u{e35}\u{e48}", 2),
@@ -232,8 +233,18 @@ fn backspace_erases_one_sign_of_a_syllable_and_delete_all_of_them() {
     for (text, kept) in letters {
         let mut before = grid(text, 10);
         before.select(text.encode_utf16().count());
+        let range = before.editor.erased(&before.selection, "deleteBackward:", &PLAIN).unwrap();
         assert_eq!(before.erase("deleteBackward:"), kept, "{text}");
+        let mut edit = TextEdit::new(text, 0, true);
+        assert!(edit.replace_range(&AsciiCharacters, Some(range), "", EditKind::Deleting).unwrap());
+        assert_eq!(edit.length(), kept);
+        edit.undo();
+        assert!(edit.text().encode_utf16().eq(text.encode_utf16()), "{text}");
+        let mut restored = grid(edit.text(), 10);
+        restored.select(edit.length());
+        assert_eq!(restored.send(&["moveToBeginningOfDocument:"]), 0..0);
         let rest: String = loom_strings::characters(text).skip(1).collect();
+        assert_eq!(restored.erase("deleteForward:"), rest.encode_utf16().count());
         assert_eq!(
             grid(text, 10).erase("deleteForward:"),
             rest.encode_utf16().count(),
@@ -454,6 +465,100 @@ fn given_words_replace_the_words_of_the_text() {
         editor.erased(&at(2, 3), "deleteWordForward:", &words),
         Some(2..3)
     );
+}
+
+#[test]
+fn an_empty_line_and_its_first_letter_have_the_same_caret_origin() {
+    for start in ["", "one\n"] {
+        let mut layout = laid(&Sample::plain(start, 13.), 200., 5.);
+        ruled(&mut layout, [room(-5., -5., 0., 0.), Room::default(), Room::default()], &[]);
+        let at = start.len();
+        let caret = layout.caret_frame(at, false);
+        assert_eq!(caret.x, 0.);
+        Sample::plain("M", 13.).put(&mut layout, at..at);
+        let typed = layout.caret_frame(at, false);
+        assert_eq!((typed.x, typed.y), (caret.x, caret.y));
+    }
+}
+
+#[test]
+fn end_stops_before_each_complete_line_break() {
+    let mut editor = Editor::new(plain("a\r\nb\rc\nd\u{2028}e\u{2029}f\r", 200.));
+    for (start, end) in [(0, 1), (3, 4), (5, 6), (7, 8), (9, 10), (11, 12), (13, 13)] {
+        let pose = selected(start..start);
+        let next = editor.moved(&pose, "moveToEndOfLine:", 100., &PLAIN).unwrap();
+        assert_eq!((next.anchor, next.head), (end, end), "from {start}");
+    }
+}
+
+#[test]
+fn a_mixed_selection_covers_exactly_the_selected_letters() {
+    for text in ["we met דוד ורות today", "שלום we met ורות", "שלום 2026 עולם abc", "abc שלום\ndef", "שלום abc\nעולם def"] {
+        let mut layout = plain(text, 200.);
+        let letters: Vec<_> = text.encode_utf16().enumerate()
+            .filter(|&(_, unit)| unit != 10)
+            .map(|(i, _)| {
+                let bounds = layout.segments(&(i..i + 1))[0].bounds;
+                (i, bounds.x + bounds.width / 2., bounds.y + bounds.height / 2.)
+            }).collect();
+        for start in 0..layout.text().len() {
+            for end in start + 1..=layout.text().len() {
+                let bands = layout.bands(&(start..end));
+                for &(i, x, y) in &letters {
+                    let covered = bands.iter().any(|b| {
+                        x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
+                    });
+                    assert_eq!(covered, (start..end).contains(&i), "{text} {start}..{end} at {i}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn latin_selection_rectangles_follow_wrapped_lines() {
+    let text = format!("one two three{}four five six seven eight nine ten eleven twelve thirteen", " ".repeat(40));
+    let mut layout = plain(&text, 200.);
+    for start in 0..text.len() {
+        for end in start + 1..=text.len() {
+            let rects = layout.bands(&(start..end));
+            let segments = layout.segments(&(start..end));
+            assert_eq!(rects.len(), segments.len(), "{start}..{end}");
+            for (rect, segment) in rects.iter().zip(segments) {
+                let right = if end > segment.row.range.end { segment.line } else { segment.bounds };
+                assert!((rect.x - segment.bounds.x).abs() < 0.001, "{start}..{end}");
+                assert!((rect.x + rect.width - (right.x + right.width)).abs() < 0.001, "{start}..{end}");
+                assert!((rect.y - segment.line.y).abs() < 0.001, "{start}..{end}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_click_places_the_caret_beside_the_letter_where_directions_meet() {
+    for text in [
+        "we met דוד ורות today", "שלום we met ורות", "שלום 2026 עולם abc", "abc שלום def",
+        "one two three four five six שלום עולם seven eight nine ten טוב",
+    ] {
+        let mut layout = plain(text, 200.);
+        for (i, unit) in text.encode_utf16().enumerate() {
+            if unit == 32 {
+                continue;
+            }
+            let bounds = layout.segments(&(i..i + 1))[0].bounds;
+            let y = bounds.y + bounds.height / 2.;
+            for x in [bounds.x + bounds.width * 0.2, bounds.x + bounds.width - bounds.width * 0.2] {
+                let hit = layout.pick(Point { x, y });
+                let caret = layout.caret_frame(hit.index, hit.upstream);
+                assert!((caret.x + caret.width / 2. - x).abs() <= bounds.width / 2. + 1., "{text} {i} at {x}");
+                assert!((caret.y + caret.height / 2. - y).abs() <= 2., "{text} {i} at {x}");
+            }
+        }
+    }
+    let mut layout = plain("hello\n", 200.);
+    let caret = layout.caret_frame(6, false);
+    let hit = layout.pick(Point { x: 150., y: caret.y + caret.height / 2. });
+    assert_eq!((hit.index, hit.upstream), (6, false));
 }
 
 #[test]

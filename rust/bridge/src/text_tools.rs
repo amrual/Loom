@@ -29,9 +29,7 @@ pub mod editor_op {
     pub const SELECT: EditorOp = EditorOp(1);
     pub const FILTER: EditorOp = EditorOp(2);
     pub const MARK: EditorOp = EditorOp(4);
-    pub const COMMIT: EditorOp = EditorOp(5);
     pub const UNMARK: EditorOp = EditorOp(6);
-    pub const CANCEL: EditorOp = EditorOp(7);
     pub const TYPING: EditorOp = EditorOp(8);
     pub const DELETING: EditorOp = EditorOp(9);
     pub const OTHER: EditorOp = EditorOp(10);
@@ -39,6 +37,16 @@ pub mod editor_op {
     pub const CLAMP: EditorOp = EditorOp(12);
     pub const INSERT: EditorOp = EditorOp(13);
     pub const MOVE: EditorOp = EditorOp(14);
+}
+
+pub mod input {
+    pub const NONE: u32 = 0;
+    pub const TYPING: u32 = 1;
+    pub const START: u32 = 2;
+    pub const UPDATE: u32 = 3;
+    pub const RESTORE: u32 = 4;
+    pub const CLEAR: u32 = 5;
+    pub const COMMIT: u32 = 6;
 }
 
 #[repr(C)]
@@ -57,6 +65,8 @@ pub struct EditorPositions {
     pub disjoint: bool,
     pub begin: bool,
     pub finish: bool,
+    pub discard: bool,
+    pub input: u32,
 }
 
 impl EditorPositions {
@@ -87,6 +97,7 @@ impl EditorPositions {
         };
         self.begin = false;
         self.finish = false;
+        self.input = input::NONE;
         match operation {
             STORAGE => {
                 self.replacement = range;
@@ -104,42 +115,48 @@ impl EditorPositions {
                     self.select(filtered, self.pose.head < self.pose.anchor);
                 }
             }
-            MARK | COMMIT => {
+            INSERT if !composing => {
                 self.replacement = target;
-                if operation == MARK && count == 0 {
-                    if composing {
-                        self.select(self.saved, false);
-                        self.marked = NONE;
-                    }
+                self.input = if count > 0 || target.length > 0 { input::TYPING } else { input::NONE };
+            }
+            MARK if count == 0 => {
+                self.replacement = target;
+                if composing {
+                    self.select(self.saved.clamp(original), false);
+                    self.marked = NONE;
+                    self.input = input::RESTORE;
+                } else if target.length > 0 {
+                    self.input = input::CLEAR;
+                }
+            }
+            MARK | INSERT => {
+                self.replacement = target;
+                if !composing {
+                    self.run = EditRun::default();
+                    self.saved = selected;
+                    self.disjoint = false;
+                    self.input = input::START;
                 } else {
-                    if !composing {
-                        self.run = EditRun::default();
-                        self.saved = selected;
-                        self.disjoint = false;
-                    } else if target != self.marked {
-                        self.disjoint = true;
-                    }
-                    self.marked = Span::new(target.location, count.max(0));
-                    if operation == COMMIT {
-                        self.select(Span::new(self.marked.end(), 0), false);
-                    } else {
-                        let relative = clause.clamp(count);
-                        let start = target.location.saturating_add(relative.location);
-                        let end = start.saturating_add(relative.length) as usize;
-                        self.pose.upstream &= self.pose.head == end;
-                        self.pose.anchor = start as usize;
-                        self.pose.head = end;
-                    }
+                    self.disjoint |= target != self.marked;
+                    self.input = input::UPDATE;
+                }
+                self.marked = Span::new(target.location, count.max(0));
+                if operation == INSERT {
+                    self.select(Span::new(self.marked.end(), 0), false);
+                    self.input = input::COMMIT;
+                } else {
+                    let relative = clause.clamp(count);
+                    let start = target.location.saturating_add(relative.location);
+                    let end = start.saturating_add(relative.length) as usize;
+                    self.pose.upstream &= self.pose.head == end;
+                    self.pose.anchor = start as usize;
+                    self.pose.head = end;
                 }
             }
             UNMARK => {
                 self.changed = self.marked.clamp(length);
                 let unchanged = length.saturating_sub(self.changed.length);
                 self.replacement = Span::new(self.changed.location, original.saturating_sub(unchanged)).clamp(original);
-                self.marked = NONE;
-            }
-            CANCEL => {
-                self.select(self.saved.clamp(original), false);
                 self.marked = NONE;
             }
             TYPING | DELETING | OTHER => {
@@ -157,7 +174,6 @@ impl EditorPositions {
             }
             BREAK => self.run = EditRun::default(),
             CLAMP => self.replacement = range.clamp(length),
-            INSERT => self.replacement = target,
             MOVE => {
                 self.pose.anchor = self.pose.anchor.min(length.max(0) as usize);
                 self.pose.head = self.pose.head.min(length.max(0) as usize);
@@ -204,6 +220,7 @@ impl EditorPositions {
 
         if self.marked.length > 0 && self.marked.location < old_end && edit.location < self.marked.end() {
             self.marked = Span::new(NOT_FOUND, 0);
+            self.discard = true;
             return self;
         }
         let precedes = old_end <= self.marked.location;

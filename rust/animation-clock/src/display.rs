@@ -785,7 +785,10 @@ mod tests {
                         let mut screen = Screen::new(&[limit]);
                         host.known = known;
                         screen.show(host.frames(whole, hertz, amount));
-                        screen.take(0);
+                        let first = screen.take(0).len();
+                        if known && hertz == 60. && limit == 30. && amount == 0. {
+                            assert_eq!([first, host.drawn], [30, 30], "from the first frame");
+                        }
                         host.drawn = 0;
                         screen.show(host.frames(whole * 4, hertz, amount));
                         let steps = screen.take(0).len();
@@ -889,6 +892,26 @@ mod tests {
             near(steps.iter().sum(), expected, 0.025, "played");
             assert!(elapsed || steps.iter().all(|&step| step == 1. / 60.));
         }
+    }
+
+    #[test]
+    fn a_frame_clock_tracks_elapsed_time_without_frames() {
+        let mut host = Host::new(&[]);
+        let mut clock = FrameClockRegistry::new();
+        let id = clock.add(0., false, None);
+        for tick in host.frames(60, 60., 0.) {
+            clock.notify(id, tick.target);
+        }
+        let start = host.time;
+        let mut played = 0.;
+        for _ in 0..33 {
+            host.time += 1. / 11.;
+            if let Some(tick) = host.without_frames() {
+                played += clock.notify(id, tick.target).unwrap().dt;
+            }
+        }
+        near(played, host.time - start, 0.02, "clock without frames");
+        clock.remove(id);
     }
 
     #[test]

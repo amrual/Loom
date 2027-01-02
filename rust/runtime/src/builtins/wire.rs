@@ -189,9 +189,30 @@ fn matches(
             };
             let (keys, types) = s.record(def)?;
             let (names, values) = v.record(actual)?;
+            let mut order: Option<Vec<usize>> = None;
+            let mut has_non_ascii = false;
+            for &key in keys {
+                if !s.string(key)?.is_ascii() {
+                    has_non_ascii = true;
+                    break;
+                }
+            }
+            if has_non_ascii {
+                let mut spelled = Vec::with_capacity(keys.len());
+                for &key in keys {
+                    spelled.push(forms.spelling(s.string(key)?));
+                }
+                if spelled.windows(2).any(|pair| pair[0] > pair[1]) {
+                    let mut indices: Vec<usize> = (0..keys.len()).collect();
+                    indices.sort_by(|&a, &b| spelled[a].cmp(&spelled[b]));
+                    order = Some(indices);
+                }
+            }
             let mut i = 0;
-            for (&key, &schema) in keys.iter().zip(types) {
-                let key = forms.spelling(s.string(key)?);
+            for step in 0..keys.len() {
+                let at = order.as_ref().map_or(step, |order| order[step]);
+                let key = forms.spelling(s.string(keys[at])?);
+                let schema = types[at];
                 let next = names
                     .get(i)
                     .map(|&name| v.string(name).map(|s| forms.spelling(s)))
@@ -404,6 +425,41 @@ mod tests {
         assert!(!accepts(r#"{"id":3,"title":true}"#, schema, 24));
         assert!(accepts(r#"{"title":"Item","id":3}"#, schema, 24));
         assert!(!accepts(r#"{"id":3,"label":"Item"}"#, schema, 24));
+    }
+
+    #[test]
+    fn json_record_validation_handles_host_canonical_key_order() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let key_e = match arena.push_text("e\u{301}").unwrap() {
+            Value::String(id) => id,
+            _ => panic!(),
+        };
+        let key_m = match arena.push_text("m").unwrap() {
+            Value::String(id) => id,
+            _ => panic!(),
+        };
+        let int_ty = arena.push_text("int").unwrap();
+        let record_tag = arena.push_text("record").unwrap();
+        let def = arena.record(&constants, &[key_e, key_m], &[int_ty, int_ty]).unwrap();
+        let schema = arena.list(&[record_tag, def]).unwrap();
+        let json = arena.push_text(r#"{"e\u0301":1,"m":2}"#).unwrap();
+        let forms = Forms::new([("e\u{301}".to_owned(), "host-e".to_owned())]).unwrap();
+        let decoded = with_forms(&constants, &mut arena, 64, &[json, schema], &forms).unwrap();
+        assert_ne!(decoded, Null);
+        let optional_tag = arena.push_text("optional").unwrap();
+        let opt_int = arena.list(&[optional_tag, int_ty]).unwrap();
+        let opt_def = arena.record(&constants, &[key_e, key_m], &[opt_int, int_ty]).unwrap();
+        let opt_schema = arena.list(&[record_tag, opt_def]).unwrap();
+        let only_m = arena.push_text(r#"{"m":2}"#).unwrap();
+        assert_ne!(with_forms(&constants, &mut arena, 64, &[only_m, opt_schema], &forms).unwrap(), Null);
+        assert_ne!(with_forms(&constants, &mut arena, 64, &[json, opt_schema], &forms).unwrap(), Null);
+        let bad_type = arena.push_text(r#"{"e\u0301":"x","m":2}"#).unwrap();
+        assert_eq!(with_forms(&constants, &mut arena, 64, &[bad_type, schema], &forms).unwrap(), Null);
+        let extra = arena.push_text(r#"{"e\u0301":1,"m":2,"z":3}"#).unwrap();
+        assert_eq!(with_forms(&constants, &mut arena, 64, &[extra, schema], &forms).unwrap(), Null);
+        let missing = arena.push_text(r#"{"m":2}"#).unwrap();
+        assert_eq!(with_forms(&constants, &mut arena, 64, &[missing, schema], &forms).unwrap(), Null);
     }
 
     #[test]

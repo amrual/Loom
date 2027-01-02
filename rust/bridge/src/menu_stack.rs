@@ -874,6 +874,23 @@ mod tests {
     }
 
     #[test]
+    fn a_key_equivalent_runs_the_last_matching_row() {
+        let entries = [row("Copy", "⌘C", ENABLED, 0), row("Copy link", "⌘C", ENABLED, 0)];
+        let stack = open(&entries, "Copy⌘CCopy link⌘C");
+        send(stack, of(SHORTCUT), &[], "⌘C");
+        assert_eq!(send(stack, of(STATE), &[], "").selected, 1);
+        let stroke = Stroke {
+            code: 8,
+            modifiers: loom_runtime::controls::keyboard::COMMAND,
+            down: true,
+            ..Stroke::default()
+        };
+        assert_eq!(send(stack, Event { stroke, ..of(KEY) }, &[], "c").action, EQUIVALENT);
+        assert_eq!(send(stack, of(STATE), &[], "").selected, 1);
+        assert!(crate::free(stack));
+    }
+
+    #[test]
     fn the_shortcut_lights_the_last_enabled_match_and_starts_one_deadline() {
         let rows = [row("A", "⌘C", ENABLED, 1), row("B", "⌘C", ENABLED, 2), row("C", "⌘C", 0, 3)];
         let stack = open(&rows, "A⌘CB⌘CC⌘C");

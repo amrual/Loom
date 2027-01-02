@@ -184,9 +184,9 @@ final class StreamedText {
         let origin: CGPoint
         let outset: CGSize
 
-        init?(_ box: TextBox, _ plan: TextRasterizer.Key) {
+        init?(_ box: TextBox, _ plan: TextRasterizer.Key, pixels: (Int, Int)? = nil) {
             outset = box.outset
-            guard let (fullWidth, height) = TextRasterizer.bitmapSize(plan.size, scale: plan.scale, outset: outset) else { return nil }
+            guard let (fullWidth, height) = pixels ?? TextRasterizer.bitmapSize(plan.size, scale: plan.scale, outset: outset) else { return nil }
             self.plan = plan
             self.height = height
             left = plan.mode == 0 ? outset.width : 0
@@ -198,12 +198,12 @@ final class StreamedText {
             CGFloat(row) / plan.scale - outset.height - origin.y
         }
 
-        func drawText(_ box: TextBox, in ctx: CGContext, bottom: Int, lines: ClosedRange<CGFloat>?) {
+        func drawText(_ box: TextBox, in ctx: CGContext, bottom: Int, lines: ClosedRange<CGFloat>?, spoiler: TextBox.SpoilerMode = .hidden) {
             ctx.translateBy(x: 0, y: CGFloat(bottom))
             ctx.scaleBy(x: plan.scale, y: -plan.scale)
             ctx.translateBy(x: left, y: outset.height)
             TextLayer.drawText(box, in: ctx, bounds: CGRect(origin: .zero, size: plan.size), color: plan.color, inset: plan.inset, align: plan.align,
-                               backingScale: plan.scale, within: lines)
+                               backingScale: plan.scale, spoiler: spoiler, within: lines)
         }
     }
 
@@ -236,15 +236,16 @@ final class StreamedText {
         return drawn
     }
 
-    func drawBands(_ next: TextBox, _ plan: TextRasterizer.Key) -> [Band]? {
-        guard let canvas = Canvas(next, plan) else { return nil }
+    func drawBands(_ next: TextBox, _ plan: TextRasterizer.Key, pixels: (Int, Int)? = nil, spoiler: TextBox.SpoilerMode = .hidden) -> [Band]? {
+        guard let canvas = Canvas(next, plan, pixels: pixels) else { return nil }
         lock.lock()
         defer { lock.unlock() }
         let kept = bands.isEmpty ? nil : keptRows(next, canvas)
         let keptRows = kept?.rows ?? 0
         var drawn: [Band] = []
-        for (index, top) in stride(from: 0, to: canvas.height, by: Self.bandHeight).enumerated() {
-            let height = min(Self.bandHeight, canvas.height - top)
+        let bandHeight = pixels == nil ? Self.bandHeight : LoomRuntimeLimits.bitmapSide / 2
+        for (index, top) in stride(from: 0, to: canvas.height, by: bandHeight).enumerated() {
+            let height = min(bandHeight, canvas.height - top)
             let old = index < bands.count ? bands[index] : nil
             if let old, old.image.width == canvas.width, old.image.height == height, top + height <= keptRows {
                 drawn.append(old)
@@ -256,7 +257,7 @@ final class StreamedText {
                 if rows > 0, let old {
                     Self.copy(old.image, rows: rows, in: ctx, width: canvas.width, height: height)
                 }
-                canvas.drawText(next, in: ctx, bottom: height + top, lines: first ... max(first, canvas.textY(top + height) + 1))
+                canvas.drawText(next, in: ctx, bottom: height + top, lines: first ... max(first, canvas.textY(top + height) + 1), spoiler: spoiler)
             }
             guard let image else {
                 forgetDrawing()
@@ -314,12 +315,6 @@ final class StreamedText {
                 ctx.draw(image, in: CGRect(x: 0, y: bottom, width: width, height: image.height))
             }
         }
-    }
-
-    func forget() {
-        lock.lock()
-        defer { lock.unlock() }
-        forgetDrawing()
     }
 
     private func forgetDrawing() {
@@ -441,14 +436,6 @@ final class TextRasterizer {
         cache.set(key, image, owner: box.rasterOwner)
     }
 
-    private func keep(_ drawing: Drawing?, _ key: Key, box: TextBox) {
-        switch drawing {
-        case .image(let image): store(key, image, box: box)
-        case .bands(let bands): cache.reserve(key, bytes: bands.reduce(0) { $0 + $1.image.bytesPerRow * $1.image.height }, owner: box.rasterOwner)
-        case nil: break
-        }
-    }
-
     func purge() { cache.removeAll() }
 
     func discard(_ key: Key) { cache.remove { $0 == key } }
@@ -534,11 +521,6 @@ final class TextRasterizer {
         case bands([StreamedText.Band])
     }
 
-    func cached(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace) -> CGImage? {
-        guard box.rasterized else { return nil }
-        return hit(TextRasterizer.key(box, color, size, scale, inset, align, space), box: box)
-    }
-
     func hit(_ key: Key, box: TextBox) -> CGImage? {
         if let host = box.key.host as? RegisteredHostTextIdentity {
             guard let raster = host.raster, raster.key == key else { return nil }
@@ -552,7 +534,13 @@ final class TextRasterizer {
         rendered += 1
         let drawing = (banded ? streamed?.drawBands(box, plan) : nil).map(Drawing.bands)
             ?? TextRasterizer.raster(plan, box: box, streamed: streamed, direct: direct).map(Drawing.image)
-        if store { keep(drawing, plan, box: box) }
+        if store {
+            switch drawing {
+            case .image(let image): self.store(plan, image, box: box)
+            case .bands(let bands): cache.reserve(plan, bytes: bands.reduce(0) { $0 + $1.image.bytesPerRow * $1.image.height }, owner: box.rasterOwner)
+            case nil: break
+            }
+        }
         completion(drawing)
     }
 }
@@ -643,19 +631,9 @@ enum TextLayer {
 }
 
 final class LiveTextLayer: CALayer {
-    static func removeAll(from layer: CALayer) {
-        for case let ink as LiveTextLayer in layer.sublayers ?? [] { ink.removeFromSuperlayer() }
-    }
-
-    struct Key: Hashable {
+    struct Key: Equatable {
         var box: UInt64
         let ink: Int, color: CGColor, size: CGSize, scale: CGFloat, offset: CGPoint, space: CGColorSpace
-
-        func hash(into h: inout Hasher) {
-            h.combine(box)
-            h.combine(size.width); h.combine(size.height)
-            h.combine(offset.x); h.combine(offset.y)
-        }
 
         static func == (l: Key, r: Key) -> Bool {
             l.box == r.box && l.ink == r.ink && l.size == r.size && l.scale == r.scale && l.offset == r.offset
@@ -664,8 +642,6 @@ final class LiveTextLayer: CALayer {
     }
 
     var key: Key?
-    var boundsSize: CGSize = .zero
-    var inset = Insets()
     var align: Align = .start
     var version = 0
     weak var box: TextBox?
@@ -684,14 +660,6 @@ final class LiveTextLayer: CALayer {
     required init?(coder: NSCoder) { fatalError() }
 
     override func action(forKey event: String) -> CAAction? { NSNull() }
-
-    func clear() {
-        key = nil
-        box = nil
-        version &+= 1
-        contents = nil
-        if isHidden { isHidden = false }
-    }
 
     struct Raster {
         let box: TextBox

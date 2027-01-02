@@ -8082,40 +8082,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         renderWindow.perform { LoomModalMorph.arrowCursor() }
         XCTAssertEqual(renderWindow.cursors, [UInt32(LOOM_CURSOR_ARROW)])
     }
-}
-
-final class SheetCard: PageEvents {
-    let content: LoomView, window: LoomPlatformWindow
-    private(set) var page: Page?
-    private(set) weak var view: LoomView?
-    private let facts: LoomRecord, fills: Bool, heard: (String) -> Void
-    var isClosing: Bool { ModalSheet.live.first { $0.frame.page === view }?.isClosing != false }
-
-    init(_ content: LoomView, _ facts: LoomRecord = [:], chrome: String, in window: LoomPlatformWindow, filling: Bool = false, heard: @escaping (String) -> Void = { _ in }) throws {
-        (self.content, self.window, self.facts, fills, self.heard) = (content, window, facts, filling, heard)
-        let destination = LoomView.destination(id: "card", document: try LoomCompiler.compile(chrome), context: content.context, frame: .zero, trust: .app, over: window) { [unowned self] (view: LoomView) in
-            self.view = view
-            view.media = { [content] element, _ in element.image == "modal:content" ? LoomHostedControl(content) : nil }
-        }
-        page = try LoomApp.open(document: "card", in: destination, values: ["requested": [200, 120], "modal": .record(facts)], environment: .init(), events: self)
-    }
-
-    func close(animated: Bool = false) {
-        if !animated { XCTAssertNoThrow(try page?.set(["modal": .record(facts.merging(["animated": false]))])) }
-        page?.close()
-    }
-
-    func action(_ page: Page, name: String, arguments: [Value]) {
-        heard(name)
-        guard fills, let view, arguments.first == "appears" else { return }
-        XCTAssertNoThrow(try page.set(["requested": [.double(view.bounds.width), .double(view.bounds.height)]]))
-    }
-    func call(_ page: Page, request: Request, library: String, function: String, arguments: [Value]) {
-        if function == "askFocus" { window.makeFirstResponder(content) }
-        XCTAssertNoThrow(try page.reply(to: request, result: .success(.bool(function != "askReturn"))))
-        if function == "askEscape" { page.close() }
-    }
-    func failed(_ page: Page, failure: PageFailure) { XCTFail("\(failure)") }
 
     func testAFieldAPageFocusesAsItAppearsTakesTheLettersOfTheWindow() throws {
         let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
@@ -8158,4 +8124,38 @@ final class SheetCard: PageEvents {
         XCTAssertFalse(seated.drawsRustPage)
         XCTAssertFalse(seated.asksRust)
     }
+}
+
+final class SheetCard: PageEvents {
+    let content: LoomView, window: LoomPlatformWindow
+    private(set) var page: Page?
+    private(set) weak var view: LoomView?
+    private let facts: LoomRecord, fills: Bool, heard: (String) -> Void
+    var isClosing: Bool { ModalSheet.live.first { $0.frame.page === view }?.isClosing != false }
+
+    init(_ content: LoomView, _ facts: LoomRecord = [:], chrome: String, in window: LoomPlatformWindow, filling: Bool = false, heard: @escaping (String) -> Void = { _ in }) throws {
+        (self.content, self.window, self.facts, fills, self.heard) = (content, window, facts, filling, heard)
+        let destination = LoomView.destination(id: "card", document: try LoomCompiler.compile(chrome), context: content.context, frame: .zero, trust: .app, over: window) { [unowned self] (view: LoomView) in
+            self.view = view
+            view.media = { [content] element, _ in element.image == "modal:content" ? LoomHostedControl(content) : nil }
+        }
+        page = try LoomApp.open(document: "card", in: destination, values: ["requested": [200, 120], "modal": .record(facts)], environment: .init(), events: self)
+    }
+
+    func close(animated: Bool = false) {
+        if !animated { XCTAssertNoThrow(try page?.set(["modal": .record(facts.merging(["animated": false]))])) }
+        page?.close()
+    }
+
+    func action(_ page: Page, name: String, arguments: [Value]) {
+        heard(name)
+        guard fills, let view, arguments.first == "appears" else { return }
+        XCTAssertNoThrow(try page.set(["requested": [.double(view.bounds.width), .double(view.bounds.height)]]))
+    }
+    func call(_ page: Page, request: Request, library: String, function: String, arguments: [Value]) {
+        if function == "askFocus" { window.makeFirstResponder(content) }
+        XCTAssertNoThrow(try page.reply(to: request, result: .success(.bool(function != "askReturn"))))
+        if function == "askEscape" { page.close() }
+    }
+    func failed(_ page: Page, failure: PageFailure) { XCTFail("\(failure)") }
 }

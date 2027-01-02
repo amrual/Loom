@@ -1,0 +1,22 @@
+import scroll
+state tick = 0
+state offset = 0
+state section = 0
+state seen = []
+state told = 0
+VStack(spacing: 0) {
+    Text("tick \(tick) section \(section) told \(told)").frame(height: 20).id("label")
+    ScrollView(.horizontal) {
+        HStack(spacing: 0) { for i in range(16) key i { Text("\(i)").frame(width: 80, height: 30).id("tab_\(i)") } }
+    }.fillWidth().frame(height: 30).id("tabs")
+    ScrollView(offset: $offset) {
+        List(spacing: 0) {
+            for i in range(400) key i { Text("Row \(i)").frame(height: 40).fillWidth().id("row_\(i)") }
+        }.fillWidth()
+    }.fillWidth().grow(1).onChange(of: floor(offset / 1000)) {
+        section = newValue
+        seen.append(newValue)
+        emit("section", newValue)
+        scroll.to("tab_\(newValue)", "center", false)
+    }.id("feed")
+}.fillWidth().fillHeight()

@@ -4580,3 +4580,100 @@ fn a_hosted_view_keeps_step_with_a_scale_that_changes_smoothly() {
 
 #[cfg(test)]
 mod native_cube_tests;
+
+#[test]
+fn playback_at_the_first_visible_point_of_a_row() {
+    for (axis, source, edge) in [
+        (0, r#"VStack { ScrollView(.horizontal) {
+            Spacer().frame(width: 60)
+            ZStack { Spacer().frame(width: 42, height: 40); Media("first").frame(width: 20, height: 20).id("thumbnail") }.id("row")
+        }.frame(width: 60, height: 40).id("strip") }"#, 0.),
+        (1, r#"ScrollView { VStack(spacing: 0) {
+            Spacer().frame(height: 126)
+            ZStack(alignment: .leading) {
+                Spacer().frame(width: 360, height: 42)
+                Media("preview").frame(width: 30, height: 30).id("thumbnail")
+            }.id("row")
+            Spacer().frame(height: 200)
+        }.fillWidth() }.fillHeight().id("strip")"#, 26.),
+    ] {
+        let mut stage = super::stage::Stage::open(source);
+        stage.size = [360., 100.];
+        stage.draw(0., &[]);
+        let key = stage.identity("thumbnail") as i64;
+        let players = [Input::List(&[Input::Int(key), Input::Text("row")])];
+        for (step, offset) in [edge, edge + 1., edge, edge + 1.].into_iter().enumerate() {
+            stage.scroll("strip", offset);
+            stage.draw(1. + step as f64 * 0.01, &[]);
+            assert_eq!(stage.offset("strip"), offset);
+            if axis == 1 && offset > edge {
+                let at = stage.instance("thumbnail");
+                let image = stage.page(|live| live.page.scroll_frame(at, None).unwrap().unwrap());
+                assert!(image.y > 100., "{image:?}");
+            }
+            let visible = super::queries::query(stage.id, &[Input::Text("visiblePlayback"), Input::List(&players), Input::Int(0), Input::Int(0),
+                Input::Int(360), Input::Int(100), Input::Int(0), Input::Int(0)]).unwrap();
+            assert_eq!(visible, if offset > edge { key.to_le_bytes().to_vec() } else { vec![] }, "{axis} {offset}");
+        }
+    }
+}
+
+#[test]
+fn playback_at_120_hz_waits_for_the_flick_to_stop() {
+    for (rows, distance) in [(60, 2.), (200, 12.)] {
+        let mut grid = super::stage::Stage::open(&format!(r#"ScrollView {{ VStack(spacing: 10) {{
+            for row in range({rows}) key row {{ Media("frames:cell:loop").frame(width: 30, height: 30) }}
+        }}.fillWidth() }}.fillHeight().id("list")"#));
+        grid.size = [200., 200.];
+        assert!(playback_pass(&mut grid, 1., 0.).is_empty());
+        for frame in 1..=82 {
+            let held = playback_pass(&mut grid, 1. + frame as f64 / 120., distance);
+            if distance == 12. && frame < 72 {
+                assert!(!held.is_empty(), "frame {frame}");
+            }
+        }
+        assert_eq!(grid.offset("list"), distance * 82.);
+        assert!(playback_pass(&mut grid, 2., 0.).is_empty());
+        grid.page(|live| {
+            let playback = &live.media.playback;
+            let mut visible = playback.players.values().filter(|(turn, _)| *turn == playback.turn).peekable();
+            assert!(visible.peek().is_some());
+            assert!(visible.all(|&(_, since)| since == 0.));
+        });
+    }
+}
+
+#[test]
+fn playback_starts_four_after_dwell_unless_they_will_leave_before_the_first_frame() {
+    let mut grid = playback_grid("loop");
+    grid.size = [200., 400.];
+    grid.draw(1., &[]);
+    grid.page(|live| {
+        let snapshot = live.page.snapshot().unwrap();
+        let layout = snapshot.layout;
+        let mut pace = PlaybackPace::default();
+        pace.begin(1., &snapshot, true);
+        let element = snapshot.session.instances().iter().position(|item| item.kind == Kind::Media as u8).unwrap();
+        let element = layout.element(element).unwrap();
+        let cell = |top| Paced {
+            element, rect: Edges { left: 0., top, right: 30., bottom: top + 30. },
+            view: Edges { left: 0., top: 0., right: 200., bottom: 400. },
+            turn: Shown::IDENTITY, held: false, turned: false, mark: 0,
+        };
+        let scroll = *pace.scrolls.keys().next().unwrap();
+        pace.scrolls.get_mut(&scroll).unwrap().velocity = Some([0., 0.]);
+        let cases = [
+            (0., 10., true), (400., 10., false), (400., 340., true),
+            (-400., 10., true), (-400., 340., false), (0., 10., true), (0., 10., false),
+        ];
+        for (index, (_, top, _)) in cases.into_iter().enumerate() {
+            assert_eq!(pace.decide(layout, index as u64, &cell(top), || false), Some(false));
+        }
+        pace.begin(1.09, &snapshot, true);
+        for (index, (speed, top, starts)) in cases.into_iter().enumerate() {
+            pace.scrolls.get_mut(&scroll).unwrap().velocity = Some([0., speed]);
+            assert_eq!(pace.decide(layout, index as u64, &cell(top), || false), Some(starts), "{index}");
+        }
+        assert_eq!(pace.budget, 0);
+    });
+}

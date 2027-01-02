@@ -191,9 +191,30 @@ impl Editor {
             .collect()
     }
 
+    fn selection_letter_edge(&self, position: usize, upper: bool) -> usize {
+        let Some((region, local)) = self.document.text(position) else { return position };
+        if local == 0 || local >= region.length {
+            return position;
+        }
+        let (start, end) = self.letter(&region, local);
+        if local <= start || local >= end {
+            return position;
+        }
+        region.start + if upper { end } else { start }
+    }
+
+    pub(crate) fn delete_selection(&mut self) {
+        let low = self.selection_letter_edge(self.from(), false);
+        let high = self.selection_letter_edge(self.to(), true);
+        self.replace_selection_in(low, high, "");
+    }
+
     pub(crate) fn replace_selection(&mut self, text: &str) {
-        let (low, high) = (self.from(), self.to());
-        let covered = self.covered_blocks(low, high);
+        self.replace_selection_in(self.from(), self.to(), text);
+    }
+
+    fn replace_selection_in(&mut self, low: usize, high: usize, text: &str) {
+        let covered = self.covered_blocks(self.from(), self.to());
         self.replace_range(low, high, if covered.is_empty() { text } else { "" });
         if covered.is_empty() {
             return;

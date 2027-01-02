@@ -69,6 +69,7 @@ LoomPictureTile loom_picture_tiles_next(uint64_t id, bool painted, uint64_t canv
 #define LOOM_TARGET_DOCUMENT 14u
 #define LOOM_TARGET_HEADLESS 15u
 #define LOOM_TARGET_WINDOW 16u
+#define LOOM_TARGET_BITMAP 17u
 typedef struct {
     uint64_t pool;
     size_t limit, idleLimit, width, height, bytes, created, discard, reuse;
@@ -78,6 +79,8 @@ typedef struct {
     size_t device, rendererDevice, generation, ticket;
     double idle, contentHeight;
     uint32_t rate;
+    intptr_t bitsPerComponent;
+    bool sharingStride;
 } LoomPictureTarget;
 LoomPictureCanvas loom_picture_layer_open(LoomPictureRect frame, double requested, bool fit, LoomPictureTarget *_Nullable target, LoomIconRequest *_Nullable icon);
 LoomBridgeAnswer loom_picture_context_render(const uint8_t *_Nullable packet, size_t length);

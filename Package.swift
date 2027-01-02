@@ -87,15 +87,13 @@ package.targets = [
         .testTarget(name: "LoomUIPortableTests", dependencies: ["LoomApp", "CLoomBridge", "LoomUI", "LoomCore", "LoomCompiler", "LoomNavigation", "LoomTools"]),
         .testTarget(name: "LoomUITests", dependencies: ["LoomApp", "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomCore", "LoomCompiler", "LoomUI", "LoomNavigation", "LoomTools", "CLoomBridge"],
                     exclude: [
-                        "AccessibilityGroupRefreshTests.swift", "AnimatedScrollUpdateTests.swift",
-                        "ChatHistoryArrivalSlideTests.swift",
+                        "AccessibilityGroupRefreshTests.swift", 
                         "FlightTests.swift",
-                        "HostedPlaybackTests.swift", "HostedRowMotionTests.swift",
-                        "InterfaceScaleTests.swift", "KeyRoutingTests.swift", "LazyRowResourceTests.swift",
-                        "ListStabilityDebugTests.swift", "ListStabilityFuzzTests.swift", "ListStabilityRegressionTests.swift",
-                        "NativeFollowTests.swift", "NativeScrollFollowTests.swift",
-                        "PagerTests.swift", "RendererTests.swift", "RippleTests.swift",
-                        "RustFirstBounceTests.swift", "RustPageChangeTests.swift", "ScrollPathTests.swift", "ScrollTargetsTests.swift",
+                        "HostedRowMotionTests.swift",
+                        "InterfaceScaleTests.swift", "KeyRoutingTests.swift",
+                        "NativeFollowTests.swift", 
+                        "RendererTests.swift", "RippleTests.swift",
+                        "ScrollPathTests.swift", 
                         "SurfaceTests.swift", "ToggleLensTests.swift", "WindowTransitionTests.swift"
                     ]),
 ]

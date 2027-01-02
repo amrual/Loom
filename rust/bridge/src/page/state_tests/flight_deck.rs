@@ -681,3 +681,224 @@ fn a_concealed_source_shows_after_its_last_window_flight_and_target() {
     assert_eq!(deck.summary(), REST);
     assert!(crate::free(page));
 }
+
+#[test]
+fn a_window_launch_waits_at_least_a_moment() {
+    use loom_runtime::page::flights::visible;
+    let deck = Deck::open();
+    let mut frame = Frame { x: 0., y: 0., width: 10., height: 10. };
+    assert!(visible(frame));
+    for (timeout, expected) in [(1., 1.), (0., 0.05)] {
+        let mut reply = deck.tell(&[
+            text("launch"), num(7.), int(10), text("send"), list(&[0, 0, 10, 10].map(int)),
+            num(0.), num(timeout), NO.to_vec(), NO.to_vec(), NULL.to_vec(), list(&[]),
+        ]).unwrap();
+        reply.u64();
+        assert_eq!(reply.f64(), expected);
+    }
+    frame.height = 0.;
+    assert!(!visible(frame));
+}
+
+#[test]
+fn a_window_source_is_the_root_or_the_first_rendered_match() {
+    let page = open_page(r#"
+        state got = []
+        VStack {
+            Rect().frame(width: 10, height: 10).flightSource("send").hidden(true)
+            Rect().frame(width: 10, height: 10).flightSource("send").id("first")
+            Rect().frame(width: 10, height: 10).flightSource("send").id("second")
+        }.flightSource("page")
+    "#);
+    ask(page, &[text("render"), list(&[200, 300, 7, 1, 1, 0, 1, 0].map(int)), list(&[])]).unwrap();
+    let source = |name| {
+        let mut reply = seen(page, &[text("flightSource"), text(name), text("mount")])?;
+        reply.take::<32>();
+        let identity = reply.u64();
+        assert!(reply.is_over());
+        Some(identity)
+    };
+    let root = with_page_snapshot(page, |s| s.session.instances()[0].identity.0).unwrap();
+    assert_eq!(source("page"), Some(root));
+    assert_eq!(source("send"), Some(named(page, "first")));
+    assert_eq!(source("none"), None);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_window_flight_needs_a_visible_source_and_reports_both_targets() {
+    let page = open_page(r#"
+        state got = []
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 20, height: 10).hidden(true).flightSource("send")
+            Rect().frame(width: 20, height: 10).margin(leading: 4, top: 6).flightSource("send").id("shown")
+            Rect().frame(width: 0, height: 10).flightSource("empty")
+            Rect().frame(width: 20, height: 10).flightTarget("receive").onFlight { got.append("row") }
+            Rect().frame(width: 20, height: 10).flightTarget("receive")
+        }.fillWidth().fillHeight()
+    "#);
+    ask(page, &[text("render"), list(&[200, 300, 7, 1, 1, 0, 1, 0].map(int)), list(&[])]).unwrap();
+    let source = |name| seen(page, &[text("flightSource"), text(name), text("mount")]);
+    let mut prepared = source("send").unwrap();
+    assert_eq!([(); 4].map(|_| prepared.f64()), [4., 6., 20., 10.]);
+    assert_eq!(prepared.u64(), named(page, "shown"));
+    assert!(prepared.is_over());
+    assert!(source("empty").is_none() && source("missing").is_none());
+    let deck = Deck::open();
+    let rect = list(&[0, 0, 10, 10].map(int));
+    let serial = deck.tell(&[
+        text("launch"), num(7.), int(10), text("receive"), rect.clone(), num(0.), num(1.),
+        NO.to_vec(), NO.to_vec(), NULL.to_vec(), list(&[]),
+    ]).unwrap().u64();
+    let reply = ask(page, &[
+        text("flight"), int(deck.0 as usize), int(10), int(serial as usize), num(7.),
+        rect.clone(), rect, list(&[]), list(&[0, 0, 200, 300].map(int)),
+    ]).unwrap();
+    assert_eq!(&reply[reply.len() - 53..][..5], &[3, 2, 0, 0, 0]);
+    assert_eq!(ask(page, &[text("read"), int(0)]).unwrap(), list(&[text("row")]));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn only_new_whole_targets_catch_a_window_flight() {
+    let page = open_page(r#"
+        state got = []
+        state fresh = false
+        state top = 81
+        state height = 20
+        state removed = false
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 50, height: 20).flightTarget("send").id("old")
+            if fresh {
+                Rect().frame(width: 50, height: 20).flightTarget("send").onFlight { got.append("a") }
+                if !removed { Rect().frame(width: 50, height: height).margin(top: top).flightTarget("send").onFlight { got.append("b") } }
+                Rect().frame(width: 50, height: 20).hidden(true).flightTarget("send").onFlight { got.append("hidden") }
+            }
+            Rect().frame(width: 50, height: 20).flightTarget("other").onFlight { got.append("other") }
+        }.fillWidth().fillHeight()
+    "#);
+    let deck = Deck::open();
+    let rect = list(&[0, 0, 10, 10].map(int));
+    let launch = |pages: &[Vec<u8>]| deck.tell(&[
+        text("launch"), num(7.), int(10), text("send"), rect.clone(), num(0.), num(1.),
+        NO.to_vec(), NO.to_vec(), NULL.to_vec(), list(pages),
+    ]).unwrap().u64();
+    let deliver = |serial| ask(page, &[
+        text("flight"), int(deck.0 as usize), int(10), int(serial as usize), num(7.),
+        rect.clone(), rect.clone(), list(&[]), list(&[0, 0, 50, 100].map(int)),
+    ]).unwrap();
+    let render = || ask(page, &[text("render"), list(&[200, 300, 7, 1, 1, 0, 1, 0].map(int)), list(&[])]).unwrap();
+    let got = || ask(page, &[text("read"), int(0)]).unwrap();
+    render();
+    let silent = deliver(launch(&[]));
+    assert_eq!(&silent[silent.len() - 29..][..5], &[3, 1, 0, 0, 0]);
+    assert_eq!(got(), list(&[]));
+    let attempts = [(); 4].map(|_| launch(&[int(page as usize)]));
+    let set = |slot, value| ask(page, &[text("send"), num(7.), list(&[int(0), int(slot), value])]).unwrap();
+    let catch = |serial| {
+        set(0, list(&[]));
+        render();
+        deliver(serial);
+        got()
+    };
+    set(1, YES.to_vec());
+    assert_eq!(catch(attempts[0]), list(&[text("a"), text("b")]));
+    assert_eq!(seen(page, &[text("flightKnown"), text("send")]).unwrap().0.len(), 4 * 8);
+    set(2, int(82));
+    assert_eq!(catch(attempts[1]), list(&[]));
+    set(2, int(30));
+    set(3, int(0));
+    assert_eq!(catch(attempts[2]), list(&[]));
+    set(4, YES.to_vec());
+    assert_eq!(catch(attempts[3]), list(&[text("a")]));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn window_landings_project_frames_snapshots_and_anchors_into_each_target() {
+    use loom_runtime::model::Value;
+
+    let single = r#"
+        state got = []
+        ZStack(alignment: .topLeading) { Rect().frame(width: 5, height: 5).flightTarget("send", hold: 0.5).onFlight { got = landing } }.fillWidth().fillHeight()
+    "#;
+    let pair = r#"
+        state got = []
+        ZStack(alignment: .topLeading) {
+            ZStack { Rect().frame(width: 40, height: 30).flightTarget("send", content: [4, 5, 20, 10]) }.frame(width: 40, height: 30).margin(leading: 100, top: 50).onFlight { got.append(landing) }
+            Rect().frame(width: 40, height: 30).margin(leading: 100, top: 90).flightTarget("send").onFlight { got.append(landing) }
+        }.fillWidth().fillHeight()
+    "#;
+    let deck = Deck::open();
+    for (layout, frame, snapshot, anchor, radius, timeout) in [
+        (single, [0, 0, 10, 10], [10, 20, 10, 10], [11, 22], 0., 2.),
+        (single, [0, 0, 10, 10], [9, 19, 12, 12], [11, 22], 0., 2.),
+        (pair, [10, 200, 60, 20], [8, 198, 64, 24], [20, 205], 6., 1.),
+    ] {
+        let page = open_page(layout);
+        ask(page, &[text("render"), list(&[200, 300, 7, 1, 1, 0, 1, 0].map(int)), list(&[])]).unwrap();
+        let serial = deck.tell(&[
+            text("launch"), num(7.), int(10), text("send"), list(&frame.map(int)), num(radius), num(timeout),
+            NO.to_vec(), NO.to_vec(), NULL.to_vec(), list(&[]),
+        ]).unwrap().u64();
+        let source = if layout == single { [10, 20, 10, 10] } else { frame };
+        let reply = ask(page, &[
+            text("flight"), int(deck.0 as usize), int(10), int(serial as usize), num(7.),
+            list(&source.map(int)), list(&snapshot.map(int)), list(&[list(&[text("text"), int(anchor[0]), int(anchor[1])])]),
+            list(&[0, 0, 200, 300].map(int)),
+        ]).unwrap();
+        if layout == single {
+            let start = reply.len() - 29;
+            let mut receipt = Reply(reply, start);
+            assert_eq!(receipt.take(), [3]);
+            assert_eq!(receipt.u32(), 1);
+            receipt.u64();
+            assert_eq!(receipt.f64(), 0.5);
+            assert_eq!(7. + receipt.f64(), 9.5);
+            assert!(receipt.is_over());
+        }
+        with_page_snapshot(page, |s| {
+            let values = s.session.values();
+            let fields = |value| {
+                let Value::Record(id) = value else { panic!("expected a record, got {value:?}") };
+                values.record(id).unwrap()
+            };
+            let field = |record, name: &str| {
+                let (names, items) = fields(record);
+                items[names.iter().position(|&key| values.string(key).unwrap() == name).unwrap()]
+            };
+            let numbers = |record| ["x", "y", "w", "h"].map(|key| values.double(field(record, key)).unwrap());
+            let check_box = |record, expected| {
+                assert_eq!(fields(record).0.len(), 4);
+                assert_eq!(numbers(record), expected);
+            };
+            let got = s.session.state()[0];
+            let landing = if layout == single {
+                assert_eq!(numbers(got), [10., 20., 10., 10.]);
+                check_box(field(got, "snapshot"), snapshot.map(|n| n as f64));
+                got
+            } else {
+                let Value::List(id) = got else { panic!() };
+                let [first, last] = values.list(id).unwrap() else { panic!() };
+                check_box(field(*first, "content"), [4., 5., 20., 10.]);
+                assert_eq!(numbers(*last), [-90., 110., 60., 20.]);
+                assert_eq!(["since", "r", "tw", "th"].map(|key| values.double(field(*last, key)).unwrap()), [7., 6., 40., 30.]);
+                assert_eq!(field(*last, "ghost"), Value::Null);
+                check_box(field(*last, "snapshot"), [-92., 108., 64., 24.]);
+                check_box(field(*last, "content"), [0., 0., 40., 30.]);
+                check_box(field(*last, "union"), [0., -35., 40., 65.]);
+                assert_eq!(field(*last, "count"), Value::Int(2));
+                assert_eq!(field(*last, "index"), Value::Int(1));
+                assert_eq!(values.text(field(*last, "id")).unwrap(), "send");
+                *last
+            };
+            let anchors = field(landing, "anchors");
+            assert_eq!(fields(anchors).0.len(), 1);
+            let point = field(anchors, "text");
+            assert_eq!(fields(point).0.len(), 2);
+            let expected = if layout == single { [11., 22.] } else { [-80., 115.] };
+            assert_eq!(["x", "y"].map(|key| values.double(field(point, key)).unwrap()), expected);
+        }).unwrap();
+        assert!(crate::free(page));
+    }
+}

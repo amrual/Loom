@@ -5,28 +5,44 @@ import LoomCore
 final class GridTextLayout: TextEditorLines {
     static let cell = CGSize(width: 10, height: 20)
 
-    override func given() -> TextEditorGiven? {
+    override func writeLayout(to packet: inout TextEditorPacket) {
         let cell = Self.cell, columns = max(1, Int(width / cell.width)), length = text.length
-        var lines: [TextEditorGiven.Line] = [], start = 0
+        packet.flag(true)
+        packet.numbers(cell.height, cell.height)
+        packet.flag(true)
+        var start = 0, height: CGFloat = 0, widest: CGFloat = 0
         while start < length {
-            var cells: [TextEditorGiven.Line.Cell] = [], end = start
+            var cells: [NSRange] = [], end = start
             while end < length, end - start < columns, characters.character(at: end) != 10 {
-                let letter = characters.rangeOfComposedCharacterSequence(at: end), x = CGFloat(end - start) * cell.width
-                cells.append(.init(range: letter, minX: x, maxX: x + CGFloat(letter.length) * cell.width, isRightToLeft: false))
+                let letter = characters.rangeOfComposedCharacterSequence(at: end)
+                cells.append(letter)
                 end = NSMaxRange(letter)
             }
-            let shown = CGFloat(end - start) * cell.width, rect = CGRect(x: 0, y: CGFloat(lines.count) * cell.height, width: width, height: cell.height)
+            let shown = CGFloat(end - start) * cell.width
             if end < length, characters.character(at: end) == 10 {
-                cells.append(.init(range: NSRange(location: end, length: 1), minX: shown, maxX: max(shown, width), isRightToLeft: false))
+                cells.append(NSRange(location: end, length: 1))
                 end += 1
             }
-            lines.append(.init(range: NSRange(location: start, length: end - start), rect: rect, used: CGRect(x: 0, y: rect.minY, width: shown, height: cell.height), baseline: 15, cells: cells))
+            packet.flag(true)
+            packet.range(NSRange(location: start, length: end - start))
+            packet.numbers(0, height, width, cell.height, 0, height, shown, cell.height, 15)
+            for letter in cells {
+                let x = CGFloat(letter.location - start) * cell.width
+                let right = characters.character(at: letter.location) == 10 ? max(shown, width) : x + CGFloat(letter.length) * cell.width
+                packet.flag(true)
+                packet.range(letter)
+                packet.numbers(x, right)
+            }
+            packet.flag(false)
+            packet.flag(false)
+            widest = max(widest, shown)
+            height += cell.height
             start = end
         }
-        let height = CGFloat(lines.count) * cell.height, widest = lines.map(\.used.width).max() ?? 0
         let opens = text.string.unicodeScalars.last.map(Self.lineBreaks.contains) ?? true
-        return TextEditorGiven(used: CGRect(x: 0, y: 0, width: widest, height: height + (opens ? cell.height : 0)),
-                               extra: opens ? CGRect(x: 0, y: height, width: width, height: cell.height) : .zero, lines: lines, heights: CGPoint(x: cell.height, y: cell.height))
+        packet.flag(false)
+        packet.numbers(0, 0, widest, height + (opens ? cell.height : 0))
+        packet.rect(opens ? CGRect(x: 0, y: height, width: width, height: cell.height) : .zero)
     }
 }
 

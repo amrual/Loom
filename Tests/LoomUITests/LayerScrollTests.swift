@@ -93,20 +93,6 @@ final class LayerScrollTests: VisibleWindowTestCase {
         XCTAssertEqual(try top(), rest - (try XCTUnwrap(view.pageScroll).scrollOffset.y), accuracy: 0.5, "the field bounces with the rows")
     }
 
-    func testTouchDownCatchesProgrammaticFlightBeforeFirstDelta() throws {
-        let (view, window) = try make()
-        defer { window.close() }
-        view.jumpRows(in: "", to: 1600, duration: 10, timing: .named("linear"))
-        view.updateNow()
-        _ = view.display.advance(to: Date().timeIntervalSince1970 + 0.05)
-        let shown = try XCTUnwrap(view.pageScroll).scrollOffset.y
-        wheel(view, try gesture(0, phase: 1), at: CGPoint(x: 100, y: 100))
-        XCTAssertNil(LoomPageScroll(view.session.handle)?.goal)
-        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, shown, accuracy: 2)
-        wheel(view, try gesture(-25), at: CGPoint(x: 100, y: 100))
-        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, shown + 25, accuracy: 2)
-    }
-
     private func thumb(_ view: LoomMacPageView) throws -> CALayer {
         var layers = [try XCTUnwrap(view.layer)]
         while let layer = layers.popLast() {

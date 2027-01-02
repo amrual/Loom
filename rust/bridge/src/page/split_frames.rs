@@ -19,6 +19,7 @@ struct Window {
     id: u64,
     stage: Stage,
     now: f64,
+    has_owner: bool,
 }
 
 impl Drop for Window {
@@ -29,7 +30,7 @@ impl Drop for Window {
 
 impl Window {
     fn open(now: f64) -> Self {
-        let mut window = Self { id: 0, stage: Stage::open(SPLIT), now };
+        let mut window = Self { id: 0, stage: Stage::open(SPLIT), now, has_owner: false };
         window.stage.size = [1000., 300.];
         let plan = split::tell(0, window.stage.id, LoomSplitHost { now, ..split::tests::host(false) }, LoomSplitAsk::default(), None, None);
         let _ = split::decode_acts(plan.acts);
@@ -42,7 +43,7 @@ impl Window {
     }
 
     fn tell(&self, ask: LoomSplitAsk) -> (LoomSplitPlan, Vec<u32>) {
-        let host = LoomSplitHost { now: self.now, ..split::tests::host(false) };
+        let host = LoomSplitHost { now: self.now, has_owner: self.has_owner, ..split::tests::host(false) };
         let plan = split::tell(self.id, self.stage.id, host, ask, Some(&[LIVE; 2]), None);
         let acts = split::decode_acts(plan.acts);
         (plan, acts.iter().map(|act| act.kind).collect())
@@ -165,6 +166,29 @@ fn a_slide_runs_with_the_frames_of_the_page_and_the_host_asks_only_for_what_the_
     assert!(seams.is_sorted() && seams.iter().any(|&seam| seam > 300. && seam < 400.), "{seams:?}");
     window.stage.draw(100., &[]);
     assert_eq!((window.list().width, window.steps()), (400., 0));
+}
+
+#[test]
+fn a_pane_in_the_page_of_its_owner_slides_in_when_only_the_display_gives_frames() {
+    let mut window = Window::open(f64::NAN);
+    window.has_owner = true;
+    window.stage.on_mac = true;
+    window.stage.draw(0., &[]);
+    assert_eq!(super::advance_display(window.stage.id, 0.01), Some(true));
+    window.tell(split::tests::slide_in(3, 300.));
+    window.lay_out();
+    window.stage.draw(0.02, &[]);
+    assert!(window.moves());
+    while window.moves() {
+        let time = window.stage.time + 0.01;
+        assert!(time < 10., "the slide ends");
+        assert_eq!(super::advance_display(window.stage.id, time), Some(false));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        window.stage.draw(time, &[]);
+        assert_eq!(window.steps(), 1);
+        assert!(!window.tell(LoomSplitAsk::default()).1.contains(&19), "a step draws nothing in the page of the split view");
+    }
+    assert_eq!(super::advance_display(window.stage.id, 20.), Some(true));
 }
 
 #[test]

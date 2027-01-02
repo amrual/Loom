@@ -1,4 +1,6 @@
 import AppKit
+import CLoomBridge
+import LoomBridge
 import LoomCore
 
 extension LoomTextKitEditor {
@@ -8,13 +10,6 @@ extension LoomTextKitEditor {
         spellDocumentTag = tag
         return tag
     }
-
-    @objc func toggleContinuousSpellChecking(_ sender: Any?) { _ = performTextAction("toggleContinuousSpellChecking:") }
-    @objc func toggleGrammarChecking(_ sender: Any?) { _ = performTextAction("toggleGrammarChecking:") }
-    @objc func toggleAutomaticSpellingCorrection(_ sender: Any?) { _ = performTextAction("toggleAutomaticSpellingCorrection:") }
-    @objc func toggleAutomaticQuoteSubstitution(_ sender: Any?) { _ = performTextAction("toggleAutomaticQuoteSubstitution:") }
-    @objc func toggleAutomaticDashSubstitution(_ sender: Any?) { _ = performTextAction("toggleAutomaticDashSubstitution:") }
-    @objc func toggleAutomaticTextReplacement(_ sender: Any?) { _ = performTextAction("toggleAutomaticTextReplacement:") }
 
     @objc func applySpellingGuess(_ sender: Any?) {
         if let choice = choice(sender) { apply(choice) }
@@ -103,52 +98,72 @@ extension LoomTextKitEditor {
 
     public func standardMenu(for event: NSEvent?) -> NSMenu {
         let point = event.flatMap { event in view.map { $0.convert(event.locationInWindow, from: nil) } }
-        var menu = self.menu(at: point, guesses: { spellingGuesses(textStorage.string, $0, documentTag) }, lookUpTitle: Self.lookUpTitle)
-        if #available(macOS 13.0, *) { menu.sharesSelection = selection.length > 0 }
-        return nativeMenu(menu.items)
-    }
-
-    private func nativeMenu(_ items: [TextEditorMenuItem], title: String = "") -> NSMenu {
-        let menu = NSMenu(title: title)
-        for item in items { menu.addItem(nativeItem(item)) }
+        let choices = self.menu(at: point) { spellingGuesses(textStorage.string, $0, documentTag) }
+        let menu = NSMenu()
+        Self.addItems(to: menu, target: self, misspelling: choices.misspelling, lookup: choices.lookUp)
         return menu
     }
 
-    private func nativeItem(_ item: TextEditorMenuItem) -> NSMenuItem {
-        switch item {
-        case .separator, .note, .choice:
-            return Self.menuItem(item, target: self)
-        case .share:
-            guard #available(macOS 13.0, *) else { return .separator() }
-            return NSSharingServicePicker(items: [plainString(in: selection)]).standardShareMenuItem
-        case let .command(fallback, action):
-            return commandItem(Self.stockTitle(action, fallback), action)
-        case let .submenu(fallback, action, items):
-            let title = Self.stockTitle("menu:" + action, fallback)
-            let submenu = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            submenu.submenu = nativeMenu(items, title: title)
-            return submenu
+    static func addItems(to menu: NSMenu, target: AnyObject, misspelling: LoomMisspelling?, lookup: TextEditorSpellingChoice? = nil) {
+        let editor = target as? LoomTextKitEditor
+        var share = false
+        if #available(macOS 13.0, *), let editor { share = editor.selection.length > 0 }
+        var packet = TextEditorPacket()
+        packet.byte(8)
+        packet.flag(misspelling != nil)
+        packet.count(misspelling?.guesses.count ?? 0)
+        packet.flag(lookup != nil)
+        packet.flag(share)
+        packet.flag(editor == nil)
+        guard let bytes = try? loom_editor_lay(0, packet.bytes, packet.bytes.count).bytes() else { return }
+        var reader = LoomRustReader(bytes)
+        let titles = editor?.textCheckingMenuTitles ?? TextCheckingMenuTitles()
+        func item() -> NSMenuItem? {
+            guard let kind = reader.byte() else { return nil }
+            switch kind {
+            case 0: return .separator()
+            case 1:
+                guard let title = reader.text(), let action = reader.text(), let setting = reader.byte() else { return nil }
+                let command = NSMenuItem(title: stockTitle(action, title), action: NSSelectorFromString(action), keyEquivalent: "")
+                if let editor, let toggle = LoomEditorChecking(rawValue: UInt32(setting)), let key = checkingSetting(toggle) {
+                    command.state = editor[keyPath: key] ? .on : .off
+                }
+                return command
+            case 2:
+                guard let fallback = reader.text(), let action = reader.text(), let count = reader.count() else { return nil }
+                let title = stockTitle("menu:" + action, fallback)
+                let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                let submenu = NSMenu(title: title)
+                for _ in 0..<count {
+                    guard let child = item() else { return nil }
+                    submenu.addItem(child)
+                }
+                parent.submenu = submenu
+                return parent
+            case 3:
+                guard #available(macOS 13.0, *), let editor else { return nil }
+                return NSSharingServicePicker(items: [editor.plainString(in: editor.selection)]).standardShareMenuItem
+            case 4:
+                let note = NSMenuItem(title: titles.noGuesses, action: nil, keyEquivalent: "")
+                note.isEnabled = false
+                return note
+            default:
+                guard let action = reader.text() else { return nil }
+                let title: String, choice: TextEditorSpellingChoice
+                if kind == 5, let lookup {
+                    title = lookUpTitle(lookup.word)
+                    choice = lookup
+                } else if let misspelling {
+                    let index = Int(kind) - 8
+                    let replacement = misspelling.guesses.indices.contains(index) ? misspelling.guesses[index] : nil
+                    title = replacement ?? (kind == 6 ? titles.ignoreSpelling : titles.learnSpelling)
+                    choice = TextEditorSpellingChoice(range: misspelling.range, word: misspelling.word, replacement: replacement)
+                } else { return nil }
+                let command = NSMenuItem(title: title, action: NSSelectorFromString(action), keyEquivalent: "")
+                (command.target, command.representedObject) = (target, choice)
+                return command
+            }
         }
-    }
-
-    static func menuItem(_ item: TextEditorMenuItem, target: AnyObject) -> NSMenuItem {
-        switch item {
-        case let .note(title):
-            let note = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            note.isEnabled = false
-            return note
-        case let .choice(title, action, choice):
-            let command = NSMenuItem(title: title, action: NSSelectorFromString(action), keyEquivalent: "")
-            (command.target, command.representedObject) = (target, choice)
-            return command
-        default:
-            return .separator()
-        }
-    }
-
-    private func commandItem(_ title: String, _ action: String) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: NSSelectorFromString(action), keyEquivalent: "")
-        if let key = Self.checkingSetting(action) { item.state = self[keyPath: key] ? .on : .off }
-        return item
+        while let command = item() { menu.addItem(command) }
     }
 }

@@ -173,7 +173,13 @@ public final class LoomWindowScale: NSObject {
     public static let didChange = Notification.Name("LoomWindowScaleDidChange")
     public static let didLayout = Notification.Name("LoomWindowScaleDidLayout")
 
-    let windows = LoomScaledWindows(instantly: LoomLayerTransaction.instantly) { step, window in
+    let windows = LoomScaledWindows(instantly: { changes in
+        LoomLayerTransaction.joinRunLoopCommit()
+        LoomLayerTransaction.still {
+            CATransaction.setAnimationDuration(0)
+            changes()
+        }
+    }) { step, window in
         NotificationCenter.default.post(name: step == .changed ? LoomWindowScale.didChange : LoomWindowScale.didLayout, object: window)
     }
 

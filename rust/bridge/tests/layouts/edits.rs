@@ -665,3 +665,88 @@ fn list_ops_only_reevaluate_the_badge_and_muted_bindings() {
     view.layout();
     assert_eq!(view.value_of("r0", PropKey::Opacity), Some(0.5.into()));
 }
+
+const LEASE_ROWS: &str = r#"state rows = []
+state show = true
+ScrollView {
+    List(spacing: 0) {
+        if show {
+            for row in rows key row.k {
+                Text(row.k).frame(height: row.h).fillWidth().id("m" + row.k)
+            }.rowHeight(row.h)
+        }
+    }
+}.fillHeight()"#;
+
+fn leased_record(key: &str, height: i64) -> Value {
+    record([("k", key.into()), ("h", height.into()), ("rev", 1.into())])
+}
+
+#[test]
+fn a_lease_needs_a_trusted_list_and_a_key_local_to_its_row() {
+    use loom_runtime::model::Trust;
+    for trust in [Trust::Untrusted, Trust::App] {
+        let mut view = View::new(LEASE_ROWS, &[], Opening { size: [240., 80.], trust, ..CHAT });
+        let list = view.session().instances()[view.lists()[0]].node.0;
+        let scroll = view.session().instances()[0].node.0;
+        assert!(view.page.with_session(|s| s.lease_lists(vec![scroll])).is_err());
+        let accepted = view.page.with_session(|s| s.lease_lists(vec![list])).is_ok();
+        assert_eq!(accepted, trust == Trust::App);
+        view.change("rows", list_rows(4));
+        view.build(0..4);
+        assert_eq!(view.frame(view.named("mr0"))[3], 40.);
+        view.change("show", false);
+        assert!(view.lists().is_empty());
+        let show = loom_runtime::session::Event::Set(loom_runtime::model::SlotId(1), loom_runtime::session::Input::Bool(true));
+        view.page.with_session(|s| s.step(&[show])).unwrap();
+        view.layout();
+        assert_eq!(view.lists().len(), 1);
+    }
+    let source = format!("state prefix = \"prefix\"\n{}", LEASE_ROWS.replace("key row.k", "key prefix + row.k"));
+    let mut view = View::new(&source, &[("rows", list_rows(1))], CHAT);
+    let list = view.session().instances()[view.lists()[0]].identity;
+    let found = view.page.with_session(|s| s.lazy_index_in(list, loom_runtime::session::Input::Text("prefixr0"), None)).unwrap();
+    assert_eq!(found, Some(0));
+}
+
+fn list_rows(count: usize) -> Value {
+    list((0..count).map(|index| leased_record(&format!("r{index}"), 40)))
+}
+
+#[test]
+fn a_moved_or_reinserted_row_keeps_its_identity_until_its_key_changes() {
+    let opening = Opening { size: [240., 80.], ..CHAT };
+    let mut view = View::new(LEASE_ROWS, &[("rows", list_rows(12))], opening);
+    let identity = |view: &View, id: &str| view.identity(view.named(id));
+    let original = identity(&view, "mr0");
+    send(&mut view, "rows", None, &[Edit::Move("r0".into(), 1, Some(0))]);
+    view.layout();
+    assert_eq!(identity(&view, "mr0"), original);
+    send(&mut view, "rows", None, &[Edit::Remove("r0".into(), Some(1)), Edit::Insert(0, leased_record("r0", 40))]);
+    view.layout();
+    assert_eq!(identity(&view, "mr0"), original);
+    let mut view = View::new(LEASE_ROWS, &[("rows", list_rows(30))], Opening { size: [240., 80.], ..CHAT });
+    let first = identity(&view, "mr0");
+    let stable = identity(&view, "mr1");
+    send(&mut view, "rows", None, &[Edit::Patch("r0".into(), "k", "patched".into(), Some(0))]);
+    view.layout();
+    let patched = identity(&view, "mpatched");
+    assert_ne!(patched, first);
+    assert_eq!(identity(&view, "mr1"), stable);
+    send(&mut view, "rows", None, &[
+        Edit::Move("r1".into(), 0, Some(1)),
+        Edit::Update("patched".into(), leased_record("updated", 40), Some(1)),
+    ]);
+    view.layout();
+    assert_ne!(identity(&view, "mupdated"), patched);
+    assert_eq!(identity(&view, "mr1"), stable);
+}
+
+#[test]
+fn replacement_rows_have_heights_before_they_are_shown() {
+    let items = list((0..600).map(|i| leased_record(&format!("r{i}"), if i % 2 == 0 { 40 } else { 86 })));
+    let mut view = View::new(LEASE_ROWS, &[("rows", items)], Opening { size: [240., 80.], ..CHAT });
+    assert_eq!(view.facts().heights[541], 86.);
+    assert_eq!(view.geometry().offsets[541], 34060.);
+    assert!(!view.rows(0).contains(&541));
+}

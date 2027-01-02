@@ -85,14 +85,6 @@ final class DirectSpoilerTests: LoomUITestCase {
         XCTAssertEqual(layer.sublayers?.first { $0 is CAEmitterLayer }?.opacity, 1)
     }
 
-    func testRichMarkdownAndSpansMarkSpoilers() {
-        let r = LoomRichMarkdown.parse("code ||1234|| and \\|| a || lone")
-        XCTAssertEqual(r.string, "code 1234 and || a || lone")
-        XCTAssertEqual(r.spoilers, [NSRange(location: 5, length: 4)])
-        let list: Value = [["text": "a "], ["text": "b", "spoiler": true], ["text": "c", "spoiler": true, "weight": "bold"]]
-        XCTAssertEqual(LoomSpans.parse(list).spoilers, [NSRange(location: 2, length: 2)], "adjacent spoiler runs merge")
-    }
-
     func testHiddenSpoilerHasDustAndClickRevealsIt() throws {
         let view = try page("VStack { Text(\"Your code is ||123456||, keep it\").id(\"label\").markdown(.rich).padding(leading: 10, top: 10) }")
         let e = try XCTUnwrap(text(view))

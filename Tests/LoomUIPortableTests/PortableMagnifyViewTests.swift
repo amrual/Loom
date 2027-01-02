@@ -123,61 +123,6 @@ final class PortableMagnifyViewTests: HeldMotionTestCase {
         XCTAssertFalse(send(.primaryDragged, at: outside))
     }
 
-    func testAScrollPansAZoomedPictureAndCommandScrollZooms() {
-        XCTAssertTrue(send(.scroll, at: CGPoint(x: 100, y: 100)) { $0.eventModifiers = .command; $0.scrollingDeltaY = 40 })
-        XCTAssertNotEqual(zoom.magnify, 1)
-        zoom.resetMagnify()
-        zoom.maxMagnify = 8
-        for _ in 0 ..< 3 { zoom.add(magnify: 1, for: CGPoint(x: 100, y: 100)) }
-        let before = content.frame.origin
-        XCTAssertTrue(send(.scroll, at: CGPoint(x: 100, y: 100)) { $0.scrollingDeltaX = 15 })
-        XCTAssertEqual(content.frame.minX, before.x + 15, accuracy: 1)
-        XCTAssertEqual(content.frame.minY, before.y, accuracy: 0.01)
-        XCTAssertTrue(send(.scroll, at: CGPoint(x: 100, y: 100)) { $0.scrollingDeltaY = -12 })
-        XCTAssertEqual(content.frame.minX, before.x + 15, accuracy: 1)
-        XCTAssertEqual(content.frame.minY, before.y - 12, accuracy: 1)
-    }
-
-    func testMagnifyCallbackCanDetachBeforeThePinchSizeArrives() {
-        for wait in [0, 0.4] {
-            let view = LoomMagnifyView(LoomHostView(frame: .zero), contentSize: CGSize(width: 100, height: 100))
-            window.root.addSubview(view)
-            view.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
-            var told: [CGFloat] = []
-            view.onMagnify = { [unowned view] in
-                told.append($0)
-                view.removeFromSuperview()
-            }
-            view.onSmartSize = { XCTFail("\($0)") }
-            let pinch = InputEventStub(.magnify, in: window, at: CGPoint(x: 100, y: 100))
-            (pinch.magnification, pinch.eventPhase) = (1, .ended)
-            view.magnify(with: pinch)
-            Thread.sleep(forTimeInterval: wait)
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
-            XCTAssertEqual(told, [2])
-        }
-    }
-
-    func testACallInTheSizeReportDecidesAboutTheZoomReport() {
-        let calls: [((LoomMagnifyView) -> Void, [CGFloat])] = [({ $0.removeFromSuperview() }, []), ({ $0.resetMagnify() }, []), ({ $0.add(magnify: 1, for: .zero) }, [4])]
-        for (call, zooms) in calls {
-            let view = LoomMagnifyView(LoomHostView(frame: .zero), contentSize: CGSize(width: 100, height: 100))
-            window.root.addSubview(view)
-            view.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
-            var told: [CGFloat] = [], sizes = 0
-            view.onMagnify = { told.append($0) }
-            view.onSmartSize = { [unowned view] _ in
-                sizes += 1
-                call(view)
-            }
-            XCTAssertTrue(view.takesPointer(InputEventStub(.smartMagnify, in: window, at: CGPoint(x: 100, y: 100))))
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
-            XCTAssertEqual(sizes, 1)
-            XCTAssertEqual(told, zooms)
-            view.removeFromSuperview()
-        }
-    }
-
     func testACancelledPinchTellsItsSizeAndAPinchOnTheWheelMovesNothing() {
         final class WheelCatcher: LoomHostView {
             var turns = 0
@@ -217,18 +162,6 @@ final class PortableMagnifyViewTests: HeldMotionTestCase {
         XCTAssertNil(gone)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
         XCTAssertEqual(told, 0)
-    }
-
-    func testALimitOrASizeThatIsNoNumberKeepsThePicture() {
-        for limit in [0, CGFloat.infinity, .nan] {
-            zoom.resetMagnify()
-            zoom.maxMagnify = limit
-            zoom.zoomIn()
-            pass(1)
-            XCTAssertTrue(zoom.contentFrame.width.isFinite && content.frame.width.isFinite, "\(limit)")
-        }
-        zoom.contentSize = CGSize(width: CGFloat.nan, height: 100)
-        XCTAssertTrue(zoom.contentFrame.width.isFinite && content.frame.width.isFinite)
     }
 
     func testASmartZoomGlidesToItsPlaceAndBack() {

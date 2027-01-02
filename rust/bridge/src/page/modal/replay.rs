@@ -157,6 +157,50 @@ fn a_page_names_the_facts_of_its_sheet_and_missing_facts_are_ordinary() {
 }
 
 #[test]
+fn every_entrance_gives_the_page_its_own_steps() {
+    let source = [4., 6., 60., 90.];
+    let from = source.map(Double);
+    let bounds = [0, 0, 800, 600].map(Int);
+    let target = [250, 200, 300, 200].map(Int);
+    let entrances: &[(Input<'_>, &[&str])] = &[
+        (Null, &["opacity", "position"]),
+        (Text("bottom"), &["opacity", "position"]),
+        (Text("scale"), &["opacity", "spring"]),
+        (Text("rect"), &["opacity", "position", "scaleX", "scaleY"]),
+        (Text("none"), &["opacity"]),
+        (Text("alpha"), &[]),
+        (Text("background"), &[]),
+    ];
+    for &(motion, expected) in entrances {
+        let page = open();
+        let facts = [("motion", motion), ("from", List(&from))];
+        let sheet = [Text("sheet"), A, Int(0), Record(&facts), Bool(false), List(&bounds), Int(0), Bool(false), Bool(false)];
+        ask(&page, &sheet, |opening| {
+            let kind = field(opening, "motion");
+            let ordinary = ask(&page, &[Text("present"), A, kind, Bool(false), Null], |reply| {
+                matches!(field(reply, "ordinary"), Bool(true))
+            });
+            let args = [kind, Bool(false), Bool(ordinary), Bool(false), field(opening, "from"), List(&target), Null];
+            page.page(|live| {
+                let answer = plan(&mut live.page, "enterSheet", &args).unwrap();
+                let values = live.page.session().values();
+                let Value::List(steps) = values.lookup(answer, "body").unwrap() else { panic!() };
+                let steps = values.list(steps).unwrap();
+                let properties: Vec<_> = steps.iter().map(|&step| {
+                    values.text(values.lookup(step, "property").unwrap()).unwrap()
+                }).collect();
+                assert_eq!(properties, expected, "{motion:?}");
+                if matches!(motion, Text("rect")) {
+                    let Value::List(rect) = values.lookup(steps[1], "source").unwrap() else { panic!() };
+                    let sides: Vec<_> = values.list(rect).unwrap().iter().map(|&side| values.double(side).unwrap()).collect();
+                    assert_eq!(sides, source);
+                }
+            });
+        });
+    }
+}
+
+#[test]
 fn sheet_close_uses_live_motion_settings_and_only_lands_a_held_region() {
     let page = open();
     for (owner, (success, callback, live, animated, morphs, reduced, expected)) in [

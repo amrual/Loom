@@ -31,7 +31,6 @@ extension LoomView {
     }
 
     func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? { surface.hit(p, match) }
-    func drawnContains(_ e: Element, _ p: CGPoint) -> Bool { hit(runtime.root, p) { $0 === e } != nil }
 
     func drawnFrameInRoot(_ e: Element) -> CGRect { LoomViewInspection(self).drawnFrameInRoot(e) }
 

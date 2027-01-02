@@ -1,5 +1,6 @@
 use super::{queries::query, stage::{Reply, Stage, near, within}};
 use loom_runtime::{layout::tree::Kind, session::Input};
+use Input::{Bool, Double, Int, List, Text};
 
 /// The pages one wheel packet turns: the pager that owns the swipe and each pager's new offset.
 type Turn = Option<(u64, Vec<(u64, f64)>)>;
@@ -510,4 +511,502 @@ fn mac_page_distinguishes_a_pager_a_strip_and_a_drag_target() {
     }
     page.draw(0., &[("page", Int(0))]);
     assert_eq!(query(page.id, &[Text("pagerBlocksSwipeBack")]).unwrap(), [0]);
+}
+
+const TABS: &str = r#"
+state page = 0
+state pos = 0.0
+state anim = false
+state positions = []
+VStack(spacing: 0) {
+    Segments(titles: ["One", "Two", "Three"], selected: page, position: pos, compact: true).frame(width: 300, height: 30).id("tabs")
+    Pager(selection: $page) {
+        ScrollView { VStack(spacing: 0) { for i in range(30) { Text("a\(i)").frame(height: 40) } } }.id("p0")
+        ScrollView { VStack(spacing: 0) { for i in range(30) { Text("b\(i)").frame(height: 40) } } }.id("p1")
+        ScrollView { VStack(spacing: 0) { for i in range(30) { Text("c\(i)").frame(height: 40) } } }.id("p2")
+    }.onPage {
+        pos = position
+        anim = animated
+        positions.append(position)
+    }.fillWidth().fillHeight().id("pager")
+}
+on key(name) { if name == "tab" { page = (page + 1) % 3 } }
+"#;
+
+fn tabs(source: &str, rtl: bool) -> Stage {
+    let mut stage = Stage::open(source);
+    stage.size = [400., 330.];
+    stage.right_to_left = rtl;
+    stage.on_mac = true;
+    stage.draw(3000., &[]);
+    stage
+}
+
+fn gesture(stage: &mut Stage, steps: &[(i32, f64, i64)]) {
+    for &(ms, dx, phase) in steps {
+        stage.time = 3000. + ms as f64 / 1000.;
+        stage.touch(3, [200., 180.], &[Double(dx), Double(0.), Int(phase), Int(0), Bool(true), Int(0), Bool(true)]);
+    }
+}
+
+fn layout(stage: &Stage) -> (usize, Vec<(bool, bool, [f64; 4])>) {
+    let bytes = query(stage.id, &[Text("pagerLayout"), Int(stage.instance("pager").into())]).unwrap();
+    let mut reply = Reply(&bytes);
+    let count = reply.count();
+    reply.byte();
+    let pages = reply.count();
+    reply.count();
+    reply.count();
+    reply.numbers::<4>();
+    (count, (0..pages).map(|_| {
+        let flags = reply.byte();
+        (flags & 4 != 0, flags & 8 != 0, reply.numbers())
+    }).collect())
+}
+
+fn spring(stage: &Stage) -> Option<[f64; 6]> {
+    let bytes = query(stage.id, &[Text("slidePosition"), Int(stage.instance("pager").into())])?;
+    Some(Reply(&bytes[8..]).numbers())
+}
+
+#[test]
+fn tabs_park_then_follow_and_clamp() {
+    let mut stage = tabs(TABS, false);
+    let (_, pages) = layout(&stage);
+    assert_eq!(pages[0], (true, false, [0., 0., 400., 300.]));
+    for page in &pages[1..] {
+        assert!(!page.0);
+        assert_eq!(page.2[0], 400.);
+    }
+    assert_eq!(query(stage.id, &[Text("pagerBlocksSwipeBack")]).unwrap(), [0]);
+    gesture(&mut stage, &[(0, 0., 1), (16, -30., 4)]);
+    assert!(layout(&stage).1[1].0);
+    assert_eq!(stage.offset("pager"), 0.);
+    assert_eq!(stage.value("positions"), "[]");
+    gesture(&mut stage, &[(32, -30., 4)]);
+    assert_eq!(stage.offset("pager"), 60.);
+    assert_eq!(stage.value("pos"), "0.15");
+    assert_eq!(stage.value("anim"), "false");
+    gesture(&mut stage, &[(48, 500., 4)]);
+    assert_eq!(stage.offset("pager"), 0.);
+    assert_eq!(stage.value("page"), "0");
+}
+
+#[test]
+fn tabs_settle_from_the_finger_in_either_direction() {
+    for (rtl, start, sign) in [(false, 0., 1.), (true, 800., -1.)] {
+        for delta in [60., 30.] {
+            let mut stage = tabs(TABS, rtl);
+            let dx = -sign * delta;
+            let time = if delta == 30. {
+                gesture(&mut stage, &[(0, 0., 1), (16, -dx, 4), (32, -dx, 4), (600, 0., 8)]);
+                assert_eq!(stage.offset("pager"), start);
+                assert!(!layout(&stage).1[1].0);
+                1000
+            } else { 0 };
+            gesture(&mut stage, &[(time, 0., 1), (time+16, dx, 4), (time+32, dx, 4), (time+48, dx, 4)]);
+            let from = start - 3. * dx;
+            assert_eq!(stage.offset("pager"), from);
+            assert!(layout(&stage).1[1].0);
+            near(stage.value("pos").parse().unwrap(), 3. * delta / 400.);
+            gesture(&mut stage, &[(time+600, 0., 8)]);
+            let selected = usize::from(delta > 40.);
+            let to = if selected == 1 { 400. } else { start };
+            assert_eq!(stage.value("page"), selected.to_string());
+            near(stage.value("pos").parse().unwrap(), selected as f64);
+            assert_eq!(stage.value("anim"), "true");
+            assert_eq!(spring(&stage), Some([from, to, 0.4, 3., 1000., 500.]));
+            assert!(layout(&stage).1[0].0);
+            assert_eq!(query(stage.id, &[Text("pagerBlocksSwipeBack")]).unwrap(), [selected as u8]);
+            stage.draw(stage.time + 0.5, &[]);
+            assert_eq!(stage.offset("pager"), to);
+            let pages = layout(&stage).1;
+            assert!(pages[selected].0 && !pages[1-selected].0);
+        }
+    }
+}
+
+fn next_tab(stage: &mut Stage) {
+    stage.ask(&[Text("send"), Double(stage.time), List(&[Int(1), Text("key"), List(&[Text("tab")])])]);
+    stage.draw(stage.time, &[]);
+}
+
+#[test]
+fn tabs_slide_one_slot_for_keys_or_a_far_selection() {
+    for (rtl, page, from, to) in [(false, 1, 0., 400.), (true, 1, 800., 400.), (false, 2, 400., 800.)] {
+        let mut stage = tabs(TABS, rtl);
+        if rtl {
+            assert_eq!(stage.offset("pager"), 800.);
+            assert_eq!(layout(&stage).1[0].2[0], 800.);
+            assert_eq!(query(stage.id, &[Text("pagerBlocksSwipeBack")]).unwrap(), [0]);
+        }
+        if page == 1 {
+            next_tab(&mut stage);
+        } else {
+            stage.draw(stage.time, &[("page", Int(page))]);
+        }
+        assert_eq!(stage.value("page"), page.to_string());
+        let pages = layout(&stage).1;
+        assert!(pages[0].0 && pages[page as usize].0);
+        assert_eq!(pages[0].2[0], from);
+        assert_eq!(pages[page as usize].2[0], to);
+        assert_eq!(pages[1].0, page == 1);
+        assert_eq!(spring(&stage), Some([from, to, 0.4, 3., 1000., 500.]));
+        stage.draw(3000.5, &[]);
+        assert_eq!(stage.offset("pager"), to);
+        assert!(!layout(&stage).1[0].0);
+        if rtl {
+            next_tab(&mut stage);
+            stage.draw(3001., &[]);
+            assert_eq!(stage.offset("pager"), 0.);
+        }
+    }
+}
+
+#[test]
+fn tabs_take_over_a_slide_from_the_presented_offset() {
+    let mut stage = tabs(TABS, false);
+    gesture(&mut stage, &[(0, 0., 1), (16, -60., 4), (32, -60., 4), (48, -60., 4), (600, 0., 8)]);
+    assert!(spring(&stage).is_some());
+    stage.draw(3000.7, &[]);
+    gesture(&mut stage, &[(700, 0., 1), (716, 10., 4)]);
+    assert!(spring(&stage).is_none());
+    let x = stage.offset("pager");
+    assert!(x > 160. && x < 380., "{x}");
+    let pager = stage.element("pager");
+    let shift = |stage: &Stage| stage.page(|live| live.page.snapshot().unwrap().layout.layout.tree.scroll(pager).unwrap().pager_offset);
+    near(shift(&stage), 400. - x);
+    gesture(&mut stage, &[(1300, 0., 8)]);
+    let motion = spring(&stage).unwrap();
+    near(motion[0], x);
+    near(motion[1], 400.);
+    stage.draw(3001.8, &[]);
+    near(shift(&stage), 0.);
+}
+
+#[test]
+fn tabs_consume_momentum_then_let_the_next_vertical_gesture_scroll() {
+    let mut stage = tabs(TABS, false);
+    gesture(&mut stage, &[(0, 0., 1), (16, -30., 4), (32, -30., 4), (600, 0., 8)]);
+    for (ms, dx, dy, phase, momentum) in [
+        (610, 0., -40., 0, 1), (620, 0., -40., 0, 8),
+        (700, 0., 0., 1, 0), (716, -2., -40., 4, 0), (732, 0., -40., 4, 0)
+    ] {
+        stage.time = 3000. + ms as f64 / 1000.;
+        stage.touch(3, [200., 180.], &[Double(dx), Double(dy), Int(phase), Int(momentum), Bool(true), Int(0), Bool(true)]);
+        if momentum != 0 {
+            assert_eq!(stage.offset("p0"), 0.);
+        }
+    }
+    assert!(stage.offset("p0") > 0.);
+    assert_eq!(stage.value("page"), "0");
+}
+
+#[test]
+fn tabs_keep_the_scroll_offset_of_each_page() {
+    let mut stage = tabs(TABS, false);
+    stage.scroll("p0", 200.);
+    stage.draw(stage.time, &[]);
+    assert_eq!(stage.offset("p0"), 200.);
+    for (selected, id, offset) in [(1, "p1", 0.), (0, "p0", 200.)] {
+        stage.draw(stage.time, &[("page", Int(selected))]);
+        stage.draw(stage.time + 0.5, &[]);
+        assert!(!layout(&stage).1[1-selected as usize].0);
+        assert_eq!(stage.offset(id), offset);
+    }
+}
+
+const FRAMED: &str = r#"
+meta widthState = "width"
+meta heightState = "height"
+state width = 400
+state height = 330
+state page = 0
+Pager(selection: $page) {
+    ScrollView { VStack(spacing: 0, alignment: .leading) { for i in range(24) { Text("Post \(i): a long line of news text that wraps over several lines and is cut after the third one when the column gets narrow").lineLimit(3).padding(h: 12, v: 8) } } }.frame(width: width, height: height).id("p0")
+    ScrollView { VStack(spacing: 0, alignment: .leading) { for i in range(24) { Text("Post \(i): a long line of news text that wraps over several lines and is cut after the third one when the column gets narrow").lineLimit(3).padding(h: 12, v: 8) } } }.frame(width: width, height: height).id("p1")
+}.frame(width: width, height: height).id("pager")
+"#;
+
+const LISTS: &str = r#"
+state page = 0
+state pos = 0.0
+state first = []
+state second = []
+state third = []
+component Rows(rows) {
+    ScrollView { List(spacing: 0) { for r in rows key r.id {
+        VStack(spacing: 2, alignment: .leading) {
+            HStack { Text(r.title).lineLimit(1); Spacer(); if r.count > 0 { Text("\(r.count)") } }
+            Text(r.text)
+        }.padding(h: 12, v: 8).fillWidth()
+    } } }.fillWidth().fillHeight()
+}
+VStack(spacing: 0) {
+    Text("header").frame(height: 30)
+    Pager(selection: $page) {
+        ZStack { Rows(rows: first) }.id("p0")
+        ZStack { Rows(rows: second) }.id("p1")
+        ZStack { Rows(rows: third) }.id("p2")
+    }.onPage { pos = position }.fillWidth().fillHeight().id("pager")
+}
+on key(name) { if name == "tab" { page = (page + 1) % 3 } }
+"#;
+
+fn labels(stage: &Stage, name: &str) -> Vec<(String, bool, [f64; 4])> {
+    let slot = stage.element(name);
+    stage.page(|live| {
+        let snap = live.page.snapshot().unwrap();
+        let layout = snap.layout;
+        layout.layout.tree.nodes.iter().enumerate().filter_map(|(i, node)| {
+            if node.kind != Kind::Text || !layout.is_inside(i as u32, slot) { return None }
+            let f = node.frame;
+            let instance = layout.instance(i as u32)?;
+            let text = layout.searched_text(snap.session, instance).unwrap()?.text;
+            Some((text, node.has(loom_runtime::layout::tree::bit::MEASURED), [f.x, f.y, f.width, f.height]))
+        }).collect()
+    })
+}
+
+fn resize(stage: &mut Stage, width: f64, live_resize: bool) {
+    stage.size[0] = width;
+    stage.ask(&[Text("send"), Double(stage.time), List(&[Int(0), Input::Null, Double(width), Double(330.)])]);
+    stage.page(|live| {
+        let options = loom_runtime::page::HostPlacement {
+            curve: None, heights: vec![], holds_hidden_pages: true, resize: live_resize, reflow: false,
+            margin: 200., least_pass_limit: 16_384, measures_per_view: 64, fractional: false,
+        };
+        live.surface.viewport.width = width;
+        live.page.place_host_frames(&mut live.metrics, live.surface, options, &[], vec![], (false, 0, None)).unwrap();
+    });
+}
+
+#[test]
+fn tabs_resize_only_the_shown_page_until_a_selection_or_swipe() {
+    for swipe in [false, true] {
+        let mut stage = tabs(FRAMED, false);
+        let pages = layout(&stage).1;
+        assert_eq!(pages[0].2, [0., 0., 400., 330.]);
+        assert_eq!(pages[1].2, [400., 0., 400., 330.]);
+        let hidden = labels(&stage, "p1");
+        assert_eq!(hidden.len(), 24);
+        assert!(hidden.iter().all(|label| !label.1));
+        let width = if swipe { 360 } else { 340 };
+        if swipe {
+            resize(&mut stage, 360., true);
+        } else {
+            for w in (width..=398).rev().step_by(2) {
+                resize(&mut stage, f64::from(w), true);
+            }
+        }
+        let w = f64::from(width);
+        let pages = layout(&stage).1;
+        assert_eq!(pages[0].2, [0., 0., w, 330.]);
+        assert_eq!(pages[1].2, [w, 0., w, 330.]);
+        assert!(!pages[1].0);
+        assert!(labels(&stage, "p1").iter().all(|label| !label.1));
+        let visible = |stage: &Stage, name| labels(stage, name).into_iter().filter(|label| label.2[1] < 330.).collect::<Vec<_>>();
+        assert!(visible(&stage, "p0").iter().all(|label| label.2[0] + label.2[2] <= w));
+        if swipe {
+            gesture(&mut stage, &[(0, 0., 1), (16, -30., 4)]);
+            assert!(layout(&stage).1[1].0);
+            assert_eq!(visible(&stage, "p1"), visible(&stage, "p0"));
+            gesture(&mut stage, &[(32, -60., 4), (48, -60., 4), (64, -60., 4), (600, 0., 8)]);
+            assert_eq!(stage.value("page"), "1");
+            resize(&mut stage, 350., true);
+            assert_eq!(layout(&stage).1[1].2, [350., 0., 350., 330.]);
+        }
+        if query(stage.id, &[Text("finishResize")]).unwrap() == [1] {
+            let width = stage.size[0];
+            resize(&mut stage, width, false);
+        }
+        assert_eq!(query(stage.id, &[Text("finishResize")]).unwrap(), [0]);
+        if !swipe {
+            assert!(labels(&stage, "p1").iter().all(|label| !label.1));
+            let settled = labels(&stage, "p0");
+            assert!(settled.iter().all(|label| label.2[0] + label.2[2] <= 340.));
+            stage.draw(stage.time, &[("page", Int(1))]);
+            assert_eq!(labels(&stage, "p1"), settled);
+            stage.size[0] = 360.;
+            stage.draw(stage.time, &[("width", Int(360))]);
+        }
+        let settled = labels(&stage, "p1");
+        stage.draw(stage.time, &[("page", Int(0))]);
+        assert_eq!(layout(&stage).1[0].2, [0., 0., stage.size[0], 330.]);
+        assert_eq!(labels(&stage, "p0"), settled);
+    }
+}
+
+const GROWN: &str = "changed while hidden into a much longer text that wraps over several lines in a narrow column of four hundred points or fewer";
+
+fn rows(stage: &Stage, name: &str, long: i64) {
+    let titles: Vec<_> = (0..20).map(|i| format!("{name} {i}")).collect();
+    let texts: Vec<_> = titles.iter().map(|title| format!("{title} grew into a much longer text that wraps over several lines in a narrow column of four hundred points or fewer")).collect();
+    let records: Vec<_> = (0..20).map(|i| {
+        let title = Text(&titles[i]);
+        let grows = (i as i64) < long;
+        [("id", Int(i as i64)), ("title", title), ("count", Int(if grows { i as i64 + 1 } else { 0 })), ("text", if grows { Text(&texts[i]) } else { title })]
+    }).collect();
+    stage.set(name, List(&records.iter().map(|row| Input::Record(row)).collect::<Vec<_>>()));
+}
+
+fn change(stage: &mut Stage, slot: i64, row: i64, text: Option<&str>) {
+    let fields = [("text", Text(text.unwrap_or_default())), ("count", Int(row + 1))];
+    let op = [Int(2), Int(row), Input::Record(&fields), Int(row)];
+    let remove = [Int(3), Int(row), Int(row)];
+    let edits = [List(if text.is_some() { &op } else { &remove })];
+    stage.ask(&[Text("send"), Double(stage.time), List(&[Int(7), Int(slot), Input::Null, Input::Null, List(&edits), Bool(true)])]);
+    stage.draw(stage.time, &[]);
+}
+
+fn feeds() -> Stage {
+    let mut stage = tabs(LISTS, false);
+    for name in ["first", "second", "third"] {
+        rows(&stage, name, 0);
+    }
+    stage.draw(stage.time, &[]);
+    stage
+}
+
+fn check_layout(stage: &mut Stage, index: usize) {
+    let name = format!("p{index}");
+    let key = stage.identity(&name);
+    let frames = |stage: &Stage| labels(stage, &name).into_iter().map(|(text, _, frame)| (text, frame)).collect::<Vec<_>>();
+    stage.draw(stage.time, &[]);
+    let shown = frames(stage);
+    assert!(layout(stage).1[index].0);
+    assert!(!shown.is_empty());
+    query(stage.id, &[Text("invalidateLayout")]).unwrap();
+    stage.draw(stage.time, &[]);
+    assert_eq!(stage.identity(&name), key);
+    assert_eq!(frames(stage), shown);
+}
+
+#[test]
+fn tabs_measure_edited_rows_on_attachment_but_never_during_the_drag() {
+    let mut stage = feeds();
+    for row in 0..4 {
+        change(&mut stage, 3, row, Some(GROWN));
+    }
+    assert!(labels(&stage, "p1").iter().all(|label| !label.1));
+    gesture(&mut stage, &[(0, 0., 1), (16, -30., 4)]);
+    let parked = stage.offset("pager");
+    let (measures, pages) = layout(&stage);
+    assert!(pages[1].0 && !pages[1].1);
+    assert!(labels(&stage, "p1").iter().any(|label| label.1 && label.0 == GROWN));
+    gesture(&mut stage, &[(32, -30., 4), (48, -30., 4)]);
+    assert_eq!(layout(&stage).0, measures);
+    assert_eq!(stage.offset("pager"), 90.);
+    near(stage.value("pos").parse().unwrap(), 0.225);
+    change(&mut stage, 4, 0, Some(GROWN));
+    assert!(labels(&stage, "p2").iter().all(|label| !label.1));
+    check_layout(&mut stage, 1);
+    assert_eq!(parked, 0.);
+}
+
+#[test]
+fn tabs_show_edits_after_two_keys_direct_selection_replacement_or_two_flicks() {
+    for way in 0..4 {
+        let mut stage = feeds();
+        for row in 0..4 {
+            for slot in [3, 4] {
+                change(&mut stage, slot, row, Some(GROWN));
+            }
+        }
+        match way {
+            0 => {
+                next_tab(&mut stage);
+                next_tab(&mut stage);
+            }
+            1 | 2 => {
+                if way == 2 { rows(&stage, "third", 9) }
+                stage.draw(stage.time, &[("page", Int(2))]);
+            }
+            _ => for start in [1000, 1100] {
+                gesture(&mut stage, &[(start, 0., 1), (start+8, -60., 4), (start+16, -60., 4), (start+24, -60., 4), (start+32, 0., 8)]);
+            }
+        }
+        assert_eq!(stage.value("page"), "2", "way {way}");
+        check_layout(&mut stage, 2);
+    }
+}
+
+#[test]
+fn tabs_update_hidden_content_before_selection_or_a_swipe() {
+    for edit in 0..5 {
+        for swipe in [false, true] {
+            let mut stage = feeds();
+            for row in 0..4 {
+                change(&mut stage, 3, row, Some(GROWN));
+            }
+            match edit {
+                0 => stage.size[0] = 300.,
+                1 => stage.wear(&[("text", [1., 1., 1., 1.]), ("background", [0., 0., 0., 1.])]),
+                2 => rows(&stage, "second", 7),
+                3 => change(&mut stage, 3, 2, None),
+                _ => resize(&mut stage, 280., true),
+            }
+            stage.draw(stage.time, &[]);
+            change(&mut stage, 3, 1, Some("short again"));
+            if swipe {
+                gesture(&mut stage, &[(0, 0., 1), (16, -30., 4)]);
+            } else {
+                stage.draw(stage.time, &[("page", Int(1))]);
+            }
+            if edit == 4 && query(stage.id, &[Text("finishResize")]).unwrap() == [1] {
+                resize(&mut stage, 280., false);
+            }
+            check_layout(&mut stage, 1);
+        }
+    }
+}
+
+#[test]
+fn tabs_scroll_a_changed_page_with_its_new_height() {
+    let mut stage = feeds();
+    let height = |stage: &Stage| {
+        let page = stage.element("p1");
+        stage.page(|live| {
+            let snap = live.page.snapshot().unwrap();
+            let tree = &snap.layout.layout.tree;
+            let scroll = tree.id(tree.n(page).laid, 0);
+            tree.content(scroll).height
+        })
+    };
+    let before = height(&stage);
+    for row in 0..4 {
+        change(&mut stage, 3, row, Some(GROWN));
+    }
+    assert_eq!(height(&stage), before);
+    query(stage.id, &[Text("scrollEnqueue"), Text("p1"), Int(1), Text(""), Double(0.), Bool(false), Double(f64::NAN), Bool(true)]).unwrap();
+    stage.draw(stage.time, &[]);
+    assert!(height(&stage) > before);
+    assert!(!layout(&stage).1[1].1);
+}
+
+#[test]
+fn tabs_track_the_pill_during_a_drag_and_spring_back_on_release() {
+    let mut stage = tabs(TABS, false);
+    gesture(&mut stage, &[(0, 0., 1), (16, -30., 4), (32, -100., 4)]);
+    near(stage.value("pos").parse().unwrap(), 0.325);
+    let pill = || query(stage.id, &[Text("segmentSelection"), Text("tabs")]).unwrap();
+    let selection = pill();
+    assert_eq!(selection[4], 0);
+    let slots = query(stage.id, &[Text("segmentSlots"), Text("tabs")]).unwrap();
+    let mut slots = Reply(&slots[32..]);
+    assert_eq!(slots.count(), 3);
+    let first = slots.numbers::<4>();
+    let second = slots.numbers::<4>();
+    within(Reply(&selection[5..]).number(), first[0] * 0.675 + second[0] * 0.325, 0.5);
+    gesture(&mut stage, &[(600, 0., 8)]);
+    assert_eq!(stage.value("page"), "0");
+    assert_eq!(query(stage.id, &[Text("segmentSelection"), Text("tabs")]).unwrap()[4], 1);
+}
+
+#[test]
+fn tabs_direct_keyboard_scroll_to_the_new_selection() {
+    let mut stage = tabs(TABS, false);
+    stage.draw(stage.time, &[("page", Int(1))]);
+    let selected = stage.instance("p1");
+    stage.page(|live| assert_eq!(live.page.wheel_hit(None, false, false, None).unwrap(), Some(selected)));
 }

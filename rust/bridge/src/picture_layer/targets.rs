@@ -21,6 +21,7 @@ const MASK: u32 = 13;
 const DOCUMENT: u32 = 14;
 const HEADLESS: u32 = 15;
 const WINDOW: u32 = 16;
+const BITMAP: u32 = 17;
 const HEADLESS_KEY: &str = "LOOM_HEADLESS";
 
 #[repr(C)]
@@ -45,6 +46,8 @@ pub(crate) struct Target {
     idle: f64,
     content_height: f64,
     rate: u32,
+    bits_per_component: isize,
+    sharing_stride: bool,
 }
 
 static USED: AtomicUsize = AtomicUsize::new(0);
@@ -162,6 +165,13 @@ pub(crate) fn open(target: &mut Target, frame: Rect, scale: f64) -> Option<Canva
             target.accepted = target.ticket == target.generation;
             if target.accepted { target.renderer_device = 0; }
         }
+        BITMAP => {
+            let surface = loom_render::picture::Surface::plan(target.width, target.height, target.bits_per_component, target.sharing_stride)?;
+            target.bytes = surface.stride;
+            target.reuse = usize::from(surface.reuses);
+            target.width = surface.width;
+            target.accepted = true;
+        }
         NATIVE | MASK | DOCUMENT => return bitmap(frame, scale, target.action),
         HEADLESS => return Some(headless(target, std::env::var(HEADLESS_KEY).ok().as_deref())),
         WINDOW => {
@@ -218,7 +228,7 @@ mod tests {
                 minify_nearest: false, magnify_nearest: false,
             },
             device: 0, renderer_device: 0, generation: 0, ticket: 0, idle: 0.,
-            content_height: 0., rate: 0,
+            content_height: 0., rate: 0, bits_per_component: 8, sharing_stride: false,
         }
     }
 
@@ -290,6 +300,28 @@ mod tests {
             assert_eq!((canvas.width, canvas.height), (201, 101));
             let frame = canvas.frame;
             assert_eq!([frame.x, frame.y, frame.width, frame.height], [0., 0., 800., expected]);
+        }
+    }
+
+    #[test]
+    fn bitmap_surface_uses_aligned_rows_only_below_the_pool_limit() {
+        let mut t = target();
+        t.action = BITMAP;
+        t.sharing_stride = true;
+        for (bits, width, height, stride, shared) in [
+            (8, 193, 22, 832, 208), (8, 401, 19, 1664, 416), (8, 401, 50, 1664, 401),
+            (8, 64, 128, 256, 64), (16, 64, 63, 512, 64), (16, 64, 64, 512, 64),
+        ] {
+            (t.bits_per_component, t.width, t.height) = (bits, width, height);
+            open(&mut t, Rect::default(), 1.).unwrap();
+            assert!(t.accepted);
+            assert_eq!((t.width, t.bytes), (shared, stride));
+            assert_eq!(t.reuse, usize::from(stride * height < 32768));
+        }
+        for (bits, width, height) in [(5, 20, 10), (8, 0, 22), (8, 20, 0), (8, usize::MAX, 1), (16, 1, usize::MAX)] {
+            (t.bits_per_component, t.width, t.height) = (bits, width, height);
+            assert!(open(&mut t, Rect::default(), 1.).is_none());
+            assert_eq!((t.accepted, t.width), (false, width));
         }
     }
 
