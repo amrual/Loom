@@ -42,8 +42,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
     private(set) var fallbackReason: String?
     private var leafPage = false
-    private var rustWheelMoves = false
-    private(set) var wheelRoll: CGPoint?
     private var rustPageTime: (shown: Double, at: Double)?
     var rustPageNow: Double { rustPageTime.map { $0.shown + clock.uptime() - $0.at } ?? clock.now }
 
@@ -111,17 +109,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard canvas.t.isEven else { return decline("canvas transform") }
         guard let page = prepareRustPage(size, scale, time) else { return false }
         (painter.time, rustPageTime) = (time, (time, clock.uptime()))
-        if rustWheelMoves {
-            rustWheelMoves = inputRustPage(at: .zero, events: [[.int(23), .bool(hostBounces)], [.int(24), .bool(Self.endsScrollAtRest)], [.int(10)]]).consumed
-            if let wheelRoll {
-                drawsRustPage = true
-                hoverAfterScroll(wheelRoll)
-                if !rustWheelMoves { self.wheelRoll = nil }
-                drawsRustPage = false
-                if hostedPage != nil, runtime.hasPendingChanges, let reason = updateHostedPage(size, scale: scale, time: time) { return decline(reason) }
-            }
-            if rustWheelMoves { RenderWindows.current.redraw(46) }
-        }
         _ = dressByState()
         visitPages { $0.images.beginFrame() }
         defer { visitPages { $0.images.endFrame(); $0.hostingView?.didDrawEmoji() } }
@@ -161,14 +148,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let handle = hostedPage?.handle else { _ = decline("hosted page lost"); return nil }
         rustPageTime = (time, clock.uptime())
         if let next = takeFocusReveal() { hostedPage?.revealFocus(next) }
-        guard hostedPage?.framesCurrent == true || hostedPage?.wheelFrames == true || runtime.adoptFrames(runtime) else { _ = decline("host frames unavailable"); return nil }
+        guard hostedPage?.framesCurrent == true || runtime.adoptFrames(runtime) else { _ = decline("host frames unavailable"); return nil }
         if let held = bar.held, !fieldIsVisible(held) { bar.letGo() }
-        if liveScrollRests { endLiveScroll() }
         if painter.flights?.update(self) == true || runtime.hasPendingChanges {
             if let reason = updateHostedPage(size, scale: scale, time: time) { _ = decline(reason); return nil }
-            guard hostedPage?.framesCurrent == true || hostedPage?.wheelFrames == true || runtime.adoptFrames(runtime) else { _ = decline("host frames unavailable"); return nil }
+            guard hostedPage?.framesCurrent == true || runtime.adoptFrames(runtime) else { _ = decline("host frames unavailable"); return nil }
         }
-        if hostedPage?.wheelFrames != true { hostedPage?.framesCurrent = true }
+        hostedPage?.framesCurrent = true
         bindPrivateText(time)
         endStoppedInput()
         if let page = hostedPage { checkSpelling(page) }
@@ -292,13 +278,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func followCursor(_ p: CGPoint, scrolling: Bool = false, pressing: Bool = false) {
         guard !swipePress, !isUnderMenu, hearsPointer, let page = hostedPage, let id = page.handle else { return }
         if scrolling { pointer = p }
-        if !page.wheelFrames, heldCursor != nil, runtime.hasPendingChanges { wakeHostedPage() }
-        if !pressing, let rustLook, rustLook == (id, p, runtime.changeCount, page.scrollGeneration, heldCursor), shownCursor != nil, !page.isMoving || page.scrolling || page.wheelFrames { return }
+        if heldCursor != nil, runtime.hasPendingChanges { wakeHostedPage() }
+        if !pressing, let rustLook, rustLook == (id, p, runtime.changeCount, page.scrollGeneration, heldCursor), shownCursor != nil, !page.isMoving || page.scrolling { return }
         guard let look = PageLook(self, at: p) else { return }
         let flags = look.flags
         let resolved: UInt32?? = heldCursor ?? .some(flags & 2 == 0 ? pointerCursor?(p).map(CursorName.kind) ?? look.cursor : look.cursor)
         if pressing { heldCursor = resolved; return }
-        if page.wheelFrames || runtime.hoverHandlers && (flags & 4 != 0 || !page.scrolls.isEmpty), !painter.bar.isFrozen, parent?.pressedChild == nil, heldCursor == nil {
+        if runtime.hoverHandlers && (flags & 4 != 0 || !page.scrolls.isEmpty), !painter.bar.isFrozen, parent?.pressedChild == nil, heldCursor == nil {
             if scrolling, flags & 1 != 0 { hostedPointer([[.int(2), .double(p.x), .double(p.y), .null, .bool(true)]], at: p, modifiers: scrollModifiers) }
             (painter.hoverColored, painter.hoverContent) = (look.color, look.content)
             aimTooltip(at: p, look)
@@ -325,19 +311,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    var followsWheelHover: Bool { rustLook?.changes == runtime.changeCount }
-    var usesWheelFrames: Bool { drawsRustPage && hostedPage?.wheelFrames == true }
-
     private var hearsSwiftPointer: Bool {
         !nested.isEmpty || hoveredChild != nil || scenes != nil || document.uses(.physics, .tooltip, .selectable) || [.chartPreview, .chartLegend, .segments].contains { document.has($0) }
     }
 
     var needsSwiftLayout: Bool { scenes != nil || runtime.hasBusy || runtime.hasGeometryBindings || document.uses(.onChangeOf, .onAppear, .onDisappear) }
 
-    var usesRustWheel: Bool { loomRustControls && !document.uses(.pager) || !document.uses(.reveal, .onSwipe) }
-
-    func wakeHostedPage(byWheel: Bool = false) {
-        guard drawsRustPage, let hostedPage, !byWheel || !painter.isStage && (!leafPage || !usesRustWheel || runtime.scrollHandlers) else { return }
+    func wakeHostedPage() {
+        guard drawsRustPage, let hostedPage else { return }
         if needsSwiftLayout, !hostedPage.holdsLists { return hostedPage.followSwipes() }
         if runtime.hasPendingChanges { hostingView?.hostIsBehind = true }
         if !runtime.lazyForEaches.isEmpty { keepElements() }
@@ -345,7 +326,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         endStoppedInput()
     }
 
-    public func wakeForReading() { if frameRoot?.drawing != true || !usesWheelFrames || runtime.hasPendingChanges { wakeHostedPage() } }
+    public func wakeForReading() { wakeHostedPage() }
 
     var rustHoldsTab: Bool { hostedPage?.hasTab == true }
     var rustHoldsRow: Bool { drawsRustPage && hostedPage?.hasRow == true }
@@ -446,7 +427,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var releasedRow = false
     let tooltips: Tooltips
     var hostTooltip: (CGPoint) -> AnyObject? = { _ in nil }
-    var scrollRouter = ScrollRouter()
     var scrollModifiers: UInt32 = 0
     var passesThroughNonInteractive = false
     var isReached: ((CGPoint) -> Bool)?
@@ -476,8 +456,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var selectionRules = LoomSurfaceTextRules()
     var hostMeasure: LoomNativeControlMeasure?
     var publishedSize: CGSize?
-    var windowScroll: (() -> Void)?
-    var liveScrollRests = false
     var glideStarted: (Element) -> Void = { _ in }
     var holdingScreen: (() -> Screen?)?
     lazy var scrollPathPage: () -> Screen? = { [weak self] in self }
@@ -486,11 +464,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var asksForFrame: () -> Void = { requestHostFrame(210) }
     var userScrolled: () -> Void = {}
     var holdsPagerChain: Bool { hostedPage?.holdsPagerChain == true }
-    static weak var touchedScroll: Element?
-    public weak var documentLiveScroll: Element?
-    var liveScrollIsGesture = false
-    public var documentLiveScrollOffset: CGFloat = 0
-    var cancelLiveEnd: () -> Void = {}
     private var swipePress = false
     private var pendingFieldText: [String: String] = [:]
     var holdsOldSecrets = false
@@ -1023,7 +996,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if looksAgain || followersMoved, let p = hoveredChild == nil ? pointer : childPointer { hoverAfterScroll(p) }
         if let p = hoveredChild == nil ? pointer ?? tooltips.pointer : childPointer {
             if cursorChecks.isDue(at: p, time: time, drawsAgainSoon: drawsAgainSoon) {
-                if stirred, pressedChild == nil, restsUnderPointer, !top.showsMenu, !isUnderMenu, !usesWheelFrames { lookAgain(at: p) }
+                if stirred, pressedChild == nil, restsUnderPointer, !top.showsMenu, !isUnderMenu { lookAgain(at: p) }
             }
         }
         if parent == nil, pointer != nil || hoveredChild != nil { RenderWindows.current.show(cursor: pointerCursorKind) }
@@ -1180,11 +1153,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         hit(p) { $0.kind == .hscroll && !$0.isPager && $0.contentSize.width > $0.frame.width + 1 || scrollsTitles($0) }?.element
     }
 
-    public static var reportsLift = true
-
     private var restsUnderPointer: Bool {
         heldCursor == nil && painter.pressed == nil && !rustHoldsRow && !painter.bar.isPressed
-            && windowScroll == nil
     }
 
     var highlighted: Element? { painter.hoverColored }
@@ -1470,7 +1440,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         } else if e.isPager {
             if hostedPage == nil { _ = updateHostedPage(shownSize, scale: scale, time: clock.now) }
             if let page = hostedPage, let id = page.handles([e]).first?.id {
-                page.turnPagers([.list([.int(id), .double(offset)])], within: scrollRouter.gestureTimeout)
+                page.turnPagers([.list([.int(id), .double(offset)])], within: Self.gestureTimeout)
             }
         } else {
             e.scrollOffset.x = offset
@@ -2136,6 +2106,11 @@ extension Screen: LoomGestureHost {
 }
 
 extension Screen: LoomSecretFieldHost {
+    public func updateNow() {
+        layoutChanges()
+        requestHostFrame(178)
+    }
+
     public func secretField(_ name: String) -> LoomSecretField {
         guard !name.isEmpty else { return LoomSecretField() }
         if let input = secretInputs[name] { return input.field }

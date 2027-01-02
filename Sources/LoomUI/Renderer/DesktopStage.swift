@@ -289,9 +289,6 @@ extension Screen: LoomWordSurface {
         set { painter.swipes.makeIcon = newValue }
     }
 
-    public var observesLiveScroll: Bool { hostingView?.observesLiveScroll == true }
-    public func liveScrolled(_ e: Element, started: Bool) { hostingView?.liveScrolled(e, started: started, gesture: liveScrollIsGesture) }
-
     public func scrollOffsets(of element: Element) -> (shown: CGPoint, goal: CGFloat?)? {
         guard drawsRustPage, let hostedPage, let offsets = hostedPage.scrollOffsets(of: element) else { return nil }
         // After waking the host may have already placed a jump for the next frame.
@@ -2404,7 +2401,7 @@ public final class DesktopStage: LoomWindowSystem {
         let began = !scrolling
         scrolling = true
         cancelRest()
-        if Screen.endsScrollAtRest, !screen.scrollingByTouch { cancelRest = screen.clock.schedule(screen.scrollRouter.gestureTimeout) { [weak self] in _ = self?.endScroll(.ended) } }
+        if Screen.endsScrollAtRest, !screen.scrollingByTouch { cancelRest = screen.clock.schedule(Screen.gestureTimeout) { [weak self] in _ = self?.endScroll(.ended) } }
         gesture = began ? .began : .changed
         if began { (offered, startsSideways) = ([], dy == 0 && dx != 0) }
         let step = wheel(gesture, p, dx: dx, dy: dy)
@@ -2446,7 +2443,6 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public func endScroll(_ phase: LoomEventPhase, sample: LoomScrollState = .init()) -> Bool {
-        Screen.touchedScroll = nil
         guard scrolling else { return false }
         (scrolling, gesture) = (false, [])
         cancelRest()
