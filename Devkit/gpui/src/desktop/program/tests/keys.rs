@@ -16,6 +16,12 @@ fn compiled(source: &str) -> Vec<u8> {
 struct Keys(Heard, &'static str);
 
 impl Program for Keys {
+    fn note(&mut self, note: Note<'_>) {
+        if let Note::Copied(text) = note {
+            self.0.borrow_mut().push(format!("{}copied {text}", self.1));
+        }
+    }
+
     fn event(&mut self, _: &Page, name: &str, args: &[Input<'_>]) {
         let text = args.iter().map(|arg| match arg {
             Input::Text(text) => format!(" {text}"),
@@ -111,7 +117,7 @@ fn a_focused_field_keeps_its_editing_shortcuts_and_gives_away_the_others() {
         &|page, _| page.focus_field("first", false),
         &|page, _| ["a", "b", "ctrl-a", "ctrl-x", "ctrl-z", "ctrl-f", "ctrl-b"].into_iter().for_each(|key| press(page, key)),
     ]);
-    assert_eq!(heard, ["typed a", "typed ab", "typed ", "typed ab", "field search first", "key search", "field b first", "key b"]);
+    assert_eq!(heard, ["typed a", "typed ab", "copied ab", "typed ", "typed ab", "field search first", "key search", "field b first", "key b"]);
 }
 
 #[test]
@@ -327,6 +333,94 @@ fn a_held_menu_key_opens_nothing() {
         &|page, _| press(page, "menu"),
     ]);
     assert_eq!(heard, ["held", "menu"]);
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_passed_shortcut_arrives_as_its_letter() {
+    let source = "on key(name, modifiers) { emit(\"got\", name, modifiers); ui.pass() }\nRect().frame(width: 200, height: 100)";
+    let heard = run(source, &[&|page, _| ["ctrl-f", "ctrl-7", "ctrl-l"].into_iter().for_each(|key| press(page, key))]);
+    assert_eq!(heard, ["got search ctrl", "got f ctrl", "got cmd7 ctrl", "got 7 ctrl", "got l ctrl"]);
+}
+
+#[test]
+fn tab_reaches_a_document_that_can_pass_it_before_the_focus_moves() {
+    let source = r#"
+        state taken = true
+        on key(name, modifiers) { if name == "tab" && taken { taken = false; emit("tab", modifiers) } else { ui.pass() } }
+        Button("One") { emit("pressed") }.id("button")
+    "#;
+    let heard = run(source, &[
+        &|page, _| press(page, "shift-tab"),
+        &|page, heard| {
+            take(heard, "asked");
+            press(page, "enter");
+        },
+        &|page, _| press(page, "tab"),
+        &|page, _| press(page, "enter"),
+    ]);
+    assert_eq!(heard, ["tab shift", "asked", "pressed"]);
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn an_open_menu_of_an_inner_field_keeps_the_shortcuts() {
+    let source = "on key(name) { emit(\"window\", name) }\nMedia(\"one\").fillWidth().fillHeight()";
+    let inner = "TextField(\"Name\").frame(width: 200, height: 100)";
+    let heard = run(source, &[
+        &|page, heard| embed(page, "one", inner, heard, "inner "),
+        &|page, _| click(page, 100., 100.),
+        &|page, _| press(page, "ctrl-f"),
+        &|page, heard| {
+            take(heard, "menu");
+            page.click([100., 100.], true);
+        },
+        &|_, _| {},
+        &|page, _| press(page, "ctrl-f"),
+    ]);
+    assert_eq!(heard, ["window search", "menu"]);
+}
+
+#[test]
+fn a_passed_shift_return_adds_a_line_only_to_a_field_that_keeps_the_keys() {
+    let source = r#"
+        state note = ""
+        state title = ""
+        state moves = false
+        on fieldKey(name, id, send, modifiers) { emit("field", name, id, send, modifiers); if moves { ui.focus("title") }; ui.pass() }
+        VStack(spacing: 0) {
+            TextField("Note", text: $note).lineLimit(3).id("note").frame(width: 200, height: 80).onChange { emit("note", newValue) }.onTap { emit("sent", note) }
+            TextField("Title", text: $title).id("title").frame(width: 200, height: 40).onChange { emit("title", newValue) }
+        }
+    "#;
+    let heard = run(source, &[
+        &|page, _| page.focus_field("note", false),
+        &|page, _| ["a", "shift-enter", "enter"].into_iter().for_each(|key| press(page, key)),
+        &|page, _| assert!(page.set("moves", Input::Bool(true))),
+        &|page, _| press(page, "shift-enter"),
+        &|page, _| press(page, "z"),
+    ]);
+    assert_eq!(heard, [
+        "field a", "note a", "field return note false shift", "note a\n", "field return note true ", "sent a\n",
+        "field return note false shift", "field z title false ", "title z",
+    ]);
+}
+
+#[test]
+fn a_passed_key_ends_when_its_field_is_gone() {
+    let source = r#"
+        state open = true
+        on fieldKey(name) { open = false; ui.pass() }
+        on key(name) { emit("key", name) }
+        VStack { if open { TextField("Name").id("name").onTap { emit("sent") } } }
+    "#;
+    let heard = run(source, &[
+        &|page, _| page.focus_field("name", false),
+        &|page, _| press(page, "enter"),
+        &|_, _| {},
+        &|page, _| press(page, "left"),
+    ]);
+    assert_eq!(heard, ["key left"]);
 }
 
 mod beside;

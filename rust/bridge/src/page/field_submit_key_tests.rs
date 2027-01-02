@@ -149,6 +149,16 @@ fn shift_return_adds_a_line_to_a_secret_field_unless_it_is_a_password() {
 }
 
 #[test]
+fn a_paste_handler_cannot_keep_a_paste_out_of_a_secret_field() {
+    install_field_host();
+    let id = hosted("state told = \"\"\nTextField(\"Code\").secretField(\"code\").frame(height: 80)\non paste(id, text) { told = \"\\(id):\\(text)\" }");
+    type_field(id, Typed::Focus(Some(0), None));
+    type_field(id, Typed::Paste("take"));
+    assert_eq!((state(id, 0), field_text(id)), ("code:".to_owned(), "take".to_owned()));
+    assert!(crate::free(id));
+}
+
+#[test]
 fn a_word_written_out_that_is_not_known_is_refused() {
     let options = loom_compiler::Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
     let error = loom_compiler::compile("TextField(\"Message\").submitKey(\"enter\")", &options).err().map(|error| format!("{error:?}")).unwrap_or_default();
