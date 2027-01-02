@@ -4939,9 +4939,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         var holds: [LoomTypingHold] = []
         for letter in text {
             if holds.count < clicks { holds.append(LoomTypingHold()) }
-            sendLed { loom_host_send_text(0, String(letter), .max, .max) }
+            typeText(0, session: Screen.nextSession() - 1, text: String(letter))
         }
-        if enter { sendLed { _ = loom_host_send_key("enter", false, false) } }
+        if enter { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "enter"))), 0) }
         XCTAssertEqual([old.string, new.string], [draft, ""])
         if clicks > 1 { holds[0].end(opened: false) }
         XCTAssertEqual([old.string, new.string], [draft, ""])
