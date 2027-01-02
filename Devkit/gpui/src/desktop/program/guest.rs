@@ -343,7 +343,7 @@ impl Page {
     }
 
     pub(super) fn host_takes_pointer(&self, kind: u32, at: [f64; 2], button: u32, clicks: u32, modifiers: u32) -> bool {
-        if !self.0.host.keeps.get() && (self.has_popup() || self.shows_menu()) {
+        if !self.0.host.keeps.get() && (self.has_popup() || self.shows_menu()) || button == 3 && field::composes() {
             return false;
         }
         let told = [kind, button, clicks, modifiers].map(u32::to_le_bytes).concat();

@@ -4910,6 +4910,16 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(focused === field, "the app's editor gives way to the field of the page")
     }
 
+    func testALedWindowKnowsThatItsPageWritesWhileItIsOfferedAKey() throws {
+        _ = try plainEditor(at: 200, text: nil)
+        var seen: [[Bool]] = []
+        LoomView.windowBridge.setKeyHandler(window, self, 103, .low, nil) { [unowned self] _ in seen.append([stage.screen.editing, stage.isWriting]); return .invoked }
+        XCTAssertNotNil(Desktop.main.lead())
+        for turn: UInt8 in [1, 17, 49] { XCTAssertEqual(offer([2, turn] + whole(0) + Array("f11".utf8)).map { $0 & 1 }, 1) }
+        XCTAssertEqual(seen, [[false, false], [true, false], [true, true]])
+        XCTAssertEqual([stage.screen.editing, stage.isWriting], [false, false], "only while the key is offered")
+    }
+
     func testALedWindowTellsItsPageThatTypingWaitsAndWhetherTheChatOpened() throws {
         _ = try typedEditor()
         LoomTypingHold().end(opened: false)

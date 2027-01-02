@@ -2552,6 +2552,34 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_composes_keeps_the_back_button_from_its_host() {
+        two(|cx, _, _| {
+            let page = page_of(7, "state draft = \"\"\nTextField(\"Draft\", text: $draft).frame(width: 200, height: 100)");
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            OFFERS.set(Some(vec![2]));
+            click(cx, window);
+            let backs = |cx: &mut TestAppContext| {
+                TOLD.take();
+                OFFERS.set(Some(vec![2]));
+                let back = MouseButton::Navigate(gpui::NavigationDirection::Back);
+                VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(50.)), back, Default::default());
+                VisualTestContext::from_window(window, cx).simulate_mouse_up(point(px(100.), px(50.)), back, Default::default());
+                cx.run_until_parked();
+                offers().iter().filter(|told| told[1] == 0 && told[6] == 3).count()
+            };
+            assert!(backs(cx) > 0, "the host goes back by this button");
+            cx.update_window(window, |_, window, cx| {
+                enter(window);
+                field::replay(1, "ni", Some(0..2), window, cx);
+            }).unwrap();
+            draw(cx, window);
+            assert_eq!(backs(cx), 0);
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
     fn the_host_places_the_caret_and_the_index_of_its_own_editor() {
         two(|cx, _, _| {
             let page = page_of(7, TAPS);

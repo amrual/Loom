@@ -672,6 +672,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public var offered: (([UInt8]) -> UInt8)?
     public var located: (([UInt8]) -> [UInt8]?)?
     private(set) var isLed = false, toldPage: UInt64?
+    public var keyTurn: UInt8 = 0
     private var isAnswering = false
     public var title: String
     public let initialSize: CGSize
@@ -2407,7 +2408,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         focus(nil)
     }
 
-    public var editing: Bool { isRustTyping || waitsForInput || nested.values.contains(where: \.editing) }
+    public var editing: Bool { isRustTyping || waitsForInput || keyTurn & 16 != 0 || nested.values.contains(where: \.editing) }
 
     public func show(_ values: [String: Value]) {
         updates.merge(values) { $1 }
@@ -2427,7 +2428,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func passEvent() { passed = true }
 
-    public var isWriting: Bool { (activeEditor?.text ?? rustFieldElement.map(painter.texts.text))?.isEmpty == false || nested.values.contains(where: \.isWriting) }
+    public var isWriting: Bool { (activeEditor?.text ?? rustFieldElement.map(painter.texts.text))?.isEmpty == false || keyTurn & 32 != 0 || nested.values.contains(where: \.isWriting) }
     public var isComposingText: Bool { hasMarkedInput || nested.values.contains(where: \.isComposingText) }
 
     private func handles(_ name: String) -> Bool { (routesKeys || name != "key") && document.handlers.contains { $0.name == name } }

@@ -309,6 +309,10 @@ pub(super) fn may_move_text() -> bool {
     FIELD.with_borrow(|f| f.session == 0 || !f.secure && f.marked.is_none())
 }
 
+pub(super) fn composes() -> bool {
+    FIELD.with_borrow(|f| f.marked.is_some())
+}
+
 pub fn active() -> bool {
     FIELD.with_borrow(|f| f.session != 0 && !f.offered)
 }

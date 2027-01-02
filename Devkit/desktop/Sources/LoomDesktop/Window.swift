@@ -137,7 +137,7 @@ private func stageTypes(_ kind: UInt32, session: UInt32 = 0, range: Range<Int>? 
         || Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected, physical: physical) == true
 }
 
-private func takesOfferedKey(_ turn: UInt8, _ name: String, modifiers: UInt32, isWriting: Bool, holdsText: Bool) -> Bool {
+private func takesOfferedKey(_ turn: UInt8, _ name: String, modifiers: UInt32) -> Bool {
     guard let stage = Desktop.stage else { return false }
     switch turn {
     case 0:
@@ -147,7 +147,7 @@ private func takesOfferedKey(_ turn: UInt8, _ name: String, modifiers: UInt32, i
         return name == "menu" ? modifiers & 32 == 0 && stage.openFocusedMenu() : stage.offersKey(name, modifiers: modifiers)
     case 1:
         if stage.takesKey(name, modifiers: modifiers) { return true }
-        guard name == "[" && modifiers & 28 == 16 && !holdsText && !stage.isWriting || name == "left" && modifiers & 30 == 4 && !isWriting && !stage.isTyping else { return false }
+        guard name == "[" && modifiers & 28 == 16 && !stage.isWriting || name == "left" && modifiers & 30 == 4 && !stage.screen.editing && !stage.isTyping else { return false }
         goBack()
         return true
     default:
@@ -229,7 +229,10 @@ func offered(_ told: [UInt8]) -> UInt8 {
         }
     case (2, 6...):
         guard let name = String(bytes: told[6...], encoding: .utf8) else { break }
-        taken = takesOfferedKey(told[1] & 15, name, modifiers: whole(2), isWriting: told[1] & 16 != 0, holdsText: told[1] & 32 != 0)
+        let page = Desktop.stage?.screen
+        page?.keyTurn = told[1]
+        defer { page?.keyTurn = 0 }
+        taken = takesOfferedKey(told[1] & 15, name, modifiers: whole(2))
     case (3, 6...):
         taken = String(bytes: told[5...], encoding: .utf8).map { Desktop.stage?.offersKeyUp($0, physical: whole(1)) == true } ?? false
     case (4, 29...):
