@@ -104,7 +104,7 @@ final class HostWindow: LoomRenderWindow {
         loom_host_open_window(id, title, Float(size.width), Float(size.height), floats, isBorderless, perform { lead() } ?? leadsNoPage())
     }
 
-    private func leadsNoPage() -> UInt64 {
+    func leadsNoPage() -> UInt64 {
         Log.warn("the app draws this window: it leads no page")
         return 0
     }
