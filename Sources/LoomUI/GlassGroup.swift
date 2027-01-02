@@ -7,7 +7,6 @@ final class LoomGlassTier {
     let group: LoomHostedGlassGroup
     weak var owner: LoomHostedGlassGroupSlot?
     var members: [LoomHostedGlassSlot] = []
-    var size: CGSize = .zero
 
     init(_ group: LoomHostedGlassGroup) {
         self.group = group
@@ -26,7 +25,7 @@ final class LoomHostedGlassGroupSlot {
     weak var layer: LoomLayer?
     var tiers: [LoomGlassTier] = []
     var membershipDirty = true
-    var width: CGFloat = 0
+    var size: CGSize = .zero
     var take: UInt32 = 0
 
     init(spacing: CGFloat) { self.spacing = spacing }
@@ -50,16 +49,14 @@ extension LoomPageLayers {
             group.layer = layer
         }
         group.membershipDirty = true
-        group.width = width
+        group.size = CGSize(width: width, height: layer.bounds.height)
         group.take = flags & 0x7fff
-        for tier in group.tiers { layoutGlassTier(tier, in: group) }
+        if flags & (1 << 30) != 0 {
+            for tier in group.tiers { layoutGlassTier(tier, size: group.size) }
+        }
     }
 
-    private func layoutGlassTier(_ tier: LoomGlassTier, in group: LoomHostedGlassGroupSlot) {
-        guard let layer = group.layer else { return }
-        let size = CGSize(width: group.width, height: layer.bounds.height)
-        guard tier.size != size else { return }
-        tier.size = size
+    private func layoutGlassTier(_ tier: LoomGlassTier, size: CGSize) {
         tier.host.frame = CGRect(origin: .zero, size: size)
         tier.group.layout(size: size)
     }
@@ -77,7 +74,7 @@ extension LoomPageLayers {
         root.pinned.insert(ObjectIdentifier(backing))
         view.addSubview(tier.host)
         layer.insertSublayer(backing, at: UInt32(index))
-        layoutGlassTier(tier, in: group)
+        if group.size != .zero { layoutGlassTier(tier, size: group.size) }
         return tier
     }
 
@@ -90,7 +87,6 @@ extension LoomPageLayers {
             tier.host.removeFromSuperview()
             tier.host.layer?.removeFromSuperlayer()
             tier.owner = nil
-            tier.size = .zero
             let key = (park >> (5 * index)) & 31
             if key != 0 { glassTierPool[key] = tier }
         }

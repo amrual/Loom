@@ -40,17 +40,18 @@ struct Crew {
     bell: Condvar,
 }
 
-struct End<'a> {
-    stage: &'a AtomicU64,
+struct End<'a, W> {
+    shift: &'a Arc<Shift<W>>,
     crew: Option<&'static Crew>,
 }
 
-impl Drop for End<'_> {
+impl<W> Drop for End<'_, W> {
     fn drop(&mut self) {
-        self.stage.store(OVER, Ordering::Release);
+        self.shift.stage.store(OVER, Ordering::Release);
         if let Some(crew) = self.crew {
             crew.desk().shift = None;
         }
+        wait(|| Arc::strong_count(self.shift) == 1);
     }
 }
 
@@ -112,12 +113,13 @@ impl<W: Work> Shift<W> {
             return lead(shift);
         }
         *own.stage.get_mut() = 0;
+        *own.broken.get_mut() = false;
         own.claims.clear();
         own.claims.resize_with(parts, AtomicU32::default);
-        let end = End { stage: &shift.stage, crew: Crew::call(shift.workers, shift.clone()) };
-        lead(shift);
+        let shared: &Arc<Self> = shift;
+        let end = End { shift: shared, crew: Crew::call(shared.workers, shared.clone()) };
+        lead(shared);
         drop(end);
-        wait(|| Arc::strong_count(shift) == 1);
     }
 
     pub fn stage(&self, task: u32) {
@@ -263,8 +265,11 @@ mod tests {
         cells.iter().map(|cell| *cell.lock().unwrap_or_else(PoisonError::into_inner)).collect()
     }
 
+    static CREW_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn every_part_runs_once_in_every_stage() {
+        let _guard = CREW_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let alone = sums(1, 400, 400);
         for workers in [2, 3, 6] {
             assert_eq!(sums(workers, 400, 400), alone);
@@ -277,9 +282,80 @@ mod tests {
 
     #[test]
     fn a_broken_part_ends_the_shift_and_the_next_one_works() {
+        let _guard = CREW_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         for workers in [1, 4] {
             assert!(catch_unwind(AssertUnwindSafe(|| sums(workers, 40, 30))).is_err());
             assert_eq!(sums(workers, 40, 40), sums(1, 40, 40));
         }
+    }
+
+    #[test]
+    fn reusing_a_shift_after_a_worker_panic_works() {
+        if most_workers() < 2 {
+            return;
+        }
+        let _guard = CREW_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        struct PanicOnHelper {
+            runs: Vec<AtomicUsize>,
+            should_panic: bool,
+            helper_panicked: AtomicBool,
+        }
+
+        impl Work for PanicOnHelper {
+            fn parts(&self, _task: u32) -> (Range<usize>, bool) {
+                (0..PARTS, true)
+            }
+
+            fn run(&self, task: u32, part: usize) {
+                if self.should_panic && task == 1 {
+                    let is_helper = thread::current()
+                        .name()
+                        .is_some_and(|name| name.starts_with("loom-physics-2d-"));
+                    if is_helper {
+                        self.helper_panicked.store(true, Ordering::Release);
+                        panic!("worker failure");
+                    }
+                    if part == 0 {
+                        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
+                        while !self.helper_panicked.load(Ordering::Acquire)
+                            && std::time::Instant::now() < deadline
+                        {
+                            thread::yield_now();
+                        }
+                    }
+                    return;
+                }
+                self.runs[part].fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let mut shift = Arc::new(Shift::new(PanicOnHelper {
+            runs: (0..PARTS).map(|_| AtomicUsize::new(0)).collect(),
+            should_panic: true,
+            helper_panicked: AtomicBool::new(false),
+        }));
+        let workers = most_workers().min(4);
+        let mut saw_worker_panic = false;
+        for _ in 0..100 {
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                Shift::run(&mut shift, workers, PARTS, |shift| {
+                    shift.stage(1);
+                });
+            }));
+            if result.is_err() {
+                saw_worker_panic = true;
+                break;
+            }
+            thread::yield_now();
+        }
+        assert!(saw_worker_panic);
+        assert!(Shift::work_mut(&mut shift).helper_panicked.load(Ordering::Acquire));
+        assert_eq!(Arc::strong_count(&shift), 1);
+        Shift::work_mut(&mut shift).should_panic = false;
+        Shift::run(&mut shift, workers, PARTS, |shift| {
+            shift.stage(2);
+            shift.stage(3);
+        });
+        assert!(Shift::work_mut(&mut shift).runs.iter().all(|count| count.load(Ordering::Relaxed) == 2));
     }
 }

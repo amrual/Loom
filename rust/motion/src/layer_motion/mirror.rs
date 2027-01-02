@@ -181,6 +181,39 @@ mod tests {
     }
 
     #[test]
+    fn mask_width_and_offset_follow_their_own_curves() {
+        use crate::{Preset, Track};
+
+        let options = KeyframeOptions::default();
+        let ease_in = Timing::Preset(Preset::EaseIn);
+        let ease_out = Timing::Preset(Preset::EaseOut);
+        let mut input = [const { None }; 13];
+        input[6] = Some((vec![-40., 40.], Some(ease_out)));
+        input[8] = Some((vec![0., 100.], Some(ease_in)));
+        input[9] = Some((vec![0., 100.], None));
+        let mirror = Mirror {
+            clock: KeyframeClock::starting(&options, 0.),
+            end: 1.,
+            opacity: 1.,
+            size: Size { width: 100., height: 80. },
+            channels: Mirror::channels(input, options),
+        };
+        let (pose, ended) = mirror.sample(0.25);
+        assert!(!ended);
+        let (width, height) = (pose[8], pose[9]);
+        let offset = pose[6] + width / 2. - 50.;
+        let sample = |values: [f64; 2], timing| {
+            let track = channel(values, timing).unwrap();
+            Track { values: &track.values, segments: &track.segments }.value(0.25)
+        };
+        assert!((width - sample([0., 100.], ease_in)).abs() <= 1e-3);
+        assert!(width < 20.);
+        assert!((height - 25.).abs() <= 1e-3);
+        assert!((offset - sample([-40., 40.], ease_out)).abs() <= 1e-3);
+        assert!(offset > -15.);
+    }
+
+    #[test]
     fn samples_rest_curve_and_reversed_repeats() {
         let options = KeyframeOptions {
             duration: 2.0,

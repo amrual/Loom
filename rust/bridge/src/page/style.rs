@@ -126,10 +126,29 @@ fn enabled(values: Values<'_>, value: Value) -> Option<bool> {
     Some(matches!(value, Value::Spans(_)) || values.truth(value).ok()?)
 }
 
+#[inline]
+pub(super) fn native_property(key: u16) -> bool {
+    use PropKey::*;
+    !matches!(property_key(key), Some(
+        MinWidth | MinValue | MaxValue | Condition | Items | Key | Priority | Justify | Markers |
+        Compact | PixelCenter | Margin | MarginH | MarginV | MarginTop | MarginBottom | MarginLeading |
+        MarginTrailing | Svg | Rasterize | PressOpacity | Progress | Twist | Clockwise | CancelIcon |
+        IconOffset | Inset | Crossfade | Step | CounterCount | CounterKerned | CounterReversed | Sticky |
+        Cutout | Badge | Animated | Force | HardEdges | OffTint | DisabledTint | Blobs | Scene3d | Node3d |
+        MoveDisabled | Cursor | DropKinds | CeilShares | Tooltip | RowSpacing | MinCellWidth | CellHeight |
+        Section | AboveNatives | Knob | Origin | Loading | ChartType | Series | AxisX | ChartRange |
+        ChartVisible | ChartOptions | LoadMore | Audio | AccessibilityUnclippedFrame | ScrollBinding |
+        GeometryBinding | BelowNatives | BlocksPaging | SwallowsScroll | BendsBottom | PixelSnap |
+        DragThreshold | Focusable | Fit | GlassSize | AlignsOverflow | SnapshotSource | LongPressDelay |
+        FlightSource | ChangeOf | GlassWave | HoldsFirst | HoverPoint | RowHeight | ContentType | SubmitKey |
+        DragButton | PreservesTextSelectionOnPress | SelectionOnlyTextMenu
+    ))
+}
+
 pub(super) fn host_effect(values: Values<'_>, key: u16, value: Value, effects: &mut [u16; 6]) -> Option<bool> {
     use PropKey::{AlphaMorphology, Backface, BeginTime, Body, BorderSides, ColorAnimation,
         Dash, Game, HoverTint, Joint, MaskContent, MatchedGeometry, Panel3d, Physics, PointerTransform,
-        PressImage, PressTint, Replicate, Ripple, Sampling, Scrub, Speed, Stroke, TimeOffset};
+        PressImage, PressTint, Replicate, Ripple, Sampling, Scrub, Shader, Speed, Stroke, TimeOffset};
     let present = value != Value::Null;
     let (group, bit, set) = match property_key(key) {
         Some(AlphaMorphology) => (0, 0, present),
@@ -143,6 +162,7 @@ pub(super) fn host_effect(values: Values<'_>, key: u16, value: Value, effects: &
         Some(Stroke) => (0, 9, present),
         Some(MaskContent) => (0, 10, enabled(values, value)?),
         Some(Backface) => (1, 0, present && !enabled(values, value)?),
+        Some(Shader) => (1, 2, present),
         Some(Game) => (2, 0, present),
         Some(Joint) => (2, 1, present),
         Some(BorderSides) => (2, 2, present),

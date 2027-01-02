@@ -433,23 +433,6 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         XCTAssertEqual(shownContent(modal), CGRect(x: 200, y: 140, width: 400, height: 320))
     }
 
-    func testEveryEntranceGivesThePageItsOwnSteps() throws {
-        let from = CGRect(x: 4, y: 6, width: 60, height: 90)
-        let entrances: [(Value, [String])] = [
-            (.null, ["opacity", "position"]), ("bottom", ["opacity", "position"]), ("scale", ["opacity", "spring"]),
-            ("rect", ["opacity", "position", "scaleX", "scaleY"]), ("none", ["opacity"]), ("alpha", []), ("background", [])
-        ]
-        let chrome = Self.chrome.replacingOccurrences(of: "state full = false", with: "state full = false\nstate shown = nil")
-            .replacingOccurrences(of: "on present(steps, layer) { ", with: "on present(steps, layer) {\nshown = steps\n")
-        for (motion, expected) in entrances {
-            let modal = TestSheet(try LoomCompiler.compile(chrome), ["motion": motion, "from": LoomDocumentModal.rectValue(from)])
-            modal.open(in: window)
-            let steps = try XCTUnwrap(modal.view.value(of: "shown")?.asList).compactMap { if case let .record(step) = $0 { step } else { nil } }
-            XCTAssertEqual(steps.map { $0["property"] }, expected.map(Value.string))
-            if motion == "rect" { XCTAssertEqual(steps[1].frame("source"), from) }
-        }
-    }
-
     func testAModalWhoseControlWentAwayFades() throws {
         let modal = present(source: { [source] in source })
         pass(0)

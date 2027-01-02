@@ -3,7 +3,7 @@ import Foundation
 
 public final class LoomBitmap {
     public static let bgra = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-    static var ownedLimit: Int { LoomBitmapPlan.ownedLimit }
+    static let ownedLimit = 32 << 10
 
     public static func rowBytes(_ width: Int, bytesPerPixel: Int = 4) -> Int {
         LoomBitmapPlan.rowBytes(width, bytesPerPixel: bytesPerPixel)
@@ -32,7 +32,6 @@ public final class LoomBitmap {
 
     private static let pool = LoomBitmapPool<Key, CGContext>(limit: 64)
     private let slot: LoomBitmapPool<Key, CGContext>.Slot?
-    private var key: Key? { slot?.key }
     private var consumed = false
 
     static func purgePools() {
@@ -40,26 +39,24 @@ public final class LoomBitmap {
     }
 
     static func draw(width: Int, height: Int, space: CGColorSpace, shareStride: Bool = false, reuses: Bool = false, _ paint: (CGContext) -> Void) -> CGImage? {
-        let canvas = LoomBitmapPlan.canvasWidth(width, height: height, sharingStride: shareStride)
-        guard let bitmap = LoomBitmap(width: canvas, height: height, space: space, reuses: reuses) else { return nil }
-        if bitmap.key != nil { bitmap.context.saveGState() }
+        guard let bitmap = LoomBitmap(width: width, height: height, space: space, reuses: reuses, sharingStride: shareStride) else { return nil }
+        if bitmap.slot != nil { bitmap.context.saveGState() }
         paint(bitmap.context)
-        let image = bitmap.makeImage(width: width)
-        bitmap.recycle()
-        return image
+        defer { bitmap.recycle() }
+        return bitmap.makeImage()
     }
 
-    init?(width: Int, height: Int, space: CGColorSpace, bitsPerComponent: Int = 8, bitmapInfo: UInt32 = LoomBitmap.bgra, reuses: Bool = false) {
-        guard let plan = LoomBitmapPlan(width: width, height: height, bitsPerComponent: bitsPerComponent) else { return nil }
+    init?(width: Int, height: Int, space: CGColorSpace, bitsPerComponent: Int = 8, bitmapInfo: UInt32 = LoomBitmap.bgra, reuses: Bool = false, sharingStride: Bool = false) {
+        guard let plan = LoomBitmapPlan(width: width, height: height, bitsPerComponent: bitsPerComponent, sharingStride: sharingStride) else { return nil }
         var cached: CGContext?
         if reuses || plan.reusesSurface {
-            let taken = Self.pool.take(Key(width: width, height: height, bits: bitsPerComponent, format: bitmapInfo, space: ObjectIdentifier(space)))
+            let taken = Self.pool.take(Key(width: plan.width, height: height, bits: bitsPerComponent, format: bitmapInfo, space: ObjectIdentifier(space)))
             cached = taken.surface
             slot = taken.slot
         } else {
             slot = nil
         }
-        guard let ctx = cached ?? CGContext(data: nil, width: width, height: height, bitsPerComponent: bitsPerComponent, bytesPerRow: plan.bytesPerRow, space: space, bitmapInfo: bitmapInfo) else { return nil }
+        guard let ctx = cached ?? CGContext(data: nil, width: plan.width, height: height, bitsPerComponent: bitsPerComponent, bytesPerRow: plan.bytesPerRow, space: space, bitmapInfo: bitmapInfo) else { return nil }
         self.context = ctx
         self.width = width
         self.height = height
@@ -75,16 +72,12 @@ public final class LoomBitmap {
         context.beginPath()
         context.textMatrix = .identity
         context.textPosition = .zero
-        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        context.clear(CGRect(x: 0, y: 0, width: slot.key.width, height: height))
         Self.pool.put(context, in: slot)
     }
 
     func makeImage() -> CGImage? {
-        makeImage(width: width)
-    }
-
-    private func makeImage(width: Int) -> CGImage? {
-        guard let key else { return context.makeImage() }
+        guard let key = slot?.key else { return context.makeImage() }
         guard !consumed, let data = context.data, let space = context.colorSpace else { return nil }
         consumed = true
         guard context.bytesPerRow == bytesPerRow, context.height == height, context.bitsPerPixel == key.bits * 4 else { return nil }

@@ -481,3 +481,77 @@ fn removed_completions_precede_retained_fills_even_when_the_fill_started_first()
     assert_eq!(ends, [(3, false), (2, true), (4, true), (1, true)]);
     assert!(runs.keys().eq([1]));
 }
+
+#[test]
+fn interrupted_position_springs_continue_at_the_presented_center() {
+    let spring = Curve::spring(0.4, 0.2, 0.0);
+    for additive in [false, true] {
+        let (mut runs, mut ends) = (Runs::default(), Vec::new());
+        let (from, to) = if additive {
+            (point(-20., 0.), point(0., 0.))
+        } else {
+            (point(40., 40.), point(140., 40.))
+        };
+        let mut first = Run::curve("position", from, to, spring, 0.);
+        first.additive = additive;
+        first.removes = additive;
+        first.completion = Some(1);
+        runs.add("first", first, 0., &mut ends);
+        let center = |runs: &Runs<_>, time, x| {
+            let model = point(x, 40.);
+            let Value::Point(position) = runs.value("position", time, &model, false).unwrap_or(model) else { panic!() };
+            assert_eq!(position.y, 40.);
+            position.x
+        };
+        let mut now = 0.;
+        let mut shown = 40.;
+        for _ in 0..if additive { 1 } else { 8 } {
+            now += if additive { 0.05 } else { 1. / 60. };
+            runs.advance(now, &mut ends);
+            shown = center(&runs, now, 40.);
+        }
+        let (key, from, to, model, count, limit) = if additive {
+            runs.remove("first", &mut ends);
+            ("second", point(shown - 100., 0.), point(0., 0.), 100., 90, 12.)
+        } else {
+            let presented = runs.shown("position", now, None, false).unwrap().value;
+            assert_eq!(presented, point(shown, 40.));
+            assert!((60.0..=135.0).contains(&shown));
+            ("first", presented, point(40., 40.), 40., 60, 14.)
+        };
+        let mut back = Run::curve("position", from, to, spring, now);
+        back.additive = additive;
+        back.completion = Some(2);
+        runs.add(key, back, now, &mut ends);
+        assert!((center(&runs, now, model) - shown).abs() <= 1e-9);
+        for _ in 0..count {
+            now += 1. / 60.;
+            runs.advance(now, &mut ends);
+            let next = center(&runs, now, model);
+            assert!((next - shown).abs() < limit, "{now}: {shown} -> {next}");
+            shown = next;
+        }
+        assert_eq!(ends, [(1, false), (2, true)]);
+        assert_eq!(shown, model);
+        assert!(runs.is_empty());
+    }
+}
+
+#[test]
+fn simultaneous_slides_follow_a_moving_model_until_removed_by_key() {
+    let (mut runs, mut ends) = (Runs::default(), Vec::new());
+    for (key, offset) in [("across", point(100., 0.)), ("down", point(0., 40.))] {
+        let mut run = Run::curve("position", offset, point(0., 0.), LINEAR, 0.);
+        run.additive = true;
+        runs.add(key, run, 0., &mut ends);
+    }
+    let frame = |runs: &Runs<_>, model| {
+        let Value::Point(center) = runs.value("position", 0.5, &model, false).unwrap() else { panic!() };
+        Rect::new(center.x - 20., center.y - 20., 40., 40.)
+    };
+    assert_eq!(frame(&runs, point(40., 40.)), Rect::new(70., 40., 40., 40.));
+    assert_eq!(frame(&runs, point(10., 10.)), Rect::new(40., 10., 40., 40.));
+    runs.remove("across", &mut ends);
+    assert_eq!(frame(&runs, point(10., 10.)), Rect::new(-10., 10., 40., 40.));
+    assert!(runs.keys().eq(["down"]));
+}

@@ -43,21 +43,31 @@ final class DirectTextBoxTests: LoomUITestCase {
         let left = try XCTUnwrap(view.attachmentLayer(id: "left"))
         let right = try XCTUnwrap(view.attachmentLayer(id: "right"))
         XCTAssertTrue(view.text.box(try XCTUnwrap(view.element(id: "left")), maxWidth: 280) === view.text.box(try XCTUnwrap(view.element(id: "right")), maxWidth: 280))
-        XCTAssertGreaterThan(right.bounds.height * view.text.scale, CGFloat(LoomRuntimeLimits.bitmapSide))
+        XCTAssertGreaterThan(right.bounds.height * right.contentsScale, CGFloat(LoomRuntimeLimits.bitmapSide))
         return (view, left, right)
     }
 
-    func testMarkingSharedParagraphsDoesNotReshapeEitherColumn() throws {
-        let (view, _, right) = try comparison()
+    private func waitForTiles(_ layer: CALayer) {
+        let visible = NSPredicate { _, _ in layer.sublayers?.contains { $0.contents != nil } == true }
+        wait(for: [expectation(for: visible, evaluatedWith: layer)], timeout: 2)
+    }
+
+    func testTallRepeatedParagraphsRemainVisibleInBothColumns() throws {
+        let (view, left, right) = try comparison()
         let text = try XCTUnwrap(view.element(id: "right"))
         let path = Value.list(sequence(first: text, next: \.parent).reversed().flatMap { [Value.int(Int($0.node)), .int(0), .null] })
         let generation = view.text.layouts
+        let glyphs = (0..<7).map { Value.list([.int($0), .int($0 + 1), .int(8 * $0), .int(8 * $0 + 8), .bool(false)]) }
+        let letters: Value = .list([.string(text.style.rawText), .list([.list([0, 7, 16, 14, 4, .list(glyphs)])])])
         for length in 1...7 {
-            XCTAssertNotNil(view.session.request([.string("markText"), path, .int(0), .int(length), .int(0xff007aff)], observing: true))
-            view.session.dirty = true
+            XCTAssertNotNil(view.session.request([.string("markText"), path, .list([-4, 0, 0, .list([0, .int(length)]), letters])], observing: true))
+            view.needsLayout = true
             view.updateNow()
         }
         XCTAssertEqual(view.text.layouts, generation)
+        waitForTiles(right)
+        XCTAssertTrue(left.contents != nil || left.sublayers?.contains { $0.contents != nil } == true)
+        XCTAssertTrue(view.attachmentLayers(id: "right").contains { ($0 as? CAShapeLayer)?.path != nil })
         view.clearTextSelection(inID: "right")
         view.updateNow()
         XCTAssertEqual(view.text.layouts, generation)
@@ -65,8 +75,9 @@ final class DirectTextBoxTests: LoomUITestCase {
         try assertFind(view, ["Section": 490])
     }
 
-    func testParagraphsKeepNoTileImagesOutsideAppTrust() throws {
+    func testParagraphTilesAreDroppedWhenLeavingAppTrust() throws {
         let (view, _, right) = try comparison()
+        waitForTiles(right)
         view.session.trust = .user
         view.updateNow()
         XCTAssertFalse(right.sublayers?.contains { $0.contents != nil } == true)
@@ -74,9 +85,10 @@ final class DirectTextBoxTests: LoomUITestCase {
         view.session.trust = .app
         view.updateNow()
         XCTAssertEqual(view.session.trust, .app)
+        XCTAssertFalse(view.isLive)
     }
 
-    func testAnEditReplacesBothSharedParagraphs() throws {
+    func testAnEditSupersedesPendingParagraphTiles() throws {
         let (view, _, right) = try comparison()
         let generation = view.text.layouts
         set(view, "paragraph", .string("A short replacement"))

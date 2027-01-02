@@ -237,3 +237,6 @@ fn pictures_links_spoilers_highlights_selection_and_marks_move_with_the_first_li
 
 #[path = "desktop_found_text_tests.rs"]
 mod found_text_tests;
+
+#[path = "desktop_look_rules_tests.rs"]
+mod look_rules_tests;

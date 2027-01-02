@@ -1,7 +1,7 @@
 use super::loom_editor_follow;
 use loom_runtime::controls::text_drop::{self, Action, DragOffer, Offer, Transfer};
 use loom_runtime::controls::text_checking::{NOT_FOUND, Span};
-use crate::{text_editor::Pose, text_tools::{self, EditorPositions, editor_op::*}};
+use crate::{text_editor::Pose, text_tools::{self, EditorPositions, editor_op::*, input}};
 
 #[test]
 fn only_a_place_within_the_dragged_text_is_inside() {
@@ -121,6 +121,8 @@ fn composition_keeps_edits_on_both_sides_and_discards_an_interior_insertion() {
     assert_eq!(after.marked, state.marked);
     assert_eq!(after.saved, state.saved);
     assert_eq!(after.replacement, Span::new(3, 0));
+    assert!(!before.discard && !after.discard);
+    assert!(insert(3).discard);
     assert_eq!(insert(3).marked.location, NOT_FOUND);
 }
 
@@ -137,21 +139,25 @@ fn a_service_needs_a_selection_to_send_and_an_editor_to_return() {
 }
 
 #[test]
-fn japanese_and_chinese_candidates_replace_the_mark_and_restore_the_saved_selection() {
+fn japanese_chinese_and_korean_candidates_replace_the_mark_and_restore_the_saved_selection() {
     let none = Span::new(NOT_FOUND, 0);
     let original = EditorPositions { marked: none, pose: Pose { anchor: 1, head: 3, ..Default::default() }, ..Default::default() };
-    for (preedit, candidate) in [("にほん", "日本"), ("zhong", "中")] {
+    for (preedit, candidate) in [("にほん", "日本"), ("zhong", "中"), ("ㅎ", "한")] {
         let typed = preedit.encode_utf16().count() as isize;
         let chosen = candidate.encode_utf16().count() as isize;
         let first = loom_editor_follow(original, MARK, none, Span::new(0, typed), typed, 4, -1, false);
+        assert_eq!(first.input, input::START);
         assert_eq!(first.replacement, Span::new(1, 2));
         assert_eq!(first.marked, first.selection);
         let second = loom_editor_follow(first, MARK, none, Span::new(0, chosen), chosen, typed + 2, 4, false);
+        assert_eq!(second.input, input::UPDATE);
         assert_eq!(second.replacement, first.marked);
         assert_eq!(second.selection, Span::new(1, chosen));
-        let cancel = loom_editor_follow(second, CANCEL, none, none, 0, chosen + 2, 4, false);
+        let cancel = loom_editor_follow(second, MARK, none, none, 0, chosen + 2, 4, false);
+        assert_eq!(cancel.input, input::RESTORE);
         assert_eq!((cancel.selection, cancel.marked), (first.saved, none));
-        let commit = loom_editor_follow(second, COMMIT, none, none, chosen, chosen + 2, 4, false);
+        let commit = loom_editor_follow(second, INSERT, none, none, chosen, chosen + 2, 4, false);
+        assert_eq!(commit.input, input::COMMIT);
         let done = loom_editor_follow(commit, UNMARK, none, none, 0, chosen + 2, 4, false);
         assert_eq!((done.replacement, done.changed), (first.saved, second.marked));
         assert_eq!(done.selection, Span::new(1 + chosen, 0));
@@ -159,13 +165,25 @@ fn japanese_and_chinese_candidates_replace_the_mark_and_restore_the_saved_select
 }
 
 #[test]
+fn empty_preedit_only_clears_a_real_replacement_without_a_composition() {
+    let none = Span::new(NOT_FOUND, 0);
+    let state = EditorPositions { marked: none, pose: Pose { anchor: 2, head: 2, ..Default::default() }, ..Default::default() };
+    let change = |op, range, count| loom_editor_follow(state, op, range, none, count, 4, -1, false);
+    assert_eq!(change(MARK, none, 0).input, input::NONE);
+    assert_eq!(change(MARK, Span::new(2, 2), 0).input, input::CLEAR);
+    assert_eq!(change(INSERT, none, 0).input, input::NONE);
+    assert_eq!(change(INSERT, none, 1).input, input::TYPING);
+    assert_eq!(change(INSERT, Span::new(2, 2), 0).input, input::TYPING);
+}
+
+#[test]
 fn dead_key_commit_and_dictation_replacement_keep_utf16_positions() {
     let none = Span::new(NOT_FOUND, 0);
     let start = EditorPositions { marked: none, pose: Pose { anchor: 2, head: 2, ..Default::default() }, ..Default::default() };
     let accent = loom_editor_follow(start, MARK, none, Span::new(0, 1), 1, 2, -1, false);
-    let combined = loom_editor_follow(accent, COMMIT, none, none, 2, 3, 2, false);
+    let combined = loom_editor_follow(accent, INSERT, none, none, 2, 3, 2, false);
     assert_eq!(combined.selection, Span::new(4, 0));
-    let spoken = loom_editor_follow(combined, COMMIT, Span::new(0, 4), none, 7, 4, 2, false);
+    let spoken = loom_editor_follow(combined, INSERT, Span::new(0, 4), none, 7, 4, 2, false);
     assert!(spoken.disjoint);
     assert_eq!(spoken.selection, Span::new(7, 0));
 }

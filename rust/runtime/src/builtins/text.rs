@@ -655,7 +655,7 @@ pub(super) fn call(
 
 #[cfg(test)]
 mod tests {
-    use super::{call, change_case, is_right_to_left, swift_cased};
+    use super::{call, change_case, is_right_to_left, starts_right_to_left, swift_cased};
     use crate::binary::Constants;
     use crate::letters;
     use crate::model::Value;
@@ -1173,6 +1173,10 @@ mod tests {
 
     #[test]
     fn right_to_left_matches_swift_text_direction_cases() {
+        assert!(starts_right_to_left("\u{05d0}"));
+        assert!(starts_right_to_left("\u{0627}"));
+        assert!(!starts_right_to_left("a"));
+        assert!(!starts_right_to_left("Я"));
         for text in [
             "\u{05E2}\u{05D5}\u{05D3}",
             "\u{0627}\u{0644}\u{0645}\u{0632}\u{064A}\u{062F}",

@@ -1,0 +1,6 @@
+state amp = 4
+VStack {
+    Text("a").shader("wave", amp, 40, [1, 2], .accent, animated: true)
+    Text("b").colorEffect("grayscale", 1)
+    MetalView("aurora", animated: true).frame(width: 40, height: 40)
+}

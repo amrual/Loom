@@ -238,6 +238,7 @@ pub fn loom_host_on_drop(path: extern "C" fn(char_p::Raw), change: extern "C" fn
     HOOKS.set(Some(Hooks { path: Paths::Host(path), change }));
 }
 
+#[ffi_export]
 pub fn loom_host_on_drop_content(carry: extern "C" fn(bool, char_p::Raw, bool, char_p::Raw, usize)) {
     APP.set(Some(carry));
     if !matches!(CARRY.get(), Some(Carry::Program(_))) {

@@ -1,28 +1,27 @@
+import CLoomBridge
 import Foundation
 
 struct LoomBitmapPlan {
-    static let ownedLimit = 32 << 10
-
+    let width: Int
     let bytesPerRow: Int
     let reusesSurface: Bool
 
-    init?(width: Int, height: Int, bitsPerComponent: Int = 8) {
-        let bytesPerPixel = bitsPerComponent == 16 ? 8 : 4
-        guard width > 0, height > 0, width <= Int(Int32.max) / bytesPerPixel else { return nil }
-        let row = LoomBitmapPlan.rowBytes(width, bytesPerPixel: bytesPerPixel)
-        let (total, overflow) = row.multipliedReportingOverflow(by: height)
-        guard !overflow, bitsPerComponent == 8 || bitsPerComponent == 16 else { return nil }
-        bytesPerRow = row
-        reusesSurface = total < LoomBitmapPlan.ownedLimit
+    init?(width: Int, height: Int, bitsPerComponent: Int = 8, sharingStride: Bool = false) {
+        var target = LoomPictureTarget()
+        target.action = LOOM_TARGET_BITMAP
+        target.width = width
+        target.height = height
+        target.bitsPerComponent = bitsPerComponent
+        target.sharingStride = sharingStride
+        _ = loom_picture_layer_open(.init(), 1, false, &target, nil)
+        guard target.accepted else { return nil }
+        self.width = target.width
+        bytesPerRow = target.bytes
+        reusesSurface = target.reuse != 0
     }
 
     static func rowBytes(_ width: Int, bytesPerPixel: Int = 4) -> Int {
         (width * bytesPerPixel + 63) & ~63
-    }
-
-    static func canvasWidth(_ width: Int, height: Int, sharingStride: Bool) -> Int {
-        guard sharingStride, width > 0, width < ownedLimit / 4, height > 0, height <= (ownedLimit - 1) / rowBytes(width) else { return width }
-        return rowBytes(width) / 4
     }
 
     static func side(_ points: CGFloat, scale: CGFloat) -> Int {

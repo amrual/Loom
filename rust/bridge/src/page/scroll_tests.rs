@@ -2109,3 +2109,549 @@ fn what_the_app_told_a_page_stays_when_the_window_program_renders_it() {
         assert!(crate::free(page));
     }
 }
+
+#[test]
+fn list_writes_replace_even_rows_added_by_the_page() {
+    use super::stage::packet;
+    use Input::{Int, List, Record, Text};
+    let mut page = Stage::open(r#"state rows = []
+        state more = 0
+        VStack { ScrollView { for row in rows key row.id { Text(row.title).font(size: 13) } } }
+        on add() { rows.append(["id": 7000, "title": "own"]) }"#);
+    page.size = [200., 300.];
+    let mut ids: Vec<_> = (0..40).collect();
+    let mut seed = 55usize;
+    let mut pick = |count| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 16) % count
+    };
+    for turn in 0..=200 {
+        if turn > 0 {
+            let start = pick(ids.len() + 1);
+            let end = (start + pick(4)).min(ids.len());
+            ids.splice(start..end, (0..pick(4)).map(|n| 100 + (turn - 1) * 4 + n));
+        }
+        let titles: Vec<_> = ids.iter().map(|id| format!("row {id}")).collect();
+        let fields: Vec<_> = ids.iter().zip(&titles).map(|(&id, title)| [("id", Int(id as i64)), ("title", Text(title))]).collect();
+        let own = [("id", Int(7000)), ("title", Text("own"))];
+        let mut rows: Vec<_> = fields.iter().map(|r| Record(r)).collect();
+        page.set("rows", List(&rows));
+        if turn == 0 { page.draw(1., &[]); }
+        assert_eq!(page.ask(&[Text("read"), Int(0)]), packet(&[], &rows));
+        if turn % 7 == 4 {
+            handle(&mut page, "add", &[]);
+            rows.push(Record(&own));
+            assert_eq!(page.ask(&[Text("read"), Int(0)]), packet(&[], &rows));
+        }
+    }
+}
+
+#[test]
+fn long_list_reads_match_the_snapshot_after_handlers_suspension_and_reordering() {
+    use super::stage::packet;
+    use Input::{Int, List, Null, Record, Text};
+    let mut page = Stage::open(r#"state rows = []
+        state name = ""
+        ScrollView { List { for item in rows key item.id { Text(item.body).frame(height: 40) } } }
+        on add(id) { rows.append(["id": id, "body": "added"]) }"#);
+    page.size = [300., 400.];
+    let mut rows: Vec<_> = (0..300).map(|id| (id, format!("row {id}"))).collect();
+    let check = |page: &Stage, rows: &[(i64, String)], replace: bool| {
+        let fields: Vec<_> = rows.iter().map(|(id, body)| [("body", Text(body)), ("id", Int(*id))]).collect();
+        let records: Vec<_> = fields.iter().map(|r| Record(r)).collect();
+        if replace { page.set("rows", List(&records)); }
+        let expected = packet(&[], &records);
+        for _ in 0..2 {
+            assert_eq!(page.ask(&[Text("read"), Int(0)]), expected);
+        }
+        assert_eq!(&page.ask(&[Text("read"), Null])[4..4 + expected.len()], expected);
+    };
+    check(&page, &rows, true);
+    page.draw(1., &[]);
+    page.set("name", Text("other"));
+    check(&page, &rows, false);
+    for id in [900, 901, 902] {
+        if id == 902 {
+            for i in [20, 250] { rows[i].1 = "changed".into(); }
+            check(&page, &rows, true);
+            page.ask(&[Text("suspend")]);
+            check(&page, &rows, false);
+            page.ask(&[Text("resume")]);
+        }
+        page.ask(&[Text("send"), Input::Double(page.time), List(&[Int(1), Text("add"), List(&[Int(id)])])]);
+        rows.push((id, "added".into()));
+        check(&page, &rows, false);
+    }
+    page.draw(2., &[]);
+    check(&page, &rows, false);
+    rows.remove(0);
+    rows.insert(100, (1000, "new".into()));
+    rows.insert(101, (1001, "new".into()));
+    check(&page, &rows, true);
+    rows.reverse();
+    check(&page, &rows, true);
+    page.draw(3., &[]);
+    check(&page, &rows, false);
+    check(&page, &[], true);
+}
+
+#[test]
+fn initial_scroll_extents_and_resizes_are_measured_before_attachment() {
+    let mut page = Pointer::sized(r#"ScrollView { List(spacing: 0) { for i in range(200) key i { Rect().frame(height: 40).id("row" + str(i)) }.rowHeight(40) } }"#, 200., 120.);
+    let scroll = first_scroll(&page);
+    let (tree, element) = page.view(scroll);
+    assert_eq!(tree.content(element).height, 8000.);
+    page.step(&[], &[Scroll { instance: scroll, distance: 200. }]);
+    assert_eq!(page.held(scroll).0, 5);
+
+    let mut detached = Pointer::sized(fixture!("scroll-before-window"), 320., 300.);
+    assert_eq!(detached.drawn("content").height, 200.);
+    detached.resize(320., 236.);
+    assert_eq!(detached.drawn("content").height, 136.);
+}
+
+#[test]
+fn a_field_below_a_tall_footer_keeps_the_list_past_its_last_row() {
+    let mut page = Pointer::sized(r#"state tall = 900
+state draft = ""
+VStack(spacing: 0) { ScrollView(anchor: .bottom) { VStack(spacing: 0) { List(spacing: 0) { for i in range(200) key i { Rect().frame(width: 50, height: 90) } }; Rect().frame(width: 50, height: tall) } }.grow(); TextField(text: $draft) }"#, 300., 400.);
+    for height in [950., 1000., 1050.] {
+        page.write(&[("tall", Input::Double(height))]);
+        let layout = page.page.snapshot().unwrap().layout;
+        let list = layout.element(first_scroll(&page) as usize).unwrap();
+        assert_eq!(layout.visible_rows(list, 0.).unwrap().1.start, 200);
+    }
+}
+
+#[test]
+fn a_scrolled_strip_keeps_its_offset_after_width_or_height_changes() {
+    let bodies: Vec<_> = (0..200).map(|i| format!("row {i}")).collect();
+    let fields: Vec<_> = bodies.iter().enumerate().map(|(i, body)| [("id", Input::Int(i as i64)), ("body", Input::Text(body))]).collect();
+    let rows: Vec<_> = fields.iter().map(|r| Input::Record(r)).collect();
+    for (width, height) in [(260., 400.), (420., 300.)] {
+        let mut view = Pointer::sized(r#"state rows = []
+VStack { ScrollView(.horizontal) { HList(spacing: 4) { for item in rows key item.id { Text(item.body).frame(width: 70, height: 40) } } }.id("strip").frame(height: 60).fillWidth() }"#, 420., 400.);
+        view.write(&[("rows", Input::List(&rows))]);
+        view.step(&[], &[Scroll { instance: view.named("strip"), distance: 3000. }]);
+        assert_eq!(view.offset("strip").x, 3000.);
+        view.resize(width, height);
+        assert_eq!(view.offset("strip").x, 3000.);
+    }
+}
+
+#[test]
+fn the_open_sheet_takes_ten_wheel_steps_and_the_click_on_person_twelve() {
+    let mut view = Pointer::sized(r##"state picked = -1
+state open = true
+ZStack { VStack(spacing: 0) { Text("page").frame(height: 40)
+ScrollView { List(spacing: 0) { for i in range(300) key i { Text("row \(i)").frame(height: 40).fillWidth() } } }.grow() }.fillWidth().fillHeight()
+if open { ZStack { Rect().fill("#00000040").fillWidth().fillHeight()
+VStack { Text("sheet").frame(height: 40)
+ScrollView { List(spacing: 0) { for j in range(100) key j { Text("person \(j)").frame(height: 30).fillWidth().background("#ffe0e0").onTap { picked = j } } } }.frame(height: 160).id("people") }.frame(width: 340).background("#ffffff") }.fillWidth().fillHeight() } }.fillWidth().fillHeight()"##, 420., 500.);
+    let point = at(200., 270.);
+    for i in 0..12 {
+        let phase = match i { 0 => Phase::Began, 11 => Phase::Ended, _ => Phase::Changed };
+        let dy = if i == 0 || i == 11 { 0. } else { -30. };
+        view.send(&[Touch::Wheel { point, dx: 0., dy, phase, momentum: Phase::None, precise: true, modifiers: 0, inverted: false }]);
+    }
+    assert_eq!(view.offset("people").y, 300.);
+    view.click(point);
+    assert_eq!(view.read("picked"), "12");
+}
+
+#[test]
+fn removing_the_pager_during_a_swipe_clears_the_gesture_target() {
+    use Input::{Bool, Double, Int, Text};
+    let mut page = Stage::open(r##"state open = true
+state page = 0
+ZStack { Rect().fill("#336699"); if open { Pager(selection: $page) { for i in range(4) { Text("page \(i)").fillWidth().fillHeight() } }.fillWidth().fillHeight() } }"##);
+    page.size = [300., 400.];
+    page.draw(1., &[]);
+    for step in 0..=6 {
+        let (dx, phase) = if step == 0 { (0., 2) } else { (-20., 4) };
+        page.touch(3, [100., 120.], &[Double(dx), Double(0.), Int(phase), Int(0), Bool(true), Int(0), Bool(true)]);
+    }
+    let hit = [Text("hitPager"), Double(100.), Double(100.)];
+    assert!(super::queries::query(page.id, &hit).is_some());
+    page.draw(1.1, &[("open", Bool(false))]);
+    assert!(page.page(|live| live.page.session().instances().iter().all(|i| i.kind != Kind::HScroll as u8)));
+    assert!(super::queries::query(page.id, &hit).is_none());
+}
+
+#[test]
+fn removing_a_sheet_or_cover_returns_wheel_ownership_to_the_list_behind_it() {
+    use Input::{Bool, Int, List, Record, Text};
+    let bodies: Vec<_> = (0..200).map(|i| format!("row {i}")).collect();
+    let fields: Vec<_> = bodies.iter().enumerate().map(|(i, body)| [("id", Int(i as i64)), ("body", Text(body))]).collect();
+    let rows: Vec<_> = fields.iter().map(|r| Record(r)).collect();
+    for source in [COVERED, r#"state rows = []
+state open = true
+ZStack(alignment: .topLeading) { ScrollView { List(spacing: 0) { for item in rows key item.id { Text(item.body).frame(height: 40).fillWidth() } } }.id("back"); if open { ZStack { Text("card") }.fillWidth().fillHeight().swallowsScroll() } }"#] {
+        let mut page = Pointer::sized(source, 300., 400.);
+        page.write(&[("rows", List(&rows))]);
+        for open in [true, false, true] {
+            page.write(&[("open", Bool(open))]);
+            let before = page.offset("back").y;
+            for i in 0..10 {
+                let phase = match i { 0 => Phase::Began, 9 => Phase::Ended, _ => Phase::Changed };
+                let dy = if i == 0 || i == 9 { 0. } else { -10. };
+                page.send(&[Touch::Wheel { point: at(100., 120.), dx: 0., dy, phase, momentum: Phase::None, precise: true, modifiers: 0, inverted: false }]);
+                page.surface.now += 1. / 120.;
+            }
+            if open { assert_eq!(page.offset("back").y, before); }
+            else { assert!(page.offset("back").y > 40.); }
+        }
+    }
+}
+
+const COVERED: &str = r#"state rows = []
+state cards = []
+state open = true
+ZStack(alignment: .topLeading) { ScrollView { List(spacing: 0) { for item in rows key item.id { Text(item.body).frame(height: 40).fillWidth() } } }.id("back"); if open { VStack { ScrollView { List(spacing: 0) { for item in rows key item.id { Text(item.body).frame(height: 40).fillWidth() } } }.id("sheet").fillWidth().fillHeight() }.fillWidth().fillHeight().background(.background) }; for card in cards key card.id { ScrollView { List(spacing: 0) { for item in rows key item.id { Text(item.body).frame(height: 40).fillWidth() } } }.id(card.name).fillWidth().fillHeight().background(.background) } }"#;
+
+#[test]
+fn closing_a_gliding_sheet_or_keyed_card_stops_only_that_list() {
+    use Input::{Bool, Double, Int, List, Record, Text};
+    let bodies: Vec<_> = (0..200).map(|i| format!("row {i}")).collect();
+    let fields: Vec<_> = bodies.iter().enumerate().map(|(i, body)| [("id", Int(i as i64)), ("body", Text(body))]).collect();
+    let rows: Vec<_> = fields.iter().map(|r| Record(r)).collect();
+    let cards = [Record(&[("id", Int(1)), ("name", Text("card 1"))]), Record(&[("id", Int(2)), ("name", Text("card 2"))])];
+    let wheel = |page: &mut Stage, point: [f64; 2], count, dy, glide| {
+        for i in 0..=count + 1 {
+            let (phase, distance) = if i == 0 { (if glide { 32 } else { 1 }, 0.) }
+                else if i == count + 1 { (8, 0.) }
+                else if glide && i == 1 { (1, dy) }
+                else { (4, dy) };
+            page.time += 1. / 120.;
+            super::advance_display(page.id, page.time);
+            let [x, y] = point;
+            let event = [Int(3), Double(x), Double(y), Double(0.), Double(distance), Int(phase), Int(0),
+                Bool(true), Int(0), Bool(false), Double(0.), Double(distance), Int(4), Double(page.time)];
+            page.ask(&[Text("pointer"), List(&event), Double(x), Double(y), Int(0), Double(page.time), Bool(true), Int(3), Int(0)]);
+            assert!(crate::page_presented(page.id, page.page(|live| live.page.snapshot().unwrap().revision)));
+        }
+        if glide {
+            for _ in 0..3 {
+                page.time += 1. / 120.;
+                super::advance_display(page.id, page.time);
+            }
+        }
+    };
+    let mut glides = Vec::new();
+    for (source, sheet) in [(COVERED, true), (COVERED, false), (r#"state rows = []
+state cards = []
+ZStack(alignment: .topLeading) { for card in cards key card.id { ScrollView { List(spacing: 0) { for item in rows key item.id { Text(item.body).frame(height: 40).fillWidth() } } }.id(card.name).fillWidth().fillHeight().background(.background) } }"#, false)] {
+        let mut page = Stage::open(source);
+        page.size = [300., 400.];
+        page.on_mac = true;
+        super::motion_tests::hosted(page.id);
+        if source == COVERED { page.set("open", Bool(false)); }
+        if !sheet { page.set("cards", List(&cards)); }
+        page.draw(1., &[("rows", List(&rows))]);
+        if sheet {
+            page.draw(1.1, &[("open", Bool(true))]);
+            wheel(&mut page, [100., 120.], 8, -23., false);
+            assert_eq!(page.offset("sheet"), 184.);
+            page.scroll("sheet", 300.);
+        } else {
+            page.scroll("card 1", 120.);
+        }
+        page.draw(1.2, &[]);
+        wheel(&mut page, [150., 200.], 10, -25., true);
+        let target = if sheet { "sheet" } else { "card 2" };
+        let shown = super::queries::query(page.id, &[Text("scrollView"), Text(target), Text("motion")]).unwrap();
+        glides.push(shown[0]);
+        let removal = if sheet { ("open", Bool(false)) } else { ("cards", List(&cards[..1])) };
+        page.draw(page.time + 1. / 120., &[removal]);
+        assert_eq!(page.page(|live| live.page.running_glide()), None);
+        if sheet {
+            page.draw(1.4, &[("open", Bool(true))]);
+            assert_eq!(page.offset("sheet"), 0.);
+        } else {
+            assert_eq!(page.offset("card 1"), 120.);
+            page.draw(1.4, &[("cards", List(&cards))]);
+            page.scroll("card 2", 200.);
+            page.draw(1.5, &[]);
+            page.draw(1.6, &[("cards", List(&cards[1..]))]);
+            wheel(&mut page, [100., 120.], 8, -10., false);
+            assert!((page.offset("card 2") - 280.).abs() <= 15.);
+        }
+    }
+    assert_eq!(glides, [1, 1, 1]);
+}
+
+#[test]
+fn hovering_and_clicking_a_scrolled_row_leave_the_first_visible_row_in_place() {
+    use Input::{Double, Int, List, Record};
+    let fields: Vec<_> = (0..300).map(|i| [("id", Int(i)), ("h", Double((30 + i % 5 * 10) as f64))]).collect();
+    let rows: Vec<_> = fields.iter().map(|r| Record(r)).collect();
+    let list = r##"ScrollView { List(spacing: 4) { for row in rows key row.id { Rect().fill("#3a86ff").fillWidth().frame(height: row.h).onTap { n = n + 1 }.onHover { h = h + 1 } } } }"##;
+    let mut first_rows = Vec::new();
+    for (body, x) in [
+        (list.to_owned(), 100.),
+        (format!(r##"VStack {{ Text("n \(n)")
+{list}.fillWidth().fillHeight() }}.fillHeight()"##), 100.),
+        (format!(r##"HStack {{ VStack {{ Text("side") }}.frame(width: 80)
+{list}.fillWidth().fillHeight() }}.fillWidth().fillHeight()"##), 250.),
+        (format!(r##"ZStack {{ Rect().fill("#eeeeee").fillWidth().fillHeight()
+VStack {{ Text("sheet")
+{list}.fillWidth().frame(height: 260) }}.frame(width: 300).background("#ffffff") }}.fillWidth().fillHeight()"##), 210.),
+    ] {
+        let mut page = Stage::open(&format!("state rows = []\nstate n = 0\nstate h = 0\n{body}"));
+        page.size = [420., 400.];
+        page.draw(1., &[("rows", List(&rows))]);
+        let point = [x, 200.];
+        let offset = || page.page(|live| {
+            let index = live.page.scroll_instance(None).unwrap();
+            let layout = live.page.snapshot().unwrap().layout;
+            layout.layout.tree.offset(layout.element(index as usize).unwrap()).y
+        });
+        let first = || {
+            assert!(crate::page_presented(page.id, page.page(|live| live.page.snapshot().unwrap().revision)));
+            let rows = super::queries::query(page.id, &[Input::Text("renderedRows"), Input::Null, Input::Null,
+                Double(0.), Double(0.), Double(0.), Double(420.), Double(400.), Double(0.)]).unwrap();
+            let index = u32::from_le_bytes(rows[4..8].try_into().unwrap());
+            let y = f64::from_le_bytes(rows[25..33].try_into().unwrap());
+            (index, y)
+        };
+        for _ in 0..10 { page.wheel(point, 0., -50.); }
+        assert_eq!(offset(), 500.);
+        let row = first();
+        page.hover(point);
+        assert_eq!(page.value("h"), "1");
+        assert_eq!(offset(), 500.);
+        page.click(point);
+        assert_eq!(page.value("n"), "1");
+        let after = first();
+        for _ in 0..2 { page.wheel(point, 0., -50.); }
+        assert_eq!(offset(), 600.);
+        assert_eq!(after, row);
+        first_rows.push(row.0);
+    }
+    assert_eq!(first_rows, [10; 4]);
+}
+
+#[test]
+fn a_row_higher_than_the_viewport_stays_under_the_mouse_from_either_anchor() {
+    let bodies: Vec<_> = (0..200).map(|i| format!("row {i}")).collect();
+    let fields: Vec<_> = bodies.iter().enumerate().map(|(i, body)| [("id", Input::Int(i as i64)), ("body", Input::Text(body))]).collect();
+    let rows: Vec<_> = fields.iter().map(|r| Input::Record(r)).collect();
+    for (anchor, dy) in [("", -100.), ("(anchor: .bottom)", 100.)] {
+        let source = r#"state rows = []
+state n = 0
+ScrollView\(anchor) { List(spacing: 4) { for item in rows key item.id { VStack { Text(item.body); Spacer() }.frame(height: 700 + (item.id * 7 % 5) * 150).fillWidth().id("r\(item.id)") } } }"#.replace("\\(anchor)", anchor);
+        let mut view = Pointer::sized(&source, 420., 400.);
+        view.write(&[("rows", Input::List(&rows))]);
+        let scroll = first_scroll(&view);
+        let point = at(100., 200.);
+        for _ in 0..126 {
+            view.send(&[Touch::Wheel { point, dx: 0., dy, phase: Phase::None, momentum: Phase::None, precise: true, modifiers: 0, inverted: false }]);
+        }
+        for turn in 1..=3 {
+            let row = view.held(scroll);
+            assert!(row.1 < 0.);
+            view.hover(point);
+            assert!((view.drawn(&format!("r{}", row.0)).y - row.1).abs() <= 1.);
+            view.write(&[("n", Input::Int(turn))]);
+            assert_eq!(view.held(scroll), row);
+        }
+    }
+}
+
+#[test]
+fn a_lazy_sticky_list_keeps_twelve_headers_after_an_edit_and_reveal() {
+    use Input::{Int, List, Record, Text};
+    let mut view = Pointer::sized(r#"state rows = []
+ScrollView(anchor: .bottom) { List(spacing: 4) { for item, i in rows key item.id { if i == 0 || item.day != rows[i - 1].day { Text(item.day).sticky() }; Text(item.body).padding(8).fillWidth().id("s\(item.id)") } } }"#, 300., 240.);
+    let mut items: Vec<_> = (0..120).map(|id| (format!("Day {}", id / 10), format!("msg {id}"))).collect();
+    for edited in [false, true] {
+        if edited { items[110].1 = "edited 110".into(); }
+        let fields: Vec<_> = items.iter().enumerate().map(|(i, (day, body))| [
+            ("id", Int(i as i64)), ("day", Text(day)), ("body", Text(body))
+        ]).collect();
+        let rows: Vec<_> = fields.iter().map(|r| Record(r)).collect();
+        view.write(&[("rows", List(&rows))]);
+        assert!(view.page.named_instance("s45").is_none());
+    }
+    view.page.request_scroll(ScrollRequest { id: "s45".into(), aim: Aim::Reveal(0.), animated: false, duration: None });
+    view.step(&[], &[]);
+    assert!(view.drawn("s45").height > 0.);
+    let session = view.page.session();
+    let list = session.instances().iter().find(|i| session.lazy_rows(i.identity).is_some()).unwrap().identity;
+    assert_eq!(session.lazy_rows(list).unwrap().0, 120);
+    let facts = view.page.host_row_facts(list).unwrap();
+    assert_eq!(facts.sticky.len(), 12);
+}
+
+#[test]
+fn scroll_target_knob_gaps_follow_only_their_own_insets() {
+    use loom_runtime::controls::scroll::Indicator;
+    let mut view = two_lists();
+    let gaps = |view: &mut Pointer, name: &str| {
+        let owner = view.named(name);
+        let frame = view.drawn(name);
+        let point = at(frame.x + frame.width / 2., frame.y + frame.height / 2.);
+        let mut insets = None;
+        view.page.hit_target(point, |instance, target| {
+            if instance != owner { return false }
+            insets = Some(target.scroller_insets);
+            true
+        }).unwrap();
+        let height = view.content_height(name);
+        [0., height - frame.height].map(|offset| {
+            let knobs = Indicator::knobs(view.page.indicator_style(), [frame.width, frame.height], height, offset, 1., insets.unwrap(), view.insets(name)).unwrap();
+            let [_, y, _, h] = knobs[0].0;
+            if offset == 0. { y } else { frame.height - y - h }
+        })
+    };
+    assert_eq!(gaps(&mut view, "a"), [50., 10.]);
+    assert_eq!(gaps(&mut view, "b")[0], 0.);
+    view.page.set_scroller_insets([7., 3.]);
+    view.step(&[], &[]);
+    assert_eq!(gaps(&mut view, "a"), [50., 10.]);
+    assert_eq!(gaps(&mut view, "b"), [7., 3.]);
+    view.write(&[("inset", Input::Int(80))]);
+    assert_eq!(gaps(&mut view, "a")[0], 80.);
+}
+
+#[test]
+fn scroll_target_lands_on_the_held_row_after_the_estimates_change() {
+    use Input::{Int, Double, List, Null};
+    let mut view = Pointer::sized(fixture!("held-overestimated"), 200., 500.);
+    let scroll = first_scroll(&view);
+    let owner = view.page.session().instances()[scroll as usize].identity;
+    let flight = [Int(0), Double(0.25), Int(1), Null, List(&[Int(20), Int(110)])];
+    assert_eq!(super::navigation::fly(1, &mut view.page, owner, &flight).unwrap(), [1]);
+    let start = view.surface.now;
+    for time in [0., 0.05, 0.25, 1.] {
+        view.surface.now = start + time;
+        view.step(&[Event::Clock(view.surface.now)], &[]);
+    }
+    assert!(matches!(view.page.take_landed_scrolls().as_slice(), [(_, true)]));
+    let (tree, e) = view.view(scroll);
+    let snap = view.page.snapshot().unwrap();
+    let (_, visible) = snap.layout.visible_rows(e, 0.).unwrap();
+    assert!(visible.contains(&20));
+    let (_, origin, rows) = snap.layout.pin_rows(e).unwrap();
+    let y = origin + rows.offsets[20] - tree.offset(e).y;
+    assert!((y - 110.).abs() <= 0.5, "{y}");
+}
+
+#[test]
+fn scroll_target_wheeling_the_second_list_keeps_the_first_hold() {
+    let mut view = two_lists();
+    let (index, offset) = view.held(view.named("a"));
+    view.hold_at(view.named("a"), index as i64 + 1, offset);
+    let b = view.drawn("b");
+    view.send(&[Touch::Wheel {
+        point: at(b.x + b.width / 2., b.y + b.height / 2.), dx: 0., dy: -5., phase: Phase::Began,
+        momentum: Phase::None, precise: true, modifiers: 0, inverted: false,
+    }]);
+    view.write_rows(&[("rowsA", -9..31)]);
+    assert!((view.offset("a").y - 400.).abs() <= 0.5);
+}
+
+#[test]
+fn scroll_target_focus_has_eight_points_of_clearance_but_reveal_is_flush() {
+    let mut view = Pointer::sized(r#"
+        ScrollView {
+            VStack(spacing: 0) { for r in range(20) key r { Button("Row \(r)") {}.frame(height: 40).fillWidth().id("b\(r)") } }
+        }.fillWidth().fillHeight().contentInsets(top: 60, bottom: 50).id("s")
+    "#, 200., 300.);
+    for (focus, gap) in [(true, 8.), (false, 0.)] {
+        for (start, id) in [(0., "b5"), (300., "b6")] {
+            view.move_to("s", start);
+            let instance = view.named(id);
+            if focus {
+                view.send(&[Touch::Focus(Some(instance)), Touch::RevealFocus]);
+            } else {
+                let steps = view.page.reveal_steps(instance).unwrap();
+                let scrolls: Vec<_> = steps.into_iter().map(|(instance, distance)| Scroll { instance, distance }).collect();
+                view.step(&[], &scrolls);
+            }
+            let button = view.drawn(id);
+            if start == 0. {
+                assert_eq!(button.y + button.height, 300. - 50. - gap);
+            } else {
+                assert_eq!(button.y, 60. + gap);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_first_pull_moves_the_visible_row_at_either_edge_and_yields_to_a_jump() {
+    let mut differences = vec![];
+    for (count, bottom, distances) in [
+        (300, false, &[-2., -40., -182., -15., 0.][..]),
+        (300, true, &[2., 40., 182., 15., 0.]),
+        (3, false, &[-40., 40., -7., 0.]),
+        (300, false, &[-40.]),
+    ] {
+        let anchor = if bottom { "(anchor: .bottom)" } else { "" };
+        let source = format!(r#"state rows = []
+            ScrollView{anchor} {{ List(spacing: 0) {{
+                for item in rows key item.id {{
+                    Rect().fill(item.color).frame(height: item.height).fillWidth().id("row\(item.id)")
+                }}
+            }} }}.id("list")"#);
+        let height = |row: i64| 30 + row % 7 * 5;
+        let colors: Vec<_> = (0..count).map(|i| {
+            let (r, g, high) = (i & 15, (i >> 4) & 15, i >> 8);
+            let b = (high << 2) | ((r + g * 3 + high * 2 + 1) & 3);
+            format!("#{:02x}{:02x}{:02x}", 100 + r * 10, 100 + g * 10, 100 + b * 10)
+        }).collect();
+        let rows: Vec<_> = (0..count).map(|i| [
+            ("id", Input::Int(i)), ("height", Input::Int(height(i))), ("color", Input::Text(&colors[i as usize])),
+        ]).collect();
+        let mut surface = loom_runtime::page::Surface {
+            viewport: Size { width: 300., height: 400. }, now: 1000., host_row_tracks: true,
+            host_window_input: true, grid: loom_runtime::display::Grid { factor: 1., backing: 2. },
+            ..Default::default()
+        };
+        let items: Vec<_> = rows.iter().map(|row| Input::Record(row)).collect();
+        let mut page = loom_runtime::page::Page::open_owned(&test_document(&source), Trust::App,
+            &[(SlotId(0), Input::List(&items))], &[], surface, &mut Host).unwrap();
+        let scroll = page.named_instance("list").unwrap();
+        let first = |page: &mut loom_runtime::page::Page<'_>| {
+            let layout = page.snapshot().unwrap().layout;
+            let e = layout.element(scroll as usize).unwrap();
+            let tree = &layout.layout.tree;
+            let end = tree.max_offset(e);
+            let y = tree.offset(e).y;
+            let row = layout.visible_rows(e, 0.).unwrap().1.start as i64;
+            let instance = page.named_instance(&format!("row{row}")).unwrap();
+            (row, page.inspected_frame(instance).unwrap().y, y, end)
+        };
+        let (_, rest, y, limit) = first(&mut page);
+        assert!(if count == 3 { limit == 0. } else { limit > 1000. });
+        assert_eq!(y, if bottom { limit } else { 0. });
+        let mut previous = 0.;
+        for &distance in distances {
+            let target = f64::abs(distance);
+            let drag = (target * 400. / (0.075 * (400. - target))).ceil() * if distance > 0. { -1. } else { 1. };
+            surface.now += 1. / 60.;
+            let events = [Touch::HostBounces(true), Touch::HostRests(true), Touch::Wheel {
+                point: at(150., 200.), dx: 0., dy: drag - previous, precise: true, inverted: false,
+                phase: if previous == 0. { Phase::Began } else { Phase::Changed }, momentum: Phase::None, modifiers: 0,
+            }].map(|event| TimedInput { time: surface.now, event });
+            page.step_inputs(&[], &events, surface, &mut Host, |_, _, _| Tap::default()).unwrap();
+            previous = drag;
+            let (current, shown, y, limit) = first(&mut page);
+            let actual = y - if bottom { limit } else { 0. };
+            if actual != distance || shown != rest - distance {
+                differences.push((count, bottom, distance, actual, current, rest - distance, shown));
+            }
+        }
+        if distances.len() == 1 {
+            for offset in [10., 300., 25.] {
+                page.request_scroll(ScrollRequest { id: "list".into(), aim: Aim::Offset(offset), animated: false, duration: None });
+                page.step(&[], &[], surface, &mut Host).unwrap();
+                let (row, shown, _, _) = first(&mut page);
+                let above = (0..row).map(height).sum::<i64>() as f64;
+                assert!((shown - (above - offset)).abs() <= 0.01, "{row} {shown} {above} {offset}");
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{differences:?}");
+}

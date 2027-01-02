@@ -250,13 +250,16 @@ fn three_points_start_drag_and_move_undoes_as_one() {
 #[test]
 fn replaced_selection_cannot_drop_but_external_copy_works() {
     let mut p = dragging(4..7);
+    let mut host = Host::new("one two");
+    host.edit.select(4, 7);
     assert_eq!(p.action(0, Offer::local(OPTION), true), Action::Copy);
+    assert!(host.replace(0..7, Some(&String::from("changed")), true));
     p.edited(0..7, 7);
     assert_eq!(p.drop_caret, None);
     assert_eq!(p.action(0, Offer::local(OPTION), true), Action::None);
     assert_eq!(p.drop_caret, None);
-    let mut host = Host::new("changed");
     assert!(!p.perform(Action::Copy, 0, true, &mut host));
+    assert_eq!(host.edit.text(), "changed");
     assert!(p.perform(Action::Copy, 0, false, &mut host));
     assert_eq!(host.edit.text(), "new changed");
 }

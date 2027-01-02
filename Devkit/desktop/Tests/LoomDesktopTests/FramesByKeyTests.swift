@@ -1,7 +1,7 @@
 #if os(Linux) || os(Windows)
 @testable import LoomDesktop
 @testable import LoomRenderer
-import LoomCompiler
+import LoomApp; import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
 import XCTest
@@ -9,6 +9,8 @@ import XCTest
 private final class Frames: LoomFrameSource {
     var log: [String] = []
     var count = 1
+    var providesOutlines = false
+    func outline(_ key: String, size: CGSize, color: LoomColor, reply: @escaping (LoomPixelImage?) -> Void) -> LoomImageRequest? { log.append("outline \(key)"); reply(nil); return nil }
 
     func open(_ key: String, reply: @escaping @Sendable (LoomFrameInfo?) -> Void) {
         log.append("open \(key)")
@@ -105,6 +107,7 @@ final class FramesByKeyTests: DesktopStageTestCase {
     }
 
     func testAPageHearsThatAKeyCannotBeOpened() throws {
+        source.providesOutlines = true
         let view = try view("ZStack { Rectangle().fill(back).frame(width: 40, height: 40) Media(\"frames:gone:still\").frame(width: 20, height: 20).onChange { if newValue.event == \"failed\" { back = \"#ffffff\" } } }")
         let screen = try XCTUnwrap(view.surface as? Screen)
         draw(screen)

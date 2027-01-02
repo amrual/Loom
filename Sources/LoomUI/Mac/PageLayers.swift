@@ -240,7 +240,6 @@ extension LoomPageLayers {
             let color = theme.color(foreground, default: "text"), revealed = textFlags & 1 != 0, space = space
             func paint(_ image: CGImage?, _ gravity: CALayerContentsGravity) -> Any { LoomMacPaintImage(image, scale, gravity, false, ImageLayer.fullCenter, true) }
             let box = text.box(s, font: font, foreground: foreground, maxWidth: size.width)
-            guard TextRasterizer.tallBitmap(size: size, scale: scale, outset: box.outset) == nil else { return nil }
             let keepsText = s.keepsShownText, morphs = s.morphsText, slides = morphs && textFlags & 32 != 0, align = s.pageTextFlow.align, curve = s.motionCurve
             func attached(_ paint: Any) -> Any {
                 let ink: Any
@@ -264,6 +263,24 @@ extension LoomPageLayers {
                 }
             }
             guard size.width > 0, size.height > 0, !(s.pushesContent && box.string.length == 0) else { return keepsText ? attached(paint(nil, .center)) : paint(nil, .center) }
+            if let pixels = TextRasterizer.tallBitmap(size: size, scale: scale, outset: box.outset) {
+                guard textFlags & 4 != 0, !box.key.secret, !box.rastersOnMain,
+                      box.key.host != nil || box.piece == nil && box.images.isEmpty && box.spoilers.isEmpty && box.emojis.isEmpty else { return paint(nil, .center) }
+                let key = TextRasterizer.key(box, color, size, scale, Insets(), align, space)
+                return attached(LoomMacPaintGrown(scale, .center, false) { [palette = theme.identity] layer, _ in
+                    let ink = PaintedText(box, key, palette: palette, after: nil)
+                    layer.contents = nil
+                    LoomImagePipeline.background { [weak ink, weak layer] in
+                        guard ink != nil, let bands = StreamedText().drawBands(box, key, pixels: pixels, spoiler: revealed ? .shown : .hidden) else { return }
+                        LoomImagePipeline.onMain {
+                            guard let layer, let ink, LoomMacKeptPaint(layer) as? PaintedText === ink else { return }
+                            let at = CGPoint(x: -box.outset.width, y: -box.outset.height)
+                            StreamedText.show(bands, on: layer, layers: &ink.bands, at: at, scale: scale)
+                        }
+                    }
+                    return ink
+                })
+            }
             let liveSpoiler = !revealed && !box.spoilers.isEmpty && box.hostDecoration?.drawsLiveWithConcealedSpoilers == true
             if !box.spoilers.isEmpty && !liveSpoiler {
                 let concealed = !revealed && box.spoilers.contains(NSRange(location: 0, length: box.string.length))

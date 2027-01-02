@@ -104,6 +104,30 @@ Only the page can continue a sequence from the same reading. The next action mus
 
 loom_page_accessibility_action takes the page id, the LPX1 revision, the zero-based row in that snapshot, an action and an LPI1 packet. Actions 0 to 2 take the coordinates [localX, localY, windowX, windowY]. Action 0 presses a control. Actions 1 and 2 increment and decrement an adjustable control. Action 3 takes [index] and performs the named action with that index, whose handler receives the index. Action 4 takes [index] and runs that swipe option, whose handler receives its id. Action 5 takes [0] or [1] and moves the row back or forward by one. Action 6 takes [index] and opens that link of the row; action 0 on a row that is a link opens it. When the page does not answer the link both return REFUSED, and the host opens the target. Action 7 takes [index] and selects that segment. On a scroll bar actions 1 and 2 turn a page forward and back. Action 8 takes [percent] and moves a scroll bar to that percentage, clamped to 0 through 100. Nonfinite values are refused. Action 9 takes [field, 0] or [field, 1] and lowers or raises that field of a time picker by one, from the last number to 0 and back. Action 10 takes [field, value] and gives the field that number, rounded and clamped to its range. Both call the picker's handler with the new time and return REFUSED without a handler or when the time stays the same. Action 11 takes [index] and presses that token: it is chosen, scrolled into sight and its field takes the focus, or the field's onAccessibilityPress runs instead. The host then places the caret at the start of the text, because a caret elsewhere leaves the token. Action 12 takes [] and scrolls the row into sight, inside every list it stands in, or takes [index] and does it for that link, segment, code cell, time field or token of the row. An empty packet on a text field with tokens shows its text. It works on a disabled row too. Action 13 takes [index] and takes that step of a chart's range picker or legend: the shown period becomes shorter, longer or whole, or that series is hidden or shown again. The last shown series stays and returns REFUSED. Actions 3 to 13 return REFUSED when the row does not offer them. Unsupported operations, disabled controls and stale rows return REFUSED. A performed action returns its LPF1 with effects. The action uses the control's bound value and authored handlers while preserving keyboard focus, except for action 11.
 
+## Native keyboard input
+
+The Mac host sends `["focusRoute", code, letter, flags, repeat, focused, routes, shortcuts, game, scene]` once per key down. A routed game key supplies its name as the letter. A scene supplies its key name in the last slot. Otherwise the last slot is null. The page records held keys during this request. The host reads one byte at a time and stops on the first handled action or at the end of the reply.
+
+| Byte | What the host does |
+| --- | --- |
+| 0 | Pass the key to the next responder. |
+| 1 | Read the editor lease. Try the editor command outside composition, then let the input method interpret any remaining key. |
+| 2 | Schedule a redraw for scene input. |
+| 3, 4 | Offer the scene key as pressed. Only 4 carries direct input. |
+| 5 | Give the routed game key to the page's normal key handler. |
+| 6 | Read the name for subsequent actions. |
+| 7 | Try focused navigation. |
+| 8, 9 | Offer the document key with modifiers and repeat. Only 9 carries direct input. |
+| 10 | Traverse in the direction of Tab or Shift-Tab. |
+| 11 | Try to extend the selection. |
+| 12 | Try to clear focus. |
+
+For synchronous reads of the current editor, `["editing", null, ...]` resolves focus and answers under the same page lock. It accepts bounds, paste target, command availability, substrings, character ranges and points. A range that has no measured rectangle falls back to the editor bounds. Reads with an explicit lease still check its page, identity and generation. Edits retain their lease throughout composition.
+
+## Text drags from a Mac field
+
+The existing `["editing", "drag"]` reports whether a field has an active offer. To start an external drag, `["editing", "drag", null]` returns the UTF-16 start, length and selected text only for an exportable offer. A drop back into the page consumes the offer on release. Otherwise the pointer cancellation `[7, "drag", moved]` ends it. For a move or delete the host asks `["editing", "drag", "remove"]` after cancellation has run. The reply contains the range once, only if the same public field still holds the same text there. The host uses the normal replacement command so undo still works.
+
 ## Pages that ask their host
 
 loom_page_open_hosted opens a page whose native answers come from one callback instead of prepared tables. Its packet is [surface, bindings, slots, colors], where colors is a record of theme tokens to [red, green, blue, alpha] in sRGB. The callback receives the host's number, a kind, the id of the request and its length. Read the request with loom_bridge_read and answer with loom_page_answer before the callback returns. A request that gets no answer counts as missing. The page calls back only on the thread that opened or stepped it, while it is busy, so the callback never calls the same page.

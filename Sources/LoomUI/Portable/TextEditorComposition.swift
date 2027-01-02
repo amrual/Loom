@@ -6,27 +6,31 @@ import LoomCore
 extension LoomTextEditor {
     public func mark(_ text: String, selecting selectedRange: NSRange, replacing replacementRange: NSRange) {
         guard isEditable, allowsInputChanges?() != false else { return }
-        let next = loom_editor_follow(positions, .mark, replacementRange.checking, selectedRange.checking, text.utf16.count, length, -1, false)
+        let next = loom_editor_follow(positions, .mark, replacementRange.checking, selectedRange.checking, text.utf16.count, length, composition?.text.length ?? -1, false)
         let range = NSRange(next.replacement)
-        if next.marked.location == NSNotFound {
-            if composition != nil {
-                cancelComposition()
-            } else if range.length > 0 {
-                _ = edit(.other, replacing: range, with: NSAttributedString(string: ""), checks: true)
+        switch next.input {
+        case .restore:
+            guard let original = composition else { return }
+            composition = nil
+            positions = next
+            lines.clearUnderlines()
+            mutateText { lines.setText(original.text) }
+        case .start, .update:
+            if next.input == .start {
+                breakUndoCoalescing()
+                composition = Composition(text: attributedText, attributes: typingAttributes)
             }
+            let marked = NSAttributedString(string: text, attributes: composition?.attributes ?? typingAttributes)
+            mutateText { lines.replace(range, with: marked) }
+            positions = next
+            lines.clearUnderlines()
+            lines.underline(markedRange, .marked)
+            if selection.length > 0 { lines.underline(selection, .clause) }
+        case .clear:
+            _ = edit(.other, replacing: range, with: NSAttributedString(string: ""), checks: true)
             return
+        default: return
         }
-        if composition == nil {
-            breakUndoCoalescing()
-            composition = Composition(text: attributedText, attributes: typingAttributes)
-        }
-        let marked = NSAttributedString(string: text, attributes: composition?.attributes ?? typingAttributes)
-        mutateText { lines.replace(range, with: marked) }
-        positions = next
-        let clause = selection
-        lines.clearUnderlines()
-        lines.underline(markedRange, .marked)
-        if clause.length > 0 { lines.underline(clause, .clause) }
         textDidChange()
         selectionDidChange()
     }
@@ -47,8 +51,8 @@ extension LoomTextEditor {
     }
 
     func discardReplacedComposition() {
-        guard compositionWasReplaced else { return }
-        compositionWasReplaced = false
+        guard positions.discard else { return }
+        positions.discard = false
         guard composition == nil else { return }
         lines.clearUnderlines()
         discardInputMethodText()
@@ -103,16 +107,6 @@ extension LoomTextEditor {
         return editState == committedState
     }
 
-    func cancelComposition() {
-        guard let original = composition else { return }
-        composition = nil
-        positions = loom_editor_follow(positions, .cancel, .init(), .init(), 0, length, original.text.length, false)
-        lines.clearUnderlines()
-        mutateText { lines.setText(original.text) }
-        textDidChange()
-        selectionDidChange()
-    }
-
     func processEdit(range: NSRange, delta: Int, characters charactersChanged: Bool, attributes: Bool, report: () -> Void = {}) {
         if charactersChanged {
             characterRevision += 1
@@ -148,7 +142,6 @@ extension LoomTextEditor {
         if let original = composition {
             if markedRange.location == NSNotFound {
                 composition = nil
-                compositionWasReplaced = true
             } else {
                 let text = NSMutableAttributedString(attributedString: original.text)
                 text.replaceExactly(in: NSRange(next.replacement), with: lines.text.attributedSubstring(from: range))

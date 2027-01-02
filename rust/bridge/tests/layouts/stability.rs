@@ -533,3 +533,136 @@ fn keyed_row_regressions() {
         }
     }
 }
+
+const SECTIONS: &str = include_str!("../../../../Tests/Fixtures/section-scroll.loom");
+const VARIABLE: &str = include_str!("../../../../Tests/Fixtures/section-scroll-variable.loom");
+
+fn update(view: &mut View, now: f64, tick: Option<i64>) {
+    view.surface.now = now;
+    if let Some(tick) = tick {
+        view.set("tick", tick);
+    }
+    for _ in 0..9 {
+        let frame = view.page.step(&[], &[], view.surface, &mut view.letters).unwrap();
+        let session = frame.session;
+        let told = session.effects().iter().find_map(|effect| {
+            if let loom_runtime::host::Effect::Emit { name, args, .. } = effect
+                && session.values().string(*name).unwrap() == "section"
+            {
+                return Some(session.values().text(args[0]).unwrap().parse::<i64>().unwrap());
+            }
+            None
+        });
+        let Some(section) = told else { return };
+        view.set("told", section);
+    }
+    panic!("an offset change did not settle in fewer than ten updates");
+}
+
+fn jump(view: &mut View, now: f64, y: f64, animated: bool) {
+    update(view, now, None);
+    let owner = view.identity(view.named("feed"));
+    if animated {
+        let (shown, viewport, limit) = view.page.scroll_room(owner).unwrap();
+        let order = loom_runtime::layout::navigation::Order {
+            page: 1, owner: owner.0, old: shown, presented: shown, target: y,
+            viewport, limit, duration: 1., animated: true, ..Default::default()
+        };
+        let decision = view.page.request_navigation(order, None);
+        assert!(decision.accepted);
+        if decision.ticket.number != 0 && !decision.join {
+            view.page.place_navigation(decision.ticket, shown, decision.target, limit, 1., 0.);
+        }
+    } else {
+        view.page.interrupt_scroll(owner, false).unwrap();
+        view.page.release_row("feed");
+        view.page.request_scroll(ScrollRequest {
+            id: "feed".into(), aim: Aim::Offset(y), animated: false, duration: None,
+        });
+    }
+    update(view, now, None);
+}
+
+#[test]
+fn section_offsets_emit_once_during_a_flight() {
+    let mut view = View::new(SECTIONS, &[], Opening { size: [300., 400.], ..CHAT });
+    let mut labels = vec![];
+    for (i, target) in [8000, 900, 5200].into_iter().enumerate() {
+        let start = (i * 10 + 1) as f64;
+        jump(&mut view, start, target as f64, true);
+        update(&mut view, start + 0.1, Some(i as i64 + 1));
+        let (goal, _) = view.page.scroll_landing(view.identity(view.named("feed"))).unwrap();
+        assert!((goal - target as f64).abs() <= 0.5);
+        labels.push(view.property_of("label"));
+    }
+    assert_eq!(labels, ["tick 1 section 8 told 8", "tick 2 section 0 told 0", "tick 3 section 5 told 5"]);
+    assert_eq!(view.value("seen"), list([8, 0, 5].map(Value::Int)));
+}
+
+#[test]
+fn section_offsets_after_twenty_seeded_flights_match_instant_changes() {
+    let mut rng = SplitMix::seeded(7);
+    let open = || View::new(SECTIONS, &[], Opening { size: [300., 400.], ..CHAT });
+    let (mut flying, mut still) = (open(), open());
+    let mut differences = Vec::new();
+    for i in 0..20 {
+        let start = (i * 10 + 1) as f64;
+        let target = rng.between(0, 15_600) as f64;
+        let mut moments: Vec<_> = (0..rng.between(1, 3)).map(|_| rng.unit()).collect();
+        moments.sort_by(f64::total_cmp);
+        jump(&mut flying, start, target, true);
+        for (change, moment) in moments.iter().enumerate() {
+            update(&mut flying, start + moment, Some(i * 10 + change as i64));
+        }
+        update(&mut flying, start + 2., None);
+        assert!(flying.page.scroll_landing(flying.identity(flying.named("feed"))).is_none());
+        jump(&mut still, start, target, false);
+        update(&mut still, start + 2., Some(i * 10 + moments.len() as i64 - 1));
+        for key in ["tick", "offset", "section", "seen", "told"] {
+            if flying.value(key) != still.value(key) {
+                differences.push((i, key));
+            }
+        }
+        for name in ["feed", "tabs"] {
+            assert_eq!(flying.visible(flying.named(name)), still.visible(still.named(name)), "jump {i}, {name}");
+        }
+        assert_eq!(flying.property_of("label"), still.property_of("label"));
+    }
+    assert!(differences.is_empty(), "{differences:?}");
+}
+
+#[test]
+fn section_offsets_follow_corrections_to_the_estimated_row_height() {
+    let mut view = View::new(VARIABLE, &[], Opening { size: [300., 400.], ..CHAT });
+    let mut corrected = 0;
+    for (i, target) in [1736., 4122., 9584., 6200.].into_iter().enumerate() {
+        let start = (i * 10 + 1) as f64;
+        jump(&mut view, start, target, i % 2 == 0);
+        update(&mut view, start + 2., None);
+        let actual = view.offset(view.named("feed"))[1];
+        if actual != target { corrected += 1 }
+        assert!((view.value("offset").text().parse::<f64>().unwrap() - actual).abs() <= 0.01);
+        assert_eq!(view.property_of("label"), format!("section {}", (actual / 100.) as i64));
+    }
+    assert!(corrected > 0);
+}
+
+#[test]
+fn unpinned_headers_return_to_their_own_row() {
+    let source = include_str!("../../../../Tests/Fixtures/unpinned-header.loom");
+    let mut view = View::new(source, &[], Opening { size: [400., 600.], ..CHAT });
+    let items: Vec<_> = (0..200).map(|i| Row {
+        id: i, height: if i % 10 == 0 { 30. } else { 44. }, sticky: i % 10 == 0, tint: 0,
+    }).collect();
+    publish(&mut view, &items, false, false);
+    for (distance, pinned) in [(100., 0), (400., 10)] {
+        let instance = view.page.scroll_instance(Some("feed")).unwrap();
+        view.page.step(&[], &[Scroll { instance, distance }], view.surface, &mut view.letters).unwrap();
+        let snap = view.page.snapshot().unwrap();
+        let list = view.element(view.lists()[0]);
+        let offset = view.offset(view.named("feed"))[1];
+        let header = snap.layout.header_at(list, snap.viewport, offset).unwrap();
+        assert_eq!(header.0, pinned);
+        check_rows(&view, &items, 0, "unpinned header");
+    }
+}

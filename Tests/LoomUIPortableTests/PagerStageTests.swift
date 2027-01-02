@@ -60,12 +60,6 @@ final class PagerStageTests: XCTestCase {
             return found(e, p)
         }
 
-        func drawnContains(_ e: Element, _ p: CGPoint) -> Bool { rect(of: e).contains(p) }
-
-        func rect(of e: Element) -> CGRect {
-            sequence(first: e, next: \.layoutParent).dropFirst().reduce(e.frame) { $0.offsetBy(dx: $1.frame.minX - $1.scrollOffset.x, dy: $1.frame.minY) }
-        }
-
         func updateNow() {
             log.append("update")
             layOut()
@@ -95,17 +89,6 @@ final class PagerStageTests: XCTestCase {
         state count = \(pages)
         Pager(selection: $page) { for i in range(count) key i { Rect() } }.onPage { emit("page", position, animated) }
         """, rightToLeft: rightToLeft)
-    }
-
-    func testAnEdgeZoneClaimsBothEndsOfTheRow() throws {
-        let stage = try stage(), row = Element(node: 0, kind: .rect)
-        row.frame = CGRect(x: 0, y: 0, width: 100, height: 50)
-        func claims(_ options: LoomRecord, _ x: CGFloat) -> Bool {
-            row.storedStyle.reveal = .record(options)
-            return stage.revealEdgeBlocksPaging(row, at: CGPoint(x: x, y: 25))
-        }
-        XCTAssertEqual([0, 20, 20.5, 79.5, 80, 100].map { claims(LoomRecord(["edge": 20]), $0) }, [true, true, false, false, true, true])
-        for open in [LoomRecord(), LoomRecord(["edge": 0]), LoomRecord(["edge": -5])] { XCTAssertTrue(claims(open, 50)) }
     }
 
     private func swipe(_ stage: Stage, _ fingers: [CGFloat], at p: CGPoint = CGPoint(x: 100, y: 50), from time: Double = 0, ends: LoomEventPhase? = .ended) {

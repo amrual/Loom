@@ -1,5 +1,5 @@
 use loom_compiler::{Record, Value};
-use loom_mockups::{IMAGE_PREFIX, Mockup, MockupFolder, Presentation, changed_names, image_bytes, image_handled, image_path, is_valid_name};
+use loom_mockups::{IMAGE_PREFIX, Mockup, MockupFolder, Presentation, changed_names, image_bytes, image_handled, image_path, image_stamp, is_valid_name};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -152,6 +152,9 @@ fn image_names_are_owned_by_the_mockup_prefix() {
     assert_eq!(image_bytes(&folder, "mockup:missing.png"), None);
     assert_eq!(image_bytes(&folder, "mockup:../pic.png"), None);
     assert_eq!(image_bytes(&folder, "pic.png"), None);
+    assert!(image_stamp(&folder, "mockup:pic.png").unwrap().ends_with(&format!(":{}", bytes.len())));
+    assert_eq!(image_stamp(&folder, "mockup:missing.png"), None);
+    assert_eq!(image_stamp(&folder, "pic.png"), None);
     assert!(image_handled("mockup:anything", None));
     assert!(!image_handled("photo", None));
     let fallback: &dyn Fn(&str) -> bool = &|name: &str| name == "photo";

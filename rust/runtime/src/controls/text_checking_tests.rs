@@ -124,17 +124,17 @@ fn typed_letters_choose_the_kinds_to_look_for() {
 #[test]
 fn substitutions_are_planned_from_the_end_without_overlaps() {
     let rows = [0, 9, 1, 1, 7, 2, 2, 4, 5, 3, 0, 3];
-    let mut order = [usize::MAX; 6];
-    assert_eq!(plan(&rows, 10, 1, &mut order), 2);
+    let mut order = [isize::MAX; 6];
+    assert_eq!(plan(&rows, 10, 1, None, &mut order), 2);
     assert_eq!(order[..2], [0, 1]);
-    assert_eq!(plan(&[2, 0, 9, 3, 0, 9, 2, 0, 8], 10, 1, &mut order), 1);
+    assert_eq!(plan(&[2, 0, 9, 3, 0, 9, 2, 0, 8], 10, 1, None, &mut order), 1);
     assert_eq!(order[0], 0);
-    assert_eq!(plan(&[1, 4, 2, 1, 4, 2], 6, 1, &mut order), 1);
-    assert_eq!(plan(&[2, 3, 0, 3, 3, 0, 0, 3, 1], 4, 1, &mut order), 3);
+    assert_eq!(plan(&[1, 4, 2, 1, 4, 2], 6, 1, None, &mut order), 1);
+    assert_eq!(plan(&[2, 3, 0, 3, 3, 0, 0, 3, 1], 4, 1, None, &mut order), 3);
     assert_eq!(order[..3], [0, 1, 2]);
-    assert_eq!(plan(&[0, 0, 1], 1, 1, &mut []), 0);
-    assert_eq!(plan(&[], 0, 0, &mut order), 0);
-    assert_eq!(plan(&[7, 0, 1], 1, 1, &mut order), 0);
+    assert_eq!(plan(&[0, 0, 1], 1, 1, None, &mut []), 0);
+    assert_eq!(plan(&[], 0, 0, None, &mut order), 0);
+    assert_eq!(plan(&[7, 0, 1], 1, 1, None, &mut order), 0);
 }
 
 #[test]
@@ -182,11 +182,11 @@ fn a_later_edit_keeps_what_waits_before_it_and_a_shrink_is_clamped() {
 #[test]
 fn a_plan_drops_misses_and_overlaps_and_starts_from_the_end() {
     let rows = [2, 0, 2, 0, 4, 1, 2, 0, 3, 3, 1, 2, 1, 2, 2, 0, 8, 1, 1, 6, 2];
-    let mut order = [usize::MAX; 7];
-    assert_eq!(plan(&rows, 9, 1, &mut order), 2);
+    let mut order = [isize::MAX; 7];
+    assert_eq!(plan(&rows, 9, 1, None, &mut order), 2);
     assert_eq!(order[..2], [5, 6]);
-    let mut order = [usize::MAX; 3];
-    assert_eq!(plan(&[2, 0, 3, 3, 1, 2, 2, 0, 2], 4, 1, &mut order), 1);
+    let mut order = [isize::MAX; 3];
+    assert_eq!(plan(&[2, 0, 3, 3, 1, 2, 2, 0, 2], 4, 1, None, &mut order), 1);
     assert_eq!(order[0], 0);
 }
 

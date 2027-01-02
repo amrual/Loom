@@ -90,6 +90,44 @@ fn stages_one_gap_after_the_other_until_the_attempts_are_used() {
 }
 
 #[test]
+fn reviews_each_variant_with_the_original_import_and_state() {
+    let folder = Folder::new("imported");
+    let source = r#"import "./parts.loom"
+state title = "Inbox"
+VStack(spacing: 7) {
+    Badge(caption: title)
+    Rect().width(40).height(20)
+}
+"#;
+    folder
+        .page("inbox", source)
+        .write(
+            "parts.loom",
+            r#"component Badge(caption) { Text(caption).id("badge") }"#,
+        )
+        .write(
+            "inbox.test.loom",
+            r#"test "title" { expect(element("badge").text == "Inbox") }"#,
+        );
+    let variants = r#"[
+        {"edits":[{"op":"set","element":"@3:1","parameter":"spacing","value":"9"}]},
+        {"edits":[{"op":"set","element":"@3:1","parameter":"spacing","value":"6"}]}
+    ]"#;
+    let (report, ok) = folder.report("inbox.loom", &["spacing", "2", "--variants", variants]);
+    assert!(ok, "{report:?}");
+    assert_eq!(step(&report, 0).string("failure"), Some("No improvement"));
+    assert_eq!(step(&report, 1).string("decision"), Some("accept"));
+    for attempt in 0..2 {
+        assert_eq!(step(&report, attempt).integer("tests"), Some(1));
+        assert_eq!(step(&report, attempt).field("passed"), &Value::Bool(true));
+    }
+    assert_eq!(
+        fs::read_to_string(folder.0.join("inbox.loom")).unwrap(),
+        source
+    );
+}
+
+#[test]
 fn own_variants_come_first_and_every_failure_is_named() {
     let folder = Folder::new("variants");
     folder.page("rows", ROWS);

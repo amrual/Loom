@@ -148,7 +148,7 @@ impl Editor {
             return;
         }
         if self.has_selection() {
-            return self.editing(Joins::Deleting, false, |editor| editor.replace_selection(""));
+            return self.editing(Joins::Deleting, false, |editor| editor.delete_selection());
         }
         let caret = self.document.text(self.head);
         if let Some((region, local)) = &caret {

@@ -629,12 +629,12 @@ impl LivePage {
             rows.insert(0, (false, "Look Up".into(), "lookUpInDictionary:"));
         }
         if self.page.offers_writing("pasteAsPlainText:").ok()? == Some(true) {
-            rows.extend([
-                (true, "Spelling and Grammar".into(), "showGuessPanel:"),
-                (false, "Substitutions".into(), "replaceQuotesInSelection:"),
-                (false, "Transformations".into(), "uppercaseWord:"),
-                (false, "Speech".into(), "startSpeaking:"),
-            ]);
+            use loom_runtime::controls::editor_menu::{Item, WRITING};
+            for (index, item) in WRITING.iter().enumerate() {
+                if let Item::Submenu(title, _) = item {
+                    rows.push((index == 0, (*title).into(), item.action()));
+                }
+            }
         }
         let mut w = Writer(Vec::new());
         w.count(rows.len())?;
@@ -1284,6 +1284,10 @@ fn a_mark_on_nonselectable_preview_text_does_not_enable_copy_on_double_click() {
         assert_eq!(&live.page.snapshot().unwrap().layout.text_spot(live.page.session(), body, Point::default()).unwrap().unwrap().text[..4], "Mock");
     });
     assert_eq!(query(stage.id, &[Text("markText")]), Some(vec![1]));
+    let set = [Int(SET), Int(0), Int(0), List(&[Int(0), Int(4)]), Null];
+    assert!(query(stage.id, &[Text("markText"), List(&way), List(&set)]).is_none());
+    assert!(query(stage.id, &[Text("selectionCopy")]).is_none());
+    stage.page(|live| assert!(live.selection.is_none()));
     let center = [110., 30.];
     stage.time = 1.;
     pointer(&stage, 0, center, &[Int(2)], 0);

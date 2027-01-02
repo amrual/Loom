@@ -4006,6 +4006,11 @@ impl<'doc> Page<'doc> {
         })
     }
 
+    pub fn can_begin_paging(&mut self, pager: InstanceId, point: Point, directed: f64) -> Result<bool> {
+        let Some(instance) = self.layout.mounted_instance(pager) else { return Ok(false) };
+        self.after_slide(None, |controls, scene, _| controls.can_begin_paging(scene, instance, directed, point))
+    }
+
     pub fn wheel_hit(&mut self, point: Option<Point>, horizontal: bool, bounce: bool, slide: Option<Scroll>) -> Result<Option<u32>> {
         let Some(point) = point else {
             self.layout.follow_page();

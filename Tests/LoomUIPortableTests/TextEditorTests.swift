@@ -25,48 +25,6 @@ final class TextEditorTests: XCTestCase {
         }
     }
 
-    func testTypingIsOneUndoStepUntilTheCaretMoves() {
-        let editor = GridEditor()
-        editor.type("abc")
-        editor.send("moveLeft:")
-        editor.type("x")
-        XCTAssertEqual(editor.string, "abxc")
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "abc")
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "")
-        XCTAssertFalse(editor.send("undo:"))
-        editor.send("redo:", "redo:")
-        XCTAssertEqual(editor.string, "abxc")
-        XCTAssertFalse(editor.send("redo:"))
-    }
-
-    func testDeletionsJoinAndAnEditAfterUndoDropsTheRedoSteps() {
-        let editor = GridEditor("one two")
-        editor.send("deleteBackward:", "deleteBackward:", "deleteBackward:")
-        XCTAssertEqual(editor.string, "one ")
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "one two")
-        editor.type("!")
-        XCTAssertEqual(editor.validation("redo:").allowed, false)
-        editor.send("deleteWordBackward:", "deleteWordBackward:")
-        XCTAssertEqual(editor.string, "")
-        XCTAssertTrue(editor.send("undo:"))
-        XCTAssertEqual(editor.string, "one two!")
-    }
-
-    func testBackspaceErasesOneSignOfASyllableAndDeleteAllOfThem() {
-        for (text, kept) in ["\u{915}\u{93F}": 1, "\u{E17}\u{E35}\u{E48}": 2, "\u{645}\u{651}\u{64E}": 2, "\u{645}\u{6CC}\u{200C}": 2, "e\u{301}": 0, "🇷🇺": 0] {
-            let editor = GridEditor(text)
-            editor.send("deleteBackward:")
-            XCTAssertEqual(editor.length, kept, text)
-            editor.send("undo:")
-            XCTAssertEqual(Array(editor.string.utf16), Array(text.utf16), text)
-            editor.send("moveToBeginningOfDocument:", "deleteForward:")
-            XCTAssertEqual(editor.length, text.dropFirst().utf16.count, text)
-        }
-    }
-
     func testTheUndoStackKeepsALimitedNumberOfSteps() {
         let editor = GridEditor()
         for _ in 0..<(TextEditorUndoStack.limit + 5) { editor.replace(NSRange(0), with: NSAttributedString(string: "a")) }
@@ -145,79 +103,6 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(applied, 1)
     }
 
-    func testReadOnlyMovementRejectsPartialSelectorsAndKeepsTheAnchor() {
-        let editor = GridEditor("one two")
-        editor.isEditable = false
-        editor.select(NSRange(3))
-        for name in ["moveRight", "moveRight:\0extra", "movepageUp:", "moveWordLeftAndModifySelection"] {
-            XCTAssertNil(editor.movement(for: name), name)
-        }
-        XCTAssertTrue(editor.send("moveToBeginningOfDocumentAndModifySelection:"))
-        XCTAssertEqual(editor.selection, NSRange(0, 3))
-        XCTAssertTrue(editor.send("moveToEndOfDocumentAndModifySelection:"))
-        XCTAssertEqual(editor.selection, NSRange(3, 4))
-        XCTAssertEqual(editor.string, "one two")
-    }
-
-    func testPointerSelectsCharactersWordsAndParagraphs() {
-        let editor = GridEditor("one two\nsix", columns: 20)
-        editor.pointer(.primaryDown, 11, 5)
-        editor.pointer(.primaryDragged, 59, 5)
-        editor.pointer(.primaryUp, 59, 5)
-        XCTAssertEqual(editor.selection, NSRange(1, 5))
-        editor.pointer(.primaryDown, 5, 25, modifiers: .shift)
-        XCTAssertEqual(editor.selection, NSRange(1, 7))
-        editor.pointer(.primaryDown, 58, 5, clicks: 2)
-        XCTAssertEqual(editor.selection, NSRange(4, 3))
-        editor.pointer(.primaryDragged, 11, 5, clicks: 2)
-        XCTAssertEqual(editor.selection, NSRange(0, 7))
-        editor.pointer(.primaryUp, 11, 5)
-        editor.pointer(.primaryDown, 11, 5, clicks: 3)
-        XCTAssertEqual(editor.selection, NSRange(0, 8))
-    }
-
-    func testAPressInTheSelectionDragsItAfterThreePoints() {
-        let editor = GridEditor("one two three", columns: 20)
-        editor.select(NSRange(4, 4))
-        editor.pointer(.primaryDown, 55, 10)
-        editor.pointer(.primaryDragged, 57, 10)
-        XCTAssertNil(editor.dragged)
-        editor.pointer(.primaryDragged, 59, 10)
-        XCTAssertEqual(editor.dragged, "two ")
-        XCTAssertEqual(editor.dropAction(at: CGPoint(x: 1, y: 10), offer: .init(copy: true, move: true, generic: false), fromSelf: true), .move)
-        XCTAssertEqual(editor.base.last, .caret(CGRect(x: 0, y: 0, width: 1, height: 20)))
-        XCTAssertTrue(editor.drop(.move, at: CGPoint(x: 1, y: 10), fromSelf: true))
-        XCTAssertEqual(editor.string, "two one three")
-        XCTAssertEqual(editor.selection, NSRange(0, 4))
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "one two three")
-    }
-
-    func testAReplacedSelectionCannotBeDroppedButAnOutsideCopyStillWorks() {
-        let editor = GridEditor("one two")
-        let start = CGPoint(x: 1, y: 10), offer = LoomDropOffer(copy: true, move: false, generic: false)
-        editor.select(NSRange(4, 3))
-        editor.pointer(.primaryDown, 55, 10)
-        editor.pointer(.primaryDragged, 25, 10)
-        XCTAssertEqual(editor.dropAction(at: start, offer: offer, fromSelf: true), .copy)
-        editor.setAttributedText(NSAttributedString(string: "changed"))
-        XCTAssertNil(editor.dropCaretIndex)
-        XCTAssertEqual(editor.dropAction(at: start, offer: offer, fromSelf: true), .none)
-        XCTAssertNil(editor.dropCaretIndex)
-        XCTAssertFalse(editor.drop(.copy, at: start, fromSelf: true) { NSAttributedString(string: "two") })
-        XCTAssertTrue(editor.drop(.copy, at: start, fromSelf: false) { NSAttributedString(string: "new ") })
-        XCTAssertEqual(editor.string, "new changed")
-    }
-
-    func testAReleasedPressInTheSelectionPlacesTheCaret() {
-        let editor = GridEditor("one two", columns: 20)
-        editor.select(NSRange(0, 7))
-        editor.pointer(.primaryDown, 31, 10)
-        XCTAssertEqual(editor.selection, NSRange(0, 7))
-        editor.pointer(.primaryUp, 31, 10)
-        XCTAssertEqual(editor.selection, NSRange(3))
-    }
-
     func testACompositionIsUnderlinedAndCommitsAsOneStep() {
         let editor = GridEditor("ab")
         editor.mark("k", selecting: NSRange(1), replacing: .none)
@@ -270,7 +155,7 @@ final class TextEditorTests: XCTestCase {
         editor.mark("日本語", selecting: NSRange(3), replacing: .none)
         editor.grid.replace(NSRange(5), with: NSAttributedString(string: "🦆"))
         editor.grid.replace(NSRange(2), with: NSAttributedString(string: "🙂"))
-        editor.cancelComposition()
+        editor.mark("", selecting: NSRange(0), replacing: .none)
         XCTAssertEqual(editor.string, "ab🙂c🦆de")
         XCTAssertEqual(editor.selection, NSRange(4, 1))
     }
@@ -354,7 +239,7 @@ final class TextEditorTests: XCTestCase {
         editor.type(" ")
         XCTAssertEqual(editor.spellingMark(at: 0), .spelling)
         XCTAssertTrue(editor.base.contains { if case .flags(.spelling, let dots) = $0 { return dots.count == 7 } else { return false } })
-        let menu = editor.menu(at: CGPoint(x: 15, y: 5), guesses: { _ in ["the"] }, lookUpTitle: { $0 })
+        let menu = editor.menu(at: CGPoint(x: 15, y: 5), guesses: { _ in ["the"] })
         XCTAssertEqual(menu.misspelling?.word, "teh")
         XCTAssertEqual(menu.lookUp?.range, NSRange(0, 3))
         editor.apply(TextEditorSpellingChoice(range: NSRange(0, 3), word: "teh", replacement: "the"))

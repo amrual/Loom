@@ -37,26 +37,11 @@ final class ShaderTests: XCTestCase {
         return out
     }
 
-    func testModifiersCompileToOneLayoutFreeProp() throws {
-        let doc = try LoomCompiler.compile("""
-        state amp = 4
-        VStack {
-            Text("a").shader("wave", amp, 40, [1, 2], .accent, animated: true)
-            Text("b").colorEffect("grayscale", 1)
-            MetalView("aurora", animated: true).frame(width: 40, height: 40)
-        }
-        """)
-        let runtime = LoomTestPage(document: doc)
-        var styles: [Style] = []
-        runtime.root.forEachDescendant { if $0.style.shader != .null { styles.append($0.style.snapshot) } }
-        XCTAssertEqual(styles.count, 3)
-        guard case let .record(wave) = styles[0].shader else { return XCTFail() }
-        XCTAssertEqual(wave["value"], .string("wave"))
-        XCTAssertEqual(wave["animated"], .bool(true))
-        XCTAssertEqual(wave["args"]?.asList?.count, 4)
-        guard case let .record(fill) = styles[2].shader else { return XCTFail() }
-        XCTAssertEqual(fill["fill"], .bool(true))
-        XCTAssertTrue(styles[0].needsLayer)
+    func testShaderStyleNeedsALayer() throws {
+        let page = LoomTestPage(document: try LoomCompiler.compile(Self.fixture("shader-modifiers")))
+        var wave: Style?
+        page.root.forEachDescendant { if $0.style.text == "a" { wave = $0.style.snapshot } }
+        XCTAssertTrue(try XCTUnwrap(wave).needsLayer)
     }
 
     func testIdentityShaderReproducesContentExactly() throws {

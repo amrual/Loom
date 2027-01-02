@@ -16,10 +16,14 @@ size_t loom_text_link_batch(const uint8_t *_Nullable text, size_t length, uint32
 typedef struct { bool copy, move, generic; } LoomDropOffer;
 typedef enum __attribute__((enum_extensibility(open))) {
     LoomEditorOpStorage, LoomEditorOpSelect, LoomEditorOpFilter,
-    LoomEditorOpMark = 4, LoomEditorOpCommit, LoomEditorOpUnmark, LoomEditorOpCancel,
-    LoomEditorOpTyping, LoomEditorOpDeleting, LoomEditorOpOther, LoomEditorOpBreak,
+    LoomEditorOpMark = 4, LoomEditorOpUnmark = 6,
+    LoomEditorOpTyping = 8, LoomEditorOpDeleting, LoomEditorOpOther, LoomEditorOpBreak,
     LoomEditorOpClamp, LoomEditorOpInsert, LoomEditorOpMove
 } LoomEditorOp;
+typedef enum __attribute__((enum_extensibility(open))) {
+    LoomEditorInputNone, LoomEditorInputTyping, LoomEditorInputStart, LoomEditorInputUpdate,
+    LoomEditorInputRestore, LoomEditorInputClear, LoomEditorInputCommit
+} LoomEditorInput;
 typedef struct { size_t end; bool typing, deleting; } LoomEditRun;
 typedef struct {
     LoomEditorPose pose;
@@ -28,7 +32,8 @@ typedef struct {
     LoomCheckingRange marked, saved, dragged, replacement;
     LoomCheckingRange selection, changed;
     LoomEditRun run;
-    bool disjoint, begin, finish;
+    bool disjoint, begin, finish, discard;
+    LoomEditorInput input;
 } LoomEditorPositions;
 LoomEditorPositions loom_editor_follow(LoomEditorPositions positions, LoomEditorOp operation, LoomCheckingRange range,
     LoomCheckingRange clause, intptr_t count, intptr_t length, intptr_t original, bool external);

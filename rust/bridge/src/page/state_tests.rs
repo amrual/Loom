@@ -3553,13 +3553,7 @@ fn page_pointer_charts() {
 }
 
 fn bound_code_page(count: usize, code: &str) -> PointerPage {
-    PointerPage::at_size(&format!(r#"
-        state code = "{code}"
-        state locked = false
-        state edits = []
-        state submits = []
-        VStack(spacing: 0) {{ CodeField(count: {count}, code: $code).frame(width: {}, height: 40).disabled(locked).id("code").accessibility("Code").onChange {{ edits = edits + [newValue] }}.onTap {{ submits = submits + [code] }} }}.padding(20)
-    "#, count * 48 + 12), 0, [400, 100], 1., 8 | 4096)
+    PointerPage::at_size(&super::bound_code_tests::source(count, code, false), 0, [400, 100], 1., 8 | 4096)
 }
 
 fn code_cells(page: &PointerPage) -> (Vec<Option<u8>>, Option<usize>) {
