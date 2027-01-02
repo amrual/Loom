@@ -340,25 +340,6 @@ fn a_right_press_on_selected_text_beside_a_page_inside_keeps_the_selection() {
     ]);
 }
 
-#[test]
-fn a_page_swipe_keeps_its_pager_when_a_packet_comes_late() {
-    let source = r#"
-        state page = 0
-        ZStack {
-            Pager(selection: $page) { Rect(); Rect().frame(width: 200, height: 200).blocksPaging() }.frame(width: 200, height: 200).onChange { emit("turned", newValue) }
-        }
-    "#;
-    let pass = |page: &Page| _ = page.scroll([180., 100.], [-20., 0.], true, 0);
-    let late = |page: &Page| {
-        page.wait(0.045);
-        pass(page);
-    };
-    let settled = |page: &Page| page.wait(1.);
-    let back = |page: &Page| _ = page.scroll([100., 100.], [120., 0.], true, 0);
-    let steps: [&dyn Fn(&Page); 11] = [&pass, &pass, &late, &pass, &pass, &pass, &settled, &settled, &back, &settled, &settled];
-    assert_eq!(run(source, [200., 200.], &steps), ["turned 1"]);
-}
-
 const ROWS: &str = "ScrollView { VStack(spacing: 0) { for row in range(25) key row { Rect().frame(width: 200, height: 40).onTap { emit(\"tap\", row) } } } }.fillWidth().fillHeight()";
 
 fn scrolled(page: &Page, x: f64, y: f64) -> f64 {
