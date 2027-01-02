@@ -378,7 +378,7 @@ impl Page {
         Some(Held { passes_through, ..held })
     }
 
-    fn hear(&self, at: Point, event: Asks) {
+    fn ask_views(&self, at: Point, event: Asks) {
         if self.0.inner.borrow().is_empty() {
             return;
         }
@@ -386,7 +386,7 @@ impl Page {
         let heard = loom_bridge::ask_hits(self.0.id, at, heard, |slot, at| {
             let held = self.held_in(slot)?;
             if held.passes_through && let Some(page) = self.held(held.page) {
-                page.hear(at, event);
+                page.ask_views(at, event);
             }
             match event {
                 Asks::Pointer => self.held_at(slot, at),
@@ -479,7 +479,7 @@ impl Page {
         }
         let settles = self.0.holder.borrow().settles();
         if let Some(at) = settles {
-            self.hear(at, Asks::Pointer);
+            self.ask_views(at, Asks::Pointer);
         }
         let under = self.0.holder.borrow().under();
         let mut steps = self.0.holder.borrow_mut().settle(|slot, at| self.held_at(slot, at));

@@ -1157,6 +1157,7 @@ mod tests {
         static HITS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static ASKED_HITS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static ON_HIT: Cell<Option<u64>> = const { Cell::new(None) };
+        static REFUSES: Cell<Option<&'static str>> = const { Cell::new(None) };
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static PLANES: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static SPOKEN: RefCell<Vec<(&'static str, u64, &'static str)>> = RefCell::default();
@@ -1187,7 +1188,8 @@ mod tests {
                     let surface = [Input::Int(200), Input::Int(100), Input::Double(0.), Input::Int(1), Input::Int(1), Input::Int(0), Input::Int(0), Input::Int(0)];
                     assert!(loom_bridge::command_page(page, &[Input::Text("render"), Input::List(&surface), Input::List(&[])]).is_some());
                 }
-                if let Some(answer) = HITS.with_borrow(|hits| hits.iter().find(|(at, _)| *at == host).map(|(_, answer)| answer.clone())) {
+                let refused = REFUSES.get().filter(|slot| about.ends_with(slot.as_bytes())).map(|_| vec![0]);
+                if let Some(answer) = refused.or_else(|| HITS.with_borrow(|hits| hits.iter().find(|(at, _)| *at == host).map(|(_, answer)| answer.clone()))) {
                     loom_bridge::loom_page_answer(request, answer.as_ptr(), answer.len());
                 }
                 ASKED_HITS.with_borrow_mut(|asked| asked.push((host, about[1..].to_vec())));
@@ -2718,14 +2720,14 @@ mod tests {
 
     const HEARS: &str = "state taps = 0\nstate menus = 0\nstate hovers = 0\n";
     const LAYS: &str = ".fillWidth().fillHeight().onTap { taps = taps + 1 }.onMenu { menus = menus + 1 }.onHover { hovers = hovers + 1 }";
-    const SCROLLS: &str = "ScrollView { VStack(spacing: 0) { ZStack { Media(\"photo\").fillWidth().fillHeight() }.fillWidth().frame(height: 300).onTap { taps = taps + 1 }.onMenu { menus = menus + 1 }.onHover { hovers = hovers + 1 }; Rect().frame(height: 900) } }.fillWidth().fillHeight()";
+    const PHOTO_SCROLLS: &str = "ScrollView { VStack(spacing: 0) { ZStack { Media(\"photo\").fillWidth().fillHeight() }.fillWidth().frame(height: 300).onTap { taps = taps + 1 }.onMenu { menus = menus + 1 }.onHover { hovers = hovers + 1 }; Rect().frame(height: 900) } }.fillWidth().fillHeight()";
     const AROUND_VIEW: &str = "ZStack { Media(\"inner\").fillWidth().fillHeight() }.fillWidth().fillHeight()";
 
     type Rows<'a> = &'a [(u8, Option<&'a [u8]>)];
 
     fn used(names: &'static [&str], documents: &[String], rows: Rows<'_>) -> (Vec<String>, Vec<(u64, Vec<u8>)>) {
         let (documents, rows) = (documents.to_vec(), rows.iter().map(|&(kind, answer)| (kind, answer.map(<[u8]>::to_vec))).collect::<Vec<_>>());
-        let found = Rc::new(RefCell::new((Vec::new(), Vec::new())));
+        let found = std::rc::Rc::new(RefCell::new((Vec::new(), Vec::new())));
         let told = found.clone();
         two(move |cx, _, _| {
             let pages: Vec<u64> = documents.iter().enumerate().map(|(at, document)| page_of(7 + at as u64, document)).collect();
@@ -2764,7 +2766,7 @@ mod tests {
     }
 
     fn photo_over_page(row: (u8, Option<&[u8]>)) -> (Vec<String>, Vec<(u64, Vec<u8>)>) {
-        let documents = [format!("{HEARS}{SCROLLS}"), format!("{HEARS}Text(\"photo\"){LAYS}")];
+        let documents = [format!("{HEARS}{PHOTO_SCROLLS}"), format!("{HEARS}Text(\"photo\"){LAYS}")];
         used(&["page", "photo"], &documents, &[row])
     }
 
@@ -2797,7 +2799,7 @@ mod tests {
 
     #[test]
     fn a_held_page_inside_a_held_page_is_asked_of_the_page_that_holds_it() {
-        let documents = [format!("{HEARS}{SCROLLS}"), format!("{HEARS}{AROUND_VIEW}"), format!("{HEARS}Text(\"photo\"){LAYS}")];
+        let documents = [format!("{HEARS}{PHOTO_SCROLLS}"), format!("{HEARS}{AROUND_VIEW}"), format!("{HEARS}Text(\"photo\"){LAYS}")];
         let heard = |photo: &[u8], inner: &[u8]| used(&["page", "photo", "inner"], &documents, &[(18, Some(photo)), (18, Some(inner))]);
         let (taken, asked) = heard(&[1], &[1]);
         assert_eq!(taken, ["inner hover", "inner menu", "inner tap", "page hover"]);
@@ -2806,6 +2808,37 @@ mod tests {
         let (taken, asked) = heard(&[0], &[1]);
         assert_eq!(taken, PAGE_HEARS);
         assert!(asked.iter().all(|(host, _)| *host == 7));
+    }
+
+    #[test]
+    fn a_held_page_above_that_refuses_the_point_leaves_it_to_the_held_page_beneath() {
+        two(|cx, _, _| {
+            let above = format!("{HEARS}ZStack {{ Media(\"photo\").fillWidth().fillHeight()\nMedia(\"inner\").fillWidth().fillHeight() }}.fillWidth().fillHeight()");
+            let held = format!("{HEARS}Text(\"photo\"){LAYS}");
+            let pages = [page_of(7, &above), page_of(8, &held), page_of(9, &held)];
+            HELD.set(vec![(7, "photo", pages[1]), (7, "inner", pages[2])]);
+            KINDS.set(vec![(7, 18)]);
+            HITS.set(vec![(7, vec![1])]);
+            open_pages(cx, &[(7, pages[0])]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            draw(cx, window);
+            let mut taken = Vec::new();
+            for refuses in [None, Some("inner")] {
+                REFUSES.set(refuses);
+                let before = [pages[1], pages[2]].map(taps_of);
+                VisualTestContext::from_window(window, cx).simulate_click(point(px(100.), px(50.)), Default::default());
+                cx.run_until_parked();
+                let after = [pages[1], pages[2]].map(taps_of);
+                taken.push([after[0] != before[0], after[1] != before[1]]);
+            }
+            assert_eq!(taken, [[false, true], [true, false]]);
+            REFUSES.take();
+            HELD.take();
+            KINDS.take();
+            HITS.take();
+            assert!(pages.into_iter().rev().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
     }
 
     fn photo_stage(page_source: &str, test: impl FnOnce(&mut VisualTestContext, [u64; 2]) + 'static) {
@@ -2834,7 +2867,7 @@ mod tests {
 
     #[test]
     fn a_held_page_keeps_the_press_it_took_without_being_asked_again() {
-        photo_stage(SCROLLS, |cx, [page, photo]| {
+        photo_stage(PHOTO_SCROLLS, |cx, [page, photo]| {
             let before = [page, photo].map(taps_of);
             cx.simulate_mouse_down(point(px(100.), px(50.)), MouseButton::Left, Default::default());
             cx.run_until_parked();
@@ -2854,7 +2887,7 @@ mod tests {
 
     #[test]
     fn a_held_page_is_asked_anew_at_every_event_and_not_while_the_pointer_rests() {
-        photo_stage(SCROLLS, |cx, [page, photo]| {
+        photo_stage(PHOTO_SCROLLS, |cx, [page, photo]| {
             let click = |cx: &mut VisualTestContext| {
                 cx.simulate_click(point(px(100.), px(50.)), Default::default());
                 cx.run_until_parked();

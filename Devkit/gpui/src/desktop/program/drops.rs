@@ -35,7 +35,7 @@ impl Page {
         }
         let [x, y] = at;
         self.forget_heard();
-        self.hear(Point { x, y }, Asks::Drag);
+        self.ask_views(Point { x, y }, Asks::Drag);
         let offers = self.0.holder.borrow_mut().drag(Point { x, y }, |slot| self.held_in(slot));
         let taker = offers.into_iter().find(|offer| {
             let at = [offer.at.x, offer.at.y];

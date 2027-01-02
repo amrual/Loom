@@ -12,7 +12,7 @@ fn spot([x, y]: [f64; 2]) -> Point {
 impl Page {
     pub(super) fn inner_under(&self, at: [f64; 2]) -> Option<(Self, [f64; 2])> {
         self.forget_heard();
-        self.hear(spot(at), Asks::Pointer);
+        self.ask_views(spot(at), Asks::Pointer);
         let offer = self.0.holder.borrow().point_at(spot(at), |slot, at| self.held_at(slot, at))?;
         Some((self.held(offer.page)?, [offer.at.x, offer.at.y]))
     }
