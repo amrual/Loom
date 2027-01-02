@@ -45,8 +45,10 @@ fn a_game_hears_each_key_once_and_its_release() {
         let (heard, _) = played(&format!("on key(code, down) {{ emit(\"key\", code, down) }}\n{game}"), &[
             &|page| {
                 page.press_key("left", true);
-                page.key("left", HELD);
                 page.press_key("shift-w", true);
+            },
+            &|page| {
+                page.key("left", HELD);
                 page.key("w", HELD);
                 page.press_key("enter", true);
             },
@@ -87,9 +89,7 @@ fn shortcuts_stay_out_of_a_game() {
             for name in ["ctrl-f", "ctrl-right", "shift-right"] {
                 page.press_key(name, true);
             }
-            page.key("right", HELD_CONTROL);
-            page.lift_key("right");
-        }]);
+        }, &|page| page.key("right", HELD_CONTROL), &|page| _ = page.lift_key("right")]);
         assert_eq!(heard, ["search", "right", "right"].map(|code| format!(r#"key Text("{code}")"#)), "{game}");
     }
 }
