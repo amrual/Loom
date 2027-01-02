@@ -3785,6 +3785,31 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
     }
 
+    func testALedStageTimesAPresentedSourceThatIsNotDrawn() throws {
+        let timer = "FireTimer(deadline: deadline, timeout: 20).onChange { emit(\"timer\", newValue) }.frame(width: 10, height: 10)"
+        let (view, _, part) = try presented(states: "state deadline = 9999999999", inside: timer), painter = try XCTUnwrap(view.surface as? Screen).painter
+        var wall = 1000.0, events: [String] = []
+        painter.wall = { wall }
+        view.onEmit = { events += $1.map(\.text) }
+        draw()
+        let stage = try XCTUnwrap(stage)
+        XCTAssertNotNil(stage.lead())
+        try present(part, in: view)
+        view.isHidden = true
+        view.runtime.set("deadline", .double(wall + 15))
+        view.updateNow()
+        func ask() { XCTAssertNotNil(windowAnswer(stage.screen, size, LoomHostMotion.now())) }
+        ask()
+        XCTAssertEqual(events, [])
+        wall += 5.5
+        ask()
+        XCTAssertEqual(events, ["half"])
+        wall += 10
+        ask()
+        ask()
+        XCTAssertEqual(events, ["half", "timeout"])
+    }
+
     func testMediaInAHostTellsItsDocumentWhatItPlays() throws {
         let id = UUID().uuidString
         defer { LoomMediaData.remove(id: id) }
