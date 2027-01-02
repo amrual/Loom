@@ -153,11 +153,10 @@ impl Chat {
 
     fn frame(&mut self, frame: usize) {
         self.now = frame as f64 / 60.0;
-        self.settle();
         if self.rests {
             self.page.hover_moves(Point { x: 955.0, y: 700.0 }, None).unwrap();
-            self.step(&[]);
         }
+        self.settle();
     }
 
     fn settle(&mut self) {
