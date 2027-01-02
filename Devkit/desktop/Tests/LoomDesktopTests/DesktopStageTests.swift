@@ -8180,22 +8180,30 @@ final class DesktopStageTests: LayerWindowTestCase {
             sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
             settle()
         }
-        for sibling in [false, true] {
-            let composer = try page("VStack { Media(\"slot\").frame(width: 200, height: 40).id(\"slot\") TextField(text: $query).frame(width: 200, height: 30).id(\"query\") }", height: 80)
+        for (sibling, secret, pressed) in [(false, false, false), (true, false, false), (false, false, true), (false, true, false), (false, true, true)] {
+            let field = secret ? "TextField(\"Password\").secure().secretField(\"password\")" : "TextField(text: $query)"
+            let composer = try page("VStack { Media(\"slot\").frame(width: 200, height: 40).id(\"slot\") \(field).frame(width: 200, height: 30).id(\"query\") }", height: 80)
+            let password = LoomSecretField()
+            composer.bindSecretField("password", password)
+            func keeps(_ message: String) {
+                if secret { XCTAssertTrue(password.text == "lab", message) } else { XCTAssertEqual(composer.runtime.value(of: "query"), .string("lab"), message) }
+            }
             let search = try page("SearchField(\"Find\", text: $query).id(\"query\")", height: 40)
             try XCTUnwrap(composer.surface as? Screen).embedded = { $0 == "slot" && !sibling ? search.surface as? Screen : nil }
             try show(composer)
-            XCTAssertTrue(composer.handle("appear"))
+            if !pressed { XCTAssertTrue(composer.handle("appear")) }
             XCTAssertNotNil(Desktop.main.lead())
             settle()
+            if pressed { try ledClick("query", in: composer) }
             type()
-            XCTAssertEqual(composer.runtime.value(of: "query"), .string("lab"), "composer, sibling \(sibling)")
+            let name = "sibling \(sibling), secret \(secret), pressed \(pressed)"
+            keeps("composer, \(name)")
             if sibling { window.root.addSubview(search) } else { composer.addSubview(search) }
             XCTAssertTrue(search.handle("appear"))
             settle()
             type()
-            XCTAssertEqual(search.runtime.value(of: "query"), .string("lab"), "search, sibling \(sibling)")
-            XCTAssertEqual(composer.runtime.value(of: "query"), .string("lab"), "composer after, sibling \(sibling)")
+            XCTAssertEqual(search.runtime.value(of: "query"), .string("lab"), "search, \(name)")
+            keeps("composer after, \(name)")
         }
     }
 
