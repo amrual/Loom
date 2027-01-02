@@ -504,7 +504,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
     private weak var secondaryChild: Screen?
     weak var draggedChild: Screen?
-    var dropInput: ((CGPoint?, String?) -> Bool)?
     public private(set) var placement = Affine()
     var slid = CGPoint.zero
     public var keyScreen: (() -> Screen?)?

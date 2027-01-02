@@ -4673,6 +4673,56 @@ mod tests {
     }
 
     #[test]
+    fn a_dragged_text_is_offered_to_the_app_before_the_page_takes_it() {
+        use gpui::{ExternalContentKinds, FileDropEvent};
+        two(|cx, _, _| {
+            let page = page_of(7, r#"Rect().fillWidth().fillHeight().onDrop { emit("dropped", files, text) }.onDropHover { emit("hover", targeted) }"#);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            let position = point(px(50.), px(40.));
+            let send = |cx: &mut TestAppContext, events: Vec<FileDropEvent>| {
+                for event in events {
+                    cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::FileDrop(event), cx)).unwrap();
+                }
+                (ABOUT.take().into_iter().filter(|about| about.starts_with(&[5, 8])).collect::<Vec<_>>(), format!("{:?}", TOLD.take().into_iter().map(|(_, told)| String::from_utf8_lossy(&told).into_owned()).collect::<Vec<_>>()))
+            };
+            let enter = || FileDropEvent::ContentEntered { position, kinds: ExternalContentKinds { text: true, image: false } };
+            let submit = || FileDropEvent::ContentSubmit { position, item: gpui::ClipboardItem::new_string("a dropped word".to_owned()) };
+            let offer = |phase: u8, text: &str| [&[5, 8, phase][..], &50_f64.to_le_bytes(), &40_f64.to_le_bytes(), text.as_bytes()].concat();
+
+            OFFERS.set(Some(vec![1]));
+            ABOUT.take();
+            let (asked, told) = send(cx, vec![enter()]);
+            assert!(asked.contains(&offer(0, "")), "{asked:?}");
+            assert!(!told.contains("hover"), "{told}");
+            let (asked, told) = send(cx, vec![submit()]);
+            assert!(asked.contains(&offer(1, "a dropped word")), "{asked:?}");
+            assert!(!told.contains("a dropped word"), "{told}");
+
+            OFFERS.set(Some(vec![0]));
+            let (_, told) = send(cx, vec![enter()]);
+            assert!(told.contains("hover"), "{told}");
+            OFFERS.set(Some(vec![1]));
+            let (_, told) = send(cx, vec![FileDropEvent::Pending { position }]);
+            assert!(told.contains("hover"), "the app takes the drag, so the page hears it leave: {told}");
+            let (asked, _) = send(cx, vec![FileDropEvent::Exited]);
+            assert!(asked.iter().any(|about| about[2] == 2), "{asked:?}");
+
+            OFFERS.set(Some(vec![0]));
+            let (_, told) = send(cx, vec![enter(), submit()]);
+            assert!(told.contains("a dropped word"), "{told}");
+
+            OFFERS.set(Some(vec![1]));
+            let paths = gpui::ExternalPaths(vec!["/tmp/dropped.png".into()].into());
+            let (asked, told) = send(cx, vec![FileDropEvent::Entered { position, paths }, FileDropEvent::Submit { position }]);
+            assert!(!asked.is_empty() && asked.iter().all(|about| about[2] == 2 && about.len() == 19), "{asked:?}");
+            assert!(told.contains("dropped.png"), "{told}");
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
     fn a_link_of_a_page_goes_to_its_host_and_opens_nothing_itself() {
         two(|cx, _, _| {
             let page = page_of(7, &format!(r#"VStack {{ Text(spans: [["text": "go there", "link": "{LINK}"]]) }}.fillWidth().fillHeight()"#));

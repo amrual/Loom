@@ -234,6 +234,7 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
         guard let text = String(bytes: told[29...], encoding: .utf8) else { break }
         let (kind, physical, session) = (whole(1), whole(5), whole(9))
         taken = kind == 4 || session != 0 ? stageTypes(kind, session: session, range: span(whole(13), whole(17)), text: text, selected: span(whole(21), whole(25)), physical: physical) : text.reduce(false) { stageTypes(kind, text: String($1), physical: physical) || $0 }
+    case (8, 18...): taken = String(bytes: told[18...], encoding: .utf8).map { Desktop.stage?.dropExternalText(told[1], $0, at: CGPoint(x: number(2), y: number(10))) == true } ?? false
     case (5, 1): taken = Desktop.stage?.mayMoveText != false
     case (6, 9), (6, 25):
         if told.count > 9 { Desktop.stage?.stopTyping() }
