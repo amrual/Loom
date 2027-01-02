@@ -15,22 +15,26 @@ pub(in crate::page) struct Finder {
     answers: HashMap<InstanceId, Seen>,
 }
 
-struct Seen {
-    request: Vec<u8>,
-    answer: Vec<u8>,
-    clip: Frame,
-    reading: Option<Reading>,
-    found: Vec<Vec<Hit>>,
+pub(super) struct Seen {
+    pub(super) request: Vec<u8>,
+    pub(super) answer: Option<Vec<u8>>,
+    pub(super) clip: Frame,
+    pub(super) room: usize,
+    pub(super) reading: Option<Reading>,
+    pub(super) found: Vec<Vec<Hit>>,
 }
 
-type Hit = (Range<usize>, Vec<Frame>);
+pub(super) type Hit = (Range<usize>, Vec<Frame>);
 
 impl Seen {
-    fn read(&mut self, clip: Frame, room: usize, query: &str) -> Option<Reading> {
-        let is_kept = self.clip == clip && self.reading.as_ref().is_some_and(|reading| reading.omitted & LIMIT == 0 && reading.cost <= room);
+    pub(super) fn read(&mut self, clip: Frame, room: usize, query: &str, letters: impl FnOnce() -> Option<Reading>) -> Option<Reading> {
+        let is_kept = self.clip == clip && self.reading.as_ref().is_some_and(|reading| self.room == room || reading.omitted & LIMIT == 0 && reading.cost <= room);
         if !is_kept {
-            self.clip = clip;
-            self.reading = packet(&self.answer, |answer| reading(answer, clip, room));
+            (self.clip, self.room) = (clip, room);
+            self.reading = match &self.answer {
+                Some(answer) => packet(answer, |answer| reading(answer, clip, room)),
+                None => letters(),
+            };
             let pieces = self.reading.iter().flat_map(|reading| &reading.pieces);
             self.found = pieces.map(|piece| hits(piece, query)).collect();
         }
@@ -252,7 +256,7 @@ impl LivePage {
         let (session, layout) = (snapshot.session, snapshot.layout);
         let mut walk = leaves(session, layout, 0, false, &[])?;
         name_rows(&snapshot, &self.find.searches, &mut walk.leaves)?;
-        let draws_itself = self.metrics.hosted.as_ref()?.own_spots(false).is_some();
+        let draws_itself = self.metrics.hosted.as_ref()?.has_own_spots(false);
         let mut readings = Vec::with_capacity(walk.leaves.len());
         let finder = self.finder.as_mut()?;
         let (query, mut old) = (&finder.query, std::mem::take(&mut finder.answers));
@@ -275,11 +279,15 @@ impl LivePage {
                 let kept = old.remove(&leaf.identity).filter(|kept| kept.request == request);
                 let kept = kept.or_else(|| {
                     let question = request.clone();
-                    let answer = self.metrics.hosted.as_ref()?.asker.ask_with(host::FOUND_TEXT, &mut request, |answer| Some(answer.to_vec()))?;
-                    Some(Seen { request: question, answer, clip: leaf.clip, reading: None, found: Vec::new() })
+                    let answer = if self.metrics.holds_letters(leaf.instance, session) {
+                        None
+                    } else {
+                        Some(self.metrics.hosted.as_ref()?.asker.ask_with(host::FOUND_TEXT, &mut request, |answer| Some(answer.to_vec()))?)
+                    };
+                    Some(Seen { request: question, answer, clip: leaf.clip, room: left, reading: None, found: Vec::new() })
                 });
                 kept.and_then(|mut kept| {
-                    let reading = kept.read(leaf.clip, left, query);
+                    let reading = kept.read(leaf.clip, left, query, || read_letters(&snapshot, &mut self.metrics, leaf, is_open, left));
                     answers.insert(leaf.identity, kept);
                     reading
                 })
@@ -289,32 +297,42 @@ impl LivePage {
             readings.push(reading);
         }
         self.finder.as_mut()?.answers = answers;
-        self.find.begin(walk);
+        self.find.begin(walk, [snapshot.revision, session.revision()]);
         self.find.keep(readings);
         Some(())
     }
 }
 
-fn read_letters(snapshot: &Snapshot<'_, '_>, metrics: &mut crate::page::Measurements, leaf: &Leaf, is_open: bool, room: usize) -> Option<Reading> {
+pub(super) fn read_letters(snapshot: &Snapshot<'_, '_>, metrics: &mut crate::page::Measurements, leaf: &Leaf, is_open: bool, room: usize) -> Option<Reading> {
     use loom_runtime::{controls::Point, layout::page::TextHost};
     let text = snapshot.layout.searched_text(snapshot.session, leaf.instance).ok()??;
     let spot = snapshot.layout.text_spot(snapshot.session, leaf.instance, Point::default()).ok()??;
+    let [x, y] = if leaf.is_whole { [0.; 2] } else { [spot.inner.x, spot.inner.y] };
     let shown = metrics.shown_text(spot, snapshot.session)?;
-    if shown.letters.len() > room || shown.text != text.text {
-        return Some(Reading { pieces: Vec::new(), cost: 0, omitted: if shown.text == text.text { LIMIT } else { UNSUPPORTED }, is_open });
+    if shown.text != text.text {
+        let omitted = if text.text.is_empty() { 0 } else { UNSUPPORTED };
+        return Some(Reading { pieces: Vec::new(), cost: 0, omitted, is_open });
     }
     let mut hidden = text.replaced;
     if !is_open {
         hidden.extend(text.covered);
     }
-    let cost = shown.letters.len();
-    let glyphs = shown.letters.into_iter().filter(|letter| {
-        !letter.units.is_empty() && letter.frame.height > 0.
-            && !hidden.iter().any(|range| (range.start as usize) < letter.units.end && range.end as usize > letter.units.start)
-    });
-    let glyphs = glyphs.filter_map(|letter| cut(Glyph { units: letter.units, frame: letter.frame, line: letter.line as i64 }, leaf.clip)).collect();
+    hidden.sort_unstable_by_key(|range| range.start);
+    let (mut cost, mut omitted, mut hidden) = (0, 0, hidden.into_iter().peekable());
     let units: Vec<u16> = shown.text.encode_utf16().collect();
-    Some(Reading { pieces: pieces(&units, glyphs), cost, omitted: 0, is_open })
+    let glyphs = shown.letters.into_iter().filter_map(|letter| {
+        while hidden.next_if(|range| range.end as usize <= letter.units.start).is_some() {}
+        let is_hidden = hidden.peek().is_some_and(|range| (range.start as usize) < letter.units.end);
+        let frame = Frame { x: letter.frame.x - x, y: letter.frame.y - y, ..letter.frame };
+        let glyph = Glyph { units: letter.units, frame, line: letter.line as i64 };
+        (!is_hidden && is_drawn(&glyph, &units)).then_some(glyph)
+    });
+    let glyphs = glyphs.take_while(|_| {
+        if cost == room { omitted = LIMIT } else { cost += 1 }
+        omitted == 0
+    });
+    let glyphs = glyphs.filter_map(|glyph| cut(glyph, leaf.clip)).collect();
+    Some(Reading { pieces: pieces(&units, glyphs), cost, omitted, is_open })
 }
 
 fn read_whole(snapshot: &Snapshot<'_, '_>, leaf: &Leaf, is_open: bool) -> Option<Reading> {

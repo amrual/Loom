@@ -455,7 +455,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var selectionRules = LoomSurfaceTextRules()
     var hostMeasure: ((Element, CGFloat) -> CGSize?)?
     var publishedSize: CGSize?
-    var glideStarted: (Element) -> Void = { _ in }
     var holdingScreen: (() -> Screen?)?
     lazy var scrollPathPage: () -> Screen? = { [weak self] in self }
     public var scrollingByTouch = false
@@ -504,7 +503,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
     private weak var secondaryChild: Screen?
     weak var draggedChild: Screen?
-    var dropInput: ((CGPoint?, String?) -> Bool)?
     public private(set) var placement = Affine()
     var slid = CGPoint.zero
     public var keyScreen: (() -> Screen?)?
@@ -544,7 +542,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var arranged: ((CGSize, Double, Double) -> Void)?
     public var offered: (([UInt8]) -> (flags: UInt8, cursor: String?))?
     public var located: (([UInt8]) -> [UInt8]?)?
-    private(set) var isLed = false, toldPage: UInt64?
+    private(set) var isLed = false, toldPage: UInt64?, pageLeftInput = false
     public var keyTurn: UInt8 = 0
     private var isAnswering = false
     public var title: String
@@ -920,7 +918,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return ([(.shift, 1), (.control, 2), (.option, 4), (.command, command)] as [(LoomModifierFlags, UInt32)]).reduce(0) { flags.contains($1.0) ? $0 | $1.1 : $0 }
     }
 
-    public static func draggable(_ e: Element) -> Bool { e.style.onDrag != nil && !e.style.disabled }
 
     private static func enabledText(_ e: Element) -> Bool { e.kind == .text && !e.style.disabled }
 
@@ -1069,12 +1066,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return nil
     }
 
-    public func isBackground(at p: CGPoint) -> Bool {
-        if let child = child(p) { return child.isBackground(at: child.local(p)) }
-        return top.painter.menu == nil && barHits(at: p) == nil
-            && hit(p) { Self.interactive($0) || Self.draggable($0) || $0.scrollsContent || Field.takes($0) } == nil
-    }
-
     private func pagePart(_ plane: RaisedPlane?) -> UInt32? {
         guard let plane else { return 1 }
         if plane == .view { return document.uses(.aboveNatives) ? 2 : nil }
@@ -1116,7 +1107,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return painter.swipes.open != nil && hostedPage?.liesOnOpenRow(p) == true ? nil : child
     }
 
-    private func preparePress(at p: CGPoint, button: UInt32) -> Bool {
+    func preparePress(at p: CGPoint, button: UInt32) -> Bool {
         let target = button == 0 ? primaryChild(at: p) : child(p)
         if button == 0 { pressedChild = target } else { secondaryChild = target }
         if button == 0, barHits(at: p) != nil || hostKeepsFocus(at: p) { return true }
@@ -1290,7 +1281,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     var ownSelectedText: String? { painter.selection?.isEmpty == false ? hostedPage?.selectedText : nil }
 
-    private var copyingScreen: Screen? {
+    var copyingScreen: Screen? {
         if textHost?.holdsHostedTextSelection == true || maySelect?() != false && painter.selection?.isEmpty == false { return self }
         return nested.values.lazy.compactMap(\.copyingScreen).first
     }
@@ -1302,11 +1293,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func inputNear(_ p: CGPoint) -> Element? {
         guard let e = hit(p, { _ in true })?.element, e !== runtime.root else { return nil }
         return LoomInputLookup.near(e) { Field.takes($0) && !$0.style.disabled && !isBusy($0) ? $0 : nil }
-    }
-
-    private func reachesBody(at p: CGPoint) -> Bool {
-        guard painter.bodies != nil else { return false }
-        return runtime.request([.string("reachesBody"), .double(p.x), .double(p.y)], observing: true)?.firstFlag == true
     }
 
     func currentValue(_ style: ElementStyle) -> Double {
@@ -1574,7 +1560,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var told = LoomRustReader(told, start: 1)
         guard let page = told.integer(8), let child = nested.values.first(where: { $0.toldPage == page }) else { return }
         let editor = told.integer(8).flatMap { field in told.integer(8).map { Value.list([page, field, $0].map { .int(Int(truncatingIfNeeded: $0)) }) } }
-        child.hostFocus?(editor.flatMap(child.runtime.editingField))
+        let field = editor.flatMap(child.runtime.editingField)
+        child.pageLeftInput = field == nil
+        child.hostFocus?(field)
+        child.pageLeftInput = false
     }
 
     func stirHostedPage() -> Bool { runtime.request([.string("mediaChanged"), .list([]), .bool(true)]) != nil }
@@ -1630,12 +1619,18 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if question.first == 1 || question.first == 2 { answerReader(question) }
         if question == [3] { return Array((inputCaptureHint ?? "Press Esc to exit").utf8) }
         if question.first == 6 || question.first == 7 { return located?(question) }
+        if question.first == 8, question.count > 17 {
+            func number(_ at: Int) -> Double { Double(bitPattern: question[at ..< at + 8].reversed().reduce(0) { $0 << 8 | UInt64($1) }) }
+            let slot = String(decoding: question.dropFirst(17), as: UTF8.self)
+            guard let view = (inLayers[slot] ?? embedded?(slot))?.hostingView else { return nil }
+            return [view.reachedHit(at: view.convert(CGPoint(x: number(1), y: number(9)), to: nil)) == nil ? 0 : 1]
+        }
         if question.first == 5 { return offered.map { let answer = $0(Array(question.dropFirst())); return [answer.flags] + (answer.cursor.map { [UInt8(CursorName.kind($0)), 0, 0, 0] } ?? []) } }
         guard question.first == 4, question.count == 33, !isAnswering else { return nil }
         isAnswering = true
         defer { isAnswering = false }
         follow(window: Array(question.dropFirst()))
-        var pages: [(slot: String, page: UInt64, passes: Bool)] = [], seated: [String: Screen] = [:], isShielded = painter.leavesOutProtected
+        var pages: [(slot: String, page: UInt64, kind: UInt8)] = [], seated: [String: Screen] = [:], isShielded = painter.leavesOutProtected
         for item in runtime.projectedMedia {
             let slot = Painter.source(item)
             guard !pages.contains(where: { $0.slot == slot }), let child = inLayers[slot] ?? embedded?(slot) else { continue }
@@ -1646,7 +1641,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             _ = child.updateHostedPage(child.size, scale: scale, time: clock.now)
             child.catchFlights()
             child.toldPage = child.hostedPage?.handle
-            if let page = child.toldPage { pages.append((slot, page, child.passesThroughNonInteractive)) }
+            if let page = child.toldPage { pages.append((slot, page, (child.passesThroughNonInteractive ? 3 : 2) | (child.hostingView == nil ? 0 : 16))) }
         }
         (nestedBefore, nested, slotRows) = ([:], seated, slotRows.filter { seated[$0.key] != nil })
         func bytes(_ number: some FixedWidthInteger) -> [UInt8] { stride(from: 0, to: number.bitWidth, by: 8).map { UInt8(truncatingIfNeeded: number >> $0) } }
@@ -1679,7 +1674,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if showsGuarded { isShielded = true }
         if awaitsAnswer { askAgain() }
-        return bytes(UInt32(pages.count)) + pages.flatMap { text($0.slot) + bytes($0.page) + [$0.passes ? 3 : 2] } + [(holdsViews ? 1 : 0) | (isShielded ? 2 : 0) | (LoomTypingHold.isWaiting ? 4 : LoomTypingHold.hasOpened ? 8 : 0)] + bytes(UInt32(planes.count)) + planes.flatMap { $0 }
+        return bytes(UInt32(pages.count)) + pages.flatMap { text($0.slot) + bytes($0.page) + [$0.kind] } + [(holdsViews ? 1 : 0) | (isShielded ? 2 : 0) | (LoomTypingHold.isWaiting ? 4 : LoomTypingHold.hasOpened ? 8 : 0)] + bytes(UInt32(planes.count)) + planes.flatMap { $0 }
     }
 
     func submitSecret(_ name: String, _ text: String) {

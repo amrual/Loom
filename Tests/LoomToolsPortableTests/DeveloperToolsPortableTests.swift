@@ -125,6 +125,19 @@ final class DeveloperToolsPortableTests: XCTestCase {
         XCTAssertEqual(Set(errors.values), [""], "\(errors)")
     }
 
+    func testAnOpenPageChecksExpressionsAgainstItsOwnState() throws {
+        let document = try LoomCompiler.compile("state items = [1, 2]\nText(count(items))")
+        let session = try LoomDeveloperTools().makeSession(document, scenario: LoomScenario())
+        try session.execute(["expect": "count(items) == 2"])
+        try session.execute(["expect": "items"])
+        XCTAssertThrowsError(try session.execute(["expect": "count(items) == 3"])) {
+            XCTAssertEqual(String(describing: $0), "expectation failed: count(items) == 3: count(items) is 2, expected 3")
+        }
+        XCTAssertThrowsError(try session.execute(["expect": "missing"])) {
+            XCTAssertEqual(String(describing: $0), "unknown state slot missing")
+        }
+    }
+
     func testAScenarioMovesARowOfAnOpenPage() throws {
         let file = folder.appendingPathComponent("rows.loom")
         try #"VStack { for r in [1, 2] key r { Text("Row").id("row") }.onMove { emit("moved", from, to) } }"#.write(to: file, atomically: true, encoding: .utf8)

@@ -240,7 +240,7 @@ fn half(view: &str) -> Screen {
     Screen::open(&format!("VStack(spacing: 0) {{ {view}; Rect().frame(width: 200, height: 100) }}"), surface(200., 200.))
 }
 
-fn move_asks(screen: &mut Screen, x: f64, y: f64) -> bool {
+pub fn move_asks(screen: &mut Screen, x: f64, y: f64) -> bool {
     let before = screen.page.revision().unwrap();
     screen.changes_after(Touch::Hover { point: at(x, y), leave_local: Some(at(-1., -2.)), content_changed: false });
     screen.page.revision().unwrap() != before

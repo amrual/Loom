@@ -10,24 +10,12 @@ public extension LoomView {
 
     func routeCapturedPointer(_ event: LoomInputEvent) -> Bool {
         guard pointerLocked else { return false }
-        switch LoomPointerLockBridge.capturedPointerAction(kind: event.eventKind, hasValidTarget: true) {
-        case 2:
-            return true
-        case 3:
-            deliverCapturedGesture(event)
-            return true
-        default:
-            return false
-        }
+        return [2, 3].contains(LoomPointerLockBridge.capturedPointerAction(kind: event.eventKind, hasValidTarget: true))
     }
 
-    func capturesGesture(_ event: LoomInputEvent) -> Bool {
-        if pointerLocked { return true }
-        let point = convert(event.locationInWindow, from: nil)
-        return visibleRect.contains(point) && surface.capturesGesture(event.eventKind, at: point)
-    }
+    func capturesGesture(_ event: LoomInputEvent) -> Bool { pointerLocked }
 
-    func deliverCapturedGesture(_ event: LoomInputEvent) { surface.deliverGesture(event, at: convert(event.locationInWindow, from: nil)) }
+    func deliverCapturedGesture(_ event: LoomInputEvent) {}
 
     func routeGameKey(_ event: LoomInputEvent, down: Bool) {
         if down, LoomPointerLockBridge.shouldReleaseOnMonitor(kind: .keyDown, keyCode: event.keyCode, hasCommand: false, hasControl: false, sameWindow: true) { releasePointerLock() }

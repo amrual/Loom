@@ -23,7 +23,7 @@ use loom_runtime::{
 use loom_motion::{Phase as GesturePhase, ScrollEvent};
 use std::sync::OnceLock;
 
-const SYSTEM: System = if cfg!(windows) { System::Windows } else if cfg!(target_os = "macos") { System::Mac } else { System::Linux };
+pub(super) const SYSTEM: System = if cfg!(windows) { System::Windows } else if cfg!(target_os = "macos") { System::Mac } else { System::Linux };
 
 pub(super) fn scalar(value: Input<'_>) -> Option<f64> {
     let n = number(value)?;
@@ -1336,6 +1336,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
         &[Input::Int(control::CANCEL_SCROLL)] => Control::CancelScroll,
         &[Input::Int(control::OVERHEARD), Input::Bool(only)] => Control::Overheard(only),
         &[Input::Int(control::CANCEL_PINCHES)] => Control::CancelPinches,
+        &[Input::Int(control::KEEPS_FOCUS)] => Control::HostPress { keeps_focus: true },
         &[Input::Int(control::BAR_PRESS), x, y] => Control::BarPress { point: point(x, y)? },
         &[Input::Int(control::LIFT_SPEED), x, y] => Control::LiftSpeed { velocity: point(x, y)? },
         &[Input::Int(control::DROP_SWIPE)] => Control::DropSwipe,
@@ -1568,6 +1569,9 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 events.push(TimedInput { time: surface.now, event });
                 if rows.len() == 1 && let Control::MovePress { point, .. } = event && let Some(event) = hover_of_held_move(&guard.as_ref()?.page, point) {
                     events.push(TimedInput { time: surface.now, event });
+                }
+                if rows.len() == 1 && matches!(event, Control::Traverse { .. }) {
+                    events.push(TimedInput { time: surface.now, event: Control::RevealFocus });
                 }
             }
             let updates = Measurements::new(*measurements)?;
@@ -2162,6 +2166,9 @@ pub(super) fn act_on_page(id: u64, revision: u64, row: u32, action: u32, data: O
 pub(crate) mod tests {
     mod code_finished {
         include!("code_finished_tests.rs");
+    }
+    mod desktop_search {
+        include!("desktop_search_tests.rs");
     }
 
     mod field_affix {
@@ -8354,6 +8361,43 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn text_from_another_program_lands_in_every_kind_of_field_as_one_undo_step() {
+        use loom_runtime::controls::{keyboard::COMMAND, typing::InputTarget};
+        install_field_host();
+        let page = |body: &str| hosted(&format!("state note = \"one two three\"\nstate other = \"abc def\"\nstate code = \"\"\nVStack {{ {body} }}"));
+        let middle = |id, name: &str| {
+            let at = super::super::queries::query(id, &[Input::Text("frame"), Input::Text(name)]).unwrap();
+            let [y, height] = [1, 3].map(|side| f64::from_le_bytes(at[side * 8..(side + 1) * 8].try_into().unwrap()));
+            y + height / 2.
+        };
+        let depth = |id| find::<PageHandle>(id).unwrap().lock().unwrap().as_mut().unwrap().page.typing().unwrap().editor.edit.undo_depth();
+        for (kind, dropped, expected, selected) in [
+            (r#"TextField("Note", text: $note)"#, "big ", "one big two three", "big "),
+            (r#"TextField("Note", text: $note).lineLimit(4)"#, "a\nb ", "one a\nb two three", "a\nb "),
+            (r#"SearchField("Find", text: $note)"#, "a\nb ", "one a b two three", "a b "),
+        ] {
+            let id = page(&format!(r#"{kind}.id("note").fillWidth()"#));
+            type_field(id, Typed::Find(InputTarget::Name("note"), Found::Caret));
+            assert!(drop_text(id, dropped, 40., middle(id, "note")), "{kind}");
+            let (text, selection) = edited(id).unwrap();
+            let units: Vec<_> = text.encode_utf16().collect();
+            assert_eq!((text.as_str(), String::from_utf16(&units[selection]).unwrap().as_str()), (expected, selected), "{kind}");
+            assert_eq!(depth(id), 1, "{kind}");
+            type_field(id, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND });
+            assert_eq!(edited(id).unwrap().0, "one two three", "{kind}");
+            assert!(crate::free(id));
+        }
+        for options in [".secure()", ".disabled(true)", r#".allow("[a-c]")"#] {
+            let id = page(&format!(r#"TextField("Note", text: $note).id("note").fillWidth(); TextField("Other", text: $other){options}.id("other").fillWidth()"#));
+            type_field(id, Typed::Find(InputTarget::Name("note"), Found::Caret));
+            assert!(!drop_text(id, "xyz", 40., middle(id, "other")), "{options}");
+            assert_eq!(edited(id).unwrap().0, "one two three", "{options}");
+            assert_eq!(slot_text(id, 1), "abc def", "{options}");
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
     fn a_field_locked_after_focus_rejects_edits_without_locking_its_sibling() {
         use loom_runtime::controls::typing::InputTarget;
         install_field_host();
@@ -9009,6 +9053,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert!(is_open(id));
         type_field(id, Typed::Text("s"));
         assert_eq!(field_state(id).0, "word");
+        assert_eq!(crate::with_page_snapshot(id, |s| s.edit_menus[1].unwrap().menu.selected.map(|row| s.edit_menus[1].unwrap().menu.rows[row].title.clone())).unwrap().as_deref(), Some("Select All"));
         wheel();
         assert_eq!(top(), before);
         assert!(is_open(id));
@@ -10690,7 +10735,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             }
             reported(id, now.get(), &[List(&[Int(5), Bool(true)])]);
             for (key, held, taps) in [("return", false, "0 "), ("return", true, "0 0 "), ("space", false, "0 0 0 "), ("space", true, "0 0 0 ")] {
-                assert_eq!(press(&[Text(key), Bool(held), Bool(false)]), (!arrows || held && key == "space", step), "{key}");
+                assert_eq!(press(&[Text(key), Bool(held), Bool(false)]), (!arrows || held && key == "space", 0.), "{key}");
                 assert_eq!(slot(id, 1), taps, "{key}");
             }
             assert_eq!(press(&[Text("pageDown"), Bool(true), Bool(false)]).0, arrows);

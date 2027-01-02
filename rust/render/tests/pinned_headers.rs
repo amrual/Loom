@@ -140,11 +140,12 @@ impl<'a> Screen<'a> {
     }
 
     fn pin(&self) -> Option<(usize, f64)> {
-        let pin = self.page.row_window(self.rows, SIZE).1.filter(|&(_, dy)| dy > 0.);
+        let pin = self.page.row_window(self.rows, SIZE).1.filter(|&(_, dy, _)| dy > 0.);
         let views = self.page.pinned_views(self.rows);
         assert_eq!(views.as_ref().map(|v| v.1), pin.map(|p| p.1));
-        let (index, dy) = pin?;
+        let (index, dy, mixed) = pin?;
         let row = self.page.layout.tree.rows(self.rows).elements[index as usize];
+        assert_eq!(mixed, views.unwrap().0 != [row]);
         let at = self.page.instance(row).unwrap();
         assert_eq!(self.session.instance_locals(at).unwrap().last(), Some(&Value::Int(index as i64)));
         Some((index as usize, dy))

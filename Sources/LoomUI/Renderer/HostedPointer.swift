@@ -13,11 +13,6 @@ extension Screen {
         return underPointer.lazy.filter(isNested).compactMap(\.tooltip).first ?? nested.values.lazy.compactMap(\.tooltip).first
     }
 
-    func dismissTooltips() {
-        tooltips.dismiss()
-        underPointer.forEach { $0.dismissTooltips() }
-    }
-
     func hideTooltips() {
         tooltips.dismiss()
         for child in nested.values { child.hideTooltips() }
@@ -190,14 +185,6 @@ extension Screen {
         guard !showsMenu else { return .init() }
         if let child = child(p) { return child.fingerTarget(at: child.local(p), isInScroll: isInScroll || scrollsContent(at: p)) }
         return LoomHostFingerTarget(page: runtime.handle?.id ?? 0, x: p.x, y: p.y, in_scroll: isInScroll)
-    }
-
-    public func liftHeldRow() {
-        if let pressedChild { return pressedChild.liftHeldRow() }
-        guard rustHoldsRow, !isLiftingRow else { return }
-        let p = gestures.pressedPoint
-        hostedPointer([[.int(12), .double(p.x), .double(p.y), .bool(true), .bool(true)]], at: p, modifiers: 0)
-        if isLiftingRow { clearRowPress() }
     }
 }
 

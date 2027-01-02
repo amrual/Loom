@@ -17,6 +17,7 @@ pub(crate) struct BucketQueue {
     held: u128,
     sorted: Vec<u128>,
     late: Vec<u128>,
+    overflow: Vec<u128>,
     far: Vec<Waiting>,
     free: u32,
     heads: Vec<u32>,
@@ -31,6 +32,7 @@ impl Default for BucketQueue {
             held: NOTHING,
             sorted: Vec::new(),
             late: Vec::new(),
+            overflow: Vec::new(),
             far: Vec::new(),
             free: NONE,
             heads: vec![NONE; RING],
@@ -48,13 +50,18 @@ fn key(node: u32, score: f32, cost: f32) -> u128 {
 impl BucketQueue {
     #[cfg(test)]
     pub(crate) fn capacity(&self) -> usize {
-        self.sorted.capacity() + self.late.capacity() + self.far.capacity() + self.heads.capacity()
+        self.sorted.capacity()
+            + self.late.capacity()
+            + self.overflow.capacity()
+            + self.far.capacity()
+            + self.heads.capacity()
     }
 
     pub(crate) fn start(&mut self, score: f32, per_unit: f32) {
         self.held = NOTHING;
         self.sorted.clear();
         self.late.clear();
+        self.overflow.clear();
         if self.waiting > 0 {
             if self.far.len() < RING / 16 {
                 for item in &self.far {
@@ -84,6 +91,11 @@ impl BucketQueue {
             }
             return;
         }
+        if bucket - self.current >= RING as u32 {
+            self.overflow.push(key(node, score, cost));
+            rise(&mut self.overflow);
+            return;
+        }
         let head = &mut self.heads[bucket as usize % RING];
         let item = Waiting { score, cost, node, next: *head };
         if let Some(slot) = self.far.get_mut(self.free as usize) {
@@ -110,41 +122,61 @@ impl BucketQueue {
         } else if first == sorted {
             self.sorted.pop();
         } else {
-            self.drop_late();
+            pop_min(&mut self.late);
         }
         Some((first as u32, f32::from_bits(!((first >> 32) as u32))))
     }
 
-    fn drop_late(&mut self) {
-        let last = self.late.pop();
-        if let Some((top, last)) = self.late.first_mut().zip(last) {
-            *top = last;
-            sink(&mut self.late);
-        }
+    fn overflow_bucket(&self) -> Option<u32> {
+        self.overflow
+            .first()
+            .map(|&entry| (f32::from_bits((entry >> 64) as u32) * self.per_unit) as u32)
     }
 
     fn advance(&mut self) -> Option<()> {
+        let next_overflow = self.overflow_bucket();
         if self.waiting == 0 {
-            return None;
-        }
-        loop {
-            self.current += 1;
-            let head = &mut self.heads[self.current as usize % RING];
-            let mut index = std::mem::replace(head, NONE);
-            if index == NONE {
-                continue;
+            self.current = next_overflow?;
+        } else {
+            loop {
+                self.current += 1;
+                if self.heads[self.current as usize % RING] != NONE
+                    || next_overflow.is_some_and(|bucket| bucket <= self.current)
+                {
+                    break;
+                }
             }
-            while let Some(slot) = self.far.get_mut(index as usize) {
-                self.sorted.push(key(slot.node, slot.score, slot.cost));
-                let next = std::mem::replace(&mut slot.next, self.free);
-                self.free = index;
-                index = next;
-            }
-            self.waiting -= self.sorted.len();
-            self.sorted.sort_unstable_by(|a, b| b.cmp(a));
-            return Some(());
         }
+        let head = &mut self.heads[self.current as usize % RING];
+        let mut index = std::mem::replace(head, NONE);
+        while let Some(slot) = self.far.get_mut(index as usize) {
+            self.sorted.push(key(slot.node, slot.score, slot.cost));
+            let next = std::mem::replace(&mut slot.next, self.free);
+            self.free = index;
+            index = next;
+        }
+        self.waiting -= self.sorted.len();
+        while self.overflow_bucket().is_some_and(|bucket| bucket <= self.current) {
+            if let Some(entry) = pop_min(&mut self.overflow) {
+                self.sorted.push(entry);
+            }
+        }
+        self.sorted.sort_unstable_by(|a, b| b.cmp(a));
+        Some(())
     }
+}
+
+fn pop_min(entries: &mut Vec<u128>) -> Option<u128> {
+    if entries.is_empty() {
+        return None;
+    }
+    let first = entries[0];
+    let last = entries.pop()?;
+    if let Some(top) = entries.first_mut() {
+        *top = last;
+        sink(entries);
+    }
+    Some(first)
 }
 
 fn rise(entries: &mut [u128]) {

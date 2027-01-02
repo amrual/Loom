@@ -10,8 +10,25 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
     private let red = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
     private var view: LoomView?, revision = 0
 
+    private var shown: (window: LoomViewWindow, stage: DesktopStage)?
+
+    private func mount() throws {
+        let window = LoomViewWindow(size: size)
+        window.root.addSubview(try XCTUnwrap(view))
+        let stage = try DesktopStage(window, title: "Morph")
+        stage.show()
+        stage.arrange(in: size, scale: 1, time: 0)
+        shown = (window, stage)
+    }
+
+    private func press(_ p: CGPoint, to end: CGPoint? = nil, clicks: UInt32 = 1) {
+        mouse(1, Float(p.x), Float(p.y), 0, clicks, 0)
+        if let end { mouse(0, Float(end.x), Float(end.y), 1, 1, 0) }
+        mouse(2, Float((end ?? p).x), Float((end ?? p).y), 0, clicks, 0)
+    }
+
     override func tearDown() {
-        view = nil
+        (view, shown) = (nil, nil)
         LoomView.makeSurface = nil
         super.tearDown()
     }
@@ -51,6 +68,7 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
     func testThePointerOverATextOfTheAppAsksForNoWord() throws {
         let screen = try open(layout("hello brave world"), ".selectable()"), view = try XCTUnwrap(self.view), place = view.rect(of: try XCTUnwrap(view.element(id: "text")))
         view.nativeParagraphText = label("hello brave world")
+        try mount()
         var words = 0, looks = 0
         view.setPointerCursor { point in
             looks += 1
@@ -60,7 +78,7 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
         defer { LoomAccessibilityRole.crossing = nil }
         for step in 1...6 {
             let p = CGPoint(x: place.minX + place.width * CGFloat(step) / 7, y: place.midY)
-            screen.move(p, held: false)
+            mouse(0, Float(p.x), Float(p.y), 0, 1, 0)
             screen.followCursor(p, scrolling: true)
         }
         XCTAssertGreaterThan(looks, 5)
@@ -195,6 +213,7 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
             let s = try XCTUnwrap(v.surface as? Screen)
             let data = try capture(s, scale: 1, retained: retained)
             XCTAssertTrue(s.drawsRustPage, s.fallbackReason ?? "")
+            try mount()
             return (data, s)
         }
         let linked = try XCTUnwrap(LoomCoreTextBackend.Label(spans: [.init("Open ", font: f, color: .black), .init("link", font: f, color: blue, underline: true)]).layout(width: 200)).withLinks([(NSRange(location: 5, length: 4), "https://t.me")], paletteIdentity: 0).withFixedColors()
@@ -204,16 +223,14 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
         XCTAssertEqual(linkRetained, linkFresh)
         let lf = try XCTUnwrap(linked.embeddedRect(for: NSRange(location: 5, length: 4)))
         let lp = CGPoint(x: o.x + lf.midX, y: o.y + lf.midY)
-        linkScreen.down(lp, button: 0, clicks: 1, modifiers: 0)
-        linkScreen.up(lp, button: 0, clicks: 1, modifiers: 0)
+        press(lp)
         XCTAssertTrue(emits.contains("link https://t.me"), "\(emits)")
         let acted = try layout("Tap").withActions([LoomHostTextAction(rect: CGRect(x: 0, y: 0, width: 60, height: 24), id: "go")])
         let actFresh = try show(acted, retained: false).0
         let (actRetained, actScreen) = try show(acted)
         XCTAssertEqual(actRetained, actFresh)
         let ap = CGPoint(x: o.x + 10, y: o.y + 10)
-        actScreen.down(ap, button: 0, clicks: 1, modifiers: 0)
-        actScreen.up(ap, button: 0, clicks: 1, modifiers: 0)
+        press(ap)
         XCTAssertTrue(emits.contains("act tap go"), "\(emits)")
         func reds(_ data: Data) throws -> Int {
             let p = try XCTUnwrap(TestPNG.decode(data))
@@ -230,8 +247,7 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
             XCTAssertGreaterThan(marked, 0)
             XCTAssertLessThan(marked, Int(spBox.width * spBox.height) / 2)
             if spColor != nil {
-                spScreen.down(spMid, button: 0, clicks: 1, modifiers: 0)
-                spScreen.up(spMid, button: 0, clicks: 1, modifiers: 0)
+                press(spMid)
                 XCTAssertGreaterThan(try reds(try captureData(size, 1) { spScreen.frame(self.size, scale: $0, time: 2) }), 0)
                 XCTAssertTrue(spScreen.drawsRustPage)
             }
@@ -247,8 +263,7 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
         let world = try layout("world"), worldFresh = try show(world, retained: false).0, base = try layout("hello")
         let mid = CGPoint(x: o.x + base.size.width / 2, y: o.y + base.size.height / 2)
         let (plainPng, screen) = try show(base)
-        screen.down(mid, button: 0, clicks: 2, modifiers: 0)
-        screen.up(mid, button: 0, clicks: 2, modifiers: 0)
+        press(mid, clicks: 2)
         XCTAssertEqual(screen.selectedText, "hello")
         let rustSelected = try captureData(size, 1) { screen.frame(self.size, scale: $0, time: 2) }
         XCTAssertNotEqual(rustSelected, plainPng)
@@ -274,21 +289,18 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
             let s = try XCTUnwrap(v.surface as? Screen)
             s.painter.keyWindow = { active }
             let plain = try captureData(size, scale) { s.frame(self.size, scale: $0, time: 1) }
+            try mount()
             if multi {
                 let a = CGPoint(x: o.x + 12, y: o.y + 8), b = CGPoint(x: o.x + 90, y: o.y + item.size.height - 6)
-                s.down(a, button: 0, clicks: 1, modifiers: 0)
-                s.move(b, held: true)
-                s.up(b, button: 0, clicks: 1, modifiers: 0)
+                press(a, to: b)
             } else {
                 let p = CGPoint(x: o.x + 20, y: o.y + item.size.height / 2)
-                s.down(p, button: 0, clicks: 2, modifiers: 0)
-                s.up(p, button: 0, clicks: 2, modifiers: 0)
+                press(p, clicks: 2)
             }
             XCTAssertFalse((s.selectedText ?? "").isEmpty)
             let selected = try captureData(size, scale) { s.frame(self.size, scale: $0, time: 2) }
             XCTAssertTrue(s.drawsRustPage, s.fallbackReason ?? "")
-            s.down(CGPoint(x: 300, y: 200), button: 0, clicks: 1, modifiers: 0)
-            s.up(CGPoint(x: 300, y: 200), button: 0, clicks: 1, modifiers: 0)
+            press(CGPoint(x: 300, y: 200))
             let cleared = try captureData(size, scale) { s.frame(self.size, scale: $0, time: 3) }
             return (plain, selected, cleared)
         }

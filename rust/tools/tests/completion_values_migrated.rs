@@ -350,11 +350,27 @@ fn every_accessibility_role_is_offered() {
     for usage in [
         r#"Rect().accessibilityRole("§")"#,
         r#"Rect().accessibility("a", role: "§")"#,
+        r#"Rect().accessibility(role: "§")"#,
+        r#"Rect().accessibility(role: kind == "" ? "§" : "button")"#,
+        r#"Rect().accessibility(role: kind == "" ? "none" : "§")"#,
     ] {
         assert_eq!(labels(usage, false), roles, "{usage}");
     }
     for role in roles {
         assert!(role == "none" || Role::named(role).is_some(), "{role}");
+    }
+}
+
+#[test]
+fn accessibility_roles_stay_out_of_spoken_text_and_comparisons() {
+    for usage in [
+        r#"Rect().accessibility("§", role: "button")"#,
+        r#"Rect().accessibility(label: "§")"#,
+        r#"Rect().accessibility("New login", role: "groupWithChildren", value: "§")"#,
+        r#"Rect().accessibility(help: "§")"#,
+        r#"Rect().accessibility(role: kind == "§" ? "none" : "button")"#,
+    ] {
+        assert_eq!(labels(usage, false), [""; 0], "{usage}");
     }
 }
 
@@ -734,6 +750,33 @@ fn accepting_a_handler_keeps_the_block_behind_it() {
     assert_eq!(
         accept("after", r#"Text("a").onTap { aft| { emit("late") } }"#),
         r#"Text("a").onTap { after(0.3) { emit("late") } }"#
+    );
+}
+
+#[test]
+fn completing_an_import_alias_keeps_one_dot_before_the_member() {
+    let source = |usage: &str| format!("import vec from \"loom:vec3\"\nText(str({usage}))");
+    for name in ["v|", "ve|", "v|ec", "vec|"] {
+        let marked = source(&format!("{name}.dot([1,2,3],[4,5,6])"));
+        assert_eq!(
+            accept("vec", &marked),
+            source("vec.dot([1,2,3],[4,5,6])"),
+            "{marked}"
+        );
+    }
+    assert_eq!(accept("vec", &source("v|")), source("vec."));
+    assert_eq!(accept("vec", &source("v|.")), source("vec."));
+    assert_eq!(accept("vec", &source("v|scale.x")), source("vec.scale.x"));
+}
+
+#[test]
+fn completing_a_library_or_a_type_qualifier_reuses_the_dot() {
+    let library = "import text\nText(\"🙂\" + str(t|.measure(\"x\")))";
+    assert_eq!(accept("text", library), library.replace("t|", "text"));
+    let annotation = "import models from \"./models.loom\"\nstate filter: m|.Filter = .all";
+    assert_eq!(
+        accept("models", annotation),
+        annotation.replace("m|", "models")
     );
 }
 

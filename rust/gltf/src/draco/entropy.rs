@@ -159,6 +159,23 @@ impl Coder<'_> {
         let rest = self.state & ((1 << table.bits) - 1);
         let id = if table.direct {
             table.symbols[rest as usize]
+        } else if !table.buckets.is_empty() {
+            let bucket = (rest >> table.bucket_shift) as usize;
+            let lo = table.buckets[bucket] as usize;
+            let hi = table.buckets[bucket + 1] as usize;
+            let slot = if lo == hi {
+                lo
+            } else if hi - lo <= 8 {
+                let mut at = lo;
+                while at < hi && table.entries[table.symbols[at + 1] as usize].1 <= rest {
+                    at += 1;
+                }
+                at
+            } else {
+                lo + table.symbols[lo + 1..=hi]
+                    .partition_point(|&i| table.entries[i as usize].1 <= rest)
+            };
+            table.symbols[slot]
         } else {
             let slot = table
                 .symbols
@@ -196,6 +213,8 @@ struct Table {
     entries: Vec<(u32, u32)>,
     direct: bool,
     symbols: Vec<u32>,
+    bucket_shift: usize,
+    buckets: Vec<u32>,
 }
 impl Table {
     fn read(r: &mut Reader<'_>, bits: usize, reads: usize) -> Result<Self> {
@@ -205,6 +224,19 @@ impl Table {
             return Err(damaged());
         }
         let direct = reads >= total / 8;
+        let bucket_bits = if !direct && reads >= 64 {
+            bits.min(12).min(reads.ilog2() as usize)
+        } else {
+            0
+        };
+        let bucket_shift = bits - bucket_bits;
+        let bucket_mask = (1usize << bucket_shift) - 1;
+        let bucket_count = if bucket_bits > 0 { 1usize << bucket_bits } else { 0 };
+        let mut buckets = if bucket_count > 0 {
+            vec![0u32; bucket_count + 1]
+        } else {
+            Vec::new()
+        };
         let mut entries = Vec::new();
         let mut symbols = Vec::new();
         let mut filled = 0;
@@ -230,6 +262,14 @@ impl Table {
             if direct {
                 symbols.resize(symbols.len() + share, id)
             } else if share != 0 {
+                if bucket_count > 0 {
+                    let slot = symbols.len() as u32;
+                    let first = (filled + bucket_mask) >> bucket_shift;
+                    let last = ((filled + share + bucket_mask) >> bucket_shift).min(bucket_count);
+                    if first < last {
+                        buckets[first..last].fill(slot);
+                    }
+                }
                 symbols.push(id)
             }
             filled += share;
@@ -237,11 +277,145 @@ impl Table {
         if filled != total {
             return Err(damaged());
         }
+        if bucket_count > 0 {
+            buckets[bucket_count] = (symbols.len() - 1) as u32;
+        }
         Ok(Self {
             bits,
             entries,
             direct,
             symbols,
+            bucket_shift,
+            buckets,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn encode_varint(out: &mut Vec<u8>, mut value: usize) {
+        loop {
+            let mut byte = (value & 127) as u8;
+            value >>= 7;
+            if value != 0 {
+                byte |= 128;
+            }
+            out.push(byte);
+            if value == 0 {
+                break;
+            }
+        }
+    }
+
+    fn encode_table(shares: &[u32]) -> Vec<u8> {
+        let mut out = Vec::new();
+        encode_varint(&mut out, shares.len());
+        let mut i = 0;
+        while i < shares.len() {
+            if shares[i] == 0 {
+                let mut run = 0;
+                while i + run < shares.len() && shares[i + run] == 0 && run < 64 {
+                    run += 1;
+                }
+                out.push(((run - 1) << 2 | 3) as u8);
+                i += run;
+                continue;
+            }
+            let s = shares[i] as usize;
+            if s < 64 {
+                out.push((s << 2) as u8);
+            } else if s < (1 << 14) {
+                out.push(((s & 63) << 2 | 1) as u8);
+                out.push((s >> 6) as u8);
+            } else {
+                out.push(((s & 63) << 2 | 2) as u8);
+                out.push((s >> 6) as u8);
+                out.push((s >> 14) as u8);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    fn lookup_symbol(table: &Table, rest: u32) -> u32 {
+        let mut coder = Coder {
+            bytes: &[],
+            base: 1,
+            state: rest,
+        };
+        coder.symbol(table)
+    }
+
+    fn reference_symbol(table: &Table, rest: u32) -> u32 {
+        if table.direct {
+            table.symbols[rest as usize]
+        } else {
+            let slot = table
+                .symbols
+                .partition_point(|&i| table.entries[i as usize].1 <= rest);
+            table.symbols[slot - 1]
+        }
+    }
+
+    #[test]
+    fn bucket_lookup_matches_binary_search_across_distributions() {
+        let mut clustered = vec![1u32; 20];
+        clustered.push(0);
+        clustered.push(0);
+        clustered.push(4096 - 20);
+
+        let aligned: Vec<u32> = (0..16)
+            .flat_map(|i| if i % 3 == 0 { vec![0, 256] } else { vec![256] })
+            .collect();
+
+        let single = vec![4096u32];
+
+        let mut uniform = vec![64u32; 64];
+        uniform[0] += 1;
+        uniform[1] -= 1;
+
+        for (shares, bits, reads) in [
+            (single, 12, 400),
+            (clustered, 12, 400),
+            (aligned, 12, 400),
+            (uniform.clone(), 12, 400),
+            (uniform.clone(), 12, 64),
+            (uniform.clone(), 12, 16),
+            (uniform, 12, 1024),
+        ] {
+            let bytes = encode_table(&shares);
+            let mut reader = Reader::new(&bytes);
+            let table = Table::read(&mut reader, bits, reads).unwrap();
+            for rest in 0..(1u32 << bits) {
+                assert_eq!(
+                    lookup_symbol(&table, rest),
+                    reference_symbol(&table, rest),
+                    "bits={bits} reads={reads} rest={rest}"
+                );
+            }
+        }
+
+        let mut large = vec![1u32; 24];
+        large.push((1 << 18) / 2);
+        large.push((1 << 18) / 2 - 24);
+        let bytes = encode_table(&large);
+        let mut reader = Reader::new(&bytes);
+        let table = Table::read(&mut reader, 18, 16_000).unwrap();
+        assert!(!table.buckets.is_empty());
+        let mut start = 0u32;
+        for &share in &large {
+            if share > 0 {
+                for probe in [start, start + share / 2, start + share - 1] {
+                    assert_eq!(
+                        lookup_symbol(&table, probe),
+                        reference_symbol(&table, probe),
+                        "probe={probe}"
+                    );
+                }
+                start += share;
+            }
+        }
     }
 }

@@ -6,7 +6,7 @@ mod copy;
 mod deflate;
 mod inflate;
 mod png;
-pub use png::{encode as encode_png, encode_rows as encode_png_rows};
+pub use png::{Decoded, decode as decode_png, encode as encode_png, encode_rows as encode_png_rows};
 pub mod json;
 pub mod sha256;
 mod xxhash64;

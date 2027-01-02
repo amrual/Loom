@@ -9,14 +9,8 @@ final class LoomReels<Picture>: @unchecked Sendable {
         var pictures: [Picture] = []
         var preview: Picture?
         var numbers: [UInt64] = []
-        var passes = 0, piece = 0, number = 0, length = 0
-        var seconds = 0.0, step = 0.0, elapsed = 0.0
-        var isTintable = false, isHeldBack = false
+        var reel = LoomReel()
         var events: [Value] = []
-
-        func time(of position: Int) -> Double {
-            Double(position / length) * seconds + Double(position % length) * step
-        }
     }
 
     private struct Tint: Hashable {
@@ -66,7 +60,7 @@ final class LoomReels<Picture>: @unchecked Sendable {
 
     func show(_ element: UInt64, name: String, width: Int, height: Int, isShown: Bool, isReduced: Bool) -> Shown {
         var shown = Shown(element: element)
-        defer { if shown.numbers.isEmpty || !shown.isTintable || !name.split(separator: ":").contains("tint") { retainTints([], for: element) } }
+        defer { if shown.numbers.isEmpty || !shown.reel.tint { retainTints([], for: element) } }
         guard let width = UInt32(exactly: width), let height = UInt32(exactly: height), width > 0, height > 0 else { return shown }
         var numbers = [UInt64](repeating: 0, count: 1024)
         let bytes = Array(name.utf8)
@@ -79,11 +73,7 @@ final class LoomReels<Picture>: @unchecked Sendable {
             if reel.flags & 32 != 0 { shown.preview = found[0] }
             else { shown.pictures = found }
         }
-        (shown.passes, shown.piece, shown.number) = (Int(reel.passes), Int(reel.piece), Int(reel.number))
-        shown.length = Int(reel.length)
-        (shown.seconds, shown.step, shown.elapsed) = (reel.seconds, reel.step, reel.elapsed)
-        shown.isTintable = reel.flags & 1 != 0
-        shown.isHeldBack = reel.flags & 16 != 0
+        shown.reel = reel
         if reel.flags & 2 != 0 { shown.events.append(LoomMediaPlaybackEvent.loaded(frames: Int(reel.total))) }
         if reel.flags & 4 != 0 { shown.events.append(LoomMediaPlaybackEvent.ended(frame: Int(reel.end_frame))) }
         if reel.flags & 8 != 0 { shown.events.append(LoomMediaPlaybackEvent.failed()) }

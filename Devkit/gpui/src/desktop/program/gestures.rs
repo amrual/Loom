@@ -1,9 +1,13 @@
-use super::{super::{pinch, touch, window}, Input, Page, Point, input::{LINE, PHASE_CANCELLED, PHASE_CHANGED, PHASE_ENDED, PHASE_NONE, point, touched}};
-use loom_bridge::{Roll, commands::control};
+use super::{super::{pinch, touch, window}, Asks, Input, Page, Point, input::{Reader, LINE, PHASE_CANCELLED, PHASE_CHANGED, PHASE_ENDED, PHASE_NONE, point, touched}};
+use loom_bridge::{Roll, commands::{self, control}};
 
 const PHASES: [i64; 4] = [1, PHASE_CHANGED, PHASE_ENDED, PHASE_CANCELLED];
 const BEGAN: i64 = 1;
 const FINGER_DOWN: u32 = 0;
+const BODY_DOWN: i64 = 4;
+pub(super) const BODY_DRAG: i64 = 5;
+pub(super) const BODY_UP: i64 = 6;
+pub(super) const BODY_CANCEL: i64 = 7;
 
 fn spot([x, y]: [f64; 2]) -> Point {
     Point { x, y }
@@ -11,8 +15,30 @@ fn spot([x, y]: [f64; 2]) -> Point {
 
 impl Page {
     pub(super) fn inner_under(&self, at: [f64; 2]) -> Option<(Self, [f64; 2])> {
+        self.forget_heard();
+        self.ask_views(spot(at), Asks::Pointer);
         let offer = self.0.holder.borrow().point_at(spot(at), |slot, at| self.held_at(slot, at))?;
         Some((self.held(offer.page)?, [offer.at.x, offer.at.y]))
+    }
+
+    pub(super) fn grabs_body(&self, at: [f64; 2]) -> bool {
+        let [x, y] = point(at);
+        let reaches = self.ask(&[Input::Text("reachesBody"), x, y]).and_then(|found| found.first().copied());
+        reaches == Some(1) && self.move_body(BODY_DOWN, at)
+    }
+
+    pub(super) fn move_body(&self, phase: i64, at: [f64; 2]) -> bool {
+        let [x, y] = point(at);
+        let Some(answer) = self.ask(&[Input::Text("physicsPointer"), Input::Int(phase), x, y]).filter(|answer| !answer.is_empty()) else { return false };
+        let mut events = Reader(&answer);
+        while let Some((name, args)) = body_event(&mut events) {
+            if !name.is_empty() {
+                let args: Vec<_> = args.iter().map(|(label, side)| label.as_deref().map_or(Input::Double(*side), Input::Text)).collect();
+                self.send(&[Input::Int(commands::HANDLE), Input::Text(&name), Input::List(&args)]);
+            }
+        }
+        self.changed();
+        true
     }
 
     fn pressed_inner(&self) -> Option<Self> {
@@ -170,11 +196,31 @@ impl Page {
     }
 }
 
+type Argument = (Option<String>, f64);
+
+fn body_event(events: &mut Reader<'_>) -> Option<(String, Vec<Argument>)> {
+    const NUMBER: u8 = 4;
+    const LABEL: u8 = 5;
+    let name = events.text()?;
+    let count = events.count()?;
+    let args = (0..count).map(|_| match events.byte()? {
+        NUMBER => events.number().map(|side| (None, side)),
+        LABEL => events.text().map(|label| (Some(label), 0.)),
+        _ => None,
+    });
+    Some((name, args.collect::<Option<_>>()?))
+}
+
 pub(super) extern "C" fn pinched(is_rotation: bool, phase: u32, x: f32, y: f32, amount: f32) {
     if let Some(page) = touched() {
+        let (at, amount) = ([x.into(), y.into()], amount.into());
+        let looked = page.looked_over();
+        if looked.is_none() && page.host_takes_pinch(is_rotation, phase, at, amount) {
+            return;
+        }
         let phase = PHASES.get(phase as usize).copied().unwrap_or(PHASE_NONE);
-        let (page, at) = page.looked_over().unwrap_or((page, [x.into(), y.into()]));
-        page.pinch(is_rotation, phase, at, amount.into());
+        let (page, at) = looked.unwrap_or((page, at));
+        page.pinch(is_rotation, phase, at, amount);
     }
 }
 

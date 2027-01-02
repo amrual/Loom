@@ -3637,11 +3637,13 @@ impl ControlPage {
     }
 
     pub fn declines_focus_at(&mut self, point: Point) -> bool {
-        if !self.ready || !self.has_declines_focus {
+        if !self.ready {
             return false;
         }
+        let has_declines_focus = self.has_declines_focus;
         self.scene().is_some_and(|scene| {
-            scene.declines_focus_at(&mut super::hit::HitWalk::default(), point)
+            let mut walk = super::hit::HitWalk::default();
+            scene.bar_at(&mut walk, point).is_some() || has_declines_focus && scene.declines_focus_at(&mut walk, point)
         })
     }
 

@@ -43,7 +43,7 @@ final class ScrollState {
     var contentSize: CGSize = CGSize.zero
     var pageInstance: UInt64?
     var rowMoves: [RowMoves]?
-    var pageHeader: (index: Int, dy: CGFloat)?
+    var pageHeader: (index: Int, dy: CGFloat, mixed: Bool)?
     weak var headerPage: LoomRustSession?
     weak var headerScroll: Element?
     var headerOffset: CGFloat = 0
@@ -120,14 +120,14 @@ public final class Element {
     }
     public var contentSize: CGSize { get { scroll?.contentSize ?? CGSize.zero } set { scrollState.contentSize = newValue } }
     package internal(set) var scrollInstance: UInt64? { get { scroll?.pageInstance } set { scrollState.pageInstance = newValue } }
-    package var headerPin: (index: Int, dy: CGFloat)? {
+    var headerPin: (index: Int, dy: CGFloat, mixed: Bool)? {
         get {
             if let state = scroll, let page = state.headerPage, let id = state.pageInstance,
                let offset = state.headerScroll?.scrollOffset.y, state.headerOffset != offset,
                var reply = page.handle?.observe([.string("headerAt"), .int(Int(truncatingIfNeeded: id)), .double(offset)]),
-               let index = reply.count(), let dy = reply.double(), reply.isAtEnd {
+               let index = reply.count(), let dy = reply.double(), let mixed = dy > 0 ? reply.byte() : 0, reply.isAtEnd {
                 state.headerOffset = offset
-                state.pageHeader = index < rowCount ? (index, CGFloat(dy)) : nil
+                state.pageHeader = index < rowCount ? (index, CGFloat(dy), mixed != 0) : nil
             }
             return scroll?.pageHeader
         }
@@ -160,7 +160,6 @@ public final class Element {
         get { scroll?.offsetsValid ?? false }
         set { scrollState.offsetsValid = newValue }
     }
-    var stickyNodes: [Int32] { get { scroll?.stickyNodes ?? [] } set { scrollState.stickyNodes = newValue } }
     public internal(set) var sectionRows: [Int]? { get { scroll?.readFacts(); return scroll?.sectionRows } set { if newValue != nil || scroll != nil { scrollState.sectionRows = newValue } } }
     var gridColumns: Int {
         get { scroll?.gridColumns ?? 0 }
@@ -287,7 +286,7 @@ public final class Element {
     var subtreeInvalidated = false
     public var rendered: Bool { get { bit(Element.renderedBit) } set { setBit(Element.renderedBit, newValue) } }
 
-    init(node: Int32, kind: NodeKind, locals: [Value] = []) {
+    package init(node: Int32, kind: NodeKind, locals: [Value] = []) {
         self.node = node
         self.storage = LoomMediaSlot(kind: kind)
         self.traits = kind.traits

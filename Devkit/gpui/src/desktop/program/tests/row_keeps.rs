@@ -93,3 +93,82 @@ fn a_list_with_nothing_to_scroll_gives_a_notch_to_the_page() {
         &|page, row| assert_eq!((offset(row.get().unwrap()), offset(page)), (0., 40.)),
     ]);
 }
+
+#[test]
+fn a_pointer_moved_over_a_list_row_keeps_the_gesture_of_the_page() {
+    let swipe = |page: &Page, _: &OnceCell<Page>| finger(page, -20.);
+    let again = |page: &Page, _: &OnceCell<Page>| begin(page, -20.);
+    let moved = |page: &Page, _: &OnceCell<Page>| mouse_at(page, 100., 100., false);
+    let mut steps: Vec<Step<'_>> = vec![&swipe; 6];
+    steps.push(&moved);
+    steps.push(&swipe);
+    steps.push(&|page, row| {
+        assert_eq!((offset(page), offset(row.get().unwrap())), (140., 0.));
+        lift(page);
+    });
+    steps.push(&again);
+    steps.push(&|page, row| assert_eq!((offset(page), offset(row.get().unwrap())), (140., 20.)));
+    run("r1", LIST, &steps);
+}
+
+fn mixed(first: &str, steps: &[&dyn Fn(&Page, &Page)]) {
+    let source = format!("ScrollView {{ VStack(spacing: 0) {{ {first}.fillWidth().frame(height: 120); Rect().fillWidth().frame(height: 60); Media(\"list\").fillWidth().frame(height: 300); Rect().fillWidth().frame(height: 900) }} }}.fillWidth().fillHeight()");
+    let (list, heard) = (OnceCell::new(), Heard::default());
+    let mut next = 0;
+    film(&source, [400., 300.], |index, page| {
+        page.wait(1. / 60.);
+        if index == 0 {
+            if first.starts_with("Media") {
+                put_inside(page, "text", r#"Text("row")"#, &heard, "text");
+            }
+            assert!(list.set(put_inside(page, "list", LIST, &heard, "list")).is_ok());
+            return true;
+        }
+        let Some(step) = steps.get(next) else { return false };
+        next += 1;
+        step(page, list.get().unwrap());
+        true
+    });
+    assert_eq!(next, steps.len());
+}
+
+#[test]
+fn a_gesture_keeps_its_page_across_the_content_of_the_page_and_a_list() {
+    for first in [r#"Media("text")"#, "Rect()"] {
+        let swipe = |page: &Page, _: &Page| finger(page, -20.);
+        let mut steps: Vec<&dyn Fn(&Page, &Page)> = vec![&swipe; 4];
+        let diagonal = |page: &Page, _: &Page| page.input(PlatformInput::Scroll(ScrollEvent { position: at(100., 100.), delta: ScrollDelta::Pixels(at(-9., -3.)), ..Default::default() }));
+        steps.push(&diagonal);
+        steps.push(&|page, _| assert_eq!(offset(page), 83.));
+        steps.extend([&swipe as &dyn Fn(&Page, &Page); 11]);
+        steps.push(&|page, list| {
+            assert_eq!((offset(page), offset(list)), (303., 0.));
+            lift(page);
+        });
+        steps.push(&|page, _| begin(page, -20.));
+        steps.push(&|page, list| assert_eq!((offset(page), offset(list)), (303., 20.)));
+        mixed(first, &steps);
+    }
+}
+
+#[test]
+fn a_pause_or_a_moved_pointer_lets_the_list_under_the_pointer_scroll() {
+    for pauses in [true, false] {
+        let swipe = |page: &Page, _: &Page| finger(page, -20.);
+        let mut steps: Vec<&dyn Fn(&Page, &Page)> = vec![&swipe; 10];
+        let rest = move |page: &Page, _: &Page| {
+            assert_eq!(offset(page), 200.);
+            if pauses {
+                page.wait(0.4);
+            } else {
+                mouse_at(page, 100., 120., false);
+            }
+        };
+        steps.push(&rest);
+        let y = if pauses { 100. } else { 120. };
+        let again = move |page: &Page, _: &Page| page.input(PlatformInput::Scroll(ScrollEvent { position: at(100., y), delta: ScrollDelta::Pixels(at(0., -20.)), ..Default::default() }));
+        steps.push(&again);
+        steps.push(&|page, list| assert_eq!((offset(page), offset(list)), (200., 20.)));
+        mixed("Media(\"text\")", &steps);
+    }
+}

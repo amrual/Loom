@@ -18,14 +18,23 @@ package struct LoomPagingState {
     package init() {}
     package mutating func reset() { self = Self() }
 
-    package mutating func handle(_ event: LoomInputEvent, inverted: Bool, pager: Element? = nil, canBegin: (CGFloat) -> Bool) -> (consumed: Bool, step: Step) {
-        let phase = event.eventPhase, momentum = event.eventMomentum
+    package mutating func handle(_ event: LoomInputEvent, inverted: Bool, pager: Element? = nil,
+                                 frame initialFrame: LoomPagingFrame = LoomPagingFrame(), phase eventPhase: LoomEventPhase? = nil,
+                                 canBegin: (CGFloat) -> Bool) -> (consumed: Bool, step: Step) {
+        let phase = eventPhase ?? event.eventPhase, momentum = event.eventMomentum
         let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY, time = event.timestamp
         func apply(_ answer: UInt8) -> LoomPagingStep {
-            var frame = LoomPagingFrame()
+            var frame = initialFrame
             if let pager {
                 if answer == 1 { frame.selected = Int64(pager.selectedPage) }
-                else if phase.contains(.ended), isPaging { frame = LoomPagingFrame(pager, width: pager.pageWidth) }
+                else if phase.contains(.ended), isPaging {
+                    frame.selected = Int64(pager.selectedPage)
+                    frame.count = Int64(pager.pageCount)
+                    frame.offset = pager.pagerOffset
+                    frame.width = pager.pageWidth
+                    frame.disabled = pager.style.disabled
+                    frame.rtl = pager.rightToLeft
+                }
             }
             let copy = !isKnownUniquelyReferenced(&object)
             let reply = withExtendedLifetime(object) { loom_paging_handle(object?.id ?? 0, copy, UInt64(phase.rawValue), UInt64(momentum.rawValue), dx, dy, time, inverted, answer, frame) }
@@ -49,20 +58,5 @@ package struct LoomPagingState {
         let moved = min(max(offset + delta, selected == (count > .min ? count - 1 : .min) ? 0 : -width), selected == 0 ? 0 : width)
         let next = moved > 0 ? (selected > .min ? selected - 1 : -1) : moved < 0 && selected < .max ? selected + 1 : -1
         return (moved, next >= 0 && next < count ? next : -1)
-    }
-
-    static func offset(_ offset: Double, adding delta: Double, selected: Int, count: Int, width: Double) -> Double {
-        travel(offset, adding: delta, selected: selected, count: count, width: width).offset
-    }
-
-    static func target(selected: Int, offset: Double, width: Double, velocity: Double) -> Int {
-        guard let next = offset > 0 ? (selected > .min ? selected - 1 : nil) : offset < 0 && selected < .max ? selected + 1 : nil else { return selected }
-        return (abs(velocity) > 180 ? (velocity > 0) == (offset > 0) : abs(offset) > width * 0.35) ? next : selected
-    }
-}
-
-private extension LoomPagingFrame {
-    init(_ pager: Element, width: CGFloat) {
-        self.init(selected: Int64(pager.selectedPage), count: Int64(pager.pageCount), offset: pager.pagerOffset, width: width, disabled: pager.style.disabled, rtl: pager.rightToLeft)
     }
 }

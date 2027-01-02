@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 pub const MAX_RETRIES: usize = 3;
 const BATCH: usize = 8;
 const DECODED_COST_FACTOR: usize = 2;
+const STASHED_TABLES: usize = 3;
 
 pub type Ids = BTreeSet<String>;
 pub type Served = BTreeMap<String, String>;
@@ -222,7 +223,6 @@ pub struct Plan {
     pub current: Option<Arc<Table>>,
     pub documents: Documents,
     pub stashed: Vec<Arc<Table>>,
-    pub stash_limit: Option<usize>,
     staged: Option<Arc<Table>>,
     switches: BTreeMap<usize, Switch>,
     passes: BTreeMap<usize, Pass>,
@@ -233,7 +233,6 @@ pub struct Plan {
     rewarming: Ids,
     unreadable: Ids,
     pub compiles: usize,
-    pub requests: usize,
 }
 
 impl Plan {
@@ -245,16 +244,11 @@ impl Plan {
         self.current.iter().chain(&self.stashed).find(|t| t.matches(key, path))
     }
 
-    pub fn stash_limit(&self) -> usize {
-        self.stash_limit.unwrap_or(3)
-    }
-
     fn stash(&mut self, table: Arc<Table>) {
         self.stashed.retain(|t| !t.matches(&table.prelude, &table.components));
-        let limit = self.stash_limit();
-        if limit > 0 && (!table.entries.is_empty() || !table.ineligible.is_empty()) {
+        if !table.entries.is_empty() || !table.ineligible.is_empty() {
             self.stashed.insert(0, table);
-            self.stashed.truncate(limit);
+            self.stashed.truncate(STASHED_TABLES);
         }
     }
 
@@ -296,7 +290,6 @@ impl Plan {
                 self.current = Some(Arc::new(Table::empty(key, path)));
             }
         }
-        self.requests += 1;
         self.serial += 1;
         self.passes.insert(self.serial, Pass::new(self.generation, ids, None, disk));
         Some((self.serial, changed, restored))

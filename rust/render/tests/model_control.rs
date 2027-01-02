@@ -285,6 +285,25 @@ fn jump_starts_at_rest_pauses_resumes_and_finishes_with_both_markers() {
 }
 
 #[test]
+fn a_model_that_jumps_once_reports_both_events_and_comes_to_rest() {
+    let mut stage = ControlStage::open(&scene_markup(r#"Model("hero.glb").play("jump", loop: false).id("player")"#), 96., true);
+    let standing = stage.top_row();
+    assert!(stage.wants_clock());
+    let told = ["takeoff", "land"].map(|event| vec![event.to_owned(), "player".into(), "jump".into()]);
+    for step in 1..=60 {
+        stage.advance(1. / 60.);
+        if step == 24 {
+            assert_eq!(stage.events(), told[..1]);
+            assert!(stage.top_row() < standing - 10);
+        }
+    }
+    assert_eq!(stage.events(), told);
+    assert_eq!(stage.top_row(), standing);
+    assert!(!stage.wants_clock());
+    assert!(!stage.page.snapshot().unwrap().moves_on);
+}
+
+#[test]
 fn inspection_and_playback_stay_with_the_named_instance() {
     let body = format!(
         "VStack {{\n    {}\n    {}\n}}",

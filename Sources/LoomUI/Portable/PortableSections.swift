@@ -25,9 +25,8 @@ extension LoomSections.Host {
         if from.y == origin.y { content.sectionSpeed = releaseSpeed }
     }
 
-    func preservePositionAnimation(from previous: LoomHostView?, to content: LoomHostView, placement: SectionPages.Placement) {
-        guard let previous, LoomSectionsPlan.shouldPreserveRunningAnimation(isDetached: placement == .detached, hasRunningAnimation: previous.isSliding) else { return }
-        content.takeSlide(from: previous)
+    func preservePositionAnimation(from previous: LoomHostView, to content: LoomHostView) {
+        if previous.isSliding { content.takeSlide(from: previous) }
     }
 }
 

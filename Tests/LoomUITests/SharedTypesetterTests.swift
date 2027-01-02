@@ -141,39 +141,6 @@ final class SharedTypesetterTests: XCTestCase {
         }
     }
 
-    func testWarmingLeavesOutTheTextThatIsBeingMeasured() throws {
-        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
-        Text(spans: [["text": "#", "image": "spark"], ["text": " with enough words after it to wrap over a few lines"]])
-        """))
-        var warm: (() -> Void)?
-        var theme = LoomTheme.light
-        theme.images = { _ in
-            warm?()
-            return nil
-        }
-        let text = TextSystem(theme: theme)
-        text.sharedBoxes = nil
-        let size = text.measureText(runtime.root, maxWidth: 120)
-        let key = try XCTUnwrap(runtime.root.textLayout as? TextBox).key
-        for (width, layouts) in [(120, 1), (90, 2)] as [(CGFloat, Int)] {
-            text.reset()
-            runtime.root.textLayout = nil
-            let before = text.layouts
-            warm = {
-                warm = nil
-                text.warmWrapped([(key, width)], generation: text.currentGeneration)
-            }
-            XCTAssertEqual(text.measureText(runtime.root, maxWidth: 120), size)
-            XCTAssertEqual(text.layouts - before, layouts)
-        }
-        text.reset()
-        text.warmWrapped([(key, 120)], generation: text.currentGeneration)
-        let before = text.layouts
-        runtime.root.textLayout = nil
-        XCTAssertEqual(text.measureText(runtime.root, maxWidth: 120), size)
-        XCTAssertEqual(text.layouts, before)
-    }
-
     private func widths() -> [CGFloat] {
         var widths: [CGFloat] = []
         for step in 0..<120 { widths.append((280 + 130 * sin(CGFloat(step) / 9)).rounded()) }

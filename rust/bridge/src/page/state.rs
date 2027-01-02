@@ -1446,6 +1446,14 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     }
                     let mut updates = Vec::new();
                     let command = match *list(input)? {
+                        [Input::Int(0), Input::Null, width, height] => {
+                            let size = loom_runtime::layout::box_model::Size { width: number(width)?, height: number(height)? };
+                            let mut slots = session.view_size_updates(size).ok()?.into_iter().flatten()
+                                .map(|(slot, value)| Event::Set(slot, Input::Int(value)));
+                            let first = slots.next().unwrap_or(Event::Clock(now));
+                            updates.extend(slots);
+                            first
+                        }
                         [Input::List([Input::Int(9), action, Input::List(args)]), ref more @ ..] => {
                             let action = ActionId(integer(*action)?);
                             for &entry in more {

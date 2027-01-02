@@ -59,20 +59,3 @@ public func detectedTextLinks(in text: String, mentions: Bool = false, hashtags:
         return (String(text[start ..< place.index]), range)
     }
 }
-
-public func textLinkRuns(in text: String) -> [(text: String, linked: Bool)] {
-    let source = text as NSString
-    var runs: [(String, Bool)] = []
-    var start = 0
-    for link in detectedTextLinks(in: text).sorted(by: { $0.range.location < $1.range.location }) where link.range.length > 0 {
-        if start < link.range.location {
-            runs.append((source.substring(with: NSRange(location: start, length: link.range.location - start)), false))
-        }
-        runs.append((link.text, true))
-        start = NSMaxRange(link.range)
-    }
-    if start < source.length {
-        runs.append((source.substring(from: start), false))
-    }
-    return runs
-}

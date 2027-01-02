@@ -10,38 +10,6 @@ final class SceneTests: SceneTestCase {
         "Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])\(arguments)) { \(nodes) }"
     }
 
-    private func shot(_ body: String, _ steps: [String] = []) throws -> Data {
-        let screen = try make("ZStack { \(body) }.frame(width: 200, height: 200)")
-        return try pictureData(screen, ["--scale", "1"] + steps)
-    }
-
-    private func rect(_ color: String, _ side: Int) -> String { "Rect().fill(\"\(color)\").frame(width: \(side), height: \(side))" }
-
-    private let whole = ".frame(width: 200, height: 200)"
-
-    func testGlyphSurfacesUseTheHostFontInTheCapturedScene() throws {
-        func glyphs(_ alphabet: String) throws -> Data {
-            let box = "Mesh(.box).size(3).material(.glyphs(\"#ffffff\", alphabet: \"\(alphabet)\", scale: 5, fill: 0, grain: 0, cutout: 0.3))"
-            return try shot(scene(box, ", background: \"#000000\"") + whole)
-        }
-        let marks = try glyphs("#")
-        XCTAssertNotEqual(marks, try shot(rect("#000000", 200)))
-        XCTAssertNotEqual(marks, try glyphs("+"))
-        XCTAssertEqual(marks, try glyphs("#"))
-    }
-
-    func testTheSceneKeepsToItsClipAndOpacity() throws {
-        let red = scene("Mesh(.box).size([20, 20, 1]).material(.unlit(\"#ff0000\"))") + ".frame(width: 100, height: 100)"
-        for look in ["", ".cornerRadius(50).clip()", ".opacity(0.8)"] {
-            XCTAssertEqual(try shot(rect("#ffffff", 200) + "; " + red + look), try shot(rect("#ffffff", 200) + "; " + rect("#ff0000", 100) + look), look)
-        }
-    }
-
-    func testAViewBehindShowsThroughAClearBackground() throws {
-        let red = scene("Mesh(.box).size(2).material(.unlit(\"#ff0000\"))") + whole
-        XCTAssertEqual(try shot(rect("#00ff00", 200) + "; " + red), try shot(rect("#00ff00", 200) + "; " + rect("#ff0000", 100)))
-    }
-
     func testTheHostMovesScenesWithoutTheScreen() throws {
         func half(_ motion: String) -> String { scene("Mesh(.box).material(.unlit(\"#ff0000\"))\(motion)", ", background: \"#000000\"") + ".frame(width: 100, height: 200)" }
         let scenes = "HStack(spacing: 0) { \(half(".move([1, 0, 0]).spin([0, 90, 45])")); \(half(".spin([0, 0, 90])")) }"

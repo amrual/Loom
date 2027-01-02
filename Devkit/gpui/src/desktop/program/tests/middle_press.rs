@@ -33,6 +33,21 @@ fn a_pressed_wheel_scrolls_a_page_only_where_it_scrolls() {
 }
 
 #[test]
+fn a_pressed_wheel_scrolls_a_list_of_rows_and_not_a_plain_page() {
+    let rows = r#"ScrollView { VStack(spacing: 0) { Rect().frame(width: 200, height: 40); Rect().frame(width: 200, height: 400).id("rest") } }.frame(width: 200, height: 200)"#;
+    for (source, wanted) in [(rows, true), (r#"Rect().frame(width: 200, height: 200)"#, false)] {
+        let answer = Cell::new(None);
+        film(source, [200., 200.], |index, _| {
+            if index == 1 {
+                answer.set(Some(pressed(100., 100.)));
+            }
+            index < 2
+        });
+        assert_eq!(answer.get(), Some(wanted), "{source}");
+    }
+}
+
+#[test]
 fn a_pressed_wheel_asks_the_page_inside_under_the_pointer() {
     let media = r#"Media("one").frame(width: 100, height: 100)"#;
     let within = format!("ScrollView {{ {media}\nRect().frame(width: 100, height: 400) }}.frame(width: 100, height: 100)");

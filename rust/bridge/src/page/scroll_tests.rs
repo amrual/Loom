@@ -142,6 +142,8 @@ fn a_scroll_view_is_found_by_its_id_and_the_first_one_without_it() {
         state tab = "inbox"
         ScrollView { Rect().frame(height: 900) }.frame(width: 100, height: 100).id(tab)
     "#, 200., 300.);
+    assert!(view.page.scroll_instance(Some("inbox")).is_some());
+    assert_eq!(view.page.scroll_instance(Some("archive")), None);
     for (name, other) in [("inbox", "archive"), ("archive", "inbox")] {
         view.write(&[("tab", Input::Text(name))]);
         assert!(view.page.scroll_instance(Some(name)).is_some());
@@ -152,11 +154,13 @@ fn a_scroll_view_is_found_by_its_id_and_the_first_one_without_it() {
 #[test]
 fn only_the_scroll_view_that_fits_is_found() {
     let view = Pointer::sized(fixture!("scroll-target-choices"), 200., 300.);
-    for (name, found) in [("nothing", false), ("wideScroll", true), ("narrowScroll", false)] {
+    for (name, found) in [("nothing", false), ("nothing", false), ("wideScroll", true), ("narrowScroll", false)] {
         assert_eq!(view.page.scroll_instance(Some(name)).is_some(), found, "{name}");
     }
 
     let mut view = Pointer::sized(fixture!("scroll-target-width"), 400., 300.);
+    assert_eq!(view.page.scroll_instance(Some("wide")), None);
+    assert_eq!(view.page.scroll_instance(None), Some(view.named("narrow")));
     for (width, shown, other) in [(400., "narrow", "wide"), (600., "wide", "narrow")] {
         view.resize(width, 300.);
         assert_eq!(view.page.scroll_instance(Some(other)), None);
@@ -463,6 +467,23 @@ fn a_wheel_lets_the_held_row_go_from_an_inner_list_while_the_outer_one_turns() {
     assert!(view.offset("outer").y < 50.);
     view.write(&[("first", Input::Int(-3))]);
     assert_eq!(view.offset("list").y, 0.);
+}
+
+#[test]
+fn of_rows_with_one_key_the_one_found_last_stays_held() {
+    for (start, offset, held) in [(0., 0., 80.), (480., 0., 480.), (480., 160., 320.)] {
+        let mut view = Pointer::sized(r#"
+            state rows = []
+            ScrollView { List(spacing: 0) { for row in rows key row % 5 { Rect().frame(width: 200, height: 40) } } }.frame(height: 200).id("list")
+        "#, 200., 200.);
+        view.write_rows(&[("rows", 0..30)]);
+        view.move_to("list", start);
+        view.hold_at(view.named("list"), 2, offset);
+        view.step(&[], &[]);
+        assert_eq!(view.offset("list").y, held);
+        view.write_rows(&[("rows", 0..40)]);
+        assert_eq!(view.offset("list").y, held);
+    }
 }
 
 #[test]

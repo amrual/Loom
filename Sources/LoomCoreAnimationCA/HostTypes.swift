@@ -222,7 +222,7 @@ public enum LoomMotionPreferences {
 public extension LoomHost {
     var appKitView: NSView? { self as? NSView }
 
-    func move(to frame: CGRect, duration: TimeInterval, timing: CAMediaTimingFunction, completion: (() -> Void)? = nil) {
+    func move(to frame: CGRect, duration: TimeInterval, timing: CAMediaTimingFunction, implicit: Bool = false, completion: (() -> Void)? = nil) {
         guard duration > 0, let view = appKitView else {
             self.frame = frame
             completion?()
@@ -231,6 +231,7 @@ public extension LoomHost {
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
             context.timingFunction = timing
+            if implicit { context.allowsImplicitAnimation = true }
             view.animator().frame = frame
         }, completionHandler: completion)
     }

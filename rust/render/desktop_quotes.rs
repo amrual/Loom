@@ -692,39 +692,49 @@ mod tests {
             runtime::{Page, PageSurface},
         };
         crate::desktop::text::tests::install_bundled();
-        let hex = "4c4f4f4d06000e000571756f746504746578740469636f6e02696405676c7970680171047369746504636f6465066865616465720741207469746c6506616273656e74040a656e64076c656164696e6704020102020304040809030401020000000000040300027d000601080008010505050605071900031a000300027d0006010800080202050a0505050605071900031a000300027d00060208000801050b050605070803050c1900031a000000020200050d0100030003000102030000070000";
-        let bytes: Vec<u8> =
-            (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap()).collect();
+        let options = loom_compiler::Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &loom_compiler::libraries::Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
         let surface = PageSurface { viewport: Size { width: 200., height: 200. }, ..PageSurface::default() };
-        let mut measure = super::super::DesktopMeasurer::new(1.);
-        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
-        let snapshot = page.snapshot().unwrap();
         let mut cache = super::super::resources::Paragraphs::default();
         let mut places = Vec::new();
-        PageText::default()
-            .prepare_layers(&snapshot, |_, field, request, output| {
-                let mut asked = Vec::new();
-                let resolve = |batch: &mut PageImages| {
-                    batch
-                        .answer_inline(|request| {
-                            asked.push((request.shape.frame.width, request.shape.frame.height));
-                            let size = Size { width: 10., height: 6. };
-                            let icon = ImageAsset { handle: 7, size, tint: request.tint_rgba, time: 0., grows: 1., viewport: None };
-                            Ok((request.name == "glyph").then_some(icon))
-                        })
-                        .map(|_| ())
-                };
-                let mut theme = snapshot.layout.theme.clone();
-                desktop_rows::shape(&mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., &mut Vec::new(), resolve, |_, _| Ok(()))?;
-                let [quote] = output.written_quotes() else { panic!("{}", request.text) };
-                let place = |icon: &Picture| {
-                    assert_eq!(icon.tint, Some(packed(quote.bar.color, 1.)));
-                    [quote.frame.x + quote.frame.width - icon.image.x - 10., icon.image.y - quote.frame.y]
-                };
-                places.push((asked, output.written_pictures().iter().map(place).collect::<Vec<_>>()));
-                Ok(())
-            })
-            .unwrap();
+        for quote in [r#""icon": "glyph""#, r#""code": true, "header": "A title", "icon": "glyph""#, r#""icon": "absent""#] {
+            let source = format!(r#"ZStack {{ Text(spans: [["text": "site", "quote": ["id": "q", {quote}]]]).font(size: 13).fillWidth() }}"#);
+            let bytes = loom_compiler::compile(&source, &options).unwrap().document.encoded().unwrap();
+            let mut measure = super::super::DesktopMeasurer::new(1.);
+            let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+            let snapshot = page.snapshot().unwrap();
+            PageText::default()
+                .prepare_layers(&snapshot, |_, field, request, output| {
+                    let mut asked = Vec::new();
+                    let resolve = |batch: &mut PageImages| {
+                        batch
+                            .answer_inline(|request| {
+                                asked.push((request.shape.frame.width, request.shape.frame.height));
+                                let size = Size { width: 10., height: 6. };
+                                let icon = ImageAsset { handle: 7, size, tint: request.tint_rgba, time: 0., grows: 1., viewport: None };
+                                Ok((request.name == "glyph").then_some(icon))
+                            })
+                            .map(|_| ())
+                    };
+                    let mut theme = snapshot.layout.theme.clone();
+                    desktop_rows::shape(&mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., &mut Vec::new(), resolve, |_, _| Ok(()))?;
+                    let [quote] = output.written_quotes() else { panic!("{}", request.text) };
+                    let place = |icon: &Picture| {
+                        assert_eq!(icon.tint, Some(packed(quote.bar.color, 1.)));
+                        [quote.frame.x + quote.frame.width - icon.image.x - 10., icon.image.y - quote.frame.y]
+                    };
+                    places.push((asked, output.written_pictures().iter().map(place).collect::<Vec<_>>()));
+                    Ok(())
+                })
+                .unwrap();
+        }
         let (icon, sized) = ((22., 22.), (10., 6.));
         assert_eq!(places, [(vec![icon, sized], vec![[4., 4.]]), (vec![icon, sized], vec![[3., 8.]]), (vec![icon], vec![])]);
     }

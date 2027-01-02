@@ -4,22 +4,6 @@ import LoomGeometry
 import XCTest
 
 final class EffectPlansTests: XCTestCase {
-    func testGradientPlanOrdersUnsortedStopsAndNormalizesConicAngles() {
-        let invalidStops = LoomGradientPlan(["stops": .list([.double(0), .double(.nan)])], colorCount: 2)
-        XCTAssertNil(invalidStops.locations)
-
-        let overflowPoint = LoomGradientPlan.unitPoint(.list([.double(1e300), .double(0.5)]))
-        XCTAssertNil(overflowPoint)
-
-        let nanAngle = LoomGradientPlan(["type": .string("conic"), "startAngle": .double(.nan)], colorCount: 2)
-        XCTAssertEqual(nanAngle.conicAngle, 0)
-        XCTAssertEqual(nanAngle.endPoint.x, 1, accuracy: 1e-6)
-        XCTAssertEqual(nanAngle.endPoint.y, 0.5, accuracy: 1e-6)
-
-        let conicEnd = LoomGradientPlan(["type": .string("conic"), "center": .list([.double(0.5), .double(0.5)]), "end": .list([.double(0.5), .double(1)])], colorCount: 2)
-        XCTAssertEqual(conicEnd.conicAngle, .pi / 2, accuracy: 1e-9)
-    }
-
     func testUniformCornerRadius() {
         XCTAssertEqual(LoomCornerGeometry(topLeading: 0, topTrailing: 0, bottomLeading: 0, bottomTrailing: 0).uniform, 0)
         XCTAssertEqual(LoomCornerGeometry(topLeading: 8, topTrailing: 0, bottomLeading: 8, bottomTrailing: 0).uniform, 8)

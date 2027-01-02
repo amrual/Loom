@@ -279,14 +279,14 @@ fn stays(session: &Session<'_>, at: usize) -> bool {
 }
 
 fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
-    let found = ancestry_within(page, at, false, &[])?;
+    let found = ancestry_within(page, at, false, false, &[])?;
     let session = page.session;
     let flies = |&i: &u32| session.instances()[i as usize].properties.slice(session.properties())
         .is_some_and(|props| props.iter().any(|p| p.key == 73 && p.value != Value::Null));
     (stays(session, at) || is_hosted_field(page, at) || !found.ancestors.iter().skip(1).any(flies)).then_some(found)
 }
 
-fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented: &[Input<'_>]) -> Option<Ancestry> {
+fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, still: bool, presented: &[Input<'_>]) -> Option<Ancestry> {
     let session = page.session;
     let instances = session.instances();
     instances.get(at)?;
@@ -338,7 +338,7 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented
                     Some(value) if value.is_finite() && value >= 0. => scale = value.min(COORDINATE),
                     _ => found.unsupported = true,
                 },
-                146 | 147 if controls && i == at && parent.kind == Kind::Media as u8 && number() == Some(-1.) => {}
+                146 | 147 if (controls || still) && i == at && parent.kind == Kind::Media as u8 && number() == Some(-1.) => {}
                 146 | 147 | 47 => match number() {
                     Some(value) if value.is_finite() => {
                         found.turns |= value != if p.key == 47 { 0. } else { 1. };
@@ -511,8 +511,8 @@ fn ordered(page: &mut Page<'_>, kinds: &[Input<'_>], controls: bool, shields: bo
         || !protected_ancestor(snapshot.session, at as usize));
     order.retain(|&at| if mounts(at) {
         snapshot.layout.element(at as usize).is_some_and(|e| !snapshot.layout.is_hidden(e))
-            && ancestry_within(&snapshot, at as usize, controls, &[]).is_some()
-    } else { !skip(&snapshot, at as usize) && ancestry_within(&snapshot, at as usize, false, &[]).is_some() });
+            && ancestry_within(&snapshot, at as usize, controls, false, &[]).is_some()
+    } else { !skip(&snapshot, at as usize) && ancestry_within(&snapshot, at as usize, false, false, &[]).is_some() });
     order.retain(|&at| {
         let keep = controls && page.snapshot().is_ok_and(|s| s.session.instances()[at as usize].kind == Kind::Media as u8);
         !page.is_on_hidden_page(at, keep)
@@ -576,7 +576,7 @@ pub(super) struct Changes {
     scratch: Vec<u8>,
     keys: std::collections::HashMap<u64, Key>,
     mark: Option<ScrollMark>,
-    asked: (Vec<i64>, std::collections::HashSet<u64>, [bool; 3]),
+    asked: (Vec<i64>, std::collections::HashSet<u64>, [bool; 3], Option<(Option<u64>, bool)>),
     order: Vec<(u32, Spot)>,
 }
 
@@ -733,13 +733,13 @@ impl Changes {
     #[cfg(test)]
     pub(super) fn all(&self) -> Vec<(u64, Vec<u8>)> { self.records.iter().map(|(id, record)| (*id, record.clone())).collect() }
 
-    pub(super) fn write(&mut self, page: &mut Page<'_>, now: f64, kinds: &[Input<'_>], since: u64, controls: bool, presented: &[Input<'_>], shields: bool, still: &[Input<'_>], native_cube: bool, mode: &str, mut hosted_views: Option<(&mut HostedViews, u64)>, w: &mut Writer) -> Option<()> {
+    pub(super) fn write(&mut self, page: &mut Page<'_>, now: f64, kinds: &[Input<'_>], since: u64, controls: bool, presented: &[Input<'_>], shields: bool, still: &[Input<'_>], native_cube: bool, mode: &str, mut hosted_views: Option<(&mut HostedViews, u64)>, placement: Option<(Option<u64>, bool)>, w: &mut Writer) -> Option<()> {
         let moves = mode == "mediaUpdates";
         let apart = mode == "movingMedia";
         let still: std::collections::HashSet<_> = still.iter().filter_map(|id| if let Input::Int(id) = id { Some(*id as u64) } else { None }).collect();
         let reset = since != self.cursor;
         let follows = !controls && !apart && !shields && presented.is_empty();
-        let asked = (kinds.iter().filter_map(|kind| if let Input::Int(kind) = kind { Some(*kind) } else { None }).collect(), still, [controls, shields, native_cube]);
+        let asked = (kinds.iter().filter_map(|kind| if let Input::Int(kind) = kind { Some(*kind) } else { None }).collect(), still, [controls, shields, native_cube], placement);
         let distance = self.mark.as_ref().filter(|_| !reset && !apart && self.asked == asked).and_then(|mark| page.snapshot().ok()?.scrolled_since(mark));
         self.asked = asked;
         let mut spots = std::mem::take(&mut self.order);
@@ -749,6 +749,11 @@ impl Changes {
         if distance.is_none() { spots.clear(); }
         let snapshot = page.snapshot().ok()?;
         self.mark = if apart { None } else { snapshot.scroll_mark() };
+        let placement = placement.map(|(host, raises)| {
+            let root = host.and_then(|key| snapshot.layout.mounted_instance(InstanceId(key)))
+                .and_then(|at| snapshot.layout.element(at as usize));
+            (root, raises)
+        });
         let scroll = self.mark.as_ref().filter(|_| follows).map(|mark| mark.scroll);
         let instances = snapshot.session.instances();
         let mut live = std::collections::HashSet::with_capacity(order.len());
@@ -806,7 +811,7 @@ impl Changes {
             RECORDS.set(RECORDS.get() + 1);
             scratch.0.clear();
             scratch.count(rank)?;
-            let Placed { frame, spot } = record(page, now, at, controls, apart, cohort.as_mut().map(|c| &mut c.seen), self.asked.1.contains(&id), scroll, hosted_views.as_mut().map(|(all, source)| (&mut **all, *source, !self.records.contains_key(&id))), presented, &mut self.reads, Some(&mut self.playback), &mut scratch)?;
+            let Placed { frame, spot } = record(page, now, at, controls, apart, cohort.as_mut().map(|c| &mut c.seen), self.asked.1.contains(&id), scroll, hosted_views.as_mut().map(|(all, source)| (&mut **all, *source, !self.records.contains_key(&id))), presented, placement, &mut self.reads, Some(&mut self.playback), &mut scratch)?;
             let rode = self.records.get_mut(&id).filter(|_| !reset).and_then(|before| rode(before, &scratch.0, &spot, w));
             ridden += u32::from(rode.is_some());
             let spot = if follows { spot } else { Spot::Changes };
@@ -896,7 +901,7 @@ pub(super) fn write(page: &mut Page<'_>, now: f64, kinds: &[Input<'_>], w: &mut 
     let order = ordered(page, kinds, false, false)?;
     w.count(order.len())?;
     let mut reads = Reads::new();
-    for at in order { record(page, now, at, false, false, None, false, None, None, &[], &mut reads, None, w)?; }
+    for at in order { record(page, now, at, false, false, None, false, None, None, &[], None, &mut reads, None, w)?; }
     Some(())
 }
 
@@ -1205,16 +1210,16 @@ fn rounded(values: &Values<'_>, (corners, radius): (Value, f64), frame: &Frame) 
     (loom_render::border::fitted_corners(*frame, radii, 0., false), is_continuous)
 }
 
-fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, native_owners: Option<&mut std::collections::HashSet<u64>>, still: bool, scroll: Option<u32>, mut hosted_views: Option<(&mut HostedViews, u64, bool)>, presented: &[Input<'_>], reads: &mut Reads, playback: Option<&mut PlaybackPace>, w: &mut Writer) -> Option<Placed> {
+fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, native_owners: Option<&mut std::collections::HashSet<u64>>, still: bool, scroll: Option<u32>, mut hosted_views: Option<(&mut HostedViews, u64, bool)>, presented: &[Input<'_>], route: Option<(Option<u32>, bool)>, reads: &mut Reads, playback: Option<&mut PlaybackPace>, w: &mut Writer) -> Option<Placed> {
     let at = at as usize;
     let item = page.snapshot().ok()?.session.instances().get(at)?;
     let id = item.identity.0;
     w.byte(item.kind)?; w.put(&id.to_le_bytes())?;
     if !controls && item.kind == Kind::TextField as u8 && !is_hosted_field(&page.snapshot().ok()?, at) { return Some(Placed { frame: None, spot: Spot::Still }) }
-    let mut found = ancestry_within(&page.snapshot().ok()?, at, controls, presented)?;
+    let mut found = ancestry_within(&page.snapshot().ok()?, at, controls, still, presented)?;
     let is_media = item.kind == Kind::Media as u8;
     let media = controls && is_media;
-    if controls {
+    if controls || route.is_some() {
         let scroll = found.clips.iter().position(|clip| clip.kind == 2).unwrap_or(found.clips.len());
         for clip in &mut found.clips[scroll..] { if clip.kind == 1 { clip.kind = 4; } }
     }
@@ -1449,8 +1454,25 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, n
         | u8::from(slides) << 6
         | u8::from(path) << 7,
     )?;
-    w.count(found.scrolls.len())?;
-    for scroll in found.scrolls { w.u32(scroll)?; }
+    if let Some((root, raises)) = route {
+        let inside = root.is_some_and(|root| element == root || layout.is_inside(element, root));
+        let level = if lift.is_some() { 2 } else { u8::from(found.raised && (raises || found.scrolls.is_empty())) };
+        let mut placement = level | u8::from(inside) << 2;
+        if !still && (found.unsupported || transform.is_some() || matrix.is_some()) { placement |= 8; }
+        for track in &tracks {
+            if track.kind != 9 && !still { placement |= 8; }
+            placement |= match track.kind {
+                9 => 16,
+                7 => 32,
+                8 => 64,
+                _ => 0,
+            };
+        }
+        w.byte(placement)?;
+    } else {
+        w.count(found.scrolls.len())?;
+        for scroll in found.scrolls { w.u32(scroll)?; }
+    }
     let own = found.rounding.filter(|_| controls).map(|own| rounded(&session.values(), own, &frame)).filter(|(radii, _)| radii.iter().any(|&radius| radius > 0.));
     w.count(clips.len() + usize::from(own.is_some()) + usize::from(found.host.is_some()) + usize::from(window.is_some()) + tracks.len())?;
     for track in tracks { track.write(w)?; }
@@ -1463,14 +1485,14 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, n
     }
     if let Some((rect, path)) = window {
         w.byte(0)?;
-        if !controls { w.u32(0)?; }
+        if !controls && route.is_none() { w.u32(0)?; }
         w.floats(&[rect.x, rect.y, rect.width, rect.height])?;
         if controls { w.floats(&[0.; 4])?; w.byte(0)?; } else { w.floats(&[0.])?; w.value(session.values(), Value::Null, 0)?; }
         if path.is_empty() { w.byte(0)?; } else { w.byte(5)?; w.string(&path)?; }
     }
     for (clip, frame) in found.clips.iter().zip(clips) {
         w.byte(clip.kind)?;
-        if !controls { w.u32(clip.depth)?; }
+        if !controls && route.is_none() { w.u32(clip.depth)?; }
         if rides(clip.owner) { sides.push(w.0.len() + 8); }
         w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
         if controls {
@@ -1720,6 +1742,64 @@ fn a_host_gets_what_cuts_its_view_in_its_own_places() {
         assert_eq!([sent[first], if scrolls == 2 { sent[first + 67] } else { 0 }], kinds_sent, "{inner} {outer}");
         assert!(crate::free(id));
     }
+}
+
+#[test]
+fn native_slot_routes_follow_the_presented_root_and_scroll_policy() {
+    use super::{motion_tests::test_page, queries};
+    let id = test_page(r#"ScrollView {
+        VStack {
+            Media("one").frame(width: 12, height: 14).aboveNatives().id("child")
+            Media("two").frame(width: 12, height: 14)
+        }.id("card")
+    }.frame(width: 80, height: 80)"#);
+    let key = |name| {
+        let layer = queries::query(id, &[Input::Text("namedLayer"), Input::Text(name)]).unwrap();
+        Input::Int(i64::from_le_bytes(layer[..8].try_into().unwrap()))
+    };
+    let kinds = [Input::Int(Kind::Media as i64)];
+    let mut cursor = 0;
+    let mut check = |root, raises, expected: &[u8]| {
+        let sent = queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(cursor), Input::Bool(false), root, Input::Bool(raises), Input::List(&[])]).unwrap();
+        cursor = i64::from_le_bytes(sent[..8].try_into().unwrap());
+        assert_eq!(u32::from_le_bytes(sent[8..12].try_into().unwrap()) as usize, expected.len());
+        let mut at = 16;
+        for &route in expected {
+            let length = u32::from_le_bytes(sent[at..at + 4].try_into().unwrap()) as usize;
+            assert_eq!(sent[at + 4 + 66], route);
+            at += 4 + length;
+        }
+        assert_eq!(sent.len(), at);
+    };
+    check(Input::Null, false, &[0, 0]);
+    check(key("card"), false, &[4, 4]);
+    check(key("card"), true, &[5]);
+    check(key("child"), true, &[0]);
+    check(key("child"), true, &[]);
+    check(Input::Null, true, &[1]);
+    assert!(crate::free(id));
+}
+
+#[test]
+fn native_slot_routes_describe_masks_and_a_second_still_placement() {
+    use super::{host, motion_tests::{change, hosted, test_document}, queries};
+    let source = r#"state on = false
+        ZStack {
+            Media("probe").frame(width: 100, height: 60).keyframes(maskRect: on ? [[0, 0, 100, 20], [0, 0, 100, 40]] : [], duration: 0.4)
+        }"#;
+    let id = hosted(host::tests::hosted_document(&test_document(source), 1));
+    let kinds = [Input::Int(Kind::Media as i64)];
+    let ask = |still: &[Input<'_>]| queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(0), Input::Bool(false), Input::Null, Input::Bool(false), Input::List(still)]).unwrap();
+    change(id, 0.5, false);
+    let initial = ask(&[]);
+    let key = Input::Int(i64::from_le_bytes(initial[25..33].try_into().unwrap()));
+    assert_eq!(initial[86], 0);
+    change(id, 1., true);
+    assert_eq!(ask(&[])[86], 8 | 32);
+    assert_eq!(ask(&[key])[86], 0);
+    change(id, 2., true);
+    assert_eq!(ask(&[])[86], 0);
+    assert!(crate::free(id));
 }
 
 #[test]
@@ -2877,6 +2957,9 @@ fn a_linear_fade_keeps_its_keys_and_absolute_clock_on_a_hosted_slot() {
     let [(9, span, rows)] = &tracks[..] else { panic!("tracks: {}", tracks.len()) };
     assert_eq!(*span, [1., 0.4, 0., 1., 1.]);
     assert_eq!(rows, &[vec![0., 0.], vec![0.25, 0.3], vec![1., 0.5]]);
+    let kinds = [Input::Int(Kind::Media as i64)];
+    let slots = super::queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(0), Input::Bool(false), Input::Null, Input::Bool(false), Input::List(&[])]).unwrap();
+    assert_eq!(slots[86], 16);
     change(id, 1.5, true);
     assert!(slot_tracks(id).is_empty());
     assert!(crate::free(id));
@@ -3174,11 +3257,11 @@ fn a_failed_answer_leaves_no_hosted_view_behind() {
     let live = guard.as_mut().unwrap();
     let mut changes = Changes::default();
     let kinds = [Input::Int(Kind::Media as i64)];
-    let mut ask = |w: &mut Writer| changes.write(&mut live.page, 0.5, &kinds, 0, false, &[], false, &[], false, "movingMedia", None, w);
+    let mut ask = |w: &mut Writer| changes.write(&mut live.page, 0.5, &kinds, 0, false, &[], false, &[], false, "movingMedia", None, None, w);
     let mut whole = Writer(Vec::new());
     ask(&mut whole).unwrap();
     let mut changes = Changes::default();
-    let mut ask = |w: &mut Writer| changes.write(&mut live.page, 0.5, &kinds, 0, false, &[], false, &[], false, "movingMedia", None, w);
+    let mut ask = |w: &mut Writer| changes.write(&mut live.page, 0.5, &kinds, 0, false, &[], false, &[], false, "movingMedia", None, None, w);
     assert!(ask(&mut Writer(vec![0; (32 << 20) - whole.0.len() + 1])).is_none());
     let mut again = Writer(Vec::new());
     ask(&mut again).unwrap();
@@ -3572,23 +3655,29 @@ fn a_media_slot_carries_only_the_values_its_handlers_read() {
     }
 }
 
+#[cfg(test)]
+fn hosted_packet(bytes: &[u8]) -> Option<(u8, &[u8])> {
+    let start = bytes.windows(3).position(|part| part[..2] == [0xff, 0x3f] && part[2] & 0xc0 == 0x80)?;
+    Some((bytes[start + 2], &bytes[start + 3..]))
+}
+
 #[test]
 fn a_hosted_view_says_that_it_or_a_view_above_it_leaves_and_how_it_moves_itself() {
     use super::{motion_tests::test_page, queries};
     let kinds = [Input::Int(Kind::Media as i64)];
-    let carries = |view: &str, controls: bool, part: &[u8]| {
+    let carries = |view: &str, controls: bool| {
         let id = test_page(&format!("ZStack {{ {view} }}"));
         let request = [Input::Text(if controls { "mediaUpdates" } else { "mediaSlots" }), Input::List(&kinds), Input::Int(0), Input::Bool(controls)];
         let slots = queries::query(id, &request).unwrap();
         assert!(crate::free(id));
-        slots.windows(part.len()).any(|bytes| bytes == part)
+        hosted_packet(&slots).map(|(flags, _)| flags)
     };
     let media = r#"Media("m").frame(width: 50, height: 40)"#;
     for (transition, expected) in [("fade|fade", true), ("fade", false)] {
         let id = test_page(&format!(r#"ZStack {{ {media}.transition("{transition}") }}"#));
         let mut row = [0; 2048];
         assert_eq!(super::element_into(id, 1, &mut row).state, crate::DONE);
-        assert_eq!(row.windows(3).any(|bytes| bytes == b"\xff\x3f\x07"), expected, "{transition}");
+        assert_eq!(hosted_packet(&row).is_some(), expected, "{transition}");
         assert!(crate::free(id));
     }
     let id = test_page(r#"ZStack { Toggle(value: false).frame(width: 50, height: 40).transition("fade|fade") }"#);
@@ -3602,7 +3691,7 @@ fn a_hosted_view_says_that_it_or_a_view_above_it_leaves_and_how_it_moves_itself(
         let kinds = [Input::Int(kind as i64)];
         let slots = queries::query(id, &[Input::Text(mode), Input::List(&kinds), Input::Int(0), Input::Bool(mode == "mediaUpdates")]).unwrap();
         assert!(slots[8..12] != [0; 4], "{mode}");
-        assert_eq!(slots.windows(3).any(|bytes| bytes == b"\xff\x3f\x07"), expected, "{mode}");
+        assert_eq!(hosted_packet(&slots).is_some(), expected, "{mode}");
     }
     assert!(crate::free(id) && crate::free(moving));
     for controls in [false, true] {
@@ -3617,7 +3706,7 @@ fn a_hosted_view_says_that_it_or_a_view_above_it_leaves_and_how_it_moves_itself(
             (format!(r#"ZStack {{ {media} }}.transition("fade")"#), false),
             (format!("ZStack {{ Rect().transition(\"fade|fade\")\n{media} }}"), false),
         ] {
-            assert_eq!(carries(&view, controls, b"\xff\x3f\x07"), expected, "{view} {controls}");
+            assert_eq!(carries(&view, controls).is_some(), expected, "{view} {controls}");
         }
         for (animation, moves, glides) in [
             ("", false, true),
@@ -3626,7 +3715,8 @@ fn a_hosted_view_says_that_it_or_a_view_above_it_leaves_and_how_it_moves_itself(
             (".animation(spring: 0.4, bounce: 0.2)", true, true),
         ] {
             let view = format!(r#"{media}.transition("fade|fade"){animation}"#);
-            let carried = [&b"\x04\0\0\0move\x07"[..], b"\x05\0\0\0glide\x07"].map(|part| carries(&view, controls, part));
+            let flags = carries(&view, controls).unwrap();
+            let carried = [flags & 16 != 0, flags & 32 != 0];
             assert_eq!(carried, [moves, glides], "{animation} {controls}");
         }
     }
@@ -3644,7 +3734,8 @@ fn entering(stage: &super::stage::Stage, at: u32) -> Option<Vec<Track>> {
     let mut bytes = vec![0; 1 << 16];
     let answer = super::element_into(stage.id, at, &mut bytes);
     assert_eq!((answer.state, answer.id), (crate::DONE, 0));
-    bytes.windows(9).position(|part| part == b"\x05\0\0\0enter").map(|at| tracks_at(&bytes, at + 9).0)
+    let (flags, packet) = hosted_packet(&bytes)?;
+    (flags & 1 != 0).then(|| tracks_at(packet, 0).0)
 }
 
 #[cfg(test)]
@@ -3666,9 +3757,8 @@ fn slots(id: u64, since: i64, controls: bool) -> Slots {
     let enters = (0..count(8)).filter_map(|_| {
         let record = at + 4..at + 4 + count(at) as usize;
         at = record.end;
-        let name = b"\x05\0\0\0enter";
-        let found = packet[record.clone()].windows(name.len()).position(|bytes| bytes == name)?;
-        Some(tracks_at(&packet, record.start + found + name.len()).0)
+        let (flags, motion) = hosted_packet(&packet[record])?;
+        (flags & 1 != 0).then(|| tracks_at(motion, 0).0)
     }).collect();
     Slots { cursor: i64::from_le_bytes(packet[..8].try_into().unwrap()), removed, enters }
 }
@@ -3799,11 +3889,13 @@ fn a_hosted_view_in_a_page_that_slides_in_has_both_motions_once() {
             super::queries::query(id, &[mode, Input::List(&[Input::Int(Kind::Media as i64)]), Input::Int(0), Input::Bool(controls)]).unwrap()
         });
         let float = |packet: &[u8], at: usize| f64::from_le_bytes(packet[at..at + 8].try_into().unwrap());
-        let field = |packet: &[u8], name: &[u8]| packet.windows(name.len()).position(|bytes| bytes == name).map(|at| at + name.len());
         assert!(float(&first, 45) > float(&later, 45) + 100. && float(&later, 45) > float(&end, 45) + 100.);
         assert_eq!([float(&first, 77), float(&end, 77)], [0., 1.]);
-        assert_eq!(float(&first, field(&first, b"\x05\0\0\0level").unwrap() + 1), 1.);
-        assert_pose(&tracks_at(&first, field(&first, b"\x05\0\0\0enter").unwrap()).0, 1.2, [0.75, 6.25, 7.5, 0.5]);
+        let (flags, packet) = hosted_packet(&first).unwrap();
+        assert_eq!(flags & 3, 3);
+        let (tracks, level) = tracks_at(packet, 0);
+        assert_eq!(float(packet, level), 1.);
+        assert_pose(&tracks, 1.2, [0.75, 6.25, 7.5, 0.5]);
         assert!(crate::free(id));
     }
 }
@@ -4082,6 +4174,41 @@ fn a_hosted_view_plays_the_times_and_curves_of_its_own_sides_in_every_page() {
         stage.set("open", Input::Bool(false));
         stage.draw(10., &[]);
         assert_eq!(played(&exit_of(stage.id, key as i64), false), leaves.map(|text| text.map(String::from)), "{transition} {animation} beside a list");
+    }
+}
+
+#[test]
+fn a_hosted_step_leaves_while_the_next_one_enters() {
+    let media = r#"Media("m").frame(width: 80, height: 40).id("step\(step)")"#;
+    for (view, ends, poses) in [
+        (format!(r#"VStack {{ {media} }}.transition("slideBottom@30/0.2/linear|slideLeft@30/0.2/linear")"#), [0.2, 0.2], [
+            (0., [1., 0., 30., 1.], [1., 0., 0., 1.]),
+            (0.1, [1., 0., 15., 1.], [1., -15., 0., 1.]),
+            (0.2, [1., 0., 0., 1.], [1., -30., 0., 1.]),
+        ]),
+        (format!(r#"{media}.transition("grow@0.5/0.4/linear|shrink@0.5/0.2/linear")"#), [0.4, 0.2], [
+            (0., [0.5, 0., 0., 0.], [1., 0., 0., 1.]),
+            (0.1, [0.625, 0., 0., 0.25], [0.75, 0., 0., 0.5]),
+            (0.4, [1., 0., 0., 1.], [0.5, 0., 0., 0.]),
+        ]),
+        (format!(r#"{media}.transition("nativeSoftGrow@0.5/0.4|nativeSoftShrink@0.5/0.4")"#), [0.4, 0.4], [
+            (0., [0.5, 0., 0., 0.], [1., 0., 0., 1.]),
+            (0.1, [0.833, 0., 0., 0.685], [0.667, 0., 0., 0.315]),
+            (0.21, [0.976, 0., 0., 1.], [0.524, 0., 0., 0.]),
+        ]),
+    ] {
+        let mut stage = super::stage::Stage::ready(&format!("state shown = 1\nZStack {{ for step in [shown] key step {{ {view} }} }}"));
+        let key = stage.identity("step1");
+        entering(&stage, stage.instance("step1"));
+        stage.set("shown", Input::Int(2));
+        stage.draw(1., &[]);
+        let sides = [entering(&stage, stage.instance("step2")).unwrap(), exit_after(stage.id, key as i64, false)];
+        for (after, entering, leaving) in poses {
+            assert_pose(&sides[0], 1. + after, entering);
+            assert_pose(&sides[1], 1. + after, leaving);
+        }
+        let last = sides.each_ref().map(|tracks| tracks.iter().map(|(_, span, _)| span[0] + span[1] - 1.).fold(0., f64::max));
+        assert!(last.iter().zip(ends).all(|(a, b)| (a - b).abs() < 1e-9), "{last:?} {view}");
     }
 }
 

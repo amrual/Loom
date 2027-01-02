@@ -21,7 +21,15 @@ const RELEASE: u8 = 3;
 const TEXT: u8 = 4;
 const MOVES_TEXT: u8 = 5;
 const PAGE_TYPES: u8 = 6;
+const PRESS_ANSWERED: u8 = 7;
+pub(super) const DRAG: u8 = 8;
+const PINCH: u8 = 9;
 
+thread_local! {
+    pub(super) static FIELD_KEEPS_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+const KEEPS_FOCUS: u8 = 8;
 const FIELD_IS_FOCUSED: u8 = 16;
 const FIELD_HOLDS_TEXT: u8 = 32;
 
@@ -53,7 +61,7 @@ pub(super) enum KeyTurn {
 #[derive(Default)]
 pub(super) struct Host {
     keeps: Cell<bool>,
-    types: Cell<bool>,
+    pub(super) types: Cell<bool>,
     scrolls: Cell<bool>,
     pub(super) finger: Cell<bool>,
     pub(super) cursor: Cell<Option<u32>>,
@@ -65,6 +73,7 @@ pub(super) struct Host {
 
 const PASSES_THROUGH: u8 = 1;
 const READ_BY_HOST: u8 = 2;
+const ASKS_HOST: u8 = 16;
 
 const LIFTED: u8 = 0;
 const VIEW: u8 = 1;
@@ -239,15 +248,15 @@ impl Page {
         (self.0.has_views.get() || host.keeps.get() || host.types.get()) && self.ask_app(kind, told)
     }
 
-    fn ask_app(&self, kind: u8, told: &[u8]) -> bool {
+    pub(super) fn ask_app(&self, kind: u8, told: &[u8]) -> bool {
         let host = &self.0.host;
         if !self.is_led() {
             return false;
         }
         let answer = loom_bridge::ask_children(self.0.id, [&[OFFER, kind], told].concat());
         let (flags, cursor) = match answer.as_deref() {
-            Some(&[flags @ 0..=7]) => (flags, None),
-            Some(&[flags @ 0..=7, a, b, c, d]) if kind == POINTER && u32::from_le_bytes([a, b, c, d]) < CURSORS => (flags, Some(u32::from_le_bytes([a, b, c, d]))),
+            Some(&[flags @ 0..=15]) => (flags, None),
+            Some(&[flags @ 0..=15, a, b, c, d]) if kind == POINTER && u32::from_le_bytes([a, b, c, d]) < CURSORS => (flags, Some(u32::from_le_bytes([a, b, c, d]))),
             _ => (0, None),
         };
         host.keeps.set(flags & KEEPS != 0);
@@ -255,6 +264,7 @@ impl Page {
         self.follow_host_editor();
         if kind == POINTER {
             host.cursor.set(cursor);
+            FIELD_KEEPS_FOCUS.set(flags & KEEPS_FOCUS != 0);
         }
         flags & TAKEN != 0
     }
@@ -272,6 +282,12 @@ impl Page {
             field::host_began();
         }
         self.ask_app(PAGE_TYPES, &[&page.to_le_bytes()[..], &editor.map_or(Vec::new(), |editor| editor.map(i64::to_le_bytes).concat())].concat());
+    }
+
+    pub(super) fn yield_typing(&self) {
+        #[cfg(test)]
+        window::note_asked("yield");
+        self.ask_app(PAGE_TYPES, &[0; 24]);
     }
 
     pub(super) fn host_place(&self, session: u32, start: u32, end: u32) -> Option<LoomHostRect> {
@@ -363,6 +379,7 @@ impl Page {
 
     pub(super) fn host_takes_pointer(&self, kind: u32, at: [f64; 2], button: u32, clicks: u32, modifiers: u32) -> bool {
         let host = &self.0.host;
+        FIELD_KEEPS_FOCUS.set(false);
         let before = host.cursor.take();
         if !host.keeps.get() && (self.has_popup() || self.shows_menu()) || button == 3 && field::composes() {
             return false;
@@ -383,6 +400,18 @@ impl Page {
             typist.publish();
         }
         is_taken && !carries
+    }
+
+    pub(super) fn host_takes_pinch(&self, is_rotation: bool, phase: u32, at: [f64; 2], amount: f64) -> bool {
+        if self.has_popup() || self.shows_menu() {
+            return false;
+        }
+        let told = [&[u8::from(is_rotation), phase as u8][..], &[at[0], at[1], amount].map(f64::to_le_bytes).concat()].concat();
+        self.ask_host(PINCH, &told)
+    }
+
+    pub(super) fn end_passed_press(&self) {
+        self.ask_host(PRESS_ANSWERED, &[]);
     }
 
     pub(super) fn host_takes_wheel(&self, turn: Turn, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) -> bool {
@@ -407,7 +436,7 @@ impl Page {
         let count = answer.count()?;
         let child = |answer: &mut Reader<'_>| {
             let (slot, id) = (answer.text()?, answer.whole()? as u64);
-            let kind @ 0..=3 = answer.byte()? else { return None };
+            let kind @ (0..=3 | 16..=19) = answer.byte()? else { return None };
             Some((slot, id, kind))
         };
         let children = (0..count).map(|_| child(&mut answer)).collect::<Option<Vec<_>>>()?;
@@ -487,11 +516,11 @@ impl Page {
             let old = left.iter().position(|old| old.page.0.id == id).map(|at| left.swap_remove(at).page);
             let size = self.0.view.get().size.map(|side| side as f32);
             if let Some(page) = old.or_else(|| Self::seat(id, size, true)) {
-                let [passes_through, is_read_by_host] = [PASSES_THROUGH, READ_BY_HOST].map(|told| kind & told != 0);
+                let [passes_through, is_read_by_host, asks] = [PASSES_THROUGH, READ_BY_HOST, ASKS_HOST].map(|told| kind & told != 0);
                 if is_read_by_host {
                     page.tree().iter().for_each(|page| drop(page.0.described.take()));
                 }
-                held.push(Embedded { slot, passes_through, closes_with_slot: false, is_read_by_host, page });
+                held.push(Embedded { slot, passes_through, asks, closes_with_slot: false, is_read_by_host, page });
             }
         }
         self.0.inner.replace(held);

@@ -192,7 +192,7 @@ final class ElementCaptureTests: XCTestCase {
         }
         let space = LoomRasterSpace.sRGB
         let red = try XCTUnwrap(CGColor(colorSpace: space, components: [1, 0, 0, 1])), blue = try XCTUnwrap(CGColor(colorSpace: space, components: [0, 0, 1, 1]))
-        let first = try capture(40, red, inset: 0), made = LoomElementCapture.cache.renderersMade
+        let first = try capture(40, red, inset: 0), made = LoomElementCapture.cache.created
         XCTAssertEqual(Array(first.prefix(4)), [0, 0, 255, 255])
         for side in [64, 24, 40] {
             let bytes = try capture(side, blue, inset: 8)
@@ -203,11 +203,11 @@ final class ElementCaptureTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(LoomElementCapture.cache.renderersMade, made)
+        XCTAssertEqual(LoomElementCapture.cache.created, made)
         LoomElementCapture.releaseRenderer(on: worker, after: 0)
         worker.sync {}
         _ = try capture(40, red, inset: 0)
-        XCTAssertEqual(LoomElementCapture.cache.renderersMade, made + 1, "an idle renderer is released")
+        XCTAssertEqual(LoomElementCapture.cache.created, made + 1, "an idle renderer is released")
         LoomElementCapture.releaseRenderer(on: worker, after: 0)
         worker.sync {}
     }

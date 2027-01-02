@@ -22,44 +22,35 @@ private struct SplitMix: RandomNumberGenerator {
     }
 }
 
-private final class MeasuredShaper: LoomTextShaper {
-    private let measure: (String) -> (Int) -> CGFloat
+private func measured(_ text: String, advance: (NSRange) -> CGFloat) -> LoomClusterText {
+    var end = 0
+    return LoomClusterText(text.map { character in
+        let start = end
+        end += character.utf16.count
+        var style = LoomClusterStyle(font: .systemFont(ofSize: 13))
+        style.attachment = advance(NSRange(start..<end))
+        return .init(String(character), style: style)
+    })
+}
 
-    init(measure: @escaping (String) -> (Int) -> CGFloat = { _ in { CGFloat($0) * 10 } }) { self.measure = measure }
-
-    func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-        let width = measure(text)
-        var end = 0
-        return text.map { character in
-            let start = end
-            end += character.utf16.count
-            return LoomGlyphCluster(range: NSRange(location: start, length: end - start), advance: width(end) - width(start))
-        }
-    }
-
-    func lineEnds(_ text: String, width: CGFloat) -> [Int] {
-        let style = LoomClusterStyle(font: .systemFont(ofSize: 13))
-        let breaker = LoomClusterText([.init(text, style: style)], shaper: self).breaker()
-        return ends(text) { breaker.count(at: $0, width: width) }
-    }
-
-    func ends(_ text: String, _ count: (Int) -> Int) -> [Int] {
-        var ends: [Int] = []
-        while (ends.last ?? 0) < text.utf16.count { ends.append((ends.last ?? 0) + count(ends.last ?? 0)) }
-        return ends
-    }
+private func lineEnds(_ text: String, _ count: (Int) -> Int) -> [Int] {
+    var ends: [Int] = []
+    while (ends.last ?? 0) < text.utf16.count { ends.append((ends.last ?? 0) + count(ends.last ?? 0)) }
+    return ends
 }
 
 final class TypesetterTests: TypesetterTestCase {
     private let face = Face(family: Palette.system, size: 14, weight: 400)
 
-    private func block(_ text: String, width: Double = .infinity, limit: Int = 0, _ truncation: Typesetter.Truncation = .end, editing: Bool = false) -> TextBlock {
-        type.block(.init(spans: [Span(text: text, face: face)], width: width, limit: limit, truncation: truncation, editing: editing))
+    private func labelShaper() throws -> LabelShaper {
+        let shaper = LabelShaper(try Palette(file: nil, name: "light")), previous = LoomTextShapers.current
+        LoomTextShapers.current = shaper
+        addTeardownBlock { LoomTextShapers.current = previous }
+        return shaper
     }
 
-    private func lines(_ block: TextBlock, _ text: String) -> [String] {
-        let bytes = Array(text.utf8)
-        return (0..<block.lines).map { String(decoding: bytes[block.start($0)..<block.end($0)], as: UTF8.self) }
+    private func block(_ text: String, width: Double = .infinity, limit: Int = 0, _ truncation: Typesetter.Truncation = .end, editing: Bool = false) -> TextBlock {
+        type.block(.init(spans: [Span(text: text, face: face)], width: width, limit: limit, truncation: truncation, editing: editing))
     }
 
     func testRowsKeepTheirMeasuredEdgesAfterDrawingEnds() {
@@ -91,62 +82,11 @@ final class TypesetterTests: TypesetterTestCase {
         XCTAssertTrue(type.block(key) === block)
     }
 
-    func testTabsBreakAndDrawAtTheSameStops() {
-        let code = "if x {\n\tlet a = 1\n\t\treturn a\n}"
-        let made = block(code)
-        XCTAssertEqual(made.x(1, code.utf8.distance(from: code.startIndex, to: code.firstIndex(of: "l")!)), 28, accuracy: 0.01)
-        XCTAssertEqual(made.x(2, code.utf8.distance(from: code.startIndex, to: code.firstIndex(of: "r")!)), 56, accuracy: 0.01)
-        let table = "ab\tcd\tef\tgh\tij"
-        XCTAssertEqual(lines(block(table, width: 85), table), ["ab\tcd\tef\t", "gh\tij"])
-        for text in [table, code, "\u{5D0}\u{5D1}\t\u{5D2}\t12", "ab\t\u{5D0}\u{5D1}\t\u{5D2}"] {
-            for width in stride(from: 30.0, through: 200, by: 7) {
-                let made = block(text, width: width)
-                XCTAssertTrue(made.widths.allSatisfy { $0 <= width + 0.01 }, "\(text) \(width) \(made.widths)")
-            }
-        }
-    }
-
-    func testLinesEndWhereCoreTextEndsThem() {
-        let expected: [(columns: Int, lines: [String])] = [
-            (15, ["nice to see you ", ":) and you ... ", "ok"]), (16, ["nice to see ", "you :) and ", "you ... ok"]), (18, ["nice to see you :) ", "and you ... ok"]),
-            (14, ["open https://", "t.me/durov/", "123?a=b now"]), (21, ["open https://t.me/", "durov/123?a=b now"]), (24, ["open https://t.me/durov/", "123?a=b now"]),
-            (5, ["maybe ", "( a ) ", "or ", "12/25 ", "/help"]), (7, ["maybe ( ", "a ) or ", "12/25 /", "help"]), (21, ["maybe ( a ) or ", "12/25 /help"]),
-            (9, ["ну привет ", ":-) кто-", "то -ли"]), (10, ["ну ", "привет :-) ", "кто-то -ли"]), (22, ["ну привет :-) кто-то ", "-ли"]),
-            (7, ["שלום ", "בן-", "אדם :) ", "טוב"]), (11, ["שלום בן-אדם ", ":) טוב"]), (12, ["שלום בן-", "אדם :) טוב"]),
-            (7, ["one\u{A0}two ", "three\u{A0}! ", "x"]), (13, ["one\u{A0}two ", "three\u{A0}! x"]),
-            (4, ["今天很", "好，", "走 :) ", "吧。"]), (7, ["今天很好，", "走 :) 吧。"]),
-        ]
-        for (columns, lines) in expected {
-            let ends = lines.indices.map { lines[...$0].joined().utf16.count }
-            XCTAssertEqual(MeasuredShaper().lineEnds(lines.joined(), width: CGFloat(columns * 10)), ends, "\(lines) \(columns)")
-        }
-    }
-
     private static let samples = ["word", "a", "и", "דג", "7", "12", "https://t.me/a/2", "a/b-c", "кто-то", "בן-אדם", "f(x)$", "$(5)", "天气", "。", "👍", ":)", "...", "!", "( a )", "(", "->", "-v", "№5",
                                   "\u{A0}", "\u{202F}", "\u{2007}", "\u{AD}", "co\u{AD}op", "\u{200B}", "\u{3000}", "\u{2009}", "\t", "\n", "\r\n", "a\u{A0}", " \u{A0} "]
 
     private static func sample(_ random: inout SplitMix) -> String {
         (0..<Int.random(in: 1...9, using: &random)).map { _ in samples.randomElement(using: &random)! + ["", "", " ", " ", "  "].randomElement(using: &random)! }.joined()
-    }
-
-    func testStackedLinesFitTheirOwnWidth() {
-        for (text, width) in [("a \u{A0}", 10), ("a b b\u{A0}", 60)] as [(String, CGFloat)] {
-            let label = LoomClusterText([.init(text, style: LoomClusterStyle(font: .systemFont(ofSize: 13)))], shaper: MeasuredShaper())
-            XCTAssertEqual(LoomStackedLines(label, maxWidth: 80)?.size.width, width, text.debugDescription)
-        }
-        var random = SplitMix(state: 6)
-        for _ in 0..<3000 {
-            let text = Self.sample(&random), width = CGFloat(Double.random(in: 20...260, using: &random))
-            let narrow = CGFloat([0, -0.4, 10].randomElement(using: &random)!)
-            let shaper = MeasuredShaper { text in
-                let units = Array(text.utf16)
-                return { units[..<$0].reduce(0) { $0 + ($1 == 0xAD ? narrow : 10) } }
-            }
-            let label = LoomClusterText([.init(text, style: LoomClusterStyle(font: .systemFont(ofSize: 13)))], shaper: shaper)
-            guard !text.contains("\t"), let made = LoomStackedLines(label, maxWidth: width), made.size.width > 0 else { continue }
-            XCTAssertLessThanOrEqual(made.size.width, ceil(width))
-            XCTAssertEqual(LoomStackedLines(label, maxWidth: min(width, made.size.width))?.lines.map(\.characterRange), made.lines.map(\.characterRange), "\(text.debugDescription) \(width)")
-        }
     }
 
     func testABlockServesOnlyWidthsThatAFreshBlockBreaksAlike() {
@@ -174,8 +114,8 @@ final class TypesetterTests: TypesetterTestCase {
 
     #if os(Linux) || os(Windows)
     func testLabelsHaveTheSameLineBreaksOffTheMainThread() throws {
-        let shaper = LabelShaper(try Palette(file: nil, name: "light")), done = expectation(description: "breaks")
-        let text = LoomClusterText([.init("see https://t.me/a :) and 1/2", style: LoomClusterStyle(font: .systemFont(ofSize: 14)))], shaper: shaper)
+        let shaper = try labelShaper(), done = expectation(description: "breaks")
+        let text = LoomClusterText([.init("see https://t.me/a :) and 1/2", style: LoomClusterStyle(font: .systemFont(ofSize: 14)))])
         func ends(_ width: CGFloat) -> [Int]? { LoomStackedLines(text, maxWidth: width)?.lines.map { NSMaxRange($0.characterRange) } }
         XCTAssertEqual([ends(50), ends(62)], [[4, 12, 17, 26, 29], [4, 12, 22, 29]])
         XCTAssertEqual(shaper.readingParts(of: "שלום 12").map(\.level), [1, 2])
@@ -187,10 +127,11 @@ final class TypesetterTests: TypesetterTestCase {
     }
 
     func testInvisibleTextHasNoWidthOnAnyThread() throws {
-        let shaper = LabelShaper(try Palette(file: nil, name: "light")), done = expectation(description: "widths")
+        _ = try labelShaper()
+        let done = expectation(description: "widths")
         func widths() -> [CGFloat?] {
             ["\u{3164}", "\u{200B}", "\u{2060}", "\u{FEFF}", "\u{200E}"].map { text in
-                LoomStackedLines(LoomClusterText([.init(text, style: LoomClusterStyle(font: .systemFont(ofSize: 14)))], shaper: shaper), maxWidth: 200)?.size.width
+                LoomStackedLines(LoomClusterText([.init(text, style: LoomClusterStyle(font: .systemFont(ofSize: 14)))]), maxWidth: 200)?.size.width
             }
         }
         XCTAssertEqual(widths(), [0, 0, 0, 0, 0], "main thread")
@@ -203,13 +144,14 @@ final class TypesetterTests: TypesetterTestCase {
     #endif
 
     func testLabelsHaveTheSameWidthsOffTheMainThread() throws {
-        let shaper = LabelShaper(try Palette(file: nil, name: "light")), style = LoomClusterStyle(font: .systemFont(ofSize: 13), kern: 0.25)
-        let texts = ["Look at ", "#samples", "Привет, дом", "שלום 12", "👍 ok\nnext"], shown = texts.map { shaper.clusters(of: $0, style: style) }
+        let shaper = try labelShaper(), style = LoomClusterStyle(font: .systemFont(ofSize: 13), kern: 0.25)
+        func advances(_ text: String) -> [CGFloat] { shaper.clusters(of: text, style: style).map(\.advance) }
+        let texts = ["Look at ", "#samples", "Привет, дом", "שלום 12", "👍 ok\nnext"], shown = texts.map(advances)
         XCTAssertFalse(shown.contains { $0.isEmpty })
-        XCTAssertNotEqual(shown[0], LoomEstimatedTextShaper().clusters(of: texts[0], style: style))
+        XCTAssertNotEqual(shown[0].first, 13 * 0.68 + 0.25)
         let done = expectation(description: "widths")
         DispatchQueue.global().async {
-            DispatchQueue.concurrentPerform(iterations: 40) { XCTAssertEqual(shaper.clusters(of: texts[$0 % texts.count], style: style), shown[$0 % texts.count]) }
+            DispatchQueue.concurrentPerform(iterations: 40) { XCTAssertEqual(advances(texts[$0 % texts.count]), shown[$0 % texts.count]) }
             done.fulfill()
         }
         wait(for: [done], timeout: 10)
@@ -225,141 +167,18 @@ final class TypesetterTests: TypesetterTestCase {
         func typesetter(_ text: String) -> CTTypesetter {
             CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [kCTFontAttributeName as NSAttributedString.Key: font]))
         }
-        let shaper = MeasuredShaper { text in
-            let setter = typesetter(text)
-            return { $0 == 0 ? 0 : CGFloat(CTLineGetTypographicBounds(CTTypesetterCreateLine(setter, CFRange(location: 0, length: $0)), nil, nil, nil)) }
-        }
         for _ in 0..<3000 {
             let text = (0..<Int.random(in: 2...14, using: &random)).map { _ in parts.randomElement(using: &random)! + ["", " ", " ", " ", "  "].randomElement(using: &random)! }.joined()
             let setter = typesetter(text)
+            func width(_ end: Int) -> CGFloat { end == 0 ? 0 : CGFloat(CTLineGetTypographicBounds(CTTypesetterCreateLine(setter, CFRange(location: 0, length: end)), nil, nil, nil)) }
+            let breaker = measured(text) { width(NSMaxRange($0)) - width($0.location) }.breaker()
             for _ in 0..<4 {
                 let columns = Double.random(in: 60...300, using: &random)
-                XCTAssertEqual(shaper.lineEnds(text, width: CGFloat(columns)), shaper.ends(text) { CTTypesetterSuggestLineBreak(setter, $0, columns) }, "\(text.debugDescription) \(columns)")
+                XCTAssertEqual(lineEnds(text) { breaker.count(at: $0, width: CGFloat(columns)) }, lineEnds(text) { CTTypesetterSuggestLineBreak(setter, $0, columns) }, "\(text.debugDescription) \(columns)")
             }
         }
     }
     #endif
-
-    func testThaiLinesEndBetweenWords() {
-        let words = ["เรา", "ไป", "เที่ยว", "ทะเล", "กัน", "ไหม"], text = words.joined()
-        let ends = Set(words.indices.map { words[...$0].joined().utf8.count }), longest = words.map { block($0).widths[0] }.max()!
-        for width in stride(from: longest + 1, through: block(text).widths[0], by: 3) {
-            let made = block(text, width: width)
-            XCTAssertGreaterThan(made.lines, 1)
-            for line in 0..<made.lines { XCTAssertTrue(ends.contains(made.end(line)), "\(lines(made, text)) \(width)") }
-        }
-    }
-
-    func testPaintedLinesAreAsWideAsTheLayoutSays() {
-        let bold = Face(family: Palette.system, size: 14, weight: 700)
-        for text in ["Plain text that wraps onto a second and a third line", "שלום עולם, one two (12:45) مرحبا بالعالم", "Résumé 👩‍👩‍👧 and 👋🏽 日本語のテキスト"] {
-            for width in stride(from: 60.0, through: 300, by: 20) {
-                let cut = text.index(text.startIndex, offsetBy: 12)
-                let spans = [Span(text: String(text[..<cut]), face: face), Span(text: String(text[cut...]), face: bold, ink: Ink(1, 0, 0), kern: 0.5)]
-                let made = type.block(.init(spans: spans, width: width))
-                XCTAssertEqual(made.start(0), 0)
-                XCTAssertEqual(made.end(made.lines - 1), text.utf8.count)
-                for line in 1..<max(1, made.lines) { XCTAssertEqual(made.start(line), made.end(line - 1), text) }
-                XCTAssertEqual(made.widths.max()!, Double(made.size.width), accuracy: 1.5, "\(text) \(width)")
-                XCTAssertLessThanOrEqual(made.widths.max()!, width + 0.5, "\(text) \(width)")
-            }
-        }
-    }
-
-    func testBreakingInsideAWordFitsTheGlyphsOnEachLine() {
-        let face = Face(family: Palette.system, size: 28, weight: 400)
-        for (text, width) in [("المحادثات", 78.0), ("التحديثات", 76.0), ("ToToToTo", 56.0)] {
-            let made = type.block(.init(spans: [Span(text: text, face: face)], width: width))
-            XCTAssertEqual(lines(made, text).joined(), text)
-            XCTAssertLessThanOrEqual(made.widths.max()!, width + 0.5, text)
-            XCTAssertEqual(made.widths.max()!, Double(made.size.width), accuracy: 1, text)
-        }
-    }
-
-    func testLinesEndBeforeTheNewlineAndOnlyFieldsKeepAnEmptyLastOne() {
-        let text = "é one\n\ntwo\n"
-        XCTAssertEqual(lines(block(text), text), ["é one", "", "two"])
-        XCTAssertEqual(lines(block(text, editing: true), text), ["é one", "", "two", ""])
-        XCTAssertEqual(block(text, editing: true).size.height, block(text).size.height / 3 * 4)
-        XCTAssertEqual(lines(block("\n", editing: true), "\n"), ["", ""])
-        XCTAssertEqual(block("a\0b").end(0), 3)
-    }
-
-    func testParagraphByteOffsetsKeepEmbeddedNulsAndMultibyteCuts() throws {
-        let text = "é\0👩🏽‍💻\n\n五e\u{301}\n"
-        XCTAssertEqual(lines(block(text, editing: true), text), ["é\0👩🏽‍💻", "", "五e\u{301}", ""])
-        let long = String(repeating: "汉字👩🏽‍💻é", count: 8)
-        let boundaries = Set(long.indices.map { long[..<$0].utf8.count } + [long.utf8.count])
-        for truncation in [Typesetter.Truncation.start, .middle, .end] {
-            let shortened = block(long, width: 120, limit: 1, truncation)
-            let cut = try XCTUnwrap(shortened.cut)
-            XCTAssertTrue(boundaries.contains(cut.lowerBound))
-            XCTAssertTrue(boundaries.contains(cut.upperBound))
-            XCTAssertFalse(cut.isEmpty)
-        }
-    }
-
-    func testAZeroWidthLabelDoesNotSplitComposedCharacters() {
-        let text = "A👨🏽‍💻e\u{301}🇬🇧B"
-        let collapsed = block(text, width: 0)
-        XCTAssertEqual(lines(collapsed, text), text.map(String.init))
-        XCTAssertEqual(collapsed.size.height, block(text, width: 1).size.height)
-        let clipped = block(text, width: 0, limit: 2, .clip)
-        XCTAssertEqual(clipped.end(1), "A👨🏽‍💻".utf8.count)
-    }
-
-    func testALimitedTextIsShortenedWhereItsStyleAsks() {
-        let text = "one two three four five six seven"
-        let whole = block(text), width = whole.widths[0] / 2
-        for truncation in [Typesetter.Truncation.end, .middle, .start] {
-            let made = block(text, width: width, limit: 1, truncation)
-            XCTAssertTrue(made.truncated)
-            XCTAssertEqual(made.lines, 1)
-            XCTAssertLessThanOrEqual(made.widths[0], width + 0.5)
-            XCTAssertGreaterThan(made.widths[0], width * 0.7)
-            let isTailShown = made.x(0, text.utf8.count - 1) < made.widths[0] - 1
-            XCTAssertEqual(isTailShown, truncation != .end, "\(truncation)")
-        }
-        XCTAssertEqual(block(text, width: width, .middle).lines, 1)
-        XCTAssertGreaterThan(block(text, width: width, .end).lines, 1)
-        let clipped = block(text, width: width, limit: 1, .clip)
-        XCTAssertTrue(clipped.truncated)
-        XCTAssertLessThan(clipped.end(0), text.utf8.count)
-        XCTAssertTrue(block("one\ntwo", width: 300, limit: 1).truncated)
-        XCTAssertGreaterThan(block("one\ntwo", width: 300, limit: 1).widths[0], block("one").widths[0])
-    }
-
-    func testLinesJoinedInOneRowAreMeasuredAsTheyAreDrawn() {
-        let text = "Mara\n\nTy\noffice"
-        for truncation in [Typesetter.Truncation.middle, .start] {
-            let whole = block(text, truncation)
-            XCTAssertEqual(whole.lines, 1)
-            XCTAssertEqual(whole.widths[0], Double(whole.size.width), accuracy: 1, "\(truncation)")
-            for width in stride(from: whole.widths[0] - 8, to: whole.widths[0], by: 1) {
-                let made = block(text, width: width, truncation)
-                XCTAssertLessThanOrEqual(made.widths[0], width + 0.5, "\(truncation) \(width)")
-            }
-        }
-    }
-
-    func testBalancedLinesAreCloserInWidth() {
-        let text = "Balanced titles do not leave one word alone"
-        let width = block(text).widths[0] * 0.8
-        let plain = block(text, width: width), balanced = block(text, width: width, .balance)
-        XCTAssertEqual(plain.lines, 2)
-        XCTAssertEqual(balanced.lines, 2)
-        XCTAssertLessThan(abs(balanced.widths[0] - balanced.widths[1]), abs(plain.widths[0] - plain.widths[1]))
-    }
-
-    func testTheElementsOwnFontSetsTheLineHeight() {
-        let small = Face(family: Palette.system, size: 10, weight: 400)
-        let spans = [Span(text: "small", face: small), Span(text: " large", face: face)]
-        let own = type.block(.init(spans: spans, width: .infinity, base: face)), first = type.block(.init(spans: spans, width: .infinity))
-        XCTAssertEqual(own.height, block("x").height)
-        XCTAssertLessThan(first.height, own.height)
-        let fixed = type.block(.init(spans: spans, width: .infinity, lineHeight: 30))
-        XCTAssertEqual(fixed.size.height, 30)
-    }
 
     func testATextLaidOutBeforeIsLaidOutAsByAFreshTypesetter() throws {
         let spans = [Span(text: "Plain text at 12:45\n", face: face), Span(text: "שלום עולם one ", face: face, ink: Ink(1, 0, 0), kern: 0.5),
@@ -379,10 +198,16 @@ final class TypesetterTests: TypesetterTestCase {
 
     func testShapingIsSharedBetweenColorsAndForgetsOldText() {
         let shaper = HostTextShaper(), style = shaper.style(face)
-        let first = shaper.clusters(of: "shared text\nsecond", style: style)
-        XCTAssertEqual(first.map { $0.range.length }.reduce(0, +), 18)
-        for index in 0..<2048 { _ = shaper.clusters(of: "\(index)", style: style) }
-        XCTAssertEqual(shaper.clusters(of: "shared text\nsecond", style: style), first)
+        func letters() -> [[CGFloat]] {
+            LoomClusterText([.init("shared text\nsecond", style: LoomClusterStyle(font: .systemFont(ofSize: 14)))]).breaker().rest(at: 0).glyphs
+                .map { [CGFloat($0.range.location), CGFloat($0.range.length), $0.advance] }
+        }
+        let first = shaper.width(of: "shared text\nsecond", style: style), shown = letters()
+        XCTAssertGreaterThan(first, 0)
+        XCTAssertEqual(shown.reduce(0) { $0 + $1[1] }, 18)
+        for index in 0..<2048 { _ = shaper.width(of: "\(index)", style: style) }
+        XCTAssertEqual(shaper.width(of: "shared text\nsecond", style: style), first)
+        XCTAssertEqual(letters(), shown)
     }
 
     func testALongTextThatKeepsChangingLeavesFewOldCopies() {

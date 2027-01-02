@@ -177,6 +177,27 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertTrue(session.listsChanged)
     }
 
+    func testLayoutBuildsTheRevealedColumnOutsideThePreviousWindow() throws {
+        let session = try makeSession(#"""
+        state tab = 80
+        ScrollView(.horizontal, reveal: "tab \(tab)") {
+            List(.horizontal, spacing: 0) {
+                for i in range(100) key i { Rect().frame(width: 60, height: 20).id("tab \(i)") }
+            }
+        }.frame(height: 40).fillWidth()
+        """#, [:])
+        for tab in [80, 3, 95] {
+            session.runtime.set("tab", .int(tab))
+            let root = session.layout(in: CGSize(width: 200, height: 40))
+            let scroll = try first(.hscroll, root)
+            let rows = try XCTUnwrap(session.runtime.lazyForEaches.first)
+            XCTAssertTrue(rows.isLazyRowRealized(tab))
+            XCTAssertLessThan(rows.children.count, 100)
+            XCTAssertGreaterThanOrEqual(scroll.scrollOffset.x, CGFloat(tab * 60 - 140) - 0.01)
+            XCTAssertLessThanOrEqual(scroll.scrollOffset.x, CGFloat(tab * 60) + 0.01)
+        }
+    }
+
     func testSizeIsTheHeightOfTheDocumentAtAWidth() throws {
         let document = try LoomCompiler.compile("""
         state rows = 1

@@ -59,7 +59,7 @@ final class PresentedWindows: LoomWindowPresenter {
                 window.closedBySystem()
                 settle()
             }
-            (host.movesByBackground, host.isBorderless) = (window.isBorderless && !window.isShownFullScreen, window.isBorderless)
+            host.isBorderless = window.isBorderless
             if floats && !window.isBorderless { host.interfaceScale = from.interfaceScale }
             host.workArea = from.workArea
             prepare(host, for: window)

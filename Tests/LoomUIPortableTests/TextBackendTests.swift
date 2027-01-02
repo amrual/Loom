@@ -4,35 +4,38 @@ import LoomCompiler
 @testable import LoomUI
 
 final class TextBackendTests: XCTestCase {
-    private final class RecordedShaper: LoomTextShaper {
-        private let estimated = LoomEstimatedTextShaper()
-
-        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            guard let sample = TextBackendSample.all.first(where: { $0.text.contains(text) }), let found = sample.text.range(of: text) else {
-                return estimated.clusters(of: text, style: style)
-            }
-            let first = sample.text.distance(from: sample.text.startIndex, to: found.lowerBound)
-            return zip(estimated.clusters(of: text, style: style), sample.advances.dropFirst(first)).map { cluster, advance in
-                LoomGlyphCluster(range: cluster.range, advance: advance)
-            }
-        }
-    }
-
-    override func setUp() { LoomTextShapers.current = RecordedShaper() }
-    override func tearDown() { LoomTextShapers.reset() }
-
     private func box(_ sample: TextBackendSample, width: CGFloat, lineLimit: Int = 0) throws -> TextBox {
         let key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: lineLimit, align: .start, strike: false, underline: false, spans: .list(sample.spans))
         return try XCTUnwrap(TextSystem(theme: .light).box(for: key, width: width))
     }
 
+    private func lines(_ sample: TextBackendSample, width: CGFloat) throws -> [LoomShapedLine] {
+        #if canImport(CoreText)
+        return try box(sample, width: width).lines
+        #else
+        var advances = sample.advances[...], quotes: [(range: NSRange, quote: LoomQuote)] = [], start = 0
+        for run in sample.runs {
+            let length = run.text.utf16.count
+            if run.fields["quote"] != nil { quotes.append((NSRange(location: start, length: length), LoomQuote(id: "q", color: .token("accent")))) }
+            start += length
+        }
+        let text = LoomClusterText(sample.text.map { character in
+            var style = LoomClusterStyle(font: .systemFont(ofSize: 14))
+            style.attachment = CGFloat(advances.popFirst() ?? 0)
+            return .init(String(character), style: style)
+        })
+        return TextSystem.quotedLines(text.breaker(), width: width, limit: .max, quotes: quotes, lineHeight: 17, spacing: 1, truncation: 0,
+                                      attrs: LoomCoreTextBackend.Style(font: .systemFont(ofSize: 14)), font: FontSpec(size: 14), theme: .light).lines
+        #endif
+    }
+
     func testBothBackendsBreakAndMeasureTheSameLines() throws {
         for sample in TextBackendSample.all {
             for layout in sample.layouts {
-                let box = try box(sample, width: layout.width), note = "\(sample.name) at \(layout.width)"
-                XCTAssertEqual(box.lines.count, layout.lines, note)
-                XCTAssertEqual(box.lines.map(LoomTypesetter.lineWidth).max() ?? 0, layout.widest, accuracy: 1.5, note)
-                XCTAssertEqual(box.lines.reduce(0) { $0 + $1.characterRange.length }, sample.text.utf16.count, note)
+                let lines = try lines(sample, width: layout.width), note = "\(sample.name) at \(layout.width)"
+                XCTAssertEqual(lines.count, layout.lines, note)
+                XCTAssertEqual(lines.map(LoomTypesetter.lineWidth).max() ?? 0, layout.widest, accuracy: 1.5, note)
+                XCTAssertEqual(lines.reduce(0) { $0 + $1.characterRange.length }, sample.text.utf16.count, note)
             }
         }
     }

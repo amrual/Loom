@@ -34,9 +34,9 @@ final class TextPathLetters {
         let container = LetterLayer()
         container.frame = bounds
         container.contentsScale = layerScale
-        let glyphs = atlas.glyphs.map { g in
+        let glyphs = zip(atlas.glyphs, atlas.cells).map { g, cell in
             let origin = box.origins.indices.contains(g.line) ? box.origins[g.line] : .zero
-            return LoomVectorGlyph(line: Int64(g.line), location: Int64(g.location), frame: g.frame.pathVectorRect, origin: (origin.x, origin.y))
+            return LoomVectorGlyph(line: Int64(g.line), location: Int64(g.unit), frame: cell.frame.tokenRect.pathVectorRect, origin: (origin.x, origin.y))
         }
         let text = LoomVectorTextBox(lines: Int64(box.lines.count), height: box.size.height, origin: (atlas.at.x, atlas.at.y), is_centered: spec.centered)
         guard let plan = state.place(spec: spec, bounds: bounds, animate: animate, carried: carried,
@@ -45,12 +45,12 @@ final class TextPathLetters {
         clusters.reserveCapacity(plan.placements.count)
         for copy in 0..<spec.copies {
             for item in plan.layouts {
-                let g = atlas.glyphs[item.glyph]
+                let cell = atlas.cells[item.glyph]
                 let layer = LetterLayer()
                 layer.contents = atlas.image
                 layer.contentsScale = layerScale
-                layer.contentsRect = g.cell
-                layer.bounds = CGRect(origin: .zero, size: g.frame.size)
+                layer.contentsRect = cell.contents.tokenRect
+                layer.bounds = CGRect(origin: .zero, size: cell.frame.tokenRect.size)
                 layer.anchorPoint = CGPoint(x: item.anchor.0, y: item.anchor.1)
                 container.addSublayer(layer)
                 clusters.append(Cluster(layer: layer, distance: item.distance, copy: copy))

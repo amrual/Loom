@@ -58,6 +58,7 @@ struct Pending {
     rust_placed: bool,
     pace: Option<f64>,
     pace_wait: bool,
+    paces_shader: bool,
     link: Option<f64>,
     copy: Option<String>,
     selection: Option<String>,
@@ -160,6 +161,8 @@ thread_local! {
     static DUE: Cell<Option<f64>> = const { Cell::new(None) };
     #[cfg(feature = "capture")]
     static QUEUE: RefCell<Vec<Step>> = RefCell::default();
+    #[cfg(feature = "capture")]
+    static DOWN: RefCell<std::collections::HashSet<String>> = RefCell::default();
 }
 
 #[cfg(feature = "desktop")]
@@ -258,6 +261,11 @@ thread_local! {
 #[cfg(test)]
 pub(super) fn take_asked() -> Vec<String> {
     ASKED.take()
+}
+
+#[cfg(test)]
+pub(super) fn note_asked(asked: &str) {
+    ASKED.with_borrow_mut(|all| all.push(asked.into()));
 }
 
 #[cfg(test)]
@@ -813,22 +821,26 @@ fn show_rust_page(
             }
             release.into_iter().chain(next).reduce(f64::min).map(|wait| wait + EARLY)
         };
-        (page.is_guarded(), pace, if is_seen { page.wait(handle, STAGED_AT.get()) } else { f64::INFINITY })
+        let wait = if is_seen { page.wait(handle, STAGED_AT.get()) } else { f64::INFINITY };
+        (page.is_guarded(), pace, wait, wait > 0. && wait.is_finite() && page.paces_shader(handle))
     });
     RUST_PAGE.with_borrow_mut(|nested| page.swap_inline(nested));
     RUST_PAGE.set(page);
-    let Some((guarded, pace, wait)) = shown else {
+    let Some((guarded, pace, wait, paces_shader)) = shown else {
         note_rust_page_shield(true);
         return LoomHostPagePlacement { success: false, guarded: true, played: false, menu: false };
     };
     let placement = LoomHostPagePlacement { success: true, guarded, played: false, menu: loom_bridge::shows_edit_menu(handle) };
-    PENDING.with_borrow_mut(|p| p.rust_placed = true);
+    PENDING.with_borrow_mut(|p| {
+        p.rust_placed = true;
+        p.paces_shader |= paces_shader && wait <= SOON;
+    });
     note_rust_page_shield(guarded);
     if pace.is_some() { frame_log::source(84); }
     if wait.is_finite() { frame_log::source(85); }
     let mut pace = pace.unwrap_or(f64::INFINITY);
     let mut pace_wait = false;
-    if wait <= SOON && contact::gather_without_cancel() {
+    if (wait <= SOON || paces_shader) && contact::gather_without_cancel() {
     } else if wait > 0. && wait <= SOON {
         #[cfg(feature = "redraw_log")]
         redraw_log::ask("pace_wait", handle, 85);
@@ -1651,13 +1663,13 @@ fn check_window_press(window: &Window, lost: bool) {
         && pane == panes::current()
         && (lost || window.bounds().origin != origin || hovered && !window.is_window_hovered())
     {
-        cancel_press();
+        cancel_press(false);
     }
 }
 
-pub fn cancel_press() {
+pub fn cancel_press(lost_release: bool) {
     WINDOW_PRESS.take();
-    input(|h| (h.mouse)(4, 0., 0., 0, 0, 0));
+    input(|h| (h.mouse)(4, 0., 0., 0, lost_release.into(), 0));
 }
 
 pub fn drag_away() {
@@ -1833,7 +1845,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     let access = access::next_update(now());
     if access.is_some() { frame_log::count(frame_log::Work::Access); }
     let delay = pending.wake.into_iter().chain(access).reduce(f64::min);
-    let paced = pending.pace.map(|wait| paced(STAGED_AT.get(), wait));
+    let paced = pending.pace.map(|wait| if pending.paces_shader { STAGED_AT.get() + wait - EARLY } else { paced(STAGED_AT.get(), wait) });
     let linked = pending.link.filter(|wait| wait.is_finite()).map(|wait| STAGED_AT.get() + wait - EARLY);
     if pending.link.is_some() {
         LINKED.set(linked);
@@ -2433,7 +2445,7 @@ fn listen(window: &mut Window) {
                 return;
             }
             if drag_out::lost_release(e.pressed_button) {
-                cancel_press();
+                cancel_press(true);
                 settle(window, cx);
             }
             if frame::moved(e.position, e.pressed_button.is_some(), window, cx) {
@@ -3162,7 +3174,8 @@ pub(super) fn run(title: String, [width, height]: [f32; 2], place_file: Option<(
                             }
                             if signalled {
                                 frame_log::count(frame_log::Work::Signal);
-                                if !(NEXT.with_borrow(Option::is_some) && window.is_visible() && contact::flight::FLIGHT.get().is_none()) {
+                                let draws = NEXT.with_borrow(Option::is_some) && !PENDING.with_borrow(|p| p.picture);
+                                if !(draws && window.is_visible() && contact::flight::FLIGHT.get().is_none()) {
                                     settle(window, cx);
                                 }
                             } else if surface::request_redraw() {
@@ -3253,6 +3266,7 @@ pub fn loom_host_capture(
     frame: extern "C" fn(f32, f32, f32, f64),
     step: extern "C" fn(u32) -> f64,
 ) -> bool {
+    DOWN.take();
     let hooks = Hooks { frame, input: None };
     let goes_on = |index| {
         let Some(seconds) = after_step(step(index)) else { return false };
@@ -3491,7 +3505,8 @@ pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool, held: bool) -> boo
     };
     let Ok(keystroke) = keystroke else { return false };
     let up = (!held).then(|| Step::Input(gpui::PlatformInput::KeyUp(KeyUpEvent { keystroke: keystroke.clone() })));
-    let down = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+    let is_held = DOWN.with_borrow_mut(|down| if held { !down.insert(keystroke.key.clone()) } else { down.remove(&keystroke.key) });
+    let down = KeyDownEvent { keystroke, is_held, prefer_character_input: false };
     QUEUE.with_borrow_mut(|q| {
         q.push(Step::Input(gpui::PlatformInput::KeyDown(down)));
         q.extend(up);
@@ -3503,6 +3518,7 @@ pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool, held: bool) -> boo
 #[ffi_export]
 pub fn loom_host_send_key_up(text: char_p::Ref<'_>) -> bool {
     let Ok(keystroke) = gpui::Keystroke::parse_with_os(text.to_str(), HOST) else { return false };
+    DOWN.with_borrow_mut(|down| down.remove(&keystroke.key));
     QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::KeyUp(KeyUpEvent { keystroke }))));
     true
 }
@@ -4471,6 +4487,10 @@ pub(crate) mod tests {
     struct Shown {
         children: &'static [(&'static str, &'static str)],
         every: f64,
+        alternate: Option<f64>,
+        renders_frames: bool,
+        scrolls: bool,
+        beside: Option<f64>,
         x: f32,
         is_software: bool,
         is_still: bool,
@@ -4480,7 +4500,7 @@ pub(crate) mod tests {
         is_hidden: bool,
     }
 
-    const SHOWN: Shown = Shown { children: &[], every: 1001. / 120_000., x: 0., is_software: false, is_still: false, is_inactive: false, touches: &[], steps_when_touched: true, is_hidden: false };
+    const SHOWN: Shown = Shown { children: &[], every: 1001. / 120_000., alternate: None, renders_frames: false, scrolls: false, beside: None, x: 0., is_software: false, is_still: false, is_inactive: false, touches: &[], steps_when_touched: true, is_hidden: false };
 
     thread_local! {
         static TRACK_HELD_PICTURES: Cell<bool> = const { Cell::new(false) };
@@ -4654,7 +4674,11 @@ pub(crate) mod tests {
                 let slot = std::ffi::CString::new(slot).unwrap();
                 assert!(loom_host_page_child(slot.as_c_str().into(), page, 0, false));
             }
-            assert!(loom_host_page_place(pages[0], 200., 100., scale, shown.x, 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0).success);
+            if shown.scrolls { contact::hold(std::time::Instant::now()); }
+            let (width, height) = if shown.beside.is_some() { (480., 320.) } else { (200., 100.) };
+            assert!(loom_host_page_place(pages[0], width, height, scale, shown.x, 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0).success);
+            if let Some(pace) = shown.beside { pace_window(pace + EARLY, false); }
+            if shown.scrolls { PREPARED.set(PREPARED.get() - PENDING.with_borrow(|p| u32::from(p.wake.is_none() && p.pace.is_none()))); }
         }
         extern "C" fn touched(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
             IS_TOUCHED.set(true);
@@ -4663,7 +4687,9 @@ pub(crate) mod tests {
         let _guard = media::tests::exclusive();
         forget();
         surface::recycle();
-        PAGES.set((std::iter::once(document).chain(shown.children.iter().map(|child| child.1)).map(|page| open_page(page, 2., shown.is_still, shown.is_inactive)).collect(), shown));
+        let flags = i64::from(shown.is_still) << 2 | i64::from(shown.is_inactive) << 6 | i64::from(shown.renders_frames) << 12;
+        let config = text_page_config(2., flags, "", &[]);
+        PAGES.set((std::iter::once(document).chain(shown.children.iter().map(|child| child.1)).map(|page| open_configured_page(page, 0, &config)).collect(), shown));
         TEST_TIME.set(Some(10.));
         install_hooks(page_frame, touched, scroll, key);
         let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
@@ -4689,8 +4715,10 @@ pub(crate) mod tests {
                 let event = MouseMoveEvent { position: gpui::point(px(20. + frame as f32), px(40.)), pressed_button: None, modifiers: Modifiers::default() };
                 visual.update(|window, cx| window.dispatch_event(gpui::PlatformInput::MouseMove(event), cx));
             }
-            TEST_TIME.set(Some(10. + f64::from(frame) * shown.every));
-            visual.advance_clock(Duration::from_secs_f64(shown.every));
+            let alternate = shown.alternate.unwrap_or(shown.every);
+            let elapsed = f64::from(frame) * shown.every + f64::from(frame / 2) * (alternate - shown.every);
+            TEST_TIME.set(Some(10. + elapsed));
+            visual.advance_clock(Duration::from_secs_f64(if frame % 2 == 0 { alternate } else { shown.every }));
             visual.platform_window().simulate_scheduled_frame();
             visual.run_until_parked();
             if TRACK_HELD_PICTURES.get() {
@@ -4708,6 +4736,44 @@ pub(crate) mod tests {
         let pages = PAGES.with_borrow_mut(|pages| std::mem::take(&mut pages.0));
         assert!(pages.into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
         (counts, light)
+    }
+
+    fn effect_page(rate: &str) -> &'static str {
+        use loom_compiler::{Options, Trust, libraries::Libraries};
+        let options = Options { trust: Trust::Untrusted, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
+        let source = format!(r#"Rect().fill("red").frame(width: 62, height: 62).distortionEffect("wave", animated: true{rate})"#);
+        let bytes = loom_compiler::compile(&source, &options).unwrap().document.encoded().unwrap();
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>().leak()
+    }
+
+    #[test]
+    fn shader_fps_60_keeps_each_refresh() {
+        let document = effect_page(", fps: 60");
+        assert_eq!(frames_of_page(document, Shown { every: 1. / 60., is_software: true, ..SHOWN }), [1; 8]);
+        let fast = frames_of_page(document, Shown { every: 1. / 144., is_software: true, ..SHOWN });
+        assert_eq!(fast.iter().sum::<u32>(), 3, "{fast:?}");
+        assert_eq!(frames_of_page(document, Shown { every: 0.016, alternate: Some(0.0175), ..SHOWN }), [1; 8]);
+    }
+
+    #[test]
+    fn shader_fps_asks_the_host_as_often_as_the_effect_is_due() {
+        let (slow, free) = (effect_page(", fps: 30"), effect_page(""));
+        for is_software in [false, true] {
+            let shown = Shown { every: 1. / 60., is_software, renders_frames: true, ..SHOWN };
+            for every in [1. / 60., 1. / 144.] {
+                assert_eq!(frames_of_page(free, Shown { every, ..shown }), [1; 8], "{every} {is_software}");
+            }
+            assert_eq!(frames_of_page(slow, shown), [0, 1, 0, 1, 0, 1, 0, 1], "{is_software}");
+            assert_eq!(frames_of_page(slow, Shown { every: 1. / 144., ..shown }), [0, 0, 0, 1, 0, 0, 0, 0], "{is_software}");
+            assert_eq!([slow, free].map(|page| frames_of_page(page, Shown { scrolls: true, ..shown })), [[0; 8]; 2], "{is_software}");
+            assert_eq!(frames_of_page(slow, Shown { touches: &[3], ..shown }), [0, 1, 1, 1, 0, 1, 0, 1], "{is_software}");
+        }
+        for beside in [1. / 60., 1. / 30.] {
+            let shown = Shown { every: 1. / 60., renders_frames: true, beside: Some(beside), ..SHOWN };
+            assert_eq!(frames_of_page(slow, shown), [0, 1, 0, 1, 0, 1, 0, 1], "{beside}");
+        }
+        let beside: &'static [(&str, &str)] = vec![("first", slow), ("second", LIGHT)].leak();
+        assert_eq!(frames_and_light(HOLDER, Shown { children: beside, every: 1. / 60., renders_frames: true, ..SHOWN }), ([0, 1, 0, 1, 0, 1, 0, 1], [1; 8]));
     }
 
     #[test]

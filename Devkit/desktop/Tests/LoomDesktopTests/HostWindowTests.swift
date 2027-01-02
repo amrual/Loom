@@ -118,10 +118,12 @@ final class HostWindowTests: DocumentsCase {
 
     func testAHeldReturnKeyStaysInItsWindow() throws {
         let second = try openLines()
+        func takes() -> Bool { offered([2, 0, 33, 0, 0, 0] + Array("enter".utf8)).flags & 1 != 0 }
         try press("enter", 1)
         XCTAssertEqual(sent(), 1)
+        XCTAssertFalse(takes())
         try second.perform {
-            try press("enter", 33)
+            XCTAssertTrue(takes())
             XCTAssertEqual(sent(), 0)
             try press("enter", 1)
             XCTAssertEqual(sent(), 1)

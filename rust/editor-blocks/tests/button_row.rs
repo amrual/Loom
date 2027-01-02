@@ -121,3 +121,66 @@ fn the_next_row_can_win_at_a_shared_edge() {
     assert_eq!(nearest_index(5.0, 9.0, &[frame(0.0), frame(8.0)]), Some(0));
     assert_eq!(nearest_index(5.0, 0.0, &[]), None);
 }
+
+const ROW: ButtonRow = ButtonRow { height: 32., spacing: 6., limit: 3, padding: 7., minimum_padding: 6. };
+
+#[test]
+fn canvas_packing_wraps_mirrors_and_keeps_attachment_order() {
+    use ButtonAlignment::*;
+    for rtl in [false, true] {
+        let pack = |alignment, width, widths: &[f64]| {
+            let packed = ROW.pack(
+                widths.len(),
+                alignment,
+                width,
+                rtl,
+                |_| Style { is_link: false, badge_reserve: 0. },
+                |i, available, _| Fit { attachment: i, width: widths[i].min(available), truncated: false },
+            );
+            let count = if width > 0. { widths.len() } else { 0 };
+            assert_eq!(packed.attachments, (0..count).collect::<Vec<_>>());
+            assert_eq!(packed.total_height, packed.frames.last().map_or(0., |frame| frame.y + frame.height));
+            packed.frames
+        };
+        assert!(pack(Justify, 0., &[10.]).is_empty());
+        assert!(pack(Left, 100., &[]).is_empty());
+        let widths = &[20., 30., 50., 20.];
+        let frames = |alignment, width| <[Frame; 4]>::try_from(pack(alignment, width, widths)).unwrap();
+        let justified = frames(Justify, 102.);
+        assert_eq!(justified.map(|f| f.width), [30., 30., 30., 102.]);
+        assert_eq!(justified.map(|f| f.x), if rtl { [72., 36., 0., 0.] } else { [0., 36., 72., 0.] });
+        assert_eq!(justified.map(|f| f.y), [0., 0., 0., 38.]);
+        assert_eq!(frames(Justify, 8.).map(|f| f.width), [0., 0., 0., 8.]);
+        for (alignment, normal, mirrored) in [
+            (Left, [0., 26., 0., 56.], [80., 44., 50., 24.]),
+            (Right, [44., 70., 24., 80.], [36., 0., 26., 0.]),
+            (Center, [22., 48., 12., 68.], [58., 22., 38., 12.]),
+        ] {
+            assert_eq!(frames(alignment, 100.).map(|f| f.x), if rtl { mirrored } else { normal });
+        }
+        assert_eq!(frames(Center, 112.).map(|f| f.y), [0., 0., 0., 38.]);
+        let wide = frames(Left, 200.);
+        assert_eq!(wide.map(|f| f.y), [0., 0., 0., 38.]);
+        assert_eq!(nearest_index(wide[2].x + 1., 25., &wide), Some(2));
+        assert_eq!(nearest_index(wide[3].x + 1., 90., &wide), Some(3));
+    }
+}
+
+#[test]
+fn canvas_packing_retries_truncated_labels_after_reserving_the_badge() {
+    let mut limits = Vec::new();
+    let packed = ROW.pack(
+        3,
+        ButtonAlignment::Left,
+        80.,
+        false,
+        |i| Style { is_link: i == 1, badge_reserve: if i == 2 { 55. } else { 28. } },
+        |_, maximum, padding| {
+            limits.push(maximum);
+            Fit { attachment: padding, width: maximum.min(29.), truncated: true }
+        },
+    );
+    assert_eq!(limits, [38., 36., 24., 0., 0.]);
+    assert_eq!(packed.attachments, [6., 0., 6.]);
+    assert_eq!(packed.frames.iter().map(|frame| frame.width).collect::<Vec<_>>(), [73., 80., 80.]);
+}

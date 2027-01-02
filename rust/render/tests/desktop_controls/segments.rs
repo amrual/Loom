@@ -1,11 +1,11 @@
 use crate::{
-    desktop_input::{Host, Screen, at, near},
+    desktop_input::{Host, Screen, Wheel, at, near},
     picture::Picture,
     pointer::surface,
 };
 use loom_runtime::{
     access::{Told, ToldRole},
-    controls::batch::Input as Touch,
+    controls::{batch::Input as Touch, wheel::Phase},
     identity::InstanceId,
     layout::tree::Kind,
     model::{Frame, Value},
@@ -802,4 +802,190 @@ fn the_tint_of_the_glass_wins_over_its_appearance_and_both_over_the_theme() {
     assert_eq!(inks(Record(&[dark])), (true, [0.1, 0.1]));
     assert_eq!(inks(Record(&[tint])), (true, [0.15, 0.15]));
     assert_eq!(inks(Record(&[tint, dark])), (true, [0.15, 0.15]));
+}
+
+#[test]
+fn decoded_segments_bound_fractional_and_nonfinite_selections() {
+    let source = r#"state selection = 0.0
+Segments(titles: ["One", "Two", "Three"], selected: selection).id("tabs")"#;
+    use loom_runtime::{model::{SlotId, Trust}, page::Page};
+    let surface = surface(400., 330.);
+    let bytes = crate::desktop_input::compiled(source);
+    let mut page = Page::open_owned(&bytes, Trust::Untrusted, &[], &[], surface, &mut Host).unwrap();
+    for (value, expected) in [
+        (f64::MAX, 2),
+        (-f64::MAX, 0),
+        (1.75, 1),
+        (f64::INFINITY, 2),
+        (0., 0),
+        (f64::NAN, 0),
+        (f64::NEG_INFINITY, 0),
+        (2., 2),
+    ] {
+        let event = Event::Set(SlotId(0), Input::Double(value));
+        let shown = page.step(&[event], &[], surface, &mut Host).unwrap();
+        let id = shown.session.instances().iter().find(|node| node.kind == Kind::Segments as u8).unwrap().identity;
+        let (index, _, _) = shown.display.drawing().unwrap().strip_selection(id).unwrap();
+        assert_eq!(index, Some(expected), "{value}");
+    }
+}
+
+#[test]
+fn a_negative_selection_clears_the_pill_and_allows_a_pick() {
+    let source = r#"state tab = -1
+VStack { Segments(titles: ["All", "Missed", "Out"], selected: tab).onChange { tab = newValue
+    emit("pick", newValue) }.id("tabs") }"#;
+    let mut screen = Screen::open(source, Surface { host_row_tracks: true, host_window_input: true, ..surface(300., 120.) });
+    let (x, top) = (screen.middle(0), screen.control().y);
+    let selection = |screen: &Screen| {
+        let shown = screen.page.snapshot().unwrap();
+        let (index, frame, _) = shown.display.drawing().unwrap().strip_selection(screen.segments()).unwrap();
+        (index, frame.is_some())
+    };
+    assert_eq!(selection(&screen), (None, false));
+    screen.down(x, top + 20.);
+    screen.up(x, top + 90.);
+    assert!(screen.take().is_empty());
+    assert!(!selection(&screen).1);
+    screen.click(x, top + 20.);
+    assert_eq!(screen.take(), ["pick 0"]);
+    assert_eq!(screen.value("tab"), Value::Int(0));
+    screen.frame_at(screen.now + 1. / 60.);
+    screen.set("tab", Input::Int(2));
+    screen.frame();
+    assert_eq!(selection(&screen), (Some(2), true));
+    screen.frame_at(screen.now + 1. / 60.);
+    screen.set("tab", Input::Int(-1));
+    screen.frame();
+    assert_eq!(selection(&screen), (None, false));
+}
+
+#[test]
+fn releasing_a_removed_segment_keeps_the_interpolated_pill() {
+    let source = r#"state titles = ["All", "Missed", "Outgoing"]
+state filter = 0
+Segments(titles: titles, binding: $filter, position: 0.5).frame(width: 400).onChange { emit("pick", newValue) }.id("s")"#;
+    let mut screen = Screen::open(source, surface(600., 200.));
+    let slot = *screen.slots().last().unwrap();
+    let (x, y) = (screen.middle(2), screen.control().y + slot.y + slot.height / 2.);
+    screen.down(x, y);
+    screen.set("titles", Input::List(&[Input::Text("All"), Input::Text("Missed")]));
+    screen.frame();
+    let area = screen.control();
+    assert!(x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height);
+    screen.up(x, y);
+    screen.frame();
+    assert!(screen.take().is_empty());
+    assert_eq!(screen.value("filter"), Value::Int(0));
+    screen.frame_at(screen.now + 1.);
+    let [a, b] = screen.slots()[..] else { panic!() };
+    let shown = screen.page.snapshot().unwrap();
+    let state = shown.display.drawing().unwrap().strip_selection(screen.segments()).unwrap();
+    let frame = Frame { x: (a.x + b.x) / 2., y: a.y, width: (a.width + b.width) / 2., height: a.height };
+    assert_eq!(state, (Some(0), Some(frame), false));
+}
+
+#[test]
+fn menu_targets_the_pointed_segment_without_tapping() {
+    let source = r#"state picked = -2
+state taps = 0
+VStack(alignment: .leading) {
+    Segments(titles: ["One", "Two", "Three"], selected: 0).onMenu { picked = segment }.onTap { taps += 1 }.id("s")
+}"#;
+    let mut screen = Screen::open(source, surface(600., 200.));
+    for index in [2, 0] {
+        let slot = screen.slots()[index];
+        let (x, y) = (screen.middle(index), screen.control().y + slot.y + slot.height / 2.);
+        screen.menu(x, y);
+        assert_eq!(screen.value("picked"), Value::Int(index as i64));
+    }
+    assert_eq!(screen.value("taps"), Value::Int(0));
+}
+
+#[test]
+fn menu_beside_segments_preserves_the_local_point() {
+    let source = r#"state picked = -2
+state px = -1
+VStack(alignment: .leading) {
+    Segments(titles: ["One", "Two"], selected: 0).id("s")
+    Rect().frame(width: 100, height: 40).onMenu { picked = segment
+        px = x }.id("r")
+}"#;
+    let mut screen = Screen::open(source, surface(600., 200.));
+    let rect = screen.place("r");
+    screen.menu(rect.x + 30., rect.y + rect.height / 2.);
+    assert_eq!(screen.value("picked"), Value::Int(-1));
+    let Value::Double(x) = screen.value("px") else { panic!() };
+    assert!(near(x, 30., 0.5));
+}
+
+const SCROLLING_TITLES: &str = r#"ScrollView {
+    VStack(spacing: 0) {
+        Rect().frame(height: 300).fillWidth()
+        Segments(titles: ["Posts", "Media", "Files", "Links", "Voice", "Music", "Groups"], selected: 0, fit: true).id("s")
+        Rect().frame(height: 400).fillWidth()
+    }
+}.id("page")"#;
+
+#[test]
+fn four_points_choose_the_axis_through_momentum() {
+    let surface = Surface { host_row_tracks: true, host_window_input: true, ..surface(260., 400.) };
+    let mut screen = Screen::open(SCROLLING_TITLES, surface);
+    let area = screen.control();
+    let point = at(area.x + area.width / 2., area.y + area.height / 2.);
+    assert!(screen.page.snapshot().unwrap().display.drawing().unwrap().strip_limit(screen.segments()).unwrap() > 0.);
+    let mut wheel = |dx, dy, phase, momentum| {
+        screen.turn(Wheel { point, delta: at(dx, dy), precise: true, phase, momentum });
+        (screen.moved(), screen.offset("page").y)
+    };
+    assert_eq!(wheel(-2., 0., Phase::Began, Phase::None), (0., 0.));
+    assert_eq!(wheel(-3., -1., Phase::Changed, Phase::None).0, 5.);
+    assert_eq!(wheel(-1., -30., Phase::Changed, Phase::None), (6., 0.));
+    assert_eq!(wheel(-20., 0., Phase::None, Phase::Changed).0, 26.);
+    wheel(0., 0., Phase::None, Phase::Ended);
+}
+
+#[test]
+fn vertical_gestures_replay_the_first_events_to_the_page() {
+    let surface = Surface { host_row_tracks: true, host_window_input: true, ..surface(260., 400.) };
+    let mut screen = Screen::open(SCROLLING_TITLES, surface);
+    let area = screen.control();
+    let point = at(area.x + area.width / 2., area.y + area.height / 2.);
+    assert!(screen.page.snapshot().unwrap().display.drawing().unwrap().strip_limit(screen.segments()).unwrap() > 0.);
+    let wheel = |dx, dy, phase| Wheel { point, delta: at(dx, dy), precise: true, phase, momentum: Phase::None };
+    screen.turn(wheel(0., -2., Phase::Began));
+    assert_eq!(screen.offset("page").y, 0.);
+    screen.turn(wheel(-1., -3., Phase::Changed));
+    let replayed = screen.offset("page").y;
+    assert!(replayed > 0.);
+    screen.turn(wheel(-3., -4., Phase::Changed));
+    assert_eq!(screen.moved(), 0.);
+    assert!(screen.offset("page").y > replayed);
+}
+
+#[test]
+fn horizontal_gestures_stay_at_the_edge_even_with_vertical_drift() {
+    let surface = Surface { host_row_tracks: true, host_window_input: true, ..surface(260., 400.) };
+    let mut screen = Screen::open(SCROLLING_TITLES, surface);
+    let area = screen.control();
+    let point = at(area.x + area.width / 2., area.y + area.height / 2.);
+    assert!(screen.page.snapshot().unwrap().display.drawing().unwrap().strip_limit(screen.segments()).unwrap() > 0.);
+    for (dx, dy, phase) in [(10., 0., Phase::Began), (1., -40., Phase::Changed)] {
+        screen.turn(Wheel { point, delta: at(dx, dy), precise: true, phase, momentum: Phase::None });
+    }
+    assert_eq!((screen.moved(), screen.offset("page").y), (0., 0.));
+}
+
+#[test]
+fn disabling_a_tracked_segment_preserves_the_selection() {
+    let source = include_str!("../../../../Tests/Fixtures/interaction-disabling-pressed-segments-leaves-the-selection.loom");
+    let mut screen = Screen::open(source, surface(300., 400.));
+    let tabs = screen.control();
+    let (x, y) = (tabs.x + tabs.width - tabs.width / 4., tabs.y + tabs.height / 2.);
+    screen.down(x, y);
+    let shown = screen.page.snapshot().unwrap();
+    assert!(shown.display.drawing().unwrap().strip_state(screen.segments()).unwrap().tracking());
+    screen.set("locked", Input::Bool(true));
+    screen.up(x, y);
+    assert_eq!(screen.value("tab"), Value::Int(0));
 }

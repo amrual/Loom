@@ -1569,6 +1569,9 @@ Text(data.jsonDecode(b: Item))"#,
     );
     assert!(c.issues()[&page].is_empty());
     for place in [at(&module, 0, 19), at(&page, 3, 25), at(&page, 4, 21)] {
+        let reply = c.ask("textDocument/definition", &place);
+        assert_eq!(reply.field("result").string("uri"), Some(module.as_str()));
+        assert_eq!(span(reply.field("result").field("range")), [0, 19, 0, 20]);
         let reply = c.ask("textDocument/references", &place);
         let found = reply.field("result").as_list().unwrap();
         assert_eq!(found.len(), 4);
@@ -3664,6 +3667,33 @@ Other(title: "y")"#,
 }
 
 #[test]
+fn definition_uses_the_parameter_of_the_enclosing_call() {
+    let mut c = Client::new();
+    let page = "untitled:labels";
+    c.open(
+        page,
+        r#"func wrap(title) = title
+component Card(title, note) { Text(title) Text(note) }
+state title = "hello"
+Card(note: "n", title: wrap(title: title))
+Text(jsonEncode([title: title]))"#,
+    );
+    assert!(c.issues()[page].is_empty());
+    for (col, range) in [
+        (6, [1, 22, 1, 26]),
+        (17, [1, 15, 1, 20]),
+        (29, [0, 10, 0, 15]),
+        (36, [2, 6, 2, 11]),
+    ] {
+        let reply = c.ask("textDocument/definition", &at(page, 3, col));
+        assert_eq!(reply.field("result").string("uri"), Some(page));
+        assert_eq!(span(reply.field("result").field("range")), range);
+    }
+    let reply = c.ask("textDocument/definition", &at(page, 4, 18));
+    assert_eq!(reply.field("result"), &Value::Null);
+}
+
+#[test]
 fn call_labels_belong_to_the_parameters_of_their_component() {
     let root = Folder::new(&[
         (
@@ -3708,6 +3738,16 @@ fn call_labels_belong_to_the_parameters_of_their_component() {
             places(c.ask("textDocument/references", &position)),
             expected
         );
+    }
+    for (col, uri, range) in [
+        (11, &parts, [0, 15, 0, 20]),
+        (16, &parts, [0, 15, 0, 20]),
+        (19, &page, [1, 6, 1, 11]),
+        (26, &parts, [0, 22, 0, 26]),
+    ] {
+        let reply = c.ask("textDocument/definition", &at(&page, 2, col));
+        assert_eq!(reply.field("result").string("uri"), Some(uri.as_str()));
+        assert_eq!(span(reply.field("result").field("range")), range);
     }
     let state = places(c.ask("textDocument/references", &at(&page, 1, 7)));
     assert_eq!(

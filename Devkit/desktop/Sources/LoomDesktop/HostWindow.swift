@@ -18,7 +18,6 @@ final class HostWindow: LoomRenderWindow {
     var shown: [Screen] { screen.map { [$0] } ?? [] }
     var menu: DocumentMenu?
     var tookWheelPress = false
-    var movesByBackground = false
     var isBorderless = false
     var floats = false
     var owner: LoomViewWindow?
@@ -103,6 +102,7 @@ final class HostWindow: LoomRenderWindow {
 
     func close() {
         guard Desktop.windows[id] === self else { return }
+        LoomPortableInput.shared.passedPress = nil
         loom_host_close_window(id)
     }
 

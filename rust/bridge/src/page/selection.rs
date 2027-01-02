@@ -670,7 +670,7 @@ impl LivePage {
             Some(_) => return None,
             None => None,
         };
-        let own = self.metrics.own_link(&spot, snap.session).flatten();
+        let own = self.metrics.own_link(&spot, snap.session);
         let mut place = Selection::new(spot, WORD, self.display_link, &snap, &self.metrics)?;
         let is_anywhere = acts(hit.instance, OnLink)
             || !place.links.is_empty() && std::iter::successors(above(&hit.instance), above).any(|at| acts(at, OnLink));
@@ -680,7 +680,7 @@ impl LivePage {
         let line = place.line(p)?;
         let is_inside = hit_line(line, p, top, height);
         let at = place.offset(line, p.x, true);
-        let link = target.as_ref().filter(|_| found.header.is_none()).and_then(|_| own.or_else(|| place.link_range(&snap, at)));
+        let link = target.as_ref().filter(|_| found.header.is_none()).and_then(|_| own.unwrap_or_else(|| place.link_range(&snap, at)));
         if look {
             let mut w = Writer(Vec::new());
             w.string(target.as_deref()?)?;
@@ -1146,6 +1146,7 @@ impl LivePage {
         let mut index = 0;
         for input in events {
             match input.event {
+                Control::ClickPress { .. } if self.page.pressed_scroll_bar().is_some() => index += 1,
                 Control::ClickPress { point, clicks } => {
                     if let Some(s) = &mut self.selection && !s.is_empty() && self.page.keeps_selection(index, s.identity) {
                         s.press = None;

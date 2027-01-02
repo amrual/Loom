@@ -9,9 +9,18 @@ pub(crate) fn unpack_into(kind: u32, input: &[u8], output: &mut [u8]) -> bool {
         0 => inflate_raw_into(input, output),
         1 => inflate_zlib_into(input, output),
         2 => decode_zstandard_into(input, output),
-        3 => {
+        3 | 4 => {
             let (groups, rest) = input.as_chunks::<4>();
-            return rest.is_empty() && decode_base64_into(groups, output).is_some();
+            if !rest.is_empty() {
+                return false;
+            }
+            if kind == 3 {
+                return decode_base64_into(groups, output).is_some();
+            }
+            let Some((padding, bytes)) = output.split_last_mut() else { return false };
+            let Some(count) = decode_base64_into(groups, bytes) else { return false };
+            *padding = (bytes.len() - count) as u8;
+            return true;
         }
         _ => None,
     };
@@ -47,6 +56,19 @@ mod tests {
             }
         }
         assert_eq!(buffer[..3], *b"abc");
+    }
+
+    #[test]
+    fn the_last_byte_counts_only_verified_padding() {
+        for (input, padding) in [(b"YWJj", 0), (b"YWI=", 1), (b"YQ==", 2)] {
+            let mut output = [9; 4];
+            assert!(unpack_into(4, input, &mut output));
+            assert_eq!(output[3], padding);
+            assert_eq!(&output[..3 - padding as usize], &b"abc"[..3 - padding as usize]);
+        }
+        assert!(!unpack_into(4, b"AB==", &mut [0; 4]));
+        assert!(!unpack_into(4, b"AAAA", &mut [0; 3]));
+        assert!(!unpack_into(4, b"", &mut []));
     }
 
     #[test]

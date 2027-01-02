@@ -27,7 +27,6 @@ final class ModalSheet {
     private weak var held: LoomPlatformView?
     private var sourceHold: (id: Int, restore: () -> Void)?
     private var regionHold: ((Bool) -> Void)?
-    private var regionLands = false
     private var start: (shape: Shape?, image: LoomPixelImage?)
     private var layerMotion: Double?
     private var reported: [Value] = []
@@ -229,8 +228,9 @@ final class ModalSheet {
         reportFocus()
         bindClosing()
         tell("closes")
-        let animated = fact("animated") != .bool(false), common = animated && fact("morphs") != .bool(false)
-        let plan = host.ask("close", [identity, .bool(window.isKeyWindow), .bool(common), .bool(LoomModalMorph.reduceMotion())])
+        let plan = host.ask("close", [identity, .bool(window.isKeyWindow), fact("animated") ?? .null,
+                                      fact("morphs") ?? .null, .bool(LoomModalMorph.reduceMotion())])
+        let animated = plan["animated"] == .bool(true)
         handOverDim(plan, closing: true, animated: animated)
         apply(plan)
         guardsReturn = plan["guardReturn"] == .bool(true)
@@ -249,7 +249,7 @@ final class ModalSheet {
             }
             return
         }
-        if regionLands {
+        if plan["regionLands"] == .bool(true) {
             morph?.cancel()
             morph = nil
         }
@@ -310,7 +310,7 @@ final class ModalSheet {
 
     private func landing(_ plan: LoomRecord) -> (shape: Shape, image: LoomPixelImage?, live: (layer: LoomPlatformLayer, host: LoomPlatformView)?)? {
         let origin = origin(plan), live = origin?.region?.landingLayer, size = frame.box.frame.size
-        let asks = live != nil && Hooks.planner.evaluate("modalLive", [.bool(regionLands), .double(size.width), .double(size.height)])["ask"] == .bool(true)
+        let asks = live != nil && Hooks.planner.evaluate("modalLive", [plan["regionLands"] ?? .bool(false), .double(size.width), .double(size.height)])["ask"] == .bool(true)
         let layer = asks ? live?() : nil
         let answer = host.ask("landing", [identity, .list([origin != nil, live != nil, layer != nil, start.shape != nil, start.image != nil].map(Value.bool))])
         apply(answer)
@@ -383,8 +383,7 @@ final class ModalSheet {
             startMorph((root.convert(window.rect(fromScreen: snapshot.screenRect), from: nil), 0, LoomModalMorph.allCorners), image: snapshot.image)
         }
         regionHold = grows == "region" ? origin?.region?.onHold : nil
-        let started = host.ask("started", [identity, .bool(morph != nil), .bool(regionHold != nil)])
-        regionLands = origin?.region?.landingLayer != nil && started["regionHold"] == .bool(true)
+        let started = host.ask("started", [identity, .bool(morph != nil), .bool(regionHold != nil), .bool(origin?.region?.landingLayer != nil)])
         if morph != nil, grows == "grow", let button {
             (held, sourceHold) = (button, shared)
             if let id = started["hide"]?.asInt { sourceHold = (id, Hooks.hideSource(button)) }

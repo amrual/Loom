@@ -138,7 +138,7 @@ pub fn released(position: Point<Pixels>, window: &mut Window, cx: &mut App) -> b
     let is_told = IS_TOLD.take();
     let cancels = cfg!(target_os = "windows") && is_taken && !is_told;
     if cancels {
-        window::cancel_press();
+        window::cancel_press(false);
         window::settle(window, cx);
     }
     is_told || cancels

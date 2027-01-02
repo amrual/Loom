@@ -26,12 +26,6 @@ extension Screen {
         return count
     }
 
-    func click(_ p: CGPoint, to end: CGPoint? = nil, moving: Bool = false, button: UInt32 = 0, clicks: Int = 1, modifiers: UInt32 = 0) {
-        down(p, button: button, clicks: clicks, modifiers: modifiers)
-        if moving, let end { move(end, held: true) }
-        up(end ?? p, button: button, clicks: clicks, modifiers: modifiers)
-    }
-
     func hear(_ event: @escaping (String, [Value]) -> Void) {
         emitted = { event($0, $1); return true }
     }
@@ -97,7 +91,6 @@ private var scenePage: UInt64 = 0
 
 extension Scenes {
     private var presented: LoomSceneFrame { loom_host_scene_frame(screen.hostedPage?.handle ?? 0, 0, nil, 0) }
-    var bufferBytes: Int { presented.bytes }
     var images: Int { presented.count }
     var isRunning: Bool { screen.hostedPage?.observe([.string("sceneMotion")])?.firstFlag == true }
 
@@ -221,17 +214,20 @@ class OpenStageTestCase: DesktopStageTextTestCase {
 
     func sendLed(_ events: @escaping () -> Void) { ledSteps([events]) }
 
-    func ledSteps(_ steps: [() -> Void]) {
+    @discardableResult
+    func ledSteps(_ steps: [() -> Void]) -> Data {
         let size = window.root.bounds.size
-        guard let page = Desktop.main.lead() else { return XCTFail("the stage leads no page") }
+        var picture = Data()
+        guard let page = Desktop.main.lead() else { XCTFail("the stage leads no page"); return picture }
         loom_host_open_window(0, "Loom", Float(size.width), Float(size.height), false, false, page)
         var next = 0
-        XCTAssertNoThrow(try captureData(size, step: { _ in
+        XCTAssertNoThrow(picture = try captureData(size, step: { _ in
             guard next < steps.count else { return false }
             steps[next]()
             next += 1
             return true
         }))
+        return picture
     }
 
     func press(_ name: String, _ modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers) }
@@ -264,8 +260,7 @@ class WindowStageTestCase: OpenStageTestCase {
     }
 
     func lift() {
-        guard stage.endScroll(.ended) != true else { return }
-        _ = stage.screen.lift()
+        _ = stage.endScroll(.ended)
     }
 }
 
@@ -418,6 +413,7 @@ func pictureData(_ source: String, _ size: CGSize, _ options: [String] = [], tru
 let swiftMotionFixtures = (0..<3).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
     .appendingPathComponent(LoomSystem.current == .windows ? "fixtures/windows" : "fixtures")
 private(set) var capture: (frame: ((Double) -> Void)?, step: (Int) -> Bool)?
+private var captureWait = 0.0
 
 func presentFrame(_ screen: Screen, _ size: CGSize, scale: Double = 1) {
     let previous = capture
@@ -426,13 +422,14 @@ func presentFrame(_ screen: Screen, _ size: CGSize, scale: Double = 1) {
     loom_host_stage_frame(Float(size.width), Float(size.height), Float(scale), 0) { _, _, scale, _ in capture?.frame?(Double(scale)) }
 }
 
-func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)? = nil, step: @escaping (Int) -> Bool = { _ in false }) throws -> Data {
+func captureData(_ size: CGSize, _ scale: Double = 1, wait: Double = 0, frame: ((Double) -> Void)? = nil, step: @escaping (Int) -> Bool = { _ in false }) throws -> Data {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
     capture = (frame, step)
+    captureWait = wait
     defer { capture = nil; try? FileManager.default.removeItem(at: file) }
     XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), Float(scale), { width, height, scale, time in
         if let paint = capture?.frame { paint(Double(scale)) } else { LoomDesktopTests.frame(width, height, scale, time) }
-    }, { capture?.step(Int($0)) == true ? 0 : -1 }))
+    }, { capture?.step(Int($0)) == true ? captureWait : -1 }))
     return try Data(contentsOf: file)
 }
 

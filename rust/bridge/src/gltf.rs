@@ -58,6 +58,25 @@ fn answer(model: &[u8], numbers: &[u64]) -> Option<Vec<u8>> {
 }
 
 fn summarized(payload: &[u8], numbers: &[u64]) -> Option<Vec<u8>> {
+    if let ([], [preset]) = (payload, numbers) {
+        let limits = match preset {
+            0 => Limits::STANDARD,
+            1 => Limits::PLUGIN,
+            2 => Limits::UNTRUSTED,
+            _ => return None,
+        };
+        let mut bytes = Vec::with_capacity(LIMIT_NUMBERS * 4);
+        for n in [
+            limits.file_bytes, limits.meshes, limits.materials, limits.textures,
+            limits.vertices, limits.triangles, limits.texture_dimension, limits.texture_bytes,
+            limits.payload_bytes, limits.joints, limits.clips, limits.keys_per_track,
+            limits.total_keys, limits.events, limits.name_bytes,
+        ] {
+            bytes.extend(u32::try_from(n).ok()?.to_le_bytes());
+        }
+        bytes.extend(limits.duration.to_le_bytes());
+        return Some(bytes);
+    }
     let numbers: &[u64; LIMIT_NUMBERS] = numbers.try_into().ok()?;
     let limits = limits(numbers)?;
     let summary = match decode_with_signed_limits(payload, limits.into()) {

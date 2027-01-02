@@ -407,6 +407,7 @@ public final class LoomRustSession {
     private var lazyRowResources: LazyRowResources?
     public private(set) var lazyForEaches: [Element] = []
     public private(set) var lazyListGeneration = 0
+    private(set) var listStyleGeneration = 0
     package var hasLazyRowResources: Bool { lazyRowResources?.isActive == true }
     package func hasLazyRowResources(for list: Element) -> Bool { lazyRowResources?.bindings[ObjectIdentifier(list)] != nil }
     package var hasPendingLazyRowRemovals: Bool { lazyRowResources?.awaitsRetirement == true }
@@ -523,6 +524,11 @@ public final class LoomRustSession {
     public func listCount(of name: String) -> Int? { document.slot(named: name).flatMap { listCount($0) } }
 
     public func set(_ name: String, _ value: Value) { if let s = document.slot(named: name) { set(slot: s, value) } }
+
+    public func publishViewSize(_ size: CGSize) {
+        guard !pageRefused, !isPreparingLazyRowResource, document.meta["widthState"] != nil || document.meta["heightState"] != nil else { return }
+        send([.int(0), .null, .double(size.width), .double(size.height)] + (askedCurve?.event ?? []))
+    }
 
     public func set(_ name: String, _ value: Value, animation: Double) {
         guard let s = document.slot(named: name) else { return }
@@ -922,6 +928,7 @@ public final class LoomRustSession {
             if element.kind == .forEach || element.kind.isScroll { element.scrollInstance = id }
             current[id] = element
             if rows != UInt32.max {
+                if flags & 4 != 0 { self.listStyleGeneration &+= 1 }
                 if element.isLazy {
                     element.lazyRows?.removeAll(keepingCapacity: true)
                     element.lazyRows?.append(contentsOf: repeatElement(nil, count: rows))
@@ -1032,12 +1039,6 @@ public final class LoomRustSession {
     private lazy var readsWall = document.functions.contains("time.now")
     private(set) var clockNotice: LoomAlignedClock?
     private(set) var wallTimer: DispatchSourceTimer?
-    private var wallClocks = 0 {
-        didSet {
-            clockNotice = wallClocks == 0 ? nil : clockNotice ?? LoomAlignedClock { [weak self] in _ = self?.send([.int(13)]) }
-            followWall()
-        }
-    }
     private(set) var wallAhead = Double.nan
     private func moment() -> Value {
         guard readsWall else { return .double(clock) }
@@ -1581,7 +1582,7 @@ public final class LoomRustSession {
     private func followWall() {
         wallTimer?.cancel()
         wallTimer = nil
-        guard wallClocks > 0, cancelWake != nil, LoomStandardLibrary.wallTime == nil else { return }
+        guard clockNotice != nil, cancelWake != nil, LoomStandardLibrary.wallTime == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: .main), deadline = due, wait = max(0, deadline - elapsed)
         timer.setEventHandler { [weak self] in
             if let self, self.due == deadline, deadline - self.elapsed > 0.1 { self.wake() }
@@ -1589,12 +1590,6 @@ public final class LoomRustSession {
         timer.schedule(wallDeadline: .now() + wait, leeway: Self.leeway(wait))
         timer.resume()
         wallTimer = timer
-    }
-
-    private func watchWall(_ args: [Value], _ call: LoomCall, emit: @escaping (Value) -> Void) -> () -> Void {
-        guard args.count < 2 || args[1].isTruthy else { return {} }
-        wallClocks += 1
-        return { [weak self] in self?.wallClocks -= 1 }
     }
 
     private func release(_ command: [Value]) {
@@ -1644,9 +1639,11 @@ public final class LoomRustSession {
               (changed.last ?? -1) < slots, zip(changed, changed.dropFirst()).allSatisfy(<), let effects = reader.count() else { return nil }
         var actions: [() -> Void] = []
         var activated = false, ranAction = false
+        var watchWall: Bool?
         for _ in 0 ..< effects {
-            guard let tag = reader.byte(), tag <= 9 || tag == 128 || tag == 130 || tag == 131 else { return nil }
-            let kind = tag & 127
+            guard let tag = reader.byte(), tag <= 11 || tag == 128 || tag == 130 || tag == 131 else { return nil }
+            let wall = tag == 10 || tag == 11
+            let kind = wall ? 4 : tag & 127
             activated = activated || tag >= 128
             ranAction = ranAction || kind == 2
             if kind == 5 || kind == 6 {
@@ -1677,7 +1674,8 @@ public final class LoomRustSession {
                 guard let index = reader.count(), index < slots, let generation = reader.integer(8), generation <= Int.max else { return nil }
                 slot = index; request = generation
             }
-            guard let name = reader.text(), let args = reader.values() else { return nil }
+            if wall { watchWall = tag == 11 }
+            guard let name = wall ? "time.now" : reader.text(), let args = reader.values() else { return nil }
             actions.append { [request, branch, slot] in
                 if kind == 0, self.request([.string("awaiting"), .int(Int(request)), .int(branch)]) == nil { return }
                 let outer = self.directInput
@@ -1716,6 +1714,10 @@ public final class LoomRustSession {
         }
         if !changed.isEmpty { dirty = true }
         let pageID = actions.isEmpty ? nil : handle?.id
+        if let watchWall, !subscriptions.isEmpty, watchWall != (clockNotice != nil) {
+            clockNotice = watchWall ? LoomAlignedClock { [weak self] in _ = self?.send([.int(13)]) } : nil
+            if deadline == due { followWall() }
+        }
         schedule(deadline)
         runtime?.pageChanged(changed, animation: Double(ms) / 1000, previous: previous)
         for action in actions {
@@ -1763,6 +1765,10 @@ extension LoomRustSession {
         generation &+= 1
         guard !subscriptions.isEmpty else { return }
         if suspending { suspended = subscriptions.map { $0?.args ?? [] } }
+        if clockNotice != nil {
+            clockNotice = nil
+            followWall()
+        }
         release([.string("suspend"), .bool(suspending)])
         let old = subscriptions
         subscriptions = []
@@ -1824,7 +1830,7 @@ extension LoomRustSession {
             let old = subscriptions[i], previous = old?.args ?? (suspended.indices.contains(i) ? suspended[i] : nil)
             subscriptions[i] = (request, args, nil)
             old?.cancel?()
-            guard live(i, request, pageID), let subscribe = bindings?.sources[Int(document.sources[i].function)] ?? (runsInRust(document.sources[i]) ? watchWall : nil) else { return }
+            guard live(i, request, pageID), let subscribe = bindings?.sources[Int(document.sources[i].function)] else { return }
             let slotName = document.state[slot].name
             let call = LoomCall(origin: delegate, current: read(slot), previous: previous, trust: trust, send: sender())
             let cancel = subscribe(args, call) { [weak self] value in

@@ -615,3 +615,22 @@ fn a_right_click_during_a_drag_keeps_the_drag() {
     screen.up(150., 50.);
     assert_eq!(screen.take(), ["changed 0.16", "changed 3"]);
 }
+
+#[test]
+fn disabling_the_volume_slider_freezes_a_drag() {
+    let source = include_str!("../../../../Tests/Fixtures/interaction-volume-slider.loom");
+    let mut screen = Screen::open(source, surface(300., 400.));
+    let slider = screen.place("volume");
+    let start = crate::desktop_input::at(slider.x + slider.width / 4., slider.y + slider.height / 2.);
+    let end = slider.x + slider.width - slider.width / 4.;
+    screen.down(start.x, start.y);
+    screen.frame();
+    let held = screen.value("volume");
+    assert!(screen.page.session().values().double(held).unwrap() < 50.);
+    screen.set("locked", Input::Bool(true));
+    let volume = screen.page.named_instance("volume").unwrap();
+    assert!(screen.page.hit_target(start, |id, target| id == volume && target.control.disabled).unwrap().is_some());
+    screen.drag_to(end, start.y);
+    screen.up(end, start.y);
+    assert_eq!(screen.value("volume"), held);
+}

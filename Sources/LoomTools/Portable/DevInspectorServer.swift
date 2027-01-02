@@ -39,14 +39,15 @@ public final class DevInspectorServer {
                   let item = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let requestID = (item["id"] as? NSNumber)?.uint64Value ?? (item["id"] as? Int).map(UInt64.init),
                   let name = item["cmd"] as? String,
-                  let command = DevInspectorCommand(rawValue: name) {
+                  let command = DevInspectorCommand(rawValue: name),
+                  let needsInput = item["needsInput"] as? Bool {
                 let request = DevInspectorRequest(command: command, args: item["args"] as? [String: Any] ?? [:])
                 DispatchQueue.main.async { [weak self] in
                     guard let self else {
                         Self.sendReply(opened, requestID, DevInspectorResponse.failure(.malformed))
                         return
                     }
-                    if command.needsInput && !self.inputAllowed() {
+                    if needsInput && !self.inputAllowed() {
                         Self.sendReply(opened, requestID, DevInspectorResponse.failure(.inputDisabled))
                         return
                     }

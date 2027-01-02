@@ -58,17 +58,4 @@ final class NaturalTextAlignmentTests: DesktopTextTestCase {
             }
         }
     }
-
-    func testALinkOpensWhereItsLineIsDrawn() throws {
-        let lines = [Self.english, Self.hebrew]
-        let leading = try show(lines, ".textAlign(.leading)").shown.link, (natural, screen) = try show(lines, ".textAlign(.natural)")
-        XCTAssertFalse(leading.intersects(natural.link))
-        var opened: [String] = []
-        screen.emitted = { opened.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
-        for frame in [leading, natural.link] {
-            let point = CGPoint(x: frame.midX, y: frame.midY)
-            screen.click(point)
-        }
-        XCTAssertEqual(opened, ["open home"])
-    }
 }

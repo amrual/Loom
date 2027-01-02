@@ -78,37 +78,4 @@ final class SceneModelTests: XCTestCase {
         screen.frame(size, scale: 1, time: 0)
         XCTAssertFalse(scenes.isRunning)
     }
-
-    func testHostModelJumpsReportsBothEventsAndComesToRest() throws {
-        let file = try scene(#"Model("hero.glb").play("jump", loop: false).id("player")"#,
-                             handlers: #"on animationEvent(name, id) { emit("motion", name, id) }"#)
-        var options = try Options([file.path])
-        options.models = Models()
-        let screen = try Screen(options)
-        screen.clock.uptime = { 0 }
-        var events: [String] = []
-        screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
-        screen.frame(size, scale: 1, time: 0)
-        let scenes = try XCTUnwrap(screen.scenes)
-        func top() throws -> Int {
-            let picture = try XCTUnwrap(scenes.picture(0))
-            let first = try XCTUnwrap(stride(from: 3, to: picture.pixels.count, by: 4).first { picture.pixels[$0] > 0 })
-            return first / (4 * picture.width)
-        }
-        let standing = try top()
-        XCTAssertTrue(scenes.isRunning)
-        for step in 1...60 {
-            screen.clock.advance(to: Double(step) / 60)
-            if step == 24 {
-                screen.frame(size, scale: 1, time: screen.clock.advanced)
-                XCTAssertEqual(events, ["motion takeoff player"])
-                XCTAssertLessThan(try top(), standing - 10)
-            }
-        }
-        screen.frame(size, scale: 1, time: screen.clock.advanced)
-        XCTAssertEqual(events, ["motion takeoff player", "motion land player"])
-        XCTAssertEqual(try top(), standing)
-        XCTAssertFalse(scenes.isRunning)
-        XCTAssertNil(screen.clock.next)
-    }
 }

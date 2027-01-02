@@ -62,7 +62,7 @@ public extension LoomPictureDrawing {
         #if LOOM_PORTABLE
         private var fonts = Value.null
         private var labels: [String: LoomCoreTextBackend.Label] = [:]
-        private var root = Element.hostedLeaf(kind: .spacer, style: Style(), font: FontSpec(), foreground: nil, size: .zero)
+        private var root = Element(node: 0, kind: .spacer)
         private(set) var drawnFrame = CGRect.null
         #else
         var drawing: LoomPictureDrawing?

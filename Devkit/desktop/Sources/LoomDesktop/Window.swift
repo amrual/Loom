@@ -46,15 +46,20 @@ enum Desktop {
         return shownAt
     }
 
-    static func wait(_ seconds: Double, at index: Int) {
+    @discardableResult static func wait(_ seconds: Double, at index: Int) -> Double {
         let end = playsUntil ?? shownAt + seconds
         if screen?.playsGame == true, end - shownAt > gameFrame {
-            (playsUntil, nextFrame) = (end, shownAt + gameFrame)
+            (playsUntil, shownAt) = (end, shownAt + gameFrame)
+            nextFrame = shownAt
             steps.insert(.wait(seconds), at: index + 1)
+            return gameFrame
         } else if playsUntil != nil {
-            (playsUntil, nextFrame) = (nil, end)
+            let rest = end - shownAt
+            (playsUntil, shownAt, nextFrame) = (nil, end, end)
+            return rest
         } else {
             ahead += seconds
+            return seconds
         }
     }
 
@@ -82,9 +87,7 @@ enum Desktop {
                     return -1
                 }
                 let step = Desktop.steps[Int(index)]
-                perform(step, at: Int(index))
-                if case let .wait(seconds) = step { return max(0, seconds) }
-                return 0
+                return max(0, perform(step, at: Int(index)))
             }
             if let problem { throw problem }
             return captured
@@ -122,7 +125,7 @@ private func takesOfferedKey(_ turn: UInt8, _ name: String, modifiers: UInt32) -
         if stage.menuTakesKey(name, modifiers: modifiers) { return true }
         return name == "menu" ? modifiers & 32 == 0 && stage.openFocusedMenu() : stage.offersKey(name, modifiers: modifiers)
     case 1:
-        if stage.takesKey(name, modifiers: modifiers) { return true }
+        if stage.takesKey(name, modifiers: modifiers) || stage.passesKey(name, modifiers: modifiers) { return true }
         guard name == "[" && modifiers & 28 == 16 && !stage.isWriting || name == "left" && modifiers & 30 == 4 && !stage.screen.editing && !stage.isTyping else { return false }
         goBack()
         return true
@@ -187,8 +190,9 @@ func located(_ asked: [UInt8]) -> [UInt8]? {
 func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
     defer { RunLoopAlarm.follow() }
     defer { Desktop.stage?.tellTyping() }
+    LoomPortableInput.shared.passedPress = nil
     let (whole, number) = (told.whole, told.number)
-    var taken = false, keeps = false, cursor: String?
+    var taken = false, keeps = false, cursor: String?, keepsFocus = false
     Screen.passedToPage = false
     switch (told.first, told.count) {
     case (0, 33):
@@ -201,7 +205,9 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
             taken = true
         case 4: Desktop.stage?.settlePress()
         case 5: Desktop.window.menu?.close()
-        default: taken = stageTakesMouse(kind, p, button: button, clicks: whole(9), modifiers: whole(13))
+        default:
+            taken = stageTakesMouse(kind, p, button: button, clicks: whole(9), modifiers: whole(13))
+            if kind == 1, button == 0, !taken { keepsFocus = Desktop.stage?.focusesPressed(p) == true }
         }
         keeps = taken && (kind == 1 && button < 3 || kind == 0 && button > 0)
         if kind < 3 { cursor = namedCursor(at: p) }
@@ -228,6 +234,8 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
         guard let text = String(bytes: told[29...], encoding: .utf8) else { break }
         let (kind, physical, session) = (whole(1), whole(5), whole(9))
         taken = kind == 4 || session != 0 ? stageTypes(kind, session: session, range: span(whole(13), whole(17)), text: text, selected: span(whole(21), whole(25)), physical: physical) : text.reduce(false) { stageTypes(kind, text: String($1), physical: physical) || $0 }
+    case (8, 18...): taken = String(bytes: told[18...], encoding: .utf8).map { Desktop.stage?.dropExternalText(told[1], $0, at: CGPoint(x: number(2), y: number(10))) == true } ?? false
+    case (9, 27): taken = Screen.Pinch(rawValue: UInt32(told[2])).map { Desktop.stage?.offersPinch(told[1] != 0 ? .rotate : .magnify, CGPoint(x: number(3), y: number(11)), by: number(19), $0) == true } ?? false
     case (5, 1): taken = Desktop.stage?.mayMoveText != false
     case (6, 9), (6, 25):
         if told.count > 9 { Desktop.stage?.stopTyping() }
@@ -235,7 +243,7 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
     default: break
     }
     if Screen.passedToPage { (taken, keeps) = (false, false) }
-    return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0), cursor)
+    return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0) | (keepsFocus ? 8 : 0), cursor)
 }
 
 func letterOffered(_ kind: UInt32, _ text: String, physical: UInt32 = 0) -> Bool {
@@ -269,7 +277,7 @@ func cutPicture() {
     }
 }
 
-func perform(_ step: Options.Step, at index: Int) {
+func perform(_ step: Options.Step, at index: Int) -> Double {
     func press(_ x: Double, _ y: Double, _ secondary: Bool) {
         for kind: UInt32 in 0...2 { loom_host_send_mouse(kind, Float(x), Float(y), secondary, 1) }
     }
@@ -277,7 +285,7 @@ func perform(_ step: Options.Step, at index: Int) {
     case let .click(x, y): press(x, y, false)
     case let .tap(id):
         do {
-            guard let p = try Desktop.holder(of: id)?.tapPoint(id) else { return }
+            guard let p = try Desktop.holder(of: id)?.tapPoint(id) else { return 0 }
             press(Double(p.x), Double(p.y), false)
         } catch {
             Desktop.problem = Desktop.problem ?? error
@@ -300,8 +308,10 @@ func perform(_ step: Options.Step, at index: Int) {
     case let .keyUp(name): if !loom_host_send_key_up(HostKeystroke.name(name)) { Log.warn("unknown key \(name)") }
     case let .files(x, y, paths, released): loom_host_send_files(Float(x), Float(y), paths.joined(separator: "\n"), released)
     case let .wait(seconds):
-        Desktop.wait(seconds, at: index)
-        Desktop.pause?(seconds)
+        let moved = Desktop.wait(seconds, at: index)
+        Desktop.pause?(moved)
+        return moved
     }
+    return 0
 }
 #endif

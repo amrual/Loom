@@ -1153,6 +1153,11 @@ mod tests {
         static HIDDEN: Cell<bool> = const { Cell::new(false) };
         static SHIELD: RefCell<Vec<(u64, Option<u8>)>> = RefCell::default();
         static HELD_AS: Cell<u8> = const { Cell::new(0) };
+        static KINDS: RefCell<Vec<(u64, u8)>> = RefCell::default();
+        static HITS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
+        static ASKED_HITS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
+        static ON_HIT: Cell<Option<u64>> = const { Cell::new(None) };
+        static REFUSES: Cell<Option<&'static str>> = const { Cell::new(None) };
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static PLANES: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
         static SPOKEN: RefCell<Vec<(&'static str, u64, &'static str)>> = RefCell::default();
@@ -1176,6 +1181,19 @@ mod tests {
                     access::loom_access_node(id, 0, node, std::ffi::CString::new(label).unwrap().as_c_str().into(), c"".into(), c"".into());
                 }
             }
+            if about[0] == 8 {
+                if let Some(page) = ON_HIT.take() {
+                    let hide = [Input::Int(loom_bridge::commands::SET), Input::Int(3), Input::Bool(false)];
+                    assert!(loom_bridge::command_page(page, &[Input::Text("send"), Input::Double(0.), Input::List(&hide), Input::Bool(false)]).is_some());
+                    let surface = [Input::Int(200), Input::Int(100), Input::Double(0.), Input::Int(1), Input::Int(1), Input::Int(0), Input::Int(0), Input::Int(0)];
+                    assert!(loom_bridge::command_page(page, &[Input::Text("render"), Input::List(&surface), Input::List(&[])]).is_some());
+                }
+                let refused = REFUSES.get().filter(|slot| about.ends_with(slot.as_bytes())).map(|_| vec![0]);
+                if let Some(answer) = refused.or_else(|| HITS.with_borrow(|hits| hits.iter().find(|(at, _)| *at == host).map(|(_, answer)| answer.clone()))) {
+                    loom_bridge::loom_page_answer(request, answer.as_ptr(), answer.len());
+                }
+                ASKED_HITS.with_borrow_mut(|asked| asked.push((host, about[1..].to_vec())));
+            }
             if about == [5, 5] {
                 if let Some(answer) = MOVES_TEXT.get() {
                     loom_bridge::loom_page_answer(request, [answer].as_ptr(), 1);
@@ -1198,8 +1216,9 @@ mod tests {
                 LINKS.set(LINKS.get() - 1);
                 window::loom_host_link(if LINKS.get() > 0 { 0. } else { f64::INFINITY });
             }
+            let as_told = KINDS.with_borrow(|kinds| kinds.iter().find(|(at, _)| *at == host).map_or(HELD_AS.get(), |&(_, kind)| kind));
             let held = HELD.with_borrow(|held| held.iter().filter(|(at, ..)| *at == host).map(|&(_, slot, page)| {
-                [&(slot.len() as u32).to_le_bytes(), slot.as_bytes(), &page.to_le_bytes(), &[HELD_AS.get()]].concat()
+                [&(slot.len() as u32).to_le_bytes(), slot.as_bytes(), &page.to_le_bytes(), &[as_told]].concat()
             }).collect::<Vec<_>>());
             let views = VIEWS.with_borrow(|views| views.iter().find(|(at, _)| *at == host).map(|(_, views)| views.clone()));
             let shield = SHIELD.with_borrow(|shield| shield.iter().find(|(at, _)| *at == host).map_or(Some(0), |(_, bits)| *bits));
@@ -1532,11 +1551,38 @@ mod tests {
     }
 
     #[test]
+    fn a_cursor_answer_may_also_say_that_the_field_keeps_its_focus() {
+        two(|cx, _, _| {
+            let page = page_with(7, "import ui\nstate value = 50.0\nVStack(spacing: 0) { Rect().frame(width: 200, height: 40).onTap { ui.focus(\"level\") } Slider(value: $value, min: 0, max: 100).id(\"level\").frame(width: 200, height: 40) Rect().frame(width: 200, height: 20) }", &[]);
+            VIEWS.set(vec![(7, Vec::new())]);
+            HIDDEN.set(true);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            for (flags, keeps) in [(8, true), (0, false)] {
+                OFFERS.set(Some(vec![0]));
+                click_at(cx, window, 20.);
+                hovers(cx, window, answer(flags, APP), 90., None);
+                assert_eq!(shown_cursor(), APP, "{flags}");
+                click_at(cx, window, 90.);
+                let before = taps(page);
+                VisualTestContext::from_window(window, cx).simulate_keystrokes("right");
+                cx.run_until_parked();
+                assert_eq!(taps(page) != before, keeps, "{flags}");
+            }
+            HIDDEN.take();
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
     fn a_cursor_answer_of_a_wrong_length_or_kind_takes_nothing_and_names_none() {
         led_for_cursors(|cx, window, page, _| {
             let wrong = [
                 vec![], vec![1, 6], vec![1, 6, 0, 0], [answer(1, APP).unwrap(), vec![0]].concat(),
-                answer(8, APP).unwrap(), answer(1, 19).unwrap(), answer(1, u32::MAX).unwrap(), answer(1, 0x0100).unwrap(),
+                answer(16, APP).unwrap(), answer(0x88, APP).unwrap(), answer(1, 19).unwrap(), answer(1, u32::MAX).unwrap(), answer(1, 0x0100).unwrap(),
             ];
             for told in wrong {
                 let before = taps(page);
@@ -2401,10 +2447,12 @@ mod tests {
             VIEWS.set(vec![(7, Vec::new())]);
             stir_host(page);
             draw(cx, window);
-            for answer in [None, Some(vec![]), Some(vec![0]), Some(vec![9]), Some(vec![1, 1])] {
+            for answer in [None, Some(vec![]), Some(vec![0]), Some(vec![17]), Some(vec![0x81]), Some(vec![1, 1])] {
                 let (is_heard, told) = click(cx, answer.clone());
                 assert!(is_heard && !told.is_empty(), "{answer:?}");
             }
+            let (is_heard, _) = click(cx, Some(vec![9]));
+            assert!(!is_heard, "a taken press that keeps the focus of a field is not heard by the page");
             let (is_heard, told) = click(cx, Some(vec![1]));
             assert!(!is_heard, "a taken press is not heard by the page");
             let kinds = told.iter().map(|told| u32::from_le_bytes(told[2..6].try_into().unwrap())).collect::<Vec<_>>();
@@ -2656,7 +2704,7 @@ mod tests {
             open_pages(cx, &[(7, outer)]);
             let window = handle(7).unwrap();
             assert_eq!(labelled(&heard_rows(cx, window)), ["Above", "Shown", "Below"]);
-            for unknown in [4, 6, 255] {
+            for unknown in [4, 6, 20, 32, 64, 255] {
                 HELD_AS.set(unknown);
                 HELD.set(vec![(7, "elsewhere", inner)]);
                 stir(outer);
@@ -2696,6 +2744,252 @@ mod tests {
             draw(cx, window);
             assert!([middle, inner].into_iter().all(|page| loom_bridge::seat_page(page).is_some()), "both are free");
             assert!([outer, middle, inner].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    const HEARS: &str = "state taps = 0\nstate menus = 0\nstate hovers = 0\n";
+    const LAYS: &str = ".fillWidth().fillHeight().onTap { taps = taps + 1 }.onMenu { menus = menus + 1 }.onHover { hovers = hovers + 1 }";
+    const PHOTO_SCROLLS: &str = "ScrollView { VStack(spacing: 0) { ZStack { Media(\"photo\").fillWidth().fillHeight() }.fillWidth().frame(height: 300).onTap { taps = taps + 1 }.onMenu { menus = menus + 1 }.onHover { hovers = hovers + 1 }; Rect().frame(height: 900) } }.fillWidth().fillHeight()";
+    const AROUND_VIEW: &str = "ZStack { Media(\"inner\").fillWidth().fillHeight() }.fillWidth().fillHeight()";
+
+    type Rows<'a> = &'a [(u8, Option<&'a [u8]>)];
+
+    fn used(names: &'static [&str], documents: &[String], rows: Rows<'_>) -> (Vec<String>, Vec<(u64, Vec<u8>)>) {
+        let (documents, rows) = (documents.to_vec(), rows.iter().map(|&(kind, answer)| (kind, answer.map(<[u8]>::to_vec))).collect::<Vec<_>>());
+        let found = std::rc::Rc::new(RefCell::new((Vec::new(), Vec::new())));
+        let told = found.clone();
+        two(move |cx, _, _| {
+            let pages: Vec<u64> = documents.iter().enumerate().map(|(at, document)| page_of(7 + at as u64, document)).collect();
+            let slots = ["photo", "inner"];
+            HELD.set(pages.windows(2).enumerate().map(|(at, pair)| (7 + at as u64, slots[at], pair[1])).collect());
+            KINDS.set(rows.iter().enumerate().map(|(at, &(kind, _))| (7 + at as u64, kind)).collect());
+            HITS.set(rows.iter().enumerate().filter_map(|(at, (_, answer))| Some((7 + at as u64, answer.clone()?))).collect());
+            open_pages(cx, &[(7, pages[0])]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            draw(cx, window);
+            ASKED_HITS.take();
+            let state = |page: u64| loom_bridge::with_page_snapshot(page, |page| page.session.state().iter().map(|value| format!("{value:?}")).collect::<Vec<_>>()).unwrap();
+            let before: Vec<_> = pages.iter().map(|&page| state(page)).collect();
+            let at = point(px(100.), px(50.));
+            let mut visual = VisualTestContext::from_window(window, cx);
+            visual.simulate_mouse_move(at, None, Default::default());
+            for button in [MouseButton::Left, MouseButton::Right] {
+                visual.simulate_mouse_down(at, button, Default::default());
+                visual.simulate_mouse_up(at, button, Default::default());
+            }
+            cx.run_until_parked();
+            let mut heard = Vec::new();
+            for ((name, &page), before) in names.iter().zip(&pages).zip(before) {
+                let changed = state(page).iter().zip(before).map(|(now, then)| *now != then).collect::<Vec<_>>();
+                heard.extend(["tap", "menu", "hover"].iter().zip(changed).filter(|(_, changed)| *changed).map(|(event, _)| format!("{name} {event}")));
+            }
+            heard.sort();
+            *told.borrow_mut() = (heard, ASKED_HITS.take());
+            HELD.take();
+            KINDS.take();
+            HITS.take();
+            assert!(pages.into_iter().rev().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+        found.take()
+    }
+
+    fn photo_over_page(row: (u8, Option<&[u8]>)) -> (Vec<String>, Vec<(u64, Vec<u8>)>) {
+        let documents = [format!("{HEARS}{PHOTO_SCROLLS}"), format!("{HEARS}Text(\"photo\"){LAYS}")];
+        used(&["page", "photo"], &documents, &[row])
+    }
+
+    const PAGE_HEARS: [&str; 3] = ["page hover", "page menu", "page tap"];
+    const PHOTO_HEARS: [&str; 4] = ["page hover", "photo hover", "photo menu", "photo tap"];
+
+    #[test]
+    fn a_held_page_that_asks_nothing_takes_the_pointer() {
+        let (heard, asked) = photo_over_page((2, Some(&[0])));
+        assert_eq!((heard, asked), (PHOTO_HEARS.map(String::from).to_vec(), Vec::new()));
+    }
+
+    #[test]
+    fn a_held_page_that_asks_its_host_takes_the_pointer_only_on_yes() {
+        let (heard, asked) = photo_over_page((18, Some(&[1])));
+        assert_eq!(heard, PHOTO_HEARS);
+        assert!(!asked.is_empty());
+        for (host, about) in asked {
+            assert_eq!((host, &about[..]), (7, &*[&100_f64.to_le_bytes()[..], &50_f64.to_le_bytes(), b"photo"].concat()));
+        }
+        assert_eq!(photo_over_page((18, Some(&[0]))).0, PAGE_HEARS);
+    }
+
+    #[test]
+    fn a_cut_unknown_or_malformed_answer_gives_the_held_page_nothing() {
+        for answer in [None, Some(&[][..]), Some(&[2]), Some(&[255]), Some(&[1, 1]), Some(&[1, 0])] {
+            assert_eq!(photo_over_page((18, answer)).0, PAGE_HEARS, "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn a_held_page_inside_a_held_page_is_asked_of_the_page_that_holds_it() {
+        let documents = [format!("{HEARS}{PHOTO_SCROLLS}"), format!("{HEARS}{AROUND_VIEW}"), format!("{HEARS}Text(\"photo\"){LAYS}")];
+        let heard = |photo: &[u8], inner: &[u8]| used(&["page", "photo", "inner"], &documents, &[(18, Some(photo)), (18, Some(inner))]);
+        let (taken, asked) = heard(&[1], &[1]);
+        assert_eq!(taken, ["inner hover", "inner menu", "inner tap", "page hover"]);
+        assert_eq!(asked.iter().map(|(host, about)| (*host, &about[16..])).collect::<std::collections::BTreeSet<_>>(), [(7, &b"photo"[..]), (8, b"inner")].into());
+        assert_eq!(heard(&[1], &[0]).0, ["page hover", "page menu"]);
+        let (taken, asked) = heard(&[0], &[1]);
+        assert_eq!(taken, PAGE_HEARS);
+        assert!(asked.iter().all(|(host, _)| *host == 7));
+    }
+
+    fn one_over_another(test: impl FnOnce(&mut VisualTestContext, [u64; 3]) + 'static) {
+        two(|cx, _, _| {
+            let above = format!("{HEARS}state shown = true\nZStack {{ Media(\"photo\").fillWidth().fillHeight()\nif shown {{ Media(\"inner\").fillWidth().fillHeight() }} }}{LAYS}");
+            let held = format!("{HEARS}Text(\"photo\"){LAYS}");
+            let pages = [page_of(7, &above), page_of(8, &held), page_of(9, &held)];
+            HELD.set(vec![(7, "photo", pages[1]), (7, "inner", pages[2])]);
+            KINDS.set(vec![(7, 18)]);
+            HITS.set(vec![(7, vec![1])]);
+            open_pages(cx, &[(7, pages[0])]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            draw(cx, window);
+            ASKED_HITS.take();
+            test(&mut VisualTestContext::from_window(window, cx), pages);
+            REFUSES.take();
+            HELD.take();
+            KINDS.take();
+            HITS.take();
+            assert!(pages.into_iter().rev().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    fn pressed_on(cx: &mut VisualTestContext, pages: [u64; 3]) -> [bool; 3] {
+        let before = pages.map(taps_of);
+        cx.simulate_click(point(px(100.), px(50.)), Default::default());
+        cx.run_until_parked();
+        let after = pages.map(taps_of);
+        std::array::from_fn(|at| after[at] != before[at])
+    }
+
+    #[test]
+    fn of_two_held_pages_over_each_other_a_press_goes_to_the_first_that_takes_the_point() {
+        one_over_another(|cx, pages| {
+            let mut taken = Vec::new();
+            for (refuses, answer) in [(None, 1), (Some("inner"), 1), (None, 0)] {
+                REFUSES.set(refuses);
+                HITS.set(vec![(7, vec![answer])]);
+                taken.push(pressed_on(cx, pages));
+            }
+            assert_eq!(taken, [[false, false, true], [false, true, false], [true, false, false]]);
+        });
+    }
+
+    #[test]
+    fn a_held_page_above_that_is_gone_before_the_press_leaves_it_to_the_one_beneath() {
+        for is_hidden in [false, true] {
+            one_over_another(move |cx, pages| {
+                cx.simulate_mouse_move(point(px(100.), px(50.)), None, Default::default());
+                cx.run_until_parked();
+                let asked = ASKED_HITS.take();
+                assert!(!asked.is_empty() && asked.iter().all(|(_, about)| about.ends_with(b"inner")), "{asked:?}");
+                if is_hidden {
+                    let hide = [Input::Int(loom_bridge::commands::SET), Input::Int(3), Input::Bool(false)];
+                    assert!(loom_bridge::command_page(pages[0], &[Input::Text("send"), Input::Double(0.), Input::List(&hide), Input::Bool(false)]).is_some());
+                } else {
+                    HELD.set(vec![(7, "photo", pages[1])]);
+                }
+                stir(pages[0]);
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.run_until_parked();
+                assert_eq!(pressed_on(cx, pages), [false, true, false]);
+            });
+        }
+    }
+
+    fn photo_stage(page_source: &str, test: impl FnOnce(&mut VisualTestContext, [u64; 2]) + 'static) {
+        let documents = [format!("{HEARS}{page_source}"), format!("{HEARS}Text(\"photo\"){LAYS}")];
+        two(move |cx, _, _| {
+            let pages = [page_of(7, &documents[0]), page_of(8, &documents[1])];
+            HELD.set(vec![(7, "photo", pages[1])]);
+            KINDS.set(vec![(7, 18)]);
+            HITS.set(vec![(7, vec![1])]);
+            open_pages(cx, &[(7, pages[0])]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            draw(cx, window);
+            ASKED_HITS.take();
+            test(&mut VisualTestContext::from_window(window, cx), pages);
+            HELD.take();
+            KINDS.take();
+            HITS.take();
+            assert!(pages.into_iter().rev().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    fn taps_of(page: u64) -> String {
+        loom_bridge::with_page_snapshot(page, |page| format!("{:?}", page.session.state()[0])).unwrap()
+    }
+
+    #[test]
+    fn a_held_page_keeps_the_press_it_took_without_being_asked_again() {
+        photo_stage(PHOTO_SCROLLS, |cx, [page, photo]| {
+            let before = [page, photo].map(taps_of);
+            cx.simulate_mouse_down(point(px(100.), px(50.)), MouseButton::Left, Default::default());
+            cx.run_until_parked();
+            let asked = ASKED_HITS.take().len();
+            assert!(asked > 0);
+            HITS.set(vec![(7, vec![0])]);
+            cx.simulate_mouse_move(point(px(101.), px(50.)), Some(MouseButton::Left), Default::default());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            assert_eq!(ASKED_HITS.take(), []);
+            cx.simulate_mouse_up(point(px(101.), px(50.)), MouseButton::Left, Default::default());
+            cx.run_until_parked();
+            assert_eq!(taps_of(page), before[0]);
+            assert_ne!(taps_of(photo), before[1]);
+        });
+    }
+
+    #[test]
+    fn a_held_page_is_asked_anew_at_every_event_and_not_while_the_pointer_rests() {
+        photo_stage(PHOTO_SCROLLS, |cx, [page, photo]| {
+            let click = |cx: &mut VisualTestContext| {
+                cx.simulate_click(point(px(100.), px(50.)), Default::default());
+                cx.run_until_parked();
+            };
+            click(cx);
+            let tapped = [page, photo].map(taps_of);
+            ASKED_HITS.take();
+            HITS.set(vec![(7, vec![0])]);
+            click(cx);
+            assert_ne!(taps_of(page), tapped[0]);
+            assert_eq!(taps_of(photo), tapped[1]);
+            HITS.set(vec![(7, vec![1])]);
+            ASKED_HITS.take();
+            cx.simulate_mouse_move(point(px(100.), px(50.)), None, Default::default());
+            cx.run_until_parked();
+            assert_eq!(ASKED_HITS.take().len(), 1);
+            for _ in 0..3 {
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+                cx.run_until_parked();
+            }
+            assert_eq!(ASKED_HITS.take(), []);
+        });
+    }
+
+    const HIDES: &str = "state shown = true\nScrollView { VStack(spacing: 0) { ZStack { if shown { Media(\"photo\").fillWidth().fillHeight() } }.fillWidth().frame(height: 300).onTap { taps = taps + 1 } } }.fillWidth().fillHeight()";
+
+    #[test]
+    fn a_held_page_whose_view_is_gone_when_its_host_has_answered_takes_nothing() {
+        photo_stage(HIDES, |cx, [page, photo]| {
+            let before = [page, photo].map(taps_of);
+            ON_HIT.set(Some(page));
+            cx.simulate_click(point(px(100.), px(50.)), Default::default());
+            cx.run_until_parked();
+            assert!(ON_HIT.get().is_none());
+            assert_eq!(taps_of(photo), before[1]);
+            assert_ne!(taps_of(page), before[0]);
         });
     }
 
@@ -4439,6 +4733,78 @@ mod tests {
         });
         drops::drop_no_more();
         pinch::forget();
+    }
+
+    #[test]
+    fn a_dragged_text_is_offered_to_the_app_before_the_page_takes_it() {
+        use gpui::{ExternalContentKinds, FileDropEvent};
+        two(|cx, _, _| {
+            let page = page_of(7, r#"Rect().fillWidth().fillHeight().onDrop { emit("dropped", files, text) }.onDropHover { emit("hover", hovering) }"#);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            let position = point(px(50.), px(40.));
+            let send = |cx: &mut TestAppContext, events: Vec<FileDropEvent>| {
+                for event in events {
+                    cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::FileDrop(event), cx)).unwrap();
+                    draw(cx, window);
+                }
+                (ABOUT.take().into_iter().filter(|about| about.starts_with(&[5, 8])).collect::<Vec<_>>(), format!("{:?}", TOLD.take().into_iter().map(|(_, told)| String::from_utf8_lossy(&told).into_owned()).collect::<Vec<_>>()))
+            };
+            let enter = || FileDropEvent::ContentEntered { position, kinds: ExternalContentKinds { text: true, image: false } };
+            let submit = || FileDropEvent::ContentSubmit { position, item: gpui::ClipboardItem::new_string("a dropped word".to_owned()) };
+            let offer = |phase: u8, text: &str| [&[5, 8, phase][..], &50_f64.to_le_bytes(), &40_f64.to_le_bytes(), text.as_bytes()].concat();
+
+            OFFERS.set(Some(vec![1]));
+            ABOUT.take();
+            let (asked, told) = send(cx, vec![enter()]);
+            assert!(asked.contains(&offer(0, "")), "{asked:?}");
+            assert!(!told.contains("hover"), "{told}");
+            let (asked, told) = send(cx, vec![submit()]);
+            assert!(asked.contains(&offer(1, "a dropped word")), "{asked:?}");
+            assert!(!told.contains("a dropped word"), "{told}");
+
+            OFFERS.set(Some(vec![0]));
+            let (_, told) = send(cx, vec![enter()]);
+            assert!(told.contains("hover"), "{told}");
+            OFFERS.set(Some(vec![1]));
+            let (_, told) = send(cx, vec![FileDropEvent::Pending { position }]);
+            assert!(told.contains("hover"), "the app takes the drag, so the page hears it leave: {told}");
+            let (asked, _) = send(cx, vec![FileDropEvent::Exited]);
+            assert!(asked.iter().any(|about| about[2] == 2), "{asked:?}");
+
+            OFFERS.set(Some(vec![0]));
+            let (_, told) = send(cx, vec![enter(), submit()]);
+            assert!(told.contains("a dropped word"), "{told}");
+
+            OFFERS.set(Some(vec![1]));
+            let paths = gpui::ExternalPaths(vec!["/tmp/dropped.png".into()].into());
+            let (asked, told) = send(cx, vec![FileDropEvent::Entered { position, paths }, FileDropEvent::Submit { position }]);
+            assert!(!asked.is_empty() && asked.iter().all(|about| about[2] == 2 && about.len() == 19), "{asked:?}");
+            assert!(told.contains("dropped.png"), "{told}");
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_drop_shield_keeps_a_dragged_text_from_the_page_of_a_view_under_it() {
+        use gpui::{ExternalContentKinds, FileDropEvent};
+        two(|cx, _, _| {
+            let inner = page_of(9, r#"Rect().fillWidth().fillHeight().onDrop { emit("inside", text) }"#);
+            let page = page_of(7, r#"ZStack { Media("inner").fillWidth().fillHeight()
+                Rect().fillWidth().fillHeight().aboveNatives().dropKinds("text").onDrop { emit("shield", text) } }.fillWidth().fillHeight()"#);
+            HELD.set(vec![(7, "inner", inner)]);
+            open_pages(cx, &[(7, page)]);
+            let position = point(px(50.), px(40.));
+            for event in [FileDropEvent::ContentEntered { position, kinds: ExternalContentKinds { text: true, image: false } }, FileDropEvent::ContentSubmit { position, item: gpui::ClipboardItem::new_string("a dropped word".to_owned()) }] {
+                cx.update_window(handle(7).unwrap(), |_, window, cx| window.dispatch_event(PlatformInput::FileDrop(event), cx)).unwrap();
+            }
+            let told: Vec<_> = TOLD.take().into_iter().filter(|(_, told)| told.windows(14).any(|part| part == b"a dropped word")).map(|(host, _)| host).collect();
+            assert_eq!(told, [7]);
+            HELD.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+            assert!(loom_bridge::loom_bridge_free(inner));
+        });
     }
 
     #[test]

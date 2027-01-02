@@ -39,6 +39,50 @@ pub struct Slot {
 pub struct Held {
     pub page: u64,
     pub passes_through: bool,
+    pub asks: bool,
+}
+
+const HIT: u8 = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Heard {
+    page: u64,
+    at: Point,
+    takes: bool,
+}
+
+fn under(page: u64, at: Point) -> Option<(Vec<(String, InstanceId, bool, Point)>, bool)> {
+    with(page, |page| {
+        let targets = pointer::targets(page, at, None, &[])?;
+        if targets.bar.is_some() { return None; }
+        let mut under = Vec::new();
+        let is_whole = pointer::inner_at(page, targets.children, |name, slot, local| {
+            under.push((name.to_owned(), slot.id, slot.blocks, local));
+            Some(None)
+        }).is_some();
+        Some((under, is_whole))
+    })
+}
+
+fn lets(held: Held, at: Point) -> Option<bool> {
+    Some(!held.passes_through || pointer::takes_pointer(held.page, at.x, at.y, 0)?)
+}
+
+pub fn ask_hits(page: u64, at: Point, mut heard: Vec<Heard>, inner: impl Fn(&str, Point) -> Option<Held>, stops: impl Fn(Held) -> bool) -> Vec<Heard> {
+    for (name, _, blocks, local) in under(page, at).map(|(under, _)| under).unwrap_or_default() {
+        if let Some(held) = inner(&name, local) && lets(held, local) == Some(true) {
+            let known = heard.iter().find(|told| told.page == held.page && told.at == local).map(|told| told.takes);
+            let takes = !held.asks || known.unwrap_or_else(|| {
+                let told = [&[HIT][..], &local.x.to_le_bytes(), &local.y.to_le_bytes(), name.as_bytes()].concat();
+                let takes = crate::ask_children(page, told).as_deref() == Some(&[1]);
+                heard.push(Heard { page: held.page, at: local, takes });
+                takes
+            });
+            if takes && stops(held) { break; }
+        }
+        if blocks { break; }
+    }
+    heard
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -109,6 +153,7 @@ pub struct Holder {
     keys_to: Option<u64>,
     gesture: wheel::Gesture,
     drag: drops::Drag,
+    heard: Vec<Heard>,
 }
 
 fn with<T>(page: u64, work: impl FnOnce(&mut Page<'static>) -> Option<T>) -> Option<T> {
@@ -150,7 +195,7 @@ pub fn holds_slot(page: u64, name: &str) -> bool {
 
 impl Holder {
     pub fn new(page: u64) -> Self {
-        Self { page, at: Point::default(), rests: false, under: None, press: None, began: Point::default(), right: None, keys: Keys::Own, keys_to: None, gesture: Default::default(), drag: Default::default() }
+        Self { page, at: Point::default(), rests: false, under: None, press: None, began: Point::default(), right: None, keys: Keys::Own, keys_to: None, gesture: Default::default(), drag: Default::default(), heard: Vec::new() }
     }
 
     pub fn under(&self) -> Option<u64> {
@@ -203,25 +248,17 @@ impl Holder {
     }
 
     pub fn ground(&self, at: Point, holds_views: bool, inner: impl Fn(&str, Point) -> Option<Held>) -> Ground {
-        with(self.page, |page| {
-            let targets = pointer::targets(page, at, None, &[])?;
-            if targets.bar.is_some() { return None; }
-            let mut is_over_view = false;
-            let found = pointer::inner_at(page, targets.children, |name, slot, local| {
-                let refused = Some((!slot.blocks).then_some(None));
-                let Some(held) = inner(name, local) else {
-                    is_over_view |= holds_views;
-                    return refused?;
-                };
-                if held.passes_through && !pointer::takes_pointer(held.page, local.x, local.y, 0)? { return refused? }
-                Some(Some(held.page))
-            })?;
-            Some(match found {
-                Some((next, _, local)) => Ground::Inner(next, local),
-                None if !is_over_view && page.is_window_background(at).ok()? => Ground::Free,
-                None => Ground::Taken,
-            })
-        }).unwrap_or(Ground::Taken)
+        let mut is_over_view = false;
+        let found = self.pick(at, |name, local| {
+            let held = inner(name, local);
+            is_over_view |= holds_views && held.is_none();
+            held
+        });
+        match found {
+            Some(Some((next, local))) => Ground::Inner(next.page, local),
+            Some(None) if !is_over_view && with(self.page, |page| page.is_window_background(at).ok()) == Some(true) => Ground::Free,
+            _ => Ground::Taken,
+        }
     }
 
     pub fn stand(&self, page: u64, inner: impl Fn(&str) -> Option<Held>) -> Option<Stand> {
@@ -359,17 +396,37 @@ impl Holder {
     }
 
     fn choose(&self, at: Point, inner: &impl Fn(&str, Point) -> Option<Held>) -> Option<Inner> {
-        with(self.page, |page| {
-            let targets = pointer::targets(page, at, None, &[])?;
-            if targets.bar.is_some() { return None; }
-            let (next, slot, _) = pointer::inner_at(page, targets.children, |name, slot, local| {
-                let refused = Some((!slot.blocks).then_some(None));
-                let Some(held) = inner(name, local) else { return refused? };
-                if held.passes_through && !pointer::takes_pointer(held.page, local.x, local.y, 0)? { return refused? }
-                Some(Some(held.page))
-            })??;
-            Some(Inner { page: next, media: slot.id })
-        })
+        self.pick(at, inner)?.map(|(held, _)| held)
+    }
+
+    fn pick(&self, at: Point, mut inner: impl FnMut(&str, Point) -> Option<Held>) -> Option<Option<(Inner, Point)>> {
+        let (under, is_whole) = under(self.page, at)?;
+        for (name, media, blocks, local) in under {
+            if let Some(held) = inner(&name, local)
+                && lets(held, local)?
+                && (!held.asks || self.heard.iter().any(|told| told.page == held.page && told.at == local && told.takes))
+            {
+                return Some(Some((Inner { page: held.page, media }, local)));
+            }
+            if blocks { return None; }
+        }
+        is_whole.then_some(None)
+    }
+
+    pub fn heard(&self) -> Vec<Heard> {
+        self.heard.clone()
+    }
+
+    pub fn hear(&mut self, heard: Vec<Heard>) {
+        self.heard = heard;
+    }
+
+    pub fn at(&self) -> Point {
+        self.at
+    }
+
+    pub fn settles(&self) -> Option<Point> {
+        (self.rests && self.press.is_none() && self.right.is_none()).then_some(self.at)
     }
 
     fn enter(&mut self, target: Option<Inner>, at: Point, steps: &mut Vec<Step>) {
@@ -457,7 +514,7 @@ mod tests {
     }
 
     fn held(inner: &[(&str, bool, PointerPage)], name: &str) -> Option<Held> {
-        inner.iter().find(|held| held.0 == name).map(|held| Held { page: held.2.0, passes_through: held.1 })
+        inner.iter().find(|held| held.0 == name).map(|held| Held { page: held.2.0, passes_through: held.1, asks: false })
     }
 
     fn told(page: &'static str, pointer: Pointer, x: f64, y: f64) -> Told {

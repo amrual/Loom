@@ -8081,6 +8081,81 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
+fn rows_with_flipped_icons_pack_and_replay_as_images() {
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let source = r##"
+state rows = range(30)
+ScrollView {
+    List {
+        for i in rows key i {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image("pic").frame(width: 40, height: 40)
+                    VStack(spacing: 2, alignment: .leading) {
+                        HStack(spacing: 4) {
+                            Text("Row " + str(i)).font(size: 14).color("#111111")
+                            Spacer()
+                            Image("pic").frame(width: 12, height: 12).scale(x: 1, y: -1)
+                            Image("pic").frame(width: 12, height: 12).scale(x: 1, y: -1)
+                            Text("12:00").font(size: 12).color("#666666")
+                        }.fillWidth()
+                        Text("Message preview " + str(i)).font(size: 13).color("#555555")
+                    }.grow()
+                }.padding(10).frame(height: 69).fillWidth()
+                Rect().fill("#0000001a").frame(height: 1).fillWidth()
+            }.frame(width: 360, height: 70).id("row-" + str(i)).transition("|fade/0.1/easeOut")
+        }
+    }
+}.frame(width: 360, height: 800)
+"##;
+    let bytes = scroll_document(source);
+    let mut rows = KeptRows::open(&bytes, 0);
+    HOST_IMAGES.with_borrow_mut(|host| host.shared = shared_image(71));
+    rows.surface.viewport = Size { width: 360., height: 800. };
+    rows.surface.grid.backing = 2.;
+    let instance = {
+        let s = rows.page.snapshot().unwrap();
+        (0..s.session.instances().len()).find(|&i| s.layout.element(i).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll)).unwrap() as u32
+    };
+    let screen = Surface { width: 360., height: 800., scale: 2., effects: true };
+    let mut host = NativeHost::default();
+    let host_bytes = scroll_document(r##"ZStack { Media("list").frame(width: 360, height: 800) }.frame(width: 360, height: 800)"##);
+    let mut outer = Page::open_bytes(&host_bytes, Trust::App, &[], &[], rows.surface, &mut host).unwrap();
+    outer.set_scene_only(true);
+    let mut presenter = Presenter::default();
+    let mut packed_rows = 0usize;
+    let mut replayed_total = 0usize;
+    let mut turned_count = 0usize;
+    let mut step_log = Vec::new();
+    for (step, distance) in [0., 20., 20., 20., 20.].into_iter().enumerate() {
+        rows.surface.now += 1. / 60.;
+        let snapshot = rows.page.step(&[], &[Scroll { instance, distance }], rows.surface, &mut rows.host).unwrap();
+        let child = rows.native.proof_scene(&snapshot).unwrap();
+        let parent = outer.step(&[], &[], rows.surface, &mut host).unwrap();
+        let mut hosted = Vec::new();
+        loom_render::page_paint::PagePaint::new(parent.session).hosted_pages(parent.display, &mut hosted, |_, _| Ok(Some(child.frame()))).unwrap();
+        let scene = loom_render::bindings::PageScene::new(&parent, Prepared { hosted: &hosted, ..Default::default() }).with_scene_generation(step as u64);
+        presenter.update(screen, scene.revision(), scene.frame()).unwrap();
+        let staged = presenter.scene.clone().unwrap();
+        let turned = staged.items().iter().filter(|item| matches!(item.shape, Shape::Turned(..))).count();
+        let pk = staged.items().iter().filter(|item| matches!(item.shape, Shape::Row(..))).count();
+        let rep = presenter.rows[0].replayed();
+        let ks = snapshot.display.drawing().map_or(0, |s| s.kept_since(s.turn().saturating_sub(1)).len());
+        let turn = snapshot.display.drawing().map_or(0, |s| s.turn());
+        let child_keeps = snapshot.display.drawing().is_some_and(|s| s.kept_since(s.turn().saturating_sub(1)).iter().all(|k| child.frame().resources.keeps(k.first..k.first + k.count)));
+        step_log.push((step, turn, ks, child_keeps, pk, rep, turned));
+        turned_count += turned;
+        packed_rows = packed_rows.max(pk);
+        replayed_total += rep;
+    }
+    assert_eq!(turned_count, 0, "log={step_log:?}");
+    assert!(packed_rows >= 8, "expected packed Shape::Row entries, got {packed_rows} log={step_log:?}");
+    assert!(replayed_total >= 15, "expected replayed rows with flipped icons, got {replayed_total} log={step_log:?}");
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
 fn system_layers_compose_the_same_rows_and_glass_in_both_themes() {
     use loom_render::presentation::Motion;
     let _guard = media::tests::exclusive();

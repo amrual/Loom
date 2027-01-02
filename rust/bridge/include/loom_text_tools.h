@@ -2,6 +2,7 @@
 #define LOOM_TEXT_TOOLS_H
 
 #include "loom_bridge.h"
+#include "loom_scroll.h"
 #include "loom_text_checking.h"
 #include "loom_text_editor.h"
 
@@ -35,19 +36,20 @@ LoomEditorPositions loom_editor_follow(LoomEditorPositions positions, LoomEditor
 typedef struct { double lower, upper; } LoomClusterWidths;
 typedef struct { intptr_t end, level, paragraph; } LoomBidiPart;
 typedef struct {
-    intptr_t location, length;
-    double advance;
-    bool hasColor;
-} LoomLabelLetter;
+    double size, weight;
+    size_t family, features;
+    uint32_t flags;
+    bool isMonospaced;
+} LoomLabelFace;
 typedef struct { intptr_t end, style; } LoomLabelSpan;
 typedef struct {
-    double ascent, descent, leading, gap;
-    intptr_t alike;
+    double ascent, descent, leading, kern, width;
+    intptr_t font;
     bool attached, token;
 } LoomLabelLook;
-LoomBridgeAnswer loom_label_open(const uint16_t *_Nullable units, size_t length,
-                                 const LoomLabelLetter *_Nullable letters, size_t count, const LoomLabelSpan *_Nullable spans, size_t spanCount,
-                                 const LoomLabelLook *_Nullable looks, size_t lookCount, const LoomBidiPart *_Nullable parts, size_t readings);
+LoomBridgeAnswer loom_label_open(const char *_Nullable text, size_t length, const uint8_t *_Nullable names, size_t size,
+                                 const LoomLabelFace *_Nullable faces, size_t count, const LoomLabelSpan *_Nullable spans, size_t spanCount,
+                                 const LoomLabelLook *_Nullable looks, size_t lookCount);
 LoomBridgeAnswer loom_text_question(uint64_t options, const uint8_t *_Nonnull data, size_t count);
 
 typedef struct {
@@ -124,13 +126,12 @@ CFArrayRef _Nullable loom_label_stacked(CFAttributedStringRef _Nonnull text, CFT
 typedef struct {
     double width, height, boxWidth;
     size_t lines, glyphs, runs, boxes;
-    intptr_t wantedStart, wantedLength, markAt;
+    intptr_t markAt;
     bool laid, truncated, wantsMark, markStyled, isShort, hasSource;
     LoomClusterWidths keeps;
 } LoomLabelLay;
-LoomLabelLay loom_label_lay(uint64_t text, LoomLabelAsk ask, LoomLabelMark mark, const LoomBlockOptions *_Nullable options, size_t described,
+LoomLabelLay loom_label_lay(uint64_t label, const char *_Nullable text, size_t length, LoomLabelAsk ask, LoomLabelMark mark, const LoomBlockOptions *_Nullable options, size_t described,
                             const LoomLayoutBlock *_Nullable blocks, size_t total,
-                            intptr_t wantedStart, intptr_t wantedLength, const LoomLabelLetter *_Nullable letters, size_t count,
                             LoomLabelRow *_Nullable rows, size_t rowRoom, LoomPlacedGlyph *_Nullable placed, size_t places,
                             LoomLabelRun *_Nullable runs, size_t runRoom, LoomBlockBackdrop *_Nullable boxes, size_t boxRoom);
 
@@ -192,6 +193,7 @@ typedef struct {
     double x, y;
     bool whole, windowed, needs_old, keep, build, fallback, cancel, stream;
     double start, end, edge, delay, duration, leave, show, x1, y1, x2, y2;
+    size_t atlas_width, atlas_height;
 } LoomTextMorphEdit;
 typedef struct { size_t unit, line; double x, y, width, height; int64_t style; } LoomTextMorphLetter;
 typedef struct { double x, y, scale, opacity; } LoomTextMorphPose;
@@ -206,7 +208,7 @@ typedef struct {
     bool eases;
     double travel, travel_delay, fade, fade_delay;
 } LoomTextMorphLayer;
-typedef struct { double x, y, width, height, part_x, part_y, part_width, part_height; } LoomTextMorphCell;
+typedef struct { LoomControlRect frame, contents; } LoomTextMorphCell;
 typedef struct { bool next, behind; double x, y, width, height; } LoomTextMorphFill;
 typedef struct {
     size_t old_units, new_units, old_letters, new_letters;
@@ -217,10 +219,13 @@ typedef struct {
 } LoomTextMorphChange;
 typedef struct { size_t count; double total, blur_out, blur_in; size_t moved, removed, inserted, lines; } LoomTextMorphPlan;
 
-LoomTextMorphEdit loom_text_morph_edit(const uint16_t *_Nullable units, size_t count, const LoomTextMorphLine *_Nullable lines, size_t line_count, LoomTextMorphSize size, LoomTextMorphRequest request);
+LoomTextMorphEdit loom_text_morph_edit(const uint16_t *_Nullable units, size_t count, const LoomTextMorphLine *_Nullable lines, size_t line_count, LoomTextMorphSize size, LoomTextMorphRequest request,
+                                     LoomTextMorphCell *_Nullable atlas, size_t cells, size_t side);
 LoomTextMorphPlan loom_text_morph_tracks(const uint16_t *_Nonnull units, size_t count, const LoomTextMorphLine *_Nonnull lines, size_t line_count, const double *_Nonnull carets, size_t caret_count,
-                                         LoomTextMorphSize size, LoomTextMorphRaster old, LoomTextMorphRaster next, const LoomTextMorphLetter *_Nonnull letters, size_t letter_count,
-                                         const LoomTextMorphCell *_Nonnull cells, size_t cell_count, const LoomTextMorphFill *_Nonnull fills, size_t fill_count, bool old_hosted,
+                                         LoomTextMorphSize size, LoomTextMorphRaster old, LoomTextMorphRaster next,
+                                         const LoomTextMorphLetter *_Nonnull old_letters, size_t old_letter_count, const LoomTextMorphCell *_Nonnull old_cells, size_t old_cell_count,
+                                         const LoomTextMorphLetter *_Nonnull new_letters, size_t new_letter_count, const LoomTextMorphCell *_Nonnull new_cells, size_t new_cell_count,
+                                         const LoomTextMorphFill *_Nonnull fills, size_t fill_count, bool old_hosted,
                                          LoomTextMorphChange change, LoomTextMorphLayer *_Nonnull output, size_t capacity);
 
 LoomBridgeAnswer loom_field_text_runs(const uint8_t *_Nullable text, size_t length, const int64_t *_Nullable starts, size_t count, const int64_t *_Nullable backwards, size_t backwards_count);

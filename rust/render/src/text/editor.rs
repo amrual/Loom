@@ -15,5 +15,5 @@ pub use keys::{Editor, Place, Selection, Words};
 pub use layout::{Layout, NumberedStep, Room, Row, Rules, Segment, Settings, UNLIMITED};
 pub use lines::{Cell, Given};
 pub use selection::{Hit, Typing, empty_caret};
-pub use shaping::{HOST, Host, Letter, readings};
+pub use shaping::{HOST, Host, Letter, letters, readings};
 pub use source::{Attachment, Edge, Font, ParagraphStyle, Spans, Style, Styled, Text};

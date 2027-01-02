@@ -13,10 +13,6 @@ pub fn unit(clicks: isize, whole: bool) -> u8 {
     }
 }
 
-pub fn pressed(x: f64, y: f64, px: f64, py: f64) -> bool {
-    (x.ceil() - px.ceil()).abs() <= 1. && (y.ceil() - py.ceil()).abs() <= 1.
-}
-
 pub fn supports(code: u8, pager: bool, width: f64, height: f64) -> bool {
     use loom_runtime::layout::tree::Kind::{self, *};
     match Kind::from_code(code) {
@@ -27,45 +23,6 @@ pub fn supports(code: u8, pager: bool, width: f64, height: f64) -> bool {
         Some(HScroll) => !pager,
         Some(Image | Media) => width.is_finite() && height.is_finite(),
         _ => false,
-    }
-}
-
-pub fn select_piece(
-    selected: (isize, isize),
-    line: isize,
-    range: (isize, isize),
-    anchor: (isize, isize),
-    cursor: (isize, isize),
-) -> Option<(isize, isize)> {
-    let (first, last) = if cursor.0 < anchor.0 {
-        (cursor, anchor)
-    } else {
-        (anchor, cursor)
-    };
-    let start = if line == first.0 { first.1 } else { range.0 };
-    let end = if line == last.0 { last.1 } else { range.1 };
-    if start == end {
-        return Some(selected);
-    }
-    let total = selected
-        .1
-        .checked_sub(selected.0)?
-        .checked_add(end.max(start).checked_sub(end.min(start))?)?;
-    let lower = selected.0.min(start.min(end));
-    Some((lower, lower.checked_add(total)?))
-}
-
-#[cfg(test)]
-mod selection_tests {
-    use super::*;
-    #[test]
-    fn backwards_multi_line_drag_counts_only_shown_characters() {
-        let empty = (isize::MAX, isize::MAX);
-        let first = select_piece(empty, 1, (6, 10), (1, 9), (0, 2)).unwrap();
-        assert_eq!(first, (6, 9));
-        assert_eq!(select_piece(first, 0, (0, 5), (1, 9), (0, 2)), Some((2, 8)));
-        assert_eq!(select_piece(empty, 0, (0, 5), (0, 2), (0, 2)), Some(empty));
-        assert_eq!(select_piece(empty, 0, (0, 5), (0, 4), (0, 1)), Some((1, 4)));
     }
 }
 

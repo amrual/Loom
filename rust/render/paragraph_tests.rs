@@ -219,61 +219,77 @@ fn split_lines_keep_utf16_offsets_and_crlf_pairs() {
 }
 
 #[test]
-fn the_host_reuses_only_a_successfully_read_paragraph() {
-    fn shape(cache: &mut Opaque<HostParagraphs>, remember: bool) -> LoomParagraphResult {
-        loom_paragraphs_shape(
-            cache,
-            c"hello".into(),
-            c".SystemUIFont".into(),
-            14.,
-            400.,
-            0,
-            0.,
-            c"".into(),
-            remember,
-        )
+fn a_shaped_text_is_kept_until_another_shaper_opens_or_a_font_arrives() {
+    let shape = |source: &str| shaped(source, face(), 0., "");
+    assert!((0..100).any(|_| Rc::ptr_eq(&shape("hello"), &shape("hello"))));
+    let first = shape("hello");
+    for forget in [|| loom_paragraphs_open(), || text::outdate(&[])] {
+        let before = shape("hello");
+        forget();
+        let again = shape("hello");
+        assert!(!Rc::ptr_eq(&before, &again));
+        assert_eq!(first, again);
     }
+    let result = loom_paragraphs_shape(
+        c"hello".into(),
+        c".SystemUIFont".into(),
+        14.,
+        400.,
+        0,
+        0.,
+        c"".into(),
+    );
+    assert_eq!(
+        (result.width, result.retained),
+        (first.iter().map(|c| f64::from(c.advance)).sum(), true)
+    );
+    assert_eq!(shape("a\0b"), shape("a b"));
+    let kerned = shaped("hello", face(), 2., "");
+    assert_eq!(
+        kerned
+            .iter()
+            .zip(first.iter())
+            .filter(|(c, plain)| c.advance > plain.advance + 1.)
+            .count(),
+        5
+    );
+}
 
-    let mut cache = loom_paragraphs_open();
-    let first = shape(&mut cache, true);
-    assert!(first.count > 0 && first.retained && !first.reused);
-    assert!(!shape(&mut cache, true).reused);
-    assert!(!loom_paragraphs_read(&mut cache, [].as_mut_slice().into()));
-    assert!(!shape(&mut cache, true).reused);
-    let mut output = vec![Cluster::default(); first.count];
-    assert!(loom_paragraphs_read(&mut cache, output.as_mut_slice().into()));
-    assert!(shape(&mut cache, true).reused);
-    let private = shape(&mut cache, false);
-    assert!(!private.retained && !private.reused);
-    let mut other = vec![Cluster::default(); private.count];
-    assert!(loom_paragraphs_read(&mut cache, other.as_mut_slice().into()));
-    assert_eq!(output, other);
-    assert!(!shape(&mut cache, true).reused);
-    loom_paragraphs_close(cache);
+#[test]
+fn a_thread_without_a_window_keeps_fewer_letters() {
+    let limit = || {
+        forget_letters();
+        shaped("hello", face(), 0., "");
+        SHAPED.with_borrow(|(_, known)| known.limit)
+    };
+    assert_eq!(limit(), BYTE_LIMIT / 16);
+    assert!(text::loom_ink_begin());
+    assert_eq!(limit(), BYTE_LIMIT);
+    text::loom_ink_end();
 }
 
 #[test]
 fn private_paragraphs_skip_both_generations_and_clear_cluster_scratch() {
     let borrowed = text::loom_ink_begin();
-    let mut cache = loom_paragraphs_open();
-    cache.paragraphs.lookup("hello", face(), 0., true, |_| Rc::default());
+    let mut cache = Paragraphs::default();
+    cache.lookup("hello", face(), 0., true, |_| Rc::default());
     for previous in [false, true] {
         if previous {
-            cache.paragraphs.kept = std::mem::take(&mut cache.paragraphs.known);
+            cache.kept = std::mem::take(&mut cache.known);
         }
-        let result = loom_paragraphs_shape(
-            &mut cache, c"hello".into(), c".SystemUIFont".into(), 14., 400., 0, 0., c"".into(), false,
-        );
-        assert!(result.count > 0 && !result.retained && !result.reused);
+        let result = cache.clusters("hello", face(), 0., false).unwrap();
         assert_eq!(text::STATE.with_borrow(|s| s.clusters.first().copied()).unwrap_or_default(), Cluster::default());
-        let mut output = vec![Cluster::default(); result.count];
-        assert!(loom_paragraphs_read(&mut cache, output.as_mut_slice().into()));
-        assert_eq!(output.iter().map(|c| c.length).sum::<u32>(), 5);
+        assert_eq!(result.iter().map(|c| c.length).sum::<u32>(), 5);
         let style = Style::new(face(), 0.);
-        assert_eq!(cache.paragraphs.known.get(face().family, style, "hello").is_some(), !previous);
-        assert_eq!(cache.paragraphs.kept.get(face().family, style, "hello").is_some(), previous);
+        assert_eq!(
+            cache.known.get(face().family, style, "hello").is_some(),
+            !previous
+        );
+        assert_eq!(
+            cache.kept.get(face().family, style, "hello").is_some(),
+            previous
+        );
     }
-    loom_paragraphs_close(cache);
     if borrowed {
         text::loom_ink_end();
     }
@@ -281,23 +297,17 @@ fn private_paragraphs_skip_both_generations_and_clear_cluster_scratch() {
 
 #[test]
 fn private_lines_and_counters_never_enter_either_generation() {
-    let mut cache = loom_paragraphs_open();
-    let source = c"e\u{301}\nسري\n🙂\n你好";
-    for text in [source, c"private", c"abandon", c"1234", c"1734", c"7"] {
-        let result = loom_paragraphs_shape(
-            &mut cache, text.into(), c".SystemUIFont".into(), 14., 400., 0, 0., c"".into(), false,
-        );
-        assert!(result.count > 0 && !result.retained && !result.reused);
-        assert_eq!((cache.paragraphs.known.count, cache.paragraphs.kept.count), (0, 0));
+    let mut cache = Paragraphs::default();
+    let source = "e\u{301}\nسري\n🙂\n你好";
+    for text in [source, "private", "abandon", "1234", "1734", "7"] {
+        assert!(!cache.clusters(text, face(), 0., false).unwrap().is_empty());
+        assert_eq!((cache.known.count, cache.kept.count), (0, 0));
     }
-    loom_paragraphs_shape(
-        &mut cache, source.into(), c".SystemUIFont".into(), 14., 400., 0, 0., c"".into(), true,
-    );
+    cache.clusters(source, face(), 0., true).unwrap();
     let style = Style::new(face(), 0.);
     for part in ["e\u{301}", "سري", "🙂", "你好", " "] {
-        assert!(cache.paragraphs.known.get(face().family, style, part).is_some());
+        assert!(cache.known.get(face().family, style, part).is_some());
     }
-    loom_paragraphs_close(cache);
 }
 
 #[test]
@@ -386,7 +396,8 @@ fn the_block_editors_button_row_uses_the_widths_of_its_shaped_labels() {
     use loom_runtime::{controls::Point, layout::host_text::HostTextStep};
     use std::sync::Arc;
 
-    let mut cache = loom_paragraphs_open();
+    loom_paragraphs_open();
+    let mut cache = Paragraphs::default();
     let face = Face {
         weight: 600.,
         ..face()
@@ -407,7 +418,6 @@ fn the_block_editors_button_row_uses_the_widths_of_its_shaped_labels() {
     let titles = ["Open", "Open the settings"];
     let mut measured = |text: &str| {
         cache
-            .paragraphs
             .clusters(text, face, 0., false)
             .unwrap()
             .iter()
@@ -510,5 +520,4 @@ fn the_block_editors_button_row_uses_the_widths_of_its_shaped_labels() {
         .unwrap();
     assert_eq!(again, steps);
     assert!(text::SHAPED.take().is_empty());
-    loom_paragraphs_close(cache);
 }
