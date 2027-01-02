@@ -73,12 +73,14 @@ final class GlassPageTests: LoomUITestCase {
         layer.addSublayer(baked)
         let surface = layer.surfaceIfNeeded()
         surface.baked = baked
-        element.withStyle { view.renderer.applyGlass(layer, LoomBackdropStyle($0), group: nil, flags: 512, radius: 12, strength: 0.3, tint: LoomTheme.rgb(0xFFFFFF, 0.3)) }
+        view.renderer.applyGlass(layer, interactive: LoomGlassTouchPlan.isInteractive(element), image: nil, path: "", clipRadius: 0,
+                                 layout: (true, 12, 52.5, -60, 20), group: nil, flags: 512, radius: 12, strength: 0.3, tint: LoomTheme.rgb(0xFFFFFF, 0.3))
         XCTAssertNil(surface.baked)
         XCTAssertNil(baked.superlayer)
         let legacy = try XCTUnwrap(surface.glass)
         XCTAssertTrue(legacy.root.superlayer === layer)
-        view.tree.withStyle { view.renderer.applyGlass(layer, LoomBackdropStyle($0), group: nil, flags: 1 << 14, radius: 0, strength: 0, tint: nil) }
+        view.renderer.applyGlass(layer, interactive: false, image: nil, path: "", clipRadius: 0,
+                                 layout: nil, group: nil, flags: 1 << 14, radius: 0, strength: 0, tint: nil)
         XCTAssertNil(surface.glass)
         XCTAssertNil(legacy.root.superlayer)
     }

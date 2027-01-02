@@ -1,9 +1,12 @@
 import Foundation
+import CLoomBridge
 
 public struct LoomFlightStandInQueue<Poster: AnyObject, Picture: AnyObject> {
     public struct Pass {
         public fileprivate(set) var dropped: [Poster] = [], fading: [Poster] = []
-        public fileprivate(set) var schedulesNext = false
+        package fileprivate(set) var next = 0.0
+        public var schedulesNext: Bool { next > 0 }
+        package fileprivate(set) var duration = 0.0
     }
 
     private struct Entry {
@@ -12,7 +15,7 @@ public struct LoomFlightStandInQueue<Poster: AnyObject, Picture: AnyObject> {
     }
 
     private var entries: [Entry] = []
-    private var isPolling = false
+    private var track = LoomFlightTrack()
 
     public init() {}
 
@@ -20,23 +23,30 @@ public struct LoomFlightStandInQueue<Poster: AnyObject, Picture: AnyObject> {
         entries.append(Entry(poster: poster, picture: picture, until: until))
     }
 
-    public mutating func pollFired() { isPolling = false }
+    public mutating func pollFired() { track.polling = false }
 
     public mutating func check(at now: Double, covers: (Poster, Picture) -> Bool, isDrawn: (Picture) -> Bool) -> Pass {
         var pass = Pass()
+        track.now = now
+        track.next = 0
         entries.removeAll { entry in
             guard let poster = entry.poster else { return true }
-            guard let picture = entry.picture, covers(poster, picture) else {
-                pass.dropped.append(poster)
-                return true
+            let picture = entry.picture
+            track.covered = picture.map { covers(poster, $0) } ?? false
+            track.until = entry.until
+            track.sampled = false
+            _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, &track, nil)
+            if track.sample, let picture {
+                track.drawn = isDrawn(picture)
+                track.sampled = true
+                _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, &track, nil)
             }
-            guard LoomPresentationHostPlan.shouldFadeStandIn(now: now, until: entry.until, hasVisiblePixels: isDrawn(picture)) else { return false }
-            pass.fading.append(poster)
-            return true
+            if track.drop { pass.dropped.append(poster) }
+            if track.fade { pass.fading.append(poster) }
+            return track.drop || track.fade
         }
-        if !entries.isEmpty && !isPolling {
-            (isPolling, pass.schedulesNext) = (true, true)
-        }
+        pass.next = track.next
+        pass.duration = track.duration
         return pass
     }
 }

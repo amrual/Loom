@@ -1,7 +1,7 @@
 use super::{Measurements, PageHandle, commands::{control, sign, typing}, find, frame, input::*, library, program::Asked, surface};
 use loom_runtime::{
     layout::page::PageLayout,
-    page::Surface,
+    page::{SceneEvent, Surface},
     controls::{
         input_keys::{System, code},
         native_scroll::{self, Clock, Wheel},
@@ -18,7 +18,7 @@ use loom_runtime::{
     },
     display::Sign,
     model::Frame,
-    session::Input,
+    session::{Event, Input},
 };
 use loom_motion::{Phase as GesturePhase, ScrollEvent};
 use std::sync::OnceLock;
@@ -1163,6 +1163,25 @@ pub(super) fn hover_of_held_move(page: &loom_runtime::page::Page<'_>, point: Poi
     (!page.is_reordering()).then_some(Control::Hover { point, leave_local: None, content_changed: false })
 }
 
+pub(super) fn scene_input_of(page: &mut loom_runtime::page::Page<'_>, event: Control<'_>) -> Option<Vec<SceneEvent>> {
+    match event {
+        Control::ClickPress { point, .. } => page.scene_input(0, point),
+        Control::MovePress { point, .. } => page.scene_input(1, point),
+        Control::Release { point, cancelled, .. } => page.scene_input(if cancelled { 8 } else { 2 }, point),
+        Control::CancelPress => page.scene_input(8, Point::default()),
+        _ => return Some(Vec::new()),
+    }
+    .ok()
+}
+
+pub(super) fn scene_args(scene: &[SceneEvent]) -> Vec<[Input<'_>; 4]> {
+    scene.iter().map(|(_, id, [x, y, z, _])| [Input::Text(id), Input::Double(*x), Input::Double(*y), Input::Double(*z)]).collect()
+}
+
+pub(super) fn scene_handlers<'a>(scene: &[SceneEvent], args: &'a [[Input<'a>; 4]]) -> Vec<Event<'a>> {
+    scene.iter().zip(args).filter_map(|((name, _, _), args)| (!name.is_empty()).then_some(Event::Handler(name, args))).collect()
+}
+
 pub(super) fn second_click(page: &loom_runtime::page::Page<'_>, row: &[Input<'_>]) -> Option<Control<'static>> {
     match *row {
         [Input::Int(1), x, y, _, Input::Bool(false), Input::Int(2)] if page.lifted_row_hole().is_none() && !page.holds_body() && !page.holds_scene() => {
@@ -1647,12 +1666,19 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 live.metrics.pointer_hit = live.hosted_press(&events);
             }
             if clicked && !overheard { live.prepare_selection(); }
+            let mut scene = Vec::new();
+            for input in events.iter().filter(|_| program && !under_menu && !overheard) {
+                scene.extend(scene_input_of(&mut live.page, input.event)?);
+            }
+            changed |= !scene.is_empty();
+            let args = scene_args(&scene);
+            let handlers = scene_handlers(&scene, &args);
             let revision = loop {
                 let tap = |_, local: Option<Point>, _| Tap { local: local.unwrap_or_default(), window, modifiers };
                 let result = if retry {
                     live.page.retry_hover(events[0], surface, &mut live.metrics, tap)
                 } else {
-                    live.page.step_inputs(&[], &events, surface, &mut live.metrics, tap)
+                    live.page.step_inputs(&handlers, &events, surface, &mut live.metrics, tap)
                 };
                 let Ok((snap, changes)) = result else {
                     *guard = None;
@@ -1735,7 +1761,8 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
             }
             let mut w = frame::Writer(Vec::with_capacity(10 + 5 * looks.len()));
             w.put(b"LPU1")?;
-            w.byte(u8::from(consumed) | u8::from(row_took_press) << 2)?;
+            let turned = live.page.take_user_turned() && program && events.iter().any(|input| matches!(input.event, Control::Wheel { .. }));
+            w.byte(u8::from(consumed) | u8::from(row_took_press) << 2 | u8::from(turned) << 3)?;
             let looks_changed = looks.iter().any(|(tag, _)| *tag == 0);
             w.count(looks.len())?;
             for (tag, instance) in looks {
@@ -7771,6 +7798,8 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(flags(), 0);
         let cleared = || crate::page::queries::query(id, &[Text("cleared")]).unwrap();
         assert_eq!(cleared(), 0u32.to_le_bytes());
+        let typed = || crate::with_page_snapshot(id, |s| s.session.values().text(s.session.state()[1]).unwrap().to_owned()).unwrap();
+        assert_eq!(typed(), "bob");
         {
             let handle = find::<PageHandle>(id).unwrap();
             let mut guard = handle.lock().unwrap();
@@ -7784,6 +7813,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(flags(), 64);
         assert_eq!(cleared()[..4], 1u32.to_le_bytes());
         assert_eq!(flags(), 0);
+        assert_eq!(typed(), "");
         assert!(crate::free(id));
     }
 
@@ -12707,6 +12737,32 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(slot(standalone, 1), "press:,scroll:began,scroll:cancelled,");
         assert_eq!(slot(standalone, 0), "began:0,changed:20,ended:20,");
         assert!(crate::free(standalone));
+    }
+
+    #[test]
+    fn a_led_page_marks_the_wheel_that_turns_a_list_or_a_pager() {
+        use Input::{Bool, Double, Int, List, Null};
+        let cases = [
+            ("ScrollView { Rect().frame(width: 200, height: 1000) }", 0., -20., &[0][..], true),
+            ("ScrollView { Rect().frame(width: 200, height: 1000) }", 0., 20., &[0][..], false),
+            ("ScrollView(.horizontal) { Rect().frame(width: 900, height: 200) }", -20., 0., &[0][..], false),
+            ("state page = 0\nPager(selection: $page) { Rect(); Rect(); Rect() }", -200., 0., &[1, 2][..], true),
+        ];
+        for (source, dx, dy, phases, turned) in cases {
+            let id = hosted(&format!("{source}.fillWidth().fillHeight()"));
+            let surface = [Int(200), Int(200), Double(3.), Int(1), Int(1), Int(4096 | 2), Null, Int(1)];
+            requested(id, &[Input::Text("render"), List(&surface), List(&[])]);
+            let mut marked = false;
+            for &phase in phases {
+                let wheel = [Int(3), Double(100.), Double(100.), Double(dx), Double(dy), Int(phase), Int(0), Bool(phase != 0), Int(0), Bool(false)];
+                let told = crate::page::program::input_page(id, &[List(&surface), List(&[]), List(&[Double(100.), Double(100.), Int(0), Bool(true)]), List(&[List(&wheel)])]).unwrap();
+                marked |= told[4] & 8 != 0;
+            }
+            assert_eq!(marked, turned, "{source} {dx} {dy}");
+            let told = crate::page::program::input_page(id, &[List(&surface), List(&[]), List(&[Double(100.), Double(100.), Int(0), Bool(true)]), List(&[List(&[Int(15), Double(50.), Double(50.)])])]).unwrap();
+            assert_eq!(told[4] & 8, 0, "{source} a click");
+            assert!(crate::free(id));
+        }
     }
 
     #[test]

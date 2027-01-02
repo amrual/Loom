@@ -141,3 +141,120 @@ impl<T> Plan<T> {
 
 #[cfg(test)]
 mod tests;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct TextCell {
+    pub frame: [f64; 4],
+    pub clip: [f64; 4],
+    pub shift: [f64; 2],
+    pub contents: [f64; 4],
+}
+
+impl TextCell {
+    fn measure(&mut self, scale: f64, pad: f64) -> Option<()> {
+        let [left, bottom, width, height] = self.frame;
+        let [origin_x, origin_y] = self.shift;
+        let x = ((origin_x + left) * scale).floor() - pad;
+        let y = ((origin_y - (bottom + height)) * scale).floor() - pad;
+        let w = ((origin_x + (left + width)) * scale).ceil() + pad - x;
+        let h = ((origin_y - bottom) * scale).ceil() + pad - y;
+        self.frame = [x / scale, y / scale, w / scale, h / scale];
+        if !self.frame.iter().all(|side| side.is_finite()) { return None; }
+        self.clip = [0., 0., w, h];
+        self.shift = [-x, -y];
+        Some(())
+    }
+
+    fn place(&mut self, x: usize, y: usize) {
+        self.clip[0] = x as f64;
+        self.clip[1] = y as f64;
+        self.shift[0] += x as f64;
+        self.shift[1] += y as f64;
+    }
+
+    fn normalize(&mut self, width: usize, height: usize) {
+        let [x, y, w, h] = self.clip;
+        self.contents = [x / width as f64, y / height as f64, w / width as f64, h / height as f64];
+    }
+}
+
+pub fn text_grid(cells: &mut [TextCell], limit: usize, scale: f64, smooth: bool) -> Option<[usize; 2]> {
+    if limit == 0 || limit > 4096 || cells.len() > 2000 || !scale.is_finite() || scale <= 0. {
+        return None;
+    }
+    let mut widest = 0;
+    let mut total = 0usize;
+    for cell in &mut *cells {
+        cell.measure(scale, if smooth { 3. } else { 2. })?;
+        let [_, _, w, h] = cell.clip.map(|side| side as usize);
+        if w == 0 || h == 0 || w > limit || h > limit {
+            return None;
+        }
+        widest = widest.max(w);
+        total = total.checked_add((w + 1) * (h + 1))?;
+    }
+    let side = limit.min(widest + 1.max(((total as f64).sqrt() * 1.15) as usize));
+    let (mut x, mut y, mut row, mut width) = (0, 0, 0, 0);
+    for cell in &mut *cells {
+        let [_, _, w, h] = cell.clip.map(|side| side as usize);
+        if x > 0 && x + w > side {
+            x = 0;
+            y += row + 1;
+            row = 0;
+        }
+        if y + h > limit {
+            return None;
+        }
+        cell.place(x, y);
+        width = width.max(x + w);
+        x += w + 1;
+        row = row.max(h);
+    }
+    let height = y + row;
+    for cell in cells {
+        cell.normalize(width, height);
+    }
+    Some([width, height])
+}
+
+#[test]
+fn packed_glyphs_stay_inside_and_apart() {
+    let mut cells: Vec<_> = (0..60).map(|i| TextCell {
+        frame: [0., 0., (1 + i * 7 % 23) as f64, (2 + i * 5 % 17) as f64],
+        ..TextCell::default()
+    }).collect();
+    let [width, height] = text_grid(&mut cells, 4096, 1., false).unwrap();
+    for (i, cell) in cells.iter().enumerate() {
+        let [x, y, w, h] = cell.clip;
+        assert_eq!([w, h], [(5 + i * 7 % 23) as f64, (6 + i * 5 % 17) as f64]);
+        assert!(x >= 0. && y >= 0.);
+        assert!(x + w <= width as f64 && y + h <= height as f64);
+        for other in &cells[i + 1..] {
+            let [l, t, a, b] = other.clip;
+            assert!(x + w < l || l + a < x || y + h < t || t + b < y);
+        }
+    }
+    assert!(text_grid(&mut cells, 20, 1., false).is_none());
+    assert_eq!(text_grid(&mut [], 4096, 1., false), Some([0, 0]));
+}
+
+#[test]
+fn atlas_cell_has_the_size_of_the_frame_in_pixels() {
+    let mut cell = TextCell { frame: [-0.75, -5.75, 3.5, 3.5], ..TextCell::default() };
+    cell.measure(2., 2.).unwrap();
+    cell.place(12, 12);
+    cell.normalize(48, 24);
+    assert_eq!(cell.frame, [-2., 1., 6., 6.]);
+    assert_eq!(cell.contents, [0.25, 0.5, 0.25, 0.5]);
+}
+
+#[test]
+fn text_grid_rejects_an_oversized_or_invalid_sheet() {
+    let mut cell = [TextCell { frame: [0., 1., 4093., 12.], ..TextCell::default() }];
+    assert!(text_grid(&mut cell, 4096, 1., false).is_none());
+    assert!(text_grid(&mut cell, 4097, 1., false).is_none());
+    assert!(text_grid(&mut cell, 4096, f64::INFINITY, false).is_none());
+    cell[0].frame = [0., 0., f64::NAN, 1.];
+    assert!(text_grid(&mut cell, 4096, 1., false).is_none());
+}

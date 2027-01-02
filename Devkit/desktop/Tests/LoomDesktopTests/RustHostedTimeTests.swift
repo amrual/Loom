@@ -29,9 +29,9 @@ final class RustHostedTimeTests: DesktopTextTestCase {
         }
     }
 
-    private func press(_ p: CGPoint, at now: Double) -> (Screen) -> Void { { [unowned self] in time = now; $0.down(p, button: 0, clicks: 1, modifiers: 0) } }
+    private func press(_ p: CGPoint, at now: Double) -> (Screen) -> Void { { [unowned self] in time = now; $0.pagePress(0, p) } }
 
-    private func lift(_ p: CGPoint, at now: Double) -> (Screen) -> Void { { [unowned self] in time = now; $0.up(p, button: 0, clicks: 1, modifiers: 0) } }
+    private func lift(_ p: CGPoint, at now: Double) -> (Screen) -> Void { { [unowned self] in time = now; $0.pagePress(1, p) } }
 
     func testInputsKeepTheirOrderAndNeverComeBeforeTheLastPicture() throws {
         var times: [Double] = []
@@ -41,7 +41,7 @@ final class RustHostedTimeTests: DesktopTextTestCase {
             press(shrinks, at: 1)($0)
             note($0)
             time = 1.02
-            $0.move(shrinks, held: true)
+            $0.hostedPointer([[.int(6), .double(shrinks.x), .double(shrinks.y), .double(Double($0.dragThreshold))]], at: shrinks, modifiers: 0)
             note($0)
             lift(shrinks, at: 1.04)($0)
             note($0)

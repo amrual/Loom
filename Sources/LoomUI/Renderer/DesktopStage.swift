@@ -481,7 +481,6 @@ extension Screen: LoomWordSurface {
             let hosts = sequence(first: view as LoomHostView, next: \.superview).filter { ($0 as? LoomView)?.hostAccessibilityHitTest != nil }
             return hosts.isEmpty ? nil : { point in hosts.allSatisfy { $0.accessibilityHitTest(window.convertPoint(toScreen: point)) != nil } }
         }
-        userScrolled = { [weak self] in self?.hostingView?.userScrolled() }
         holdingScreen = { [weak self] in
             guard let self, let view = self.hostingView else { return nil }
             return sequence(first: view as LoomHostView, next: \.superview).dropFirst().lazy.compactMap { ($0 as? LoomView)?.surface as? Screen }.first { $0.parent === self.parent }
@@ -2143,6 +2142,15 @@ public final class DesktopStage: LoomWindowSystem {
         return event
     }
 
+    public var hearsGlide: Bool { offered.contains { $0.view?.keptWheel == true } }
+
+    public func offersGlide(_ p: CGPoint, dx: Double, dy: Double, began: Bool) -> Bool {
+        guard !screen.showsMenu, let keeper = window.root.hitTest(p)?.responderChain.lazy.compactMap({ $0 as? LoomView }).first(where: { $0.keptWheel }) else { return false }
+        let event = wheel([], p, dx: dx, dy: dy), ends = dx == 0 && dy == 0
+        event.eventMomentum = ends ? .ended : began ? .began : .changed
+        return keeper.takesUnconsumedWheel(event) && !ends
+    }
+
     public func offersPinch(_ kind: LoomEventKind, _ p: CGPoint, by amount: Double, _ phase: Screen.Pinch) -> Bool {
         if phase == .began { pinched[kind] = nil }
         if offersInput && LoomPortableInput.shared.offer(Self.pinch(kind, in: window, at: p, by: amount, phase) { _ in }) { return true }
@@ -2499,7 +2507,9 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     private func note(_ view: LoomHostView) {
-        if let view = view as? LoomView, !offered.contains(where: { $0.view === view }) { offered.append(Offered(view: view)) }
+        guard let view = view as? LoomView, !offered.contains(where: { $0.view === view }) else { return }
+        view.keptWheel = false
+        offered.append(Offered(view: view))
     }
 
     public func endScroll(_ phase: LoomEventPhase, sample: LoomScrollState = .init()) -> Bool {

@@ -1328,6 +1328,7 @@ fn a_press_passed_to_the_page_around_does_not_select_protected_text() {
 
 mod gestures;
 mod inner_gone;
+mod drag_board;
 mod hosted_page;
 mod inner_hover;
 mod wheel_in_rows;
@@ -1360,10 +1361,14 @@ mod inner_menus;
 mod page_clock;
 mod page_rules;
 mod rest_wheel;
+mod list_places;
 mod row_keeps;
 mod row_moves;
 mod row_swipes;
 mod row_wheel;
+mod spoilers;
+mod chart_cursor;
+mod glide;
 
 fn put_inside(page: &Page, slot: &str, source: &str, heard: &Heard, name: &'static str) -> Page {
     let bytes = loom_compiler::compile(source, &Options {

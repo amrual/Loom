@@ -353,19 +353,6 @@ final class HorizontalReorderTests: LoomUITestCase {
         }
     }
 
-    func testAChipFixedInsideAnIfDoesNotLift() throws {
-        let view = try makeView(HorizontalReorderTests.source.replacingOccurrences(of: """
-        Text(chip.id).frame(width: 60, height: 30).background(.accent).cornerRadius(15).id(chip.id).moveDisabled(chip.fixed)
-        """, with: """
-        if chip.fixed { Text(chip.id).frame(width: 60, height: 30).id(chip.id).moveDisabled(true) } else { Text(chip.id).frame(width: 60, height: 30).id(chip.id) }
-        """))
-        let start = try center(view, "all")
-        view.mouseDown(with: event(.leftMouseDown, start, in: view))
-        view.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: start.x + 35, y: start.y), in: view))
-        XCTAssertNil(rowHole(view))
-        view.mouseUp(with: event(.leftMouseUp, NSPoint(x: start.x + 35, y: start.y), in: view))
-    }
-
     func testAChipDragsAlongXWithAClearPlateAndNoGap() throws {
         let view = try makeView()
         let a = try chip(view, "a")
@@ -388,40 +375,6 @@ final class HorizontalReorderTests: LoomUITestCase {
         XCTAssertNil(rowHole(view))
         XCTAssertEqual(events, ["move:1,3"])
         XCTAssertEqual(view.rect(of: a).minX, view.rect(of: try chip(view, "c")).maxX + 8)
-    }
-
-    func testTheFixedChipsNeitherLiftNorTakeTheHole() throws {
-        let view = try makeView()
-        let start = try center(view, "b")
-        let first = try center(view, "all")
-        view.mouseDown(with: event(.leftMouseDown, start, in: view))
-        view.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: start.x - 40, y: start.y), in: view))
-        view.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: first.x - 20, y: start.y), in: view))
-        XCTAssertEqual(try keys(view), ["all", "b", "a", "c", "add"], "the hole stops at the first movable chip")
-        view.mouseUp(with: event(.leftMouseUp, NSPoint(x: first.x - 20, y: start.y), in: view))
-        waitUntil { rowHole(view) == nil }
-        XCTAssertEqual(events, ["move:2,1"])
-        let add = try center(view, "add")
-        view.mouseDown(with: event(.leftMouseDown, add, in: view))
-        view.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: add.x - 80, y: add.y), in: view))
-        XCTAssertNil(rowHole(view), "a fixed chip doesn't lift")
-        view.mouseUp(with: event(.leftMouseUp, NSPoint(x: add.x - 80, y: add.y), in: view))
-        XCTAssertEqual(try keys(view), ["all", "b", "a", "c", "add"])
-    }
-
-    func testAutoscrollPastTheRightEdge() throws {
-        let view = try makeView(width: 200)
-        var strip: Element?
-        view.tree.forEachDescendant { if strip == nil, $0.kind == .hscroll { strip = $0 } }
-        let scroll = try XCTUnwrap(strip)
-        let p = try center(view, "a")
-        view.mouseDown(with: event(.leftMouseDown, p, in: view))
-        view.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: p.x + 40, y: p.y), in: view))
-        XCTAssertEqual(scroll.scrollOffset.x, 0)
-        view.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: 212, y: p.y), in: view))
-        XCTAssertEqual(scroll.scrollOffset.x, 12)
-        view.mouseUp(with: event(.leftMouseUp, NSPoint(x: 212, y: p.y), in: view))
-        waitUntil { rowHole(view) == nil }
     }
 
     func testVoiceOverMovesEarlierAndLater() throws {

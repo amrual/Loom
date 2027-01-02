@@ -1,14 +1,15 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class RevealGlideStageTests: DesktopStageTestCase {
+final class RevealGlideStageTests: OpenStageTestCase {
     private let size = CGSize(width: 60, height: 120), start = 1_048_576.0
-    private var stage: DesktopStage!, view: LoomView!
+    private var view: LoomView!
     private var screen: Screen? { view.surface as? Screen }
 
     private static let list = """
@@ -35,7 +36,8 @@ final class RevealGlideStageTests: DesktopStageTestCase {
     }
 
     private func show(_ source: String = RevealGlideStageTests.list) throws -> Element {
-        let window = LoomViewWindow(size: size), theme = LoomTheme(colors: ["background": LoomTheme.rgb(0xffffff), "accent": LoomTheme.rgb(0x0000ff), "focus": LoomTheme.rgb(0xff0000)], isDark: false)
+        window = LoomViewWindow(size: size)
+        let theme = LoomTheme(colors: ["background": LoomTheme.rgb(0xffffff), "accent": LoomTheme.rgb(0x0000ff), "focus": LoomTheme.rgb(0xff0000)], isDark: false)
         view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: theme, localize: { $0 }), frame: window.root.bounds, trust: .app)
         window.root.addSubview(view)
         view.updateNow()
@@ -166,7 +168,7 @@ final class RevealGlideStageTests: DesktopStageTestCase {
     }
 
     func testTheAppKnowsEveryScrollOfAMinimalReveal() throws {
-        let scroll = try show(), screen = try XCTUnwrap(screen)
+        let scroll = try show()
         var heard: [String] = []
         view.onScroll = { [weak view] _ in heard.append(view?.isPlacingMinimalReveal == true ? "reveal" : "scroll") }
         func pass(_ times: Double...) -> [String] {
@@ -179,7 +181,7 @@ final class RevealGlideStageTests: DesktopStageTestCase {
         XCTAssertEqual(heard, ["placed"])
         XCTAssertEqual(pass(0.01, 0.1, 0.2, 0.5, 0.55), ["reveal", "reveal", "reveal"])
         XCTAssertEqual(scroll.scrollOffset.y, 80)
-        screen.scroll(CGPoint(x: 30, y: 60), dx: 0, dy: -30, precise: true)
+        sendLed { loom_host_send_scroll(30, 60, 0, -30) }
         XCTAssertEqual(pass(0.6), ["scroll"])
         XCTAssertTrue(view.reveal(id: "row-20"))
         XCTAssertEqual(Set(pass(0.7, 0.8)), ["scroll"])
@@ -190,7 +192,7 @@ final class RevealGlideStageTests: DesktopStageTestCase {
         XCTAssertTrue(view.reveal(id: "row-30"))
         frame(at: 0.1)
         let shown = scroll.scrollOffset.y
-        try XCTUnwrap(screen).scroll(CGPoint(x: 30, y: 60), dx: 0, dy: -30, precise: true)
+        sendLed { loom_host_send_scroll(30, 60, 0, -30) }
         XCTAssertEqual(try XCTUnwrap(screen?.hostedPage?.scrollOffset).y, shown + 30, accuracy: 0.01)
         for passed in [0.2, 0.85] {
             frame(at: passed)
@@ -247,13 +249,14 @@ final class RevealGlideStageTests: DesktopStageTestCase {
     }
 
     func testAJumpOfTheHostAndARevealStartWhereRustLeftTheListAsInSwift() throws {
-        let kept = Screen.rollsWheel
-        defer { Screen.rollsWheel = kept }
-        Screen.rollsWheel = false
         typealias Act = (LoomView, Screen, Element) -> Void
-        let p = CGPoint(x: 30, y: 60), rest: Act = { _, _, _ in }, lift: Act = { _, screen, _ in _ = screen.lift() }
-        func wheel(_ dy: Double) -> Act { { _, screen, _ in _ = screen.scroll(p, dx: 0, dy: dy, precise: true) } }
-        func glide(_ dy: Double) -> Act { { _, screen, _ in _ = screen.glide(p, dx: 0, dy: dy) } }
+        let p = CGPoint(x: 30, y: 60), rest: Act = { _, _, _ in }
+        func wheel(_ dy: Double, phase: Int = 0, momentum: Int = 0) -> Act { { _, screen, _ in
+            let step: [Value] = [.int(3), .double(30), .double(60), .double(0), .double(dy), .int(phase), .int(momentum), .bool(true), .int(0), .bool(false)]
+            _ = screen.hostedPage?.send([[.int(9), .bool(false), .bool(false)], [.int(24), .bool(false)], [.int(23), .bool(true)], step], at: p, modifiers: 0)
+        } }
+        func glide(_ dy: Double) -> Act { wheel(dy, momentum: 4) }
+        let lift = wheel(0, phase: 8)
         func by(_ dy: CGFloat) -> Act { { view, _, list in view.scroll(list, by: dy) } }
         func to(_ y: CGFloat, _ animated: Bool) -> Act { { view, _, list in view.scroll(list, toOffset: y, animated: animated) } }
         func reveal(_ row: Int, flash: Bool = false) -> Act { { view, _, _ in XCTAssertTrue(view.reveal(id: "row-\(row)", flash: flash)) } }

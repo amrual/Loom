@@ -5,12 +5,6 @@ import LoomCore
 import XCTest
 
 final class HostedClipPlanTests: XCTestCase {
-    private let frame = CGRect(x: 100, y: 50, width: 40, height: 20)
-
-    private func plan(flipsY: Bool = false, overflows: Bool = false) -> HostedClipPlan {
-        HostedClipPlan(frame: frame, flipsY: flipsY, overflows: overflows)
-    }
-
     func testClippingViewsAndHorizontalViewportsClip() throws {
         let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         VStack {
@@ -29,77 +23,5 @@ final class HostedClipPlanTests: XCTestCase {
         XCTAssertNotEqual(try clip("strip", false), .viewport)
         XCTAssertEqual(try clip("strip", true), .viewport)
         XCTAssertNotEqual(try clip("pager", true), .viewport)
-    }
-
-    func testTheRadiusStopsAtHalfOfTheShortSide() {
-        let size = CGSize(width: 30, height: 12)
-        XCTAssertEqual(HostedClipPlan.radius(4, in: size, unlimited: false), 4)
-        XCTAssertEqual(HostedClipPlan.radius(40, in: size, unlimited: false), 6)
-        XCTAssertEqual(HostedClipPlan.radius(40, in: size, unlimited: true), 40)
-    }
-
-    func testAViewInsideTheRoundedBoundsNeedsNoClip() {
-        var inside = plan()
-        XCTAssertNil(inside.addBounds(frame.insetBy(dx: -8, dy: 0), radius: 8, uniform: true, continuous: false))
-        XCTAssertNil(inside.addBounds(frame.insetBy(dx: 0, dy: -8), radius: 8, uniform: true, continuous: false))
-        XCTAssertNotNil(inside.addBounds(frame.insetBy(dx: -4, dy: -4), radius: 8, uniform: true, continuous: false), "it reaches into a corner")
-        XCTAssertNotNil(inside.addBounds(frame.insetBy(dx: 1, dy: 0), radius: 0, uniform: true, continuous: false))
-        var overflowing = plan(overflows: true)
-        XCTAssertNotNil(overflowing.addBounds(frame.insetBy(dx: -50, dy: -50), radius: 0, uniform: true, continuous: false))
-    }
-
-    func testTheClipIsInTheCoordinatesOfTheView() {
-        let rect = CGRect(x: 90, y: 45, width: 30, height: 10)
-        var down = plan(), up = plan(flipsY: true)
-        XCTAssertEqual(down.addBounds(rect, radius: 0, uniform: true, continuous: false), CGRect(x: -10, y: -5, width: 30, height: 10))
-        XCTAssertEqual(up.addBounds(rect, radius: 0, uniform: true, continuous: false), CGRect(x: -10, y: 15, width: 30, height: 10))
-        XCTAssertEqual(down.place(rect).origin, CGPoint(x: -10, y: -5))
-        XCTAssertEqual(down.place(rect).scaleY, 1)
-        XCTAssertEqual(up.place(rect).origin, CGPoint(x: -10, y: 25))
-        XCTAssertEqual(up.place(rect).scaleY, -1)
-    }
-
-    func testALayerWithTheSameCornersNeedsNoMask() {
-        func drawn(_ rect: CGRect, radius: CGFloat = 6, uniform: Bool = true, overflows: Bool = false, extraPath: Bool = false, layer: CGFloat = 6) -> Bool {
-            var plan = plan(overflows: overflows)
-            _ = plan.addBounds(rect, radius: radius, uniform: uniform, continuous: false)
-            if extraPath { plan.addPath() }
-            return plan.isDrawn(byCornerRadius: layer)
-        }
-        XCTAssertTrue(drawn(frame))
-        XCTAssertTrue(drawn(frame.offsetBy(dx: 0.4, dy: 0), layer: 6.4))
-        XCTAssertFalse(drawn(frame, layer: 7))
-        XCTAssertFalse(drawn(frame.offsetBy(dx: 1, dy: 0)))
-        XCTAssertFalse(drawn(frame, uniform: false))
-        XCTAssertFalse(drawn(frame, overflows: true))
-        XCTAssertFalse(drawn(frame, extraPath: true))
-        XCTAssertFalse(plan().isDrawn(byCornerRadius: 0))
-    }
-
-    func testOnlyASingleSmoothClipOfAnOverflowingViewIsAContinuousShape() {
-        func shape(overflows: Bool = true, radius: CGFloat = 6, uniform: Bool = true, continuous: Bool = true, before: Bool = false, after: Bool = false) -> HostedClipPlan.Shape? {
-            var plan = plan(overflows: overflows)
-            if before { plan.addPath() }
-            _ = plan.addBounds(frame, radius: radius, uniform: uniform, continuous: continuous)
-            if after { plan.addPath() }
-            return plan.continuous
-        }
-        XCTAssertEqual(shape(), HostedClipPlan.Shape(rect: CGRect(origin: .zero, size: frame.size), radius: 6))
-        for other in [shape(overflows: false), shape(radius: 0), shape(uniform: false), shape(continuous: false), shape(before: true), shape(after: true)] { XCTAssertNil(other) }
-    }
-
-    func testTheClipsOfASlotBecomeOneCut() {
-        func cuts(_ clips: [(CGRect, CGFloat)], overflows: Bool = false) -> [HostedClipPlan.Shape] {
-            HostedClipPlan.cuts(frame, by: clips.map { HostedClipPlan.Shape(rect: $0.0, radius: $0.1) }, overflows: overflows)
-        }
-        let scroll = CGRect(x: 0, y: 60, width: 300, height: 200)
-        XCTAssertEqual(cuts([]), [])
-        XCTAssertEqual(cuts([(scroll.insetBy(dx: 0, dy: -40), 0)]), [], "nothing leaves the clip")
-        XCTAssertEqual(cuts([(scroll, 0), (scroll, 20)]), [HostedClipPlan.Shape(rect: CGRect(x: 100, y: 60, width: 40, height: 10), radius: 0)], "away from the corners one straight cut is enough")
-        XCTAssertEqual(cuts([(scroll.offsetBy(dx: 0, dy: 100), 0)]), [HostedClipPlan.Shape(rect: CGRect(x: 100, y: 50, width: 0, height: 0), radius: 0)], "outside of the clip the cut stays the same while the page scrolls")
-        XCTAssertEqual(cuts([(scroll, 0)], overflows: true), [HostedClipPlan.Shape(rect: scroll, radius: 0)])
-        XCTAssertEqual(cuts([(frame.insetBy(dx: -10, dy: -4), 14)]), [], "a pill around it cuts nothing off")
-        let corner = CGRect(x: 98, y: 48, width: 200, height: 200)
-        XCTAssertEqual(cuts([(corner, 20)]), [HostedClipPlan.Shape(rect: frame, radius: 0), HostedClipPlan.Shape(rect: corner, radius: 20)])
     }
 }

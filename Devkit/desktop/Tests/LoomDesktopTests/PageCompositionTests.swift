@@ -10,9 +10,13 @@ final class PageCompositionTests: XCTestCase {
         let screen = try Screen(document: document, title: "", size: size, state: [:])
         window.screen = screen
         func text(_ name: String) -> String? { screen.runtime.value(of: name)?.text }
+        func pressAt(_ point: CGPoint) {
+            screen.pagePress(0, point)
+            screen.pagePress(1, point)
+        }
         func click(_ id: String) throws {
             let field = try XCTUnwrap(find(screen, id))
-            screen.click(screen.window(field).apply(CGPoint(x: field.frame.width / 2, y: 8)))
+            pressAt(screen.window(field).apply(CGPoint(x: field.frame.width / 2, y: 8)))
         }
         func compose(_ text: String, _ selected: Range<Int>, over range: Range<Int>? = nil) throws {
             screen.edit(1, session: try XCTUnwrap(window.field).session, range: range, text: text, selected: selected)
@@ -38,7 +42,7 @@ final class PageCompositionTests: XCTestCase {
         }
         var old: UInt32 = 0
         let steps: [() throws -> Void] = [
-            { screen.click(CGPoint(x: 150, y: 80)) },
+            { pressAt(CGPoint(x: 150, y: 80)) },
             { try click("note") },
             {
                 screen.edit(0, session: 0, range: nil, text: "ab", selected: nil)

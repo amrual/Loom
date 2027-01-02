@@ -36,7 +36,7 @@ struct Hooks {
 
 #[derive(Clone, Copy)]
 enum Carry {
-    Program(fn(Option<&str>, bool)),
+    Program(fn(Option<&str>, Option<(&str, &[u8])>)),
     Host(extern "C" fn(bool, char_p::Raw, bool, char_p::Raw, usize)),
 }
 
@@ -53,6 +53,7 @@ const LEFT: u32 = 2;
 thread_local! {
     static HOOKS: Door<Hooks> = const { Door::new() };
     static CARRY: Door<Carry> = const { Door::new() };
+    static APP: Cell<Option<extern "C" fn(bool, char_p::Raw, bool, char_p::Raw, usize)>> = const { Cell::new(None) };
     static PICTURE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static INSIDE: Cell<bool> = const { Cell::new(false) };
     static LANDS: Cell<bool> = const { Cell::new(false) };
@@ -120,10 +121,13 @@ fn land(paths: &ExternalPaths, hooks: Hooks) {
 }
 
 fn carry(text: Option<&str>, picture: Option<(&str, &[u8])>, hook: Carry) {
-    let hook = match hook {
-        Carry::Program(give) => return give(text, picture.is_some()),
-        Carry::Host(host) => host,
-    };
+    match hook {
+        Carry::Program(give) => give(text, picture),
+        Carry::Host(host) => tell(text, picture, host),
+    }
+}
+
+fn tell(text: Option<&str>, picture: Option<(&str, &[u8])>, hook: extern "C" fn(bool, char_p::Raw, bool, char_p::Raw, usize)) {
     let string = CString::new(text.unwrap_or_default().replace('\0', "")).unwrap_or_default();
     let (kind, bytes) = picture.unwrap_or_default();
     let kind = CString::new(kind).unwrap_or_default();
@@ -235,10 +239,21 @@ pub fn loom_host_on_drop(path: extern "C" fn(char_p::Raw), change: extern "C" fn
 }
 
 pub fn loom_host_on_drop_content(carry: extern "C" fn(bool, char_p::Raw, bool, char_p::Raw, usize)) {
-    CARRY.set(Some(Carry::Host(carry)));
+    APP.set(Some(carry));
+    if !matches!(CARRY.get(), Some(Carry::Program(_))) {
+        CARRY.set(Some(Carry::Host(carry)));
+    }
 }
 
-pub(super) fn drop_with(path: fn(&str), change: extern "C" fn(u32, f32, f32), carry: fn(Option<&str>, bool)) {
+pub(super) fn board() -> &'static str {
+    if APP.get().is_some() { "Apple CFPasteboard drag" } else { "" }
+}
+
+pub(super) fn write_board(text: Option<&str>, picture: Option<(&str, &[u8])>) -> bool {
+    APP.get().inspect(|&hook| tell(text, picture, hook)).is_some()
+}
+
+pub(super) fn drop_with(path: fn(&str), change: extern "C" fn(u32, f32, f32), carry: fn(Option<&str>, Option<(&str, &[u8])>)) {
     HOOKS.set(Some(Hooks { path: Paths::Program(path), change }));
     CARRY.set(Some(Carry::Program(carry)));
 }

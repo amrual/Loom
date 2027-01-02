@@ -1,4 +1,6 @@
 #if os(Linux) || os(Windows)
+import CLoomBridge
+import Foundation
 import LoomCore
 @testable import LoomUI
 import XCTest
@@ -29,11 +31,16 @@ final class FrameReelsTests: XCTestCase {
     override func tearDown() { LoomFrames.source = nil }
 
     private func settled(_ element: UInt64, _ name: String, side: Int, isShown: Bool = true) -> LoomReels<Int>.Shown {
+        var view = LoomReelView()
+        view.width = Double(side)
+        view.height = Double(side)
+        view.scale = 1
+        view.shown = isShown
         var events: [Value] = []
         for _ in 0..<600 {
-            var shown = reels.show(element, name: name, width: side, height: side, isShown: isShown, isReduced: false)
+            var shown = reels.show(element, name: name, view: view)
             events += shown.events
-            if !shown.pictures.isEmpty || events.contains(LoomMediaPlaybackEvent.failed()) {
+            if !shown.plan.installation.preview && !shown.pictures.isEmpty || events.contains(LoomMediaPlaybackEvent.failed()) {
                 shown.events = events
                 return shown
             }
@@ -41,14 +48,14 @@ final class FrameReelsTests: XCTestCase {
             _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
         }
         XCTFail("nothing arrived for \(name): \(source.log)")
-        return .init()
+        return .init(element: element, plan: .init(), frames: [], pictures: [])
     }
 
     func testALoopArrivesWholeWithItsPicturesInOrder() {
         let element = reels.element()
         let shown = settled(element, "frames:whole:loop", side: 8)
         XCTAssertEqual(shown.pictures, Array(0..<180))
-        XCTAssertEqual([shown.reel.piece, shown.reel.passes, shown.reel.length], [0, 0, 180])
+        XCTAssertEqual([shown.plan.piece, shown.plan.passes, shown.plan.length], [0, 0, 180])
         XCTAssertEqual(shown.events, [LoomMediaPlaybackEvent.loaded(frames: 180)])
         reels.forget(element)
     }
@@ -57,7 +64,7 @@ final class FrameReelsTests: XCTestCase {
         let element = reels.element()
         let shown = settled(element, "frames:large:loop", side: 512)
         XCTAssertEqual(shown.pictures, Array(0..<16))
-        XCTAssertEqual([UInt64(shown.reel.piece), shown.reel.number, UInt64(shown.reel.length)], [8, 0, 180])
+        XCTAssertEqual([shown.plan.piece, UInt32(shown.plan.number), shown.plan.length], [8, 0, 180])
         XCTAssertLessThanOrEqual(reels.held, 64)
         reels.forget(element)
     }
@@ -65,12 +72,13 @@ final class FrameReelsTests: XCTestCase {
     func testAColourIsMadeOnceAndTheNextCallHasIt() {
         let element = reels.element()
         let shown = settled(element, "frames:tinted:loop:tint:from=0:to=3", side: 8)
+        let red = LoomColor(red: 1, green: 0, blue: 0)
         var made = 0
-        XCTAssertNil(reels.coloured(shown, "red") { made += 1; return $0 + 1000 })
-        for _ in 0..<200 where reels.coloured(shown, "red", { $0 }) == nil {
+        XCTAssertNil(reels.coloured(shown, red) { made += 1; return $0 + 1000 })
+        for _ in 0..<200 where reels.coloured(shown, red, { $0 }) == nil {
             _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
         }
-        XCTAssertEqual(reels.coloured(shown, "red") { $0 }, [1000, 1001, 1002, 1003])
+        XCTAssertEqual(reels.coloured(shown, red) { $0 }, [1000, 1001, 1002, 1003])
         XCTAssertEqual(made, 4)
         reels.forget(element)
     }
@@ -82,7 +90,7 @@ final class FrameReelsTests: XCTestCase {
         let first = settled(a, name, side: 8), second = settled(b, name, side: 8)
         func painted(_ shown: LoomReels<Int>.Shown, _ tint: Int) -> [Int]? {
             for _ in 0..<200 {
-                if let ready = reels.coloured(shown, String(tint), { $0 + tint }) { return ready }
+                if let ready = reels.coloured(shown, LoomColor(red: CGFloat(tint) / 100, green: 0, blue: 0), { $0 + tint }) { return ready }
                 _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.002))
             }
             return nil
@@ -90,7 +98,7 @@ final class FrameReelsTests: XCTestCase {
         XCTAssertEqual(painted(first, 1), [1, 2, 3, 4])
         XCTAssertEqual(painted(second, 2), [2, 3, 4, 5])
         for tint in 3...100 {
-            _ = reels.coloured(first, String(tint)) { $0 + tint }
+            _ = reels.coloured(first, LoomColor(red: CGFloat(tint) / 100, green: 0, blue: 0)) { $0 + tint }
         }
         XCTAssertEqual(painted(first, 100), [100, 101, 102, 103])
         XCTAssertEqual(painted(second, 2), [2, 3, 4, 5])

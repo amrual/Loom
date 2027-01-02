@@ -59,7 +59,6 @@ final class LoomOverlayEffects {
 }
 
 protocol LoomOverlayEffectHost: LoomPageView {
-    var trust: LoomTrust { get }
     var overlayState: LoomOverlayEffects? { get set }
     var effectsHost: LoomPlatformLayer? { get }
     var isRightToLeftLayout: Bool { get }
@@ -105,12 +104,12 @@ extension LoomOverlayEffectHost {
         let request: [Value]
         if let from {
             guard !(LoomStandardLibrary.reduceMotionOverride ?? LoomPlatformView.input.reducesMotion) else { return then() }
-            request = [.string("effectFly"), from, .string(id), options]
+            request = [.string("effectFly"), from, .string(id), options, .int(overlayEffectCount)]
         } else {
-            request = [.string("effectPlay"), .string(id), options, .bool(isRightToLeftLayout)]
+            request = [.string("effectPlay"), .string(id), options, .bool(isRightToLeftLayout), .int(overlayEffectCount)]
         }
         guard let plan = OverlayEffectPlan(presentedPage?.observe(request)), let host = layer, let overlay = overlayLayer,
-              overlay.count < OverlayEffectPlan.limit(for: trust), let effect = overlayEffects?(name, plan.frame.size) else { return then() }
+              let effect = overlayEffects?(name, plan.frame.size) else { return then() }
         let key = overlay.add(effect, plan, in: host.bounds, finish: then)
         effect.play { [weak overlay] in
             if plan.flight == nil { DispatchQueue.main.async { overlay?.remove(key) } }

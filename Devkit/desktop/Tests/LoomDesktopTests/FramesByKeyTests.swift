@@ -152,8 +152,8 @@ final class FramesByKeyTests: DesktopStageTestCase {
             let screen = try XCTUnwrap(view.surface as? Screen)
             draw(screen)
             var all = [try pixels(screen)]
-            for distance in [-17.0, -40.0] {
-                _ = screen.scroll(CGPoint(x: 20, y: 20), dx: 0, dy: distance, precise: true)
+            for distance in [17.0, 40.0] {
+                view.scroll(try XCTUnwrap(view.firstScroll()), by: distance)
                 draw(screen)
                 all.append(try pixels(screen))
             }

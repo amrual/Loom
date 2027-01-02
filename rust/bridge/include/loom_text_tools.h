@@ -208,7 +208,7 @@ typedef struct {
     bool eases;
     double travel, travel_delay, fade, fade_delay;
 } LoomTextMorphLayer;
-typedef struct { LoomControlRect frame, contents; } LoomTextMorphCell;
+typedef struct { LoomControlRect frame, clip; double shift_x, shift_y; LoomControlRect contents; } LoomTextMorphCell;
 typedef struct { bool next, behind; double x, y, width, height; } LoomTextMorphFill;
 typedef struct {
     size_t old_units, new_units, old_letters, new_letters;
@@ -220,7 +220,7 @@ typedef struct {
 typedef struct { size_t count; double total, blur_out, blur_in; size_t moved, removed, inserted, lines; } LoomTextMorphPlan;
 
 LoomTextMorphEdit loom_text_morph_edit(const uint16_t *_Nullable units, size_t count, const LoomTextMorphLine *_Nullable lines, size_t line_count, LoomTextMorphSize size, LoomTextMorphRequest request,
-                                     LoomTextMorphCell *_Nullable atlas, size_t cells, size_t side);
+                                     LoomTextMorphCell *_Nullable atlas, size_t cells, size_t side, double scale, bool smooth);
 LoomTextMorphPlan loom_text_morph_tracks(const uint16_t *_Nonnull units, size_t count, const LoomTextMorphLine *_Nonnull lines, size_t line_count, const double *_Nonnull carets, size_t caret_count,
                                          LoomTextMorphSize size, LoomTextMorphRaster old, LoomTextMorphRaster next,
                                          const LoomTextMorphLetter *_Nonnull old_letters, size_t old_letter_count, const LoomTextMorphCell *_Nonnull old_cells, size_t old_cell_count,

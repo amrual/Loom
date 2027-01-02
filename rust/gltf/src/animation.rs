@@ -374,10 +374,10 @@ pub(super) fn track_times(
         times = dense.into()
     }
     if times.len() > max && max >= 2 {
-        let lo = times[0];
-        let hi = times[times.len() - 1];
+        let lo = f64::from(times[0]);
+        let hi = f64::from(times[times.len() - 1]);
         times = (0..max)
-            .map(|i| lo + (hi - lo) * i as f32 / (max - 1) as f32)
+            .map(|i| (lo + (hi - lo) * (i as f64 / (max - 1) as f64)) as f32)
             .collect();
     }
     Ok(times)
@@ -569,4 +569,21 @@ fn a_cubic_reach_too_small_for_the_deviation_budget_is_refused() {
     let times = track_times(&ordinary.times, &[&ordinary], 16).unwrap();
     assert_eq!(times.len(), 10);
     assert_eq!((times[0], times[9]), (0., 1.));
+}
+
+#[test]
+fn track_times_does_not_overflow_for_large_durations() {
+    let source: Arc<[f32]> = (0..101).map(|i| i as f32 * 1e35).collect();
+    let data = Data {
+        times: source.clone(),
+        values: Arc::from(vec![0.; source.len() * 3]),
+        mode: Mode::Linear,
+        components: 3,
+    };
+    let times = track_times(&source, &[&data], 100).unwrap();
+    assert_eq!(times.len(), 100);
+    assert!(times.iter().all(|t| t.is_finite()));
+    assert!(times.windows(2).all(|p| p[0] <= p[1]));
+    assert_eq!(times[0], source[0]);
+    assert_eq!(times[99], source[100]);
 }

@@ -583,3 +583,157 @@ mod tests {
         assert!(with_decoded_picture(handle, |_| ()).is_none());
     }
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Icon {
+    size: [f64; 2],
+    destination: [f64; 2],
+    transform: [f64; 4],
+    scale: f64,
+    pixels: [isize; 2],
+    masks: [[isize; 2]; 2],
+    first: isize,
+    last: isize,
+    selected: isize,
+    action: u8,
+    prepared: u8,
+    device: bool,
+    valid: bool,
+}
+
+impl Icon {
+    fn density(&self) -> Option<f64> {
+        if !self.device {
+            return None;
+        }
+        let [a, b, c, d] = self.transform;
+        let [w, h] = self.size;
+        let [x, y] = self.destination;
+        let fit = if w > 0. && h > 0. && x > 0. && y > 0. {
+            (x / w).max(y / h)
+        } else {
+            1.
+        };
+        Some(a.hypot(b).max(c.hypot(d)) * fit)
+    }
+
+    fn scales(density: Option<f64>) -> (isize, isize) {
+        match density {
+            None => (1, 2),
+            Some(value) if value > 1. => (2, 2),
+            Some(_) => (1, 1),
+        }
+    }
+
+    pub(crate) fn plan(&mut self) {
+        match self.action {
+            0 => {
+                self.valid = self.size.iter().all(|v| *v > 0. && v.is_finite());
+                let pixels = self.size.map(|v| v * self.scale);
+                self.pixels = if self.scale > 0. && self.scale <= 8. && pixels.iter().all(|v| *v > 0. && *v <= 4096.) {
+                    pixels.map(|v| v.ceil() as isize)
+                } else {
+                    [0; 2]
+                };
+            }
+            1 => (self.first, self.last) = Self::scales(self.density()),
+            2 => {
+                let bit = match self.scale { 1. => 1, 2. => 2, _ => 0 };
+                self.valid = bit != 0 && self.prepared & bit == 0;
+                self.prepared |= bit;
+                (self.first, self.last) = match self.prepared {
+                    1 => (1, 1),
+                    2 => (2, 2),
+                    3 => (1, 2),
+                    _ => (0, 0),
+                };
+            }
+            3 => {
+                self.selected = -1;
+                if self.pixels[0] > 0 && let Some(index) = self.masks.iter().position(|&m| m == self.pixels) {
+                    self.selected = index as isize;
+                }
+            }
+            _ => self.valid = false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+
+    #[test]
+    fn pixel_size_rounds_up_and_respects_both_limits() {
+        let pixels = |size, scale| {
+            let mut icon = Icon { size, scale, ..Icon::default() };
+            icon.plan();
+            icon.pixels
+        };
+        assert_eq!(pixels([10.2, 5.1], 2.), [21, 11]);
+        for (size, scale) in [([0., 10.], 2.), ([10., 10.], 0.), ([10., 10.], 9.), ([2049., 10.], 2.)] {
+            assert_eq!(pixels(size, scale), [0; 2]);
+        }
+    }
+
+    #[test]
+    fn density_follows_the_stronger_axis_of_the_device() {
+        let mut icon = Icon { size: [10., 8.], destination: [10., 8.], device: true, ..Icon::default() };
+        for (transform, density) in [
+            ([1., 0., 0., 1.], 1.), ([2., 0., 0., -2.], 2.), ([1., 0., 0., 3.], 3.),
+            ([0., 2., -2., 0.], 2.), ([3., 4., 0., 1.], 5.),
+        ] {
+            icon.transform = transform;
+            assert_eq!(icon.density(), Some(density));
+        }
+        icon.transform = [1., 0., 0., 1.];
+        icon.destination = [10., 24.];
+        assert_eq!(icon.density(), Some(3.));
+        icon.transform = [2., 0., 0., 2.];
+        icon.destination = [5., 4.];
+        assert_eq!(icon.density(), Some(1.));
+        icon.destination = [0.; 2];
+        assert_eq!(icon.density(), Some(2.));
+        icon.destination = [10., 8.];
+        icon.size = [0., 8.];
+        assert_eq!(icon.density(), Some(2.));
+    }
+
+    #[test]
+    fn only_the_scales_the_device_needs_are_drawn() {
+        assert_eq!(Icon::scales(None), (1, 2));
+        for d in [1., 0.5, f64::NAN] { assert_eq!(Icon::scales(Some(d)), (1, 1)); }
+        for d in [1.01, 3.] { assert_eq!(Icon::scales(Some(d)), (2, 2)); }
+    }
+
+    #[test]
+    fn accepts_vector_size_and_prepare_rules() {
+        for (size, valid) in [([16., 16.], true), ([0., 16.], false), ([16., -1.], false), ([f64::INFINITY, 16.], false)] {
+            let mut icon = Icon { size, ..Icon::default() };
+            icon.plan();
+            assert_eq!(icon.valid, valid);
+        }
+        let mut icon = Icon { action: 2, ..Icon::default() };
+        for (scale, valid) in [(1., true), (2., true), (2., false)] {
+            icon.scale = scale;
+            icon.plan();
+            assert_eq!(icon.valid, valid);
+        }
+        assert_eq!((icon.first, icon.last), (1, 2));
+        icon.prepared = 0;
+        icon.scale = 3.;
+        icon.plan();
+        assert!(!icon.valid);
+    }
+
+    #[test]
+    fn matching_mask_index() {
+        let mut icon = Icon { action: 3, masks: [[16, 16], [32, 32]], ..Icon::default() };
+        for (side, selected) in [(32, 1), (0, -1), (24, -1)] {
+            icon.pixels = [side; 2];
+            icon.plan();
+            assert_eq!(icon.selected, selected);
+        }
+    }
+}

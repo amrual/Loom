@@ -57,15 +57,12 @@ public final class LoomFrameClockRegistry {
     public func resetLastTimestamps(to timestamp: Double?) { for s in subscribers { (s.last, s.paused) = (timestamp, 0) } }
     public func pause(for seconds: Double) { for s in subscribers { s.paused += seconds } }
 
-    public func deliver(at now: Double, ordered: Bool, bracket: ((Bool, () -> Void) -> Void)? = nil, onSubscriberTick: ((Int, Bool, () -> Void) -> Void)? = nil, afterTicks: (() -> Void)? = nil) {
+    public func deliver(at now: Double, onSubscriberTick: ((Int, Bool, () -> Void) -> Void)? = nil, afterTicks: (() -> Void)? = nil) {
         let snapshot = subscribers
-        let body = {
-            for s in snapshot {
-                guard let dt = s.notify(at: now) else { continue }
-                if let onSubscriberTick { onSubscriberTick(s.id, s.fast) { s.tick(dt) } } else { s.tick(dt) }
-            }
-            afterTicks?()
+        for s in snapshot {
+            guard let dt = s.notify(at: now) else { continue }
+            if let onSubscriberTick { onSubscriberTick(s.id, s.fast) { s.tick(dt) } } else { s.tick(dt) }
         }
-        if let bracket { bracket(snapshot.count > 1, body) } else { body() }
+        afterTicks?()
     }
 }

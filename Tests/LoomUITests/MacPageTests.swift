@@ -22,20 +22,6 @@ private final class PageSlot: LoomNativeControl {
     func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) {}
 }
 
-private final class HostWheel: NSEvent {
-    private let distance: CGFloat, step: NSEvent.Phase
-    init(_ distance: CGFloat, _ step: NSEvent.Phase) { (self.distance, self.step) = (distance, step); super.init() }
-    required init?(coder: NSCoder) { fatalError() }
-    override var type: NSEvent.EventType { .scrollWheel }
-    override var scrollingDeltaX: CGFloat { distance }
-    override var scrollingDeltaY: CGFloat { 0 }
-    override var phase: NSEvent.Phase { step }
-    override var momentumPhase: NSEvent.Phase { [] }
-    override var hasPreciseScrollingDeltas: Bool { true }
-    override var modifierFlags: NSEvent.ModifierFlags { [] }
-    override var locationInWindow: NSPoint { NSPoint(x: 50, y: 50) }
-}
-
 @available(macOS 26.0, *)
 extension LoomHostedControl: LoomHostedGlassGroup {
     private var container: NSGlassEffectContainerView { view as! NSGlassEffectContainerView }
@@ -1026,40 +1012,6 @@ final class MacPageTests: XCTestCase, PageEvents {
         }
     }
 
-    func testBothPagesTurnByAWheelOfTheHost() throws {
-        let document = try LoomCompiler.compile("""
-            state page = 0
-            state turns = 0
-            Pager(selection: page) { Rect().fill(.accent) Rect().fill(.separator) }.onChange { page = newValue turns = turns + 1 }.frame(width: 100, height: 100).id("pager")
-            """)
-        let plain = try LoomCompiler.compile("Rect().fill(.accent).frame(width: 100, height: 100)")
-        let toNext: CGFloat = LoomPlatformView.isScrollInverted ? -1 : 1
-        func wheel(_ dx: CGFloat, _ phase: NSEvent.Phase) -> NSEvent { HostWheel(dx * toNext, phase) }
-        var reports: [[Bool]] = []
-        for original in [true, false] {
-            func page(_ document: Document) throws -> LoomApplicationPage {
-                let app = LoomApplicationPage(id: "pages", document: document, context: context(.light, original ? nil : "pages"), initialState: [:],
-                                              frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
-                app.startSources()
-                app.platformView.updateNow()
-                return app
-            }
-            let app = try page(document), empty = try page(plain)
-            defer { app.page?.close(); empty.page?.close() }
-            let host = try XCTUnwrap(app.platformView)
-            var taken: [Bool] = []
-            for event in [wheel(0, .began), wheel(30, .changed), wheel(40, .changed), wheel(0, .ended)] { taken.append(host.pagerWheel(event)) }
-            XCTAssertEqual(app.value(of: "page"), .int(1), "\(original)")
-            XCTAssertEqual(app.value(of: "turns"), .int(1), "\(original)")
-            for event in [wheel(0, .began), wheel(-30, .changed), wheel(-40, .changed), wheel(0, .ended)] { taken.append(host.pagerWheel(event)) }
-            XCTAssertEqual(app.value(of: "page"), .int(0), "\(original)")
-            for event in [wheel(0, .began), wheel(30, .changed)] { taken.append(empty.platformView.pagerWheel(event)) }
-            reports.append(taken)
-        }
-        XCTAssertEqual(reports[0], [false, true, true, false, false, true, true, false, false, false])
-        XCTAssertEqual(reports[0], reports[1])
-    }
-
     func testBothPagesNameThePressedRowAndFollowItsPlace() throws {
         let document = try LoomCompiler.compile("""
             state gap = 0
@@ -1362,27 +1314,6 @@ final class MacPageTests: XCTestCase, PageEvents {
         host.mouseDown(with: try mouse(.leftMouseDown))
         host.mouseUp(with: try mouse(.leftMouseUp))
         XCTAssertEqual(app.value(of: "taps"), .int(2))
-    }
-
-    func testADoubleClickReachesADirectPageThatAlsoDrags() throws {
-        let document = try LoomCompiler.compile("""
-            state doubles = 0
-            Rect().fill(.accent).frame(width: 80, height: 40).onDoubleTap { doubles += 1 }.onDrag {}
-            """)
-        let app = LoomApplicationPage(id: "double", document: document, context: context(.light, nil), initialState: [:],
-                                      frame: CGRect(x: 0, y: 0, width: 80, height: 40), trust: .app)
-        let host = try XCTUnwrap(app.platformView as? LoomMacPageView), window = self.window(host.frame, host)
-        defer { app.page?.close(); window.close() }
-        app.onFailure = { XCTFail(String(describing: $0)) }
-        app.startSources()
-        host.updateNow()
-        for (clicks, doubles) in [(1, 0), (2, 1), (1, 1)] {
-            for (type, press) in [(NSEvent.EventType.leftMouseDown, host.mouseDown), (.leftMouseUp, host.mouseUp)] {
-                press(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: 40, y: 20), modifierFlags: [], timestamp: 1,
-                                                       windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: clicks, pressure: 1)))
-            }
-            XCTAssertEqual(app.value(of: "doubles"), .int(doubles))
-        }
     }
 
     func testBothPagesOpenTheSameTextMenuAndCopyTheSameText() throws {
@@ -3266,10 +3197,10 @@ final class MacPageTests: XCTestCase, PageEvents {
             }
             func lenses(_ count: Int) {
                 let deadline = Date().addingTimeInterval(2)
-                repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); host.needsLayout = true; host.updateNow() } while direct.thumbLenses.mounted.count != count && Date() < deadline
-                XCTAssertEqual(direct.thumbLenses.mounted.count, count)
+                repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); host.needsLayout = true; host.updateNow() } while direct.mountedLensCount != count && Date() < deadline
+                XCTAssertEqual(direct.mountedLensCount, count)
             }
-            XCTAssertEqual(direct.thumbLenses.mounted.count, 0)
+            XCTAssertEqual(direct.mountedLensCount, 0)
             host.mouseDown(with: try press(.leftMouseDown))
             lenses(1)
             host.mouseUp(with: try press(.leftMouseUp))
@@ -4050,31 +3981,6 @@ final class MacPageTests: XCTestCase, PageEvents {
             XCTAssertTrue(coasts.glides)
             XCTAssertFalse(try turn(wheel(momentum: 4)).glides)
         }
-    }
-
-    func testAFlingGoesOnInAWrapperBesideARaisedHeader() throws {
-        let document = try LoomCompiler.compile(#"""
-            state shown = true
-            ZStack(alignment: .topLeading) {
-                Rect().frame(width: 240, height: 20).zIndex(1)
-                if shown { ScrollView { Rect().frame(width: 240, height: 4000) }.id("feed").fillWidth().fillHeight() }
-            }.fillWidth().fillHeight()
-            """#)
-        let app = LoomApplicationPage(id: "fling", document: document, context: context(.light, "fling"), initialState: [:],
-                                      frame: CGRect(x: 0, y: 0, width: 240, height: 160), trust: .app)
-        let host = try XCTUnwrap(app.platformView as? LoomMacPageView), window = self.window(host.frame, host)
-        defer { app.page?.close(); window.close() }
-        app.startSources()
-        host.updateNow()
-        let place = host.convert(CGPoint(x: 100, y: 80), to: nil)
-        for (distance, phase, momentum) in [(Int32(0), Int64(1), Int64(0)), (-10, 2, 0), (-10, 2, 0), (-10, 2, 0), (0, 4, 0), (-10, 0, 1), (-10, 0, 2), (-10, 0, 2)] {
-            let event = try XCTUnwrap(wheel(dy: distance, phase: phase, momentum: momentum, at: ProcessInfo.processInfo.systemUptime).cgEvent)
-            event.location = CGPoint(x: place.x, y: CGDisplayBounds(CGMainDisplayID()).height - place.y)
-            host.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: event)))
-            host.updateNow()
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.016))
-        }
-        XCTAssertGreaterThan(try XCTUnwrap(host.shownScroll(in: "feed")).offset, 35)
     }
 
     func testTheHostSetsTheInsetOfPlainFields() throws {

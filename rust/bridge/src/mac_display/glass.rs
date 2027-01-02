@@ -112,6 +112,18 @@ pub(super) fn configure(style: &mut Style, glass: &GlassStyle, radius: Option<f6
     style.args[5] = if glass.tint.is_some() && !glass.custom_tint { 0.3 } else { glass.strength };
 }
 
+pub(crate) fn clip_radius(style: &Style) -> f64 {
+    if style.flags & CLIP == 0 { return 0.; }
+    style.radii[0].min(style.frame[2].min(style.frame[3]) / 2.)
+}
+
+pub(crate) fn template_layout(style: &Style, before: Option<&Style>) -> (bool, [f64; 4]) {
+    let side = style.frame[2].min(style.frame[3]);
+    let radius = |s: &Style| s.radii[0].min(side / 2.).max(0.);
+    let changed = before.is_none_or(|old| old.frame[2..] != style.frame[2..] || radius(old) != radius(style));
+    (changed, [radius(style), side * 0.35, -(side / 2.).min(60.), (side / 4.).min(20.)])
+}
+
 fn bucket(style: &Style) -> u32 {
     let appearance = if style.flags & APPEARANCE == 0 { 0 } else { 1 + (style.flags & DARK) };
     appearance + if style.flags & BLUR == 0 { 0 } else { 3 }
@@ -265,6 +277,55 @@ mod tests {
         assert_eq!(order.iter().find_map(|&key| (key == inactive).then_some(1)), Some(1));
         assert_eq!(material_variants(0), [within[0]; 2]);
         assert_eq!(material_variants(BEHIND_WINDOW), [window[0]; 2]);
+    }
+
+    #[test]
+    fn clipping_and_template_changes_use_the_clamped_radius_and_size() {
+        let panel = |width, height, radius| {
+            let mut style = pane(CLIP, 0., radius).style;
+            style.frame = [0., 0., width, height];
+            style
+        };
+        assert_eq!(clip_radius(&panel(20., 40., 18.)), 10.);
+        assert_eq!(clip_radius(&panel(20., 40., 3.)), 3.);
+        let mut unclipped = panel(20., 40., 18.);
+        unclipped.flags &= !CLIP;
+        assert_eq!(clip_radius(&unclipped), 0.);
+        let mut previous = None;
+        for (width, height, radius, changed, expected) in [
+            (80., 40., 25., true, 20.), (80., 40., 100., false, 20.),
+            (80., 40., -4., true, 0.), (80., 40., 0., false, 0.),
+            (90., 40., 0., true, 0.),
+        ] {
+            let style = panel(width, height, radius);
+            let (update, values) = template_layout(&style, previous.as_ref());
+            assert_eq!((update, values[0]), (changed, expected));
+            previous = Some(style);
+        }
+        let zero = panel(0., 0., 8.);
+        let visible = panel(80., 40., 8.);
+        assert_eq!(template_layout(&zero, None), (true, [0.; 4]));
+        assert!(!template_layout(&zero, Some(&zero)).0);
+        assert_eq!(template_layout(&visible, Some(&zero)), (true, [8., 14., -20., 10.]));
+        assert_eq!(template_layout(&zero, Some(&visible)), (true, [0.; 4]));
+    }
+
+    #[test]
+    fn template_bleed_and_refraction_follow_the_short_side() {
+        for (width, height, expected) in [
+            (100., 40., [14., 14., -20., 10.]),
+            (100., 80., [28., 28., -40., 20.]),
+            (100., 20., [7., 7., -10., 5.]),
+            (220., 140., [49., 49., -60., 20.]),
+            (40., 80., [14., 14., -20., 10.]),
+            (300., 200., [70., 70., -60., 20.]),
+            (200., 40., [14., 14., -20., 10.]),
+        ] {
+            let mut style = pane(0, 0., 8.).style;
+            style.frame = [0., 0., width, height];
+            let (_, [_, bleed, amount, height]) = template_layout(&style, None);
+            assert_eq!([bleed, bleed, amount, height], expected);
+        }
     }
 
     fn pane(flags: u32, red: f64, radius: f64) -> Node {

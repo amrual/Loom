@@ -24,8 +24,4 @@ struct InkPixelBox: Equatable {
         guard let x = x.margin(in: width), let y = y.margin(in: height), x > 0 || y > 0 else { return nil }
         return (x, y)
     }
-
-    func frame(scale: CGFloat) -> CGRect {
-        CGRect(x: CGFloat(x.start) / scale, y: CGFloat(y.start) / scale, width: CGFloat(x.length) / scale, height: CGFloat(y.length) / scale)
-    }
 }

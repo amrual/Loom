@@ -395,3 +395,46 @@ fn a_list_in_a_held_row_keeps_its_own_place() {
         within(drawn["s10"].y, 40., 0.02);
     }
 }
+
+#[test]
+fn list_move_slides_the_visible_row_on_the_axis_of_its_list() {
+    use loom_runtime::session::Input::Null;
+    for (axis, list, width, height, backdrop) in [
+        ("vertical", "List", 40, 20, Null),
+        ("horizontal", "HList", 20, 40, Text("card")),
+    ] {
+        let (cell_width, cell_height) = if list == "List" { (100, 20) } else { (20, 100) };
+        let mut page = Stage::open(&format!(r##"
+            meta structuralAnimation = 0.4
+            state rows = range(60)
+            ScrollView(.{axis}) {{
+                {list}(spacing: 0) {{
+                    for row in rows key row {{
+                        ZStack {{ Rect().fill("#ff0000").frame(width: {width}, height: {height}) }}
+                            .frame(width: {cell_width}, height: {cell_height}).id("row" + str(row))
+                    }}
+                }}
+            }}.frame(width: 100, height: 100)
+        "##));
+        page.size = [100., 100.];
+        page.on_mac = true;
+        page.draw(0., &[]);
+        assert_eq!(page.ask(&[Text("rowMoves"), Int(1), backdrop]), [1]);
+        let change = [Int(4), Int(3), Int(1), Null];
+        let changes = [List(&change)];
+        let event = [Int(7), Int(0), Null, Null, List(&changes), Int(11), Double(0.4), Double(0.), Text("easeOut"), List(&[])];
+        page.ask(&[Text("send"), Double(1.), List(&event)]);
+        let position = |page: &Stage, id| {
+            let frame = page.look(id).frame;
+            if list == "List" { frame.y } else { frame.x }
+        };
+        page.draw(1., &[]);
+        within(position(&page, "row3"), 60., 1.);
+        page.draw(1.12, &[]);
+        let mid = position(&page, "row3");
+        assert!(mid > 20. && mid < 60., "{axis} {mid}");
+        page.draw(1.401, &[]);
+        assert_eq!(position(&page, "row3"), 20.);
+        assert_eq!(position(&page, "row1"), 40.);
+    }
+}

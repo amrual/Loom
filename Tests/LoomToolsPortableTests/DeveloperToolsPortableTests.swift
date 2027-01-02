@@ -127,7 +127,8 @@ final class DeveloperToolsPortableTests: XCTestCase {
 
     func testAnOpenPageChecksExpressionsAgainstItsOwnState() throws {
         let document = try LoomCompiler.compile("state items = [1, 2]\nText(count(items))")
-        let session = try LoomDeveloperTools().makeSession(document, scenario: LoomScenario())
+        let tools = LoomDeveloperTools(), scenario = LoomScenario()
+        let session = try LoomDeveloperSession(document, context: tools.context(for: scenario), registry: tools.registry, scenario: scenario, diagnostics: nil, recordCalls: true, trust: tools.trust)
         try session.execute(["expect": "count(items) == 2"])
         try session.execute(["expect": "items"])
         XCTAssertThrowsError(try session.execute(["expect": "count(items) == 3"])) {
@@ -144,7 +145,8 @@ final class DeveloperToolsPortableTests: XCTestCase {
         let tools = LoomDeveloperTools()
         var scenario = LoomScenario()
         scenario.actions = [.record(["move": .list([.string("row"), .int(1)])])]
-        let session = try tools.makeSession(tools.compile(file), scenario: scenario)
+        let document = try LoomCompiler.compile(String(contentsOf: file, encoding: .utf8), prelude: tools.profile.prelude ?? "", libraries: tools.registry, trust: tools.trust, sourceID: file.resolvingSymlinksInPath().path, performanceChecks: false)
+        let session = try LoomDeveloperSession(document, context: tools.context(for: scenario), registry: tools.registry, scenario: scenario, diagnostics: nil, recordCalls: true, trust: tools.trust)
         try session.playScenario()
         XCTAssertEqual(session.test.events.map { $0.arguments }, [[.int(0), .int(1)]])
     }

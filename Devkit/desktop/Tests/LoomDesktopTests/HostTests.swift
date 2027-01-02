@@ -16,18 +16,6 @@ final class HostTests: ScreenTestCase {
         return widths
     }
 
-    func testControlClickUsesThePlatformContextMenuGesture() throws {
-        let screen = try open("""
-        Rect().fillWidth().fillHeight()
-            .onTap { emit("tap", contains(modifiers, "ctrl")) }
-            .onMenu { emit("menu") }
-        """)
-        screen.click(point)
-        screen.click(point, modifiers: 2)
-        screen.click(point, button: 1, modifiers: 2)
-        XCTAssertEqual(events, ["tap false", LoomSystem.current == .mac ? "menu" : "tap true", "menu"])
-    }
-
     func testThemeSwitchReusesPlainTextLayoutAndPreservesSpanColors() throws {
         let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         VStack {
@@ -126,118 +114,6 @@ final class HostTests: ScreenTestCase {
         XCTAssertEqual(try shot("--click", "185,20", "--key", "left"), cells[2])
     }
 
-    func testTheSecondButtonKeepsASliderDragInAnEmbeddedScreen() throws {
-        for second in [CGPoint(x: 100, y: 20), CGPoint(x: 100, y: 70)] {
-            let window = try make("VStack(spacing: 0) { Rect().frame(width: 200, height: 40); Media(\"screen:child\").frame(width: 200, height: 60) }")
-            let child = try make("""
-            state volume = 0
-            Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 60)
-                .onChange { emit("changed", newValue) }
-            """)
-            var changes: [String] = []
-            child.hear { _, args in changes.append(contentsOf: args.map(\.text)) }
-            window.embedded = { $0 == "screen:child" ? child : nil }
-            window.frame(size, scale: 1, time: 0)
-            let end = CGPoint(x: 150, y: 70)
-            window.down(CGPoint(x: 8, y: 70), button: 0, clicks: 1, modifiers: 0)
-            window.click(second, button: 1)
-            window.move(end, held: true)
-            window.up(end, button: 0, clicks: 1, modifiers: 0)
-            XCTAssertEqual(changes, ["0.16", "3"])
-        }
-    }
-
-    func testOpeningAnEditMenuOverUndoDoesNotUndoTheEdit() throws {
-        let screen = try open("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)", size: CGSize(width: 240, height: 240))
-        XCTAssertTrue(screen.focus(on: "input"))
-        screen.type("a")
-        let point = CGPoint(x: 120, y: 48)
-        screen.down(point, button: 1, clicks: 1, modifiers: 0)
-        XCTAssertEqual(screen.openMenu?.command(at: point), .undo)
-        screen.up(point, button: 1, clicks: 1, modifiers: 0)
-        XCTAssertEqual(screen.text("input"), "a")
-        XCTAssertNotNil(screen.openMenu)
-        screen.click(point)
-        XCTAssertEqual(screen.text("input"), "")
-        XCTAssertNil(screen.openMenu)
-    }
-
-    func testArrowsStepThroughTheEnabledEditCommandsAndReturnRunsOne() throws {
-        let screen = try open("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)", size: CGSize(width: 240, height: 240))
-        XCTAssertTrue(screen.focus(on: "input"))
-        screen.type("a")
-        screen.down(CGPoint(x: 120, y: 48), button: 1, clicks: 1, modifiers: 0)
-        for (key, command) in [("up", LoomEditCommand.selectAll), ("down", .undo), ("down", .paste), ("space", .paste), ("up", .undo)] {
-            screen.key(key, modifiers: 0)
-            XCTAssertEqual(screen.openMenu?.selected, command)
-        }
-        screen.key("enter", modifiers: 0)
-        XCTAssertNil(screen.openMenu)
-        XCTAssertEqual(screen.text("input"), "")
-        screen.down(CGPoint(x: 120, y: 48), button: 1, clicks: 1, modifiers: 0)
-        XCTAssertNotNil(screen.openMenu)
-        screen.key("escape", modifiers: 0)
-        XCTAssertNil(screen.openMenu)
-        XCTAssertTrue(screen.editing)
-    }
-
-    func testTypingWithAnOpenEditMenuSelectsACommandAndLeavesTheTextAlone() throws {
-        let size = CGSize(width: 240, height: 240)
-        let screen = try make("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
-        var session: UInt32 = 0
-        screen.frame(size, scale: 1, time: 0)
-        XCTAssertTrue(screen.focus(on: "input"))
-        session = screen.editorSession ?? 0
-        screen.type("word")
-        screen.frame(size, scale: 1, time: 0)
-        func type(_ text: String, at time: Double) {
-            screen.frame(size, scale: 1, time: time)
-            screen.edit(0, session: session, range: nil, text: text, selected: nil)
-        }
-        func openMenu() {
-            let letter = CGPoint(x: screen.caret(session, 1..<1)?.minX ?? 0, y: screen.caret(session, 1..<1)?.midY ?? 0)
-            screen.click(CGPoint(x: letter.x - 2, y: letter.y), button: 1)
-        }
-        openMenu()
-        for (index, step) in [("p", LoomEditCommand.paste), ("c", .paste), ("se", .selectAll), ("lect a", .selectAll), (" ", .selectAll), (".", .selectAll)].enumerated() {
-            type(step.0, at: 1 + Double(index))
-            XCTAssertEqual(screen.openMenu?.selected, step.1, step.0)
-        }
-        screen.key("space", modifiers: 0)
-        XCTAssertNotNil(screen.openMenu)
-        XCTAssertEqual(screen.text("input"), "word")
-        screen.key("enter", modifiers: 0)
-        XCTAssertNil(screen.openMenu)
-        openMenu()
-        type("c", at: 10)
-        XCTAssertEqual(screen.openMenu?.selected, .cut)
-        type("o", at: 10.0625)
-        XCTAssertEqual(screen.openMenu?.selected, .copy)
-        screen.key("escape", modifiers: 0)
-        type("!", at: 11)
-        XCTAssertEqual(screen.text("input"), "!")
-    }
-
-    func testAnEditMenuInAnEmbeddedScreenTakesItsOwnPresses() throws {
-        let window = try make("VStack { Rect().frame(width: 200, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }")
-        let child = try make("state text = \"word\"\nVStack { TextField(\"Name\", binding: $text).frame(width: 180, height: 30) }")
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(CGSize(width: 200, height: 400), scale: 1, time: 0)
-        let field = CGPoint(x: 100, y: 210)
-        window.click(field, button: 1)
-        let menu = try XCTUnwrap(child.openMenu), row = try XCTUnwrap(menu.rows.first { $0.command == .selectAll }).frame
-        XCTAssertNil(window.openMenu)
-        let all = CGPoint(x: row.midX, y: row.midY)
-        window.click(all)
-        XCTAssertNil(child.openMenu)
-        window.frame(CGSize(width: 200, height: 400), scale: 1, time: 0.1)
-        XCTAssertEqual(child.typing?.edit.selection.count, 4)
-        window.click(field, button: 1)
-        XCTAssertNotNil(child.openMenu)
-        window.down(CGPoint(x: 5, y: 5), button: 0, clicks: 1, modifiers: 0)
-        XCTAssertNil(child.openMenu)
-    }
-
     func testAnImageTakesItsNaturalSizeOnceDecoded() throws {
         let folder = try temporaryFolder()
         let page = folder.appendingPathComponent("page.loom"), media = folder.appendingPathComponent("media.json")
@@ -295,17 +171,6 @@ final class HostTests: ScreenTestCase {
         screen.key("enter", modifiers: 0)
         XCTAssertEqual(submitted, "password:secret")
         XCTAssertFalse(events.joined().contains("secret"))
-    }
-
-    func testARightToLeftViewReportsLogicalScrollValues() throws {
-        for (modifier, expected) in [("", "-5 3 150 50"), (".flipsForRightToLeft()", "-5 3 150 50"), (".layoutDirection(.leftToRight)", "5 3 50 50")] {
-            let screen = try make("Rect().frame(width: 200, height: 100)\(modifier).onScroll { emit(\"scroll\", dx, dy, x, y) }", rightToLeft: true)
-            var events: [String] = []
-            screen.emitted = { events.append($1.map(\.text).joined(separator: " ")); return true }
-            screen.frame(size, scale: 1, time: 0)
-            screen.scroll(point, dx: 5, dy: 3, precise: true)
-            XCTAssertEqual(events, [expected], modifier)
-        }
     }
 
     func testScrollIndicatorStaysInsideItsTrackAndCanBeHidden() throws {

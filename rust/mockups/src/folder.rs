@@ -87,11 +87,15 @@ fn standardized(path: &Path) -> PathBuf {
     for part in path.components() {
         match part {
             Component::CurDir => {}
-            Component::ParentDir => {
-                if !result.pop() {
+            Component::ParentDir => match result.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    result.pop();
+                }
+                Some(Component::RootDir) => {}
+                None | Some(Component::ParentDir | Component::Prefix(_) | Component::CurDir) => {
                     result.push("..");
                 }
-            }
+            },
             other => result.push(other),
         }
     }

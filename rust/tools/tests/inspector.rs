@@ -755,33 +755,8 @@ VStack(spacing: 4) {
 }
 
 fn decode_base64(input: &str) -> Vec<u8> {
-    fn val(byte: u8) -> u8 {
-        match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => panic!("invalid base64 byte: {byte}"),
-        }
-    }
-    let bytes = input.as_bytes();
-    assert_eq!(bytes.len() % 4, 0, "base64 length must be multiple of 4");
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    for chunk in bytes.chunks_exact(4) {
-        let b0 = val(chunk[0]);
-        let b1 = val(chunk[1]);
-        out.push((b0 << 2) | (b1 >> 4));
-        if chunk[2] != b'=' {
-            let b2 = val(chunk[2]);
-            out.push((b1 << 4) | (b2 >> 2));
-            if chunk[3] != b'=' {
-                let b3 = val(chunk[3]);
-                out.push((b2 << 6) | b3);
-            }
-        }
-    }
-    out
+    loom_wire_bytes::decode_base64(input.as_bytes())
+        .unwrap_or_else(|| panic!("invalid base64: {input}"))
 }
 
 fn png_ihdr(bytes: &[u8]) -> (u32, u32) {
@@ -794,14 +769,9 @@ fn png_ihdr(bytes: &[u8]) -> (u32, u32) {
 }
 
 fn png_first_pixel(bytes: &[u8], width: u32, height: u32) -> [u8; 4] {
-    let chunk_size = u32::from_be_bytes(bytes[33..37].try_into().unwrap()) as usize;
-    assert_eq!(&bytes[37..41], b"IDAT");
-    let row_size = 1 + 4 * width as usize;
-    let rgba =
-        loom_wire_bytes::inflate_zlib(&bytes[41..41 + chunk_size], row_size * height as usize)
-            .unwrap();
-    assert_eq!(rgba[0], 0);
-    rgba[1..5].try_into().unwrap()
+    let decoded = loom_wire_bytes::decode_png(bytes).expect("a decodable shot png");
+    assert_eq!((decoded.width, decoded.height), (width, height));
+    decoded.pixels[..4].try_into().unwrap()
 }
 
 #[test]

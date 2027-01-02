@@ -1,3 +1,4 @@
+import CLoomBridge
 import LoomCore
 
 private struct IconPaintContext: LoomIconPaintTarget {
@@ -44,7 +45,12 @@ public final class LoomIconRaster {
 
     public func bitmap(_ vector: LoomVector, size: CGSize? = nil, scale: CGFloat) -> LoomIconBitmap? {
         let size = size ?? vector.size
-        guard let (pw, ph) = LoomIconRasterPolicy.pixelSize(size: size, scale: scale) else { return nil }
+        var icon = LoomIconRequest()
+        icon.size = (Double(size.width), Double(size.height))
+        icon.scale = scale
+        _ = loom_picture_layer_open(.init(), 1, false, nil, &icon)
+        let (pw, ph) = icon.pixels
+        guard pw > 0 else { return nil }
         let color = vector.solidColor.map { LoomVectorRender.color($0) }
         let image = cache.image(vector, width: pw, height: ph, mask: color != nil) {
             color == nil

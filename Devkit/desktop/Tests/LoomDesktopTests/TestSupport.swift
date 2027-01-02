@@ -387,6 +387,8 @@ func texts(_ element: Element) -> [String] {
 
 func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] { Array(image.pixels[y * image.bytesPerRow + x * 4 ..< y * image.bytesPerRow + x * 4 + 4]) }
 
+extension Screen { func pagePress(_ kind: Int, _ p: CGPoint) { hostedPointer([[.int(kind), .double(p.x), .double(p.y)] + (kind == 0 ? [.int(1)] : [.null, .bool(false), .int(1)])], at: p, modifiers: 0) } }
+
 func typesetter() throws -> Typesetter { try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)) }
 
 func runLed(_ screen: Screen, _ options: Options) throws -> Bool {

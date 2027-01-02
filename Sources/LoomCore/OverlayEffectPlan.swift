@@ -28,6 +28,4 @@ public struct OverlayEffectPlan: Equatable {
         guard let ax = reply.double(), let ay = reply.double(), let bx = reply.double(), let by = reply.double(), let elevation = reply.double(), let scale = reply.double() else { flight = nil; return }
         flight = Flight(from: CGPoint(x: ax, y: ay), to: CGPoint(x: bx, y: by), elevation: elevation, scale: scale)
     }
-
-    public static func limit(for trust: LoomTrust) -> Int { trust == .app ? 64 : 8 }
 }

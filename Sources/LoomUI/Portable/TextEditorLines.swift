@@ -80,21 +80,11 @@ struct TextEditorGiven {
     var heights: CGPoint
 }
 
-public typealias LoomEditorEmptyTexts = (paragraph: Int, code: Int, quote: Int, author: Int, caption: Int)
-public typealias LoomEditorAttribute = (number: Int, indivisible: Bool, code: Bool, link: Int, next: Int, withoutLink: Int, fields: [NSAttributedString.Key: Any])
-
-public protocol LoomEditorAttributes: AnyObject {
-    func number(_ fields: [NSAttributedString.Key: Any], adding: inout [LoomEditorAttribute]) -> Int
-    func release(_ numbers: [Int])
-    func reset(_ empty: inout LoomEditorEmptyTexts?, adding: inout [LoomEditorAttribute])
-}
-
 class TextEditorLines {
     static let unlimited: CGFloat = 10_000_000
     static let lineBreaks = CharacterSet(charactersIn: "\n\u{B}\u{C}\r\u{85}\u{2028}\u{2029}")
 
     private var formatted = false
-    private var attributes: LoomEditorAttributes?
 
     private struct Place: Hashable {
         var range: NSRange
@@ -125,11 +115,10 @@ class TextEditorLines {
         if storage.length > 0 { edit = (0, 0, storage.length) }
     }
 
-    convenience init(width: CGFloat = 0, padding: CGFloat = 0, formatted: Bool = false, attributes: LoomEditorAttributes? = nil) {
+    convenience init(width: CGFloat = 0, padding: CGFloat = 0, formatted: Bool = false) {
         let storage = TextEditorStorage()
         self.init(storage: storage, width: width, padding: padding)
         self.formatted = formatted
-        self.attributes = attributes
         storage.onChange = { [weak self] in self?.follow($0, length: $1, characters: $2) }
     }
 
@@ -208,7 +197,7 @@ class TextEditorLines {
             _ = storage.attribute(.font, at: end, longestEffectiveRange: &run, in: NSRange(location: end, length: length - end))
             (change.old, change.new) = (change.old + run.length, change.new + run.length)
         }
-        let packet = self.packet(change, marks: pending, reset: reset)
+        let packet = self.packet(change, marks: pending)
         guard var reader = ask({ loom_editor_lay($0, packet.bytes, packet.bytes.count) }) else {
             (edit, markBytes, markCount) = (known, pending.0, pending.1)
             return
@@ -225,23 +214,16 @@ class TextEditorLines {
             guard let range = reader.range(), let clause = reader.flag() else { return nil }
             return (range, clause ? .clause : .marked)
         } ?? []
-        if let attributes, let free = reader.items(minimum: 4, { $0.count() }) { attributes.release(free) }
     }
 
-    private func packet(_ change: (start: Int, old: Int, new: Int), marks: (TextEditorPacket, Int), reset: Bool) -> TextEditorPacket {
+    private func packet(_ change: (start: Int, old: Int, new: Int), marks: (TextEditorPacket, Int)) -> TextEditorPacket {
         let range = NSRange(location: change.start, length: change.new)
-        var fonts: [LoomFont] = [], styles: [(Int, [NSAttributedString.Key: Any], TextEditorParagraphStyle)] = []
-        let attributes = reset || change.old > 0 || change.new > 0 ? self.attributes : nil
-        var empty: LoomEditorEmptyTexts?, added: [LoomEditorAttribute] = [], runs: [(length: Int, style: Int)] = []
-        if reset { attributes?.reset(&empty, adding: &added) }
+        var fonts: [LoomFont] = []
+        var styles: [(font: Int, fields: [NSAttributedString.Key: Any], paragraph: TextEditorParagraphStyle, length: Int)] = []
         func index(_ font: LoomFont) -> Int {
             if let known = fonts.lastIndex(of: font) { return known }
             fonts.append(font)
             return fonts.count - 1
-        }
-        func look(_ fields: [NSAttributedString.Key: Any], font: LoomFont) -> Int {
-            styles.append((index(font), fields, TextEditorParagraphStyle(fields[.paragraphStyle])))
-            return styles.count - 1
         }
         var units = [UInt16](repeating: 0, count: range.length)
         if range.length > 0 {
@@ -250,27 +232,20 @@ class TextEditorLines {
             storage.enumerateAttributes(in: range, options: []) { fields, part, _ in
                 let font = LoomFont.attribute(fields[.font]) ?? last ?? .systemFont(ofSize: 12)
                 last = font
-                if let attributes {
-                    var values = fields
-                    values[.font] = font
-                    runs.append((part.length, attributes.number(values, adding: &added)))
-                } else {
-                    runs.append((part.length, look(fields, font: font)))
-                }
+                styles.append((index(font), fields, TextEditorParagraphStyle(fields[.paragraphStyle]), part.length))
             }
         }
         let unstyled = index(LoomFont.named("Helvetica", size: 12) ?? .systemFont(ofSize: 12)), plain = index(typing.plain)
         let typed = styles.count
-        styles.append((index(typing.font), [:], typing.paragraph))
-        for entry in added { _ = look(entry.fields, font: LoomFont.attribute(entry.fields[.font]) ?? typing.plain) }
+        styles.append((index(typing.font), [:], typing.paragraph, 0))
         let given = given()
         var packet = TextEditorPacket()
-        packet.byte(attributes != nil ? 1 : formatted ? 5 : 0)
+        packet.byte(formatted ? 5 : 0)
         packet.range(NSRange(location: change.start, length: change.old))
         packet.units(units)
         packet.list(fonts) { $0.font($1) }
         packet.list(styles) { packet, style in
-            let (font, fields, paragraph) = style
+            let (font, fields, paragraph, _) = style
             packet.count(font)
             packet.number(Self.number(fields[.kern]))
             packet.color(LoomTypesetter.color(fields[.foregroundColor]))
@@ -279,9 +254,9 @@ class TextEditorLines {
             packet.paragraph(paragraph)
             packet.some((fields[.attachment] as? TextEditorInlineItem)?.box(in: fields)) { $0.numbers($1.size.width, $1.size.height, $1.baselineOffset) }
         }
-        packet.list(runs) { packet, run in
-            packet.count(run.length)
-            packet.count(run.style)
+        packet.list(0..<typed) { packet, index in
+            packet.count(styles[index].length)
+            packet.count(index)
         }
         packet.numbers(min(width, Self.unlimited), padding)
         packet.flag(isOneLine)
@@ -320,23 +295,6 @@ class TextEditorLines {
         }
         packet.count(marks.1)
         packet.append(marks.0)
-        if attributes != nil {
-            packet.some(empty) { packet, kinds in
-                for number in [kinds.paragraph, kinds.code, kinds.quote, kinds.author, kinds.caption] { packet.count(number) }
-            }
-            packet.list(added.indices) { packet, offset in
-                let entry = added[offset]
-                packet.count(entry.number)
-                packet.flag(entry.indivisible)
-                packet.flag(entry.code)
-                packet.count(entry.link)
-                packet.count(entry.next)
-                packet.count(entry.withoutLink)
-                packet.count(typed + 1 + offset)
-                packet.byte(15)
-            }
-            packet.flag(false)
-        }
         return packet
     }
 

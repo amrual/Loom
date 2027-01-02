@@ -2189,3 +2189,26 @@ fn mixed_navigation_preserves_layers_and_completions() {
         navigation_chain(seed, actions);
     }
 }
+
+#[test]
+fn navigation_layout_tokens_control_swipe_and_shadow_then_restore_defaults() {
+    use loom_motion::pages::{PageMetrics, StageGeometry, SwipeBackPlan};
+    let mut stage = navigation_stage(600., false);
+    let custom = [("navigationDepth", Int(4)), ("modalShadowRadius", Int(8))];
+    for (tokens, delta, previous, radius) in [(&custom[..], 200., -100., 8), (&[], 150., -150., 20)] {
+        stage.set("tokens", Input::Record(tokens));
+        stage.ask(&[Text("send"), Double(stage.time), List(&[Int(1), Text("metrics"), List(&[])])]);
+        let depth = stage.page(|live| {
+            let session = live.page.session();
+            let values = session.values();
+            let plan = session.state()[stage.slots.iter().position(|name| name == "plan").unwrap()];
+            let metric = |name| values.integer(values.lookup(plan, name).unwrap()).unwrap();
+            assert_eq!(metric("radius"), radius);
+            metric("depth") as f64
+        });
+        let geometry = StageGeometry { depth, ..StageGeometry::new(600.) };
+        let page = PageMetrics::default();
+        let swipe = SwipeBackPlan::new(geometry, page, page, None);
+        assert_eq!(swipe.frame(delta).previous_x, previous);
+    }
+}

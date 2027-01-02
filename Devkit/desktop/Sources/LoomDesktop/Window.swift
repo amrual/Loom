@@ -219,6 +219,7 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
             Desktop.screen?.scrollingByTouch = told[2] == 3
             taken = stageTakesWheel(p, dx: dx, dy: dy, precise: precise, modifiers: modifiers)
         case 1: taken = stageTurnsPicture(p, dx: dx, dy: dy, precise: precise, modifiers: modifiers, zooms: false)
+        case 4: taken = Desktop.stage?.offersGlide(p, dx: dx, dy: dy, began: told[2] & 2 != 0) == true
         default:
             taken = Desktop.stage?.endScroll(told[1] == 2 ? .ended : .cancelled) == true
             Desktop.screen?.scrollingByTouch = false
@@ -246,7 +247,7 @@ func offered(_ told: [UInt8]) -> (flags: UInt8, cursor: String?) {
     }
     if Screen.passedToPage { (taken, keeps) = (false, false) }
     let asked = told.first == 2 && told.count > 1 && told[1] & 15 == 1 && Desktop.stage?.askedDocument == true
-    return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0) | (keepsFocus || asked ? 8 : 0), cursor)
+    return ((taken ? 1 : 0) | (keeps ? 2 : 0) | (Desktop.stage?.isTyping == true ? 4 : 0) | (keepsFocus || asked || told.first == 1 && Desktop.stage?.hearsGlide == true ? 8 : 0), cursor)
 }
 
 func letterOffered(_ kind: UInt32, _ text: String, physical: UInt32 = 0) -> Bool {

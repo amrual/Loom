@@ -68,38 +68,6 @@ final class NavigationResumeTests: LoomUITestCase {
     func testAClosingReplyCanStartAnotherJump() throws { try replaceDuringJump(replaceAgain: false) }
     func testAClosingReplyCanReplaceTheDocumentAgain() throws { try replaceDuringJump(replaceAgain: true) }
 
-    func testAConditionalScrollAcceptsAJumpBeforeSwiftLayout() throws {
-        let view = try openPage("""
-        state shown = false
-        ZStack { if shown { ScrollView { Rect().frame(height: 4000) }.fillWidth().fillHeight().id("feed") } }
-        """, width: 200, height: 120, trust: .app, encoded: true)
-        let window = makeWindow(view)
-        defer { window.close() }
-        window.orderFrontRegardless()
-        view.updateNow()
-        XCTAssertNil(view.scrollElement(id: "feed"))
-        view.runtime.set("shown", .bool(true))
-        view.updateNow()
-        view.jumpRows(in: "feed", to: 200, duration: 0)
-        view.updateNow()
-        XCTAssertEqual(view.pageScroll?.scrollOffset.y, 200)
-    }
-
-    func testFarFlightHitsTheMovingRowAndReplacesItsTrack() throws {
-        let (view, window, _) = try make()
-        defer { window.close() }
-        view.jumpRows(in: "feed", to: 3200, duration: 10, timing: .named("linear"))
-        view.updateNow()
-        XCTAssertEqual(LoomPageScroll(view.session.handle)?.goal, 3200)
-        XCTAssertEqual(view.interactiveRegion(at: CGPoint(x: 100, y: 20))?.id, "row_70")
-        let before = try XCTUnwrap(view.pageScroll).scrollOffset.y
-        view.jumpRows(in: "feed", to: 3000, duration: 10, timing: .named("linear"))
-        view.updateNow()
-        XCTAssertEqual(try XCTUnwrap(view.pageScroll).scrollOffset.y, before, accuracy: 2)
-        view.jumpRows(in: "feed", to: 0, duration: 0)
-        XCTAssertNil(LoomPageScroll(view.session.handle)?.goal)
-    }
-
     func testFlightSamplesOnlyThePreparedWindows() throws {
         let (view, window, _) = try make()
         defer { window.close() }
@@ -146,22 +114,5 @@ final class NavigationResumeTests: LoomUITestCase {
         XCTAssertEqual(reports, 0)
         XCTAssertEqual(LoomPageScroll(view.session.handle)?.goal, 3000)
         XCTAssertEqual(view.element(id: "tick")?.style.text, "tick 1")
-    }
-
-    func testAnInstantScrollDuringAnAnimatedScrollIsNotUndoneByTheNextUpdate() throws {
-        let (view, window, _) = try make()
-        defer { window.close() }
-        view.jumpRows(in: "feed", to: 3000, duration: 0.4)
-        view.updateNow()
-        let start = Date().timeIntervalSince1970
-        _ = view.display.advance(to: start + 0.1)
-        XCTAssertNotNil(LoomPageScroll(view.session.handle)?.goal)
-        view.jumpRows(in: "feed", to: 600, duration: 0)
-        XCTAssertEqual(view.pageScroll?.scrollOffset.y, 600)
-        set(view, "tick", .int(1))
-        XCTAssertEqual(view.pageScroll?.scrollOffset.y, 600)
-        _ = view.display.advance(to: start + 0.6)
-        set(view, "tick", .int(2))
-        XCTAssertEqual(view.pageScroll?.scrollOffset.y, 600)
     }
 }

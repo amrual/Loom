@@ -24,7 +24,6 @@ final class LoomGlass {
     private var sized: [CALayer] = []
     private var rounded: [CALayer] = []
     private var backdrop: CALayer?
-    private var layerLayout = LoomGlassLayerLayout()
     private var surface = LoomGlassTemplatePlan.Surface.template
     private var fallback: Bool { surface != .template }
     private var fill: CAShapeLayer?
@@ -51,7 +50,6 @@ final class LoomGlass {
         root.sublayers = nil
         (fill, backdrop) = (nil, nil)
         (sized, rounded) = ([], [])
-        layerLayout = LoomGlassLayerLayout()
         setSurface(replacement.surface, tint: tint)
         if replacement.surface == .template {
             root.borderColor = nil
@@ -74,16 +72,19 @@ final class LoomGlass {
         }
     }
 
-    func layout(size: CGSize, radius: CGFloat) {
-        guard let update = layerLayout.update(size: size, radius: radius, includesBackdrop: !fallback && backdrop != nil) else { return }
-        root.frame = update.frame
+    func layout(size: CGSize, radius: CGFloat, bleed: CGFloat, refraction: CGFloat, height: CGFloat) {
+        let frame = CGRect(origin: .zero, size: size)
+        root.frame = frame
         if fallback {
-            root.cornerRadius = update.radius
+            root.cornerRadius = radius
             return
         }
-        for l in sized { l.frame = update.frame }
-        for l in rounded { l.cornerRadius = update.radius }
-        for (name, value) in update.backdrop { backdrop?.setValue(value, forKeyPath: "filters.glassBackground.\(name)") }
+        for l in sized { l.frame = frame }
+        for l in rounded { l.cornerRadius = radius }
+        backdrop?.setValue(bleed, forKeyPath: "filters.glassBackground.inputBleedAmount")
+        backdrop?.setValue(bleed, forKeyPath: "filters.glassBackground.inputBleedHeight")
+        backdrop?.setValue(refraction, forKeyPath: "filters.glassBackground.inputInnerRefractionAmount")
+        backdrop?.setValue(height, forKeyPath: "filters.glassBackground.inputInnerRefractionHeight")
     }
 
     func outline(_ path: CGPath?, tint: CGColor?) {
@@ -163,7 +164,7 @@ extension LoomPageLayers {
 }
 
 extension LoomPageLayers {
-    func applyHostedGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, spec: LoomGlassSpec, factory: LoomGlassFactory,
+    func applyHostedGlass(_ l: LoomLayer, image: String?, path: String, clipRadius: CGFloat, spec: LoomGlassSpec, factory: LoomGlassFactory,
                           group: LoomHostedGlassGroupSlot?, flags: UInt32) {
         guard hostView?.hostLayer is LoomRootLayer else { return }
         let surface = l.surfaceIfNeeded()
@@ -207,21 +208,20 @@ extension LoomPageLayers {
         guard let hl = slot.mount(in: self, owner: l) else { return }
         let clip = flags & 16 != 0
         if hl.masksToBounds != clip { hl.masksToBounds = clip }
-        let radius = LoomHostedGlassPoolPolicy.clipRadius(spec.radius, size: size, clip: clip)
-        if hl.cornerRadius != radius { hl.cornerRadius = radius }
+        if hl.cornerRadius != clipRadius { hl.cornerRadius = clipRadius }
         if clip, #available(macOS 10.15, *), hl.cornerCurve != .continuous { hl.cornerCurve = .continuous }
         if updates || hl.bounds.size != size {
             slot.resizeWrapper(size)
             slot.glass.update(spec, size: size, transition: nil)
         }
-        switch LoomHostedGlassPoolPolicy.mask(s.mask, images: theme.images, hasPath: !s.pathData.isEmpty) {
+        switch LoomHostedGlassPoolPolicy.mask(image, images: theme.images, hasPath: !path.isEmpty) {
         case let .image(image):
             let mask = hl.mask.flatMap { $0 is LoomGlassOutlineMask ? nil : $0 } ?? CALayer()
             mask.frame = CGRect(origin: .zero, size: size)
             mask.contents = image
             if hl.mask !== mask { hl.mask = mask }
         case .outline:
-            shapeGlass(hl, l, s.pathData)
+            shapeGlass(hl, l, path)
         case .none:
             if hl.mask != nil { hl.mask = nil }
         }
@@ -248,8 +248,10 @@ extension LoomPageLayers {
         if park != 0 { hostedGlassPool[park] = slot }
     }
 
-    func applyGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, group: LoomHostedGlassGroupSlot?, flags: UInt32, radius: CGFloat, strength: CGFloat, tint color: CGColor?) {
-        if l.pressTransform != nil, !LoomGlassTouchPlan.isInteractive(s.backdrop) {
+    func applyGlass(_ l: LoomLayer, interactive: Bool, image: String?, path: String, clipRadius: CGFloat,
+                    layout: (changed: Bool, radius: CGFloat, bleed: CGFloat, refraction: CGFloat, height: CGFloat)?,
+                    group: LoomHostedGlassGroupSlot?, flags: UInt32, radius: CGFloat, strength: CGFloat, tint color: CGColor?) {
+        if l.pressTransform != nil, !interactive {
             LoomGlassTouch.apply(l, nil, spring: nil)
         }
         let glass = flags & (1 << 14) == 0
@@ -268,27 +270,30 @@ extension LoomPageLayers {
         guard glass else { return }
         if baked, let fill = color?.components {
             let key = LoomBakedGlassKey(dark: dark, fill: fill, radius: radius, scale: scale, shadow: flags & 64 == 0, border: flags & 128 == 0)
-            return applyBakedGlass(l, s, key)
+            return applyBakedGlass(l, path, key)
         }
         if hosted, let factory = glassFactory {
             let spec = LoomGlassSpec(radius: radius, tint: color, tintAlpha: strength, appearance: flags & 2 == 0 ? nil : dark ? "dark" : "light",
                                      shadow: flags & 64 == 0, border: flags & 128 == 0, forceBlur: flags & 4 != 0, customTint: flags & 32 != 0)
-            return applyHostedGlass(l, s, spec: spec, factory: factory, group: group, flags: flags)
+            return applyHostedGlass(l, image: image, path: path, clipRadius: clipRadius, spec: spec, factory: factory, group: group, flags: flags)
         }
-        guard let tint = color else { return }
+        guard let tint = color, let layout else { return }
         let border = dark ? LoomTheme.rgb(0xFFFFFF, 0.10) : LoomTheme.rgb(0x000000, 0.04)
         let rgba = (LoomTheme.srgbComponents(tint) ?? []).map { CGFloat(($0 * 1000).rounded() / 1000) }
-        let key = LoomGlassKey(dark: dark, tint: rgba, shaped: !s.pathData.isEmpty)
+        let key = LoomGlassKey(dark: dark, tint: rgba, shaped: !path.isEmpty)
         let surface = l.surfaceIfNeeded()
         let g = surface.glass ?? glassPool[key]?.popLast() ?? LoomGlass()
+        let resize = layout.changed || surface.glass == nil || g.key != key
         if surface.glass == nil {
             if glassPool[key]?.isEmpty == true { glassPool[key] = nil }
             surface.glass = g
         }
         if g.root.superlayer !== l { l.insertSublayer(g.root, at: 0) }
         g.configure(key: key, tint: tint, border: border)
-        g.layout(size: l.bounds.size, radius: radius)
-        shapeGlass(g.root, l, s.pathData)
+        if resize {
+            g.layout(size: l.bounds.size, radius: layout.radius, bleed: layout.bleed, refraction: layout.refraction, height: layout.height)
+        }
+        shapeGlass(g.root, l, path)
         g.outline((g.root.mask as? LoomGlassOutlineMask)?.path, tint: tint)
     }
 

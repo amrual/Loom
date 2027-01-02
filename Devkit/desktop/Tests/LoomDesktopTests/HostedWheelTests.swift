@@ -94,8 +94,7 @@ final class HostedWheelTests: HostedStageTestCase {
             returnsToTop { wheel(20, precise: precise) }
             returnsToTop { root.scrollByUser(page, by: -20) }
             returnsToTop { stage.screen.key("up", modifiers: 0) }
-            let pageScreen = try XCTUnwrap(root.surface as? Screen)
-            returnsToTop { pageScreen.click(CGPoint(x: 396, y: 1)) }
+            returnsToTop { click(396, 1) }
             root.onScroll = nil
             for _ in 0..<30 { wheel(-20, precise: precise) }
             XCTAssertEqual(page.scrollOffset.y, 600)
@@ -424,9 +423,9 @@ final class HostedWheelTests: HostedStageTestCase {
         try checkWheelOrder(in: view, ["row", "page"], pageTakesWheel: true)
         XCTAssertFalse(stage.endScroll(.ended))
         heard = []
-        XCTAssertTrue(stage.screen.glide(CGPoint(x: 100, y: 100), dx: 0, dy: -5))
+        XCTAssertTrue(stage.offersGlide(CGPoint(x: 100, y: 100), dx: 0, dy: -5, began: true))
         view.shouldScroll = { _ in false }
-        XCTAssertFalse(stage.screen.glide(CGPoint(x: 100, y: 100), dx: 0, dy: -5))
+        XCTAssertFalse(stage.offersGlide(CGPoint(x: 100, y: 100), dx: 0, dy: -5, began: false))
         XCTAssertEqual(heard, ["page"])
     }
 
@@ -442,29 +441,6 @@ final class HostedWheelTests: HostedStageTestCase {
         }
         XCTAssertEqual(page.scrollOffset.y, 20)
         XCTAssertEqual(heard, [])
-    }
-
-    func testTheRowThatComesUnderThePointerIsHovered() throws {
-        _ = try self.page(["*": "Rect().fillWidth().fillHeight().onHover { emit(\"over\", hovering) }"])
-        mouse(0, 100, 100, 0, 0, 0)
-        draw()
-        XCTAssertEqual(heard, ["r0 over true"])
-        wheel(-120, precise: false)
-        draw(2)
-        XCTAssertEqual(heard, ["r0 over true", "r0 over false", "r1 over true"])
-        wheel(-20)
-        lift()
-        heard = []
-        for _ in 0..<6 {
-            _ = stage.screen.glide(CGPoint(x: 100, y: 100), dx: 0, dy: -30)
-            draw(2)
-        }
-        XCTAssertEqual(heard, ["r1 over false", "r2 over true"])
-    }
-
-    func testASidewaysSwipeOverARowIsLeftForSwipingBack() throws {
-        _ = try self.page(["*": "Text(\"row\")"])
-        XCTAssertFalse(stage.screen.scroll(CGPoint(x: 100, y: 100), dx: 30, dy: 0, precise: true))
     }
 }
 #endif

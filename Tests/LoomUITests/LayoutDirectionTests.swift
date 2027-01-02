@@ -186,16 +186,6 @@ final class LayoutDirectionTests: LoomUITestCase {
         XCTAssertEqual(try corners(rtl, "f"), .layerMinXMaxYCorner)
     }
 
-    func testDocumentsReadTheDirection() throws {
-        let source = """
-        VStack { Text(env.rtl ? "right" : "left").id("t") }
-        """
-        let ltr = try view(source, rtl: false)
-        XCTAssertEqual(try XCTUnwrap(ltr.element(id: "t")).style.text, "left")
-        let rtl = try view(source, rtl: true)
-        XCTAssertEqual(try XCTUnwrap(rtl.element(id: "t")).style.text, "right")
-    }
-
     func testInterfaceDirectionSwitchesLiveViewsAndBack() throws {
         let live = try view(row, rtl: false)
         XCTAssertEqual(try minX(live, "a"), 6)

@@ -103,65 +103,11 @@ public enum LoomControlLens {
     public static var enabled: () -> Bool = { !LoomPlatformView.input.reducesTransparency }
 }
 
-final class LoomLensSurface {
-    fileprivate let layers: LoomGlassLensLayerStack
-    var backdrop: CALayer { layers.backdrop }
-    var surface: CALayer { layers.surface }
-
-    private static func highlightMatrixValue() -> NSValue {
-        let matrix = LoomLensLayoutPlan.highlightMatrix
-        return NSValue(bytes: matrix, objCType: "{CAColorMatrix=ffffffffffffffffffff}")
-    }
-
-    init?(runtime: LoomLensRuntime) {
-        guard let layers = LoomGlassLensLayerStack(
-            makeLayer: runtime.layer,
-            makeEffect: runtime.effect,
-            makeFilter: runtime.makeFilter,
-            hasSetter: LoomLensRuntime.hasSetter,
-            highlightMatrix: Self.highlightMatrixValue,
-            white: CGColor(red: 1, green: 1, blue: 1, alpha: 1),
-            clear: CGColor(red: 0, green: 0, blue: 0, alpha: 0),
-            black: CGColor(red: 0, green: 0, blue: 0, alpha: 1)
-        ) else { return nil }
-        self.layers = layers
-    }
-
-    func remove() {
-        backdrop.removeFromSuperlayer()
-        surface.removeFromSuperlayer()
-    }
-}
-
-final class LoomThumbLenses {
-    private(set) var mounted: [ObjectIdentifier: (host: CALayer, lens: LoomLensLayers)] = [:]
-
-    func show(on display: LoomMacDisplay) {
-        display.thumbLens = { [weak self] host, frame, progress, scale, flags, bounds, _, _ in
-            let key = ObjectIdentifier(host)
-            guard let self, let lens = mounted[key]?.lens ?? LoomLensLayers.make(in: host) else { return }
-            mounted[key] = (host, lens)
-            lens.layoutHost(host.bounds)
-            lens.update(LoomLensPlan(flags: flags, frame: frame, progress: progress, scale: scale, renderBounds: bounds))
-        }
-    }
-
-    func drop(all: Bool) {
-        for (key, raised) in mounted where all || raised.host.superlayer == nil {
-            var lens: LoomLensLayers? = raised.lens
-            LoomLensLayers.unmount(&lens)
-            mounted[key] = nil
-        }
-    }
-}
-
 final class LoomLensLayers {
     let root = LoomLensLayers.plain()
     private let backdropHost = LoomLensLayers.plain()
     private let surfaceHost = LoomLensLayers.plain()
-    private let runtime: LoomLensRuntime
-    private(set) var stage = LoomLensStage()
-    private(set) var surface: LoomLensSurface?
+    private(set) var surface: LoomGlassLensLayerStack?
 
     static func plain() -> CALayer {
         let l = CALayer()
@@ -173,66 +119,55 @@ final class LoomLensLayers {
 
     static var available: Bool { LoomLensRuntime.shared != nil }
 
-    static func make(in host: CALayer? = nil) -> LoomLensLayers? {
-        let lens = LoomLensRuntime.shared.map { LoomLensLayers(runtime: $0) }
-        if let lens, let host {
-            host.addSublayer(lens.root)
-            lens.layoutHost(host.bounds)
-        }
-        return lens
-    }
-
-    static func unmount(_ lens: inout LoomLensLayers?) {
-        lens?.reset()
-        lens?.root.removeFromSuperlayer()
-        lens = nil
-    }
-
-    init(runtime: LoomLensRuntime) {
-        self.runtime = runtime
+    private init(host: CALayer) {
         root.addSublayer(backdropHost)
         root.addSublayer(surfaceHost)
+        host.addSublayer(root)
     }
 
-    deinit {
-        surface?.remove()
-    }
-
-    func layoutHost(_ bounds: CGRect) {
-        LoomLayerTransaction.still { root.frame = bounds }
-    }
-
-    func update(_ plan: LoomLensPlan?) {
-        guard var next = plan else {
-            reset()
-            return
+    static func show(on display: LoomMacDisplay) {
+        display.thumbLens = { host, kept, frame, progress, scale, flags, bounds in
+            guard let runtime = LoomLensRuntime.shared else { return nil }
+            let lens = kept as? LoomLensLayers ?? LoomLensLayers(host: host)
+            lens.root.frame = host.bounds
+            if flags & 1 != 0 {
+                for layer in [lens.backdropHost, lens.surfaceHost] {
+                    layer.frame = bounds
+                    layer.bounds = bounds
+                }
+                if flags & 2 != 0, lens.surface == nil, let stack = runtime.makeStack() {
+                    lens.surface = stack
+                    lens.backdropHost.addSublayer(stack.backdrop)
+                    lens.surfaceHost.addSublayer(stack.surface)
+                }
+                lens.surface?.update(frame: frame, progress: progress, canvasSize: host.bounds.size, scale: scale)
+            }
+            if flags & 1 == 0 || flags & 4 != 0 {
+                lens.surface?.backdrop.removeFromSuperlayer()
+                lens.surface?.surface.removeFromSuperlayer()
+                lens.surface = nil
+            }
+            return lens
         }
-        next.canvas = root.bounds.size
-        guard stage.advance(to: next) else { return }
-        LoomLayerTransaction.begin(animated: false)
-        for l in [backdropHost, surfaceHost] {
-            l.frame = next.renderBounds
-            l.bounds = next.renderBounds
-        }
-        if next.showsSurface, surface == nil, let surface = LoomLensSurface(runtime: runtime) {
-            self.surface = surface
-            backdropHost.addSublayer(surface.backdrop)
-            surfaceHost.addSublayer(surface.surface)
-        }
-        surface?.layers.update(frame: next.frame, progress: next.progress, canvasSize: next.canvas, scale: next.scale)
-        LoomLayerTransaction.commit()
-        if next.closes { removeSurface() }
+    }
+}
+
+extension LoomLensRuntime {
+    func makeStack() -> LoomGlassLensLayerStack? {
+        LoomGlassLensLayerStack(
+            makeLayer: layer,
+            makeEffect: effect,
+            makeFilter: makeFilter,
+            hasSetter: Self.hasSetter,
+            highlightMatrix: Self.highlightMatrixValue,
+            white: CGColor(red: 1, green: 1, blue: 1, alpha: 1),
+            clear: CGColor(red: 0, green: 0, blue: 0, alpha: 0),
+            black: CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+        )
     }
 
-    func reset() {
-        stage.reset()
-        removeSurface()
-    }
-
-    private func removeSurface() {
-        LoomLayerTransaction.still {
-            surface?.remove()
-            surface = nil
-        }
+    private static func highlightMatrixValue() -> NSValue {
+        let matrix = LoomLensLayoutPlan.highlightMatrix
+        return NSValue(bytes: matrix, objCType: "{CAColorMatrix=ffffffffffffffffffff}")
     }
 }

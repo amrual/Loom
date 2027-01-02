@@ -488,7 +488,8 @@ final class FlightTests: XCTestCase {
         let runs = try [true, false].map { flies in
             let scene = try open(Self.list(target)), list = scene["list"]
             func asks(_ x: Double, _ y: Double) -> Bool {
-                scene.window.move(CGPoint(x: x, y: y), held: false)
+                scene.window.hover(CGPoint(x: x, y: y), cause: .move)
+                list.hover(CGPoint(x: x, y: y - 100), cause: .move)
                 return scene.window.awaitsFrame || list.awaitsFrame
             }
             if flies { XCTAssertTrue(scene["input"].launchFlight("send")) }

@@ -347,12 +347,30 @@ extension LoomPageLayers {
         layer.loomContinuousCorners = smooth != 0
         layer.contentsScale = scale
         layer.masksToBounds = clip != 0
-        var glass = LoomBackdropStyle()
+        var interactive = false
+        var image: String?
+        var path = ""
+        var clipRadius: CGFloat = 0
+        var layout: (Bool, CGFloat, CGFloat, CGFloat, CGFloat)?
         if kind == 0 {
-            guard let backdrop = reader.value(), let mask = reader.value(), let path = reader.text() else { return false }
-            glass = LoomBackdropStyle(backdrop: backdrop, mask: mask, pathData: path)
+            guard let options = reader.byte(), let outline = reader.text() else { return false }
+            interactive = options & 1 != 0
+            path = outline
+            if options & 2 != 0 {
+                guard let name = reader.text() else { return false }
+                image = name
+            }
+            if flags & (1 << 15) != 0 {
+                guard let clip = reader.double() else { return false }
+                clipRadius = clip
+            } else if flags & 256 == 0 {
+                guard let changed = reader.byte(), let radius = reader.double(), let bleed = reader.double(),
+                      let amount = reader.double(), let height = reader.double() else { return false }
+                layout = (changed != 0, radius, bleed, amount, height)
+            }
         }
-        applyGlass(layer, glass, group: group, flags: flags, radius: radius, strength: strength, tint: tint)
+        applyGlass(layer, interactive: interactive, image: image, path: path, clipRadius: clipRadius,
+                   layout: layout, group: group, flags: flags, radius: radius, strength: strength, tint: tint)
         if kind != 1, let material = layer.surface?.material {
             recycleMaterial(material)
             layer.surface?.material = nil

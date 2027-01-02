@@ -122,6 +122,12 @@ struct ScrollPlaces {
     range: std::ops::Range<u32>,
 }
 
+enum AwaitedScroll {
+    Offset(f64),
+    Jump(u64),
+    Finished(bool),
+}
+
 struct LivePage {
     code: Option<Box<loom_code_editor::CodeEditor>>,
     code_told: (usize, Vec<u8>),
@@ -144,7 +150,8 @@ struct LivePage {
     pressed_entry: Option<loom_runtime::identity::InstanceId>,
     hold_point: Option<loom_runtime::controls::Point>,
     reported_scroll: Option<loom_runtime::layout::tree::Point>,
-    awaited_scroll: Option<f64>,
+    awaited_scroll: Option<AwaitedScroll>,
+    display_landings: Vec<(u64, bool)>,
     find: find::Find,
     finder: Option<find::Finder>,
     raised: raised::State,
@@ -154,7 +161,7 @@ struct LivePage {
     told_swipes: swipes::Swipes,
     key_calls: Vec<swipes::KeyCall>,
     activation: Option<(u64, u32)>,
-    played: Vec<(u32, loom_motion::MediaEvent)>,
+    played: Vec<(u32, InstanceId, loom_motion::MediaEvent)>,
     told: Option<(u64, u64, bool)>,
     recited: Vec<u32>,
     told_runs: Vec<(u32, loom_text_tools::FieldTextRuns)>,
@@ -251,6 +258,20 @@ fn answer_handle(handle: &PageHandle, work: impl FnOnce(&mut Option<Box<LivePage
 }
 
 impl LivePage {
+    fn collect_landings(&mut self) {
+        let landed = self.page.take_landed_scrolls();
+        if let Some(AwaitedScroll::Jump(ticket)) = self.awaited_scroll
+            && let Some(&(_, result)) = landed.iter().find(|&&(number, _)| number == ticket)
+        {
+            self.awaited_scroll = Some(AwaitedScroll::Finished(result));
+        }
+        if self.display_landings.is_empty() {
+            self.display_landings = landed;
+        } else {
+            self.display_landings.extend(landed);
+        }
+    }
+
     fn take_swiped_rows(&mut self, previous: &Self) {
         let rows = previous.page.swiped_rows().into_iter().filter(|row| !row.tracking && row.pressed.is_none());
         self.page.restore_swiped_rows(rows.collect());
@@ -265,7 +286,7 @@ impl LivePage {
 
     fn with_pins(&self, (moving, due): (bool, f64)) -> (bool, f64) {
         let (animating, rest) = self.pins.as_deref().map_or((false, f64::INFINITY), pins::Pins::schedule);
-        (moving || animating || self.media.playback.held(), due.min(rest))
+        (moving || !self.display_landings.is_empty() || animating || self.media.playback.held(), due.min(rest))
     }
 
     fn with_pins_wait(&self, (moving, due): (bool, f64), turns: bool) -> (bool, f64) {
@@ -306,6 +327,7 @@ impl LivePage {
             hold_point: None,
             reported_scroll: None,
             awaited_scroll: None,
+            display_landings: Vec::new(),
             find: Default::default(),
             finder: None,
             raised: Default::default(),
@@ -381,7 +403,9 @@ pub fn page_presented(id: u64, revision: u64) -> bool {
 
 pub fn media_played(id: u64, instance: u32, event: loom_motion::MediaEvent) {
     if let Some(handle) = find::<PageHandle>(id) && let Ok(mut guard) = handle.try_lock() && let Some(live) = guard.as_mut() {
-        live.played.push((instance, event));
+        if let Some(item) = live.page.session().instances().get(instance as usize) {
+            live.played.push((instance, item.identity, event));
+        }
     }
 }
 
@@ -3743,6 +3767,7 @@ pub(crate) fn advance_display(id: u64, now: f64) -> Option<bool> {
     if !live.display_link || !snap.layout.follows(snap.session) { return None }
     if live.media.playback.held() || live.page.holds_effects() || snap.layout.asks_for_more() || live.page.owes_document_events(now) { return Some(false) }
     tick(live, now, Output::Advance)?;
+    if matches!(live.awaited_scroll, Some(AwaitedScroll::Jump(_))) { live.collect_landings(); }
     audio::follow(live);
     let owes = !live.page.session().effects().is_empty();
     live.page.hold_effects(owes);

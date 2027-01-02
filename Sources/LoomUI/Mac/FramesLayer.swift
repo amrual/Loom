@@ -20,13 +20,13 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
     private let number = LoomFramesLayer.reels.element()
     private var key: Substring = ""
     private var name = "", color: CGColor?
-    private var pixels = (width: 0, height: 0)
-    private var isPlayable = false
-    private var installed = ""
+    private var view = LoomReelView()
+    private var installedName = ""
+    private var installedTint: CGColor?
     private var timer: Timer?
     private var outline: LoomImageRequestSlot<CGImage?>?
     private var ink: CGColor?
-    private var hasPicture = false
+    private var outlineVisible = false
 
     deinit {
         timer?.invalidate()
@@ -45,68 +45,77 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
     }
 
     private func show(_ source: String, size: CGSize, scale: CGFloat, tint: CGColor, ink: CGColor) {
-        let parts = source.split(separator: ":")
-        if name != source {
+        view.changed = name != source
+        if view.changed {
             if !name.isEmpty { LoomFramesLayer.reels.cancel(number, key: key) }
-            key = parts.dropFirst().first ?? ""
-            if !hasPicture || !parts.contains("keep") {
-                clearOutline()
-                hasPicture = false
-                stop()
-                layer.contents = nil
-            }
+            key = source.dropFirst("frames:".count).prefix { $0 != ":" }
+            name = source
         }
-        name = source
-        color = parts.contains("tint") ? tint : nil
-        func side(_ points: CGFloat) -> Int {
-            let rounded = (points * scale).rounded()
-            guard rounded.isFinite else { return Int(UInt32.max) }
-            return Int(UInt32(exactly: max(1, rounded)) ?? UInt32.max)
-        }
-        let next = (side(size.width), side(size.height))
-        if outline != nil, pixels != next || layer.bounds.size != size || self.ink != ink { clearOutline() }
+        view.resized = outline != nil && (view.scale != scale || layer.bounds.size != size || self.ink != ink)
+        view.width = size.width
+        view.height = size.height
+        view.scale = scale
+        color = tint
         self.ink = ink
-        pixels = next
         layer.frame = CGRect(origin: .zero, size: size)
         refresh()
     }
 
     func setPlayable(_ playable: Bool) {
-        guard playable != isPlayable else { return }
-        if !playable { clearOutline(); layer.removeAnimation(forKey: kCATransition) }
-        isPlayable = playable
+        guard playable != view.shown else { return }
+        view.shown = playable
+        if !playable { layer.removeAnimation(forKey: kCATransition) }
         refresh()
     }
 
     private func refresh() {
         let reels = LoomFramesLayer.reels
-        let reduced = LoomFramesLayer.reducesMotion()
-        var shown = reels.show(number, name: name, width: pixels.width, height: pixels.height, isShown: isPlayable, isReduced: reduced)
+        view.reduced = LoomFramesLayer.reducesMotion()
+        view.same_source = name == installedName
+        view.same_tint = color == installedTint
+        let shown = reels.show(number, name: name, view: view)
+        let plan = shown.plan
+        view.changed = false
+        view.resized = false
         timer?.invalidate()
         timer = nil
-        if let preview = shown.preview, installed.isEmpty || installed == "outline" { shown.pictures = [preview] }
+        if plan.cancel_outline { clearOutline() }
+        if plan.clear {
+            view.installed = .init()
+            layer.removeAllAnimations()
+            layer.contents = nil
+        }
         var pictures = shown.pictures
-        if let color, shown.reel.tint, !pictures.isEmpty {
-            let key = (color.components ?? []).map { String(Double($0).bitPattern) }.joined(separator: ",")
-            pictures = reels.coloured(shown, key) { ImageLayer.tinted($0, color) } ?? []
+        if let color, plan.tint, !pictures.isEmpty {
+            pictures = reels.coloured(shown, color) { ImageLayer.tinted($0, color) } ?? []
         }
         let fades = !pictures.isEmpty && clearOutline()
-        if !pictures.isEmpty { hasPicture = true }
-        if pictures.isEmpty || shown.preview != nil {
-            if let preview = pictures.first { (layer.contents, installed) = (preview, name) }
-            if isPlayable, !hasPicture, outline == nil, shown.pictures.isEmpty, let ink, let source = LoomFrames.source, source.providesOutlines,
-               pixels.width <= 2048, pixels.height <= 2048, let key = LoomMediaSource(name)?.name, !key.isEmpty, key.utf8.count <= 4096 {
+        if !pictures.isEmpty {
+            view.installed = plan.installation
+            installedName = name
+            installedTint = color
+            if plan.installation.preview {
+                layer.contents = pictures.first
+            } else {
+                show(pictures, shown)
+            }
+        }
+        if pictures.isEmpty || plan.installation.preview {
+            if plan.outline.kind != 0, outline == nil, let ink, let source = LoomFrames.source, source.providesOutlines,
+               let key = LoomMediaSource(name)?.name {
                 let slot = LoomImageRequestSlot<CGImage?>()
                 outline = slot
                 slot.load({ done in
-                    source.outline(key, size: CGSize(width: pixels.width, height: pixels.height), color: ink) { done($0, false) }
-                }, deliver: { [weak self] image, _ in self?.displayOutline(image, ink: ink, reduced: reduced) })
+                    source.outline(key, size: CGSize(width: Int(plan.width), height: Int(plan.height)), color: ink) { done($0, false) }
+                }, deliver: { [weak self, style = plan.outline] image, _ in self?.displayOutline(image, ink: ink, style: style) })
             }
             let tinting = pictures.isEmpty && !shown.pictures.isEmpty
             reels.wait(number, key: tinting ? "" : key) { [weak self] in self?.refresh() }
-            if shown.reel.retry > 0 { wake(in: shown.reel.retry) }
-        } else {
-            show(pictures, shown)
+        }
+        if plan.wake > 0, !pictures.isEmpty || shown.pictures.isEmpty {
+            let next = Timer(timeInterval: plan.wake + LoomFramesLayer.lateness, repeats: false) { [weak self] _ in self?.refresh() }
+            RunLoop.main.add(next, forMode: .common)
+            timer = next
         }
         if fades {
             let fade = CATransition()
@@ -127,8 +136,8 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
         guard let pending = outline else { return false }
         outline = nil
         pending.cancel()
-        guard installed == "outline" else { return false }
-        installed = ""
+        guard outlineVisible else { return false }
+        outlineVisible = false
         layer.removeAnimation(forKey: "loom.outline")
         layer.mask = nil
         layer.opacity = 1
@@ -138,103 +147,81 @@ final class LoomFramesLayer: LoomHostedPlaybackLayer {
         return true
     }
 
-    private func displayOutline(_ image: CGImage?, ink: CGColor, reduced: Bool) {
-        installed = "outline"
+    private func displayOutline(_ image: CGImage?, ink: CGColor, style: LoomReelOutline) {
+        outlineVisible = true
         layer.contents = image
-        let width = layer.bounds.width
         if image == nil {
             layer.backgroundColor = ink
-            layer.cornerRadius = min(4, min(width, layer.bounds.height) / 2)
+            layer.cornerRadius = style.radius
         }
         layer.opacity = 0.2
-        guard !reduced, width > 0 else { return }
+        guard style.seconds > 0 else { return }
         let animation: CAAnimation
         let target: CALayer
-        if width <= 48 {
+        if style.kind == 2 {
             let pulse = CAKeyframeAnimation(keyPath: "opacity")
             pulse.values = [0.2, 0.2, 0.48, 0.2, 0.2]
-            let edge = Double(width / 2 / (width + 320))
+            let edge = style.edge
             pulse.keyTimes = [0, NSNumber(value: edge), 0.5, NSNumber(value: 1 - edge), 1]
             pulse.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeOut), count: 4)
             (target, animation) = (layer, pulse)
         } else {
             let sweep = CAGradientLayer()
-            let length = 2 * (width + 320)
-            sweep.frame = CGRect(x: -160 - length / 2, y: 0, width: length, height: layer.bounds.height)
+            let length = style.length
+            sweep.frame = CGRect(x: style.from - length / 2, y: 0, width: length, height: layer.bounds.height)
             sweep.colors = [0.2, 0.48, 0.2].map { CGColor(gray: 0, alpha: $0) }
             sweep.startPoint = CGPoint(x: 0, y: 0.5)
             sweep.endPoint = CGPoint(x: 1, y: 0.5)
-            sweep.locations = [0.5 - 160 / length, 0.5, 0.5 + 160 / length].map { NSNumber(value: Double($0)) }
+            sweep.locations = [0.5 - style.edge, 0.5, 0.5 + style.edge].map { NSNumber(value: Double($0)) }
             let move = CABasicAnimation(keyPath: "position.x")
-            move.fromValue = -160
-            move.toValue = width + 160
+            move.fromValue = style.from
+            move.toValue = style.to
             layer.mask = sweep
             layer.opacity = 1
             (target, animation) = (sweep, move)
         }
-        animation.duration = 1.5
+        animation.duration = style.seconds
         animation.repeatCount = .infinity
         target.add(animation, forKey: "loom.outline")
     }
 
     private func show(_ pictures: [CGImage], _ shown: LoomReels<CGImage>.Shown) {
-        let reel = shown.reel
-        let streaming = reel.piece > 0
-        let identity = streaming ? "\(name) \(pixels) \(reel.piece) \(color?.components ?? [])"
-                                 : "\(name) \(shown.numbers.first ?? 0) \(pictures.count) \(color?.components ?? [])"
-        if reel.wake > 0 { wake(in: reel.wake) }
-        if installed != identity || !streaming && reel.current.count > 0 && layer.animation(forKey: "loom.frames") == nil {
-            stop()
-            installed = identity
-            let still = pictures[Int(reel.still)]
+        let plan = shown.plan
+        if !plan.reuse || (plan.piece == 0 && plan.current.count > 0 && layer.animation(forKey: "loom.frames") == nil) {
+            layer.removeAllAnimations()
+            let still = pictures[plan.rest]
             if layer.contents as AnyObject? !== still { layer.contents = still }
-        } else if !streaming {
-            return
-        }
-        guard reel.current.count > 0 else { return }
-        let start = layer.convertTime(CACurrentMediaTime(), from: nil) - reel.elapsed
-        func install(_ track: LoomReelTrack, offset: Int, key: String) {
-            if streaming && layer.animation(forKey: key) != nil { return }
-            let count = Int(track.count)
+        } else if plan.piece == 0 { return }
+        guard plan.current.count > 0 else { return }
+        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+        func play(_ track: LoomReelTrack) {
+            let name = plan.piece == 0 ? "loom.frames" : "loom.frames.\(track.number)"
+            guard layer.animation(forKey: name) == nil else { return }
+            let range = track.start..<(track.start + track.count)
             let animation = CAKeyframeAnimation(keyPath: "contents")
-            animation.values = streaming ? Array(pictures[offset..<offset + count]) : pictures
-            let length = UInt64(reel.length)
-            animation.keyTimes = (track.first...track.first + UInt64(count)).map { position in
-                let time = Double(position / length) * reel.seconds + Double(position % length) * reel.step
-                return NSNumber(value: (time - track.start) / track.duration)
-            }
+            animation.values = plan.piece == 0 ? pictures : Array(pictures[range])
+            var times = shown.frames[range].map { NSNumber(value: $0.time) }
+            times.append(1)
+            animation.keyTimes = times
             animation.calculationMode = .discrete
             animation.duration = track.duration
-            animation.beginTime = start + track.start
-            if streaming {
+            animation.beginTime = now + track.offset
+            if plan.piece == 0 {
+                animation.repeatCount = plan.repeats
+            } else {
                 animation.fillMode = .forwards
                 animation.isRemovedOnCompletion = false
-            } else {
-                animation.repeatCount = reel.repeats
             }
-            layer.add(animation, forKey: key)
+            layer.add(animation, forKey: name)
         }
-        install(reel.current, offset: 0, key: streaming ? "loom.frames.\(reel.number)" : "loom.frames")
-        guard streaming else { return }
-        if reel.next.count > 0 {
-            install(reel.next, offset: Int(reel.current.count), key: "loom.frames.\(reel.number + 1)")
-        }
+        play(plan.current)
+        if plan.following.count > 0 { play(plan.following) }
+        guard plan.retire_before > 0 else { return }
         for key in layer.animationKeys() ?? [] where key.hasPrefix("loom.frames.") {
-            if let number = Int(key.dropFirst("loom.frames.".count)), number < Int(reel.number) - 1 {
+            if let number = UInt64(key.dropFirst("loom.frames.".count)), number < plan.retire_before {
                 layer.removeAnimation(forKey: key)
             }
         }
-    }
-
-    private func wake(in seconds: Double) {
-        let next = Timer(timeInterval: seconds + LoomFramesLayer.lateness, repeats: false) { [weak self] _ in self?.refresh() }
-        RunLoop.main.add(next, forMode: .common)
-        timer = next
-    }
-
-    private func stop() {
-        installed = ""
-        layer.removeAllAnimations()
     }
 
     private static func images(_ frames: LoomFrameBytes, width: Int, height: Int, count: Int) -> [CGImage]? {

@@ -68,6 +68,12 @@ impl HostPicture {
         }
     }
 
+    pub(crate) fn awaits_sprite(self) -> bool {
+        if self.id == 0 { return self.state() == PictureState::Pending; }
+        let [w, h] = super::runtime_samples::dimensions(self.id);
+        super::awaits_pixels(self.id) && (w == 0 || h == 0 || loom_render::scene_pictures::FillPicture::fits(w, h))
+    }
+
     fn is_claimed(&self) -> bool {
         self.state() == PictureState::Ready || self.source != 0 || self.placeholder().is_some()
     }
@@ -989,19 +995,13 @@ impl NamedPictures {
         self.plain(name, false).map(|image| Size { width: image.width, height: image.height })
     }
 
-    pub(crate) fn sprite(&mut self, name: &str, awaiting: &mut bool) -> Option<(usize, usize, Vec<u8>)> {
-        let image = self.resolve_plain(name, true)?;
-        if image.id == 0 {
-            *awaiting |= image.state() == PictureState::Pending;
-            return None;
-        }
+    pub(crate) fn sprite_image(&mut self, name: &str) -> HostPicture {
+        self.resolve_plain(name, true).unwrap_or_default()
+    }
+
+    pub(crate) fn sprite(image: HostPicture) -> Option<(usize, usize, Vec<u8>)> {
         let [w, h] = super::runtime_samples::dimensions(image.id);
-        if !loom_render::scene_pictures::FillPicture::fits(w, h) {
-            return None;
-        }
-        let pixels = still::image_rgba(image.id);
-        *awaiting |= pixels.is_none() && super::awaits_pixels(image.id);
-        pixels
+        loom_render::scene_pictures::FillPicture::fits(w, h).then(|| still::image_rgba(image.id)).flatten()
     }
 
     pub(crate) fn texture(&mut self, name: &str, [width, height]: [f64; 2], scale: f64, accent: u32) -> Option<(u32, u32)> {
@@ -2091,7 +2091,7 @@ mod tests {
         let read = |name: &str| {
             let mut pictures = shot();
             let size = pictures.natural(name, None)?;
-            Some(([size.width, size.height], pictures.sprite(name, &mut false)?.2))
+            Some(([size.width, size.height], NamedPictures::sprite(pictures.sprite_image(name))?.2))
         };
         let mark = Some(([1., 0.5], vec![128, 50, 0, 128, 9, 20, 30, 255]));
         assert_eq!(read("mark"), None);

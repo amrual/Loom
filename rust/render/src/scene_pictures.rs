@@ -252,6 +252,7 @@ struct Retained {
     is_refused: bool,
     ascii: Option<Box<ascii::Pass>>,
     sprites: Vec<String>,
+    lost_sprite: bool,
     models: usize,
     dark: bool,
 }
@@ -270,6 +271,7 @@ impl Retained {
             is_refused: false,
             ascii: None,
             sprites: Vec::new(),
+            lost_sprite: false,
             models: 0,
             dark,
             world,
@@ -487,6 +489,20 @@ impl ScenePictures {
 
     pub fn awaits(&self) -> bool {
         self.awaits
+    }
+
+    pub fn holds_sprite(&self, name: &str) -> bool {
+        self.retained.iter().any(|state| state.sprites.iter().any(|held| held == name))
+    }
+
+    pub fn forget_sprite(&mut self, name: &str) {
+        for state in &mut self.retained {
+            let Some(at) = state.sprites.iter().position(|held| held == name) else { continue };
+            state.sprites.swap_remove(at);
+            state.lost_sprite = true;
+            if let Ok(mut world) = state.world.0.lock() { world.document.driver.texture(name, None); }
+        }
+        self.revision = None;
     }
 
     pub fn prepare(&mut self, snapshot: &Snapshot<'_, '_>, scale: f64) -> Result<bool, Error> {
@@ -833,7 +849,7 @@ impl ScenePictures {
                         wanted.push(name.to_owned());
                     }
                 }
-                let mut has_other_sprites = false;
+                let mut has_other_sprites = std::mem::take(&mut state.lost_sprite);
                 state.sprites.retain(|old| {
                     let keep = wanted.iter().any(|name| name == old);
                     if !keep {

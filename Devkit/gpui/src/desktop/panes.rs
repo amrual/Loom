@@ -2438,6 +2438,44 @@ mod tests {
     }
 
     #[test]
+    fn named_keys_reach_an_editor_of_the_host_after_the_page_that_held_the_keys_left() {
+        two(|cx, _, _| {
+            let [outer, inner] = [page_of(7, OUTER), page_of(8, TAPS)];
+            VIEWS.set(vec![(7, Vec::new())]);
+            open_pages(cx, &[(7, outer)]);
+            let window = handle(7).unwrap();
+            let heard = |cx: &mut TestAppContext| {
+                ["q", "backspace", "left", "enter", "ctrl-a"].map(|key| {
+                    offers();
+                    press_key(cx, window, key);
+                    offers().into_iter().filter(|told| told[1] == 2 || told[1] == 4).map(|told| (told[1], told[2] & 3)).collect::<Vec<_>>()
+                })
+            };
+            OFFERS.set(Some(vec![5]));
+            click(cx, window);
+            OFFERS.set(Some(vec![4]));
+            let first = heard(cx);
+            HELD.set(vec![(7, "inner", inner)]);
+            stir_host(outer);
+            draw(cx, window);
+            click(cx, window);
+            HELD.take();
+            stir_host(outer);
+            draw(cx, window);
+            OFFERS.set(Some(vec![5]));
+            click(cx, window);
+            OFFERS.set(Some(vec![4]));
+            let key = vec![(2, 0), (2, 1)];
+            let every = [vec![(4, 0)], key.clone(), key.clone(), key.clone(), key];
+            assert_eq!(first, every);
+            assert_eq!(heard(cx)[1..], every[1..], "after the page that held the keys left");
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(outer));
+        });
+    }
+
+    #[test]
     fn a_press_is_offered_to_the_views_of_the_host_first_and_only_while_it_has_some() {
         two(|cx, _, _| {
             let page = page_of(7, TAPS);
@@ -4284,6 +4322,30 @@ mod tests {
     }
 
     #[test]
+    fn a_locked_game_hears_the_wheel_and_the_pinch_from_its_page() {
+        const GAME: &str = "Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }.onScroll { emit(\"wheeled\") }.onMagnify { emit(\"pinched\") }";
+        two(|cx, _, _| {
+            let (pages, window) = lock_over(cx, GAME, true);
+            click_at(cx, window, 30.);
+            assert!(trial::IS_LOCKED.get());
+            draw(cx, window);
+            TOLD.take();
+            let position = point(px(100.), px(30.));
+            let delta = gpui::ScrollDelta::Pixels(point(px(-40.), px(0.)));
+            VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollWheelEvent { position, delta, ..Default::default() });
+            for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Moved] {
+                let pinch = gpui::PinchEvent { position, delta: 0.5, phase, ..Default::default() };
+                cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::Pinch(pinch), cx)).unwrap();
+            }
+            draw(cx, window);
+            let told = TOLD.take();
+            let heard = |name: &str| told.iter().any(|(_, told)| told.windows(name.len()).any(|part| part == name.as_bytes()));
+            assert_eq!([heard("wheeled"), heard("pinched")], [true, true]);
+            close_all(cx, window, &pages);
+        });
+    }
+
+    #[test]
     fn a_pressed_wheel_scrolls_nothing_under_a_locked_pointer() {
         const GAME: &str = "ScrollView { Rect().frame(width: 200, height: 400).onLook { emit(\"look\", dx, dy, locked) } }.frame(width: 200, height: 100)";
         two(|cx, _, _| {
@@ -4960,7 +5022,12 @@ mod tests {
                     let told = TOLD.take();
                     let is_told = told.iter().any(|(_, told)| told.windows(name.len()).any(|part| part == name.as_bytes()));
                     let heard = HEARD.take();
-                    assert_eq!((is_told, heard.iter().any(|heard| heard == kind), heard.is_empty()), (is_page, !is_page, is_page), "{kind}: {heard:?}");
+                    assert_eq!(is_told, is_page, "{kind}: {heard:?}");
+                    let board: &[&str] = if *kind == "content" { &["content", "content"] } else { &[] };
+                    match is_page {
+                        true => assert_eq!(heard, board, "{kind}"),
+                        false => assert!(heard.iter().any(|heard| heard == kind), "{kind}: {heard:?}"),
+                    }
                 }
                 for (kind, event) in &others {
                     send(cx, event.clone());

@@ -94,7 +94,7 @@ final class TextMorph {
         private lazy var oldLines = old.lines(ranged: keepsLines)
         private lazy var lines = oldLines + new.lines(ranged: keepsLines)
         private lazy var size = LoomTextMorphSize(old_units: old.box.string.length, new_units: new.box.string.length, old_lines: oldLines.count, new_lines: lines.count - oldLines.count, keeps_lines: keepsLines)
-        private lazy var edit = loom_text_morph_edit(units, units.count, lines, lines.count, size, LoomTextMorphRequest(), nil, 0, 0)
+        private lazy var edit = loom_text_morph_edit(units, units.count, lines, lines.count, size, LoomTextMorphRequest(), nil, 0, 0, 0, false)
 
         init(old: Side, new: Side, shift: CGPoint, scale: CGFloat, space: CGColorSpace, curve: LoomCurve?) {
             (self.old, self.new, self.shift, self.scale, self.space, self.curve) = (old, new, shift, scale, space, curve)
@@ -242,7 +242,7 @@ final class LoomMorphingText: LoomInlineEmoji {
                                            slides: slides, plain: plain, empty: isEmpty, uncovered: covers.isEmpty, reduced: changed && TextLayer.reducesMotion(), attached: layer.superlayer != nil,
                                            morphs: morphs, stream: prefix >= 0, caret: caret ?? 0, shown: shownEdge,
                                            suffix: prefix < old.side.box.string.length)
-        let plan = loom_text_morph_edit(nil, 0, nil, 0, LoomTextMorphSize(), request, nil, 0, 0)
+        let plan = loom_text_morph_edit(nil, 0, nil, 0, LoomTextMorphSize(), request, nil, 0, 0, 0, false)
         if plan.keep, let morph { return rest(layer, morph) }
         if plan.cancel { layer.removeAnimation(forKey: kCATransition) }
         let drawn = morph?.drawn

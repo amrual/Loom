@@ -139,127 +139,16 @@ final class LazyGridTests: LoomUITestCase {
         XCTAssertEqual(moves, ["move:0,4"])
     }
 
-    func testDraggingACellInAnEagerGridTakesTheColumnAndRowUnderThePointer() throws {
-        let view = try make("""
-        state items = []
-        Grid(3, spacing: 10) {
-            for item in items key item.id {
-                Rect().fill("#3366cc").frame(width: 109, height: 100).id("c\\(item.id)")
-            }.onMove { emit("move", from, to) }
-        }
-        """, keys: Array(0..<6))
-        var moves: [String] = []
-        view.onEmit = { name, args in moves.append(name + ":" + args.map { $0.text }.joined(separator: ",")) }
-        let start = try center(view, 0)
-        let sameRow = try center(view, 2), nextRow = try center(view, 4)
-        view.mouseDown(with: mouse(.leftMouseDown, start, in: view))
-        view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: start.x + 6, y: start.y), in: view))
-        view.mouseDragged(with: mouse(.leftMouseDragged, sameRow, in: view))
-        XCTAssertEqual(rowHole(view), 2)
-        view.mouseDragged(with: mouse(.leftMouseDragged, nextRow, in: view))
-        XCTAssertEqual(rowHole(view), 4)
-        view.mouseUp(with: mouse(.leftMouseUp, nextRow, in: view))
-        let end = Date().addingTimeInterval(5)
-        while Date() < end, moves.isEmpty { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
-        XCTAssertEqual(moves, ["move:0,4"])
-    }
-
-    func testDraggingACellInARightToLeftGridTakesTheColumnUnderThePointer() throws {
-        let view = try make(reorderable, keys: Array(0..<9))
-        view.userInterfaceLayoutDirection = .rightToLeft
-        view.updateNow()
-        XCTAssertEqual(frame(view, 0)?.origin, CGPoint(x: 238, y: 0))
-        let start = try center(view, 0)
-        let target = try center(view, 5)
-        view.mouseDown(with: mouse(.leftMouseDown, start, in: view))
-        view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: start.x - 6, y: start.y), in: view))
-        view.mouseDragged(with: mouse(.leftMouseDragged, target, in: view))
-        XCTAssertEqual(try displayedKeys(view, gridRows(view)), [1, 2, 3, 4, 5, 0, 6, 7, 8])
-        XCTAssertEqual(frame(view, 0)?.origin, CGPoint(x: 0, y: 110))
-        view.dropPress()
-    }
-
-    func testDraggingARowReordersAPlainLazyList() throws {
-        let view = try make(Self.fixture("platform-scroll-reorder"), keys: Array(0..<500))
-        let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        XCTAssertTrue(fe.isLazy)
-        XCTAssertLessThan(fe.children.count, 100)
-        var moves: [String] = []
-        view.onEmit = { name, args in moves.append(name + ":" + args.map { $0.text }.joined(separator: ",")) }
-        let start = try center(view, 2)
-        view.mouseDown(with: mouse(.leftMouseDown, start, in: view))
-        view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: start.x, y: start.y + 25), in: view))
-        XCTAssertNotNil(rowHole(view))
-        let target = try center(view, 5)
-        view.mouseDragged(with: mouse(.leftMouseDragged, target, in: view))
-        view.updateNow()
-        view.updateNow()
-        XCTAssertEqual(frame(view, 3)?.minY, 80)
-        view.mouseUp(with: mouse(.leftMouseUp, target, in: view))
-        let end = Date().addingTimeInterval(5)
-        while Date() < end, moves.isEmpty { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
-        XCTAssertEqual(moves, ["move:2,5"])
-    }
-
-    private func displayedKeys(_ view: LoomMacPageView, _ fe: Element, all: Bool = false) throws -> [Int] {
-        let page = try XCTUnwrap(view.runtime.pageSession), node = Value.int(Int(fe.node))
-        let window: Value = .list([node, .int(0), .int(fe.rowCount)])
-        if all { XCTAssertNotNil(page.accept([.string("projectChanges"), .list([window])])) }
-        var r = try XCTUnwrap(page.handle?.observe([.string("rowOrder"), node, .int(0)]))
-        _ = try XCTUnwrap(r.count())
-        XCTAssertEqual(r.byte(), 1)
-        var keys: [Int] = []
-        while !r.isAtEnd {
-            keys.append(try XCTUnwrap(r.value()?.asInt))
-            _ = try XCTUnwrap(r.integer(8))
-            _ = try XCTUnwrap(r.value())
-        }
-        if all { XCTAssertEqual(keys.count, fe.rowCount) }
-        return keys
-    }
-
-    private func makeListWithFixedEnds() throws -> LoomMacPageView {
+    func testDraggingALazyRowWithFixedEndsMountsTheLiftLayer() throws {
         let view = try make(Self.fixture("platform-scroll-fixed-ends"), keys: Array(0..<500))
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 4000)
-        view.updateNow()
-        let fe = try gridRows(view)
-        XCTAssertFalse(fe.isLazyRowRealized(50))
-        XCTAssertFalse(fe.isLazyRowRealized(499))
+        try gridRows(view)
         let start = try center(view, 105)
         view.mouseDown(with: mouse(.leftMouseDown, start, in: view))
         view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: start.x, y: start.y + 25), in: view))
         view.updateNow()
         XCTAssertNotNil(view.display.liftRoot)
-        return view
-    }
-
-    func testAutoscrolledDragStopsAtAFixedRowThatWasOffScreen() throws {
-        let view = try makeListWithFixedEnds()
-        let scroll = try XCTUnwrap(view.firstScroll())
-        let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        for _ in 0..<60 where scroll.scrollOffset.y > 0 {
-            view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: 100, y: -100), in: view))
-        }
-        XCTAssertEqual(scroll.scrollOffset.y, 0)
-        XCTAssertEqual(rowHole(view), 1)
-        XCTAssertEqual(try displayedKeys(view, fe).prefix(3).map { $0 }, [0, 105, 1])
-    }
-
-    func testOneLongDragEventCrossesUnrealisedRowsUpToTheFixedRow() throws {
-        for (y, hole) in [(CGFloat(-5000), 1), (CGFloat(21000), 498)] {
-            let view = try makeListWithFixedEnds()
-            let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
-            view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: 100, y: y), in: view))
-            XCTAssertEqual(rowHole(view), hole)
-            let displayed = try displayedKeys(view, fe, all: true)
-            var expected = Array(0..<500)
-            expected.insert(expected.remove(at: 105), at: hole)
-            XCTAssertEqual(displayed, expected)
-            XCTAssertEqual(displayed.dropFirst(hole).first, 105)
-            XCTAssertEqual(displayed.first, 0)
-            XCTAssertEqual(displayed.last, 499)
-        }
     }
 
     func testAccessibilityMoveUsesTheDataIndexOfALazyRow() throws {

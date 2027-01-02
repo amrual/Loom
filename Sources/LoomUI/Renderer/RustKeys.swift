@@ -62,6 +62,10 @@ extension Screen {
 
     @discardableResult
     func findRustField(_ target: Value, _ found: Int) -> Bool {
+        if isLed {
+            defer { askAgain() }
+            return hostedPage?.send([[.int(16), target, .int(found)]], at: .zero, modifiers: 0) != nil
+        }
         let typing = typing
         if found == 0, typing.typist === self, let field = typing.field.identity?.asList?[1], field == target { return true }
         let last = Self.rustTypist
@@ -83,9 +87,7 @@ extension Screen {
     func openInput(_ e: Element, selectAll: Bool = false) -> Bool {
         if isLed {
             guard !e.style.disabled, let id = hostedPage?.handles([e]).first?.id else { return false }
-            _ = hostedPage?.send([[.int(16), .int(id), .int(selectAll ? 1 : 0)]], at: .zero, modifiers: 0)
-            askAgain()
-            return true
+            return findRustField(.int(id), selectAll ? 1 : 0)
         }
         if !drawsRustPage, Self.wantedInput === e, !selectAll { return true }
         Self.wantedInput = nil

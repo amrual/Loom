@@ -122,7 +122,11 @@ fn named(id: u64, name: &str) -> u32 {
 }
 
 fn page(source: &str) -> Host {
-    let id = hosted(test_page(source));
+    host_for(test_page(source))
+}
+
+fn host_for(id: u64) -> Host {
+    let id = hosted(id);
     let mut host = Host {
         id,
         list: 0,
@@ -1142,4 +1146,115 @@ fn the_period_of_a_link_is_clamped_and_the_period_of_a_timer_is_kept() {
         assert_eq!(read(0, period), Some(period).filter(|period| period.is_finite()));
     }
     assert_eq!([read(64, f64::NAN), read(0, f64::NAN)], [None, None]);
+}
+
+fn layer_list(modifier: &str, rows: usize) -> Host {
+    let document = super::motion_tests::test_document(&layer_source(modifier, rows));
+    host_for(super::host::tests::hosted_surface(&document, 0, 0))
+}
+
+fn layer_source(modifier: &str, rows: usize) -> String {
+    format!(r#"
+        state name = "x"
+        ScrollView {{
+            VStack(spacing: 0) {{
+                for i in range(4) {{ Text("Row \(i)").frame(height: 40).fillWidth().id("r\(i)") }}
+                TextField("Name", text: $name).frame(height: 30).fillWidth().id("name")
+                for i in range({rows}) {{ Text("Tail \(i)").frame(height: 40).fillWidth() }}
+            }}
+        }}{modifier}.frame(width: 300, height: 400).id("list")
+    "#)
+}
+
+#[test]
+fn layer_scroll_page_down_and_track_click_allow_for_both_insets() {
+    use Input::{Bool, Int, Text};
+    let mut page = super::stage::Stage::open(&layer_source(".contentInsets(top: 136, bottom: 20)", 60));
+    page.size = [300., 400.];
+    page.on_mac = true;
+    page.draw(0., &[]);
+    page.events([0., 0.], &[&[Int(4), Text("pagedown"), Bool(true)]]);
+    page.draw(0., &[]);
+    assert_eq!(page.offset("list"), 220.);
+    page.click([295., 390.]);
+    assert_eq!(page.offset("list"), 440.);
+}
+
+#[test]
+fn layer_scroll_unwinds_a_stretch_before_scrolling() {
+    let mut host = layer_list("", 60);
+    host.wheel(0., BEGAN);
+    host.wheel(60., CHANGED);
+    assert!(host.offset() < 0.);
+    host.wheel(-60., CHANGED);
+    assert!(host.offset().abs() <= 0.5);
+    host.wheel(-30., CHANGED);
+    assert!((host.offset() - 30.).abs() <= 0.5);
+}
+
+#[test]
+fn layer_scroll_stretches_only_the_enabled_edge() {
+    let mut bottom = layer_list(r#".elastic("bottom")"#, 60);
+    bottom.wheel(0., BEGAN);
+    bottom.wheel(80., CHANGED);
+    assert_eq!(bottom.offset(), 0.);
+    let limit = bottom.limit(bottom.list);
+    bottom.scroll_to(limit);
+    bottom.wheel(-80., CHANGED);
+    assert!(bottom.offset() > limit + 2.);
+    let mut none = layer_list(r#".elastic("none")"#, 60);
+    none.wheel(0., BEGAN);
+    none.wheel(80., CHANGED);
+    assert_eq!(none.offset(), 0.);
+}
+
+#[test]
+fn layer_scroll_short_list_bounces_only_under_the_trackpad() {
+    let mut host = layer_list("", 2);
+    crate::with_page_snapshot(host.id, |snapshot| {
+        let list = snapshot.layout.element(host.list as usize).unwrap();
+        let tree = &snapshot.layout.layout.tree;
+        assert!(tree.content(list).height <= tree.n(list).frame.height);
+    }).unwrap();
+    host.wheel(0., BEGAN);
+    host.wheel(80., CHANGED);
+    assert!(host.offset() < -2.);
+    host.wheel(0., ENDED);
+    for _ in 0..120 {
+        host.advance();
+    }
+    assert_eq!(host.offset(), 0.);
+    host.coarse(3.);
+    assert_eq!(host.offset(), 0.);
+}
+
+#[test]
+fn layer_scroll_stretch_crosses_the_dead_zone_between_twelve_and_sixteen() {
+    let mut host = layer_list("", 60);
+    host.wheel(0., BEGAN);
+    for _ in 0..3 {
+        host.wheel(4., CHANGED);
+    }
+    assert_eq!(host.offset(), 0.);
+    host.wheel(4., CHANGED);
+    assert_eq!(host.offset(), -1.);
+}
+
+#[test]
+fn layer_scroll_rubber_bands_from_the_first_delta_on_each_drag() {
+    let mut host = layer_list("", 60);
+    for _ in 0..2 {
+        host.wheel(0., MAY_BEGIN);
+        host.wheel(4., BEGAN);
+        for _ in 0..49 {
+            host.wheel(4., CHANGED);
+        }
+        let expected = -(400_f64 * (1. - 1. / (1. + 0.075 * 200. / 400.))).floor();
+        assert_eq!(host.offset(), expected);
+        host.wheel(0., ENDED);
+        for _ in 0..120 {
+            host.advance();
+        }
+        assert_eq!(host.offset(), 0.);
+    }
 }

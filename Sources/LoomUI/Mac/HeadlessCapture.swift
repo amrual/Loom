@@ -7,7 +7,7 @@ public enum LoomHeadless {
     private static let settings = { () -> (enabled: Bool, rate: Int, canvas: LoomPictureCanvas) in
         var target = LoomPictureTarget()
         target.action = LOOM_TARGET_HEADLESS
-        let canvas = loom_picture_layer_open(.init(), 1, false, &target)
+        let canvas = loom_picture_layer_open(.init(), 1, false, &target, nil)
         return (target.accepted, Int(target.rate), canvas)
     }()
     public static let enabled = settings.enabled
@@ -34,7 +34,7 @@ public enum LoomHeadless {
         target.picture.width = root.bounds.width
         target.picture.height = root.bounds.height
         target.contentHeight = bounds.height
-        let canvas = loom_picture_layer_open(.init(x: 0, y: 0, width: window.frame.width, height: window.frame.height), scale, false, &target)
+        let canvas = loom_picture_layer_open(.init(x: 0, y: 0, width: window.frame.width, height: window.frame.height), scale, false, &target, nil)
         guard let layers = layers(root, canvas) else { return nil }
         let frame = CGRect(x: 0, y: 0, width: canvas.frame.width, height: canvas.frame.height)
         return LoomRaster.image(in: frame, scale: scale, flipped: false, space: LoomRasterSpace.sRGB) { context in

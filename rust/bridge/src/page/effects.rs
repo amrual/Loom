@@ -531,7 +531,7 @@ mod tests {
         let seen = at(id, 1., Some("bare"), false);
         assert_eq!((seen.hosted.len(), seen.running.len()), (0, 1));
         let number = seen.running[0].0;
-        let reel = crate::reels::show(number, "frames:a", 8, 8, true, false, &mut [0; 16]);
+        let reel = crate::reels::show(number, "frames:a", crate::reels::visible(8), &mut [crate::reels::ReelFrame::default(); 16]);
         assert!(reel.flags & FAILED != 0 && noted(id, number, reel.flags));
         assert_eq!((at(id, 1.1, None, false).counts[0], effect_count()), (1, 0));
         assert!(crate::free(id));

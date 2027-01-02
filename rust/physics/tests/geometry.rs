@@ -971,6 +971,76 @@ fn simplex_only_knows_the_vertices_it_still_holds() {
 }
 
 #[test]
+fn simplex_solve3_skips_degenerate_edges_without_nan() {
+    let vertex = |w: V3, id: i32| SimplexVertex {
+        w_a: V3::ZERO,
+        w_b: w,
+        w,
+        a: 0.0,
+        i_a: id,
+        i_b: id,
+    };
+
+    let mut simplex = Simplex::new();
+    simplex.v0 = vertex(V3::new(0.0, -1.0, 0.0), 0);
+    simplex.v1 = vertex(V3::new(0.0, -1.0, 0.0), 1);
+    simplex.v2 = vertex(V3::new(0.0, 1.0, 0.0), 2);
+    simplex.count = 3;
+    simplex.solve3();
+    let closest = simplex.closest();
+    assert_eq!(simplex.count, 2);
+    assert!(closest.x.is_finite() && closest.y.is_finite() && closest.z.is_finite());
+    assert_approx(closest.x, 0.0, 1e-6, "ab origin x");
+    assert_approx(closest.y, 0.0, 1e-6, "ab origin y");
+    assert_approx(closest.z, 0.0, 1e-6, "ab origin z");
+
+    let mut off_axis = Simplex::new();
+    off_axis.v0 = vertex(V3::new(0.0, -1.0, 0.0), 0);
+    off_axis.v1 = vertex(V3::new(0.0, -1.0, 0.0), 1);
+    off_axis.v2 = vertex(V3::new(1.0, 1.0, 0.0), 2);
+    off_axis.count = 3;
+    off_axis.solve3();
+    let closest = off_axis.closest();
+    assert_eq!(off_axis.count, 2);
+    assert_approx(closest.x, 0.4, 1e-6, "ab off-axis x");
+    assert_approx(closest.y, -0.2, 1e-6, "ab off-axis y");
+    assert_approx(closest.z, 0.0, 1e-6, "ab off-axis z");
+
+    let mut collapsed_ac = Simplex::new();
+    collapsed_ac.v0 = vertex(V3::new(0.0, -1.0, 0.0), 0);
+    collapsed_ac.v1 = vertex(V3::new(0.0, 1.0, 0.0), 1);
+    collapsed_ac.v2 = vertex(V3::new(0.0, -1.0, 0.0), 2);
+    collapsed_ac.count = 3;
+    collapsed_ac.solve3();
+    let closest = collapsed_ac.closest();
+    assert_eq!(collapsed_ac.count, 2);
+    assert_approx(closest.x, 0.0, 1e-6, "ac x");
+    assert_approx(closest.y, 0.0, 1e-6, "ac y");
+
+    let mut collapsed_bc = Simplex::new();
+    collapsed_bc.v0 = vertex(V3::new(0.0, 1.0, 0.0), 0);
+    collapsed_bc.v1 = vertex(V3::new(0.0, -1.0, 0.0), 1);
+    collapsed_bc.v2 = vertex(V3::new(0.0, -1.0, 0.0), 2);
+    collapsed_bc.count = 3;
+    collapsed_bc.solve3();
+    let closest = collapsed_bc.closest();
+    assert_eq!(collapsed_bc.count, 2);
+    assert_approx(closest.x, 0.0, 1e-6, "bc x");
+    assert_approx(closest.y, 0.0, 1e-6, "bc y");
+
+    let mut tetra = Simplex::new();
+    tetra.v0 = vertex(V3::new(0.0, -1.0, 0.0), 0);
+    tetra.v1 = vertex(V3::new(0.0, -1.0, 0.0), 1);
+    tetra.v2 = vertex(V3::new(0.2, 1.0, 0.0), 2);
+    tetra.v3 = vertex(V3::new(0.0, -1.0, 2.0), 3);
+    tetra.count = 4;
+    assert!(!tetra.solve4());
+    let closest = tetra.closest();
+    assert!(closest.x.is_finite() && closest.y.is_finite() && closest.z.is_finite());
+    assert!(closest.len() < 0.25);
+}
+
+#[test]
 fn triangle_proxy_keeps_vertex_order_on_support_ties() {
     let a = V3::new(1.0, 0.0, 0.0);
     let b = V3::new(0.0, 1.0, 0.0);

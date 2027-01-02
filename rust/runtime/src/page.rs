@@ -316,6 +316,7 @@ pub struct Page<'doc> {
     segment_wheel: Option<Box<SegmentsWheel>>,
     strip_wheel: StripWheel,
     turned_strip: Option<InstanceId>,
+    user_turned: bool,
     strip_stretch: Stretch,
     strip_move: Option<(InstanceId, f64, f64)>,
     navigation: navigation::Navigations,
@@ -754,6 +755,7 @@ impl<'doc> Page<'doc> {
             segment_wheel: None,
             strip_wheel: StripWheel::default(),
             turned_strip: None,
+            user_turned: false,
             strip_stretch: Stretch::default(),
             strip_move: None,
             navigation: Default::default(),
@@ -1416,7 +1418,7 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn lies_on_open_row(&mut self, point: Point, slide: Option<Scroll>) -> Result<bool> {
-        let row = self.layout.active_row().and_then(|(element, size, offset)| Some((self.layout.instance(element)?, size, offset)));
+        let row = self.layout.active_row().filter(|_| self.layout.wants_open_row()).and_then(|(element, size, offset)| Some((self.layout.instance(element)?, size, offset)));
         let Some((instance, size, offset)) = row else { return Ok(false) };
         self.after_slide(slide, |controls, scene, _| controls.lies_on_row(scene, instance, size, offset, point))
     }
@@ -2714,7 +2716,7 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn holds_press(&self) -> bool {
-        self.interaction.as_ref().is_some_and(|state| state.controls.presses())
+        self.is_reordering() || self.interaction.as_ref().is_some_and(|state| state.controls.presses() || state.controls.drags())
     }
 
     pub fn select_on_press(&mut self, selected: Option<(u32, InstanceId)>) {
@@ -4478,7 +4480,8 @@ impl<'doc> Page<'doc> {
         let edit = typed.map(|typing| typing.editor.edit.clone());
         let empty = TextEdit::new("", 0, false);
         let at = self.session.instances().iter().position(|node| node.identity == field).ok_or(Error::InvalidReference)?;
-        if edit.is_none() && !self.is_code(at as u32) {
+        let is_locked = self.interaction.as_ref().and_then(|state| state.view.targets().get(at)).is_none_or(|target| target.control.disabled);
+        if edit.is_none() && (is_locked || !self.is_code(at as u32)) {
             return Err(Error::InvalidReference);
         }
         self.edit_offer(field, edit.as_ref().unwrap_or(&empty), correction)
@@ -4601,6 +4604,7 @@ impl<'doc> Page<'doc> {
             return Ok(());
         }
         self.failed = true;
+        self.layout.holds_openings = true;
         let result = catch_unwind(AssertUnwindSafe(|| {
             self.sync_controls()?;
             let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
@@ -4616,6 +4620,7 @@ impl<'doc> Page<'doc> {
             Ok(())
         }))
         .unwrap_or(Err(Error::PageFault));
+        self.layout.holds_openings = false;
         self.settle(&result);
         result
     }
@@ -6615,6 +6620,7 @@ impl<'doc> Page<'doc> {
             } else {
                 None
             };
+            self.user_turned |= pager_step.is_some() || live_scrolls.iter().any(|step| step.before != step.after);
             let mut changed = changed;
             if let Some(step) = pager_step {
                 changed |= self.apply_pager_step(step, surface, host)?;
@@ -7123,6 +7129,7 @@ pub mod flights;
 pub mod hosted;
 pub(crate) mod row_drag;
 mod scene_input;
+pub use scene_input::SceneEvent;
 
 pub mod row_pins;
 mod code_input;

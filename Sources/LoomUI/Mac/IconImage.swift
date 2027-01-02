@@ -1,3 +1,4 @@
+import CLoomBridge
 import AppKit
 import LoomCore
 
@@ -165,7 +166,23 @@ final class LoomIconImage: NSImage, @unchecked Sendable {
 
     public override func bestRepresentation(for rect: NSRect, context: NSGraphicsContext?, hints: [NSImageRep.HintKey: Any]?) -> NSImageRep? {
         model.exclusively {
-            for scale in LoomIconRasterPolicy.scales(density: LoomIconImage.density(rect: rect, size: size, context: context, hints: hints)) { prepare(scale: scale) }
+            var icon = LoomIconRequest()
+            icon.action = LoomIconScales
+            icon.device = true
+            icon.size = (Double(size.width), Double(size.height))
+            icon.destination = (Double(rect.width), Double(rect.height))
+            if let t = hints?[.ctm] as? AffineTransform {
+                icon.transform = (Double(t.m11), Double(t.m12), Double(t.m21), Double(t.m22))
+            } else if let ctm = hints?[.ctm] as? NSAffineTransform {
+                let t = ctm.transformStruct
+                icon.transform = (Double(t.m11), Double(t.m12), Double(t.m21), Double(t.m22))
+            } else if let t = context?.cgContext.userSpaceToDeviceSpaceTransform {
+                icon.transform = (Double(t.a), Double(t.b), Double(t.c), Double(t.d))
+            } else {
+                icon.device = false
+            }
+            _ = loom_picture_layer_open(.init(), 1, false, nil, &icon)
+            for scale in icon.first...icon.last { prepare(scale: scale) }
             guard let best = super.bestRepresentation(for: rect, context: context, hints: hints) else { return nil }
             let mask = best as? LoomIconMaskRep ?? model.mask(width: best.pixelsWide, height: best.pixelsHigh)
             return mask?.bitmapRep() ?? best
@@ -177,20 +194,5 @@ final class LoomIconImage: NSImage, @unchecked Sendable {
         copy.size = size
         for scale in rasteredScales { copy.prepare(scale: scale) }
         return copy
-    }
-
-    static func density(rect: NSRect, size: NSSize, context: NSGraphicsContext?, hints: [NSImageRep.HintKey: Any]?) -> CGFloat? {
-        let device: CGAffineTransform
-        if let ctm = hints?[.ctm] as? AffineTransform {
-            device = CGAffineTransform(a: ctm.m11, b: ctm.m12, c: ctm.m21, d: ctm.m22, tx: 0, ty: 0)
-        } else if let ctm = hints?[.ctm] as? NSAffineTransform {
-            let t = ctm.transformStruct
-            device = CGAffineTransform(a: t.m11, b: t.m12, c: t.m21, d: t.m22, tx: 0, ty: 0)
-        } else if let cg = context?.cgContext {
-            device = cg.userSpaceToDeviceSpaceTransform
-        } else {
-            return nil
-        }
-        return LoomIconRasterPolicy.density(device, drawing: size, in: rect)
     }
 }

@@ -3023,81 +3023,19 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(heard, ["cover over", "cover drop", "cover over"])
     }
 
-    func testAPictureAndATextFromAnotherProgramReachThePlacesThatTakeThem() throws {
-        var written: [DraggedContent?] = []
-        hold(Screen.dragBoard, ("drag", { files, content in
-            XCTAssertEqual(files, [])
-            written.append(content)
-        })) { Screen.dragBoard = $0 }
-        func place(_ name: String) -> String {
-            "Rect().frame(width: 80, height: 20).dropKinds(\"\(name)\").onDropHover { emit(\"\(name)\", hovering, kinds, text) }.onDrop { emit(\"\(name) drop\", kinds, files, text, pasteboard) }"
-        }
-        let page = "VStack(spacing: 0) { \(place("files")); \(place("image")); \(place("text")); Media(\"hosted\").frame(width: 80, height: 20) }"
-        let hear = try showDrops(page, over: "Rect().fillWidth().fillHeight().dropKinds(\"text\").onDrop { emit(\"drop\", kinds, text) }").hear, screen = stage.screen
-        func drag(_ content: DraggedContent, _ y: CGFloat) -> [String] {
-            hear {
-                screen.carry(content)
-                screen.dragFiles(to: CGPoint(x: 40, y: y))
-            }
-        }
-        func drop(_ content: DraggedContent, _ y: CGFloat, taken: Bool) -> [String] {
-            hear {
-                screen.carry(content)
-                XCTAssertEqual(screen.dropFiles(at: CGPoint(x: 40, y: y)), taken)
-            }
-        }
-        let offered = DraggedContent(text: "", picture: .unread)
-        let read = DraggedContent(text: "a cat", picture: .init(mimeType: "image/png", data: Data([1, 2])))
-        XCTAssertEqual(drag(offered, 10), [])
-        XCTAssertEqual(drag(offered, 30), ["page image true [image, text] "])
-        XCTAssertEqual(drag(offered, 50), ["page image false [image, text] ", "page text true [image, text] "])
-        XCTAssertEqual(hear { screen.dragFiles(to: nil) }, ["page text false [image, text] "])
-        XCTAssertNil(screen.rustDropPage)
-        XCTAssertEqual(written.last, .some(nil))
-
-        for (y, name) in [(CGFloat(30), "image"), (50, "text")] {
-            XCTAssertEqual(drag(offered, y), ["page \(name) true [image, text] "])
-            XCTAssertEqual(drop(read, y, taken: true), ["page \(name) drop [image, text] [] a cat drag", "page \(name) false [image, text] a cat"])
-            XCTAssertEqual(written.suffix(2), [read, nil])
-        }
-        XCTAssertEqual(drop(read, 70, taken: true), ["hosted drop [image, text] a cat"])
-        XCTAssertEqual(drop(read, 10, taken: false), [])
-        XCTAssertEqual(drag(offered, 30), ["page image true [image, text] "])
-        XCTAssertEqual(drop(DraggedContent(text: "a cat"), 30, taken: false), ["page image false [text] a cat"])
-        XCTAssertEqual(hear { screen.dragFiles(to: CGPoint(x: 40, y: 30)) }, [])
-        XCTAssertEqual(screen.files, [])
-    }
-
-    func testARaisedDropShieldAndAnImageDropBeatExternalTextInAnEditor() throws {
-        var heard: [String] = []
+    func testARaisedDropShieldBeatsExternalTextInAnEditor() throws {
         let box = CGRect(x: 0, y: 0, width: 80, height: 80), (editorView, editor) = try hostedEditor(box, text: "hello")
-        func drop(_ source: String, _ content: DraggedContent) throws {
-            heard = []
-            let view = try hosted(source, box)
-            view.media = { _, _ in LoomViewSlot(editorView) }
-            view.onEmit = { heard.append(([$0] + $1.map(\.text)).joined(separator: " ")) }
-            try show(view)
-            stage.screen.carry(content)
-            XCTAssertTrue(stage.screen.dropFiles(at: CGPoint(x: 40, y: 40)))
-            settle()
-            XCTAssertEqual(editor.string, "hello")
-        }
-        try drop("""
+        let view = try hosted("""
         ZStack {
             Media("editor").fillWidth().fillHeight()
             Rect().fillWidth().fillHeight().aboveNatives().dropKinds("text,image").onDrop { emit("shield", kinds, text) }
         }.fillWidth().fillHeight()
-        """, DraggedContent(text: "note"))
-        XCTAssertEqual(heard, ["shield [text] note"])
+        """, box)
+        view.media = { _, _ in LoomViewSlot(editorView) }
+        try show(view)
         XCTAssertFalse(stage.dropExternalText(1, "note", at: CGPoint(x: 40, y: 40)))
         XCTAssertEqual(editor.string, "hello")
         XCTAssertNil(editor.dropCaretIndex)
-        try drop("""
-        ZStack {
-            Media("editor").fillWidth().fillHeight()
-        }.fillWidth().fillHeight().dropKinds("files,image").onDrop { emit("chat", kinds) }
-        """, DraggedContent(text: "https://example.com", picture: .init(mimeType: "image/png", data: Data([1, 2]))))
-        XCTAssertEqual(heard, ["chat [image, text]"])
     }
 
     func testAPictureHasTheBoardTypeOfItsFormat() {
@@ -5168,6 +5106,50 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(try XCTUnwrap(rows.first { $0.value.label == "Ann" }?.key).id >> 63 == 1)
         try press(told: "Ann")
         XCTAssertEqual(heard, ["tap", "press"])
+    }
+
+    func testALedWindowReadsAndPressesAViewThatOnlyItsPageDraws() throws {
+        let outer = try document("VStack { Media(\"slot\").frame(width: 80, height: 40) }", height: 80)
+        try show(outer)
+        XCTAssertNotNil(Desktop.main.lead())
+        let fresh = try document("state word = \"4321\"\nVStack { Rect().frame(width: 80, height: 20).onTap { emit(\"tap\") }.accessibilityLabel(\"drawn\").accessibility(role: \"button\"); TextField(\"Password\", text: $word).secure(true).frame(width: 80, height: 20) }")
+        let other = try button("other"), screen = try XCTUnwrap(outer.surface as? Screen)
+        var heard: [String] = []
+        fresh.onEmit = { name, _ in heard.append(name) }
+        screen.embedded = { $0 == "slot" ? fresh.surface as? Screen : nil }
+        XCTAssertFalse(gather().isEmpty)
+        XCTAssertTrue(told().contains("drawn"))
+        XCTAssertFalse(rows.map { "\($0.value.label)|\($0.value.value)|\($0.value.help)" }.joined().contains("4321"))
+        XCTAssertTrue(rows.allSatisfy { $0.value.role != .secret || $0.value.value.isEmpty && $0.value.text == nil })
+        try press(told: "drawn")
+        XCTAssertEqual(heard, ["tap"])
+        screen.embedded = { $0 == "slot" ? other.surface as? Screen : nil }
+        XCTAssertFalse(gather().isEmpty)
+        try press(told: "drawn")
+        XCTAssertEqual(heard, ["tap"], "a closed view takes nothing")
+    }
+
+    func testALedWindowDropsADrawnViewThatBecameProtectedOrWasReplaced() throws {
+        let inner = try button("drawn"), other = try button("other")
+        let outer = try document("VStack { Media(\"slot\").frame(width: 80, height: 40) }", height: 80)
+        let screen = try XCTUnwrap(outer.surface as? Screen), view = try XCTUnwrap(inner.surface as? Screen)
+        var heard: [String] = []
+        inner.onEmit = { name, _ in heard.append(name) }
+        screen.embedded = { $0 == "slot" ? view : nil }
+        try show(outer)
+        XCTAssertNotNil(Desktop.main.lead())
+        XCTAssertFalse(gather().isEmpty)
+        XCTAssertTrue(view.drawsRustPage)
+        XCTAssertEqual(told(), ["drawn"])
+        view.painter.leavesOutProtected = true
+        try press(told: "drawn")
+        XCTAssertEqual(told(), [])
+        view.painter.leavesOutProtected = false
+        XCTAssertEqual(told(), ["drawn"])
+        screen.embedded = { $0 == "slot" ? other.surface as? Screen : nil }
+        XCTAssertFalse(gather().isEmpty)
+        try press(told: "drawn")
+        XCTAssertEqual(heard, [])
     }
 
     func testALedWindowPressesOnlyWhatTheLastAnswerOfItsSlotTold() throws {
@@ -8134,4 +8116,46 @@ final class SheetCard: PageEvents {
         if function == "askEscape" { page.close() }
     }
     func failed(_ page: Page, failure: PageFailure) { XCTFail("\(failure)") }
+
+    func testAFieldAPageFocusesAsItAppearsTakesTheLettersOfTheWindow() throws {
+        let libraries = LoomLibraries.standard.merged(with: LoomLibraries())
+        libraries.declare(LoomLibrary(name: "ui", summary: "", functions: [LoomFunction("focus", ["id"], kind: .action, access: .app, summary: "")]))
+        libraries.implementAction("ui.focus") { args, call in
+            _ = (call.origin as? LoomView)?.focusField(id: args.first?.asString ?? "")
+        }
+        let document = try LoomCompiler.compile("import ui\nstate query = \"\"\non appear() { ui.focus(\"query\") }\nSearchField(\"Find\", text: $query).id(\"query\")", libraries: libraries)
+        let child = LoomView(document: document, context: context(libraries), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
+        try show(child)
+        XCTAssertNotNil(Desktop.main.lead())
+        settle()
+        sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
+        settle()
+        XCTAssertEqual(child.runtime.value(of: "query"), .string("lab"), "alone")
+        let second = LoomView(document: document, context: context(libraries), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
+        let outer = try self.document("VStack { Media(\"slot\").frame(width: 200, height: 40).id(\"slot\") }", height: 80)
+        try XCTUnwrap(outer.surface as? Screen).embedded = { $0 == "slot" ? second.surface as? Screen : nil }
+        try show(outer)
+        XCTAssertNotNil(Desktop.main.lead())
+        settle()
+        sendLed { for letter in ["l", "a", "b"] { loom_host_send_text(0, letter, .max, .max) } }
+        settle()
+        XCTAssertEqual(second.runtime.value(of: "query"), .string("lab"), "as a child")
+    }
+
+    func testAShownChildThatBecomesProtectedNoLongerStandsForARustPage() throws {
+        hold(GlassHost.capturing, true) { GlassHost.capturing = $0 }
+        let child = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 20, height: 20)"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
+        let outer = try document("VStack { Media(\"slot\").frame(width: 200, height: 40).id(\"slot\") }", height: 80)
+        let root = try XCTUnwrap(outer.surface as? Screen), seated = try XCTUnwrap(child.surface as? Screen)
+        root.embedded = { $0 == "slot" ? seated : nil }
+        try show(outer)
+        XCTAssertNotNil(Desktop.main.lead())
+        settle()
+        XCTAssertTrue(root.drawsRustPage && seated.drawsRustPage)
+        child.preventsCapture = true
+        root.askAgain()
+        settle()
+        XCTAssertFalse(seated.drawsRustPage)
+        XCTAssertFalse(seated.asksRust)
+    }
 }

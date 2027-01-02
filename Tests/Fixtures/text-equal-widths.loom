@@ -1,0 +1,8 @@
+state round = 0
+VStack(spacing: 4, alignment: .leading) {
+    for i in range(20) key i {
+        Text("Row \(i) of round \(round) has the same words").font(size: 13).fillWidth().id("text0-\(i)")
+        HStack { Text("Row \(i) of round \(round) has the same words").font(size: 13).id("text1-\(i)"); Spacer() }.frame(width: 120)
+        HStack { Text("Row \(i) of round \(round) has the same words").font(size: 13).id("text2-\(i)") }
+    }
+}

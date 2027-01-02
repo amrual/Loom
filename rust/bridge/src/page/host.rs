@@ -947,6 +947,7 @@ pub(super) struct HostedMotion {
 
 #[derive(Default)]
 pub(crate) struct HandedMotion {
+    pub scrolled: bool,
     pub held: Option<bool>,
     pub enter: Vec<Handed>,
     pub level: Option<f64>,
@@ -1172,6 +1173,7 @@ fn append_rows(
                     }
                 }
                 if let Rows::Target(Some((longest, handed_motion))) = &rows
+                    && !handed_motion.scrolled
                     && let own = HostedMotion::of(page, instance, *longest)
                     && (own.is_some() || handed_motion.exit.is_some() || !handed_motion.enter.is_empty())
                 {
@@ -1316,14 +1318,23 @@ pub(crate) fn panel(page: &Snapshot<'_, '_>, instance: u32, style: &mut Style, b
     w.byte((!segments && values.truth(prop(42)).unwrap_or(false)).into())?;
     if style.kind != DISPLACEMENT && flags & (1 << 14) == 0 {
         w.byte(0)?;
-        if segments {
-            segment_glass(&mut w, values, backdrop)?;
-            w.value(values, Value::Null, 0)?;
-            w.string("")?;
-        } else {
-            w.value(values, backdrop, 0)?;
-            w.value(values, prop(79), 0)?;
-            w.string(text(prop(80)).unwrap_or_default())?;
+        let interactive = field(backdrop, "interactive").is_some_and(|v| values.truth(v).unwrap_or(false));
+        let hosted = flags & (1 << 15) != 0;
+        let mask = if hosted && !segments { field(prop(79), "image") } else { None };
+        w.byte(u8::from(interactive) | u8::from(mask.is_some()) << 1)?;
+        w.string(if segments { "" } else { text(prop(80)).unwrap_or_default() })?;
+        if let Some(image) = mask {
+            match text(image) {
+                Some(name) => w.string(name)?,
+                None => w.string(&values.text(image).ok()?)?,
+            }
+        }
+        if hosted {
+            w.floats(&[crate::mac_display::glass::clip_radius(style)])?;
+        } else if flags & 256 == 0 {
+            let (changed, layout) = crate::mac_display::glass::template_layout(style, before);
+            w.byte(changed.into())?;
+            w.floats(&layout)?;
         }
     } else if style.kind == DISPLACEMENT {
         let value = |key| field(backdrop, key).map_or(0., number);
@@ -1360,30 +1371,6 @@ pub(crate) fn panel(page: &Snapshot<'_, '_>, instance: u32, style: &mut Style, b
         w.string(mask.unwrap_or_default())?;
     }
     Some(w.0)
-}
-
-fn segment_glass(w: &mut Writer, values: Values<'_>, backdrop: Value) -> Option<()> {
-    let mut fields = Vec::new();
-    if let Value::Record(id) = backdrop {
-        let (keys, items) = values.record(id).ok()?;
-        for (&key, &value) in keys.iter().zip(items) {
-            let name = values.string(key).ok()?;
-            if name != "material" { fields.push((name, value)); }
-        }
-    }
-    if !fields.iter().any(|(key, _)| matches!(*key, "radius" | "cornerRadius")) {
-        fields.push(("radius", Value::Int(999)));
-    }
-    w.byte(7)?;
-    w.count(fields.len() + 1)?;
-    w.string("material")?;
-    w.byte(5)?;
-    w.string("glass")?;
-    for (name, value) in fields {
-        w.string(name)?;
-        w.value(values, value, 1)?;
-    }
-    Some(())
 }
 
 pub(crate) fn append_title(title: &str, size: f32, weight: Option<&str>, design: Option<&str>, color: Option<u32>, smooth: bool, centers: bool, bytes: &mut Vec<u8>) -> Option<()> {

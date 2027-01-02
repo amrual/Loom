@@ -87,17 +87,16 @@ package.targets = [
         .testTarget(name: "LoomUIPortableTests", dependencies: ["LoomApp", "CLoomBridge", "LoomUI", "LoomCore", "LoomCompiler", "LoomNavigation", "LoomTools"]),
         .testTarget(name: "LoomUITests", dependencies: ["LoomApp", "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomCore", "LoomCompiler", "LoomUI", "LoomNavigation", "LoomTools", "CLoomBridge"],
                     exclude: [
-                        "AccessibilityGroupRefreshTests.swift", "AnimatedScrollUpdateTests.swift", "AppKitTrackpadPipelineTests.swift",
-                        "ChatHistoryArrivalSlideTests.swift", "ChatSelectionRenderTests.swift",
-                        "FlightTests.swift", "HostTextActionTests.swift",
-                        "HostedPlaybackTests.swift", "HostedRowMotionTests.swift", "InteractionTests.swift",
+                        "AccessibilityGroupRefreshTests.swift", "AnimatedScrollUpdateTests.swift",
+                        "ChatHistoryArrivalSlideTests.swift",
+                        "FlightTests.swift",
+                        "HostedPlaybackTests.swift", "HostedRowMotionTests.swift",
                         "InterfaceScaleTests.swift", "KeyRoutingTests.swift", "LazyRowResourceTests.swift",
                         "ListStabilityDebugTests.swift", "ListStabilityFuzzTests.swift", "ListStabilityRegressionTests.swift",
-                        "LiveResizeTests.swift", "NativeFollowTests.swift", "NativeScrollFollowTests.swift", "OffMainLayoutTests.swift",
+                        "NativeFollowTests.swift", "NativeScrollFollowTests.swift",
                         "PagerTests.swift", "RendererTests.swift", "RippleTests.swift",
                         "RustFirstBounceTests.swift", "RustPageChangeTests.swift", "ScrollPathTests.swift", "ScrollTargetsTests.swift",
-                        "ShapingBatchTests.swift", "SharedTypesetterTests.swift",
-                        "SpoilerTests.swift", "SurfaceTests.swift", "ToggleLensTests.swift", "WindowTransitionTests.swift"
+                        "SurfaceTests.swift", "ToggleLensTests.swift", "WindowTransitionTests.swift"
                     ]),
 ]
 

@@ -2,10 +2,9 @@ import LoomCoreAnimation
 import XCTest
 
 final class FrameClockStateTests: XCTestCase {
-    func testRegistryThrottlesOrdersBracketsAndSnapshotsReentrantly() {
+    func testRegistryThrottlesOrdersAndSnapshotsReentrantly() {
         let registry = LoomFrameClockRegistry()
         var events: [String] = []
-        var sharedFlags: [Bool] = []
         var secondId = -1
 
         let firstId = registry.add(maxFps: 10, fast: false) { dt in
@@ -22,11 +21,6 @@ final class FrameClockStateTests: XCTestCase {
         var traceTags: [String] = []
         registry.deliver(
             at: 10.0,
-            ordered: true,
-            bracket: { shared, body in
-                sharedFlags.append(shared)
-                body()
-            },
             onSubscriberTick: { id, fast, run in
                 traceTags.append("\(id)\(fast ? "f" : "")")
                 run()
@@ -36,29 +30,24 @@ final class FrameClockStateTests: XCTestCase {
             }
         )
 
-        XCTAssertEqual(sharedFlags, [true])
         XCTAssertEqual(traceTags, ["\(firstId)", "\(secondId)f"])
         XCTAssertEqual(events, ["1:0.00", "2:0.00", "after"])
         XCTAssertEqual(registry.count, 1)
         XCTAssertFalse(registry.wantsFast)
 
         events.removeAll()
-        registry.deliver(at: 10.089, ordered: true, bracket: { shared, body in
-            sharedFlags.append(shared)
-            body()
-        })
-        XCTAssertEqual(sharedFlags, [true, false])
+        registry.deliver(at: 10.089)
         XCTAssertTrue(events.isEmpty)
 
-        registry.deliver(at: 10.091, ordered: true)
+        registry.deliver(at: 10.091)
         XCTAssertEqual(events, ["1:0.09"])
 
         events.removeAll()
         registry.resetLastTimestamps(to: 20.0)
-        registry.deliver(at: 20.05, ordered: true)
+        registry.deliver(at: 20.05)
         XCTAssertTrue(events.isEmpty)
 
-        registry.deliver(at: 20.10, ordered: true)
+        registry.deliver(at: 20.10)
         XCTAssertEqual(events, ["1:0.10"])
     }
 
@@ -73,32 +62,16 @@ final class FrameClockStateTests: XCTestCase {
             registry.remove(second)
             XCTAssertFalse(registry.wantsFast)
             _ = registry.add(maxFps: 0) { _ in events.append("new") }
-            registry.deliver(at: 1, ordered: false)
+            registry.deliver(at: 1)
         }
         second = registry.add(maxFps: 0, fast: true) { _ in events.append("second") }
         _ = registry.add(maxFps: 10) { _ in events.append("last") }
-        registry.deliver(at: 1, ordered: true, afterTicks: { events.append("after") })
+        registry.deliver(at: 1, afterTicks: { events.append("after") })
         XCTAssertEqual(events, ["first", "last", "new", "second", "after"])
         XCTAssertEqual(registry.count, 2)
-        registry.deliver(at: 1.01, ordered: true)
+        registry.deliver(at: 1.01)
         XCTAssertEqual(events.last, "new")
         XCTAssertEqual(events.count, 6)
-    }
-
-    func testBracketKeepsItsSnapshotAcrossRepeatedAndSkippedBodies() {
-        let registry = LoomFrameClockRegistry()
-        var steps: [Double] = []
-        let id = registry.add(maxFps: 0, initialTimestamp: 1) { steps.append($0) }
-        registry.deliver(at: 2, ordered: true, bracket: { _, _ in })
-        registry.deliver(at: 3, ordered: true, bracket: { shared, body in
-            XCTAssertFalse(shared)
-            registry.remove(id)
-            XCTAssertNil(registry.nextTick(after: 3))
-            body()
-            body()
-        })
-        XCTAssertEqual(steps, [2, 0])
-        XCTAssertTrue(registry.isEmpty)
     }
 
     func testNextTickIsTheEarliestTimeASubscriberMayRun() {
@@ -107,15 +80,15 @@ final class FrameClockStateTests: XCTestCase {
         XCTAssertNil(registry.nextTick(after: 0))
         let capped = registry.add(maxFps: 10, initialTimestamp: 0) { passed.append($0) }
         XCTAssertEqual(registry.nextTick(after: 0) ?? 0, 0.09, accuracy: 1e-9)
-        registry.deliver(at: 0.05, ordered: true)
+        registry.deliver(at: 0.05)
         XCTAssertEqual(passed, [])
-        registry.deliver(at: 0.1, ordered: true)
+        registry.deliver(at: 0.1)
         XCTAssertEqual(passed, [0.1])
         XCTAssertEqual(registry.nextTick(after: 0.12) ?? 0, 0.19, accuracy: 1e-9)
 
         _ = registry.add(maxFps: 1) { _ in }
         XCTAssertEqual(registry.nextTick(after: 0.12), 0.12)
-        registry.deliver(at: 0.12, ordered: true)
+        registry.deliver(at: 0.12)
         XCTAssertEqual(registry.nextTick(after: 0.12) ?? 0, 0.19, accuracy: 1e-9)
         registry.remove(capped)
         XCTAssertEqual(registry.nextTick(after: 0.12) ?? 0, 1.02, accuracy: 1e-9)
@@ -128,8 +101,8 @@ final class FrameClockStateTests: XCTestCase {
         var passed: [Double] = []
         _ = registry.add(maxFps: 10, initialTimestamp: 0.1) { passed.append($0) }
         registry.pause(for: 0.02)
-        registry.deliver(at: 0.2, ordered: true)
-        registry.deliver(at: 0.3, ordered: true)
+        registry.deliver(at: 0.2)
+        registry.deliver(at: 0.3)
         XCTAssertEqual(passed.count, 2)
         XCTAssertEqual(passed.first ?? 0, 0.08, accuracy: 1e-9)
         XCTAssertEqual(passed.last ?? 0, 0.1, accuracy: 1e-9)

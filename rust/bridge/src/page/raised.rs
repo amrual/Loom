@@ -312,8 +312,13 @@ impl Marking<'_, '_, '_, '_> {
     }
 }
 
-fn container(page: &Snapshot<'_, '_>, at: u32, host: u64) -> Option<u32> {
-    if host & HOSTED_FOLLOWS == 0 && !(host & MEDIA_FOLLOWS != 0 && kind(page, at) == Some(Kind::Media)) { return None }
+pub(super) fn follows_scroll(host: u64, media: bool, layer: Option<Kind>) -> bool {
+    layer == Some(Kind::Scroll) && (host & HOSTED_FOLLOWS != 0 || media && host & MEDIA_FOLLOWS != 0)
+}
+
+pub(super) fn container(page: &Snapshot<'_, '_>, at: u32, host: u64) -> Option<u32> {
+    let media = host & MEDIA_FOLLOWS != 0 && kind(page, at) == Some(Kind::Media);
+    if !follows_scroll(host, media, Some(Kind::Scroll)) { return None }
     std::iter::successors(parent(page, at), |&x| parent(page, x)).find(|&x| kind(page, x) == Some(Kind::Scroll))
 }
 
