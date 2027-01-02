@@ -461,8 +461,8 @@ fn the_app_views_are_offered_each_step_of_a_pinch_and_a_turn_before_the_page() {
         note,
     ]);
     assert_eq!(offers.into_inner(), [
-        "pinch false 0 [30.0, 60.0] 0.0", "pinch false 1 [40.0, 80.0] 0.5", "pinch false 2 [40.0, 80.0] 0.0",
-        "pinch true 0 [30.0, 60.0] 0.0", "pinch true 3 [30.0, 60.0] 6.0",
+        "pinch false 0 [30.0, 60.0] 0", "pinch false 1 [40.0, 80.0] 0.5", "pinch false 2 [40.0, 80.0] 0",
+        "pinch true 0 [30.0, 60.0] 0", "pinch true 3 [30.0, 60.0] 6",
     ]);
     assert_eq!(page, ["page 0.0 false", "page 0.5 false", "page 0.0 true"]);
 }
